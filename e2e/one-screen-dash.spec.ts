@@ -254,7 +254,8 @@ test("Leaderboards: a record's game in the docked Peek keeps its scrolling body 
     const reach = await body.evaluate(async (b) => {
       b.scrollTop = b.scrollHeight;
       await new Promise((r) => requestAnimationFrame(() => r(null)));
-      const texts = [...b.querySelectorAll("*")].filter((e) => e.getBoundingClientRect().height > 0 && [...e.childNodes].some((n) => n.nodeType === Node.TEXT_NODE && n.textContent!.trim()));
+      // The text drawn (read-out-only text, a 1px clipped box wherever it sits, aside).
+      const texts = [...b.querySelectorAll("*")].filter((e) => e.getBoundingClientRect().height > 1 && !e.closest(".sr-only") && [...e.childNodes].some((n) => n.nodeType === Node.TEXT_NODE && n.textContent!.trim()));
       return { overflow: getComputedStyle(b).overflowY, lowest: Math.max(...texts.map((e) => e.getBoundingClientRect().bottom)), bottom: b.getBoundingClientRect().bottom, window: innerHeight };
     });
     expect(reach.overflow, `${size.join("x")}: the record game's body scrolls`).toBe("auto");

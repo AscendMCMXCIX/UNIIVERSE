@@ -1035,7 +1035,9 @@ body".
 - **A form window (an editor) should fit too.** Lay its fields out in columns where needed.
 - **Only at the 41rem floor** may a form window keep one scrolling body, and only where its fields
   cannot fit even in columns. The page's notes say so.
-- **A docked panel (the Peek) never scrolls inside** in the workspace.
+- **A docked panel (the Peek) never scrolls inside** in the workspace: a Peek whose content is laid out to
+  the panel passes `fit` (the player Peeks). One exception remains, tracked: Leaderboards' record game
+  keeps its scrolling body until it moves to the game window ("The Peek", below).
 
 ### Server-paged lists
 
@@ -1271,8 +1273,10 @@ is not a workspace and is unchanged. Pattern (c).
 - **The Peek** on a member's row: the shared Peek (below), the member's multikills and the season and
   pool taking the panel in turn.
 - **Measured** (the demo's seven active players): everything fits at the eight and the floor; at the
-  floor (87px over before) Recent form shows 2 rows a page and the multikills 1, each board's footer
-  taking a row's room. With a full roster the rankings page at every size.
+  floor (87px over before) Recent form shows 3 rows a page and the multikills 2 (2 and 1 until the
+  28 Nov 2026 review's fixes: the footer counted twice, and the shorter board counting the taller's
+  height), sidebar open; a resize gives the pages a fresh load gives (1366 × 700, 720, 740 and 768,
+  1440 and 1648 × 900, 1920 × 1080 measured). With a full roster the rankings page at every size.
 
 ### Team Overview (28 Nov 2026)
 
