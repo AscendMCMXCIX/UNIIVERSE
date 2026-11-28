@@ -13,10 +13,19 @@
   rows share its spare room, each up to 3.5rem (board-fill.ts), the rest under its last line, and the
   multikills' legend stays right under their last row.
 
+  Room to spare under the sections (Release 19) follows the posture since 28 Nov 2026: in the flow,
+  every section at least 12px above the page's own bottom padding (a warning under it); in the
+  one-screen workspace (docs/RESPONSIVE.md, "One-screen desktop pages"), where a card reaches the
+  frame's foot by design (the profile's pools), the workspace's rule: the page does not scroll, every
+  section ends above that padding and nothing in it scrolls, and each paged list ends at least 12px
+  above its footer (All Champions' margin).
+
   Read in the page only: positions in px, counts, true or false and the Show all's own words with
   their counts ("Show all 9 · 6 more"). No name, no address and no id leaves it: a broken word is
   counted, never quoted.
 */
+
+import { WORKSPACE_MARGIN } from "./all-champions-workspace-facts.mjs";
 
 /** The sections each page promises on its first screen, in reading order: [test id, what the report calls it]. */
 export const ONE_SCREEN_SECTIONS = {
@@ -127,7 +136,23 @@ export function readOneScreen(input) {
   // The page's own bottom padding (#content's): the room under the sections is measured above it (Release 19, ROOM_MIN).
   const content = document.getElementById("content");
   const pad = content ? Math.round(parseFloat(getComputedStyle(content).paddingBottom) || 0) : 0;
-  return { window: innerHeight, width: innerWidth, height: document.documentElement.scrollHeight, pad, boxes, folds, words, ...(fills ? { spare } : {}) };
+  // The one-screen workspace (the page carries data-workspace): what in #content scrolls (a window over the page aside), and
+  // each drawn footer of a paged list ([data-ws-foot]) less the lowest drawn row before it in its card, in px.
+  const workspace = !!document.querySelector("[data-workspace]");
+  const scrolls = (el) => {
+    const s = getComputedStyle(el);
+    return (/(auto|scroll)/.test(s.overflowY) && el.scrollHeight > el.clientHeight + 1) || (/(auto|scroll)/.test(s.overflowX) && el.scrollWidth > el.clientWidth + 1);
+  };
+  const scrollers = content ? [...content.querySelectorAll("*")].filter((el) => !el.closest("dialog") && scrolls(el)).length : 0;
+  const margins = (content ? [...content.querySelectorAll("[data-ws-foot]")] : [])
+    .filter((foot) => shown(foot) && !foot.closest("dialog"))
+    .map((foot) => {
+      const card = foot.closest("[data-ws-card]") ?? foot.parentElement;
+      const rows = card ? [...card.querySelectorAll("[data-ws-row]")].filter((r) => shown(r) && r.compareDocumentPosition(foot) & Node.DOCUMENT_POSITION_FOLLOWING) : [];
+      return rows.length ? round(foot.getBoundingClientRect().top - Math.max(...rows.map((r) => r.getBoundingClientRect().bottom))) : null;
+    })
+    .filter((m) => m !== null);
+  return { window: innerHeight, width: innerWidth, height: document.documentElement.scrollHeight, pad, boxes, folds, words, ...(fills ? { spare } : {}), workspace, scrollers, margins };
 }
 
 /**
@@ -177,8 +202,21 @@ export function oneScreenVerdicts({ page, size, read }) {
     const ok = f.shown === f.total ? !f.button : says;
     fact(`${label}: ${f.shown === f.total ? "every row shown, no Show all" : "the rows not shown are behind a Show all that says how many"}`, ok, { rows: f.total, shown: f.shown, button: f.button, says: f.words ? [all, more] : null });
   }
-  // The room under the sections (Release 19): a reading with the page's padding (the check's reader always has it).
-  if (typeof read.pad === "number" && drawn.length) {
+  // The room under the sections (Release 19): a reading with the page's padding (the check's reader always has it). In the
+  // one-screen workspace a card reaches the frame's foot by design (the profile's pools fill their column), so the room is the
+  // workspace's rule instead (fits() in e2e/workspace.ts): the page does not scroll, every section ends above the page's own
+  // bottom padding, nothing in it scrolls (each a failure), and each paged list ends at least 12px above its footer (under it a
+  // warning, as All Champions' margin; past it a failure). In the flow it is as before.
+  if (read.workspace && typeof read.pad === "number" && drawn.length) {
+    const limit = read.window - read.pad + 0.5;
+    const room = Math.min(...drawn.map((b) => read.window - read.pad - b.bottom));
+    fact("room to spare in the workspace: the page does not scroll, every section ends above the page's own bottom padding, nothing in it scrolls", read.height <= read.window && drawn.every((b) => b.bottom <= limit) && read.scrollers === 0, { window: read.window, page: read.height, room, pad: read.pad, scrollers: read.scrollers });
+    const margins = read.margins ?? [];
+    if (margins.length) {
+      const least = Math.min(...margins);
+      out.push({ name: `${size}: room to spare in the workspace: each paged list ends at least ${WORKSPACE_MARGIN}px above its footer`, status: least >= WORKSPACE_MARGIN ? "PASS" : least >= 0 ? "WARN" : "FAIL", detail: { margins, min: WORKSPACE_MARGIN } });
+    }
+  } else if (typeof read.pad === "number" && drawn.length) {
     const room = Math.min(...drawn.map((b) => read.window - read.pad - b.bottom));
     out.push({ name: `${size}: room to spare: every section ends at least ${ROOM_MIN}px above the page's own bottom padding`, status: room >= ROOM_MIN ? "PASS" : "WARN", detail: { room, min: ROOM_MIN, pad: read.pad } });
   }

@@ -1138,7 +1138,11 @@ personal data. No query's cost changes: the server already slices a list it hold
     empty state, filtered to a day with nothing recorded, until a lane pages it (tracked).
 - **The Production check** loads no new page (production's CPU is rationed). Where it already loads a
   page at a desktop width, it may add the generic fact "a page carrying `data-workspace` does not
-  scroll, and nothing in main scrolls". Admin pages and the folded sidebar are CI's only.
+  scroll, and nothing in main scrolls". Admin pages and the folded sidebar are CI's only. It does on
+  Match History and Team Matches (lane C), and on a profile's Overview and Leaderboards, where the one
+  screen facts' room to spare follows the workspace's rule in the workspace (the page fits and nothing
+  scrolls, each paged list 12px above its footer; the flow's 12px under the sections elsewhere:
+  docs/LIVE_VALIDATION.md).
 
 ### The pages
 

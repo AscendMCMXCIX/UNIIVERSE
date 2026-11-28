@@ -85,6 +85,30 @@ describe("one screen", () => {
     expect(oneScreenVerdicts({ page: "profile", size: "1440 × 900", read: PROFILE_1440 }).some((v) => v.name.includes("room to spare"))).toBe(false);
   });
 
+  it("in the one-screen workspace, room to spare is the workspace's rule: the page fits and nothing scrolls, each paged list 12px above its footer (28 Nov 2026)", () => {
+    // Batch 3's tracked item: the one-screen Overview's pools card reaches the frame's foot by design, so the flow's 12px under
+    // the sections warned with room 0 at 1440 × 900, 1920 × 950 and 1920 × 1080 (the demo as the local check read it).
+    const ws: OneScreenRead = { ...PROFILE_1440, pad: 28, workspace: true, scrollers: 0, margins: [14], boxes: [box("season-figures", 140, 404), box("ranked-progress", 140, 470), box("recent-form", 486, 760), box("champion-pools", 420, 872)] };
+    const fitted = oneScreenVerdicts({ page: "profile", size: "1440 × 900", read: ws });
+    expect(fitted.filter((v) => v.name.includes("room to spare")).map((v) => [v.name, v.status])).toEqual([
+      ["1440 × 900: room to spare in the workspace: the page does not scroll, every section ends above the page's own bottom padding, nothing in it scrolls", "PASS"],
+      ["1440 × 900: room to spare in the workspace: each paged list ends at least 12px above its footer", "PASS"],
+    ]);
+    expect(statuses(fitted)).not.toContain("WARN");
+    // The flow's reading of the same page (no data-workspace) keeps the flow's rule: room 0 is a warning there, as ever.
+    expect(oneScreenVerdicts({ page: "profile", size: "1440 × 900", read: { ...ws, workspace: false } }).find((v) => v.name.includes("room to spare"))).toMatchObject({ status: "WARN", detail: { room: 0, min: ROOM_MIN } });
+    // The workspace's rule is never weaker: each part of it fails on its own.
+    const failsWith = (read: Partial<OneScreenRead>) => oneScreenVerdicts({ page: "profile", size: "1440 × 900", read: { ...ws, ...read } }).find((v) => v.name.includes("the page does not scroll"))!.status;
+    expect(failsWith({ height: 901 })).toBe("FAIL");
+    expect(failsWith({ scrollers: 1 })).toBe("FAIL");
+    expect(failsWith({ boxes: [box("season-figures", 140, 404), box("champion-pools", 420, 873)] })).toBe("FAIL");
+    const margin = (margins: number[]) => oneScreenVerdicts({ page: "profile", size: "1440 × 900", read: { ...ws, margins } }).find((v) => v.name.includes("above its footer"))?.status;
+    expect(margin([14, 11])).toBe("WARN");
+    expect(margin([-2])).toBe("FAIL");
+    // No paged list's footer drawn (Leaderboards where every row fits): no margin to judge.
+    expect(margin([])).toBeUndefined();
+  });
+
   it("fails a board below the window, or a page without one it promises", () => {
     const below = { ...LEADERBOARDS_1440, height: 1051, boxes: [box("form-board", 124, 659), box("records-multikills", 124, 659), box("records-book", 675, 931), box("records-milestones", 675, 931)] };
     const [fact] = oneScreenVerdicts({ page: "leaderboards", size: "1440 × 900", read: below });
