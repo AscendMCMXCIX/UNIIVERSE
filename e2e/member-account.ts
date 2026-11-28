@@ -62,16 +62,30 @@ export async function setBaseAccess(admin: Page, username: string, level: string
   await expect(person.getByTestId("access-summary")).toContainText(level);
 }
 
-/** A paged list's test ids (usePagedRows' `testId` and `region`): its pager's Previous and Next, and its region. */
+/** A paged list's test ids (usePagedRows' `testId` and `region`): its pager's Previous and Next, its region, and its section (WorkspaceSection's). */
 interface PagedListIds {
   prev: string;
   next: string;
   region: string;
+  section: string;
 }
 /** Users & Permissions → Accounts. */
-const ACCOUNTS: PagedListIds = { prev: "people-prev", next: "people-next", region: "list" };
+const ACCOUNTS: PagedListIds = { prev: "people-prev", next: "people-next", region: "list", section: "players-admin" };
 /** The Players roster. */
-const ROSTER: PagedListIds = { prev: "players-prev", next: "players-next", region: "players" };
+const ROSTER: PagedListIds = { prev: "players-prev", next: "players-next", region: "players", section: "players-section" };
+
+/**
+ * A paged list (the page open) once it has measured its pages, where it is paged. The workspace's gate is the CSS's from the
+ * first paint (the section a flex column), but the server's first paint, until the page has hydrated and the list has measured,
+ * draws its rows in the flow's place, those past the first paint's tier hidden, with no pager (wsTierClass): a row read then is
+ * neither drawn nor on a page yet, and nothing can be turned to it. Once the region carries its figures (data-pages), the
+ * pages are the list's. Where it is not paged (phones, tablets, a short window) every row is drawn already: nothing to wait for.
+ */
+async function measured(page: Page, list: PagedListIds) {
+  const section = page.getByTestId(list.section);
+  await expect(section).toBeVisible();
+  if ((await section.evaluate((s) => getComputedStyle(s).display)) === "flex") await expect(page.locator(`[data-ws-region=${list.region}]`)).toHaveAttribute("data-pages", /^\d+$/);
+}
 
 /** Presses a pager's button and waits for the list to show the page it turned to. */
 async function turn(page: Page, button: Locator, list: PagedListIds) {
@@ -81,8 +95,12 @@ async function turn(page: Page, button: Locator, list: PagedListIds) {
   await expect(region).not.toHaveAttribute("data-page", at ?? "");
 }
 
-/** A paged list (a desktop window; Accounts' unless `list` names another): its Next page until `row` is drawn or the last page is shown; nothing where it is not paged. */
+/**
+ * A paged list (a desktop window; Accounts' unless `list` names another), once it has measured its pages (measured): its Next
+ * page until `row` is drawn or the last page is shown; nothing where it is not paged.
+ */
 export async function turnUntilDrawn(page: Page, row: Locator, list: PagedListIds = ACCOUNTS) {
+  await measured(page, list);
   const next = page.getByTestId(list.next);
   for (let n = 0; n < 30; n++) {
     if (await row.isVisible()) return;
@@ -99,11 +117,7 @@ export async function turnUntilDrawn(page: Page, row: Locator, list: PagedListId
  * it is not paged (phones, tablets, a short window) every row is drawn already.
  */
 export async function onRoster(page: Page, row: Locator): Promise<Locator> {
-  const section = page.getByTestId("players-section");
-  await expect(section).toBeVisible();
-  // The workspace's gate is the CSS's from the first paint (the section a flex column); the server's first paint draws a
-  // few rows in their place until the roster has measured its pages (its region's figures).
-  if ((await section.evaluate((s) => getComputedStyle(s).display)) === "flex") await expect(page.locator(`[data-ws-region=${ROSTER.region}]`)).toHaveAttribute("data-pages", /^\d+$/);
+  await measured(page, ROSTER);
   const prev = page.getByTestId(ROSTER.prev);
   await expect(async () => {
     if (await row.isVisible()) return;

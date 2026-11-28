@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "./test";
-import { createMember, openDanger, openPerson } from "./member-account";
+import { createMember, openDanger, openPerson, turnUntilDrawn } from "./member-account";
 import { FLOOR, cfg, expectEveryRecord, fits, openAt, region, resizeTo, settled, walkBack, walkPages, withWideText, type Size } from "./workspace";
 
 /*
@@ -226,6 +226,38 @@ test("Accounts: a person view stepped with ‹ › to someone on another page gi
   await expect(view).toBeHidden();
   // Until 28 Nov 2026 the focus fell to the page's body (the opener, a row on page 1, had been drawn away).
   await expect(page.locator(`[data-testid=people-list] button[data-person="${key}"]`)).toBeFocused();
+});
+
+test("Accounts: a row past the first page is turned to and opened however late the page hydrates (the specs' helpers wait for the list's pages)", async ({ page, baseURL }) => {
+  test.setTimeout(90_000);
+  // CI run 46169543504 (shard 3): erasure.spec read the administrator's own row on the server's first paint, where the rows
+  // past the first paint's tier are hidden and there is no pager yet. turnUntilDrawn found the row hidden and no Next, and
+  // turned nothing; a moment later the list measured its pages, and the row, on page 3 of 4 with the accounts earlier specs
+  // had made, was never drawn. Here the page's scripts arrive late, so the first paint stays a while, at the floor, where the
+  // demo's own accounts already put that row past page 1.
+  await page.setViewportSize({ width: FLOOR[0], height: FLOOR[1] });
+  await page.context().addCookies([
+    { name: "uniiverse_sidebar", value: "expanded", url: baseURL! },
+    { name: "uniiverse_view", value: "admin", url: baseURL! },
+  ]);
+  await page.route("**/_next/static/chunks/**", async (route) => {
+    await new Promise((r) => setTimeout(r, 1_200));
+    await route.continue();
+  });
+  await page.goto("/admin/people", { waitUntil: "domcontentloaded" });
+  const own = page.getByTestId("admin-user-row").filter({ hasText: "(you)" });
+  await turnUntilDrawn(page, own);
+  await expect(own).toBeVisible();
+  expect(Number(await page.locator("[data-ws-region=list]").getAttribute("data-page")), "the row is past the first page").toBeGreaterThan(1);
+  await page.unrouteAll({ behavior: "ignoreErrors" });
+  // openPerson too, from a fresh first paint.
+  await page.route("**/_next/static/chunks/**", async (route) => {
+    await new Promise((r) => setTimeout(r, 1_200));
+    await route.continue();
+  });
+  await page.goto("/admin/people", { waitUntil: "domcontentloaded" });
+  await expect(await openPerson(page, "(you)", "admin-user-row")).toBeVisible();
+  await page.unrouteAll({ behavior: "ignoreErrors" });
 });
 
 test("Accounts and Access levels outside the gate are the stack they always were", async ({ page }) => {
