@@ -305,6 +305,7 @@ test("a long name on a card's teams shows whole in the workspace, on a second li
   // An opponent with a rank: the name a Riot name's longest.
   const slot = card.locator("[data-testid=team-slot]:not([data-you]):not([data-member]):has([data-testid=slot-rank])").first();
   const name = slot.getByTestId("team-slot-name");
+  const slotBefore = (await slot.boundingBox())!.height;
   const LONG = "WanderingKnightX";
   await name.evaluate((el, long) => {
     const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
@@ -341,7 +342,14 @@ test("a long name on a card's teams shows whole in the workspace, on a second li
   expect(Math.abs(ws.rankTop - ws.top), "the rank level with its first line").toBeLessThanOrEqual(2);
   expect(ws.rankLeft, "the rank after it").toBeGreaterThanOrEqual(ws.right - 0.5);
   expect(ws.size, "at the 12px floor").toBeGreaterThanOrEqual(12 - 0.01);
-  expect((await card.boundingBox())!.height, "the card grows by its line").toBeGreaterThan(before + 8);
+  // The card makes room for the line: the slot takes its second line, the card holds it whole, and the card never shrinks. (Not
+  // "the card grows by a line": on CI's shared server another name in the same row may already take two lines, a row that
+  // already had the room; 28 Nov 2026, PR #356.)
+  const slotAfter = (await slot.boundingBox())!;
+  const cardAfter = (await card.boundingBox())!;
+  expect(slotAfter.height, "the slot takes its second line").toBeGreaterThan(slotBefore + 8);
+  expect(slotAfter.y + slotAfter.height, "the card holds the slot's second line").toBeLessThanOrEqual(cardAfter.y + cardAfter.height + 0.5);
+  expect(cardAfter.height, "the card never shrinks").toBeGreaterThanOrEqual(before - 0.5);
   // The list still fits, its cards a page counted again for the taller card, every truncated text whole.
   await fits(page, "1366x768 expanded: a long name on a card", { workspace: true, pager: "match-pages", cards: "[data-testid=match-list]", rows: "[data-testid=match-item]" });
   // The flow (just under the gate): the card's five fixed lines, the name on one, as it was.
