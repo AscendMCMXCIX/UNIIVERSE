@@ -171,8 +171,13 @@ const GROUPS: Group[] = [
     name: "Champion Intel",
     // At haste 0: a narrow row at a haste above 0 keeps only the line at that haste (the base moves into the opened row), so the base is compared where both show it.
     path: () => "/lookup?champion=Darius",
-    open: async (page) => {
+    open: async (page, isPhone) => {
       await expect(page.getByTestId("lookup-ability").first()).toBeVisible({ timeout: 15_000 });
+      // The board hydrated, and on a desktop window the workspace has its section: until then the server's rows are replaced
+      // by the workspace's, and a style read from a row replaced under it comes back empty (CI on PR #356, 28 Nov 2026).
+      const view = page.locator("[data-testid=lookup-view][data-ready=true]");
+      await expect(view).toBeVisible({ timeout: 15_000 });
+      if (!isPhone) await expect(view).toHaveAttribute("data-section", /.+/);
     },
     parts: [
       { name: "Champion Intel: the champion's name", selector: "[data-testid=lookup-name]" },
