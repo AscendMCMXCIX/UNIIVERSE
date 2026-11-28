@@ -1,12 +1,14 @@
 "use client";
 
 import * as React from "react";
-import { Search, X } from "lucide-react";
+import { Check, Search, X } from "lucide-react";
 import type { ChampionChoice } from "@/domain/champion-lookup/types";
 import { ChampionGrid } from "@/components/champions/champion-grid";
 import type { PickerChampion } from "@/components/champions/types";
 import { ChampionPortrait } from "@/components/champion-portrait";
 import { AfterOpen, DetailModal, useModalClose } from "@/components/ui/detail-modal";
+import { PagedFooter, rangeText, rangeWords, useFocusOnceDrawn, usePagedRows } from "@/components/ui/paged-list";
+import { rootPx, useWorkspace } from "@/components/ui/posture";
 import { cn } from "@/lib/cn";
 import { searchChampions } from "./search";
 
@@ -20,6 +22,14 @@ import { searchChampions } from "./search";
   roster, every name whole under its portrait. Enter takes the first match; ArrowDown goes into the grid, whose arrows move between
   portraits; Escape clears what was typed before it closes the window. A task dialog: no history
   entry of its own (DESIGN_SYSTEM.md §7).
+
+  In the one-screen workspace (a desktop window: docs/CHAMPION_INTEL.md, "One screen on a desktop")
+  the window is wide and of a fixed height (DetailModal "wide"), and its grid shows pages of the
+  complete rows of portraits that fit under the search and the Recent row (usePagedRows, the
+  cumulative measure: a name on two lines makes a taller row), the pager in its footer: nothing
+  scrolls inside it. The arrows cross pages (the focus follows to the portrait on the next page),
+  PageUp and PageDown turn a page, Home and End go to the first and the last champion, and a search
+  shows its first page. Outside the workspace the window is as it always was.
 */
 
 const portraitOf = (c: ChampionChoice): PickerChampion => ({ id: c.id, name: c.name, portraitUrl: c.portrait });
@@ -66,7 +76,157 @@ function GridSkeleton() {
   );
 }
 
-function PickerBody({ champions, selected, recent, inputRef, onPick }: { champions: readonly ChampionChoice[]; selected: string | null; recent: readonly ChampionChoice[]; inputRef: React.RefObject<HTMLInputElement | null>; onPick: (id: string) => void }) {
+/** A grid's gap (gap-1) and a column's least width (6rem: ChampionGrid's wholeNames), in rem. */
+const GRID_GAP_REM = 0.25;
+const COLUMN_REM = 6;
+
+/** The columns the portraits' grid draws at a width (auto-fill of 6rem columns 0.25rem apart): ChampionGrid's own count, as a number. */
+export function portraitColumns(widthPx: number, root: number): number {
+  return Math.max(1, Math.floor((widthPx + GRID_GAP_REM * root) / ((COLUMN_REM + GRID_GAP_REM) * root)));
+}
+
+/** The width of an element, followed as it resizes (0 until measured). */
+function useWidth(ref: React.RefObject<HTMLElement | null>): number {
+  const [width, setWidth] = React.useState(0);
+  React.useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const read = () => setWidth(el.clientWidth);
+    read();
+    const observer = typeof ResizeObserver === "function" ? new ResizeObserver(read) : null;
+    observer?.observe(el);
+    return () => observer?.disconnect();
+  }, [ref]);
+  return width;
+}
+
+/** A portrait's button, as ChampionGrid draws it with every name whole (wholeNames). */
+function PortraitButton({ champion, selected, onPick, onKeyDown }: { champion: PickerChampion; selected: boolean; onPick: (id: string) => void; onKeyDown: (e: React.KeyboardEvent<HTMLButtonElement>) => void }) {
+  return (
+    <button
+      type="button"
+      aria-pressed={selected}
+      onClick={() => onPick(champion.id)}
+      onKeyDown={onKeyDown}
+      title={champion.name}
+      className={cn("group relative flex flex-col items-center gap-1 rounded-lg p-1.5 text-center transition-colors hover:bg-surface-2 focus-visible:outline-2 focus-visible:outline-accent", selected && "bg-accent/10")}
+      data-champion={champion.id}
+      data-row-key={champion.id}
+    >
+      <span className="relative" aria-hidden>
+        <ChampionPortrait champion={champion} size="lg" className={cn("transition-shadow", selected && "ring-2 ring-accent")} />
+        {selected ? (
+          <span className="pop-in absolute -right-1 -top-1 grid h-5 w-5 place-items-center rounded-full bg-accent text-bg shadow" aria-hidden>
+            <Check className="h-3.5 w-3.5" strokeWidth={3} />
+          </span>
+        ) : null}
+      </span>
+      <span className="w-full break-words text-xs leading-tight text-fg">{champion.name}</span>
+    </button>
+  );
+}
+
+const CHAMPION_WORDS = { one: "champion", many: "champions" } as const;
+const rowKey = (row: { key: string }) => row.key;
+
+/**
+ * The workspace's grid of portraits: rows of as many columns as the window's width draws, pages of the
+ * rows that fit (the window's height is fixed, so the measure is never circular), the range and the
+ * pager in its footer, the arrows across pages.
+ */
+function PagedPortraits({ list, selected, onPick, onExitTop, query }: { list: readonly PickerChampion[]; selected: string | null; onPick: (id: string) => void; onExitTop: () => void; query: string }) {
+  const cardRef = React.useRef<HTMLDivElement | null>(null);
+  const listRef = React.useRef<HTMLDivElement | null>(null);
+  const footRef = React.useRef<HTMLDivElement | null>(null);
+  const width = useWidth(listRef);
+  const columns = width > 0 ? portraitColumns(width, rootPx()) : 1;
+  const rows = React.useMemo(() => {
+    const out: Array<{ key: string; champions: PickerChampion[]; first: number }> = [];
+    for (let i = 0; i < list.length; i += columns) out.push({ key: `r${i / columns}`, champions: list.slice(i, i + columns), first: i });
+    return out;
+  }, [list, columns]);
+  const selectedIndex = selected ? list.findIndex((c) => c.id === selected) : -1;
+  const paged = usePagedRows({
+    rows,
+    keyOf: rowKey,
+    words: CHAMPION_WORDS,
+    testId: "lookup-picker",
+    label: "Champion pages",
+    region: "champions",
+    probeRem: 6.5,
+    mode: "cumulative",
+    active: width > 0,
+    cardRef,
+    listRef,
+    footRef,
+    selected: selectedIndex >= 0 ? `r${Math.floor(selectedIndex / columns)}` : null,
+    search: query,
+    measureKey: [columns],
+  });
+  const perPage = (paged.perPage ?? rows.length) * columns;
+  const from = paged.offset * columns;
+  const shown = paged.paged ? list.slice(from, from + perPage) : list;
+  const range = paged.paged && list.length ? { from: from + 1, to: from + shown.length } : null;
+  const focusOnce = useFocusOnceDrawn(listRef, paged.paged);
+  const pageOfChampion = (i: number) => Math.floor(Math.floor(i / columns) / Math.max(1, paged.perPage ?? 1)) + 1;
+  const goTo = (i: number) => {
+    const to = Math.max(0, Math.min(list.length - 1, i));
+    focusOnce(list[to]!.id);
+    const p = pageOfChampion(to);
+    if (p !== paged.page) paged.turn(p);
+  };
+  const onKey = (at: number) => (e: React.KeyboardEvent<HTMLButtonElement>) => {
+    if (e.altKey || e.ctrlKey || e.metaKey) return;
+    const rowsPer = Math.max(1, paged.perPage ?? 1);
+    const to =
+      e.key === "ArrowRight" ? at + 1
+      : e.key === "ArrowLeft" ? at - 1
+      : e.key === "ArrowDown" ? at + columns
+      : e.key === "ArrowUp" ? at - columns
+      : e.key === "Home" ? 0
+      : e.key === "End" ? list.length - 1
+      : e.key === "PageDown" ? (paged.page < paged.pages ? paged.page * rowsPer * columns : null)
+      : e.key === "PageUp" ? (paged.page > 1 ? (paged.page - 2) * rowsPer * columns : null)
+      : undefined;
+    if (to === undefined) return;
+    e.preventDefault();
+    if (to === null) return;
+    // Up or left from the first row goes back to the window's search.
+    if (to < 0) return onExitTop();
+    if (to >= list.length) {
+      // Down from a last row that is not full: the last champion.
+      if (e.key === "ArrowDown" && Math.floor(at / columns) < Math.floor((list.length - 1) / columns)) goTo(list.length - 1);
+      return;
+    }
+    goTo(to);
+  };
+  // The region's figures in champions (a page's champions, the total), so its pages read as the list's.
+  const regionProps = paged.paged ? { "data-ws-region": "champions", "data-per": perPage, "data-page": paged.page, "data-pages": paged.pages, "data-total": list.length } : {};
+  const pager = {
+    ...paged.pagerProps,
+    range: rangeText(CHAMPION_WORDS, range, paged.pages, list.length),
+    widest: `${list.length}–${list.length} of ${list.length}`,
+    live: paged.live && range ? rangeWords(CHAMPION_WORDS, range.from, range.to, list.length) : "",
+  };
+  return (
+    <div ref={cardRef} className="flex min-h-0 flex-1 flex-col" data-ws-card="" data-testid="lookup-picker-grid" data-columns={columns} {...regionProps}>
+      <div ref={listRef} className="flex flex-col" aria-describedby={paged.paged ? pager.rangeId : undefined}>
+        {paged.paged
+          ? Array.from({ length: Math.ceil(shown.length / columns) }, (_, r) => (
+              <div key={r} className="grid gap-1 pb-1" style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }} data-ws-row="">
+                {shown.slice(r * columns, r * columns + columns).map((c, j) => (
+                  <PortraitButton key={c.id} champion={c} selected={c.id === selected} onPick={onPick} onKeyDown={onKey(from + r * columns + j)} />
+                ))}
+              </div>
+            ))
+          : null}
+      </div>
+      <PagedFooter footRef={footRef} pager={pager} testId="lookup-picker-foot" className="-mx-4 -mb-4 mt-auto sm:-mx-6 sm:-mb-5" />
+    </div>
+  );
+}
+
+function PickerBody({ champions, selected, recent, inputRef, onPick, paged = false }: { champions: readonly ChampionChoice[]; selected: string | null; recent: readonly ChampionChoice[]; inputRef: React.RefObject<HTMLInputElement | null>; onPick: (id: string) => void; /** The workspace's pages (PagedPortraits) in place of the grid that grows the window. */ paged?: boolean }) {
   const close = useModalClose();
   const [query, setQuery] = React.useState("");
   const gridRef = React.useRef<HTMLDivElement>(null);
@@ -79,19 +239,24 @@ function PickerBody({ champions, selected, recent, inputRef, onPick }: { champio
     onPick(id);
     close();
   };
-  const grid = (list: PickerChampion[]) => (
+  const grid = (list: PickerChampion[]) =>
+    paged ? (
+      <div ref={gridRef} className="flex min-h-0 flex-1 flex-col">
+        <PagedPortraits list={list} selected={selected} onPick={pick} onExitTop={() => inputRef.current?.focus()} query={query} />
+      </div>
+    ) : (
     <div ref={gridRef}>
       {/* ArrowUp (or ArrowLeft) from the first portraits goes back to the search, which is this window's, not the grid's. */}
       <ChampionGrid champions={list} toolbar={false} maxHeight="auto" selectedIds={selectedIds} onPick={pick} onExitTop={() => inputRef.current?.focus()} testId="lookup-picker-grid" wholeNames />
     </div>
-  );
+    );
   return (
-    <div className="space-y-4">
+    <div className={paged ? "flex min-h-0 flex-1 flex-col gap-4" : "space-y-4"}>
       {/* The search stays at the top of the window while the roster scrolls under it (not in a short
           window, which scrolls as one under its own pinned title); its band covers the window
           body's top padding too, so no strip of portraits shows above it. Its clear button is 44px,
           gives the focus back to the field, and Escape clears what was typed before it closes. */}
-      <div className="sticky -top-4 z-10 -mx-4 -mt-4 border-t border-transparent bg-bg-elevated bg-clip-padding px-4 pb-1 pt-5 sm:-top-5 sm:-mx-6 sm:-mt-5 sm:px-6 sm:pt-6 short:static" data-testid="lookup-picker-band">
+      <div className={paged ? "relative" : "sticky -top-4 z-10 -mx-4 -mt-4 border-t border-transparent bg-bg-elevated bg-clip-padding px-4 pb-1 pt-5 sm:-top-5 sm:-mx-6 sm:-mt-5 sm:px-6 sm:pt-6 short:static"} data-testid="lookup-picker-band">
         <div className="relative">
           <label className="block">
             <span className="sr-only">Search for a champion by name</span>
@@ -149,15 +314,17 @@ function PickerBody({ champions, selected, recent, inputRef, onPick }: { champio
       <p className={typed ? "text-sm text-fg-muted" : "sr-only"} aria-live="polite" data-testid="lookup-picker-count">
         {typed ? (results.length ? `${results.length} ${results.length === 1 ? "champion" : "champions"} found` : `No champion matches “${query.trim()}”.`) : ""}
       </p>
+      {/* In the workspace a column the grid's pages fill to the window's foot (AfterOpen's own wrapper made one too). */}
+      <div className={paged ? "flex min-h-0 flex-1 flex-col [&>div]:flex [&>div]:min-h-0 [&>div]:flex-1 [&>div]:flex-col" : "contents"}>
       <AfterOpen fallback={<GridSkeleton />}>
         {typed ? (
-          <section aria-label="Search results" className="space-y-2">
+          <section aria-label="Search results" className={paged ? "flex min-h-0 flex-1 flex-col" : "space-y-2"}>
             {results.length ? grid(found) : null}
           </section>
         ) : (
-          <div className="space-y-5">
+          <div className={paged ? "flex min-h-0 flex-1 flex-col gap-5" : "space-y-5"}>
             <RecentRow choices={recent} selected={selected} onPick={pick} />
-            <section aria-label="All champions" className="space-y-2">
+            <section aria-label="All champions" className={paged ? "flex min-h-0 flex-1 flex-col gap-2" : "space-y-2"}>
               <h3 className="text-sm font-semibold text-fg" data-testid="lookup-picker-all-title">
                 All champions <span className="font-normal text-fg-muted">· {all.length}</span>
               </h3>
@@ -166,6 +333,7 @@ function PickerBody({ champions, selected, recent, inputRef, onPick }: { champio
           </div>
         )}
       </AfterOpen>
+      </div>
     </div>
   );
 }
@@ -173,11 +341,14 @@ function PickerBody({ champions, selected, recent, inputRef, onPick }: { champio
 /** The window of every champion, for Champion Intel: a champion's name (to change it), Compare, and All champions where none is chosen. */
 export function ChampionPickerWindow({ champions, selected, recent, onPick, onClose, title = "All champions" }: { champions: readonly ChampionChoice[]; selected: string | null; recent: readonly ChampionChoice[]; onPick: (id: string) => void; onClose: () => void; title?: string }) {
   const inputRef = React.useRef<HTMLInputElement>(null);
+  // The workspace's window: wide and of a fixed height, its grid in pages (known once the page runs: the window opens from a click).
+  const paged = useWorkspace() === true;
   return (
     <DetailModal
       open
       onClose={onClose}
-      size="standard"
+      size={paged ? "wide" : "standard"}
+      bodyClassName={paged ? "flex flex-col" : undefined}
       title={title}
       description="Choose a champion."
       testId="lookup-picker"
@@ -189,7 +360,7 @@ export function ChampionPickerWindow({ champions, selected, recent, onPick, onCl
         if (window.matchMedia("(pointer: fine)").matches) inputRef.current?.focus({ preventScroll: true });
       }}
     >
-      <PickerBody champions={champions} selected={selected} recent={recent} inputRef={inputRef} onPick={onPick} />
+      <PickerBody champions={champions} selected={selected} recent={recent} inputRef={inputRef} onPick={onPick} paged={paged} />
     </DetailModal>
   );
 }
