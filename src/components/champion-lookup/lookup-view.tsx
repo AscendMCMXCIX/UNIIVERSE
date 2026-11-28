@@ -24,7 +24,7 @@ import { AbilityPane, SlotKey } from "./ability-list";
 import type { StatLine } from "./base-stats";
 import { BuildsChoiceProvider } from "./builds-choice";
 import { ChampionPanel, wsHideUnless } from "./champion-panel";
-import { CompareDetail, type CompareShown } from "./compare-detail";
+import { CompareDetail, CompareDetailControls, type CompareShown } from "./compare-detail";
 import { IntelSectionBar, intelSections, sectionParam, useIntelSection, type IntelSection } from "./intel-sections";
 import { ChampionPickerWindow } from "./champion-picker";
 import { ChampionSearch } from "./champion-search";
@@ -396,7 +396,7 @@ export function LookupView({
     // One champion: the row shown again closes the pane (the row is its toggle). Compare: the band opens in the rows' place, the focus with it.
     if (!both && chosen === next) return closeDetail();
     setChosenState({ key: boardKey, shown: next });
-    if (both) focusAfterDetail.current = '[data-testid="lookup-detail"] [data-testid="lookup-detail-choice"][aria-pressed="true"]';
+    if (both) focusAfterDetail.current = '[data-testid="lookup-detail-choice"][aria-pressed="true"]';
   };
   function closeDetail() {
     const was = chosen;
@@ -446,7 +446,7 @@ export function LookupView({
   const pane = paneMode ? { chosen: chosen === "stats" ? null : chosen, onChoose: (slot: Slot) => showDetail(slot), controls: both ? `${uid}-detail` : paneId } : null;
   const hrefFor = (id: IntelSection) => intelHref({ id: first, haste: hastes[0], role: roles[0] }, secondId ? { id: secondId, haste: hastes[1], role: roles[1] } : null, { lane: secondId ? lane : null, queue, source: buildsSource, section: sectionParam(id, sectionIds) });
   const bar = (className?: string) => (
-    <IntelSectionBar ids={sectionIds} current={section} hrefOf={hrefFor} onChoose={chooseSection} className={className} trailing={pagerShown && !detailOpen && (wsSection === null || wsSection === "abilities") ? <Pager {...rowsPaged.pagerProps} /> : null} />
+    <IntelSectionBar ids={sectionIds} current={section} hrefOf={hrefFor} onChoose={chooseSection} className={className} trailing={detailOpen && chosen ? <CompareDetailControls shown={chosen} onShow={showDetail} onClose={closeDetail} /> : pagerShown && (wsSection === null || wsSection === "abilities") ? <Pager {...rowsPaged.pagerProps} /> : null} />
   );
   // Both columns' workspace parts (the first column's rows are the measured ones, its list the one the keys read).
   const columnShared = {
@@ -587,8 +587,6 @@ export function LookupView({
             <CompareDetail
               id={`${uid}-detail`}
               shown={chosen}
-              onShow={showDetail}
-              onClose={closeDetail}
               columns={[
                 { look: one.look, name: one.shown!.name, haste: hastes[0], ranks: ranks[0], statLines: statLines[0], changedSince: statsChanged[0], changedTwin: changedTwins[0] },
                 { look: two.look, name: two.shown!.name, haste: hastes[1], ranks: ranks[1], statLines: statLines[1], changedSince: statsChanged[1], changedTwin: changedTwins[1] },

@@ -159,11 +159,6 @@ function formOf(mode: BoardMode, ranks: number): Form {
 
 type Form = (typeof FORMS)[keyof typeof FORMS];
 
-/** An opened row's indent (its body under the name, past the key and the icon), for what Compare's band draws under a row's figures. */
-export function detailsIndent(mode: BoardMode, ranks: number): string {
-  return formOf(mode, ranks).fold;
-}
-
 /** The rank grid's columns: the label, then one per rank (the column sets --lookup-ranks). */
 const RANK_COLUMNS = "grid-cols-[3rem_repeat(var(--lookup-ranks),3.25rem)]";
 
