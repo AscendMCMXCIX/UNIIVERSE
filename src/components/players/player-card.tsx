@@ -218,6 +218,9 @@ export interface CardSeason extends SeasonFigures {
  * with the game count under it when the two do not fit on one line. Still the same figures, in the
  * same order.
  */
+/** A space round the K/D/A line's slashes: dropped where the three figures stand closest (cards of 14.5 to 17.5rem). */
+const KDA_SPACE = "@min-[14.5rem]/card:@max-[17.5rem]/card:hidden";
+
 export function CardPerformance({ season, support, roleLabel, placeholder = false }: { season: CardSeason | null; support: boolean; roleLabel: string; placeholder?: boolean }) {
   const games = season?.games ?? 0;
   if (!placeholder && games === 0)
@@ -234,7 +237,7 @@ export function CardPerformance({ season, support, roleLabel, placeholder = fals
   const losses = season?.losses ?? null;
   const decided = (wins ?? 0) + (losses ?? 0);
   const per = (n: number | null | undefined) => (n == null ? "–" : n.toFixed(1));
-  const kdaLine = season && season.kills != null && season.deaths != null && season.assists != null ? `${per(season.kills)} / ${per(season.deaths)} / ${per(season.assists)}` : null;
+  const kdaParts = season && season.kills != null && season.deaths != null && season.assists != null ? [per(season.kills), per(season.deaths), per(season.assists)] : null;
   // A figure's label in sentence case, secondary (Release 19, D4: the capitals were 11px and tertiary; label-text is the 12px floor on desktops).
   const label = "label-text block whitespace-nowrap";
   const sub = "block truncate text-2xs tabular-nums text-fg-subtle";
@@ -271,14 +274,26 @@ export function CardPerformance({ season, support, roleLabel, placeholder = fals
               across most desktops; 18rem since the 12px floor and Team's full column from 1920px)
               the three figures stand 4px apart instead of 10px, so the line fits whole there rather
               than ending in "…". */}
+          {/* From 14.5rem to 17.5rem (five across a 1648px window) the three figures also drop the spaces round their
+              slashes: a support's two-figure assists ("2.1 / 4.4 / 14.2") ran 11px past a column the Vision figure's
+              "per game" leaves at 80px, cut to "…" (the one-screen check of every truncation, 28 Nov 2026). */}
           <dd className={cn(sub, narrowHidden)}>
-            {placeholder || !kdaLine ? (
+            {placeholder || !kdaParts ? (
               "\u00a0"
             ) : (
               <>
                 <span className="@max-[14.5rem]/card:sr-only">
                   <span className="sr-only">Average kills / deaths / assists: </span>
-                  {kdaLine}
+                  {kdaParts.map((v, i) => (
+                    <React.Fragment key={i}>
+                      {i ? (
+                        <>
+                          <span className={KDA_SPACE}> </span>/<span className={KDA_SPACE}> </span>
+                        </>
+                      ) : null}
+                      {v}
+                    </React.Fragment>
+                  ))}
                 </span>
                 <span aria-hidden className="hidden @max-[14.5rem]/card:inline">
                   {"\u00a0"}

@@ -25,7 +25,8 @@ type Config = { size: Size; side: Side };
 const EIGHT: readonly Config[] = OWNER_CONFIGS;
 /** The eight and the floor, the sidebar open and folded. */
 const EIGHT_AND_FLOOR: readonly Config[] = [...OWNER_CONFIGS, { size: FLOOR, side: "expanded" }, { size: FLOOR, side: "collapsed" }];
-/** The configurations at these sizes only (a page that does not fit the others yet). */
+/** The configurations at these sizes only (a page that does not fit the others yet). No row needs it since lane D (batch 3); kept for the next page that does. */
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
 const at = (sizes: Size[]): Config[] => EIGHT_AND_FLOOR.filter((c) => sizes.some(([w, h]) => c.size[0] === w && c.size[1] === h));
 
 interface OneScreenRow extends FitsOptions {

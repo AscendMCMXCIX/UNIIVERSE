@@ -229,17 +229,20 @@ function PagedPortraits({ list, selected, onPick, onExitTop, query }: { list: re
     live: paged.live && range ? rangeWords(CHAMPION_WORDS, range.from, range.to, list.length) : "",
   };
   return (
-    <div ref={cardRef} className="flex min-h-0 flex-1 flex-col" data-ws-card="" data-testid="lookup-picker-grid" data-columns={columns} {...regionProps}>
-      <div ref={listRef} className="flex flex-col" aria-describedby={paged.paged ? pager.rangeId : undefined}>
-        {drawn.map((line) => (
-          <div key={line.key} className="grid gap-1 pb-1" style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }} data-ws-line="">
-            {line.champions.map((c, j) => (
-              <PortraitButton key={c.id} champion={c} selected={c.id === selected} onPick={onPick} onKeyDown={onKey(line.first + j)} />
-            ))}
-          </div>
-        ))}
+    // The card reaches the window body's edges (its padding given back to the rows), so its footer, from edge to edge, is inside it.
+    <div ref={cardRef} className="-mx-4 -mb-4 flex min-h-0 flex-1 flex-col sm:-mx-6 sm:-mb-5" data-ws-card="" data-testid="lookup-picker-grid" data-columns={columns} {...regionProps}>
+      <div className="px-4 sm:px-6">
+        <div ref={listRef} className="flex flex-col" aria-describedby={paged.paged ? pager.rangeId : undefined}>
+          {drawn.map((line) => (
+            <div key={line.key} className="grid gap-1 pb-1" style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }} data-ws-line="">
+              {line.champions.map((c, j) => (
+                <PortraitButton key={c.id} champion={c} selected={c.id === selected} onPick={onPick} onKeyDown={onKey(line.first + j)} />
+              ))}
+            </div>
+          ))}
+        </div>
       </div>
-      <PagedFooter footRef={footRef} pager={pager} testId="lookup-picker-foot" className="-mx-4 -mb-4 mt-auto sm:-mx-6 sm:-mb-5" />
+      <PagedFooter footRef={footRef} pager={pager} testId="lookup-picker-foot" className="mt-auto" />
     </div>
   );
 }
