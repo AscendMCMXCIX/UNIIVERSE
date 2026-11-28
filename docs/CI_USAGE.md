@@ -275,3 +275,20 @@ At the owner's request, sessions no longer run the whole browser suite locally b
 
 - The repository is public, so these runs bill no Actions minutes. What still counts is wall-clock time and the cancelled runs a stream of small pushes causes. So pushes to a ready PR stay batched (CLAUDE.md §3).
 - A pull request can be marked ready as soon as its first batch passes its targeted checks, so CI runs while the work goes on.
+
+## 28 Nov 2026: the shards balanced by leaving desktop-only specs out of phone and tablet
+
+The one-screen work's batch 3 (PR #356) took the shard with the desktop project's later specs past its 45-minute limit: it was cancelled at 45 minutes, while another shard finished in 10.
+
+**The cause:** Playwright splits the suite into shards by the number of tests, not their time. A test that skips at once counts as much as one that runs for a minute. Forty spec files run on the desktop project only, and every one of their tests skipped on the phone and tablet projects: 280 placeholders each. So the shards that held the phone and tablet projects finished early, and the desktop specs crowded the last.
+
+**The change:** the phone and tablet projects leave those files out (`e2e/desktop-only.ts`, read by `playwright.config.ts`). No check is removed, because those tests never ran on a phone or a tablet. `src/app/e2e-projects.test.ts` fails if a listed file is gone or no longer says it is for the desktop. A spec that gains a phone or tablet test must come out of the list.
+
+**The effect,** estimated from the run's own test times (first attempts, test minutes per shard, about 1.5 minutes of setup on top):
+
+| | shard 1 | shard 2 | shard 3 | shard 4 |
+|---|---|---|---|---|
+| Before | 21 | 9 | 33 | 41 |
+| After | 23 | 10 | 38 | 33 |
+
+The slowest shard now has about 6 minutes to spare. The shards are still uneven, because the phone and tablet specs are fast per test. Balancing by time would need either `PWTEST_SHARD_WEIGHTS` on the shard step or a fifth shard. Both are workflow changes, so they are the owner's decision (CLAUDE.md §6).
