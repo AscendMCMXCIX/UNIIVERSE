@@ -163,6 +163,11 @@ export const measureWorkspace = (page: Page, o: { cards?: string; rows?: string;
       const s = getComputedStyle(el);
       return { x: /(hidden|clip)/.test(s.overflowX), y: /(hidden|clip)/.test(s.overflowY) };
     };
+    // A fixed layer under `el` (a docked Peek inside the page's frame) is not clipped by el's overflow: its box is the window's.
+    const escapes = (d: Element, el: Element) => {
+      for (let at: Element | null = d; at && at !== el; at = at.parentElement) if (getComputedStyle(at).position === "fixed") return true;
+      return false;
+    };
     // Clipped: an element that hides or clips its overflow, with something a reader needs past its box (a deliberate truncation aside).
     const clipped = all.filter((el) => {
       if (!shown(el) || srOnly(el) || el.tagName === "IMG" || el.classList.contains("truncate")) return false;
@@ -170,7 +175,7 @@ export const measureWorkspace = (page: Page, o: { cards?: string; rows?: string;
       if (!((c.x && el.scrollWidth > el.clientWidth + 1) || (c.y && el.scrollHeight > el.clientHeight + 1))) return false;
       const box = el.getBoundingClientRect();
       return [...el.querySelectorAll("*")].some((d) => {
-        if (!shown(d) || !meaningful(d)) return false;
+        if (!shown(d) || !meaningful(d) || escapes(d, el)) return false;
         const r = d.getBoundingClientRect();
         return (c.x && (r.left < box.left - 1 || r.right > box.right + 1)) || (c.y && (r.top < box.top - 1 || r.bottom > box.bottom + 1));
       });

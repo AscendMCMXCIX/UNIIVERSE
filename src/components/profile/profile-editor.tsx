@@ -790,6 +790,7 @@ export function ProfileEditor({
     keyOf: championKey,
     words: CHAMPION_WORDS,
     testId: "pool",
+    region: "pool",
     probeRem: 2.5,
     active: !!wsOpen,
     cardRef,

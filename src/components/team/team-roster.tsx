@@ -763,7 +763,7 @@ function PeekPool({ slot, championsById, canEdit, editHref }: { slot: RosterSlot
   const p = slot.player!;
   const support = slot.role === "SUPPORT";
   const fitted = usePeekFitted();
-  const list = usePagedRows({ rows: slot.champions, keyOf: peekPoolKey, words: PEEK_POOL_WORDS, testId: "peek-pool", probeRem: 4.25, active: fitted, reset: p.id });
+  const list = usePagedRows({ rows: slot.champions, keyOf: peekPoolKey, words: PEEK_POOL_WORDS, testId: "peek-pool", region: "peek-pool", probeRem: 4.25, active: fitted, reset: p.id });
   return (
       <section aria-labelledby="detail-pool" className={cn("space-y-2.5", fitted && "flex min-h-0 flex-1 flex-col")} style={cardColourVars(p.look)}>
         {/* Wraps where the row is short of room (320px at 200% text): "Edit on profile" ran off the screen. */}
@@ -787,7 +787,7 @@ function PeekPool({ slot, championsById, canEdit, editHref }: { slot: RosterSlot
             {p.statsVisible ? <PoolColumnNames support={support} /> : null}
             <ol ref={list.listRef as React.Ref<HTMLOListElement>} className="divide-y divide-border/60" data-testid="pool-list" aria-label={`${slot.roleLabel} champion pool, in order of preference`} onKeyDown={list.onListKeyDown} {...list.listProps}>
               {list.shown.map((c) => (
-                <PoolChampionTile key={c.championId} index={list.offset + list.shown.indexOf(c)} champion={lookup(championsById, c.championId)} row={c} support={support} withStats={p.statsVisible} itemProps={fitted ? list.rowProps(c) : undefined} />
+                <PoolChampionTile key={c.championId} index={list.offset + list.shown.indexOf(c)} champion={lookup(championsById, c.championId)} row={c} support={support} withStats={p.statsVisible} itemProps={fitted ? list.rowProps(c) : undefined} whole={fitted} />
               ))}
             </ol>
             {/* The pages in the fitted Peek (its own footer: the panel is outside the page's workspace section, where WorkspaceFoot is drawn). */}

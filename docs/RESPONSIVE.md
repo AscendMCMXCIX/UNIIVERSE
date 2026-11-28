@@ -866,6 +866,12 @@ sectionsClassName? railClassName? testId?>`.
 
 **Elsewhere**
 
+- **`fit-rows.tsx`, `useRowBudget`** (and `usePagedRows`), lane D's additions (28 Nov 2026): `below`, the
+  bands drawn after the list inside the card (a legend, a closed section, the row under the card): the
+  room from the list's end to the last band's end comes off as the footer's does; `across` (usePagedRows),
+  the rows a measured line holds in a grid filled line by line (a page is the lines times it);
+  `rowBudgetEdge` also ends a card inside a fixed frame marked `data-ws-frame` (the fitted Peek's body) at
+  that frame's padding.
 - **`fit-rows.tsx`, `useRowBudget`:** unchanged by default. `mode: "cumulative"` counts rows of
   several heights by their own heights in order, then more at the tallest drawn row's pitch
   (`row-budget.ts`, `cumulativeRows`; for rows of one height it is `rowBudget`'s count exactly).
@@ -952,6 +958,10 @@ No query's cost changes: the server already slices an in-memory list.
   | The eight, not the floor | Team Overview (33px over with the sidebar open, 6 folded), Leaderboards (87px), Admin Accounts (36px), Admin Access levels (10px with the sidebar open; it fits folded) |
   | From 1440 × 900 only | a profile's Overview and a member's own My Profile (376–390px over at 1366 × 768) |
 
+  Lane D's pages fit the eight and the floor since 28 Nov 2026, with rows for their states: the Peek
+  open on Team Overview, Players and Leaderboards (and on the multikill score), the lists paged by the
+  test cookie, an off role's pool and the pools' editing window (the eight).
+
   Each lane widens its pages' rows as it brings them to one screen.
 - **The Production check** loads no new page (production's CPU is rationed). Where it already loads a
   page at a desktop width, it may add the generic fact "a page carrying `data-workspace` does not
@@ -961,6 +971,101 @@ No query's cost changes: the server already slices an in-memory list.
 
 Each lane documents its pages here as it brings them to one screen: their pattern, their tiers,
 their windows, and any exception with its reason. All Champions, the first, follows.
+
+### Profile Overview (28 Nov 2026)
+
+`/players/:id`, `/overview` (a member's own) and `/me`; pattern (c), a fitted dashboard
+(`players/player-overview.tsx`, `profile/profile-editor.tsx`).
+
+- **The 2×2 from 1280px.** In the workspace the Overview is the 2×2 at every width the gate allows: the
+  season's card at the top left, the pools under it filling the column to the window's foot, the rail
+  of Ranked progress over Recent form (or Recent form alone) beside them, at its own height. Without a
+  side card, one column. This replaces, in the workspace only, the owner's rule of 8 Nov 2026 that kept
+  the 2×2 to windows of 1440px and wider (the one-screen requirement of 28 Nov 2026 needs it from 1280);
+  outside the workspace the arrangements are as before.
+- **The pools: one role at a time, in pages.** The card's heading line holds the roles as a choice of one
+  (a radio group, each with its count; the primary role first) and Edit. The chosen role's champions
+  are drawn in pages of the rows that fit above the card's footer (`usePagedRows`, region `pool`, test
+  ids `pool-pager`, `pool-prev`, `pool-next`); the footer has the range and the pages. Choosing a role
+  starts at its first page; PageUp, PageDown, Home and End move across pages. There is no Show all and
+  no off role opening in place: every champion is on a page of its role. The "No off roles" line, where
+  there is one, sits between the rows and the footer (`below`). The first paint (the server's HTML) is
+  the flow's markup with the primary pool's rows past the window's tier hidden (`{ gate: 2, mid: 5,
+  tall: 7 }`), so it fits and only gains rows when the page measures.
+- **Editing in a window.** Edit opens the editor (every role open, drag, the champion search, Add off
+  role) in a window over the page (`DetailModal` size `full`, test id `pools-edit-window`), the save
+  state and Done in its footer; the card keeps its place. It fits at the owner's eight configurations
+  with the demo's pools. At the floor, and with a much longer pool than the demo's, its body scrolls:
+  the editor's roles reorder by dragging one under another, which columns would break (the one form
+  window that keeps its scrolling body at the floor).
+- **The short form** (under 46rem: `useWorkspaceMarks({ short: true })` on the section): each headline
+  figure's context beside its number, the bands' padding a step smaller, the rail at most 26rem (Ranked
+  progress keeps its controls on its title's line and draws its narrow chart), the cards' padding 12px,
+  and Recent form's four figures with their contexts on one line. At 1366 × 657 the pools keep two rows.
+- **Measured** (the demo, sidebar open and folded): 1366 × 768, 1440 × 900, 1648 × 900, 1920 × 1080 and
+  1366 × 657 all fit, every profile; before, 1366 × 768 was 390px over and 1366 × 657 501px. The pool
+  shows 3 rows a page at 1366 × 768, 2 at 1366 × 657 and all six from 1440 × 900. Pool editing's window
+  fits the eight; at the floor its body scrolls 110px.
+
+### Leaderboards (28 Nov 2026)
+
+The members' page (`leaderboards/leaderboards-dashboard.tsx`, `paged-ranking.tsx`); the public board
+is not a workspace and is unchanged. Pattern (c).
+
+- **The rankings in pages.** Recent form and the multikills each draw the rows that fit, a page at a
+  time (`PagedRanking`, regions `form` and `multikills`, test ids `form-pager`, `multikills-pager` and
+  their `-prev`, `-next`). The room is the window's foot less everything under the list: the
+  multikills' legend, the footer, the board's foot and the season records' and milestones' row (marked
+  `data-ws-after`), never the board's own box, which grows with its rows. The footer is drawn only where
+  there are pages. A paged board's rows keep their own height (`board-fill.ts`: no spreading of spare
+  room while paged); where every row fits, the shorter board's rows share its spare room as before.
+- **Places and ties.** Every page shows the rows' real places. A tie's bracket closes at a page's edge:
+  a run's middle row first on a page starts it, last on a page ends it, and a row alone on its page of
+  its run draws none (its "=" still says the tie; `data-list.tsx`, `BRACKET`). A whole list is unchanged.
+- **The achievements' row** (season records, milestones) is unchanged, under the rankings.
+- **The Score breakdown** (a multikill score's popover): in a short desktop window (a fine pointer, from
+  80rem wide, under 46rem tall) its notes stand side by side on a wide body, so it opens whole at
+  1366 × 657 (it scrolled 34px).
+- **The Peek** on a member's row: the shared Peek (below), the member's multikills and the season and
+  pool taking the panel in turn.
+- **Measured** (the demo's seven active players): everything fits at the eight and the floor; at the
+  floor (87px over before) Recent form shows 2 rows a page and the multikills 1, each board's footer
+  taking a row's room. With a full roster the rankings page at every size.
+
+### Team Overview (28 Nov 2026)
+
+`team/team-roster.tsx`. The lineup fitted already at the eight; at the floor it was 33px over (sidebar
+open) and 6px (folded). The members' lineup frame takes the workspace's short form: the logo 64px, the
+eyebrow read out only, the name a step smaller, the frame's gaps 16px, the art's floor
+`clamp(10rem, 29vh, 20rem)` instead of 13rem, and the page's foot 12px (`ws-short-host`). It now fits the
+eight and the floor; nothing changes at taller windows or outside the workspace. A player's details are
+the shared Peek.
+
+### Players (28 Nov 2026)
+
+`players/players-directory.tsx`; pattern (a). The roster's panel reaches the window's foot and shows the
+lines of rows that fit (one, two or three rows a line by the roster's width: `usePagedRows`' `across`),
+a page at a time (region `players`, test ids `players-pager`, `-prev`, `-next`). A search, the role or
+the lineup filter goes back to the first page; the Peek's ‹ › open the next player and the roster turns
+to their page. The first paint hides rows past `{ gate: 10, mid: 14, tall: 18 }` in the workspace. The
+demo's nine players are one page at every size; the test cookie pages them (it caps lines).
+
+### The Peek (28 Nov 2026)
+
+`ui/peek.tsx` (Players, Team Overview, Leaderboards). In the workspace the docked panel never scrolls:
+its body is a column the panel's height (`usePeekFitted()`), the content under the hero filling the rest
+of it (marked `data-ws-frame`, where a paged list's room ends: `rowBudgetEdge`). The player's pool fills
+it under the season and shows the rows that fit, a page at a time, with its own footer (region
+`peek-pool`, test ids `peek-pool-pager`, `-prev`, `-next`); "First choice" wraps under a name rather than
+being clipped. Where the page adds something at the top (Leaderboards: the member's multikills), it and
+the season and pool take the panel in turn, chosen by two segments ("Season and pool", "Multikill
+score"). At 1366 × 657 the pool shows 1 to 2 rows a page (the hero keeps its height). Phones, short
+windows and touch keep the sheet, which scrolls; outside the workspace the docked body scrolls as before.
+
+### Profile Accounts
+
+One linked account (the demo) fits everywhere. Four or more linked accounts would run past 1366 × 657
+(about 120px, estimated): not paged yet, tracked (the demo has one account per player).
 
 ### All Champions' workspace (27 Nov 2026)
 

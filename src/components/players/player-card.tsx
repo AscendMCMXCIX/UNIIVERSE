@@ -521,7 +521,7 @@ export function PoolColumnNames({ support }: { support: boolean }) {
  * narrow list). The first choice is marked in its row in the card's own colour, never set apart, so the
  * pool reads as one list. Its test ids are the pool row's.
  */
-export function PoolChampionTile({ index, champion, row, support, withStats = true, itemProps }: { index: number; champion: PortraitChampion; row: PoolRowChampion; support: boolean; withStats?: boolean; /** Its attributes in a paged list (the fitted Peek's: usePagedRows' rowProps). */ itemProps?: RowProps }) {
+export function PoolChampionTile({ index, champion, row, support, withStats = true, itemProps, whole = false }: { index: number; champion: PortraitChampion; row: PoolRowChampion; support: boolean; withStats?: boolean; /** Its attributes in a paged list (the fitted Peek's: usePagedRows' rowProps). */ itemProps?: RowProps; /** "First choice" wraps under the name where it does not fit beside it, never clipped (the fitted Peek: nothing hidden on a one-screen page). */ whole?: boolean }) {
   const first = index === 0;
   const rate = row.winRate === null ? "—" : `${Math.round(row.winRate * 100)}%`;
   const kda = row.perfectKda ? "Perfect" : row.kdaRatio === null ? "—" : row.kdaRatio.toFixed(1);
@@ -543,7 +543,7 @@ export function PoolChampionTile({ index, champion, row, support, withStats = tr
       <span className="min-w-0 @max-[15.5rem]/pool:contents">
         {/* Where the row is too narrow for both (a docked panel), "First choice" gives way (wrapped onto a
             clipped second line), never the name's letters: the row's 1 and its accent bar still mark it. */}
-        <span className="flex max-h-5 min-w-0 flex-wrap items-baseline gap-x-2 overflow-hidden @max-[15.5rem]/pool:col-span-2 @max-[15.5rem]/pool:self-center">
+        <span className={cn("flex min-w-0 flex-wrap items-baseline gap-x-2 @max-[15.5rem]/pool:col-span-2 @max-[15.5rem]/pool:self-center", !whole && "max-h-5 overflow-hidden")}>
           <span className="truncate text-sm font-semibold text-fg" data-testid="pool-champion-name">{champion.name}</span>
           {first ? <span className="shrink-0 text-2xs font-semibold text-[var(--card-accent)]">First choice</span> : null}
         </span>

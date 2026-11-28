@@ -44,6 +44,9 @@ interface OneScreenRow extends FitsOptions {
 }
 
 /*
+  Lane D (28 Nov 2026) brought Team Overview, Players, Leaderboards and the profile Overview to one screen at the eight and
+  the floor, with the shared Peek fitted to its panel (docs/RESPONSIVE.md, "One-screen desktop pages", the pages' notes).
+
   Measured on 28 Nov 2026 (the default demo, CI's wider text), the pages that already fit:
   - at the eight and the floor: Players, Champion Intel (empty, and with a champion), My Profile
     without a profile of one's own, a profile's Accounts, All Champions' list, Admin's Data and Audit;
@@ -52,14 +55,31 @@ interface OneScreenRow extends FitsOptions {
     it fits folded);
   - a profile's Overview fits from 1440 × 900 only (376–390px over at 1366 × 768, 487–501 at the floor).
 */
+/** Lane D's pages (28 Nov 2026): the Peek's rows measure with the defaults (its pool's card ends at its panel's foot, [data-ws-frame]); a test cap that pages a list; a press as a state. */
+const PEEK_ROWS = {};
+const CAP_2 = { "uniiverse-test-rows-per-page": "2" };
+const click = (testId: string, nth = 0) => async (page: Page) => {
+  await page.getByTestId(testId).nth(nth).click();
+};
+
 const ROWS: OneScreenRow[] = [
-  { name: "Team Overview", path: "/team", at: EIGHT },
-  { name: "Players", path: "/players", at: EIGHT_AND_FLOOR },
-  { name: "Leaderboards", path: "/leaderboards", at: EIGHT },
+  { name: "Team Overview", path: "/team", at: EIGHT_AND_FLOOR },
+  { name: "Team Overview, a player's details (the Peek)", path: "/team?player={player}", at: EIGHT_AND_FLOOR, ...PEEK_ROWS },
+  { name: "Players", path: "/players", at: EIGHT_AND_FLOOR, workspace: true, pager: "players-pager" },
+  { name: "Players, paged (two lines a page)", path: "/players", cookies: CAP_2, at: EIGHT_AND_FLOOR, workspace: true, pager: "players-pager" },
+  { name: "Players, a player's Peek", path: "/players?player={player}", at: EIGHT_AND_FLOOR, workspace: true, ...PEEK_ROWS },
+  { name: "Leaderboards", path: "/leaderboards", at: EIGHT_AND_FLOOR, workspace: true },
+  { name: "Leaderboards, paged (two rows a page)", path: "/leaderboards", cookies: CAP_2, at: EIGHT_AND_FLOOR, workspace: true, pager: "form-pager" },
+  { name: "Leaderboards, a player's Peek", path: "/leaderboards?player={player}", at: EIGHT_AND_FLOOR, workspace: true, ...PEEK_ROWS },
+  { name: "Leaderboards, a player's Peek on the multikill score", path: "/leaderboards?player={player}", at: EIGHT_AND_FLOOR, workspace: true, then: click("peek-lead-lead"), ...PEEK_ROWS },
   { name: "Champion Intel, empty", path: "/lookup", at: EIGHT_AND_FLOOR },
   { name: "Champion Intel, one champion", path: "/lookup?champion=Ahri", at: EIGHT_AND_FLOOR },
-  { name: "Profile Overview", path: "/players/{player}", at: at([[1440, 900], [1648, 900], [1920, 1080]]) },
-  { name: "My Profile, a member's own", path: "/overview", cookies: { uniiverse_demo_viewer: "member" }, at: at([[1440, 900], [1648, 900], [1920, 1080]]) },
+  { name: "Profile Overview", path: "/players/{player}", at: EIGHT_AND_FLOOR, workspace: true, pager: "pool-pager" },
+  { name: "Profile Overview, an off role's pool", path: "/players/{player}", at: EIGHT_AND_FLOOR, workspace: true, then: click("pool-role", 1) },
+  { name: "Profile Overview, the pool paged (two rows a page)", path: "/players/{player}", cookies: CAP_2, at: EIGHT_AND_FLOOR, workspace: true, pager: "pool-pager" },
+  // The editor's window fits the eight; at the floor its body may scroll (a form window, docs/RESPONSIVE.md, "Profile Overview").
+  { name: "Profile Overview, editing the pools (the window)", path: "/players/{player}", at: EIGHT, workspace: true, then: click("pools-edit") },
+  { name: "My Profile, a member's own", path: "/overview", cookies: { uniiverse_demo_viewer: "member" }, at: EIGHT_AND_FLOOR, workspace: true },
   { name: "My Profile, no profile of one's own", path: "/overview", at: EIGHT_AND_FLOOR },
   { name: "Profile Accounts", path: "/players/{player}/accounts", at: EIGHT_AND_FLOOR },
   { name: "All Champions, the list", path: "/players/{player}/champions", at: EIGHT_AND_FLOOR, workspace: true, pager: "all-champions-pager", cards: "[data-testid=all-champions-table]", rows: "[data-testid=top-champion]", truncates: "[data-testid=top-champion] .truncate" },

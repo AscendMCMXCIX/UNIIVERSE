@@ -88,6 +88,7 @@ export function PlayersDirectory({ entries, championsById, archived = null, myPr
     keyOf: entryKey,
     words: PLAYER_WORDS,
     testId: "players",
+    region: "players",
     probeRem: 4,
     active: marks.paged,
     listRef,
