@@ -195,11 +195,17 @@ export function tieRuns(places: ReadonlyArray<number | null | undefined>): Array
   });
 }
 
-/** Each segment of the bracket joining tied rows, drawn by its own row (-bottom-px covers the row's own hairline, so the line runs on). */
+/**
+ * Each segment of the bracket joining tied rows, drawn by its own row (-bottom-px covers the row's own hairline, so the line runs on).
+ * A list drawn a page at a time (Leaderboards' rankings in the one-screen workspace, paged-ranking.tsx) can cut a run at a
+ * page's edge: the run's part on the page is closed there (a middle row first on its page starts the bracket, last on it
+ * ends it), and a row alone on its page of its run draws none (its "=" still says the tie). A whole list never starts a
+ * run with a middle or end row or ends one with a start or middle row, so nothing changes there.
+ */
 const BRACKET: Record<TiePosition, string> = {
-  start: "top-[calc(50%-1px)] -bottom-px rounded-tr-xs border-t-2 border-r-2",
-  mid: "top-0 -bottom-px border-r-2 before:absolute before:right-0 before:top-1/2 before:h-0.5 before:w-full before:-translate-y-1/2 before:bg-fg-subtle/55",
-  end: "top-0 bottom-[calc(50%-1px)] rounded-br-xs border-b-2 border-r-2",
+  start: "top-[calc(50%-1px)] -bottom-px rounded-tr-xs border-t-2 border-r-2 group-last/row:hidden",
+  mid: "top-0 -bottom-px border-r-2 before:absolute before:right-0 before:top-1/2 before:h-0.5 before:w-full before:-translate-y-1/2 before:bg-fg-subtle/55 group-first/row:top-[calc(50%-1px)] group-first/row:rounded-tr-xs group-first/row:border-t-2 group-first/row:before:hidden group-last/row:bottom-[calc(50%-1px)] group-last/row:rounded-br-xs group-last/row:border-b-2 group-last/row:before:hidden group-first/row:group-last/row:hidden",
+  end: "top-0 bottom-[calc(50%-1px)] rounded-br-xs border-b-2 border-r-2 group-first/row:hidden",
 };
 const PLACE = "flex min-w-0 items-center justify-end gap-0.5 text-sm font-bold tabular-nums";
 

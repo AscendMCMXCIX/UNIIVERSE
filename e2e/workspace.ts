@@ -195,7 +195,8 @@ export const measureWorkspace = (page: Page, o: { cards?: string; rows?: string;
     };
     const name = (el: Element) => `${el.tagName.toLowerCase()}${el.getAttribute("data-testid") ? `[${el.getAttribute("data-testid")}]` : ""}.${[...el.classList].slice(0, 3).join(".")}`;
     const cards = [...document.querySelectorAll<HTMLElement>(cardSel)].filter(shown);
-    const inWindow = (card: Element) => !!card.closest("dialog");
+    // A card in a window, or in a fixed frame of its own (the docked Peek's fitted body, [data-ws-frame]), ends at that frame's foot.
+    const inWindow = (card: Element) => !!card.closest("dialog, [data-ws-frame]");
     const margins = cards.map((card) => {
       const foot = [...card.querySelectorAll("[data-ws-foot]")].find(shown);
       const rows = [...card.querySelectorAll(rowSel)].filter(shown);
@@ -215,9 +216,14 @@ export const measureWorkspace = (page: Page, o: { cards?: string; rows?: string;
     };
     // Text of its own (a non-empty text node directly in it).
     const ownText = (el: Element) => [...el.childNodes].some((n) => n.nodeType === Node.TEXT_NODE && n.textContent!.trim());
+    // A fixed layer under `el` (a docked Peek inside the page's frame) is not clipped by el's overflow: its box is the window's.
+    const escapes = (d: Element, el: Element) => {
+      for (let at: Element | null = d; at && at !== el; at = at.parentElement) if (getComputedStyle(at).position === "fixed") return true;
+      return false;
+    };
     // Clipped: an element that hides or clips its overflow, with something a reader needs past its box, or its own text cut
     // (a fixed height, a line clamp: All Champions' rule, scrollHeight past clientHeight on a hiding axis). A truncation is
-    // `cut`'s to report; an aria-hidden decoration is not read.
+    // `cut`'s to report; an aria-hidden decoration is not read; a fixed layer inside it is not clipped by it (`escapes`).
     const clipped = all.filter((el) => {
       if (!shown(el) || srOnly(el) || el.tagName === "IMG" || el.classList.contains("truncate")) return false;
       const c = clips(el);
@@ -225,7 +231,7 @@ export const measureWorkspace = (page: Page, o: { cards?: string; rows?: string;
       if (ownText(el) && !el.closest("[aria-hidden=true]")) return true;
       const box = el.getBoundingClientRect();
       return [...el.querySelectorAll("*")].some((d) => {
-        if (!shown(d) || !meaningful(d)) return false;
+        if (!shown(d) || !meaningful(d) || escapes(d, el)) return false;
         const r = d.getBoundingClientRect();
         return (c.x && (r.left < box.left - 1 || r.right > box.right + 1)) || (c.y && (r.top < box.top - 1 || r.bottom > box.bottom + 1));
       });

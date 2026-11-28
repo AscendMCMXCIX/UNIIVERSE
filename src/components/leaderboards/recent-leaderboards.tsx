@@ -1,7 +1,8 @@
 import { TrendingUp } from "lucide-react";
 import { CardAvatar } from "@/components/players/card-look";
 import { RoleIcon } from "@/components/role-icon";
-import { DataGroup, DataHead, DataList, DataRow, FigureCell, MemberCell, Place, tieRuns, type TiePosition } from "@/components/ui/data-list";
+import { DataHead, DataList, DataRow, FigureCell, MemberCell, Place, tieRuns, type TiePosition } from "@/components/ui/data-list";
+import { PagedRanking } from "./paged-ranking";
 import { PeekRowLink } from "./leaderboards-peek";
 import { EmptyState } from "@/components/ui/empty-state";
 import { InfoTip } from "@/components/ui/info-tip";
@@ -77,6 +78,8 @@ const AVATAR_32 = "@min-[36rem]/list:[&>*]:size-8!";
 /** A cell across the text column, the row's whole width under 13.5rem (FORM_COLS). */
 const ACROSS_TEXT = "col-[3/-1] @max-[13.5rem]/list:col-[1/-1]";
 
+const PLAYER_WORDS = { one: "player", many: "players" };
+
 const HEADS = (
   <>
     <DataHead align="end" className="pr-1">
@@ -113,7 +116,7 @@ function caveats(window: FormView["window"]): string {
  * `className` places it on the page; it is never wider than the measure. Exported for its markup
  * test (the states the demo cannot reach).
  */
-export function RecentForm({ form, player, className }: { form: FormView; player: (id: string) => BoardPlayer; className?: string }) {
+export function RecentForm({ form, player, className, cap }: { form: FormView; player: (id: string) => BoardPlayer; className?: string; /** A browser test's cap on the workspace's rows a page (rowsPerPageCap). */ cap?: number | null }) {
   const ranked = form.rows;
   const ties = tieRuns(ranked.map((r) => r.place));
   return (
@@ -147,11 +150,8 @@ export function RecentForm({ form, player, className }: { form: FormView; player
         {ranked.length ? (
           // Under 36rem each row's bar is the line along its foot: no hairline as well.
           // A shorter board than the multikills beside it: its rows share the spare room, up to 3.5rem each on average (board-fill.ts).
-          <DataGroup label="Ranking" testId="form-rows" className={cn(FILL_LIST, "@max-[36rem]/list:divide-y-0")}>
-            {ranked.map((r, i) => (
-              <FormRowItem key={r.playerId} r={r} p={player(r.playerId)} tie={ties[i] ?? null} window={form.window} />
-            ))}
-          </DataGroup>
+          // In the one-screen workspace a page of them at a time (paged-ranking.tsx); elsewhere every row.
+          <PagedRanking label="Ranking" testId="form-rows" className={cn(FILL_LIST, "@max-[36rem]/list:divide-y-0")} pagerTestId="form" region="form" words={PLAYER_WORDS} cap={cap} keys={ranked.map((r) => r.playerId)} rows={ranked.map((r, i) => <FormRowItem key={r.playerId} r={r} p={player(r.playerId)} tie={ties[i] ?? null} window={form.window} />)} />
         ) : null}
       </DataList>
     </section>
@@ -199,6 +199,8 @@ function FormRowItem({ r, p, tie, window }: { r: FormRow; p: BoardPlayer; tie: T
       data-wins={r.wins}
       data-you={r.you || undefined}
       data-tied={r.tied || undefined}
+      data-ws-row=""
+      data-row-key={r.playerId}
       own={r.you}
       // From 36rem the row's height follows the roster (36-40px, the grid's --rank-row: Release 19), so nine players fit the one screen.
       density={{ narrow: "two-line", medium: "rank", wide: "rank" }}

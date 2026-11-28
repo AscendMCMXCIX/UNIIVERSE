@@ -186,9 +186,10 @@ test("profile Overview: a 2×2 dashboard at 1440 (the season beside ranked progr
     expect(await drawn("additional-role"), "the off role's name and (off)").toMatch(/\w+.*\(off/);
     expect(await drawn("profile-rank"), "the rank's queue").toMatch(/Solo\/Duo|Flex/);
     expect((await box(meta)).height, "the meta line one line").toBeLessThanOrEqual(30);
-    // A smaller window (1280 × 800, the sidebar open) keeps the earlier arrangement with the two cards' places swapped: ranked
-    // progress beside the season's card, recent form across the whole width under the first row, then the pools across the width.
-    await page.setViewportSize({ width: 1280, height: 800 });
+    // A smaller window outside the one-screen workspace (1280 × 640, the sidebar open: under its 41rem) keeps the earlier
+    // arrangement with the two cards' places swapped: ranked progress beside the season's card, recent form across the whole
+    // width under the first row, then the pools across the width. (From 1280 × 656 the workspace's 2×2 applies: e2e/one-screen.spec.ts.)
+    await page.setViewportSize({ width: 1280, height: 640 });
     await expect.poll(async () => Math.round((await box(page.getByTestId("recent-form"))).x - (await box(page.getByTestId("season-figures"))).x)).toBe(0);
     scrollY = await page.evaluate(() => window.scrollY);
     [figures, form, ranked, pools] = await four();
@@ -226,10 +227,24 @@ test("profile Overview: a 2×2 dashboard at 1440 (the season beside ranked progr
   await expect(primary.getByTestId("primary-pool-columns")).toHaveCount(1);
   await expect(primary.getByTestId("pool-item").first().getByTestId("pool-card-stats")).toBeVisible();
   await expect(page.getByTestId("champion-pools")).not.toContainText(/Played a lot|Played regularly|Not played lately|Some experience/);
+  const off = page.getByTestId("secondary-pool");
+  if (info.project.name === "desktop") {
+    // The one-screen workspace (1440 × 900): one role's pool at a time, chosen on the card's heading line (docs/RESPONSIVE.md,
+    // "Profile Overview"); the off role's pool in the primary one's place, the page's height unchanged.
+    const roles = page.getByTestId("pool-role");
+    await expect(roles.first()).toHaveAttribute("aria-checked", "true");
+    await expect(off).toHaveCount(0);
+    const height = await page.evaluate(() => document.documentElement.scrollHeight);
+    await roles.nth(1).click();
+    await expect(off.getByTestId("secondary-pool-list").getByTestId("pool-item").first()).toBeVisible();
+    await expect(primary).toHaveCount(0);
+    expect(await page.evaluate(() => document.documentElement.scrollHeight)).toBe(height);
+    await roles.first().click();
+    await expect(primary).toBeVisible();
+  } else {
   // On a touch phone the off roles sit behind one Show under their heading (the next test).
   if (info.project.name === "phone") await page.getByTestId("off-roles-fold").click();
   // Off roles: one line each, with the champions as portraits; the rows are behind "Show".
-  const off = page.getByTestId("secondary-pool");
   await expect(off).toHaveAttribute("data-open", "false");
   await expect(off.getByTestId("secondary-pool-preview")).toBeVisible();
   await expect(off.getByTestId("secondary-pool-list")).toBeHidden();
@@ -246,6 +261,7 @@ test("profile Overview: a 2×2 dashboard at 1440 (the season beside ranked progr
   await expect(off.getByTestId("secondary-pool-list").getByTestId("pool-item").first()).toBeVisible();
   await toggle.click();
   await expect(off.getByTestId("secondary-pool-list")).toBeHidden();
+  }
   // The pools read as a display: no grips, ×, role menus or Add until Edit, which brings them all
   // (every role open); Done puts them away again.
   const pools = page.getByTestId("profile-editor");
@@ -255,6 +271,7 @@ test("profile Overview: a 2×2 dashboard at 1440 (the season beside ranked progr
   await expect(pools.getByTestId("role-grip")).toHaveCount(0);
   await expect(pools.getByRole("button", { name: /^Change the .* role$/ })).toHaveCount(0);
   await expect(page.getByTestId("add-off-role")).toHaveCount(0);
+  // (In the workspace, a desktop's, Edit opens the editor in a window over the page: the same controls, the page unchanged.)
   await editButton.click();
   await expect(editButton).toHaveText(/Done/);
   await expect(off.getByTestId("secondary-pool-list")).toBeVisible();
@@ -647,7 +664,6 @@ test("profile Overview on one screen with room to spare for every seeded member,
   }
   expect(profiles.length, "the seeded members").toBeGreaterThanOrEqual(7);
   let selects = 0;
-  let folded = 0;
   const sizes = [
     [1920, 950, "collapsed", false],
     [1920, 950, "expanded", false],
@@ -668,18 +684,18 @@ test("profile Overview on one screen with room to spare for every seeded member,
       const at = `${name} at ${width} × ${height}, sidebar ${sidebar}${wide ? ", wider text" : ""}`;
       // Measured once the rail's champions are fitted (and the pool's fold decided, in the same pass): the room settles there.
       await expect.poll(async () => (await overviewSpare(page)).fitted, { message: `${at}: the rail's champions fitted` }).toBe(true);
-      await expect.poll(async () => (await overviewSpare(page)).spare, { message: `${at}: room under the columns` }).toBeGreaterThanOrEqual(OVERVIEW_SPARE);
+      // In the one-screen workspace (every size here) the pools' card reaches the window's foot and pages its rows
+      // (docs/RESPONSIVE.md, "Profile Overview"): the margin is the rail's, and the pools end above the page's padding.
+      await expect.poll(async () => (await overviewSpare(page)).right, { message: `${at}: room under the rail` }).toBeGreaterThanOrEqual(OVERVIEW_SPARE);
       const f = await overviewSpare(page);
       if (f.select) selects++;
-      if (/^5\/6$/.test(f.pool)) folded++;
+      expect(f.left, `${at}: the pools end above the page's padding`).toBeGreaterThanOrEqual(0);
       expect(f.scrolls, `${at}: the page does not scroll (cards end at ${f.bottoms.join(", ")}, pool ${f.pool})`).toBe(false);
-      // A pool of six folds only where six would not keep the margin: then five show, and its Show all says six.
-      if (f.pool === "5/6") await expect(page.getByTestId("primary-pool-fold"), `${at}: the folded sixth row is behind its Show all`).toHaveText(/^Show all 6/);
+      // No fold: every champion is on a page.
+      await expect(page.getByTestId("primary-pool-fold"), `${at}: no Show all`).toHaveCount(0);
     }
   }
   expect(selects, "the member with two accounts showed its select at each size").toBeGreaterThanOrEqual(7);
-  // At 1920 × 950 six rows and the off roles left 4px (Release 18): those pools fold there.
-  expect(folded, "a six-row pool folded where six would end too near the window's bottom").toBeGreaterThan(0);
 });
 
 test("profile Overview at 125% text on a 1920 × 1080 window: the page scrolls once for the pools' column, and the rail lists its champions down to that column's end", async ({ page, context, baseURL }, info) => {
@@ -704,7 +720,7 @@ test("profile Overview at 125% text on a 1920 × 1080 window: the page scrolls o
   }
 });
 
-test("profile Overview after one live change of the window's height that folds a six-row pool (1920 × 980 to 950: the bookmarks bar shown): the rail keeps its guard band, as on a fresh load", async ({ page, context, baseURL }, info) => {
+test("profile Overview after one live change of the window's height (1920 × 980 to 950: the bookmarks bar shown): the pool's page and the rail's guard band as on a fresh load", async ({ page, context, baseURL }, info) => {
   test.skip(info.project.name !== "desktop", "explicit window sizes");
   // The review of Release 19: the rail measured in the resize's own frame, with the pool still drawn whole (its fold commits a
   // moment later), and took the pools' column, which then ended in the guard band but inside the window, for the page scrolling
@@ -743,21 +759,21 @@ test("profile Overview after one live change of the window's height that folds a
   for (const wide of [false, true]) {
     if (wide) await widenText(page);
     const at = wide ? ", wider text" : "";
-    // A fresh load at 1920 × 950: the six-row pool folds, and the rail's champions keep the band.
+    // In the one-screen workspace (both sizes here) the six-row pool is never folded: its rows are paged to the window
+    // (docs/RESPONSIVE.md, "Profile Overview"). A fresh load at 1920 × 950: the rail's champions keep the band.
     await page.setViewportSize({ width: 1920, height: 950 });
     await page.goto(href);
     await expect.poll(async () => (await rail()).fitted, { message: `fresh at 950${at}: fitted` }).toBe(true);
-    await expect.poll(async () => (await rail()).pool, { message: `fresh at 950${at}: the pool folded` }).toBe("5/6");
     const fresh = await rail();
     expect(fresh.free, `fresh at 950${at}: the guard band`).toBeGreaterThanOrEqual(fresh.guard - 1);
-    // At 1920 × 980 the six rows show whole; then one step to 950, as the bookmarks bar or a docked panel takes 30px.
+    // At 1920 × 980, then one step to 950, as the bookmarks bar or a docked panel takes 30px: the same as a fresh load.
     await page.setViewportSize({ width: 1920, height: 980 });
     await page.goto(href);
     await expect.poll(async () => (await rail()).fitted, { message: `980${at}: fitted` }).toBe(true);
-    await expect.poll(async () => (await rail()).pool, { message: `980${at}: the six rows whole (this case needs them)` }).toBe("6/6");
     await page.setViewportSize({ width: 1920, height: 950 });
-    await expect.poll(async () => (await rail()).pool, { message: `980 → 950${at}: the pool folded` }).toBe("5/6");
+    await expect.poll(async () => (await rail()).pool, { message: `980 → 950${at}: the pool's page as on a fresh load` }).toBe(fresh.pool);
     await expect.poll(async () => Math.round((await rail()).free), { message: `980 → 950${at}: the rail keeps the guard band` }).toBeGreaterThanOrEqual(Math.floor(fresh.guard - 1));
     expect((await rail()).shown, `980 → 950${at}: as many champions as a fresh load shows`).toBe(fresh.shown);
+    expect(await page.evaluate(() => document.documentElement.scrollHeight <= innerHeight), `980 → 950${at}: the page does not scroll`).toBe(true);
   }
 });

@@ -80,7 +80,7 @@ export function rankRow(rows: number): string {
   return rows <= 7 ? "2.5rem" : rows === 8 ? "2.375rem" : "2.25rem";
 }
 
-export function LeaderboardsDashboard({ view, champions, status, peekable }: { view: LeaderboardsView; /** The members' page: who has a player Peek (a main role chosen); the other rows open the profile. */ peekable?: readonly string[]; champions: Record<string, PortraitChampion>; /** The members' page: the team's data status. */ status?: DataStatus | null }) {
+export function LeaderboardsDashboard({ view, champions, status, peekable, cap }: { view: LeaderboardsView; /** The members' page: who has a player Peek (a main role chosen); the other rows open the profile. */ peekable?: readonly string[]; champions: Record<string, PortraitChampion>; /** The members' page: the team's data status. */ status?: DataStatus | null; /** A browser test's cap on the workspace's rows a page (rowsPerPageCap). */ cap?: number | null }) {
   const player = (id: string) => view.players[id]!;
   const champ = (id: string | null) => (id ? (champions[id] ?? { id, name: id, portraitUrl: "" }) : null);
   const updated = view.lastUpdated ? formatDateTime(view.lastUpdated) : null;
@@ -93,7 +93,8 @@ export function LeaderboardsDashboard({ view, champions, status, peekable }: { v
   const recordGames: RecordGame[] = view.records.records.flatMap((r) => (r.holder?.game ? [{ matchId: r.holder.game.matchId, playerId: r.holder.playerId, historyHref: r.holder.game.historyHref, title: `${r.label} · ${view.players[r.holder.playerId]?.name ?? "Member"}` }] : []));
   const { records } = view;
   return (
-    <LeaderboardsRoot className="@container/dash mx-auto flex w-full max-w-[var(--content-wide)] flex-col gap-4">
+    // The members' page is a one-screen workspace (docs/RESPONSIVE.md, "Leaderboards"): its rankings in pages; the public board is not.
+    <LeaderboardsRoot workspace={status !== undefined} className="@container/dash mx-auto flex w-full max-w-[var(--content-wide)] flex-col gap-4">
       {/* The title, who is on the boards (the active players, the rule behind the ⓘ), the season and how current they are (the members' page) or when they were last read (the public one). */}
       <header id="leaderboards-header" className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">
         {/* One long word: at 200% text on a 320px phone it is wider than the screen, so there (only) it breaks, hyphenated where the browser can. */}
@@ -148,8 +149,8 @@ export function LeaderboardsDashboard({ view, champions, status, peekable }: { v
           <LeaderboardsPeek ids={peekIds} names={peekNames} viewerPlayerId={view.viewer} multikills={Object.fromEntries(records.multikills.rows.map((r) => [r.playerId, r.breakdown]))} seasonLabel={records.seasonLabel}>
           <RecordGamePeek games={recordGames} championsById={champions}>
           <div className={GRID} style={{ "--rank-row": rankRow(Math.max(view.form.rows.length, records.multikills.rows.length)) } as React.CSSProperties} data-testid="leaderboards-grid" data-rank-rows={Math.max(view.form.rows.length, records.multikills.rows.length)}>
-            <RecentForm form={view.form} player={player} />
-            <Multikills records={records} player={player} champions={champions} />
+            <RecentForm form={view.form} player={player} cap={cap} />
+            <Multikills records={records} player={player} champions={champions} cap={cap} />
             <SeasonRecords records={records} player={player} champ={champ} viewer={view.viewer} />
             <Milestones records={records} player={player} champ={champ} />
           </div>

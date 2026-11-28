@@ -2,7 +2,8 @@
 
 import * as React from "react";
 import { isPlainClick } from "@/lib/back-to-top";
-import { Peek, usePeek } from "@/components/ui/peek";
+import { Peek, usePeek, usePeekFitted } from "@/components/ui/peek";
+import { segmentClass, segmentedGroupClass } from "@/components/ui/segmented";
 import { usePathname, useSearchParams } from "next/navigation";
 import { playerDetail, type ChampionsById } from "@/components/team/team-roster";
 import { getPlayerPeekAction } from "@/server/actions/player-peek";
@@ -95,7 +96,7 @@ export function usePlayerPeek({ ids, names, viewerPlayerId, canEditPlayer, lead 
   const name = id ? (names.get(id) ?? "Player") : "";
   const panel = (
     <Peek peek={peek} label="Player" title={detail?.title ?? name} itemKey={id} hero={detail?.hero} windowSize="standard" windowHeader={detail?.hero} windowTitleId={detail ? "player-detail-title" : undefined} testId="player-peek" navTestIds={{ prev: "player-peek-prev", next: "player-peek-next" }}>
-      {id && lead ? lead(id) : null}
+      <PeekLeadSwitch lead={id && lead ? lead(id) : null}>
       {detail ? (
         detail.body
       ) : result?.status === "not-found" ? (
@@ -106,7 +107,39 @@ export function usePlayerPeek({ ids, names, viewerPlayerId, canEditPlayer, lead 
         // Its place while the player's figures load: the body's height, quiet (no spinner for a moment's wait).
         <div className="min-h-64 animate-pulse rounded-panel bg-surface-2/50 motion-reduce:animate-none" aria-busy="true" data-testid="player-peek-loading" />
       )}
+      </PeekLeadSwitch>
     </Peek>
   );
   return { peek, row, panel };
+}
+
+/**
+ * What the page adds at the top of the Peek (Leaderboards: the member's multikills) above the player's season and pool. In
+ * the fitted Peek (the docked panel in the one-screen workspace, docs/RESPONSIVE.md, "The Peek") the two take the panel in
+ * turn, chosen by two segments (the page's addition first, as it leads elsewhere), so neither is cut and nothing scrolls;
+ * elsewhere one under the other, as ever.
+ */
+function PeekLeadSwitch({ lead, children }: { lead: React.ReactNode; children: React.ReactNode }) {
+  const fitted = usePeekFitted();
+  // The page's own addition first, as it leads the panel elsewhere (Leaderboards: the member's multikills).
+  const [view, setView] = React.useState<"player" | "lead">("lead");
+  if (!lead || !fitted)
+    return (
+      <>
+        {lead}
+        {children}
+      </>
+    );
+  return (
+    <>
+      <div role="radiogroup" aria-label="What the panel shows" className={segmentedGroupClass("mb-2 -mt-1")} data-testid="peek-lead-switch">
+        {(["lead", "player"] as const).map((v) => (
+          <button key={v} type="button" role="radio" aria-checked={view === v} onClick={() => setView(v)} className={segmentClass(view === v)} data-testid={`peek-lead-${v}`}>
+            {v === "player" ? "Season and pool" : "Multikill score"}
+          </button>
+        ))}
+      </div>
+      {view === "lead" ? lead : children}
+    </>
+  );
 }

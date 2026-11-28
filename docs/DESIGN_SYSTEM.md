@@ -685,7 +685,11 @@ const peek = usePeek({ param: "player", ids, initial: searchParams.get("player")
   screen), from under the tablet top bar to the bottom, over the page with a shadow and no dimming.
   The list stays live: another row switches the panel, ↑/↓ (J/K) move the selection, and the
   selected row takes `surface-3` and a 2px accent bar (`PEEK_SELECTED_ROW`). Only the panel's body
-  scrolls, when its content is taller than the window, with `overscroll-behavior: contain`.
+  scrolls, when its content is taller than the window, with `overscroll-behavior: contain`. In the
+  one-screen workspace (28 Nov 2026; docs/RESPONSIVE.md, "The Peek") the body never scrolls: it is laid
+  out to the panel's height (`usePeekFitted()`), a list in it pages by the rows that fit (the player's
+  pool), and a page's addition (Leaderboards' multikills) takes the panel in turn with the player's
+  season and pool, chosen by two segments.
 - **Touch phones and short windows:** the same content and address as a sheet (`DetailModal`,
   `size="sheet"`), its ‹ › in the header.
 - **Keys:** Escape closes; ↑/↓ and J/K switch, except in a field, a menu, or under an open window.

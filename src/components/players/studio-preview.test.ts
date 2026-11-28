@@ -40,7 +40,8 @@ describe("each preview is the page's own component", () => {
     expect(preview).toMatch(/import \{ DIRECTORY_GRID, DIRECTORY_PANEL, RosterRow \} from "\.\/roster-row"/);
     const directory = src("components/players/players-directory.tsx");
     expect(directory).toMatch(/<RosterRow/);
-    expect(directory).toMatch(/className=\{DIRECTORY_PANEL\}/);
+    // The panel's classes, with the one-screen workspace's fill of the frame added (players-directory.tsx).
+    expect(directory).toMatch(/className=\{cn\(DIRECTORY_PANEL,/);
     expect(directory).toMatch(/className=\{DIRECTORY_GRID\}/);
   });
 

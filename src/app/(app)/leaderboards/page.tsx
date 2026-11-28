@@ -8,6 +8,8 @@ import { loadMultikillBaseline } from "@/server/leaderboards/multikill-baseline"
 import { LeaderboardsDashboard } from "@/components/leaderboards/leaderboards-dashboard";
 import { teamFreshness } from "@/server/ops/freshness";
 import { FreshnessWatcher } from "@/components/ui/freshness-watcher";
+import { cookies } from "next/headers";
+import { rowsPerPageCap } from "@/server/demo/test-hooks";
 
 export const dynamic = "force-dynamic";
 
@@ -22,7 +24,7 @@ export const dynamic = "force-dynamic";
 export default async function LeaderboardsPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const db = await getAppDb();
   const [team, session] = await Promise.all([getOrCreateTeam(db), requirePageAccess("view-teammate-stats")]);
-  const [data, champions, version, params] = await Promise.all([loadLeaderboardData(db, team.id), listChampions(db), teamFreshness(db), searchParams]);
+  const [data, champions, version, params, jar] = await Promise.all([loadLeaderboardData(db, team.id), listChampions(db), teamFreshness(db), searchParams, cookies()]);
   const query = parseLeaderboardsQuery(params);
   // The multikill score's comparison for the records' season (cached; aggregates of the other players in the same games).
   const multikillBaseline = await loadMultikillBaseline(db, team.id, data, recordsSeason(data, query));
@@ -30,7 +32,7 @@ export default async function LeaderboardsPage({ searchParams }: { searchParams:
   return (
     <>
       <FreshnessWatcher scope={{ kind: "team" }} version={version} />
-      <LeaderboardsDashboard view={view} peekable={data.players.filter((p) => p.primaryRole).map((p) => p.id)} status={membersDataStatus(data)} champions={Object.fromEntries(champions.map((c) => [c.id, { id: c.id, name: c.name, portraitUrl: c.portraitUrl }]))} />
+      <LeaderboardsDashboard view={view} cap={rowsPerPageCap(jar)} peekable={data.players.filter((p) => p.primaryRole).map((p) => p.id)} status={membersDataStatus(data)} champions={Object.fromEntries(champions.map((c) => [c.id, { id: c.id, name: c.name, portraitUrl: c.portraitUrl }]))} />
     </>
   );
 }

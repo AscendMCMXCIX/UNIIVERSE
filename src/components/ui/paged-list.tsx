@@ -181,6 +181,8 @@ export interface PagedRowsOptions<T> {
   mode?: "uniform" | "cumulative";
   /** The fixed bands above the rows inside the card (a toolbar, the column heads): a wrap there moves the first row. */
   observe?: () => ReadonlyArray<Element | null | undefined>;
+  /** The bands between the rows and the footer inside the card (useRowBudget's `below`): their heights come off the room. */
+  below?: () => ReadonlyArray<Element | null | undefined>;
   /** What else the rows' layout depends on (the list's width, a split): measured again when it changes. */
   measureKey?: ReadonlyArray<Primitive>;
   /** A browser test's cap on the measured count (server/demo/test-hooks.ts, rowsPerPageForTest). */
@@ -205,6 +207,12 @@ export interface PagedRowsOptions<T> {
   arrows?: boolean;
   /** The rows the flow draws (outside the workspace, and before it measures): every row by default. */
   flowRows?: readonly T[];
+  /**
+   * Rows a measured line holds (a grid of several columns filled line by line, its lines one height: Players' roster): a
+   * page is the lines that fit times this, every page the same size. The uniform mode only (a cumulative list's lines are
+   * its rows). 1 by default.
+   */
+  across?: number;
 }
 
 /** The attributes of a paged list's region (its card): the data contract's, while paged. */
@@ -329,15 +337,17 @@ export function usePagedRows<T>(o: PagedRowsOptions<T>): PagedRows<T> {
     mode: o.mode,
     active: active && total > 0 && !cumulative,
     observe: o.observe,
+    below: o.below,
     key: measureKey,
     cap: o.cap ?? null,
   });
   // A cumulative list's pages, cut once over the whole list (useRowBreaks); the uniform mode's measure is useRowBudget's alone.
-  const breaks = useRowBreaks(listRef, { footRef, cardRef, rowSelector: o.rowSelector, probeRem: o.probeRem, lastLess: o.lastLess, active: active && total > 0 && cumulative, observe: o.observe, key: measureKey, cap: o.cap ?? null, total });
+  const breaks = useRowBreaks(listRef, { footRef, cardRef, rowSelector: o.rowSelector, probeRem: o.probeRem, lastLess: o.lastLess, active: active && total > 0 && cumulative, observe: o.observe, below: o.below, key: measureKey, cap: o.cap ?? null, total });
   // The rows they were cut for may be more than there are for the one render that measures the new rows (a search): within them.
   const cut = cumulative && active && breaks.starts ? breaks.starts.filter((s, i) => i === 0 || s < total).join(",") : null;
   const starts = React.useMemo(() => (cut === null ? null : cut.split(",").map(Number)), [cut]);
-  const perPage = active ? (cumulative ? (starts ? Math.max(...startsSizes(starts, total)) : null) : budget) : null;
+  // The uniform mode's page: the lines that fit times the rows a line holds (`across`: a grid filled line by line, its lines one height).
+  const perPage = active ? (cumulative ? (starts ? Math.max(...startsSizes(starts, total)) : null) : budget !== null ? budget * Math.max(1, o.across ?? 1) : null) : null;
   const index = React.useMemo(() => new Map(rows.map((r, i) => [keyOf(r), i])), [rows, keyOf]);
   const selectedIndex = selected !== null ? (index.get(selected) ?? -1) : -1;
   const { page, go } = usePagedList(

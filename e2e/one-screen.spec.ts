@@ -59,20 +59,38 @@ interface OneScreenRow extends FitsOptions {
   the shard starts. Measured the same day with 12 accounts made first: every row below fits as it is,
   but two pages grow with them (each is noted at its row): Players, a row of its two columns for
   every two members, and Audit Logs, an entry an account made (50 at a time, with Load older).
+
+  Lane D (batch 3, the same day) brought Team Overview, Players, Leaderboards and the profile Overview
+  to one screen at the eight and the floor, Players' roster paged to the room, with the shared Peek
+  fitted to its panel (docs/RESPONSIVE.md, "One-screen desktop pages", the pages' notes).
 */
+/** Lane D's pages (28 Nov 2026): the Peek's rows measure with the defaults (its pool's card ends at its panel's foot, [data-ws-frame]); a test cap that pages a list; a press as a state. */
+const PEEK_ROWS = {};
+const CAP_2 = { "uniiverse-test-rows-per-page": "2" };
+const click = (testId: string, nth = 0) => async (page: Page) => {
+  await page.getByTestId(testId).nth(nth).click();
+};
+
 const ROWS: OneScreenRow[] = [
-  // Its season cards' two figure notes (card-season's dd.truncate) are cut by about 11px at 1648 × 900 with the wider text: tracked
-  // for its lane (Team Overview's short form). Until then only a row's truncations are held here, the check before 28 Nov 2026's review.
-  { name: "Team Overview", path: "/team", at: EIGHT, truncates: "[data-ws-row] .truncate" },
-  // The roster grows with the team: it fitted the floor only with the demo's own roster (20px over at 1366 × 657 open with CI's 4
-  // accounts made first; with 12, 276px, and 165px over at 1366 × 768). Lane D pages its roster (batch 3); until then its row holds
-  // the eight, where it fits with up to about 6 accounts made before it.
-  { name: "Players", path: "/players", at: EIGHT },
-  { name: "Leaderboards", path: "/leaderboards", at: EIGHT },
+  { name: "Team Overview", path: "/team", at: EIGHT_AND_FLOOR },
+  { name: "Team Overview, a player's details (the Peek)", path: "/team?player={player}", at: EIGHT_AND_FLOOR, ...PEEK_ROWS },
+  // The roster grows with the team (a line of its grid for every two or three members): paged to the room by lane D (batch 3), it
+  // fits the floor whatever the specs before it made (measured with 12 accounts made first).
+  { name: "Players", path: "/players", at: EIGHT_AND_FLOOR, workspace: true, pager: "players-pager" },
+  { name: "Players, paged (two lines a page)", path: "/players", cookies: CAP_2, at: EIGHT_AND_FLOOR, workspace: true, pager: "players-pager" },
+  { name: "Players, a player's Peek", path: "/players?player={player}", at: EIGHT_AND_FLOOR, workspace: true, ...PEEK_ROWS },
+  { name: "Leaderboards", path: "/leaderboards", at: EIGHT_AND_FLOOR, workspace: true },
+  { name: "Leaderboards, paged (two rows a page)", path: "/leaderboards", cookies: CAP_2, at: EIGHT_AND_FLOOR, workspace: true, pager: "form-pager" },
+  { name: "Leaderboards, a player's Peek", path: "/leaderboards?player={player}", at: EIGHT_AND_FLOOR, workspace: true, ...PEEK_ROWS },
+  { name: "Leaderboards, a player's Peek on the season and pool", path: "/leaderboards?player={player}", at: EIGHT_AND_FLOOR, workspace: true, then: click("peek-lead-player"), ...PEEK_ROWS },
   { name: "Champion Intel, empty", path: "/lookup", at: EIGHT_AND_FLOOR },
   { name: "Champion Intel, one champion", path: "/lookup?champion=Ahri", at: EIGHT_AND_FLOOR },
-  { name: "Profile Overview", path: "/players/{player}", at: at([[1440, 900], [1648, 900], [1920, 1080]]) },
-  { name: "My Profile, a member's own", path: "/overview", cookies: { uniiverse_demo_viewer: "member" }, at: at([[1440, 900], [1648, 900], [1920, 1080]]) },
+  { name: "Profile Overview", path: "/players/{player}", at: EIGHT_AND_FLOOR, workspace: true, pager: "pool-pager" },
+  { name: "Profile Overview, an off role's pool", path: "/players/{player}", at: EIGHT_AND_FLOOR, workspace: true, then: click("pool-role", 1) },
+  { name: "Profile Overview, the pool paged (two rows a page)", path: "/players/{player}", cookies: CAP_2, at: EIGHT_AND_FLOOR, workspace: true, pager: "pool-pager" },
+  // The editor's window fits the eight; at the floor its body may scroll (a form window, docs/RESPONSIVE.md, "Profile Overview").
+  { name: "Profile Overview, editing the pools (the window)", path: "/players/{player}", at: EIGHT, workspace: true, then: click("pools-edit") },
+  { name: "My Profile, a member's own", path: "/overview", cookies: { uniiverse_demo_viewer: "member" }, at: EIGHT_AND_FLOOR, workspace: true },
   { name: "My Profile, no profile of one's own", path: "/overview", at: EIGHT_AND_FLOOR },
   { name: "Profile Accounts", path: "/players/{player}/accounts", at: EIGHT_AND_FLOOR },
   { name: "All Champions, the list", path: "/players/{player}/champions", at: EIGHT_AND_FLOOR, workspace: true, pager: "all-champions-pager", cards: "[data-testid=all-champions-table]", rows: "[data-testid=top-champion]", truncates: "[data-testid=top-champion] .truncate" },
