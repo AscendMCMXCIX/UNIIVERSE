@@ -1,4 +1,5 @@
 import { expect, test } from "./test";
+import { rosterEntry } from "./member-account";
 
 /*
   PAGES HYDRATE AS THE SERVER SENT THEM. In production the browser loads Riot's images (position
@@ -18,7 +19,7 @@ test("a teammate's profile hydrates without errors once Riot's images load", asy
   const errors: string[] = [];
   page.on("pageerror", (err) => errors.push(err.message));
   await page.goto("/players");
-  const profile = new URL((await page.locator("main a[data-testid='player-card'][data-player-name='Demo Mid']").getAttribute("href"))!, "http://x").pathname;
+  const profile = new URL((await (await rosterEntry(page, "Demo Mid")).getAttribute("href"))!, "http://x").pathname;
   // The profile's header hydrates first; each tab streams in after it, once its icons have loaded.
   for (const tab of ["", "/champions", "/matches"]) {
     await page.goto(profile + tab);
@@ -38,7 +39,7 @@ test("a position icon answered without CORS headers keeps its built-in shape, ne
   // other way a browser sees it: the answer names another site as the one allowed to use it.
   await page.route(/raw\.communitydragon\.org/, (route) => route.fulfill({ contentType: "image/png", body: PIXEL, headers: { "access-control-allow-origin": "https://elsewhere.example" } }));
   await page.goto("/players");
-  const profile = new URL((await page.locator("main a[data-testid='player-card'][data-player-name='Demo Mid']").getAttribute("href"))!, "http://x").pathname;
+  const profile = new URL((await (await rosterEntry(page, "Demo Mid")).getAttribute("href"))!, "http://x").pathname;
   await page.goto(profile);
   await page.waitForLoadState("networkidle");
   await expect(page.locator("main svg[data-role-icon]").first(), "the built-in shape").toBeVisible();
@@ -57,7 +58,7 @@ test("a position icon answered without CORS headers keeps its built-in shape, ne
 test("a Select keeps its width when the page hydrates, so nothing beside it moves", async ({ page, browser, baseURL }, info) => {
   test.skip(info.project.name !== "desktop", "the popover form is the desktop's (phones keep the native select)");
   await page.goto("/players");
-  const profile = new URL((await page.locator("main a[data-testid='player-card'][data-player-name='Demo Top']").getAttribute("href"))!, "http://x").pathname;
+  const profile = new URL((await (await rosterEntry(page, "Demo Top")).getAttribute("href"))!, "http://x").pathname;
   // The server's HTML alone: the native select, as the browser draws it before the page's code runs. The app's script bundles
   // are refused (its styles still load), so nothing hydrates; the HTML's own inline scripts still run, which reveal the streamed sections (with
   // JavaScript off altogether those would stay hidden and measure 0px).

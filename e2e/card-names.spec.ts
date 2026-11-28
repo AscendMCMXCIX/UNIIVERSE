@@ -1,5 +1,5 @@
 import { devices, expect, test, type Locator, type Page } from "./test";
-import { memberContext } from "./member-account";
+import { memberContext, onRoster } from "./member-account";
 import { showLineupCard } from "./lineup";
 
 /*
@@ -145,7 +145,8 @@ test("a member's own card shows their whole name, whatever else the card carries
 
     // A teammate's view: their row on Players, the name whole there too.
     await admin.goto("/players");
-    const dir = admin.locator(`main [data-testid='player-card-item'][data-player-name="${username}"]`);
+    // On a desktop window the roster is paged, and the accounts earlier specs made can put this one past the first page.
+    const dir = await onRoster(admin, admin.locator(`main [data-testid='player-card-item'][data-player-name="${username}"]`));
     const onPlayers = await nameOn(dir);
     expect(onPlayers.cut || !onPlayers.inside || onPlayers.covered.length > 0, "Players: the name is whole and uncovered").toBe(false);
     // The icons there are links of their own: using one never opens the profile.

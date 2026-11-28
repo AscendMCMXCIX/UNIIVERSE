@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "./test";
 import { AxeBuilder } from "@axe-core/playwright";
-import { playerEntry } from "./players";
+import { rosterEntry } from "./member-account";
 
 /*
   Phase 3 quality gates, run once (desktop project) with explicit viewports:
@@ -208,7 +208,8 @@ test.describe("accessibility", () => {
   test("pages at phone width, a teammate's profile and the Team player and champion windows have no critical or serious violations", async ({ page }) => {
     test.setTimeout(240_000);
     await page.goto("/players");
-    const teammate = await page.locator("main a[data-testid='player-card'][data-player-name='Demo Mid']").getAttribute("href");
+    // On a desktop window the roster is paged (A to Z), and the accounts earlier specs made can put a player past the first page.
+    const teammate = await (await rosterEntry(page, "Demo Mid")).getAttribute("href");
     expect(teammate).toBeTruthy();
     const profile = [teammate!, `${teammate}/champions`, `${teammate}/matches`, `${teammate}/accounts`];
     for (const route of profile) {
@@ -369,7 +370,8 @@ test.describe("shell, motion and notifications", () => {
 /** A teammate's profile Overview (the demo's local owner has no player profile of its own). */
 async function openTeammateProfile(page: Page) {
   await page.goto("/players");
-  await playerEntry(page, "Demo Top").click();
+  // On a desktop window the roster is paged (A to Z), and the accounts earlier specs made can put a player past the first page.
+  await (await rosterEntry(page, "Demo Top")).click();
   await page.waitForURL(/\/players\/[0-9a-f-]{36}/);
   await expect(page.getByTestId("season-summary")).toBeVisible();
 }
@@ -554,7 +556,8 @@ test.describe("sidebar entries", () => {
     // The section bar under a profile card is the one list of sections (a teammate's profile here:
     // the demo's local owner has no player profile), and each section keeps its own address.
     await page.goto("/players");
-    const card = page.locator("main a[data-testid='player-card'][data-player-name='Demo Top']");
+    // On a desktop window the roster is paged (A to Z), and the accounts earlier specs made can put a player past the first page.
+    const card = await rosterEntry(page, "Demo Top");
     const href = (await card.getAttribute("href"))!;
     await page.goto(`${href}/matches`);
     const tabs = page.getByTestId("profile-tabs");

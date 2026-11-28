@@ -1,4 +1,5 @@
 import { expect, test, type Browser, type Page } from "./test";
+import { rosterEntry } from "./member-account";
 
 /*
   The in-memory demo's viewers (server/auth/demo-viewer.ts; refused on every other configuration,
@@ -45,7 +46,8 @@ test("a member's own Champions say \"your\"; the same profile seen by a teammate
 
   // The demo's usual viewer (the Owner, without a player profile) on the same player's profile.
   await page.goto("/players");
-  const href = await page.locator("main a[data-testid='player-card']", { hasText: "Demo ADC" }).first().getAttribute("href");
+  // On a desktop window the roster is paged (A to Z), and the accounts earlier specs made can put a player past the first page.
+  const href = await (await rosterEntry(page, "Demo ADC")).getAttribute("href");
   await page.goto(`${new URL(href!, "http://x").pathname}/champions`);
   await expectDefinition(page, "Lane opponent: the enemy Riot placed in their position.");
 });

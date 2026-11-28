@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from "./test";
+import { rosterEntry } from "./member-account";
 
 /*
   The text-led selection controls (Release 17, the owner's brief §9; docs/DESIGN_SYSTEM.md §5,
@@ -72,7 +73,8 @@ async function expectAllFlat(page: Page, accent: string, where: string) {
 
 async function openProfile(page: Page, tab = "") {
   await page.goto("/players", { waitUntil: "networkidle" });
-  const href = (await page.locator("main a[data-testid='player-card']", { hasText: "Demo Top" }).first().getAttribute("href"))!;
+  // On a desktop window the roster is paged (A to Z), and the accounts earlier specs made can put a player past the first page.
+  const href = (await (await rosterEntry(page, "Demo Top")).getAttribute("href"))!;
   await page.goto(`${href}${tab}`, { waitUntil: "networkidle" });
 }
 

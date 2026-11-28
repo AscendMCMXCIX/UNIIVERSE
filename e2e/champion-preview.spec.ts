@@ -1,5 +1,6 @@
 import { expect, test, type Locator, type Page } from "./test";
 import { NARROW_MOUSE_WINDOWS, expectInReach } from "./reach";
+import { rosterEntry } from "./member-account";
 
 /*
   All Champions' preview on the demo roster (synthetic demo games with lane opponents and timeline
@@ -20,7 +21,8 @@ import { NARROW_MOUSE_WINDOWS, expectInReach } from "./reach";
 
 async function demoMember(page: Page, name = "Demo Top") {
   await page.goto("/players");
-  const href = await page.locator(`main a[data-testid='player-card'][data-player-name='${name}']`).first().getAttribute("href");
+  // On a desktop window the roster is paged (A to Z), and the accounts earlier specs made can put a player past the first page.
+  const href = await (await rosterEntry(page, name)).getAttribute("href");
   return new URL(href!, "http://x").pathname;
 }
 

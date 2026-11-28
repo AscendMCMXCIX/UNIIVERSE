@@ -1,8 +1,7 @@
 import { expect, test, type Locator, type Page } from "./test";
 import { pick, valueOf } from "./select";
 import { closeFilterSheet, openFilterBar } from "./filters";
-import { playerEntry } from "./players";
-import { memberContext } from "./member-account";
+import { memberContext, rosterEntry } from "./member-account";
 
 /*
   Smoke tests for the responsive layout. Each project (phone 375, tablet 768, desktop 1440) runs
@@ -35,8 +34,8 @@ async function openProfileSection(page: Page, label: string) {
   else await page.getByTestId("profile-tabs").getByRole("link", { name: label }).click();
 }
 
-/** A player in the Players directory: their row on a phone, their card from sm up. */
-const playerLink = (page: Page, name: string) => playerEntry(page, name);
+/** A player in the Players directory: their row on a phone, their card from sm up; drawn (rosterEntry: the roster is paged on a desktop window). */
+const playerLink = (page: Page, name: string) => rosterEntry(page, name);
 
 test.describe("pages", () => {
   for (const route of ROUTES) {
@@ -455,7 +454,7 @@ test("team cards: compact by default, the whole pool in a detail panel that neve
 test("players list and profile: browse, tabs, edit champions in place, season statistics", async ({ page }) => {
   await page.goto("/players");
   await expect(page.getByTestId("players-directory")).toBeVisible();
-  await playerLink(page, "Demo Top").click();
+  await (await playerLink(page, "Demo Top")).click();
   await page.waitForURL(/\/players\/[0-9a-f-]+$/);
   await expectNoHorizontalOverflow(page);
   const base = new URL(page.url()).pathname;
@@ -515,7 +514,7 @@ test("players list and profile: browse, tabs, edit champions in place, season st
 test("champion pools reorder by dragging and by keyboard, and the order is saved", async ({ page }) => {
   // The automatic local owner has no profile of its own; it may edit any player's.
   await page.goto("/players");
-  await playerLink(page, "Demo Jungle").click();
+  await (await playerLink(page, "Demo Jungle")).click();
   await page.waitForURL(/\/players\/[0-9a-f-]+$/);
   const list = page.getByTestId("primary-pool-list");
   const items = list.getByTestId("pool-item");
@@ -589,7 +588,7 @@ test("off roles are optional: added with their own button and removable", async 
   test.skip(isPhone(page), "same editor on every width; runs on tablet and desktop");
   await page.goto("/players");
   // Tablet and desktop run at the same time against one demo database: each edits its own player.
-  await page.locator(`main a[data-testid='player-card'][data-player-name='${test.info().project.name === "tablet" ? "Demo ADC" : "Demo Mid"}']`).click();
+  await (await rosterEntry(page, test.info().project.name === "tablet" ? "Demo ADC" : "Demo Mid")).click();
   await page.waitForURL(/\/players\/[0-9a-f-]+$/);
   const editor = page.getByTestId("pool-editor");
   // The address changes before the profile has drawn: wait for the editor, or the checks below read the old page.
@@ -622,7 +621,8 @@ test("off roles are optional: added with their own button and removable", async 
 test("a profile's sections are tabs on every screen, like Team's, with the current one in view", async ({ page }) => {
   test.skip(isPhone(page), "phones show the sections in the top bar: e2e/mobile-nav.spec.ts");
   await page.goto("/players");
-  const href = (await page.locator("main a[data-testid='player-card'][data-player-name='Demo Top']").getAttribute("href"))!;
+  // On a desktop window the roster is paged (A to Z), and the accounts earlier specs made can put a player past the first page.
+  const href = (await (await rosterEntry(page, "Demo Top")).getAttribute("href"))!;
   // The last section first: on a phone the bar has scrolled it into view.
   await page.goto(`${href}/accounts`);
   const tabs = page.getByTestId("profile-tabs");

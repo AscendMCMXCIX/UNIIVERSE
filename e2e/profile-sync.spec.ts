@@ -1,4 +1,5 @@
 import { expect, test, type Browser, type Page } from "./test";
+import { onRoster, rosterEntry } from "./member-account";
 
 /*
   A player's card identity (artwork, accent) must look the same everywhere, for every viewer,
@@ -31,7 +32,8 @@ test("a changed card shows on Team, Players and the profile for someone who had 
 
   // The watcher opens a teammate's profile (one with a champion pool), then goes back to the directory.
   await watcher.goto("/players");
-  const card = watcher.locator("main a[data-testid='player-card'][data-player-name='Demo Mid']");
+  // On a desktop window the roster is paged (A to Z), and the accounts earlier specs made can put a player past the first page.
+  const card = await rosterEntry(watcher, "Demo Mid");
   const href = (await card.getAttribute("href"))!;
   await card.click();
   await watcher.waitForURL((u) => u.pathname === href);
@@ -51,7 +53,7 @@ test("a changed card shows on Team, Players and the profile for someone who had 
   await expect(editor.getByTestId("profile-header")).toHaveAttribute("data-art-champion", picked);
 
   // The watcher sees it on the directory card and on the profile, without reloading.
-  await watcher.locator(`main a[href='${href}']`).filter({ visible: true }).first().click();
+  await (await onRoster(watcher, watcher.locator(`main a[href='${href}']`).filter({ visible: true }).first())).click();
   await watcher.waitForURL((u) => u.pathname === href);
   await expect(watcher.getByTestId("profile-header")).toHaveAttribute("data-art-champion", picked);
 
@@ -68,7 +70,7 @@ test("a changed card shows on Team, Players and the profile for someone who had 
   await editor.getByTestId("save-card-style").click();
   await expect(editor.getByTestId("profile-header")).toHaveAttribute("data-art-champion", again);
   await watcher.goto("/players");
-  await watcher.locator(`main a[href='${href}']`).filter({ visible: true }).first().click();
+  await (await onRoster(watcher, watcher.locator(`main a[href='${href}']`).filter({ visible: true }).first())).click();
   await watcher.waitForURL((u) => u.pathname === href);
   await expect(watcher.getByTestId("profile-header")).toHaveAttribute("data-art-champion", again);
 
@@ -79,7 +81,7 @@ test("a changed card shows on Team, Players and the profile for someone who had 
   await editor.getByTestId("save-card-style").click();
   await expect(dialog).toBeHidden();
   await watcher.goto("/players");
-  await watcher.locator(`main a[href='${href}']`).filter({ visible: true }).first().click();
+  await (await onRoster(watcher, watcher.locator(`main a[href='${href}']`).filter({ visible: true }).first())).click();
   await watcher.waitForURL((u) => u.pathname === href);
   // Crimson's primary (#f05a6e) inside the light's colour-mix, written as the browser writes a
   // computed colour-mix (a probe element gives the exact form, whatever the browser's syntax).

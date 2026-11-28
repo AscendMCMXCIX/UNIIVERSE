@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "./test";
 import { openDataStatus } from "./data-status";
+import { rosterEntry } from "./member-account";
 
 /*
   THE SAME PAGE ON EVERY DEVICE. The test browser normally shares the server's language, time zone
@@ -24,7 +25,8 @@ async function settle(page: Page, path: string) {
 /** A teammate's profile address (the demo team's mid laner has ranked history). */
 async function profileOf(page: Page, name = "Demo Mid"): Promise<string> {
   await settle(page, "/players");
-  return (await page.locator(`main a[data-testid='player-card'][data-player-name='${name}']`).getAttribute("href"))!;
+  // On a desktop window the roster is paged (A to Z), and the accounts earlier specs made can put a player past the first page.
+  return (await (await rosterEntry(page, name)).getAttribute("href"))!;
 }
 
 test.describe("a browser in another time zone and language", () => {

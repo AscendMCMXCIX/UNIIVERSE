@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "./test";
 import { openDataStatus } from "./data-status";
 import { inTheFlow } from "./match-history";
+import { rosterEntry } from "./member-account";
 import { optionsOf, pick } from "./select";
 import { AxeBuilder } from "@axe-core/playwright";
 
@@ -20,7 +21,8 @@ test.beforeEach(async ({ context, baseURL }) => {
 
 async function profileOf(page: Page, name: string): Promise<string> {
   await page.goto("/players");
-  return (await page.locator(`main a[data-testid='player-card'][data-player-name='${name}']`).first().getAttribute("href"))!;
+  // On a desktop window the roster is paged (A to Z), and the accounts earlier specs made can put a player past the first page.
+  return (await (await rosterEntry(page, name)).getAttribute("href"))!;
 }
 
 /**

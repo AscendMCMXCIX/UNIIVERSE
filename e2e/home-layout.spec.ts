@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page } from "./test";
 import { lineupAtRest } from "./lineup";
-import { playerEntry } from "./players";
+import { rosterEntry, rosterNames } from "./member-account";
 import { widenText } from "./wide-text";
 
 /*
@@ -150,8 +150,8 @@ test("Team Overview on a very wide screen: the lineup takes Team's column, centr
 
 async function openTeammate(page: Page) {
   await page.goto("/players");
-  // Players lists every player as a row of its roster, at every width (#277; docs/MOBILE.md).
-  const card = playerEntry(page, "Demo Top");
+  // Players lists every player as a row of its roster, at every width (#277; docs/MOBILE.md); paged on a desktop window.
+  const card = await rosterEntry(page, "Demo Top");
   await expect(card).toBeVisible();
   await card.click();
   await expect(page.getByTestId("pool-editor")).toBeVisible();
@@ -589,7 +589,8 @@ test("at 150% to 200% text on 320, 375 and 393px phones, a profile's Overview is
 test("profile Overview's 2×2 without recent form: Ranked progress beside the season's card ends with its chart, with nothing to open, and the pools stay under that card", async ({ page }, info) => {
   test.skip(info.project.name !== "desktop", "the 2×2 is from a 1440px window");
   await page.goto("/players");
-  const href = (await playerEntry(page, "Demo Top").first().getAttribute("href"))!;
+  // On a desktop window the roster is paged (A to Z), and the accounts earlier specs made can put a player past the first page.
+  const href = (await (await rosterEntry(page, "Demo Top")).getAttribute("href"))!;
   await page.goto(`${href}?scope=champion&champion=Ornn`);
   await expect(page.getByTestId("ranked-progress")).toBeVisible();
   await expect(page.getByTestId("recent-form"), "Ornn's games are too few for recent form").toHaveCount(0);
@@ -644,7 +645,8 @@ test("profile Overview on one screen with room to spare for every seeded member,
   // in the window (1-4px had been left at 1440 × 900 and 1920 × 950, and CI's slightly wider text scrolled the page); the
   // rail's fitted champions keep the guard band (fit-rows.tsx), and a six-row pool that would end in it folds its sixth row.
   await page.goto("/players");
-  const sub = (await playerEntry(page, "Demo Sub (Support)").first().getAttribute("href"))!;
+  // On a desktop window the roster is paged (A to Z), and the accounts earlier specs made can put a player past the first page.
+  const sub = (await (await rosterEntry(page, "Demo Sub (Support)")).getAttribute("href"))!;
   await page.goto(`${sub}/accounts`);
   const panel = page.getByTestId("riot-accounts");
   await expect(panel).toBeVisible();
@@ -655,13 +657,11 @@ test("profile Overview on one screen with room to spare for every seeded member,
     await expect(panel.getByTestId("riot-account-row")).toHaveCount(2, { timeout: 30_000 });
   }
   await page.goto("/players");
-  await expect(playerEntry(page, "Demo Top")).toBeVisible();
+  // Every page of the roster (paged on a desktop window), then each seeded member listed on it.
+  const listed = await rosterNames(page);
   const seeded = ["Demo Top", "Demo Jungle", "Demo Mid", "Demo ADC", "Demo Support", "Demo Sub (Top)", "Demo Sub (Support)", "Demo Halfway", "Demo Newcomer"];
   const profiles: [string, string][] = [];
-  for (const name of seeded) {
-    const entry = playerEntry(page, name).first();
-    if (await entry.count()) profiles.push([name, (await entry.getAttribute("href"))!]);
-  }
+  for (const name of seeded.filter((n) => listed.includes(n))) profiles.push([name, (await (await rosterEntry(page, name)).getAttribute("href"))!]);
   expect(profiles.length, "the seeded members").toBeGreaterThanOrEqual(7);
   let selects = 0;
   const sizes = [
@@ -734,7 +734,8 @@ test("profile Overview after one live change of the window's height (1920 × 980
   let href = "";
   for (const name of ["Demo Top", "Demo Mid", "Demo ADC", "Demo Support"]) {
     await page.goto("/players");
-    const candidate = (await playerEntry(page, name).first().getAttribute("href"))!;
+    // On a desktop window the roster is paged (A to Z), and the accounts earlier specs made can put a player past the first page.
+    const candidate = (await (await rosterEntry(page, name)).getAttribute("href"))!;
     await page.goto(candidate);
     await page.locator("[data-testid=primary-pool]").first().waitFor();
     if ((await page.locator("[data-testid=primary-pool] [data-testid=pool-item]").count()) === 6) {

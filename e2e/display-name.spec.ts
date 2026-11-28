@@ -1,5 +1,5 @@
 import { expect, test } from "./test";
-import { choosePassword, createMember, memberContext, unique } from "./member-account";
+import { choosePassword, createMember, memberContext, onRoster, unique } from "./member-account";
 import { NEUTRAL_NAME } from "../src/domain/branding";
 
 /*
@@ -111,6 +111,8 @@ test("a new player picks a display name apart from their username, goes back wit
   await expect(page.getByTestId("profile-header")).toContainText(display);
   // Teammates see it on Players (one's own card is left out of one's own directory).
   await admin.goto("/players");
+  // On a desktop window the roster is paged (A to Z), and the accounts earlier specs made can put the member past the first page.
+  await onRoster(admin, admin.getByTestId("players-directory").getByTestId("player-card-item").filter({ hasText: display }));
   await expect(admin.getByTestId("players-directory")).toContainText(display);
   await page.goto("/settings");
   await expect(page.getByLabel("Display name")).toHaveValue(display);
@@ -162,6 +164,8 @@ test("Settings changes the display name everywhere it shows and never the userna
   await expect(page.getByTestId("profile-header")).toContainText(display);
   // Other members see it too (the admin's view of Players).
   await admin.goto("/players");
+  // On a desktop window the roster is paged (A to Z), and the accounts earlier specs made can put the member past the first page.
+  await onRoster(admin, admin.getByTestId("players-directory").getByTestId("player-card-item").filter({ hasText: display }));
   await expect(admin.getByTestId("players-directory")).toContainText(display);
   await context.close();
 });

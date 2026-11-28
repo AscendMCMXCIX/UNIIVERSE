@@ -2,7 +2,7 @@ import { expect, test, type Locator, type Page, type Route } from "./test";
 import { openFilterBar } from "./filters";
 import { openMatchWindow, showGamePage } from "./match-history";
 import { untilStill } from "./modal-corner";
-import { playerEntry } from "./players";
+import { rosterEntry } from "./member-account";
 import { bubbleFacts, NOT_A_PICTURE, NOT_A_PICTURE_ERROR, openPictureEditor, picture, placedRight, press, toastFacts, touches, untilAtRest } from "./popups";
 
 /*
@@ -44,7 +44,8 @@ test.beforeEach(async ({ context, baseURL }) => {
 /** A teammate's profile, by the Players directory (the demo's local owner may edit any profile). */
 async function teammateProfile(page: Page): Promise<string> {
   await page.goto("/players");
-  await playerEntry(page, "Demo Top").click();
+  // On a desktop window the roster is paged (A to Z), and the accounts earlier specs made can put a player past the first page.
+  await (await rosterEntry(page, "Demo Top")).click();
   await page.waitForURL(/\/players\/[0-9a-f-]{36}$/);
   return new URL(page.url()).pathname;
 }

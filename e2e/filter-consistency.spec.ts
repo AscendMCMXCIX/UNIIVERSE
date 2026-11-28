@@ -1,6 +1,7 @@
 import { expect, test, type Locator, type Page } from "./test";
 import { pick, valueOf } from "./select";
 import { openFilterBar } from "./filters";
+import { rosterEntry } from "./member-account";
 
 /*
   Layout regression for the shared filter bar on every page that has one. The same rules at every
@@ -67,7 +68,8 @@ async function checkBar(page: Page, scope: Locator, toggleTestId = "filter-toggl
 test("every filter bar folds on phones and lines up on wide screens", async ({ page }, info) => {
   test.setTimeout(120_000);
   await page.goto("/players");
-  const card = page.locator("main a[data-testid='player-card'][data-player-name='Demo Top']");
+  // On a desktop window the roster is paged (A to Z), and the accounts earlier specs made can put a player past the first page.
+  const card = await rosterEntry(page, "Demo Top");
   const profile = new URL((await card.getAttribute("href"))!, "http://x").pathname;
   await checkBar(page, page.getByTestId("players-filters"));
 
