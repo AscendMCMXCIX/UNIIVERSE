@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "./test";
-import { createMember } from "./member-account";
+import { createMember, rosterEntry } from "./member-account";
 import { cardOf, closeGame, expandedOf, openGame, opensFullScreen, inTheFlow, opensInWindow } from "./match-history";
 import { NARROW_MOUSE_WINDOWS, expectInReach } from "./reach";
 
@@ -124,7 +124,8 @@ test("a real game's breakdown still links the player's history on OP.GG", async 
   const { username } = await createMember(page, "Opgg");
   await page.context().addCookies([{ name: "uniiverse_view", value: "player", url: new URL(page.url()).origin }]);
   await page.goto("/players", { waitUntil: "networkidle" });
-  const href = (await page.locator(`main a[data-testid='player-card'][data-player-name='${username}']`).first().getAttribute("href"))!;
+  // On a desktop window the roster is paged, and the accounts earlier specs made put this one past the first page.
+  const href = (await (await rosterEntry(page, username)).getAttribute("href"))!;
   await page.goto(`${href}/matches`, { waitUntil: "networkidle" });
   await expect(page.getByTestId("match-history")).toHaveAttribute("data-ready", "true");
   await page.getByTestId("data-refresh-button").click();

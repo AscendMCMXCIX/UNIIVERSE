@@ -1,6 +1,7 @@
 import { expect, test, type Locator, type Page } from "./test";
 import { pick } from "./select";
 import { playerEntry } from "./players";
+import { rosterEntry } from "./member-account";
 import { SETUPS, applySetup } from "../scripts/page-budgets.mjs";
 
 /* My Profile pieces: All Champions sorting (both ways, filters kept) and the profile header controls. */
@@ -12,7 +13,8 @@ test.beforeEach(async ({ context, baseURL }) => {
 test("All Champions: column headings sort both ways within the current filters; mastery points shown", async ({ page }) => {
   test.skip(test.info().project.name === "phone", "the phone layout uses the Sort by control (next test)");
   await page.goto("/players");
-  const href = await page.locator("main a[data-testid='player-card']", { hasText: "Demo Top" }).first().getAttribute("href");
+  // On a desktop window the roster is paged (A to Z), and the accounts earlier specs made can put a player past the first page.
+  const href = await (await rosterEntry(page, "Demo Top")).getAttribute("href");
   await page.goto(`${href}/champions`);
   const rows = page.getByTestId("top-champion");
   test.skip((await rows.count()) < 2, "needs stored games");
@@ -268,7 +270,8 @@ test("at 200% text on a 320px phone, All Champions is no wider than the phone: e
 test("All Champions on tablets and computers: a quiet bar under each champion's games, its share of every game in the filters, said on screen; a click on it opens the champion", async ({ page }) => {
   test.skip(test.info().project.name === "phone", "the table's Games column (phones list the games at the row's right)");
   await page.goto("/players");
-  const href = await playerEntry(page, "Demo Top").first().getAttribute("href");
+  // On a desktop window the roster is paged (A to Z), and the accounts earlier specs made can put a player past the first page.
+  const href = await (await rosterEntry(page, "Demo Top")).getAttribute("href");
   const rows = page.getByTestId("top-champion");
   // The whole is every game in the filters: Demo Top's games in the season, then only those played in Top.
   for (const filter of ["", "?role=TOP"]) {
@@ -315,7 +318,8 @@ test("All Champions from a 76rem list: the figures in groups, a clearly larger s
   test.skip(test.info().project.name !== "desktop", "a wide window");
   await page.setViewportSize({ width: 1680, height: 1000 });
   await page.goto("/players");
-  const href = await playerEntry(page, "Demo Top").first().getAttribute("href");
+  // On a desktop window the roster is paged (A to Z), and the accounts earlier specs made can put a player past the first page.
+  const href = await (await rosterEntry(page, "Demo Top")).getAttribute("href");
   await page.goto(`${href}/champions`);
   await expect(page.getByTestId("top-champion").first()).toBeVisible();
   await page.evaluate(() => document.fonts.ready);
@@ -402,7 +406,8 @@ test("All Champions on tablets and computers: one compact row per champion for e
   for (const name of tablet ? ["Demo ADC", "Demo Support", "Demo Sub (Top)"] : ["Demo ADC", "Demo Support"]) {
     await page.setViewportSize({ width: widths[0]!, height: 900 });
     await page.goto("/players");
-    const href = await playerEntry(page, name).first().getAttribute("href");
+    // On a desktop window the roster is paged (A to Z), and the accounts earlier specs made can put a player past the first page.
+    const href = await (await rosterEntry(page, name)).getAttribute("href");
     await page.goto(`${href}/champions`);
     await expect(page.getByTestId("top-champion").first()).toBeVisible();
     for (const width of widths) {
@@ -423,7 +428,8 @@ test("All Champions on tablets and computers: one compact row per champion for e
 
 test("the profile header: Main lineup is a status, Customise is one small control, rank has a crest", async ({ page }) => {
   await page.goto("/players");
-  await playerEntry(page, "Demo Top").click();
+  // On a desktop window the roster is paged (A to Z), and the accounts earlier specs made can put a player past the first page.
+  await (await rosterEntry(page, "Demo Top")).click();
   const header = page.getByTestId("profile-header");
   await expect(header).toBeVisible();
   await expect(header.getByTestId("profile-rank").getByTestId("rank-emblem")).toHaveCount(1);

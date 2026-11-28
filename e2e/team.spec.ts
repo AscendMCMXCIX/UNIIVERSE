@@ -1,4 +1,5 @@
 import { expect, test, type Locator } from "./test";
+import { onRoster } from "./member-account";
 
 /*
   Team Overview: the card shows the role the player holds in the lineup, with Main Role when that
@@ -123,7 +124,8 @@ test("a role's sheet works from the keyboard: one tab stop, arrow keys move the 
 
 test("the Players directory previews only the Primary Role's champions", async ({ page }) => {
   await page.goto("/players");
-  const card = page.locator("main [data-testid='player-card-item'][data-player-name='Demo Top']");
+  // On a desktop window the roster is paged (A to Z), and the accounts earlier specs made can put a player past the first page.
+  const card = await onRoster(page, page.locator("main [data-testid='player-card-item'][data-player-name='Demo Top']"));
   // The row's pool is the Primary Role's (no role chosen in the filters), named after it.
   const pool = card.getByTestId("directory-pool");
   await expect(pool).toHaveAccessibleName("Top champions");

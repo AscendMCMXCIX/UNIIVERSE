@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "./test";
 import { openDataStatus } from "./data-status";
-import { createMember } from "./member-account";
+import { createMember, rosterEntry } from "./member-account";
 
 /*
   THE Refresh of every profile tab (components/ui/data-status.tsx, refresh-store.ts): one quiet
@@ -24,7 +24,8 @@ async function freshProfile(page: Page, base: string): Promise<string> {
   const { username } = await createMember(page, base);
   await page.context().addCookies([{ name: "uniiverse_view", value: "player", url: new URL(page.url()).origin }]);
   await page.goto("/players", { waitUntil: "networkidle" });
-  return (await page.locator(`main a[data-testid='player-card'][data-player-name='${username}']`).first().getAttribute("href"))!;
+  // On a desktop window the roster is paged, and the accounts earlier specs made can put this one past the first page.
+  return (await (await rosterEntry(page, username)).getAttribute("href"))!;
 }
 
 /** Holds every action back by `ms` (to see the progress), counting them. */
@@ -212,7 +213,7 @@ test("a Refresh that fails says so, and the status stays as it was", async ({ pa
 test("demo players and the team's boards show the status alone: nothing there Riot can be asked about", async ({ page }, info) => {
   test.skip(info.project.name === "tablet", "phone and desktop cover the layouts");
   await page.goto("/players");
-  const href = (await page.locator("main a[data-testid='player-card'][data-player-name='Demo Support']").first().getAttribute("href"))!;
+  const href = (await (await rosterEntry(page, "Demo Support")).getAttribute("href"))!;
   for (const tab of ["", "/champions", "/matches"]) {
     await page.goto(`${href}${tab}`, { waitUntil: "networkidle" });
     await expect(page.getByTestId("data-refresh"), tab).toHaveCount(1);

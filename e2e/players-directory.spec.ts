@@ -1,6 +1,6 @@
 import { devices, expect, test, type Browser, type Locator, type Page } from "./test";
 import { rosterRowLines } from "../scripts/roster-lines.mjs";
-import { choosePassword, createMember } from "./member-account";
+import { choosePassword, createMember, onRoster, rosterNames } from "./member-account";
 import { closeFilterSheet, openFilterBar } from "./filters";
 import { playerEntry } from "./players";
 import { settled } from "./workspace";
@@ -90,7 +90,8 @@ async function makeMember(browser: Browser, admin: Page, who: typeof MEMBER) {
   // and a search that finds nobody points there too.
   await page.goto("/players");
   await expect(page.getByTestId("players-directory").getByTestId("player-card-item").first()).toBeVisible();
-  await expect(page.locator(`main [data-testid=player-card-item][data-player-name="${who.display}"]`)).toHaveCount(0);
+  // Every page of it (a desktop window's roster is paged).
+  expect(await rosterNames(page), "they are not listed").not.toContain(who.display);
   await expect(page.getByTestId("players-my-profile")).toHaveAttribute("href", "/overview");
   await expect(async () => {
     await page.getByTestId("players-search").fill("no such player anywhere");
@@ -324,7 +325,8 @@ async function saveTagline(browser: Browser, baseURL: string, player: string, ta
   await context.addCookies([{ name: "uniiverse_view", value: "player", url: baseURL }]);
   const page = await context.newPage();
   await page.goto("/players");
-  await page.goto((await playerEntry(page, player).getAttribute("href"))!);
+  // The roster is paged at 1440 × 900 (onRoster: its pages turned until the player is drawn).
+  await page.goto((await (await onRoster(page, playerEntry(page, player))).getAttribute("href"))!);
   const studio = page.getByTestId("card-studio");
   // The button works once the page has hydrated.
   await expect(async () => {
@@ -491,7 +493,8 @@ test("Players: with a role chosen, every row shows that role's champions, and an
   await page.goto("/players");
   const row = (name: string) => page.locator(`main [data-testid=player-card-item][data-player-name="${name}"]`);
   const top = row("Demo Top");
-  await expect(top).toBeVisible();
+  // On a desktop window the roster is paged (A to Z): each player is read on the page that draws them (onRoster).
+  await expect(await onRoster(page, top)).toBeVisible();
   // No role chosen: the main role's pool (Demo Top plays Top, and Mid as an off role), at its size as
   // this run finds it (specs before this one share the demo database and may have added a champion).
   await expect(top.getByTestId("directory-pool")).toHaveAccessibleName("Top champions");
@@ -507,7 +510,7 @@ test("Players: with a role chosen, every row shows that role's champions, and an
   }).toPass({ timeout: 15_000 });
   if (folded) await closeFilterSheet(page);
   // Listed for Mid as an off role: their Mid champions (Galio and Sylas), marked as an off role.
-  const pool = top.getByTestId("directory-pool");
+  const pool = (await onRoster(page, top)).getByTestId("directory-pool");
   await expect(pool).toHaveAccessibleName("Mid champions, off role");
   expect(Number(await pool.getAttribute("data-pool-size")), "their Mid pool, the demo's two at least").toBeGreaterThanOrEqual(2);
   await expect(pool.getByRole("img", { name: "Galio" })).toBeVisible();
@@ -525,15 +528,15 @@ test("Players: with a role chosen, every row shows that role's champions, and an
     await page.setViewportSize({ width: 375, height: 667 });
   }
   // Mid's own player: their main pool, no off-role mark; a player without Mid is not listed.
-  await expect(row("Demo Mid").getByTestId("directory-pool")).toHaveAccessibleName("Mid champions");
+  await expect((await onRoster(page, row("Demo Mid"))).getByTestId("directory-pool")).toHaveAccessibleName("Mid champions");
   await expect(row("Demo Mid").getByTestId("roster-off-role")).toHaveCount(0);
-  await expect(row("Demo Jungle")).toHaveCount(0);
+  expect(await rosterNames(page), "a player without Mid is not listed").not.toContain("Demo Jungle");
   // Every role again: the main role's pool is back.
   const chip = page.getByTestId("players-filters-chips").getByRole("button", { name: /Mid/ });
   if (await chip.isVisible()) await chip.click();
   else await page.getByTestId("role-filter-ALL").click();
   await expect(page.getByTestId("players-scope")).toHaveText(/^\d+ players$/);
-  await expect(top.getByTestId("directory-pool")).toHaveAccessibleName("Top champions");
+  await expect((await onRoster(page, top)).getByTestId("directory-pool")).toHaveAccessibleName("Top champions");
   await expect(top.getByTestId("directory-pool")).toHaveAttribute("data-pool-size", mainPool);
 });
 
