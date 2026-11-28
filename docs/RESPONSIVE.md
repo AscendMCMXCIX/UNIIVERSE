@@ -972,8 +972,9 @@ Pattern (b), a sectioned workspace inside one card, with (a)'s detail pane and p
   Abilities, Builds and runes. `?section=` uses `sectionHref`/`sectionFromSearch`; each switch is
   pushed, so Back and Forward step through them. The champions' headers stay above the switch.
 - **Details.** One champion: a pane beside the rows (24rem; 20rem below a 64rem panel). Compare: a
-  band in the rows' place, both champions side by side, its controls at the switch's end. Neither
-  grows the page; Escape closes either.
+  band in the rows' place, both champions side by side, its controls at the switch's end; Compare's
+  base statistics open in it from a Base stats way at the switch's end (their fold row is the flow's).
+  Neither grows the page; Escape closes either.
 - **Paged.** The ability rows (cumulative, the first column measured, both columns drawn on the same
   page; the pager at the switch's end, only where there is more than one page), the reviewed notes'
   points (the notes block's own footer, its sources held above the pager) and the window of every

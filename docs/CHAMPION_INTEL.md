@@ -94,8 +94,10 @@ as it always was: every part stacked, the rows folding open in place.
   in the rows' place, the slot for both champions side by side, each column under its champion (the
   row's figures, then its details), level as the aligned board's opened row was; its controls take the
   section switch's end (All abilities, P to R, Base stats: both statistics tables side by side, their
-  rows level); Base stats' own row opens the band on the statistics; All abilities or Escape go back,
-  the focus on the row the band showed last.
+  rows level); All abilities or Escape go back, the focus on the row the band showed last. Compare's
+  base statistics open from a **Base stats** way at the section switch's end (beside the pager), so no
+  fold row under the five rows takes their room (at 1366 × 768 with the sidebar open it pushed R to a
+  second page); their fold is the flow's.
 - **The rows in pages** where the five do not fit the frame (usePagedRows, the cumulative measure:
   rows of several heights): a short window, Compare's long rows (Teemo and Jayce), a haste's base
   line. The range and the pager at the section switch's end ("1–3 of 5 ‹ 1 2 ›"), PageUp and PageDown
