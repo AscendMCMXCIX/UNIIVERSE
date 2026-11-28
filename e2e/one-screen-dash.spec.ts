@@ -1,3 +1,4 @@
+import { AxeBuilder } from "@axe-core/playwright";
 import { expect, test, type Page } from "./test";
 import { FLOOR, OWNER_CONFIGS, cfg, demoPlayerId, expectEveryRecord, fits, flowUnchanged, openAt, region, regions, resizeTo, settled, walkPages, withWideText, type Size } from "./workspace";
 import { createMember } from "./member-account";
@@ -153,6 +154,19 @@ test("Leaderboards: both rankings' pages hold each member once, with their real 
     return [first?.tie === "end" && first.shown, last?.tie === "start" && last.shown].filter(Boolean).length;
   });
   expect(loose).toBe(0);
+});
+
+test("Leaderboards: with both rankings in pages, each pager is a navigation of its own name (axe: landmark-unique)", async ({ page }) => {
+  // Batch 3's tracked item: both pagers were "Player pages" (usePagedRows' name from its words), so where both rankings paged
+  // the page held two navigation landmarks of one name, which the local Production check's axe reported (landmark-unique).
+  await openAt(page, "/leaderboards", [1440, 900], "expanded", { cookies: CAP_2 });
+  for (const name of ["form", "multikills"]) await expect.poll(async () => (await region(page, name))?.pages ?? 0, `${name}: in pages`).toBeGreaterThan(1);
+  await expect(page.getByTestId("form-pager")).toHaveAttribute("aria-label", "Recent form pages");
+  await expect(page.getByTestId("multikills-pager")).toHaveAttribute("aria-label", "Multikill ranking pages");
+  const names = await page.locator("main nav").evaluateAll((navs) => navs.filter((n) => n.getBoundingClientRect().height > 0).map((n) => n.getAttribute("aria-label") ?? ""));
+  expect(new Set(names).size, `every navigation drawn has a name of its own: ${names.join(", ")}`).toBe(names.length);
+  const scan = await new AxeBuilder({ page }).include("[data-testid=leaderboards]").withRules(["landmark-unique"]).analyze();
+  expect(scan.violations.map((v) => v.id)).toEqual([]);
 });
 
 /** Recent form's and the multikills' pages as drawn: each ranking's rows a page and its pages. */

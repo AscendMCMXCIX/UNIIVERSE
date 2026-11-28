@@ -43,13 +43,18 @@ const LEGEND = "[data-ws-legend]";
 /** An element followed by a ranking's footer leaves the line between them to the footer's own rule. */
 export const FOOT_NEXT = "[&:has(+[data-ws-foot])]:border-b-0";
 
-export function PagedRanking({ rows, keys, label, testId, className, pagerTestId, region, words, cap, legend }: {
+export function PagedRanking({ rows, keys, label, pagerLabel, testId, className, pagerTestId, region, words, cap, legend }: {
   /** The server's rows, in rank order (DataRow elements). */
   rows: React.ReactNode[];
   /** Each row's key (its player), in the same order. */
   keys: readonly string[];
   /** The list's name for screen readers ("Ranking"). */
   label: string;
+  /**
+   * The pager's name, the ranking's own ("Recent form pages"): both rankings page at once in a short window, and two
+   * navigation landmarks of one name ("Player pages", from `words`) are one too many (axe's landmark-unique).
+   */
+  pagerLabel: string;
   testId: string;
   className?: string;
   /** The pager's test ids' stem: `${pagerTestId}-pager`, `-prev`, `-next`, `-foot`. */
@@ -80,6 +85,7 @@ export function PagedRanking({ rows, keys, label, testId, className, pagerTestId
     rows: index,
     keyOf: rowKey,
     words,
+    label: pagerLabel,
     testId: pagerTestId,
     probeRem: 2.5,
     active: paged,

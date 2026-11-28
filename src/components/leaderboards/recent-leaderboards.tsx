@@ -151,7 +151,7 @@ export function RecentForm({ form, player, className, cap }: { form: FormView; p
           // Under 36rem each row's bar is the line along its foot: no hairline as well.
           // A shorter board than the multikills beside it: its rows share the spare room, up to 3.5rem each on average (board-fill.ts).
           // In the one-screen workspace a page of them at a time (paged-ranking.tsx); elsewhere every row.
-          <PagedRanking label="Ranking" testId="form-rows" className={cn(FILL_LIST, "@max-[36rem]/list:divide-y-0")} pagerTestId="form" region="form" words={PLAYER_WORDS} cap={cap} keys={ranked.map((r) => r.playerId)} rows={ranked.map((r, i) => <FormRowItem key={r.playerId} r={r} p={player(r.playerId)} tie={ties[i] ?? null} window={form.window} />)} />
+          <PagedRanking label="Ranking" pagerLabel="Recent form pages" testId="form-rows" className={cn(FILL_LIST, "@max-[36rem]/list:divide-y-0")} pagerTestId="form" region="form" words={PLAYER_WORDS} cap={cap} keys={ranked.map((r) => r.playerId)} rows={ranked.map((r, i) => <FormRowItem key={r.playerId} r={r} p={player(r.playerId)} tie={ties[i] ?? null} window={form.window} />)} />
         ) : null}
       </DataList>
     </section>

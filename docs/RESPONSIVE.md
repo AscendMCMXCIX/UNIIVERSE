@@ -1445,7 +1445,8 @@ is not a workspace and is unchanged. Pattern (c).
 
 - **The rankings in pages.** Recent form and the multikills each draw the rows that fit, a page at a
   time (`PagedRanking`, regions `form` and `multikills`, test ids `form-pager`, `multikills-pager` and
-  their `-prev`, `-next`). The room is the window's foot less everything under the list: the
+  their `-prev`, `-next`; each pager named for its ranking, "Recent form pages" and "Multikill ranking
+  pages": both page at once in a short window, and two navigations of one name are one too many). The room is the window's foot less everything under the list: the
   multikills' legend, the footer, the board's foot and the season records' and milestones' row (marked
   `data-ws-after`), never the board's own box, which grows with its rows. The footer is drawn only where
   there are pages. A paged board's rows keep their own height (`board-fill.ts`: no spreading of spare

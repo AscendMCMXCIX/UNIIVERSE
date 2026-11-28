@@ -415,6 +415,7 @@ export function Multikills({ records, player, champions, className, cap }: { rec
           // In the one-screen workspace a page of them at a time (paged-ranking.tsx); elsewhere every row. The legend follows the rows.
           <PagedRanking
             label="Multikill score ranking"
+            pagerLabel="Multikill ranking pages"
             testId="multikill-rows"
             className={FILL_LIST}
             pagerTestId="multikills"
