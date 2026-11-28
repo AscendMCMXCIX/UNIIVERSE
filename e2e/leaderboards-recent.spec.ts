@@ -1213,6 +1213,105 @@ test("the Score breakdown keeps the keyboard's place: Tab past its end closes it
   await expect(button).toBeFocused();
 });
 
+/*
+  The test below this one failed 2 of 4 runs alone on a loaded machine (28 Nov 2026; once in 20 here under four busy
+  browser pages): its reading after Shift+Tab out of the breakdown found it closed and the focus on nothing (the page's
+  body), neither the Score nor what follows it. BreakdownPopover gave the focus back on the next frame, after the panel
+  holding it had left the page, so until that frame it was nowhere, and the reading came first whenever the frame came
+  late. Here the page's frames come 300ms late (requestAnimationFrame waits that long once asked to), and every close that
+  gives the focus back must have given it by the time the panel leaves the page (read in that same step, by a
+  MutationObserver) and by the time the key's press is over (read at once, with no waiting, as the check reads it).
+*/
+test("the Score breakdown gives the focus back to its Score in the same step as it closes, never a frame later (Shift+Tab, Escape and its ✕, the page's frames held back)", async ({ page }, info) => {
+  test.skip(info.project.name === "phone", "a phone's sheet keeps the focus inside it until it closes, as every sheet does");
+  await page.addInitScript(() => {
+    const w = window as unknown as { frameLate: number; panelLeft: string[] };
+    w.frameLate = 0;
+    w.panelLeft = [];
+    const raf = window.requestAnimationFrame.bind(window);
+    const caf = window.cancelAnimationFrame.bind(window);
+    const late = new Map<number, { timer: number; frame: number }>();
+    let nextId = 2 ** 30;
+    window.requestAnimationFrame = (run) => {
+      if (w.frameLate <= 0) return raf(run);
+      const id = nextId++;
+      const held = { timer: 0, frame: 0 };
+      held.timer = window.setTimeout(() => {
+        held.frame = raf((t) => {
+          late.delete(id);
+          run(t);
+        });
+      }, w.frameLate);
+      late.set(id, held);
+      return id;
+    };
+    window.cancelAnimationFrame = (id) => {
+      const held = late.get(id);
+      if (!held) return caf(id);
+      window.clearTimeout(held.timer);
+      if (held.frame) caf(held.frame);
+      late.delete(id);
+    };
+    // Where the focus is in the very step the panel leaves the page (a MutationObserver's records come before any frame).
+    let open = false;
+    const watch = () =>
+      new MutationObserver(() => {
+        const now = !!document.querySelector("[data-testid=multikill-breakdown]");
+        if (open && !now) {
+          const score = document.querySelector("[data-testid=multikill-row] [data-testid=multikill-score-open]");
+          const at = document.activeElement;
+          w.panelLeft.push(at === score ? "score" : at === document.body ? "body" : (at?.getAttribute("data-testid") ?? at?.tagName ?? "none"));
+        }
+        open = now;
+      }).observe(document.documentElement, { childList: true, subtree: true });
+    if (document.documentElement) watch();
+    else document.addEventListener("DOMContentLoaded", watch);
+  });
+  await openRecords(page);
+  const score = page.locator("[data-testid=multikill-row] [data-testid=multikill-score-open]").first();
+  const panel = page.getByTestId("multikill-breakdown");
+  const close = page.getByTestId("multikill-breakdown-close");
+  await score.scrollIntoViewIfNeeded();
+  const openByKey = async () => {
+    await page.evaluate(() => void ((window as unknown as { frameLate: number }).frameLate = 0));
+    await score.focus();
+    await page.keyboard.press("Enter");
+    await expect.poll(() => panel.evaluate((el) => el.contains(document.activeElement)).catch(() => false)).toBe(true);
+  };
+  const holdFrames = async () => {
+    await page.evaluate(() => void ((window as unknown as { frameLate: number }).frameLate = 300));
+    // The page's frames do come late now: a frame asked for is 300ms away.
+    const wait = await page.evaluate(() => new Promise<number>((done) => {
+      const from = performance.now();
+      requestAnimationFrame(() => done(performance.now() - from));
+    }));
+    expect(wait, "the page's frames held back").toBeGreaterThanOrEqual(250);
+  };
+  const ways: Array<[string, () => Promise<void>]> = [
+    ["Shift+Tab from the panel", () => page.keyboard.press("Shift+Tab")],
+    ["Shift+Tab from its ✕", () => page.keyboard.press("Shift+Tab")],
+    ["Escape inside it", () => page.keyboard.press("Escape")],
+    ["Escape with the focus elsewhere", () => page.keyboard.press("Escape")],
+    ["its ✕ by Enter", () => page.keyboard.press("Enter")],
+  ];
+  for (const [way, press] of ways) {
+    await openByKey();
+    if (way.includes("✕")) {
+      await page.keyboard.press("Tab");
+      await expect(close).toBeFocused();
+    }
+    if (way === "Escape with the focus elsewhere") await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    await holdFrames();
+    const before = await page.evaluate(() => (window as unknown as { panelLeft: string[] }).panelLeft.length);
+    await press();
+    // Read at once, as the Production check reads it: closed, the focus on the Score.
+    const read = await page.evaluate(readBreakdownFocus);
+    expect(read, `${way}: closed, the focus on the Score as the press ends`).toEqual({ open: false, onTrigger: true, afterTrigger: false });
+    const left = await page.evaluate((from) => (window as unknown as { panelLeft: string[] }).panelLeft.slice(from), before);
+    expect(left, `${way}: the focus on the Score as the panel left the page`).toEqual(["score"]);
+  }
+});
+
 test("the Production check's multikill readers pass on the demo's page: the table, the first Score's breakdown and its keyboard way out", async ({ page }, info) => {
   // The check's own code (scripts/multikill-facts.mjs) on a real page, so a reader that cannot match the page fails here first
   // (the review of 25 Nov 2026: the legend's words, read as one run of text, never matched, so the fact failed on every page).

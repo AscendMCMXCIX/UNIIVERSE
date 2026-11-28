@@ -820,7 +820,9 @@ How a figure was worked out, one press from the figure itself: for what is too l
 - **No scrollbar of its own** at normal sizes: the beside form has the window's height to open whole; a
   phone's sheet scrolls as every sheet does.
 - **Closes** on Escape (the focus back on the figure), a press outside, the focus leaving it, its ✕, or
-  the figure leaving the screen. No address or history entry of its own.
+  the figure leaving the screen. No address or history entry of its own. The focus goes back to the figure
+  in the same step as the close, before the panel leaves the page, never a frame later (it was on the page's
+  body for that frame: 28 Nov 2026).
 - **The keyboard keeps the figure's place** (the Popover's `portaled`): drawn at the page's end, it is
   still read as if it came right after the figure. Tab past its last control closes it and goes on to
   what follows the figure; Shift+Tab out of it (from its first control or the panel itself) closes it
