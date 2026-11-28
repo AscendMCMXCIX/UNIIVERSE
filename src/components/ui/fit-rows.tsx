@@ -229,12 +229,21 @@ export function rowBudgetEdge(card: HTMLElement): number {
 }
 
 /**
- * The room the bands drawn after a list take before its card's footer (useRowBudget's and useRowBreaks' `below`): from the
- * list's end to the last drawn band's end, 0 with none drawn.
+ * The room the bands drawn after a list take (pure, for its unit test): from the list's end to the last band's end, less the
+ * `slack` (room inside the card under its content that rows may take without moving the bands: useRowBudget's `belowSlack`),
+ * never below 0; 0 with no band drawn.
  */
-function belowRoom(list: HTMLElement, below?: () => ReadonlyArray<Element | null | undefined>): number {
+export function belowExtent(listBottom: number, bandBottoms: readonly number[], slack = 0): number {
+  return bandBottoms.length ? Math.max(0, Math.max(...bandBottoms) - listBottom - Math.max(0, slack)) : 0;
+}
+
+/**
+ * The room the bands drawn after a list take before its card's footer (useRowBudget's and useRowBreaks' `below`, less their
+ * `belowSlack`): belowExtent of the drawn bands.
+ */
+function belowRoom(list: HTMLElement, below?: () => ReadonlyArray<Element | null | undefined>, slack?: () => number): number {
   const bands = (below?.() ?? []).filter((b): b is Element => !!b && b.getBoundingClientRect().height > 0);
-  return bands.length ? Math.max(0, Math.max(...bands.map((b) => b.getBoundingClientRect().bottom)) - list.getBoundingClientRect().bottom) : 0;
+  return belowExtent(list.getBoundingClientRect().bottom, bands.map((b) => b.getBoundingClientRect().bottom), bands.length ? (slack?.() ?? 0) : 0);
 }
 
 /** The drawn rows as the cumulative mode reads them: each one's bottom below the first's top (page coordinates), its height, its divider. */
@@ -295,6 +304,12 @@ export function useRowBudget(
      * profile's closed pools under the open one). They follow the list, so that room does not change with the rows.
      */
     below?: () => ReadonlyArray<Element | null | undefined>;
+    /**
+     * Room inside the card under its content that rows may take without moving the `below` bands (read at each measure): it
+     * comes off their room. A card stretched to a taller neighbour's height (Leaderboards' rankings, side by side in one row)
+     * has that much free under its content; its rows may fill it before the row under both moves.
+     */
+    belowSlack?: () => number;
     /** What the rows are (their count, the champion, the position, the search, the order: primitives): measured again when it changes. */
     key: ReadonlyArray<string | number | boolean | null | undefined>;
     /** A browser test's cap on the measured count (server/demo/test-hooks.ts). */
@@ -333,7 +348,7 @@ export function useRowBudget(
     // A list not drawn at all (a column its first paint's CSS hides) has no rows or top to measure: the count it has stands
     // until it is drawn (its footer then resizes). Measured, it came out as every row fitting from the window's top.
     if (!list.getClientRects().length) return;
-    const limit = rowBudgetEdge(card) - fitGuardPx() - foot.getBoundingClientRect().height - belowRoom(list, opts.current.below);
+    const limit = rowBudgetEdge(card) - fitGuardPx() - foot.getBoundingClientRect().height - belowRoom(list, opts.current.below, opts.current.belowSlack);
     const drawn = [...list.querySelectorAll<HTMLElement>(rowSelector)].filter((r) => r.getBoundingClientRect().height > 0);
     const first = drawn[0] ?? list;
     const top = first.getBoundingClientRect().top + window.scrollY;
@@ -463,6 +478,8 @@ export function useRowBreaks(
     observe?: () => ReadonlyArray<Element | null | undefined>;
     /** The bands drawn after the list, before the card's footer (useRowBudget's `below`): the room from the list's end to the last one's end comes off. */
     below?: () => ReadonlyArray<Element | null | undefined>;
+    /** Room inside the card under its content that rows may take without moving the `below` bands (useRowBudget's `belowSlack`). */
+    belowSlack?: () => number;
     /** What the rows are (their count, the search, the order, the caller's measureKey: primitives): measured again when it changes. */
     key: ReadonlyArray<string | number | boolean | null | undefined>;
     /** A browser test's cap on the lines a page (server/demo/test-hooks.ts). */
@@ -492,7 +509,7 @@ export function useRowBreaks(
     const foot = opts.current.footRef.current;
     const card = opts.current.cardRef.current;
     if (!list || !foot || !card || !list.getClientRects().length) return null;
-    const limit = rowBudgetEdge(card) - fitGuardPx() - foot.getBoundingClientRect().height - belowRoom(list, opts.current.below);
+    const limit = rowBudgetEdge(card) - fitGuardPx() - foot.getBoundingClientRect().height - belowRoom(list, opts.current.below, opts.current.belowSlack);
     return limit - (list.getBoundingClientRect().top + window.scrollY);
   }, [listRef]);
   const keepRoom = React.useCallback((next: number | null) => {

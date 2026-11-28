@@ -183,6 +183,8 @@ export interface PagedRowsOptions<T> {
   observe?: () => ReadonlyArray<Element | null | undefined>;
   /** The bands between the rows and the footer inside the card (useRowBudget's `below`): their heights come off the room. */
   below?: () => ReadonlyArray<Element | null | undefined>;
+  /** Room inside the card under its content that rows may take without moving the `below` bands (useRowBudget's `belowSlack`). */
+  belowSlack?: () => number;
   /** What else the rows' layout depends on (the list's width, a split): measured again when it changes. */
   measureKey?: ReadonlyArray<Primitive>;
   /** A browser test's cap on the measured count (server/demo/test-hooks.ts, rowsPerPageForTest). */
@@ -338,11 +340,12 @@ export function usePagedRows<T>(o: PagedRowsOptions<T>): PagedRows<T> {
     active: active && total > 0 && !cumulative,
     observe: o.observe,
     below: o.below,
+    belowSlack: o.belowSlack,
     key: measureKey,
     cap: o.cap ?? null,
   });
   // A cumulative list's pages, cut once over the whole list (useRowBreaks); the uniform mode's measure is useRowBudget's alone.
-  const breaks = useRowBreaks(listRef, { footRef, cardRef, rowSelector: o.rowSelector, probeRem: o.probeRem, lastLess: o.lastLess, active: active && total > 0 && cumulative, observe: o.observe, below: o.below, key: measureKey, cap: o.cap ?? null, total });
+  const breaks = useRowBreaks(listRef, { footRef, cardRef, rowSelector: o.rowSelector, probeRem: o.probeRem, lastLess: o.lastLess, active: active && total > 0 && cumulative, observe: o.observe, below: o.below, belowSlack: o.belowSlack, key: measureKey, cap: o.cap ?? null, total });
   // The rows they were cut for may be more than there are for the one render that measures the new rows (a search): within them.
   const cut = cumulative && active && breaks.starts ? breaks.starts.filter((s, i) => i === 0 || s < total).join(",") : null;
   const starts = React.useMemo(() => (cut === null ? null : cut.split(",").map(Number)), [cut]);

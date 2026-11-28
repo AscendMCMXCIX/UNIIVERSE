@@ -1364,10 +1364,15 @@ function healthPatchNow() {
   }
 }
 
+/** Champion Intel's streamed builds in the page (attached, shown or not: a desktop window's board shows one section at a time). */
+const BUILDS_ARRIVED = { state: "attached", timeout: 20_000 };
+
 async function championLookupFacts(page, kind) {
   await page.getByTestId("lookup-view").and(page.locator("[data-ready=true]")).waitFor({ timeout: 20_000 });
-  // The builds arrive after the abilities (streamed): waited for, never a failure of their own here.
-  await softWait(page.locator('[data-panel="1"] [data-testid="lookup-builds-view"]'), { timeout: 20_000 });
+  // The builds arrive after the abilities (streamed): waited for, never a failure of their own here. In the page, not shown: on a
+  // desktop window they are the board's Builds and runes section, hidden under Abilities (docs/CHAMPION_INTEL.md, "One screen on
+  // a desktop"), and these facts read their attributes and text only. Waited for as shown, the wait ran its whole 20s there.
+  await softWait(page.locator('[data-panel="1"] [data-testid="lookup-builds-view"]'), BUILDS_ARRIVED);
   const at = await page.evaluate(readChampionLookup);
   await page.setViewportSize({ width: 1920, height: 1080 });
   await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
@@ -1401,8 +1406,18 @@ async function championLookupFacts(page, kind) {
     await page.getByTestId("lookup-picker-search").fill("jinx");
     await page.locator('[data-testid="lookup-picker-grid"] button[data-champion="Jinx"]').click({ timeout: 10_000 });
     await page.locator('[data-panel="2"][data-champion="Jinx"]:not([aria-busy])').waitFor({ timeout: 20_000 });
-    await softWait(page.locator('[data-panel="2"] [data-testid="lookup-builds-view"]'), { timeout: 20_000 });
+    await softWait(page.locator('[data-panel="2"] [data-testid="lookup-builds-view"]'), BUILDS_ARRIVED);
     dual = await page.evaluate(readChampionLookup);
+    // On a desktop window the builds are their own section, hidden while Abilities shows (their boxes 0 × 0, which read as level):
+    // shown for the read of their level (no request: the address only), then Abilities again for the steps after.
+    const buildsSection = page.locator('[data-testid="lookup-section"][data-target="builds"]');
+    if (await buildsSection.isVisible().catch(() => false)) {
+      await buildsSection.click({ timeout: 5_000 });
+      await softWait(page.locator('main [data-testid="lookup-builds"]').first(), { timeout: 5_000 });
+      dual = { ...dual, buildsLevel: (await page.evaluate(readChampionLookup)).buildsLevel };
+      await page.locator('[data-testid="lookup-section"][data-target="abilities"]').click({ timeout: 5_000 });
+      await softWait(page.locator('[data-panel="1"] [data-testid="lookup-ability"]').first(), { timeout: 5_000 });
+    }
     step = "swap";
     await page.getByTestId("lookup-swap").click({ timeout: 5_000 });
     await page.locator('[data-panel="1"][data-champion="Jinx"]').waitFor({ timeout: 20_000 });

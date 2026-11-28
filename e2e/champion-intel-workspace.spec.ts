@@ -2,6 +2,7 @@ import { expect, test, type Page } from "./test";
 import { expectNoSeriousAxe } from "./axe";
 import { pick } from "./select";
 import { FLOOR, expectEveryRecord, fits, flowUnchanged, measureWorkspace, openAt, region, resizeTo, settled, walkPages } from "./workspace";
+import { readChampionLookup } from "../scripts/champion-lookup-facts.mjs";
 
 /*
   CHAMPION INTEL in the one-screen workspace (docs/CHAMPION_INTEL.md, "One screen on a desktop";
@@ -260,6 +261,25 @@ test("the window of every champion: pages of the rows that fit, every champion o
   await expectNoSeriousAxe(page, "Champion Intel, the window of every champion");
   await page.keyboard.press("Enter");
   await expect(win).toHaveCount(0);
+});
+
+test("the Production check's Compare read: builds hidden under Abilities are in the page but not judged level; in their section, both are", async ({ page }) => {
+  // scripts/live-check.mjs waits for the streamed builds as attached (the 28 Nov 2026 review: waited for as shown, each wait ran
+  // its 20s where Abilities hides them), and reads their level in the Builds and runes section, two 0 × 0 slots never read as level.
+  await open(page, "/lookup?champion=Thresh&champion2=Leona");
+  await expect(section(page, "abilities")).toHaveAttribute("aria-current", "page");
+  for (const n of [1, 2] as const) {
+    await expect(panel(page, n).getByTestId("lookup-builds-view")).toBeAttached();
+    await expect(panel(page, n).getByTestId("lookup-builds-view")).toBeHidden();
+  }
+  expect((await page.evaluate(readChampionLookup)).buildsLevel).toBeNull();
+  await section(page, "builds").click();
+  await expect(panel(page, 2).getByTestId("lookup-builds")).toBeVisible();
+  expect((await page.evaluate(readChampionLookup)).buildsLevel).toBe(true);
+  // Abilities again, as the check does before Swap: the address without a section, the rows shown.
+  await section(page, "abilities").click();
+  await expect(row(page, "Q")).toBeVisible();
+  expect(new URL(page.url()).searchParams.has("section")).toBe(false);
 });
 
 test("outside the workspace the page is the flow: no workspace, every part stacked, the rows fold open", async ({ page }) => {

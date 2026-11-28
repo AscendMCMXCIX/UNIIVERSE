@@ -17,13 +17,22 @@ import type { MultikillBreakdown } from "@/server/leaderboards/recent-view";
   profile (MemberCell's `nameHref`). On the public boards, which link nowhere, nothing of this is used.
 */
 
-const PeekContext = React.createContext<{ row: (id: string) => PlayerPeekRow; ids: ReadonlySet<string> } | null>(null);
+const PeekContext = React.createContext<{ row: (id: string) => PlayerPeekRow; ids: ReadonlySet<string>; /** The player the Peek shows, or null. */ open: string | null } | null>(null);
+
+/**
+ * The player the page's Peek shows (null with none open, or no Peek on the page: the public boards). A ranking drawn in
+ * pages (paged-ranking.tsx) shows that player's page, so the row ↑/↓ moves the Peek to is drawn and takes the focus.
+ */
+export function usePeekOpenPlayer(): string | null {
+  return React.useContext(PeekContext)?.open ?? null;
+}
 
 export function LeaderboardsPeek({ ids, names, viewerPlayerId, multikills, seasonLabel, children }: { ids: string[]; names: Array<[string, string]>; viewerPlayerId: string | null; /** Each ranked player's Score breakdown, which the Peek leads with in short on this page. */ multikills?: Record<string, MultikillBreakdown>; seasonLabel?: string; children: React.ReactNode }) {
   const nameMap = React.useMemo(() => new Map(names), [names]);
   const lead = React.useCallback((id: string) => (multikills?.[id] ? <MultikillPeekBreakdown breakdown={multikills[id]} seasonLabel={seasonLabel ?? ""} /> : null), [multikills, seasonLabel]);
-  const { row, panel } = usePlayerPeek({ ids, names: nameMap, viewerPlayerId, lead });
-  const value = React.useMemo(() => ({ row, ids: new Set(ids) }), [row, ids]);
+  const { peek, row, panel } = usePlayerPeek({ ids, names: nameMap, viewerPlayerId, lead });
+  const open = peek.id;
+  const value = React.useMemo(() => ({ row, ids: new Set(ids), open }), [row, ids, open]);
   return (
     <PeekContext.Provider value={value}>
       {children}

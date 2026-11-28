@@ -96,9 +96,10 @@ export function readChampionLookup() {
     // Each row's range, in each column (Compare's second column too; [] without one).
     abilityRanges: readRanges(panel),
     abilityRanges2: readRanges(panels.find((p) => p.getAttribute("data-panel") === "2") ?? null),
-    // Compare: the two champions' builds slots on one row (level within a pixel); null with fewer than two.
+    // Compare: the two champions' builds slots on one row (level within a pixel); null with fewer than two drawn (a desktop
+    // window's Abilities section hides the builds: two 0 × 0 boxes at the top read as level, and judged nothing).
     buildsLevel: (() => {
-      const slots = shown.map((s) => s.querySelector('[data-testid="lookup-builds"]')).filter(Boolean).map((e) => e.getBoundingClientRect());
+      const slots = shown.map((s) => s.querySelector('[data-testid="lookup-builds"]')).filter(Boolean).map((e) => e.getBoundingClientRect()).filter((r) => r.width > 0 && r.height > 0);
       return slots.length === 2 ? Math.abs(slots[0].top - slots[1].top) <= 1 && Math.abs(slots[0].height - slots[1].height) <= 1 : null;
     })(),
     // A Riot ID ("Name#TAG") or an account id (a long unbroken token) anywhere in the builds sections, text or attributes.

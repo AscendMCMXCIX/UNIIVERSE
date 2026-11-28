@@ -216,10 +216,21 @@ export const measureWorkspace = (page: Page, o: { cards?: string; rows?: string;
     };
     // Text of its own (a non-empty text node directly in it).
     const ownText = (el: Element) => [...el.childNodes].some((n) => n.nodeType === Node.TEXT_NODE && n.textContent!.trim());
-    // A fixed layer under `el` (a docked Peek inside the page's frame) is not clipped by el's overflow: its box is the window's.
+    // An element that is the containing block of a fixed descendant (a transform, a filter, containment: not a size container,
+    // which Chromium does not make one), whose overflow then clips that layer as any other descendant.
+    const holdsFixed = (el: Element) => {
+      const s = getComputedStyle(el);
+      return [s.transform, s.translate, s.rotate, s.scale, s.perspective, s.filter, s.backdropFilter].some((v) => !!v && v !== "none") || /paint|layout|strict|content/.test(s.contain) || /transform|perspective|filter/.test(s.willChange);
+    };
+    // A fixed layer between `d` and `el` (a docked Peek inside the page's frame) is not clipped by el's overflow: its box is the
+    // window's, unless el or an element between them is that layer's containing block. The one rule for clipped and offscreen.
     const escapes = (d: Element, el: Element) => {
-      for (let at: Element | null = d; at && at !== el; at = at.parentElement) if (getComputedStyle(at).position === "fixed") return true;
-      return false;
+      let out = false;
+      for (let at: Element | null = d; at && at !== el; at = at.parentElement) {
+        if (getComputedStyle(at).position === "fixed") out = true;
+        if (out && at.parentElement && holdsFixed(at.parentElement)) out = false;
+      }
+      return out;
     };
     // Clipped: an element that hides or clips its overflow, with something a reader needs past its box, or its own text cut
     // (a fixed height, a line clamp: All Champions' rule, scrollHeight past clientHeight on a hiding axis). A truncation is
@@ -269,13 +280,15 @@ export const measureWorkspace = (page: Page, o: { cards?: string; rows?: string;
         .filter((el) => past(el.getBoundingClientRect(), c) || (!el.closest(".truncate") && !clippedBy(el, card) && textPast(el, c)))
         .map((el) => `${name(card)}: ${name(el)}`);
     });
-    // The part of an element its clipping ancestors leave drawn.
+    // The part of an element its clipping ancestors leave drawn: not an ancestor beyond a fixed layer it is in (escapes), which
+    // does not clip it (the docked Peek in Team's lineup frame: its text past the window's foot was cut at the frame's foot here,
+    // and never reported off the screen, 28 Nov 2026 review).
     const drawnBox = (el: Element) => {
       const r = el.getBoundingClientRect();
       let { left, right, top, bottom } = r;
       for (let at = el.parentElement; at && at !== document.body; at = at.parentElement) {
         const c = clips(at);
-        if (!c.x && !c.y) continue;
+        if ((!c.x && !c.y) || escapes(el, at)) continue;
         const b = at.getBoundingClientRect();
         if (c.x) [left, right] = [Math.max(left, b.left), Math.min(right, b.right)];
         if (c.y) [top, bottom] = [Math.max(top, b.top), Math.min(bottom, b.bottom)];

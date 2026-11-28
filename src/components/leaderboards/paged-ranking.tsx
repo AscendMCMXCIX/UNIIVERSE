@@ -4,6 +4,7 @@ import * as React from "react";
 import { PagedFooter, usePagedRows } from "@/components/ui/paged-list";
 import { useWorkspaceSection } from "@/components/ui/workspace";
 import { cn } from "@/lib/cn";
+import { usePeekOpenPlayer } from "./leaderboards-peek";
 
 /*
   A ranking board's rows in the one-screen workspace (docs/RESPONSIVE.md, "Leaderboards"): Recent form's and the
@@ -17,6 +18,17 @@ import { cn } from "@/lib/cn";
   foot and the achievements' row), never the board's own box, which grows with its rows. While a board has pages its rows
   keep their own height (board-fill.ts, FILL_LIST); where every row fits, the shorter board's rows share its spare room
   as ever, and a measure taken on such rows still finds every row room, so the count holds.
+
+  The footer is inside `below`, so the hook's own footer is an element never drawn (0px) and the footer has a ref of its
+  own: were it the hook's footer too, its height came off twice (a row lost at the floor), and once it left the page (every
+  row fitting) the hook found no footer and stopped paging for good (28 Nov 2026 review). Whether the rows are drawn in
+  pages and with the footer is part of what they are measured for (`measureKey`), so a footer that comes or goes is
+  measured with at once. And since the footer takes room only while there are pages, where the rows come to need pages, or
+  the window changes size while they have them, they are measured once without it (`trial`: a render never painted, in
+  the layout effects): where every row fits then, every row is drawn with no footer, as a fresh load draws them; else the
+  footer comes back and the page holds what fits above it. Once per window size, so it always comes to rest. The shorter
+  board is stretched to the taller's height, and the room free in it under its content is its rows' to take (`belowSlack`,
+  boardSlack): each board's count depends on its own content and the row under both, never on the other board's height.
 
   Outside the workspace (phones, tablets, short windows, a larger text size, the public board) every row is drawn, as
   ever, and there is no footer.
@@ -52,8 +64,16 @@ export function PagedRanking({ rows, keys, label, testId, className, pagerTestId
   const paged = !!section?.paged;
   const index = React.useMemo(() => keys.map((k, i) => ({ k, i })), [keys]);
   const listRef = React.useRef<HTMLOListElement>(null);
-  // The room is the window's foot less everything under the list (`below`), so the hook's own footer is none.
+  // The room is the window's foot less everything under the list (`below`, the footer with it), so the hook's own footer is
+  // none, never drawn; the footer's ref is its own (as the hook's too, it counted twice and, once gone, stopped the paging).
   const none = React.useRef<HTMLDivElement>(null);
+  const footRef = React.useRef<HTMLDivElement>(null);
+  // How the rows were drawn as last measured (in pages, at their own height; with the footer): another way is measured again.
+  const [drawn, setDrawn] = React.useState({ pages: false, footer: false });
+  // A render with the rows in pages and no footer, measured and never painted: where every row then fits, none is drawn.
+  const [trial, setTrial] = React.useState(false);
+  // The Peek's player: its page is shown, so the row ↑/↓ moves the Peek to is drawn in this list and takes the focus there.
+  const selected = usePeekOpenPlayer();
   const list = usePagedRows({
     rows: index,
     keyOf: rowKey,
@@ -67,21 +87,64 @@ export function PagedRanking({ rows, keys, label, testId, className, pagerTestId
     cap,
     region,
     below: () => [listRef.current?.parentElement?.querySelector(LEGEND), ...document.querySelectorAll(AFTER)],
+    belowSlack: () => boardSlack(listRef.current, footRef.current),
+    measureKey: [drawn.pages, drawn.footer],
+    selected,
   });
-  const footer = list.paged && list.pages > 1;
+  const pages = list.paged && list.pages > 1;
+  const footer = pages && !trial;
+  if (drawn.pages !== pages || drawn.footer !== footer) setDrawn({ pages, footer });
+  // The trial's measure has run (the hook's layout effects come first): the footer is drawn again where the rows still need
+  // pages. The rows come to need pages, or the window changes size while they have them: measured once without the footer,
+  // once per window size (`tried`), so a resize back and forth never keeps a footer a fresh load would not draw.
+  const tried = React.useRef("");
+  const tryWithout = React.useCallback(() => {
+    const at = `${window.innerWidth}x${window.innerHeight}`;
+    if (tried.current === at) return;
+    tried.current = at;
+    setTrial(true);
+  }, []);
+  React.useLayoutEffect(() => {
+    // The layout measure's own second render (useLayoutEffect's measuring pattern, never painted): the trial has been measured.
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- ends the unpainted trial render once the hook has measured it
+    if (trial) setTrial(false);
+    else if (pages) tryWithout();
+  }, [trial, pages, tryWithout]);
+  React.useEffect(() => {
+    if (!pages) return;
+    window.addEventListener("resize", tryWithout);
+    return () => window.removeEventListener("resize", tryWithout);
+  }, [pages, tryWithout]);
   return (
     <>
       <div ref={none} hidden />
       {/* With pages, the footer's own rule under the rows (or the legend), 12px under the last row (the board's divide-y rule steps aside for it). */}
-      <ol ref={listRef} aria-label={label} data-testid={testId} className={cn("divide-y divide-border/60", FOOT_NEXT, className, footer && !legend && "pb-3")} data-ws-paged={footer ? "" : undefined} onKeyDown={list.onListKeyDown} {...list.listProps} {...list.regionProps}>
+      <ol ref={listRef} aria-label={label} data-testid={testId} className={cn("divide-y divide-border/60", FOOT_NEXT, className, footer && !legend && "pb-3")} data-ws-paged={pages ? "" : undefined} onKeyDown={list.onListKeyDown} {...list.listProps} {...list.regionProps}>
         {list.shown.map(({ i }) => (
           <React.Fragment key={keys[i]}>{rows[i]}</React.Fragment>
         ))}
       </ol>
       {legend}
-      {footer ? <PagedFooter footRef={list.footRef} pager={list.pagerProps} testId={list.footTestId} /> : null}
+      {footer ? <PagedFooter footRef={footRef} pager={list.pagerProps} testId={list.footTestId} /> : null}
     </>
   );
 }
 
 const rowKey = (r: { k: string }) => r.k;
+
+/**
+ * The room free in a ranking's board under its content: between the last thing above its footer (the legend or the rows) and
+ * the footer (at the card's foot), or, with no footer, the board's foot. The two boards share a row, so the shorter is
+ * stretched to the taller's height: its rows may fill that room without moving the achievements' row under both. Without it
+ * the shorter board counted the taller one's extra height as its own and showed a row fewer (the multikills' 1 at 1366 × 657,
+ * where 2 fit: the 28 Nov 2026 review). So each board's count depends on its own content only.
+ */
+function boardSlack(list: HTMLElement | null, foot: HTMLElement | null): number {
+  const box = list?.parentElement;
+  if (!list || !box) return 0;
+  const last = foot?.isConnected ? foot.previousElementSibling : box.lastElementChild;
+  if (!last) return 0;
+  const s = getComputedStyle(box);
+  const end = foot?.isConnected ? foot.getBoundingClientRect().top : box.getBoundingClientRect().bottom - (parseFloat(s.paddingBottom) || 0) - (parseFloat(s.borderBottomWidth) || 0);
+  return Math.max(0, end - last.getBoundingClientRect().bottom);
+}

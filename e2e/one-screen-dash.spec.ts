@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "./test";
-import { FLOOR, OWNER_CONFIGS, cfg, demoPlayerId, expectEveryRecord, fits, flowUnchanged, openAt, region, resizeTo, settled, walkPages, withWideText } from "./workspace";
+import { FLOOR, OWNER_CONFIGS, cfg, demoPlayerId, expectEveryRecord, fits, flowUnchanged, openAt, region, regions, resizeTo, settled, walkPages, withWideText, type Size } from "./workspace";
 import { createMember } from "./member-account";
 
 /*
@@ -153,6 +153,117 @@ test("Leaderboards: both rankings' pages hold each member once, with their real 
     return [first?.tie === "end" && first.shown, last?.tie === "start" && last.shown].filter(Boolean).length;
   });
   expect(loose).toBe(0);
+});
+
+/** Recent form's and the multikills' pages as drawn: each ranking's rows a page and its pages. */
+const rankings = async (page: Page) => Object.fromEntries((await regions(page)).filter((r) => r.region === "form" || r.region === "multikills").map((r) => [r.region, { per: r.per, pages: r.pages }]));
+
+/**
+ * Each paged ranking holds every row that fits (paged-ranking.tsx): the room left above the guard band under the achievements'
+ * row, with the room free in its own board under its content (a board stretched to the taller one's height), is less than a row.
+ */
+async function rankingsFull(page: Page, at: string) {
+  const rooms = await page.evaluate(() => {
+    const limit = innerHeight - parseFloat(getComputedStyle(document.getElementById("content")!).paddingBottom) - parseFloat(getComputedStyle(document.documentElement).fontSize);
+    const after = Math.max(...[...document.querySelectorAll("[data-ws-after]")].map((e) => e.getBoundingClientRect().bottom));
+    return [...document.querySelectorAll<HTMLElement>("[data-ws-region=form], [data-ws-region=multikills]")]
+      .filter((list) => Number(list.dataset.pages) > 1)
+      .map((list) => {
+        const foot = list.parentElement!.querySelector("[data-ws-foot]")!;
+        const slack = foot.getBoundingClientRect().top - foot.previousElementSibling!.getBoundingClientRect().bottom;
+        const row = Math.max(...[...list.querySelectorAll("[data-ws-row]")].map((r) => r.getBoundingClientRect().height));
+        return { region: list.dataset.wsRegion!, room: limit - after + Math.max(0, slack), row };
+      });
+  });
+  expect(rooms.length, `${at}: a ranking in pages`).toBeGreaterThan(0);
+  for (const r of rooms) expect(r.room, `${at}: ${r.region}'s page holds every row that fits`).toBeLessThan(r.row);
+}
+
+test("Leaderboards: each ranking's footer counts once; a resize gives the pages a fresh load gives, and paging comes back after a window where every row fits", async ({ page }) => {
+  // The 28 Nov 2026 review: the footer's height came off twice (a row lost at the floor), a resize kept the floor's pages in a
+  // taller window, and once every row fitted (the footer gone) the rankings drew every row in any window until the next navigation.
+  await openAt(page, "/leaderboards", [1366, 768], "expanded");
+  const tall = await rankings(page);
+  await openAt(page, "/leaderboards", FLOOR, "expanded");
+  const floor = await rankings(page);
+  await fits(page, "1366x657, a fresh load: Leaderboards", { workspace: true, pager: "form-pager" });
+  await rankingsFull(page, "1366x657, a fresh load");
+  await resizeTo(page, [1366, 768]);
+  expect(await rankings(page), "1366x657 → 1366x768: a fresh load's pages").toEqual(tall);
+  await fits(page, "1366x657 → 1366x768: Leaderboards", { workspace: true });
+  await resizeTo(page, FLOOR);
+  expect(await rankings(page), "1366x768 → 1366x657: a fresh load's pages").toEqual(floor);
+  await resizeTo(page, [1920, 1080]);
+  for (const r of Object.values(await rankings(page))) expect(r.pages, "1920x1080: every row on one page").toBe(1);
+  await expect(page.locator("[data-testid=form-foot], [data-testid=multikills-foot]")).toHaveCount(0);
+  await resizeTo(page, FLOOR);
+  expect(await rankings(page), "1920x1080 → 1366x657: in pages again, a fresh load's").toEqual(floor);
+  await fits(page, "1920x1080 → 1366x657: Leaderboards", { workspace: true, pager: "form-pager" });
+  await rankingsFull(page, "1920x1080 → 1366x657");
+});
+
+/** The Peek's player (the address) and where the focus is: on a row of that player, in the list `list`. */
+const focusIn = (page: Page, list: string) =>
+  page.evaluate((sel) => {
+    const at = document.activeElement;
+    return { player: new URL(location.href).searchParams.get("player"), row: at?.closest("[data-peek-row]")?.getAttribute("data-peek-row") ?? null, inList: !!at && !!document.querySelector(sel)?.contains(at), body: at === document.body };
+  }, list);
+
+test("the Peek's ↓ across a page's edge: the list turns to the next player's page and the focus stays on their row in it (Leaderboards and Players)", async ({ page }) => {
+  // The 28 Nov 2026 review: Leaderboards' rankings did not follow the Peek's player (the focus went to another board's row of
+  // theirs), and Players' roster turned its page after the focus was looked for (it fell to the page itself).
+  for (const { path, list, opener, name } of [
+    { path: "/leaderboards", list: "[data-testid=form-rows]", opener: "board-peek-open", name: "form" },
+    { path: "/players", list: "[data-testid=players-directory]", opener: "player-peek-open", name: "players" },
+  ]) {
+    await openAt(page, path, [1440, 900], "expanded", { cookies: CAP_2 });
+    const r = (await region(page, name))!;
+    expect(r.pages, `${path}: in pages`).toBeGreaterThan(1);
+    // The first page's last row that opens the Peek; Enter opens it, the focus back on the row, then ↓.
+    const rows = page.locator(`${list} [data-ws-row]`).filter({ has: page.getByTestId(opener) });
+    const last = rows.nth((await rows.count()) - 1).getByTestId(opener);
+    await last.focus();
+    await page.keyboard.press("Enter");
+    await expect(page).toHaveURL(/[?&]player=/);
+    await last.focus();
+    await page.keyboard.press("ArrowDown");
+    await expect.poll(async () => (await region(page, name))?.page, `${path}: the list turns to the next player's page`).toBe(2);
+    await expect.poll(() => focusIn(page, list), `${path}: the focus on the next player's row, in the same list`).toMatchObject({ inList: true, body: false });
+    const at = await focusIn(page, list);
+    expect(at.row, `${path}: the row focused is the Peek's player's`).toBe(at.player);
+    // Escape closes the Peek with the focus kept on that row.
+    await page.keyboard.press("Escape");
+    await expect(page).not.toHaveURL(/[?&]player=/);
+    await expect.poll(() => focusIn(page, list)).toMatchObject({ row: at.player, inList: true });
+  }
+});
+
+test("Leaderboards: a record's game in the docked Peek keeps its scrolling body in the workspace, every part of the game in reach", async ({ page }) => {
+  // The 28 Nov 2026 review: the fitted Peek (for content laid out to the panel) applied to every docked Peek, and the record
+  // game's body lost its scroll: most of the game lay below the fixed panel's foot, out of reach. Only the player Peeks fit it.
+  for (const size of [[1366, 768], [1920, 1080]] as Size[]) {
+    await openAt(page, "/leaderboards", size, "expanded");
+    const kills = page.locator('[data-testid=season-record][data-record="kills"]');
+    const value = (await kills.getByTestId("record-value").boundingBox())!;
+    await page.mouse.click(value.x + value.width / 2, value.y + value.height / 2);
+    await expect(page).toHaveURL(/[?&]match=/);
+    const peek = page.getByTestId("record-game-peek");
+    await expect(peek.getByTestId("match-breakdown")).toBeVisible();
+    const body = peek.getByTestId("record-game-peek-body");
+    await expect(body).not.toHaveAttribute("data-fitted");
+    const reach = await body.evaluate(async (b) => {
+      b.scrollTop = b.scrollHeight;
+      await new Promise((r) => requestAnimationFrame(() => r(null)));
+      const texts = [...b.querySelectorAll("*")].filter((e) => e.getBoundingClientRect().height > 0 && [...e.childNodes].some((n) => n.nodeType === Node.TEXT_NODE && n.textContent!.trim()));
+      return { overflow: getComputedStyle(b).overflowY, lowest: Math.max(...texts.map((e) => e.getBoundingClientRect().bottom)), bottom: b.getBoundingClientRect().bottom, window: innerHeight };
+    });
+    expect(reach.overflow, `${size.join("x")}: the record game's body scrolls`).toBe("auto");
+    expect(reach.bottom, `${size.join("x")}: its body ends inside the window`).toBeLessThanOrEqual(reach.window + 0.5);
+    expect(reach.lowest, `${size.join("x")}: its last line reached, inside the body`).toBeLessThanOrEqual(reach.bottom + 1);
+  }
+  // The player Peek is still the fitted one.
+  await openAt(page, `/leaderboards?player=${await demoPlayerId(page)}`, [1366, 768], "expanded");
+  await expect(page.getByTestId("player-peek-body")).toHaveAttribute("data-fitted", "true");
 });
 
 test("Leaderboards at the floor: a multikill score's breakdown opens whole, its body not scrolling", async ({ page }) => {

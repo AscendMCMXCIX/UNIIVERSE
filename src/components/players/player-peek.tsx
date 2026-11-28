@@ -95,7 +95,7 @@ export function usePlayerPeek({ ids, names, viewerPlayerId, canEditPlayer, lead 
     : null;
   const name = id ? (names.get(id) ?? "Player") : "";
   const panel = (
-    <Peek peek={peek} label="Player" title={detail?.title ?? name} itemKey={id} hero={detail?.hero} windowSize="standard" windowHeader={detail?.hero} windowTitleId={detail ? "player-detail-title" : undefined} testId="player-peek" navTestIds={{ prev: "player-peek-prev", next: "player-peek-next" }}>
+    <Peek peek={peek} label="Player" title={detail?.title ?? name} itemKey={id} hero={detail?.hero} windowSize="standard" windowHeader={detail?.hero} windowTitleId={detail ? "player-detail-title" : undefined} testId="player-peek" navTestIds={{ prev: "player-peek-prev", next: "player-peek-next" }} fit>
       <PeekLeadSwitch lead={id && lead ? lead(id) : null}>
       {detail ? (
         detail.body

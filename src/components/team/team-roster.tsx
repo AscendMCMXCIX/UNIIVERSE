@@ -1243,7 +1243,7 @@ export function TeamRoster({ team, slots, complete, champions, canManageLineup, 
             })
           : null;
         return (
-          <Peek peek={peek} label="Player" title={d?.title ?? ""} itemKey={d ? detailSlot!.player!.id : null} hero={d?.hero} windowSize="standard" windowHeader={d?.hero} windowTitleId="player-detail-title" testId="player-detail" navTestIds={{ prev: "detail-prev", next: "detail-next" }}>
+          <Peek peek={peek} label="Player" title={d?.title ?? ""} itemKey={d ? detailSlot!.player!.id : null} hero={d?.hero} windowSize="standard" windowHeader={d?.hero} windowTitleId="player-detail-title" testId="player-detail" navTestIds={{ prev: "detail-prev", next: "detail-next" }} fit>
             {d?.body}
           </Peek>
         );

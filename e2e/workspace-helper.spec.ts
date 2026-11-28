@@ -80,6 +80,25 @@ test.describe("everything inside its card", () => {
   });
 });
 
+test.describe("a fixed layer (a docked panel) inside a clipping frame", () => {
+  test("its text past the window's foot is reported off the screen; a frame that is its containing block clips it instead", async ({ page }) => {
+    await page.setViewportSize({ width: 1366, height: 768 });
+    // The review's probe (Team's lineup frame, lg:overflow-y-clip, holding the docked Peek): the panel is fixed, so the frame does
+    // not clip it, and a line of it past the window's foot cannot be reached. drawnBox cut it at the frame's foot and passed it.
+    const layer = `<aside style="position:fixed;right:0;top:0;width:300px"><div style="height:900px"></div><p data-testid="past" style="margin:0">A line past the window's foot</p></aside>`;
+    await draw(page, `<div data-testid="frame" style="height:400px;overflow-y:clip">${layer}</div>`);
+    let m = await measureWorkspace(page);
+    expect(m.offscreen).toEqual([expect.stringMatching(/^p\[past\]/)]);
+    expect(m.clipped).toEqual([]);
+    await expect(fits(page, "a docked panel running past the window")).rejects.toThrow(/nothing drawn off the screen/);
+    // The frame the layer's containing block (a transform): the layer is the frame's to clip, and reported as clipped, not off the screen.
+    await draw(page, `<div data-testid="frame" style="height:400px;overflow-y:clip;transform:translateZ(0)">${layer}</div>`);
+    m = await measureWorkspace(page);
+    expect(m.offscreen).toEqual([]);
+    expect(m.clipped.map((c) => c.split(" ")[0])).toEqual(["div[frame]."]);
+  });
+});
+
 test.describe("a text's own lines cut", () => {
   test("by a fixed height or a line clamp is reported; one that fits its box, a truncation and an aria-hidden decoration are not clipped's", async ({ page }) => {
     await page.setViewportSize({ width: 1366, height: 768 });

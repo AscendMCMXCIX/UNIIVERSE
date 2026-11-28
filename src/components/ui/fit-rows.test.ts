@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { FIT_GUARD_REM, fitCount, fitGuardPx, fitLimit, measureFit, rowBudgetEdge } from "./fit-rows";
+import { FIT_GUARD_REM, belowExtent, fitCount, fitGuardPx, fitLimit, measureFit, rowBudgetEdge } from "./fit-rows";
 
 /*
   The fitted list's count (fit-rows.tsx, Release 19): as many rows as end at or above the limit the
@@ -188,5 +188,25 @@ describe("fitLimit: a column stretched to the window's end", () => {
     const pools = { getBoundingClientRect: () => ({ top: 480, bottom: 991, height: 511 }), closest: (s: string) => (s === "[data-workspace]" ? {} : null) };
     vi.stubGlobal("document", { documentElement: html, getElementById: (id: string) => (id === "content" ? content : null), querySelector: () => pools });
     expect(fitLimit(POOLS)).toBe(919 - 16);
+  });
+});
+
+describe("belowExtent: the room the bands after a list take (useRowBudget's `below` and `belowSlack`)", () => {
+  it("is the list's end to the last band's end, 0 with no band, never below 0", () => {
+    expect(belowExtent(300, [340, 520])).toBe(220);
+    expect(belowExtent(300, [])).toBe(0);
+    expect(belowExtent(300, [280])).toBe(0);
+  });
+
+  it("leaves a stretched card's free room to its rows: the shorter of two boards in a row counts its own content only", () => {
+    // Leaderboards at 1366 × 657 (the 28 Nov 2026 review): the multikills' rows end at 268, its legend at 297, its footer at the
+    // card's foot from 325 (the taller board's height), the achievements' row ends at 612. The 28px between the legend and the
+    // footer is the board's own spare room: without the slack it counted as taken, and the board showed a row fewer.
+    expect(belowExtent(268, [297, 612])).toBe(344);
+    expect(belowExtent(268, [297, 612], 28)).toBe(316);
+    // No slack, or a negative one, changes nothing (the default is byte-identical).
+    expect(belowExtent(268, [297, 612], 0)).toBe(344);
+    expect(belowExtent(268, [297, 612], -5)).toBe(344);
+    expect(belowExtent(268, [297], 40)).toBe(0);
   });
 });

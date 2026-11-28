@@ -986,7 +986,9 @@ footer with it: such a parent takes `ws-host:space-y-0` (Accounts' page).
 - **`fit-rows.tsx`, `useRowBudget`** (and `usePagedRows`, both modes), lane D's additions (28 Nov 2026):
   `below`, the bands drawn after the list inside the card (a legend, a closed section, the row under
   the card): the room from the list's end to the last band's end comes off as the footer's does
-  (`useRowBreaks` takes it too); `across` (usePagedRows, the uniform mode only), the rows a measured
+  (`useRowBreaks` takes it too), less `belowSlack` (28 Nov 2026 review: the room free in a card stretched
+  to a taller neighbour's height, under its content, which its rows may take without moving the bands;
+  Leaderboards' rankings); `across` (usePagedRows, the uniform mode only), the rows a measured
   line holds in a grid filled line by line, its lines one height (a page is the lines times it, every
   page the same size: Players' roster); `rowBudgetEdge` also ends a card inside a fixed frame marked
   `data-ws-frame` (the fitted Peek's body) at that frame's padding.
@@ -1247,6 +1249,18 @@ is not a workspace and is unchanged. Pattern (c).
   `data-ws-after`), never the board's own box, which grows with its rows. The footer is drawn only where
   there are pages. A paged board's rows keep their own height (`board-fill.ts`: no spreading of spare
   room while paged); where every row fits, the shorter board's rows share its spare room as before.
+  The footer is counted once, as part of what is under the list: the hook's own footer is an element
+  never drawn, and the footer has a ref of its own (as both, it came off twice, and once it left the page
+  the boards stopped paging until the next navigation: the 28 Nov 2026 review). Whether the rows are in
+  pages and the footer drawn is part of what they are measured for, and where the rows come to need
+  pages, or the window changes size while they have them, they are measured once without the footer (a
+  render never painted, once per window size): where every row then fits there is no footer, so a
+  resize gives the count a fresh load at that size gives. The two boards share a row, so the shorter is
+  stretched to the taller's height: the room free in it under its content is its rows' to take
+  (usePagedRows' `belowSlack`), so each board counts its own content and the row under both, never the
+  other board's height (the multikills showed 1 row at the floor where 2 fit). The Peek's player is the rankings' selected
+  row (`usePeekOpenPlayer()`): ↑/↓ in the Peek turn a ranking to that player's page and keep the focus
+  in it.
 - **Places and ties.** Every page shows the rows' real places. A tie's bracket closes at a page's edge:
   a run's middle row first on a page starts it, last on a page ends it, and a row alone on its page of
   its run draws none (its "=" still says the tie; `data-list.tsx`, `BRACKET`). A whole list is unchanged.
@@ -1284,8 +1298,9 @@ demo's nine players are one page at every size; the test cookie pages them (it c
 
 ### The Peek (28 Nov 2026)
 
-`ui/peek.tsx` (Players, Team Overview, Leaderboards). In the workspace the docked panel never scrolls:
-its body is a column the panel's height (`usePeekFitted()`), the content under the hero filling the rest
+`ui/peek.tsx` (Players, Team Overview, Leaderboards). In the workspace the player Peek's docked panel never scrolls
+(the Peek's `fit`, which only a Peek whose content is laid out to the panel passes: the player Peeks in
+`player-peek.tsx` and `team-roster.tsx`): its body is a column the panel's height (`usePeekFitted()`), the content under the hero filling the rest
 of it (marked `data-ws-frame`, where a paged list's room ends: `rowBudgetEdge`). The player's pool fills
 it under the season and shows the rows that fit, a page at a time, cut once by the rows' own heights
 (the cumulative mode: the first choice's row is taller where its label wraps), with its own footer (region
@@ -1294,6 +1309,13 @@ being clipped. Where the page adds something at the top (Leaderboards: the membe
 the season and pool take the panel in turn, chosen by two segments ("Multikill score" first, as it leads
 the panel elsewhere, then "Season and pool"). At 1366 × 657 the pool shows 1 to 2 rows a page (the hero keeps its height). Phones, short
 windows and touch keep the sheet, which scrolls; outside the workspace the docked body scrolls as before.
+A Peek without `fit` keeps its scrolling body in the workspace too: Leaderboards' record game (`record-game.tsx`, PostGame
+in the docked panel), whose game runs past the panel's foot at every one of the owner's sizes, so a fitted body cut most of
+it off with no way to reach it (28 Nov 2026 review). It is not yet a one-screen window: it moves to the game window (Match
+History's, in the workspace) as a tracked follow-up, and has no platform row until then.
+Moving the Peek with ↑/↓ (J/K) keeps the focus in the list it was moved from: a paged list follows the Peek's player
+(usePagedRows' `selected`: Players' roster, and Leaderboards' rankings through `usePeekOpenPlayer()`) and turns to its page,
+and the row is focused once that page is drawn (`usePeek`'s layout effect on the item).
 
 ### Profile Accounts
 
