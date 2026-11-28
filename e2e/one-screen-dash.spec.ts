@@ -2,6 +2,7 @@ import { AxeBuilder } from "@axe-core/playwright";
 import { expect, test, type Page } from "./test";
 import { FLOOR, OWNER_CONFIGS, cfg, demoPlayerId, expectEveryRecord, fits, flowUnchanged, openAt, region, regions, resizeTo, settled, walkPages, withWideText, type Size } from "./workspace";
 import { createMember } from "./member-account";
+import { fitVerdicts, gameDrawn, readFit } from "../scripts/post-game-facts.mjs";
 
 /*
   Lane D's one-screen pages, their own behaviour (docs/RESPONSIVE.md, "One-screen desktop pages": the profile Overview,
@@ -352,6 +353,38 @@ test("Leaderboards: a record's game opens in the game window in the workspace (n
   }
   await openAt(page, `/leaderboards?player=${await demoPlayerId(page)}`, [1366, 768], "expanded");
   await expect(page.getByTestId("player-peek-body")).toHaveAttribute("data-fitted", "true");
+});
+
+test("the Production check reads a record's game once the game is drawn, not when the window's header is (5a9c7d8's check read an empty window)", async ({ page }) => {
+  // The Production check on 5a9c7d8 (28 Nov 2026) failed "a record's game: the opened game is there to measure": it waited for
+  // the header's Open in Match History, which draws before Match History's actions answer (a cold function on production's
+  // first visit after a deploy), then read the window. Here the actions are held back so the window stays at that point.
+  await openAt(page, "/leaderboards", [1440, 900], "expanded");
+  const win = page.locator("dialog[open][data-testid=match-detail]");
+  let release!: () => void;
+  const held = new Promise<void>((r) => (release = r));
+  let heldCalls = 0;
+  await page.route("**/*", async (route) => {
+    if (route.request().method() === "POST" && route.request().headers()["next-action"]) {
+      heldCalls += 1;
+      await held;
+    }
+    await route.fallback();
+  });
+  await page.locator('[data-testid=season-record][data-record="kills"]').locator("[data-row-link]").click();
+  await expect(win.getByTestId("record-game-history")).toBeVisible({ timeout: 15_000 });
+  await expect.poll(() => heldCalls, "the game's details asked for and held").toBeGreaterThan(0);
+  // What the old check read at this point: a window with its header and no game, so nothing to measure.
+  expect(await page.evaluate(readFit), "the header without the game: readFit has nothing to measure").toEqual({ open: false });
+  expect(await page.evaluate(gameDrawn), "the check's wait: not yet drawn").toBeNull();
+  release();
+  // The check's own wait (scripts/post-game-facts.mjs gameDrawn), then its own reading: the game drawn and fitting the window.
+  const drawn = await (await page.waitForFunction(gameDrawn, null, { timeout: 15_000 })).jsonValue();
+  expect(drawn, "the check's wait: the game drawn").toBe("game");
+  await expect(win.getByTestId("match-breakdown")).not.toHaveAttribute("data-timeline", "loading", { timeout: 20_000 });
+  const verdicts = fitVerdicts({ kind: "desktop: a record's game", at: await page.evaluate(readFit) });
+  expect(verdicts.length, "the fit and the nothing-scrolls facts").toBe(2);
+  expect(verdicts.filter((v) => v.status !== "PASS"), "the check's fit facts on the drawn game").toEqual([]);
 });
 
 test("Leaderboards at the floor: a multikill score's breakdown opens whole, its body not scrolling", async ({ page }) => {

@@ -190,7 +190,7 @@ import { rosterRowLines } from "./roster-lines.mjs";
 import { championLookupVerdicts, readChampionLookup, readChampionWindow } from "./champion-lookup-facts.mjs";
 import { buildsVerdicts, probeFrom, probePath, readBuildsColumns } from "./builds-facts.mjs";
 import { MATCHUP_READ, matchupVerdicts, readMatchup } from "./matchup-facts.mjs";
-import { fitVerdicts, postGameVerdicts, readFit, readInspection, readPostGame, switchVerdicts } from "./post-game-facts.mjs";
+import { fitVerdicts, gameDrawn, postGameVerdicts, readFit, readInspection, readPostGame, switchVerdicts } from "./post-game-facts.mjs";
 import { championPreviewVerdicts, firstWithGames, readChampionPreview, readChampionRows, targetRow } from "./champion-preview-facts.mjs";
 import { breakdownKeyboardVerdicts, breakdownVerdicts, MULTIKILL_ROLE_LABEL, multikillVerdicts, readBreakdownFocus, readMultikillBoard, readMultikillBreakdown } from "./multikill-facts.mjs";
 import { cardScoreVerdicts, firstScored, readCardScores, readOpenedScore, readTogetherScores, togetherScoreVerdicts } from "./card-score-facts.mjs";
@@ -1207,8 +1207,14 @@ async function recordGameFacts(page, kind) {
     const size = opened ? await page.locator(where).evaluate((d) => ({ size: d.dataset.size, width: d.dataset.width, peek: !!document.querySelector("aside[data-testid=record-game-peek]") })) : null;
     pass("leaderboards", `${kind}: in the workspace a record's game opens in the game window, not a docked panel`, opened && size?.size === "workspace" && size?.width === "game" && !size.peek, size);
     if (opened) {
-      await page.waitForFunction(() => document.querySelector("dialog[open] [data-testid=match-breakdown]")?.getAttribute("data-timeline") !== "loading", null, { timeout: 20_000 }).catch(() => undefined);
-      for (const v of fitVerdicts({ kind: `${kind}: a record's game`, at: await page.evaluate(readFit) })) check("leaderboards", v.name, v.status, v.detail);
+      // The header (the record it set, Open in Match History) draws before the game, which comes once Match History's actions
+      // have answered: the game is waited for, as Match History's own facts wait for it (gameDrawn), then its timeline.
+      const drawn = await page.waitForFunction(gameDrawn, null, { timeout: 30_000 }).then((h) => h.jsonValue(), () => null);
+      pass("leaderboards", `${kind}: a record's game is drawn in the game window, not a message that it could not be loaded`, drawn === "game", { drawn: drawn ?? "still loading after 30s" });
+      if (drawn === "game") {
+        await page.waitForFunction(() => document.querySelector("dialog[open] [data-testid=match-breakdown]")?.getAttribute("data-timeline") !== "loading", null, { timeout: 20_000 }).catch(() => undefined);
+        for (const v of fitVerdicts({ kind: `${kind}: a record's game`, at: await page.evaluate(readFit) })) check("leaderboards", v.name, v.status, v.detail);
+      }
     }
   }
   await page.goBack();
