@@ -24,9 +24,9 @@ import { usePeekOpenPlayer } from "./leaderboards-peek";
   row fitting) the hook found no footer and stopped paging for good (28 Nov 2026 review). Whether the rows are drawn in
   pages and with the footer is part of what they are measured for (`measureKey`), so a footer that comes or goes is
   measured with at once. And since the footer takes room only while there are pages, where the rows come to need pages, or
-  the window changes size while they have them, they are measured once without it (`trial`: a render never painted, in
-  the layout effects): where every row fits then, every row is drawn with no footer, as a fresh load draws them; else the
-  footer comes back and the page holds what fits above it. Once per window size, so it always comes to rest. The shorter
+  the window or the rows change size while they have them (once the page has settled), they are measured once without it
+  (`trial`: a render never painted, in the layout effects): where every row fits then, every row is drawn with no footer, as a fresh load draws them; else the
+  footer comes back and the page holds what fits above it. Once per window size and row height, so it always comes to rest. The shorter
   board is stretched to the taller's height, and the room free in it under its content is its rows' to take (`belowSlack`,
   boardSlack): each board's count depends on its own content and the row under both, never on the other board's height.
 
@@ -34,6 +34,8 @@ import { usePeekOpenPlayer } from "./leaderboards-peek";
   ever, and there is no footer.
 */
 
+/** How long after a resize the trial without the footer waits for the page to settle (its rows' height, the root's size). */
+const SETTLE_MS = 150;
 /** The achievements' row under the rankings: `[data-ws-after]` on the season records' and the milestones' sections. */
 const AFTER = "[data-ws-after]";
 /** The board's legend under its rows (the multikills'): `[data-ws-legend]`. */
@@ -95,11 +97,15 @@ export function PagedRanking({ rows, keys, label, testId, className, pagerTestId
   const footer = pages && !trial;
   if (drawn.pages !== pages || drawn.footer !== footer) setDrawn({ pages, footer });
   // The trial's measure has run (the hook's layout effects come first): the footer is drawn again where the rows still need
-  // pages. The rows come to need pages, or the window changes size while they have them: measured once without the footer,
-  // once per window size (`tried`), so a resize back and forth never keeps a footer a fresh load would not draw.
+  // pages. The rows come to need pages, or the window or the rows change size while they have them: measured once without
+  // the footer, once per window size and row height (`tried`), so a resize back and forth never keeps a footer a fresh load
+  // would not draw. The row height is part of it: after a resize Chromium can lay the page out at the old root size for a
+  // frame or more (reduced motion), so a trial measured on that layout is tried again once the rows take their new height
+  // (a trial changes how many rows a page holds, never their height, so it comes to rest).
   const tried = React.useRef("");
   const tryWithout = React.useCallback(() => {
-    const at = `${window.innerWidth}x${window.innerHeight}`;
+    const rows = [...(listRef.current?.querySelectorAll<HTMLElement>("[data-ws-row]") ?? [])].map((r) => r.getBoundingClientRect().height);
+    const at = `${window.innerWidth}x${window.innerHeight}:${Math.round(Math.max(0, ...rows) * 2) / 2}`;
     if (tried.current === at) return;
     tried.current = at;
     setTrial(true);
@@ -112,8 +118,21 @@ export function PagedRanking({ rows, keys, label, testId, className, pagerTestId
   }, [trial, pages, tryWithout]);
   React.useEffect(() => {
     if (!pages) return;
-    window.addEventListener("resize", tryWithout);
-    return () => window.removeEventListener("resize", tryWithout);
+    // After the window or the rows change size (the root's size applied after the window's), once the page has settled: the
+    // trial measures the layout as it comes to rest, not the frames between.
+    let timer = 0;
+    const later = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(tryWithout, SETTLE_MS);
+    };
+    window.addEventListener("resize", later);
+    const rows = typeof ResizeObserver === "function" ? new ResizeObserver(later) : null;
+    if (rows && listRef.current) rows.observe(listRef.current);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("resize", later);
+      rows?.disconnect();
+    };
   }, [pages, tryWithout]);
   return (
     <>

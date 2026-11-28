@@ -1255,8 +1255,10 @@ is not a workspace and is unchanged. Pattern (c).
   never drawn, and the footer has a ref of its own (as both, it came off twice, and once it left the page
   the boards stopped paging until the next navigation: the 28 Nov 2026 review). Whether the rows are in
   pages and the footer drawn is part of what they are measured for, and where the rows come to need
-  pages, or the window changes size while they have them, they are measured once without the footer (a
-  render never painted, once per window size): where every row then fits there is no footer, so a
+  pages, or the window or the rows change size while they have them (once the page has settled: with
+  reduced motion Chromium can lay a resized page out at the old root size for a frame or more), they are
+  measured once without the footer (a render never painted, once per window size and row height): where
+  every row then fits there is no footer, so a
   resize gives the count a fresh load at that size gives. The two boards share a row, so the shorter is
   stretched to the taller's height: the room free in it under its content is its rows' to take
   (usePagedRows' `belowSlack`), so each board counts its own content and the row under both, never the

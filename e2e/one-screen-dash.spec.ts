@@ -200,6 +200,12 @@ test("Leaderboards: each ranking's footer counts once; a resize gives the pages 
   expect(await rankings(page), "1920x1080 → 1366x657: in pages again, a fresh load's").toEqual(floor);
   await fits(page, "1920x1080 → 1366x657: Leaderboards", { workspace: true, pager: "form-pager" });
   await rankingsFull(page, "1920x1080 → 1366x657");
+  // With reduced motion Chromium lays the page out at the old root size for a frame or more after a resize: the measure taken
+  // in between is measured again once the page settles, so 1920 × 1080 → 1366 × 768 still gives a fresh load's pages.
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await resizeTo(page, [1920, 1080]);
+  await resizeTo(page, [1366, 768]);
+  await expect.poll(() => rankings(page), { message: "reduced motion, 1920x1080 → 1366x768: a fresh load's pages" }).toEqual(tall);
 });
 
 /** The Peek's player (the address) and where the focus is: on a row of that player, in the list `list`. */
@@ -217,8 +223,8 @@ test("the Peek's ↓ across a page's edge: the list turns to the next player's p
     { path: "/players", list: "[data-testid=players-directory]", opener: "player-peek-open", name: "players" },
   ]) {
     await openAt(page, path, [1440, 900], "expanded", { cookies: CAP_2 });
-    const r = (await region(page, name))!;
-    expect(r.pages, `${path}: in pages`).toBeGreaterThan(1);
+    // Measured once hydrated (a slow hydration can come after openAt's settling reads, which agree on the server's page).
+    await expect.poll(async () => (await region(page, name))?.pages ?? 0, `${path}: in pages`).toBeGreaterThan(1);
     // The first page's last row that opens the Peek; Enter opens it, the focus back on the row, then ↓.
     const rows = page.locator(`${list} [data-ws-row]`).filter({ has: page.getByTestId(opener) });
     const last = rows.nth((await rows.count()) - 1).getByTestId(opener);
