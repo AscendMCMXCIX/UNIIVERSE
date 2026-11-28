@@ -24,8 +24,9 @@ import { isTyping, modalOpen, useWindowPosture, useWorkspace } from "./posture";
     is taller than the window (the one allowed nested scroller, its header in place). In the one-screen
     workspace (docs/RESPONSIVE.md, "The Peek") a Peek whose content is laid out to the panel's height
     (`fit`: the player Peeks) never scrolls: its content fills the panel (usePeekFitted), and a list
-    inside it shows the rows that fit, a page at a time. A Peek that has not adopted it (the record's
-    game on Leaderboards) keeps its scrolling body there, so nothing it holds is out of reach.
+    inside it shows the rows that fit, a page at a time. A Peek that has not adopted it keeps its
+    scrolling body, so nothing it holds is out of reach; in the workspace no such Peek is drawn (the
+    record's game on Leaderboards opens in Match History's game window there: record-game.tsx).
   - Focus: opened by a click or a tap it stays on the row and the panel is announced; opened with
     Enter it moves to the panel's heading; Escape or ✕ puts it back on the row.
   - Motion: a 16px slide and fade in (200ms), a 120ms cross-fade on a switch, 140ms out; instant

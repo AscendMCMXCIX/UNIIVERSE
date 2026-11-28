@@ -1185,21 +1185,34 @@ async function oneScreenFacts(page, area, which) {
 
 /**
  * A record's game keeps /leaderboards (PLAN S6c, UD.L3, 20 Nov 2026): the first record that opens a game
- * opens it over the board (a docked Peek on the desktop, the window on the phone) with "Open in Match
- * History" inside, the address /leaderboards?match= (one history entry), and Back closes it on
- * /leaderboards. No page load of its own: the game is read through Match History's actions (the
- * profile's checks). True or false and the address's shape only.
+ * opens it over the board (the window on the phone; on the desktop's 1440 × 900, the one-screen workspace
+ * since 28 Nov 2026, Match History's game window, elsewhere a docked Peek) with "Open in Match History"
+ * inside, the address /leaderboards?match= (one history entry), and Back closes it on /leaderboards. In
+ * the game window the game fits it with nothing inside scrolling (readFit, as Match History's). No page
+ * load of its own: the game is read through Match History's actions (the profile's checks). True or
+ * false, px and the address's shape only.
  */
 async function recordGameFacts(page, kind) {
   const opener = page.locator("[data-testid=record-open]").first();
   if (!(await opener.count())) return check("leaderboards", `${kind}: a record's game keeps /leaderboards`, "PASS", "not applicable: no record opens a game yet");
+  const workspace = await page.evaluate(() => !!document.querySelector("[data-workspace]"));
   const before = await page.evaluate(() => history.length);
   await opener.scrollIntoViewIfNeeded();
   await opener.click();
-  const opened = await page.waitForSelector("[data-testid=record-game-peek] [data-testid=record-game-history]", { timeout: 15_000 }).then(() => true, () => false);
+  const where = workspace ? "dialog[open][data-testid=match-detail]" : "[data-testid=record-game-peek]";
+  const opened = await page.waitForSelector(`${where} [data-testid=record-game-history]`, { timeout: 15_000 }).then(() => true, () => false);
   const open = await page.evaluate((n) => ({ path: location.pathname, match: new URLSearchParams(location.search).has("match"), pushed: history.length - n }), before);
+  if (workspace) {
+    // The workspace's game window (docs/RESPONSIVE.md, "Leaderboards"): its size, and the game fitting it once its timeline has come.
+    const size = opened ? await page.locator(where).evaluate((d) => ({ size: d.dataset.size, width: d.dataset.width, peek: !!document.querySelector("aside[data-testid=record-game-peek]") })) : null;
+    pass("leaderboards", `${kind}: in the workspace a record's game opens in the game window, not a docked panel`, opened && size?.size === "workspace" && size?.width === "game" && !size.peek, size);
+    if (opened) {
+      await page.waitForFunction(() => document.querySelector("dialog[open] [data-testid=match-breakdown]")?.getAttribute("data-timeline") !== "loading", null, { timeout: 20_000 }).catch(() => undefined);
+      for (const v of fitVerdicts({ kind: `${kind}: a record's game`, at: await page.evaluate(readFit) })) check("leaderboards", v.name, v.status, v.detail);
+    }
+  }
   await page.goBack();
-  const closed = await page.waitForFunction(() => !new URLSearchParams(location.search).has("match") && !document.querySelector("aside[data-testid=record-game-peek], dialog[open][data-testid=record-game-peek]"), null, { timeout: 10_000 }).then(() => true, () => false);
+  const closed = await page.waitForFunction(() => !new URLSearchParams(location.search).has("match") && !document.querySelector("aside[data-testid=record-game-peek], dialog[open][data-testid=record-game-peek], dialog[open][data-testid=match-detail]"), null, { timeout: 10_000 }).then(() => true, () => false);
   const after = await page.evaluate(() => ({ path: location.pathname, match: new URLSearchParams(location.search).has("match") }));
   pass("leaderboards", `${kind}: a record's game keeps /leaderboards`, opened && open.path === "/leaderboards" && open.match && open.pushed === 1 && closed && after.path === "/leaderboards" && !after.match, { opened, open, closed, after });
 }

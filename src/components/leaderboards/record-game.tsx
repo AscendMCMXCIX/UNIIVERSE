@@ -8,19 +8,31 @@ import { isPlainClick } from "@/lib/back-to-top";
 import { Peek, usePeek } from "@/components/ui/peek";
 import { closeInPlace } from "@/components/ui/address-item";
 import { ROW_LINK_COVER, RowLink } from "@/components/ui/data-list";
+import { useWindowPosture, useWorkspace } from "@/components/ui/posture";
 import type { PortraitChampion } from "@/components/champion-portrait";
 import { MatchDetailCacheContext, createMatchDetailCache } from "@/components/match-history/match-detail-cache";
+import { MatchDetailModal } from "@/components/match-history/match-detail";
 import { PostGame } from "@/components/match-history/post-game";
 import { fmtDuration } from "@/components/match-history/match-format";
 import { ROLE_LABELS, type Role } from "@/domain/roles";
 import type { MatchDetailResult } from "@/server/players/match-history";
 import { formatDate } from "@/lib/format";
+import { recordGameNav } from "./record-steps";
 
 /*
   A record's game over the board (PLAN S6c, UD.L3): a record row opens the game that set it at
   `/leaderboards?match=…` (the season kept), a docked Peek on wider screens and the window on phones
   (S4a's Peek), with "Open in Match History" inside. Closing (✕, Escape, Back) leaves you on the
   board: the first open pushes one entry, ‹ › replace it (address-item.ts).
+
+  In the one-screen workspace (docs/RESPONSIVE.md, "Leaderboards") the game opens in Match History's game window instead
+  (MatchDetailModal's `workspace`: the match window's width at the workspace's height, the view never scrolling, its pages
+  where it does not fit): a docked panel never scrolls inside there, and a game is taller than one. The
+  same address and history: opening pushes the one entry, Previous and Next replace it, stepping from record to record where
+  there is another record's game (record-steps.ts; none at all for one), and Close, Escape or Back close it on the board,
+  the focus back on the record of the game last seen. Opened from the keyboard or by a link, Close has the focus (DetailModal's
+  `headlessClose`). The record it set and Open in Match History are on its header line. Phones, tablets and every window
+  outside the workspace keep the Peek, as before.
 
   The game is read through Match History's own actions (getMatchDetailAction and the rest), which
   establish who is asking first and reapply the profile's checks: teammates' games only with
@@ -63,6 +75,8 @@ export function RecordGamePeek({ games, championsById, children }: { games: Reco
   const cache = React.useMemo(() => createMatchDetailCache(), []);
   const pathname = usePathname();
   const search = useSearchParams();
+  // The record pressed, for the focus once the game window closes (its game, or another record's after Previous and Next).
+  const pressed = React.useRef<HTMLElement | null>(null);
   const row = React.useCallback(
     (matchId: string) => {
       const q = new URLSearchParams(search?.toString() ?? "");
@@ -74,6 +88,7 @@ export function RecordGamePeek({ games, championsById, children }: { games: Reco
           if (!isPlainClick(e)) return;
           e.preventDefault();
           dropOtherPeek("player");
+          pressed.current = e.currentTarget;
           peek.toggle(matchId, e.currentTarget);
         },
         selected: peek.id === matchId,
@@ -81,21 +96,84 @@ export function RecordGamePeek({ games, championsById, children }: { games: Reco
     },
     [pathname, search, peek],
   );
+  // The one-screen workspace's game window (Match History's), never the docked panel there; unknown while hydrating, when
+  // nothing is drawn for a game a link names (the panel would show for a frame, then give way to the window).
+  const ws = useWorkspace();
+  const windowPosture = useWindowPosture();
+  const inWindow = ws === true && !windowPosture;
+  // The game last shown: the window's cleanup runs as it leaves the page, after the address has dropped it.
+  const shown = React.useRef<string | null>(null);
+  const openId = peek.id;
+  React.useLayoutEffect(() => {
+    if (openId) shown.current = openId;
+  }, [openId]);
+  const refocus = React.useCallback(() => {
+    const id = shown.current;
+    if (!id) return;
+    const at = pressed.current?.isConnected && pressed.current.getAttribute("data-peek-row") === id ? pressed.current : document.querySelector<HTMLElement>(`[data-peek-row="${CSS.escape(id)}"]`);
+    at?.focus({ preventScroll: true });
+  }, []);
   const value = React.useMemo(() => ({ row }), [row]);
   // An address naming both (a copied link): the game, the later and narrower one, stays.
   React.useEffect(() => {
     if (new URLSearchParams(window.location.search).has("match")) dropOtherPeek("player");
   }, []);
   const game = peek.id ? (games.find((g) => g.matchId === peek.id) ?? null) : null;
+  const open = peek.open;
+  const go = React.useCallback((matchId: string) => open(matchId), [open]);
   return (
     <RecordGameContext.Provider value={value}>
       {children}
       <MatchDetailCacheContext.Provider value={cache}>
-        <Peek peek={peek} label="Record game" title={game?.title ?? "Game"} itemKey={game ? game.matchId : null} windowSize="wide" testId="record-game-peek">
-          {game ? <RecordGameBody key={game.matchId} game={game} championsById={championsById} /> : null}
-        </Peek>
+        {ws === null ? null : inWindow ? (
+          game ? (
+            <MatchDetailModal
+              playerId={game.playerId}
+              matchId={game.matchId}
+              championsById={championsById}
+              onClose={peek.close}
+              nav={recordGameNav(ids, game.matchId, go)}
+              steps={ids.length > 1}
+              positionNoun="Record game"
+              headerAside={<RecordGameAside game={game} />}
+              refocus={refocus}
+              workspace
+            />
+          ) : null
+        ) : (
+          <Peek peek={peek} label="Record game" title={game?.title ?? "Game"} itemKey={game ? game.matchId : null} windowSize="wide" testId="record-game-peek">
+            {game ? <RecordGameBody key={game.matchId} game={game} championsById={championsById} /> : null}
+          </Peek>
+        )}
       </MatchDetailCacheContext.Provider>
     </RecordGameContext.Provider>
+  );
+}
+
+/** The game window's header line, before its steps: the record the game set and Open in Match History. */
+function RecordGameAside({ game }: { game: RecordGame }) {
+  return (
+    <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1" data-testid="record-game-aside">
+      <p className="min-w-0 text-xs text-fg-muted [overflow-wrap:anywhere]" data-testid="record-game-title">
+        {game.title}
+      </p>
+      <HistoryLink href={game.historyHref} />
+    </div>
+  );
+}
+
+/** The game in its holder's Match History. */
+function HistoryLink({ href }: { href: string }) {
+  return (
+    <Link
+      href={href}
+      prefetch={false}
+      className="inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-lg border border-border px-2.5 text-xs font-medium text-fg transition-colors hover:border-border-strong hover:bg-surface-2 focus-visible:outline-2 focus-visible:outline-accent pointer-coarse:min-h-11"
+      data-testid="record-game-history"
+    >
+      <History className="h-3.5 w-3.5" aria-hidden />
+      Open in Match History
+    </Link>
   );
 }
 
@@ -131,15 +209,7 @@ function RecordGameBody({ game, championsById }: { game: RecordGame; championsBy
         ) : (
           <span />
         )}
-        <Link
-          href={game.historyHref}
-          prefetch={false}
-          className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-border px-2.5 text-xs font-medium text-fg transition-colors hover:border-border-strong hover:bg-surface-2 focus-visible:outline-2 focus-visible:outline-accent pointer-coarse:min-h-11"
-          data-testid="record-game-history"
-        >
-          <History className="h-3.5 w-3.5" aria-hidden />
-          Open in Match History
-        </Link>
+        <HistoryLink href={game.historyHref} />
       </div>
       {!result ? (
         <div className="space-y-2" role="status" data-testid="record-game-loading">

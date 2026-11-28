@@ -84,6 +84,8 @@ const ROWS: OneScreenRow[] = [
   { name: "Leaderboards, paged (two rows a page)", path: "/leaderboards", cookies: CAP_2, at: EIGHT_AND_FLOOR, workspace: true, pager: "form-pager" },
   { name: "Leaderboards, a player's Peek", path: "/leaderboards?player={player}", at: EIGHT_AND_FLOOR, workspace: true, ...PEEK_ROWS },
   { name: "Leaderboards, a player's Peek on the season and pool", path: "/leaderboards?player={player}", at: EIGHT_AND_FLOOR, workspace: true, then: click("peek-lead-player"), ...PEEK_ROWS },
+  // A record's game in Match History's game window (28 Nov 2026: in the workspace no longer a docked Peek, whose body scrolled).
+  { name: "Leaderboards, a record's game in the game window", path: "/leaderboards", at: EIGHT_AND_FLOOR, workspace: true, then: openRecordGame },
   { name: "Champion Intel, empty", path: "/lookup", at: EIGHT_AND_FLOOR },
   { name: "Champion Intel, one champion", path: "/lookup?champion=Ahri", at: EIGHT_AND_FLOOR, workspace: true },
   // Champion Intel's workspace (lane E, 28 Nov 2026; docs/CHAMPION_INTEL.md, "One screen on a desktop"): its sections, the pane and
@@ -230,6 +232,13 @@ const ROWS: OneScreenRow[] = [
 /** Opens the first game of Match History's page in the game window, its view drawn (whole, or in its pages where it does not fit). */
 async function openFirstGame(page: Page) {
   await page.getByTestId("match-card").first().click({ position: { x: 24, y: 16 } });
+  await expect(page.locator("dialog[open][data-size=workspace] [data-testid=match-breakdown]")).toBeVisible({ timeout: 15_000 });
+}
+
+/** Opens the Most kills record's game (Leaderboards) in the game window, its view drawn. */
+async function openRecordGame(page: Page) {
+  const value = (await page.locator('[data-testid=season-record][data-record="kills"]').getByTestId("record-value").boundingBox())!;
+  await page.mouse.click(value.x + value.width / 2, value.y + value.height / 2);
   await expect(page.locator("dialog[open][data-size=workspace] [data-testid=match-breakdown]")).toBeVisible({ timeout: 15_000 });
 }
 

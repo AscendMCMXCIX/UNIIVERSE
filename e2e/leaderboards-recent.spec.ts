@@ -725,9 +725,10 @@ test("the season records: seven cells in one panel, each opening its game; the m
   for (const cell of await page.getByTestId("season-record").all()) await cell.scrollIntoViewIfNeeded();
   await page.waitForLoadState("networkidle");
   expect(prefetched, "the record cells' games prefetched").toEqual([]);
-  // The whole row opens its game over the board (PLAN S6c, UD.L3): a docked Peek from md, the window on phones, at
-  // /leaderboards?match= (one history entry), with "Open in Match History" inside; ‹ › step through the records' games,
-  // and Escape or Back close it on /leaderboards with the focus back on the row.
+  // The whole row opens its game over the board (PLAN S6c, UD.L3): a docked Peek from md, the window on phones, and in the
+  // one-screen workspace (the desktop's 1440 × 900) Match History's game window, at /leaderboards?match= (one history
+  // entry), with "Open in Match History" inside; ‹ › (the window's Previous and Next) step through the records' games, and
+  // Escape or Back close it on /leaderboards with the focus back on the row.
   const kills = page.locator('[data-testid=season-record][data-record="kills"]');
   await expect(kills.locator("[data-row-link]")).toHaveAttribute("href", /^\/leaderboards\?match=/);
   await kills.scrollIntoViewIfNeeded();
@@ -735,12 +736,12 @@ test("the season records: seven cells in one panel, each opening its game; the m
   const value = (await kills.getByTestId("record-value").boundingBox())!;
   await page.mouse.click(value.x + value.width / 2, value.y + value.height / 2);
   await expect(page).toHaveURL(/\/leaderboards\?match=/);
-  const peek = page.getByTestId("record-game-peek");
+  const peek = desktop ? page.locator("dialog[open][data-testid=match-detail]") : page.getByTestId("record-game-peek");
   await expect(peek.getByTestId("record-game-history")).toHaveAttribute("href", /^\/players\/[^/]+\/matches\?match=/);
   await expect(peek.getByTestId("match-breakdown")).toBeVisible();
   expect(await page.evaluate(() => history.length)).toBe(before + 1);
   const first = new URL(page.url()).searchParams.get("match");
-  await peek.getByTestId("record-game-peek-next").click();
+  await peek.getByTestId(desktop ? "match-detail-next" : "record-game-peek-next").click();
   await expect.poll(() => new URL(page.url()).searchParams.get("match")).not.toBe(first);
   expect(await page.evaluate(() => history.length), "‹ › replace the entry").toBe(before + 1);
   await page.goBack();

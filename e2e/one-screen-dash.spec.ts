@@ -258,17 +258,85 @@ test("the Peek's ↓ across a page's edge: the list turns to the next player's p
   }
 });
 
-test("Leaderboards: a record's game in the docked Peek keeps its scrolling body in the workspace, every part of the game in reach", async ({ page }) => {
-  // The 28 Nov 2026 review: the fitted Peek (for content laid out to the panel) applied to every docked Peek, and the record
-  // game's body lost its scroll: most of the game lay below the fixed panel's foot, out of reach. Only the player Peeks fit it.
-  for (const size of [[1366, 768], [1920, 1080]] as Size[]) {
-    await openAt(page, "/leaderboards", size, "expanded");
-    const kills = page.locator('[data-testid=season-record][data-record="kills"]');
+test("Leaderboards: a record's game opens in the game window in the workspace (no inner scroll, Close focused from the keys or a link, Escape and Back on the record), the docked Peek in the flow", async ({ page }) => {
+  // Batch 3's tracked item: the record game's docked Peek kept a scrolling body in the workspace, where a window that presents
+  // data fits with no inner scroll and a docked panel never scrolls inside (decision 5). It is Match History's game window there.
+  const win = page.locator("dialog[open][data-testid=match-detail]");
+  const kills = page.locator('[data-testid=season-record][data-record="kills"]');
+  const pressKills = async () => {
+    // In the flow the page scrolls: the record brought into view first (in the workspace it is in view already).
+    await kills.scrollIntoViewIfNeeded();
     const value = (await kills.getByTestId("record-value").boundingBox())!;
     await page.mouse.click(value.x + value.width / 2, value.y + value.height / 2);
+  };
+  const matchNow = () => new URL(page.url()).searchParams.get("match");
+  // The session history's place (the Navigation API): a page loaded again at the same address replaces its entry, keeping the
+  // ones after it, so history.length does not count what opening adds.
+  const entry = () => page.evaluate(() => (window as unknown as { navigation: { currentEntry: { index: number } } }).navigation.currentEntry.index);
+  /** Where the focus is: on a record's own link (data-peek-row, its game's id), on the window's Close, or elsewhere. */
+  const focus = () => page.evaluate(() => ({ row: document.activeElement?.closest("[data-peek-row]")?.getAttribute("data-peek-row") ?? null, close: document.activeElement?.getAttribute("data-testid") === "match-detail-close", body: document.activeElement === document.body }));
+  for (const size of [[1366, 768], FLOOR, [1920, 1080]] as Size[]) {
+    await openAt(page, "/leaderboards", size, "expanded");
+    const games = new Set(await page.locator("[data-testid=record-open]").evaluateAll((els) => els.map((e) => e.getAttribute("data-peek-row") ?? "")));
+    const before = await entry();
+    await pressKills();
+    await expect(page).toHaveURL(/\/leaderboards\?match=/);
+    await expect(win.getByTestId("match-breakdown")).toBeVisible({ timeout: 15_000 });
+    await expect(win).toHaveAttribute("data-size", "workspace");
+    await expect(win).toHaveAttribute("data-width", "game");
+    await expect(page.getByTestId("record-game-peek")).toHaveCount(0);
+    // The record it set and the way to the holder's Match History, on the window's header line.
+    await expect(win.getByTestId("record-game-title")).toHaveText(/\S/);
+    await expect(win.getByTestId("record-game-history")).toHaveAttribute("href", /^\/players\/[^/]+\/matches\?match=/);
+    expect(await entry(), `${size.join("x")}: opening adds one entry`).toBe(before + 1);
+    // The window fits with nothing in it scrolling (the platform's rule, the game window's pages where the view does not fit).
+    await fits(page, `${size.join("x")}: Leaderboards, a record's game in the game window`, { workspace: true });
+    expect(await win.evaluate((d) => [...d.querySelectorAll<HTMLElement>("*")].filter((el) => /(auto|scroll)/.test(getComputedStyle(el).overflowY) && el.scrollHeight > el.clientHeight + 1).length), `${size.join("x")}: nothing in the window scrolls`).toBe(0);
+    // Previous and Next only where another record's game is there to step to (the demo's records hold several games).
+    expect(games.size, "the demo's records hold more than one game").toBeGreaterThan(1);
+    await expect(win.getByTestId("match-detail-position")).toHaveText(new RegExp(`^Record game \\d+ of ${games.size}$`));
+    const first = matchNow();
+    const step = (await win.getByTestId("match-detail-next").isEnabled()) ? "match-detail-next" : "match-detail-prev";
+    await win.getByTestId(step).click();
+    await expect.poll(matchNow, `${size.join("x")}: a step shows another record's game`).not.toBe(first);
+    expect(await entry(), "a step replaces the entry").toBe(before + 1);
+    const seen = matchNow();
+    // Escape closes it on the board, the focus on the record of the game last seen.
+    await page.keyboard.press("Escape");
+    await expect(win).toHaveCount(0);
+    await expect(page).toHaveURL(/\/leaderboards$/);
+    await expect.poll(focus, `${size.join("x")}: Escape: the focus on the record of the game last seen`).toMatchObject({ row: seen });
+  }
+  // Opened from the keyboard: Close has the focus; Back closes it, the focus back on the record.
+  await openAt(page, "/leaderboards", [1440, 900], "expanded");
+  const link = kills.locator("[data-row-link]");
+  const id = await link.getAttribute("data-peek-row");
+  await link.focus();
+  await page.keyboard.press("Enter");
+  await expect(win.getByTestId("match-breakdown")).toBeVisible({ timeout: 15_000 });
+  await expect.poll(focus, "opened from the keys: Close focused").toMatchObject({ close: true });
+  await page.goBack();
+  await expect(win).toHaveCount(0);
+  await expect(page).toHaveURL(/\/leaderboards$/);
+  await expect.poll(focus, "Back: the focus on the record").toMatchObject({ row: id });
+  // Opened by a link (a copied address, opened after another page: the entry before is not the board, so closing stays on the
+  // page): Close has the focus; Escape closes it, the focus on the record.
+  await page.goto("about:blank");
+  await openAt(page, `/leaderboards?match=${id}`, [1440, 900], "expanded");
+  await expect(win.getByTestId("match-breakdown")).toBeVisible({ timeout: 15_000 });
+  await expect.poll(focus, "opened by a link: Close focused").toMatchObject({ close: true });
+  await page.keyboard.press("Escape");
+  await expect(win).toHaveCount(0);
+  await expect.poll(focus, "a link's window closed: the focus on the record").toMatchObject({ row: id });
+  // Outside the workspace (a short desktop window) it is the docked Peek as before, its body scrolling, every part of the game
+  // in reach; the player Peek in the workspace is the fitted one.
+  for (const size of [[1366, 640], [1200, 800]] as Size[]) {
+    await openAt(page, "/leaderboards", size, "expanded");
+    await pressKills();
     await expect(page).toHaveURL(/[?&]match=/);
     const peek = page.getByTestId("record-game-peek");
     await expect(peek.getByTestId("match-breakdown")).toBeVisible();
+    await expect(win).toHaveCount(0);
     const body = peek.getByTestId("record-game-peek-body");
     await expect(body).not.toHaveAttribute("data-fitted");
     const reach = await body.evaluate(async (b) => {
@@ -278,11 +346,10 @@ test("Leaderboards: a record's game in the docked Peek keeps its scrolling body 
       const texts = [...b.querySelectorAll("*")].filter((e) => e.getBoundingClientRect().height > 1 && !e.closest(".sr-only") && [...e.childNodes].some((n) => n.nodeType === Node.TEXT_NODE && n.textContent!.trim()));
       return { overflow: getComputedStyle(b).overflowY, lowest: Math.max(...texts.map((e) => e.getBoundingClientRect().bottom)), bottom: b.getBoundingClientRect().bottom, window: innerHeight };
     });
-    expect(reach.overflow, `${size.join("x")}: the record game's body scrolls`).toBe("auto");
+    expect(reach.overflow, `${size.join("x")}: the flow's record game body scrolls`).toBe("auto");
     expect(reach.bottom, `${size.join("x")}: its body ends inside the window`).toBeLessThanOrEqual(reach.window + 0.5);
     expect(reach.lowest, `${size.join("x")}: its last line reached, inside the body`).toBeLessThanOrEqual(reach.bottom + 1);
   }
-  // The player Peek is still the fitted one.
   await openAt(page, `/leaderboards?player=${await demoPlayerId(page)}`, [1366, 768], "expanded");
   await expect(page.getByTestId("player-peek-body")).toHaveAttribute("data-fitted", "true");
 });

@@ -1061,8 +1061,8 @@ body".
 - **Only at the 41rem floor** may a form window keep one scrolling body, and only where its fields
   cannot fit even in columns. The page's notes say so.
 - **A docked panel (the Peek) never scrolls inside** in the workspace: a Peek whose content is laid out to
-  the panel passes `fit` (the player Peeks). One exception remains, tracked: Leaderboards' record game
-  keeps its scrolling body until it moves to the game window ("The Peek", below).
+  the panel passes `fit` (the player Peeks); content that is not, a game, opens in a window that fits
+  instead (Leaderboards' record game in Match History's game window: "Leaderboards", below).
 
 ### Server-paged lists
 
@@ -1478,6 +1478,20 @@ is not a workspace and is unchanged. Pattern (c).
   1366 × 657 (it scrolled 34px).
 - **The Peek** on a member's row: the shared Peek (below), the member's multikills and the season and
   pool taking the panel in turn.
+- **A record's game** (`record-game.tsx`, `/leaderboards?match=`): in the workspace Match History's game
+  window (`MatchDetailModal` `workspace`: 76rem wide at the workspace's height, headless, the view never
+  scrolling, PostGame's pages where it does not fit), in place of the docked Peek whose body scrolled. Its
+  header line: the result, the champion and the length, the queue, the date and the patch; the record the
+  game set and Open in Match History (`headerAside`); then Previous, "Record game 2 of 5" and Next, which
+  step from record to record (the records' games, each once, in the board's order: `record-steps.ts`),
+  replacing the address, and only where there is another record's game to step to (one game: Close
+  alone, `steps={false}`); Close. The one history rule holds: opening pushes one entry, so Close, Escape
+  and Back close it on the board, the focus back on the record of the game last seen (`refocus`). Opened
+  from the keyboard or by a link, Close has the focus, ringed (DetailModal's `headlessClose`); by a
+  click, the window itself. Outside the workspace it is the docked Peek (its body scrolling) and the
+  window on phones and short windows, as before. Its platform row opens the most kills record's game
+  at the eight and the floor; `e2e/one-screen-dash.spec.ts` holds the window, its steps, its focus and
+  the flow's Peek.
 - **Measured** (the demo's seven active players): everything fits at the eight and the floor; at the
   floor (87px over before) Recent form shows 3 rows a page and the multikills 2 (2 and 1 until the
   28 Nov 2026 review's fixes: the footer counted twice, and the shorter board counting the taller's
@@ -1519,10 +1533,10 @@ being clipped. Where the page adds something at the top (Leaderboards: the membe
 the season and pool take the panel in turn, chosen by two segments ("Multikill score" first, as it leads
 the panel elsewhere, then "Season and pool"). At 1366 × 657 the pool shows 1 to 2 rows a page (the hero keeps its height). Phones, short
 windows and touch keep the sheet, which scrolls; outside the workspace the docked body scrolls as before.
-A Peek without `fit` keeps its scrolling body in the workspace too: Leaderboards' record game (`record-game.tsx`, PostGame
-in the docked panel), whose game runs past the panel's foot at every one of the owner's sizes, so a fitted body cut most of
-it off with no way to reach it (28 Nov 2026 review). It is not yet a one-screen window: it moves to the game window (Match
-History's, in the workspace) as a tracked follow-up, and has no platform row until then.
+A Peek without `fit` keeps its scrolling body: a game runs past the panel's foot at every one of the owner's sizes, so a
+fitted body would cut most of it off with no way to reach it (28 Nov 2026 review). In the workspace no Peek holds one:
+Leaderboards' record game opens in Match History's game window there (`record-game.tsx`; "Leaderboards", above), and keeps
+the docked Peek, its body scrolling, outside the workspace only.
 Moving the Peek with ↑/↓ (J/K) keeps the focus in the list it was moved from: a paged list follows the Peek's player
 (usePagedRows' `selected`: Players' roster, and Leaderboards' rankings through `usePeekOpenPlayer()`) and turns to its page,
 and the row is focused once that page is drawn (`usePeek`'s layout effect on the item).
@@ -1904,7 +1918,8 @@ open game has Previous and Next (the footer's, by Match History's rules: they re
 new card's header keeps its y within 1px, they are disabled at the ends and say "Game 5 of 6:
 Defeat on Ornn"); Back or Close lands on the last game viewed, with the focus on its card. A
 record's game opens over Leaderboards as a docked Peek from md and the window on phones and short
-windows (`/leaderboards?match=`, TEAM_LEADERBOARDS.md). One Peek at a time: opening the record's
+windows, and in the one-screen workspace in Match History's game window (`/leaderboards?match=`,
+TEAM_LEADERBOARDS.md). One Peek at a time: opening the record's
 game with a player's Peek open (or the other way round) takes over the entry the first one pushed,
 so after closing it Back leaves the board in one step (Release 9 review: it took two). In the game
 window's footer, at a large text size (a row narrower than 17.5rem), "Game n of m" takes a line
