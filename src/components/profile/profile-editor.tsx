@@ -988,11 +988,29 @@ export function ProfileEditor({
       {live ? null : offRolesNone}
       {live ? null : <PagedFooter footRef={list.footRef} pager={list.pagerProps} testId={list.footTestId} className="-mx-3 sm:-mx-4" />}
       {live ? (
-        <DetailModal open size="standard" title="Roles & champion pools" description={EDITING_HELP} onClose={() => setEditing(false)} testId="pools-edit-window">
-          <div className="space-y-1.5">
-            {header(false, editButton("pools-edit"))}
-            {body}
-          </div>
+        // The editor in a window over the page (the whole screen less 1.5rem around it), its roles one under another as on a
+        // phone; the save state and Done in its footer. It fits at the owner's eight sizes with the demo's pools; at the
+        // workspace's floor (1366 × 657), or with a much longer pool, its body scrolls (docs/RESPONSIVE.md, "Profile Overview").
+        <DetailModal
+          open
+          size="full"
+          title="Roles & champion pools"
+          onClose={() => setEditing(false)}
+          testId="pools-edit-window"
+          footer={
+            <div className="flex flex-wrap items-center justify-end gap-x-3 gap-y-1">
+              <div className="mr-auto flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-fg-subtle">
+                <span className="inline-flex items-center gap-1">
+                  Editing: changes save as you go
+                  <InfoTip label="How editing works" text={EDITING_HELP} />
+                </span>
+                <SaveStatusIndicator status={status} error={error} onRetry={() => void retry()} />
+              </div>
+              {editButton("pools-edit")}
+            </div>
+          }
+        >
+          <div className="space-y-1.5">{body}</div>
         </DetailModal>
       ) : null}
     </div>
