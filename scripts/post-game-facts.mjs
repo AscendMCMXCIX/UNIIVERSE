@@ -273,6 +273,21 @@ export function readFit() {
   return { open: true, where: dialog ? "window" : "card", size: `${innerWidth}x${innerHeight}`, height, room, scrollers, clipped, parts };
 }
 
+/**
+ * What the workspace's game window shows yet (self-contained, for waitForFunction): "game" once the game itself is drawn
+ * (its breakdown), "message" where the window says the game could not be loaded, null while it loads or with no window.
+ * The window's header draws first: on Leaderboards the record it set and Open in Match History are there before Match
+ * History's actions have answered (seconds on production's first visit after a deploy, a cold function), so a reader that
+ * waits for the header reads an empty window (the Production check on 5a9c7d8, 28 Nov 2026). Wait on this before readFit.
+ */
+export function gameDrawn() {
+  const dialog = document.querySelector("dialog[open][data-testid=match-detail]");
+  if (!dialog) return null;
+  if (dialog.querySelector("[data-testid=match-breakdown]")) return "game";
+  if (dialog.querySelector("[data-testid=match-detail-message]")) return "message";
+  return null;
+}
+
 /** What the check asserts about the open game against the window (`at`, readFit): it fits the room under the pinned bars, and nothing inside it scrolls or is cut off. */
 export function fitVerdicts({ kind, at }) {
   const out = [];

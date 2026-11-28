@@ -54,4 +54,6 @@ export function readInspection(): InspectionRead;
 export function postGameVerdicts(input: { kind: string; at: PostGameRead }): Verdict[];
 export function switchVerdicts(input: { kind: string; before: InspectionRead; after: InspectionRead; back: InspectionRead }): Verdict[];
 export function readFit(): FitRead;
+/** What the workspace's game window shows yet: the game, a message that it could not be loaded, or nothing yet. */
+export function gameDrawn(): "game" | "message" | null;
 export function fitVerdicts(input: { kind: string; at: FitRead }): Verdict[];
