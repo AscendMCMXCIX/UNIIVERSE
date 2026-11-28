@@ -1014,6 +1014,9 @@ test("tablet: one column, the season records two to a row, the streak a cell lik
 
 test("tablet and desktop: one Peek giving way to the other (a player, then a record's game, and back again) keeps one entry, so Back after closing leaves the board for the page before", async ({ page }, info) => {
   test.skip(info.project.name !== "desktop", "the docked Peeks: one project's time (the history rule is the same on a tablet)");
+  // The docked Peeks: a desktop window outside the one-screen workspace (under 80rem wide). In the workspace a record's game is
+  // the game window, below.
+  await page.setViewportSize({ width: 1200, height: 800 });
   await page.goto("/matches");
   await page.goto("/leaderboards");
   await expect(page.getByTestId("leaderboards")).toHaveAttribute("data-ready", "true");
@@ -1034,6 +1037,27 @@ test("tablet and desktop: one Peek giving way to the other (a player, then a rec
   }
   await page.goBack();
   await expect(page).toHaveURL(/\/matches$/);
+  // In the workspace (the desktop's 1440 × 900) the record's game is Match History's game window, over the page (modal, so
+  // nothing under it opens a Peek): the player Peek gives way to it, its entry taken over, and Escape then Back leave the
+  // board for the page before, as above.
+  const entry = () => page.evaluate(() => (window as unknown as { navigation: { currentEntry: { index: number } } }).navigation.currentEntry.index);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/resources");
+  await page.goto("/leaderboards");
+  await expect(page.getByTestId("leaderboards")).toHaveAttribute("data-ready", "true");
+  const at = await entry();
+  await page.getByTestId("board-peek-open").first().click();
+  await expect(page).toHaveURL(/\/leaderboards\?player=/);
+  await page.locator('[data-testid=season-record][data-record="kills"] [data-row-link]').focus();
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/\/leaderboards\?match=/);
+  await expect(page.locator("dialog[open][data-testid=match-detail]")).toBeVisible();
+  await expect(page.getByTestId("player-peek")).toHaveCount(0);
+  expect(await entry(), "the player Peek, then the record's game window: one entry").toBe(at + 1);
+  await page.keyboard.press("Escape");
+  await expect(page).toHaveURL(/\/leaderboards$/);
+  await page.goBack();
+  await expect(page).toHaveURL(/\/resources$/);
 });
 
 test("a multikill row opens the player Peek led by the player's Score in short: the score, its place, the points and the final line (tap or click, the same on every device)", async ({ page }) => {
