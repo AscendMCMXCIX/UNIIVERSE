@@ -1273,7 +1273,8 @@ the shared Peek.
 
 `players/players-directory.tsx`; pattern (a). The roster's panel reaches the window's foot and shows the
 lines of rows that fit (one, two or three rows a line by the roster's width: `usePagedRows`' `across`),
-a page at a time (region `players`, test ids `players-pager`, `-prev`, `-next`). A search, the role or
+a page at a time (region `players`, test ids `players-pager`, `-prev`, `-next`); its rows are one height at
+each width (64px at 1366, measured with 12 accounts made: the uniform mode, `across` times the lines). A search, the role or
 the lineup filter goes back to the first page; the Peek's ‹ › open the next player and the roster turns
 to their page. The first paint hides rows past `{ gate: 10, mid: 14, tall: 18 }` in the workspace. The
 demo's nine players are one page at every size; the test cookie pages them (it caps lines).
@@ -1283,7 +1284,8 @@ demo's nine players are one page at every size; the test cookie pages them (it c
 `ui/peek.tsx` (Players, Team Overview, Leaderboards). In the workspace the docked panel never scrolls:
 its body is a column the panel's height (`usePeekFitted()`), the content under the hero filling the rest
 of it (marked `data-ws-frame`, where a paged list's room ends: `rowBudgetEdge`). The player's pool fills
-it under the season and shows the rows that fit, a page at a time, with its own footer (region
+it under the season and shows the rows that fit, a page at a time, cut once by the rows' own heights
+(the cumulative mode: the first choice's row is taller where its label wraps), with its own footer (region
 `peek-pool`, test ids `peek-pool-pager`, `-prev`, `-next`); "First choice" wraps under a name rather than
 being clipped. Where the page adds something at the top (Leaderboards: the member's multikills), it and
 the season and pool take the panel in turn, chosen by two segments ("Multikill score" first, as it leads
@@ -1311,7 +1313,9 @@ Pattern (b), a sectioned workspace inside one card, with (a)'s detail pane and p
 - **Paged.** The ability rows (cumulative, the first column measured, both columns drawn on the same
   page; the pager at the switch's end, only where there is more than one page), the reviewed notes'
   points (the notes block's own footer, its sources held above the pager) and the window of every
-  champion (`wide`, a fixed height; rows of as many portraits as its width draws).
+  champion (`wide`, a fixed height; rows of as many portraits as its width draws, cut by their own
+  heights and drawn from `shown`; the region in champions, `data-starts` the rows' starts times the
+  columns).
 - **The frame.** The page's column (`/lookup`'s server page) takes `WS_COLUMN` from
   `ui/workspace-classes.ts`: a server component reads a `"use client"` module's exports as
   references, not strings (from `ui/workspace.tsx` the column stayed a block, 0px wide).

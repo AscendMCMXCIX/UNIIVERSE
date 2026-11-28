@@ -26,7 +26,8 @@ import { searchChampions } from "./search";
   In the one-screen workspace (a desktop window: docs/CHAMPION_INTEL.md, "One screen on a desktop")
   the window is wide and of a fixed height (DetailModal "wide"), and its grid shows pages of the
   complete rows of portraits that fit under the search and the Recent row (usePagedRows, the
-  cumulative measure: a name on two lines makes a taller row), the pager in its footer: nothing
+  cumulative cut: a name on two lines makes a taller row; each page draws its own lines from
+  `shown`), the pager in its footer: nothing
   scrolls inside it. The arrows cross pages (the focus follows to the portrait on the next page),
   PageUp and PageDown turn a page, Home and End go to the first and the last champion, and a search
   shows its first page. Outside the workspace the window is as it always was.
@@ -100,7 +101,7 @@ function useWidth(ref: React.RefObject<HTMLElement | null>): number {
   return width;
 }
 
-/** A portrait's button, as ChampionGrid draws it with every name whole (wholeNames). */
+/** A portrait's button, as ChampionGrid draws it with every name whole (wholeNames). In the workspace's pages it is a record of the region (`data-ws-row`). */
 function PortraitButton({ champion, selected, onPick, onKeyDown }: { champion: PickerChampion; selected: boolean; onPick: (id: string) => void; onKeyDown: (e: React.KeyboardEvent<HTMLButtonElement>) => void }) {
   return (
     <button
@@ -111,6 +112,7 @@ function PortraitButton({ champion, selected, onPick, onKeyDown }: { champion: P
       className={cn("group relative flex flex-col items-center gap-1 rounded-lg p-1.5 text-center transition-colors hover:bg-surface-2 focus-visible:outline-2 focus-visible:outline-accent", selected && "bg-accent/10")}
       data-champion={champion.id}
       data-row-key={champion.id}
+      data-ws-row=""
     >
       <span className="relative" aria-hidden>
         <ChampionPortrait champion={champion} size="lg" className={cn("transition-shadow", selected && "ring-2 ring-accent")} />
@@ -126,12 +128,29 @@ function PortraitButton({ champion, selected, onPick, onKeyDown }: { champion: P
 }
 
 const CHAMPION_WORDS = { one: "champion", many: "champions" } as const;
-const rowKey = (row: { key: string }) => row.key;
+const lineKey = (line: PortraitLine) => line.key;
+/** A line of the grid: as many portraits as the window's width draws (the last may hold fewer). */
+interface PortraitLine {
+  key: string;
+  champions: PickerChampion[];
+  /** Its first champion's index in the list. */
+  first: number;
+}
+/** The grid's line, as the cut measures it (the region's records are the portraits: `data-ws-row`). */
+const LINE = "[data-ws-line]";
+
+/** A cut of the grid's lines (0-based line indexes) as the champions' (every line but the last holds `columns`): the region's `data-starts`. */
+export function championStarts(lineStarts: readonly number[], columns: number): number[] {
+  return lineStarts.map((s) => s * columns);
+}
 
 /**
- * The workspace's grid of portraits: rows of as many columns as the window's width draws, pages of the
- * rows that fit (the window's height is fixed, so the measure is never circular), the range and the
- * pager in its footer, the arrows across pages.
+ * The workspace's grid of portraits: lines of as many columns as the window's width draws, in pages of
+ * the lines that fit (the window's height is fixed, so the measure is never circular). The pages are
+ * cut once over every line by its own height (usePagedRows' cumulative mode: a name on two lines makes
+ * a taller line), and a page draws its own lines from `shown`. The region's figures are in champions
+ * (`data-starts` the lines' starts times the columns), the range and the pager in its footer, the
+ * arrows across pages.
  */
 function PagedPortraits({ list, selected, onPick, onExitTop, query }: { list: readonly PickerChampion[]; selected: string | null; onPick: (id: string) => void; onExitTop: () => void; query: string }) {
   const cardRef = React.useRef<HTMLDivElement | null>(null);
@@ -139,19 +158,20 @@ function PagedPortraits({ list, selected, onPick, onExitTop, query }: { list: re
   const footRef = React.useRef<HTMLDivElement | null>(null);
   const width = useWidth(listRef);
   const columns = width > 0 ? portraitColumns(width, rootPx()) : 1;
-  const rows = React.useMemo(() => {
-    const out: Array<{ key: string; champions: PickerChampion[]; first: number }> = [];
+  const lines = React.useMemo(() => {
+    const out: PortraitLine[] = [];
     for (let i = 0; i < list.length; i += columns) out.push({ key: `r${i / columns}`, champions: list.slice(i, i + columns), first: i });
     return out;
   }, [list, columns]);
   const selectedIndex = selected ? list.findIndex((c) => c.id === selected) : -1;
   const paged = usePagedRows({
-    rows,
-    keyOf: rowKey,
+    rows: lines,
+    keyOf: lineKey,
     words: CHAMPION_WORDS,
     testId: "lookup-picker",
     label: "Champion pages",
     region: "champions",
+    rowSelector: LINE,
     probeRem: 6.5,
     mode: "cumulative",
     active: width > 0,
@@ -162,21 +182,22 @@ function PagedPortraits({ list, selected, onPick, onExitTop, query }: { list: re
     search: query,
     measureKey: [columns],
   });
-  const perPage = (paged.perPage ?? rows.length) * columns;
-  const from = paged.offset * columns;
-  const shown = paged.paged ? list.slice(from, from + perPage) : list;
+  // The lines drawn: the page's own (every line for the one render that measures them, never painted); none before the width is known.
+  const drawn = paged.paged || paged.measuring ? paged.shown : [];
+  const shown = drawn.flatMap((line) => line.champions);
+  const from = drawn[0]?.first ?? 0;
   const range = paged.paged && list.length ? { from: from + 1, to: from + shown.length } : null;
-  const focusOnce = useFocusOnceDrawn(listRef, paged.paged);
-  const pageOfChampion = (i: number) => Math.floor(Math.floor(i / columns) / Math.max(1, paged.perPage ?? 1)) + 1;
+  const focusOnce = useFocusOnceDrawn(listRef, paged.paged, paged.measuring);
+  // The first champion of page `p` (1-based), as the lines are cut.
+  const pageFirst = (p: number) => (paged.starts ? (paged.starts[p - 1] ?? 0) : (p - 1) * Math.max(1, paged.perPage ?? 1)) * columns;
   const goTo = (i: number) => {
     const to = Math.max(0, Math.min(list.length - 1, i));
     focusOnce(list[to]!.id);
-    const p = pageOfChampion(to);
+    const p = paged.pageOf(Math.floor(to / columns));
     if (p !== paged.page) paged.turn(p);
   };
   const onKey = (at: number) => (e: React.KeyboardEvent<HTMLButtonElement>) => {
     if (e.altKey || e.ctrlKey || e.metaKey) return;
-    const rowsPer = Math.max(1, paged.perPage ?? 1);
     const to =
       e.key === "ArrowRight" ? at + 1
       : e.key === "ArrowLeft" ? at - 1
@@ -184,8 +205,8 @@ function PagedPortraits({ list, selected, onPick, onExitTop, query }: { list: re
       : e.key === "ArrowUp" ? at - columns
       : e.key === "Home" ? 0
       : e.key === "End" ? list.length - 1
-      : e.key === "PageDown" ? (paged.page < paged.pages ? paged.page * rowsPer * columns : null)
-      : e.key === "PageUp" ? (paged.page > 1 ? (paged.page - 2) * rowsPer * columns : null)
+      : e.key === "PageDown" ? (paged.page < paged.pages ? pageFirst(paged.page + 1) : null)
+      : e.key === "PageUp" ? (paged.page > 1 ? pageFirst(paged.page - 1) : null)
       : undefined;
     if (to === undefined) return;
     e.preventDefault();
@@ -199,8 +220,8 @@ function PagedPortraits({ list, selected, onPick, onExitTop, query }: { list: re
     }
     goTo(to);
   };
-  // The region's figures in champions (a page's champions, the total), so its pages read as the list's.
-  const regionProps = paged.paged ? { "data-ws-region": "champions", "data-per": perPage, "data-page": paged.page, "data-pages": paged.pages, "data-total": list.length } : {};
+  // The region's figures in champions (a page's champions at most, the total, where each page starts), so its pages read as the list's.
+  const regionProps = paged.paged && paged.starts ? { "data-ws-region": "champions", "data-per": (paged.perPage ?? 1) * columns, "data-page": paged.page, "data-pages": paged.pages, "data-total": list.length, "data-starts": championStarts(paged.starts, columns).join(",") } : {};
   const pager = {
     ...paged.pagerProps,
     range: rangeText(CHAMPION_WORDS, range, paged.pages, list.length),
@@ -210,15 +231,13 @@ function PagedPortraits({ list, selected, onPick, onExitTop, query }: { list: re
   return (
     <div ref={cardRef} className="flex min-h-0 flex-1 flex-col" data-ws-card="" data-testid="lookup-picker-grid" data-columns={columns} {...regionProps}>
       <div ref={listRef} className="flex flex-col" aria-describedby={paged.paged ? pager.rangeId : undefined}>
-        {paged.paged
-          ? Array.from({ length: Math.ceil(shown.length / columns) }, (_, r) => (
-              <div key={r} className="grid gap-1 pb-1" style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }} data-ws-row="">
-                {shown.slice(r * columns, r * columns + columns).map((c, j) => (
-                  <PortraitButton key={c.id} champion={c} selected={c.id === selected} onPick={onPick} onKeyDown={onKey(from + r * columns + j)} />
-                ))}
-              </div>
-            ))
-          : null}
+        {drawn.map((line) => (
+          <div key={line.key} className="grid gap-1 pb-1" style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }} data-ws-line="">
+            {line.champions.map((c, j) => (
+              <PortraitButton key={c.id} champion={c} selected={c.id === selected} onPick={onPick} onKeyDown={onKey(line.first + j)} />
+            ))}
+          </div>
+        ))}
       </div>
       <PagedFooter footRef={footRef} pager={pager} testId="lookup-picker-foot" className="-mx-4 -mb-4 mt-auto sm:-mx-6 sm:-mb-5" />
     </div>

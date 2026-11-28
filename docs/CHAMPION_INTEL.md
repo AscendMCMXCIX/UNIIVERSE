@@ -112,6 +112,9 @@ as it always was: every part stacked, the rows folding open in place.
 - **The window of every champion** is wide and of a fixed height (DetailModal `wide`), its grid in
   pages of the complete rows of portraits that fit under the search and the Recent row (as many
   columns as its width draws), the range and the pager in its footer: its body never scrolls. The
+  pages are cut once over every row by its own height (usePagedRows' cumulative mode: a name on two
+  lines makes a taller row), each page drawing its own rows; the region counts champions, its
+  `data-starts` the rows' starts times the columns (integration of 28 Nov 2026). The
   arrows cross pages (the focus follows), PageUp and PageDown turn a page, Home and End go to the first
   and the last champion, ↑ from the first row to the search, and a search shows its first page.
 - **Measured** (28 Nov 2026, the demo build; `e2e/one-screen.spec.ts` holds each at the eight
