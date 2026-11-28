@@ -140,6 +140,8 @@ export interface PagedRowsOptions<T> {
   mode?: "uniform" | "cumulative";
   /** The fixed bands above the rows inside the card (a toolbar, the column heads): a wrap there moves the first row. */
   observe?: () => ReadonlyArray<Element | null | undefined>;
+  /** The bands between the rows and the footer inside the card (useRowBudget's `below`): their heights come off the room. */
+  below?: () => ReadonlyArray<Element | null | undefined>;
   /** What else the rows' layout depends on (the list's width, a split): measured again when it changes. */
   measureKey?: ReadonlyArray<Primitive>;
   /** A browser test's cap on the measured count (server/demo/test-hooks.ts, rowsPerPageForTest). */
@@ -250,6 +252,7 @@ export function usePagedRows<T>(o: PagedRowsOptions<T>): PagedRows<T> {
     mode: o.mode,
     active: active && total > 0,
     observe: o.observe,
+    below: o.below,
     key: [total, search, typeof order === "string" || typeof order === "number" ? order : JSON.stringify(order ?? null), ...(o.measureKey ?? [])],
     cap: o.cap ?? null,
   });

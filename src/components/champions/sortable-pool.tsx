@@ -9,6 +9,7 @@ import { championArtUrl } from "@/domain/player-card";
 import { RemoteImage } from "@/components/ui/remote-image";
 import { screenHeight } from "@/lib/screen";
 import { FOLDED, PHONE_FOLDED } from "@/components/ui/phone-fold-classes";
+import type { RowProps } from "@/components/ui/paged-list";
 
 /** Moves one item to a new index (pure; used by drag, keyboard and tests). */
 export function moveItem<T>(list: readonly T[], from: number, to: number): T[] {
@@ -98,7 +99,19 @@ export function SortablePool({
   variant = "cards",
   phoneFoldFrom,
   foldFrom,
+  offset = 0,
+  itemProps,
+  itemClassName,
 }: {
+  /**
+   * The position of the first champion drawn, less one (a page of a paged pool, docs/RESPONSIVE.md,
+   * "One-screen desktop pages": `ids` is then the page's champions, numbered from offset + 1).
+   */
+  offset?: number;
+  /** A row's own attributes (a paged list's rowProps: data-ws-row, data-row-key, its place on the whole pool). Rows only. */
+  itemProps?: (id: string) => RowProps;
+  /** A row's own classes by its position on the pool (the first paint's height tiers, wsTierClass). Rows only. */
+  itemClassName?: (index: number) => string | undefined;
   /**
    * Rows from this position on fold away on a touch phone while the Fold around the list is closed
    * (phone-fold.tsx: the list sits in its group). Rows only; omitted: every row shows.
@@ -433,7 +446,9 @@ export function SortablePool({
                   isLifted && "z-10 border-accent bg-surface-2 ring-2 ring-accent/40",
                   phoneFoldFrom !== undefined && index >= phoneFoldFrom && PHONE_FOLDED,
                   foldFrom !== undefined && index >= foldFrom && FOLDED,
+                  itemClassName?.(offset + index),
                 )}
+                {...itemProps?.(id)}
                 data-testid="pool-item"
                 data-champion={id}
                 data-dragging={isDragged || undefined}
@@ -455,7 +470,7 @@ export function SortablePool({
                     position, portrait, name and figures share one line there (2px short with 8px gaps). */}
                 <span className={cn("flex min-w-0 flex-1 flex-wrap items-center gap-x-1.5 gap-y-0.5 @2xs:gap-x-2 @sm:gap-x-2.5 @lg:gap-x-3", onInspect && "pointer-events-none relative z-[1] [&_button]:pointer-events-auto")}>
                   <span className="w-3 shrink-0 text-right text-xs font-semibold tabular-nums text-fg-subtle @sm:w-4" aria-hidden>
-                    {index + 1}
+                    {offset + index + 1}
                   </span>
                   {/* A size smaller on the narrowest lists (a 320px phone), where the name needs the room. */}
                   <ChampionPortrait champion={c ?? { id, name: id, portraitUrl: "" }} size="sm" className="rounded-lg shadow-md shadow-black/30 @max-2xs:h-7 @max-2xs:w-7" />

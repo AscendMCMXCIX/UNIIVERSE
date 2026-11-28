@@ -268,6 +268,12 @@ export function useRowBudget(
     active: boolean;
     /** The fixed bands above the rows (read when it subscribes): a wrap there moves the first row. */
     observe?: () => ReadonlyArray<Element | null | undefined>;
+    /**
+     * The bands drawn after the list, between its rows and the footer inside the card (read at each measure, and
+     * observed): the room from the list's end to the last band's end comes off as the footer's height does (the
+     * profile's closed pools under the open one). They follow the list, so that room does not change with the rows.
+     */
+    below?: () => ReadonlyArray<Element | null | undefined>;
     /** What the rows are (their count, the champion, the position, the search, the order: primitives): measured again when it changes. */
     key: ReadonlyArray<string | number | boolean | null | undefined>;
     /** A browser test's cap on the measured count (server/demo/test-hooks.ts). */
@@ -302,7 +308,9 @@ export function useRowBudget(
     // A list not drawn at all (a column its first paint's CSS hides) has no rows or top to measure: the count it has stands
     // until it is drawn (its footer then resizes). Measured, it came out as every row fitting from the window's top.
     if (!list.getClientRects().length) return;
-    const limit = rowBudgetEdge(card) - fitGuardPx() - foot.getBoundingClientRect().height;
+    const bands = (opts.current.below?.() ?? []).filter((b): b is Element => !!b && b.getBoundingClientRect().height > 0);
+    const under = bands.length ? Math.max(0, Math.max(...bands.map((b) => b.getBoundingClientRect().bottom)) - list.getBoundingClientRect().bottom) : 0;
+    const limit = rowBudgetEdge(card) - fitGuardPx() - foot.getBoundingClientRect().height - under;
     const drawn = [...list.querySelectorAll<HTMLElement>(rowSelector)].filter((r) => r.getBoundingClientRect().height > 0);
     const first = drawn[0] ?? list;
     const top = first.getBoundingClientRect().top + window.scrollY;
@@ -333,7 +341,7 @@ export function useRowBudget(
     if (observer) {
       if (frame) observer.observe(frame);
       if (opts.current.footRef.current) observer.observe(opts.current.footRef.current);
-      for (const band of opts.current.observe?.() ?? []) if (band) observer.observe(band);
+      for (const band of [...(opts.current.observe?.() ?? []), ...(opts.current.below?.() ?? [])]) if (band) observer.observe(band);
     }
     return () => {
       window.removeEventListener("resize", measure);

@@ -17,6 +17,7 @@ import { MULTIKILL_KINDS, type MultikillCounts, type MultikillSummary } from "@/
 import type { DataStatus } from "@/domain/data-status";
 import { DataStatusNote, RefreshButton, type DataRefreshTarget } from "@/components/ui/data-status";
 import { SectionHeader } from "@/components/ui/section-header";
+import { WorkspaceSection } from "@/components/ui/workspace";
 
 /** A season win rate is coloured only on enough games (see domain/stats/win-rate). */
 const TONE_CLASS: Record<WinRateTone, string> = { good: "text-good", plain: "text-fg", muted: "text-fg-subtle" };
@@ -100,20 +101,32 @@ function FigureLabel({ label, info }: { label: string; info?: string }) {
 }
 
 /** A headline figure: its label, the number at the size of the page's main figures, its context. */
+/*
+  The one-screen workspace's short form (a window under 46rem tall, docs/RESPONSIVE.md, "Profile Overview"): a headline
+  figure's context stands beside its number instead of under it (the label over both), and the bands' padding is a step
+  smaller, so the card is about 50px shorter and the pools under it keep a second row at 1366 × 657. Every figure, label
+  and context stays, at its size.
+*/
+const SHORT_CELL = "ws-short:grid ws-short:grid-cols-[auto_minmax(0,1fr)] ws-short:items-center ws-short:gap-x-3 ws-short:px-3 ws-short:py-2";
+const SHORT_LABEL = "ws-short:col-span-2";
+const SHORT_VALUE = "ws-short:row-span-2 ws-short:row-start-2 ws-short:mt-0.5";
+const SHORT_SUB = "ws-short:col-start-2 ws-short:row-start-2 ws-short:mt-0.5";
+const SHORT_EXTRA = "ws-short:col-start-2 ws-short:row-start-3";
+
 function Headline({ label, value, sub, info, tone = "plain", testId, className, children }: { label: string; value: React.ReactNode; sub?: React.ReactNode; info?: string; tone?: WinRateTone; testId: string; className?: string; children?: React.ReactNode }) {
   return (
-    <div className={cn("min-w-0 px-3 py-3 @min-[34rem]/perf:px-5", ROW_CELL, className)} data-testid={testId}>
+    <div className={cn("min-w-0 px-3 py-3 @min-[34rem]/perf:px-5", ROW_CELL, SHORT_CELL, className)} data-testid={testId}>
       {/* From a 34rem card (tablets, desktops) the headline labels are a step larger than the
           supporting ones, so the band reads first as a tier, not only by its numbers (23 Nov 2026). */}
-      <div className="flex items-center gap-1 text-xs font-medium text-fg-muted @min-[34rem]/perf:text-sm">
+      <div className={cn("flex items-center gap-1 text-xs font-medium text-fg-muted @min-[34rem]/perf:text-sm", SHORT_LABEL)}>
         <FigureLabel label={label} info={info} />
       </div>
-      <div className={cn("mt-1 text-2xl font-semibold leading-none tracking-tight tabular-nums @min-[34rem]/perf:text-figure", ROW_VALUE, TONE_CLASS[tone])} data-testid={`${testId}-value`}>
+      <div className={cn("mt-1 text-2xl font-semibold leading-none tracking-tight tabular-nums @min-[34rem]/perf:text-figure", ROW_VALUE, SHORT_VALUE, TONE_CLASS[tone])} data-testid={`${testId}-value`}>
         {value}
       </div>
-      {children}
+      {children ? <div className={cn("contents ws-short:block", SHORT_EXTRA)}>{children}</div> : null}
       {/* Its context wraps rather than ends cut short ("4.0 / 4.0 / 4.0" on a 320px phone's third of the card). */}
-      {sub ? <div className="mt-1 text-xs leading-snug text-fg-muted">{sub}</div> : null}
+      {sub ? <div className={cn("mt-1 text-xs leading-snug text-fg-muted", SHORT_SUB)}>{sub}</div> : null}
     </div>
   );
 }
@@ -121,7 +134,7 @@ function Headline({ label, value, sub, info, tone = "plain", testId, className, 
 /** A supporting figure: the same reading as a headline one, a size smaller, its context beside it where there is room. */
 function Supporting({ label, value, sub, info, muted, testId, className }: { label: string; value: React.ReactNode; sub?: string; info?: string; muted?: boolean; testId: string; className?: string }) {
   return (
-    <div className={cn("min-w-0 px-3 py-2 @min-[34rem]/perf:px-5", ROW_CELL, className)} data-testid={testId}>
+    <div className={cn("min-w-0 px-3 py-2 @min-[34rem]/perf:px-5 ws-short:px-3 ws-short:py-1.5", ROW_CELL, className)} data-testid={testId}>
       <div className="flex items-center gap-1 text-xs text-fg-muted">
         <FigureLabel label={label} info={info} />
       </div>
@@ -140,7 +153,7 @@ function RecordBar({ wins, losses }: { wins: number; losses: number }) {
   const games = wins + losses;
   if (!games) return null;
   return (
-    <span className="mt-2 flex h-1.5 w-full max-w-[10rem] gap-px overflow-hidden rounded-full bg-surface-3" aria-hidden data-testid="season-record-bar">
+    <span className="mt-2 flex h-1.5 w-full max-w-[10rem] gap-px overflow-hidden rounded-full bg-surface-3 ws-short:mt-1" aria-hidden data-testid="season-record-bar">
       {wins ? <span className="h-full bg-blue" style={{ width: `${(wins / games) * 100}%` }} /> : null}
       {losses ? <span className="h-full flex-1 bg-red/85" /> : null}
     </span>
@@ -179,7 +192,7 @@ function KillsBand({ m, byChampionHref }: { m: MultikillSummary; byChampionHref:
       <h3 id="multikills-heading" className="sr-only">
         Multikills{notes.length ? ` (${notes.join("; ")})` : ""}
       </h3>
-      <div className="flex items-center gap-x-2 px-3 py-1.5 @min-[34rem]/perf:px-5" data-testid="multikill-tiles">
+      <div className="flex items-center gap-x-2 px-3 py-1.5 @min-[34rem]/perf:px-5 ws-short:px-3 ws-short:py-1" data-testid="multikill-tiles">
         <dl className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-1.5 gap-y-0.5 text-sm">
           {counts.map((c, i) => (
             <div key={c.key} className="flex min-w-0 flex-wrap items-baseline gap-x-1" data-testid={c.testId}>
@@ -235,7 +248,8 @@ function PerformanceCard({ data, basePath }: { data: PlayerOverviewData; basePat
   const kda = perf.detailedGames ? (
     <>
       {fmt.one(perf.kills)} / {fmt.one(perf.deaths)} / {fmt.one(perf.assists)}
-      <span className="@max-[34rem]/perf:hidden"> per game</span>
+      {/* "per game" said by the label's tip in the short form, where the line sits beside the number. */}
+      <span className="@max-[34rem]/perf:hidden ws-short:hidden"> per game</span>
       {perf.perfectKda ? " · no deaths" : ""}
       <KillsTotal perf={perf} />
     </>
@@ -290,6 +304,20 @@ function PerformanceCard({ data, basePath }: { data: PlayerOverviewData; basePat
   ranked progress), and the others close up: nothing is padded out to keep a shape.
 */
 const GRID_2X2 = "min-[90rem]:@min-[68rem]/ov:grid-cols-[minmax(0,1fr)_clamp(20rem,40%,30rem)]";
+/*
+  The one-screen workspace (docs/RESPONSIVE.md, "Profile Overview"; the owner's requirement of 28 Nov 2026, every desktop
+  page one screen): from a 1280px window the 2×2 with every side card, its grid the window's remaining height. The season's
+  card at the top left, the pools under it filling the rest of the column to the window's foot (their pages: profile-editor.tsx),
+  the rail of Ranked progress over Recent form (or Recent form alone) beside them, its own height. Without a side card, one
+  column: the season, then the pools. Outside the workspace: the arrangements above, as ever.
+*/
+const WS_GRID = "ws:min-h-0 ws:flex-1 ws:grid-rows-[auto_minmax(0,1fr)] ws:gap-3.5 ws-short:gap-3";
+// Under 46rem (the short form) the rail is at most 26rem: Ranked progress keeps its controls on its title's line (from 24rem
+// inside) and draws its narrow chart (under 25.5rem: 6rem tall).
+const WS_GRID_SIDE = "ws:grid-cols-[minmax(0,1fr)_clamp(20rem,40%,30rem)]! ws-short:grid-cols-[minmax(0,1fr)_clamp(20rem,40%,26rem)]!";
+const WS_PERF = "ws:col-start-1 ws:row-start-1 ws:self-start";
+const WS_RAIL = "ws:col-start-2 ws:row-span-2 ws:row-start-1 ws:flex ws:min-w-0 ws:flex-col ws:gap-3.5 ws:self-start ws-short:gap-3";
+const WS_POOLS = "ws:col-span-1! ws:col-start-1 ws:row-start-2 ws:flex ws:min-h-0 ws:flex-col ws:self-stretch";
 function OverviewDashboard({ perf, form, ranked, pools }: { perf: React.ReactNode; form?: React.ReactNode; ranked?: React.ReactNode; pools?: React.ReactNode }) {
   // The card beside the season's (Ranked progress, else Recent form), and the one across the width under them (Recent form, with Ranked progress beside the card).
   const side = !!(ranked ?? form);
@@ -299,7 +327,7 @@ function OverviewDashboard({ perf, form, ranked, pools }: { perf: React.ReactNod
   // for Tailwind to find them.
   const two = !!ranked;
   return (
-    <div className="@container/ov" data-testid="overview-dashboard">
+    <div className="@container/ov ws:flex ws:min-h-0 ws:flex-1 ws:flex-col" data-testid="overview-dashboard">
       {/* In the 2×2 the rail (ranked progress, then recent form straight under it) spans both rows:
           ranked progress ends at its content and recent form follows it, whatever the season card's
           height; the second row takes whatever height the rail has beyond that card, so the card never
@@ -311,21 +339,21 @@ function OverviewDashboard({ perf, form, ranked, pools }: { perf: React.ReactNod
           (PRIMARY_POOL_TOP), so at 1440 × 900, 1920 × 950 and 1920 × 1080 the whole Overview is on the
           first screen (Release 16). Elsewhere the rail's box is display:contents, so its cards are the
           grid's own items. */}
-      <div className={cn("grid grid-cols-[minmax(0,1fr)] items-start gap-3 sm:gap-4 min-[90rem]:@min-[68rem]/ov:gap-3.5", side && "@min-[58rem]/ov:grid-cols-[minmax(0,1fr)_minmax(18rem,21rem)]", two && GRID_2X2, two && "min-[90rem]:@min-[68rem]/ov:grid-rows-[auto_1fr]")}>
-        <div className={cn("min-w-0 self-stretch", two && "min-[90rem]:@min-[68rem]/ov:col-start-1 min-[90rem]:@min-[68rem]/ov:row-start-1 min-[90rem]:@min-[68rem]/ov:self-start")}>{perf}</div>
-        <div className={cn("contents", two && "min-[90rem]:@min-[68rem]/ov:col-start-2 min-[90rem]:@min-[68rem]/ov:row-span-2 min-[90rem]:@min-[68rem]/ov:row-start-1 min-[90rem]:@min-[68rem]/ov:flex min-[90rem]:@min-[68rem]/ov:min-w-0 min-[90rem]:@min-[68rem]/ov:flex-col min-[90rem]:@min-[68rem]/ov:gap-3.5 min-[90rem]:@min-[68rem]/ov:self-start")}>
+      <div className={cn("grid grid-cols-[minmax(0,1fr)] items-start gap-3 sm:gap-4 min-[90rem]:@min-[68rem]/ov:gap-3.5", side && "@min-[58rem]/ov:grid-cols-[minmax(0,1fr)_minmax(18rem,21rem)]", two && GRID_2X2, two && "min-[90rem]:@min-[68rem]/ov:grid-rows-[auto_1fr]", WS_GRID, side && WS_GRID_SIDE)}>
+        <div className={cn("min-w-0 self-stretch", two && "min-[90rem]:@min-[68rem]/ov:col-start-1 min-[90rem]:@min-[68rem]/ov:row-start-1 min-[90rem]:@min-[68rem]/ov:self-start", WS_PERF)}>{perf}</div>
+        <div className={cn("contents", two && "min-[90rem]:@min-[68rem]/ov:col-start-2 min-[90rem]:@min-[68rem]/ov:row-span-2 min-[90rem]:@min-[68rem]/ov:row-start-1 min-[90rem]:@min-[68rem]/ov:flex min-[90rem]:@min-[68rem]/ov:min-w-0 min-[90rem]:@min-[68rem]/ov:flex-col min-[90rem]:@min-[68rem]/ov:gap-3.5 min-[90rem]:@min-[68rem]/ov:self-start", side && WS_RAIL)}>
           {ranked ? (
-            <div className="min-w-0 self-start min-[90rem]:@min-[68rem]/ov:self-auto" data-testid="overview-ranked">
+            <div className="min-w-0 self-start min-[90rem]:@min-[68rem]/ov:self-auto ws:self-auto" data-testid="overview-ranked">
               {ranked}
             </div>
           ) : null}
           {form ? (
-            <div className={cn("min-w-0", ranked ? wide : "self-start")} data-testid="overview-form">
+            <div className={cn("min-w-0", ranked ? wide : "self-start ws:self-auto")} data-testid="overview-form">
               {form}
             </div>
           ) : null}
         </div>
-        {pools ? <div className={cn("min-w-0", wide, two && "min-[90rem]:@min-[68rem]/ov:col-span-1 min-[90rem]:@min-[68rem]/ov:col-start-1 min-[90rem]:@min-[68rem]/ov:row-start-2 min-[90rem]:@min-[68rem]/ov:self-start")} data-testid="overview-pools">{pools}</div> : null}
+        {pools ? <div className={cn("min-w-0", wide, two && "min-[90rem]:@min-[68rem]/ov:col-span-1 min-[90rem]:@min-[68rem]/ov:col-start-1 min-[90rem]:@min-[68rem]/ov:row-start-2 min-[90rem]:@min-[68rem]/ov:self-start", WS_POOLS)} data-testid="overview-pools">{pools}</div> : null}
       </div>
     </div>
   );
@@ -373,7 +401,9 @@ export function SeasonSummary({ data, basePath, championsById, status, refresh, 
   const nameOf = (id: string) => championsById[id]?.name ?? id;
   const champions = data.championOptions.map((c) => ({ id: c.id, name: nameOf(c.id), games: c.games, portraitUrl: championsById[c.id]?.portraitUrl }));
   return (
-    <div className="space-y-3 min-[90rem]:space-y-2.5" data-testid="season-summary">
+    // The one-screen workspace (docs/RESPONSIVE.md, "Profile Overview"): the section fills the window under the profile's tabs,
+    // the dashboard the rest of it (its short form under 46rem: the season's figures and the rail's cards tighter).
+    <WorkspaceSection as="div" short className="min-[90rem]:space-y-2.5 ws-short:gap-2" testId="season-summary">
       {/* The profile's one heading layout (as All Champions and Match History). */}
       <SectionHeader
         id="season-stats"
@@ -391,6 +421,6 @@ export function SeasonSummary({ data, basePath, championsById, status, refresh, 
         controls={<OverviewFilters basePath={basePath} filter={data.filter} seasons={data.seasons} currentSeason={data.currentSeason} champions={champions} accounts={data.accountOptions} modeCounts={data.modes.counts} refineScope={REFINE_SCOPE} />}
       />
       <OverviewDashboard perf={<PerformanceCard data={data} basePath={basePath} />} form={form} ranked={ranked} pools={pools} />
-    </div>
+    </WorkspaceSection>
   );
 }
