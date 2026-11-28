@@ -962,6 +962,33 @@ No query's cost changes: the server already slices an in-memory list.
 Each lane documents its pages here as it brings them to one screen: their pattern, their tiers,
 their windows, and any exception with its reason. All Champions, the first, follows.
 
+### Champion Intel (28 Nov 2026, lane E)
+
+Pattern (b), a sectioned workspace inside one card, with (a)'s detail pane and paged lists
+(docs/CHAMPION_INTEL.md, "One screen on a desktop").
+
+- **Sections.** One segmented switch of links in the board's heading (`intel-sections.tsx`, not the
+  rail of `SectionedWorkspace`: one switch, no secondary navigation): Matchup (with a lane, first),
+  Abilities, Builds and runes. `?section=` uses `sectionHref`/`sectionFromSearch`; each switch is
+  pushed, so Back and Forward step through them. The champions' headers stay above the switch.
+- **Details.** One champion: a pane beside the rows (24rem; 20rem below a 64rem panel). Compare: a
+  band in the rows' place, both champions side by side, its controls at the switch's end. Neither
+  grows the page; Escape closes either.
+- **Paged.** The ability rows (cumulative, the first column measured, both columns drawn on the same
+  page; the pager at the switch's end, only where there is more than one page), the reviewed notes'
+  points (the notes block's own footer, its sources held above the pager) and the window of every
+  champion (`wide`, a fixed height; rows of as many portraits as its width draws).
+- **The frame.** The page's column (`/lookup`'s server page) writes `WS_COLUMN`'s classes out: a server
+  component reads a `"use client"` module's exports as references, not strings, and the column
+  stayed a block, 0px wide.
+- **Measured** at the eight and 1366 × 657, sidebar open and folded: every state fits (ten rows in
+  `e2e/one-screen.spec.ts`). The tightest: Aurelion Sol's R, the longest description, 37px under the
+  frame's foot in Compare's band and 49px in the pane at 1366 × 657 with the sidebar open; Compare's
+  rows page at the floor (three or four of five on the first page).
+- **Exceptions.** None. Before hydration the band sits above the board (the flow's place) and moves
+  into the board once the posture is known; a deep link to `section=matchup` on a desktop window shows
+  that move once.
+
 ### All Champions' workspace (27 Nov 2026)
 
 The first one-screen page, approved as it is: the platform's gate, data contract, shared modules and

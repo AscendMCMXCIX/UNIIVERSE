@@ -66,6 +66,64 @@ hierarchy needs work") reshaped the page into one board (`lookup-view.tsx`, `cha
   phone's switcher of two champions, and the uppercase tracked labels ("HASTE", "ATTACK RANGE",
   "CROWD CONTROL", "COOLDOWN, S", "RECENT").
 
+## One screen on a desktop
+
+The owner's requirement of 28 Nov 2026 (the one-screen rule, platform-wide: docs/RESPONSIVE.md,
+"One-screen desktop pages"): on a desktop window (the platform's gate: a fine pointer, from 80rem
+wide, at least 41rem tall) Champion Intel is one screen. No document scroll, nothing scrolling inside,
+nothing clipped, no text under 12px; a shorter window shows fewer rows, never smaller text. It
+reverses, on a desktop window only, the 25 Nov 2026 rule that "opening a row grows the page".
+Phones, tablets, touch screens, short or narrow windows and a larger text size keep the page below
+as it always was: every part stacked, the rows folding open in place.
+
+- **The board's sections** (`intel-sections.tsx`). Under the champions' headers (portrait, name,
+  facts, haste, ✕; Swap, the lane and Compare stay in the title row) one switch in the board's
+  heading, a segmented control of links: **Matchup** (Compare with a lane: Matchup Intel's band, which
+  led the page before, so it is first and the default there), **Abilities**, and **Builds and runes**
+  (where a champion shown has builds). One section at a time fills what the headers leave. The section
+  is in the address (`section=builds`; the first has none), each switch an entry of its own, so Back
+  returns to the section before and Forward again; a link and a reload open it. A lane chosen shows
+  its Matchup; "No lane" drops the section and keeps another. Without builds and a lane there is
+  nothing to switch, and no switch.
+- **Abilities.** Each row is a button (the same summary: key, icon, name, chips, range, the rank grid
+  and the cost). One champion: the row's details (why a cooldown has no number, Riot's whole
+  description with the chips' words marked, where the range comes from, what changed) show in the
+  **pane**, the column beside the rows that otherwise holds the base statistics (24rem, 20rem below a
+  64rem panel); the row is marked (an accent edge, `aria-expanded`), the same row again or the pane's ✕
+  or Escape bring the statistics back, the focus on the row. Compare: the row opens **Compare's band**
+  in the rows' place, the slot for both champions side by side, each column under its champion (the
+  row's figures, then its details), level as the aligned board's opened row was; its controls take the
+  section switch's end (All abilities, P to R, Base stats: both statistics tables side by side, their
+  rows level); Base stats' own row opens the band on the statistics; All abilities or Escape go back,
+  the focus on the row the band showed last.
+- **The rows in pages** where the five do not fit the frame (usePagedRows, the cumulative measure:
+  rows of several heights): a short window, Compare's long rows (Teemo and Jayce), a haste's base
+  line. The range and the pager at the section switch's end ("1–3 of 5 ‹ 1 2 ›"), PageUp and PageDown
+  between pages, both columns on the same page. At the owner's eight configurations the five rows
+  are one page for most champions; at 1366 × 657 with the sidebar open Compare shows three or four.
+- **Builds and runes**: one champion's section under the switch, Compare's two side by side, level
+  part by part (the board's twelve rows, as before).
+- **Matchup**: the band is the board's section (no box inside the board's box), its three blocks side
+  by side to the frame's foot; the reviewed notes' points are paged by height (no clamp, no "N more"
+  fold), the sources and a hidden note's line always shown under them, the pager at the notes' foot
+  (docs/MATCHUP_INTEL.md).
+- **The window of every champion** is wide and of a fixed height (DetailModal `wide`), its grid in
+  pages of the complete rows of portraits that fit under the search and the Recent row (as many
+  columns as its width draws), the range and the pager in its footer: its body never scrolls. The
+  arrows cross pages (the focus follows), PageUp and PageDown turn a page, Home and End go to the first
+  and the last champion, ↑ from the first row to the search, and a search shows its first page.
+- **Measured** (28 Nov 2026, the demo build; `e2e/one-screen.spec.ts` holds each at the eight
+  configurations and 1366 × 657 with CI's wider text): one champion, Udyr at 40 haste, Thresh's builds,
+  Compare (Ahri and Jinx; Teemo and Jayce at 40 haste), Compare's builds (Thresh and Leona), Matchup
+  (Ahri and Zed in Mid, with the longest notes a note may hold) and the window fit everywhere. The
+  longest description in the game, Aurelion Sol's R (617 characters, with its two-abilities line),
+  ends 49px above the frame's foot in the pane and 37px in Compare's band at 1366 × 657 with the
+  sidebar open (it ran 87 and 54px past before the pane widened to 24rem and the band's text took its
+  column's width).
+- **Before the page's code runs** the server's HTML already has the workspace's shape (the section
+  from the address; the CSS gate decides); the band moves into the board once the page knows its
+  posture, and the rows become buttons then (until then a click opens the fold in place).
+
 ## Abilities
 
 Each ability is one row and one fold (the shared `Fold`, `variant="row"`: a native `<details>`, so it
@@ -96,7 +154,8 @@ opens with Enter or Space, by find-in-page, and before the page's code runs).
   cooldown is. Riot lists 10 / 9 / 8 / 7 / 6 s for the slot."); where the range comes from and who
   decided what it measures, or why it waits for a review ("Ranges", below); and, where the sync knows it, what Riot
   changed in the last patch ("Riot changed this ability's text and cooldowns since patch 26.22. The
-  numbers shown are the current ones."). A row opened grows the page; nothing scrolls inside it.
+  numbers shown are the current ones."). A row opened grows the page; nothing scrolls inside it. On a
+  desktop window it opens beside the rows or in their place instead ("One screen on a desktop").
 - **Layout.** The rank grid is a 3rem label column and one 3.25rem column per rank (4rem on a wide
   row), as many as the champion's abilities have at most (`rankColumns` in
   `src/domain/champion-lookup/board.ts`: five, six for Udyr's and Jayce's basic abilities), the
@@ -716,7 +775,8 @@ The browser tests show it with a cookie over the in-memory demo's synthetic coun
 ## Choosing a champion
 
 - **A champion's name** opens the window of every champion (`champion-picker.tsx`; a task dialog,
-  DESIGN_SYSTEM.md §7: the whole screen on a phone, 42rem wider up, no history entry) with its own
+  DESIGN_SYSTEM.md §7: the whole screen on a phone, 42rem wider up, no history entry; on a desktop
+  window wide, of a fixed height and paged: "One screen on a desktop") with its own
   search (focused with a mouse), the Recent row (`recent.ts`: the champions this device showed lately,
   ids only, per account, never sent to the server) and every champion as a portrait grid, every
   name whole under its portrait (the shared `ChampionGrid`'s `wholeNames`: 6rem columns, one size,
@@ -732,8 +792,10 @@ The browser tests show it with a cookie over the in-memory demo's synthetic coun
 
 ## Address
 
-`/lookup?champion=<id>&haste=<n>&role=<role>&champion2=<id>&haste2=<n>&role2=<role>&lane=<lane>&queue=<queue>&source=<source>`
-(`address.ts`, `intelHref`), so a reload, a bookmark and a shared link open the same champions at the
+`/lookup?champion=<id>&haste=<n>&role=<role>&champion2=<id>&haste2=<n>&role2=<role>&lane=<lane>&queue=<queue>&source=<source>&section=<section>`
+(`address.ts`, `intelHref`; `section` is the desktop window's board section, `builds` or `abilities`
+with a lane, the first left out, each switch an entry of its own: "One screen on a desktop"; the flow
+stacks every section and ignores it), so a reload, a bookmark and a shared link open the same champions at the
 same hastes, each builds section on its chosen role (left out for its default; a role is `TOP`,
 `JUNGLE`, `MID`, `ADC` or `SUPPORT` in any case, anything else ignored), in Compare Matchup Intel's
 lane (`lane=TOP|JUNGLE|MID|BOTTOM|SUPPORT`, only with two champions), and the page's queue (`solo`,
@@ -942,13 +1004,21 @@ The app-wide checklist is [RIOT_COMPLIANCE.md](RIOT_COMPLIANCE.md), where Champi
   address, phones and tablets side by side, the old links, one screen at every desktop size single
   and dual, the rank columns, phones at 320–430px and 200% text with names whole, axe), with the shared specs
   (navigation, journeys, page budgets, quality, design parity, shared controls, WebKit).
+- Browser, the desktop window's workspace (28 Nov 2026): `e2e/champion-intel-workspace.spec.ts` (the
+  sections in the address with Back, Forward and a reload; Matchup and the lane; the pane, its keys,
+  Escape and the focus; Compare's band, its slots and base statistics level, the focus back; the rows
+  paged with every ability once and PageUp/PageDown; the notes paged with every point once and none
+  clamped; the window paged with every champion once, the arrows across pages, Home and the search;
+  the flow unchanged outside the gate) and `e2e/one-screen.spec.ts` (ten Champion Intel rows at the
+  eight configurations and 1366 × 657). The specs above hold the flow: on the desktop project they
+  open at 1440 × 640, under the gate's height, unless a test sets its own size.
 - Browser, builds: `e2e/champion-builds.spec.ts` (icon rows with win and pick rates and the source
   line, both rune trees, each ⓘ by keyboard and touch with its likely range, small samples greyed and
   said, the D6 case never the highest, the queue chosen in the page with no request and kept in the
   address and on reload, the offer of another queue and the focus after it, the honest line naming
   its queue, Compare's parts level row by row with the page's queue in both columns and kept by Swap
-  and ✕, phones at 320 and 390 at 100% and 200% with the queue choice and the offer 44px, one screen
-  at the desktop sizes with 12px to spare, axe; and the Master+ source over the demo's synthetic
+  and ✕, phones at 320 and 390 at 100% and 200% with the queue choice and the offer 44px, the desktop
+  window's Builds and runes section at the desktop sizes with 12px to spare, axe; and the Master+ source over the demo's synthetic
   counts with the browser tests' cookie: not offered without it, chosen in the queue choice, its
   words, the Highest win rate view and its full build, two roles in the address, too few and none,
   Compare level in both views, axe); `e2e/webkit.spec.ts` (the queue choice as the iPhone's own

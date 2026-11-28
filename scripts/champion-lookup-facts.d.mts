@@ -68,7 +68,12 @@ export interface AbilityRangeRead {
 
 export interface ChampionWindowRead {
   open: boolean;
+  /** Every champion the window holds (on a desktop window, its paged region's total). */
   shown: number;
+  /** The portraits drawn (a page of them on a desktop window); absent in older reads. */
+  drawn?: number;
+  /** The paged region's page size, pages and page on a desktop window; null in the flow. */
+  paged?: { per: number; pages: number; page: number } | null;
   counted: number;
   first: string | null;
   found: string;

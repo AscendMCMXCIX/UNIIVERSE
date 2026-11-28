@@ -35,6 +35,7 @@ export function readChampionLookup() {
   const values = (el) => (el?.getAttribute("data-values") ?? "").split(",").filter(Boolean).map(Number);
   const q = rows.find((r) => r.getAttribute("data-slot") === "Q");
   const p = rows.find((r) => r.getAttribute("data-slot") === "P");
+  const qDetail = document.querySelector('[data-testid="lookup-pane"][data-slot="Q"], [data-testid="lookup-detail"][data-detail="Q"]');
   const boxes = shown.map((s) => s.getBoundingClientRect());
   // Compare's aligned board: each slot's row of the two columns at the same top (within a pixel).
   const rowTop = (n, slot) => document.querySelector(`[data-testid="lookup-panel"][data-panel="${n}"] [data-testid="lookup-ability"][data-slot="${slot}"]`)?.getBoundingClientRect().top ?? null;
@@ -61,8 +62,9 @@ export function readChampionLookup() {
     qKind: q?.getAttribute("data-cooldown") ?? null,
     qBase: values(q?.querySelector('[data-testid="lookup-base"]')),
     qHasted: values(q?.querySelector('[data-testid="lookup-hasted"]')),
-    qOpen: !!q?.querySelector("details[open]"),
-    qDescription: text(q?.querySelector('[data-testid="lookup-description"]')).length,
+    // Opened: in place (the flow's fold), or on a desktop window in the pane beside the rows (one champion) or Compare's band (docs/CHAMPION_INTEL.md, "One screen on a desktop").
+    qOpen: !!q?.querySelector("details[open]") || !!qDetail,
+    qDescription: text((q?.querySelector("details[open]") ? q : qDetail)?.querySelector('[data-testid="lookup-description"]')).length,
     // The passive: why Riot's data gives no cooldown (its row's reason), the quiet dash shown, its words for a screen reader.
     passiveKind: p?.getAttribute("data-cooldown") ?? null,
     passiveDash: text(p?.querySelector('[data-testid="lookup-dash"]')),
@@ -163,7 +165,10 @@ export function readChampionWindow() {
   const grid = win?.querySelectorAll('[data-testid="lookup-picker-grid"] button[data-champion]') ?? [];
   const title = win?.querySelector('[data-testid="lookup-picker-all-title"]')?.textContent ?? "";
   const counted = Number(/·\s*(\d+)/.exec(title)?.[1] ?? "NaN");
-  return { open: !!win, shown: grid.length, counted, first: grid[0]?.getAttribute("data-champion") ?? null, found: win?.querySelector('[data-testid="lookup-picker-count"]')?.textContent?.trim() ?? "" };
+  // On a desktop window the grid is paged by height (docs/CHAMPION_INTEL.md, "One screen on a desktop"): its region says every champion's count, a page's and the pages'.
+  const region = win?.querySelector('[data-testid="lookup-picker-grid"][data-ws-region]');
+  const paged = region ? { per: Number(region.getAttribute("data-per")), pages: Number(region.getAttribute("data-pages")), page: Number(region.getAttribute("data-page")) } : null;
+  return { open: !!win, shown: region ? Number(region.getAttribute("data-total")) : grid.length, drawn: grid.length, paged, counted, first: grid[0]?.getAttribute("data-champion") ?? null, found: win?.querySelector('[data-testid="lookup-picker-count"]')?.textContent?.trim() ?? "" };
 }
 
 /** The builds' queues as the page names them (src/domain/champion-builds-words.ts QUEUE_LABELS; its unit test holds them equal). */
@@ -273,7 +278,9 @@ export function championLookupVerdicts({ kind, champion, at, wide, hastedRead, a
   const overBy = (r) => r.scrollHeight - r.innerHeight;
   fact("one screen at 1440 × 900: the haste and the five abilities on it, folded, nothing scrolling inside", at.size === "1440x900" && at.lastBottom > 0 && at.lastBottom <= at.innerHeight && at.hasteBottom <= at.innerHeight && at.scrollers === 0, { lastBottom: at.lastBottom, hasteBottom: at.hasteBottom, innerHeight: at.innerHeight, scrollers: at.scrollers });
   fact("one screen at 1920 × 1080, no page scroll", wide.size === "1920x1080" && overBy(wide) <= 1, { overBy: overBy(wide), size: wide.size });
-  fact("the window of every champion lists every champion on the roster: its count, at least 160, every portrait drawn", all.open && all.shown === all.counted && all.shown >= 160, { shown: all.shown, counted: all.counted });
+  // On a desktop window a page of portraits at a time: the page drawn whole, the pages holding every champion.
+  const pagesWhole = !all.paged || (all.paged.per >= 1 && all.drawn === Math.min(all.paged.per, all.shown) && all.paged.pages === Math.ceil(all.shown / all.paged.per));
+  fact("the window of every champion lists every champion on the roster: its count, at least 160, every portrait drawn (a page of what fits at a time on a desktop window)", all.open && all.shown === all.counted && all.shown >= 160 && pagesWhole, { shown: all.shown, counted: all.counted, drawn: all.drawn ?? all.shown, paged: all.paged ?? null });
   fact('its search finds a champion as typed ("ahr": Ahri first)', search.first === "Ahri" && /champions? found$/.test(search.found), { first: search.first, found: search.found });
   // A step that did not finish is named; it is judged on what the page showed, the steps after it are not judged at all.
   if (dual !== undefined || stopped !== undefined) fact("Compare, Swap and ✕ on the first column each finished (a step that did not is named; the steps after it are not judged)", stopped === undefined, { stopped: stopped ?? null });

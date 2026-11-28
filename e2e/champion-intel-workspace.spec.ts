@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "./test";
 import { expectNoSeriousAxe } from "./axe";
+import { pick } from "./select";
 import { FLOOR, expectEveryRecord, fits, flowUnchanged, measureWorkspace, openAt, region, resizeTo, settled, walkPages } from "./workspace";
 
 /*
@@ -48,7 +49,12 @@ test("the board's sections: one at a time, in the address, Back and Forward step
   await expect(panel(page).getByTestId("lookup-builds")).toBeVisible();
   await expect(panel(page).getByTestId("lookup-abilities")).toBeHidden();
   expect(await height(page), "a section switch never grows the page").toBe(before);
-  // A builds role chosen in the section stays in the address with it.
+  // The builds work in their section as on the flow's board: the page's queue chosen here, no request, the section kept.
+  await pick(panel(page).getByTestId("lookup-build-queue"), "flex");
+  await expect(panel(page).getByTestId("lookup-builds-view")).toHaveAttribute("data-queue", "flex");
+  await expect(page).toHaveURL(/\/lookup\?champion=Thresh&queue=flex&section=builds$/);
+  await pick(panel(page).getByTestId("lookup-build-queue"), "solo");
+  await expect(page).toHaveURL(/\/lookup\?champion=Thresh&section=builds$/);
   await page.goBack();
   await expect(page).toHaveURL(/\/lookup\?champion=Thresh$/);
   await expect(section(page, "abilities")).toHaveAttribute("aria-current", "page");

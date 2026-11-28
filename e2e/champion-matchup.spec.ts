@@ -44,9 +44,21 @@ const expectNeutral = async (page: Page) => {
 };
 const LONGEST = "uniiverse-test-longest-notes";
 
+/**
+ * The desktop project at the flow's board: a desktop width under the one-screen workspace's least
+ * height (41rem: 656px), so this spec holds the page as it is outside the workspace (folds that open
+ * in place, every section stacked). The desktop workspace is e2e/champion-intel-workspace.spec.ts's
+ * and e2e/one-screen.spec.ts's. A test that sets its own size keeps it.
+ */
+const FLOW_DESKTOP = { width: 1440, height: 640 };
+
+test.beforeEach(async ({ page }, info) => {
+  if (info.project.name === "desktop") await page.setViewportSize(FLOW_DESKTOP);
+});
+
 test("the Lane control turns Compare into Matchup Intel: the band above the board, its three blocks named in words, the lane in the address", async ({ page }, info) => {
   test.skip(!isDesktop(info.project.name), "the desktop");
-  await page.setViewportSize({ width: 1440, height: 900 });
+  // The flow's board (FLOW_DESKTOP, set for every test): the band above it; in the workspace it is the board's Matchup section (e2e/champion-intel-workspace.spec.ts).
   await page.goto("/lookup?champion=Ahri&champion2=Zed");
   await ready(page);
   await expect(band(page)).toHaveCount(0);
@@ -185,9 +197,11 @@ test("the notes' states: not re-checked two patches on, hidden four patches on, 
   await expectNoSeriousAxe(page, "Matchup Intel with a hidden note", ["[data-testid=matchup-band]"]);
 });
 
-test("one screen: the band and both champions' five abilities at 1440 × 900 and 1920 × 1080, the band at 1366 × 768, the sidebar open and folded, with room to spare", async ({ page, context, baseURL }, info) => {
+test("one screen on a desktop window: the band is the board's Matchup section, the abilities its own, at 1366 × 768, 1440 × 900 and 1920 × 1080, the sidebar open and folded", async ({ page, context, baseURL }, info) => {
   test.skip(!isDesktop(info.project.name), "the desktop");
   test.setTimeout(120_000);
+  // The workspace (docs/CHAMPION_INTEL.md, "One screen on a desktop"): every configuration's fit is e2e/one-screen.spec.ts's; here each pair's two sections, the page never scrolling.
+  const pageFits = () => page.evaluate(() => document.documentElement.scrollHeight - innerHeight);
   for (const folded of [false, true]) {
     await context.clearCookies({ name: "uniiverse_sidebar" });
     if (folded) await context.addCookies([{ name: "uniiverse_sidebar", value: "collapsed", url: baseURL! }]);
@@ -196,13 +210,13 @@ test("one screen: the band and both champions' five abilities at 1440 × 900 and
       for (const path of ["/lookup?champion=Ahri&champion2=Zed&lane=MID", "/lookup?champion=Riven&champion2=Darius&lane=TOP", "/lookup?champion=Teemo&champion2=Jayce&lane=TOP"]) {
         await page.goto(path);
         await ready(page);
-        await expect(band(page)).toBeVisible();
-        const m = await fit(page);
         const where = `${path} at ${width} × ${height}${folded ? ", folded" : ""}`;
-        // At least 12px to spare (CI's Chromium sets text a little wider than this container's).
-        expect(m.band, `${where}: the band on screen`).toBeLessThanOrEqual(m.screen - 12);
-        if (width >= 1440 && !path.includes("Teemo")) expect(m.rows, `${where}: the five abilities of both on screen`).toBeLessThanOrEqual(m.screen - 12);
-        if (width >= 1440) expect(m.pe, `${where}: P to E of both on screen`).toBeLessThanOrEqual(m.screen - 12);
+        await expect(page.getByTestId("lookup-board").getByTestId("matchup-band"), where).toBeVisible();
+        expect(await pageFits(), `${where}: the Matchup section`).toBeLessThanOrEqual(0);
+        await page.locator('[data-testid="lookup-section"][data-target="abilities"]').click();
+        await expect(band(page)).toBeHidden();
+        await expect(panel(page, 1).locator('[data-testid="lookup-ability"]').first()).toBeVisible();
+        expect(await pageFits(), `${where}: the abilities`).toBeLessThanOrEqual(0);
         expect(await overflow(page), where).toBeLessThanOrEqual(1);
         expect(await scrollers(page), where).toBe(0);
       }
@@ -211,7 +225,7 @@ test("one screen: the band and both champions' five abilities at 1440 × 900 and
 });
 
 // 27 Nov 2026: two valid points of 35 words pushed both champions' R rows below 900px at 1440 × 900; the shown points now keep to five lines side by side.
-test("one screen with the longest notes a note may hold: four points of 35 words with four abilities each, the shown ones clamped, with text a little wider too", async ({ page, context, baseURL }, info) => {
+test("the flow with the longest notes a note may hold: four points of 35 words with four abilities each, the shown ones clamped, with text a little wider too (the workspace pages them: e2e/one-screen.spec.ts)", async ({ page, context, baseURL }, info) => {
   test.skip(!isDesktop(info.project.name), "the desktop");
   test.setTimeout(180_000);
   const path = "/lookup?champion=Ahri&champion2=Zed&lane=MID";
@@ -221,7 +235,8 @@ test("one screen with the longest notes a note may hold: four points of 35 words
       for (const age of ["0", "2"]) {
         await context.clearCookies({ name: "uniiverse_sidebar" });
         await context.addCookies([{ name: LONGEST, value: "1", url: baseURL! }, { name: "uniiverse-test-note-age", value: age, url: baseURL! }, ...(folded ? [{ name: "uniiverse_sidebar", value: "collapsed", url: baseURL! }] : [])]);
-        for (const [width, height] of [[1366, 768], [1440, 900], [1920, 1080]] as const) {
+        // Desktop widths under the workspace's least height (41rem: 727px at 1920 wide): the flow, where the band clamps its shown points.
+        for (const [width, height] of [[1366, 640], [1440, 640], [1920, 700]] as const) {
           await page.setViewportSize({ width, height });
           await page.goto(path);
           await ready(page);
@@ -232,9 +247,8 @@ test("one screen with the longest notes a note may hold: four points of 35 words
           await expect(notes.getByTestId("matchup-points")).toHaveAttribute("data-lines", age === "0" ? "5" : "4");
           await expect(notes.getByTestId("matchup-points").getByTestId("matchup-point")).toHaveCount(1);
           await expect(notes.getByTestId("matchup-notes-more").locator("summary")).toHaveText("3 more · sources");
-          const m = await fit(page);
-          expect(m.band, `${where}: the band on screen`).toBeLessThanOrEqual(m.screen - 12);
-          if (width >= 1440) expect(m.rows, `${where}: the five abilities of both on screen`).toBeLessThanOrEqual(m.screen - 12);
+          // The band on the first screen (the abilities under it scroll with the page, the flow's).
+          expect((await fit(page)).band, `${where}: the band on screen`).toBeLessThanOrEqual(height);
           expect(await overflow(page), where).toBeLessThanOrEqual(1);
           expect(await scrollers(page), where).toBe(0);
         }
@@ -244,7 +258,7 @@ test("one screen with the longest notes a note may hold: four points of 35 words
   // The points are the longest a note may hold (server/matchup/longest-notes.ts), and clamped: opening the fold shows them whole and the rest.
   await context.clearCookies({ name: "uniiverse_sidebar" });
   await context.clearCookies({ name: "uniiverse-test-note-age" });
-  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.setViewportSize(FLOW_DESKTOP);
   await page.goto(path);
   await ready(page);
   const notes = band(page).getByTestId("matchup-notes");

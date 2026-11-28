@@ -113,6 +113,10 @@ describe("Champion Intel's Production check facts", () => {
     expect(failed({ hastedRead: { ...HASTED, qOpen: false } })).toHaveLength(1);
     expect(failed({ wide: { ...WIDE, scrollHeight: 1200 } })).toHaveLength(1);
     expect(failed({ all: { ...ALL, shown: 20 } })).toHaveLength(1);
+    // A desktop window's paged grid (28 Nov 2026): every champion in its region, a whole page drawn, pages holding them all.
+    expect(failed({ all: { ...ALL, drawn: 33, paged: { per: 33, pages: 6, page: 1 } } })).toEqual([]);
+    expect(failed({ all: { ...ALL, drawn: 20, paged: { per: 33, pages: 6, page: 1 } } })).toHaveLength(1);
+    expect(failed({ all: { ...ALL, drawn: 33, paged: { per: 33, pages: 5, page: 1 } } })).toHaveLength(1);
     expect(failed({ search: { ...SEARCH, first: "Zed" } })).toHaveLength(1);
     expect(failed({ legacy: { ...LEGACY, url: "/lookup?champion=Riven", champion: "Riven", secondChampion: null } })).toHaveLength(1);
     expect(failed({ legacy: { ...LEGACY, url: "/lookup?champion=Mordekaiser", champion: "Mordekaiser", secondChampion: null } })).toHaveLength(1);

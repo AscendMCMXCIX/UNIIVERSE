@@ -16,8 +16,17 @@ import { expectNoSeriousAxe } from "./axe";
   dual; phones at 320, 375, 390 and 430 with 200% text; and axe.
 */
 
-test.beforeEach(async ({ context, baseURL }) => {
+/**
+ * The desktop project at the flow's board: a desktop width under the one-screen workspace's least
+ * height (41rem: 656px), so this spec holds the page as it is outside the workspace (folds that open
+ * in place, every section stacked). The desktop workspace is e2e/champion-intel-workspace.spec.ts's
+ * and e2e/one-screen.spec.ts's. A test that sets its own size keeps it.
+ */
+const FLOW_DESKTOP = { width: 1440, height: 640 };
+
+test.beforeEach(async ({ context, baseURL, page }, info) => {
   await context.addCookies([{ name: "uniiverse_view", value: "player", url: baseURL! }]);
+  if (info.project.name === "desktop") await page.setViewportSize(FLOW_DESKTOP);
 });
 
 const isDesktop = (name: string) => name === "desktop";
@@ -868,6 +877,9 @@ test("names are never cut or broken: the longest on one line in the header at 13
       for (const path of ["/lookup?champion=Nunu&haste=20", "/lookup?champion=AurelionSol", "/lookup?champion=Nunu&champion2=AurelionSol", "/lookup?champion=RenataGlasc&champion2=TwistedFate&haste2=40", "/lookup?champion=Heimerdinger&champion2=Fiddlesticks"]) {
         await page.goto(path);
         await expect(page.getByTestId("lookup-ability").first()).toBeVisible();
+        // On a desktop window the rows are paged once the page knows its posture (docs/CHAMPION_INTEL.md, "One screen on a desktop"): read after it.
+        await ready(page);
+        await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
         const where = `${path} at ${width} × ${height}${folded ? ", the sidebar folded" : ""}`;
         expect(await namesWhole(page, '[data-testid="lookup-name"]', true), where).toEqual([]);
         // The abilities' names: whole, a word never broken (two-form names may wrap between words).
@@ -934,6 +946,9 @@ test("one screen: the header, the haste and the five abilities, folded, on the f
       for (const path of paths) {
         await page.goto(path);
         await expect(page.getByTestId("lookup-ability").first()).toBeVisible();
+        // On a desktop window the rows are paged once the page knows its posture (docs/CHAMPION_INTEL.md, "One screen on a desktop"): read after it.
+        await ready(page);
+        await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
         const where = `${path} at ${width} × ${height}${folded ? ", the sidebar folded" : ""}`;
         const fit = await page.evaluate(() => {
           const panels = [...document.querySelectorAll<HTMLElement>('[data-testid="lookup-panel"]')].filter((p) => p.offsetParent !== null);
@@ -954,7 +969,8 @@ test("one screen: the header, the haste and the five abilities, folded, on the f
         // aligned board at 1280 × 720 with the sidebar open run a little past the screen); one champion at every size.
         const held = !(path.includes("champion2") && width < 1366);
         if (held) expect(fit.haste, `${where}: the haste on the screen`).toBeLessThanOrEqual(height);
-        if (held) expect(fit.rows, `${where}: the five abilities on the screen`).toBeLessThanOrEqual(height);
+        // The rows drawn (on a desktop window a page of them where the five do not fit: a hidden row has no box).
+        if (held) expect(fit.rows, `${where}: the abilities drawn on the screen`).toBeLessThanOrEqual(height);
         expect(Math.abs(fit.view.left - fit.view.right), `${where}: centred`).toBeLessThanOrEqual(2);
         expect(await scrollers(page), where).toBe(0);
         expect(await overflow(page), where).toBeLessThanOrEqual(1);
