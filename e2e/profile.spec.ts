@@ -518,7 +518,8 @@ test("whole roles reorder: drag an Off Role above the Primary Role, and move it 
   // Each device edits its own player, chosen by name (the three share one demo database).
   const name = project === "phone" ? "Demo Support" : project === "tablet" ? "Demo Halfway" : "Demo Top";
   await page.goto("/players");
-  await playerEntry(page, name).click();
+  // On a desktop window the roster is paged (A to Z), and the accounts earlier specs made can put a player past the first page.
+  await (await rosterEntry(page, name)).click();
   await expect(page.getByTestId("pool-editor")).toBeVisible();
   await page.getByTestId("pools-edit").click();
   const sections = page.getByTestId("role-section");
