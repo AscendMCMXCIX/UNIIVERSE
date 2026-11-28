@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "./test";
-import { FLOOR, demoPlayerId, expectEveryRecord, flowUnchanged, openAt, region, settled, walkPages } from "./workspace";
+import { FLOOR, OWNER_CONFIGS, cfg, demoPlayerId, expectEveryRecord, fits, flowUnchanged, openAt, region, resizeTo, settled, walkPages, withWideText } from "./workspace";
+import { createMember } from "./member-account";
 
 /*
   Lane D's one-screen pages, their own behaviour (docs/RESPONSIVE.md, "One-screen desktop pages": the profile Overview,
@@ -11,6 +12,8 @@ import { FLOOR, demoPlayerId, expectEveryRecord, flowUnchanged, openAt, region, 
 */
 
 const CAP_2 = { "uniiverse-test-rows-per-page": "2" };
+/** The owner's eight configurations and the floor, the sidebar open and folded. */
+const EIGHT_AND_FLOOR_CONFIGS = [...OWNER_CONFIGS, { size: FLOOR, side: "expanded" as const }, { size: FLOOR, side: "collapsed" as const }];
 
 test.beforeEach(({ browserName }, info) => {
   void browserName;
@@ -82,6 +85,41 @@ test("Players: the roster's pages hold each player once; a search goes back to t
   const shown = await page.evaluate(() => new URL(location.href).searchParams.get("player"));
   expect(await keysIn(page, "[data-testid=players-directory]")).toContain(shown);
   expect(per).toBeGreaterThanOrEqual(2);
+});
+
+test("Players with more accounts than the demo's: the roster fits the eight and the floor in pages, every player on one page", async ({ page }) => {
+  test.setTimeout(300_000);
+  // A CI shard's server holds the accounts its earlier specs made (each a roster row: a line of the grid for every two
+  // members), and the platform spec's Players row runs at the floor after them. Made here as other specs make them: the
+  // demo's roster and 12 more (CI's run 46125624658 had made 4 before it; ci-fix measured with 12).
+  const roster = async () => {
+    await openAt(page, "/players", FLOOR, "expanded");
+    return (await region(page, "players"))!.total;
+  };
+  const demo = await roster();
+  for (let n = 0; n < 12 && (await roster()) < demo + 12; n++) await createMember(page, "Roster");
+  await page.context().clearCookies();
+  await withWideText(page);
+  for (const side of ["expanded", "collapsed"] as const) {
+    const configs = EIGHT_AND_FLOOR_CONFIGS.filter((c) => c.side === side);
+    for (const [i, { size }] of configs.entries()) {
+      if (i === 0) await openAt(page, "/players", size, side);
+      else await resizeTo(page, size);
+      const at = cfg(size, side);
+      const r = (await region(page, "players"))!;
+      expect(r.total, `${at}: the roster with the accounts made`).toBeGreaterThanOrEqual(demo + 12);
+      await fits(page, `${at}: Players`, { workspace: true, pager: r.pages > 1 ? "players-pager" : undefined });
+      // Every player once across the pages, each page fitting (the floor and the smallest of the eight only: the walk is slow).
+      if (size[1] <= 768) {
+        const walk = await walkPages(page, "players", "players-next", async () => {
+          await fits(page, `${at}: Players, page ${(await region(page, "players"))!.page}`, { workspace: true });
+          return keysIn(page, "[data-testid=players-directory]");
+        });
+        expectEveryRecord(walk, r.total, `${at}: the roster`);
+        while ((await region(page, "players"))!.page > 1) await page.getByTestId("players-prev").click();
+      }
+    }
+  }
 });
 
 test("Leaderboards: both rankings' pages hold each member once, with their real places, and a tie's bracket closes at a page's edge", async ({ page }) => {

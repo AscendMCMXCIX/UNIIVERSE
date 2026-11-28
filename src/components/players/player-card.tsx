@@ -218,8 +218,13 @@ export interface CardSeason extends SeasonFigures {
  * with the game count under it when the two do not fit on one line. Still the same figures, in the
  * same order.
  */
-/** A space round the K/D/A line's slashes: dropped where the three figures stand closest (cards of 14.5 to 17.5rem). */
-const KDA_SPACE = "@min-[14.5rem]/card:@max-[17.5rem]/card:hidden";
+/**
+ * A space round the K/D/A line's slashes: dropped in the one-screen workspace where the three figures stand closest
+ * (cards of 14.5 to 17.5rem). Outside the gate the line is as it was (docs/RESPONSIVE.md, "One-screen desktop pages").
+ */
+const KDA_SPACE = "ws:@min-[14.5rem]/card:@max-[17.5rem]/card:hidden";
+/** The season block's sides there: 8px, not 12 (with the spaces gone, the line needs 195px of the 199 a folded 1366 window's card leaves). */
+const KDA_TIGHT_PAD = "ws:@min-[14.5rem]/card:@max-[17.5rem]/card:px-2";
 
 export function CardPerformance({ season, support, roleLabel, placeholder = false }: { season: CardSeason | null; support: boolean; roleLabel: string; placeholder?: boolean }) {
   const games = season?.games ?? 0;
@@ -251,7 +256,7 @@ export function CardPerformance({ season, support, roleLabel, placeholder = fals
   const figure = "text-lg font-semibold leading-tight tabular-nums text-fg @max-[12.5rem]/card:text-base";
   const narrowHidden = "@max-[12.5rem]/card:hidden";
   return (
-    <div className="rounded-lg bg-bg/55 px-3 pb-2.5 pt-2 ring-1 ring-inset ring-white/[0.06] @max-[12.5rem]/card:px-2.5" data-testid="card-season">
+    <div className={cn("rounded-lg bg-bg/55 px-3 pb-2.5 pt-2 ring-1 ring-inset ring-white/[0.06] @max-[12.5rem]/card:px-2.5", KDA_TIGHT_PAD)} data-testid="card-season">
       {/* One row, read left to right: how often they win, how they fight, how they farm (vision for
           Support). The outer figures take the room they need and KDA the rest, so nothing is cut off.
           A narrow card: the win rate on the left, KDA over CS/min (vision) on the right. Under 9.75rem:
@@ -274,9 +279,11 @@ export function CardPerformance({ season, support, roleLabel, placeholder = fals
               across most desktops; 18rem since the 12px floor and Team's full column from 1920px)
               the three figures stand 4px apart instead of 10px, so the line fits whole there rather
               than ending in "…". */}
-          {/* From 14.5rem to 17.5rem (five across a 1648px window) the three figures also drop the spaces round their
-              slashes: a support's two-figure assists ("2.1 / 4.4 / 14.2") ran 11px past a column the Vision figure's
-              "per game" leaves at 80px, cut to "…" (the one-screen check of every truncation, 28 Nov 2026). */}
+          {/* In the workspace, on cards of 14.5rem to 17.5rem (five across a 1648px window with the sidebar open, a 1366px
+              one with it folded), the three figures also drop the spaces round their slashes and the block's sides come in
+              to 8px: a support's two-figure assists ("2.1 / 4.4 / 14.2") ran 11px past the 80px column the Vision figure's
+              "per game" leaves at 1648, 7px past 68px at 1366 folded, cut to "…" (the one-screen check of every truncation,
+              28 Nov 2026). */}
           <dd className={cn(sub, narrowHidden)}>
             {placeholder || !kdaParts ? (
               "\u00a0"

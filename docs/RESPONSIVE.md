@@ -1267,7 +1267,10 @@ open) and 6px (folded). The members' lineup frame takes the workspace's short fo
 eyebrow read out only, the name a step smaller, the frame's gaps 16px, the art's floor
 `clamp(10rem, 29vh, 20rem)` instead of 13rem, and the page's foot 12px (`ws-short-host`). It now fits the
 eight and the floor; nothing changes at taller windows or outside the workspace. A player's details are
-the shared Peek.
+the shared Peek. In the workspace, on cards of 14.5 to 17.5rem (five across a 1648px window), the
+season's kills / deaths / assists line drops the spaces round its slashes: a support's two-figure
+assists ran 11px past its column there, cut to "…" (found by the check of every truncation; the
+platform row holds every `.truncate` since the integration of 28 Nov 2026).
 
 ### Players (28 Nov 2026)
 

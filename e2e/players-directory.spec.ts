@@ -3,6 +3,7 @@ import { rosterRowLines } from "../scripts/roster-lines.mjs";
 import { choosePassword, createMember } from "./member-account";
 import { closeFilterSheet, openFilterBar } from "./filters";
 import { playerEntry } from "./players";
+import { settled } from "./workspace";
 
 /*
   THE PLAYERS ROSTER: ONE PANEL OF ROWS, EVERY ROW WHOLE. Each player is one row of one panel at
@@ -207,6 +208,25 @@ async function measure(page: Page) {
   });
 }
 
+/**
+ * Every page of the roster measured (measure): one page outside the one-screen workspace; in it (docs/RESPONSIVE.md,
+ * "Players") the roster is paged, and on CI's shared server the accounts earlier specs made push the member made here
+ * past the first page.
+ */
+async function measurePages(page: Page) {
+  const pages = [await measure(page)];
+  const next = page.getByTestId("players-next");
+  const region = page.locator("[data-ws-region=players]");
+  for (let n = 0; n < 30 && (await next.count()) && (await next.isVisible()) && !(await next.isDisabled()); n++) {
+    const at = (await region.getAttribute("data-page"))!;
+    await next.click();
+    await expect(region).not.toHaveAttribute("data-page", at);
+    await page.evaluate(() => document.fonts.ready);
+    pages.push(await measure(page));
+  }
+  return pages;
+}
+
 const spread = (values: number[]) => (values.length > 1 ? Math.max(...values) - Math.min(...values) : 0);
 
 test("Players: every row whole and level with its neighbours, its pool whole, at every width", async ({ browser, page: admin, baseURL }, info) => {
@@ -223,9 +243,12 @@ test("Players: every row whole and level with its neighbours, its pool whole, at
     await ctx.addCookies([{ name: "uniiverse_sidebar", value: "expanded", url: baseURL! }]);
     const page = await ctx.newPage();
     await page.goto("/players");
-    await expect(page.locator(`main [data-testid=player-card-item][data-player-name="${who.display}"]`)).toBeVisible();
-    await page.evaluate(() => document.fonts.ready);
-    const m = await measure(page);
+    await expect(page.locator("main [data-testid=player-card-item]").first()).toBeVisible();
+    await settled(page);
+    const pages = await measurePages(page);
+    // Every page's rows (each page's lines are checked on their own below).
+    const m = { ...pages[0]!, rows: pages.flatMap((p) => p.rows) };
+    expect(m.rows.map((r) => r.player), `${size}: the member made here is on a page`).toContain(who.display);
     const wide = page.viewportSize()!.width >= 768;
     expect(m.overflow, `${size}: nothing past the page's edge`).toBeLessThanOrEqual(1);
 
@@ -237,7 +260,7 @@ test("Players: every row whole and level with its neighbours, its pool whole, at
     // Side by side: the same height, and the names level whatever either row holds (the owner saw
     // content at different heights from player to player); the second lines too where neither row
     // has more than the name's line above it.
-    const gridRows = [...new Set(m.rows.map((r) => Math.round(r.top)))].map((top) => m.rows.filter((r) => Math.abs(r.top - top) <= 1));
+    const gridRows = pages.flatMap((p) => [...new Set(p.rows.map((r) => Math.round(r.top)))].map((top) => p.rows.filter((r) => Math.abs(r.top - top) <= 1)));
     for (const side of gridRows.filter((g) => g.length > 1)) {
       const names = side.map((r) => r.player).join(", ");
       expect(spread(side.map((r) => r.height)), `${size}: ${names} are the same height`).toBeLessThanOrEqual(1);
@@ -249,7 +272,7 @@ test("Players: every row whole and level with its neighbours, its pool whole, at
       const label = `${size}, ${r.player}`;
       expect(r.height, `${label}: a finger-sized row`).toBeGreaterThanOrEqual(44);
       // Two lines (the name's, then the role, rank and pool): 4rem, whoever the row is, unless a row beside it needs more.
-      const side = m.rows.filter((o) => Math.abs(o.top - r.top) <= 1);
+      const side = (pages.find((p) => p.rows.includes(r)) ?? m).rows.filter((o) => Math.abs(o.top - r.top) <= 1);
       if (side.every((o) => o.lines <= 2)) expect(Math.abs(r.height - 4 * m.rem), `${label}: a row of two lines is 4rem tall`).toBeLessThanOrEqual(1);
       expect(r.linkCovers, `${label}: the whole row is one link (the Peek, or the profile)`).toBe(true);
       expect(r.overlaps, `${label}: nothing covers anything else`).toEqual([]);
