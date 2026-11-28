@@ -1,4 +1,5 @@
 import * as React from "react";
+import type { RowProps } from "@/components/ui/paged-list";
 import { IntentLink } from "@/components/ui/intent-link";
 import { ChevronRight } from "lucide-react";
 import type { CardArt } from "@/domain/player-card";
@@ -66,6 +67,10 @@ export interface RosterRowProps {
    * desktops) or "phone" (no art and no links, as on a phone).
    */
   screen?: "any" | "wide" | "phone";
+  /** The row's own attributes in a paged list (usePagedRows' rowProps: data-ws-row, data-row-key, its place on the whole list). */
+  itemProps?: RowProps;
+  /** The row's own classes (the one-screen workspace's first paint, wsTierClass). */
+  itemClassName?: string;
 }
 
 /**
@@ -151,7 +156,7 @@ const STACKED_TEXT = "@max-[11.125rem]/roster:basis-full";
  * The whole row opens the profile through one link laid over it, named after the player, so the
  * social icons drawn above it stay links of their own.
  */
-export function RosterRow({ look, art, name, avatarUrl, role, offRoles, offRoleShown = null, rank, showRank, riot, pool, poolLabel, lineupRole = null, setupPending = false, archived = false, isYou = false, social = [], href, peek, screen = "any" }: RosterRowProps) {
+export function RosterRow({ look, art, name, avatarUrl, role, offRoles, offRoleShown = null, rank, showRank, riot, pool, poolLabel, lineupRole = null, setupPending = false, archived = false, isYou = false, social = [], href, peek, screen = "any", itemProps, itemClassName }: RosterRowProps) {
   const tagline = look?.style.identity.tagline;
   const status = !!lineupRole || setupPending || archived;
   const links = social.length > 0 && LINKS[screen] !== null;
@@ -185,7 +190,9 @@ export function RosterRow({ look, art, name, avatarUrl, role, offRoles, offRoleS
         href && "hover:bg-surface-2 has-[[data-row-link]:active]:bg-surface-3 max-md:has-[[data-row-link]:active]:bg-surface-2",
         isYou && "bg-accent/5",
         peek?.selected && "bg-surface-3 before:absolute before:inset-y-0 before:left-0 before:z-[2] before:w-0.5 before:bg-accent",
+        itemClassName,
       )}
+      {...itemProps}
       style={cardColourVars(look)}
       data-testid={href ? "player-card-item" : "roster-row-preview"}
       data-player-name={name}

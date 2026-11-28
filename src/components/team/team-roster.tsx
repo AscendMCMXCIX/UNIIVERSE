@@ -30,6 +30,7 @@ import { assignmentStatus } from "@/domain/roster";
 import { WIN_RATE_MIN_GAMES, WIN_RATE_TONE_CLASS, winRateTone } from "@/domain/stats/win-rate";
 import { CardSocialIcons, SocialLinks } from "@/components/players/social-links";
 import { formatCount, formatDayMonth } from "@/lib/format";
+import { useWorkspaceMarks } from "@/components/ui/workspace";
 
 export type ChampionsById = Map<string, { id: string; name: string; portraitUrl: string }>;
 const lookup = (championsById: ChampionsById, id: string) => championsById.get(id) ?? { id, name: id, portraitUrl: "" };
@@ -149,7 +150,7 @@ export function RosterCard({ slot, championsById, canManageLineup, editingLineup
           (larger text on a phone; at 200% on 320px the turn control covered the picture's edge).
           There the top keeps clear of their row. Five across on wide screens it is tall, a
           portrait card. */}
-      <div className={cn("pointer-events-none relative flex min-h-[10.5rem] shrink-0 flex-col justify-end px-3 pb-2.5 pt-12 @max-xl/lineup:flex-[3_1_auto] @4xl/lineup:min-h-[clamp(13rem,29vh,20rem)] ", TIGHT.art, "[&_.card-art-img]:group-hover/card:scale-[1.03] motion-reduce:[&_.card-art-img]:group-hover/card:scale-100", !guest && cn("@max-xl/lineup:min-h-[7.5rem]", SIDEWAYS_ROW.art), controls === 1 && "@max-[7.75rem]/card:pointer-coarse:pt-[3.625rem]", twoControls && "@4xl/lineup:pt-[5.25rem] @4xl/lineup:pointer-coarse:pt-[6.75rem] @max-[10.875rem]/card:pointer-coarse:pt-[3.625rem] @max-[9.25rem]/card:pt-[5.25rem] @max-[9.25rem]/card:pointer-coarse:pt-[6.75rem]")} style={frozen ? { minHeight: frozen.art } : undefined} data-testid="card-art">
+      <div className={cn("pointer-events-none relative flex min-h-[10.5rem] shrink-0 flex-col justify-end px-3 pb-2.5 pt-12 @max-xl/lineup:flex-[3_1_auto] @4xl/lineup:min-h-[clamp(13rem,29vh,20rem)] ws-short:@4xl/lineup:min-h-[clamp(10rem,29vh,20rem)] ", TIGHT.art, "[&_.card-art-img]:group-hover/card:scale-[1.03] motion-reduce:[&_.card-art-img]:group-hover/card:scale-100", !guest && cn("@max-xl/lineup:min-h-[7.5rem]", SIDEWAYS_ROW.art), controls === 1 && "@max-[7.75rem]/card:pointer-coarse:pt-[3.625rem]", twoControls && "@4xl/lineup:pt-[5.25rem] @4xl/lineup:pointer-coarse:pt-[6.75rem] @max-[10.875rem]/card:pointer-coarse:pt-[3.625rem] @max-[9.25rem]/card:pt-[5.25rem] @max-[9.25rem]/card:pointer-coarse:pt-[6.75rem]")} style={frozen ? { minHeight: frozen.art } : undefined} data-testid="card-art">
         {/* Splash of the player's chosen champion and skin, darkened towards the text, tinted with their accent. */}
         <CardArtLayer art={deferImages ? null : (p?.art ?? null)} accent={accent} kind="splash" position="center 22%" look={p?.look} motion="hover" foot={!!p} priority={priority} place="card" narrow={CARD_NARROW} />
         {/* The role chip in its lane, clear of the card's controls: the icon alone where the lane is too narrow for the role's name (CHIP_LANE). */}
@@ -1081,6 +1082,7 @@ export function TeamRoster({ team, slots, complete, champions, canManageLineup, 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [detail?.role]);
   const season = filled.find((s) => s.player?.statsVisible)?.player?.seasonLabel ?? null;
+  const lineupMarks = useWorkspaceMarks({ short: true, enabled: !guest });
   // Who starts where, so choosing someone already in another role says what saving would do.
   const startsElsewhere = React.useMemo(() => new Map(slots.flatMap((s) => (s.player ? [[s.player.id, s.roleLabel] as const] : []))), [slots]);
   // Everyone the lineup can show, starters and substitutes: cards side by side keep their names and
@@ -1093,7 +1095,9 @@ export function TeamRoster({ team, slots, complete, champions, canManageLineup, 
     // the header as below the cards and the header stays right above them. On a short window the content is taller than that minimum,
     // so it simply starts at the top and scrolls. The floor's light is clipped at the frame, so it
     // never adds a scroll.
-    <div className={frameClass(!!guest)} data-testid="lineup-frame" data-fills-height>
+    // The members' page in a short desktop window (under 46rem tall, the one-screen workspace's short form: docs/RESPONSIVE.md,
+    // "Team Overview"): the header a step smaller, the art's floor lower and the page's foot 12px, so the lineup fits 1366 × 657.
+    <div className={cn(frameClass(!!guest), !guest && "ws-short:gap-4")} data-testid="lineup-frame" data-fills-height {...lineupMarks.attrs}>
       {/* The team's identity: logo, name and the lineup's state, with Edit lineup. Wider screens: one
           row, the logo and Edit lineup either side of the name, its line and the state. Phones: the
           logo and the name on the first line, then the state and Edit lineup on a line of their own,
@@ -1105,11 +1109,11 @@ export function TeamRoster({ team, slots, complete, champions, canManageLineup, 
           nothing moves. The logo is drawn at its own proportions in a square
           (BrandMark: object-contain, never squeezed), and animates where the browser allows motion. */}
       <header className={cn(LINEUP_WIDTH, "grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2.5 [text-shadow:0_1px_14px_rgb(0_0_0/0.55)] sm:gap-x-4 sm:gap-y-1", !guest && PHONE_HEADER)} data-testid="team-header">
-        <BrandMark src={team.logo} still={team.logoStill} name={team.shortName} className={cn("col-start-1 row-start-1 h-12 w-12 shrink-0 rounded-panel text-lg shadow-lg shadow-black/40 ring-1 ring-border-strong sm:row-end-3 sm:h-16 sm:w-16 sm:rounded-card sm:text-2xl lg:h-20 lg:w-20 lg:text-3xl short:h-11 short:w-11 short:rounded-panel short:text-lg", !guest && "max-sm:hidden max-lg:short:hidden")} />
+        <BrandMark src={team.logo} still={team.logoStill} name={team.shortName} className={cn("col-start-1 row-start-1 h-12 w-12 shrink-0 rounded-panel text-lg shadow-lg shadow-black/40 ring-1 ring-border-strong sm:row-end-3 sm:h-16 sm:w-16 sm:rounded-card sm:text-2xl lg:h-20 lg:w-20 lg:text-3xl short:h-11 short:w-11 short:rounded-panel short:text-lg ws-short:h-16 ws-short:w-16 ws-short:text-2xl", !guest && "max-sm:hidden max-lg:short:hidden")} />
         <div className={cn("col-start-2 col-end-4 row-start-1 min-w-0 sm:col-end-3 sm:self-end", !guest && "max-sm:col-start-1 max-sm:col-end-3 max-lg:short:col-start-1")}>
           {/* The eyebrow in sentence case (Release 19, D4), in the accent and its place as approved. */}
-          <p className="text-xs font-semibold text-accent max-sm:sr-only short:sr-only">Team overview</p>
-          <h1 className={cn("truncate text-[1.375rem] font-bold leading-tight tracking-tight text-fg sm:text-3xl lg:text-4xl short:text-xl", !guest && "max-sm:sr-only max-lg:short:sr-only")} data-testid="team-name">
+          <p className="text-xs font-semibold text-accent max-sm:sr-only short:sr-only ws-short:sr-only">Team overview</p>
+          <h1 className={cn("truncate text-[1.375rem] font-bold leading-tight tracking-tight text-fg sm:text-3xl lg:text-4xl short:text-xl ws-short:text-3xl", !guest && "max-sm:sr-only max-lg:short:sr-only")} data-testid="team-name">
             {team.name}
           </h1>
           <p className="mt-0.5 text-xs text-fg-muted sm:mt-1 sm:text-sm short:mt-0.5 short:text-xs" data-testid="team-subtitle">

@@ -166,6 +166,11 @@ export interface PagedRowsOptions<T> {
   arrows?: boolean;
   /** The rows the flow draws (outside the workspace, and before it measures): every row by default. */
   flowRows?: readonly T[];
+  /**
+   * Rows a measured line holds (a grid of several columns filled line by line: Players' roster): a page is the lines that
+   * fit times this. 1 by default.
+   */
+  across?: number;
 }
 
 /** The attributes of a paged list's region (its card): the data contract's, while paged. */
@@ -256,7 +261,7 @@ export function usePagedRows<T>(o: PagedRowsOptions<T>): PagedRows<T> {
     key: [total, search, typeof order === "string" || typeof order === "number" ? order : JSON.stringify(order ?? null), ...(o.measureKey ?? [])],
     cap: o.cap ?? null,
   });
-  const perPage = active ? budget : null;
+  const perPage = active && budget !== null ? budget * Math.max(1, o.across ?? 1) : null;
   const index = React.useMemo(() => new Map(rows.map((r, i) => [keyOf(r), i])), [rows, keyOf]);
   const selectedIndex = selected !== null ? (index.get(selected) ?? -1) : -1;
   const { page, go } = usePagedList({ perPage, total, selected, selectedIndex, search, order, data, reset });

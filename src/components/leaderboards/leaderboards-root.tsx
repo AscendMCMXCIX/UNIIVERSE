@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import { jumpToAnchor } from "@/components/ui/section-index";
+import { WorkspaceMarksProvider, useWorkspaceMarks } from "@/components/ui/workspace";
 import { SECTIONS } from "./sections";
 
 const noopSubscribe = () => () => {};
@@ -11,12 +12,15 @@ const noopSubscribe = () => () => {};
  * wait for before they click): a statistic or tile chosen while the page is still hydrating can be
  * lost, as Match History's and Team's links could.
  */
-export function LeaderboardsRoot({ className, children }: { className: string; children: React.ReactNode }) {
+export function LeaderboardsRoot({ className, workspace = false, children }: { className: string; /** The members' page: a one-screen workspace (docs/RESPONSIVE.md, "Leaderboards"), its rankings paged. */ workspace?: boolean; children: React.ReactNode }) {
   const interactive = React.useSyncExternalStore(noopSubscribe, () => true, () => false);
+  const marks = useWorkspaceMarks({ enabled: workspace });
   return (
-    <div className={className} data-testid="leaderboards" data-ready={interactive ? "true" : undefined}>
-      {children}
-    </div>
+    <WorkspaceMarksProvider marks={marks}>
+      <div className={className} data-testid="leaderboards" data-ready={interactive ? "true" : undefined} {...marks.attrs}>
+        {children}
+      </div>
+    </WorkspaceMarksProvider>
   );
 }
 

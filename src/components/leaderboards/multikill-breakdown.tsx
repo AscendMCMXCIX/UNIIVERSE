@@ -113,6 +113,10 @@ export function RoleRows({ role, className }: { role: MultikillRole; className?:
   );
 }
 
+/** A short desktop window (a fine pointer, from 80rem wide, under 46rem tall) and a body of 36rem or more: the notes side by side. */
+const NOTES_SHORT = "[@media(pointer:fine)_and_(min-width:80rem)_and_(max-height:46rem)]:@min-[36rem]/bd:grid [@media(pointer:fine)_and_(min-width:80rem)_and_(max-height:46rem)]:@min-[36rem]/bd:grid-cols-2 [@media(pointer:fine)_and_(min-width:80rem)_and_(max-height:46rem)]:@min-[36rem]/bd:gap-x-6";
+const NOTE_BESIDE = "[@media(pointer:fine)_and_(min-width:80rem)_and_(max-height:46rem)]:@min-[36rem]/bd:col-start-2 [@media(pointer:fine)_and_(min-width:80rem)_and_(max-height:46rem)]:@min-[36rem]/bd:row-span-2 [@media(pointer:fine)_and_(min-width:80rem)_and_(max-height:46rem)]:@min-[36rem]/bd:row-start-1";
+
 function Section({ title, children, className, testId }: { title: string; children: ReactNode; className?: string; testId?: string }) {
   return (
     <section className={cn("min-w-0", className)} data-testid={testId}>
@@ -202,7 +206,10 @@ export function MultikillBreakdownBody({ breakdown, board, champions }: { breakd
         </div>
         <Arithmetic breakdown={breakdown} source={board.source} />
       </div>
-      <div className="flex min-w-0 flex-col gap-2 border-t border-border/70 pt-3 text-xs text-fg-muted">
+      {/* In a short desktop window (under 46rem tall: the one-screen workspace's short form, docs/RESPONSIVE.md, "Leaderboards"),
+          on a wide body, the notes in two columns (what it is compared with and its limits beside why placements differ), so the
+          whole breakdown fits the window without a scroll of its own (it scrolled 34px at 1366 × 657). */}
+      <div className={cn("flex min-w-0 flex-col gap-2 border-t border-border/70 pt-3 text-xs text-fg-muted", NOTES_SHORT)}>
         <Section title="Compared with" testId="breakdown-comparison">
           <p>{board.sourceText}</p>
           {breakdown.comparison.length ? (
@@ -225,7 +232,7 @@ export function MultikillBreakdownBody({ breakdown, board, champions }: { breakd
             {board.ruleText} Luck still matters: by chance alone a score like this moves about <span className="tabular-nums text-fg">{breakdown.chance}</span>. All supported Summoner&apos;s Rift queues are compared together, per game.
           </p>
         </Section>
-        <Section title="Why placements differ" testId="breakdown-example">
+        <Section title="Why placements differ" testId="breakdown-example" className={NOTE_BESIDE}>
           <p>
             Player A earns 80 points where 60 are typical: 100 × (80 + 40) ÷ (60 + 40) = 120. Player B earns 160 where 150 are typical: 100 × (160 + 40) ÷ (150 + 40) = 105. A places higher with fewer points: what counts is how far each is above {board.source === "team" ? "the team's typical results" : "typical for their champions and roles"}.
           </p>

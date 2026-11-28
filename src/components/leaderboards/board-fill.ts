@@ -24,8 +24,12 @@ import type { CSSProperties } from "react";
 /** A row's most height, on average, when it grows into its board's spare room (literal in the classes below, so Tailwind sees them). */
 export const FILL_ROW_MAX_REM = 3.5;
 
-/** A board's list (an ol of DataRows) growing into its board's spare room, up to `--fill-rows` × 3.5rem; its rows take FILL_ROW. */
-export const FILL_LIST = "flex flex-auto flex-col min-h-min max-h-[calc(var(--fill-rows)*3.5rem)]";
+/**
+ * A board's list (an ol of DataRows) growing into its board's spare room, up to `--fill-rows` × 3.5rem; its rows take FILL_ROW.
+ * Not while it is drawn in pages (data-ws-paged: the one-screen workspace's rankings, paged-ranking.tsx): a page's rows keep
+ * their own height, which the page's count is measured by, and the spare room stays under them, above the footer.
+ */
+export const FILL_LIST = "flex flex-auto flex-col min-h-min max-h-[calc(var(--fill-rows)*3.5rem)] data-[ws-paged]:flex-none";
 /** A row of FILL_LIST: its equal share of the list's spare room (its content centred: DataRow's `content-center`). */
 export const FILL_ROW = "flex-auto";
 /** A board's grid of cells growing into its board's spare room: its rows stretch, up to `--fill-rows` × 3.5rem, or `--fill-rows-wide` × 3.5rem where the cells stand two to a row (the board's own classes say from which width). */

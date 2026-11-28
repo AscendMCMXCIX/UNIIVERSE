@@ -21,6 +21,9 @@ import { formatCount } from "@/lib/format";
 import type { CompactRank } from "./rank-emblem";
 import { DIRECTORY_GRID, DIRECTORY_PANEL, RosterRow, type RiotState } from "./roster-row";
 import { usePlayerPeek, type PlayerPeekRow } from "./player-peek";
+import { PagedFooter, usePagedRows, type RowProps } from "@/components/ui/paged-list";
+import { WorkspaceMarksProvider, useWorkspaceMarks, wsTierClass } from "@/components/ui/workspace";
+import { cn } from "@/lib/cn";
 
 export interface DirectoryEntry {
   player: PlayerRecord;
@@ -57,7 +60,7 @@ const players = (n: number) => `${formatCount(n)} player${n === 1 ? "" : "s"}`;
  * its width. A short window as wide as a tablet keeps the inline toolbar on a row of its own, which
  * it needs whole to stay one row.
  */
-export function PlayersDirectory({ entries, championsById, archived = null, myProfile = false }: { entries: DirectoryEntry[]; championsById: Record<string, PortraitChampion>; /** Admins: whether archived and deactivated players are included (kept in the URL). */ archived?: { on: boolean } | null; /** A member with a profile of their own, which is not listed here: offer it. */ myProfile?: boolean }) {
+export function PlayersDirectory({ entries, championsById, archived = null, myProfile = false, cap = null }: { entries: DirectoryEntry[]; championsById: Record<string, PortraitChampion>; /** Admins: whether archived and deactivated players are included (kept in the URL). */ archived?: { on: boolean } | null; /** A member with a profile of their own, which is not listed here: offer it. */ myProfile?: boolean; /** A browser test's cap on the workspace's rows a page (rowsPerPageCap). */ cap?: number | null }) {
   const router = useRouter();
   const [query, setQuery] = React.useState("");
   const [role, setRole] = React.useState<RoleFilter>("ALL");
@@ -73,11 +76,32 @@ export function PlayersDirectory({ entries, championsById, archived = null, myPr
   // A row opens the player Peek (?player=), its name the profile; a player with no main role yet has no Peek (their row opens the profile).
   const peekIds = React.useMemo(() => shown.filter((e) => e.player.primaryRole).map((e) => e.player.id), [shown]);
   const names = React.useMemo(() => new Map(entries.map((e) => [e.player.id, e.player.displayName])), [entries]);
-  const { row: peekRow, panel } = usePlayerPeek({ ids: peekIds, names, viewerPlayerId: entries.find((e) => e.isYou)?.player.id ?? null });
+  const { peek, row: peekRow, panel } = usePlayerPeek({ ids: peekIds, names, viewerPlayerId: entries.find((e) => e.isYou)?.player.id ?? null });
+  // The one-screen workspace (docs/RESPONSIVE.md, "Players"): the roster's panel reaches the window's foot and shows the lines
+  // of rows that fit (one, two or three rows a line, by the roster's width), a page at a time; a search or a filter goes back
+  // to the first page, and the Peek's ‹ › turn the page with the player it shows.
+  const marks = useWorkspaceMarks();
+  const listRef = React.useRef<HTMLOListElement>(null);
+  const across = useGridColumns(listRef, marks.paged && shown.length > 0);
+  const list = usePagedRows({
+    rows: shown,
+    keyOf: entryKey,
+    words: PLAYER_WORDS,
+    testId: "players",
+    probeRem: 4,
+    active: marks.paged,
+    listRef,
+    across,
+    measureKey: [across],
+    cap,
+    search: q,
+    data: `${role}|${scope}|${archived?.on ? 1 : 0}`,
+    selected: peek.id,
+  });
   const scopeLine = [shown.length === entries.length ? players(entries.length) : `${formatCount(shown.length)} of ${players(entries.length)}`, filtered ? `${ROLE_LABELS[filtered]} as primary or off role` : null, scope === "lineup" ? "Main lineup" : null, archived?.on ? "With archived and deactivated" : null].filter(Boolean).join(" · ");
   return (
-    <>
-      <div className="space-y-4">
+    <WorkspaceMarksProvider marks={marks}>
+      <div className="space-y-4 ws:flex ws:min-h-0 ws:flex-1 ws:flex-col ws:gap-4 ws:space-y-0" {...marks.attrs} data-testid="players-section">
       {/* From md, once the toolbar has scrolled away: the search and Filters at the pinned tabs' end (ui/page-toolbar.tsx). */}
       <PageToolbar label="Players controls" land="[data-testid=player-card]">
         <SearchInput value={query} onChange={setQuery} placeholder="Search players" label="Search players by name or Riot ID" className={COMPACT_SEARCH} testId="toolbar-players-search" />
@@ -147,11 +171,11 @@ export function PlayersDirectory({ entries, championsById, archived = null, myPr
       {/* One panel of rows (docs/MOBILE.md: lists are rows in one panel), filled row by row. Hairlines
           divide the rows and the columns; the list runs a pixel past the panel's right and bottom
           edges, which clip it, so the last column and the last row draw no line of their own. */}
-      <div className={DIRECTORY_PANEL} data-testid="players-directory">
+      <div ref={list.cardRef as React.Ref<HTMLDivElement>} className={cn(DIRECTORY_PANEL, "ws:flex ws:min-h-0 ws:flex-1 ws:flex-col")} data-testid="players-directory" data-ws-card="" {...list.regionProps}>
         {shown.length ? (
-          <ol className={DIRECTORY_GRID} aria-label="Players">
-            {shown.map((e) => (
-              <Row key={e.player.id} entry={e} role={filtered} championsById={championsById} peek={e.player.primaryRole ? peekRow(e.player.id) : undefined} />
+          <ol ref={listRef} className={DIRECTORY_GRID} aria-label="Players" onKeyDown={list.onListKeyDown} {...list.listProps}>
+            {list.shown.map((e, i) => (
+              <Row key={e.player.id} entry={e} role={filtered} championsById={championsById} peek={e.player.primaryRole ? peekRow(e.player.id) : undefined} itemProps={list.rowProps(e)} itemClassName={list.paged ? undefined : wsTierClass(i, ROSTER_TIERS)} />
             ))}
           </ol>
         ) : (
@@ -168,6 +192,7 @@ export function PlayersDirectory({ entries, championsById, archived = null, myPr
             ) : null}
           </p>
         )}
+        {shown.length ? <PagedFooter footRef={list.footRef} pager={list.pagerProps} testId={list.footTestId} /> : null}
       </div>
       </div>
       {/* The Peek outside the spaced stack: on a phone its window's element exists only once the
@@ -175,12 +200,32 @@ export function PlayersDirectory({ entries, championsById, archived = null, myPr
           not have before, so the page grew 16px after load and a page scrolled to its end moved (R7:
           CI's account-screen jumps). */}
       {panel}
-    </>
+    </WorkspaceMarksProvider>
   );
 }
 
+const PLAYER_WORDS = { one: "player", many: "players" };
+const entryKey = (e: DirectoryEntry) => e.player.id;
+/** The first paint's rows in the workspace, before it measures (wsTierClass): five lines of two at the gate's least height. */
+const ROSTER_TIERS = { gate: 10, mid: 14, tall: 18 };
+
+/** How many columns the roster's grid draws (one, two or three, by its own width), read from its tracks while `active`. */
+function useGridColumns(ref: React.RefObject<HTMLElement | null>, active: boolean): number {
+  const [columns, setColumns] = React.useState(1);
+  React.useLayoutEffect(() => {
+    const el = ref.current;
+    if (!active || !el) return;
+    const read = () => setColumns(Math.max(1, getComputedStyle(el).gridTemplateColumns.split(/\s+/).filter(Boolean).length));
+    read();
+    const observer = typeof ResizeObserver === "function" ? new ResizeObserver(read) : null;
+    observer?.observe(el);
+    return () => observer?.disconnect();
+  }, [ref, active]);
+  return columns;
+}
+
 /** A directory entry as its row: the pool of the role the list is narrowed to (their main role's otherwise). */
-function Row({ entry: e, role, championsById, peek }: { entry: DirectoryEntry; role: Role | null; championsById: Record<string, PortraitChampion>; peek?: PlayerPeekRow }) {
+function Row({ entry: e, role, championsById, peek, itemProps, itemClassName }: { entry: DirectoryEntry; role: Role | null; championsById: Record<string, PortraitChampion>; peek?: PlayerPeekRow; itemProps?: RowProps; itemClassName?: string }) {
   const p = e.player;
   const shown = poolForRole(p, role);
   const off = shown.slot === "primary" ? null : shown.role;
@@ -206,6 +251,8 @@ function Row({ entry: e, role, championsById, peek }: { entry: DirectoryEntry; r
       archived={!!p.archivedAt}
       isYou={e.isYou}
       social={e.social}
+      itemProps={itemProps}
+      itemClassName={itemClassName}
     />
   );
 }
