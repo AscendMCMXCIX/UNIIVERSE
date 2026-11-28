@@ -4,22 +4,28 @@ import * as React from "react";
 import { useRouter } from "next/navigation";
 import { ArrowLeftRight, Columns2, LayoutGrid } from "lucide-react";
 import type { ChampionChoice } from "@/domain/champion-lookup/types";
-import type { LookupChampion } from "@/domain/champion-lookup/view";
+import type { LookupAbility, LookupChampion } from "@/domain/champion-lookup/view";
 import { columnStats, rankColumns } from "@/domain/champion-lookup/board";
 import { clampHaste } from "@/domain/champion-lookup/haste";
-import { SLOTS } from "@/domain/champion-lookup/types";
+import { SLOTS, type Slot } from "@/domain/champion-lookup/types";
 import { DEFAULT_BUILD_QUEUE, type BuildQueueKey, type BuildSource } from "@/domain/champion-builds";
 import { ROLES, type Role } from "@/domain/roles";
 import { AGAINST_LABEL, NO_LANE, PLAYING_LABEL, laneControlLabel } from "@/domain/matchup/words";
 import { ChampionPortrait } from "@/components/champion-portrait";
 import { toolbarButtonClass } from "@/components/ui/filter-bar";
 import { PAGE_TITLE } from "@/components/ui/page-header";
+import { usePagedRows } from "@/components/ui/paged-list";
+import { Pager } from "@/components/ui/pager";
+import { isTyping } from "@/components/ui/posture";
 import { RoleSegmented } from "@/components/ui/segmented";
+import { WS_SECTION, WorkspaceMarksProvider, useWorkspaceMarks } from "@/components/ui/workspace";
 import { intelHref, swappedHref, withoutHref } from "./address";
-import { SlotKey } from "./ability-list";
+import { AbilityPane, SlotKey } from "./ability-list";
 import type { StatLine } from "./base-stats";
 import { BuildsChoiceProvider } from "./builds-choice";
-import { ChampionPanel } from "./champion-panel";
+import { ChampionPanel, wsHideUnless } from "./champion-panel";
+import { CompareDetail, type CompareShown } from "./compare-detail";
+import { IntelSectionBar, intelSections, sectionParam, useIntelSection, type IntelSection } from "./intel-sections";
 import { ChampionPickerWindow } from "./champion-picker";
 import { ChampionSearch } from "./champion-search";
 import { MatchupBandLoading } from "./matchup-band-loading";
@@ -70,6 +76,11 @@ type Which = 0 | 1;
 
 const subscribeNothing = () => () => undefined;
 
+/** An ability's key on the abilities' pages, and the pages' noun. */
+const abilitySlot = (a: { slot: string }) => a.slot;
+const ABILITY_WORDS = { one: "ability", many: "abilities" } as const;
+const NO_ABILITIES: readonly LookupAbility[] = [];
+
 /** Two keys for the two columns, the champion's own id, so a column's folds travel with its champion on a swap (the same champion twice: the second gets its own). */
 function columnKeys(a: string | null, b: string | null): [string, string] {
   const first = a ?? "none";
@@ -77,18 +88,22 @@ function columnKeys(a: string | null, b: string | null): [string, string] {
   return [first, second === first ? `${second}~2` : second];
 }
 
-/** Compare's narrow first column: each ability row's slot key, level with both champions' rows (drawn; each row's heading names its slot). */
-function KeyColumn({ builds }: { builds: boolean }) {
+/** Compare's narrow first column: each ability row's slot key, level with both champions' rows (drawn; each row's heading names its slot). In the workspace only the page's rows are drawn, the section's parts only, and none while the band is open. */
+function KeyColumn({ builds, section = null, shown = null, detailOpen = false, footRef }: { builds: boolean; section?: IntelSection | null; shown?: ReadonlySet<string> | null; detailOpen?: boolean; footRef?: React.Ref<HTMLSpanElement> }) {
+  const hideA = cn(wsHideUnless(section, "abilities"), detailOpen && "hidden!");
+  const slots = shown ? SLOTS.filter((s) => shown.has(s)) : SLOTS;
   return (
     <div aria-hidden className="col-start-1 row-span-full hidden grid-rows-subgrid @min-[22rem]/board:grid" data-testid="lookup-key-column">
       <span className="row-start-2 border-b border-border" />
-      <span className="row-start-3 border-b border-border" />
-      {SLOTS.map((slot, i) => (
-        <span key={slot} className="flex justify-center border-b border-border pt-2 @min-[59.25rem]/board:pt-3" style={{ gridRowStart: 4 + i }}>
+      <span className={cn("row-start-4 border-b border-border", hideA)} />
+      {slots.map((slot, i) => (
+        <span key={slot} className={cn("flex justify-center border-b border-border pt-2 @min-[59.25rem]/board:pt-3", hideA)} style={{ gridRowStart: 5 + i }}>
           <SlotKey slot={slot} />
         </span>
       ))}
-      {builds ? <span className="row-start-9 row-span-12 border-b border-border" /> : null}
+      {builds ? <span className={cn("row-start-10 row-span-12 border-b border-border", wsHideUnless(section, "builds"))} /> : null}
+      {/* The statistics' row: the abilities' pages end above it (useRowBudget's foot). */}
+      <span ref={footRef} className={cn("row-start-22", hideA)} />
     </div>
   );
 }
@@ -107,6 +122,7 @@ export function LookupView({
   builds,
   initialLane = null,
   matchup,
+  initialSection = null,
 }: {
   champions: ChampionChoice[];
   lookup: LookupChampion | null;
@@ -133,6 +149,8 @@ export function LookupView({
   initialLane?: Role | null;
   /** Matchup Intel's band for the two champions and the lane, rendered by the page; nothing without a lane. */
   matchup?: React.ReactNode;
+  /** The one-screen workspace's section from the address (section=), or null for the first (intel-sections.tsx). */
+  initialSection?: string | null;
 }) {
   const router = useRouter();
   // False on the server and while the page hydrates, then true: the page says when its controls answer.
@@ -208,6 +226,18 @@ export function LookupView({
     return () => window.cancelAnimationFrame(frame);
   }, [pending, picking]);
 
+  // The one-screen workspace (docs/CHAMPION_INTEL.md, "One screen on a desktop"): the board's sections,
+  // one at a time on a desktop window (the address's section=), Matchup with a lane, Builds and runes
+  // where a champion shown has builds.
+  const marks = useWorkspaceMarks({ enabled: !!(loadingOf(0) ?? order[0]!.look) });
+  const paneMode = marks.ws === true;
+  const shownId = (w: Which) => loadingOf(w)?.id ?? order[w]!.look?.champion.id ?? null;
+  const sectionIds = intelSections({ lane: !!shownId(0) && !!shownId(1) && lane !== null, builds: !!(order[0]!.builds || order[1]!.builds) });
+  const { current: section, choose: chooseSection, reset: resetSection } = useIntelSection(sectionIds, initialSection);
+  /** The section the switch shows (null with nothing to switch: every part is the page's). */
+  const wsSection = sectionIds.length > 1 ? section : null;
+  const sectionNow = sectionParam(section, sectionIds);
+
   /**
    * Builds the champion chosen for a column on the server; false when nothing changes (the champion
    * the column already shows or is loading, or none known). The other column keeps the champion it
@@ -229,7 +259,7 @@ export function LookupView({
     // A champion changed keeps the lane (Matchup Intel stays on that lane); a first Compare has none yet.
     const nextLane = b ? lane : null;
     setSent(sentKey(a, b, nextHastes, nextRoles, nextLane));
-    startTransition(() => router.replace(intelHref({ id: a, haste: nextHastes[0], role: nextRoles[0] }, b ? { id: b, haste: nextHastes[1], role: nextRoles[1] } : null, { ...page, lane: nextLane }), { scroll: false }));
+    startTransition(() => router.replace(intelHref({ id: a, haste: nextHastes[0], role: nextRoles[0] }, b ? { id: b, haste: nextHastes[1], role: nextRoles[1] } : null, { ...page, lane: nextLane, section: sectionNow }), { scroll: false }));
     return true;
   };
 
@@ -237,7 +267,7 @@ export function LookupView({
   const remove = (which: Which) => {
     if (pending || !first || !secondId) return;
     const stays = which === 0 ? hastes[1] : hastes[0];
-    const href = withoutHref({ id: first, haste: hastes[0], role: roles[0] }, { id: secondId, haste: hastes[1], role: roles[1] }, which, page);
+    const href = withoutHref({ id: first, haste: hastes[0], role: roles[0] }, { id: secondId, haste: hastes[1], role: roles[1] }, which, { ...page, section: sectionNow });
     const nextRoles: [Role | null, Role | null] = [which === 0 ? roles[1] : roles[0], null];
     // The column shown second is `lookup` when the two are shown swapped.
     setRemoved({ keep: swapping ? which : which === 0 ? 1 : 0, key: propsKey });
@@ -256,7 +286,7 @@ export function LookupView({
   /** Swap: the two champions change places, each with its own haste and its open folds. Waits while a change is on its way. */
   const swap = () => {
     if (pending || !first || !secondId) return;
-    const href = swappedHref({ id: first, haste: hastes[0], role: roles[0] }, { id: secondId, haste: hastes[1], role: roles[1] }, page);
+    const href = swappedHref({ id: first, haste: hastes[0], role: roles[0] }, { id: secondId, haste: hastes[1], role: roles[1] }, { ...page, section: sectionNow });
     setSwapped(propsKey);
     setRemoved(null);
     setTargets({});
@@ -274,16 +304,19 @@ export function LookupView({
     setRemoved(null);
     setTargets({});
     setSent(sentKey(first, secondId, hastes, roles, next));
-    startTransition(() => router.replace(intelHref({ id: first, haste: hastes[0], role: roles[0] }, { id: secondId, haste: hastes[1], role: roles[1] }, { ...page, lane: next }), { scroll: false }));
+    // A lane chosen shows its Matchup (the section asked for); none drops the Matchup section and keeps another.
+    if (next) resetSection();
+    const nextSection = next ? null : section === "matchup" ? null : sectionNow;
+    startTransition(() => router.replace(intelHref({ id: first, haste: hastes[0], role: roles[0] }, { id: secondId, haste: hastes[1], role: roles[1] }, { ...page, lane: next, section: nextSection }), { scroll: false }));
   };
 
   // The address follows the page once it has arrived: each champion's own id (a name or another
   // spelling reads as its id), the hastes and builds roles chosen here, the lane, the queue and the builds' source, nothing for a champion the roster lacks.
   React.useEffect(() => {
     if (pending) return;
-    const want = intelHref({ id: first, haste: hastes[0], role: roles[0] }, secondId ? { id: secondId, haste: hastes[1], role: roles[1] } : null, { lane: secondId ? lane : null, queue, source: buildsSource });
+    const want = intelHref({ id: first, haste: hastes[0], role: roles[0] }, secondId ? { id: secondId, haste: hastes[1], role: roles[1] } : null, { lane: secondId ? lane : null, queue, source: buildsSource, section: sectionNow });
     if (`${window.location.pathname}${window.location.search}` !== want) window.history.replaceState(window.history.state, "", want);
-  }, [pending, first, secondId, hastes, roles, lane, queue, buildsSource]);
+  }, [pending, first, secondId, hastes, roles, lane, queue, buildsSource, sectionNow]);
 
   // Each champion shown joins the window's Recent row.
   React.useEffect(() => {
@@ -343,8 +376,118 @@ export function LookupView({
   const bandArrived = !!matchup && laneShown !== null && laneShown === initialLane && !swapping;
   const band = laneShown === null ? null : bandArrived ? matchup : pending ? <MatchupBandLoading /> : matchup ?? null;
 
+  // The workspace's details (one champion's pane beside the rows; Compare's band in their place): the
+  // ability (or Compare's base statistics) shown, kept for the champions it was chosen for.
+  const uid = React.useId();
+  const paneId = `${uid}-pane`;
+  const boardKey = `${first ?? ""}|${secondId ?? ""}`;
+  const [chosenState, setChosenState] = React.useState<{ key: string; shown: CompareShown } | null>(null);
+  const chosen = paneMode && chosenState?.key === boardKey ? chosenState.shown : null;
+  const detailOpen = both && chosen !== null && (wsSection === null || wsSection === "abilities");
+  const focusAfterDetail = React.useRef<string | null>(null);
+  React.useLayoutEffect(() => {
+    const selector = focusAfterDetail.current;
+    if (!selector) return;
+    focusAfterDetail.current = null;
+    document.querySelector<HTMLElement>(selector)?.focus({ preventScroll: true });
+  });
+  const rowButton = (slot: string) => `[data-panel="1"] [data-testid="lookup-ability"][data-slot="${slot}"] [data-pane-row]`;
+  const showDetail = (next: CompareShown) => {
+    // One champion: the row shown again closes the pane (the row is its toggle). Compare: the band opens in the rows' place, the focus with it.
+    if (!both && chosen === next) return closeDetail();
+    setChosenState({ key: boardKey, shown: next });
+    if (both) focusAfterDetail.current = '[data-testid="lookup-detail"] [data-testid="lookup-detail-choice"][aria-pressed="true"]';
+  };
+  function closeDetail() {
+    const was = chosen;
+    setChosenState(null);
+    if (was === null) return;
+    focusAfterDetail.current = was === "stats" ? '[data-panel="1"] [data-testid="lookup-stats-summary"]' : rowButton(was);
+  }
+  // Escape closes the details (the innermost thing open: a window or a menu takes it first).
+  React.useEffect(() => {
+    if (chosen === null) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented || isTyping(e.target) || document.querySelector("dialog[open]")) return;
+      e.preventDefault();
+      closeDetail();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
+
+  // The abilities' rows in pages of what fits (usePagedRows: the cumulative measure, rows of several
+  // heights), where the five do not fit the frame under the headers (a short window, a long Compare
+  // row, a haste's base line): the pager at the end of the section switch. The first column's rows
+  // are measured (Compare's are level, a subgrid); both columns draw the same page.
+  const boardRef = React.useRef<HTMLDivElement | null>(null);
+  const abilitiesRef = React.useRef<HTMLUListElement | null>(null);
+  const abilitiesFootRef = React.useRef<HTMLDivElement | null>(null);
+  const firstAbilities = one.look?.abilities ?? NO_ABILITIES;
+  const rowsPaged = usePagedRows({
+    rows: firstAbilities,
+    keyOf: abilitySlot,
+    words: ABILITY_WORDS,
+    testId: "lookup-abilities",
+    label: "Ability pages",
+    region: "abilities",
+    probeRem: 4.5,
+    mode: "cumulative",
+    active: paneMode && !detailOpen && (wsSection === null || wsSection === "abilities") && !one.loading && !two.loading,
+    listRef: abilitiesRef,
+    footRef: abilitiesFootRef,
+    cardRef: boardRef,
+    observe: () => (boardRef.current ? [...boardRef.current.querySelectorAll('[data-testid="lookup-sections-bar"], [data-panel="1"] > header, [data-panel="1"] > [data-facts], [data-panel="1"] [data-testid="lookup-rank-heading"]')] : []),
+    measureKey: [both, hastes[0], hastes[1], two.look?.champion.id ?? null],
+  });
+  const shownSlots = rowsPaged.paged ? new Set(rowsPaged.shown.map(abilitySlot)) : null;
+  const pagerShown = rowsPaged.pages > 1;
+  const bySlot = new Map(firstAbilities.map((a) => [a.slot, a]));
+  const pane = paneMode ? { chosen: chosen === "stats" ? null : chosen, onChoose: (slot: Slot) => showDetail(slot), controls: both ? `${uid}-detail` : paneId } : null;
+  const hrefFor = (id: IntelSection) => intelHref({ id: first, haste: hastes[0], role: roles[0] }, secondId ? { id: secondId, haste: hastes[1], role: roles[1] } : null, { lane: secondId ? lane : null, queue, source: buildsSource, section: sectionParam(id, sectionIds) });
+  const bar = (className?: string) => (
+    <IntelSectionBar ids={sectionIds} current={section} hrefOf={hrefFor} onChoose={chooseSection} className={className} trailing={pagerShown && !detailOpen && (wsSection === null || wsSection === "abilities") ? <Pager {...rowsPaged.pagerProps} /> : null} />
+  );
+  // Both columns' workspace parts (the first column's rows are the measured ones, its list the one the keys read).
+  const columnShared = {
+    section: wsSection,
+    pane,
+    paneId,
+    detailOpen,
+    onStatsPane: paneMode && both ? () => showDetail("stats") : undefined,
+    shown: shownSlots,
+    onListKeyDown: rowsPaged.onListKeyDown,
+    describedBy: pagerShown ? rowsPaged.listProps["aria-describedby"] : undefined,
+  };
+  const firstRowProps = (slot: string) => {
+    const a = bySlot.get(slot as Slot);
+    return a ? { ...rowsPaged.rowProps(a) } : {};
+  };
+  const singleChosen = !both && chosen && chosen !== "stats" ? (bySlot.get(chosen) ?? null) : null;
+  const statsChanged: [string | null, string | null] = [one.look?.facts?.statsChangedSincePatch ?? null, two.look?.facts?.statsChangedSincePatch ?? null];
+  // Matchup Intel's band: above the board in the flow; in the workspace inside it, as its Matchup section.
+  const bandInBoard = paneMode && !!band;
+  const bandSlot = (inBoard: boolean) =>
+    band ? (
+      <PageQueueProvider value={{ queue, setQueue }}>
+        <div
+          className={cn(
+            "transition-opacity",
+            pending && "opacity-60",
+            // In the board the band is its section, not a card of its own (no box inside the board's box), and fills what the headers leave.
+            inBoard ? cn("flex min-h-0 flex-1 flex-col [&>section]:rounded-none [&>section]:border-0 [&>section]:bg-none [&>section]:shadow-none", wsHideUnless(wsSection, "matchup")) : wsHideUnless(wsSection, "matchup"),
+          )}
+          aria-busy={pending || undefined}
+          data-testid="matchup-slot"
+        >
+          {band}
+        </div>
+      </PageQueueProvider>
+    ) : null;
+
   return (
-    <div className="space-y-3" data-testid="lookup-view" data-ready={ready ? "true" : undefined} data-champions={both ? "2" : one.shown ? "1" : "0"}>
+    <WorkspaceMarksProvider marks={marks}>
+    <div className={WS_SECTION} data-testid="lookup-view" data-ready={ready ? "true" : undefined} data-champions={both ? "2" : one.shown ? "1" : "0"} data-section={marks.workspace && wsSection ? wsSection : undefined} {...marks.attrs}>
       <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
         <div className="flex min-w-0 flex-wrap items-baseline gap-x-4 gap-y-1">
           <h1 className={PAGE_TITLE}>Champion Intel</h1>
@@ -377,23 +520,22 @@ export function LookupView({
       <p className="sr-only" role="status" aria-live="polite" data-testid="lookup-status">
         {loadingWords}
       </p>
-      {band ? (
-        <PageQueueProvider value={{ queue, setQueue }}>
-          <div className={cn("transition-opacity", pending && "opacity-60")} aria-busy={pending || undefined} data-testid="matchup-slot">
-            {band}
-          </div>
-        </PageQueueProvider>
-      ) : null}
+      {bandInBoard ? null : bandSlot(false)}
       {one.shown ? (
         <div
+          ref={boardRef}
           // With Matchup Intel's lane, each ability row's rank-1 cell is tinted: the ranks of a lane's first levels.
-          className={cn("@container/board panel-depth overflow-hidden rounded-panel border border-border bg-surface", laneShown && "[&_[data-rank='1']]:rounded-sm [&_[data-rank='1']]:bg-surface-2 [&_[data-rank='1']]:px-0.5")}
+          className={cn("@container/board panel-depth relative overflow-hidden rounded-panel border border-border bg-surface ws:flex ws:flex-1 ws:flex-col", laneShown && "[&_[data-rank='1']]:rounded-sm [&_[data-rank='1']]:bg-surface-2 [&_[data-rank='1']]:px-0.5")}
           data-testid="lookup-board"
           data-layout={both ? "compare" : "single"}
           data-lane={laneShown ?? undefined}
+          data-ws-card={marks.workspace ? "" : undefined}
+          {...rowsPaged.regionProps}
         >
-          <div className={both ? "grid grid-cols-1 @min-[22rem]/board:grid-cols-[2.25rem_minmax(0,1fr)_minmax(0,1fr)] @min-[22rem]/board:grid-rows-[repeat(21,auto)]" : undefined}>
-            {both ? <KeyColumn builds={!!(one.builds || two.builds)} /> : null}
+          <div className={both ? "grid grid-cols-1 @min-[22rem]/board:grid-cols-[2.25rem_minmax(0,1fr)_minmax(0,1fr)] @min-[22rem]/board:grid-rows-[repeat(22,auto)]" : "ws:flex ws:flex-1 ws:flex-col"}>
+            {both ? <KeyColumn builds={!!(one.builds || two.builds)} section={wsSection} shown={shownSlots} detailOpen={detailOpen} footRef={abilitiesFootRef} /> : null}
+            {/* Compare: the section switch is the board's, across both columns (row 3); one champion's is under its header. */}
+            {both ? bar("relative z-10 col-span-full bg-surface @min-[22rem]/board:row-start-3") : null}
             <ChampionPanel
                 key={keys[0]}
                 mode={mode}
@@ -413,6 +555,7 @@ export function LookupView({
                 statsOpen={both ? statsOpen : undefined}
                 onStatsToggle={both ? setStatsOpen : undefined}
                 side={laneShown ? PLAYING_LABEL : null}
+                workspace={{ ...columnShared, rowProps: firstRowProps, listRef: abilitiesRef, bar: both ? undefined : bar(), paneContent: singleChosen ? <AbilityPane ability={singleChosen} id={`${paneId}-ability`} champion={one.shown!.name} onClose={closeDetail} /> : undefined }}
               />
             {both ? (
               <ChampionPanel
@@ -434,9 +577,25 @@ export function LookupView({
                 statsOpen={statsOpen}
                 onStatsToggle={setStatsOpen}
                 side={laneShown ? AGAINST_LABEL : null}
+                workspace={columnShared}
               />
             ) : null}
+            {/* One champion: where the abilities' pages end (nothing under the rows). */}
+            {both ? null : <div ref={abilitiesFootRef} aria-hidden />}
           </div>
+          {detailOpen && chosen ? (
+            <CompareDetail
+              id={`${uid}-detail`}
+              shown={chosen}
+              onShow={showDetail}
+              onClose={closeDetail}
+              columns={[
+                { look: one.look, name: one.shown!.name, haste: hastes[0], ranks: ranks[0], statLines: statLines[0], changedSince: statsChanged[0], changedTwin: changedTwins[0] },
+                { look: two.look, name: two.shown!.name, haste: hastes[1], ranks: ranks[1], statLines: statLines[1], changedSince: statsChanged[1], changedTwin: changedTwins[1] },
+              ]}
+            />
+          ) : null}
+          {bandInBoard ? bandSlot(true) : null}
         </div>
       ) : (
         <section aria-labelledby="lookup-choose" className="space-y-3 pt-1" data-testid="lookup-empty">
@@ -489,6 +648,7 @@ export function LookupView({
         />
       ) : null}
     </div>
+    </WorkspaceMarksProvider>
   );
 }
 

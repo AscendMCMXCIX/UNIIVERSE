@@ -25,6 +25,12 @@ export const dynamic = "force-dynamic";
 type Search = Record<string, string | string[] | undefined>;
 
 /**
+ * ui/workspace.tsx's WS_COLUMN, written out: a server component reads a "use client" module's
+ * exports as references, not strings (docs/RESPONSIVE.md, "The frame").
+ */
+const PAGE_COLUMN = "ws-host:flex ws-host:w-full ws-host:flex-1 ws-host:flex-col";
+
+/**
  * CHAMPION INTEL (docs/CHAMPION_INTEL.md; Champion Lookup until 24 Nov 2026, at the same address), a
  * sidebar entry of its own (CHAMPION_INTEL, src/lib/nav.ts): choose any champion, or compare two on
  * one aligned board, and read its five abilities, their base cooldowns per rank from Riot's Data
@@ -99,7 +105,8 @@ export default async function ChampionIntelPage({ searchParams }: { searchParams
     // A word too long for its whole line breaks rather than reach past its box (a phone at a large text
     // size); a word that fits is never broken (break-words, not "anywhere": names stay whole).
     // Two champions take the wide page (100rem), so each column keeps its ranks in columns on a large screen.
-    <div className={cn("mx-auto break-words", second ? "max-w-[var(--content-wide)]" : "max-w-[var(--content-max)]")} data-testid="champion-lookup">
+    // On a desktop window the page is one screen (docs/CHAMPION_INTEL.md, "One screen on a desktop"): this column is a flex column the board fills.
+    <div className={cn("mx-auto break-words", second ? "max-w-[var(--content-wide)]" : "max-w-[var(--content-max)]", PAGE_COLUMN)} data-testid="champion-lookup">
       <LookupView
         champions={page.champions}
         lookup={lookup}
@@ -111,6 +118,7 @@ export default async function ChampionIntelPage({ searchParams }: { searchParams
         initialQueue={queue}
         initialSource={master ? sourceFromAddress(sp.source) : "team"}
         matchup={matchup}
+        initialSection={paramOf(sp.section) ?? null}
         builds={{ first: buildsOf(lookup), second: buildsOf(second) }}
         dropped={page.dropped}
         source={

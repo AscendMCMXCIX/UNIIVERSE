@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { ChevronRight, X } from "lucide-react";
 import type { LookupAbility } from "@/domain/champion-lookup/view";
 import { mechanicChips, type MechanicChip } from "@/domain/champion-lookup/board";
 import { cooldownAtHaste } from "@/domain/champion-lookup/haste";
@@ -158,6 +159,11 @@ function formOf(mode: BoardMode, ranks: number): Form {
 
 type Form = (typeof FORMS)[keyof typeof FORMS];
 
+/** An opened row's indent (its body under the name, past the key and the icon), for what Compare's band draws under a row's figures. */
+export function detailsIndent(mode: BoardMode, ranks: number): string {
+  return formOf(mode, ranks).fold;
+}
+
 /** The rank grid's columns: the label, then one per rank (the column sets --lookup-ranks). */
 const RANK_COLUMNS = "grid-cols-[3rem_repeat(var(--lookup-ranks),3.25rem)]";
 
@@ -284,19 +290,23 @@ function RankLine({ form, label, srLabel, values, unit, tone, testId, extra }: {
   );
 }
 
-function AbilityRow({ ability, haste, mode, ranks, last }: { ability: LookupAbility; haste: number; mode: BoardMode; ranks: number; last: boolean }) {
+/**
+ * A row's quick reference (the folded row's content): the slot's key and the icon, the rank grid
+ * (the cooldown at the haste in use, the base under it, the cost; or why there is no number), the
+ * name, the chips, the range and "Changed since". The flow's fold summary, the workspace's row button
+ * and Compare's band (compare-detail.tsx) all draw it.
+ */
+export function AbilitySummary({ ability, haste, mode, ranks }: { ability: LookupAbility; haste: number; mode: BoardMode; ranks: number }) {
   const form = formOf(mode, ranks);
   const at = cooldownAtHaste(ability.cooldown, haste);
   const words = cooldownWords(ability.cooldown);
   const hasted = haste > 0 && at !== null;
-  const changed = changedWords(ability.changed);
-  const rangeNote = rangeNoteWords(ability.range);
   const chips = mechanicChips(ability);
   const passive = ability.cooldown.kind === "unknown" && ability.cooldown.reason === "passive-not-in-ddragon";
   const cost = ability.cost;
   // The resource word stands before the cost's values in the label column (a line on a narrow row says it after).
   const costUnit = cost?.kind === "per-rank" ? cost.resource : "";
-  const summary = (
+  return (
     <span className="grid min-w-0 flex-1 grid-cols-[auto_auto_minmax(0,1fr)] items-start py-2">
       <SlotKey slot={ability.slot} className={cn("col-start-1 row-start-1 mr-2", form.tile, mode === "compare" && "@min-[22rem]/board:hidden")} />
       <span className={form.iconWrap}>
@@ -368,27 +378,100 @@ function AbilityRow({ ability, haste, mode, ranks, last }: { ability: LookupAbil
       </span>
     </span>
   );
+}
+
+/** What an opened row says (the flow's fold body, the workspace's pane and Compare's band): why a cooldown has no number, Riot's whole description with the chips' words marked, where the range comes from, what changed. */
+export function AbilityDetails({ ability }: { ability: LookupAbility }) {
+  const words = cooldownWords(ability.cooldown);
+  const changed = changedWords(ability.changed);
+  const rangeNote = rangeNoteWords(ability.range);
   return (
-    <li className={cn("@container/cell min-w-0", form.cell, !last && "border-b border-border")} data-testid="lookup-ability" data-slot={ability.slot} data-cooldown={ability.cooldown.kind === "per-rank" ? "per-rank" : ability.cooldown.reason} data-range-status={rangeStatus(ability.range)}>
-      <Fold variant="row" summary={summary} summaryClassName="hover:[&_h3]:text-accent-strong" bodyClassName={cn("pb-3", form.fold)} testId="lookup-ability-fold" summaryTestId="lookup-ability-summary">
-        <div className="max-w-prose space-y-2 text-sm leading-relaxed" data-testid="lookup-ability-details">
-          {words?.more ? <p className="text-fg-muted">{words.more}</p> : null}
-          <p className="text-fg" data-testid="lookup-description">
-            {ability.description ? <MarkedDescription text={ability.description} facts={ability.mechanics} /> : <span className="text-fg-muted">Riot&apos;s description isn&apos;t shown: it relies on numbers Riot&apos;s data leaves out.</span>}
-          </p>
-          {rangeNote ? (
-            <p className="text-fg-muted" data-testid="lookup-range-note">
-              {rangeNote}
-            </p>
-          ) : null}
-          {changed ? (
-            <p className="text-fg-muted" data-testid="lookup-changed">
-              {changed}
-            </p>
-          ) : null}
-        </div>
-      </Fold>
+    <div className="max-w-prose space-y-2 text-sm leading-relaxed" data-testid="lookup-ability-details">
+      {words?.more ? <p className="text-fg-muted">{words.more}</p> : null}
+      <p className="text-fg" data-testid="lookup-description">
+        {ability.description ? <MarkedDescription text={ability.description} facts={ability.mechanics} /> : <span className="text-fg-muted">Riot&apos;s description isn&apos;t shown: it relies on numbers Riot&apos;s data leaves out.</span>}
+      </p>
+      {rangeNote ? (
+        <p className="text-fg-muted" data-testid="lookup-range-note">
+          {rangeNote}
+        </p>
+      ) : null}
+      {changed ? (
+        <p className="text-fg-muted" data-testid="lookup-changed">
+          {changed}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+/** The fold's summary row as a button (the workspace's row: it shows the ability in the pane), in the same look: a chevron to the right. */
+const PANE_ROW = "flex min-h-11 w-full items-center justify-between gap-2 rounded-sm text-left focus-visible:outline-2 focus-visible:outline-accent pointer-fine:min-h-7";
+
+/**
+ * The workspace's way to an ability's details (docs/CHAMPION_INTEL.md, "One screen on a desktop"):
+ * a row is a button that shows them beside the rows (one champion's pane) or in the rows' place
+ * (Compare's band), never growing the page; the row shown is marked (its accent edge, aria-expanded).
+ */
+export interface AbilityPaneChoice {
+  /** The ability shown, or null for none (the pane's base statistics). */
+  chosen: string | null;
+  onChoose: (slot: Slot) => void;
+  /** The pane's or the band's id (aria-controls). */
+  controls: string;
+}
+
+function AbilityRow({ ability, haste, mode, ranks, last, pane, hidden = false, rowProps }: { ability: LookupAbility; haste: number; mode: BoardMode; ranks: number; last: boolean; pane?: AbilityPaneChoice | null; hidden?: boolean; rowProps?: Record<string, string | number | undefined> }) {
+  const form = formOf(mode, ranks);
+  const summary = <AbilitySummary ability={ability} haste={haste} mode={mode} ranks={ranks} />;
+  const chosen = !!pane && pane.chosen === ability.slot;
+  return (
+    <li
+      className={cn("@container/cell min-w-0", form.cell, !last && "border-b border-border", pane && "relative transition-colors duration-150", chosen && "bg-surface-2/70 before:absolute before:inset-y-1.5 before:left-0 before:w-0.5 before:rounded-full before:bg-accent", hidden && "hidden")}
+      data-testid="lookup-ability"
+      data-slot={ability.slot}
+      data-cooldown={ability.cooldown.kind === "per-rank" ? "per-rank" : ability.cooldown.reason}
+      data-range-status={rangeStatus(ability.range)}
+      data-chosen={pane ? String(chosen) : undefined}
+      {...rowProps}
+    >
+      {pane ? (
+        <button type="button" onClick={() => pane.onChoose(ability.slot)} aria-expanded={chosen} aria-controls={pane.controls} className={cn(PANE_ROW, "hover:[&_h3]:text-accent-strong")} data-testid="lookup-ability-summary" data-pane-row="">
+          <ChevronRight className={cn("order-last h-4 w-4 shrink-0 transition-colors", chosen ? "text-accent" : "text-fg-subtle")} aria-hidden />
+          {summary}
+        </button>
+      ) : (
+        <Fold variant="row" summary={summary} summaryClassName="hover:[&_h3]:text-accent-strong" bodyClassName={cn("pb-3", form.fold)} testId="lookup-ability-fold" summaryTestId="lookup-ability-summary">
+          <AbilityDetails ability={ability} />
+        </Fold>
+      )}
     </li>
+  );
+}
+
+/**
+ * One champion's pane in the workspace (the column beside the rows that holds the base statistics
+ * otherwise): the ability chosen, its key, icon and name, then what an opened row says, and a close
+ * that brings the base statistics back. It fits the column's height: the rows beside it set it.
+ */
+export function AbilityPane({ ability, id, champion, onClose }: { ability: LookupAbility; id: string; champion: string; onClose: () => void }) {
+  return (
+    <section id={id} aria-labelledby={`${id}-title`} className="space-y-2" data-testid="lookup-pane" data-slot={ability.slot}>
+      <div className="flex items-start gap-2.5">
+        <SlotKey slot={ability.slot} className="mt-0.5" />
+        <AbilityIcon ability={ability} size="h-8 w-8" />
+        <h3 id={`${id}-title`} className="min-w-0 flex-1 self-center break-words text-md font-semibold leading-snug text-fg" data-testid="lookup-pane-title">
+          <span className="sr-only">
+            {champion}&apos;s {SLOT_NAMES[ability.slot]}:{" "}
+          </span>
+          {ability.name}
+        </h3>
+        <button type="button" onClick={onClose} aria-label={`Close ${ability.name}: back to ${champion}'s base stats`} className="-mr-1.5 -mt-0.5 grid h-8 w-8 shrink-0 place-items-center rounded-md text-fg-subtle transition-colors hover:bg-surface-2 hover:text-fg focus-visible:outline-2 focus-visible:outline-accent" data-testid="lookup-pane-close">
+          <X className="h-4 w-4" aria-hidden />
+        </button>
+      </div>
+      <AbilityDetails ability={ability} />
+    </section>
   );
 }
 
@@ -420,12 +503,18 @@ export function RankHeading({ ranks, mode, className }: { ranks: number; mode: B
   );
 }
 
-/** A champion's five abilities, each a row; in Compare the list takes the board's five ability rows (its own subgrid). */
-export function AbilityList({ abilities, haste, ranks, mode, className }: { abilities: readonly LookupAbility[]; haste: number; ranks: number; mode: BoardMode; className?: string }) {
+/**
+ * A champion's five abilities, each a row; in Compare the list takes the board's five ability rows (its
+ * own subgrid). In the workspace (`pane`) each row is a button for the pane, and a page of the rows may
+ * be drawn (`shown`: the slots on it, the rest left out, in both of Compare's columns alike).
+ */
+export function AbilityList({ abilities, haste, ranks, mode, className, pane = null, shown = null, rowProps, listRef, onKeyDown, describedBy }: { abilities: readonly LookupAbility[]; haste: number; ranks: number; mode: BoardMode; className?: string; pane?: AbilityPaneChoice | null; shown?: ReadonlySet<string> | null; rowProps?: (slot: string) => Record<string, string | number | undefined>; listRef?: React.Ref<HTMLUListElement>; onKeyDown?: (e: React.KeyboardEvent) => void; describedBy?: string }) {
+  const drawn = shown ? abilities.filter((a) => shown.has(a.slot)) : abilities;
+  const lastDrawn = drawn[drawn.length - 1]?.slot;
   return (
-    <ul aria-label="Abilities" className={className} style={{ "--lookup-ranks": ranks } as React.CSSProperties} data-testid="lookup-abilities">
-      {abilities.map((a, i) => (
-        <AbilityRow key={a.slot} ability={a} haste={haste} mode={mode} ranks={ranks} last={mode === "single" && i === abilities.length - 1} />
+    <ul ref={listRef} aria-label="Abilities" aria-describedby={describedBy} onKeyDown={onKeyDown} className={className} style={{ "--lookup-ranks": ranks } as React.CSSProperties} data-testid="lookup-abilities">
+      {abilities.map((a) => (
+        <AbilityRow key={a.slot} ability={a} haste={haste} mode={mode} ranks={ranks} last={mode === "single" && a.slot === lastDrawn} pane={pane} hidden={!!shown && !shown.has(a.slot)} rowProps={rowProps?.(a.slot)} />
       ))}
     </ul>
   );

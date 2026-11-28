@@ -4,7 +4,7 @@ import { isRole, parseRole, type Role } from "@/domain/roles";
 
 /*
   CHAMPION INTEL's address (docs/CHAMPION_INTEL.md, "Address"):
-  /lookup?champion=<id>&haste=<n>&role=<role>&champion2=<id>&haste2=<n>&role2=<role>&lane=<lane>&queue=<queue>&source=<source>,
+  /lookup?champion=<id>&haste=<n>&role=<role>&champion2=<id>&haste2=<n>&role2=<role>&lane=<lane>&queue=<queue>&source=<source>&section=<section>,
   so a reload, a bookmark and a shared link open the same champions at the same hastes, each builds
   section on the role chosen there (left out for its default), in Compare Matchup Intel's lane
   (lane=TOP|JUNGLE|MID|BOTTOM|SUPPORT, written only with a second champion), and the page's queue
@@ -34,11 +34,13 @@ export interface AddressChampion {
   role?: Role | null;
 }
 
-/** The page's own parts after both champions: Matchup Intel's lane (Compare only), the queue and the builds' source. */
+/** The page's own parts after both champions: Matchup Intel's lane (Compare only), the queue, the builds' source and the workspace's section. */
 export interface AddressPage {
   lane?: Role | null;
   queue?: BuildQueueKey | null;
   source?: BuildSource;
+  /** The one-screen workspace's section (intel-sections.tsx: "abilities", "builds", "matchup"), null for the page's first. */
+  section?: string | null;
 }
 
 /** The lane as the address writes it: the position's name players read ("BOTTOM" for the bot lane's carry, the app's "ADC"). */
@@ -69,6 +71,8 @@ export function intelHref(first: AddressChampion | null, second?: AddressChampio
     // The queue is the page's (the builds' and Matchup Intel's band's): kept beside the Master+ source, which reads Ranked Solo/Duo of its own while the band still reads it.
     if (page.queue && page.queue !== DEFAULT_BUILD_QUEUE) q.set("queue", page.queue);
     if (page.source === "master") q.set("source", "master");
+    // The desktop workspace's section (none for the first): a link and a reload open on it; the flow stacks every section and ignores it.
+    if (page.section) q.set("section", page.section);
   }
   const query = q.toString();
   return query ? `${LOOKUP_PATH}?${query}` : LOOKUP_PATH;
@@ -81,11 +85,11 @@ export function swappedHref(first: AddressChampion, second: AddressChampion, pag
 
 /**
  * Two champions less one (Compare's ✕ on either column): removing the second leaves the first;
- * removing the first makes the second the first, its haste with it. The lane goes with Compare;
- * the queue and the source stay.
+ * removing the first makes the second the first, its haste with it. The lane goes with Compare (and
+ * its Matchup section); the queue, the source and another section stay.
  */
 export function withoutHref(first: AddressChampion, second: AddressChampion, removed: 0 | 1, page: AddressPage = {}): string {
-  return intelHref(removed === 0 ? second : first, null, { queue: page.queue, source: page.source });
+  return intelHref(removed === 0 ? second : first, null, { queue: page.queue, source: page.source, section: page.section === "matchup" ? null : page.section });
 }
 
 /** One value of a parameter: the first of a repeated one, trimmed; "" for none. */

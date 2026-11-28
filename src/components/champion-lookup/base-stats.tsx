@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { ChevronRight } from "lucide-react";
 import type { ColumnStat } from "@/domain/champion-lookup/board";
 import { statsTipWords } from "@/domain/champion-lookup/words";
 import { formatSeconds } from "@/lib/format";
@@ -111,23 +112,27 @@ function Changed({ since, twin = null }: { since: string | null; twin?: string |
   );
 }
 
-/** The table open, under a heading of its own: one champion's column beside the abilities. */
-export function BaseStatsPanel({ lines, name, changedSince, className }: { lines: readonly StatLine[]; name: string; changedSince: string | null; className?: string }) {
+/** The table open, under a heading of its own: one champion's column beside the abilities, and each column of Compare's band in the workspace (`changedTwin`: the other column's mark, whose room it keeps). */
+export function BaseStatsPanel({ lines, name, changedSince, changedTwin = null, label = "Base stats", className }: { lines: readonly StatLine[]; name: string; changedSince: string | null; changedTwin?: string | null; /** The section's name: Compare's band names each champion's. */ label?: string; className?: string }) {
   if (!lines.length) return null;
   return (
-    <section aria-label="Base stats" className={cn("space-y-1.5", className)} data-testid="lookup-stats" data-open="true">
+    <section aria-label={label} className={cn("space-y-1.5", className)} data-testid="lookup-stats" data-open="true">
       <h3 className="flex flex-wrap items-center gap-x-2 text-sm font-semibold text-fg">
         Base stats
         <InfoTip label="About these numbers" text={statsTip(lines)} testId="lookup-stats-tip" />
-        <Changed since={changedSince} />
+        <Changed since={changedSince} twin={changedTwin} />
       </h3>
       <StatsTable lines={lines} name={name} tip={null} />
     </section>
   );
 }
 
-/** The table in a fold: one champion's narrower page, and each column of Compare (`open`/`onToggle` keep the two together). */
-export function BaseStatsFold({ lines, name, changedSince, changedTwin = null, id, open, onToggle, className }: { lines: readonly StatLine[]; name: string; changedSince: string | null; /** Compare: the other column's "Changed since" patch, whose room this fold's summary keeps. */ changedTwin?: string | null; id: string; open?: boolean; onToggle?: (open: boolean) => void; className?: string }) {
+/**
+ * The table in a fold: one champion's narrower page, and each column of Compare (`open`/`onToggle`
+ * keep the two together). In the workspace (`onOpenPane`) Compare's row is a button that shows both
+ * tables in the rows' place (compare-detail.tsx), so opening it never grows the page.
+ */
+export function BaseStatsFold({ lines, name, changedSince, changedTwin = null, id, open, onToggle, onOpenPane, className }: { lines: readonly StatLine[]; name: string; changedSince: string | null; /** Compare: the other column's "Changed since" patch, whose room this fold's summary keeps. */ changedTwin?: string | null; id: string; open?: boolean; onToggle?: (open: boolean) => void; /** The workspace's Compare: the row shows both tables in the band instead of folding open. */ onOpenPane?: () => void; className?: string }) {
   // Compare: the other column's fold opened or closed, so this one follows (a native <details>, opened in place).
   React.useEffect(() => {
     const el = document.getElementById(id);
@@ -135,6 +140,17 @@ export function BaseStatsFold({ lines, name, changedSince, changedTwin = null, i
     el.open = open;
   }, [id, open]);
   if (!lines.length) return null;
+  if (onOpenPane)
+    return (
+      <div className={className} data-testid="lookup-stats" data-pane-row="">
+        <button type="button" onClick={onOpenPane} aria-expanded={false} className="flex min-h-11 w-full items-center justify-between gap-2 rounded-sm text-left hover:text-accent-strong focus-visible:outline-2 focus-visible:outline-accent pointer-fine:min-h-7" data-testid="lookup-stats-summary">
+          <span className="flex flex-wrap items-baseline gap-x-2 py-1 text-sm font-semibold text-fg">
+            Base stats <Changed since={changedSince} twin={changedTwin} />
+          </span>
+          <ChevronRight className="h-4 w-4 shrink-0 text-fg-subtle" aria-hidden />
+        </button>
+      </div>
+    );
   return (
     <Fold
       variant="row"
