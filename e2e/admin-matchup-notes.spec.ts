@@ -107,7 +107,10 @@ test("the queue ranks what to write first; a note is written with the abilities 
   await page.getByTestId("matchup-editor-publish").click();
   await expect(editor).toHaveCount(0);
   await expect(counts).toHaveAttribute("data-published", "3");
-  // On Champion Intel: the pair note first, then the opponent note on Darius.
+  // On Champion Intel: the pair note first, then the opponent note on Darius. Its board in the flow (a short window: the band
+  // above the board, the sources in the notes' fold, as e2e/champion-matchup.spec.ts reads it); on a desktop window in the
+  // one-screen workspace the band is the board's Matchup section, the sources under the points (e2e/champion-intel-workspace.spec.ts).
+  await page.setViewportSize({ width: 1440, height: 640 });
   await page.goto("/lookup?champion=Garen&champion2=Darius&lane=TOP");
   const notes = page.getByTestId("matchup-band").getByTestId("matchup-notes");
   await expect(notes.getByTestId("matchup-point").first()).toHaveAttribute("data-scope", "pair");

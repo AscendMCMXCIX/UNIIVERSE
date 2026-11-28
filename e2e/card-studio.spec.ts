@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "./test";
 import { discard, openStudioFromHeader as openStudio, previewFrame, section, showPreview } from "./studio";
+import { onRoster } from "./member-account";
 
 /*
   Card Studio (Release 17: four sections open in any order, a large live preview of every place a
@@ -281,7 +282,8 @@ test("a saved card shows on the profile, Team and Players, and cards stay aligne
 
   // Players: the row keeps the look, and from tablets up a faint strip of the art.
   await page.goto("/players");
-  const card = page.locator("main [data-testid='player-card-item']").filter({ has: page.locator(`a[href='/players/${id}']`) });
+  // The roster is paged on a desktop window: its pages turned until the row is drawn.
+  const card = await onRoster(page, page.locator("main [data-testid='player-card-item']").filter({ has: page.locator(`a[href='/players/${id}']`) }));
   await expect(card).toHaveAttribute("data-frame", "angular");
   await expect(card.getByTestId("card-tagline")).toHaveText("“Calm in the chaos”");
   await expect(card.getByTestId("card-name")).toHaveAttribute("data-name-style", "wide");

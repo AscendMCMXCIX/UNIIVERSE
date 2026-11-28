@@ -1185,21 +1185,34 @@ async function oneScreenFacts(page, area, which) {
 
 /**
  * A record's game keeps /leaderboards (PLAN S6c, UD.L3, 20 Nov 2026): the first record that opens a game
- * opens it over the board (a docked Peek on the desktop, the window on the phone) with "Open in Match
- * History" inside, the address /leaderboards?match= (one history entry), and Back closes it on
- * /leaderboards. No page load of its own: the game is read through Match History's actions (the
- * profile's checks). True or false and the address's shape only.
+ * opens it over the board (the window on the phone; on the desktop's 1440 × 900, the one-screen workspace
+ * since 28 Nov 2026, Match History's game window, elsewhere a docked Peek) with "Open in Match History"
+ * inside, the address /leaderboards?match= (one history entry), and Back closes it on /leaderboards. In
+ * the game window the game fits it with nothing inside scrolling (readFit, as Match History's). No page
+ * load of its own: the game is read through Match History's actions (the profile's checks). True or
+ * false, px and the address's shape only.
  */
 async function recordGameFacts(page, kind) {
   const opener = page.locator("[data-testid=record-open]").first();
   if (!(await opener.count())) return check("leaderboards", `${kind}: a record's game keeps /leaderboards`, "PASS", "not applicable: no record opens a game yet");
+  const workspace = await page.evaluate(() => !!document.querySelector("[data-workspace]"));
   const before = await page.evaluate(() => history.length);
   await opener.scrollIntoViewIfNeeded();
   await opener.click();
-  const opened = await page.waitForSelector("[data-testid=record-game-peek] [data-testid=record-game-history]", { timeout: 15_000 }).then(() => true, () => false);
+  const where = workspace ? "dialog[open][data-testid=match-detail]" : "[data-testid=record-game-peek]";
+  const opened = await page.waitForSelector(`${where} [data-testid=record-game-history]`, { timeout: 15_000 }).then(() => true, () => false);
   const open = await page.evaluate((n) => ({ path: location.pathname, match: new URLSearchParams(location.search).has("match"), pushed: history.length - n }), before);
+  if (workspace) {
+    // The workspace's game window (docs/RESPONSIVE.md, "Leaderboards"): its size, and the game fitting it once its timeline has come.
+    const size = opened ? await page.locator(where).evaluate((d) => ({ size: d.dataset.size, width: d.dataset.width, peek: !!document.querySelector("aside[data-testid=record-game-peek]") })) : null;
+    pass("leaderboards", `${kind}: in the workspace a record's game opens in the game window, not a docked panel`, opened && size?.size === "workspace" && size?.width === "game" && !size.peek, size);
+    if (opened) {
+      await page.waitForFunction(() => document.querySelector("dialog[open] [data-testid=match-breakdown]")?.getAttribute("data-timeline") !== "loading", null, { timeout: 20_000 }).catch(() => undefined);
+      for (const v of fitVerdicts({ kind: `${kind}: a record's game`, at: await page.evaluate(readFit) })) check("leaderboards", v.name, v.status, v.detail);
+    }
+  }
   await page.goBack();
-  const closed = await page.waitForFunction(() => !new URLSearchParams(location.search).has("match") && !document.querySelector("aside[data-testid=record-game-peek], dialog[open][data-testid=record-game-peek]"), null, { timeout: 10_000 }).then(() => true, () => false);
+  const closed = await page.waitForFunction(() => !new URLSearchParams(location.search).has("match") && !document.querySelector("aside[data-testid=record-game-peek], dialog[open][data-testid=record-game-peek], dialog[open][data-testid=match-detail]"), null, { timeout: 10_000 }).then(() => true, () => false);
   const after = await page.evaluate(() => ({ path: location.pathname, match: new URLSearchParams(location.search).has("match") }));
   pass("leaderboards", `${kind}: a record's game keeps /leaderboards`, opened && open.path === "/leaderboards" && open.match && open.pushed === 1 && closed && after.path === "/leaderboards" && !after.match, { opened, open, closed, after });
 }
@@ -1336,7 +1349,8 @@ async function resourcesFacts(page, kind) {
  * (docs/LIVE_VALIDATION.md, "What it checks"; docs/CHAMPION_INTEL.md): an ordinary champion on the
  * desktop, read at the check's 1440 × 900 and again with the window made 1920 × 1080 (as the wide
  * checks do), then put back; then, in the page and with no request, 20 typed in the haste field and
- * the Q's row opened, and the window of every champion opened from the champion's name, read,
+ * the Q's row opened (on a desktop window in the pane beside the rows), and the window of every
+ * champion opened from the champion's name (on a desktop window a page of portraits at a time), read,
  * searched for "ahr" and closed with Escape; then Compare with Jinx (the page builds her on the
  * server), read at 1440 × 900 on the aligned board, swapped (one request), read, and the first
  * column's ✕ pressed (one request), which leaves the first champion alone; each read with the
@@ -1366,10 +1380,15 @@ function healthPatchNow() {
   }
 }
 
+/** Champion Intel's streamed builds in the page (attached, shown or not: a desktop window's board shows one section at a time). */
+const BUILDS_ARRIVED = { state: "attached", timeout: 20_000 };
+
 async function championLookupFacts(page, kind) {
   await page.getByTestId("lookup-view").and(page.locator("[data-ready=true]")).waitFor({ timeout: 20_000 });
-  // The builds arrive after the abilities (streamed): waited for, never a failure of their own here.
-  await softWait(page.locator('[data-panel="1"] [data-testid="lookup-builds-view"]'), { timeout: 20_000 });
+  // The builds arrive after the abilities (streamed): waited for, never a failure of their own here. In the page, not shown: on a
+  // desktop window they are the board's Builds and runes section, hidden under Abilities (docs/CHAMPION_INTEL.md, "One screen on
+  // a desktop"), and these facts read their attributes and text only. Waited for as shown, the wait ran its whole 20s there.
+  await softWait(page.locator('[data-panel="1"] [data-testid="lookup-builds-view"]'), BUILDS_ARRIVED);
   const at = await page.evaluate(readChampionLookup);
   await page.setViewportSize({ width: 1920, height: 1080 });
   await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
@@ -1403,8 +1422,18 @@ async function championLookupFacts(page, kind) {
     await page.getByTestId("lookup-picker-search").fill("jinx");
     await page.locator('[data-testid="lookup-picker-grid"] button[data-champion="Jinx"]').click({ timeout: 10_000 });
     await page.locator('[data-panel="2"][data-champion="Jinx"]:not([aria-busy])').waitFor({ timeout: 20_000 });
-    await softWait(page.locator('[data-panel="2"] [data-testid="lookup-builds-view"]'), { timeout: 20_000 });
+    await softWait(page.locator('[data-panel="2"] [data-testid="lookup-builds-view"]'), BUILDS_ARRIVED);
     dual = await page.evaluate(readChampionLookup);
+    // On a desktop window the builds are their own section, hidden while Abilities shows (their boxes 0 × 0, which read as level):
+    // shown for the read of their level (no request: the address only), then Abilities again for the steps after.
+    const buildsSection = page.locator('[data-testid="lookup-section"][data-target="builds"]');
+    if (await buildsSection.isVisible().catch(() => false)) {
+      await buildsSection.click({ timeout: 5_000 });
+      await softWait(page.locator('main [data-testid="lookup-builds"]').first(), { timeout: 5_000 });
+      dual = { ...dual, buildsLevel: (await page.evaluate(readChampionLookup)).buildsLevel };
+      await page.locator('[data-testid="lookup-section"][data-target="abilities"]').click({ timeout: 5_000 });
+      await softWait(page.locator('[data-panel="1"] [data-testid="lookup-ability"]').first(), { timeout: 5_000 });
+    }
     step = "swap";
     await page.getByTestId("lookup-swap").click({ timeout: 5_000 });
     await page.locator('[data-panel="1"][data-champion="Jinx"]').waitFor({ timeout: 20_000 });
@@ -1454,6 +1483,9 @@ async function buildsChampionFacts(page, log, kind) {
   hideTerms(probe.map((p) => p.champion));
   if (!(await visit(page, log, kind, "builds", probePath(probe), { fullPage: false, shownPath: "/lookup?champion=<builds champion>" }))) return;
   await softWait(page.getByTestId("lookup-view").and(page.locator("[data-ready=true]")), { timeout: 20_000 });
+  // On a desktop window the builds are the board's Builds and runes section (docs/CHAMPION_INTEL.md, "One screen on a desktop"): shown first, no request.
+  const buildsSection = page.locator('[data-testid="lookup-section"][data-target="builds"]');
+  if (await buildsSection.isVisible().catch(() => false)) await buildsSection.click({ timeout: 5_000 }).catch(() => {});
   for (let n = 1; n <= probe.length; n++) await softWait(page.locator(`[data-panel="${n}"] [data-testid="lookup-builds-view"]`), { timeout: 20_000 });
   // Their names as the page writes them (an id is not always the name): hidden too.
   hideTerms(await page.locator('[data-testid="lookup-name"]').allTextContents().catch(() => []));

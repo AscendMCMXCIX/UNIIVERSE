@@ -171,8 +171,13 @@ const GROUPS: Group[] = [
     name: "Champion Intel",
     // At haste 0: a narrow row at a haste above 0 keeps only the line at that haste (the base moves into the opened row), so the base is compared where both show it.
     path: () => "/lookup?champion=Darius",
-    open: async (page) => {
+    open: async (page, isPhone) => {
       await expect(page.getByTestId("lookup-ability").first()).toBeVisible({ timeout: 15_000 });
+      // The board hydrated, and on a desktop window the workspace has its section: until then the server's rows are replaced
+      // by the workspace's, and a style read from a row replaced under it comes back empty (CI on PR #356, 28 Nov 2026).
+      const view = page.locator("[data-testid=lookup-view][data-ready=true]");
+      await expect(view).toBeVisible({ timeout: 15_000 });
+      if (!isPhone) await expect(view).toHaveAttribute("data-section", /.+/);
     },
     parts: [
       { name: "Champion Intel: the champion's name", selector: "[data-testid=lookup-name]" },
@@ -235,6 +240,19 @@ test("the components S5–S9 created look the same on a phone and on a desktop",
   expect(problems).toEqual([]);
 });
 
+/**
+ * Opens an Admin page and waits until what a check measures is drawn. page.goto returns at the load
+ * event, and the page streams in under Admin's loading skeleton (src/app/(admin)/loading.tsx): React
+ * reveals a streamed boundary no sooner than 300ms after its fallback was painted (its server renderer
+ * batches reveals), so at the load event the page can still be held hidden at the end of the body, the
+ * frame holding the pending boundary's <template> and the skeleton, and no part of the page has a box
+ * (CI, 28 Nov 2026: Settings' page walk found no element with a width and read null).
+ */
+async function openDrawn(page: Page, path: string, drawn: string) {
+  await page.goto(path);
+  await expect(page.locator(drawn).first()).toBeVisible();
+}
+
 /*
   Admin's pages drawn one way (the design review of 20 Nov, G4): each check is a measured geometry
   or a computed style a regression would change. Desktop 1440 × 900 and a phone, 375 × 667.
@@ -267,7 +285,7 @@ test("Admin's pages: one header rhythm, one panel depth, one fold, aligned toolb
   // Nov 2026 every page narrower than its column is centred in it (the owner's review: no page against
   // the sidebar with the spare room on its right), so Settings is centred in the Admin column, which
   // is itself centred beside the sidebar, and its title is never left of the Dashboard's.
-  await dp.goto("/admin/settings");
+  await openDrawn(dp, "/admin/settings", "[data-testid=settings-workspace]");
   const settings = await dp.evaluate(() => {
     const column = document.querySelector("main#content > [data-testid=page-frame]")!.firstElementChild!;
     let page = column.firstElementChild;
@@ -294,14 +312,14 @@ test("Admin's pages: one header rhythm, one panel depth, one fold, aligned toolb
   for (const id of ["privacy-procedure", "privacy-backups"]) check((await dp.getByTestId(id).getAttribute("data-fold")) === "row", `${id} is a box inside its panel`);
 
   // G4-6: the audit's date fields have the From and To labels beside them on a desktop.
-  await dp.goto("/admin/audit");
+  await openDrawn(dp, "/admin/audit", "#audit-from");
   for (const id of ["audit-from", "audit-to"]) {
     const m = await dp.evaluate((i) => { const l = document.querySelector(`label[for=${i}]`)!.getBoundingClientRect(); const f = document.getElementById(i)!.getBoundingClientRect(); return { lw: l.width, lr: l.right, fx: f.x }; }, id);
     check(m.lw > 8 && m.lr <= m.fx, `${id}: its label is not shown beside it`);
   }
 
   // G4-9, G4-14: Branding's sections and image cards share Public team page's radius and depth; the three drop zones start on one line.
-  await dp.goto("/admin/branding");
+  await openDrawn(dp, "/admin/branding", "[data-testid=branding-panel]");
   const brand = await dp.evaluate(() => ({
     looks: ["#brand-name", "[data-testid=brand-backdrop-setting]", "#brand-colours", "[data-testid=brand-logo]", "[data-testid=brand-public]"].map((s) => { const cs = getComputedStyle(document.querySelector(s)!); return `${cs.borderTopLeftRadius} ${cs.boxShadow !== "none"}`; }),
     zones: ["logo", "background", "appBackground"].map((k) => Math.round(document.querySelector(`[data-testid=brand-${k}] .border-dashed`)!.getBoundingClientRect().top)),
@@ -309,7 +327,7 @@ test("Admin's pages: one header rhythm, one panel depth, one fold, aligned toolb
   check(new Set(brand.looks).size === 1 && brand.looks[0]!.endsWith("true"), `Branding's sections drawn ${[...new Set(brand.looks)].join(" / ")}`);
   check(new Set(brand.zones).size === 1, `the drop zones start at ${brand.zones.join(", ")}`);
   // G4-13: on a phone no wrapped line of the section index starts with a dot.
-  await pp.goto("/admin/branding");
+  await openDrawn(pp, "/admin/branding", "[data-testid=branding-index]");
   const dots = await pp.getByTestId("branding-index").evaluate((nav) => {
     const ul = nav.querySelector("ul")!;
     const left = ul.getBoundingClientRect().left;
@@ -320,7 +338,7 @@ test("Admin's pages: one header rhythm, one panel depth, one fold, aligned toolb
   // G4-15: Rotate and Reset in the segments' type, and on one line together on a phone.
   await dp.goto("/admin/previews");
   check((await dp.getByTestId("preview-rotate").evaluate((b) => getComputedStyle(b).fontSize)) === "14px", "Rotate's text is not 14px");
-  await pp.goto("/admin/previews");
+  await openDrawn(pp, "/admin/previews", "[data-testid=preview-actions]");
   const tops = await pp.getByTestId("preview-actions").evaluate((s) => [...s.querySelectorAll("button")].map((b) => Math.round(b.getBoundingClientRect().top)));
   check(new Set(tops).size === 1, `Rotate and Reset split across lines (${tops.join(", ")})`);
   // …and on a 320px phone at 200% text they stack rather than push the page sideways.
@@ -331,14 +349,12 @@ test("Admin's pages: one header rhythm, one panel depth, one fold, aligned toolb
   await pp.setViewportSize({ width: 375, height: 667 });
 
   // G4-16: Add resource is the page-level action's size, as Add account is.
-  await dp.goto("/admin/resources");
-  // Streamed: measured once shown (a box read from the hidden template is null).
-  await expect(dp.getByTestId("resource-add")).toBeVisible();
+  await openDrawn(dp, "/admin/resources", "[data-testid=resource-add]");
   const add = (await dp.getByTestId("resource-add").boundingBox())!.height;
   check(add >= 35, `Add resource is ${add}px tall`);
 
   // G4-20: the base access levels' tiles in the groups' three columns.
-  await dp.goto("/admin/people/access");
+  await openDrawn(dp, "/admin/people/access", "[data-testid=preset-card]");
   const levels = await dp.getByTestId("preset-card").evaluateAll((cards) => cards.slice(0, 3).map((c) => Math.round(c.getBoundingClientRect().top)));
   check(levels.length === 3 && new Set(levels).size === 1, `the first three access levels on ${new Set(levels).size} rows`);
 

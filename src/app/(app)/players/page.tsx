@@ -10,6 +10,8 @@ import { listAccountsForPlayers } from "@/server/accounts/repository";
 import { avatarUrlsByPlayer } from "@/server/repositories/profile";
 import { rankView } from "@/server/players/overview";
 import { PlayersDirectory } from "@/components/players/players-directory";
+import { rowsPerPageCap } from "@/server/demo/test-hooks";
+import { cookies } from "next/headers";
 import { and, eq, isNotNull } from "drizzle-orm";
 import { users } from "@/server/db/schema";
 import { byDisplayName } from "@/domain/display-name";
@@ -17,6 +19,8 @@ import { loadSocialLinks } from "@/server/repositories/profile";
 import { visibleSocialLinks } from "@/domain/social-links";
 import { teamFreshness } from "@/server/ops/freshness";
 import { FreshnessWatcher } from "@/components/ui/freshness-watcher";
+import { WS_COLUMN } from "@/components/ui/workspace-classes";
+import { cn } from "@/lib/cn";
 
 export const dynamic = "force-dynamic";
 
@@ -50,7 +54,8 @@ export default async function PlayersPage({ searchParams }: { searchParams: Prom
 
   return (
     // Team's one width (SECTION_HUBS), centred as every page is, so its tabs line up with each of its sections at every window size.
-    <div className="mx-auto max-w-[var(--content-wide)]">
+    // In the one-screen workspace a flex column the roster's section fills (WS_COLUMN).
+    <div className={cn("mx-auto max-w-[var(--content-wide)]", WS_COLUMN)}>
       <FreshnessWatcher scope={{ kind: "team" }} version={version} />
       {/* The header is the directory's own, so the count can be its scope line (read out as it changes). */}
       <PlayersDirectory
@@ -58,6 +63,7 @@ export default async function PlayersPage({ searchParams }: { searchParams: Prom
         // A member's own profile is not listed (above): the header offers it.
         myProfile={!!session.playerId && !admin}
         championsById={championsById}
+        cap={rowsPerPageCap(await cookies())}
         // The record as the rows show it: a profile's notes are nobody else's to receive.
         entries={visible.map((p) => ({ player: { ...p, notes: "" }, lineupRole: lineupRoleOf(p.id), isYou: session.playerId === p.id, riot: riot[p.id] ?? null, avatarUrl: avatars[p.id] ?? null, ...rankFor(p.id), riotIds: accounts.filter((a) => a.playerId === p.id).map((a) => a.riotId), social: visibleSocialLinks(social.get(p.id)) }))}
       />

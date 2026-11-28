@@ -113,6 +113,12 @@ export function RoleRows({ role, className }: { role: MultikillRole; className?:
   );
 }
 
+/** A short desktop window (a fine pointer, from 80rem wide, under 46rem tall) and a body of 36rem or more: the notes side by side. */
+const NOTES_SHORT = "[@media(pointer:fine)_and_(min-width:80rem)_and_(max-height:46rem)]:@min-[36rem]/bd:grid [@media(pointer:fine)_and_(min-width:80rem)_and_(max-height:46rem)]:@min-[36rem]/bd:grid-cols-2 [@media(pointer:fine)_and_(min-width:80rem)_and_(max-height:46rem)]:@min-[36rem]/bd:gap-x-6";
+/** The same window: the body's parts and the notes' rule a step closer (8px), so the breakdown keeps its room to spare. */
+const BODY_SHORT = "[@media(pointer:fine)_and_(min-width:80rem)_and_(max-height:46rem)]:gap-2 [@media(pointer:fine)_and_(min-width:80rem)_and_(max-height:46rem)]:[&>div:last-child]:pt-2";
+const NOTE_BESIDE = "[@media(pointer:fine)_and_(min-width:80rem)_and_(max-height:46rem)]:@min-[36rem]/bd:col-start-2 [@media(pointer:fine)_and_(min-width:80rem)_and_(max-height:46rem)]:@min-[36rem]/bd:row-span-2 [@media(pointer:fine)_and_(min-width:80rem)_and_(max-height:46rem)]:@min-[36rem]/bd:row-start-1";
+
 function Section({ title, children, className, testId }: { title: string; children: ReactNode; className?: string; testId?: string }) {
   return (
     <section className={cn("min-w-0", className)} data-testid={testId}>
@@ -174,7 +180,7 @@ function Arithmetic({ breakdown, source }: { breakdown: MultikillBreakdown; sour
 export function MultikillBreakdownBody({ breakdown, board, champions }: { breakdown: MultikillBreakdown; board: Pick<MultikillsView, "source" | "sourceText" | "ruleText">; champions: Readonly<Record<string, PortraitChampion>> }) {
   const champ = (id: string): PortraitChampion => champions[id] ?? { id, name: id, portraitUrl: "" };
   return (
-    <div className="@container/bd flex min-w-0 flex-col gap-3" data-testid="multikill-breakdown-body" data-source={board.source}>
+    <div className={cn("@container/bd flex min-w-0 flex-col gap-3", BODY_SHORT)} data-testid="multikill-breakdown-body" data-source={board.source}>
       <Summary breakdown={breakdown} />
       <div className="grid min-w-0 grid-cols-1 gap-x-6 gap-y-3 @min-[36rem]/bd:grid-cols-2">
         <div className="flex min-w-0 flex-col gap-3">
@@ -202,7 +208,10 @@ export function MultikillBreakdownBody({ breakdown, board, champions }: { breakd
         </div>
         <Arithmetic breakdown={breakdown} source={board.source} />
       </div>
-      <div className="flex min-w-0 flex-col gap-2 border-t border-border/70 pt-3 text-xs text-fg-muted">
+      {/* In a short desktop window (under 46rem tall: the one-screen workspace's short form, docs/RESPONSIVE.md, "Leaderboards"),
+          on a wide body, the notes in two columns (what it is compared with and its limits beside why placements differ), so the
+          whole breakdown fits the window without a scroll of its own (it scrolled 34px at 1366 × 657). */}
+      <div className={cn("flex min-w-0 flex-col gap-2 border-t border-border/70 pt-3 text-xs text-fg-muted", NOTES_SHORT)}>
         <Section title="Compared with" testId="breakdown-comparison">
           <p>{board.sourceText}</p>
           {breakdown.comparison.length ? (
@@ -225,7 +234,7 @@ export function MultikillBreakdownBody({ breakdown, board, champions }: { breakd
             {board.ruleText} Luck still matters: by chance alone a score like this moves about <span className="tabular-nums text-fg">{breakdown.chance}</span>. All supported Summoner&apos;s Rift queues are compared together, per game.
           </p>
         </Section>
-        <Section title="Why placements differ" testId="breakdown-example">
+        <Section title="Why placements differ" testId="breakdown-example" className={NOTE_BESIDE}>
           <p>
             Player A earns 80 points where 60 are typical: 100 × (80 + 40) ÷ (60 + 40) = 120. Player B earns 160 where 150 are typical: 100 × (160 + 40) ÷ (150 + 40) = 105. A places higher with fewer points: what counts is how far each is above {board.source === "team" ? "the team's typical results" : "typical for their champions and roles"}.
           </p>

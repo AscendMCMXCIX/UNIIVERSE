@@ -82,6 +82,10 @@ export function readMatchup(words) {
     verdictWord,
     identity: /#[A-Za-z0-9]{2,5}\b|\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b|[A-Za-z0-9_-]{60,}/.test(own),
     bandBottom: band ? Math.round(band.getBoundingClientRect().bottom) : null,
+    // On a desktop window the one-screen workspace (docs/CHAMPION_INTEL.md, "One screen on a desktop"): the band is the board's Matchup section, the rows another section's.
+    workspace: !!document.querySelector("[data-workspace]"),
+    bandInBoard: !!band?.closest('[data-testid="lookup-board"]'),
+    scrollHeight: document.documentElement.scrollHeight,
     lastBottom: Number.isFinite(lowest) ? Math.round(lowest) : null,
     scrollers: [...document.querySelectorAll("main *")].filter(scrolls).length,
   };
@@ -100,7 +104,7 @@ export function matchupVerdicts({ at, swapped, stopped, healthPatch, mayStats = 
   const out = [];
   const fact = (name, ok, detail) => out.push({ name, status: ok ? "PASS" : "FAIL", detail: detail ?? null });
   const want = ["Reviewed notes", ...(mayStats ? ["In the team's matches"] : []), "From Riot's data"];
-  fact("Compare with a lane shows Matchup Intel's band above the board, its blocks named in words (Reviewed notes, In the team's matches for an account that may see teammates' statistics, From Riot's data)", at.band && at.bandLane === "MID" && want.every((h) => at.headings.includes(h)) && at.headings.length === want.length, { band: at.band, lane: at.bandLane, headings: at.headings });
+  fact("Compare with a lane shows Matchup Intel's band (above the board; on a desktop window the board's Matchup section), its blocks named in words (Reviewed notes, In the team's matches for an account that may see teammates' statistics, From Riot's data)", at.band && at.bandLane === "MID" && want.every((h) => at.headings.includes(h)) && at.headings.length === want.length, { band: at.band, lane: at.bandLane, headings: at.headings });
   fact("the lane control shows Mid pressed and the address carries lane=MID; the columns say which side is played and which is against", at.lanePressed === "MID" && /[?&]lane=MID(&|$)/.test(at.url) && at.sides[0] === "Playing" && at.sides[1] === "Against", { pressed: at.lanePressed, url: at.url, sides: at.sides });
   const kitOk = (r) =>
     r.kit.length >= 1 &&
@@ -131,7 +135,10 @@ export function matchupVerdicts({ at, swapped, stopped, healthPatch, mayStats = 
   fact("Reviewed notes: none, or each shown note labelled with its review patch (not re-checked when two or three patches old), a hidden note saying why", notesOk, { state: n?.state ?? null, shown: n?.shown.length ?? null, hidden: n?.hidden.length ?? null, meta: n?.meta ?? null });
   fact("no instruction or verdict words in the band (the notes' refused words: you, should, counter, favoured, faster, wins…)", at.verdictWords === false && (!swapped || swapped.verdictWords === false), { word: at.verdictWord ?? swapped?.verdictWord ?? null, read: at.verdictWords !== null });
   fact("no player named in the band: no Riot ID or account id", !at.identity && !(swapped?.identity ?? false), null);
-  fact("one screen at 1440 × 900: the band and both champions' five abilities on it, nothing scrolling inside", at.size === "1440x900" && at.bandBottom !== null && at.lastBottom !== null && at.lastBottom <= at.innerHeight && at.scrollers === 0, { bandBottom: at.bandBottom, lastBottom: at.lastBottom, innerHeight: at.innerHeight, scrollers: at.scrollers });
+  if (at.workspace)
+    // The workspace: the band is the board's Matchup section and the page is the window (the abilities are a section of their own).
+    fact("one screen at 1440 × 900: the band is the board's Matchup section, the page does not scroll, nothing scrolling inside", at.size === "1440x900" && at.bandInBoard === true && at.bandBottom !== null && at.bandBottom <= at.innerHeight && (at.scrollHeight ?? Infinity) <= at.innerHeight && at.scrollers === 0, { bandBottom: at.bandBottom, scrollHeight: at.scrollHeight, innerHeight: at.innerHeight, scrollers: at.scrollers });
+  else fact("one screen at 1440 × 900: the band and both champions' five abilities on it, nothing scrolling inside", at.size === "1440x900" && at.bandBottom !== null && at.lastBottom !== null && at.lastBottom <= at.innerHeight && at.scrollers === 0, { bandBottom: at.bandBottom, lastBottom: at.lastBottom, innerHeight: at.innerHeight, scrollers: at.scrollers });
   if (stopped) fact("Swap finished (a step that did not is named)", false, { stopped });
   else if (swapped) {
     const flipped = swapped.kit.every((l) => {

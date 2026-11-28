@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { FIT_GUARD_REM, fitCount, fitGuardPx, fitLimit, measureFit, rowBudgetEdge } from "./fit-rows";
+import { FIT_GUARD_REM, belowExtent, fitCount, fitGuardPx, fitLimit, measureFit, rowBudgetEdge } from "./fit-rows";
 
 /*
   The fitted list's count (fit-rows.tsx, Release 19): as many rows as end at or above the limit the
@@ -157,5 +157,56 @@ describe("rowBudgetEdge", () => {
   it("ends a card inside an open window at that window's foot less its border (the page's padding is not the window's)", () => {
     // The workspace window: 1rem from the window's foot (689 − 16 = 673), its 1px border; the card inside it has none.
     expect(rowBudgetEdge(card({ dialogBottom: 673, cardBorder: 0 }))).toBe(672);
+  });
+
+  it("ends a card inside a fixed frame ([data-ws-frame]: the docked Peek's fitted body) at that frame's foot less its border and padding", () => {
+    const frame = { getBoundingClientRect: () => ({ bottom: 689 }) };
+    const el = { closest: (selector: string) => (selector === "[data-ws-frame]" ? frame : null) };
+    vi.stubGlobal("window", { innerHeight: 689, scrollY: 0 });
+    vi.stubGlobal("getComputedStyle", (x: unknown) => (x === frame ? { borderBottomWidth: "0px", paddingBottom: "12px" } : x === el ? { borderBottomWidth: "1px" } : { paddingBottom: "28px" }));
+    vi.stubGlobal("document", { getElementById: () => ({ id: "content" }), documentElement: {} });
+    // The panel reaches the window's foot (689); its body's 12px padding and the card's 1px border come off, not the page's 28px.
+    expect(rowBudgetEdge(el as unknown as HTMLElement)).toBe(689 - 12 - 1);
+  });
+});
+
+describe("fitLimit: a column stretched to the window's end", () => {
+  afterEach(() => vi.unstubAllGlobals());
+  it("keeps the guard band where the column beside ends at the window's end, give or take half a pixel (the one-screen workspace's pools)", () => {
+    // 950 − 31 = 919 is the window's end; the pools stretched to it (919.3 after rounding) do not run past it.
+    page({ height: 950, pad: 31, root: 16, sibling: { bottom: 919.3, height: 500 } });
+    expect(fitLimit(POOLS)).toBe(919 - 16);
+    page({ height: 950, pad: 31, root: 16, sibling: { bottom: 960, height: 500 } });
+    expect(fitLimit(POOLS)).toBe(960);
+  });
+
+  it("ignores the column beside inside the one-screen workspace, where the page never scrolls and the column grows with the list", () => {
+    const html = { root: true };
+    const content = { id: "content" };
+    vi.stubGlobal("window", { innerHeight: 950, scrollY: 0 });
+    vi.stubGlobal("getComputedStyle", (el: unknown) => (el === html ? { fontSize: "16px" } : el === content ? { paddingBottom: "31px" } : {}));
+    const pools = { getBoundingClientRect: () => ({ top: 480, bottom: 991, height: 511 }), closest: (s: string) => (s === "[data-workspace]" ? {} : null) };
+    vi.stubGlobal("document", { documentElement: html, getElementById: (id: string) => (id === "content" ? content : null), querySelector: () => pools });
+    expect(fitLimit(POOLS)).toBe(919 - 16);
+  });
+});
+
+describe("belowExtent: the room the bands after a list take (useRowBudget's `below` and `belowSlack`)", () => {
+  it("is the list's end to the last band's end, 0 with no band, never below 0", () => {
+    expect(belowExtent(300, [340, 520])).toBe(220);
+    expect(belowExtent(300, [])).toBe(0);
+    expect(belowExtent(300, [280])).toBe(0);
+  });
+
+  it("leaves a stretched card's free room to its rows: the shorter of two boards in a row counts its own content only", () => {
+    // Leaderboards at 1366 × 657 (the 28 Nov 2026 review): the multikills' rows end at 268, its legend at 297, its footer at the
+    // card's foot from 325 (the taller board's height), the achievements' row ends at 612. The 28px between the legend and the
+    // footer is the board's own spare room: without the slack it counted as taken, and the board showed a row fewer.
+    expect(belowExtent(268, [297, 612])).toBe(344);
+    expect(belowExtent(268, [297, 612], 28)).toBe(316);
+    // No slack, or a negative one, changes nothing (the default is byte-identical).
+    expect(belowExtent(268, [297, 612], 0)).toBe(344);
+    expect(belowExtent(268, [297, 612], -5)).toBe(344);
+    expect(belowExtent(268, [297], 40)).toBe(0);
   });
 });

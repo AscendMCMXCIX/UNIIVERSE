@@ -28,6 +28,10 @@ export interface MatchupRead {
   verdictWord: string | null;
   identity: boolean;
   bandBottom: number | null;
+  /** The one-screen workspace holds (a desktop window): the band is the board's Matchup section. Absent in older reads. */
+  workspace?: boolean;
+  bandInBoard?: boolean;
+  scrollHeight?: number;
   lastBottom: number | null;
   scrollers: number;
 }

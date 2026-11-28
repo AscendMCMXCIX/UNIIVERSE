@@ -1,5 +1,5 @@
 import { devices, expect, test, type Browser, type BrowserContext, type Locator, type Page } from "./test";
-import { memberContext } from "./member-account";
+import { memberContext, rosterEntry } from "./member-account";
 import { previewFrame } from "./studio";
 
 /*
@@ -202,7 +202,7 @@ test("someone else's card has no Socials section: links are only ever your own",
   test.skip(info.project.name !== "desktop", "runs once");
   // The local owner (open mode) manages players and may customise any card; the links stay theirs.
   await page.goto("/players");
-  await page.locator("main a[data-testid='player-card'][data-player-name='Demo Top']").click();
+  await (await rosterEntry(page, "Demo Top")).click();
   await page.waitForURL(/\/players\/[0-9a-f-]+$/);
   const button = page.getByTestId("profile-header").getByTestId("customise-card");
   await expect(button).toBeVisible();

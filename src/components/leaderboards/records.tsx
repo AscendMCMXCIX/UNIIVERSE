@@ -2,7 +2,7 @@ import { Fragment, type ReactNode } from "react";
 import { ChevronRight, Flame, Sparkles, TrendingUp, Trophy } from "lucide-react";
 import { ChampionPortrait, type PortraitChampion } from "@/components/champion-portrait";
 import { CardName, cardColourVars } from "@/components/players/card-look";
-import { BOARD_PANEL, DataGroup, DataHead, DataList, DataRow, FigureCell, MemberCell, Place, ROW_PAD_X, ROW_STATES, RowLink, tieRuns, type TiePosition } from "@/components/ui/data-list";
+import { BOARD_PANEL, DataHead, DataList, DataRow, FigureCell, MemberCell, Place, ROW_PAD_X, ROW_STATES, RowLink, tieRuns, type TiePosition } from "@/components/ui/data-list";
 import { BreakdownPopover } from "@/components/ui/breakdown-popover";
 import { EmptyState } from "@/components/ui/empty-state";
 import { InfoTip } from "@/components/ui/info-tip";
@@ -20,6 +20,9 @@ import { RECORD_YOURS, RECORD_YOURS_VALUE } from "./record-yours";
 import { SECTIONS } from "./sections";
 import { PeekRowLink } from "./leaderboards-peek";
 import { RecordGameLink } from "./record-game";
+import { FOOT_NEXT, PagedRanking } from "./paged-ranking";
+
+const PLAYER_WORDS = { one: "player", many: "players" };
 
 /*
   THE SEASON'S RECORDS AND ACHIEVEMENTS (docs/TEAM_LEADERBOARDS.md), the Leaderboards page's
@@ -90,7 +93,7 @@ const BOOK_COLS = "[--dl-cols:3rem_minmax(5rem,1fr)_auto_1rem] @max-[16rem]/list
  */
 export function SeasonRecords({ records, player, champ, viewer, className }: { records: RecordsView; player: (id: string) => BoardPlayer; champ: (id: string | null) => PortraitChampion | null; /** The viewer's player, when they are on the board. */ viewer: string | null; className?: string }) {
   return (
-    <section id={SECTIONS.records} aria-labelledby="season-records-title" className={cn("flex min-w-0 flex-col", className)} data-testid="records">
+    <section id={SECTIONS.records} aria-labelledby="season-records-title" className={cn("flex min-w-0 flex-col", className)} data-testid="records" data-ws-after="">
       <div className={cn(BOARD_PANEL, "flex flex-auto flex-col")} data-testid="records-book">
         <BoardTitle
           id="season-records-title"
@@ -350,9 +353,28 @@ const MK_HEADS = (
 );
 
 /** The season's multikill table; `className` places it on the page. */
-export function Multikills({ records, player, champions, className }: { records: RecordsView; player: (id: string) => BoardPlayer; /** The champions the breakdowns name, by id. */ champions: Readonly<Record<string, PortraitChampion>>; className?: string }) {
+export function Multikills({ records, player, champions, className, cap }: { records: RecordsView; player: (id: string) => BoardPlayer; /** The champions the breakdowns name, by id. */ champions: Readonly<Record<string, PortraitChampion>>; className?: string; /** A browser test's cap on the workspace's rows a page (rowsPerPageCap). */ cap?: number | null }) {
   const board = records.multikills;
   const ties = tieRuns(board.rows.map((r) => r.place));
+  // How to read a score, always in view, right under the table: its three parts each whole. On the table (from 26rem) one
+  // line, each part's words together and the parts wrapping as wholes; on a phone's board, where the three do not fit one
+  // line, three columns spread across the row (the first at its start, the last at its end), each score over its meaning
+  // ("Below 100" over "below typical"), rather than two parts on a line and the third alone under them (the owner's review
+  // of 25 Nov 2026). The games counted take their own line there.
+  const legend = (
+    <p className={cn(FOOT_NEXT, "grid min-w-0 grid-cols-[repeat(3,auto)] items-start justify-between gap-x-3 gap-y-1 py-1.5 text-xs text-fg-muted @min-[26rem]/list:flex @min-[26rem]/list:flex-wrap @min-[26rem]/list:items-baseline @min-[26rem]/list:justify-start @min-[26rem]/list:gap-y-0.5", ROW_PAD_X)} data-testid="multikill-score-legend" data-ws-legend="" data-counting-rule={board.rule} data-counting-shown={board.ruleShown}>
+      {LEGEND.map(([score, meaning]) => (
+        <span key={score} className="flex min-w-0 flex-col @min-[26rem]/list:block @min-[26rem]/list:whitespace-nowrap" data-testid="multikill-legend-part">
+          <span className="font-medium text-fg">{score}</span> {meaning}
+        </span>
+      ))}
+      {records.multikillShort ? (
+        <span className="col-span-full justify-self-end text-fg-subtle @min-[26rem]/list:ml-auto @min-[26rem]/list:@max-[35rem]/list:hidden" data-testid="multikill-short">
+          {records.multikillShort}
+        </span>
+      ) : null}
+    </p>
+  );
   return (
     <section id={SECTIONS.multikills} aria-labelledby="multikills-title" className={cn("flex min-w-0 flex-col", className)} style={fillRows(board.rows.length)} data-testid="multikills">
       <DataList
@@ -390,28 +412,23 @@ export function Multikills({ records, player, champions, className }: { records:
         {board.rows.length === 0 ? <EmptyState variant="row" testId="multikills-empty" title={`No active player has ${board.rankedFrom} games with multikill counts this season yet.`} /> : null}
         {board.rows.length ? (
           // A shorter table's rows share its spare room, up to 3.5rem each on average; the legend stays right under the last, the rest goes below it (board-fill.ts).
-          <DataGroup label="Multikill score ranking" testId="multikill-rows" className={FILL_LIST}>
-            {board.rows.map((r, i) => (
-              <MultikillRowItem key={r.playerId} r={r} p={player(r.playerId)} tie={ties[i] ?? null} board={board} champions={champions} />
-            ))}
-          </DataGroup>
-        ) : null}
-        {/* How to read a score, always in view, right under the table: its three parts each whole. On the table (from 26rem) one
-            line, each part's words together and the parts wrapping as wholes; on a phone's board, where the three do not fit one
-            line, three columns spread across the row (the first at its start, the last at its end), each score over its meaning ("Below 100" over "below typical"), rather than two parts on a
-            line and the third alone under them (the owner's review of 25 Nov 2026). The games counted take their own line there. */}
-        <p className={cn("grid min-w-0 grid-cols-[repeat(3,auto)] items-start justify-between gap-x-3 gap-y-1 py-1.5 text-xs text-fg-muted @min-[26rem]/list:flex @min-[26rem]/list:flex-wrap @min-[26rem]/list:items-baseline @min-[26rem]/list:justify-start @min-[26rem]/list:gap-y-0.5", ROW_PAD_X)} data-testid="multikill-score-legend" data-counting-rule={board.rule} data-counting-shown={board.ruleShown}>
-          {LEGEND.map(([score, meaning]) => (
-            <span key={score} className="flex min-w-0 flex-col @min-[26rem]/list:block @min-[26rem]/list:whitespace-nowrap" data-testid="multikill-legend-part">
-              <span className="font-medium text-fg">{score}</span> {meaning}
-            </span>
-          ))}
-          {records.multikillShort ? (
-            <span className="col-span-full justify-self-end text-fg-subtle @min-[26rem]/list:ml-auto @min-[26rem]/list:@max-[35rem]/list:hidden" data-testid="multikill-short">
-              {records.multikillShort}
-            </span>
-          ) : null}
-        </p>
+          // In the one-screen workspace a page of them at a time (paged-ranking.tsx); elsewhere every row. The legend follows the rows.
+          <PagedRanking
+            label="Multikill score ranking"
+            pagerLabel="Multikill ranking pages"
+            testId="multikill-rows"
+            className={FILL_LIST}
+            pagerTestId="multikills"
+            region="multikills"
+            words={PLAYER_WORDS}
+            cap={cap}
+            keys={board.rows.map((r) => r.playerId)}
+            rows={board.rows.map((r, i) => <MultikillRowItem key={r.playerId} r={r} p={player(r.playerId)} tie={ties[i] ?? null} board={board} champions={champions} />)}
+            legend={legend}
+          />
+        ) : (
+          legend
+        )}
       </DataList>
     </section>
   );
@@ -469,6 +486,8 @@ function MultikillRowItem({ r, p, tie, board, champions }: { r: MultikillRow; p:
       data-counted={r.counted}
       data-games={r.games}
       data-you={r.you || undefined}
+      data-ws-row=""
+      data-row-key={r.playerId}
       own={r.you}
       // Its height follows the roster (36-40px, the grid's --rank-row: Release 19), as Recent form's beside it.
       density="rank"
@@ -549,7 +568,7 @@ const MILESTONE_CELL = "relative isolate flex min-h-11 min-w-0 items-center gap-
 export function Milestones({ records, player, champ, className }: { records: RecordsView; player: (id: string) => BoardPlayer; champ: (id: string | null) => PortraitChampion | null; className?: string }) {
   const { items, more } = records.milestones;
   return (
-    <section id={SECTIONS.milestones} aria-labelledby="milestones-title" className={cn("flex min-w-0 flex-col", className)} data-testid="milestones">
+    <section id={SECTIONS.milestones} aria-labelledby="milestones-title" className={cn("flex min-w-0 flex-col", className)} data-testid="milestones" data-ws-after="">
       <div className={cn(BOARD_PANEL, "flex flex-auto flex-col")} data-testid="records-milestones">
         <BoardTitle
           id="milestones-title"

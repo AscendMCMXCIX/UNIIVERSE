@@ -1,5 +1,6 @@
 import { defineConfig, devices } from "@playwright/test";
 import { E2E_DDRAGON_VERSION } from "./e2e/ddragon-version";
+import { notOnTouchProjects } from "./e2e/desktop-only";
 
 /*
   Responsive smoke tests against a production build of the app running on an in-memory PGlite
@@ -12,6 +13,9 @@ import { E2E_DDRAGON_VERSION } from "./e2e/ddragon-version";
   Safari's engine only when asked: E2E_WEBKIT=1 adds the "webkit" project, which runs
   e2e/webkit.spec.ts on an iPhone-sized WebKit (`pnpm exec playwright install webkit` once; the
   WebKit workflow does this on GitHub). The other projects never run that spec.
+
+  The phone and tablet projects leave out the desktop-only specs (e2e/desktop-only.ts): their tests
+  skip there, and CI's shards are split by the number of tests.
 */
 const port = Number(process.env.E2E_PORT ?? 3199);
 
@@ -28,8 +32,8 @@ export default defineConfig({
     launchOptions: process.env.PW_CHROMIUM_PATH ? { executablePath: process.env.PW_CHROMIUM_PATH } : {},
   },
   projects: [
-    { name: "phone", testIgnore: /webkit\.spec\.ts/, use: { browserName: "chromium", viewport: { width: 375, height: 667 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 } },
-    { name: "tablet", testIgnore: /webkit\.spec\.ts/, use: { browserName: "chromium", viewport: { width: 768, height: 1024 }, hasTouch: true } },
+    { name: "phone", testIgnore: notOnTouchProjects, use: { browserName: "chromium", viewport: { width: 375, height: 667 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 } },
+    { name: "tablet", testIgnore: notOnTouchProjects, use: { browserName: "chromium", viewport: { width: 768, height: 1024 }, hasTouch: true } },
     { name: "desktop", testIgnore: /webkit\.spec\.ts/, use: { browserName: "chromium", viewport: { width: 1440, height: 900 } } },
     ...(process.env.E2E_WEBKIT ? [{ name: "webkit", testMatch: /webkit\.spec\.ts/, use: { ...devices["iPhone 15"], browserName: "webkit" as const } }] : []),
   ],

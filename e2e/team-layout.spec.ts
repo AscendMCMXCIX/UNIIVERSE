@@ -131,13 +131,16 @@ test("a 1280 × 800 laptop with the sidebar open shows the five across on one sc
 
 // The season figures and Edit lineup's choices, as approved, on the cards five across: each card's
 // kills / deaths / assists per game under its KDA from 14.5rem (whole there: the three figures stand
-// closer from 14.5rem to 16.5rem, where the reference ended the line in "…"), and Change and
+// closer from 14.5rem to 16.5rem, where the reference ended the line in "…", and drop the spaces round
+// their slashes up to 17.5rem in the workspace, its block's sides 8px, where a support's two-figure
+// assists ran 11px past its column at 1648 × 900 with the sidebar open and 7px at 1366 × 768 with it
+// folded, beside the Vision figure's "per game"), and Change and
 // Substitute side by side, their labels whole (under 14.25rem their icons step aside; the reference
 // cut "Substitute").
 test("five across, the K/D/A line shows whole from 14.5rem, and Edit lineup's two labels are whole side by side", async ({ page, context, baseURL }, info) => {
   test.skip(info.project.name !== "desktop", "desktop widths");
-  await context.addCookies([{ name: "uniiverse_sidebar", value: "expanded", url: baseURL! }]);
-  for (const [width, height] of [[1920, 1080], [1440, 900], [1366, 768]] as const) {
+  for (const [width, height, side] of [[1920, 1080, "expanded"], [1648, 900, "expanded"], [1440, 900, "expanded"], [1366, 768, "expanded"], [1366, 768, "collapsed"]] as const) {
+    await context.addCookies([{ name: "uniiverse_sidebar", value: side, url: baseURL! }]);
     await page.setViewportSize({ width, height });
     await page.goto("/team");
     await expect(page.getByTestId("lineup-overview")).toHaveAttribute("data-ready", "true");
@@ -151,8 +154,8 @@ test("five across, the K/D/A line shows whole from 14.5rem, and Edit lineup's tw
       });
     });
     for (const card of cards) {
-      if (card.width >= 14.5) expect(card, `${width}: the K/D/A line shown and whole`).toMatchObject({ shown: true, whole: true });
-      else expect(card.shown, `${width}: no K/D/A line on a ${card.width.toFixed(2)}rem card`).toBe(false);
+      if (card.width >= 14.5) expect(card, `${width} ${side}: the K/D/A line shown and whole`).toMatchObject({ shown: true, whole: true });
+      else expect(card.shown, `${width} ${side}: no K/D/A line on a ${card.width.toFixed(2)}rem card`).toBe(false);
     }
     await page.getByTestId("edit-lineup").click();
     const choices = await page.locator("[data-testid^=lineup-actions-]").evaluateAll((els) =>

@@ -1,6 +1,6 @@
 import { AxeBuilder } from "@axe-core/playwright";
 import { expect, test, type Locator, type Page } from "./test";
-import { memberContext } from "./member-account";
+import { memberContext, onRoster } from "./member-account";
 
 /*
   Social links (domain/social-links): a member adds a YouTube, Twitch and Discord in Settings, each
@@ -72,7 +72,8 @@ test("a member switches on the links to show; teammates see only those, and noth
 
   // A teammate opening the profile: the same two, never the Twitch kept private.
   await admin.goto("/players");
-  await admin.locator("main a[data-testid='player-card']", { hasText: username }).first().click();
+  // On a desktop window the roster is paged (A to Z), and the accounts earlier specs made can put the member past the first page.
+  await (await onRoster(admin, admin.locator("main a[data-testid='player-card']", { hasText: username }).first())).click();
   const seen = admin.getByTestId("profile-header").getByTestId("social-links");
   await expect(seen.getByTestId("social-youtube")).toBeVisible();
   await expect(seen.getByTestId("social-discord")).toHaveAttribute("aria-label", /e2e\.player/);

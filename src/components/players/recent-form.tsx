@@ -31,7 +31,7 @@ export function RecentFormStrip({ form, championsById, historyHref, narrowed = n
   const pct = (v: number | null) => (v === null ? "—" : `${Math.round(v * 100)}%`);
   const champ = (id: string) => championsById[id] ?? { id, name: id, portraitUrl: "" };
   return (
-    <section aria-labelledby="recent-form-title" className="@container flex flex-col gap-2.5 rounded-card border border-border bg-surface p-4 panel-depth" data-testid="recent-form">
+    <section aria-labelledby="recent-form-title" className="@container flex flex-col gap-2.5 rounded-card border border-border bg-surface p-4 panel-depth ws-short:gap-2 ws-short:p-3" data-testid="recent-form">
       {/* The verdict on the title's row (it was a footer row of its own, a row more on a phone),
           what the bars show on the line under it. */}
       <div className="space-y-0.5">
@@ -93,12 +93,14 @@ export function RecentFormStrip({ form, championsById, historyHref, narrowed = n
       {/* The card ends at its content (UD.PO2): it was stretched to the season card's height beside
           it, leaving about 90px between the bars and these figures at 1280-1920. */}
       {/* Four across from 18rem of card (a phone at 100% text), each figure's context under it below
-          32rem; two by two where four would not hold their figures (a 320px phone at large text). */}
-      <dl className="grid grid-cols-2 gap-x-4 gap-y-2.5 text-sm @min-[18rem]:grid-cols-4 @min-[18rem]:gap-x-3" data-testid="recent-form-rates">
+          32rem; two by two where four would not hold their figures (a 320px phone at large text). In the
+          one-screen workspace's short form (docs/RESPONSIVE.md, "Profile Overview") each context beside its
+          figure, the four as wide as they need and spread across the card, so the card is a line shorter. */}
+      <dl className="grid grid-cols-2 gap-x-4 gap-y-2.5 text-sm @min-[18rem]:grid-cols-4 @min-[18rem]:gap-x-3 ws-short:grid-cols-[repeat(4,auto)] ws-short:justify-between ws-short:[&_dd]:whitespace-nowrap" data-testid="recent-form-rates">
         <div>
           <dt className="text-xs text-fg-muted">Last {form.recent.games}</dt>
           <dd className="text-lg font-semibold tabular-nums text-fg">
-            {pct(form.recent.winRate)} <span className="text-xs font-normal text-fg-muted @min-[18rem]:@max-lg:block">{form.recent.wins}W {form.recent.games - form.recent.wins}L</span>
+            {pct(form.recent.winRate)} <span className="text-xs font-normal text-fg-muted @min-[18rem]:@max-lg:block ws-short:inline">{form.recent.wins}W {form.recent.games - form.recent.wins}L</span>
           </dd>
         </div>
         <div>
@@ -114,7 +116,7 @@ export function RecentFormStrip({ form, championsById, historyHref, narrowed = n
                 {fmt(m)}
                 {m.direction === "up" ? <TrendingUp className="ml-1 inline h-3.5 w-3.5 text-good" aria-label="higher lately" /> : m.direction === "down" ? <TrendingDown className="ml-1 inline h-3.5 w-3.5 text-bad" aria-label="lower lately" /> : null}
               </span>
-              {m.season !== null ? <span className="text-xs font-normal text-fg-muted @min-[18rem]:@max-lg:block"> vs {fmt({ ...m, recent: m.season })}</span> : null}
+              {m.season !== null ? <span className="text-xs font-normal text-fg-muted @min-[18rem]:@max-lg:block ws-short:inline"> vs {fmt({ ...m, recent: m.season })}</span> : null}
               <span className="sr-only">{`: the last ${m.recentGames} games against all ${m.seasonGames}${m.direction === null ? ", too few to compare" : ""}`}</span>
             </dd>
           </div>

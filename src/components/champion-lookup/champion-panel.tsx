@@ -8,10 +8,11 @@ import { championArtUrl } from "@/domain/player-card";
 import { ChampionPortrait } from "@/components/champion-portrait";
 import { RemoteImage } from "@/components/ui/remote-image";
 import { cn } from "@/lib/cn";
-import { AbilityList, RankHeading } from "./ability-list";
+import { AbilityList, RankHeading, type AbilityPaneChoice } from "./ability-list";
 import { BaseStatsFold, BaseStatsPanel, type StatLine } from "./base-stats";
 import { ChampionFacts } from "./champion-facts";
 import { HasteField } from "./haste-field";
+import type { IntelSection } from "./intel-sections";
 
 /*
   One champion in Champion Intel (docs/CHAMPION_INTEL.md, "The page" and "Compare"): its header (the
@@ -105,18 +106,49 @@ function NoAbilities({ lookup, className }: { lookup: LookupChampion; className?
 
 /**
  * A subgrid row's place in Compare, from the board's 22rem up (narrower, the column is a plain
- * stack): 1 the header, 2 the facts, 3 the abilities' heading, 4–8 P to R, 9–20 the builds (their
- * own subgrid of twelve rows: champion-builds.tsx), 21 the base statistics.
+ * stack): 1 the header, 2 the facts, 3 the workspace's section switch (the board's own, across both
+ * columns; empty and 0px tall outside the workspace), 4 the abilities' heading, 5–9 P to R, 10–21 the
+ * builds (their own subgrid of twelve rows: champion-builds.tsx), 22 the base statistics.
  */
 const ROW = {
   head: "@min-[22rem]/board:row-start-1",
   facts: "@min-[22rem]/board:row-start-2",
-  heading: "@min-[22rem]/board:row-start-3",
-  abilities: "@min-[22rem]/board:row-start-4 @min-[22rem]/board:row-span-5 @min-[22rem]/board:grid @min-[22rem]/board:grid-rows-subgrid",
-  missing: "@min-[22rem]/board:row-start-3 @min-[22rem]/board:row-span-6",
-  builds: "@min-[22rem]/board:row-start-9 @min-[22rem]/board:row-span-12 @min-[22rem]/board:grid @min-[22rem]/board:grid-rows-subgrid",
-  stats: "@min-[22rem]/board:row-start-21",
+  heading: "@min-[22rem]/board:row-start-4",
+  abilities: "@min-[22rem]/board:row-start-5 @min-[22rem]/board:row-span-5 @min-[22rem]/board:grid @min-[22rem]/board:grid-rows-subgrid",
+  missing: "@min-[22rem]/board:row-start-4 @min-[22rem]/board:row-span-6",
+  builds: "@min-[22rem]/board:row-start-10 @min-[22rem]/board:row-span-12 @min-[22rem]/board:grid @min-[22rem]/board:grid-rows-subgrid",
+  stats: "@min-[22rem]/board:row-start-22",
 } as const;
+
+/**
+ * The workspace's parts of a column (docs/CHAMPION_INTEL.md, "One screen on a desktop"): what the
+ * board's section switch shows (`section`; the others hidden in the workspace only, so the flow keeps
+ * every part), the rows as buttons for the pane (`pane`), the page of rows drawn (`shown`), and Compare's
+ * band open in the rows' place (`detailOpen`). `important`: a part with a display of its own at the
+ * board's width (a subgrid) is hidden over it.
+ */
+export interface ColumnWorkspace {
+  section: IntelSection | null;
+  /** One champion: the section switch, under the header. */
+  bar?: React.ReactNode;
+  pane?: AbilityPaneChoice | null;
+  /** One champion: the pane's content in place of the base statistics (the ability chosen). */
+  paneContent?: React.ReactNode;
+  /** The pane's id (aria-controls of the rows). */
+  paneId?: string;
+  /** Compare: the band is open in the rows' place (rows, heading and statistics hidden). */
+  detailOpen?: boolean;
+  shown?: ReadonlySet<string> | null;
+  rowProps?: (slot: string) => Record<string, string | number | undefined>;
+  listRef?: React.Ref<HTMLUListElement>;
+  onListKeyDown?: (e: React.KeyboardEvent) => void;
+  describedBy?: string;
+}
+
+/** Hidden in the workspace unless its section is shown (nothing outside the workspace, nor without a switch). */
+export function wsHideUnless(section: IntelSection | null | undefined, own: IntelSection): string | undefined {
+  return section && section !== own ? "ws:hidden!" : undefined;
+}
 
 export function ChampionPanel({
   mode,
@@ -136,6 +168,7 @@ export function ChampionPanel({
   statsOpen,
   onStatsToggle,
   side = null,
+  workspace,
   className,
 }: {
   mode: ColumnMode;
@@ -164,6 +197,8 @@ export function ChampionPanel({
   onStatsToggle?: (open: boolean) => void;
   /** Compare with Matchup Intel's lane: the side this column is ("Playing", "Against"), above the name. */
   side?: string | null;
+  /** The one-screen workspace's parts (sections, the pane, the page of rows); nothing outside it. */
+  workspace?: ColumnWorkspace;
   className?: string;
 }) {
   const uid = React.useId();
@@ -184,6 +219,10 @@ export function ChampionPanel({
     </section>
   );
   const haveStats = !!abilities && statLines.length > 0;
+  const ws = workspace;
+  const hideA = wsHideUnless(ws?.section, "abilities");
+  const hideB = wsHideUnless(ws?.section, "builds");
+  const list = (className: string) => <AbilityList abilities={abilities!} haste={haste} ranks={ranks} mode={mode} className={className} pane={ws?.pane ?? null} shown={ws?.shown ?? null} rowProps={ws?.rowProps} listRef={ws?.listRef} onKeyDown={ws?.onListKeyDown} describedBy={ws?.describedBy} />;
 
   if (mode === "single") {
     return section(
@@ -194,20 +233,28 @@ export function ChampionPanel({
           {facts ? <ChampionFacts facts={facts} /> : null}
           {abilities ? <HasteField haste={haste} onChange={onHaste} champion={shown.name} className="ml-auto" /> : null}
         </header>
+        {ws?.bar}
         {abilities ? (
-          <div className="grid grid-cols-1 @min-[64rem]/panel:grid-cols-[minmax(0,1fr)_19rem] @min-[76rem]/panel:grid-cols-[minmax(0,1fr)_24rem]">
-            <div className="min-w-0">
+          // In the workspace the pane is a column beside the rows at every width, 24rem wide (20rem below a 64rem panel: the 1280px window with the sidebar open),
+          // so the longest description (Aurelion Sol's R) keeps to the frame at 1366 × 657 while the rows keep their wide form; as tall as the frame leaves.
+          <div className="grid grid-cols-1 @min-[64rem]/panel:grid-cols-[minmax(0,1fr)_19rem] @min-[76rem]/panel:grid-cols-[minmax(0,1fr)_24rem] ws:flex-1 ws:@max-[64rem]/panel:grid-cols-[minmax(0,1fr)_20rem] ws:@min-[64rem]/panel:grid-cols-[minmax(0,1fr)_24rem]!">
+            <div className={cn("min-w-0", hideA)}>
               <RankHeading ranks={ranks} mode="single" className="border-b border-border" />
-              <AbilityList abilities={abilities} haste={haste} ranks={ranks} mode="single" />
+              {list("")}
             </div>
-            {haveStats ? (
-              <aside aria-label={`${shown.name}: base stats`} className="min-w-0 space-y-4 border-t border-border px-3 py-3 sm:px-4 @min-[64rem]/panel:border-l @min-[64rem]/panel:border-t-0" data-testid="lookup-aside">
-                <BaseStatsPanel lines={statLines} name={shown.name} changedSince={facts?.statsChangedSincePatch ?? null} className="hidden @min-[64rem]/panel:block" />
-                <BaseStatsFold lines={statLines} name={shown.name} changedSince={facts?.statsChangedSincePatch ?? null} id={`${uid}-stats`} className="@min-[64rem]/panel:hidden" />
+            {haveStats || ws?.pane ? (
+              <aside id={ws?.paneId} aria-label={ws?.paneContent ? `${shown.name}: ability details` : `${shown.name}: base stats`} className={cn("min-w-0 space-y-4 border-t border-border px-3 py-3 sm:px-4 @min-[64rem]/panel:border-l @min-[64rem]/panel:border-t-0 ws:@max-[64rem]/panel:border-l ws:@max-[64rem]/panel:border-t-0", hideA)} data-testid="lookup-aside" data-pane={ws?.paneContent ? "ability" : ws?.pane ? "stats" : undefined}>
+                {ws?.paneContent ?? (
+                  <>
+                    <BaseStatsPanel lines={statLines} name={shown.name} changedSince={facts?.statsChangedSincePatch ?? null} className="hidden @min-[64rem]/panel:block ws:@max-[64rem]/panel:block" />
+                    <BaseStatsFold lines={statLines} name={shown.name} changedSince={facts?.statsChangedSincePatch ?? null} id={`${uid}-stats`} className="@min-[64rem]/panel:hidden ws:@max-[64rem]/panel:hidden" />
+                    {ws?.pane && !haveStats ? <p className="text-sm text-fg-muted">Choose an ability to read its details here.</p> : null}
+                  </>
+                )}
               </aside>
             ) : null}
             {builds ? (
-              <div className="min-w-0 border-t border-border px-3 py-3 sm:px-4 @min-[64rem]/panel:col-span-2" data-testid="lookup-builds">
+              <div className={cn("min-w-0 border-t border-border px-3 py-3 sm:px-4 @min-[64rem]/panel:col-span-2 ws:@max-[64rem]/panel:col-span-2 ws:border-t-0", hideB)} data-testid="lookup-builds">
                 {builds}
               </div>
             ) : null}
@@ -216,7 +263,7 @@ export function ChampionPanel({
           <NoAbilities lookup={lookup} />
         ) : null}
       </>,
-      "@container/panel",
+      "@container/panel ws:flex ws:flex-1 ws:flex-col",
     );
   }
 
@@ -242,20 +289,23 @@ export function ChampionPanel({
           </button>
         ) : null}
       </header>
-      <div className={cn("min-w-0 border-b border-border px-3 pb-3 pt-2", ROW.facts)}>{facts ? <ChampionFacts facts={facts} /> : null}</div>
+      <div className={cn("min-w-0 border-b border-border px-3 pb-3 pt-2", ROW.facts)} data-facts="">
+        {facts ? <ChampionFacts facts={facts} /> : null}
+      </div>
       {abilities ? (
         <>
-          <RankHeading ranks={ranks} mode="compare" className={cn("border-b border-border", ROW.heading)} />
-          <AbilityList abilities={abilities} haste={haste} ranks={ranks} mode="compare" className={cn("min-w-0", ROW.abilities)} />
+          <RankHeading ranks={ranks} mode="compare" className={cn("border-b border-border", ROW.heading, hideA, ws?.detailOpen && "hidden!")} />
+          {list(cn("min-w-0", ROW.abilities, hideA, ws?.detailOpen && "hidden!"))}
           {builds ? (
-            <div className={cn("min-w-0 border-b border-border px-3 py-3", ROW.builds)} data-testid="lookup-builds">
+            <div className={cn("min-w-0 border-b border-border px-3 py-3", ROW.builds, hideB)} data-testid="lookup-builds">
               {builds}
             </div>
           ) : null}
-          {haveStats ? <BaseStatsFold lines={statLines} name={shown.name} changedSince={facts?.statsChangedSincePatch ?? null} changedTwin={changedTwin} id={`${uid}-stats`} open={statsOpen} onToggle={onStatsToggle} className={cn("min-w-0 px-3 py-1.5", ROW.stats)} /> : null}
+          {/* In the workspace the statistics open in Compare's band, from the section switch's Base stats (lookup-view.tsx): their fold's row is the flow's. */}
+          {haveStats ? <BaseStatsFold lines={statLines} name={shown.name} changedSince={facts?.statsChangedSincePatch ?? null} changedTwin={changedTwin} id={`${uid}-stats`} open={statsOpen} onToggle={onStatsToggle} className={cn("min-w-0 px-3 py-1.5 ws:hidden!", ROW.stats)} /> : null}
         </>
       ) : lookup ? (
-        <NoAbilities lookup={lookup} className={ROW.missing} />
+        <NoAbilities lookup={lookup} className={cn(ROW.missing, hideA, ws?.detailOpen && "hidden!")} />
       ) : null}
     </>,
     cn("@min-[22rem]/board:row-span-full @min-[22rem]/board:grid @min-[22rem]/board:grid-rows-subgrid", which === 0 ? "@min-[22rem]/board:col-start-2" : "border-t border-border @min-[22rem]/board:col-start-3 @min-[22rem]/board:border-l @min-[22rem]/board:border-t-0"),

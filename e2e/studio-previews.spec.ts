@@ -1,5 +1,6 @@
 import { expect, test, type Browser, type Locator, type Page } from "./test";
 import { openStudioFromHeader, previewFrame, section, showPreview, type PreviewContext } from "./studio";
+import { onRoster } from "./member-account";
 
 /*
   EVERY CARD STUDIO PREVIEW IS THE PAGE. Each preview draws the page's own component (studio-preview.tsx);
@@ -87,7 +88,8 @@ async function onPage(browser: Browser, baseURL: string, ctx: PreviewContext, de
       }).toPass({ timeout: 80_000, intervals: [5_000] });
   } else if (ctx === "players") {
     await page.goto("/players");
-    root = page.locator("main [data-testid=player-card-item]").filter({ has: page.locator(`a[href='/players/${id}']`) });
+    // The roster is paged on a desktop window: its pages turned until the row is drawn.
+    root = await onRoster(page, page.locator("main [data-testid=player-card-item]").filter({ has: page.locator(`a[href='/players/${id}']`) }));
   } else {
     await page.goto(`/players?player=${id}`);
     root = page.getByTestId("player-detail-hero");

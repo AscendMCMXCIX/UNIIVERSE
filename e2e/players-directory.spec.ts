@@ -1,8 +1,9 @@
 import { devices, expect, test, type Browser, type Locator, type Page } from "./test";
 import { rosterRowLines } from "../scripts/roster-lines.mjs";
-import { choosePassword, createMember } from "./member-account";
+import { choosePassword, createMember, onRoster, rosterNames } from "./member-account";
 import { closeFilterSheet, openFilterBar } from "./filters";
 import { playerEntry } from "./players";
+import { settled } from "./workspace";
 
 /*
   THE PLAYERS ROSTER: ONE PANEL OF ROWS, EVERY ROW WHOLE. Each player is one row of one panel at
@@ -89,7 +90,8 @@ async function makeMember(browser: Browser, admin: Page, who: typeof MEMBER) {
   // and a search that finds nobody points there too.
   await page.goto("/players");
   await expect(page.getByTestId("players-directory").getByTestId("player-card-item").first()).toBeVisible();
-  await expect(page.locator(`main [data-testid=player-card-item][data-player-name="${who.display}"]`)).toHaveCount(0);
+  // Every page of it (a desktop window's roster is paged).
+  expect(await rosterNames(page), "they are not listed").not.toContain(who.display);
   await expect(page.getByTestId("players-my-profile")).toHaveAttribute("href", "/overview");
   await expect(async () => {
     await page.getByTestId("players-search").fill("no such player anywhere");
@@ -207,6 +209,25 @@ async function measure(page: Page) {
   });
 }
 
+/**
+ * Every page of the roster measured (measure): one page outside the one-screen workspace; in it (docs/RESPONSIVE.md,
+ * "Players") the roster is paged, and on CI's shared server the accounts earlier specs made push the member made here
+ * past the first page.
+ */
+async function measurePages(page: Page) {
+  const pages = [await measure(page)];
+  const next = page.getByTestId("players-next");
+  const region = page.locator("[data-ws-region=players]");
+  for (let n = 0; n < 30 && (await next.count()) && (await next.isVisible()) && !(await next.isDisabled()); n++) {
+    const at = (await region.getAttribute("data-page"))!;
+    await next.click();
+    await expect(region).not.toHaveAttribute("data-page", at);
+    await page.evaluate(() => document.fonts.ready);
+    pages.push(await measure(page));
+  }
+  return pages;
+}
+
 const spread = (values: number[]) => (values.length > 1 ? Math.max(...values) - Math.min(...values) : 0);
 
 test("Players: every row whole and level with its neighbours, its pool whole, at every width", async ({ browser, page: admin, baseURL }, info) => {
@@ -223,9 +244,12 @@ test("Players: every row whole and level with its neighbours, its pool whole, at
     await ctx.addCookies([{ name: "uniiverse_sidebar", value: "expanded", url: baseURL! }]);
     const page = await ctx.newPage();
     await page.goto("/players");
-    await expect(page.locator(`main [data-testid=player-card-item][data-player-name="${who.display}"]`)).toBeVisible();
-    await page.evaluate(() => document.fonts.ready);
-    const m = await measure(page);
+    await expect(page.locator("main [data-testid=player-card-item]").first()).toBeVisible();
+    await settled(page);
+    const pages = await measurePages(page);
+    // Every page's rows (each page's lines are checked on their own below).
+    const m = { ...pages[0]!, rows: pages.flatMap((p) => p.rows) };
+    expect(m.rows.map((r) => r.player), `${size}: the member made here is on a page`).toContain(who.display);
     const wide = page.viewportSize()!.width >= 768;
     expect(m.overflow, `${size}: nothing past the page's edge`).toBeLessThanOrEqual(1);
 
@@ -237,7 +261,7 @@ test("Players: every row whole and level with its neighbours, its pool whole, at
     // Side by side: the same height, and the names level whatever either row holds (the owner saw
     // content at different heights from player to player); the second lines too where neither row
     // has more than the name's line above it.
-    const gridRows = [...new Set(m.rows.map((r) => Math.round(r.top)))].map((top) => m.rows.filter((r) => Math.abs(r.top - top) <= 1));
+    const gridRows = pages.flatMap((p) => [...new Set(p.rows.map((r) => Math.round(r.top)))].map((top) => p.rows.filter((r) => Math.abs(r.top - top) <= 1)));
     for (const side of gridRows.filter((g) => g.length > 1)) {
       const names = side.map((r) => r.player).join(", ");
       expect(spread(side.map((r) => r.height)), `${size}: ${names} are the same height`).toBeLessThanOrEqual(1);
@@ -249,7 +273,7 @@ test("Players: every row whole and level with its neighbours, its pool whole, at
       const label = `${size}, ${r.player}`;
       expect(r.height, `${label}: a finger-sized row`).toBeGreaterThanOrEqual(44);
       // Two lines (the name's, then the role, rank and pool): 4rem, whoever the row is, unless a row beside it needs more.
-      const side = m.rows.filter((o) => Math.abs(o.top - r.top) <= 1);
+      const side = (pages.find((p) => p.rows.includes(r)) ?? m).rows.filter((o) => Math.abs(o.top - r.top) <= 1);
       if (side.every((o) => o.lines <= 2)) expect(Math.abs(r.height - 4 * m.rem), `${label}: a row of two lines is 4rem tall`).toBeLessThanOrEqual(1);
       expect(r.linkCovers, `${label}: the whole row is one link (the Peek, or the profile)`).toBe(true);
       expect(r.overlaps, `${label}: nothing covers anything else`).toEqual([]);
@@ -301,7 +325,8 @@ async function saveTagline(browser: Browser, baseURL: string, player: string, ta
   await context.addCookies([{ name: "uniiverse_view", value: "player", url: baseURL }]);
   const page = await context.newPage();
   await page.goto("/players");
-  await page.goto((await playerEntry(page, player).getAttribute("href"))!);
+  // The roster is paged at 1440 × 900 (onRoster: its pages turned until the player is drawn).
+  await page.goto((await (await onRoster(page, playerEntry(page, player))).getAttribute("href"))!);
   const studio = page.getByTestId("card-studio");
   // The button works once the page has hydrated.
   await expect(async () => {
@@ -468,7 +493,8 @@ test("Players: with a role chosen, every row shows that role's champions, and an
   await page.goto("/players");
   const row = (name: string) => page.locator(`main [data-testid=player-card-item][data-player-name="${name}"]`);
   const top = row("Demo Top");
-  await expect(top).toBeVisible();
+  // On a desktop window the roster is paged (A to Z): each player is read on the page that draws them (onRoster).
+  await expect(await onRoster(page, top)).toBeVisible();
   // No role chosen: the main role's pool (Demo Top plays Top, and Mid as an off role), at its size as
   // this run finds it (specs before this one share the demo database and may have added a champion).
   await expect(top.getByTestId("directory-pool")).toHaveAccessibleName("Top champions");
@@ -484,7 +510,7 @@ test("Players: with a role chosen, every row shows that role's champions, and an
   }).toPass({ timeout: 15_000 });
   if (folded) await closeFilterSheet(page);
   // Listed for Mid as an off role: their Mid champions (Galio and Sylas), marked as an off role.
-  const pool = top.getByTestId("directory-pool");
+  const pool = (await onRoster(page, top)).getByTestId("directory-pool");
   await expect(pool).toHaveAccessibleName("Mid champions, off role");
   expect(Number(await pool.getAttribute("data-pool-size")), "their Mid pool, the demo's two at least").toBeGreaterThanOrEqual(2);
   await expect(pool.getByRole("img", { name: "Galio" })).toBeVisible();
@@ -502,15 +528,15 @@ test("Players: with a role chosen, every row shows that role's champions, and an
     await page.setViewportSize({ width: 375, height: 667 });
   }
   // Mid's own player: their main pool, no off-role mark; a player without Mid is not listed.
-  await expect(row("Demo Mid").getByTestId("directory-pool")).toHaveAccessibleName("Mid champions");
+  await expect((await onRoster(page, row("Demo Mid"))).getByTestId("directory-pool")).toHaveAccessibleName("Mid champions");
   await expect(row("Demo Mid").getByTestId("roster-off-role")).toHaveCount(0);
-  await expect(row("Demo Jungle")).toHaveCount(0);
+  expect(await rosterNames(page), "a player without Mid is not listed").not.toContain("Demo Jungle");
   // Every role again: the main role's pool is back.
   const chip = page.getByTestId("players-filters-chips").getByRole("button", { name: /Mid/ });
   if (await chip.isVisible()) await chip.click();
   else await page.getByTestId("role-filter-ALL").click();
   await expect(page.getByTestId("players-scope")).toHaveText(/^\d+ players$/);
-  await expect(top.getByTestId("directory-pool")).toHaveAccessibleName("Top champions");
+  await expect((await onRoster(page, top)).getByTestId("directory-pool")).toHaveAccessibleName("Top champions");
   await expect(top.getByTestId("directory-pool")).toHaveAttribute("data-pool-size", mainPool);
 });
 

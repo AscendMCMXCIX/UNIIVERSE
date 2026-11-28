@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from "./test";
-import { createMember } from "./member-account";
+import { createMember, rosterEntry } from "./member-account";
 import { cardOf, closeGame, openGame, showGamePage, inTheFlow } from "./match-history";
 
 /*
@@ -171,7 +171,8 @@ test("a member's OP.GG profile: a small link beside their profile link, on the c
   const { username } = await createMember(page, "Opgg");
   await page.context().addCookies([{ name: "uniiverse_view", value: "player", url: new URL(page.url()).origin }]);
   await page.goto("/players", { waitUntil: "networkidle" });
-  const href = (await page.locator(`main a[data-testid='player-card'][data-player-name='${username}']`).first().getAttribute("href"))!;
+  // On a desktop window the roster is paged, and the accounts earlier specs made can put this one past the first page.
+  const href = (await (await rosterEntry(page, username)).getAttribute("href"))!;
   await page.goto(`${href}/matches`, { waitUntil: "networkidle" });
   const refresh = page.getByTestId("data-refresh-button");
   if (isPhone(page)) await refresh.tap();

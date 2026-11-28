@@ -28,7 +28,9 @@ import { useWindowPosture } from "./posture";
     its own box and the figure's); the sheet is a dialog in the browser's top layer either way.
   - **Closes** on Escape (the focus back on the figure), a press outside, the focus leaving it, its ✕,
     or the figure leaving the screen. No address and no history entry of its own, no dimming beside a
-    list; the sheet dims the page as every sheet does.
+    list; the sheet dims the page as every sheet does. Where the focus goes back to the figure, it goes
+    in the same step as the close, before the panel leaves the page: never a frame later, when it would
+    be nowhere (on the page's body) in between.
   - **The keyboard keeps the figure's place** (the Popover's `portaled`): the beside form is read as if
     it came right after the figure. Tab past its ✕ closes it and goes on to what follows the figure
     (the next row); Shift+Tab out of it closes it with the focus back on the figure (WCAG 2.4.3). The
@@ -64,8 +66,12 @@ export function BreakdownPopover({ trigger, triggerLabel, triggerClassName, bare
   const panelId = React.useId();
   const anchor = React.useCallback(() => ref.current, []);
   const close = React.useCallback((restoreFocus: boolean) => {
+    // The focus back on the figure in the same step as the close, while the panel is still in the page (its blur then sees
+    // the figure as its own and closes nothing more). Given back on the next frame, it was on the page's body from the panel
+    // leaving until that frame: a key pressed then went from the page's start, and a reading taken then (the Production
+    // check's, a test's) found it nowhere, as on a loaded machine (28 Nov 2026, leaderboards-recent: Shift+Tab out of it).
+    if (restoreFocus && ref.current?.isConnected) ref.current.focus({ preventScroll: true });
     setOpen(false);
-    if (restoreFocus) requestAnimationFrame(() => ref.current?.isConnected && ref.current.focus({ preventScroll: true }));
   }, []);
   return (
     <>

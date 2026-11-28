@@ -25,7 +25,8 @@ type Config = { size: Size; side: Side };
 const EIGHT: readonly Config[] = OWNER_CONFIGS;
 /** The eight and the floor, the sidebar open and folded. */
 const EIGHT_AND_FLOOR: readonly Config[] = [...OWNER_CONFIGS, { size: FLOOR, side: "expanded" }, { size: FLOOR, side: "collapsed" }];
-/** The configurations at these sizes only (a page that does not fit the others yet). */
+/** The configurations at these sizes only (a page that does not fit the others yet). No row needs it since lane D (batch 3); kept for the next page that does. */
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
 const at = (sizes: Size[]): Config[] => EIGHT_AND_FLOOR.filter((c) => sizes.some(([w, h]) => c.size[0] === w && c.size[1] === h));
 
 interface OneScreenRow extends FitsOptions {
@@ -59,20 +60,69 @@ interface OneScreenRow extends FitsOptions {
   the shard starts. Measured the same day with 12 accounts made first: every row below fits as it is,
   but two pages grow with them (each is noted at its row): Players, a row of its two columns for
   every two members, and Audit Logs, an entry an account made (50 at a time, with Load older).
+
+  Lane D (batch 3, the same day) brought Team Overview, Players, Leaderboards and the profile Overview
+  to one screen at the eight and the floor, Players' roster paged to the room, with the shared Peek
+  fitted to its panel (docs/RESPONSIVE.md, "One-screen desktop pages", the pages' notes).
 */
+/** Lane D's pages (28 Nov 2026): the Peek's rows measure with the defaults (its pool's card ends at its panel's foot, [data-ws-frame]); a test cap that pages a list; a press as a state. */
+const PEEK_ROWS = {};
+const CAP_2 = { "uniiverse-test-rows-per-page": "2" };
+const click = (testId: string, nth = 0) => async (page: Page) => {
+  await page.getByTestId(testId).nth(nth).click();
+};
+
 const ROWS: OneScreenRow[] = [
-  // Its season cards' two figure notes (card-season's dd.truncate) are cut by about 11px at 1648 × 900 with the wider text: tracked
-  // for its lane (Team Overview's short form). Until then only a row's truncations are held here, the check before 28 Nov 2026's review.
-  { name: "Team Overview", path: "/team", at: EIGHT, truncates: "[data-ws-row] .truncate" },
-  // The roster grows with the team: it fitted the floor only with the demo's own roster (20px over at 1366 × 657 open with CI's 4
-  // accounts made first; with 12, 276px, and 165px over at 1366 × 768). Lane D pages its roster (batch 3); until then its row holds
-  // the eight, where it fits with up to about 6 accounts made before it.
-  { name: "Players", path: "/players", at: EIGHT },
-  { name: "Leaderboards", path: "/leaderboards", at: EIGHT },
+  { name: "Team Overview", path: "/team", at: EIGHT_AND_FLOOR },
+  { name: "Team Overview, a player's details (the Peek)", path: "/team?player={player}", at: EIGHT_AND_FLOOR, ...PEEK_ROWS },
+  // The roster grows with the team (a line of its grid for every two or three members): paged to the room by lane D (batch 3), it
+  // fits the floor whatever the specs before it made (measured with 12 accounts made first).
+  { name: "Players", path: "/players", at: EIGHT_AND_FLOOR, workspace: true, pager: "players-pager" },
+  { name: "Players, paged (two lines a page)", path: "/players", cookies: CAP_2, at: EIGHT_AND_FLOOR, workspace: true, pager: "players-pager" },
+  { name: "Players, a player's Peek", path: "/players?player={player}", at: EIGHT_AND_FLOOR, workspace: true, ...PEEK_ROWS },
+  { name: "Leaderboards", path: "/leaderboards", at: EIGHT_AND_FLOOR, workspace: true },
+  { name: "Leaderboards, paged (two rows a page)", path: "/leaderboards", cookies: CAP_2, at: EIGHT_AND_FLOOR, workspace: true, pager: "form-pager" },
+  { name: "Leaderboards, a player's Peek", path: "/leaderboards?player={player}", at: EIGHT_AND_FLOOR, workspace: true, ...PEEK_ROWS },
+  { name: "Leaderboards, a player's Peek on the season and pool", path: "/leaderboards?player={player}", at: EIGHT_AND_FLOOR, workspace: true, then: click("peek-lead-player"), ...PEEK_ROWS },
+  // A record's game in Match History's game window (28 Nov 2026: in the workspace no longer a docked Peek, whose body scrolled).
+  { name: "Leaderboards, a record's game in the game window", path: "/leaderboards", at: EIGHT_AND_FLOOR, workspace: true, then: openRecordGame },
   { name: "Champion Intel, empty", path: "/lookup", at: EIGHT_AND_FLOOR },
-  { name: "Champion Intel, one champion", path: "/lookup?champion=Ahri", at: EIGHT_AND_FLOOR },
-  { name: "Profile Overview", path: "/players/{player}", at: at([[1440, 900], [1648, 900], [1920, 1080]]) },
-  { name: "My Profile, a member's own", path: "/overview", cookies: { uniiverse_demo_viewer: "member" }, at: at([[1440, 900], [1648, 900], [1920, 1080]]) },
+  { name: "Champion Intel, one champion", path: "/lookup?champion=Ahri", at: EIGHT_AND_FLOOR, workspace: true },
+  // Champion Intel's workspace (lane E, 28 Nov 2026; docs/CHAMPION_INTEL.md, "One screen on a desktop"): its sections, the pane and
+  // Compare's band with the longest description in the game (Aurelion Sol's R), the rows paged (Teemo and Jayce at 40 haste, the
+  // longest rows), the builds side by side, Matchup with the longest notes a note may hold, and the window of every champion.
+  { name: "Champion Intel, the pane with the longest description", path: "/lookup?champion=AurelionSol&haste=20", at: EIGHT_AND_FLOOR, workspace: true, then: (page) => page.locator('[data-panel="1"] [data-testid="lookup-ability"][data-slot="R"] [data-pane-row]').click() },
+  { name: "Champion Intel, builds and runes", path: "/lookup?champion=Thresh&section=builds", at: EIGHT_AND_FLOOR, workspace: true },
+  { name: "Champion Intel, Compare's longest rows", path: "/lookup?champion=Teemo&champion2=Jayce&haste=40&haste2=40", at: EIGHT_AND_FLOOR, workspace: true },
+  {
+    name: "Champion Intel, Compare's band with the longest description",
+    path: "/lookup?champion=AurelionSol&champion2=Briar",
+    at: EIGHT_AND_FLOOR,
+    workspace: true,
+    then: async (page) => {
+      await page.locator('[data-panel="1"] [data-testid="lookup-ability"][data-slot="P"] [data-pane-row]').click();
+      await page.locator('[data-testid="lookup-detail-choice"][data-value="R"]').click();
+    },
+  },
+  { name: "Champion Intel, Compare's base stats", path: "/lookup?champion=Ahri&champion2=Garen", at: EIGHT_AND_FLOOR, workspace: true, then: (page) => page.getByTestId("lookup-stats-open").click() },
+  { name: "Champion Intel, Compare's builds and runes", path: "/lookup?champion=Thresh&champion2=Leona&section=builds", at: EIGHT_AND_FLOOR, workspace: true },
+  { name: "Champion Intel, Matchup with the longest notes", path: "/lookup?champion=Ahri&champion2=Zed&lane=MID", cookies: { "uniiverse-test-longest-notes": "1" }, at: EIGHT_AND_FLOOR, workspace: true },
+  {
+    name: "Champion Intel, the window of every champion",
+    path: "/lookup?champion=Ahri",
+    at: EIGHT_AND_FLOOR,
+    workspace: true,
+    then: async (page) => {
+      await page.locator('[data-panel="1"] [data-testid="lookup-change"]').click();
+      await expect(page.locator('[data-testid="lookup-picker-grid"] button[data-champion]').first()).toBeVisible();
+    },
+  },
+  { name: "Profile Overview", path: "/players/{player}", at: EIGHT_AND_FLOOR, workspace: true, pager: "pool-pager" },
+  { name: "Profile Overview, an off role's pool", path: "/players/{player}", at: EIGHT_AND_FLOOR, workspace: true, then: click("pool-role", 1) },
+  { name: "Profile Overview, the pool paged (two rows a page)", path: "/players/{player}", cookies: CAP_2, at: EIGHT_AND_FLOOR, workspace: true, pager: "pool-pager" },
+  // The editor's window fits the eight; at the floor its body may scroll (a form window, docs/RESPONSIVE.md, "Profile Overview").
+  { name: "Profile Overview, editing the pools (the window)", path: "/players/{player}", at: EIGHT, workspace: true, then: click("pools-edit") },
+  { name: "My Profile, a member's own", path: "/overview", cookies: { uniiverse_demo_viewer: "member" }, at: EIGHT_AND_FLOOR, workspace: true },
   { name: "My Profile, no profile of one's own", path: "/overview", at: EIGHT_AND_FLOOR },
   { name: "Profile Accounts", path: "/players/{player}/accounts", at: EIGHT_AND_FLOOR },
   { name: "All Champions, the list", path: "/players/{player}/champions", at: EIGHT_AND_FLOOR, workspace: true, pager: "all-champions-pager", cards: "[data-testid=all-champions-table]", rows: "[data-testid=top-champion]", truncates: "[data-testid=top-champion] .truncate" },
@@ -182,6 +232,13 @@ const ROWS: OneScreenRow[] = [
 /** Opens the first game of Match History's page in the game window, its view drawn (whole, or in its pages where it does not fit). */
 async function openFirstGame(page: Page) {
   await page.getByTestId("match-card").first().click({ position: { x: 24, y: 16 } });
+  await expect(page.locator("dialog[open][data-size=workspace] [data-testid=match-breakdown]")).toBeVisible({ timeout: 15_000 });
+}
+
+/** Opens the Most kills record's game (Leaderboards) in the game window, its view drawn. */
+async function openRecordGame(page: Page) {
+  const value = (await page.locator('[data-testid=season-record][data-record="kills"]').getByTestId("record-value").boundingBox())!;
+  await page.mouse.click(value.x + value.width / 2, value.y + value.height / 2);
   await expect(page.locator("dialog[open][data-size=workspace] [data-testid=match-breakdown]")).toBeVisible({ timeout: 15_000 });
 }
 

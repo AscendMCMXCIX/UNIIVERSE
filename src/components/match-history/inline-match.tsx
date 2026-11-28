@@ -123,28 +123,32 @@ const STEP_IDS = { header: "game-header", footer: "game", window: "match-detail"
 const CLOSE_IDS = { header: "game-header-close", footer: "match-close", window: "match-detail-close" } as const;
 
 /** Previous, Next and Close, in the open card's header, in the game's sticky footer, and in the workspace's game window (its header's end). */
-export function GameSteps({ nav, onClose, where, between }: { nav: GameNav | null; onClose: () => void; where: "header" | "footer" | "window"; /** Between Previous and Next: where the game stands in the list (the window's "Game 5 of 208"). */ between?: React.ReactNode }) {
+export function GameSteps({ nav, onClose, where, between, steps = true }: { nav: GameNav | null; onClose: () => void; where: "header" | "footer" | "window"; /** Between Previous and Next: where the game stands in the list (the window's "Game 5 of 208"). */ between?: React.ReactNode; /** False: Close alone, for a game with nothing to step to (Leaderboards' one record game in the workspace's game window). */ steps?: boolean }) {
   const id = STEP_IDS[where];
   const close = CLOSE_IDS[where];
   return (
     <span className="relative z-10 flex shrink-0 items-center gap-0.5" data-game-step="" data-where={where}>
-      <button type="button" className={STEP} disabled={!nav?.prev} onClick={() => {
-          if (!nav?.prev) return;
-          nav.go(nav.prev);
-          keepStepFocus(`${id}-prev`, close);
-        }} data-testid={`${id}-prev`}>
-        <ChevronLeft className="h-3.5 w-3.5" aria-hidden />
-        Previous<span className={cn(where !== "footer" && "sr-only")}> game</span>
-      </button>
-      {between}
-      <button type="button" className={STEP} disabled={!nav?.next} onClick={() => {
-          if (!nav?.next) return;
-          nav.go(nav.next);
-          keepStepFocus(`${id}-next`, close);
-        }} data-testid={`${id}-next`}>
-        Next<span className={cn(where !== "footer" && "sr-only")}> game</span>
-        <ChevronRight className="h-3.5 w-3.5" aria-hidden />
-      </button>
+      {steps ? (
+        <>
+          <button type="button" className={STEP} disabled={!nav?.prev} onClick={() => {
+              if (!nav?.prev) return;
+              nav.go(nav.prev);
+              keepStepFocus(`${id}-prev`, close);
+            }} data-testid={`${id}-prev`}>
+            <ChevronLeft className="h-3.5 w-3.5" aria-hidden />
+            Previous<span className={cn(where !== "footer" && "sr-only")}> game</span>
+          </button>
+          {between}
+          <button type="button" className={STEP} disabled={!nav?.next} onClick={() => {
+              if (!nav?.next) return;
+              nav.go(nav.next);
+              keepStepFocus(`${id}-next`, close);
+            }} data-testid={`${id}-next`}>
+            Next<span className={cn(where !== "footer" && "sr-only")}> game</span>
+            <ChevronRight className="h-3.5 w-3.5" aria-hidden />
+          </button>
+        </>
+      ) : null}
       <button type="button" className={cn(STEP, "text-fg", where === "window" && "border border-border-strong")} onClick={onClose} data-testid={close}>
         {where === "window" ? <X className="h-3.5 w-3.5" aria-hidden /> : <ChevronUp className="h-3.5 w-3.5" aria-hidden />}
         Close<span className="sr-only"> this game</span>

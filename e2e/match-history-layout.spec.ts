@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "./test";
 import { openDataStatus } from "./data-status";
 import { cardOf, expandedOf, openGame, opensFullScreen, pastGameHeader, showGamePage } from "./match-history";
-import { createMember } from "./member-account";
+import { createMember, rosterEntry } from "./member-account";
 import { pagerFold, pagerItems, pagerRem } from "../src/components/match-history/pager";
 
 /*
@@ -383,7 +383,8 @@ test("a build that was not recorded draws nothing on its card, and the page says
   const { username } = await createMember(page, "Nobuild");
   await page.context().addCookies([{ name: "uniiverse_view", value: "player", url: new URL(page.url()).origin }]);
   await page.goto("/players", { waitUntil: "networkidle" });
-  const href = (await page.locator(`main a[data-testid='player-card'][data-player-name='${username}']`).first().getAttribute("href"))!;
+  // On a desktop window the roster is paged, and the accounts earlier specs made can put this one past the first page.
+  const href = (await (await rosterEntry(page, username)).getAttribute("href"))!;
   await page.goto(`${href}/matches`, { waitUntil: "networkidle" });
   const refresh = page.getByTestId("data-refresh-button");
   if (isPhone(page)) await refresh.tap();
@@ -784,7 +785,8 @@ test("the views, Filters and Refresh share one row, read and tabbed in the order
   const { username } = await createMember(page, "Onerow");
   await page.context().addCookies([{ name: "uniiverse_view", value: "player", url: new URL(page.url()).origin }]);
   await page.goto("/players", { waitUntil: "networkidle" });
-  const href = (await page.locator(`main a[data-testid='player-card'][data-player-name='${username}']`).first().getAttribute("href"))!;
+  // On a desktop window the roster is paged, and the accounts earlier specs made can put this one past the first page.
+  const href = (await (await rosterEntry(page, username)).getAttribute("href"))!;
   const centre = async (l: ReturnType<Page["getByTestId"]>) => {
     const b = (await l.boundingBox())!;
     return b.y + b.height / 2;

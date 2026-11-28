@@ -6,7 +6,7 @@ import { cn } from "@/lib/cn";
 import { PREVIEW_NAV, PreviewWindow, SiblingSteps, type PreviewSiblings } from "./preview-window";
 import { lastInput } from "./input-kind";
 import { useAddressItem } from "./address-item";
-import { isTyping, modalOpen, useWindowPosture } from "./posture";
+import { isTyping, modalOpen, useWindowPosture, useWorkspace } from "./posture";
 
 /*
   Peek: a quick look at one item from a list or a board (a player, a champion, a game from a
@@ -21,7 +21,12 @@ import { isTyping, modalOpen, useWindowPosture } from "./posture";
   - The item is in the page's address (`?player=`): the first open pushes one entry, switching
     replaces it, closing goes Back (address-item.ts), so Back closes it however many rows were seen.
   - The page never scrolls or shifts: the panel is fixed, and only its body scrolls, when its content
-    is taller than the window (the one allowed nested scroller, its header in place).
+    is taller than the window (the one allowed nested scroller, its header in place). In the one-screen
+    workspace (docs/RESPONSIVE.md, "The Peek") a Peek whose content is laid out to the panel's height
+    (`fit`: the player Peeks) never scrolls: its content fills the panel (usePeekFitted), and a list
+    inside it shows the rows that fit, a page at a time. A Peek that has not adopted it keeps its
+    scrolling body, so nothing it holds is out of reach; in the workspace no such Peek is drawn (the
+    record's game on Leaderboards opens in Match History's game window there: record-game.tsx).
   - Focus: opened by a click or a tap it stays on the row and the panel is announced; opened with
     Enter it moves to the panel's heading; Escape or ✕ puts it back on the row.
   - Motion: a 16px slide and fade in (200ms), a 120ms cross-fade on a switch, 140ms out; instant
@@ -45,6 +50,17 @@ export function peekKeyStep(key: string): -1 | 0 | 1 {
 
 /** What a click may land on without closing a panel that closes on an outside press (see Peek's `closeOnOutsidePress`). */
 export const OUTSIDE_PRESS_IGNORED = "[data-peek-panel], [data-peek-row], dialog, [data-popover], [role=menu], [role=listbox], a[href]";
+
+const PeekFitContext = React.createContext(false);
+
+/**
+ * Whether the Peek's body is fitted to its panel (the docked panel in the one-screen workspace, docs/RESPONSIVE.md,
+ * "The Peek"): its content fills the panel's height, a list in it pages by the rows that fit (usePagedRows, its card in
+ * the body's [data-ws-frame]), and nothing scrolls. False in the flow, where the body scrolls, and in the window.
+ */
+export function usePeekFitted(): boolean {
+  return React.useContext(PeekFitContext);
+}
 
 /** How long the closing motion runs before the panel leaves the page (peek-out). */
 const EXIT_MS = 140;
@@ -71,16 +87,20 @@ export interface PeekControl {
   param: string | readonly string[];
 }
 
+/** A list of rows, for the row in the same list as another (rowFocusTarget). */
+const ROW_LIST = "ul, ol, table, [role=list]";
+
 /**
  * The focusable element of a row: the row itself, or the first control in it. A member can have a
  * row on several lists (the Leaderboards' boards): `near`, the row the Peek was opened or moved from,
- * picks that one, or the row in its own list, before the page's first (R7 review A1).
+ * picks that one, or the row in its own list (`list`, where that row is no longer drawn: a paged list
+ * turned to another page), before the page's first (R7 review A1).
  */
-function rowFocusTarget(id: string, near?: HTMLElement | null): HTMLElement | null {
+function rowFocusTarget(id: string, near?: HTMLElement | null, list?: Element | null): HTMLElement | null {
   const sel = `[data-peek-row="${CSS.escape(id)}"]`;
   const mine = near?.isConnected ? (near.closest(sel) as HTMLElement | null) : null;
-  const list = near?.isConnected ? near.closest("ul, ol, table, [role=list]") : null;
-  const row = mine ?? list?.querySelector<HTMLElement>(sel) ?? document.querySelector<HTMLElement>(sel);
+  const own = list?.isConnected ? list : near?.isConnected ? near.closest(ROW_LIST) : null;
+  const row = mine ?? own?.querySelector<HTMLElement>(sel) ?? document.querySelector<HTMLElement>(sel);
   if (!row) return null;
   if (row.matches("a[href], button, [tabindex]")) return row;
   return row.querySelector<HTMLElement>("a[href], button, [tabindex]:not([tabindex='-1'])") ?? row;
@@ -137,23 +157,36 @@ export function usePeek({ param, ids, initial = null, valid: validProp }: { para
     const at = document.activeElement;
     if (was !== null && id === null && (!at || at === document.body || !!at.closest("[data-peek-panel]"))) focusRow(was);
   }, [id, focusRow]);
+  // The row ↑/↓ moved the Peek to, for the focus once it is drawn, and the list it is in (the one moved from). A paged list
+  // follows the Peek's item (usePagedRows' `selected`) and turns to its page in the render that opens it, so the row is
+  // looked for once that render is on the page, never before: looked for at once, a row on the next page was not drawn yet,
+  // and the focus went to another list's row of the same player, or to the page itself as the row moved from left it
+  // (28 Nov 2026 review).
+  const pendingRef = React.useRef<{ id: string; list: Element | null } | null>(null);
   const move = React.useCallback(
     (delta: number) => {
       const to = stepId(idsRef.current, idRef.current, delta);
       if (!to) return;
       setFromKeyboard(false);
+      // The selection follows on the list where the focus is there (not in the panel: its ‹ › keep it).
+      const near = openerRef.current?.isConnected ? openerRef.current : null;
+      pendingRef.current = document.activeElement?.closest("[data-peek-panel]") ? null : { id: to, list: near?.closest(ROW_LIST) ?? null };
       item.open(to);
-      // The selection follows on the list: the row takes the focus, brought into view only when it is off the screen.
-      const row = rowFocusTarget(to, openerRef.current);
-      if (row && !document.activeElement?.closest("[data-peek-panel]")) {
-        openerRef.current = row;
-        row.focus({ preventScroll: true });
-        const r = row.getBoundingClientRect();
-        if (r.bottom < 0 || r.top > window.innerHeight) row.scrollIntoView({ block: "nearest" });
-      }
     },
     [item],
   );
+  React.useLayoutEffect(() => {
+    const want = pendingRef.current;
+    if (!want || want.id !== id) return;
+    pendingRef.current = null;
+    // The row takes the focus, brought into view only when it is off the screen.
+    const row = rowFocusTarget(want.id, null, want.list);
+    if (!row) return;
+    openerRef.current = row;
+    row.focus({ preventScroll: true });
+    const r = row.getBoundingClientRect();
+    if (r.bottom < 0 || r.top > window.innerHeight) row.scrollIntoView({ block: "nearest" });
+  }, [id]);
 
   // ↑/↓ (J/K) and Escape while it is open, unless something else has them: a field, a menu, a
   // window above the page, or a control that handled the key itself.
@@ -201,7 +234,7 @@ export function usePeek({ param, ids, initial = null, valid: validProp }: { para
  * announcement); `children` is the item's content, the same in both forms. `actions`: links in the
  * header beside ‹ › (an "Open full profile").
  */
-export function Peek({ peek, title, itemKey, children, actions, hero, windowSize = "sheet", windowHeader, windowTitleId, testId = "peek", navTestIds, label, closeOnOutsidePress = false }: {
+export function Peek({ peek, title, itemKey, children, actions, hero, windowSize = "sheet", windowHeader, windowTitleId, testId = "peek", navTestIds, label, closeOnOutsidePress = false, fit = false }: {
   peek: PeekControl;
   title: string;
   itemKey: string | null;
@@ -227,8 +260,18 @@ export function Peek({ peek, title, itemKey, children, actions, hero, windowSize
    * scroll never closes it.
    */
   closeOnOutsidePress?: boolean;
+  /**
+   * Its content is laid out to the docked panel's height in the one-screen workspace (docs/RESPONSIVE.md, "The Peek"): the
+   * body is a column the panel's height that never scrolls, its content reading usePeekFitted (the player Peeks: the season,
+   * then the pool in pages). Without it the body scrolls there as everywhere: content not laid out to fit (a record's game)
+   * would run past the fixed panel's foot, out of reach.
+   */
+  fit?: boolean;
 }) {
   const windowed = useWindowPosture();
+  // The docked panel in the one-screen workspace, for a Peek laid out to fit it: its body laid out to its height, never scrolling.
+  const ws = useWorkspace();
+  const fitted = fit && !windowed && ws === true;
   const open = peek.id !== null && itemKey !== null;
   // The last item shown, kept through the closing motion.
   const [shown, setShown] = React.useState<{ key: string; title: string; children: React.ReactNode } | null>(open ? { key: itemKey, title, children } : null);
@@ -319,11 +362,17 @@ export function Peek({ peek, title, itemKey, children, actions, hero, windowSize
         </button>
       </header>
       {/* The panel's controls are in its header, not over its content: content drawn to clear a window's corner controls (BELOW_CONTROLS) needs only a little room here, and a hero ('--peek-hero-min') only its content's height. */}
-      <div className="min-h-0 flex-auto overflow-y-auto overscroll-contain [--modal-clear-top:2.5rem] [--peek-hero-min:0rem]" data-testid={`${testId}-body`}>
-        <div key={shown.key} className="motion-safe:swap-in">
-          {hero}
-          <div className="px-4 py-3">{body}</div>
-        </div>
+      {/* Fitted (the workspace): a column the panel's height, the content under the hero filling the rest of it ([data-ws-frame]:
+          a paged list's room ends at its padding), nothing scrolling. */}
+      <div className={cn("min-h-0 flex-auto [--modal-clear-top:2.5rem] [--peek-hero-min:0rem]", fitted ? "flex flex-col" : "overflow-y-auto overscroll-contain")} data-testid={`${testId}-body`} data-fitted={fitted || undefined}>
+        <PeekFitContext.Provider value={fitted}>
+          <div key={shown.key} className={cn("motion-safe:swap-in", fitted && "flex min-h-0 flex-1 flex-col")}>
+            {hero}
+            <div className={cn("px-4 py-3", fitted && "flex min-h-0 flex-1 flex-col")} data-ws-frame={fitted ? "" : undefined}>
+              {body}
+            </div>
+          </div>
+        </PeekFitContext.Provider>
       </div>
       <p className="sr-only" aria-live="polite">
         {opened ? `${label} ${shown.title} shown` : ""}

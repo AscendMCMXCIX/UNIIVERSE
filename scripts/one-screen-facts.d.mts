@@ -26,6 +26,12 @@ export interface OneScreenRead {
   words?: { broken: number; tiles: number; oneLine: number } | null;
   /** Leaderboards only: each board's room under its last line (its foot's), in px. */
   spare?: OneScreenSpare[];
+  /** The page carries data-workspace (the one-screen workspace, 28 Nov 2026): the room is the workspace's rule. Absent in older readings. */
+  workspace?: boolean;
+  /** How many elements in #content scroll (a window over the page aside). */
+  scrollers?: number;
+  /** Each drawn paged list's footer less the lowest drawn row before it in its card, in px. */
+  margins?: number[];
 }
 export interface OneScreenSpare {
   board: string;

@@ -12,8 +12,10 @@ const LIMIT = 30;
 /**
  * Match details one list has already loaded, so a match opened again (or one prefetched as the
  * pointer went down on it) shows at once. The cache belongs to that list: it goes with it (another
- * page, another account) and is replaced whenever the list's data is (a refresh after a
- * bookmark), and nothing is stored in the browser. Only complete results are kept, and every load
+ * account, another filter) and is replaced when the list's data is drawn again as it was (a refresh
+ * after a bookmark); the same list at another page size or page keeps it (match-history/pager.ts,
+ * keepsLoadedDetails: the workspace's page-size write with a game open asks for nothing again).
+ * Nothing is stored in the browser. Only complete results are kept, and every load
  * is still checked by the server.
  */
 export interface MatchDetailCache {

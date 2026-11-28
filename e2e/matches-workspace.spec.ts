@@ -236,6 +236,48 @@ test("the game window: opened by a link or the keyboard its Close has the focus,
 });
 
 /*
+  A window closed with its motion hands the close to its owner when the motion ends, from a timer (DetailModal's
+  requestClose), so outside any event: React rendered that update in a task of its own, and a frame could come first, the
+  window still open and the card under it inert, so a focus given back on that frame went nowhere (the test above failed 2
+  of 7 local runs, 28 Nov 2026: a game opened by a link, which has no opener to go back to). Here React's work comes a
+  frame late every time: its scheduler takes setImmediate where the page has one, and this one waits 100ms once asked to.
+  The window commits its owner's close at once, as a close in an event does, so the card has the focus all the same.
+*/
+test("the game window closed by Escape gives the focus to its card even when React's own work comes after the next frame", async ({ page }) => {
+  test.setTimeout(90_000);
+  await page.addInitScript(() => {
+    const w = window as unknown as { lateBy: number; lateTasks: number; setImmediate: (run: () => void) => void };
+    w.lateBy = 0;
+    w.lateTasks = 0;
+    const channel = new MessageChannel();
+    const queue: Array<() => void> = [];
+    channel.port1.onmessage = () => queue.shift()?.();
+    w.setImmediate = (run) => {
+      if (w.lateBy > 0) {
+        w.lateTasks += 1;
+        window.setTimeout(run, w.lateBy);
+        return;
+      }
+      queue.push(run);
+      channel.port2.postMessage(null);
+    };
+  });
+  const id = await demoPlayerId(page);
+  await openAt(page, MH(id), [1440, 900], "expanded");
+  const second = (await page.getByTestId("match-row").nth(1).getAttribute("data-match"))!;
+  const win = page.locator("dialog[open][data-testid=match-detail]");
+  await page.goto(`${MH(id)}?match=${second}`);
+  await expect(win.getByTestId("match-result")).toBeVisible({ timeout: 15_000 });
+  await expect(win.getByTestId("match-detail-close")).toBeFocused();
+  await page.evaluate(() => void ((window as unknown as { lateBy: number }).lateBy = 100));
+  await page.keyboard.press("Escape");
+  await expect(win).toHaveCount(0);
+  await expect(page).not.toHaveURL(/match=/);
+  await expect(cardOf(page, second).getByTestId("match-row")).toBeFocused();
+  expect(await page.evaluate(() => (window as unknown as { lateTasks: number }).lateTasks), "React's scheduler ran late (it took this setImmediate)").toBeGreaterThan(0);
+});
+
+/*
   A player's name on a card's teams is data (the owner's rule: nothing clipped in the workspace). In the workspace a name
   wider than its slot takes a second line, the icon and the opponent's rank level with its first, and the list's row budget
   counts the taller card; the flow keeps its five fixed lines. On CI the specs before this one have read the opponents'
@@ -263,6 +305,7 @@ test("a long name on a card's teams shows whole in the workspace, on a second li
   // An opponent with a rank: the name a Riot name's longest.
   const slot = card.locator("[data-testid=team-slot]:not([data-you]):not([data-member]):has([data-testid=slot-rank])").first();
   const name = slot.getByTestId("team-slot-name");
+  const slotBefore = (await slot.boundingBox())!.height;
   const LONG = "WanderingKnightX";
   await name.evaluate((el, long) => {
     const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
@@ -299,7 +342,14 @@ test("a long name on a card's teams shows whole in the workspace, on a second li
   expect(Math.abs(ws.rankTop - ws.top), "the rank level with its first line").toBeLessThanOrEqual(2);
   expect(ws.rankLeft, "the rank after it").toBeGreaterThanOrEqual(ws.right - 0.5);
   expect(ws.size, "at the 12px floor").toBeGreaterThanOrEqual(12 - 0.01);
-  expect((await card.boundingBox())!.height, "the card grows by its line").toBeGreaterThan(before + 8);
+  // The card makes room for the line: the slot takes its second line, the card holds it whole, and the card never shrinks. (Not
+  // "the card grows by a line": on CI's shared server another name in the same row may already take two lines, a row that
+  // already had the room; 28 Nov 2026, PR #356.)
+  const slotAfter = (await slot.boundingBox())!;
+  const cardAfter = (await card.boundingBox())!;
+  expect(slotAfter.height, "the slot takes its second line").toBeGreaterThan(slotBefore + 8);
+  expect(slotAfter.y + slotAfter.height, "the card holds the slot's second line").toBeLessThanOrEqual(cardAfter.y + cardAfter.height + 0.5);
+  expect(cardAfter.height, "the card never shrinks").toBeGreaterThanOrEqual(before - 0.5);
   // The list still fits, its cards a page counted again for the taller card, every truncated text whole.
   await fits(page, "1366x768 expanded: a long name on a card", { workspace: true, pager: "match-pages", cards: "[data-testid=match-list]", rows: "[data-testid=match-item]" });
   // The flow (just under the gate): the card's five fixed lines, the name on one, as it was.
@@ -355,6 +405,89 @@ test("a new page size keeps the game open in the window on the list's page, so i
   await expect(page.locator(`[data-testid=match-item][data-row-key="${fourth}"]`)).toBeVisible();
   await page.getByTestId("match-detail-next").click();
   await expect(page.getByTestId("match-detail-position")).toHaveText(/^Game 5 of/);
+});
+
+/**
+ * The requests a page makes to the server from now on (no address or name in them): `renders`, the page drawn again on the
+ * server (a navigation's RSC request to its own path, not a prefetch), and `actions`, the server calls an open game makes
+ * (its details, timeline, groups, ranks and meetings: next-action POSTs), by the action's id, so a call asked twice shows.
+ */
+function serverCalls(page: Page, path: string) {
+  let renders = 0;
+  let actions: string[] = [];
+  const open = new Set<unknown>();
+  let last = Date.now();
+  page.on("request", (r) => {
+    const h = r.headers();
+    if (r.method() === "POST" && h["next-action"]) actions.push(h["next-action"]);
+    else if (h["rsc"] && !h["next-router-prefetch"] && new URL(r.url()).pathname === path) renders++;
+    else return;
+    open.add(r);
+    last = Date.now();
+  });
+  const done = (r: unknown) => {
+    if (open.delete(r)) last = Date.now();
+  };
+  page.on("requestfinished", done);
+  page.on("requestfailed", done);
+  return {
+    renders: () => renders,
+    actions: () => [...actions],
+    /** The actions asked for more than once. */
+    repeated: () => actions.filter((a, i) => actions.indexOf(a) !== i).length,
+    reset: () => {
+      renders = 0;
+      actions = [];
+    },
+    /** Nothing on its way, and nothing asked for in the last `ms`: everything the page asked for has answered. */
+    quiet: (ms = 600) => expect.poll(() => open.size === 0 && Date.now() - last >= ms, { message: "the page's server calls answered", timeout: 15_000 }).toBe(true),
+  };
+}
+
+test("a first visit's page size written while a game is open is one server render, and the game open asks for nothing again", async ({ page, baseURL }) => {
+  test.setTimeout(90_000);
+  const id = await demoPlayerId(page);
+  const second = (await gameIds(page, MH(id), "data-match"))[1]!;
+  for (const wide of [false, true]) {
+    const at = wide ? "with CI's wider text" : "at 100% text";
+    await page.context().clearCookies();
+    if (wide) await withWideText(page);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.context().addCookies([{ name: "uniiverse_sidebar", value: "expanded", url: baseURL! }]);
+    // A first visit (no kept budget) by a link to the list's second game: the server draws its ten with the game open, and the
+    // budget is written a moment later, the game's own calls on their way or answered (CI run 46169543504: a game opened at once
+    // by a click, whose press held the write until the game had loaded).
+    const calls = serverCalls(page, MH(id));
+    await page.goto(`${MH(id)}?match=${second}`);
+    const breakdown = page.locator("dialog[open] [data-testid=match-breakdown]");
+    await expect(breakdown).toBeVisible();
+    // The write lands: the list's budget is the server's page size (data-per), the game still open on its page.
+    await expect(page.locator("[data-ws-region=games]")).toHaveAttribute("data-per", /^\d+$/, { timeout: 15_000 });
+    await expect(page).toHaveURL(/[?&]per=\d+/);
+    await expect(page).toHaveURL(new RegExp(`match=${second}`));
+    await expect(breakdown).toBeVisible();
+    await expect(breakdown).not.toHaveAttribute("data-timeline", "loading", { timeout: 15_000 });
+    // And nothing more: two seconds on, everything answered, one render of the page in all, and each of the game's calls
+    // (its details, timeline, groups, ranks and meetings) asked once: the list sliced again behind it asked for none again.
+    await page.waitForTimeout(2_000);
+    await calls.quiet();
+    expect(calls.renders(), `${at}: one server render for the page size, while the game was open`).toBe(1);
+    expect(calls.actions().length, `${at}: the game asked for its details as it opened`).toBeGreaterThan(0);
+    expect(calls.repeated(), `${at}: nothing the open game had asked for asked again (${calls.actions().length} calls)`).toBe(0);
+    // Closed and opened again: what the list loaded shows at once (the same list, at the budget's size).
+    await page.keyboard.press("Escape");
+    await expect(page.locator("dialog[open]")).toHaveCount(0);
+    calls.reset();
+    await page.getByTestId("match-card").nth(1).click({ position: { x: 24, y: 16 } });
+    await expect(breakdown).toBeVisible();
+    await page.waitForTimeout(1_000);
+    await calls.quiet();
+    expect({ renders: calls.renders(), actions: calls.actions().length }, `${at}: the game opened again is the list's own: nothing fetched`).toEqual({ renders: 0, actions: 0 });
+    // Closed, its address settled (the window's entry gone), before the next pass loads the page afresh.
+    await page.keyboard.press("Escape");
+    await expect(page.locator("dialog[open]")).toHaveCount(0);
+    await expect(page).not.toHaveURL(/match=/);
+  }
 });
 
 /** A list's games in order as the server draws them, by their match ids (`attr`: Match History's `data-match`, Team Matches' `data-match-id`). */

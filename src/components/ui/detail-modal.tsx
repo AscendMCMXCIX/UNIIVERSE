@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { flushSync } from "react-dom";
 import { X } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { focusWindow, lastInput, letGoWhenPressed, opensFocusingItself } from "./input-kind";
@@ -419,7 +420,8 @@ export function pageLockGap(): number {
  * The site's one window for contextual details (a player, a match, an analysis): it rises into
  * the centre of the screen over a dimmed page, which stays where it was underneath. Built on the
  * native <dialog>, so focus is trapped and the rest of the page is inert. Escape, the close button
- * and a click on the backdrop close it with a short fade (instant for reduced motion); focus then
+ * and a click on the backdrop close it with a short fade (instant for reduced motion), the owner's
+ * `onClose` committed at once as the fade ends (flushSync), as a close in an event is; focus then
  * returns to whatever opened it, and the page behind never scrolls or shifts while it is open.
  * `canClose` lets a window with unsaved edits ask first.
  *
@@ -880,7 +882,12 @@ export function DetailModal({
     if (ref.current) noteModalClosed(ref.current);
     timer.current = window.setTimeout(() => {
       timer.current = null;
-      latest.current.onClose();
+      // The owner's close is committed at once, as a close in an event is (reduced motion's,
+      // above). From a timer React would render it in a task of its own, and a frame can come
+      // first: the window still open, the page under it inert, so a focus the owner gives back on
+      // that frame went nowhere (Match History's game opened by a link, which has no opener to go
+      // back to: e2e/matches-workspace.spec.ts, 28 Nov 2026).
+      flushSync(() => latest.current.onClose());
     }, EXIT_MS);
     return true;
   }, []);

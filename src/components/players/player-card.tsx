@@ -1,3 +1,4 @@
+import type { RowProps } from "@/components/ui/paged-list";
 import * as React from "react";
 import type { Role } from "@/domain/roles";
 import type { CardLook } from "@/domain/card-style";
@@ -217,6 +218,14 @@ export interface CardSeason extends SeasonFigures {
  * with the game count under it when the two do not fit on one line. Still the same figures, in the
  * same order.
  */
+/**
+ * A space round the K/D/A line's slashes: dropped in the one-screen workspace where the three figures stand closest
+ * (cards of 14.5 to 17.5rem). Outside the gate the line is as it was (docs/RESPONSIVE.md, "One-screen desktop pages").
+ */
+const KDA_SPACE = "ws:@min-[14.5rem]/card:@max-[17.5rem]/card:hidden";
+/** The season block's sides there: 8px, not 12 (with the spaces gone, the line needs 195px of the 199 a folded 1366 window's card leaves). */
+const KDA_TIGHT_PAD = "ws:@min-[14.5rem]/card:@max-[17.5rem]/card:px-2";
+
 export function CardPerformance({ season, support, roleLabel, placeholder = false }: { season: CardSeason | null; support: boolean; roleLabel: string; placeholder?: boolean }) {
   const games = season?.games ?? 0;
   if (!placeholder && games === 0)
@@ -233,7 +242,7 @@ export function CardPerformance({ season, support, roleLabel, placeholder = fals
   const losses = season?.losses ?? null;
   const decided = (wins ?? 0) + (losses ?? 0);
   const per = (n: number | null | undefined) => (n == null ? "–" : n.toFixed(1));
-  const kdaLine = season && season.kills != null && season.deaths != null && season.assists != null ? `${per(season.kills)} / ${per(season.deaths)} / ${per(season.assists)}` : null;
+  const kdaParts = season && season.kills != null && season.deaths != null && season.assists != null ? [per(season.kills), per(season.deaths), per(season.assists)] : null;
   // A figure's label in sentence case, secondary (Release 19, D4: the capitals were 11px and tertiary; label-text is the 12px floor on desktops).
   const label = "label-text block whitespace-nowrap";
   const sub = "block truncate text-2xs tabular-nums text-fg-subtle";
@@ -247,7 +256,7 @@ export function CardPerformance({ season, support, roleLabel, placeholder = fals
   const figure = "text-lg font-semibold leading-tight tabular-nums text-fg @max-[12.5rem]/card:text-base";
   const narrowHidden = "@max-[12.5rem]/card:hidden";
   return (
-    <div className="rounded-lg bg-bg/55 px-3 pb-2.5 pt-2 ring-1 ring-inset ring-white/[0.06] @max-[12.5rem]/card:px-2.5" data-testid="card-season">
+    <div className={cn("rounded-lg bg-bg/55 px-3 pb-2.5 pt-2 ring-1 ring-inset ring-white/[0.06] @max-[12.5rem]/card:px-2.5", KDA_TIGHT_PAD)} data-testid="card-season">
       {/* One row, read left to right: how often they win, how they fight, how they farm (vision for
           Support). The outer figures take the room they need and KDA the rest, so nothing is cut off.
           A narrow card: the win rate on the left, KDA over CS/min (vision) on the right. Under 9.75rem:
@@ -270,14 +279,28 @@ export function CardPerformance({ season, support, roleLabel, placeholder = fals
               across most desktops; 18rem since the 12px floor and Team's full column from 1920px)
               the three figures stand 4px apart instead of 10px, so the line fits whole there rather
               than ending in "…". */}
+          {/* In the workspace, on cards of 14.5rem to 17.5rem (five across a 1648px window with the sidebar open, a 1366px
+              one with it folded), the three figures also drop the spaces round their slashes and the block's sides come in
+              to 8px: a support's two-figure assists ("2.1 / 4.4 / 14.2") ran 11px past the 80px column the Vision figure's
+              "per game" leaves at 1648, 7px past 68px at 1366 folded, cut to "…" (the one-screen check of every truncation,
+              28 Nov 2026). */}
           <dd className={cn(sub, narrowHidden)}>
-            {placeholder || !kdaLine ? (
+            {placeholder || !kdaParts ? (
               "\u00a0"
             ) : (
               <>
                 <span className="@max-[14.5rem]/card:sr-only">
                   <span className="sr-only">Average kills / deaths / assists: </span>
-                  {kdaLine}
+                  {kdaParts.map((v, i) => (
+                    <React.Fragment key={i}>
+                      {i ? (
+                        <>
+                          <span className={KDA_SPACE}> </span>/<span className={KDA_SPACE}> </span>
+                        </>
+                      ) : null}
+                      {v}
+                    </React.Fragment>
+                  ))}
                 </span>
                 <span aria-hidden className="hidden @max-[14.5rem]/card:inline">
                   {"\u00a0"}
@@ -520,14 +543,14 @@ export function PoolColumnNames({ support }: { support: boolean }) {
  * narrow list). The first choice is marked in its row in the card's own colour, never set apart, so the
  * pool reads as one list. Its test ids are the pool row's.
  */
-export function PoolChampionTile({ index, champion, row, support, withStats = true }: { index: number; champion: PortraitChampion; row: PoolRowChampion; support: boolean; withStats?: boolean }) {
+export function PoolChampionTile({ index, champion, row, support, withStats = true, itemProps, whole = false }: { index: number; champion: PortraitChampion; row: PoolRowChampion; support: boolean; withStats?: boolean; /** Its attributes in a paged list (the fitted Peek's: usePagedRows' rowProps). */ itemProps?: RowProps; /** "First choice" wraps under the name where it does not fit beside it, never clipped (the fitted Peek: nothing hidden on a one-screen page). */ whole?: boolean }) {
   const first = index === 0;
   const rate = row.winRate === null ? "—" : `${Math.round(row.winRate * 100)}%`;
   const kda = row.perfectKda ? "Perfect" : row.kdaRatio === null ? "—" : row.kdaRatio.toFixed(1);
   const third = support ? (row.visionPerGame === null ? "—" : String(Math.round(row.visionPerGame))) : row.csPerMinute === null ? "—" : row.csPerMinute.toFixed(1);
   const tone = WIN_RATE_TONE_CLASS[winRateTone(row.winRate, row.games, WIN_RATE_MIN_GAMES.champion)];
   return (
-    <li className={cn(POOL_TILE_GRID, "relative px-3 py-2", first && "bg-[color-mix(in_srgb,var(--card-accent)_8%,transparent)]")} data-testid="pool-champion" data-champion={row.championId} data-first={first || undefined}>
+    <li className={cn(POOL_TILE_GRID, "relative px-3 py-2", first && "bg-[color-mix(in_srgb,var(--card-accent)_8%,transparent)]")} {...itemProps} data-testid="pool-champion" data-champion={row.championId} data-first={first || undefined}>
       {first ? <span className="absolute inset-y-1.5 left-0 w-0.5 rounded-r-full bg-[var(--card-accent)]" aria-hidden /> : null}
       <span className="relative shrink-0">
         <ChampionPortrait champion={champion} size="md" className="h-10 w-10 rounded-lg" />
@@ -542,7 +565,7 @@ export function PoolChampionTile({ index, champion, row, support, withStats = tr
       <span className="min-w-0 @max-[15.5rem]/pool:contents">
         {/* Where the row is too narrow for both (a docked panel), "First choice" gives way (wrapped onto a
             clipped second line), never the name's letters: the row's 1 and its accent bar still mark it. */}
-        <span className="flex max-h-5 min-w-0 flex-wrap items-baseline gap-x-2 overflow-hidden @max-[15.5rem]/pool:col-span-2 @max-[15.5rem]/pool:self-center">
+        <span className={cn("flex min-w-0 flex-wrap items-baseline gap-x-2 @max-[15.5rem]/pool:col-span-2 @max-[15.5rem]/pool:self-center", !whole && "max-h-5 overflow-hidden")}>
           <span className="truncate text-sm font-semibold text-fg" data-testid="pool-champion-name">{champion.name}</span>
           {first ? <span className="shrink-0 text-2xs font-semibold text-[var(--card-accent)]">First choice</span> : null}
         </span>

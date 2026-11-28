@@ -29,7 +29,7 @@ import { PostGame } from "./post-game";
  * `back` is for a match opened from another window (a champion's matchup): that window gives way to
  * this one, and Back returns to it; Close and Escape close both.
  */
-export function MatchDetailModal({ playerId, matchId, championsById, onClose, back, encounterLinks = false, nav, lp, workspace = false }: { playerId: string; matchId: string; championsById: Record<string, PortraitChampion>; onClose: () => void; back?: { label: string; onBack: () => void }; /** Opened over Match History itself (a phone, the workspace): the scoreboard's marks lead to its Encounters (see PostGame). */ encounterLinks?: boolean; /** The list's Previous and Next, and where this game sits in it (a phone's window over Match History, the workspace's game window). */ nav?: (GameNav & { index: number; total: number }) | null; /** A ranked game's LP change, from the list's card. */ lp?: LpRecord | null; /**
+export function MatchDetailModal({ playerId, matchId, championsById, onClose, back, encounterLinks = false, nav, lp, workspace = false, headerAside, steps = true, positionNoun = "Game", refocus }: { playerId: string; matchId: string; championsById: Record<string, PortraitChampion>; onClose: () => void; back?: { label: string; onBack: () => void }; /** Opened over Match History itself (a phone, the workspace): the scoreboard's marks lead to its Encounters (see PostGame). */ encounterLinks?: boolean; /** The list's Previous and Next, and where this game sits in it (a phone's window over Match History, the workspace's game window). */ nav?: (GameNav & { index: number; total: number }) | null; /** A ranked game's LP change, from the list's card. */ lp?: LpRecord | null; /**
    * The workspace's game window (docs/RESPONSIVE.md, "One-screen desktop pages", Match History): a desktop
    * window in the one-screen gate opens every game of a list here, over the list, which never moves. The
    * match window's wide width (76rem: the post-game view keeps its two columns) at the workspace window's
@@ -39,7 +39,15 @@ export function MatchDetailModal({ playerId, matchId, championsById, onClose, ba
    * pages where it does not fit: PostGame's fitPages). Opened from the keyboard or by a link, its Close
    * has the focus, ringed, as every window's close button does (DetailModal's `headlessClose`); opened
    * by a click, the window itself.
-   */ workspace?: boolean }) {
+   */ workspace?: boolean;
+  /** With `workspace`: what the opener adds to the header line, before the steps (Leaderboards' record game: the record it set and Open in Match History). */
+  headerAside?: React.ReactNode;
+  /** With `workspace`: false draws no Previous and Next, Close alone (a game with nothing to step to: Leaderboards' one record game). */
+  steps?: boolean;
+  /** With `workspace`: the word before the game's place ("Game 5 of 208"; Leaderboards' "Record game 2 of 5"). */
+  positionNoun?: string;
+  /** Where the focus goes once the window has closed (DetailModal's `refocus`): the record of the game last seen, where its steps went from record to record. */
+  refocus?: () => void }) {
   const cache = React.useContext(MatchDetailCacheContext);
   const [loaded, setLoaded] = React.useState<{ matchId: string; result: MatchDetailResult } | null>(null);
   // The record starts loading as the window opens, but is shown only once the window has finished
@@ -138,7 +146,7 @@ export function MatchDetailModal({ playerId, matchId, championsById, onClose, ba
   if (workspace) {
     const tone = view ? (view.win ? "bg-gradient-to-r from-blue/15 via-blue/5 to-transparent" : "bg-gradient-to-r from-red/15 via-red/5 to-transparent") : undefined;
     return (
-      <PreviewWindow open onClose={onClose} size="workspace" workspaceWidth="game" headless headlessClose="[data-testid=match-detail-close]" title="Match details" titleId="match-detail-title" testId="match-detail" bodyTestId="match-detail-body" bodyClassName="min-h-0" onSettled={() => setSettled(true)}>
+      <PreviewWindow open onClose={onClose} size="workspace" workspaceWidth="game" headless headlessClose="[data-testid=match-detail-close]" title="Match details" titleId="match-detail-title" testId="match-detail" bodyTestId="match-detail-body" bodyClassName="min-h-0" onSettled={() => setSettled(true)} refocus={refocus}>
         {/* One line: what the game was, then the steps through the list and Close at its end (wrapping, never cut, at a large text size). */}
         <div className={cn("flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1 rounded-t-card border-b border-border py-2 pl-5 pr-3", tone)} data-testid="match-detail-header">
           <div className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-3 gap-y-0.5">
@@ -164,14 +172,16 @@ export function MatchDetailModal({ playerId, matchId, championsById, onClose, ba
             ) : null}
             {view && lp ? <LpChange lp={lp} focusable /> : null}
           </div>
+          {headerAside}
           <GameSteps
             nav={nav ?? null}
             onClose={onClose}
             where="window"
+            steps={steps}
             between={
               nav ? (
                 <span className="whitespace-nowrap px-1 text-xs tabular-nums text-fg-muted" data-testid="match-detail-position">
-                  Game {formatCount(nav.index + 1)} of {formatCount(nav.total)}
+                  {positionNoun} {formatCount(nav.index + 1)} of {formatCount(nav.total)}
                 </span>
               ) : null
             }

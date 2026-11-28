@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from "./test";
-import { playerEntry } from "./players";
+import { rosterEntry } from "./member-account";
 import { optionsOf, pick, valueOf } from "./select";
 import { RANKED_YEARS } from "../src/domain/ranked-year";
 
@@ -253,7 +253,8 @@ test("on a large screen the chart's division names stay whole, and a narrow char
 /** A demo player's profile address, from the Players roster (a row per player at every width, one link over each). */
 async function profileOf(page: Page, name: string): Promise<string> {
   await page.goto("/players");
-  const entry = playerEntry(page, name).first();
+  // On a desktop window the roster is paged (A to Z), and the accounts earlier specs made can put a player past the first page.
+  const entry = await rosterEntry(page, name);
   await expect(entry).toBeVisible();
   return (await entry.getAttribute("href"))!;
 }

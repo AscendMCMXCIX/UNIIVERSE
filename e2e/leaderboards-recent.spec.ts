@@ -725,9 +725,10 @@ test("the season records: seven cells in one panel, each opening its game; the m
   for (const cell of await page.getByTestId("season-record").all()) await cell.scrollIntoViewIfNeeded();
   await page.waitForLoadState("networkidle");
   expect(prefetched, "the record cells' games prefetched").toEqual([]);
-  // The whole row opens its game over the board (PLAN S6c, UD.L3): a docked Peek from md, the window on phones, at
-  // /leaderboards?match= (one history entry), with "Open in Match History" inside; ‹ › step through the records' games,
-  // and Escape or Back close it on /leaderboards with the focus back on the row.
+  // The whole row opens its game over the board (PLAN S6c, UD.L3): a docked Peek from md, the window on phones, and in the
+  // one-screen workspace (the desktop's 1440 × 900) Match History's game window, at /leaderboards?match= (one history
+  // entry), with "Open in Match History" inside; ‹ › (the window's Previous and Next) step through the records' games, and
+  // Escape or Back close it on /leaderboards with the focus back on the row.
   const kills = page.locator('[data-testid=season-record][data-record="kills"]');
   await expect(kills.locator("[data-row-link]")).toHaveAttribute("href", /^\/leaderboards\?match=/);
   await kills.scrollIntoViewIfNeeded();
@@ -735,12 +736,12 @@ test("the season records: seven cells in one panel, each opening its game; the m
   const value = (await kills.getByTestId("record-value").boundingBox())!;
   await page.mouse.click(value.x + value.width / 2, value.y + value.height / 2);
   await expect(page).toHaveURL(/\/leaderboards\?match=/);
-  const peek = page.getByTestId("record-game-peek");
+  const peek = desktop ? page.locator("dialog[open][data-testid=match-detail]") : page.getByTestId("record-game-peek");
   await expect(peek.getByTestId("record-game-history")).toHaveAttribute("href", /^\/players\/[^/]+\/matches\?match=/);
   await expect(peek.getByTestId("match-breakdown")).toBeVisible();
   expect(await page.evaluate(() => history.length)).toBe(before + 1);
   const first = new URL(page.url()).searchParams.get("match");
-  await peek.getByTestId("record-game-peek-next").click();
+  await peek.getByTestId(desktop ? "match-detail-next" : "record-game-peek-next").click();
   await expect.poll(() => new URL(page.url()).searchParams.get("match")).not.toBe(first);
   expect(await page.evaluate(() => history.length), "‹ › replace the entry").toBe(before + 1);
   await page.goBack();
@@ -892,7 +893,10 @@ test("one screen from a 59rem page: a 2 × 2 grid, the rankings side by side and
       await page.waitForTimeout(100);
       const member = await boards(page);
       expect(member.records.height, `${at}: a member's records panel is no shorter`).toBeGreaterThanOrEqual(f.records.height - 1);
-      expect(Math.abs(member.form.bottom - f.form.bottom), `${at}: Recent form as it was`).toBeLessThanOrEqual(1);
+      // In the one-screen workspace (every size here) a taller records panel leaves the rankings fewer rows a page, never a
+      // longer page (docs/RESPONSIVE.md, "Leaderboards"): Recent form ends no lower than it did, and the page does not scroll.
+      expect(member.form.bottom, `${at}: Recent form no lower than it was`).toBeLessThanOrEqual(f.form.bottom + 1);
+      if (oneScreen) expect(member.height, `${at}, a member's bests: the page does not scroll`).toBeLessThanOrEqual(member.window);
       grid(member, `${at}, a member's bests`, height >= 900);
     }
   }
@@ -1010,6 +1014,9 @@ test("tablet: one column, the season records two to a row, the streak a cell lik
 
 test("tablet and desktop: one Peek giving way to the other (a player, then a record's game, and back again) keeps one entry, so Back after closing leaves the board for the page before", async ({ page }, info) => {
   test.skip(info.project.name !== "desktop", "the docked Peeks: one project's time (the history rule is the same on a tablet)");
+  // The docked Peeks: a desktop window outside the one-screen workspace (under 80rem wide). In the workspace a record's game is
+  // the game window, below.
+  await page.setViewportSize({ width: 1200, height: 800 });
   await page.goto("/matches");
   await page.goto("/leaderboards");
   await expect(page.getByTestId("leaderboards")).toHaveAttribute("data-ready", "true");
@@ -1030,6 +1037,27 @@ test("tablet and desktop: one Peek giving way to the other (a player, then a rec
   }
   await page.goBack();
   await expect(page).toHaveURL(/\/matches$/);
+  // In the workspace (the desktop's 1440 × 900) the record's game is Match History's game window, over the page (modal, so
+  // nothing under it opens a Peek): the player Peek gives way to it, its entry taken over, and Escape then Back leave the
+  // board for the page before, as above.
+  const entry = () => page.evaluate(() => (window as unknown as { navigation: { currentEntry: { index: number } } }).navigation.currentEntry.index);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/resources");
+  await page.goto("/leaderboards");
+  await expect(page.getByTestId("leaderboards")).toHaveAttribute("data-ready", "true");
+  const at = await entry();
+  await page.getByTestId("board-peek-open").first().click();
+  await expect(page).toHaveURL(/\/leaderboards\?player=/);
+  await page.locator('[data-testid=season-record][data-record="kills"] [data-row-link]').focus();
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/\/leaderboards\?match=/);
+  await expect(page.locator("dialog[open][data-testid=match-detail]")).toBeVisible();
+  await expect(page.getByTestId("player-peek")).toHaveCount(0);
+  expect(await entry(), "the player Peek, then the record's game window: one entry").toBe(at + 1);
+  await page.keyboard.press("Escape");
+  await expect(page).toHaveURL(/\/leaderboards$/);
+  await page.goBack();
+  await expect(page).toHaveURL(/\/resources$/);
 });
 
 test("a multikill row opens the player Peek led by the player's Score in short: the score, its place, the points and the final line (tap or click, the same on every device)", async ({ page }) => {
@@ -1183,6 +1211,105 @@ test("the Score breakdown keeps the keyboard's place: Tab past its end closes it
   await page.keyboard.press("Escape");
   await expect(breakdown).toBeHidden();
   await expect(button).toBeFocused();
+});
+
+/*
+  The test below this one failed 2 of 4 runs alone on a loaded machine (28 Nov 2026; once in 20 here under four busy
+  browser pages): its reading after Shift+Tab out of the breakdown found it closed and the focus on nothing (the page's
+  body), neither the Score nor what follows it. BreakdownPopover gave the focus back on the next frame, after the panel
+  holding it had left the page, so until that frame it was nowhere, and the reading came first whenever the frame came
+  late. Here the page's frames come 300ms late (requestAnimationFrame waits that long once asked to), and every close that
+  gives the focus back must have given it by the time the panel leaves the page (read in that same step, by a
+  MutationObserver) and by the time the key's press is over (read at once, with no waiting, as the check reads it).
+*/
+test("the Score breakdown gives the focus back to its Score in the same step as it closes, never a frame later (Shift+Tab, Escape and its ✕, the page's frames held back)", async ({ page }, info) => {
+  test.skip(info.project.name === "phone", "a phone's sheet keeps the focus inside it until it closes, as every sheet does");
+  await page.addInitScript(() => {
+    const w = window as unknown as { frameLate: number; panelLeft: string[] };
+    w.frameLate = 0;
+    w.panelLeft = [];
+    const raf = window.requestAnimationFrame.bind(window);
+    const caf = window.cancelAnimationFrame.bind(window);
+    const late = new Map<number, { timer: number; frame: number }>();
+    let nextId = 2 ** 30;
+    window.requestAnimationFrame = (run) => {
+      if (w.frameLate <= 0) return raf(run);
+      const id = nextId++;
+      const held = { timer: 0, frame: 0 };
+      held.timer = window.setTimeout(() => {
+        held.frame = raf((t) => {
+          late.delete(id);
+          run(t);
+        });
+      }, w.frameLate);
+      late.set(id, held);
+      return id;
+    };
+    window.cancelAnimationFrame = (id) => {
+      const held = late.get(id);
+      if (!held) return caf(id);
+      window.clearTimeout(held.timer);
+      if (held.frame) caf(held.frame);
+      late.delete(id);
+    };
+    // Where the focus is in the very step the panel leaves the page (a MutationObserver's records come before any frame).
+    let open = false;
+    const watch = () =>
+      new MutationObserver(() => {
+        const now = !!document.querySelector("[data-testid=multikill-breakdown]");
+        if (open && !now) {
+          const score = document.querySelector("[data-testid=multikill-row] [data-testid=multikill-score-open]");
+          const at = document.activeElement;
+          w.panelLeft.push(at === score ? "score" : at === document.body ? "body" : (at?.getAttribute("data-testid") ?? at?.tagName ?? "none"));
+        }
+        open = now;
+      }).observe(document.documentElement, { childList: true, subtree: true });
+    if (document.documentElement) watch();
+    else document.addEventListener("DOMContentLoaded", watch);
+  });
+  await openRecords(page);
+  const score = page.locator("[data-testid=multikill-row] [data-testid=multikill-score-open]").first();
+  const panel = page.getByTestId("multikill-breakdown");
+  const close = page.getByTestId("multikill-breakdown-close");
+  await score.scrollIntoViewIfNeeded();
+  const openByKey = async () => {
+    await page.evaluate(() => void ((window as unknown as { frameLate: number }).frameLate = 0));
+    await score.focus();
+    await page.keyboard.press("Enter");
+    await expect.poll(() => panel.evaluate((el) => el.contains(document.activeElement)).catch(() => false)).toBe(true);
+  };
+  const holdFrames = async () => {
+    await page.evaluate(() => void ((window as unknown as { frameLate: number }).frameLate = 300));
+    // The page's frames do come late now: a frame asked for is 300ms away.
+    const wait = await page.evaluate(() => new Promise<number>((done) => {
+      const from = performance.now();
+      requestAnimationFrame(() => done(performance.now() - from));
+    }));
+    expect(wait, "the page's frames held back").toBeGreaterThanOrEqual(250);
+  };
+  const ways: Array<[string, () => Promise<void>]> = [
+    ["Shift+Tab from the panel", () => page.keyboard.press("Shift+Tab")],
+    ["Shift+Tab from its ✕", () => page.keyboard.press("Shift+Tab")],
+    ["Escape inside it", () => page.keyboard.press("Escape")],
+    ["Escape with the focus elsewhere", () => page.keyboard.press("Escape")],
+    ["its ✕ by Enter", () => page.keyboard.press("Enter")],
+  ];
+  for (const [way, press] of ways) {
+    await openByKey();
+    if (way.includes("✕")) {
+      await page.keyboard.press("Tab");
+      await expect(close).toBeFocused();
+    }
+    if (way === "Escape with the focus elsewhere") await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    await holdFrames();
+    const before = await page.evaluate(() => (window as unknown as { panelLeft: string[] }).panelLeft.length);
+    await press();
+    // Read at once, as the Production check reads it: closed, the focus on the Score.
+    const read = await page.evaluate(readBreakdownFocus);
+    expect(read, `${way}: closed, the focus on the Score as the press ends`).toEqual({ open: false, onTrigger: true, afterTrigger: false });
+    const left = await page.evaluate((from) => (window as unknown as { panelLeft: string[] }).panelLeft.slice(from), before);
+    expect(left, `${way}: the focus on the Score as the panel left the page`).toEqual(["score"]);
+  }
 });
 
 test("the Production check's multikill readers pass on the demo's page: the table, the first Score's breakdown and its keyboard way out", async ({ page }, info) => {

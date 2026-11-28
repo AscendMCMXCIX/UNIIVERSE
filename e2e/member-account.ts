@@ -62,17 +62,89 @@ export async function setBaseAccess(admin: Page, username: string, level: string
   await expect(person.getByTestId("access-summary")).toContainText(level);
 }
 
-/** Accounts' paged list (a desktop window): its Next page until `row` is drawn or the last page is shown; nothing where it is not paged. */
-export async function turnUntilDrawn(admin: Page, row: Locator) {
-  const next = admin.getByTestId("people-next");
+/** A paged list's test ids (usePagedRows' `testId` and `region`): its pager's Previous and Next, its region, and its section (WorkspaceSection's). */
+interface PagedListIds {
+  prev: string;
+  next: string;
+  region: string;
+  section: string;
+}
+/** Users & Permissions → Accounts. */
+const ACCOUNTS: PagedListIds = { prev: "people-prev", next: "people-next", region: "list", section: "players-admin" };
+/** The Players roster. */
+const ROSTER: PagedListIds = { prev: "players-prev", next: "players-next", region: "players", section: "players-section" };
+
+/**
+ * A paged list (the page open) once it has measured its pages, where it is paged. The workspace's gate is the CSS's from the
+ * first paint (the section a flex column), but the server's first paint, until the page has hydrated and the list has measured,
+ * draws its rows in the flow's place, those past the first paint's tier hidden, with no pager (wsTierClass): a row read then is
+ * neither drawn nor on a page yet, and nothing can be turned to it. Once the region carries its figures (data-pages), the
+ * pages are the list's. Where it is not paged (phones, tablets, a short window) every row is drawn already: nothing to wait for.
+ */
+async function measured(page: Page, list: PagedListIds) {
+  const section = page.getByTestId(list.section);
+  await expect(section).toBeVisible();
+  if ((await section.evaluate((s) => getComputedStyle(s).display)) === "flex") await expect(page.locator(`[data-ws-region=${list.region}]`)).toHaveAttribute("data-pages", /^\d+$/);
+}
+
+/** Presses a pager's button and waits for the list to show the page it turned to. */
+async function turn(page: Page, button: Locator, list: PagedListIds) {
+  const region = page.locator(`[data-ws-region=${list.region}]`);
+  const at = await region.getAttribute("data-page");
+  await button.click();
+  await expect(region).not.toHaveAttribute("data-page", at ?? "");
+}
+
+/**
+ * A paged list (a desktop window; Accounts' unless `list` names another), once it has measured its pages (measured): its Next
+ * page until `row` is drawn or the last page is shown; nothing where it is not paged.
+ */
+export async function turnUntilDrawn(page: Page, row: Locator, list: PagedListIds = ACCOUNTS) {
+  await measured(page, list);
+  const next = page.getByTestId(list.next);
   for (let n = 0; n < 30; n++) {
     if (await row.isVisible()) return;
     if (!(await next.isVisible()) || (await next.isDisabled())) return;
-    const page = await admin.locator("[data-ws-region=list]").getAttribute("data-page");
-    await next.click();
-    await expect(admin.locator("[data-ws-region=list]")).not.toHaveAttribute("data-page", page ?? "");
+    await turn(page, next, list);
   }
 }
+
+/**
+ * The Players roster (the page open) with `row` drawn, a row or a player's link in it; returns `row`.
+ * On a desktop window the roster is paged, A to Z (docs/RESPONSIVE.md, "Players"), and on CI's shared
+ * server the accounts earlier specs made push a player, a demo player too, past the first page: once
+ * the roster has measured its pages, its pages are turned from the first until `row` is drawn. Where
+ * it is not paged (phones, tablets, a short window) every row is drawn already.
+ */
+export async function onRoster(page: Page, row: Locator): Promise<Locator> {
+  await measured(page, ROSTER);
+  const prev = page.getByTestId(ROSTER.prev);
+  await expect(async () => {
+    if (await row.isVisible()) return;
+    for (let n = 0; n < 30 && (await prev.isVisible()) && (await prev.isEnabled()); n++) await turn(page, prev, ROSTER);
+    await turnUntilDrawn(page, row, ROSTER);
+    await expect(row).toBeVisible({ timeout: 2_000 });
+  }).toPass({ timeout: 30_000 });
+  return row;
+}
+
+/** Every name on the Players roster (the page open), in its order: on a desktop window, every page of it from the first (onRoster). */
+export async function rosterNames(page: Page): Promise<string[]> {
+  const items = page.locator("main [data-testid=player-card-item]");
+  await onRoster(page, items.first());
+  const [prev, next] = [page.getByTestId(ROSTER.prev), page.getByTestId(ROSTER.next)];
+  for (let n = 0; n < 30 && (await prev.isVisible()) && (await prev.isEnabled()); n++) await turn(page, prev, ROSTER);
+  const names: string[] = [];
+  for (let n = 0; n < 30; n++) {
+    names.push(...(await items.evaluateAll((rows) => rows.filter((r) => r.getBoundingClientRect().height > 0).map((r) => (r as HTMLElement).dataset.playerName ?? ""))));
+    if (!(await next.isVisible()) || (await next.isDisabled())) break;
+    await turn(page, next, ROSTER);
+  }
+  return names;
+}
+
+/** A player's link on the Players roster (the page open; by their display name), drawn: onRoster. */
+export const rosterEntry = (page: Page, name: string) => onRoster(page, page.locator(`main a[data-testid='player-card'][data-player-name="${name}"]`).first());
 
 /**
  * Opens a person's view from Users & Permissions → Accounts (the page already open): finds them

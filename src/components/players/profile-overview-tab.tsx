@@ -21,6 +21,8 @@ import type { PoolStats } from "@/components/profile/pool-stats";
 import type { OverviewCard } from "@/server/players/overview";
 import { championMap, IdentitySync, refreshFor, type ProfileSearch } from "./profile-sections";
 import { InfoTip } from "@/components/ui/info-tip";
+import { cookies } from "next/headers";
+import { rowsPerPageCap } from "@/server/demo/test-hooks";
 
 /* The player profile's Overview tab (components/players/profile-sections.tsx has the frame shared by every tab). */
 
@@ -64,7 +66,7 @@ async function ProfileOverviewTabBody({ db, header, session, basePath, search }:
   const self = session?.playerId === player.id;
   const editable = canEditPlayer(session, player.id);
   const showStats = self || hasPermission(session, "view-teammate-stats");
-  const [overview, championsById, picker, rankHistory, sync] = await Promise.all([
+  const [overview, championsById, picker, rankHistory, sync, jar] = await Promise.all([
     getPlayerOverview(db, player, { season: Number(search.season) || null, mode: isSeasonMode(search.mode) ? search.mode : "all", role: search.role ?? null, scope: search.scope ?? null, championId: search.champion ?? null, accountId: search.account ?? null, riotConfigured: !!process.env.RIOT_API_KEY }),
     championMap(db),
     editable ? loadPickerChampions(db) : Promise.resolve([]),
@@ -72,6 +74,7 @@ async function ProfileOverviewTabBody({ db, header, session, basePath, search }:
     showStats ? loadRankHistory(db, player.id) : Promise.resolve({ accounts: [], readAt: 0 }),
     // When the accounts were last read and the newest game: the page's one status line (two small queries).
     showStats ? getMatchSyncStatus(db, player.id) : Promise.resolve(null),
+    cookies(),
   ]);
   // All Champions with a pool champion's preview open, in this page's scope (the season, mode and
   // account chosen here; the role is the pool's own).
@@ -114,9 +117,11 @@ async function ProfileOverviewTabBody({ db, header, session, basePath, search }:
   // figures in that role over the page's games; the owner and admins edit them in place.
   const pools = (
     // The section's border turns to the accent while its pools are being edited.
-    <section aria-labelledby="champion-pools" className="space-y-3 rounded-card border border-border bg-surface p-3 panel-depth transition-colors duration-150 has-[[data-editing]]:border-accent/50 sm:p-4" data-testid="champion-pools">
+    // In the one-screen workspace (docs/RESPONSIVE.md, "Profile Overview") the card reaches the window's foot, the open pool's
+    // pages and their footer at its end (the footer is the card's last line: no padding under it).
+    <section aria-labelledby="champion-pools" className="space-y-3 rounded-card border border-border bg-surface p-3 panel-depth transition-colors duration-150 has-[[data-editing]]:border-accent/50 sm:p-4 ws:flex ws:min-h-0 ws:flex-1 ws:flex-col ws:pt-3! ws:pb-0!" data-testid="champion-pools" data-ws-card="">
       {player.primaryRole ? (
-        <div data-testid={editable ? "pool-editor" : "pool-cards"}>
+        <div data-testid={editable ? "pool-editor" : "pool-cards"} className="ws:flex ws:min-h-0 ws:flex-1 ws:flex-col">
           <ProfilePools
             editor={{
               playerId: player.id,
@@ -126,6 +131,7 @@ async function ProfileOverviewTabBody({ db, header, session, basePath, search }:
               editable,
               stats: showStats ? poolStats(overview.cards) : undefined,
               heading: poolsHeading,
+              cap: rowsPerPageCap(jar),
             }}
             championsPath={`${basePath}/champions`}
             championsScope={championsScope}
@@ -138,7 +144,8 @@ async function ProfileOverviewTabBody({ db, header, session, basePath, search }:
           <FirstRole playerId={player.id} name={player.displayName} self={self} editable={editable} />
         </>
       )}
-      {showStats && !overview.hasHistory ? <p className="text-xs text-fg-muted">{overview.accounts.length === 0 ? "No Riot account linked: games and win rates appear once an account is linked and synced." : "No stored games yet: figures appear after the first account sync, a few minutes after linking; this page updates by itself."}</p> : null}
+      {/* In the workspace it leads the card (the pools' pages end at the card's footer). */}
+      {showStats && !overview.hasHistory ? <p className="text-xs text-fg-muted ws:order-first">{overview.accounts.length === 0 ? "No Riot account linked: games and win rates appear once an account is linked and synced." : "No stored games yet: figures appear after the first account sync, a few minutes after linking; this page updates by itself."}</p> : null}
     </section>
   );
   if (!showStats)

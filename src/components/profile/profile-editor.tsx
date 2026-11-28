@@ -23,6 +23,9 @@ import { moveRolePatch, roleOrder, useProfileAutosave, type ProfileState } from 
 import { formatCompactCount } from "@/lib/format";
 import { screenHeight } from "@/lib/screen";
 import { fitLimit } from "@/components/ui/fit-rows";
+import { useWorkspaceSection, wsTierClass } from "@/components/ui/workspace";
+import { PagedFooter, usePagedRows, type RowProps } from "@/components/ui/paged-list";
+import { DetailModal } from "@/components/ui/detail-modal";
 
 /** Role choice as a row of icon chips; the current choice is highlighted, changes save at once. */
 export function RolePicker({
@@ -130,8 +133,21 @@ export function PoolSection({
   top,
   foldOver,
   fitFold,
+  page,
+  tierClass,
+  bare = false,
   children,
 }: {
+  /** No heading line (the workspace's pools name the open role in their choice of roles): the column names and the rows. */
+  bare?: boolean;
+  /**
+   * In the one-screen workspace (docs/RESPONSIVE.md, "Profile Overview"), the open pool's page:
+   * the champions drawn (usePagedRows' `shown`), the first one's place less one, the rows' attributes,
+   * and the list's element, description and keys. No fold then: every champion is on a page.
+   */
+  page?: { ids: string[]; offset: number; itemProps: (id: string) => RowProps; listRef: React.RefObject<HTMLElement | null>; listProps: { "aria-describedby"?: string }; onKeyDown: (e: React.KeyboardEvent) => void };
+  /** The first paint's rows in the workspace, by the window's height (wsTierClass): before the page measures. */
+  tierClass?: (index: number) => string | undefined;
   /**
    * On a touch phone, only the first this many champions show until the pool's Show all (a Fold,
    * phone-fold.tsx: the profile's primary pool, 20 Nov 2026). Never while editing, and only with
@@ -189,7 +205,7 @@ export function PoolSection({
   const closed = !!collapsible && !collapsible.open;
   const fold = usePhoneFold(`pool-${testId}`);
   const sectionRef = React.useRef<HTMLElement>(null);
-  const display = top !== undefined && !!stats && !editable && !closed;
+  const display = top !== undefined && !!stats && !editable && !closed && !page;
   // A pool of up to `foldOver` in the Overview's 2×2: folded past `top` only where its rows would end too near the window's bottom.
   const fitted = usePoolFit(sectionRef, display && !!fitFold && ids.length > top! && ids.length <= Math.max(top!, foldOver ?? top!), ids.length);
   // A long pool folds at every width past `top` (its Show all on its heading's line, for phones too);
@@ -200,6 +216,7 @@ export function PoolSection({
   const addChampion = (compact: boolean) => <AddChampion role={role} champions={champions} exclude={selected} onAdd={(id) => onChange([...ids, id])} testId={testId} compact={compact} />;
   return (
     <section ref={sectionRef} className={cn("@container/pool space-y-2", closed && "space-y-0", grouped && fold.groupProps.className)} data-testid={testId} data-open={collapsible ? collapsible.open : undefined} data-fold={grouped ? fold.groupProps["data-fold"] : undefined} data-fit-fold={fitted ? "folded" : undefined}>
+      {bare ? null : (
       <div className="flex min-h-6 flex-wrap items-center gap-x-3 gap-y-2">
         {/* One line: the role (its menu while editing), how many champions, and what the role is to the player. */}
         <h3 className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1 text-sm font-semibold">
@@ -231,14 +248,18 @@ export function PoolSection({
           </div>
         ) : null}
       </div>
-      <div id={bodyId} hidden={closed} className="@container space-y-2">
+      )}
+      <div id={bodyId} hidden={closed} className={cn("@container space-y-2", bare && "ws:space-y-1")} ref={page?.listRef as React.Ref<HTMLDivElement> | undefined} onKeyDown={page?.onKeyDown} {...page?.listProps}>
       {ids.length === 0 && (!editable || stats) ? (
         <p className="rounded-panel border border-dashed border-border px-3 py-4 text-sm text-fg-subtle">{editable ? "No champions in this role yet. Add the ones you play here." : "No champions yet."}</p>
       ) : (
         <>
-        {stats ? <PoolColumns role={role} editable={editable} testId={testId} besideHeading={!editable && !collapsible} toggle={foldsWide} /> : null}
+        {stats ? <PoolColumns role={role} editable={editable} testId={testId} besideHeading={!editable && !collapsible && !bare} toggle={foldsWide} /> : null}
         <SortablePool
-          ids={ids}
+          ids={page?.ids ?? ids}
+          offset={page?.offset}
+          itemProps={page?.itemProps}
+          itemClassName={page ? undefined : tierClass}
           championsById={championsById}
           editable={editable}
           onChange={onChange}
@@ -626,6 +647,13 @@ function AddRole({
 
 const EDITING_HELP = "Drag champions or roles to reorder them; the top role is your main role. Changes save automatically.";
 
+/** The workspace's paged pool: its rows' key, its words, and its first paint's rows by the window's height (wsTierClass, before it measures). */
+const NO_IDS: readonly string[] = [];
+const championKey = (id: string) => id;
+const CHAMPION_WORDS = { one: "champion", many: "champions" };
+const POOL_TIERS = { gate: 2, mid: 5, tall: 7 };
+const poolTier = (index: number) => wsTierClass(index, POOL_TIERS);
+
 /**
  * Roles and champion pools on a profile: the Primary Role's pool as cards, then the Off Roles as
  * one-line summaries (the role, its champions as small portraits) that open in place. The section
@@ -646,7 +674,10 @@ export function ProfileEditor({
   intro,
   onInspect,
   inspectHref,
+  cap,
 }: {
+  /** A browser test's cap on the workspace's rows a page (server/demo/test-hooks.ts, rowsPerPageCap). */
+  cap?: number | null;
   /** Opens a pool champion (in that role) in the profile's champion window. */
   onInspect?: (championId: string, role: Role) => void;
   /** That window's address for a pool champion in a role. */
@@ -742,6 +773,35 @@ export function ProfileEditor({
   const offFolds = !!stats && !live && offCount > 0;
   const toggleRole = (r: Role) => setOpenRoles((was) => (was.has(r) ? new Set([...was].filter((x) => x !== r)) : new Set([...was, r])));
 
+  // The one-screen workspace (docs/RESPONSIVE.md, "Profile Overview"): the pools are a card that reaches the window's foot.
+  // One role's pool is open at a time (the primary one first), its champions in pages of the rows that fit above the card's
+  // footer (usePagedRows); every other role is its one-line summary, whose Show opens it in the open one's place. Editing
+  // opens in a window over the page (EDIT_WINDOW), so nothing grows the page. Outside the workspace: as ever.
+  const marks = useWorkspaceSection();
+  const workspace = !!marks?.workspace && !!stats;
+  const paged = !!marks?.paged && !!stats;
+  const [openRole, setOpenRole] = React.useState<Role | null>(null);
+  const wsOpen = paged && !live ? (sections.find((x) => x.role === openRole) ?? sections[0]!) : null;
+  const cardRef = React.useRef<HTMLDivElement>(null);
+  const headRef = React.useRef<HTMLDivElement>(null);
+  const offRolesRef = React.useRef<HTMLDivElement>(null);
+  const list = usePagedRows({
+    rows: wsOpen?.pool ?? NO_IDS,
+    keyOf: championKey,
+    words: CHAMPION_WORDS,
+    testId: "pool",
+    region: "pool",
+    probeRem: 2.5,
+    active: !!wsOpen,
+    cardRef,
+    data: wsOpen?.role ?? null,
+    measureKey: [wsOpen?.role ?? null, sections.length],
+    cap,
+    // The "no off roles" line sits between the rows and the footer; the heading's line (the roles) above them may wrap.
+    below: () => [offRolesRef.current],
+    observe: () => [headRef.current],
+  });
+
   const renderSection = (o: { role: Role; pool: string[] }, i: number) => (
     <PoolSection
       title=""
@@ -773,27 +833,31 @@ export function ProfileEditor({
       top={i === 0 ? PRIMARY_POOL_TOP : undefined}
       foldOver={i === 0 ? PRIMARY_POOL_FOLD_OVER : undefined}
       fitFold={i === 0}
+      tierClass={i === 0 && workspace && !paged && !live ? poolTier : undefined}
     />
   );
 
-  return (
-    <div className="space-y-1.5" data-testid="profile-editor" data-editing={live || undefined}>
-      {heading || intro || editable ? (
+  const editButton = (testId: string | undefined) =>
+    editable ? (
+      <Button size="sm" variant={live ? "primary" : "outline"} className="col-start-2 row-start-1 shrink-0" onClick={() => setEditing((v) => !v)} aria-label={live ? "Done editing roles and champion pools" : "Edit roles and champion pools"} aria-haspopup={paged && !live ? "dialog" : undefined} data-testid={testId}>
+        {live ? <Check className="h-4 w-4" aria-hidden /> : <Pencil className="h-4 w-4" aria-hidden />}
+        {live ? "Done" : "Edit"}
+      </Button>
+    ) : null;
+  // The heading and Edit; while editing, how editing works and the save state. In the workspace's editing window the
+  // window names the section, so its body leaves the heading out.
+  const header = (withHeading: boolean, button: React.ReactNode) =>
+    heading || intro || editable ? (
         <div className="space-y-1">
           {/* The heading and Edit share a line on every width; what the figures count goes under both across the width (a phone,
               where beside Edit it took more lines), and from md follows the heading on its line where both fit (1920 wide: Release
               16, 20px of the one-screen Overview), else under the heading. */}
           <div className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-3 gap-y-1">
             <div className="contents md:col-start-1 md:row-start-1 md:flex md:min-w-0 md:flex-wrap md:items-baseline md:gap-x-3 md:gap-y-1 md:pt-1">
-              <div className="col-start-1 row-start-1 min-w-0 self-center md:contents">{heading}</div>
+              <div className="col-start-1 row-start-1 min-w-0 self-center md:contents">{withHeading ? heading : null}</div>
               {intro ? <div className="col-span-2 row-start-2 min-w-0 md:contents">{intro}</div> : null}
             </div>
-            {editable ? (
-              <Button size="sm" variant={live ? "primary" : "outline"} className="col-start-2 row-start-1 shrink-0" onClick={() => setEditing((v) => !v)} aria-label={live ? "Done editing roles and champion pools" : "Edit roles and champion pools"} data-testid="pools-edit">
-                {live ? <Check className="h-4 w-4" aria-hidden /> : <Pencil className="h-4 w-4" aria-hidden />}
-                {live ? "Done" : "Edit"}
-              </Button>
-            ) : null}
+            {button}
           </div>
           {live || status !== "idle" ? (
             // While editing: that changes save by themselves, how editing works, and the save state
@@ -809,7 +873,9 @@ export function ProfileEditor({
             </div>
           ) : null}
         </div>
-      ) : null}
+      ) : null;
+  const body = (
+    <>
       <p className="sr-only" aria-live="assertive" data-testid="role-announce">
         {drag.announce}
       </p>
@@ -835,7 +901,7 @@ export function ProfileEditor({
         {drag.lineBefore(sections.length) ? <li aria-hidden className="h-1 rounded-full bg-accent" data-testid="role-drop-line" /> : null}
       </ol>
       {offCount === 0 || live ? (
-        <div className={cn("space-y-2", offCount === 0 && "border-t border-border/70 pt-2")} data-testid="off-roles">
+        <div ref={offRolesRef} className={cn("space-y-2", offCount === 0 && "border-t border-border/70 pt-2")} data-testid="off-roles">
           {offCount === 0 ? (
             // One line where it fits (Release 16: a caption and a line of their own ran the one-screen Overview 9px past 1920 × 950).
             <p className="text-xs text-fg-subtle">
@@ -847,6 +913,106 @@ export function ProfileEditor({
           ) : null}
           {live && free.length > 0 ? <AddRole label="Add off role" used={used} onAdd={addOffRole} testId="add-off-role" hint="Another role you are happy to play; lineups can place you there too." /> : null}
         </div>
+      ) : null}
+    </>
+  );
+  // The flow (outside the workspace), and the workspace's first paint, before the page knows it is one (the server's HTML and the
+  // hydration render): the pools as ever, the card reaching the window's foot by the CSS, the primary pool's rows past the
+  // window's tier hidden (POOL_TIERS) and the footer drawn by the CSS, so the first paint fits and only gains rows.
+  if (!paged)
+    return (
+      <div ref={workspace ? cardRef : undefined} className={cn("space-y-1.5", workspace && "ws:flex ws:min-h-0 ws:flex-1 ws:flex-col")} data-testid="profile-editor" data-editing={live || undefined}>
+        {header(true, editButton("pools-edit"))}
+        {body}
+        {workspace ? <PagedFooter footRef={list.footRef} pager={list.pagerProps} testId={list.footTestId} className="-mx-3 sm:-mx-4" /> : null}
+      </div>
+    );
+  // The workspace: one line for the heading, the roles (a choice of one: the open pool) and Edit; the open pool's column
+  // names and the page of its rows; the "no off roles" line; the footer with the range and the pages. Editing opens in a
+  // window over the page, the card keeping its place.
+  const offRolesNone =
+    offCount === 0 ? (
+      <div ref={offRolesRef} className="border-t border-border/70 pt-2" data-testid="off-roles">
+        <p className="text-xs text-fg-subtle">
+          <span className="font-semibold text-fg-muted">Off roles</span>
+          <span aria-hidden>&nbsp;·&nbsp;</span>
+          <span className="sr-only">: </span>
+          None yet: lineups offer this player for {ROLE_LABELS[state.primaryRole]} only.
+        </p>
+      </div>
+    ) : null;
+  const openIndex = wsOpen ? sections.indexOf(wsOpen) : 0;
+  return (
+    <div ref={cardRef} className="space-y-1.5 ws:flex ws:min-h-0 ws:flex-1 ws:flex-col" data-testid="profile-editor" data-editing={live || undefined} {...list.regionProps}>
+      <div ref={headRef} className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+        <div className="min-w-0">{heading}</div>
+        {sections.length > 1 || live ? (
+          <div role="radiogroup" aria-label="Roles in order of preference: the pool shown" className={segmentedGroupClass("min-w-0 flex-1")} data-testid="pool-roles">
+            {sections.map((o, i) => {
+              const on = !live && wsOpen?.role === o.role;
+              return (
+                <button key={o.role} type="button" role="radio" aria-checked={on} disabled={live} onClick={() => setOpenRole(o.role)} className={segmentClass(on, { size: "md", disabled: live })} data-role={o.role} data-testid="pool-role">
+                  <RoleIcon role={o.role} className={cn("h-4 w-4", on && "text-accent")} />
+                  {ROLE_LABELS[o.role]}
+                  <span className="text-xs font-normal tabular-nums text-fg-subtle">{o.pool.length}</span>
+                  <span className="sr-only">{`${o.pool.length === 1 ? " champion" : " champions"}, ${i === 0 ? "primary role" : "off role"}`}</span>
+                </button>
+              );
+            })}
+          </div>
+        ) : (
+          <span className="flex-1" />
+        )}
+        {editButton(live ? undefined : "pools-edit")}
+      </div>
+      {live || !wsOpen ? (
+        <p className="text-sm text-fg-muted" data-testid="pools-editing-elsewhere">
+          Editing in the window: changes save as you go.
+        </p>
+      ) : (
+        <PoolSection
+          title=""
+          bare
+          role={wsOpen.role}
+          ids={wsOpen.pool}
+          champions={champions}
+          championsById={championsById}
+          onChange={onPool(openIndex)}
+          editable={false}
+          testId={openIndex === 0 ? "primary-pool" : openIndex === 1 ? "secondary-pool" : `extra-pool-${wsOpen.role.toLowerCase()}`}
+          stats={stats?.[wsOpen.role]}
+          onInspect={onInspect ? (id) => onInspect(id, wsOpen.role) : undefined}
+          inspectHref={inspectHref ? (id) => inspectHref(id, wsOpen.role) : undefined}
+          page={{ ids: [...list.shown], offset: list.offset, itemProps: list.rowProps, listRef: list.listRef, listProps: list.listProps, onKeyDown: list.onListKeyDown }}
+        />
+      )}
+      {live ? null : offRolesNone}
+      {live ? null : <PagedFooter footRef={list.footRef} pager={list.pagerProps} testId={list.footTestId} className="-mx-3 sm:-mx-4" />}
+      {live ? (
+        // The editor in a window over the page (the whole screen less 1.5rem around it), its roles one under another as on a
+        // phone; the save state and Done in its footer. It fits at the owner's eight sizes with the demo's pools; at the
+        // workspace's floor (1366 × 657), or with a much longer pool, its body scrolls (docs/RESPONSIVE.md, "Profile Overview").
+        <DetailModal
+          open
+          size="full"
+          title="Roles & champion pools"
+          onClose={() => setEditing(false)}
+          testId="pools-edit-window"
+          footer={
+            <div className="flex flex-wrap items-center justify-end gap-x-3 gap-y-1">
+              <div className="mr-auto flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-fg-subtle">
+                <span className="inline-flex items-center gap-1">
+                  Editing: changes save as you go
+                  <InfoTip label="How editing works" text={EDITING_HELP} />
+                </span>
+                <SaveStatusIndicator status={status} error={error} onRetry={() => void retry()} />
+              </div>
+              {editButton("pools-edit")}
+            </div>
+          }
+        >
+          <div className="space-y-1.5">{body}</div>
+        </DetailModal>
       ) : null}
     </div>
   );

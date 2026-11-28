@@ -615,10 +615,20 @@ test("a press on any scoreboard row inspects that player at once, with nothing f
   await openHistory(page, "MID");
   const { breakdown } = await openGameWithTimeline(page, true);
   await settled(breakdown);
+  // Every server call from here: the actions an open game makes (POSTs), and the page drawn again on the server (an RSC
+  // request to its own path that is not a prefetch: the workspace's page-size write). Counted, never named.
   const posts: string[] = [];
+  const path = new URL(page.url()).pathname;
   page.on("request", (r) => {
-    if (r.method() === "POST" && r.headers()["next-action"]) posts.push(r.url());
+    const h = r.headers();
+    if (r.method() === "POST" && h["next-action"]) posts.push("action");
+    else if (h["rsc"] && !h["next-router-prefetch"] && new URL(r.url()).pathname === path) posts.push("render");
   });
+  // In the workspace, a first visit's page size is written once the reader is idle (ui/reader-idle.ts), maybe with the game
+  // open: once it has landed (the list's region carries the server's page size), nothing more is written while the game is open,
+  // and the open game asks for nothing again (pageSizeWrite, keepsLoadedDetails), so a repeat would still be counted below.
+  const games = page.locator("[data-ws-region=games]");
+  if (await games.count()) await expect(games).toHaveAttribute("data-per", /^\d+$/, { timeout: 15_000 });
   await page.waitForTimeout(800);
   posts.length = 0;
   const rows = breakdown.getByTestId("participant-select");
