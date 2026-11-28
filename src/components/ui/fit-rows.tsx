@@ -204,13 +204,20 @@ export function FitChampions({ total, heading, cssMore, children }: { total: num
  * Where a paged list's card ends for its rows (useRowBudget), before the guard band and the footer: the
  * window's foot less #content's bottom padding and the card's bottom border; or, for a card inside an
  * open window (All Champions' workspace window), that window's own foot less its bottom border (the
- * window's height is fixed, a share of the screen, so this is never circular). In the page's
+ * window's height is fixed, a share of the screen, so this is never circular); or, inside a fixed frame
+ * marked [data-ws-frame] (the docked Peek's fitted body), that frame's foot less its border and padding. In the page's
  * coordinates as the rows' tops are read (the window is fixed: its box plus the scroll).
  */
 export function rowBudgetEdge(card: HTMLElement): number {
   const border = parseFloat(getComputedStyle(card).borderBottomWidth) || 0;
   const box = card.closest("dialog[open]");
   if (box) return box.getBoundingClientRect().bottom - (parseFloat(getComputedStyle(box).borderBottomWidth) || 0) - border + window.scrollY;
+  // A frame of a fixed height that holds the card (the docked Peek's fitted body, [data-ws-frame]): its content box's foot.
+  const frame = card.closest("[data-ws-frame]");
+  if (frame) {
+    const s = getComputedStyle(frame);
+    return frame.getBoundingClientRect().bottom - (parseFloat(s.borderBottomWidth) || 0) - (parseFloat(s.paddingBottom) || 0) - border + window.scrollY;
+  }
   const main = document.getElementById("content");
   const pad = main ? parseFloat(getComputedStyle(main).paddingBottom) || 0 : 0;
   return window.innerHeight - pad - border;

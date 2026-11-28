@@ -6,7 +6,7 @@ import { cn } from "@/lib/cn";
 import { PREVIEW_NAV, PreviewWindow, SiblingSteps, type PreviewSiblings } from "./preview-window";
 import { lastInput } from "./input-kind";
 import { useAddressItem } from "./address-item";
-import { isTyping, modalOpen, useWindowPosture } from "./posture";
+import { isTyping, modalOpen, useWindowPosture, useWorkspace } from "./posture";
 
 /*
   Peek: a quick look at one item from a list or a board (a player, a champion, a game from a
@@ -21,7 +21,9 @@ import { isTyping, modalOpen, useWindowPosture } from "./posture";
   - The item is in the page's address (`?player=`): the first open pushes one entry, switching
     replaces it, closing goes Back (address-item.ts), so Back closes it however many rows were seen.
   - The page never scrolls or shifts: the panel is fixed, and only its body scrolls, when its content
-    is taller than the window (the one allowed nested scroller, its header in place).
+    is taller than the window (the one allowed nested scroller, its header in place). In the one-screen
+    workspace (docs/RESPONSIVE.md, "The Peek") its body never scrolls: it is laid out to the panel's
+    height (usePeekFitted), and a list inside it shows the rows that fit, a page at a time.
   - Focus: opened by a click or a tap it stays on the row and the panel is announced; opened with
     Enter it moves to the panel's heading; Escape or ✕ puts it back on the row.
   - Motion: a 16px slide and fade in (200ms), a 120ms cross-fade on a switch, 140ms out; instant
@@ -45,6 +47,17 @@ export function peekKeyStep(key: string): -1 | 0 | 1 {
 
 /** What a click may land on without closing a panel that closes on an outside press (see Peek's `closeOnOutsidePress`). */
 export const OUTSIDE_PRESS_IGNORED = "[data-peek-panel], [data-peek-row], dialog, [data-popover], [role=menu], [role=listbox], a[href]";
+
+const PeekFitContext = React.createContext(false);
+
+/**
+ * Whether the Peek's body is fitted to its panel (the docked panel in the one-screen workspace, docs/RESPONSIVE.md,
+ * "The Peek"): its content fills the panel's height, a list in it pages by the rows that fit (usePagedRows, its card in
+ * the body's [data-ws-frame]), and nothing scrolls. False in the flow, where the body scrolls, and in the window.
+ */
+export function usePeekFitted(): boolean {
+  return React.useContext(PeekFitContext);
+}
 
 /** How long the closing motion runs before the panel leaves the page (peek-out). */
 const EXIT_MS = 140;
@@ -229,6 +242,9 @@ export function Peek({ peek, title, itemKey, children, actions, hero, windowSize
   closeOnOutsidePress?: boolean;
 }) {
   const windowed = useWindowPosture();
+  // The docked panel in the one-screen workspace: its body laid out to its height, never scrolling.
+  const ws = useWorkspace();
+  const fitted = !windowed && ws === true;
   const open = peek.id !== null && itemKey !== null;
   // The last item shown, kept through the closing motion.
   const [shown, setShown] = React.useState<{ key: string; title: string; children: React.ReactNode } | null>(open ? { key: itemKey, title, children } : null);
@@ -319,11 +335,17 @@ export function Peek({ peek, title, itemKey, children, actions, hero, windowSize
         </button>
       </header>
       {/* The panel's controls are in its header, not over its content: content drawn to clear a window's corner controls (BELOW_CONTROLS) needs only a little room here, and a hero ('--peek-hero-min') only its content's height. */}
-      <div className="min-h-0 flex-auto overflow-y-auto overscroll-contain [--modal-clear-top:2.5rem] [--peek-hero-min:0rem]" data-testid={`${testId}-body`}>
-        <div key={shown.key} className="motion-safe:swap-in">
-          {hero}
-          <div className="px-4 py-3">{body}</div>
-        </div>
+      {/* Fitted (the workspace): a column the panel's height, the content under the hero filling the rest of it ([data-ws-frame]:
+          a paged list's room ends at its padding), nothing scrolling. */}
+      <div className={cn("min-h-0 flex-auto [--modal-clear-top:2.5rem] [--peek-hero-min:0rem]", fitted ? "flex flex-col" : "overflow-y-auto overscroll-contain")} data-testid={`${testId}-body`} data-fitted={fitted || undefined}>
+        <PeekFitContext.Provider value={fitted}>
+          <div key={shown.key} className={cn("motion-safe:swap-in", fitted && "flex min-h-0 flex-1 flex-col")}>
+            {hero}
+            <div className={cn("px-4 py-3", fitted && "flex min-h-0 flex-1 flex-col")} data-ws-frame={fitted ? "" : undefined}>
+              {body}
+            </div>
+          </div>
+        </PeekFitContext.Provider>
       </div>
       <p className="sr-only" aria-live="polite">
         {opened ? `${label} ${shown.title} shown` : ""}

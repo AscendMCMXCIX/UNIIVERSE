@@ -144,7 +144,8 @@ export const measureWorkspace = (page: Page, o: { cards?: string; rows?: string;
     };
     const name = (el: Element) => `${el.tagName.toLowerCase()}${el.getAttribute("data-testid") ? `[${el.getAttribute("data-testid")}]` : ""}.${[...el.classList].slice(0, 3).join(".")}`;
     const cards = [...document.querySelectorAll<HTMLElement>(cardSel)].filter(shown);
-    const inWindow = (card: Element) => !!card.closest("dialog");
+    // A card in a window, or in a fixed frame of its own (the docked Peek's fitted body, [data-ws-frame]), ends at that frame's foot.
+    const inWindow = (card: Element) => !!card.closest("dialog, [data-ws-frame]");
     const margins = cards.map((card) => {
       const foot = [...card.querySelectorAll("[data-ws-foot]")].find(shown);
       const rows = [...card.querySelectorAll(rowSel)].filter(shown);
