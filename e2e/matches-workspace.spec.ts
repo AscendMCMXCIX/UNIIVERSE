@@ -236,6 +236,48 @@ test("the game window: opened by a link or the keyboard its Close has the focus,
 });
 
 /*
+  A window closed with its motion hands the close to its owner when the motion ends, from a timer (DetailModal's
+  requestClose), so outside any event: React rendered that update in a task of its own, and a frame could come first, the
+  window still open and the card under it inert, so a focus given back on that frame went nowhere (the test above failed 2
+  of 7 local runs, 28 Nov 2026: a game opened by a link, which has no opener to go back to). Here React's work comes a
+  frame late every time: its scheduler takes setImmediate where the page has one, and this one waits 100ms once asked to.
+  The window commits its owner's close at once, as a close in an event does, so the card has the focus all the same.
+*/
+test("the game window closed by Escape gives the focus to its card even when React's own work comes after the next frame", async ({ page }) => {
+  test.setTimeout(90_000);
+  await page.addInitScript(() => {
+    const w = window as unknown as { lateBy: number; lateTasks: number; setImmediate: (run: () => void) => void };
+    w.lateBy = 0;
+    w.lateTasks = 0;
+    const channel = new MessageChannel();
+    const queue: Array<() => void> = [];
+    channel.port1.onmessage = () => queue.shift()?.();
+    w.setImmediate = (run) => {
+      if (w.lateBy > 0) {
+        w.lateTasks += 1;
+        window.setTimeout(run, w.lateBy);
+        return;
+      }
+      queue.push(run);
+      channel.port2.postMessage(null);
+    };
+  });
+  const id = await demoPlayerId(page);
+  await openAt(page, MH(id), [1440, 900], "expanded");
+  const second = (await page.getByTestId("match-row").nth(1).getAttribute("data-match"))!;
+  const win = page.locator("dialog[open][data-testid=match-detail]");
+  await page.goto(`${MH(id)}?match=${second}`);
+  await expect(win.getByTestId("match-result")).toBeVisible({ timeout: 15_000 });
+  await expect(win.getByTestId("match-detail-close")).toBeFocused();
+  await page.evaluate(() => void ((window as unknown as { lateBy: number }).lateBy = 100));
+  await page.keyboard.press("Escape");
+  await expect(win).toHaveCount(0);
+  await expect(page).not.toHaveURL(/match=/);
+  await expect(cardOf(page, second).getByTestId("match-row")).toBeFocused();
+  expect(await page.evaluate(() => (window as unknown as { lateTasks: number }).lateTasks), "React's scheduler ran late (it took this setImmediate)").toBeGreaterThan(0);
+});
+
+/*
   A player's name on a card's teams is data (the owner's rule: nothing clipped in the workspace). In the workspace a name
   wider than its slot takes a second line, the icon and the opponent's rank level with its first, and the list's row budget
   counts the taller card; the flow keeps its five fixed lines. On CI the specs before this one have read the opponents'

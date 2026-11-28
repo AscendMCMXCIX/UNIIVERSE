@@ -591,6 +591,12 @@ UM.X2, X4; 20 Nov 2026):
 - **The focus goes back** to what opened the window while it is still on the page; where a list has
   drawn it away since (Accounts' person view stepped to someone on another page), to the window's
   `returnFocus` (their row), read again on the next frame.
+- **A close is committed at once.** A window that closes with its fade hands the close to its owner
+  as the fade ends, from a timer, and commits it there and then (`flushSync`), as a close in an
+  event is: rendered in a task of its own, a frame could come first, the window still open and the
+  page under it inert, so a focus the owner gave back on that frame went nowhere (Match History's
+  game opened by a link, 2 of 7 runs until 28 Nov 2026; `e2e/matches-workspace.spec.ts` makes
+  React's work come late to hold it).
 - **The page never moves.** The browser's own close used to put the focus back on the opener itself
   and could scroll a row partly under the tab bar into view (70–109px when audited). Now nothing in
   the window holds the focus as it closes, and the focus returns with `preventScroll`. Nothing is
