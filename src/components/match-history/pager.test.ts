@@ -132,7 +132,7 @@ describe("the workspace's page-size write (pageSizeWrite): a server render only 
   const rows = (from: number, n: number) => Array.from({ length: n }, (_, i) => ({ matchId: `m${from + i}` }));
   // A first visit: the server drew its default ten, the budget is four.
   const first = { page: 1, per: 10, total: 40, rows: rows(1, 10) };
-  const base = { perPage: 4, page: first, match: null, stray: false, search: "", gameOpen: false, wroteWhileOpen: false };
+  const base = { perPage: 4, page: first, match: null, stray: false, search: "", gameOpen: false, writtenWhileOpen: [] as number[] };
 
   it("writes the budget where the server drew another size: the page holding the game open, else the page's first card", () => {
     expect(pageSizeWrite(base)).toEqual({ per: "4", page: "1" });
@@ -161,36 +161,42 @@ describe("the workspace's page-size write (pageSizeWrite): a server render only 
     expect(pageSizeWrite({ ...base, search: "?season=16&per=3&page=1" })).toEqual({ per: "4", page: "1" });
   });
 
-  it("at most once while a game is open: a budget that changes again waits for the game to close", () => {
+  it("never a size twice while a game is open: a resize to a new size is written, one it had waits for the game to close", () => {
     const open = { ...base, match: "m2", search: "?match=m2", gameOpen: true };
     expect(pageSizeWrite(open)).toEqual({ per: "4", page: "1" });
-    // The page at four arrived, and the window was resized to three cards' room meanwhile.
+    // The page at four arrived; the window was resized to five cards' room: a new size, written.
     const atFour = { page: 1, per: 4, total: 40, rows: rows(1, 4) };
-    expect(pageSizeWrite({ ...open, perPage: 3, page: atFour, search: "?match=m2&per=4&page=1", wroteWhileOpen: true })).toBeNull();
-    expect(pageSizeWrite({ ...open, perPage: 3, page: atFour, stray: true, search: "?match=m2&per=4&page=1", wroteWhileOpen: true })).toBeNull();
+    expect(pageSizeWrite({ ...open, perPage: 5, page: atFour, search: "?match=m2&per=4&page=1", writtenWhileOpen: [4] })).toEqual({ per: "5", page: "1" });
+    // The page at five arrived, and the window went back to four cards' room: four was written while this game has been open.
+    const atFive = { page: 1, per: 5, total: 40, rows: rows(1, 5) };
+    expect(pageSizeWrite({ ...open, perPage: 4, page: atFive, search: "?match=m2&per=5&page=1", writtenWhileOpen: [4, 5] })).toBeNull();
+    expect(pageSizeWrite({ ...open, perPage: 4, page: atFive, stray: true, search: "?match=m2&per=5&page=1", writtenWhileOpen: [4, 5] })).toBeNull();
     // Closed: written then.
-    expect(pageSizeWrite({ ...base, perPage: 3, page: atFour, search: "?per=4&page=1", wroteWhileOpen: false })).toEqual({ per: "3", page: "1" });
+    expect(pageSizeWrite({ ...base, perPage: 4, page: atFive, search: "?per=5&page=1", writtenWhileOpen: [] })).toEqual({ per: "4", page: "1" });
+    // A size written before the game opened is not one the game had.
+    expect(pageSizeWrite({ ...open, perPage: 3, page: atFour, search: "?match=m2&per=4&page=1", writtenWhileOpen: [] })).toEqual({ per: "3", page: "1" });
   });
 
-  it("a walk of writes and arrivals never writes the same address twice, and never twice while a game is open", () => {
-    // The budget settles on 4 with a game open; the server answers each write with the page it names.
+  it("a walk of budgets and arrivals with a game open never writes the same address or size twice, whatever the budget does", () => {
+    // The budget flips between four and five on every arrival (a layout that fed back on itself): one write of each, then none.
     let page = first;
     let search = "?match=m2";
-    let wrote = false;
+    const written: number[] = [];
     const sent: string[] = [];
-    for (let n = 0; n < 6; n++) {
-      const write = pageSizeWrite({ perPage: 4, page, match: "m2", stray: false, search, gameOpen: true, wroteWhileOpen: wrote });
+    for (let n = 0; n < 8; n++) {
+      const perPage = n % 2 === 0 ? 4 : 5;
+      const write = pageSizeWrite({ perPage, page, match: "m2", stray: false, search, gameOpen: true, writtenWhileOpen: written });
       if (!write) continue;
-      wrote = true;
+      written.push(perPage);
       const q = new URLSearchParams(search);
       q.set("per", write.per);
       if (write.page) q.set("page", write.page);
       search = `?${q.toString()}`;
       sent.push(search);
       const p = Number(write.page ?? 1);
-      page = { page: p, per: 4, total: 40, rows: rows((p - 1) * 4 + 1, 4) };
+      page = { page: p, per: perPage, total: 40, rows: rows((p - 1) * perPage + 1, perPage) };
     }
-    expect(sent).toEqual(["?match=m2&per=4&page=1"]);
+    expect(sent).toEqual(["?match=m2&per=4&page=1", "?match=m2&per=5&page=1"]);
   });
 });
 

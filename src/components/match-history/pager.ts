@@ -33,8 +33,9 @@ function sortedQuery(search: string): string {
  *   game a link opened is off the page (`stray`);
  * - never where the address already says what it would write (`search`: the window's address now): the server has that page
  *   on its way, or drew it already;
- * - at most once while a game is open (`gameOpen`, `wroteWhileOpen`): its window keeps the page it opened on, and a budget that
- *   changes again meanwhile (a resize) is written once the game is closed.
+ * - never a size already written while the game open now has been open (`gameOpen`, `writtenWhileOpen`): the window's reader
+ *   resizing to a new size gets it (one render for the size the window comes to rest at), but a budget that comes back to a
+ *   size it had, or flips between two, waits until the game is closed rather than draw the list again and again behind it.
  */
 export function pageSizeWrite(o: {
   perPage: number | null;
@@ -47,13 +48,13 @@ export function pageSizeWrite(o: {
   search: string;
   /** A game is open (in the game window, or under its card). */
   gameOpen: boolean;
-  /** A page-size write already went out while that game has been open. */
-  wroteWhileOpen: boolean;
+  /** The page sizes written while that game has been open. */
+  writtenWhileOpen: readonly number[];
 }): { per: string; page: string | null } | null {
   const { perPage, page } = o;
   if (perPage === null || page.total === 0) return null;
   if (perPage === page.per && !o.stray) return null;
-  if (o.gameOpen && o.wroteWhileOpen) return null;
+  if (o.gameOpen && o.writtenWhileOpen.includes(perPage)) return null;
   const to = budgetPage(page, o.match, perPage);
   const write = { per: String(perPage), page: to === null ? null : String(to) };
   const next = new URLSearchParams(o.search);

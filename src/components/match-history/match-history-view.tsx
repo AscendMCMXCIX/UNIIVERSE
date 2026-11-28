@@ -709,15 +709,15 @@ export function MatchHistoryView({ data, championsById, basePath, playerId, play
   // page, or no page size: the flow's default, before the workspace measured): written with no page, the server finds it.
   const stray = open !== null && !onPage.has(open.id) && (params.has("page") || perFrom === "default");
   const gameOpen = open !== null;
-  // A page-size write went out while the game open now has been open (pageSizeWrite: at most one; what is left waits until it closes).
-  const wroteWhileOpen = React.useRef(false);
+  // The page sizes written while the game open now has been open (pageSizeWrite: none twice; one it had waits until it closes).
+  const writtenWhileOpen = React.useRef<number[]>([]);
   React.useEffect(() => {
-    if (!gameOpen) wroteWhileOpen.current = false;
+    if (!gameOpen) writtenWhileOpen.current = [];
   }, [gameOpen]);
   React.useEffect(() => {
     if (pending) return;
-    // What the write would be now (pageSizeWrite): nothing where the address or the server already has it, or a game open got one already.
-    const ask = () => pageSizeWrite({ perPage, page: data, match: new URLSearchParams(window.location.search).get("match"), stray, search: window.location.search, gameOpen, wroteWhileOpen: wroteWhileOpen.current });
+    // What the write would be now (pageSizeWrite): nothing where the address or the server already has it, or the game open had that size written.
+    const ask = () => pageSizeWrite({ perPage, page: data, match: new URLSearchParams(window.location.search).get("match"), stray, search: window.location.search, gameOpen, writtenWhileOpen: writtenWhileOpen.current });
     if (!ask()) return;
     // Settled first (a resize fires many measures): one server render for the size the window comes to rest at; and never
     // over the reader's own navigation (a view, a filter, a page followed meanwhile: ui/reader-idle.ts).
@@ -729,7 +729,7 @@ export function MatchHistoryView({ data, championsById, basePath, playerId, play
       const write = ask();
       if (!write || perPage === null) return;
       rememberListPer(listName, perPage);
-      if (gameOpen) wroteWhileOpen.current = true;
+      if (gameOpen) writtenWhileOpen.current = [...writtenWhileOpen.current, perPage];
       go(write, { keepMatch: true });
     }, PER_SETTLE_MS);
     // `go` follows the address; the budget, the page and the game open decide.
