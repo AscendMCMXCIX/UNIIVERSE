@@ -108,7 +108,6 @@ function PortraitButton({ champion, selected, onPick, onKeyDown }: { champion: P
       aria-pressed={selected}
       onClick={() => onPick(champion.id)}
       onKeyDown={onKeyDown}
-      title={champion.name}
       className={cn("group relative flex flex-col items-center gap-1 rounded-lg p-1.5 text-center transition-colors hover:bg-surface-2 focus-visible:outline-2 focus-visible:outline-accent", selected && "bg-accent/10")}
       data-champion={champion.id}
       data-row-key={champion.id}
