@@ -91,6 +91,9 @@ The same day the owner asked for a leaner process: targeted local tests, CI as t
     - an ability's details in a pane, and Compare's band;
     - the champion picker paged inside its window, and the notes' points paged.
   - **A window's close is committed as its fade ends**, so focus returns to what opened it, even for a game opened by a link (a flaky focus loss in batch 2's game window).
+  - **The Score breakdown** gives the focus back to its Score in the same step as its close, not a frame later (a flaky Leaderboards test under load).
+  - **Match History** keeps an open game's details when the page size or the page changes, and writes the page size to the address only where that changes it. CI found the open game asking for all five of its details again on a first visit.
+  - **CI's shards:** phone and tablet leave out the 40 desktop-only spec files, whose 280 placeholder tests each skewed Playwright's split by test count. The slowest shard went from past its 45-minute limit to 40 minutes (docs/CI_USAGE.md, "28 Nov 2026").
   - **Its review:** one review of the two lanes' shared and Production-check changes found 5 defects. All are fixed, each with a regression test.
   - **Fit:** every page and state fits at the eight configurations and at 1366×657, measured in CI's order with accounts made and ranks read first. The platform spec has 74 rows. The exception is the pools' editing window, which fits at the eight; at the floor its body may scroll (decision 5).
 - **Tracked (batch 1):**
@@ -104,7 +107,7 @@ The same day the owner asked for a leaner process: targeted local tests, CI as t
   - **Personal data:** the Check result card in "Erase a former member" was not measured, because it needs Riot.
   - **Admin Audit Logs** shows 50 entries at a time with "Load older", so it overflows once entries exist. Its platform row checks only the empty, filtered state. It needs paging by the row budget, which goes into a later batch.
   - **usePagedGrid's cumulative mode** still counts its page on the page drawn. No page uses it, and its docs say it is not for client lists.
-  - **admin-people's phone check** for no destructive buttons reads a row's whole text. A "Deactivated" badge left by an earlier test can fail it, which makes the test fragile.
+  - **admin-people's phone check** for no destructive buttons reads a row's whole text. A "Deactivated" badge, or an account name with "erase" in it, left by an earlier test can fail it, which makes the test fragile.
 - **Tracked (batch 2):**
   - **Server-paged lists** (Match History, Team Matches) can show a record twice where the page size shrank during a walk, as on the sessions' page 2 at 1648×900. Nothing is ever skipped; a unit test and an e2e walk pin this down.
   - **Each new page size costs one server render** (Vercel Active CPU). The cookie avoids it on repeat visits, and the Production check adds about 4 soft renders a run.
@@ -124,6 +127,7 @@ The same day the owner asked for a leaner process: targeted local tests, CI as t
   - **Owner decisions:**
     - In the workspace, Profile Overview's 2×2 applies from 1280px, which reverses the 8 Nov rule of 1440px and up. It does so to meet the one-screen requirement at 1366×768.
     - With a lane, Champion Intel's section order is Matchup · Abilities · Builds and runes, because the band led the page before and All Champions' preview links to it. It is easy to reorder.
+    - CI's shards are still uneven, about 12 to 40 minutes. Balancing them by time needs `PWTEST_SHARD_WEIGHTS` or a fifth shard, both workflow changes (CLAUDE.md §6).
   - **Profile Accounts:** 4 or more linked accounts may overflow 1366×657 by about 120px. This is an estimate; there is no fixture to test it.
   - **The pools' editing window** keeps one scrolling body at 1366×657 (decision 5). A very long pool would scroll at the eight too.
   - **Leaderboards** at the floor shows 3 Recent form rows and 2 multikill rows a page.
@@ -133,6 +137,10 @@ The same day the owner asked for a leaner process: targeted local tests, CI as t
   - **One wrong frame after a resize** can show in useRowBudget with reduced motion. It recovers by itself.
   - **Players' first-paint tiers** assume two columns.
   - **The Production check's primary-pool fact** reads only the page drawn in the workspace.
+  - **FilterBar's popover** gives the focus back a frame after its close, the gap the Score breakdown had. It is not new, and no test has caught it.
+  - **Fragile specs, not new:**
+    - design-parity's check that Branding's three drop zones start on one line passes without measuring them on a desktop window, where Branding shows one section at a time and the zones are not drawn.
+    - possible-groups steps through the first six games, so it assumes six cards on a page.
 
 ## All Champions, one-screen workspace (the owner's request of 27 Nov 2026)
 
