@@ -179,4 +179,14 @@ describe("fitLimit: a column stretched to the window's end", () => {
     page({ height: 950, pad: 31, root: 16, sibling: { bottom: 960, height: 500 } });
     expect(fitLimit(POOLS)).toBe(960);
   });
+
+  it("ignores the column beside inside the one-screen workspace, where the page never scrolls and the column grows with the list", () => {
+    const html = { root: true };
+    const content = { id: "content" };
+    vi.stubGlobal("window", { innerHeight: 950, scrollY: 0 });
+    vi.stubGlobal("getComputedStyle", (el: unknown) => (el === html ? { fontSize: "16px" } : el === content ? { paddingBottom: "31px" } : {}));
+    const pools = { getBoundingClientRect: () => ({ top: 480, bottom: 991, height: 511 }), closest: (s: string) => (s === "[data-workspace]" ? {} : null) };
+    vi.stubGlobal("document", { documentElement: html, getElementById: (id: string) => (id === "content" ? content : null), querySelector: () => pools });
+    expect(fitLimit(POOLS)).toBe(919 - 16);
+  });
 });

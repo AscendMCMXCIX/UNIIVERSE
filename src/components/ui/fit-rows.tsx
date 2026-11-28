@@ -65,7 +65,10 @@ export function fitLimit(sibling?: string): number {
   // The rows' bottoms are read in the page's coordinates (their box plus the scroll), and the first screen is the page's top.
   const windowEnd = window.innerHeight - pad;
   const firstScreen = windowEnd - fitGuardPx();
-  const beside = sibling ? document.querySelector(sibling) : null;
+  const found = sibling ? document.querySelector(sibling) : null;
+  // In the one-screen workspace the page never scrolls, and the column beside is stretched to the grid it shares with the list
+  // (it grows with the list): it never licenses the list to run past the window (docs/RESPONSIVE.md, "Profile Overview").
+  const beside = found && !(typeof found.closest === "function" && found.closest("[data-workspace]")) ? found : null;
   const besideBottom = beside && beside.getBoundingClientRect().height > 0 ? beside.getBoundingClientRect().bottom + window.scrollY : -Infinity;
   // A column that ends at the window's end (the one-screen workspace's pools, stretched to the frame's foot) does not run
   // past it: half a pixel of rounding is not a scroll.

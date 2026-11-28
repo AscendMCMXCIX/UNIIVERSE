@@ -603,7 +603,10 @@ test("off roles are optional: added with their own button and removable", async 
   await expect(page.getByTestId("secondary-pool")).toBeVisible();
   await expect(page.getByTestId("save-status")).toHaveAttribute("data-status", "saved", { timeout: 15_000 });
   await page.reload();
-  await expect(page.getByTestId("secondary-pool")).toBeVisible();
+  // In the one-screen workspace (a desktop's) the off role is one of the pools' roles to choose (its pool shown when chosen),
+  // drawn once the page is interactive; elsewhere its line under the primary pool.
+  if (test.info().project.name === "desktop") await expect(page.getByTestId("pool-role")).toHaveCount(2);
+  else await expect(page.getByTestId("secondary-pool")).toBeVisible();
   await page.getByTestId("pools-edit").click();
   await page.getByTestId("secondary-pool").getByRole("button", { name: /Remove the .* role/ }).click();
   await expect(page.getByTestId("save-status")).toHaveAttribute("data-status", "saved", { timeout: 15_000 });
