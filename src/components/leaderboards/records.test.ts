@@ -145,7 +145,8 @@ describe("the season records", () => {
     expect(Object.keys(rows)).toEqual(["kills", "assists", "damage-per-minute", "cs-per-minute", "vision-per-minute", "kda", "win-streak"]);
     expect(html).toMatch(/<div class="[^"]*panel-depth[^"]*" data-testid="records-book">/);
     expect(html).not.toContain("surface-lead");
-    expect(html).toContain('<section id="season-records" aria-labelledby="season-records-title" class="flex min-w-0 flex-col" data-testid="records">');
+    // data-ws-after: the achievements' row under the rankings, which the one-screen workspace's paged rankings measure to (paged-ranking.tsx).
+    expect(html).toContain('<section id="season-records" aria-labelledby="season-records-title" class="flex min-w-0 flex-col" data-testid="records" data-ws-after="">');
     expect(html).toContain('<h2 id="season-records-title"');
     // What it counts, under the title: its games and how ties go (the season is the page header's).
     expect(shownOf(html, "records-scope")).toBe("32 games · ties: first to set it");
@@ -342,7 +343,7 @@ describe("multikills", () => {
     expect(html).toMatch(/<div class="ml-auto min-w-0 max-sm:basis-full hidden @min-\[26rem\]\/list:@max-\[35rem\]\/list:flex"><span class="text-xs text-fg-muted" data-testid="multikill-short-title">From 31 of 32 games<\/span><\/div>/);
     expect(html).toContain('@min-[26rem]/list:@max-[35rem]/list:hidden" data-testid="multikill-short"');
     // The counting rule, for the Production check (it reads no ⓘ).
-    expect(html).toMatch(/data-testid="multikill-score-legend" data-counting-rule="nested" data-counting-shown="true"/);
+    expect(html).toMatch(/data-testid="multikill-score-legend" data-ws-legend="" data-counting-rule="nested" data-counting-shown="true"/);
     // Never a raw percentage: no "30% more".
     expect(html).not.toMatch(/% more/);
   });

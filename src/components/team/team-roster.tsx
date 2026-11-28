@@ -763,7 +763,10 @@ function PeekPool({ slot, championsById, canEdit, editHref }: { slot: RosterSlot
   const p = slot.player!;
   const support = slot.role === "SUPPORT";
   const fitted = usePeekFitted();
-  const list = usePagedRows({ rows: slot.champions, keyOf: peekPoolKey, words: PEEK_POOL_WORDS, testId: "peek-pool", region: "peek-pool", probeRem: 4.25, active: fitted, reset: p.id });
+  const cardRef = React.useRef<HTMLDivElement>(null);
+  const listRef = React.useRef<HTMLOListElement>(null);
+  const footRef = React.useRef<HTMLDivElement>(null);
+  const list = usePagedRows({ rows: slot.champions, keyOf: peekPoolKey, words: PEEK_POOL_WORDS, testId: "peek-pool", region: "peek-pool", probeRem: 4.25, active: fitted, reset: p.id, cardRef, listRef, footRef });
   return (
       <section aria-labelledby="detail-pool" className={cn("space-y-2.5", fitted && "flex min-h-0 flex-1 flex-col")} style={cardColourVars(p.look)}>
         {/* Wraps where the row is short of room (320px at 200% text): "Edit on profile" ran off the screen. */}
@@ -783,16 +786,16 @@ function PeekPool({ slot, championsById, canEdit, editHref }: { slot: RosterSlot
         ) : (
           // One aligned list, in order of preference, under one row of column names (as the
           // profile's pools); the first choice is marked in its row, in the card's own colour.
-          <div ref={list.cardRef as React.Ref<HTMLDivElement>} className={cn("@container/pool overflow-hidden rounded-panel border border-border", fitted && "flex min-h-0 flex-1 flex-col")} data-ws-card={fitted ? "" : undefined} {...list.regionProps}>
+          <div ref={cardRef} className={cn("@container/pool overflow-hidden rounded-panel border border-border", fitted && "flex min-h-0 flex-1 flex-col")} data-ws-card={fitted ? "" : undefined} {...list.regionProps}>
             {p.statsVisible ? <PoolColumnNames support={support} /> : null}
-            <ol ref={list.listRef as React.Ref<HTMLOListElement>} className="divide-y divide-border/60" data-testid="pool-list" aria-label={`${slot.roleLabel} champion pool, in order of preference`} onKeyDown={list.onListKeyDown} {...list.listProps}>
+            <ol ref={listRef} className="divide-y divide-border/60" data-testid="pool-list" aria-label={`${slot.roleLabel} champion pool, in order of preference`} onKeyDown={list.onListKeyDown} {...list.listProps}>
               {list.shown.map((c) => (
                 <PoolChampionTile key={c.championId} index={list.offset + list.shown.indexOf(c)} champion={lookup(championsById, c.championId)} row={c} support={support} withStats={p.statsVisible} itemProps={fitted ? list.rowProps(c) : undefined} whole={fitted} />
               ))}
             </ol>
             {/* The pages in the fitted Peek (its own footer: the panel is outside the page's workspace section, where WorkspaceFoot is drawn). */}
             {fitted ? (
-              <div ref={list.footRef} className="mt-auto flex min-h-11 items-center gap-3 border-t border-border/70 px-3" data-ws-foot="" data-testid={list.footTestId}>
+              <div ref={footRef} className="mt-auto flex min-h-11 items-center gap-3 border-t border-border/70 px-3" data-ws-foot="" data-testid={list.footTestId}>
                 <Pager {...list.pagerProps} />
               </div>
             ) : null}

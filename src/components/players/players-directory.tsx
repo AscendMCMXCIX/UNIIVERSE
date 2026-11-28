@@ -82,6 +82,8 @@ export function PlayersDirectory({ entries, championsById, archived = null, myPr
   // to the first page, and the Peek's ‹ › turn the page with the player it shows.
   const marks = useWorkspaceMarks();
   const listRef = React.useRef<HTMLOListElement>(null);
+  const cardRef = React.useRef<HTMLDivElement>(null);
+  const footRef = React.useRef<HTMLDivElement>(null);
   const across = useGridColumns(listRef, marks.paged && shown.length > 0);
   const list = usePagedRows({
     rows: shown,
@@ -92,6 +94,8 @@ export function PlayersDirectory({ entries, championsById, archived = null, myPr
     probeRem: 4,
     active: marks.paged,
     listRef,
+    cardRef,
+    footRef,
     across,
     measureKey: [across],
     cap,
@@ -172,7 +176,7 @@ export function PlayersDirectory({ entries, championsById, archived = null, myPr
       {/* One panel of rows (docs/MOBILE.md: lists are rows in one panel), filled row by row. Hairlines
           divide the rows and the columns; the list runs a pixel past the panel's right and bottom
           edges, which clip it, so the last column and the last row draw no line of their own. */}
-      <div ref={list.cardRef as React.Ref<HTMLDivElement>} className={cn(DIRECTORY_PANEL, "ws:flex ws:min-h-0 ws:flex-1 ws:flex-col")} data-testid="players-directory" data-ws-card="" {...list.regionProps}>
+      <div ref={cardRef} className={cn(DIRECTORY_PANEL, "ws:flex ws:min-h-0 ws:flex-1 ws:flex-col")} data-testid="players-directory" data-ws-card="" {...list.regionProps}>
         {shown.length ? (
           <ol ref={listRef} className={DIRECTORY_GRID} aria-label="Players" onKeyDown={list.onListKeyDown} {...list.listProps}>
             {list.shown.map((e, i) => (
@@ -193,7 +197,7 @@ export function PlayersDirectory({ entries, championsById, archived = null, myPr
             ) : null}
           </p>
         )}
-        {shown.length ? <PagedFooter footRef={list.footRef} pager={list.pagerProps} testId={list.footTestId} /> : null}
+        {shown.length ? <PagedFooter footRef={footRef} pager={list.pagerProps} testId={list.footTestId} /> : null}
       </div>
       </div>
       {/* The Peek outside the spaced stack: on a phone its window's element exists only once the
