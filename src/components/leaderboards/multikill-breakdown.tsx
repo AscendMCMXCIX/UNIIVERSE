@@ -115,6 +115,8 @@ export function RoleRows({ role, className }: { role: MultikillRole; className?:
 
 /** A short desktop window (a fine pointer, from 80rem wide, under 46rem tall) and a body of 36rem or more: the notes side by side. */
 const NOTES_SHORT = "[@media(pointer:fine)_and_(min-width:80rem)_and_(max-height:46rem)]:@min-[36rem]/bd:grid [@media(pointer:fine)_and_(min-width:80rem)_and_(max-height:46rem)]:@min-[36rem]/bd:grid-cols-2 [@media(pointer:fine)_and_(min-width:80rem)_and_(max-height:46rem)]:@min-[36rem]/bd:gap-x-6";
+/** The same window: the body's parts and the notes' rule a step closer (8px), so the breakdown keeps its room to spare. */
+const BODY_SHORT = "[@media(pointer:fine)_and_(min-width:80rem)_and_(max-height:46rem)]:gap-2 [@media(pointer:fine)_and_(min-width:80rem)_and_(max-height:46rem)]:[&>div:last-child]:pt-2";
 const NOTE_BESIDE = "[@media(pointer:fine)_and_(min-width:80rem)_and_(max-height:46rem)]:@min-[36rem]/bd:col-start-2 [@media(pointer:fine)_and_(min-width:80rem)_and_(max-height:46rem)]:@min-[36rem]/bd:row-span-2 [@media(pointer:fine)_and_(min-width:80rem)_and_(max-height:46rem)]:@min-[36rem]/bd:row-start-1";
 
 function Section({ title, children, className, testId }: { title: string; children: ReactNode; className?: string; testId?: string }) {
@@ -178,7 +180,7 @@ function Arithmetic({ breakdown, source }: { breakdown: MultikillBreakdown; sour
 export function MultikillBreakdownBody({ breakdown, board, champions }: { breakdown: MultikillBreakdown; board: Pick<MultikillsView, "source" | "sourceText" | "ruleText">; champions: Readonly<Record<string, PortraitChampion>> }) {
   const champ = (id: string): PortraitChampion => champions[id] ?? { id, name: id, portraitUrl: "" };
   return (
-    <div className="@container/bd flex min-w-0 flex-col gap-3" data-testid="multikill-breakdown-body" data-source={board.source}>
+    <div className={cn("@container/bd flex min-w-0 flex-col gap-3", BODY_SHORT)} data-testid="multikill-breakdown-body" data-source={board.source}>
       <Summary breakdown={breakdown} />
       <div className="grid min-w-0 grid-cols-1 gap-x-6 gap-y-3 @min-[36rem]/bd:grid-cols-2">
         <div className="flex min-w-0 flex-col gap-3">

@@ -67,7 +67,9 @@ export function fitLimit(sibling?: string): number {
   const firstScreen = windowEnd - fitGuardPx();
   const beside = sibling ? document.querySelector(sibling) : null;
   const besideBottom = beside && beside.getBoundingClientRect().height > 0 ? beside.getBoundingClientRect().bottom + window.scrollY : -Infinity;
-  return besideBottom > windowEnd ? besideBottom : firstScreen;
+  // A column that ends at the window's end (the one-screen workspace's pools, stretched to the frame's foot) does not run
+  // past it: half a pixel of rounding is not a scroll.
+  return besideBottom > windowEnd + 0.5 ? besideBottom : firstScreen;
 }
 
 /**

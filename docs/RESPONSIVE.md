@@ -1058,8 +1058,8 @@ of it (marked `data-ws-frame`, where a paged list's room ends: `rowBudgetEdge`).
 it under the season and shows the rows that fit, a page at a time, with its own footer (region
 `peek-pool`, test ids `peek-pool-pager`, `-prev`, `-next`); "First choice" wraps under a name rather than
 being clipped. Where the page adds something at the top (Leaderboards: the member's multikills), it and
-the season and pool take the panel in turn, chosen by two segments ("Season and pool", "Multikill
-score"). At 1366 × 657 the pool shows 1 to 2 rows a page (the hero keeps its height). Phones, short
+the season and pool take the panel in turn, chosen by two segments ("Multikill score" first, as it leads
+the panel elsewhere, then "Season and pool"). At 1366 × 657 the pool shows 1 to 2 rows a page (the hero keeps its height). Phones, short
 windows and touch keep the sheet, which scrolls; outside the workspace the docked body scrolls as before.
 
 ### Profile Accounts

@@ -84,7 +84,7 @@ const read = (page: Page) =>
   });
 
 for (const wide of [false, true]) {
-  test(`nine active players on one screen with room to spare at 1440 × 900, 1920 × 950 and 1920 × 1080, rows 36px and names 14px, the rankings whole at 1366 × 768${wide ? ", with CI's wider text" : ""}`, async ({ page, context }, info) => {
+  test(`nine active players on one screen with room to spare at 1440 × 900, 1920 × 950 and 1920 × 1080, rows 36px and names 14px, the rankings in pages at 1366 × 768${wide ? ", with CI's wider text" : ""}`, async ({ page, context }, info) => {
     test.skip(info.project.name !== "desktop", "explicit window sizes, and the full-roster server");
     test.setTimeout(180_000);
     if (wide) await widenText(page);
@@ -104,20 +104,26 @@ for (const wide of [false, true]) {
         const f = await read(page);
         const at = `${width} × ${height}, sidebar ${sidebar}${wide ? ", wider text" : ""}`;
         expect(f.count, `${at}: nine active players`).toBe(9);
-        expect(f.formRows, `${at}: Recent form ranks nine`).toHaveLength(9);
-        expect(f.multikillRows, `${at}: the multikills rank nine`).toHaveLength(9);
+        // The one-screen workspace (every size here; docs/RESPONSIVE.md, "Leaderboards"): a board whose nine rows do not fit
+        // shows a page of them (its region says nine in all, its pages hold them); else all nine.
+        const pages = await page.evaluate(() => Object.fromEntries([...document.querySelectorAll<HTMLElement>("[data-ws-region]")].map((r) => [r.dataset.wsRegion, { per: Number(r.dataset.per), pages: Number(r.dataset.pages), total: Number(r.dataset.total) }])));
+        for (const [name, rows] of [["form", f.formRows], ["multikills", f.multikillRows]] as const) {
+          const region = pages[name];
+          if (region && region.pages > 1) {
+            expect(region.total, `${at}: ${name} ranks nine, in pages`).toBe(9);
+            expect(rows, `${at}: ${name}'s page full`).toHaveLength(region.per);
+            expect(region.pages, `${at}: ${name}'s pages hold the nine`).toBe(Math.ceil(9 / region.per));
+          } else expect(rows, `${at}: ${name} ranks nine`).toHaveLength(9);
+        }
         // Rows of the roster's height (36px with nine; a shorter board's rows grow into its spare room, board-fill.ts), never under it.
         expect(Math.min(...f.formRows, ...f.multikillRows), `${at}: no ranking row under 36px`).toBeGreaterThanOrEqual(35.5);
         expect(Math.min(...f.names), `${at}: names 14px`).toBeGreaterThanOrEqual(14);
         expect(f.small, `${at}: no text under the 12px floor`).toBe(0);
         expect(f.sideways, `${at}: no sideways scroll`).toBeLessThanOrEqual(1);
-        if (held === "all") {
-          expect(f.spare, `${at}: room under the four boards`).toBeGreaterThanOrEqual(SPARE);
-          expect(f.scrolls, `${at}: the page does not scroll`).toBe(false);
-        } else {
-          // 1366 × 768: both rankings end in the window with room to spare; the achievements under them may scroll a little.
-          expect(f.rankings, `${at}: room under the two rankings`).toBeGreaterThanOrEqual(SPARE);
-        }
+        // Every size, 1366 × 768 included (the rankings in pages there since 28 Nov 2026): the four boards on one screen.
+        void held;
+        expect(f.spare, `${at}: room under the four boards`).toBeGreaterThanOrEqual(SPARE);
+        expect(f.scrolls, `${at}: the page does not scroll`).toBe(false);
       }
     }
   });

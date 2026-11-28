@@ -411,7 +411,10 @@ test("team cards: compact by default, the whole pool in a detail panel that neve
   await mid.getByTestId("open-player-detail").click();
   const panel = page.getByTestId("player-detail");
   await expect(panel).toBeVisible();
-  await expect(panel.getByTestId("pool-champion")).toHaveCount(poolSize);
+  // The whole pool: every row, or (the docked panel in the one-screen workspace, docs/RESPONSIVE.md, "The Peek") its pages, which hold it.
+  const pages = panel.locator("[data-ws-region=peek-pool]");
+  if (await pages.count()) await expect(pages).toHaveAttribute("data-total", String(poolSize));
+  else await expect(panel.getByTestId("pool-champion")).toHaveCount(poolSize);
   await expect(panel.getByTestId("detail-profile-link")).toHaveAttribute("href", /\/players\//);
   // One line of ranked progress (demo snapshots), linking to the profile's full chart: "since <day>"
   // when the window's start falls between two demo readings several games apart.
@@ -472,6 +475,12 @@ test("players list and profile: browse, tabs, edit champions in place, season st
   await page.getByTestId("primary-pool-results").getByRole("option").first().click();
   await expect(page.getByTestId("save-status")).toHaveAttribute("data-status", "saved", { timeout: 15_000 });
   await expectNoHorizontalOverflow(page);
+  // In the one-screen workspace (a desktop's) the editor is a window over the page: Done closes it.
+  const editing = page.getByTestId("pools-edit-window");
+  if (await editing.count()) {
+    await editing.getByTestId("pools-edit").click();
+    await expect(editing).toBeHidden();
+  }
   // Match History tab: the stored games, filters and an honest empty state (the demo has none).
   await openProfileSection(page, "Match History");
   await page.waitForURL(new RegExp(`${base}/matches`));

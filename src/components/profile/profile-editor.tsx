@@ -943,7 +943,7 @@ export function ProfileEditor({
     ) : null;
   const openIndex = wsOpen ? sections.indexOf(wsOpen) : 0;
   return (
-    <div ref={cardRef} className="space-y-1.5 ws:flex ws:min-h-0 ws:flex-1 ws:flex-col" data-testid="profile-editor" data-editing={live || undefined}>
+    <div ref={cardRef} className="space-y-1.5 ws:flex ws:min-h-0 ws:flex-1 ws:flex-col" data-testid="profile-editor" data-editing={live || undefined} {...list.regionProps}>
       <div ref={headRef} className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
         <div className="min-w-0">{heading}</div>
         {sections.length > 1 || live ? (

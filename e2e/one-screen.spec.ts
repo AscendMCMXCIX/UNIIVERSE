@@ -71,7 +71,7 @@ const ROWS: OneScreenRow[] = [
   { name: "Leaderboards", path: "/leaderboards", at: EIGHT_AND_FLOOR, workspace: true },
   { name: "Leaderboards, paged (two rows a page)", path: "/leaderboards", cookies: CAP_2, at: EIGHT_AND_FLOOR, workspace: true, pager: "form-pager" },
   { name: "Leaderboards, a player's Peek", path: "/leaderboards?player={player}", at: EIGHT_AND_FLOOR, workspace: true, ...PEEK_ROWS },
-  { name: "Leaderboards, a player's Peek on the multikill score", path: "/leaderboards?player={player}", at: EIGHT_AND_FLOOR, workspace: true, then: click("peek-lead-lead"), ...PEEK_ROWS },
+  { name: "Leaderboards, a player's Peek on the season and pool", path: "/leaderboards?player={player}", at: EIGHT_AND_FLOOR, workspace: true, then: click("peek-lead-player"), ...PEEK_ROWS },
   { name: "Champion Intel, empty", path: "/lookup", at: EIGHT_AND_FLOOR },
   { name: "Champion Intel, one champion", path: "/lookup?champion=Ahri", at: EIGHT_AND_FLOOR },
   { name: "Profile Overview", path: "/players/{player}", at: EIGHT_AND_FLOOR, workspace: true, pager: "pool-pager" },

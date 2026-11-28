@@ -892,7 +892,10 @@ test("one screen from a 59rem page: a 2 × 2 grid, the rankings side by side and
       await page.waitForTimeout(100);
       const member = await boards(page);
       expect(member.records.height, `${at}: a member's records panel is no shorter`).toBeGreaterThanOrEqual(f.records.height - 1);
-      expect(Math.abs(member.form.bottom - f.form.bottom), `${at}: Recent form as it was`).toBeLessThanOrEqual(1);
+      // In the one-screen workspace (every size here) a taller records panel leaves the rankings fewer rows a page, never a
+      // longer page (docs/RESPONSIVE.md, "Leaderboards"): Recent form ends no lower than it did, and the page does not scroll.
+      expect(member.form.bottom, `${at}: Recent form no lower than it was`).toBeLessThanOrEqual(f.form.bottom + 1);
+      if (oneScreen) expect(member.height, `${at}, a member's bests: the page does not scroll`).toBeLessThanOrEqual(member.window);
       grid(member, `${at}, a member's bests`, height >= 900);
     }
   }

@@ -158,4 +158,25 @@ describe("rowBudgetEdge", () => {
     // The workspace window: 1rem from the window's foot (689 − 16 = 673), its 1px border; the card inside it has none.
     expect(rowBudgetEdge(card({ dialogBottom: 673, cardBorder: 0 }))).toBe(672);
   });
+
+  it("ends a card inside a fixed frame ([data-ws-frame]: the docked Peek's fitted body) at that frame's foot less its border and padding", () => {
+    const frame = { getBoundingClientRect: () => ({ bottom: 689 }) };
+    const el = { closest: (selector: string) => (selector === "[data-ws-frame]" ? frame : null) };
+    vi.stubGlobal("window", { innerHeight: 689, scrollY: 0 });
+    vi.stubGlobal("getComputedStyle", (x: unknown) => (x === frame ? { borderBottomWidth: "0px", paddingBottom: "12px" } : x === el ? { borderBottomWidth: "1px" } : { paddingBottom: "28px" }));
+    vi.stubGlobal("document", { getElementById: () => ({ id: "content" }), documentElement: {} });
+    // The panel reaches the window's foot (689); its body's 12px padding and the card's 1px border come off, not the page's 28px.
+    expect(rowBudgetEdge(el as unknown as HTMLElement)).toBe(689 - 12 - 1);
+  });
+});
+
+describe("fitLimit: a column stretched to the window's end", () => {
+  afterEach(() => vi.unstubAllGlobals());
+  it("keeps the guard band where the column beside ends at the window's end, give or take half a pixel (the one-screen workspace's pools)", () => {
+    // 950 − 31 = 919 is the window's end; the pools stretched to it (919.3 after rounding) do not run past it.
+    page({ height: 950, pad: 31, root: 16, sibling: { bottom: 919.3, height: 500 } });
+    expect(fitLimit(POOLS)).toBe(919 - 16);
+    page({ height: 950, pad: 31, root: 16, sibling: { bottom: 960, height: 500 } });
+    expect(fitLimit(POOLS)).toBe(960);
+  });
 });

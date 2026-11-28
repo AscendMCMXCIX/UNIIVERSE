@@ -120,8 +120,7 @@ test("Leaderboards: both rankings' pages hold each member once, with their real 
 test("Leaderboards at the floor: a multikill score's breakdown opens whole, its body not scrolling", async ({ page }) => {
   await openAt(page, "/leaderboards", FLOOR, "expanded");
   await page.getByTestId("multikill-score-open").first().click();
-  const body = page.getByTestId("multikill-breakdown-body");
-  await expect(body).toBeVisible();
+  await expect(page.getByTestId("multikill-breakdown")).toBeVisible();
   const scroll = await page.getByTestId("multikill-breakdown").evaluate((p) => [...p.querySelectorAll<HTMLElement>("*")].filter((el) => /(auto|scroll)/.test(getComputedStyle(el).overflowY) && el.scrollHeight > el.clientHeight + 1).map((el) => el.scrollHeight - el.clientHeight));
   expect(scroll).toEqual([]);
 });
