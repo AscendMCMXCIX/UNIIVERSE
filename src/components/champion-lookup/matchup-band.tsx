@@ -1,7 +1,7 @@
 import * as React from "react";
 import type { KitChange, KitLine } from "@/domain/matchup/early-kit";
 import type { LaneEvidenceView } from "@/domain/matchup/lane-evidence";
-import { LEVEL_LABELS, SOURCE_KINDS, bandNotes, noteShown, parseRef, type PairNotes, type ShownNote } from "@/domain/matchup/notes";
+import { bandNotes, noteShown, type PairNotes, type ShownNote } from "@/domain/matchup/notes";
 import {
   BAND_SUBTITLE,
   BAND_TITLE,
@@ -10,9 +10,6 @@ import {
   RIOT_SUBTITLE,
   RIOT_TIP,
   RIOT_TITLE,
-  WIKI_CREDIT,
-  WIKI_LICENCE,
-  WIKI_LICENCE_URL,
   bandLabel,
   freshnessWords,
   kitChangeWords,
@@ -20,10 +17,10 @@ import {
 } from "@/domain/matchup/words";
 import { publicPatchName } from "@/domain/patch";
 import { ROLE_LABELS, type Role } from "@/domain/roles";
-import { Fold } from "@/components/ui/fold";
 import { InfoTip } from "@/components/ui/info-tip";
 import { cn } from "@/lib/cn";
 import { LaneEvidenceBlock } from "./matchup-evidence";
+import { NotesPoints, type BandPoint } from "./matchup-notes";
 
 /*
   MATCHUP INTEL's early-lane band (docs/MATCHUP_INTEL.md; the owner's request of 26 Nov 2026, item
@@ -81,73 +78,10 @@ function BlockHeading({ id, title, tip, tipLabel, tipId, meta, metaTone = "muted
   );
 }
 
-/** An ability a point rests on: its key tile and, in words, whose it is. */
-function Ref({ refText, names }: { refText: string; names: Readonly<Record<string, string>> }) {
-  const r = parseRef(refText);
-  if (!r) return null;
-  return (
-    <span className="inline-flex items-center gap-1 whitespace-nowrap text-xs text-fg-muted" data-testid="matchup-ref" data-ref={refText}>
-      <span aria-hidden className="grid h-4 w-4 shrink-0 place-items-center rounded-sm border border-border-strong bg-surface-2 text-2xs font-bold leading-none text-fg" data-slot={r.slot}>
-        {r.slot}
-      </span>
-      <span>
-        {names[r.champion] ?? r.champion} {r.slot === "P" ? "passive" : r.slot}
-      </span>
-    </span>
-  );
-}
-
-function Points({ notes, names }: { notes: ShownNote[]; names: Readonly<Record<string, string>> }) {
-  return (
-    <>
-      {notes.flatMap(({ note }) =>
-        note.points.map((p, i) => (
-          <li key={`${note.id}-${i}`} className="text-sm text-fg" data-testid="matchup-point" data-scope={note.scope}>
-            {p.levels ? <span className="label-text mr-1.5 text-fg-subtle">{LEVEL_LABELS[p.levels]}</span> : null}
-            {p.text}{" "}
-            <span className="inline-flex flex-wrap gap-x-2 align-middle">
-              {p.refs.map((r) => (
-                <Ref key={r} refText={r} names={names} />
-              ))}
-            </span>
-          </li>
-        )),
-      )}
-    </>
-  );
-}
-
-/** A link in the sources' running text: the accent and an underline at rest, never colour alone (docs/STANDARDS.md, WCAG 1.4.1). */
-const LINK = "text-accent underline underline-offset-2 hover:text-accent-strong";
-
-function Sources({ notes }: { notes: ShownNote[] }) {
-  const all = notes.flatMap(({ note }) => note.sources);
-  return (
-    <ul className="space-y-1 text-xs text-fg-muted" data-testid="matchup-sources">
-      {all.map((s, i) => (
-        <li key={i}>
-          <span className="text-fg-subtle">{SOURCE_KINDS[s.kind]}: </span>
-          {s.url ? (
-            <a href={s.url} target="_blank" rel="noopener noreferrer" className={LINK} data-testid="matchup-source-link">
-              {s.title}
-            </a>
-          ) : (
-            s.title
-          )}
-          <span className="text-fg-subtle"> · patch {s.patch}</span>
-          {s.kind === "wiki" ? (
-            <span className="text-fg-subtle">
-              {" "}
-              · written in our own words from {WIKI_CREDIT},{" "}
-              <a href={WIKI_LICENCE_URL} target="_blank" rel="noopener noreferrer" className={LINK} data-testid="matchup-licence-link">
-                {WIKI_LICENCE}
-              </a>
-            </span>
-          ) : null}
-        </li>
-      ))}
-    </ul>
-  );
+/** The points one by one, as the band draws them (matchup-notes.tsx), pair notes first (the read's order); `before`: each note's points drawn ahead of these (the rest after the first), so every key is the point's own place in its note. */
+function bandPoints(notes: readonly ShownNote[], before: readonly ShownNote[] = []): BandPoint[] {
+  const ahead = new Map(before.map(({ note }) => [note.id, note.points.length]));
+  return notes.flatMap(({ note }) => note.points.map((p, i) => ({ key: `${note.id}-${i + (ahead.get(note.id) ?? 0)}`, scope: note.scope, text: p.text, levels: p.levels, refs: p.refs })));
 }
 
 /** The shown points' clamp side by side, by lines (bandNotes), lifted while the notes' fold is open; literal names for Tailwind. */
@@ -188,33 +122,24 @@ function NotesBlock({ data, headingId }: { data: MatchupBandData; headingId: str
   ) : (
     "Sources"
   );
+  const hiddenLines = hidden.map((n) => (
+    <p key={n.note.id} className="mt-1 text-sm text-fg-muted" data-testid="matchup-note-hidden" data-freshness={n.freshness.state}>
+      {freshnessWords(n.freshness, n.note.reviewedPatch, currentPatch, names).hidden}
+    </p>
+  ));
   return (
-    <div className={cn(BLOCK, "group/notes")} data-testid="matchup-notes" data-state={shown.length ? "shown" : "none"} data-notes={shown.length} data-hidden={hidden.length}>
+    // In the workspace a column the block's pages fill (matchup-notes.tsx), its sources and pager at its foot.
+    <div className={cn(BLOCK, "group/notes ws:flex ws:flex-col")} data-testid="matchup-notes" data-state={shown.length ? "shown" : "none"} data-notes={shown.length} data-hidden={hidden.length}>
       <BlockHeading id={headingId} title={NOTES_TITLE} tip={NOTES_TIP} tipLabel="About reviewed notes" tipId="matchup-notes-tip" meta={meta} metaTone={!fresh && stale ? "warn" : "muted"} metaTestId="matchup-notes-meta" />
       {shown.length ? (
-        <>
-          <ul className={cn("mt-1 space-y-1", CLAMP[lines], UNCLAMP)} data-testid="matchup-points" data-lines={lines}>
-            <Points notes={first} names={names} />
-          </ul>
-          <Fold variant="inline" tone="accent" summary={summary} testId="matchup-notes-more" bodyClassName="space-y-2" data-notes-fold="">
-            {more ? (
-              <ul className="space-y-1">
-                <Points notes={rest} names={names} />
-              </ul>
-            ) : null}
-            <Sources notes={shown} />
-          </Fold>
-        </>
+        <NotesPoints first={bandPoints(first)} rest={bandPoints(rest, first)} sources={shown.flatMap(({ note }) => note.sources)} names={names} clamp={cn(CLAMP[lines], UNCLAMP)} lines={lines} summary={summary} after={hiddenLines.length ? hiddenLines : undefined} />
       ) : !hidden.length ? (
         <p className="mt-1 text-sm text-fg-muted" data-testid="matchup-notes-line">
           {noNotesWords(data.a.name, data.b.name, data.role)}
         </p>
-      ) : null}
-      {hidden.map((n) => (
-        <p key={n.note.id} className="mt-1 text-sm text-fg-muted" data-testid="matchup-note-hidden" data-freshness={n.freshness.state}>
-          {freshnessWords(n.freshness, n.note.reviewedPatch, currentPatch, names).hidden}
-        </p>
-      ))}
+      ) : (
+        hiddenLines
+      )}
       {shown.map((n) => (
         <span key={n.note.id} hidden data-testid="matchup-note" data-freshness={n.freshness.state} data-reviewed={n.note.reviewedPatch ? publicPatchName(n.note.reviewedPatch) : ""} data-scope={n.note.scope} />
       ))}
@@ -255,7 +180,7 @@ export function MatchupBand({ data }: { data: MatchupBandData }) {
   return (
     <section
       aria-labelledby={id("title")}
-      className="@container/band panel-depth overflow-hidden rounded-panel border border-border bg-surface"
+      className="@container/band panel-depth overflow-hidden rounded-panel border border-border bg-surface ws:flex ws:flex-1 ws:flex-col"
       data-testid="matchup-band"
       data-lane={data.role}
       data-a={data.a.id}
@@ -272,7 +197,7 @@ export function MatchupBand({ data }: { data: MatchupBandData }) {
           {data.patch ? ` · patch ${data.patch}` : ""}
         </p>
       </div>
-      <div className={cn("grid grid-cols-1 divide-y divide-border @min-[60rem]/band:divide-x @min-[60rem]/band:divide-y-0", blocks === 3 ? "@min-[60rem]/band:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)_minmax(0,0.85fr)]" : "@min-[60rem]/band:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]")}>
+      <div className={cn("grid grid-cols-1 divide-y divide-border ws:flex-1 @min-[60rem]/band:divide-x @min-[60rem]/band:divide-y-0", blocks === 3 ? "@min-[60rem]/band:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)_minmax(0,0.85fr)]" : "@min-[60rem]/band:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]")}>
         <NotesBlock data={data} headingId={id("notes")} />
         {data.evidence ? (
           <div className={BLOCK}>

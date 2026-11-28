@@ -28,7 +28,12 @@ above the board. The first column is the champion played ("Playing"), the second
 
 One surface (no card inside it), three blocks side by side from a 60rem band, stacked below (notes,
 team's matches, Riot's data). Each block's heading says what it is, in words; colour never carries a
-label. Figures in the main text colour, labels in the secondary, the sample line in the quietest grey;
+label. On a desktop window (the one-screen workspace, 28 Nov 2026: docs/CHAMPION_INTEL.md, "One screen
+on a desktop") the band is the board's **Matchup** section, its first and default with a lane, under
+the champions' headers and filling the frame (no box inside the board's box); the reviewed notes'
+points are paged by the block's height (`matchup-notes.tsx`, usePagedRows), never clamped and with no
+"N more" fold, the sources and a hidden note's line always shown under them and the pager at the
+block's foot. Elsewhere (phones, tablets, short windows) it sits above the board as below. Figures in the main text colour, labels in the secondary, the sample line in the quietest grey;
 no colour for good or bad. The section is named "Matchup Intel, Top: Riven against Darius".
 
 | Block | Kind | Who sees it | Source | Patch-aware how |
@@ -282,10 +287,12 @@ describes the old Matchup Intel.
   note per scope, refused words, audit, freshness, checks, erasure), `tests/db/matchup-queue.test.ts`.
 - Browser: `e2e/champion-matchup.spec.ts` (lane control and address, labels, figures, few and none, the
   queue, the notes' states through the demo's cookies `uniiverse-test-note-age` and
-  `uniiverse-test-kit-changed`, Swap and ✕, one screen at 1366, 1440 and 1920 with the sidebar open and
-  folded, and with the longest notes a note may hold (`uniiverse-test-longest-notes`,
-  `src/server/matchup/longest-notes.ts`), fresh and not re-checked, with text a little wider too
-  (`e2e/wide-text.ts`), 12px to spare; phones and tablets at 100% and 200%, the longest points whole
+  `uniiverse-test-kit-changed`, Swap and ✕, the Matchup and Abilities sections on one screen at 1366,
+  1440 and 1920 with the sidebar open and folded, and in the flow with the longest notes a note may hold
+  (`uniiverse-test-longest-notes`, `src/server/matchup/longest-notes.ts`), clamped, fresh and not
+  re-checked, with text a little wider too (`e2e/wide-text.ts`); on a desktop window the notes paged,
+  every point once and none clamped (`e2e/champion-intel-workspace.spec.ts`), and the Matchup section
+  with the longest notes at the eight configurations and 1366 × 657 (`e2e/one-screen.spec.ts`); phones and tablets at 100% and 200%, the longest points whole
   there; every text of the band against the refused words; axe), `e2e/admin-matchup-notes.spec.ts`
   (also a title's refused word, a profile address, a change of scope, and a wiki source's links).
 - Demo data: `src/server/demo/matchup-fixture.ts` (Ahri vs Zed in Mid, 14 Solo/Duo games; Riven vs

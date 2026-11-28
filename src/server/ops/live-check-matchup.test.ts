@@ -90,6 +90,10 @@ describe("Matchup Intel's facts in the Production check", () => {
 
   it("fail the one screen when an ability is below the fold or something scrolls inside, and a Swap that loses the lane or the direction", () => {
     expect(failed({ at: { ...AT, lastBottom: 920 } })).toHaveLength(1);
+    // A desktop window's workspace (28 Nov 2026): the band is the board's Matchup section and the page is the window.
+    expect(failed({ at: { ...AT, workspace: true, bandInBoard: true, scrollHeight: 900, lastBottom: 0 } })).toEqual([]);
+    expect(failed({ at: { ...AT, workspace: true, bandInBoard: true, scrollHeight: 960, lastBottom: 0 } })).toHaveLength(1);
+    expect(failed({ at: { ...AT, workspace: true, bandInBoard: false, scrollHeight: 900, lastBottom: 0 } })).toHaveLength(1);
     expect(failed({ at: { ...AT, scrollers: 1 } })).toHaveLength(1);
     expect(failed({ swapped: { ...SWAPPED, url: "/lookup?champion=Zed&champion2=Ahri" } })).toHaveLength(1);
     expect(failed({ swapped: { ...SWAPPED, kit: AT.kit } })).toHaveLength(1);

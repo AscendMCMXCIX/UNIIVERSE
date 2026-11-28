@@ -1333,7 +1333,8 @@ async function resourcesFacts(page, kind) {
  * (docs/LIVE_VALIDATION.md, "What it checks"; docs/CHAMPION_INTEL.md): an ordinary champion on the
  * desktop, read at the check's 1440 × 900 and again with the window made 1920 × 1080 (as the wide
  * checks do), then put back; then, in the page and with no request, 20 typed in the haste field and
- * the Q's row opened, and the window of every champion opened from the champion's name, read,
+ * the Q's row opened (on a desktop window in the pane beside the rows), and the window of every
+ * champion opened from the champion's name (on a desktop window a page of portraits at a time), read,
  * searched for "ahr" and closed with Escape; then Compare with Jinx (the page builds her on the
  * server), read at 1440 × 900 on the aligned board, swapped (one request), read, and the first
  * column's ✕ pressed (one request), which leaves the first champion alone; each read with the
@@ -1451,6 +1452,9 @@ async function buildsChampionFacts(page, log, kind) {
   hideTerms(probe.map((p) => p.champion));
   if (!(await visit(page, log, kind, "builds", probePath(probe), { fullPage: false, shownPath: "/lookup?champion=<builds champion>" }))) return;
   await softWait(page.getByTestId("lookup-view").and(page.locator("[data-ready=true]")), { timeout: 20_000 });
+  // On a desktop window the builds are the board's Builds and runes section (docs/CHAMPION_INTEL.md, "One screen on a desktop"): shown first, no request.
+  const buildsSection = page.locator('[data-testid="lookup-section"][data-target="builds"]');
+  if (await buildsSection.isVisible().catch(() => false)) await buildsSection.click({ timeout: 5_000 }).catch(() => {});
   for (let n = 1; n <= probe.length; n++) await softWait(page.locator(`[data-panel="${n}"] [data-testid="lookup-builds-view"]`), { timeout: 20_000 });
   // Their names as the page writes them (an id is not always the name): hidden too.
   hideTerms(await page.locator('[data-testid="lookup-name"]').allTextContents().catch(() => []));

@@ -84,7 +84,36 @@ const ROWS: OneScreenRow[] = [
   { name: "Leaderboards, a player's Peek", path: "/leaderboards?player={player}", at: EIGHT_AND_FLOOR, workspace: true, ...PEEK_ROWS },
   { name: "Leaderboards, a player's Peek on the season and pool", path: "/leaderboards?player={player}", at: EIGHT_AND_FLOOR, workspace: true, then: click("peek-lead-player"), ...PEEK_ROWS },
   { name: "Champion Intel, empty", path: "/lookup", at: EIGHT_AND_FLOOR },
-  { name: "Champion Intel, one champion", path: "/lookup?champion=Ahri", at: EIGHT_AND_FLOOR },
+  { name: "Champion Intel, one champion", path: "/lookup?champion=Ahri", at: EIGHT_AND_FLOOR, workspace: true },
+  // Champion Intel's workspace (lane E, 28 Nov 2026; docs/CHAMPION_INTEL.md, "One screen on a desktop"): its sections, the pane and
+  // Compare's band with the longest description in the game (Aurelion Sol's R), the rows paged (Teemo and Jayce at 40 haste, the
+  // longest rows), the builds side by side, Matchup with the longest notes a note may hold, and the window of every champion.
+  { name: "Champion Intel, the pane with the longest description", path: "/lookup?champion=AurelionSol&haste=20", at: EIGHT_AND_FLOOR, workspace: true, then: (page) => page.locator('[data-panel="1"] [data-testid="lookup-ability"][data-slot="R"] [data-pane-row]').click() },
+  { name: "Champion Intel, builds and runes", path: "/lookup?champion=Thresh&section=builds", at: EIGHT_AND_FLOOR, workspace: true },
+  { name: "Champion Intel, Compare's longest rows", path: "/lookup?champion=Teemo&champion2=Jayce&haste=40&haste2=40", at: EIGHT_AND_FLOOR, workspace: true },
+  {
+    name: "Champion Intel, Compare's band with the longest description",
+    path: "/lookup?champion=AurelionSol&champion2=Briar",
+    at: EIGHT_AND_FLOOR,
+    workspace: true,
+    then: async (page) => {
+      await page.locator('[data-panel="1"] [data-testid="lookup-ability"][data-slot="P"] [data-pane-row]').click();
+      await page.locator('[data-testid="lookup-detail-choice"][data-value="R"]').click();
+    },
+  },
+  { name: "Champion Intel, Compare's base stats", path: "/lookup?champion=Ahri&champion2=Garen", at: EIGHT_AND_FLOOR, workspace: true, then: (page) => page.getByTestId("lookup-stats-open").click() },
+  { name: "Champion Intel, Compare's builds and runes", path: "/lookup?champion=Thresh&champion2=Leona&section=builds", at: EIGHT_AND_FLOOR, workspace: true },
+  { name: "Champion Intel, Matchup with the longest notes", path: "/lookup?champion=Ahri&champion2=Zed&lane=MID", cookies: { "uniiverse-test-longest-notes": "1" }, at: EIGHT_AND_FLOOR, workspace: true },
+  {
+    name: "Champion Intel, the window of every champion",
+    path: "/lookup?champion=Ahri",
+    at: EIGHT_AND_FLOOR,
+    workspace: true,
+    then: async (page) => {
+      await page.locator('[data-panel="1"] [data-testid="lookup-change"]').click();
+      await expect(page.locator('[data-testid="lookup-picker-grid"] button[data-champion]').first()).toBeVisible();
+    },
+  },
   { name: "Profile Overview", path: "/players/{player}", at: EIGHT_AND_FLOOR, workspace: true, pager: "pool-pager" },
   { name: "Profile Overview, an off role's pool", path: "/players/{player}", at: EIGHT_AND_FLOOR, workspace: true, then: click("pool-role", 1) },
   { name: "Profile Overview, the pool paged (two rows a page)", path: "/players/{player}", cookies: CAP_2, at: EIGHT_AND_FLOOR, workspace: true, pager: "pool-pager" },

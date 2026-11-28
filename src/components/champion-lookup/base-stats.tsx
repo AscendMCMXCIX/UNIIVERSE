@@ -111,22 +111,22 @@ function Changed({ since, twin = null }: { since: string | null; twin?: string |
   );
 }
 
-/** The table open, under a heading of its own: one champion's column beside the abilities. */
-export function BaseStatsPanel({ lines, name, changedSince, className }: { lines: readonly StatLine[]; name: string; changedSince: string | null; className?: string }) {
+/** The table open, under a heading of its own: one champion's column beside the abilities, and each column of Compare's band in the workspace (`changedTwin`: the other column's mark, whose room it keeps). */
+export function BaseStatsPanel({ lines, name, changedSince, changedTwin = null, label = "Base stats", className }: { lines: readonly StatLine[]; name: string; changedSince: string | null; changedTwin?: string | null; /** The section's name: Compare's band names each champion's. */ label?: string; className?: string }) {
   if (!lines.length) return null;
   return (
-    <section aria-label="Base stats" className={cn("space-y-1.5", className)} data-testid="lookup-stats" data-open="true">
+    <section aria-label={label} className={cn("space-y-1.5", className)} data-testid="lookup-stats" data-open="true">
       <h3 className="flex flex-wrap items-center gap-x-2 text-sm font-semibold text-fg">
         Base stats
         <InfoTip label="About these numbers" text={statsTip(lines)} testId="lookup-stats-tip" />
-        <Changed since={changedSince} />
+        <Changed since={changedSince} twin={changedTwin} />
       </h3>
       <StatsTable lines={lines} name={name} tip={null} />
     </section>
   );
 }
 
-/** The table in a fold: one champion's narrower page, and each column of Compare (`open`/`onToggle` keep the two together). */
+/** The table in a fold: one champion's narrower page, and each column of Compare (`open`/`onToggle` keep the two together; in the workspace Compare's band shows both tables instead: compare-detail.tsx). */
 export function BaseStatsFold({ lines, name, changedSince, changedTwin = null, id, open, onToggle, className }: { lines: readonly StatLine[]; name: string; changedSince: string | null; /** Compare: the other column's "Changed since" patch, whose room this fold's summary keeps. */ changedTwin?: string | null; id: string; open?: boolean; onToggle?: (open: boolean) => void; className?: string }) {
   // Compare: the other column's fold opened or closed, so this one follows (a native <details>, opened in place).
   React.useEffect(() => {

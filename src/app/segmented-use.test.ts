@@ -29,6 +29,7 @@ const ALLOWED: Array<{ file: string; kind: Kind; reason: string; optional?: true
   { file: "src/components/install/install-app.tsx", kind: "accent-fill", reason: "the number of an install step, not a control" },
   { file: "src/components/settings/branding-panel.tsx", kind: "accent-fill", reason: "a sample of the accent in Branding's preview, not a control" },
   { file: "src/components/champions/champion-grid.tsx", kind: "accent-ring", reason: "a champion's portrait chosen from the grid, ringed" },
+  { file: "src/components/champion-lookup/champion-picker.tsx", kind: "accent-ring", reason: "the one-screen workspace's paged grid draws ChampionGrid's portrait, the one chosen ringed the same way" },
   { file: "src/components/champions/sortable-pool.tsx", kind: "accent-ring", reason: "a pool's champion while it is dragged, not a choice" },
   { file: "src/components/team/team-roster.tsx", kind: "accent-ring", reason: "a lineup card lifted while it is dragged, not a choice" },
   { file: "src/components/profile/profile-editor.tsx", kind: "accent-ring", reason: "the champion search's panel while it is open, not a choice" },

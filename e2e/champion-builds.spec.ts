@@ -19,8 +19,17 @@ import { optionsOf, pick, shownLabel, valueOf } from "./select";
   below): an honest rule rarely finds one in the team's sample sizes.
 */
 
-test.beforeEach(async ({ context, baseURL }) => {
+/**
+ * The desktop project at the flow's board: a desktop width under the one-screen workspace's least
+ * height (41rem: 656px), so this spec holds the page as it is outside the workspace (folds that open
+ * in place, every section stacked). The desktop workspace is e2e/champion-intel-workspace.spec.ts's
+ * and e2e/one-screen.spec.ts's. A test that sets its own size keeps it.
+ */
+const FLOW_DESKTOP = { width: 1440, height: 640 };
+
+test.beforeEach(async ({ context, baseURL, page }, info) => {
   await context.addCookies([{ name: "uniiverse_view", value: "player", url: baseURL! }]);
+  if (info.project.name === "desktop") await page.setViewportSize(FLOW_DESKTOP);
 });
 
 const builds = (page: Page, n: 1 | 2 = 1) => page.locator(`[data-testid="lookup-panel"][data-panel="${n}"] [data-testid="lookup-builds-view"]`);
@@ -289,7 +298,7 @@ test("phones at 320 and 390, at 100% and 200% text: nothing wider than the phone
   await expect(builds(page)).toHaveAttribute("data-status", "shown");
 });
 
-test("one champion with its builds still fits one screen at the desktop sizes with room to spare, the sidebar open and folded, and with CI's wider text", async ({ page, context, baseURL }, info) => {
+test("one champion's builds section fits one screen at the desktop sizes with room to spare, the sidebar open and folded, and with CI's wider text", async ({ page, context, baseURL }, info) => {
   test.skip(info.project.name !== "desktop", "the desktop");
   test.setTimeout(180_000);
   // Release 19: the board ends at least 12px above the window, and a last pass at 1366 × 768 with CI's wider text (e2e/wide-text.ts):
@@ -303,8 +312,10 @@ test("one champion with its builds still fits one screen at the desktop sizes wi
     for (const [width, height] of sizes) {
       await page.setViewportSize({ width, height });
       for (const champion of ["Thresh", "Leona"]) {
-        await page.goto(`/lookup?champion=${champion}`);
+        // The workspace's Builds and runes section (docs/CHAMPION_INTEL.md, "One screen on a desktop"); 2560 × 1440 too.
+        await page.goto(`/lookup?champion=${champion}&section=builds`);
         await expect(builds(page)).toHaveAttribute("data-status", "shown");
+        await expect(builds(page)).toBeVisible();
         await page.evaluate(() => document.fonts.ready);
         const bottom = await page.getByTestId("lookup-board").evaluate((e) => e.getBoundingClientRect().bottom);
         expect(height - bottom, `${champion} at ${width} × ${height}, ${pass}: room under the board`).toBeGreaterThanOrEqual(MARGIN);
