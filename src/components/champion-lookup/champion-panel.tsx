@@ -138,8 +138,6 @@ export interface ColumnWorkspace {
   paneId?: string;
   /** Compare: the band is open in the rows' place (rows, heading and statistics hidden). */
   detailOpen?: boolean;
-  /** Compare: the statistics' row opens them in the band. */
-  onStatsPane?: () => void;
   shown?: ReadonlySet<string> | null;
   rowProps?: (slot: string) => Record<string, string | number | undefined>;
   listRef?: React.Ref<HTMLUListElement>;
@@ -303,7 +301,8 @@ export function ChampionPanel({
               {builds}
             </div>
           ) : null}
-          {haveStats ? <BaseStatsFold lines={statLines} name={shown.name} changedSince={facts?.statsChangedSincePatch ?? null} changedTwin={changedTwin} id={`${uid}-stats`} open={statsOpen} onToggle={onStatsToggle} onOpenPane={ws?.onStatsPane} className={cn("min-w-0 px-3 py-1.5", ROW.stats, hideA, ws?.detailOpen && "hidden!")} /> : null}
+          {/* In the workspace the statistics open in Compare's band, from the section switch's Base stats (lookup-view.tsx): their fold's row is the flow's. */}
+          {haveStats ? <BaseStatsFold lines={statLines} name={shown.name} changedSince={facts?.statsChangedSincePatch ?? null} changedTwin={changedTwin} id={`${uid}-stats`} open={statsOpen} onToggle={onStatsToggle} className={cn("min-w-0 px-3 py-1.5 ws:hidden!", ROW.stats)} /> : null}
         </>
       ) : lookup ? (
         <NoAbilities lookup={lookup} className={cn(ROW.missing, hideA, ws?.detailOpen && "hidden!")} />

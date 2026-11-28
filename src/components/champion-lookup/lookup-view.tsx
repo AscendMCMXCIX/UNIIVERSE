@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { useRouter } from "next/navigation";
-import { ArrowLeftRight, Columns2, LayoutGrid } from "lucide-react";
+import { ArrowLeftRight, ChevronRight, Columns2, LayoutGrid } from "lucide-react";
 import type { ChampionChoice } from "@/domain/champion-lookup/types";
 import type { LookupAbility, LookupChampion } from "@/domain/champion-lookup/view";
 import { columnStats, rankColumns } from "@/domain/champion-lookup/board";
@@ -402,7 +402,7 @@ export function LookupView({
     const was = chosen;
     setChosenState(null);
     if (was === null) return;
-    focusAfterDetail.current = was === "stats" ? '[data-panel="1"] [data-testid="lookup-stats-summary"]' : rowButton(was);
+    focusAfterDetail.current = was === "stats" ? '[data-testid="lookup-stats-open"]' : rowButton(was);
   }
   // Escape closes the details (the innermost thing open: a window or a menu takes it first).
   React.useEffect(() => {
@@ -445,8 +445,34 @@ export function LookupView({
   const bySlot = new Map(firstAbilities.map((a) => [a.slot, a]));
   const pane = paneMode ? { chosen: chosen === "stats" ? null : chosen, onChoose: (slot: Slot) => showDetail(slot), controls: both ? `${uid}-detail` : paneId } : null;
   const hrefFor = (id: IntelSection) => intelHref({ id: first, haste: hastes[0], role: roles[0] }, secondId ? { id: secondId, haste: hastes[1], role: roles[1] } : null, { lane: secondId ? lane : null, queue, source: buildsSource, section: sectionParam(id, sectionIds) });
+  // Compare's base statistics, in the workspace: a way at the section switch's end (their fold's row is the flow's), opening both tables in the band.
+  const abilitiesShown = wsSection === null || wsSection === "abilities";
+  const statsOpener =
+    paneMode && both && abilitiesShown && !detailOpen && (statLines[0].length > 0 || statLines[1].length > 0) ? (
+      <button type="button" onClick={() => showDetail("stats")} aria-expanded={false} aria-controls={`${uid}-detail`} className="inline-flex min-h-9 items-center gap-1 rounded-md px-1.5 text-sm font-medium text-fg-muted transition-colors hover:text-fg focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent" data-testid="lookup-stats-open">
+        Base stats
+        <ChevronRight className="h-4 w-4" aria-hidden />
+      </button>
+    ) : null;
+  const pager = pagerShown && abilitiesShown && !detailOpen ? <Pager {...rowsPaged.pagerProps} /> : null;
   const bar = (className?: string) => (
-    <IntelSectionBar ids={sectionIds} current={section} hrefOf={hrefFor} onChoose={chooseSection} className={className} trailing={detailOpen && chosen ? <CompareDetailControls shown={chosen} onShow={showDetail} onClose={closeDetail} /> : pagerShown && (wsSection === null || wsSection === "abilities") ? <Pager {...rowsPaged.pagerProps} /> : null} />
+    <IntelSectionBar
+      ids={sectionIds}
+      current={section}
+      hrefOf={hrefFor}
+      onChoose={chooseSection}
+      className={className}
+      trailing={
+        detailOpen && chosen ? (
+          <CompareDetailControls shown={chosen} onShow={showDetail} onClose={closeDetail} />
+        ) : statsOpener || pager ? (
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+            {statsOpener}
+            {pager}
+          </div>
+        ) : null
+      }
+    />
   );
   // Both columns' workspace parts (the first column's rows are the measured ones, its list the one the keys read).
   const columnShared = {
@@ -454,7 +480,6 @@ export function LookupView({
     pane,
     paneId,
     detailOpen,
-    onStatsPane: paneMode && both ? () => showDetail("stats") : undefined,
     shown: shownSlots,
     onListKeyDown: rowsPaged.onListKeyDown,
     describedBy: pagerShown ? rowsPaged.listProps["aria-describedby"] : undefined,

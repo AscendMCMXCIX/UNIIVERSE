@@ -156,11 +156,16 @@ test("Compare's band: a slot for both champions in the rows' place, moving betwe
   expect(tops[0]!.length).toBeGreaterThan(5);
   expect(tops[0]).toEqual(tops[1]);
   await expectNoSeriousAxe(page, "Champion Intel, Compare's band");
-  // Back to the rows: the base stats' row takes the focus (the band showed them last).
+  // Back to the rows: the base stats' way at the section switch's end takes the focus (the band showed them last); it opens them again.
   await page.getByTestId("lookup-detail-back").click();
   await expect(band).toHaveCount(0);
   await expect(panel(page).getByTestId("lookup-abilities")).toBeVisible();
-  await expect(panel(page).getByTestId("lookup-stats-summary")).toBeFocused();
+  await expect(page.getByTestId("lookup-stats-open")).toBeFocused();
+  await page.getByTestId("lookup-stats-open").press("Enter");
+  await expect(band).toHaveAttribute("data-detail", "stats");
+  await page.keyboard.press("Escape");
+  await expect(band).toHaveCount(0);
+  await expect(page.getByTestId("lookup-stats-open")).toBeFocused();
   // Escape closes it too, the focus on the row it was opened from.
   await rowButton(page, "W", 2).click();
   await expect(band).toHaveAttribute("data-detail", "W");
