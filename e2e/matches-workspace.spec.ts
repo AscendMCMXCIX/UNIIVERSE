@@ -399,6 +399,89 @@ test("a new page size keeps the game open in the window on the list's page, so i
   await expect(page.getByTestId("match-detail-position")).toHaveText(/^Game 5 of/);
 });
 
+/**
+ * The requests a page makes to the server from now on (no address or name in them): `renders`, the page drawn again on the
+ * server (a navigation's RSC request to its own path, not a prefetch), and `actions`, the server calls an open game makes
+ * (its details, timeline, groups, ranks and meetings: next-action POSTs), by the action's id, so a call asked twice shows.
+ */
+function serverCalls(page: Page, path: string) {
+  let renders = 0;
+  let actions: string[] = [];
+  const open = new Set<unknown>();
+  let last = Date.now();
+  page.on("request", (r) => {
+    const h = r.headers();
+    if (r.method() === "POST" && h["next-action"]) actions.push(h["next-action"]);
+    else if (h["rsc"] && !h["next-router-prefetch"] && new URL(r.url()).pathname === path) renders++;
+    else return;
+    open.add(r);
+    last = Date.now();
+  });
+  const done = (r: unknown) => {
+    if (open.delete(r)) last = Date.now();
+  };
+  page.on("requestfinished", done);
+  page.on("requestfailed", done);
+  return {
+    renders: () => renders,
+    actions: () => [...actions],
+    /** The actions asked for more than once. */
+    repeated: () => actions.filter((a, i) => actions.indexOf(a) !== i).length,
+    reset: () => {
+      renders = 0;
+      actions = [];
+    },
+    /** Nothing on its way, and nothing asked for in the last `ms`: everything the page asked for has answered. */
+    quiet: (ms = 600) => expect.poll(() => open.size === 0 && Date.now() - last >= ms, { message: "the page's server calls answered", timeout: 15_000 }).toBe(true),
+  };
+}
+
+test("a first visit's page size written while a game is open is one server render, and the game open asks for nothing again", async ({ page, baseURL }) => {
+  test.setTimeout(90_000);
+  const id = await demoPlayerId(page);
+  const second = (await gameIds(page, MH(id), "data-match"))[1]!;
+  for (const wide of [false, true]) {
+    const at = wide ? "with CI's wider text" : "at 100% text";
+    await page.context().clearCookies();
+    if (wide) await withWideText(page);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.context().addCookies([{ name: "uniiverse_sidebar", value: "expanded", url: baseURL! }]);
+    // A first visit (no kept budget) by a link to the list's second game: the server draws its ten with the game open, and the
+    // budget is written a moment later, the game's own calls on their way or answered (CI run 46169543504: a game opened at once
+    // by a click, whose press held the write until the game had loaded).
+    const calls = serverCalls(page, MH(id));
+    await page.goto(`${MH(id)}?match=${second}`);
+    const breakdown = page.locator("dialog[open] [data-testid=match-breakdown]");
+    await expect(breakdown).toBeVisible();
+    // The write lands: the list's budget is the server's page size (data-per), the game still open on its page.
+    await expect(page.locator("[data-ws-region=games]")).toHaveAttribute("data-per", /^\d+$/, { timeout: 15_000 });
+    await expect(page).toHaveURL(/[?&]per=\d+/);
+    await expect(page).toHaveURL(new RegExp(`match=${second}`));
+    await expect(breakdown).toBeVisible();
+    await expect(breakdown).not.toHaveAttribute("data-timeline", "loading", { timeout: 15_000 });
+    // And nothing more: two seconds on, everything answered, one render of the page in all, and each of the game's calls
+    // (its details, timeline, groups, ranks and meetings) asked once: the list sliced again behind it asked for none again.
+    await page.waitForTimeout(2_000);
+    await calls.quiet();
+    expect(calls.renders(), `${at}: one server render for the page size, while the game was open`).toBe(1);
+    expect(calls.actions().length, `${at}: the game asked for its details as it opened`).toBeGreaterThan(0);
+    expect(calls.repeated(), `${at}: nothing the open game had asked for asked again (${calls.actions().length} calls)`).toBe(0);
+    // Closed and opened again: what the list loaded shows at once (the same list, at the budget's size).
+    await page.keyboard.press("Escape");
+    await expect(page.locator("dialog[open]")).toHaveCount(0);
+    calls.reset();
+    await page.getByTestId("match-card").nth(1).click({ position: { x: 24, y: 16 } });
+    await expect(breakdown).toBeVisible();
+    await page.waitForTimeout(1_000);
+    await calls.quiet();
+    expect({ renders: calls.renders(), actions: calls.actions().length }, `${at}: the game opened again is the list's own: nothing fetched`).toEqual({ renders: 0, actions: 0 });
+    // Closed, its address settled (the window's entry gone), before the next pass loads the page afresh.
+    await page.keyboard.press("Escape");
+    await expect(page.locator("dialog[open]")).toHaveCount(0);
+    await expect(page).not.toHaveURL(/match=/);
+  }
+});
+
 /** A list's games in order as the server draws them, by their match ids (`attr`: Match History's `data-match`, Team Matches' `data-match-id`). */
 async function gameIds(page: Page, path: string, attr: string) {
   const html = await (await page.request.get(path)).text();

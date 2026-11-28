@@ -1324,6 +1324,16 @@ Show more, a game under its card.
   `per`: the list's page survives the way back), Team Matches' `per` and `page`. Every server slices a
   list it already holds or counts (Match History's in memory, Encounters' one statement with an
   OFFSET, Team Matches' in memory, its teams and scores read for that page only): no query costs more.
+- **A write is a server render, so Match History sends one only where it changes something**
+  (`match-history/pager.ts`, `pageSizeWrite`): never where the address already says what it would
+  write, and at most once while a game is open (a budget that changes again meanwhile, a resize, is
+  written once the game is closed). A first visit's write often lands with a game open (the reader
+  opened one at once, and their presses held the write): the list behind is sliced again, and the
+  game open asks for nothing again, as the details the list loaded are kept while the same list is
+  drawn at another page size or page (`keepsLoadedDetails`; a refresh, the same page again, or
+  another list starts them afresh). Before 28 Nov 2026 that write had the open game ask again for its
+  details, timeline, groups, ranks and meetings: five server calls (CI run 46169543504,
+  `e2e/match-breakdown.spec.ts`'s scoreboard test; `e2e/matches-workspace.spec.ts` counts them).
 - **Turning pages never skips a record; one may show twice where the count changed.** The server
   cuts its pages by `per`, so these lists keep `useRowBudget`'s count rather than the cumulative cut
   of a client list (`usePagedRows`, above): it is measured on the page drawn and keyed to the list,

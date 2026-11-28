@@ -39,7 +39,7 @@ import { useNow } from "@/components/ui/relative-time";
 import { fmtDuration, fmtInt, fmtNum } from "./match-format";
 import { WINDOW_POSTURE_QUERY, keepsEscape, modalOpen, prefersWindow } from "@/components/ui/posture";
 import { Pager } from "@/components/ui/pager";
-import { budgetPage } from "./pager";
+import { keepsLoadedDetails, pageSizeWrite } from "./pager";
 import { useRowBudget } from "@/components/ui/fit-rows";
 import { WS_SECTION, WorkspaceCard, useWorkspaceMarks, wsTierClass } from "@/components/ui/workspace";
 import { rangeWords } from "@/components/ui/paged-list";
@@ -708,38 +708,61 @@ export function MatchHistoryView({ data, championsById, basePath, playerId, play
   // A game a link opened that is not on the page shown, where the server has not looked for its page (the address named a
   // page, or no page size: the flow's default, before the workspace measured): written with no page, the server finds it.
   const stray = open !== null && !onPage.has(open.id) && (params.has("page") || perFrom === "default");
+  const gameOpen = open !== null;
+  // A page-size write went out while the game open now has been open (pageSizeWrite: at most one; what is left waits until it closes).
+  const wroteWhileOpen = React.useRef(false);
   React.useEffect(() => {
-    if (perPage === null || (perPage === data.per && !stray) || data.total === 0 || pending) return;
+    if (!gameOpen) wroteWhileOpen.current = false;
+  }, [gameOpen]);
+  React.useEffect(() => {
+    if (pending) return;
+    // What the write would be now (pageSizeWrite): nothing where the address or the server already has it, or a game open got one already.
+    const ask = () => pageSizeWrite({ perPage, page: data, match: new URLSearchParams(window.location.search).get("match"), stray, search: window.location.search, gameOpen, wroteWhileOpen: wroteWhileOpen.current });
+    if (!ask()) return;
     // Settled first (a resize fires many measures): one server render for the size the window comes to rest at; and never
     // over the reader's own navigation (a view, a filter, a page followed meanwhile: ui/reader-idle.ts).
     return whenReaderIdle(readerBusy, () => {
       // The page holding the game open in the window (the address names it), else the first card shown (usePagedList's rule
       // for another budget): the open game stays on the list's page, so its Previous and Next go on from it. A game open that
       // is not on the page shown leaves the page out: the server takes the one holding it (getMatchHistory's openMatch).
+      // Asked again as it goes out: the reader may have opened a game, or the address moved, while it waited.
+      const write = ask();
+      if (!write || perPage === null) return;
       rememberListPer(listName, perPage);
-      const to = budgetPage(data, new URLSearchParams(window.location.search).get("match"), perPage);
-      go({ per: String(perPage), page: to === null ? null : String(to) }, { keepMatch: true });
+      if (gameOpen) wroteWhileOpen.current = true;
+      go(write, { keepMatch: true });
     }, PER_SETTLE_MS);
-    // `go` follows the address; the budget and the page decide.
+    // `go` follows the address; the budget, the page and the game open decide.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [perPage, data.per, data.page, data.total, listName, pending, stray]);
+  }, [perPage, data.per, data.page, data.total, listName, pending, stray, gameOpen]);
 
   // Ranks a breakdown checked with Riot, by match and place: its card shows them at once. They
   // belong to this page of data; the next one reads them from storage like every other rank.
   const [checked, setChecked] = React.useState<{ data: MatchHistoryPage; ranks: Record<string, ReadonlyMap<number, ParticipantRank>> }>({ data, ranks: {} });
   const checkedRanks = checked.data === data ? checked.ranks : NO_CHECKED;
-  // Details this page has loaded (a new one with every new page of data, see MatchDetailCache).
-  const cache = React.useMemo<MatchDetailCache>(
-    () =>
-      createMatchDetailCache({
-        onRanks: (matchId, r) => {
-          if (r.status !== "ok" || !r.check.found) return;
-          const ranks = new Map(r.ranks.map((x) => [x.slot, x.rank]));
-          setChecked((prev) => ({ data, ranks: { ...(prev.data === data ? prev.ranks : {}), [matchId]: ranks } }));
-        },
-      }),
-    [data],
-  );
+  // The page of data now, for the ranks a breakdown checks (a cache kept across pages tells them to the page they arrive on).
+  const dataNow = React.useRef(data);
+  React.useLayoutEffect(() => {
+    dataNow.current = data;
+  });
+  const newCache = (): MatchDetailCache =>
+    createMatchDetailCache({
+      onRanks: (matchId, r) => {
+        if (r.status !== "ok" || !r.check.found) return;
+        const ranks = new Map(r.ranks.map((x) => [x.slot, x.rank]));
+        const now = dataNow.current;
+        setChecked((prev) => ({ data: now, ranks: { ...(prev.data === now ? prev.ranks : {}), [matchId]: ranks } }));
+      },
+    });
+  // Details this list has loaded (see MatchDetailCache): kept while the same list is sliced again (keepsLoadedDetails: another
+  // page size, the workspace's write while a game is open, or another page), so the game open asks for nothing again; a
+  // refresh or another list starts afresh.
+  const [details, setDetails] = React.useState(() => ({ data, cache: newCache() }));
+  let cache = details.cache;
+  if (details.data !== data) {
+    cache = keepsLoadedDetails(details.data, data) ? details.cache : newCache();
+    setDetails({ data, cache });
+  }
   const prefetch = React.useCallback((matchId: string) => void cache.load(playerId, matchId).catch(() => {}), [cache, playerId]);
   // A player met in other games, from an open game's scoreboard: their games here, in the list's
   // season, game mode and account (the counts the scoreboard showed).

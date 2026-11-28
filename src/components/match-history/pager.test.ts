@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { budgetPage, pageList, pagerFold, pagerItems, pagerRem, widestItems, type PagerItem } from "./pager";
+import { budgetPage, keepsLoadedDetails, pageList, pageSizeWrite, pagerFold, pagerItems, pagerRem, widestItems, type PagerItem } from "./pager";
 import { MOUSE_BUTTON_REM, lineItems } from "@/components/ui/pager-data";
 
 /*
@@ -125,5 +125,92 @@ describe("the page a new budget shows (budgetPage)", () => {
 
   it("leaves the page to the server while the game open is not on the page shown (a link to a game on another page)", () => {
     expect(budgetPage(page, "elsewhere", 3)).toBeNull();
+  });
+});
+
+describe("the workspace's page-size write (pageSizeWrite): a server render only where it changes something", () => {
+  const rows = (from: number, n: number) => Array.from({ length: n }, (_, i) => ({ matchId: `m${from + i}` }));
+  // A first visit: the server drew its default ten, the budget is four.
+  const first = { page: 1, per: 10, total: 40, rows: rows(1, 10) };
+  const base = { perPage: 4, page: first, match: null, stray: false, search: "", gameOpen: false, wroteWhileOpen: false };
+
+  it("writes the budget where the server drew another size: the page holding the game open, else the page's first card", () => {
+    expect(pageSizeWrite(base)).toEqual({ per: "4", page: "1" });
+    expect(pageSizeWrite({ ...base, match: "m6", search: "?match=m6", gameOpen: true })).toEqual({ per: "4", page: "2" });
+    expect(pageSizeWrite({ ...base, page: { ...first, page: 3 } })).toEqual({ per: "4", page: "6" });
+  });
+
+  it("writes nothing before the budget is known, for an empty list, or where the server drew the budget's size", () => {
+    expect(pageSizeWrite({ ...base, perPage: null })).toBeNull();
+    expect(pageSizeWrite({ ...base, page: { ...first, total: 0, rows: [] } })).toBeNull();
+    expect(pageSizeWrite({ ...base, page: { page: 1, per: 4, total: 40, rows: rows(1, 4) }, search: "?per=4&page=1" })).toBeNull();
+  });
+
+  it("a game a link opened off the page is written without a page (the server finds its page), once", () => {
+    const drawn = { page: 1, per: 4, total: 40, rows: rows(1, 4) };
+    expect(pageSizeWrite({ ...base, page: drawn, match: "m30", stray: true, search: "?match=m30&per=4&page=1", gameOpen: true })).toEqual({ per: "4", page: null });
+    // The address already leaves the page out: the server has it on its way, or drew what it could.
+    expect(pageSizeWrite({ ...base, page: drawn, match: "m30", stray: true, search: "?match=m30&per=4", gameOpen: true })).toBeNull();
+  });
+
+  it("never where the address already says what it would write, in any order of its keys", () => {
+    expect(pageSizeWrite({ ...base, search: "?per=4&page=1" })).toBeNull();
+    expect(pageSizeWrite({ ...base, search: "?page=1&season=16&per=4" })).toBeNull();
+    expect(pageSizeWrite({ ...base, match: "m2", search: "?match=m2&page=1&per=4", gameOpen: true })).toBeNull();
+    // Another key of the address is the reader's: it stays, and only per and page are compared with what the write would make.
+    expect(pageSizeWrite({ ...base, search: "?season=16&per=3&page=1" })).toEqual({ per: "4", page: "1" });
+  });
+
+  it("at most once while a game is open: a budget that changes again waits for the game to close", () => {
+    const open = { ...base, match: "m2", search: "?match=m2", gameOpen: true };
+    expect(pageSizeWrite(open)).toEqual({ per: "4", page: "1" });
+    // The page at four arrived, and the window was resized to three cards' room meanwhile.
+    const atFour = { page: 1, per: 4, total: 40, rows: rows(1, 4) };
+    expect(pageSizeWrite({ ...open, perPage: 3, page: atFour, search: "?match=m2&per=4&page=1", wroteWhileOpen: true })).toBeNull();
+    expect(pageSizeWrite({ ...open, perPage: 3, page: atFour, stray: true, search: "?match=m2&per=4&page=1", wroteWhileOpen: true })).toBeNull();
+    // Closed: written then.
+    expect(pageSizeWrite({ ...base, perPage: 3, page: atFour, search: "?per=4&page=1", wroteWhileOpen: false })).toEqual({ per: "3", page: "1" });
+  });
+
+  it("a walk of writes and arrivals never writes the same address twice, and never twice while a game is open", () => {
+    // The budget settles on 4 with a game open; the server answers each write with the page it names.
+    let page = first;
+    let search = "?match=m2";
+    let wrote = false;
+    const sent: string[] = [];
+    for (let n = 0; n < 6; n++) {
+      const write = pageSizeWrite({ perPage: 4, page, match: "m2", stray: false, search, gameOpen: true, wroteWhileOpen: wrote });
+      if (!write) continue;
+      wrote = true;
+      const q = new URLSearchParams(search);
+      q.set("per", write.per);
+      if (write.page) q.set("page", write.page);
+      search = `?${q.toString()}`;
+      sent.push(search);
+      const p = Number(write.page ?? 1);
+      page = { page: p, per: 4, total: 40, rows: rows((p - 1) * 4 + 1, 4) };
+    }
+    expect(sent).toEqual(["?match=m2&per=4&page=1"]);
+  });
+});
+
+describe("a list's loaded game details across its pages (keepsLoadedDetails)", () => {
+  const filter = { season: 16, mode: "all", role: null, scope: "all", championId: null, accountId: null };
+  const refine = { result: null, patch: null, from: null, to: null, member: null, highlight: null, sessions: false };
+  const at = { page: 1, per: 10, total: 40, filter, refine };
+
+  it("kept for the same list at another page size or page: the workspace's write while a game is open asks for nothing again", () => {
+    expect(keepsLoadedDetails(at, { ...at, per: 4 })).toBe(true);
+    expect(keepsLoadedDetails(at, { ...at, per: 4, page: 2 })).toBe(true);
+    expect(keepsLoadedDetails(at, { ...at, page: 2 })).toBe(true);
+    // Equal choices drawn afresh by the server (new objects) are the same list.
+    expect(keepsLoadedDetails(at, { ...at, per: 4, filter: { ...filter }, refine: { ...refine } })).toBe(true);
+  });
+
+  it("started afresh for the same page again (a refresh: a bookmark, a Riot refresh) and for another list", () => {
+    expect(keepsLoadedDetails(at, { ...at })).toBe(false);
+    expect(keepsLoadedDetails(at, { ...at, per: 4, total: 41 })).toBe(false);
+    expect(keepsLoadedDetails(at, { ...at, per: 4, filter: { ...filter, mode: "ranked-solo" } })).toBe(false);
+    expect(keepsLoadedDetails(at, { ...at, per: 4, refine: { ...refine, sessions: true } })).toBe(false);
   });
 });
