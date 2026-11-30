@@ -443,7 +443,9 @@ test("Players: rows of several heights (a tagline, a long name) page by their ow
   // "cumulative", a grid's line counted once), so every page fits and the pages hold still as the list is walked.
   // The taller members first (last A to Z), then members of two lines (created by an administrator: no tagline, a short name)
   // until the first page is all rows of two lines and the second is full, the taller rows on it or later (on CI's server the
-  // accounts earlier specs made may page the roster already).
+  // accounts earlier specs made may page the roster already). Their names sort before every other ("A0…"): a taller row an
+  // earlier spec left on the first page (a shard's specs share one server; review F2: a tagline under a long name sorting
+  // before "Demo …") is pushed to a later page by them, never holding the first page up while members pile up.
   for (const [i, t] of TALL.entries()) await makeTallMember(browser, admin, { ...t, base: `Tall${info.retry}${i}` });
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   await ctx.addCookies([{ name: "uniiverse_sidebar", value: "expanded", url: baseURL! }, { name: "uniiverse_view", value: "player", url: baseURL! }]);
@@ -453,17 +455,19 @@ test("Players: rows of several heights (a tagline, a long name) page by their ow
     await expect(page.locator("main [data-testid=player-card-item]").first()).toBeVisible();
     await settled(page);
   };
-  const short = (p: Awaited<ReturnType<typeof rosterPage>>) => p.rows.every((r) => r.height <= 4 * p.rem + 1);
   let made = 0;
   let ready = false;
   for (let n = 0; n < 40 && !ready; n++) {
     await open();
     const first = await rosterPage(page);
     const r = (await region(page, "players"))!;
-    // The first page's rows, where it is paged and all of two lines: the second page is full once there are twice as many.
-    const lack = r.pages > 1 && short(first) ? 2 * first.rows.length - r.total : 1;
+    // The first page's first row taller than two lines: the members sorting before it push it off the page once as many come
+    // before it as the page has rows from it on. Once the first page is all rows of two lines, the second is full once there
+    // are twice as many as it holds.
+    const taller = first.rows.findIndex((row) => row.height > 4 * first.rem + 1);
+    const lack = r.pages < 2 ? 1 : taller >= 0 ? first.rows.length - taller : 2 * first.rows.length - r.total;
     ready = lack <= 0;
-    for (let k = 0; k < Math.min(Math.max(lack, 0), 8); k++) await createMember(admin, `Fit${info.retry}${made++}`);
+    for (let k = 0; k < Math.min(Math.max(lack, 0), 8); k++) await createMember(admin, `A0Fit${info.retry}${made++}`);
   }
   expect(ready, "the roster pages, its first page all rows of two lines and its second full").toBe(true);
   const at = "1440x900 expanded: Players";
