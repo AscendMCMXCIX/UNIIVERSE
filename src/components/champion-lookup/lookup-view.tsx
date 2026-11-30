@@ -10,6 +10,7 @@ import { clampHaste } from "@/domain/champion-lookup/haste";
 import { SLOTS, type Slot } from "@/domain/champion-lookup/types";
 import { DEFAULT_LANE_QUEUE, type LaneQueueKey } from "@/domain/matchup/queues";
 import { DEFAULT_GLOBAL_CATEGORY, type GlobalCategory } from "@/domain/global-builds";
+import type { RiftGroup } from "@/domain/global-builds-words";
 import { ROLES, type Role } from "@/domain/roles";
 import { AGAINST_LABEL, NO_LANE, PLAYING_LABEL, laneControlLabel } from "@/domain/matchup/words";
 import { ChampionPortrait } from "@/components/champion-portrait";
@@ -168,6 +169,8 @@ export function LookupView({
   // category) and Matchup Intel's lane (Compare only): the page's state, like the hastes.
   const [queue, setQueue] = React.useState<LaneQueueKey>(initialQueue);
   const [buildCategory, setBuildCategory] = React.useState<GlobalCategory>(initialBuild);
+  // Compare: the group of Summoner's Rift's parts both columns show (the page's state, not in the address).
+  const [buildGroup, setBuildGroup] = React.useState<RiftGroup>("setup");
   const [lane, setLane] = React.useState<Role | null>(second ? initialLane : null);
   const page = { lane, queue, build: buildCategory };
   // The page as the server sent it: champions, hastes and roles. When it changes, an address opened
@@ -358,7 +361,7 @@ export function LookupView({
     const target = loadingOf(which);
     // Each column's builds read and set that column's role and the page's category, know whether they sit on Compare's rows, and Matchup Intel's lane.
     const builds = own.builds ? (
-      <BuildsChoiceProvider value={{ role: roles[which], setRole: (r) => setRoles((now) => (which === 0 ? [r, now[1]] : [now[0], r])), category: buildCategory, setCategory: setBuildCategory, compare: !!order[1 - which]!.look || !!loadingOf((1 - which) as Which), lane }}>{own.builds}</BuildsChoiceProvider>
+      <BuildsChoiceProvider value={{ role: roles[which], setRole: (r) => setRoles((now) => (which === 0 ? [r, now[1]] : [now[0], r])), category: buildCategory, setCategory: setBuildCategory, group: buildGroup, setGroup: setBuildGroup, compare: !!order[1 - which]!.look || !!loadingOf((1 - which) as Which), lane }}>{own.builds}</BuildsChoiceProvider>
     ) : null;
     return { look: own.look, shown: target ?? own.look?.champion ?? null, loading: !!target, builds };
   };

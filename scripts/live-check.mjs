@@ -181,7 +181,7 @@
 */
 import { chromium } from "@playwright/test";
 import { AxeBuilder } from "@axe-core/playwright";
-import { hideTerms, redact } from "./redact.mjs";
+import { redact } from "./redact.mjs";
 import { softWait } from "./soft-wait.mjs";
 import { riotFiguresOnPage, riotKeysOnPage } from "./riot-keys.mjs";
 import { accountsPageVerdict, bookmarkVerdict, jobsSessionVerdict, MANAGEMENT_CONTROLS, managementVerdict, noProfileVerdict, readBookmarkControls, readManagementControls } from "./boundary-facts.mjs";

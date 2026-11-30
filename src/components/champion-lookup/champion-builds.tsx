@@ -26,6 +26,8 @@ import {
   CLOSE_TIP,
   CLOSE_WORDS,
   FIRST_POINTS_WORDS,
+  GROUP_LABELS,
+  RIFT_GROUPS,
   IN_ORDER_WORDS,
   MAYHEM_WORDS,
   MOST_COMMON,
@@ -40,6 +42,7 @@ import {
   UNAVAILABLE_WORDS,
   WHERE_WORDS,
   categoryChoiceLabel,
+  groupChoiceLabel,
   fewTip,
   fewWords,
   noneTip,
@@ -60,6 +63,7 @@ import {
   winWords,
   type ArenaPartKey,
   type GlobalPartKey,
+  type RiftGroup,
   type RiftPartKey,
 } from "@/domain/global-builds-words";
 import { ROLE_LABELS, type Role } from "@/domain/roles";
@@ -120,24 +124,24 @@ const px = (size: number, lead: boolean) => (lead ? size : Math.round(size * 0.8
 /** A rune page with its shards: each tree's icon, its runes (the keystone first, larger), then the three shards. */
 function RunePageIcons({ v, lead }: { v: RunePageValue; lead: boolean }) {
   return (
-    <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+    <span className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
       <span className="sr-only">{RUNE_PAGE_WORDS}</span>
       <span className="flex items-center gap-0.5" data-tree="primary">
-        <Icon icon={v.primaryTree} size={px(16, lead)} round />
-        <Icon icon={v.keystone} size={px(26, lead)} round />
+        <Icon icon={v.primaryTree} size={px(14, lead)} round />
+        <Icon icon={v.keystone} size={px(24, lead)} round />
         {v.primary.map((r, i) => (
-          <Icon key={i} icon={r} size={px(20, lead)} round />
+          <Icon key={i} icon={r} size={px(18, lead)} round />
         ))}
       </span>
       <span className="flex items-center gap-0.5" data-tree="secondary">
-        <Icon icon={v.secondaryTree} size={px(16, lead)} round />
+        <Icon icon={v.secondaryTree} size={px(14, lead)} round />
         {v.secondary.map((r, i) => (
-          <Icon key={i} icon={r} size={px(20, lead)} round />
+          <Icon key={i} icon={r} size={px(18, lead)} round />
         ))}
       </span>
       <span className="flex items-center gap-0.5" data-tree="shards">
         {v.shards.map((s, i) => (
-          <Icon key={i} icon={s} size={px(16, lead)} round />
+          <Icon key={i} icon={s} size={px(14, lead)} round />
         ))}
       </span>
     </span>
@@ -231,41 +235,59 @@ function ChoiceIcons({ part, value, lead }: { part: GlobalPartKey; value: unknow
   }
 }
 
-/** One choice of a part: what it is, then its share, its games and (Summoner's Rift, where the view gives one) its win rate behind an ⓘ with its likely range. */
+/**
+ * One choice of a part: what it is, then its share, its games and (Summoner's Rift, where the view
+ * gives one) its win rate behind an ⓘ with its likely range. Where the part is wide enough (30rem)
+ * each choice is a row of the part's grid (a subgrid), so the figures of its choices line up in
+ * columns; narrower, its figures follow its icons and wrap under them.
+ */
 function Option({ part, o, lead, total }: { part: GlobalPartKey; o: GlobalOption<unknown>; lead: boolean; total: number }) {
   return (
-    <li className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5" data-testid="lookup-build-option" data-key={o.key} data-share={o.share.toFixed(4)} data-games={Math.round(o.games)} data-win={o.winRate === null ? undefined : o.winRate.toFixed(4)} data-lead={lead ? "true" : undefined}>
+    <li
+      className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-xs tabular-nums @min-[30rem]/part:col-span-full @min-[30rem]/part:grid @min-[30rem]/part:grid-cols-subgrid"
+      data-testid="lookup-build-option"
+      data-key={o.key}
+      data-share={o.share.toFixed(4)}
+      data-games={Math.round(o.games)}
+      data-win={o.winRate === null ? undefined : o.winRate.toFixed(4)}
+      data-lead={lead ? "true" : undefined}
+    >
       <span className="min-w-0" data-testid="lookup-build-choice">
         <ChoiceIcons part={part} value={o.value} lead={lead} />
       </span>
-      <span className="flex flex-wrap items-baseline gap-x-1.5 text-xs tabular-nums">
-        <span className="sr-only">{optionTip(part, o, total)}</span>
-        <span aria-hidden className={cn(lead ? "text-sm font-semibold text-fg" : "font-medium text-fg-muted")} data-testid="lookup-build-share">
-          {shareWords(o.share)}
-        </span>
-        <span aria-hidden className="text-fg-subtle">
-          {optionGamesWords(o.games)}
-        </span>
-        {o.winRate !== null ? (
-          <span className={cn("inline-flex items-center pr-1 pointer-coarse:pr-3.5", lead ? "text-fg-muted" : "text-fg-subtle")}>
-            <InfoTip text={winTip(o.winRate, o.games, o.winRange)} testId="lookup-build-win">
-              {winWords(o.winRate)}
-            </InfoTip>
-          </span>
-        ) : null}
+      <span className="sr-only">{optionTip(part, o, total)}</span>
+      <span aria-hidden className={cn("@min-[30rem]/part:text-right", lead ? "text-sm font-semibold text-fg" : "font-medium text-fg-muted")} data-testid="lookup-build-share">
+        {shareWords(o.share)}
       </span>
+      <span aria-hidden className="whitespace-nowrap text-fg-subtle">
+        {optionGamesWords(o.games)}
+      </span>
+      {o.winRate !== null ? (
+        <span className={cn("inline-flex items-center whitespace-nowrap pr-1 pointer-coarse:pr-3.5", lead ? "text-fg-muted" : "text-fg-subtle")}>
+          <InfoTip text={winTip(o.winRate, o.games, o.winRange)} testId="lookup-build-win">
+            {winWords(o.winRate)}
+          </InfoTip>
+        </span>
+      ) : (
+        <span aria-hidden className="hidden @min-[30rem]/part:block" />
+      )}
     </li>
   );
 }
 
-/** One part: its label (with "Most common" where its first choice is clearly ahead, "Close" where the top ones are too close to call), then its choices. */
+/**
+ * One part: its label (with "Most common" where its first choice is clearly ahead, "Close" where
+ * the top ones are too close to call), then its choices, one a line, the most common first and
+ * larger. The part measures itself (@container/part: it is an item of Compare's subgrid, never a
+ * subgrid itself): from 30rem the label sits beside its choices and their figures line up.
+ */
 function PartRow({ part, built, className }: { part: GlobalPartKey; built: GlobalPart<unknown>; className?: string }) {
   const id = `${React.useId()}-part`;
   const label = PART_LABELS[part];
   const mark =
     built.status !== "shown" ? null : built.clear ? (
       <InfoTip text={MOST_COMMON_TIP} testId="lookup-build-clear">
-        <span className="text-2xs font-medium text-accent-2">{MOST_COMMON}</span>
+        <span className="text-2xs font-medium text-fg-subtle">{MOST_COMMON}</span>
       </InfoTip>
     ) : built.options.length > 1 ? (
       <InfoTip text={CLOSE_TIP} testId="lookup-build-close">
@@ -274,21 +296,21 @@ function PartRow({ part, built, className }: { part: GlobalPartKey; built: Globa
     ) : null;
   return (
     <div role="group" aria-labelledby={id} className={cn("@container/part min-w-0 py-1", className)} data-testid="lookup-build-part" data-part={part} data-status={built.status} data-clear={built.status === "shown" ? String(built.clear) : undefined} data-total={Math.round(built.total)} data-options={built.options.length}>
-      <div className="grid min-w-0 gap-x-3 gap-y-1 @min-[26rem]/part:grid-cols-[7.5rem_minmax(0,1fr)]">
-        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 @min-[26rem]/part:block @min-[26rem]/part:pt-0.5">
+      <div className="grid min-w-0 gap-x-3 gap-y-0.5 @min-[30rem]/part:grid-cols-[6.5rem_minmax(0,1fr)]">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-2 @min-[30rem]/part:block">
           <span id={id} className="block text-xs font-medium text-fg-muted">
             {label}
           </span>
           {mark ? <span className="inline-flex pr-1 pointer-coarse:pr-3.5">{mark}</span> : null}
         </div>
         {built.status === "shown" ? (
-          <ol className="flex min-w-0 flex-wrap items-center gap-x-5 gap-y-1.5">
+          <ol className="flex min-w-0 flex-col gap-y-0.5 @min-[30rem]/part:grid @min-[30rem]/part:grid-cols-[minmax(0,max-content)_auto_auto_auto] @min-[30rem]/part:justify-start @min-[30rem]/part:items-center @min-[30rem]/part:gap-x-2">
             {built.options.map((o, i) => (
               <Option key={o.key} part={part} o={o} lead={i === 0} total={built.total} />
             ))}
           </ol>
         ) : (
-          <p className="text-xs text-fg-subtle">{partEmptyWords(built.status, built.total)}</p>
+          <p className="text-xs text-fg-subtle @min-[30rem]/part:pt-0.5">{partEmptyWords(built.status, built.total)}</p>
         )}
       </div>
     </div>
@@ -319,6 +341,19 @@ function CategoryChoice({ championName, value, onChange }: { championName: strin
       {GLOBAL_CATEGORIES.map((c) => (
         <button key={c} type="button" role="radio" aria-checked={value === c} onClick={() => onChange(c)} className={segmentClass(value === c)} data-value={c}>
           {CATEGORY_LABELS[c]}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** Compare: the group of Summoner's Rift's parts both columns show (the page's). */
+function GroupChoice({ championName, value, onChange }: { championName: string; value: RiftGroup; onChange: (g: RiftGroup) => void }) {
+  return (
+    <div role="radiogroup" aria-label={groupChoiceLabel(championName)} className={segmentedGroupClass("-my-1")} data-testid="lookup-build-group-choice">
+      {RIFT_GROUPS.map((g) => (
+        <button key={g} type="button" role="radio" aria-checked={value === g} onClick={() => onChange(g)} className={segmentClass(value === g)} data-value={g}>
+          {GROUP_LABELS[g]}
         </button>
       ))}
     </div>
@@ -394,10 +429,10 @@ function SourceLine({ view, games, observed, small, role, championName, extra, c
 /** Each champion's section its own name (Compare holds two: one landmark each). */
 const sectionName = (championName: string) => `${championName}'s builds and runes`;
 
-const RIFT_GROUPS: RiftPartKey[][] = [
-  ["page", "spells", "skills", "start", "boots"],
-  ["core", "build", "item4", "item5", "item6"],
-];
+const RIFT_PARTS: Record<RiftGroup, RiftPartKey[]> = {
+  setup: ["page", "spells", "skills", "start", "boots"],
+  items: ["core", "build", "item4", "item5", "item6"],
+};
 const ARENA_GROUPS: ArenaPartKey[][] = [
   ["augments", "aitems"],
   ["boots", "skills"],
@@ -418,7 +453,7 @@ function arenaPart(v: ArenaShownView, part: ArenaPartKey): GlobalPart<unknown> {
  */
 export function ChampionBuilds({ views }: { views: GlobalBuildsViews }) {
   const headingId = `${React.useId()}-builds`;
-  const { role: asked, setRole, category, setCategory, compare = false, lane = null } = useBuildsChoice();
+  const { role: asked, setRole, category, setCategory, group = "setup", setGroup, compare = false, lane = null } = useBuildsChoice();
   const view: GlobalBuildsView = views.views[category];
   const name = views.championName;
   const categoryChoice = <CategoryChoice championName={name} value={category} onChange={setCategory} />;
@@ -455,7 +490,8 @@ export function ChampionBuilds({ views }: { views: GlobalBuildsViews }) {
       ? (() => {
           const role = shownGlobalRole(view, asked, lane);
           const b = view.builds[role]!;
-          return RIFT_GROUPS.map((g) => g.map((part) => ({ part, built: riftPart(b, part) })));
+          // One champion: both groups, side by side where wide. Compare: the group chosen, the same in both columns.
+          return (compare ? [group] : RIFT_GROUPS).map((g) => RIFT_PARTS[g].map((part) => ({ part, built: riftPart(b, part) })));
         })()
       : ARENA_GROUPS.map((g) => g.map((part) => ({ part, built: arenaPart(view, part) })));
 
@@ -495,6 +531,7 @@ export function ChampionBuilds({ views }: { views: GlobalBuildsViews }) {
       data-role={role ?? undefined}
       data-default-role={view.category === "rift" ? view.defaultRole : undefined}
       data-roles={view.category === "rift" ? view.roles.map((r) => `${r.role}:${Math.round(r.games)}:${r.share.toFixed(4)}`).join(",") : undefined}
+      data-group={compare && view.category === "rift" ? group : undefined}
       {...sectionData}
     >
       <Heading id={headingId}>
@@ -502,8 +539,13 @@ export function ChampionBuilds({ views }: { views: GlobalBuildsViews }) {
         {roleChoice}
       </Heading>
       {source}
+      {compare && view.category === "rift" && setGroup ? (
+        <div className="min-w-0" data-testid="lookup-build-groups">
+          <GroupChoice championName={name} value={group} onChange={setGroup} />
+        </div>
+      ) : null}
       {/* One champion: two groups side by side where the section is wide. Compare: the parts take the board's rows (the groups are no boxes there). */}
-      <div className={cn("min-w-0", compare ? "@min-[22rem]/board:row-span-10 @min-[22rem]/board:grid @min-[22rem]/board:grid-rows-subgrid" : "grid gap-x-8 @min-[56rem]/builds:grid-cols-2")}>
+      <div className={cn("min-w-0", compare ? (view.category === "rift" ? "@min-[22rem]/board:row-span-9" : "@min-[22rem]/board:row-span-10") + " @min-[22rem]/board:grid @min-[22rem]/board:grid-rows-subgrid" : "grid gap-x-8 @min-[56rem]/builds:grid-cols-2")}>
         {groups.map((g, i) => (
           <div key={i} className={compare ? "contents" : "min-w-0"} data-testid="lookup-build-group">
             {g.map(({ part, built }) => (

@@ -16,6 +16,16 @@ export const BUILDS_TITLE = "Builds and runes";
 /** The three categories, as the choice names them (Summoner's Rift first: the page's default). */
 export const CATEGORY_LABELS: Record<GlobalCategory, string> = { rift: "Summoner's Rift", arena: "Arena", mayhem: "ARAM Mayhem" };
 
+/** Summoner's Rift's parts in two groups: side by side for one champion, one at a time in Compare (each column a group of five, so the board fits a desktop window). */
+export const RIFT_GROUPS = ["setup", "items"] as const;
+export type RiftGroup = (typeof RIFT_GROUPS)[number];
+export const GROUP_LABELS: Record<RiftGroup, string> = { setup: "Runes and setup", items: "Items" };
+
+/** The group choice's accessible name (Compare). */
+export function groupChoiceLabel(championName: string): string {
+  return `${championName}'s builds: parts shown`;
+}
+
 /** The category choice's accessible name. */
 export function categoryChoiceLabel(championName: string): string {
   return `${championName}'s builds: game mode`;
