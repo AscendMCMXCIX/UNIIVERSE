@@ -193,7 +193,8 @@ opens with Enter or Space, by find-in-page, and before the page's code runs).
   stale for many abilities. Too few to show, and a partly filled one would present a guess, so damage
   values, scaling and durations are not on the page (the abilities' ⓘ says so). The only third-party
   source that holds them in a machine-readable form, CommunityDragon's copy of the game files, is
-  permitted by RIOT_COMPLIANCE.md for rank crests and role icons only; using it for numbers is an
+  permitted by RIOT_COMPLIANCE.md for rank crests and role icons (and, pending the owner's step 5 in
+  GLOBAL_BUILDS.md, Arena's augment names read by the builds' collector); using it for numbers is an
   owner decision, not taken here. The wiki's terms forbid automated use.
 - **Per-ability ranges** are shown only where a committed review says what Riot's number measures
   and Riot's data is still what was reviewed (the owner's decision D3 of 26 Nov 2026; "Ranges",
@@ -611,15 +612,15 @@ members' own games were in them). The section needs the game's current patch (th
 patch); without one (the offline fixture) there is none, as before. It no longer needs the
 champion's stored abilities.
 
-**The category** (a segmented choice in the section's heading, "Summoner's Rift", "Arena", "ARAM
-Mayhem"; its name "Thresh's builds: game mode"): Summoner's Rift by default. The page's, so both
+**The category** (a segmented choice in the section's heading, "Summoner's Rift", "Arena", "ARAM:
+Mayhem", Riot's name for the mode; its name "Thresh's builds: game mode"): Summoner's Rift by default. The page's, so both
 columns of Compare read the same category; in the address as `build=arena` or `build=mayhem`
 (Summoner's Rift left out), never `queue=`, which only Matchup Intel's band reads. Every category's
 view comes with the page: a change reads nothing, and Swap, ✕ and a new champion keep it.
 
-**The role** (Summoner's Rift): the champion's most common role on the patch shown, its others
-offered beside it as segments with their shares of the champion's games ("Support 89%", "Bottom
-11%"; a screen reader hears "of the champion's games"); a champion with one role shown names it with
+**The role** (Summoner's Rift): the champion's most common role on the patch shown (the largest
+share of its weighted games), its others offered beside it as segments with their shares of the
+champion's games, largest first ("Support 89%", "Bottom 11%"; a screen reader hears "of the champion's games"); a champion with one role shown names it with
 its share. Each column's own, in the address as `role=` / `role2=` (the most common left out; a role
 the champion has no builds in opens the most common). With Matchup Intel's lane the lane's role is
 the default where the champion has builds in it.
@@ -628,18 +629,23 @@ the default where the champion has builds in it.
 words behind an ⓘ: "Public matches of players on the ranked ladders of every region and tier,
 weighted by ladder size. A sample, not every game; the team's own games play no part." The games are
 the category's games on the patch, every champion (the totals). On the previous patch it says so in
-the line, in the warning colour: "patch 26.21 · not enough games on 26.22 yet". Beside it the
+the line, in the warning colour: "patch 26.21 · not enough games on 26.22 yet". While some of the 15
+regions has no game counted on the patch shown, it says how many have ("12 of 15 regions, all ranks")
+and its ⓘ names up to two missing ones ("none yet from OCE, VN"), more as a count. Beside it the
 champion's own games in the role shown, weighted ("1,224 games as Support"; its ⓘ: how many were seen
-and what they count as once weighted), and under 500 the mark "small sample" with its ⓘ.
+and what they count as "weighted by ladder size and each match's ranked players"), and under 500 the
+mark "small sample" with its ⓘ.
 
 **Summoner's Rift's parts**, each a row: Runes (the whole rune page with its stat shards, one
 configuration: each tree's icon, the keystone larger, the shards after), Summoner spells, Skill
-order (the max order as keys, "first Q W E"), Starting items (×2 for a repeat), Boots ("No boots"
-where three items were completed without), Core items (the first three completed, in purchase
+order (the max order as keys, "first Q W E"), Starting items (×2 for a repeat), Boots (of the seats
+that completed three items: the first boots, or "No boots" without), Core items (the first three completed, in purchase
 order), Completed build (the first five, in purchase order) and Later items (the 4th, 5th and 6th
 completed item side by side, the alternatives by slot). Each part shows its most common
 configuration and up to two more, one a line, the alternatives a step smaller: its share of the
-part's games ("58%"), its games ("705 games") and, from 100 games, its win rate ("48% won", its ⓘ
+part's games ("58%"), its games (that share of the part's weighted games, so they follow the shares
+and add up to the part's: "705 games") and, from 100 games (as shown and of its own), its win rate
+("48% won", its ⓘ
 "Won 48% of 705 games, likely 44–52%. A record of these games, not a forecast."; in the later items'
 slots the win rate is behind the share's ⓘ). Under the label, "Most common" only where the first is
 clearly ahead of the next (its ⓘ: played clearly more often, not just by chance in the sample);
@@ -654,13 +660,14 @@ line "No win rates: Riot does not allow them for Arena augments and items." No r
 items are several per seat, so each share is of the seats and they need not add up to 100%.
 
 **One line where there is nothing to show**, the heading and the category choice above it:
-- **ARAM Mayhem**: "ARAM Mayhem builds aren't available: Riot keeps these matches private." (always).
+- **ARAM: Mayhem**: "ARAM: Mayhem builds aren't available, as Riot keeps these matches private." (always).
 - **Not collected yet** (the collection off, or the champion never counted on the current or the
   previous patch): "Summoner's Rift builds are not collected yet" (or Arena's), its ⓘ "No games of
   Nasus have been counted in the global sample on patch 26.22 or the one before." While the
   collection is switched off, every champion shows this.
 - **Not enough games yet**: "Not enough games yet on patch 26.22 (40 of 100)", its ⓘ the rule and the
-  champion's games in its role.
+  champion's games in its role; where the previous patch holds more, it says so: "Not enough games on
+  patch 26.22 yet (previous patch 26.21: 40 of 100)", its ⓘ "… on the previous patch, 26.21".
 - **Unavailable** (the read failed): "Builds can't be loaded right now."
 
 **Layout** (sized to its content, nothing stretched). One champion: the heading (title, category,
@@ -838,8 +845,10 @@ The app-wide checklist is [RIOT_COMPLIANCE.md](RIOT_COMPLIANCE.md), where Champi
   third-party developers", League docs). Names, icons, ranks, base cooldowns, costs, ranges (Data
   Dragon's own number, only where the review of what it measures is current), descriptions, base
   statistics, resource and classes, read once per game version, never while a page renders;
-  icons, portraits and splash art are linked from Riot's CDN, never copied. No wiki, no
-  CommunityDragon numbers, no new source.
+  icons, portraits and splash art are linked from Riot's CDN, never copied. No wiki and no
+  CommunityDragon numbers. The builds and runes are the one other source: the global builds'
+  counts (GLOBAL_BUILDS.md), with Arena's augment names from CommunityDragon (names only, read by the
+  collector once a patch, pending the owner's step 5), never read while a page renders.
 - **Static data, for champions chosen by hand.** "Game overlays that provide static data that is
   available prior to the game" are an approved use; this is a web page with the same static data, the
   same before any game and on a second screen during one. Nothing comes from a game in progress or
@@ -859,7 +868,7 @@ The app-wide checklist is [RIOT_COMPLIANCE.md](RIOT_COMPLIANCE.md), where Champi
   their shares and games, "Most common" only where the lead is clear, never "recommended" or "best":
   statistics of what was played, not an app that dictates a player's decisions. Win rates on
   Summoner's Rift only, with their likely range; none at all in Arena (Riot's policy for augments
-  and Arena items). ARAM Mayhem is not collected (Riot keeps its matches private). No player is
+  and Arena items). ARAM: Mayhem is not collected (Riot keeps its matches private). No player is
   stored or named. The registration's description says it (RIOT_COMPLIANCE.md item 9; "For the
   owner").
 - **Signed-in accounts only.** `/lookup` is not a public path (`src/proxy.ts`), the page calls
@@ -933,7 +942,7 @@ The app-wide checklist is [RIOT_COMPLIANCE.md](RIOT_COMPLIANCE.md), where Champi
   the most common role and the others' shares, the source line and its ⓘ, every part with up to three
   choices, most common first, "Most common" and "Close", win rates from 100 games with their range;
   the role chosen with no request and kept in the address, a small sample; the category chosen with
-  no request as build= (never queue=), Arena with no win rate and its line, ARAM Mayhem's line, a
+  no request as build= (never queue=), Arena with no win rate and its line, ARAM: Mayhem's line, a
   reload; the previous patch, too few games, not collected yet; Compare's groups level part by part,
   each column its role, the category the page's, Swap and ✕; the lane's role; phones and tablets at
   100% and 200%; the desktop one screen; axe), `e2e/champion-intel-workspace.spec.ts` (the category in
@@ -958,12 +967,12 @@ word (`src/server/riot/registration-description.test.ts` keeps the copies the sa
 
 > Champion Intel, for signed-in accounts, is a static reference for one or two champions chosen by hand: each ability's name, icon, description, cost and base cooldowns per rank from Data Dragon, those cooldowns at an ability haste the reader chooses, by Riot's published formula, each ability's range where Data Dragon's value has been reviewed for the patch, each champion's base statistics from Data Dragon, and the mechanics its ability descriptions name, with Riot's sentence for each. It also shows the builds and runes players commonly choose on each champion, from an anonymous sample of public matches: once a day a scheduled job on GitHub Actions reads pages of the Ranked Solo/Duo ladders of every tier and division on each server (LEAGUE-EXP-V4), the match ids of a few randomly chosen players for one day (MATCH-V5), and some of those matches and timelines, using at most 60% of the key's rate limits on americas and europe, 50% on asia and 25% on sea, and at most half of each server's ladder limit (a quarter on oc1); members' own accounts are left out. It keeps only Summoner's Rift games of the standard queues (Ranked Solo/Duo, Ranked Flex, Draft, Blind, Quickplay and Clash) and Arena games, each kept apart, and reduces them at once to counts per patch, game mode, role and champion of the rune pages with stat shards, summoner spells, skill orders, starting items, boots, completed items in purchase order and Arena augments, weighted by ladder size. No player identifier, name, Riot ID or match id is stored or sent to the app, nothing is shown about any player, and counts older than the previous patch are deleted. The page shows the most common configurations, up to three per part, with pick rates and numbers of games, labelled as a sample and not every game, and gives no advice; win rates only on Summoner's Rift, from 100 games, with their likely ranges, and none for Arena augments or items. ARAM: Mayhem is not collected, as its matches are private. Arena augment names come from CommunityDragon. In Compare, for a lane chosen by hand, it also states the differences between the two champions' Data Dragon values in neutral words, totals of the lane at 10 minutes (gold, experience and CS differences, kills between the two, first blood and results) over the team's stored completed games of that pairing in that role, with the number of games and shown from 10 games, and short notes the team's administrators write and review, labelled as reviewed notes with the patch each was reviewed on, marked as not re-checked from the second patch after that review and hidden from the fourth, or at once when Riot's data for either champion changes. It shows one pair at a time, with no matchup ranking, counter list, pick suggestion or advice. Champion Intel's pages make no Riot API request and have no timers or tracking.
 
-Pasting it is the owner's action (docs/GLOBAL_BUILDS.md, "For the owner", step 1). Where a part
+Pasting it is the owner's action (docs/GLOBAL_BUILDS.md, "For the owner", step 2). Where a part
 does not ship before the paste, RIOT_COMPLIANCE.md lists the exact clause to delete. If the portal's
 field refuses the whole text's length, tell the session the limit.
 
 **What to expect from the builds while the collection is off**: every champion's Summoner's Rift and
-Arena builds say "not collected yet" in one line, ARAM Mayhem says Riot keeps its matches private,
+Arena builds say "not collected yet" in one line, ARAM: Mayhem says Riot keeps its matches private,
 and the Production check holds the page to `/api/health`'s `globalBuilds.collection` "off". Once the
 owner's steps are done and the collector runs, a champion-role shows from 100 weighted games on the
 current patch (or the previous one, said so); popular champions first, rarer ones as the days add up.
@@ -975,7 +984,7 @@ the D1 description (Release 19) carries the sentence into the text above.
 
 **Decisions left to the owner**: whether damage values, scaling and durations should come from a
 source beyond Data Dragon (CommunityDragon's game files hold them; RIOT_COMPLIANCE.md permits that
-source for rank crests and role icons only); and whether the canonical address should become
+source for rank crests and role icons, and pending for Arena's augment names); and whether the canonical address should become
 `/intel` (it stays `/lookup`, so nothing that links to it changes). The global builds' own decisions
 (the registration, the privacy row, the Actions secret, CommunityDragon for augment names, "go") are
 in docs/GLOBAL_BUILDS.md, "For the owner".

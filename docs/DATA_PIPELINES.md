@@ -197,9 +197,11 @@ Members are never checked this way: their own sync reads their rank, and their r
   patch, then per regional host a worker drawing ladder players and reading their ranked and normal
   games of the platform's window (cursor to an hour ago, a day at most), for at most 100 minutes;
   one `POST /api/global-builds` per platform window, which the app counts exactly once (cursor
-  compare-and-set with the merge, one transaction), into the five `global_build*` tables, capped at
-  60 MB, older patches deleted before each write and by `integrity` daily. Its log is counts,
-  servers and outcomes only.
+  compare-and-set with the merge, one transaction; the merge runs inside Postgres), into the five
+  `global_build*` tables, capped at 60 MB of live data, older patches deleted before each write and
+  by `integrity` daily. A game any member played in is left out whole, and nothing is read from Riot
+  when the runner's key is not the app's. Its log is counts, servers and outcomes only; with the
+  collection on, a run that could not do its work fails (exit 1), so GitHub emails the owner.
 
 ## Health and self-monitoring
 

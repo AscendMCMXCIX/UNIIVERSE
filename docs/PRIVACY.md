@@ -47,7 +47,7 @@ Deactivating, deleting and archiving are different actions, and none of them is 
 | Notes others wrote | Whole-word mentions of their names, Riot names and Riot IDs (3 characters or more) become "[removed]"; the rest of each note stays. This includes the private text other players kept in the retired Ranked Development: review learning points and adjustments, session focus and closing notes, objective titles and explanations, and If–Then plans. |
 | Admin activity | Entries keep what happened. Their name becomes **"Erased member"** as actor or target, and matching details become "[removed]". Since 19 Nov 2026, every entry about them by id (done to their account, profile or Riot account, by anyone, themselves included) loses every text in its details, whatever it says (numbers and yes/no values stay), so a detail naming them as they were called before a rename cannot survive. An entry they only made, about another member or a setting, keeps its details apart from values that name them: what access they gave someone else stays that person's record. **Forward only:** entries left by erasures made before that keep what those erasures left. Their ids were removed then, so neither a later erasure nor re-applying the records (`erasure-reconcile`, Personal data → Re-apply records) finds them by id; clearing them would need a one-off over the entries named "Erased member", which waits for the owner (the overhaul plan's OD21, with a read-only count first). |
 | Job logs | Their Riot IDs are taken out of `job_runs` and `data_refresh_status`. Newer sync lines name an account only as `account 1a2b3c4d`. Run records are deleted after 60 days (the daily `integrity` job, in bounded batches). |
-| Caches | Team, public page, leaderboards, public pictures and banners, proficiency and lookup caches, and the lanes Matchups keeps, are cleared on this server instance (`src/server/privacy/after-erasure.ts`); other instances follow within their cache times. Champion Intel's build totals and Matchup Intel's lane games and curation queue, kept in Next's data cache that every instance shares, are dropped at once (`forgetChampionBuilds`, `forgetLaneMatchups`, `forgetMatchupQueue`), so the next page counts them again without the erased person's games. Matchup Intel's reviewed notes lose the links to an erased administrator's account (the notes stay: they name no player). |
+| Caches | Team, public page, leaderboards, public pictures and banners, proficiency and lookup caches, and the lanes Matchups keeps, are cleared on this server instance (`src/server/privacy/after-erasure.ts`); other instances follow within their cache times. Matchup Intel's lane games and curation queue, kept in Next's data cache that every instance shares, are dropped at once (`forgetLaneMatchups`, `forgetMatchupQueue`), so the next page counts them again without the erased person's games. Champion Intel's global builds hold no member's games (docs/GLOBAL_BUILDS.md), so nothing is cleared for them. Matchup Intel's reviewed notes lose the links to an erased administrator's account (the notes stay: they name no player). |
 
 It then records:
 - **An erasure record** (`privacy_erasures`): a random reference and keyed tokens of the account, profile, Riot account ids, PUUIDs and Riot IDs. Never the identifiers themselves.
@@ -188,17 +188,22 @@ demo's counts are seeded, never collected. The notice must not describe them as 
 switched on. When it is, the notice gains this row (the owner approves it: docs/GLOBAL_BUILDS.md, "For the owner",
 step 3), and `PRIVACY_UPDATED` changes with it:
 
-> **What:** Anonymous counts of what players on the ranked ladders of every region and tier play: from a sample of public Summoner's Rift and Arena games of players who are not members, counts per patch, champion and Summoner's Rift role or Arena of the rune pages, summoner spells, skill orders, starting items, boots and completed items chosen, of Arena's augments, and of the games won. While a sample is taken, once a day on GitHub's servers, those players' Riot identifiers are used only in memory: no name, Riot ID, PUUID or match identifier is stored, sent to UNIIVERSE or shown. **Why:** Champion Intel's builds and runes, from games across the player base rather than the team's own. **Who sees it:** Members who can open Champion Intel, as counts only. **Kept:** The current and previous patch; older counts are deleted automatically. They name no one, so there is nothing to remove for a person.
+> **What:** Anonymous counts of what players on the ranked ladders of every region and tier play: from a sample of public Summoner's Rift and Arena games of players who are not members, counts per patch, champion and Summoner's Rift role or Arena of the rune pages, summoner spells, skill orders, starting items, boots and completed items chosen, of Arena's augments, and of the games won. While a sample is taken, once a day on GitHub's servers, those players' Riot identifiers are used only in memory: no name, Riot ID, PUUID or match identifier is stored, sent to UNIIVERSE or shown. To leave members and their games out, UNIIVERSE gives that job one-way codes of members' linked Riot accounts, made with the app's secret key, used in memory for the run and never stored there. **Why:** Champion Intel's builds and runes, from games across the player base rather than the team's own. **Who sees it:** Members who can open Champion Intel, as counts only. **Kept:** The current and previous patch; older counts are deleted automatically. They name no one, so there is nothing to remove for a person.
 
 And the notice's services list (`src/app/privacy/page.tsx`, section "services") gains GitHub's runners: "Champion
 Intel's daily sample of public games is taken on GitHub's servers (GitHub Actions); the sampled players' Riot identifiers
-are used there in memory for the run, never written down, and only the counts are sent to the app".
+are used there in memory for the run, never written down, and only the counts are sent to the app; to leave members out,
+the app gives that job one-way codes of members' linked Riot accounts, made with the app's secret key, used in memory for
+the run and never stored there".
 
 What makes the row true in the code (before anything is collected):
-- **"players who are not members":** the app's state answer gives the collector the team's linked accounts only as keyed
-  digests (HMAC under `CRON_SECRET`, `src/server/global-builds/exclude.ts`), and only while collection is open; the
-  collector leaves those players out of every ladder page it draws and out of every game's seats
-  (`src/server/global-builds/collector/run.test.ts`, "never draws or counts the team's own accounts").
+- **"players who are not members"** and **"one-way codes of members' linked Riot accounts":** the app's state answer gives
+  the collector the team's linked accounts only as keyed digests (HMAC under `CRON_SECRET`,
+  `src/server/global-builds/exclude.ts`), and only while collection is open; the collector leaves those players out of
+  every ladder page it draws and counts no game they played in (`src/server/global-builds/collector/run.test.ts`,
+  "never draws or counts the team's own accounts, nor any game they played in"; `observe.test.ts`). The digests match
+  only with the app's own Riot key (Riot encrypts PUUIDs per application), so the state also gives a keyed digest of the
+  app's key and the collector reads nothing from Riot with another (`run.test.ts`, "the runner's key is not the app's").
 - **"used only in memory … never stored, sent or shown":** the collector keeps PUUIDs and match ids in memory for the
   run, prints counts, servers and outcomes only (a Riot error by its status: its message names its route, which can hold a
   match id), and posts counts only; the ingestion route's strict schemas refuse any field the counts do not have and any
@@ -208,7 +213,9 @@ What makes the row true in the code (before anything is collected):
   daily housekeeping (`integrity`), whether or not collection runs.
 
 The enabling pull request (the one setting `GLOBAL_BUILDS_REGISTERED = true`) adds the row and the services entry
-to `src/app/privacy/page.tsx` and their check to `e2e/privacy.spec.ts`. Nothing to erase in the meantime or after: no
+to `src/app/privacy/page.tsx` and their check to `e2e/privacy.spec.ts`, and updates Admin → System Health's
+Riot-compliance panel (`src/app/(admin)/admin/system/page.tsx`: its sentence that game data is read only for accounts
+a player linked on purpose, and its Champion Intel sentence) to describe the global sample, with a check of its words. Nothing to erase in the meantime or after: no
 `global_build*` column can match a person, and a restore needs no removal step for them. Riot's deletion requests
 concern identifiers, and none is kept.
 

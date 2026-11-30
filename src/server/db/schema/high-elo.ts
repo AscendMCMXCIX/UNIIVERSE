@@ -5,8 +5,8 @@ import { doublePrecision, integer, pgTable, primaryKey, text, timestamp } from "
   anonymous counts of what Master, Grandmaster and Challenger players chose in Ranked Solo/Duo games,
   SUPERSEDED on 30 Nov 2026 by Champion Intel's global builds (docs/GLOBAL_BUILDS.md; migration 0073):
   the sampler that would have written here is retired, so nothing writes here; the tables are kept
-  as they are (no destructive migration). Counts only: no player, game or Riot ID column exists, and
-  tests/db/high-elo.test.ts refuses one in any `high_elo_*` table.
+  as they are (no destructive migration), and nothing reads them. Counts only: no player, game or
+  Riot ID column exists, and tests/db/global-builds.test.ts refuses one in any `high_elo*` table.
 */
 
 /**

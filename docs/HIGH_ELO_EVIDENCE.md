@@ -5,9 +5,9 @@
 > and is retired: the `high-elo-sample` job, its slice, its Riot client, its Admin card and `/api/health`'s `highElo`
 > flag are gone (the job's key is among `RETIRED_JOB_KEYS`; the health flag is now `globalBuilds`). Migration 0072's
 > tables stay as they are, empty in production (no destructive migration), and its reusable parts live on: the
-> Horvitz–Thompson weights of `src/domain/high-elo/sample.ts` (generalised to the global builds' strata, `drawWeight`) and
-> the counts of `src/domain/high-elo/counts.ts`. The page's Master+ option and its in-memory demo are removed with the
-> page's move to the global builds. The owner's steps below are no longer to be taken: GLOBAL_BUILDS.md, "For the
+> Horvitz–Thompson weights of `src/domain/high-elo/sample.ts` (generalised to the global builds' strata, `drawWeight`).
+> The counts of `src/domain/high-elo/counts.ts`, the page's Master+ option and its in-memory demo are removed with the
+> page's move to the global builds (nothing reads or writes the `high_elo_*` tables now). The owner's steps below are no longer to be taken: GLOBAL_BUILDS.md, "For the
 > owner", has the current ones, and RIOT_COMPLIANCE.md's proposed description no longer describes this collection. The
 > rest of this file is the record of the design as it was.
 
@@ -42,6 +42,10 @@ builds.
 - **Production reads nothing:** the page reads the counts only where it offers the source.
 
 **Where it is in the code:**
+
+The files as they were on 27 Nov 2026 (history: since 30 Nov 2026 only `src/domain/high-elo/sample.ts` with its test,
+migration `drizzle/0072_high_elo.sql` and `src/server/db/schema/high-elo.ts` exist; every other file below is removed, and
+`tests/db/global-builds.test.ts` holds the `high_elo_*` tables' columns free of identifiers):
 
 | Part | File |
 |---|---|

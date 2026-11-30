@@ -8,7 +8,7 @@ that keep collection switched off until the owner's steps are done, the budgets,
 **The owner's request (30 Nov 2026).** Replace the builds derived from the team's own matches, which give too few games
 and nothing for champions the team rarely plays, with popularity-based configurations from the global player base: all
 regions, all ranks, the current patch where there is enough data, three independent categories (Summoner's Rift,
-Arena, ARAM Mayhem), the champion's most common role by default. Never fall back to members' statistics, never fabricate
+Arena, ARAM: Mayhem), the champion's most common role by default. Never fall back to members' statistics, never fabricate
 missing information, never present a sample as every game, and keep within the Vercel and Supabase budgets.
 
 **State:** built, tested and SWITCHED OFF (see "Switches"). Until the owner's steps are done, every champion shows the
@@ -24,11 +24,11 @@ compact "not collected yet" state, and nothing is read from Riot for this featur
   are for "just the developer or a small private community". They do not say whether a Personal product may sample
   non-members' matches for anonymous aggregates shown to a small private group. So the registration must describe the
   sampler exactly (Riot: "keep its description and metadata up to date"), and the owner should ask Riot Developer
-  Relations to confirm (owner step 1).
+  Relations to confirm (owner step 2).
 - Static data: Data Dragon for champions, items, runes and spells (as everywhere else). Arena augment names come from
   CommunityDragon's `cherry-augments.json`, read by the collector once per patch and stored with the counts (names only,
   no icons, so pages make no request to CommunityDragon); this widens CommunityDragon's use beyond crests and role icons
-  and is part of the owner's switch-on decision (owner step 4).
+  and is part of the owner's switch-on decision (owner step 5).
 
 ## Categories (statistically independent, never mixed)
 
@@ -46,8 +46,8 @@ compact "not collected yet" state, and nothing is read from Riot for this featur
 
 - **Sampling frame:** the Ranked Solo/Duo ladders of every supported platform, every tier and division (Iron IV to
   Challenger), read with LEAGUE-EXP-V4 `entries/RANKED_SOLO_5x5/{tier}/{division}?page=N` (this endpoint is new to the
-  registration, owner step 1). Unranked players are outside the frame; the page's source tip says "players on the ranked
-  ladders, every tier".
+  registration, owner step 2). Unranked players are outside the frame; the page's source tip says "players on the ranked
+  ladders of every region and tier".
 - **Platforms:** the 15 live platforms of `src/domain/riot-platforms.ts` (ph2 and th2 are merged into sg2 and are
   skipped). A platform answering 4xx for the ladder is skipped for the run and reported as a count.
 - **Population:** each (platform, tier, division) stratum's players and pages, measured once per patch by finding its
@@ -66,15 +66,36 @@ compact "not collected yet" state, and nothing is read from Riot for this featur
   nowhere. A ladder page or list that fails ends only that draw (it is not counted); five such draws in a row end the
   window early. A match Riot will not give (a private ARAM: Mayhem game answers 403) counts nowhere.
 - **Weights (`drawWeight`, `src/domain/high-elo/sample.ts`, generalised from the Master+ design's Horvitz–Thompson
-  weights):** a game reached by a draw weighs one over the draw's chance of reaching it — the stratum's share × 1/pages
-  × the drawn players over the page's (`inclusionProbability`) × the list's games fetched over found × the window's
-  coverage — divided by the window's draws (the Hansen–Hurwitz estimator across draws: each draw is unbiased for every
-  ladder player's games in the window, so their mean is too). A game reached by two draws is one observation with both
-  weights added (its seats are counted once). Every seat of a counted game (10 on the Rift, up to 18 in Arena) carries
-  the game's weight. Counts keep `n` (observations), `w` (Σ weight), `w2` (Σ weight²) and `ww` (Σ weight of wins);
-  shares and win rates are weighted, and the sample size shown is the effective size (Σw)²/Σw² (never more than n).
-  `src/domain/high-elo/sample.test.ts` simulates strata that play differently and a short last page: the raw share is
-  biased, the weighted one is within a point of the truth, and the weights sum to about the window's every game.
+  weights):** each draw that reaches a game adds one over its chance of reaching it through its drawn player — the
+  stratum's share × 1/pages × the drawn players over the page's (`inclusionProbability`) × the list's games fetched over
+  found × the window's coverage — divided by the window's draws (the Hansen–Hurwitz estimator across draws: each draw
+  is unbiased for every ladder player's games in the window, so their mean is too). A game reached by two draws is one
+  observation with both weights added (its seats are counted once). Every seat of a counted game (10 on the Rift, up to
+  16 in Arena) carries the game's weight. Counts keep `n` (observations), `w` (Σ weight), `w2` (Σ weight²) and `ww` (Σ
+  weight of wins); shares and win rates are weighted, and the sample size shown is the effective size (Σw)²/Σw² (never
+  more than n). `src/domain/high-elo/sample.test.ts` simulates strata that play differently and a short last page: the
+  raw share is biased, the weighted one is within a point of the truth.
+- **What the weights estimate (review of 30 Nov 2026, statistics-1):** a game is in the match list of each of its
+  players on the ladder and can be reached through any of them, so with every seat counted its expected weight is
+  *m*, its number of players on the Ranked Solo/Duo ladders, not 1. The counts therefore estimate the games in the
+  ladder players' match histories, each game once for each of its ladder players: a Ranked Solo/Duo game about ten
+  times, a normal game or an Arena lobby with two ranked players twice. Shares and win rates lean towards the games
+  with more ranked players (Ranked Solo/Duo on the Rift; by the review's estimate about 1.5–2.5 times a Flex or normal
+  game's weight), and the weights add up to the games' ladder players, not the games. `sample.test.ts` holds this
+  (games of ten and of two ladder players: the weights sum to their ladder players, the shares are weighted by them)
+  and shows that dividing each game's weight by *m* would give every game once. The page says so in the weighted
+  games' tip ("weighted by ladder size and each match's ranked players"). **Owner decision before the code switch is
+  turned on** ("For the owner", step 6): keep this estimand, count only the drawn player's own seat (exact for "ladder
+  players' games", about ten times fewer Rift seats per request, and the clustering below becomes material), or
+  divide by *m* (needs each seat's ladder entry, LEAGUE-V4 `entries/by-puuid`, up to 9 more requests a Rift game and
+  15 an Arena game, an endpoint the registration text does not name).
+- **Effective size and clustering (statistics-5):** the effective size treats every seat as independent. A drawn
+  player's own seat in their up to four fetched games often repeats a champion, a rune page and a build (one-trick
+  players), and premade partners repeat too, so for niche champions the build shares' precision ("Most common", the
+  5% and the 50-game gates) is a little overstated: about 12–14% narrower intervals at most today (the drawn seat is
+  about one in ten of a Rift game's), a few percent typically; a player's wins across games are nearly independent, so
+  win-rate ranges are essentially unaffected. Tracked; required work if only the drawn player's seat is ever counted
+  (then count Σw² by draw, or fetch one game per list).
 - **Windows, exactly once:** each platform has a cursor. A run reads the games played in [cursor, min(now − 1 h,
   cursor + 24 h)), and the cursor moves in the same transaction as that window's counts, so a window is never counted
   twice and a failed run loses only its own window. The first window of a platform starts 25 hours ago (a whole day).
@@ -85,8 +106,11 @@ compact "not collected yet" state, and nothing is read from Riot for this featur
   the time is spent. A window with no complete draw is not sent (its cursor stays, so the next run reads it).
 - **Members excluded:** the app's state answer gives the team's linked accounts as keyed digests (HMAC-SHA-256 of each
   PUUID under `CRON_SECRET`, 32 hex digits; `src/server/global-builds/exclude.ts`), only while collection is open; the
-  collector makes the same digest of every ladder entry and match seat it reads and leaves those out of the frame and of
-  every game's seats, so the team's own games play no part and no member's PUUID leaves the app.
+  collector makes the same digest of every ladder entry and match seat it reads, leaves members out of the frame, and
+  counts no game any of them played in (none of its seats, not in the totals; dropped before its timeline is read), so
+  the team's own games play no part and no member's PUUID leaves the app. Riot encrypts PUUIDs per application, so the
+  digests match only with the app's own key: the state also gives a keyed digest of the app's `RIOT_API_KEY`, and the
+  collector reads nothing from Riot and fails the run when the runner's key is another (review security-3).
 
 ## What is counted
 
@@ -99,14 +123,14 @@ whole thing one player played, never a combination of separately popular parts):
 | `spells` | rift | `4,14` | lower id first |
 | `skills` | rift, arena | `QWE|QEW` | max order, then the first three points (`skillMaxOrder`) |
 | `start` | rift | `1055,2003` | items bought in the first 60 s, less sales, ascending, repeats kept (`startingSet`) |
-| `boots` | rift, arena | an item id, or `none` | the first boots bought; `none` once three items are completed without boots |
+| `boots` | rift, arena | an item id, or `none` | only for a seat that completed three items: the first boots bought, or `none` without; so a game that ended early counts neither (one denominator for both) |
 | `core` | rift | `a>b>c` | the first three completed items, in purchase order |
 | `build` | rift | `a>b>c>d>e` | the first five completed items in purchase order (counted only for seats that completed five; its own total) |
 | `item4`, `item5`, `item6` | rift | an item id | the 4th, 5th and 6th completed item: the popular alternatives by slot |
 | `augment` | arena | an augment id | each of the seat's augments (`playerAugment1..6`, 0 skipped) counted once |
 | `aitem` | arena | an item id | each completed item the seat finished with (Arena's own items, map 30) |
 
-- The rules are `src/domain/champion-builds-observe.ts`'s (`observeBuild`, `completedInOrder`), extended with `page`,
+- The rules are `src/domain/champion-builds-observe.ts`'s (`completedInOrder`), extended with `page`,
   `build`, `item6` and Arena's kinds. Items are classified from Data Dragon's `item.json` for the match's patch and map
   (11 for the Rift, 30 for Arena); a seat whose purchases include an item the data does not know gives no item kinds.
 - A seat's game counts once in the section total (`n`, `w`, `w2`, `ww`) and in `tl` when its timeline was read.
@@ -117,7 +141,9 @@ whole thing one player played, never a combination of separately popular parts):
 - `global_builds` (patch, category, champion, role) primary key, ordered (champion, patch, category, role) so the page's
   read of one champion is a range of it; champion is Riot's numeric champion key, role is a Rift position or `all`;
   `n`, `w`, `w2`, `ww`, `tl`; `kinds jsonb` = `{ kind: [[value, n, w, w2, ww], …] }`, each kind's total entry (value
-  `""`, see "The contract") first, then its 40 values with the largest `w` (re-trimmed at every merge); `updated_at`.
+  `""`, see "The contract") first, then its 40 values with the largest `w` and, at each merge, the window's own 10
+  heaviest besides (so a value common from mid-patch is stored and counted from then on): at most 50 values a kind;
+  `updated_at`.
 - `global_build_totals` (patch, category): games observed (`n`, `w`), platforms and tiers seen, first and last window,
   updated_at: the page's source line.
 - `global_build_cursors` (platform): the window cursor.
@@ -128,10 +154,16 @@ whole thing one player played, never a combination of separately popular parts):
   value outside the kinds' formats). Kept: the current and previous patch (a patch newer than the current one too: Riot's
   patch day, before Data Dragon has it); older patches are deleted from every table before each ingest and in the daily
   housekeeping (`integrity`), whether or not collection runs, and their counts in a request are dropped; with no current
-  patch known nothing is deleted or written. Cap: 60 MB for these tables (bloat included), checked before each write;
-  over the cap the write is refused (the cursor too, so the window is read again once there is room) and Admin says so.
-- The Master+ design's tables (`high_elo_*`, migration 0072) are left as they are (no destructive migration); the
-  Master+ source is superseded by this one and its page option, job and Admin card are retired.
+  patch known nothing is deleted or written. Cap: 60 MB of live data in these tables (the kinds' stored size plus 128
+  bytes a row, and the small tables' rows; `globalBuildsBytes`), checked before each write; at the cap the write is
+  refused (the cursor too, so the window is read again once there is room) and Admin says so. Live data, not the files'
+  size: every merge leaves dead row versions until autovacuum reuses their space, and neither the retention's DELETE nor
+  a VACUUM shrinks the files, so a cap on `pg_total_relation_size` would lock the writes out for good once crossed
+  (review integrity-cap-latch). Admin and the state show the files' size beside it. The collector reads nothing from
+  Riot when the state says the tables are at the cap.
+- The Master+ design's tables (`high_elo_*`, migration 0072) are left as they are (no destructive migration): nothing
+  reads or writes them; the Master+ source is superseded by this one and its page option, demo, job and Admin card are
+  removed.
 
 ## The data path
 
@@ -142,8 +174,10 @@ GitHub Actions (global-builds.yml, daily)            Vercel (the app)           
    ladder sizes once a patch, names once a patch         members as keyed digests (only while open)
    draws → ids → matches + timelines                  POST /api/global-builds  (Bearer CRON_SECRET)
    observe → weighted deltas in memory          ──▶    gate, strict schemas (zod), retention, cap,      ──▶  global_* tables
-   (identifiers in memory only, logs counts only)       cursor CAS + merge + trim in one locked transaction
-                                                       Champion Intel page: one read per champion, cached 1 h
+   (identifiers in memory only, logs counts only)       cursor CAS, then merge + trim inside Postgres
+                                                       (one upsert per 200 rows), one locked transaction
+                                                       Champion Intel page: the counts, then the shown
+                                                       rows' kinds, cached 1 h
 ```
 
 - The collector runs on GitHub's runners (free for this public repository), not on Vercel: Vercel's memory allowance
@@ -151,8 +185,8 @@ GitHub Actions (global-builds.yml, daily)            Vercel (the app)           
   platform window (well under Vercel's 4.5 MB body limit), so Vercel only validates and writes (a fraction of a
   CPU-second a day).
 - No database credential is given to Actions; the app's route is the only writer and applies every guard.
-- Page views never contact Riot or CommunityDragon: the page reads the stored counts (one query per champion, shared
-  cache, an hour).
+- Page views never contact Riot or CommunityDragon: the page reads the stored counts (per champion: every row's counts,
+  then the packed kinds of only the rows it shows; shared cache, an hour).
 
 ## Switches (all required; none is on)
 
@@ -164,11 +198,15 @@ GitHub Actions (global-builds.yml, daily)            Vercel (the app)           
 3. **Secrets:** `RIOT_API_KEY` as an Actions secret (new; the same key as production's), with the existing `APP_URL` and
    `CRON_SECRET`.
 - The collector checks all three on every run and exits at once ("off: …", counts only) without a client if any is
-  missing. The ingestion route also refuses writes while the code switch is off.
+  missing. The ingestion route also refuses writes while the code switch is off. The route is on the proxy's public list
+  (`src/proxy.ts`, as `/api/jobs`): the collector has no session, and the route checks its own Bearer `CRON_SECRET`.
 - **Visible state:** Admin → Data & Integrations shows "Global builds · Off" with each reason the app can see, the last
-  ingest (when a platform's cursor last moved), games per category and patch, and the storage used against the cap
-  (`src/components/admin/global-builds-state.tsx`); `/api/health` says `globalBuilds: { collection: "off" | "on" }` and nothing
-  more; the Production check holds the page to that flag.
+  ingest (when a platform's cursor last moved; marked stale when the collection is on and nothing was counted for 36
+  hours), games per category and patch, and the live data against the cap with the files' size beside it
+  (`src/components/admin/global-builds-state.tsx`); `/api/health` says `globalBuilds: { collection: "off" | "on" }` and
+  nothing more; the Production check holds the page to that flag. With the collection on, a run that could not do its
+  work fails (exit 1, one `::error::` line), so GitHub's failed-run email reaches the owner ("The collector and the
+  route").
 
 ## Budgets
 
@@ -184,30 +222,43 @@ GitHub Actions (global-builds.yml, daily)            Vercel (the app)           
   2·log₂(pages) ≈ 300–450 requests per platform host at its half share, about 15–20 minutes, every platform at once.
   The install and checkout add about a minute.
 - **Vercel:** about 15 ingestion calls a day (one per platform window), one state call, and once a patch 15 population
-  calls and one names call; each validates, merges at most a few thousand rows and answers, well under a CPU-second. A
-  window's request is at most 4 MB (`MAX_BODY_BYTES`, under Vercel's 4.5 MB limit): its kinds carry up to 200 values each
-  before the route trims to 40, fewer when a large window would not fit. Page reads are cached.
-- **Supabase:** about 10–30 MB for two patches (one packed row per champion, category and role); cap 60 MB; egress a few
-  MB a day.
+  calls and one names call; each validates its body and hands the merge to Postgres (no stored row is read into the
+  function), well under a CPU-second. A window's request is at most 4 MB (`MAX_BODY_BYTES`, under Vercel's 4.5 MB limit):
+  its kinds carry up to 200 values each before the merge trims to 40 and the window's 10 heaviest, fewer when a large
+  window would not fit. Page reads are cached.
+- **Supabase:** about 10–35 MB for two patches (one packed row per champion, category and role; a full Rift row is
+  about 12 KB stored and 20–25 KB as text, with up to 50 values a kind); cap 60 MB of live data. Egress: the ingestion
+  sends its windows in (ingress) and reads back only its answers and the totals' rows (a few KB a window; the review of
+  30 Nov 2026 measured 3.65 MB a window when the merge read the stored rows back, `tests/db/global-builds-ingest.test.ts`
+  now holds it under 20 KB); the state call a few KB; a page read without the cache about 20–25 KB per row it shows
+  (the roles with 100 games on the patch shown, or the Arena row) and a few hundred bytes for the others, so 25–125 KB
+  for a champion with full rows, cached an hour.
 
 ## What the page shows
 
-- **The category:** Summoner's Rift (default), Arena, ARAM Mayhem, one at a time, in the address as `?build=` (`rift` is
-  left out). The role: the champion's most common role by default (the most games on the patch shown), the others
-  offered unobtrusively with their shares; in the address as `role=` (the page's existing parameter). Compare shares the
-  category, each column its own role.
-- **The source line:** "Global sample · {games} games · all regions and ranks · patch 26.23", with a tip: a sample of
-  public matches of players on the ranked ladders of every region and tier, weighted by ladder size; not every game; the
-  team's own games play no part. Previous-patch data says so in the line ("patch 26.22 · not enough games on 26.23 yet").
+- **The category:** Summoner's Rift (default), Arena, ARAM: Mayhem (Riot's name for the mode), one at a time, in the
+  address as `?build=` (`rift` is left out). The role: the champion's most common role by default (the largest share of
+  the champion's weighted games on the patch shown), the others offered unobtrusively with their shares, largest first;
+  in the address as `role=` (the page's existing parameter). Compare shares the category, each column its own role.
+- **The source line:** "Global sample · {games} games · all regions and ranks · patch 26.23", with a tip: public matches
+  of players on the ranked ladders of every region and tier, weighted by ladder size; a sample, not every game; the
+  team's own games play no part. While some of the 15 regions has no game counted on the patch shown (its ladder could
+  not be read, or its window is not counted yet), the line says "13 of 15 regions, all ranks" and the tip names up to two
+  missing ones ("none yet from OCE, VN"), more as a count. Previous-patch data says so in the line ("patch 26.22 · not
+  enough games on 26.23 yet"). The champion's games' tip says they are "weighted by ladder size and each match's ranked
+  players" ("How games are chosen", "What the weights estimate").
 - **Thresholds** (effective games): a champion-role is shown from **100** games on the current patch, otherwise from
-  the previous patch if it has 100, otherwise "not enough games yet" with the count; under **500** it carries a "small
-  sample" mark. In a part, each shown configuration has at least 10 games and 5% of the section; the first is called
-  "Most common" only when it is clearly ahead of the second (the 95% Newcombe interval of their difference excludes 0),
-  otherwise the top ones are shown as close. Up to three configurations per part.
-- **Win rates:** on Summoner's Rift only, for a configuration with at least 100 effective games, with its likely range
-  in the tip. Never in Arena (Riot's policy). Popularity decides what is shown; there is no "highest win rate" mode.
+  the previous patch if it has 100, otherwise "not enough games yet" with the count (the previous patch's said so: "Not
+  enough games on patch 26.23 yet (previous patch 26.22: 40 of 100)"); under **500** it carries a "small sample" mark. In
+  a part, each shown configuration has at least 10 games and 5% of the part; the first is called "Most common" only when
+  it is clearly ahead of the next most common value (`clearlyAhead`, "The contract"), otherwise the top ones are shown as
+  close. Up to three configurations per part. A configuration's games are its share of the part's effective games, so
+  they follow the shares and add up to at most the part's.
+- **Win rates:** on Summoner's Rift only, for a configuration with at least 100 games (as shown, and of its own effective
+  games), with its likely range in the tip. Never in Arena (Riot's policy). Popularity decides what is shown; there is no
+  "highest win rate" mode.
 - **States:** shown; not enough games (with the count); not collected yet (collection off, or the champion never seen);
-  ARAM Mayhem not available (Riot keeps it private); unavailable (the read failed). Every state is one compact line.
+  ARAM: Mayhem not available (Riot keeps it private); unavailable (the read failed). Every state is one compact line.
 
 ## The contract (built 30 Nov 2026, phase 1)
 
@@ -234,12 +285,18 @@ migration `0073_global_builds` (`src/server/db/schema/global-builds.ts`), the de
   where one has 100 there (the source line says so), else "not enough games yet" with the most effective games in one
   role (on the current patch, unless the previous one has more, and named), else "not collected yet" (nothing counted on
   either patch). A role with 100 games only on the previous patch is not shown while another role is shown on the current.
-- **Roles:** those with 100 effective games on the patch shown, most games first; the default is the first. A role's
-  share is its weighted share (Σw) of the champion's seats in every role on that patch, the roles not shown included.
+- **Roles:** those with 100 effective games on the patch shown, the largest share first (ties: more effective games,
+  then Riot's position order); the default is the first, the champion's most common role (review statistics-2: ordered
+  by effective games, a measure of precision, a 40% role could open before a 60% one). A role's share is its weighted
+  share (Σw) of the champion's seats in every role on that patch, the roles not shown included.
 - **Parts:** a part needs 50 effective games that record it (half a shown section), else "few" with its count. The 5% is
   of the part's seats (its total entry). Up to three configurations, most common by weight first; "varied" when none has
-  10 effective games and 5%. Each option carries its stored value as `key`, its decoded icons, its effective games, its
-  share, and on Summoner's Rift from 100 effective games its weighted win rate with the 95% Wilson range.
+  10 games and 5%. Each option carries its stored value as `key`, its decoded icons, its share, its `games` (its share
+  of the part's effective games: what the page shows, additive across the part's choices), its `sampleGames` (its own
+  effective games, (Σw)²/Σw² of its seats, never shown as a count), and on Summoner's Rift, from 100 of both, its
+  weighted win rate with the 95% Wilson range on its own effective games. A configuration is shown from 10 of both
+  (review statistics-3: each option's own effective games, shown beside a share of the part's, could make a rarer
+  choice show more games and the choices more than the part, since effective sizes do not add up).
 - **"Most common" only when clear** (`clearlyAhead`): two shares of one part are not independent samples (a seat takes
   one value), so Newcombe's interval for two independent samples would call a leader clear with about half the games it
   needs. The test is the leader's weighted share of the two values' games together, on their effective number, whose 95%
@@ -256,10 +313,12 @@ migration `0073_global_builds` (`src/server/db/schema/global-builds.ts`), the de
   ladder's order.
 - **The loader** (`loadGlobalBuilds`): no permission gate (nothing in the counts concerns a member or any player; the page
   decides who sees the page); null without the game's current patch from Data Dragon (no section, as before); one read
-  per champion (its rows on both patches, every category, the totals and its augments' names), cached an hour in Next's
-  shared cache on the production database (tag `global-builds`, key with `GLOBAL_BUILDS_FORMAT`); never throws: a failure
-  is logged as `global-builds.failed` with the error only and the collected categories say "unavailable". ARAM: Mayhem is
-  always "blocked", data or not.
+  per champion in two steps (`readChampionGlobalBuilds` with the window: every row's counts on both patches, every
+  category, with the totals; then the packed kinds of only the rows the views show, `shownRowKeys`, and only that Arena
+  row's augment names), cached an hour in Next's shared cache on the production database (tag `global-builds`, key with
+  `GLOBAL_BUILDS_FORMAT`, 2 since the cached read holds only the shown rows' kinds); never throws: a failure is logged as
+  `global-builds.failed` with the error only and the collected categories say "unavailable". ARAM: Mayhem is always
+  "blocked", data or not.
 - **Switch stub** (`src/server/global-builds/switch.ts`): `GLOBAL_BUILDS_REGISTERED = false`; `collectorGate` names every
   missing switch on the runner; `ingestionGate` opens only with the code switch on and never on the in-memory demo;
   `/api/health`'s flag (`globalBuildsHealth`) follows it. Phase 2 wires them into the collector, the route, the health
@@ -268,11 +327,12 @@ migration `0073_global_builds` (`src/server/db/schema/global-builds.ts`), the de
   `countObservations`): Thresh on Summoner's Rift in support with a minor bot-lane role (small sample), his rune page
   clearly ahead and his boots close; Leona in support; Ahri in mid on the previous patch only; Cassiopeia in mid with about
   40 effective games ("not enough games yet"); Garen in top and Arena; Jinx in the bot lane and Arena; every other
-  champion (Nasus among them) nothing ("not collected yet"). The team builds' demo (`builds-fixture.ts`) stays until the
-  page moves to this source.
-- **Shared helpers** moved to neutral modules and re-exported by the team builds' modules, which keep working until they
-  are removed: `src/domain/statistics.ts` (Wilson, Newcombe), `src/domain/build-icons.ts` (icon types, `SkillKey`),
-  `previousPatch` in `src/domain/patch.ts`, and `iconResolver` in `src/server/riot/static/build-icons.ts`.
+  champion (Nasus among them) nothing ("not collected yet"). The team builds' demo and modules are removed (the page
+  reads this source only).
+- **Shared helpers** live in neutral modules: `src/domain/statistics.ts` (Wilson, Newcombe), `src/domain/build-icons.ts`
+  (icon types, `SkillKey`), `previousPatch` in `src/domain/patch.ts`, `iconResolver` in
+  `src/server/riot/static/build-icons.ts`, and the builds' item and skill rules in `src/domain/champion-builds.ts` and
+  `champion-builds-observe.ts` (kept to the collector's rules).
 
 ## The collector and the route (built 30 Nov 2026, phase 2)
 
@@ -299,13 +359,20 @@ What was built on the contract, and the choices made where the design was silent
   map 30, boots tagged Boots, completed items of 1,000 gold or more building into no Arena item that can be bought,
   purchasable or not, so prismatic and anvil items count) and `championFull.json` (each ability's maxrank, about 2 MB);
   CommunityDragon's `cherry-augments.json` once a patch (ids, names of letters, digits and a little punctuation, never a
-  `#`, and rarity). A patch whose files cannot be read gives no item kinds and no skill order, never another patch's.
+  `#`, and rarity). Each file is read once a run once read; one that failed (a timeout, a 5xx) is asked for again on a
+  later game, at most once a minute (review ops-3: one failure was kept for the whole run). Meanwhile its patch gives no
+  item kinds or no skill order, never another patch's.
 - **The run** (`src/server/global-builds/collector/run.ts`, entry `scripts/global-builds/run.ts` through
   `collector/main.ts`; Riot through `collector/riot.ts`, the app through `collector/app.ts`): the gate; the app's state;
   names; ladder sizes; one worker per regional host; one POST per platform window. A window's rows are merged by key and
-  their kinds trimmed to 200 values each (`MAX_DELTA_VALUES`), fewer while the request is over 4 MB. Exit code 0 for
-  every handled outcome (off, nothing to read, a refused key, an app that answered no); 1 for an unexpected error,
-  printed as `::error::` with its kind and every identifier taken out. A refused key prints a `::warning::` line.
+  their kinds trimmed to 200 values each (`MAX_DELTA_VALUES`), fewer while the request is over 4 MB. Before any Riot
+  request it reads nothing when the app's state cannot be read (logged with the app's answer, e.g. `answer 401`), when
+  the tables are at the cap, or when the runner's Riot key is not the app's (the state's key digest). Exit code 0 when
+  the collection is off or the run did its work; with it on, 1 with one `::error::` line in words when the run could not
+  (`collectorFailure`: the state unreadable, the cap, another key, a refused key, a window the app refused, or windows
+  sent and none counted; a platform with nothing drawn or a window another run counted first is not a failure), so
+  GitHub's failed-run email reaches the owner (review ops-2: every such run exited 0); 1 for an unexpected error,
+  printed as `::error::` with its kind and every identifier taken out. A refused key also prints a `::warning::` line.
 - **The app's calls** (`collector/app.ts`): HTTPS only (a local address for a developer's own run), the secret in the
   `Authorization` header only; a POST is tried once more after a network error or a 5xx (a window that landed answers
   "already counted"); the state is checked against a schema before it is used.
@@ -317,8 +384,14 @@ What was built on the contract, and the choices made where the design was silent
   (`rowProblem`, `totalsProblem`), a window ending at least an hour ago (five minutes of clock allowed), lasting at most
   a day and starting at or after its cursor. A refusal names the field and the rule, a key the schemas do not know as
   `?`, never the value sent. Writes take one transaction-level advisory lock, so two windows merging the same rows wait
-  for each other. Answers are counts and words through the public logs' redaction. A counted window drops the page's
-  shared cache (`forgetGlobalBuilds`).
+  for each other. The merge happens inside Postgres (one `INSERT … SELECT … ON CONFLICT DO UPDATE` per 200 rows from a
+  JSON parameter, the stored row joined in the statement: `mergeStatement`, the SQL form of `mergeRows`, weights added as
+  float8 as JavaScript adds them; `tests/db/global-builds-ingest.test.ts` compares the two over six windows), so the
+  stored kinds never leave the database (review ops-1: the merge read every stored row of the window's champions back,
+  about the whole patch per window, 150–300 MB of egress a day). Sums of rows the contract accepts stay inside it, so the
+  window's rows are checked once, before the write. Answers are counts and words through the public logs' redaction. A
+  counted window drops the page's shared cache (`forgetGlobalBuilds`). The route is on the proxy's public list
+  (`src/proxy.ts`; review security-1: the proxy answered the collector 401 before the route's own check).
 - **The workflow** (`.github/workflows/global-builds.yml`): daily at 15:43 UTC (02:43 in Sydney, when the members'
   accounts are quiet) and by hand (with an optional number of minutes); the job runs only when
   `vars.GLOBAL_BUILDS_COLLECTION == 'on'` (otherwise skipped, no runner minutes); `permissions: {}`; one run at a time
@@ -329,18 +402,25 @@ What was built on the contract, and the choices made where the design was silent
 - **Retired** (the Master+ design, docs/HIGH_ELO_EVIDENCE.md): the `high-elo-sample` job (out of the tick, kept among
   `RETIRED_JOB_KEYS` so its old status row is left out of every view), its slice, client, observation, ability ranks and
   Admin card, `/api/health`'s `highElo` flag (now `globalBuilds`), and the daily housekeeping's Master+ pruning (it runs
-  this design's retention instead). Migration 0072's tables and the reusable domain modules (`domain/high-elo/sample`,
-  `counts`) stay; the page's Master+ option and its in-memory demo are the page's work to remove.
-- **Tests:** `src/domain/high-elo/sample.test.ts` (draw weights and their simulation, the first day), `observe.test.ts`
-  (static data, classification, every kind of both categories, members, unknown items, no identifier out),
+  this design's retention instead). Migration 0072's tables (read and written by nothing; `tests/db/global-builds.test.ts`
+  holds their columns free of identifiers) and the reusable domain module `domain/high-elo/sample` stay; `counts`, the
+  page's Master+ option and its in-memory demo are removed.
+- **Tests:** `src/domain/high-elo/sample.test.ts` (draw weights and their simulations: strata, a short last page, games
+  with several ladder players; the first day), `observe.test.ts` (static data and its retries, classification, every
+  kind of both categories, boots from three items, a member's game left out whole, unknown items, no identifier out),
   `collector/run.test.ts` (off makes nothing; on, windows the route's schemas accept with weighted counts; members never
-  drawn or counted; a game reached twice; ladder sizes; cursors; a refused key; a 4xx ladder; only complete draws; an
-  unexpected error; the app adapter), `src/server/riot/api/endpoints.test.ts` and `client-global.test.ts`,
-  `src/server/global-builds/switch.test.ts`, `src/components/admin/global-builds-state.test.ts`, and against a database
-  `tests/db/global-builds-ingest.test.ts` (exactly once, a retry, a stale cursor, concurrent windows, trimming,
-  retention, the cap, invalid windows, the switch off and the demo, the secret, identifier-like and invalid values
-  refused without being repeated, the population and names, the members' digests) with `tests/db/global-builds.test.ts`
-  (no identifier column in any `global_build*` table) and `tests/db/health-route.test.ts`.
+  drawn or counted, nor their games; a game reached twice; ladder sizes; cursors; a refused key; a 4xx ladder; only
+  complete draws; the failures that exit 1: the state unreadable, the cap, another key, refused windows; an unexpected
+  error; the app adapter), `src/proxy.test.ts` (the route passed to its handler without a session),
+  `src/server/riot/api/endpoints.test.ts` and `client-global.test.ts`, `src/server/global-builds/switch.test.ts`,
+  `src/components/admin/global-builds-state.test.ts` (the stale mark), `src/domain/global-builds.test.ts` (a value
+  common from mid-patch, roles by share, additive games), and against a database `tests/db/global-builds-ingest.test.ts`
+  (exactly once, a retry, a stale cursor, concurrent windows, trimming, the merge in SQL equal to `mergeRows` and its
+  egress under 20 KB a window over a full patch, the live cap after rewrites and a patch's deletion, retention, invalid
+  windows, the switch off and the demo, the secret, identifier-like and invalid values refused without being repeated,
+  the population and names, the members' and the key's digests) with `tests/db/global-builds.test.ts` (no identifier
+  column in any `global_build*` or `high_elo*` table; the page's narrow read gives the same views as the full one) and
+  `tests/db/health-route.test.ts`.
 
 ## Privacy
 
@@ -348,16 +428,19 @@ What was built on the contract, and the choices made where the design was silent
   prints counts, servers and outcomes only (the repository's Actions logs are public; a Riot error is printed by its
   status, since its message names its route and a route can hold a match id), and posts counts whose values the route
   checks against the kinds' formats.
-- Members' PUUIDs never leave the app: the state answer gives keyed digests (HMAC under `CRON_SECRET`), and only while
-  collection is open.
-- The privacy notice gets one row when collection is switched on (owner step 2; prepared in docs/PRIVACY.md, not shown in
-  the app before), naming GitHub's runners as the place the identifiers are used in memory.
+- Members' PUUIDs never leave the app: the state answer gives the runner keyed one-way codes of them (HMAC under
+  `CRON_SECRET`), only while collection is open, used in memory for the run to leave members and their games out, and
+  never stored or printed there; and a keyed code of the app's Riot key, compared with the runner's own.
+- The privacy notice gets one row when collection is switched on (owner step 3; prepared in docs/PRIVACY.md, not shown in
+  the app before), naming GitHub's runners as the place the sampled players' identifiers and the members' one-way codes
+  are used in memory.
 - Riot's deletion requests concern identifiers; none is kept, so there is nothing to delete.
 
 ## For the owner
 
-The collector's sentences in the proposed registration description (RIOT_COMPLIANCE.md, "Proposed description for the
-registration"), word for word (`src/server/riot/registration-description.test.ts` keeps the copies the same):
+The builds' sentences in the proposed registration description (RIOT_COMPLIANCE.md, "Proposed description for the
+registration": the text the owner was given on 30 Nov 2026), word for word
+(`src/server/riot/registration-description.test.ts` keeps the copies the same):
 
 > It also shows the builds and runes players commonly choose on each champion, from an anonymous sample of public matches: once a day a scheduled job on GitHub Actions reads pages of the Ranked Solo/Duo ladders of every tier and division on each server (LEAGUE-EXP-V4), the match ids of a few randomly chosen players for one day (MATCH-V5), and some of those matches and timelines, using at most 60% of the key's rate limits on americas and europe, 50% on asia and 25% on sea, and at most half of each server's ladder limit (a quarter on oc1); members' own accounts are left out. It keeps only Summoner's Rift games of the standard queues (Ranked Solo/Duo, Ranked Flex, Draft, Blind, Quickplay and Clash) and Arena games, each kept apart, and reduces them at once to counts per patch, game mode, role and champion of the rune pages with stat shards, summoner spells, skill orders, starting items, boots, completed items in purchase order and Arena augments, weighted by ladder size. No player identifier, name, Riot ID or match id is stored or sent to the app, nothing is shown about any player, and counts older than the previous patch are deleted. The page shows the most common configurations, up to three per part, with pick rates and numbers of games, labelled as a sample and not every game, and gives no advice; win rates only on Summoner's Rift, from 100 games, with their likely ranges, and none for Arena augments or items. ARAM: Mayhem is not collected, as its matches are private. Arena augment names come from CommunityDragon.
 
@@ -374,8 +457,13 @@ registration"), word for word (`src/server/riot/registration-description.test.ts
    Vercel's. `APP_URL` and `CRON_SECRET` are already there (Data jobs uses them).
 5. **Accept CommunityDragon for Arena augment names** (names only, read by the collector once per patch).
 6. **Say "go":** the enabling PR sets `GLOBAL_BUILDS_REGISTERED = true`, moves the ladder request from `PENDING` to
-   `REGISTERED` in `endpoints.test.ts` and into "Endpoints used", and adds the privacy row (with `PRIVACY_UPDATED` and
-   `e2e/privacy.spec.ts`). After it merges and deploys, set the Actions variable `GLOBAL_BUILDS_COLLECTION=on`
+   `REGISTERED` in `endpoints.test.ts` and into "Endpoints used", adds the privacy row (with `PRIVACY_UPDATED` and
+   `e2e/privacy.spec.ts`), and updates Admin → System Health's Riot-compliance panel
+   (`src/app/(admin)/admin/system/page.tsx`, its "game data is read only for accounts a player linked on purpose"
+   sentence and its Champion Intel sentence) to describe the global sample, with a check of its words. Before it, the
+   owner decides what the weights estimate ("How games are chosen", "What the weights estimate"): keep every seat
+   weighted by the match's ranked players, count only the drawn player's seat, or divide by the match's ladder players
+   (a new endpoint, LEAGUE-V4 `entries/by-puuid`, for the registration text). After it merges and deploys, set the Actions variable `GLOBAL_BUILDS_COLLECTION=on`
    (GitHub → Settings → Secrets and variables → Actions → Variables). Then run the workflow once by hand with 20 minutes
    (Actions → Global builds → Run workflow) and read its log: the ladder sizes of each platform, a window per platform
    with its draws and games, `counted`. Admin → Data & Integrations then shows the games per category. The first full
