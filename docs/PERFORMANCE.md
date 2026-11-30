@@ -592,6 +592,10 @@ where the planner's own choice is the index, are still read in sequence. The pro
 `leaderboards.multikill-statement` note now ends with the plan's scan ("Seq Scan on
 match_multikills"), so the next probe shows the plan production runs and its cold time. Cost: none
 (the same pages, read in larger reads; one more round trip for the setting, a few ms).
+If the cold step still stays well above 0.5 s after this, the remaining lever is to take the
+statement out of the visit altogether: a stored result (aggregates only, as now), refreshed in the
+background when the team's history changes and deleted by an erasure. That needs a migration and a
+privacy review, so it is not built unless the next probe shows it is needed.
 
 - **Rejected:** an index on an expression of the players (Postgres recomputed it from the heap and
   TOAST: no faster); a generated column with a compact summary in `match_details` (rewrites the
