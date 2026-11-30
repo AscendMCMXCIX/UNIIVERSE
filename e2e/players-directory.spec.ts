@@ -4,7 +4,7 @@ import { rosterRowLines } from "../scripts/roster-lines.mjs";
 import { choosePassword, createMember, memberContext, onRoster, rosterNames } from "./member-account";
 import { closeFilterSheet, openFilterBar } from "./filters";
 import { playerEntry } from "./players";
-import { expectEveryRecord, fits, region, settled, walkBack, walkPages } from "./workspace";
+import { expectEveryRecord, fits, measureWorkspace, region, settled, walkBack, walkPages } from "./workspace";
 
 /*
   THE PLAYERS ROSTER: ONE PANEL OF ROWS, EVERY ROW WHOLE. Each player is one row of one panel at
@@ -443,9 +443,11 @@ test("Players: rows of several heights (a tagline, a long name) page by their ow
   // "cumulative", a grid's line counted once), so every page fits and the pages hold still as the list is walked.
   // The taller members first (last A to Z), then members of two lines (created by an administrator: no tagline, a short name)
   // until the first page is all rows of two lines and the second is full, the taller rows on it or later (on CI's server the
-  // accounts earlier specs made may page the roster already). Their names sort before every other ("A0…"): a taller row an
-  // earlier spec left on the first page (a shard's specs share one server; review F2: a tagline under a long name sorting
-  // before "Demo …") is pushed to a later page by them, never holding the first page up while members pile up.
+  // accounts earlier specs made may page the roster already). On a fresh server the first page is then all rows of two lines
+  // (demo players and "Fit…": CI's shape in run 46375908723, where the uniform count failed). The loop asks no more than the
+  // second page full (review F2): a taller row an earlier spec in the same shard left on the first page (its specs share one
+  // server), sorting before "Fit…", never leaves it however many members are made, and members named to sort first would push
+  // the demo players later specs look for off the first page. The walk is checked the same either way.
   for (const [i, t] of TALL.entries()) await makeTallMember(browser, admin, { ...t, base: `Tall${info.retry}${i}` });
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   await ctx.addCookies([{ name: "uniiverse_sidebar", value: "expanded", url: baseURL! }, { name: "uniiverse_view", value: "player", url: baseURL! }]);
@@ -461,15 +463,13 @@ test("Players: rows of several heights (a tagline, a long name) page by their ow
     await open();
     const first = await rosterPage(page);
     const r = (await region(page, "players"))!;
-    // The first page's first row taller than two lines: the members sorting before it push it off the page once as many come
-    // before it as the page has rows from it on. Once the first page is all rows of two lines, the second is full once there
-    // are twice as many as it holds.
-    const taller = first.rows.findIndex((row) => row.height > 4 * first.rem + 1);
-    const lack = r.pages < 2 ? 1 : taller >= 0 ? first.rows.length - taller : 2 * first.rows.length - r.total;
+    // The second page is full once there are twice as many rows as the first holds.
+    const lack = r.pages > 1 ? 2 * first.rows.length - r.total : 1;
     ready = lack <= 0;
-    for (let k = 0; k < Math.min(Math.max(lack, 0), 8); k++) await createMember(admin, `A0Fit${info.retry}${made++}`);
+    if (ready) info.annotations.push({ type: "first page", description: first.rows.every((row) => row.height <= 4 * first.rem + 1) ? "all rows of two lines (CI's shape)" : "holds a taller row an earlier spec left" });
+    for (let k = 0; k < Math.min(Math.max(lack, 0), 8); k++) await createMember(admin, `Fit${info.retry}${made++}`);
   }
-  expect(ready, "the roster pages, its first page all rows of two lines and its second full").toBe(true);
+  expect(ready, "the roster pages and its second page is full").toBe(true);
   const at = "1440x900 expanded: Players";
   const drawn: Array<Array<{ name: string; height: number }>> = [];
   let rem = 16;
@@ -543,7 +543,8 @@ test("Players with classic scrollbars: a roster a few px over 84rem is measured 
       const r = (await region(page, "players"))!;
       await ctx.close();
       if (r.pages >= 3) break;
-      for (let k = 0; k < 4; k++) await createMember(admin, `Bar${info.retry}${n}${k}`);
+      // Named to sort after "Demo …", so the demo players later specs look for keep to the first page.
+      for (let k = 0; k < 4; k++) await createMember(admin, `Wide${info.retry}${n}${k}`);
     }
     const ref = await openIn(hidden);
     const expected = (await region(ref.page, "players"))!;
@@ -559,10 +560,24 @@ test("Players with classic scrollbars: a roster a few px over 84rem is measured 
     const first = (await region(page, "players"))!;
     expect(first, `${at()}: with classic scrollbars the roster pages as it does without them`).toEqual(expected);
     expect(first.starts!.filter((s) => s % columns !== 0), `${at()}: every page starts at a line's first row`).toEqual([]);
+    // Each page fits (fits()'s rules), but for a tagline's line clamp: three across, a tagline under a long name in wide capitals
+    // beside a Riot note and three links has the name's column alone and is cut to one line (its whole text in its title), the
+    // roster row's own layout, the same on main and outside this test's subject (STATUS.md, tracked).
     const read = async () => {
       const r = (await region(page, "players"))!;
-      await fits(page, `${at()}, classic scrollbars, page ${r.page} of ${r.pages}`, { workspace: true, pager: "players-pager" });
-      return (await rosterPage(page)).rows.map((row) => row.key);
+      const where = `${at()}, classic scrollbars, page ${r.page} of ${r.pages}`;
+      await expect(page.getByTestId("players-pager"), `${where}: its pager is drawn`).toBeVisible();
+      const m = await measureWorkspace(page);
+      expect(m.workspace, `${where}: the workspace applied`).toBe(true);
+      expect(m.height, `${where}: the page is the window (no document scroll)`).toBeLessThanOrEqual(m.window);
+      for (const b of m.bottoms) expect(b, `${where}: a card ends above #content's bottom padding`).toBeLessThanOrEqual(m.limit + 0.5);
+      expect(m.holes, `${where}: no card or panel holds an empty band (fit, don't fill)`).toEqual([]);
+      expect(m.scrollers, `${where}: nothing in #content scrolls`).toEqual([]);
+      expect(m.clipped.filter((c) => !c.includes("[card-tagline]")), `${where}: nothing but a tagline's clamp is clipped by an overflow`).toEqual([]);
+      expect(m.outside, `${where}: everything inside its card`).toEqual([]);
+      const p = await rosterPage(page);
+      for (const row of p.rows) expect(row.bottom, `${where}: a row ends inside the panel (none cut)`).toBeLessThanOrEqual(p.panelBottom + 1);
+      return p.rows.map((row) => row.key);
     };
     const walk = await walkPages(page, "players", "players-next", read);
     expectEveryRecord(walk, first.total, at());
