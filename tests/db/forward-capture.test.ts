@@ -201,7 +201,9 @@ describe("what the new fields cost", () => {
 
   it("adds about 1 KB to a record and 130–180 bytes a minute to a timeline as stored, measured on games shaped like Riot's", async () => {
     const db = handle.db;
-    await db.execute(sql`CREATE TABLE size_probe (id serial PRIMARY KEY, v jsonb)`);
+    // Compressed as production's PostgreSQL compresses it (pglz): PGlite 0.6 is PostgreSQL 19, whose default is lz4, which
+    // stores this value about 50% larger (1,812 bytes against 1,202), so the size measured would be the test engine's, not production's.
+    await db.execute(sql`CREATE TABLE size_probe (id serial PRIMARY KEY, v jsonb COMPRESSION pglz)`);
     // As a column stores it: compressed (TOAST) when large, which a value in a query never is.
     const stored = async (v: unknown) => {
       const ins = (await db.execute(sql`INSERT INTO size_probe (v) VALUES (${JSON.stringify(v)}::jsonb) RETURNING id`)) as unknown as { rows?: Array<{ id: number }> } & Array<{ id: number }>;
