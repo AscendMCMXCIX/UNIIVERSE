@@ -90,6 +90,18 @@ export const matchParticipantSchema = z.object({
   item6: z.number().optional(),
   summoner1Id: z.number().optional(),
   summoner2Id: z.number().optional(),
+  // Arena (gameMode CHERRY, map 30), read by Champion Intel's global builds (docs/GLOBAL_BUILDS.md):
+  // the augments chosen (0 for an empty slot), the duo or trio the seat played in and where it
+  // placed. Tolerant like the extras above: an unexpected value is absent, never a failed parse.
+  playerAugment1: extraNumber,
+  playerAugment2: extraNumber,
+  playerAugment3: extraNumber,
+  playerAugment4: extraNumber,
+  playerAugment5: extraNumber,
+  playerAugment6: extraNumber,
+  playerSubteamId: extraNumber,
+  subteamPlacement: extraNumber,
+  placement: extraNumber,
   perks: z
     .object({
       /** The three stat shards (Riot's PerkStatsDto); tolerant, so a page without them still reads. */
@@ -106,6 +118,9 @@ export const matchSchema = z.object({
     gameDuration: z.number(),
     gameVersion: z.string().min(1),
     queueId: z.number(),
+    /** The map (11 Summoner's Rift, 12 Howling Abyss, 30 Arena's) and mode ("CLASSIC", "CHERRY", "KIWI"): how Champion Intel's global builds classify a match by its own record (domain/global-builds categoryOf). Tolerant: absent when unexpected. */
+    mapId: extraNumber,
+    gameMode: z.string().optional().catch(undefined),
     endOfGameResult: z.string().optional(),
     teams: z
       .array(
@@ -195,6 +210,14 @@ export const matchTimelineSchema = z.object({
       .default([]),
   }),
 });
+
+/**
+ * One page of a ranked ladder (LEAGUE-EXP-V4 entries/{queue}/{tier}/{division}?page=N): only each
+ * entry's PUUID is read, and it is used in memory only (Champion Intel's global builds' sampling
+ * frame, docs/GLOBAL_BUILDS.md); an empty page is past the ladder's last one.
+ */
+export const ladderEntriesSchema = z.array(z.object({ puuid: z.string().min(1) }));
+export type LadderEntry = z.infer<typeof ladderEntriesSchema>[number];
 
 export type RiotMatchTimeline = z.infer<typeof matchTimelineSchema>;
 export type RiotMatch = z.infer<typeof matchSchema>;

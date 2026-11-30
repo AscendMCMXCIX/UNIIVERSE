@@ -325,6 +325,12 @@ export function augmentRarity(raw: unknown): AugmentRarity | null {
 /** The ladder tiers, Iron to Challenger: the sampling frame (LEAGUE-EXP-V4 entries). */
 export const LADDER_TIERS = ["IRON", "BRONZE", "SILVER", "GOLD", "PLATINUM", "EMERALD", "DIAMOND", "MASTER", "GRANDMASTER", "CHALLENGER"] as const;
 export type LadderTier = (typeof LADDER_TIERS)[number];
+/** A tier's divisions; Master, Grandmaster and Challenger have one, I. */
+export const LADDER_DIVISIONS = ["I", "II", "III", "IV"] as const;
+export type LadderDivision = (typeof LADDER_DIVISIONS)[number];
+export const APEX_TIERS: readonly LadderTier[] = ["MASTER", "GRANDMASTER", "CHALLENGER"];
+/** Every stratum of a platform's ladder: Iron IV … Diamond I, then Master, Grandmaster and Challenger (31). */
+export const LADDER_STRATA: ReadonlyArray<{ tier: LadderTier; division: LadderDivision }> = LADDER_TIERS.flatMap((tier) => (APEX_TIERS.includes(tier) ? [{ tier, division: "I" as const }] : (["IV", "III", "II", "I"] as const).map((division) => ({ tier, division }))));
 /** The live platforms sampled: every supported one but ph2 and th2, which Riot merged into sg2. */
 export const GLOBAL_PLATFORMS: readonly string[] = RIOT_PLATFORMS.map((p) => p.id).filter((id) => id !== "ph2" && id !== "th2");
 

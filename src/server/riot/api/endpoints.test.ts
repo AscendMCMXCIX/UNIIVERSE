@@ -1,6 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
+import { RiotApiClient, RiotNotRegisteredError } from "./client";
+import { RateLimiter } from "./rate-limiter";
+import { GLOBAL_BUILDS_REGISTERED } from "@/server/global-builds/switch";
 
 /*
   The Riot API requests UNIIVERSE makes are the ones its registration with Riot describes
@@ -22,6 +25,15 @@ const REGISTERED: Record<string, string> = {
   "/lol/status/v4/platform-data": "lol-status-v4: the key check",
 };
 
+/**
+ * Requests the client holds but refuses to make until Riot's registration describes them and the
+ * owner's enabling pull request turns their switch on: then they move to REGISTERED, to the
+ * compliance page's "Endpoints used" and to the registration's description.
+ */
+const PENDING: Record<string, string> = {
+  "/lol/league-exp/v4/entries/RANKED_SOLO_5x5/{}/{}": "league-exp-v4: a page of a Ranked Solo/Duo ladder, the sampling frame of Champion Intel's global builds (docs/GLOBAL_BUILDS.md; refused while GLOBAL_BUILDS_REGISTERED is false)",
+};
+
 const ROOT = path.resolve(__dirname, "../../../..");
 const CLIENT = path.join(ROOT, "src/server/riot/api/client.ts");
 
@@ -41,9 +53,18 @@ function sources(dir: string): string[] {
 }
 
 describe("Riot API endpoints", () => {
-  it("the client requests exactly the registered paths", () => {
+  it("the client requests exactly the registered paths, and those pending registration", () => {
     const used = [...new Set(riotPaths(readFileSync(CLIENT, "utf8")))].sort();
-    expect(used).toEqual(Object.keys(REGISTERED).sort());
+    expect(used).toEqual([...Object.keys(REGISTERED), ...Object.keys(PENDING)].sort());
+  });
+
+  it("refuses a request pending registration while its switch is off, before sending or counting it", async () => {
+    expect(GLOBAL_BUILDS_REGISTERED).toBe(false);
+    const fetchImpl = vi.fn(async () => new Response("[]", { status: 200 }));
+    const client = new RiotApiClient({ apiKey: "RGAPI-00000000-0000-0000-0000-000000000000", fetchImpl: fetchImpl as unknown as typeof fetch, limiter: new RateLimiter([{ requests: 100, seconds: 1 }]) });
+    await expect(client.ladderEntries("euw1", "GOLD", "II", 1)).rejects.toBeInstanceOf(RiotNotRegisteredError);
+    expect(fetchImpl).not.toHaveBeenCalled();
+    expect(client.requestCount).toBe(0);
   });
 
   it("every Riot API request goes through the client", () => {
@@ -59,5 +80,7 @@ describe("Riot API endpoints", () => {
     const named = [...new Set([...line.matchAll(/`([a-z-]+-v\d+)`/g)].flatMap((m) => (m[1] ? [m[1]] : [])))].sort();
     const apis = [...new Set(Object.values(REGISTERED).map((use) => use.split(":")[0] ?? use))].sort();
     expect(named).toEqual(apis);
+    // A pending request is not claimed as used.
+    for (const use of Object.values(PENDING)) expect(named).not.toContain(use.split(":")[0]);
   });
 });
