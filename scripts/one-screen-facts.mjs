@@ -15,10 +15,12 @@
 
   Room to spare under the sections (Release 19) follows the posture since 28 Nov 2026: in the flow,
   every section at least 12px above the page's own bottom padding (a warning under it); in the
-  one-screen workspace (docs/RESPONSIVE.md, "One-screen desktop pages"), where a card reaches the
-  frame's foot by design (the profile's pools), the workspace's rule: the page does not scroll, every
-  section ends above that padding and nothing in it scrolls, and each paged list ends at least 12px
-  above its footer (All Champions' margin).
+  one-screen workspace (docs/RESPONSIVE.md, "One-screen desktop pages") the workspace's rule: the
+  page does not scroll, every section ends above that padding and nothing in it scrolls, and each
+  paged card keeps 12px to spare (since 30 Nov 2026, fit, don't fill: the card's foot at least 12px
+  above the window's limit, or, its footer pinned to its foot in an equal-height layout, its rows
+  12px above that footer). And no card or panel holds an empty band over 3rem (readHoles: a warning
+  for now, docs/LIVE_VALIDATION.md).
 
   Read in the page only: positions in px, counts, true or false and the Show all's own words with
   their counts ("Show all 9 · 6 more"). No name, no address and no id leaves it: a broken word is
@@ -137,7 +139,8 @@ export function readOneScreen(input) {
   const content = document.getElementById("content");
   const pad = content ? Math.round(parseFloat(getComputedStyle(content).paddingBottom) || 0) : 0;
   // The one-screen workspace (the page carries data-workspace): what in #content scrolls (a window over the page aside), and
-  // each drawn footer of a paged list ([data-ws-foot]) less the lowest drawn row before it in its card, in px.
+  // each drawn paged card's room to spare, in px: its foot above the window's limit (innerHeight less #content's padding), or,
+  // its footer pinned to its foot (data-ws-pinned: an equal-height layout), that footer less the lowest drawn row before it.
   const workspace = !!document.querySelector("[data-workspace]");
   const scrolls = (el) => {
     const s = getComputedStyle(el);
@@ -149,7 +152,9 @@ export function readOneScreen(input) {
     .map((foot) => {
       const card = foot.closest("[data-ws-card]") ?? foot.parentElement;
       const rows = card ? [...card.querySelectorAll("[data-ws-row]")].filter((r) => shown(r) && r.compareDocumentPosition(foot) & Node.DOCUMENT_POSITION_FOLLOWING) : [];
-      return rows.length ? round(foot.getBoundingClientRect().top - Math.max(...rows.map((r) => r.getBoundingClientRect().bottom))) : null;
+      if (!rows.length) return null;
+      if (foot.hasAttribute("data-ws-pinned") || foot.closest("[data-ws-frame]")) return round(foot.getBoundingClientRect().top - Math.max(...rows.map((r) => r.getBoundingClientRect().bottom)));
+      return round(innerHeight - pad - card.getBoundingClientRect().bottom);
     })
     .filter((m) => m !== null);
   return { window: innerHeight, width: innerWidth, height: document.documentElement.scrollHeight, pad, boxes, folds, words, ...(fills ? { spare } : {}), workspace, scrollers, margins };
@@ -304,6 +309,18 @@ export function readHoles(input = {}) {
   return out;
 }
 
+/** The input readHoles takes on every page the check reads: the hole's least height and the data-ws-fill reasons. */
+export const holesInput = () => ({ holeRem: HOLE_REM, reasons: Object.keys(FILL_REASONS), margin: WORKSPACE_MARGIN });
+
+/**
+ * Fit, don't fill (30 Nov 2026), as the Production check reports it: no card, panel or workspace window holds an empty band
+ * over 3rem (readHoles). A warning for now, not a failure: real rosters and names vary, and the check's first deploys with it
+ * show what production draws (docs/LIVE_VALIDATION.md). The detail is readHoles' own: test ids, classes and px only.
+ */
+export function holeVerdicts({ kind, holes }) {
+  return [{ name: `${kind}: fit, don't fill: no card, panel or window holds an empty band over ${HOLE_REM}rem`, status: holes.length ? "WARN" : "PASS", detail: holes.length ? { holes: holes.slice(0, 8) } : { holes: 0 } }];
+}
+
 /** The input readOneScreen takes for a page. */
 export const oneScreenInput = (page) => ({ sections: ONE_SCREEN_SECTIONS[page], overviews: OVERVIEWS[page], whole: WHOLE[page], fills: FILLS[page] });
 
@@ -344,10 +361,10 @@ export function oneScreenVerdicts({ page, size, read }) {
     fact(`${label}: ${f.shown === f.total ? "every row shown, no Show all" : "the rows not shown are behind a Show all that says how many"}`, ok, { rows: f.total, shown: f.shown, button: f.button, says: f.words ? [all, more] : null });
   }
   // The room under the sections (Release 19): a reading with the page's padding (the check's reader always has it). In the
-  // one-screen workspace a card reaches the frame's foot by design (the profile's pools fill their column), so the room is the
-  // workspace's rule instead (fits() in e2e/workspace.ts): the page does not scroll, every section ends above the page's own
-  // bottom padding, nothing in it scrolls (each a failure), and each paged list ends at least 12px above its footer (under it a
-  // warning, as All Champions' margin; past it a failure). In the flow it is as before.
+  // one-screen workspace it is the workspace's rule (fits() in e2e/workspace.ts): the page does not scroll, every section ends
+  // above the page's own bottom padding, nothing in it scrolls (each a failure), and each paged card keeps at least 12px to
+  // spare (above the window's limit, or its rows above a footer pinned to its foot: under it a warning, as All Champions'
+  // margin; past it a failure). In the flow it is as before.
   if (read.workspace && typeof read.pad === "number" && drawn.length) {
     const limit = read.window - read.pad + 0.5;
     const room = Math.min(...drawn.map((b) => read.window - read.pad - b.bottom));
@@ -355,8 +372,9 @@ export function oneScreenVerdicts({ page, size, read }) {
     const margins = read.margins ?? [];
     if (margins.length) {
       const least = Math.min(...margins);
-      out.push({ name: `${size}: room to spare in the workspace: each paged list ends at least ${WORKSPACE_MARGIN}px above its footer`, status: least >= WORKSPACE_MARGIN ? "PASS" : least >= 0 ? "WARN" : "FAIL", detail: { margins, min: WORKSPACE_MARGIN } });
+      out.push({ name: `${size}: room to spare in the workspace: each paged card ends at least ${WORKSPACE_MARGIN}px above the window's limit (or its rows above a footer pinned to its foot)`, status: least >= WORKSPACE_MARGIN ? "PASS" : least >= 0 ? "WARN" : "FAIL", detail: { margins, min: WORKSPACE_MARGIN } });
     }
+    if (read.holes) out.push(...holeVerdicts({ kind: size, holes: read.holes }));
   } else if (typeof read.pad === "number" && drawn.length) {
     const room = Math.min(...drawn.map((b) => read.window - read.pad - b.bottom));
     out.push({ name: `${size}: room to spare: every section ends at least ${ROOM_MIN}px above the page's own bottom padding`, status: room >= ROOM_MIN ? "PASS" : "WARN", detail: { room, min: ROOM_MIN, pad: read.pad } });
