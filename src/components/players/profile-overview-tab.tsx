@@ -117,11 +117,11 @@ async function ProfileOverviewTabBody({ db, header, session, basePath, search }:
   // figures in that role over the page's games; the owner and admins edit them in place.
   const pools = (
     // The section's border turns to the accent while its pools are being edited.
-    // In the one-screen workspace (docs/RESPONSIVE.md, "Profile Overview") the card reaches the window's foot, the open pool's
-    // pages and their footer at its end (the footer is the card's last line: no padding under it).
-    <section aria-labelledby="champion-pools" className="space-y-3 rounded-card border border-border bg-surface p-3 panel-depth transition-colors duration-150 has-[[data-editing]]:border-accent/50 sm:p-4 ws:flex ws:min-h-0 ws:flex-1 ws:flex-col ws:pt-3! ws:pb-0!" data-testid="champion-pools" data-ws-card="">
+    // In the one-screen workspace (docs/RESPONSIVE.md, "Profile Overview") the card is as tall as the open pool's page, its
+    // footer right under the rows (the footer is the card's last line: no padding under it).
+    <section aria-labelledby="champion-pools" className="space-y-3 rounded-card border border-border bg-surface p-3 panel-depth transition-colors duration-150 has-[[data-editing]]:border-accent/50 sm:p-4 ws:flex ws:flex-col ws:pt-3! ws:pb-0!" data-testid="champion-pools" data-ws-card="">
       {player.primaryRole ? (
-        <div data-testid={editable ? "pool-editor" : "pool-cards"} className="ws:flex ws:min-h-0 ws:flex-1 ws:flex-col">
+        <div data-testid={editable ? "pool-editor" : "pool-cards"} className="ws:flex ws:flex-col">
           <ProfilePools
             editor={{
               playerId: player.id,

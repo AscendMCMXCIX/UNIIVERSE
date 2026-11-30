@@ -258,7 +258,8 @@ test("All Champions' short form and workspace window in Safari's engine: Sion vs
     .toEqual({ fits: true, cards: true, subgrid: true, foot: 12 });
   await fitsWidth(short.p, "the short form at 1366 × 657");
   await short.context.close();
-  // The workspace window: a fixed height (the screen less 1rem above and below), nothing scrolling inside it.
+  // The workspace window: as tall as its content (fit, don't fill: 30 Nov 2026), at most the screen less 1rem above and below,
+  // nothing scrolling inside it, and drawn whole: Safari 26 draws a zero-basis flex child of a content-sized window empty.
   const windowed = await at(1280, 800, "expanded");
   const win = windowed.p.locator("dialog[open][data-testid=champion-preview][data-size=workspace]");
   await expect(win).toBeVisible();
@@ -266,7 +267,7 @@ test("All Champions' short form and workspace window in Safari's engine: Sion vs
   await expect
     .poll(() =>
       win.evaluate((d) => ({
-        height: Math.abs(d.getBoundingClientRect().height - (innerHeight - 2 * parseFloat(getComputedStyle(document.documentElement).fontSize))) <= 1,
+        height: d.getBoundingClientRect().height <= innerHeight - 2 * parseFloat(getComputedStyle(document.documentElement).fontSize) + 1 && d.getBoundingClientRect().height > 200 && (d.querySelector("[data-testid=champion-preview-pairing]")?.getBoundingClientRect().bottom ?? Infinity) <= d.getBoundingClientRect().bottom + 0.5,
         scrollers: [d, ...d.querySelectorAll("*")].filter((el) => /(auto|scroll)/.test(getComputedStyle(el).overflowY) && el.scrollHeight > el.clientHeight + 1).length,
         fits: document.documentElement.scrollHeight <= innerHeight,
       })),

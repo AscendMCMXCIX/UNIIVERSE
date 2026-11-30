@@ -643,7 +643,7 @@ function WorkspaceMatchups({ isOwn, me, role, vs, champ, data, onVs, onMatch, ti
       ref={regionRef}
       aria-labelledby={`${titleId}-opponents`}
       // The short form (docs/RESPONSIVE.md): 8px either side of the rule, in grid and detail mode alike (opening an opponent moves nothing above it).
-      className="@container/opp flex flex-col gap-2.5 ws:-mx-5 ws:mt-3 ws:flex-1 ws:gap-0 ws:border-t ws:border-border/70 ws:px-5 ws:pt-3 ws-short:mt-2 ws-short:pt-2"
+      className="@container/opp flex flex-col gap-2.5 ws:-mx-5 ws:mt-3 ws:flex-auto ws:gap-0 ws:border-t ws:border-border/70 ws:px-5 ws:pt-3 ws-short:mt-2 ws-short:pt-2"
       data-testid="champion-preview-opponents"
       data-state={state}
     >
@@ -656,7 +656,7 @@ function WorkspaceMatchups({ isOwn, me, role, vs, champ, data, onVs, onMatch, ti
       ) : null}
       {body}
       {open && preview && role ? null : (
-        <div ref={footRef} className="mt-auto hidden min-h-11 items-center gap-3 border-t border-border/70 ws:flex" data-ws-foot="" data-testid="champion-preview-opponents-foot">
+        <div ref={footRef} className="mt-auto hidden min-h-11 items-center gap-3 border-t border-border/70 ws:flex" data-ws-foot="" data-ws-pinned="" data-testid="champion-preview-opponents-foot">
           {preview && role ? (
             coverage ? (
               <p className="min-w-0 flex-[0_1_auto] text-xs text-fg-subtle" data-testid="champion-preview-foot">
@@ -1018,7 +1018,7 @@ function WorkspacePairing({ id, me, them, o, role, isOwn, data, onMatch, onBack,
           <p className="text-sm text-fg-muted">These games could not be read yet.</p>
         )}
       </section>
-      <div ref={footRef} className="mt-auto hidden min-h-11 items-center gap-3 border-t border-border/70 ws:flex" data-ws-foot="" data-testid="champion-preview-opponents-foot">
+      <div ref={footRef} className="mt-auto hidden min-h-11 items-center gap-3 border-t border-border/70 ws:flex" data-ws-foot="" data-ws-pinned="" data-testid="champion-preview-opponents-foot">
         {/* Matchup Intel is Compare with a lane (docs/MATCHUP_INTEL.md): the two champions and this position as its lane. */}
         <Link href={intelHref({ id: me.id, haste: 0 }, { id: them.id, haste: 0 }, { lane: role })} prefetch={false} className="inline-flex min-h-9 min-w-0 flex-[0_1_auto] items-center gap-1.5 text-sm font-medium text-accent hover:underline" data-testid="champion-preview-lookup">
           <ScanSearch className="h-4 w-4 shrink-0" aria-hidden />

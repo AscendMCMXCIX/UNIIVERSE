@@ -504,8 +504,8 @@ export function LookupView({
           className={cn(
             "transition-opacity",
             pending && "opacity-60",
-            // In the board the band is its section, not a card of its own (no box inside the board's box), and fills what the headers leave.
-            inBoard ? cn("flex min-h-0 flex-1 flex-col [&>section]:rounded-none [&>section]:border-0 [&>section]:bg-none [&>section]:shadow-none", wsHideUnless(wsSection, "matchup")) : wsHideUnless(wsSection, "matchup"),
+            // In the board the band is its section, not a card of its own (no box inside the board's box), as tall as its blocks.
+            inBoard ? cn("flex flex-col [&>section]:rounded-none [&>section]:border-0 [&>section]:bg-none [&>section]:shadow-none", wsHideUnless(wsSection, "matchup")) : wsHideUnless(wsSection, "matchup"),
           )}
           aria-busy={pending || undefined}
           data-testid="matchup-slot"
@@ -555,14 +555,14 @@ export function LookupView({
         <div
           ref={boardRef}
           // With Matchup Intel's lane, each ability row's rank-1 cell is tinted: the ranks of a lane's first levels.
-          className={cn("@container/board panel-depth relative overflow-hidden rounded-panel border border-border bg-surface ws:flex ws:flex-1 ws:flex-col", laneShown && "[&_[data-rank='1']]:rounded-sm [&_[data-rank='1']]:bg-surface-2 [&_[data-rank='1']]:px-0.5")}
+          className={cn("@container/board panel-depth relative overflow-hidden rounded-panel border border-border bg-surface ws:flex ws:flex-col", laneShown && "[&_[data-rank='1']]:rounded-sm [&_[data-rank='1']]:bg-surface-2 [&_[data-rank='1']]:px-0.5")}
           data-testid="lookup-board"
           data-layout={both ? "compare" : "single"}
           data-lane={laneShown ?? undefined}
           data-ws-card={marks.workspace ? "" : undefined}
           {...rowsPaged.regionProps}
         >
-          <div className={both ? "grid grid-cols-1 @min-[22rem]/board:grid-cols-[2.25rem_minmax(0,1fr)_minmax(0,1fr)] @min-[22rem]/board:grid-rows-[repeat(22,auto)]" : "ws:flex ws:flex-1 ws:flex-col"}>
+          <div className={both ? "grid grid-cols-1 @min-[22rem]/board:grid-cols-[2.25rem_minmax(0,1fr)_minmax(0,1fr)] @min-[22rem]/board:grid-rows-[repeat(22,auto)]" : "ws:flex ws:flex-col"}>
             {both ? <KeyColumn builds={!!(one.builds || two.builds)} section={wsSection} shown={shownSlots} detailOpen={detailOpen} footRef={abilitiesFootRef} /> : null}
             {/* Compare: the section switch is the board's, across both columns (row 3); one champion's is under its header. */}
             {both ? bar("relative z-10 col-span-full bg-surface @min-[22rem]/board:row-start-3") : null}

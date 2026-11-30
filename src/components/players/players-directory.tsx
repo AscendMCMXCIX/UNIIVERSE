@@ -176,7 +176,7 @@ export function PlayersDirectory({ entries, championsById, archived = null, myPr
       {/* One panel of rows (docs/MOBILE.md: lists are rows in one panel), filled row by row. Hairlines
           divide the rows and the columns; the list runs a pixel past the panel's right and bottom
           edges, which clip it, so the last column and the last row draw no line of their own. */}
-      <div ref={cardRef} className={cn(DIRECTORY_PANEL, "ws:flex ws:min-h-0 ws:flex-1 ws:flex-col")} data-testid="players-directory" data-ws-card="" {...list.regionProps}>
+      <div ref={cardRef} className={cn(DIRECTORY_PANEL, "ws:flex ws:flex-col")} data-testid="players-directory" data-ws-card="" {...list.regionProps}>
         {shown.length ? (
           <ol ref={listRef} className={DIRECTORY_GRID} aria-label="Players" onKeyDown={list.onListKeyDown} {...list.listProps}>
             {list.shown.map((e, i) => (

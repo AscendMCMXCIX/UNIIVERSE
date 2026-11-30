@@ -65,7 +65,7 @@ interface OneScreenRow extends FitsOptions {
   to one screen at the eight and the floor, Players' roster paged to the room, with the shared Peek
   fitted to its panel (docs/RESPONSIVE.md, "One-screen desktop pages", the pages' notes).
 */
-/** Lane D's pages (28 Nov 2026): the Peek's rows measure with the defaults (its pool's card ends at its panel's foot, [data-ws-frame]); a test cap that pages a list; a press as a state. */
+/** Lane D's pages (28 Nov 2026): the Peek's rows measure with the defaults (its pool's card, as tall as its page since 30 Nov 2026, paged to its panel's frame, [data-ws-frame]); a test cap that pages a list; a press as a state. */
 const PEEK_ROWS = {};
 const CAP_2 = { "uniiverse-test-rows-per-page": "2" };
 const click = (testId: string, nth = 0) => async (page: Page) => {

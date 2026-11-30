@@ -8,7 +8,7 @@ import { MatchExpansion, holdInPlace, revealIfAbove, revealOpened, type GameNav 
 import { isPhone, usePhone } from "@/components/ui/use-phone";
 import { isTyping, modalOpen } from "@/components/ui/posture";
 import { cn } from "@/lib/cn";
-import { useRowBudget } from "@/components/ui/fit-rows";
+import { bandsAbove, useRowBudget } from "@/components/ui/fit-rows";
 import { Pager } from "@/components/ui/pager";
 import { rangeText, rangeWords } from "@/components/ui/paged-list";
 import { useWorkspaceMarks, wsTierClass, type WorkspaceMarks } from "@/components/ui/workspace";
@@ -117,7 +117,7 @@ export function TogetherWorkspace({ paging, total, listKey, ids, className, chil
   const cardRef = React.useRef<HTMLDivElement>(null);
   const listRef = React.useRef<HTMLOListElement>(null);
   const endRef = React.useRef<HTMLDivElement>(null);
-  const budget = useRowBudget(listRef, { footRef: endRef, cardRef, probeRem: CARD_PROBE_REM, mode: "cumulative", active: marks.paged && total > 0, observe: () => [cardRef.current], key: [total, listKey], cap: paging.cap });
+  const budget = useRowBudget(listRef, { footRef: endRef, cardRef, probeRem: CARD_PROBE_REM, mode: "cumulative", active: marks.paged && total > 0, observe: () => bandsAbove(cardRef.current), key: [total, listKey], cap: paging.cap });
   const perPage = marks.paged && budget !== null ? Math.min(LIST_PER_MAX, budget) : null;
   // Busy while the reader acts, a Back or a Forward on its way included (the address compared but for the keys the list writes itself: its page size, its page, the game open and Show more's count).
   const readerBusy = useReaderBusy(["per", "page", "match", "limit"], paging);
@@ -481,12 +481,12 @@ export function TogetherList({ entries, total, offset = 0, championsById, classN
   return (
     <MatchDetailCacheContext.Provider value={cache}>
       <TogetherOpenContext.Provider value={value}>
-        {/* The list: in the workspace the frame's remainder, its complete cards a page (the region), its foot the window's. */}
-        <div ref={ws?.cardRef} className="relative min-w-0 ws:flex ws:flex-1 ws:flex-col" data-ws-card="" data-testid="together-region" {...(ws && ws.perPage !== null ? { "data-ws-region": "together", "data-per": paged && ws.perPage === ws.paging.per ? ws.paging.per! : undefined, "data-page": ws.paging.page, "data-pages": paged ? ws.paging.pages : undefined, "data-total": total } : {})}>
+        {/* The list: in the workspace its complete cards a page (the region), as many as fit above the window's foot; as tall as they are. */}
+        <div ref={ws?.cardRef} className="relative min-w-0 ws:flex ws:flex-col" data-ws-card="" data-testid="together-region" {...(ws && ws.perPage !== null ? { "data-ws-region": "together", "data-per": paged && ws.perPage === ws.paging.per ? ws.paging.per! : undefined, "data-page": ws.paging.page, "data-pages": paged ? ws.paging.pages : undefined, "data-total": total } : {})}>
           <ol ref={ws?.listRef} className={className} data-testid="together-list" aria-describedby={paged && ws && ws.paging.pages > 1 ? "together-pager-range" : undefined}>
             {children}
           </ol>
-          <div ref={ws?.endRef} aria-hidden className="mt-auto" />
+          <div ref={ws?.endRef} aria-hidden />
         </div>
         <span className="sr-only" aria-live="polite" data-testid="together-said">
           {said}

@@ -320,7 +320,7 @@ export function MatchupNotesAdmin({ data, view: initialView = null, cap = null }
             ))}
           </ul>
         )}
-        {/* The workspace's list: one view's rows, a page at a time, in a card that fills the window; the counts at its foot. */}
+        {/* The workspace's list: one view's rows, a page at a time, in a card as tall as its page; the counts in its footer. */}
         <WorkspaceCard ref={cardRef} {...regionProps} className="hidden" testId="matchup-notes-card">
           {paged ? (
             <>

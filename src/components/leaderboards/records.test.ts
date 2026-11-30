@@ -143,7 +143,8 @@ describe("the season records", () => {
 
   it("are seven cells of one panel, in the model's order, under one title: a plain panel, Recent form leads the page", () => {
     expect(Object.keys(rows)).toEqual(["kills", "assists", "damage-per-minute", "cs-per-minute", "vision-per-minute", "kda", "win-streak"]);
-    expect(html).toMatch(/<div class="[^"]*panel-depth[^"]*" data-testid="records-book">/);
+    // Taller than its cells on purpose beside the multikills (data-ws-fill: equal-row, the boards of one grid row).
+    expect(html).toMatch(/<div class="[^"]*panel-depth[^"]*" data-testid="records-book" data-ws-fill="equal-row">/);
     expect(html).not.toContain("surface-lead");
     // data-ws-after: the achievements' row under the rankings, which the one-screen workspace's paged rankings measure to (paged-ranking.tsx).
     expect(html).toContain('<section id="season-records" aria-labelledby="season-records-title" class="flex min-w-0 flex-col" data-testid="records" data-ws-after="">');

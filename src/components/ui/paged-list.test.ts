@@ -228,7 +228,9 @@ describe("usePagedRows as the server draws it", () => {
     // Described by the range (the section may be the workspace: the CSS decides the first paint).
     expect(out).toContain('<ul aria-describedby="roster-range">');
     expect(out).toContain('id="roster-range"');
-    expect(out).toMatch(/<div class="mt-auto hidden min-h-11[^"]*ws:flex" data-ws-foot="" data-testid="roster-foot"><span>legend<\/span><nav aria-label="Player pages"/);
+    // The footer follows the rows (no mt-auto: fit, don't fill, 30 Nov 2026), unpinned.
+    expect(out).toMatch(/<div class="hidden min-h-11[^"]*ws:flex" data-ws-foot="" data-testid="roster-foot"><span>legend<\/span><nav aria-label="Player pages"/);
+    expect(out).not.toContain("data-ws-pinned");
     expect(out).toContain(">4 players</span>");
     expect(seen!.pagerProps).toMatchObject({ layout: "inline", testId: "roster-pager", prevTestId: "roster-prev", nextTestId: "roster-next", page: 1, pages: 1 });
   });

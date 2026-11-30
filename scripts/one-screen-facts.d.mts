@@ -30,8 +30,10 @@ export interface OneScreenRead {
   workspace?: boolean;
   /** How many elements in #content scroll (a window over the page aside). */
   scrollers?: number;
-  /** Each drawn paged list's footer less the lowest drawn row before it in its card, in px. */
+  /** Each drawn paged card's room to spare, in px: its foot above the window's limit, or, its footer pinned to its foot, that footer less its lowest row. */
   margins?: number[];
+  /** readHoles' reading, where the check took it (fit, don't fill: a warning for now). */
+  holes?: string[];
 }
 export interface OneScreenSpare {
   board: string;
@@ -75,3 +77,21 @@ export interface WorkspaceRegion {
 }
 /** A workspace page's paged lists: each settled (drawn with its page size), and the settled ones' pages holding every row. */
 export function workspaceRegionVerdicts(input: { kind: string; name: string; regions: WorkspaceRegion[] }): Verdict[];
+/** The reasons a container may be taller than its content (data-ws-fill="<reason>"), each with its sentence. */
+export const FILL_REASONS: Record<"equal-row" | "centred" | "canvas" | "docked-panel" | "panes", string>;
+/** The empty band a card may hold before it is a hole, in rem. */
+export const HOLE_REM: number;
+export interface HolesInput {
+  /** The least band reported, in rem (HOLE_REM). */
+  holeRem?: number;
+  /** The data-ws-fill reasons that exempt an element (the keys of FILL_REASONS). */
+  reasons?: string[];
+  /** The margin a paged list's page before its last may leave under its rows besides a row and the guard, in px. */
+  margin?: number;
+}
+/** Each drawn card's, panel's and workspace window's largest empty band over holeRem ("div[test-id].a.b.c: 312px trailing"), and each unknown data-ws-fill reason. */
+export function readHoles(input?: HolesInput): string[];
+/** readHoles' input for the check's pages: HOLE_REM, the FILL_REASONS keys and the margin. */
+export function holesInput(): Required<HolesInput>;
+/** No card, panel or window holds an empty band over 3rem: PASS, or WARN with readHoles' findings (test ids, classes and px). */
+export function holeVerdicts(input: { kind: string; holes: string[] }): Verdict[];

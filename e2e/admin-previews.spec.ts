@@ -44,6 +44,12 @@ test("the device is drawn whole in the room beside the controls, scaled by the r
       expect(Math.abs(c.device.width - (c.w * c.said) / 100), `${at}: drawn at the scale the size line says`).toBeLessThanOrEqual(c.w / 100 + 2);
       // The page does not scroll.
       expect(await page.evaluate(() => document.documentElement.scrollHeight - innerHeight), `${at}: the page is the window`).toBeLessThanOrEqual(0);
+      // The canvas takes the window's room on purpose (data-ws-fill: canvas, the one card that does since 30 Nov 2026's fit,
+      // don't fill): its studio reaches the window's foot less the page's padding, so a card sized to its content (the device
+      // shrunk to a corner, 31% at 1440 × 900) fails here.
+      const studio = await page.evaluate(() => ({ bottom: document.querySelector("[data-testid=preview-studio]")!.getBoundingClientRect().bottom, limit: innerHeight - parseFloat(getComputedStyle(document.getElementById("content")!).paddingBottom), fill: document.querySelector("[data-testid=preview-studio]")!.getAttribute("data-ws-fill") }));
+      expect(studio.fill, `${at}: the studio is the canvas`).toBe("canvas");
+      expect(Math.abs(studio.bottom - studio.limit), `${at}: the studio reaches the window's foot`).toBeLessThanOrEqual(1);
     }
   }
   // Rotated: the tablet held sideways, still whole.

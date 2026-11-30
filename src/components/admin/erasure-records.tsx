@@ -181,7 +181,7 @@ export function ErasureRecords({ records, viewerIsOwner = false, notes }: { reco
 
   const parts: Record<"records" | "actions" | "owner" | "notes", React.ReactNode> = {
     records: records.length ? (
-      // Last in the workspace, filling the room to the frame's foot (its order class only until the markup is in that order).
+      // Last in the workspace, as tall as its page of records (its order class only until the markup is in that order).
       <WorkspaceCard bare ref={cardRef} className={cn("rounded-card border border-border", !drawn && "ws:order-last")} {...regionProps}>
         <ul ref={listRef} className="divide-y divide-border" {...listProps} onKeyDown={onListKeyDown}>
           {shown.map((r) => (
@@ -253,7 +253,7 @@ export function ErasureRecords({ records, viewerIsOwner = false, notes }: { reco
 
   return (
     // In the workspace a flex column: the notes and the actions first, the records' card last, filling the room to the frame's foot.
-    <div className="space-y-3 ws:flex ws:flex-1 ws:flex-col ws:gap-3 ws:space-y-0" data-testid="erasure-records">
+    <div className="space-y-3 ws:flex ws:flex-col ws:gap-3 ws:space-y-0" data-testid="erasure-records">
       {/* First, so in the flow the part last drawn stays the last child (no trailing margin after a closed dialog). */}
       <ReapplyDialog
         key={opened}

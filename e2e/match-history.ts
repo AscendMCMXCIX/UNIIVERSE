@@ -107,7 +107,15 @@ export async function openMatchWindow(page: Page): Promise<Locator> {
   return win;
 }
 
-/** Closes a game opened under its card (the card toggles it); on a phone, its whole-screen window. */
+/**
+ * Closes a game opened under its card (the card toggles it); on a phone, its whole-screen window.
+ * For its first seconds an open game still brings itself into view as its parts arrive (InlineMatch's
+ * smooth scroll), and Playwright takes the click's point before it presses: a scroll in between carries
+ * the press a few pixels down the card. On a tablet the folded card's header wraps, and the LP's 44px
+ * touch target (on the second line, 19px from the card's top) then takes the press, which keeps its
+ * tap and opens the LP's note, as it does for a finger there. So it clicks again until the card says it
+ * is closed (never once it is: a second click would open it again), and the game must still end closed.
+ */
 export async function closeGame(card: Locator) {
   if (await opensInWindow(card.page())) {
     const win = card.page().getByTestId("match-detail");
@@ -115,8 +123,11 @@ export async function closeGame(card: Locator) {
     await expect(win).toHaveCount(0);
     return;
   }
-  await card.click({ position: { x: 24, y: 16 } });
-  await expect(card.getByTestId("match-row")).toHaveAttribute("aria-expanded", "false");
+  const row = card.getByTestId("match-row");
+  await expect(async () => {
+    if ((await row.getAttribute("aria-expanded")) !== "false") await card.click({ position: { x: 24, y: 16 }, timeout: 2_000 });
+    await expect(row).toHaveAttribute("aria-expanded", "false", { timeout: 2_000 });
+  }).toPass({ timeout: 15_000 });
   await expect(expandedOf(card)).toHaveCount(0);
 }
 

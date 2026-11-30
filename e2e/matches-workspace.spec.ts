@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "./test";
-import { FLOOR, cfg, demoPlayerId, expectEveryRecord, fits, flowUnchanged, openAt, region, resizeTo, settled, walkPages, withWideText, type Side, type Size } from "./workspace";
+import { FLOOR, cfg, demoPlayerId, expectEveryRecord, fits, flowUnchanged, openAt, region, resizeTo, settled, walkBack, walkPages, withWideText, type Side, type Size } from "./workspace";
 import { cardOf } from "./match-history";
 import { CLEARANCE } from "./modal-corner";
 
@@ -27,41 +27,62 @@ async function cards(page: Page, row = "[data-testid=match-item]") {
   return page.evaluate((sel) => [...document.querySelectorAll<HTMLElement>(sel)].filter((el) => el.getBoundingClientRect().height > 0).map((el) => Number(el.getAttribute("aria-posinset"))), row);
 }
 
-/** The open game window: its box against the screen, and the view's bottom against its room (nothing past the window's foot, nothing scrolling). */
+/**
+ * The open game window: its box against the screen, the view's bottom against the window's inner foot (its bottom less its border
+ * and the padding of the view's room: nothing past the window's foot, its overflow being visible), nothing scrolling, and its
+ * height against its game read with the window's hold let go (useGrowOnly's min-height): `under`, the room under the view in the
+ * window at its natural height, so a window stretched past its game shows whether or not it carries a hold; `natural`, that
+ * height, against the window's drawn `height`.
+ */
 async function gameWindow(page: Page) {
   return page.evaluate(() => {
     const d = document.querySelector<HTMLElement>("dialog[open][data-testid=match-detail]");
     const bd = d?.querySelector<HTMLElement>("[data-testid=match-breakdown]");
     if (!d || !bd) return null;
-    const room = bd.parentElement!.getBoundingClientRect();
+    // The view's room: the frame round the view (match-detail.tsx: px-5 pb-4 pt-3), the window's last part.
+    const frame = bd.parentElement!.parentElement!;
     const box = d.getBoundingClientRect();
+    const inner = box.bottom - (parseFloat(getComputedStyle(d).borderBottomWidth) || 0) - (parseFloat(getComputedStyle(frame).paddingBottom) || 0);
+    const viewBottom = bd.getBoundingClientRect().bottom;
+    const hold = d.style.minHeight;
+    d.style.minHeight = "";
+    const natural = d.getBoundingClientRect();
+    const under = natural.bottom - bd.getBoundingClientRect().bottom;
+    d.style.minHeight = hold;
     const scrolls = [d, ...d.querySelectorAll<HTMLElement>("*")].filter((el) => {
       const s = getComputedStyle(el);
       return (/(auto|scroll)/.test(s.overflowY) && el.scrollHeight > el.clientHeight + 1) || (/(auto|scroll)/.test(s.overflowX) && el.scrollWidth > el.clientWidth + 1);
     }).length;
-    return { size: d.dataset.size, width: d.dataset.width, top: box.top, bottom: box.bottom, height: box.height, viewBottom: bd.getBoundingClientRect().bottom, roomBottom: room.bottom, paged: bd.dataset.pagedBy ?? null, scrolls, position: d.querySelector("[data-testid=match-detail-position]")?.textContent ?? null, rootPx: parseFloat(getComputedStyle(document.documentElement).fontSize) };
+    return { size: d.dataset.size, width: d.dataset.width, top: box.top, bottom: box.bottom, height: box.height, natural: natural.height, viewBottom, inner, paged: bd.dataset.pagedBy ?? null, scrolls, position: d.querySelector("[data-testid=match-detail-position]")?.textContent ?? null, rootPx: parseFloat(getComputedStyle(document.documentElement).fontSize), under };
   });
 }
 
 /**
  * The open game window fits, once its layout has settled: a part that has just arrived (the timeline, the groups) is measured
  * by the view's ResizeObserver before the next paint, which pages the view where it no longer fits; a read in between (a
- * task between React's commit and that frame) sees the view as it was for an instant no reader sees.
+ * task between React's commit and that frame) sees the view as it was for an instant no reader sees. `first`: the first game
+ * the window opened on, so nothing it holds is held over from another game or from its skeleton: as tall as its game.
  */
-async function expectWindowFits(page: Page, at: string) {
-  await expect(async () => expectWindowFitsNow(page, at)).toPass({ timeout: 5_000 });
+async function expectWindowFits(page: Page, at: string, o: { first?: boolean } = {}) {
+  await expect(async () => expectWindowFitsNow(page, at, o)).toPass({ timeout: 5_000 });
 }
 
-async function expectWindowFitsNow(page: Page, at: string) {
+async function expectWindowFitsNow(page: Page, at: string, o: { first?: boolean } = {}) {
   const w = await gameWindow(page);
   expect(w, `${at}: the game window is open`).not.toBeNull();
   const inner = await page.evaluate(() => innerHeight);
   expect(w!.size, `${at}: the workspace's window`).toBe("workspace");
   expect(w!.width, `${at}: at the match window's width`).toBe("game");
-  expect(w!.top, `${at}: inside the screen`).toBeGreaterThanOrEqual(0);
-  expect(w!.bottom, `${at}: inside the screen`).toBeLessThanOrEqual(inner);
-  expect(Math.abs(w!.height - (inner - 2 * w!.rootPx)), `${at}: as tall as the screen less 1rem above and below`).toBeLessThanOrEqual(1);
-  expect(w!.viewBottom, `${at}: the view ends inside its room (its pages where it does not fit)`).toBeLessThanOrEqual(w!.roomBottom + 0.5);
+  // As tall as its game (fit, don't fill: 30 Nov 2026), at most the screen less 1rem above and below, centred.
+  expect(w!.top, `${at}: inside the screen, 1rem from its top at least`).toBeGreaterThanOrEqual(w!.rootPx - 1);
+  expect(w!.bottom, `${at}: inside the screen, 1rem from its foot at least`).toBeLessThanOrEqual(inner - w!.rootPx + 1);
+  expect(w!.height, `${at}: at most the screen less 1rem above and below`).toBeLessThanOrEqual(inner - 2 * w!.rootPx + 1);
+  expect(Math.abs(w!.top - (inner - w!.bottom)), `${at}: centred`).toBeLessThanOrEqual(1.5);
+  expect(w!.viewBottom, `${at}: the view ends inside the window, over its room's padding (its pages where it does not fit)`).toBeLessThanOrEqual(w!.inner + 0.5);
+  // Its height follows the game: at its natural height (the hold let go) the window ends under its view, its room's padding and
+  // its border; a window held taller while it is open (useGrowOnly, after a longer game) is that and no more.
+  expect(w!.under, `${at}: the window ends under its game, not at the screen's foot (${Math.round(w!.under)}px under the view, the hold let go)`).toBeLessThanOrEqual(3 * w!.rootPx);
+  if (o.first) expect(w!.height - w!.natural, `${at}: the first game's window as tall as its game (nothing held over from its skeleton)`).toBeLessThanOrEqual(1);
   expect(w!.scrolls, `${at}: nothing in the window scrolls`).toBe(0);
 }
 
@@ -127,7 +148,7 @@ test("the game window: every game opens over the list, fits the window, steps on
   // Nothing under the card, the list where it was, and the page no taller.
   await expect(page.getByTestId("match-expanded")).toHaveCount(0);
   expect(await page.evaluate(() => document.documentElement.scrollHeight)).toBe(before);
-  await expectWindowFits(page, "1366x768");
+  await expectWindowFits(page, "1366x768", { first: true });
   await expect(page.getByTestId("match-detail-position")).toHaveText(`Game 4 of ${total}`);
   await expect(page).toHaveURL(new RegExp(`match=${lastId}`));
   const entries = await page.evaluate(() => history.length);
@@ -376,12 +397,110 @@ test("at the floor (1366 × 657) every game of a page fits the game window, whol
       const b = document.querySelector("dialog[open] [data-testid=match-breakdown]");
       return !!b && b.getAttribute("data-timeline") !== "loading";
     }, null, { timeout: 15_000 });
-    await expectWindowFits(page, `game ${i + 1}`);
+    await expectWindowFits(page, `game ${i + 1}`, { first: i === 0 });
     const next = page.getByTestId("match-detail-next");
     if (await next.isDisabled()) break;
     await next.click();
     await expect(page.getByTestId("match-detail-position")).toHaveText(new RegExp(`^Game ${i + 2} of`));
   }
+});
+
+/** The game window's view as drawn: paged by measure or whole, its height, and the room it has at a screen `h` tall (post-game.tsx, fitRoom: the window at its tallest less what it draws round the view). */
+async function gameRoom(page: Page) {
+  return page.evaluate(() => {
+    const d = document.querySelector<HTMLElement>("dialog[open][data-testid=match-detail]")!;
+    const bd = d.querySelector<HTMLElement>("[data-testid=match-breakdown]")!;
+    const frame = bd.parentElement!.parentElement!;
+    const s = getComputedStyle(frame);
+    const round = d.getBoundingClientRect().height - frame.getBoundingClientRect().height + (parseFloat(s.paddingTop) || 0) + (parseFloat(s.paddingBottom) || 0);
+    return { paged: bd.dataset.pagedBy ?? null, view: bd.getBoundingClientRect().height, round, rootPx: parseFloat(getComputedStyle(document.documentElement).fontSize) };
+  });
+}
+const roomAt = (h: number, g: { round: number; rootPx: number }) => h - 2 * g.rootPx - g.round;
+
+/*
+  The game window pages its view by measure against the window at its tallest (post-game.tsx, fitRoom), and the screen's height
+  alone changes that room. The window is as tall as its content (fit, don't fill: 30 Nov 2026), so as the screen gets shorter or
+  taller with a game open neither the view nor its room changes size: the view is checked again on the resize itself. At the game
+  window's width (76rem, the same from 1280px wide), a view whole at 1440 × 900 that does not fit the floor's room goes to its pages
+  there and is whole again at 1440 × 900; at 1280 × 720 the same for a game as tall as a long one (the Production check reads an
+  open game at 1440 × 900, then at 1280 × 720: scripts/live-check.mjs).
+*/
+test("the game window checks its pages again as the screen's height changes with a game open: whole at 1440 × 900, paged where it would not fit (the floor, 1280 × 720), whole again at 1440 × 900", async ({ page }) => {
+  test.setTimeout(150_000);
+  const id = await demoPlayerId(page);
+  await openAt(page, `${MH(id)}?per=10`, [1440, 900], "expanded");
+  const first = (await page.getByTestId("match-row").first().getAttribute("data-match"))!;
+  await page.goto(`${MH(id)}?per=10&match=${first}`);
+  const breakdown = page.locator("dialog[open] [data-testid=match-breakdown]");
+  await expect(breakdown).toBeVisible();
+  // The first game of the page whose whole view is taller than the floor's room (the demo's views are 527–559px at this width).
+  let g = await gameRoom(page);
+  for (let i = 0; i < 10; i++) {
+    await expect(breakdown).toBeVisible();
+    await expect(breakdown).not.toHaveAttribute("data-timeline", "loading", { timeout: 15_000 });
+    await expectWindowFits(page, `1440x900, game ${i + 1}`);
+    g = await gameRoom(page);
+    if (g.view > roomAt(FLOOR[1], g) + 4) break;
+    await page.getByTestId("match-detail-next").click();
+    await expect(page.getByTestId("match-detail-position")).toHaveText(new RegExp(`^Game ${i + 2} of`));
+  }
+  expect(g.paged, "whole at 1440 × 900").toBeNull();
+  expect(g.view, "a game taller than the floor's room").toBeGreaterThan(roomAt(FLOOR[1], g));
+  // Shorter, the game open: its pages, inside the window.
+  await page.setViewportSize({ width: FLOOR[0], height: FLOOR[1] });
+  await expect.poll(async () => (await gameRoom(page)).paged, { message: "the floor: the view in its pages" }).toBe("measure");
+  await expectWindowFits(page, "1440x900 to the floor");
+  // Taller again: whole, inside the window.
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await expect.poll(async () => (await gameRoom(page)).paged, { message: "1440 × 900 again: the view whole" }).toBeNull();
+  await expectWindowFits(page, "the floor to 1440x900");
+  // A game as tall as a long one (a long build path, long names, a group's line): the view given the height it lacks to end a
+  // little past 1280 × 720's room, inside 1440 × 900's (a style the test adds: the view's own bottom padding).
+  g = await gameRoom(page);
+  const extra = Math.ceil(roomAt(720, g) - g.view) + 24;
+  await page.addStyleTag({ content: `[data-testid=match-breakdown]{padding-bottom:${extra}px!important}` });
+  await expect.poll(async () => Math.round((await gameRoom(page)).view), { message: "the taller game drawn" }).toBe(Math.round(g.view + extra));
+  g = await gameRoom(page);
+  expect(g.paged, "the taller game whole at 1440 × 900").toBeNull();
+  expect(g.view, "the taller game fits 1440 × 900's room, not 1280 × 720's").toBeGreaterThan(roomAt(720, g));
+  await expectWindowFits(page, "1440x900, the taller game");
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await expect.poll(async () => (await gameRoom(page)).paged, { message: "1280 × 720: the taller game in its pages" }).toBe("measure");
+  await expectWindowFits(page, "1440x900 to 1280x720, the taller game");
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await expect.poll(async () => (await gameRoom(page)).paged, { message: "1440 × 900 again: the taller game whole" }).toBeNull();
+  await expectWindowFits(page, "1280x720 to 1440x900, the taller game");
+});
+
+/*
+  A game the window cannot show (not this player's, not collected yet, no longer served by Riot) opens as its message, and the
+  window is as tall as that message: the skeleton the window draws while it loads (taller than the message, and drawn every time
+  for the window's first 120ms) is never held by the window's grow-only height (useGrowOnly: nothing is held while the window
+  shows a loading placeholder, data-ws-loading).
+*/
+test("a game the window cannot show: the window as tall as its message, nothing held over from its skeleton", async ({ page }) => {
+  test.setTimeout(60_000);
+  const id = await demoPlayerId(page);
+  // A kept budget (the list's cookie at 1440 × 900's count), so the list behind writes no page size while the window opens.
+  await openAt(page, `${MH(id)}?match=EUW1_0000000000`, [1440, 900], "expanded", { cookies: { uniiverse_per_games: "5" } });
+  const win = page.locator("dialog[open][data-testid=match-detail][data-size=workspace]");
+  await expect(win.getByTestId("match-detail-message")).toBeVisible();
+  await expect(async () => {
+    const m = await page.evaluate(() => {
+      const d = document.querySelector<HTMLElement>("dialog[open][data-testid=match-detail]")!;
+      const message = d.querySelector<HTMLElement>("[data-testid=match-detail-message]")!;
+      const box = d.getBoundingClientRect();
+      const hold = d.style.minHeight;
+      d.style.minHeight = "";
+      const natural = d.getBoundingClientRect().height;
+      d.style.minHeight = hold;
+      return { under: box.bottom - message.getBoundingClientRect().bottom, height: box.height, natural, held: d.dataset.wsHeld === undefined ? null : Number(d.dataset.wsHeld), rootPx: parseFloat(getComputedStyle(document.documentElement).fontSize) };
+    });
+    expect(m.under, `the window ends under its message (${Math.round(m.under)}px under it)`).toBeLessThanOrEqual(3 * m.rootPx);
+    expect(m.height - m.natural, "the window as tall as its message: nothing held over from the skeleton").toBeLessThanOrEqual(1);
+    if (m.held !== null) expect(m.held, "a hold no taller than the message's window").toBeLessThanOrEqual(m.natural + 1.5);
+  }).toPass({ timeout: 5_000 });
 });
 
 test("a new page size keeps the game open in the window on the list's page, so its Next goes on from it", async ({ page }) => {
@@ -594,6 +713,87 @@ test("Encounters pages its table by its rows: every player once, the pager in Sh
   await expect(page.getByTestId("encounters")).toHaveAttribute("data-ready", "true");
   await expect.poll(async () => (await region(page, "encounters"))?.page).toBe(walk.pages.length);
   await expect(page.locator(`[data-encounter-row="${key}"]`)).toBeFocused();
+});
+
+/** Encounters' footer as drawn: the top of its Previous, its Next and the footer itself, and whether its list carries a hold. */
+const encounterFoot = (page: Page) =>
+  page.evaluate(() => {
+    const top = (id: string) => document.querySelector(`[data-testid=${id}]`)!.getBoundingClientRect().top;
+    const list = document.querySelector<HTMLElement>("[data-testid=encounter-list]")!;
+    return { prev: top("encounter-prev"), next: top("encounter-next"), foot: top("encounter-foot"), held: list.dataset.wsHeld === undefined ? null : Number(list.dataset.wsHeld) };
+  });
+
+/*
+  Encounters' pager is under its rows (Match History's and Team Matches' stand above theirs, on the toolbar's and the filters'
+  row). As tall as its page (fit, don't fill), its card would bring Previous and Next up on the last, shorter page and down again
+  on the way back, under the pointer: a second press on Previous would land on the last row's link. The server draws one page at
+  a time, so the list holds the tallest page drawn for the same list, each page counted as a full one (the rows it lacks at the
+  drawn rows' pitch: paged-list.tsx, useHeldPage `grow`), and Previous and Next stay at one height as the list is walked, forward
+  and back; a page as tall as the hold carries none (data-ws-held only where it holds taller). A page taller than any drawn yet
+  (more players with a second line) is not known before it is drawn: it lowers them once, and nothing raises them again.
+*/
+test("Encounters' Previous and Next stay at one height as its pages are walked, forward and back: the last, shorter page held to a full page's height; a taller page lowers them once, never raising them", async ({ page }) => {
+  test.setTimeout(120_000);
+  const id = await demoPlayerId(page);
+  await page.context().clearCookies();
+  await openAt(page, `${MH(id)}?view=encounters`, FLOOR, "expanded", { cookies: capAt(3) });
+  const r = (await region(page, "encounters"))!;
+  expect(r.pages, "more than one page").toBeGreaterThan(1);
+  expect(r.total % r.per, "the last page shorter than the others").toBeGreaterThan(0);
+  const feet: Array<{ page: number; prev: number; next: number; foot: number; held: number | null }> = [];
+  const read = async () => {
+    feet.push({ page: (await region(page, "encounters"))!.page, ...(await encounterFoot(page)) });
+    return page.evaluate(() => [...document.querySelectorAll<HTMLElement>("[data-testid=encounter-row]")].filter((el) => el.getBoundingClientRect().height > 0).map((el) => el.dataset.rowKey!));
+  };
+  const walk = await walkPages(page, "encounters", "encounter-next", read);
+  expect(walk.pages.at(-1)!.length, "the last page draws fewer rows").toBeLessThan(r.per);
+  expect(feet.at(-1)!.held, "the last page's list held (data-ws-held)").not.toBeNull();
+  await fits(page, "1366x657 Encounters, the last page held", { workspace: true, pager: "encounter-pager" });
+  await walkBack(page, "encounters", "encounter-prev", read);
+  for (const k of ["prev", "next", "foot"] as const) {
+    const ys = feet.map((f) => f[k]);
+    expect(Math.max(...ys) - Math.min(...ys), `Encounters' ${k} at one height on every page (${feet.map((f) => `page ${f.page}: ${Math.round(f[k])}`).join(", ")})`).toBeLessThanOrEqual(1);
+  }
+  expect(feet.at(-1)!.held, "page 1, a full page as tall as the hold, carries none").toBeNull();
+  // Against, two a page: its second page is taller than its first (a player met on the other side too has a second line, "Also …").
+  // Its height is not known before it is drawn, so the footer goes down to it once, never up: on the way back it stays there.
+  feet.length = 0;
+  await page.context().clearCookies();
+  await openAt(page, `${MH(id)}?view=encounters&rel=against`, FLOOR, "expanded", { cookies: capAt(2) });
+  expect((await region(page, "encounters"))!.pages, "Against: more than one page").toBeGreaterThan(1);
+  await walkPages(page, "encounters", "encounter-next", read);
+  const forward = feet.length;
+  await walkBack(page, "encounters", "encounter-prev", read);
+  for (let i = 1; i < forward; i++) expect(feet[i]!.next, `Against: the pager never goes up on the way forward (page ${feet[i]!.page})`).toBeGreaterThanOrEqual(feet[i - 1]!.next - 1);
+  const lowest = Math.max(...feet.slice(0, forward).map((f) => f.next));
+  for (const f of feet.slice(forward)) expect(Math.abs(f.next - lowest), `Against: on the way back the pager stays where the tallest page put it (page ${f.page})`).toBeLessThanOrEqual(1);
+});
+
+/*
+  What lies above a list's card moves its first row: the list measures again when a band above it changes size, mounts or goes
+  (fit-rows.tsx, bandsAbove, followed as the column's children change: watchBands). A band that mounts after the list measured
+  (Encounters' highlights, after a filter that keeps the count) is watched from then on, so the rows that fit come back once it goes.
+*/
+test("a band mounted above Encounters' card after it measured is followed: fewer rows while it stands, the rows that fit again once it goes", async ({ page }) => {
+  test.setTimeout(90_000);
+  const id = await demoPlayerId(page);
+  await page.context().clearCookies();
+  await openAt(page, `${MH(id)}?view=encounters`, FLOOR, "expanded");
+  const per = (await region(page, "encounters"))!.per;
+  expect(per, "rows to lose").toBeGreaterThan(2);
+  // A band of about two rows mounted above the card, in its column (the highlights' place).
+  await page.evaluate(() => {
+    const card = document.querySelector<HTMLElement>("[data-testid=encounter-table]")!;
+    const band = document.createElement("div");
+    band.id = "e2e-band";
+    band.style.height = "88px";
+    card.parentElement!.insertBefore(band, card);
+  });
+  await expect.poll(async () => (await region(page, "encounters"))?.per, { message: "fewer rows under the band", timeout: 15_000 }).toBeLessThan(per);
+  await settled(page);
+  await page.evaluate(() => document.getElementById("e2e-band")?.remove());
+  await expect.poll(async () => (await region(page, "encounters"))?.per, { message: "the rows that fit again once the band goes", timeout: 15_000 }).toBe(per);
+  await fits(page, "1366x657 Encounters, the band gone", { workspace: true, pager: "encounter-pager" });
 });
 
 test("Team Matches pages its cards, every game once, and its game window steps across the pages", async ({ page }) => {

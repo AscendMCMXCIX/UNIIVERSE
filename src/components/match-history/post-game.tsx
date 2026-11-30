@@ -13,6 +13,7 @@ import { laneOf } from "@/domain/match-analysis";
 import { ParticipantPanels, type PanelKey } from "./participant-panels";
 import { ScoreSummary } from "./performance-panel";
 import { usePhone } from "@/components/ui/use-phone";
+import { onRootSize, workspaceWindowMax } from "@/components/ui/posture";
 import { segmentClass, segmentedGroupClass } from "@/components/ui/segmented";
 import { finalScoresOf } from "@/domain/performance-inputs";
 import { cn } from "@/lib/cn";
@@ -407,7 +408,7 @@ const SPAN_BOTH = "@min-[40rem]/pg:col-span-2";
 const SIDE_BESIDE = "@min-[40rem]/pg:row-span-2";
 
 /**
- * Whether a view taller than the room it is given (its parent: the game window's fixed-height body) must
+ * Whether a view taller than the room it is given (fitRoom: the game window's room at its tallest) must
  * show its pages (pure, for its unit test): unpaged, when it is taller than the room; paged, until the room
  * grows past the height it had when the view went to its pages, or changes width (the view's layout
  * follows its width), when it is measured whole again.
@@ -419,10 +420,31 @@ export function fitPagesNext(paged: boolean, m: { view: number; room: number; ro
 }
 
 /**
- * Pages by measure (`fitPages`: the workspace's game window, a fixed height with nothing scrolling inside):
+ * The room a view paged by measure may take (pure but for the DOM it reads): its parent's height in a window of a fixed height;
+ * in a workspace window (DetailModal size "workspace": as tall as its content, at most the screen less 1rem above and below) the
+ * room it would have with the window at its tallest: that most height less what the window draws round the view (its header,
+ * its borders, the padding of the view's room). Never the window's own height, which follows the view (circular: each measure
+ * would find the room it has just taken). The view's room is the window's one flexible part (flex-auto), so what lies round it
+ * holds still whether the window is held taller (useGrowOnly) or at its most.
+ */
+function fitRoom(room: HTMLElement): number {
+  const frame = room.parentElement;
+  const dialog = room.closest<HTMLElement>("dialog[open]");
+  if (!frame || !dialog || dialog.dataset.size !== "workspace") return room.clientHeight;
+  const s = getComputedStyle(frame);
+  const round = dialog.getBoundingClientRect().height - frame.getBoundingClientRect().height + (parseFloat(s.paddingTop) || 0) + (parseFloat(s.paddingBottom) || 0);
+  return workspaceWindowMax() - round;
+}
+
+/**
+ * Pages by measure (`fitPages`: the workspace's game window, as tall as its content up to the screen, nothing scrolling inside):
  * the view drawn whole while it fits its parent, its three pages (Player, Build, Scoreboard) where it does
  * not (a game with a long build path or long names at 1366 × 657, the workspace's floor). Measured as it
- * is drawn and as its parts arrive (the timeline, the groups, the ranks), and again when the room changes.
+ * is drawn and as its parts arrive (the timeline, the groups, the ranks), and again when the room changes:
+ * the view or its parent resized, the window it opens in resized, or the root's size changed (fitRoom's
+ * most height is the screen's less 1rem above and below). The window is as tall as its content, so a screen
+ * made shorter or taller with the game open resizes neither the view nor its parent (a window held at its
+ * most only shrinks the frame round them): the resize itself is what asks (decision of 30 Nov 2026).
  */
 function useFitPages(enabled: boolean, rootRef: React.RefObject<HTMLDivElement | null>): boolean {
   const [paged, setPaged] = React.useState(false);
@@ -436,7 +458,7 @@ function useFitPages(enabled: boolean, rootRef: React.RefObject<HTMLDivElement |
     const room = root?.parentElement;
     if (!enabled || !root || !room) return;
     const check = () => {
-      const m = { view: root.getBoundingClientRect().height, room: room.clientHeight, roomWidth: room.clientWidth, at: at.current };
+      const m = { view: root.getBoundingClientRect().height, room: fitRoom(room), roomWidth: room.clientWidth, at: at.current };
       const next = fitPagesNext(pagedRef.current, m);
       if (next === pagedRef.current) return;
       at.current = next ? { room: m.room, width: m.roomWidth } : null;
@@ -447,7 +469,13 @@ function useFitPages(enabled: boolean, rootRef: React.RefObject<HTMLDivElement |
     const ro = typeof ResizeObserver === "function" ? new ResizeObserver(check) : null;
     ro?.observe(root);
     ro?.observe(room);
-    return () => ro?.disconnect();
+    window.addEventListener("resize", check);
+    const offRoot = onRootSize(check);
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener("resize", check);
+      offRoot();
+    };
   }, [enabled, rootRef]);
   return enabled && paged;
 }

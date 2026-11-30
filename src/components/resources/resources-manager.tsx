@@ -256,7 +256,7 @@ export function ResourcesManager({ initial, filter: initialFilter = null, cap = 
           </div>
         ) : null}
 
-        {/* The workspace's list: one card that fills the window, a page of rows, the pager. Drawn in the workspace only; its rows once the page has measured them. */}
+        {/* The workspace's list: one card as tall as its page of rows (the rows that fit the window), the pager under them. Drawn in the workspace only; its rows once the page has measured them. */}
         <WorkspaceCard ref={cardRef} {...regionProps} className="hidden" testId="resources-card">
           {/* Removed: what restoring does, and Restore all, over the removed defaults. */}
           {filter === "removed" ? (

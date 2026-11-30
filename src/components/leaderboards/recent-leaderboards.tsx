@@ -127,6 +127,7 @@ export function RecentForm({ form, player, className, cap }: { form: FormView; p
         columns={cn("flex h-full flex-col", FORM_COLS)}
         className="flex-auto"
         testId="form-board"
+        fill="equal-row"
         title={
           <BoardTitle
             id="form-board-title"

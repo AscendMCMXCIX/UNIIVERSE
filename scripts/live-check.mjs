@@ -194,7 +194,7 @@ import { fitVerdicts, gameDrawn, postGameVerdicts, readFit, readInspection, read
 import { championPreviewVerdicts, firstWithGames, readChampionPreview, readChampionRows, targetRow } from "./champion-preview-facts.mjs";
 import { breakdownKeyboardVerdicts, breakdownVerdicts, MULTIKILL_ROLE_LABEL, multikillVerdicts, readBreakdownFocus, readMultikillBoard, readMultikillBreakdown } from "./multikill-facts.mjs";
 import { cardScoreVerdicts, firstScored, readCardScores, readOpenedScore, readTogetherScores, togetherScoreVerdicts } from "./card-score-facts.mjs";
-import { oneScreenInput, oneScreenVerdicts, readOneScreen, workspaceRegionVerdicts } from "./one-screen-facts.mjs";
+import { holeVerdicts, holesInput, oneScreenInput, oneScreenVerdicts, readHoles, readOneScreen, workspaceRegionVerdicts } from "./one-screen-facts.mjs";
 import { readPage, readWorkspace, walkSummary, workspaceVerdicts } from "./all-champions-workspace-facts.mjs";
 import { TABLE_FIGURES, readTableFigures, readTypeFacts, tableFigureVerdicts, typeVerdicts } from "./type-facts.mjs";
 import { execFileSync } from "node:child_process";
@@ -1176,6 +1176,8 @@ async function oneScreenFacts(page, area, which) {
         read = next;
         if (same) break;
       }
+      // Fit, don't fill (30 Nov 2026): the cards and panels hold no empty band over 3rem (a warning for now).
+      if (read?.workspace) read.holes = await page.evaluate(readHoles, holesInput());
       for (const v of oneScreenVerdicts({ page: which, size: `${width} × ${height}`, read })) check(area, v.name, v.status, v.detail);
     }
   } finally {
@@ -1214,6 +1216,8 @@ async function recordGameFacts(page, kind) {
       if (drawn === "game") {
         await page.waitForFunction(() => document.querySelector("dialog[open] [data-testid=match-breakdown]")?.getAttribute("data-timeline") !== "loading", null, { timeout: 20_000 }).catch(() => undefined);
         for (const v of fitVerdicts({ kind: `${kind}: a record's game`, at: await page.evaluate(readFit) })) check("leaderboards", v.name, v.status, v.detail);
+        // The game window as tall as its content (30 Nov 2026): no empty band in it (a warning for now).
+        for (const v of holeVerdicts({ kind: `${kind}: a record's game window`, holes: await page.evaluate(readHoles, holesInput()) })) check("leaderboards", v.name, v.status, v.detail);
       }
     }
   }
@@ -2080,6 +2084,10 @@ async function workspaceGame(page, kind, name, slug, open, context) {
   if (shown) {
     await page.waitForFunction(() => document.querySelector("dialog[open] [data-testid=match-breakdown]")?.getAttribute("data-timeline") !== "loading", null, { timeout: 20_000 }).catch(() => undefined);
     for (const v of fitVerdicts({ kind, at: await page.evaluate(readFit) })) check("games", v.name, v.status, v.detail);
+
+    // The game window as tall as its content (30 Nov 2026): no empty band in it (a warning for now).
+
+    if (await page.evaluate(() => !!document.querySelector("dialog[open][data-size=workspace]"))) for (const v of holeVerdicts({ kind: `${kind}: the game window`, holes: await page.evaluate(readHoles, holesInput()) })) check("games", v.name, v.status, v.detail);
     await shot(page, `${kind}-${slug}-open`);
     await axe(page, kind, `${slug}-game-open`, "[data-testid=match-detail]");
     const next = win.getByTestId("match-detail-next");
@@ -2671,11 +2679,19 @@ async function matchHistory(page, log, kind, playerId) {
         // 1280 × 720 on the same game, and back. Where it runs over, the parts' heights say which grew
         // (test ids and px only: no names, no text).
         for (const v of fitVerdicts({ kind, at: await page.evaluate(readFit) })) check("games", v.name, v.status, v.detail);
+
+        // The game window as tall as its content (30 Nov 2026): no empty band in it (a warning for now).
+
+        if (await page.evaluate(() => !!document.querySelector("dialog[open][data-size=workspace]"))) for (const v of holeVerdicts({ kind: `${kind}: the game window`, holes: await page.evaluate(readHoles, holesInput()) })) check("games", v.name, v.status, v.detail);
         const full = page.viewportSize();
         await page.setViewportSize({ width: 1280, height: 720 });
         await page.waitForFunction((sel) => document.querySelector(sel)?.getAnimations({ subtree: true }).length === 0, workspace ? OPEN : "li[data-expanded] [data-testid=match-expanded]", { timeout: 5_000 }).catch(() => undefined);
         await page.waitForTimeout(300);
         for (const v of fitVerdicts({ kind, at: await page.evaluate(readFit) })) check("games", v.name, v.status, v.detail);
+
+        // The game window as tall as its content (30 Nov 2026): no empty band in it (a warning for now).
+
+        if (await page.evaluate(() => !!document.querySelector("dialog[open][data-size=workspace]"))) for (const v of holeVerdicts({ kind: `${kind}: the game window`, holes: await page.evaluate(readHoles, holesInput()) })) check("games", v.name, v.status, v.detail);
         await page.setViewportSize(full);
         await page.waitForTimeout(300);
         // The post-game view's content (PLAN §6 rows 5.2–5.8; scripts/post-game-facts.mjs), from the game

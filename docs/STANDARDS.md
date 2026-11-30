@@ -214,7 +214,14 @@ History is detailed and scannable, its cards dense by the owner's decision D8 (a
 phone, two rows on a tablet, one row from a 50rem list: DESIGN_SYSTEM.md §1); banners are
 expressive; Settings and forms are plain and roomy. Empty or thin data shrinks a card rather than
 leaving a frame to fill, and no card is stretched to even out a dashboard's columns (a Ranked
-progress filled to the pools' end made a few LP look like a swing: the UX review of Release 13). The
+progress filled to the pools' end made a few LP look like a swing: the UX review of Release 13).
+Since 30 Nov 2026 this is held by a check (the owner's request "fit, don't fill": containers size to
+their content, the window's height is a limit, not a target; docs/RESPONSIVE.md, "Fit, don't fill"):
+every card, panel and workspace window a one-screen page draws is read for empty bands over 3rem
+(`readHoles`, asserted by `fits()` on every workspace page), and an element taller than its content
+on purpose carries `data-ws-fill` with one of the registered reasons (`FILL_REASONS`: equal-row,
+centred, canvas, docked-panel, panes). Empty states are one compact line or block, never a minimum
+height. The
 Overview's 2×2 balances its columns with its own data instead: there Ranked progress heads the rail
 and Recent form, under it, lists the champions of its games that fit above the window's bottom (one
 to three by the window's height in the server's drawing, a row fewer than fits, then as many as fit
@@ -238,7 +245,9 @@ one-screen workspace, docs/RESPONSIVE.md): at 1366 × 768, 1440 × 900, 1648 × 
 the sidebar open and folded, with text 1% wider, the page never scrolls; its champions, lane opponents
 and an opponent's games are in pages of the rows that fit (`useRowBudget`, `Pager`), and its two cards
 fill the frame to the window's foot, their footers on one baseline (a workspace's panes are its frame,
-the one exception to "no card stretched"). A shorter desktop window, down to a laptop's browser
+the one exception to "no card stretched", marked `data-ws-fill="panes"`, their footers pinned:
+`data-ws-pinned`; its window, where the section is too narrow for the pane, is as tall as its content
+since 30 Nov 2026). A shorter desktop window, down to a laptop's browser
 window (41rem tall: 656px at 16px), keeps the workspace with fewer rows; under 46rem the workspace
 takes its short form (the totals in the identity bar, the figures in one row, an 8px rhythm, the
 page's 12px foot), and under 48rem where the section is narrow (1356–1463px with the sidebar open,
@@ -252,12 +261,15 @@ that holds a layout to the window ("one screen", "fits", a row's height) asserts
 measured above the page's own bottom padding, never only "no scroll"; and it runs once more with
 `widenText` (`e2e/wide-text.ts`: every glyph 1% of its size wider, twice the difference of CI's
 browser), so a layout that passes here passes there. A list fitted to the window keeps the guard band
-itself (`fit-rows.tsx`), so its margin does not depend on the test. On every workspace page (All
-Champions the first) the frame fills to `#content`'s bottom padding by construction, so the margin is
-measured inside each card: **from a list's last row to its footer, at least 12px**, the paged list's
-own guard band (`useRowBudget`). It holds everywhere the workspace applies, from 41rem tall and in a
-workspace window, with the wider text too. `e2e/workspace.ts` holds the measure (`fits`, `MARGIN`),
-for every page's spec and the platform's (`e2e/one-screen.spec.ts`).
+itself (`fit-rows.tsx`), so its margin does not depend on the test. On every workspace page the cards
+are as tall as what they hold (since 30 Nov 2026: fit, don't fill), so the margin is measured from
+each paged card's foot to its limit: **a paged card ends at least 12px above the window's foot less
+`#content`'s padding** (or the docked Peek's frame, or a workspace window's foot at its tallest), the
+paged list's own guard band (`useRowBudget`). Where an equal-height layout pins a footer to its card's
+foot (All Champions' panes, Leaderboards' boards: `data-ws-pinned`) it is **from the list's last row
+to that footer, at least 12px**, as before. It holds everywhere the workspace applies, from 41rem tall
+and in a workspace window, with the wider text too. `e2e/workspace.ts` holds the measure (`fits`,
+`MARGIN`), for every page's spec and the platform's (`e2e/one-screen.spec.ts`).
 
 **One screen on a desktop** (the owner's requirement of 28 Nov 2026; docs/RESPONSIVE.md, "One-screen
 desktop pages"). On a desktop window, at normal zoom, every page a member or an admin works in is one

@@ -247,6 +247,17 @@ function sourceFiles(dir: string): string[] {
   });
 }
 
+/** A class list (one string) with a card's or a panel's radius and a workspace class that stretches it: the stretching classes. */
+export function fillProblems(source: string): string[] {
+  const out: string[] = [];
+  for (const m of source.matchAll(/"([^"\n]*)"|`([^`$\n]*)`/g)) {
+    const list = (m[1] ?? m[2] ?? "").split(/\s+/);
+    if (!list.some((c) => /^(?:[\w-]+:)*rounded-(card|panel)$/.test(c))) continue;
+    for (const c of list) if (/^ws:(flex-1|h-full|self-stretch|grow)$/.test(c)) out.push(c);
+  }
+  return out;
+}
+
 describe("design tokens", () => {
   const tokens = readTokens(CSS);
 
@@ -296,6 +307,23 @@ describe("design tokens", () => {
     });
     expect(found.filter((f) => !(f in WS_CONCEAL_LATER))).toEqual([]);
     expect(Object.keys(WS_CONCEAL_LATER).filter((k) => !found.includes(k)), "an exception that no longer applies").toEqual([]);
+  });
+
+  // Fit, don't fill (the owner's request of 30 Nov 2026; docs/RESPONSIVE.md, "Fit, don't fill"): a card or a panel (the card
+  // and panel radii) is as tall as what it holds, never stretched to the window by a workspace class in its own class list.
+  // The genuine exceptions, each a data-ws-fill reason of scripts/one-screen-facts.mjs' FILL_REASONS, with where they are.
+  const WS_FILL_LATER: Record<string, string> = {
+    "src/components/players/all-champions.tsx: ws:flex-1": "panes: All Champions' pane beside the list, their footers on one baseline (the owner's one-window design of 27 Nov 2026)",
+    "src/components/admin/preview-studio.tsx: ws:flex-1": "canvas: Admin Previews' device scaled into the window's room",
+  };
+  it("keeps cards as tall as their content: no card or panel class list stretches it in the workspace (ws:flex-1, ws:h-full, ws:self-stretch, ws:grow), but the listed exceptions", () => {
+    const found = sourceFiles(path.join(ROOT, "src")).flatMap((file) => {
+      const rel = path.relative(ROOT, file).split(path.sep).join("/");
+      return fillProblems(readFileSync(file, "utf8")).map((p) => `${rel}: ${p}`);
+    });
+    expect(found.filter((f) => !(f in WS_FILL_LATER))).toEqual([]);
+    expect(Object.keys(WS_FILL_LATER).filter((k) => !found.includes(k)), "an exception that no longer applies").toEqual([]);
+    expect(fillProblems(`<div className="rounded-card border ws:flex ws:flex-1 ws:flex-col" /><div className="rounded-panel ws:h-full" /><div className="ws:flex-1" /><div className="rounded-card ws:flex ws:flex-col" />`)).toEqual(["ws:flex-1", "ws:h-full"]);
   });
 
   it("names each workspace class that conceals or shrinks, and leaves the ones that reveal, the flow's and the stacked variants' others alone", () => {

@@ -378,7 +378,7 @@ export function PeoplePanel({
         
 
         {marks.paged && items.length ? (
-          // The workspace: one list, a page of it at a time, its card reaching the frame's foot.
+          // The workspace: one list, a page of it at a time, its card as tall as its page.
           <WorkspaceCard bare ref={cardRef} {...regionProps} testId="people-list">
             <div ref={listRef} className="space-y-3" {...listProps} onKeyDown={onListKeyDown}>
               {inGroups(paged ? pageItems : items).map(({ group, lines }) => (

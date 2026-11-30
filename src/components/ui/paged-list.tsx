@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { formatCount } from "@/lib/format";
-import { useRowBreaks, useRowBudget } from "./fit-rows";
+import { readNatural, useRowBreaks, useRowBudget } from "./fit-rows";
 import { Pager, type PagerProps } from "./pager";
 import { isTyping } from "./posture";
 import { pageCount, pageOf, pageRange, startsPageOf, startsRange, startsSizes, usePagedList } from "./row-budget";
@@ -310,6 +310,79 @@ export interface PagedRows<T> {
 }
 
 /**
+ * The hold of a paged list of more than one page (the decision of 30 Nov 2026, with cards as tall as their content): the list's
+ * min-height is its tallest page's, so the last, shorter page leaves its footer and pager where every other page has them, and
+ * Previous and Next never move under the pointer. `tallest`: a cumulative list's (useRowBreaks: its pages' own heights); else the
+ * uniform list's page of `per` rows (`across` a line), its lines at the drawn rows' pitch: the page drawn, plus the lines it
+ * lacks. `grow`: a server-paged list's key (Encounters: its filters, its side, its search, its order, its page size, its count),
+ * whose other pages the client never has: the hold is the tallest page drawn for that key (each counted as a full page of `per`
+ * rows, as above), so a page shorter than one already shown holds its pager where that one had it; it starts again from the page
+ * drawn when the key changes or the window is resized (the rows' heights follow its width). Published as data-ws-held (px) only
+ * where it holds the list taller than its rows (a full page as tall as the hold carries none), which the hole check reads as
+ * content (scripts/one-screen-facts.mjs, readHoles). The hold is room under the rows, never taller rows: the list is aligned to its
+ * start while held (a grid shares a min-height out among its auto rows). One page, or not paged: nothing held. Set after every
+ * render, read with the hold let go (readNatural).
+ */
+export function useHeldPage(listRef: React.RefObject<HTMLElement | null>, o: { active: boolean; tallest?: number | null; per?: number | null; across?: number; lastLess?: number; rowSelector?: string; grow?: string | null }) {
+  const { active, tallest = null, per = null, across = 1, lastLess = 0, rowSelector = "[data-ws-row]", grow = null } = o;
+  // The tallest page drawn for the list `grow` names.
+  const most = React.useRef<{ key: string; px: number } | null>(null);
+  const hold = React.useRef<() => void>(() => undefined);
+  React.useLayoutEffect(() => {
+    hold.current = () => {
+      const list = listRef.current;
+      if (!list) return;
+      const release = () => {
+        if (list.style.minHeight) list.style.minHeight = "";
+        if (list.style.alignContent) list.style.alignContent = "";
+        if (list.dataset.wsHeld !== undefined) delete list.dataset.wsHeld;
+      };
+      if (!active || (tallest === null && !per)) return release();
+      const read = readNatural([list], () => {
+        const natural = list.getBoundingClientRect().height;
+        if (tallest !== null) return { natural, page: Math.max(natural, tallest) };
+        const drawn = [...list.querySelectorAll<HTMLElement>(rowSelector)].filter((r) => r.getBoundingClientRect().height > 0);
+        if (!drawn.length || !per) return { natural, page: null };
+        const a = Math.max(1, Math.floor(across));
+        const lack = Math.ceil(per / a) - Math.ceil(drawn.length / a);
+        if (lack <= 0) return { natural, page: natural };
+        // The pitch of a line: from one line's top to the next where two are drawn, else the tallest row, its divider and the gap.
+        const tops = drawn.filter((_, i) => i % a === 0).map((r) => r.getBoundingClientRect().top);
+        let pitch = 0;
+        for (let i = 1; i < tops.length; i++) pitch = Math.max(pitch, tops[i]! - tops[i - 1]!);
+        if (!(pitch > 0)) pitch = Math.max(...drawn.map((r) => r.getBoundingClientRect().height)) + lastLess + (parseFloat(getComputedStyle(list).rowGap) || 0);
+        return { natural, page: natural + lack * pitch };
+      });
+      if (read.page === null) return release();
+      let held = read.page;
+      if (grow !== null) {
+        if (most.current?.key !== grow) most.current = { key: grow, px: 0 };
+        held = Math.max(held, most.current.px);
+        most.current.px = held;
+      }
+      if (held <= read.natural + 0.5) return release();
+      const px = `${Math.round(held * 100) / 100}px`;
+      if (list.style.minHeight !== px) list.style.minHeight = px;
+      // The hold is room under the rows: a grid (the Players roster) would otherwise share it out among its auto rows
+      // (align-content: normal stretches them), drawing a shorter page's rows taller than every other page's.
+      if (list.style.alignContent !== "start") list.style.alignContent = "start";
+      const label = String(Math.round(held));
+      if (list.dataset.wsHeld !== label) list.dataset.wsHeld = label;
+    };
+    hold.current();
+  });
+  // The window resized: the rows' heights may follow its width, so a server-paged list's tallest is counted again from the page drawn.
+  React.useEffect(() => {
+    const resized = () => {
+      most.current = null;
+      hold.current();
+    };
+    window.addEventListener("resize", resized);
+    return () => window.removeEventListener("resize", resized);
+  }, []);
+}
+
+/**
  * A list's pages in the workspace: useRowBudget's measure, usePagedList's page, the rows sliced, the
  * range and its words, the keys across pages and the focus following them, the region's attributes
  * and the inline Pager's props. Draw the rows from `shown` with `rowProps(row)`, the list's element
@@ -362,6 +435,8 @@ export function usePagedRows<T>(o: PagedRowsOptions<T>): PagedRows<T> {
   const offset = range && range.from > 0 ? range.from - 1 : 0;
   const flow = o.flowRows ?? rows;
   const measuring = breaks.measuring;
+  // A list of more than one page holds its tallest page's height, so its footer and pager stay put as it is walked.
+  useHeldPage(listRef, { active: active && range !== null && pages > 1 && !measuring, tallest: cumulative ? breaks.tallest : null, per: cumulative ? null : perPage, across: o.across, lastLess: o.lastLess, rowSelector: o.rowSelector });
   const shown = React.useMemo(() => (measuring ? rows : range ? rows.slice(offset, starts ? range.to : offset + (perPage ?? 0)) : flow), [measuring, range, rows, offset, starts, perPage, flow]);
   const pageOfRow = React.useCallback((i: number) => (perPage === null ? 1 : starts ? startsPageOf(starts, i) : pageOf(i, perPage)), [perPage, starts]);
   const [said, setSaid] = React.useState<Said>(NOTHING_SAID);
@@ -420,14 +495,15 @@ export function usePagedRows<T>(o: PagedRowsOptions<T>): PagedRows<T> {
 }
 
 /**
- * A paged list's footer in the workspace (WorkspaceFoot: drawn in the workspace only, at the card's
- * foot): `leading` first (a legend, a coverage line: it gives way before the pager does), then the
- * range and the inline Pager at the right. From the list's usePagedRows (or usePagedGrid) result:
+ * A paged list's footer in the workspace (WorkspaceFoot: drawn in the workspace only, right under the
+ * rows, or at the card's foot where `pinned`: an equal-height layout's): `leading` first (a legend, a
+ * coverage line: it gives way before the pager does), then the range and the inline Pager at the right.
+ * From the list's usePagedRows (or usePagedGrid) result:
  * `<PagedFooter footRef={list.footRef} pager={list.pagerProps} testId={list.footTestId} />`.
  */
-export function PagedFooter({ footRef, pager, leading, className, testId }: { footRef: React.Ref<HTMLDivElement>; pager: PagerProps; leading?: React.ReactNode; className?: string; testId?: string }) {
+export function PagedFooter({ footRef, pager, leading, className, testId, pinned }: { footRef: React.Ref<HTMLDivElement>; pager: PagerProps; leading?: React.ReactNode; className?: string; testId?: string; pinned?: boolean }) {
   return (
-    <WorkspaceFoot ref={footRef} testId={testId} className={className}>
+    <WorkspaceFoot ref={footRef} testId={testId} className={className} pinned={pinned}>
       {leading}
       <Pager {...pager} />
     </WorkspaceFoot>

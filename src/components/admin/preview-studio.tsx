@@ -64,7 +64,8 @@ export function PreviewStudio() {
 
   return (
     <WorkspaceSection as="div" marks={marks} label="Previews">
-      <WorkspaceCard as="section" bare className="rounded-card border border-border bg-surface p-3 sm:p-4" testId="preview-studio">
+      {/* The fitted canvas: the one card that takes the window's room on purpose (data-ws-fill: canvas), the device scaled into it. */}
+      <WorkspaceCard as="section" bare className="rounded-card border border-border bg-surface p-3 sm:p-4 ws:flex-1" data-ws-fill="canvas" testId="preview-studio">
         {/* The workspace's canvas: the controls and the size line in a column at the left, the device in the room beside them (the grid's second column, both rows). */}
         <div className="space-y-3 ws:grid ws:min-h-0 ws:flex-1 ws:grid-cols-[15rem_minmax(0,1fr)] ws:grid-rows-[auto_minmax(0,1fr)] ws:gap-x-5 ws:gap-y-3 ws:space-y-0">
           {/* The two choices and the actions apart (24px), so the words of one group never read as the next's. In the workspace's column, one above the other. */}

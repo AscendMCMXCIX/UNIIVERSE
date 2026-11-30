@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { FIT_GUARD_REM, belowExtent, fitCount, fitGuardPx, fitLimit, measureFit, rowBudgetEdge } from "./fit-rows";
+import { FIT_GUARD_REM, bandParents, belowExtent, fitCount, fitGuardPx, fitLimit, measureFit, rowBudgetEdge, tallestPage, watchBands } from "./fit-rows";
 
 /*
   The fitted list's count (fit-rows.tsx, Release 19): as many rows as end at or above the limit the
@@ -134,19 +134,23 @@ describe("fitLimit and measureFit: the guard band and the column beside the list
 
 /*
   A paged list's edge (useRowBudget, All Champions' workspace): the window's foot less #content's
-  bottom padding and the card's border, or, inside an open window (the workspace window), that window's
-  own foot less its border, whatever the page's padding.
+  bottom padding and the card's border; inside an open window of a fixed height (the champion picker's
+  until 30 Nov 2026), that window's own foot less its border, whatever the page's padding; inside a
+  workspace window, as tall as its content (30 Nov 2026), the foot it would have at its tallest (its top
+  plus the screen less 2rem), less what it draws under the card: never its own foot, which follows the
+  rows (circular).
 */
 describe("rowBudgetEdge", () => {
   afterEach(() => vi.unstubAllGlobals());
-  /** A card, inside an open dialog whose box ends at `dialogBottom` (or on the page where it is null). */
-  function card({ dialogBottom = null, cardBorder = 1, dialogBorder = 1 }: { dialogBottom?: number | null; cardBorder?: number; dialogBorder?: number }) {
-    const dialog = dialogBottom === null ? null : { getBoundingClientRect: () => ({ bottom: dialogBottom }) };
-    const el = { closest: (selector: string) => (selector === "dialog[open]" ? dialog : null) };
+  /** A card, inside an open dialog whose box ends at `dialogBottom` (or on the page where it is null); `size` the dialog's data-size. */
+  function card({ dialogBottom = null, dialogTop = 100, size, cardBottom = 0, cardBorder = 1, dialogBorder = 1 }: { dialogBottom?: number | null; dialogTop?: number; size?: string; cardBottom?: number; cardBorder?: number; dialogBorder?: number }) {
+    const dialog = dialogBottom === null ? null : { getBoundingClientRect: () => ({ top: dialogTop, bottom: dialogBottom }), dataset: size ? { size } : {} };
+    const el = { closest: (selector: string) => (selector === "dialog[open]" ? dialog : null), getBoundingClientRect: () => ({ bottom: cardBottom }) };
     const content = { id: "content" };
+    const root = {};
     vi.stubGlobal("window", { innerHeight: 689, scrollY: 0 });
-    vi.stubGlobal("getComputedStyle", (x: unknown) => (x === content ? { paddingBottom: "12px" } : x === el ? { borderBottomWidth: `${cardBorder}px` } : x === dialog ? { borderBottomWidth: `${dialogBorder}px` } : {}));
-    vi.stubGlobal("document", { getElementById: (id: string) => (id === "content" ? content : null), documentElement: {} });
+    vi.stubGlobal("getComputedStyle", (x: unknown) => (x === content ? { paddingBottom: "12px" } : x === el ? { borderBottomWidth: `${cardBorder}px` } : x === dialog ? { borderBottomWidth: `${dialogBorder}px` } : x === root ? { fontSize: "16px" } : {}));
+    vi.stubGlobal("document", { getElementById: (id: string) => (id === "content" ? content : null), documentElement: root });
     return el as unknown as HTMLElement;
   }
 
@@ -154,9 +158,17 @@ describe("rowBudgetEdge", () => {
     expect(rowBudgetEdge(card({}))).toBe(689 - 12 - 1);
   });
 
-  it("ends a card inside an open window at that window's foot less its border (the page's padding is not the window's)", () => {
-    // The workspace window: 1rem from the window's foot (689 − 16 = 673), its 1px border; the card inside it has none.
+  it("ends a card inside an open window of a fixed height at that window's foot less its border (the page's padding is not the window's)", () => {
+    // A fixed window 1rem from the screen's foot (689 − 16 = 673), its 1px border; the card inside it has none.
     expect(rowBudgetEdge(card({ dialogBottom: 673, cardBorder: 0 }))).toBe(672);
+  });
+
+  it("ends a card inside a workspace window at the window's foot at its tallest (its top plus the screen less 2rem), less its border and what it draws under the card, whatever its own height", () => {
+    // A window 300px tall, centred (top 194.5), its card ending 16px above its inner foot (the body's padding): 194.5 + 657 − 1 − 16.
+    expect(rowBudgetEdge(card({ dialogTop: 194.5, dialogBottom: 494.5, size: "workspace", cardBottom: 477.5, cardBorder: 0 }))).toBe(194.5 + (689 - 32) - 1 - 16);
+    // The same window grown by a row (40px), centred again (top 174.5): the same room under its top for the card's rows.
+    const grown = rowBudgetEdge(card({ dialogTop: 174.5, dialogBottom: 534.5, size: "workspace", cardBottom: 517.5, cardBorder: 0 }));
+    expect(grown - 174.5).toBe(689 - 32 - 1 - 16);
   });
 
   it("ends a card inside a fixed frame ([data-ws-frame]: the docked Peek's fitted body) at that frame's foot less its border and padding", () => {
@@ -208,5 +220,94 @@ describe("belowExtent: the room the bands after a list take (useRowBudget's `bel
     expect(belowExtent(268, [297, 612], 0)).toBe(344);
     expect(belowExtent(268, [297, 612], -5)).toBe(344);
     expect(belowExtent(268, [297], 40)).toBe(0);
+  });
+});
+
+/*
+  The hold of a cumulative list of more than one page (usePagedRows, useHeldPage; 30 Nov 2026): its tallest page's height,
+  each page as pageHeight draws it (a heading drawn again where a page starts inside a group, the list's tail), so the last,
+  shorter page keeps its footer where the others have it.
+*/
+describe("tallestPage", () => {
+  it("is the most of the pages' own heights, a group's heading counted where a page starts inside it", () => {
+    // Four lines of 40px under a 24px heading (one group from 0 to 184), the list's tail 8px; pages start at lines 0 and 3.
+    const lines = [0, 1, 2, 3].map((i) => ({ top: 24 + i * 40, bottom: 64 + i * 40, divided: i < 3, group: 0 }));
+    const groups = [{ top: 0, bottom: 184 }];
+    // Page 1: the heading and three lines (0 to 144) and the tail: 152. Page 2: the heading again (24) and one line (40) and the tail: 72.
+    expect(tallestPage(lines, groups, [0, 3], 0, 8)).toBe(152);
+    // One page holds every line: its height.
+    expect(tallestPage(lines, groups, [0], 0, 8)).toBe(192);
+    // Pages cut for more lines than there are (a search narrowing while the cut catches up): within the lines.
+    expect(tallestPage(lines, groups, [0, 2, 9], 0, 0)).toBe(104);
+  });
+});
+
+describe("watchBands: the bands above a card followed as they mount and go (bandsAbove's levels)", () => {
+  afterEach(() => vi.unstubAllGlobals());
+  /** A fake element: its parent, whether it is a workspace section, and whether it is in the document. */
+  const node = (parentElement: unknown = null, o: { workspace?: boolean; id?: string } = {}) => ({ parentElement, id: o.id ?? "", isConnected: true, hasAttribute: (n: string) => n === "data-workspace" && !!o.workspace });
+
+  it("names the card's levels from its parent up to its workspace section, or #content", () => {
+    const content = node(null, { id: "content" });
+    const section = node(content, { workspace: true });
+    const column = node(section);
+    expect(bandParents(node(column) as unknown as Element)).toEqual([column, section]);
+    const plain = node(content);
+    expect(bandParents(node(plain) as unknown as Element)).toEqual([plain, content]);
+    expect(bandParents(null)).toEqual([]);
+  });
+
+  it("watches those levels for their children only, observes each band once, observes a band that mounts later, and lets go of one that goes and asks at once", () => {
+    const section = node(null, { workspace: true });
+    const column = node(section);
+    const card = node(column) as unknown as Element;
+    const [a, b, late] = [node(column), node(section), node(column)] as unknown as Element[];
+    let bands: Element[] = [a!, b!];
+    const observed: Element[] = [];
+    const unobserved: Element[] = [];
+    const observer = { observe: (el: Element) => void observed.push(el), unobserve: (el: Element) => void unobserved.push(el) };
+    let changed: () => void = () => undefined;
+    const watched: Array<[unknown, unknown]> = [];
+    let stopped = false;
+    vi.stubGlobal(
+      "MutationObserver",
+      class {
+        constructor(cb: () => void) {
+          changed = cb;
+        }
+        observe(el: unknown, opts: unknown) {
+          watched.push([el, opts]);
+        }
+        disconnect() {
+          stopped = true;
+        }
+      },
+    );
+    const afresh = vi.fn();
+    const stop = watchBands(card, () => bands, observer, afresh);
+    expect(observed).toEqual([a, b]);
+    expect(afresh).not.toHaveBeenCalled();
+    // Children only (never the subtree: a page turn changes rows inside the card, never these levels).
+    expect(watched).toEqual([
+      [column, { childList: true }],
+      [section, { childList: true }],
+    ]);
+    // A band mounts after the list measured (the highlights after a filter that kept the count): observed from then on, and the list asked afresh.
+    bands = [late!, a!, b!];
+    changed();
+    expect(observed).toEqual([a, b, late]);
+    expect(afresh).toHaveBeenCalledTimes(1);
+    // It goes: let go, and the list asked afresh (the room it took is free again).
+    (late as unknown as { isConnected: boolean }).isConnected = false;
+    bands = [a!, b!];
+    changed();
+    expect(unobserved).toEqual([late]);
+    expect(afresh).toHaveBeenCalledTimes(2);
+    // A change at those levels that leaves the bands as they were (a page turn's, were there one): nothing observed again, nothing asked.
+    changed();
+    expect(observed).toHaveLength(3);
+    expect(afresh).toHaveBeenCalledTimes(2);
+    stop();
+    expect(stopped).toBe(true);
   });
 });
