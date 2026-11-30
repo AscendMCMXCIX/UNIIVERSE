@@ -753,7 +753,7 @@ What `e2e/workspace.ts` (and, where it already loads a page, the Production chec
 | `data-row-key` | a row or a cell | its key, for the keys across pages and the focus |
 | `data-ws-region` with `data-per`, `data-page`, `data-pages`, `data-total` | a paged list's region | its pages, while paged |
 | `data-divider` | a paged grid's region | the row its divider slot stands before, where its pages draw one (the tests work out its pages from it) |
-| `data-starts` | a cumulative list's region | where each page starts, 0-based row indexes ("0,7,13"): its pages are cut by the rows' own heights, not `data-per` each (the tests read its pages from it) |
+| `data-starts` | a cumulative list's region | where each page starts, 0-based row indexes ("0,7,13"; a grid's pages start at a line's first row: "0,18,34" on Players' roster of two columns): its pages are cut by the lines' own heights, not `data-per` each (the tests read its pages from it) |
 | `data-ws-group` | a group of a cumulative list (its heading and its rows) | the group the cumulative measure counts a page's heading for, where a page starts inside it |
 | `data-ws-section` | a sectioned workspace's section | its id (`?section=`) |
 
@@ -853,12 +853,21 @@ are not one height (a card with an optional line, a name on two lines, groups wi
 with `mode: "cumulative"`, and its pages are cut once over the whole list by the rows' own heights
 (`useRowBreaks`, `fit-rows.tsx`; `pageStarts`, `row-budget.ts`):
 
+- **Lines, not cells** (30 Nov 2026, Players' roster). The measure reads the rows as *lines*: rows
+  drawn side by side, their tops within 1px and in the same group, are one line (a grid's two or three
+  cells filled line by line), as tall as its tallest row (`readLines`, `rowLines`). A list of one row
+  a line (a column of rows, the champion picker's lines, Team Matches' groups, Accounts) reads exactly
+  as before, a line a row. The pages are cut over the lines and start at each line's first row
+  (`lineStartsToRows`), so `starts`, the range, `pageOf` and `data-starts` count rows, and a page holds
+  whole lines. `cap` counts lines, as the uniform mode's count does. Rows the list did not draw while
+  measuring count `across` a line (`usePagedRows`' `across`), the last drawn line filled first.
+
 - **The cut.** The hook measures every row as drawn, then fills each page greedily: as many rows as
   end within the room between the list's top and its card's footer, less the guard band, counting a
   row's own height, the headings the page draws, an empty group's line and the divider a page's last
-  row loses. Page *n* starts right after page *n − 1*'s last row. A page always holds a row, even one
+  row loses. Page *n* starts right after page *n − 1*'s last line. A page always holds a line, even one
   taller than the room (the frame then grows by the deficit; nothing is hidden). `cap` limits the
-  rows a page.
+  lines a page.
 - **The promises.** The pages depend on the list and the room only, never on the page drawn: every
   row is on exactly one page, Next never repeats or skips a row, Previous comes back to the same
   page, and the page count and the range ("8–14 of 30") are the cut's. A resize (another room, width
@@ -869,8 +878,10 @@ with `mode: "cumulative"`, and its pages are cut once over the whole list by the
   drawn: a page drawing more headings measured fewer, and the list moved to the page holding its
   first row at that count, drawing rows twice (CI run 46125624658, Accounts).
 - **What a consumer passes:** `mode: "cumulative"`, the rows, `probeRem` (a row's height for a row not
-  drawn), `lastLess` for a divided list, and `measureKey` for anything else its rows' heights depend
-  on (columns). Draw the rows from `shown` only, keyed by their own key, with `rowProps(row)`.
+  drawn), `lastLess` for a divided list, `across` for a grid (the rows a line holds, for rows not
+  drawn), and `measureKey` for anything else its rows' heights depend on (columns). Draw the rows from
+  `shown` only, keyed by their own key, with `rowProps(row)`; while it measures, draw every one of
+  them (no first-paint tier class hiding some: Players drops `wsTierClass` while `measuring`).
   - **Groups:** put `data-ws-group` (unique per group) on the element that holds a group's heading and
     its rows, and on every page that holds a group's rows draw its heading again (Accounts'
     `inGroups`). The measure counts that heading for a page that starts inside the group.
@@ -887,9 +898,12 @@ with `mode: "cumulative"`, and its pages are cut once over the whole list by the
   last), `goToIndex` and `turn` follow the cut. The region publishes `data-starts`, which the tests
   read (`regionSizes`).
 - **Not for:** a server-paged list, whose server cuts its pages by `per` (Match History): it keeps
-  `useRowBudget`'s count, keyed to measure once per list, not per page. A grid (`usePagedGrid`) keeps
-  `useRowBudget`'s per-column count. A client list cut by `useRowBudget`'s cumulative count directly
-  (a slice of `per` rows a page) has the defect above: it moves to `usePagedRows`' cumulative mode.
+  `useRowBudget`'s count, keyed to measure once per list, not per page. A column-major grid
+  (`usePagedGrid`) keeps `useRowBudget`'s per-column count. A client list cut by `useRowBudget`'s
+  cumulative count directly (a slice of `per` rows a page) has the defect above: it moves to
+  `usePagedRows`' cumulative mode. So does a client list paged in the uniform mode whose rows are not
+  one height: its count is measured on the page drawn too (at its tallest row), and a later page of
+  taller rows ran past the window and was cut again (Players, CI run 46375908723: below).
 
 The page follows `usePagedList`'s rules: a search goes to page 1; new `data` (a filter) to the
 selected row's page or page 1; another order likewise; another selection to its page; another budget
@@ -1022,9 +1036,10 @@ footer with it: such a parent takes `ws-host:space-y-0` (Accounts' page).
   the card): the room from the list's end to the last band's end comes off as the footer's does
   (`useRowBreaks` takes it too), less `belowSlack` (28 Nov 2026 review: the room free in a card stretched
   to a taller neighbour's height, under its content, which its rows may take without moving the bands;
-  Leaderboards' rankings); `across` (usePagedRows, the uniform mode only), the rows a measured
-  line holds in a grid filled line by line, its lines one height (a page is the lines times it, every
-  page the same size: Players' roster); `rowBudgetEdge` also ends a card inside a fixed frame marked
+  Leaderboards' rankings); `across` (usePagedRows), the rows a line holds in a grid filled line by
+  line: in the uniform mode, its lines one height, a page is the lines times it, every page the same
+  size; in the cumulative mode the lines are read as drawn and `across` counts only the rows not drawn
+  while measuring (Players' roster since 30 Nov 2026); `rowBudgetEdge` also ends a card inside a fixed frame marked
   `data-ws-frame` (the fitted Peek's body) at that frame's padding.
 - **`fit-rows.tsx`, `useRowBudget`:** unchanged by default. `mode: "cumulative"` counts rows of
   several heights by their own heights in order, then more at the tallest drawn row's pitch
@@ -1034,9 +1049,10 @@ footer with it: such a parent takes `ws-host:space-y-0` (Accounts' page).
   heights pages with `usePagedRows`' cumulative mode (`useRowBreaks`, above). `rowSelector` defaults
   to `[data-ws-row]`.
 - **`fit-rows.tsx`, `useRowBreaks(listRef, { footRef, cardRef, probeRem, active, key, total,
-  rowSelector?, groupSelector?, lastLess?, observe?, below?, cap? })`:** returns `{ starts, measuring }`, the
-  cumulative mode's cut (above); `readLines` reads the rows' and groups' boxes. Pure parts in
-  `row-budget.ts`: `pageStarts`, `pageHeight`, `startsPageOf`, `startsRange`, `startsSizes`.
+  rowSelector?, groupSelector?, lastLess?, observe?, below?, cap?, across? })`:** returns `{ starts, measuring,
+  tallest }`, the cumulative mode's cut (above), `starts` as row indexes; `readLines` reads the rows' and
+  groups' boxes and makes the rows side by side one line. Pure parts in `row-budget.ts`: `rowLines`,
+  `lineStartsToRows`, `pageStarts`, `pageHeight`, `startsPageOf`, `startsRange`, `startsSizes`.
 - **`server/demo/test-hooks.ts`:** `ROWS_PER_PAGE_TEST_COOKIE` (`uniiverse-test-rows-per-page`, 1–19),
   read only on the in-memory demo. The page's server component calls `rowsPerPageCap(await cookies())`
   and passes the result to its lists as `cap`, so CI pages short demo lists.
@@ -1117,7 +1133,7 @@ Containers size to their content; the window's height is a limit, never a target
   afresh (its flip guard forgets the counts it took), so the rows a band took come back once it goes.
 - **A paged list of more than one page holds its tallest page's height** (`useHeldPage` in
   `paged-list.tsx`, `data-ws-held`): the uniform mode's page of `per` rows at the drawn pitch, the
-  cumulative mode's tallest `pageHeight`. Its footer and pager stay put as it is walked; one page holds
+  cumulative mode's tallest `pageHeight` (over its lines: a grid's line once). Its footer and pager stay put as it is walked; one page holds
   nothing, and a page as tall as the hold carries none (`data-ws-held` only where the list is held
   taller than its rows). A server-paged list whose pager is under its rows (Encounters) holds the
   tallest page drawn for the same list (`useHeldPage`'s `grow`: its filters, side, search, order, page
@@ -1133,6 +1149,11 @@ Containers size to their content; the window's height is a limit, never a target
   `#content`'s padding, the docked Peek's frame, a workspace window's foot at its tallest. The guard
   (1rem) keeps it. With a pinned footer, its last row ends at least 12px above that footer, as before.
 - **Empty states are compact**: one line or block where content is missing, never a minimum height.
+- **A card that follows its rows shows a page that does not fit.** With the card as tall as its page, a
+  page cut for rows shorter than its own runs past the window (it was clipped out of view while the card
+  was the window's height). So a client list whose rows are of several heights pages with the
+  cumulative mode, whose every page is cut by its own lines' heights, never with a uniform count
+  measured on one page (Players, 30 Nov 2026: below).
 - **Intentional fills are marked** `data-ws-fill="<reason>"`, the reasons in one registry
   (`FILL_REASONS` in `scripts/one-screen-facts.mjs`, a sentence each): `equal-row` (Team Overview's
   lineup cards, Leaderboards' boards of a grid row, the matchup band's divided blocks), `centred`
@@ -1618,12 +1639,26 @@ platform row holds every `.truncate` since the integration of 28 Nov 2026).
 ### Players (28 Nov 2026)
 
 `players/players-directory.tsx`; pattern (a). The roster's panel is as tall as its page and shows the
-lines of rows that fit above the window's foot (one, two or three rows a line by the roster's width: `usePagedRows`' `across`),
-a page at a time (region `players`, test ids `players-pager`, `-prev`, `-next`); its rows are one height at
-each width (64px at 1366, measured with 12 accounts made: the uniform mode, `across` times the lines). A search, the role or
-the lineup filter goes back to the first page; the Peek's ‹ › open the next player and the roster turns
-to their page. The first paint hides rows past `{ gate: 10, mid: 14, tall: 18 }` in the workspace. The
-demo's nine players are one page at every size; the test cookie pages them (it caps lines).
+lines of rows that fit above the window's foot (one, two or three rows a line by the roster's width),
+a page at a time (region `players`, test ids `players-pager`, `-prev`, `-next`). Its lines are of several
+heights: a row of two lines is 64px at 1440, one with a tagline under the name a line more, one whose long
+name wraps beside its links and status (the name is never cut) another (about 97px with both), and a
+grid's line is as tall as its tallest row. So the roster pages in `usePagedRows`' cumulative mode (since
+30 Nov 2026): its lines are measured once with every row drawn, the pages cut over them by each line's
+own height and started at each line's first row (`data-starts`, "0,18,34" for 36 players at 1440 × 900
+with four of them taller on the last lines: 18, 16 and 2 rows), every page held to the tallest page's
+height. Until then it paged as uniform rows (`across` times the lines, measured at the tallest row drawn):
+on CI's shared server (run 46375908723, 34 players, several with taglines and long names) the first page of
+two-line rows measured 18 a page, the second page's taller rows ran past the window, the list measured
+again on that page, cut its pages again and came back to the first page, so Next did nothing; on main,
+with the card the window's height, that page's last rows were clipped out of view instead. Held by
+`e2e/players-directory.spec.ts` ("rows of several heights"): four taller members last A to Z and members
+of two lines until the second page is full, then every page walked forward and back at 1440 × 900, each
+fitting, cutting no row and keeping its pages when measured again. A search, the role or the lineup
+filter goes back to the first page; the Peek's ‹ › open the next player and the roster turns to their
+page. The first paint hides rows past `{ gate: 10, mid: 14, tall: 18 }` in the workspace (the measuring
+render draws them all). The demo's nine players are one page at every size; the test cookie pages them
+(it caps lines).
 
 ### The Peek (28 Nov 2026)
 
