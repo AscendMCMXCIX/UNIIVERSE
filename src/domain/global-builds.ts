@@ -5,9 +5,10 @@ import { wilsonInterval } from "@/domain/statistics";
 import type { BuildIcon, IconResolver, SkillKey } from "@/domain/build-icons";
 
 /*
-  CHAMPION INTEL's GLOBAL BUILDS (docs/GLOBAL_BUILDS.md, the design; the owner's request of 30 Nov
-  2026): what the wider player base plays on a champion, from a weighted sample of public matches
-  of the ranked ladders' players in every supported region and tier, never the team's own games.
+  CHAMPION INTEL's GLOBAL BUILDS (docs/GLOBAL_BUILDS.md, the design; the owner's requests of 30 Nov
+  2026): what high-elo players play on a champion, from a weighted sample of public matches of the
+  players at Diamond and above (FRAME_FLOOR) on the ranked ladders of every supported region, never
+  the team's own games.
   This module is the contract between the collector, the storage, the ingestion route and the page:
 
   - the categories (Summoner's Rift, Arena, ARAM: Mayhem) and how a match is classified, by its own
@@ -311,7 +312,7 @@ export interface GlobalBuildTotals {
   w: number;
   /** Platform routing values seen ("euw1"). */
   platforms: string[];
-  /** Ladder tiers seen ("GOLD"). */
+  /** Ladder tiers seen, the frame's only ("DIAMOND"). */
   tiers: string[];
   /** The first and last window counted (ISO). */
   firstWindow: string | null;
@@ -339,15 +340,28 @@ export function augmentRarity(raw: unknown): AugmentRarity | null {
   return (AUGMENT_RARITIES as readonly string[]).includes(r) ? (r as AugmentRarity) : null;
 }
 
-/** The ladder tiers, Iron to Challenger: the sampling frame (LEAGUE-EXP-V4 entries). */
+/** The Ranked Solo/Duo ladder's tiers, Iron to Challenger, in order. */
 export const LADDER_TIERS = ["IRON", "BRONZE", "SILVER", "GOLD", "PLATINUM", "EMERALD", "DIAMOND", "MASTER", "GRANDMASTER", "CHALLENGER"] as const;
 export type LadderTier = (typeof LADDER_TIERS)[number];
+/**
+ * The sampling frame's lowest tier (the owner's request of 30 Nov 2026: "Global Champion Intel should
+ * represent high-elo games across all supported regions"): Diamond IV to Challenger, the top ~5% of
+ * each ladder (docs/GLOBAL_BUILDS.md, "The floor"). Changing it is this one constant, the words that
+ * name it (domain/global-builds-words, the registration text and the docs) and their tests.
+ */
+export const FRAME_FLOOR = "DIAMOND" satisfies LadderTier;
+/** The tiers of the frame: the floor and every tier above it, in the ladder's order. */
+export const FRAME_TIERS = LADDER_TIERS.slice(LADDER_TIERS.indexOf(FRAME_FLOOR)) as readonly LadderTier[] as readonly [LadderTier, ...LadderTier[]];
+/** Whether a tier is one of the frame's. */
+export const isFrameTier = (tier: unknown): tier is LadderTier => (FRAME_TIERS as readonly unknown[]).includes(tier);
 /** A tier's divisions; Master, Grandmaster and Challenger have one, I. */
 export const LADDER_DIVISIONS = ["I", "II", "III", "IV"] as const;
 export type LadderDivision = (typeof LADDER_DIVISIONS)[number];
 export const APEX_TIERS: readonly LadderTier[] = ["MASTER", "GRANDMASTER", "CHALLENGER"];
-/** Every stratum of a platform's ladder: Iron IV … Diamond I, then Master, Grandmaster and Challenger (31). */
-export const LADDER_STRATA: ReadonlyArray<{ tier: LadderTier; division: LadderDivision }> = LADDER_TIERS.flatMap((tier) => (APEX_TIERS.includes(tier) ? [{ tier, division: "I" as const }] : (["IV", "III", "II", "I"] as const).map((division) => ({ tier, division }))));
+/** Every stratum of a platform's frame: Diamond IV … Diamond I, then Master, Grandmaster and Challenger (7), each read through LEAGUE-EXP-V4 entries (the apex tiers with division I). */
+export const LADDER_STRATA: ReadonlyArray<{ tier: LadderTier; division: LadderDivision }> = FRAME_TIERS.flatMap((tier) => (APEX_TIERS.includes(tier) ? [{ tier, division: "I" as const }] : (["IV", "III", "II", "I"] as const).map((division) => ({ tier, division }))));
+/** Whether a stratum is one of the frame's (a frame tier with one of its own divisions). */
+export const isFrameStratum = (s: { tier: unknown; division: unknown }): boolean => LADDER_STRATA.some((x) => x.tier === s.tier && x.division === s.division);
 /** The live platforms sampled: every supported one but ph2 and th2, which Riot merged into sg2. */
 export const GLOBAL_PLATFORMS: readonly string[] = RIOT_PLATFORMS.map((p) => p.id).filter((id) => id !== "ph2" && id !== "th2");
 
@@ -419,7 +433,7 @@ export function rowProblem(row: unknown, maxValues = STORED_VALUES_PER_KIND): st
   return null;
 }
 
-/** A category's totals' first problem (counts, servers and tiers only), or null. */
+/** A category's totals' first problem (counts, servers and tiers only: the frame's tiers, FRAME_TIERS), or null. */
 export function totalsProblem(t: unknown): string | null {
   if (!t || typeof t !== "object" || Array.isArray(t)) return "not totals";
   const r = t as Record<string, unknown>;
@@ -428,7 +442,7 @@ export function totalsProblem(t: unknown): string | null {
   if (!isCollectedCategory(r.category)) return "category";
   if (!finite(r.n) || !Number.isInteger(r.n) || r.n < 0 || !finite(r.w) || r.w < 0) return "counts";
   if (!Array.isArray(r.platforms) || r.platforms.some((p) => !GLOBAL_PLATFORMS.includes(p as string)) || new Set(r.platforms).size !== r.platforms.length) return "platforms";
-  if (!Array.isArray(r.tiers) || r.tiers.some((x) => !(LADDER_TIERS as readonly string[]).includes(x as string)) || new Set(r.tiers).size !== r.tiers.length) return "tiers";
+  if (!Array.isArray(r.tiers) || r.tiers.some((x) => !isFrameTier(x)) || new Set(r.tiers).size !== r.tiers.length) return "tiers";
   for (const k of ["firstWindow", "lastWindow"]) if (r[k] !== null && (typeof r[k] !== "string" || Number.isNaN(Date.parse(r[k] as string)))) return k;
   return null;
 }
@@ -663,7 +677,7 @@ export interface GlobalSample {
   categoryGames: number;
   /** Platforms seen, in the supported list's order. */
   platforms: string[];
-  /** Tiers seen, Iron to Challenger. */
+  /** Tiers seen, in the ladder's order (the frame's, Diamond to Challenger). */
   tiers: string[];
 }
 
@@ -825,7 +839,7 @@ function sampleOf(totals: readonly GlobalBuildTotals[], category: CollectedCateg
     previousPatch: patch !== window.current,
     categoryGames: t?.n ?? 0,
     platforms: GLOBAL_PLATFORMS.filter((p) => platforms.has(p)),
-    tiers: LADDER_TIERS.filter((x) => tiers.has(x)),
+    tiers: FRAME_TIERS.filter((x) => tiers.has(x)),
   };
 }
 

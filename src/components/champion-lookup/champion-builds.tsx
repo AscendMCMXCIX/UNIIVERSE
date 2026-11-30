@@ -78,17 +78,18 @@ import { useBuildsChoice } from "./builds-choice";
 
 /*
   CHAMPION INTEL's builds and runes for one champion (docs/CHAMPION_INTEL.md, "Builds and runes";
-  docs/GLOBAL_BUILDS.md, "What the page shows"): what the wider player base plays on it, from the
-  global sample of public matches (server/global-builds), never the team's own games.
+  docs/GLOBAL_BUILDS.md, "What the page shows"): what high-elo players play on it, from the global
+  sample of public matches of players at Diamond and above in every region (server/global-builds),
+  never the team's own games.
 
   - The category: Summoner's Rift (the default), Arena or ARAM: Mayhem, one at a time, a compact
     segmented choice in the heading (the page's, build= in the address, so both columns of Compare
     read the same category). Every category's view came with the page: a change reads nothing.
   - Summoner's Rift: the champion's most common role by default, the others offered beside it with
     their shares (role= in the address, each column's own; Matchup Intel's lane is the default where
-    the champion has builds in it). The source line says what the sample is (games, all regions and
-    ranks, the patch, the previous patch said so) behind its ⓘ: a sample, not every game, the team's
-    own games no part. Each part (the rune page with its shards as one configuration, summoner
+    the champion has builds in it). The source line says what the sample is (games, all regions at
+    Diamond and above, the patch, the previous patch said so) behind its ⓘ: a sample, not every game,
+    the team's own games no part. Each part (the rune page with its shards as one configuration, summoner
     spells, skill order, starting items, boots, the first three items in purchase order, the
     completed build, the 4th, 5th and 6th items) shows its most common configuration and up to two
     more, smaller, each with its share and games, and its win rate (with its likely range behind an
@@ -485,7 +486,7 @@ function RoleChoice({ view, role, championName, onChange }: { view: RiftShownVie
   );
 }
 
-/** The source line: the sample (global, its games, all regions and ranks, the patch shown), then the champion's own games and the small-sample mark. */
+/** The source line: the sample (global, its games, all regions at Diamond and above, the patch shown), then the champion's own games and the small-sample mark. */
 function SourceLine({ view, games, observed, small, role, championName, extra, className }: { view: RiftShownView | ArenaShownView; games: number; observed: number; small: boolean; role: Role | null; championName: string; extra?: React.ReactNode; className?: string }) {
   const s = view.sample;
   return (

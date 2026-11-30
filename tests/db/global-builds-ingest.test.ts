@@ -4,7 +4,7 @@ import { NextRequest } from "next/server";
 import { testDb } from "./helpers";
 import type { DbHandle } from "@/server/db/create";
 import type { Db } from "@/server/db/types";
-import { patches, riotAccounts } from "@/server/db/schema";
+import { globalBuildPopulation, patches, riotAccounts } from "@/server/db/schema";
 import { FixtureStaticProvider } from "@/server/riot/static/fixture";
 import { syncStaticData } from "@/server/riot/static/sync";
 import { invalidateChampionCaches } from "@/server/repositories/champions";
@@ -69,7 +69,7 @@ function rows(patch = "16.23", weight = 2, seats = 4): GlobalBuildRow[] {
 }
 function windowBody(over: Partial<{ platform: string; cursor: string | null; start: string; end: string; rows: GlobalBuildRow[]; totals: unknown[] }> = {}) {
   const end = NOW - H;
-  return { kind: "window" as const, platform: "euw1", cursor: null, start: iso(end - 24 * H), end: iso(end), rows: rows(), totals: [{ patch: "16.23", category: "rift", n: 1, w: 2, tiers: ["GOLD"] }], ...over };
+  return { kind: "window" as const, platform: "euw1", cursor: null, start: iso(end - 24 * H), end: iso(end), rows: rows(), totals: [{ patch: "16.23", category: "rift", n: 1, w: 2, tiers: ["DIAMOND"] }], ...over };
 }
 const parsed = (body: unknown) => windowSchema.parse(body);
 const ON = { registered: true, env: {} as NodeJS.ProcessEnv, now: NOW };
@@ -115,7 +115,7 @@ describe("the global builds' ingestion", () => {
     expect(row).toEqual(rows()[0]);
     expect(await cursorOf(db, "euw1")).toEqual({ end: body.end, windows: 1, games: 1 });
     const [t] = rowsOf<Record<string, unknown>>(await db.execute(sql`SELECT n, w, platforms, tiers, first_window, last_window FROM global_build_totals WHERE patch = '16.23' AND category = 'rift'`));
-    expect(t).toMatchObject({ n: 1, w: 2, platforms: ["euw1"], tiers: ["GOLD"] });
+    expect(t).toMatchObject({ n: 1, w: 2, platforms: ["euw1"], tiers: ["DIAMOND"] });
     expect(new Date(t!.first_window as string).toISOString()).toBe(body.start);
     // The same window again (a retried request): nothing more.
     expect(await ingestWindow(db, parsed(body), ON)).toMatchObject({ ok: true, outcome: "already counted", rows: 0 });
@@ -126,14 +126,14 @@ describe("the global builds' ingestion", () => {
   it("merges the next window from the cursor, and refuses a window from a cursor that moved ('taken')", async () => {
     const first = windowBody({ end: iso(NOW - 25 * H), start: iso(NOW - 49 * H) });
     await ingestWindow(db, parsed(first), ON);
-    const next = windowBody({ cursor: first.end, start: first.end, totals: [{ patch: "16.23", category: "rift", n: 2, w: 4, tiers: ["IRON", "GOLD"] }] });
+    const next = windowBody({ cursor: first.end, start: first.end, totals: [{ patch: "16.23", category: "rift", n: 2, w: 4, tiers: ["CHALLENGER", "DIAMOND"] }] });
     expect(await ingestWindow(db, parsed(next), ON)).toMatchObject({ outcome: "counted" });
     const [row] = await stored(db);
     expect(row).toMatchObject({ n: 8, w: 16, w2: 32, ww: 8 });
     expect(rowProblem(row)).toBeNull();
     expect(await cursorOf(db, "euw1")).toMatchObject({ end: next.end, windows: 2, games: 3 });
     const [t] = rowsOf<Record<string, unknown>>(await db.execute(sql`SELECT n, tiers FROM global_build_totals WHERE patch = '16.23' AND category = 'rift'`));
-    expect(t).toMatchObject({ n: 3, tiers: ["GOLD", "IRON"] });
+    expect(t).toMatchObject({ n: 3, tiers: ["DIAMOND", "CHALLENGER"] });
     // A collector that read the old cursor: the window is not counted again.
     const stale = windowBody({ cursor: first.end, start: first.end, end: iso(NOW - 2 * H) });
     expect(await ingestWindow(db, parsed(stale), ON)).toMatchObject({ ok: false, outcome: "taken", status: 409 });
@@ -261,7 +261,7 @@ describe("the global builds' ingestion", () => {
     await makeCurrent(db, "16.24", "16.23");
     try {
       const end = NOW - 4 * H;
-      expect(await ingestWindow(db, parsed(windowBody({ cursor: iso(NOW - 14 * H), start: iso(NOW - 14 * H), end: iso(end), rows: busyRows(random, "16.24", champions, 4), totals: [{ patch: "16.24", category: "rift", n: 1, w: 2, tiers: ["GOLD"] }] })), { ...ON, maxBytes: cap })).toMatchObject({ outcome: "counted" });
+      expect(await ingestWindow(db, parsed(windowBody({ cursor: iso(NOW - 14 * H), start: iso(NOW - 14 * H), end: iso(end), rows: busyRows(random, "16.24", champions, 4), totals: [{ patch: "16.24", category: "rift", n: 1, w: 2, tiers: ["DIAMOND"] }] })), { ...ON, maxBytes: cap })).toMatchObject({ outcome: "counted" });
       expect(await globalBuildsBytes(db)).toBeLessThan(cap);
     } finally {
       await makeCurrent(db, "16.23", "16.22");
@@ -359,7 +359,7 @@ describe("the global builds' ingestion", () => {
       { ...base, cursor: "yesterday" },
       { kind: "names", patch: "16.23", names: [{ id: 1, name: "Someone#EUW", rarity: null }] },
       { kind: "names", patch: "16.23", names: [{ id: 1, name: "x".repeat(70), rarity: null }] },
-      { kind: "population", patch: "16.23", strata: [{ platform: "euw1", tier: "GOLD", division: "I", players: 500, pages: 0 }] },
+      { kind: "population", patch: "16.23", strata: [{ platform: "euw1", tier: "DIAMOND", division: "I", players: 500, pages: 0 }] },
       { kind: "population", patch: "16.23", strata: [{ platform: "euw1", tier: "MASTER", division: "I", players: 10, pages: 1, puuids: [PUUID] }] },
       { kind: "delete", patch: "16.23" },
       "not json at all",
@@ -378,8 +378,53 @@ describe("the global builds' ingestion", () => {
     expect((await post(JSON.stringify({ ...base, pad: "x".repeat(4_100_000) }))).status).toBe(413);
   });
 
+  // Added 30 Nov 2026 (the high-elo frame, Diamond IV to Challenger): the route took every tier of the ladder.
+  it("refuses a window's totals tier and a population stratum below the floor, naming the field and never the value", async () => {
+    const base = windowBody();
+    const stratum = { platform: "euw1", tier: "DIAMOND", division: "IV", players: 41_000, pages: 200 };
+    const cases: Array<[unknown, RegExp]> = [
+      [{ ...base, totals: [{ patch: "16.23", category: "rift", n: 1, w: 2, tiers: ["DIAMOND", "GOLD"] }] }, /^totals\.\[0\]\.tiers\.\[1\]: /],
+      [{ ...base, totals: [{ patch: "16.23", category: "rift", n: 1, w: 2, tiers: ["EMERALD"] }] }, /^totals\.\[0\]\.tiers\.\[0\]: /],
+      [{ kind: "population", patch: "16.23", strata: [stratum, { ...stratum, tier: "GOLD", division: "II" }] }, /^strata\.\[1\]\.tier: /],
+      [{ kind: "population", patch: "16.23", strata: [{ ...stratum, tier: "EMERALD", division: "I" }] }, /^strata\.\[0\]\.tier: /],
+      // An apex tier has one division, I: Master II is no stratum of the frame.
+      [{ kind: "population", patch: "16.23", strata: [{ ...stratum, tier: "MASTER", division: "II" }] }, /^strata\.\[0\]\.division: not a stratum of the frame$/],
+      // At most every platform's 7 strata (105).
+      [{ kind: "population", patch: "16.23", strata: Array.from({ length: 106 }, () => stratum) }, /^strata: /],
+    ];
+    for (const [body, error] of cases) {
+      const res = await post(body);
+      expect(res.status, JSON.stringify(body).slice(0, 160)).toBe(400);
+      expect(res.body).toMatchObject({ ok: false, outcome: "refused" });
+      expect(String(res.body.error)).toMatch(error);
+      for (const sent of ["GOLD", "EMERALD"]) expect(JSON.stringify(res.body)).not.toContain(sent);
+    }
+    expect(await cursorOf(db, "euw1")).toBeNull();
+    expect(rowsOf(await db.execute(sql`SELECT 1 FROM global_build_population`))).toEqual([]);
+    expect(rowsOf(await db.execute(sql`SELECT 1 FROM global_build_totals`))).toEqual([]);
+    // Every platform's 7 strata in one request are taken.
+    const all = { kind: "population", patch: "16.23", strata: ["oc1", "euw1", "eun1", "na1", "kr", "br1", "la1", "la2", "jp1", "tr1", "ru", "me1", "sg2", "tw2", "vn2"].flatMap((platform) => ["DIAMOND IV", "DIAMOND III", "DIAMOND II", "DIAMOND I", "MASTER I", "GRANDMASTER I", "CHALLENGER I"].map((s) => ({ platform, tier: s.split(" ")[0], division: s.split(" ")[1], players: 400, pages: 2 }))) };
+    expect((await post(all)).body).toMatchObject({ ok: true, outcome: "counted", rows: 105 });
+  });
+
+  // Added 30 Nov 2026 (the high-elo frame): a stored stratum below the floor (the frame before 30 Nov) is never given to the collector.
+  it("gives the collector only the frame's strata of the current patch's ladder sizes", async () => {
+    const readAt = new Date(NOW);
+    await db.insert(globalBuildPopulation).values([
+      { patch: "16.23", platform: "euw1", tier: "GOLD", division: "II", players: 41_000, pages: 200, readAt },
+      { patch: "16.23", platform: "euw1", tier: "MASTER", division: "II", players: 10, pages: 1, readAt },
+      { patch: "16.23", platform: "euw1", tier: "DIAMOND", division: "I", players: 9_000, pages: 45, readAt },
+      { patch: "16.23", platform: "kr", tier: "CHALLENGER", division: "I", players: 300, pages: 2, readAt },
+    ]);
+    const answer = await collectorState(db, SECRET, { registered: true, env: {} as NodeJS.ProcessEnv });
+    expect(answer.population.map((p) => [p.platform, p.tier, p.division]).sort()).toEqual([
+      ["euw1", "DIAMOND", "I"],
+      ["kr", "CHALLENGER", "I"],
+    ]);
+  });
+
   it("stores a patch's ladder sizes and Arena's names, and gives them in the state", async () => {
-    const population = { kind: "population", patch: "16.23", strata: [{ platform: "euw1", tier: "GOLD", division: "II", players: 41_000, pages: 200 }, { platform: "kr", tier: "CHALLENGER", division: "I", players: 300, pages: 2 }] };
+    const population = { kind: "population", patch: "16.23", strata: [{ platform: "euw1", tier: "DIAMOND", division: "II", players: 41_000, pages: 200 }, { platform: "kr", tier: "CHALLENGER", division: "I", players: 300, pages: 2 }] };
     expect((await post(population)).body).toMatchObject({ ok: true, outcome: "counted", rows: 2 });
     expect((await post({ kind: "names", patch: "16.23", names: [{ id: 1205, name: "ADAPt", rarity: "silver" }, { id: 2087, name: "Archmage", rarity: "prismatic" }] })).body).toMatchObject({ ok: true, rows: 2 });
     // Another patch's names are not the current patch's.
@@ -389,7 +434,7 @@ describe("the global builds' ingestion", () => {
     expect(body).toMatchObject({ ok: true, collection: { open: true, off: [] }, currentPatch: "16.23", previousPatch: "16.22", names: 2, cursors: {} });
     expect(body.population.map((p) => [p.platform, p.tier, p.division, p.players, p.pages])).toEqual(
       expect.arrayContaining([
-        ["euw1", "GOLD", "II", 41_000, 200],
+        ["euw1", "DIAMOND", "II", 41_000, 200],
         ["kr", "CHALLENGER", "I", 300, 2],
       ]),
     );

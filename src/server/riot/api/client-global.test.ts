@@ -4,8 +4,9 @@ import { describe, expect, it, vi } from "vitest";
   The Riot client's requests for Champion Intel's global builds (docs/GLOBAL_BUILDS.md), as they
   would be sent once the owner's enabling pull request turns the code switch on (mocked on here; it
   is off in this build, and endpoints.test.ts holds the client to refusing then): the ladder page's
-  address, its tier, division and page checked against the ladder's own values; the match lists by
-  type with no queue filter, and the old default (Ranked Solo/Duo) unchanged for every other caller.
+  address, its tier, division and page checked against the ladder's own values and its tier against
+  the frame's (Diamond IV to Challenger, as the registration says); the match lists by type with no
+  queue filter, and the old default (Ranked Solo/Duo) unchanged for every other caller.
 */
 
 vi.mock("@/server/global-builds/switch", async (orig) => ({ ...(await orig<object>()), GLOBAL_BUILDS_REGISTERED: true }));
@@ -25,20 +26,32 @@ function clientFor(body: unknown) {
 
 describe("the global builds' requests (switch on)", () => {
   it("reads a ladder page on the platform's host and keeps only each entry's PUUID", async () => {
-    const { client, urls } = clientFor([{ puuid: "p-1", leagueId: "x", tier: "GOLD", rank: "II", leaguePoints: 50, wins: 1, losses: 2, hotStreak: false, veteran: false, freshBlood: false, inactive: false }]);
-    expect(await client.ladderEntries("euw1", "GOLD", "II", 3)).toEqual([{ puuid: "p-1" }]);
-    expect(urls).toEqual(["https://euw1.api.riotgames.com/lol/league-exp/v4/entries/RANKED_SOLO_5x5/GOLD/II?page=3"]);
+    const { client, urls } = clientFor([{ puuid: "p-1", leagueId: "x", tier: "DIAMOND", rank: "II", leaguePoints: 50, wins: 1, losses: 2, hotStreak: false, veteran: false, freshBlood: false, inactive: false }]);
+    expect(await client.ladderEntries("euw1", "DIAMOND", "II", 3)).toEqual([{ puuid: "p-1" }]);
+    expect(await client.ladderEntries("na1", "MASTER", "I", 2)).toEqual([{ puuid: "p-1" }]);
     expect(await client.ladderEntries("kr", "CHALLENGER", "I", 1)).toEqual([{ puuid: "p-1" }]);
+    expect(urls).toEqual([
+      "https://euw1.api.riotgames.com/lol/league-exp/v4/entries/RANKED_SOLO_5x5/DIAMOND/II?page=3",
+      "https://na1.api.riotgames.com/lol/league-exp/v4/entries/RANKED_SOLO_5x5/MASTER/I?page=2",
+      "https://kr.api.riotgames.com/lol/league-exp/v4/entries/RANKED_SOLO_5x5/CHALLENGER/I?page=1",
+    ]);
   });
 
   it("refuses a tier, division or page that is not the ladder's, before any request", async () => {
     const { client, urls } = clientFor([]);
     await expect(client.ladderEntries("euw1", "WOOD" as never, "I", 1)).rejects.toThrow("Not a ladder tier and division");
     await expect(client.ladderEntries("euw1", "MASTER", "II", 1)).rejects.toThrow("Not a ladder tier and division");
-    await expect(client.ladderEntries("euw1", "GOLD", "V" as never, 1)).rejects.toThrow("Not a ladder tier and division");
-    await expect(client.ladderEntries("euw1", "GOLD", "I", 0)).rejects.toThrow("Not a ladder page");
-    await expect(client.ladderEntries("euw1", "GOLD", "I", 1.5)).rejects.toThrow("Not a ladder page");
-    await expect(client.ladderEntries("../x", "GOLD", "I", 1)).rejects.toThrow("Not a Riot routing value");
+    await expect(client.ladderEntries("euw1", "DIAMOND", "V" as never, 1)).rejects.toThrow("Not a ladder tier and division");
+    await expect(client.ladderEntries("euw1", "DIAMOND", "I", 0)).rejects.toThrow("Not a ladder page");
+    await expect(client.ladderEntries("euw1", "DIAMOND", "I", 1.5)).rejects.toThrow("Not a ladder page");
+    await expect(client.ladderEntries("../x", "DIAMOND", "I", 1)).rejects.toThrow("Not a Riot routing value");
+    expect(urls).toEqual([]);
+  });
+
+  // Added 30 Nov 2026 (the high-elo frame): the registration says "from Diamond IV to Challenger", so the client refuses the ladder below the floor itself.
+  it("refuses a tier below the frame's floor (Diamond), before any request", async () => {
+    const { client, urls } = clientFor([]);
+    for (const tier of ["IRON", "BRONZE", "SILVER", "GOLD", "PLATINUM", "EMERALD"] as const) await expect(client.ladderEntries("euw1", tier, "I", 1), tier).rejects.toThrow("Not a ladder tier and division of the frame");
     expect(urls).toEqual([]);
   });
 

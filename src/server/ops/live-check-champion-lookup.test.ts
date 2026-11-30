@@ -167,7 +167,7 @@ describe("Champion Intel's Production check facts", () => {
     const categories = "desktop: the builds offer Summoner's Rift, Arena and ARAM: Mayhem, opening on Summoner's Rift with no build= in the address";
     const team = "desktop: no word of the team's games, of Master+ or of the team's queues in the builds";
     const off = "desktop: /api/health says the global builds' collection is off, and Ahri's builds say they are not collected yet, in one line";
-    const line = "desktop: the builds' source line says a global sample, its games, all regions and ranks and the current patch (or the previous one, said so)";
+    const line = "desktop: the builds' source line says a global sample, its games, all regions at Diamond and above and the current patch (or the previous one, said so)";
     const parts = "desktop: each part of the builds shows up to three choices as icons, or says why there are none";
     const one = "desktop: the builds' one line says why there are none: not collected yet, or not enough games yet with the count";
     const identity = "desktop: the builds name no player: no Riot ID or account id in them, one champion or two";
@@ -175,7 +175,7 @@ describe("Champion Intel's Production check facts", () => {
     for (const name of [shown, categories, team, off, identity, level]) expect(run().find((v) => v.name === name)?.status, name).toBe("PASS");
     // Off: the not-collected line, never builds.
     expect(failed({ at: { ...AT, buildsState: "Not enough games yet on patch 26.23 (42 of 100)", buildsStatus: "few" } })).toEqual([off]);
-    expect(failed({ at: { ...AT, buildsStatus: "shown", buildsState: "", buildsLine: "Global sample · 41,250 games · all regions and ranks · patch 26.23" } })).toEqual([off]);
+    expect(failed({ at: { ...AT, buildsStatus: "shown", buildsState: "", buildsLine: "Global sample · 41,250 games · all regions, Diamond+ · patch 26.23" } })).toEqual([off]);
     // The three categories, Summoner's Rift first and chosen, no build= in the address.
     expect(failed({ at: { ...AT, buildsCategories: "rift,arena" } })).toEqual([categories]);
     expect(failed({ at: { ...AT, buildsCategory: "arena" } })).toEqual([categories]);
@@ -191,14 +191,16 @@ describe("Champion Intel's Production check facts", () => {
       ...AT,
       buildsStatus: "shown",
       buildsState: "",
-      buildsLine: "Global sample · 41,250 games · all regions and ranks · patch 26.23",
+      buildsLine: "Global sample · 41,250 games · all regions, Diamond+ · patch 26.23",
       buildsParts: ["page", "spells", "skills", "start", "boots", "core", "build", "item4", "item5", "item6"].map((part) => ({ part, status: "shown", options: 2, pictures: part === "skills" ? 0 : 3 })),
     };
     expect(failed({ healthGlobalBuilds: "on", at: SHOWN, dual: { ...DUAL, buildsStatus: SHOWN.buildsStatus, buildsState: SHOWN.buildsState, buildsLine: SHOWN.buildsLine, buildsParts: SHOWN.buildsParts } })).toEqual([]);
     for (const name of [line, parts]) expect(run({ healthGlobalBuilds: "on", at: SHOWN }).find((v) => v.name === name)?.status, name).toBe("PASS");
     // The previous patch, said so, names the current one.
-    expect(failed({ healthGlobalBuilds: "on", at: { ...SHOWN, buildsLine: "Global sample · 63,480 games · all regions and ranks · patch 26.22 · not enough games on 26.23 yet" } })).toEqual([]);
-    expect(failed({ healthGlobalBuilds: "on", at: { ...SHOWN, buildsLine: "Global sample · 63,480 games · all regions and ranks · patch 26.22" } })).toEqual([line]);
+    expect(failed({ healthGlobalBuilds: "on", at: { ...SHOWN, buildsLine: "Global sample · 63,480 games · all regions, Diamond+ · patch 26.22 · not enough games on 26.23 yet" } })).toEqual([]);
+    expect(failed({ healthGlobalBuilds: "on", at: { ...SHOWN, buildsLine: "Global sample · 63,480 games · all regions, Diamond+ · patch 26.22" } })).toEqual([line]);
+    // The frame before 30 Nov 2026 (every tier) is not the sample's.
+    expect(failed({ healthGlobalBuilds: "on", at: { ...SHOWN, buildsLine: "Global sample · 63,480 games · all regions and ranks · patch 26.23" } })).toEqual([line]);
     expect(failed({ healthGlobalBuilds: "on", at: { ...SHOWN, buildsLine: "From 143 games in the team's matches · patch 26.23 · all ranks" } })).toEqual([line]);
     // A part with more than three choices, no icons, choices where it says none, or missing.
     expect(failed({ healthGlobalBuilds: "on", at: { ...SHOWN, buildsParts: SHOWN.buildsParts.map((r) => (r.part === "page" ? { ...r, options: 4 } : r)) } })).toEqual([parts]);
