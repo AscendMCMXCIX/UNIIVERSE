@@ -152,7 +152,7 @@ None of these is worth a design change.
    - the intentional equal-height layouts kept;
    - regression checks that detect stretching, not only overflow.
 2. **Champion Intel's builds and runes from the global player base:**
-   - all regions and ranks, the current patch;
+   - all regions and ranks, the current patch (narrowed on 30 Nov 2026, in the completion phase, to high-elo games: Diamond and above in every region);
    - Summoner's Rift, Arena and ARAM: Mayhem kept apart;
    - the most common role first;
    - observed configurations with shares, sample sizes and win rates where reliable;
@@ -186,7 +186,7 @@ None of these is worth a design change.
 
 ### Part 2: global builds (#360, merged 30 Nov 2026 at 13:58:24 UTC as 6a1e8b30)
 - **Source:**
-  - A daily job on GitHub Actions samples public matches through the Riot API: LEAGUE-EXP-V4 ladder pages of every tier on all 15 platforms, then MATCH-V5 games with timelines.
+  - A daily job on GitHub Actions samples public matches through the Riot API: LEAGUE-EXP-V4 ladder pages of every tier on all 15 platforms, then MATCH-V5 games with timelines. Since {PR_BUILD} the frame is Diamond IV to Challenger on all 15 platforms, enforced in the client, the collector and the route; collection is still off.
   - It weights each game by the inverse of its draw's probability and sends only counts to the app.
   - No PUUID, Riot ID or match id is stored, sent or logged.
   - Members' games are left out whole.
