@@ -49,18 +49,36 @@ const parse = <T,>(v: unknown): T => (typeof v === "string" ? (JSON.parse(v) as 
 type Row = [string | null, string | null, number, number, number, number, number, number, number, number, number];
 
 /**
+ * The two parts of one computation of the comparison, in ms, for the perf probe: the counting rule's
+ * reading (its own cache, shared with the profiles) and the comparison's statement. Filled only when
+ * the comparison is computed, not when its cache answers.
+ */
+export interface BaselineTiming {
+  countingMs?: number;
+  statementMs?: number;
+}
+
+const msSince = (start: number) => Math.round((performance.now() - start) * 10) / 10;
+
+/**
  * The comparison for one season of the team's games: the other players in the same stored records,
  * read with the counting rule those records show. `data` is the team's load (its season games and
- * the members' accounts); `now` for tests.
+ * the members' accounts); `now` for tests; `timing`, for the perf probe, receives the two parts'
+ * times when the comparison is computed.
  */
-export async function loadMultikillBaseline(db: Db, teamId: string, data: Pick<LeaderboardData, "games" | "memberPuuids" | "historyKey">, season: number, now = Date.now()): Promise<MultikillBaseline> {
+export async function loadMultikillBaseline(db: Db, teamId: string, data: Pick<LeaderboardData, "games" | "memberPuuids" | "historyKey">, season: number, now = Date.now(), timing?: BaselineTiming): Promise<MultikillBaseline> {
   const matchIds = [...new Set(seasonGames(data.games, season).map((g) => g.matchId))].sort();
   const key = `${data.historyKey ?? ""}|${matchIds.length}`;
   const id = `${teamId}|${season}`;
   const hit = cache.get(id);
   if (hit && now - hit.at < MAX_AGE_MS && (hit.key === key || now - hit.at < REFRESH_AFTER_MS)) return hit.baseline;
+  const counting = performance.now();
   const reading = await loadCountingReading(db);
-  const baseline = buildMultikillBaseline(matchIds.length ? await readBaseline(db, matchIds, data.memberPuuids ?? []) : [], reading.evidence);
+  if (timing) timing.countingMs = msSince(counting);
+  const statement = performance.now();
+  const rows = matchIds.length ? await readBaseline(db, matchIds, data.memberPuuids ?? []) : [];
+  if (timing) timing.statementMs = msSince(statement);
+  const baseline = buildMultikillBaseline(rows, reading.evidence);
   cache.set(id, { key, at: now, baseline });
   return baseline;
 }

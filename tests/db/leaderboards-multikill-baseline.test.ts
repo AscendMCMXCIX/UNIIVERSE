@@ -5,7 +5,7 @@ import { accountMatches, matchDetails, riotAccounts, type MatchParticipantDetail
 import { currentSeason } from "@/server/accounts/sync";
 import { createPlayer, getOrCreateTeam } from "@/server/repositories/team";
 import { invalidateLeaderboardCache, loadLeaderboardData } from "@/server/leaderboards/service";
-import { invalidateMultikillBaselineCache, loadMultikillBaseline } from "@/server/leaderboards/multikill-baseline";
+import { invalidateMultikillBaselineCache, loadMultikillBaseline, type BaselineTiming } from "@/server/leaderboards/multikill-baseline";
 import { invalidateMultikillCountingCache, loadCountingReading } from "@/server/accounts/multikill-counting";
 import { getPlayerOverview } from "@/server/players/overview";
 import { getPlayer } from "@/server/repositories/team";
@@ -98,6 +98,19 @@ describe("the multikill comparison on stored records", () => {
     expect(b.reading).toMatchObject({ rule: "nested", shown: true });
     const triples = b.all.events.triple;
     expect(triples).toBeGreaterThan(20);
+  });
+
+  it("gives the perf probe the cold computation's two parts, and nothing when its cache answers (30 Nov 2026)", async () => {
+    const data = await loadLeaderboardData(handle.db, teamId);
+    invalidateMultikillBaselineCache();
+    invalidateMultikillCountingCache();
+    const cold: BaselineTiming = {};
+    await loadMultikillBaseline(handle.db, teamId, data, season, undefined, cold);
+    expect(cold.countingMs).toBeGreaterThanOrEqual(0);
+    expect(cold.statementMs).toBeGreaterThanOrEqual(0);
+    const warm: BaselineTiming = {};
+    await loadMultikillBaseline(handle.db, teamId, data, season, undefined, warm);
+    expect(warm).toEqual({});
   });
 
   it("is cached per team and season, and gives the page a score compared with the same games", async () => {
