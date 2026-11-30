@@ -124,7 +124,13 @@ function InlinePager({ label, page, pages, onPage, range, widest, rangeId, prevL
     observer?.observe(nav);
     return () => observer?.disconnect();
   }, [pages]);
-  // The focus after a press: on the pressed button where it still stands, else on the current page's.
+  // Next is off on the last page, unless older rows remain to load (`more`), and while a turn is pending.
+  const atEnd = page >= pages && !more;
+  const nextOff = atEnd || disabled;
+  // The focus after a press: on the pressed button where it still stands, else on the current page's. Also when the end is
+  // reached with the page unchanged: with `more`, Next on the last page can load rows that all land on that page, the last there
+  // were, and the button the reader pressed is then disabled under the focus (the review of 30 Nov 2026). Not on a pending turn's
+  // `disabled`: a list without `more` reaches its end only by a change of page or pages, as before.
   React.useLayoutEffect(() => {
     if (!pressed.current) return;
     pressed.current = false;
@@ -132,7 +138,7 @@ function InlinePager({ label, page, pages, onPage, range, widest, rangeId, prevL
     const at = document.activeElement as HTMLButtonElement | null;
     if (!nav || (at && at !== document.body && nav.contains(at) && !at.disabled)) return;
     nav.querySelector<HTMLButtonElement>("[aria-current=page]")?.focus({ preventScroll: true });
-  }, [page, folded]);
+  }, [page, folded, atEnd]);
   const go = (to: number) => {
     pressed.current = true;
     onPage(to);
@@ -169,7 +175,7 @@ function InlinePager({ label, page, pages, onPage, range, widest, rangeId, prevL
                 ),
               )}
             </span>
-            <button type="button" disabled={(page >= pages && !more) || disabled} onClick={() => go(page + 1)} className={ARROW} aria-label={nextLabel} data-testid={nextTestId}>
+            <button type="button" disabled={nextOff} onClick={() => go(page + 1)} className={ARROW} aria-label={nextLabel} data-testid={nextTestId}>
               <ChevronRight className="h-4 w-4" aria-hidden />
             </button>
           </span>

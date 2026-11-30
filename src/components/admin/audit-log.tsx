@@ -60,6 +60,8 @@ const ENTRY_WORDS: PagedWords = { one: "entry", many: "entries" };
 const entryKey = (e: AuditEntry) => String(e.id);
 /** What the range and its words add while older entries are still to load (their count is not known: the log is read by keyset). */
 const MORE_OLDER = "more older";
+/** In the range's place of MORE_OLDER while Next's batch loads (the review of 30 Nov 2026: a cold load could look like a dead press). */
+const LOADING_OLDER = "loading older…";
 
 /*
   Audit Logs (the overhaul's S9b): filters by person, category and date in the address (replaced),
@@ -164,9 +166,12 @@ export function AuditLog({ entries: first, more: firstMore, filters, people, cap
 
   // Next on the last page while older entries remain: the next 50 load (a second press waits for the same request), then the page
   // holding the first of them is shown. Where the last page had room left, that is the same page, the rows it showed still first.
+  // A page the reader turns to while the batch loads stands: the batch then adds to the list without moving the page (turns counts them).
+  const turns = React.useRef(0);
   const onward = async () => {
+    const before = turns.current;
     const firstLoaded = (await loadOlder())?.[0];
-    if (firstLoaded) setWant(entryKey(firstLoaded));
+    if (firstLoaded && turns.current === before) setWant(entryKey(firstLoaded));
   };
 
   const pager = {
@@ -174,17 +179,19 @@ export function AuditLog({ entries: first, more: firstMore, filters, people, cap
     more: list.paged && more,
     onPage: (p: number) => {
       if (p > list.pages && more) return void onward();
+      turns.current += 1;
       setSaid(NOTHING_SAID);
       list.turn(p);
     },
     range: more ? (
       <>
-        {rangeText(ENTRY_WORDS, list.range, list.pages, entries.length)} · {MORE_OLDER}
+        {rangeText(ENTRY_WORDS, list.range, list.pages, entries.length)} · {busy ? LOADING_OLDER : MORE_OLDER}
       </>
     ) : (
       list.pagerProps.range
     ),
-    widest: `${list.pagerProps.widest}${more ? ` · ${MORE_OLDER}` : ""}`,
+    // The longer of the two words reserved, so the buttons stay where they are while a batch loads.
+    widest: `${list.pagerProps.widest}${more ? ` · ${LOADING_OLDER.length > MORE_OLDER.length ? LOADING_OLDER : MORE_OLDER}` : ""}`,
     live: live && more ? `${live}, ${MORE_OLDER}` : live,
   };
 

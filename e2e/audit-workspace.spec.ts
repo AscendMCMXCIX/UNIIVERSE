@@ -112,3 +112,55 @@ test("a short desktop window keeps the flow: every entry loaded, one under the o
   await expect(rows).toHaveCount(4);
   await expect(page.getByTestId("audit-load-older")).toHaveCount(0);
 });
+
+test("Next's last batch landing on the page shown: Next turns off and the focus goes to that page's button, not to the page", async ({ page }) => {
+  // The review of 30 Nov 2026: with `more` a press can leave the page unchanged, and the Pager moved the focus only on a change of page.
+  const { id } = await auditEntries(page, 5, "Focused");
+  await openAt(page, `/admin/audit?person=${id}`, DESKTOP, "expanded", { admin: true, cookies: { "uniiverse-test-audit-batch": "4", "uniiverse-test-rows-per-page": "3" } });
+  await still(page);
+  // Four of the five loaded, three a page: page 2 holds the fourth and has room for the fifth.
+  const first = (await region(page, "audit"))!;
+  expect([first.total, first.pages], "the first batch: four entries on two pages").toEqual([4, 2]);
+  const next = page.getByTestId("audit-next");
+  await next.focus();
+  await page.keyboard.press("Enter");
+  await expect.poll(async () => (await region(page, "audit"))!.page, "Enter on Next turned to page 2").toBe(2);
+  await still(page);
+  // Older entries remain: Next stays enabled, and the focus with it.
+  await expect(next).toBeEnabled();
+  await expect(next).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect.poll(async () => (await region(page, "audit"))!.total, "the last entry loaded").toBe(5);
+  await still(page);
+  expect((await region(page, "audit"))!.page, "it landed on the page shown").toBe(2);
+  await expect(page.getByTestId("audit-pager-range")).not.toContainText("more older");
+  await expect(next).toBeDisabled();
+  await expect(page.getByTestId("audit-pager").locator("[aria-current=page]"), "the focus on the current page's button").toBeFocused();
+});
+
+test("a page turned to while Next's batch loads stays shown when the batch lands, and the range says it is loading meanwhile", async ({ page }) => {
+  // The review of 30 Nov 2026: the batch's page was shown even after the reader turned back while it loaded.
+  const { id } = await auditEntries(page, 7, "Turned");
+  await openAt(page, `/admin/audit?person=${id}`, DESKTOP, "expanded", { admin: true, cookies: SMALL });
+  await still(page);
+  await page.getByTestId("audit-next").click();
+  await expect.poll(async () => (await region(page, "audit"))!.page).toBe(2);
+  await still(page);
+  // Next on the last page loaded asks the server for the next batch (a server action: a POST to the page): held until Previous has turned back.
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await page.route("**/admin/audit**", async (route) => {
+    if (route.request().method() === "POST" && route.request().headers()["next-action"]) await held;
+    await route.continue();
+  });
+  await page.getByTestId("audit-next").click();
+  await expect(page.getByTestId("audit-pager-range"), "the range says the batch is loading").toContainText("loading older");
+  await page.getByTestId("audit-prev").click();
+  await expect.poll(async () => (await region(page, "audit"))!.page, "Previous turned back during the load").toBe(1);
+  release();
+  await expect.poll(async () => (await region(page, "audit"))!.total, "the batch landed").toBe(6);
+  await still(page);
+  expect((await region(page, "audit"))!.page, "the page turned to stands").toBe(1);
+  await expect(page.getByTestId("audit-pager-range")).toContainText("more older");
+  await page.unroute("**/admin/audit**");
+});
