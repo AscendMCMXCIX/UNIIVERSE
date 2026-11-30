@@ -8,7 +8,7 @@ import type { RiotMatch, RiotMatchTimeline } from "@/server/riot/api/schemas";
 import { excludedBy, riotKeyToken } from "../exclude";
 import type { CollectorState } from "../ingest";
 import { MAX_BODY_BYTES, MAX_DELTA_VALUES } from "../ingest-schema";
-import { countedMatch, observeMatch } from "../observe";
+import { countedMatch, observeMatch, playedByMember } from "../observe";
 import type { StaticReader } from "../static";
 import { collectorGate, GLOBAL_BUILDS_REGISTERED, type GlobalBuildsOff } from "../switch";
 import { AppError } from "./app";
@@ -32,7 +32,8 @@ import { AppError } from "./app";
      whole day) gets the host's time in proportion to its players. A draw picks a stratum by its
      players, a page of it uniformly and a player of that page (the team's own left out), reads their
      ranked and normal match lists in the window, fetches two of each list's games with their
-     timelines, and observes every seat of each game a category counts (observe.ts). Each game's
+     timelines, and observes every seat of each game a category counts (observe.ts); a game one of
+     the team's own accounts played in counts nowhere and its timeline is not read. Each game's
      weight is one over the draw's chance of reaching it, over the window's draws (drawWeight); a
      game reached twice adds both weights to one observation.
   5. One POST per platform window: its counts (rows merged by key, untrimmed up to the route's
@@ -397,7 +398,8 @@ export async function runCollector(deps: CollectorDeps): Promise<CollectorSummar
       throw err;
     }
     const counted = countedMatch(match);
-    if (!counted || !kept(counted.patch)) return null;
+    // A game one of the team's own accounts played in counts nowhere: dropped before its timeline is asked for.
+    if (!counted || !kept(counted.patch) || playedByMember(match, excluded)) return null;
     const timeline = await riot.timeline(platform, id).catch((err: unknown) => {
       if (outOfTime(err) || (err instanceof RiotApiError && err.status === 401)) throw err;
       if (err instanceof RiotApiError) return null;

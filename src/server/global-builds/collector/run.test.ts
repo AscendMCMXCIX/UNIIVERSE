@@ -58,7 +58,7 @@ function world(over: Partial<World> = {}): World {
   return { clock: { t: START }, ladders, calls: [], posts: [], logs: [], ...over };
 }
 
-/** A player's games: three ranked Summoner's Rift games and an Arena game and an ARAM game in the normal list; the member plays in every Rift game as Rakan (497). */
+/** A player's games: three ranked Summoner's Rift games and an Arena game and an ARAM game in the normal list; the member plays as Rakan (497) in the first ranked game of each Gold II player, with Smolder (901) in that game only. */
 function gamesOf(puuid: string, type: string): string[] {
   const tag = puuid.replace(/[^a-z0-9]/gi, "").slice(-12);
   return type === "ranked" ? [1, 2, 3].map((i) => `TEST_R${tag}${i}`) : [`TEST_A${tag}`, `TEST_M${tag}`];
@@ -77,9 +77,10 @@ function buildMatch(id: string): { match: RiotMatch; timeline: RiotMatchTimeline
     return { match: riotMatch({ matchId: id, queueId: 1700, mapId: 30, gameMode: "CHERRY", gameDuration: 1_200, seats }), timeline: riotTimeline(id, seats) };
   }
   const positions = ["TOP", "JUNGLE", "MIDDLE", "BOTTOM", "UTILITY"];
+  const member = id.includes("GOLDII") && id.endsWith("1");
   const seats: SeatScript[] = Array.from({ length: 10 }, (_, i) => ({
-    puuid: i === 9 ? MEMBER : `gb-${id}-${i}`,
-    championId: i === 9 ? 497 : [86, 64, 103, 222, 412, 122, 254, 69, 51][i]!,
+    puuid: i === 9 ? (member ? MEMBER : `gb-${id}-${i}`) : `gb-${id}-${i}`,
+    championId: i === 9 ? (member ? 497 : 223) : [member ? 901 : 86, 64, 103, 222, 412, 122, 254, 69, 51][i]!,
     teamPosition: positions[i % 5],
     win: i < 5,
     purchases: i === 3 ? MARKSMAN_PURCHASES : [[15_000, 1055], [700_000, 6672], [1_300_000, 3031], [1_700_000, 3072]],
@@ -119,7 +120,7 @@ function fakeRiot(w: World): CollectorRiot {
       return buildMatch(id).match;
     },
     async timeline(_platform, id) {
-      take("region", "timeline");
+      take("region", buildMatch(id).match.info.participants.some((p) => p.puuid === MEMBER) ? "timeline of a member's game" : "timeline");
       return buildMatch(id).timeline;
     },
     requestsByHost: () => ({ ...byHost }),
@@ -219,12 +220,17 @@ describe("the collector, switched on (the test's switch)", () => {
     noIdentifiers(w);
   });
 
-  it("never draws or counts the team's own accounts", async () => {
+  // Changed 30 Nov 2026 (review security-2): a game a member played in is left out whole (its other seats were counted), so "the team's own games play no part" is true.
+  it("never draws or counts the team's own accounts, nor any game they played in", async () => {
     const w = world();
     await runCollector(deps(w));
-    // The fake Riot throws if the member's list is asked for: the run went on, so it never was; and no seat of theirs (Rakan) is counted.
-    for (const x of windows(w)) expect(x.rows.some((r) => r.champion === 497)).toBe(false);
-    expect(windows(w).flatMap((x) => x.rows).some((r) => r.champion === 222)).toBe(true);
+    // The fake Riot throws if the member's list is asked for: the run went on, so it never was; no seat of theirs (Rakan) is counted, nor any other seat of their games (Smolder plays only there).
+    const rows = windows(w).flatMap((x) => x.rows);
+    expect(rows.some((r) => r.champion === 497 || r.champion === 901)).toBe(false);
+    // Their games were reached (fetched) and dropped before their timelines were asked for; other games' seats are counted.
+    expect(w.calls.filter((c) => c === "match").length).toBeGreaterThan(w.calls.filter((c) => c === "timeline").length);
+    expect(w.calls).not.toContain("timeline of a member's game");
+    expect(rows.some((r) => r.category === "rift" && r.champion === 86)).toBe(true);
   });
 
   it("weighs each game by its draw: a game reached by two draws is one observation with both weights", async () => {

@@ -12,6 +12,10 @@ import type { RiotMatch, RiotMatchTimeline, RiotParticipant } from "@/server/rio
   or the match, and the PUUIDs read here (to pair a seat with its timeline and to leave out the
   team's own accounts) stay in this function.
 
+  - A game any of the team's own accounts played in counts nowhere: none of its seats, and not in
+    the totals (the collector drops it before its timeline is read), so the team's own games play
+    no part.
+
   - The category from the match's own record (domain/global-builds categoryOf): Summoner's Rift's
     queues on map 11, Arena on map 30; ARAM: Mayhem and everything else count nowhere. A remake
     (under 5 minutes) or a game that did not end normally counts nowhere either (the builds' rule).
@@ -38,7 +42,7 @@ export interface ObserveContext {
   itemsFor: (patch: string, category: CollectedCategory) => ItemClasses | null;
   /** A champion's ability ranks (Riot's numeric key) on the patch, or null (no skill order then). */
   ranksOf: (patch: string, champion: number) => SkillRanks | null;
-  /** Whether a seat's player is one of the team's own (left out: the team's games play no part). In memory only. */
+  /** Whether a seat's player is one of the team's own (a game with one counts nowhere: the team's games play no part). In memory only. */
   excluded: (puuid: string) => boolean;
 }
 
@@ -138,21 +142,27 @@ function arenaValues(p: RiotParticipant, tl: Seat | null, items: ItemClasses | n
   return values;
 }
 
+/** Whether one of the team's own accounts played in the match (then it counts nowhere). */
+export function playedByMember(match: RiotMatch, excluded: ObserveContext["excluded"]): boolean {
+  return match.info.participants.some((p) => excluded(p.puuid));
+}
+
 /**
- * Every counted seat of one match, each with the game's `weight` (one over its chance of being
- * drawn: domain/high-elo/sample drawWeight); null for a match no category counts. A seat of the
- * team's own is left out, and so is a Summoner's Rift seat with no teamPosition or a seat with no
- * champion. `timeline`: the match's timeline, or null when it was not read (then no timeline kinds).
+ * Every counted seat of one match, each with the game's `weight` (domain/high-elo/sample
+ * drawWeight, the sum over the draws that reached it); null for a match no category counts, and
+ * for a match one of the team's own accounts played in. A Summoner's Rift seat with no
+ * teamPosition or a seat with no champion is left out. `timeline`: the match's timeline, or null
+ * when it was not read (then no timeline kinds).
  */
 export function observeMatch(match: RiotMatch, timeline: RiotMatchTimeline | null, weight: number, ctx: ObserveContext): { category: CollectedCategory; patch: string; observations: GlobalObservation[] } | null {
   const counted = countedMatch(match);
   if (!counted || !(weight > 0) || !Number.isFinite(weight)) return null;
+  if (playedByMember(match, ctx.excluded)) return null;
   const { category, patch } = counted;
   const seats = timeline ? new Map(timelineParticipants(timeline).map((t) => [t.puuid, t])) : new Map<string, Seat>();
   const items = ctx.itemsFor(patch, category);
   const observations: GlobalObservation[] = [];
   for (const p of match.info.participants) {
-    if (ctx.excluded(p.puuid)) continue;
     if (!Number.isInteger(p.championId) || p.championId < 1) continue;
     const role = category === "rift" ? p.teamPosition : ALL_ROLE;
     if (category === "rift" && !isRiftPosition(role)) continue;

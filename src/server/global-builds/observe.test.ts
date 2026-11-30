@@ -145,11 +145,12 @@ describe("a Summoner's Rift game's seats", () => {
     expect(seatOf(v.observations, 222)!.values).toEqual({ page: PTA_VALUE, spells: "4,14" });
   });
 
-  it("leaves out the team's own seats, and counts nothing with no weight", () => {
+  // Changed 30 Nov 2026 (review security-2): the whole game is left out, not only the member's seat.
+  it("leaves out every game the team's own accounts played in, and counts nothing with no weight", () => {
     const mine = `gb-TEST_1001-p3`;
-    const v = observeMatch(match, timeline, 1, ctx({ excluded: (p) => p === mine }))!;
-    expect(v.observations).toHaveLength(8);
-    expect(seatOf(v.observations, 222)).toBeUndefined();
+    expect(observeMatch(match, timeline, 1, ctx({ excluded: (p) => p === mine }))).toBeNull();
+    expect(observeMatch(match, null, 1, ctx({ excluded: (p) => p === mine }))).toBeNull();
+    expect(observeMatch(match, timeline, 1, ctx({ excluded: (p) => p === "gb-someone-else" }))!.observations).toHaveLength(9);
     expect(observeMatch(match, timeline, 0, ctx())).toBeNull();
     expect(observeMatch(match, timeline, Number.POSITIVE_INFINITY, ctx())).toBeNull();
   });
