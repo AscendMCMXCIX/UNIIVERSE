@@ -13,7 +13,7 @@ import { laneOf } from "@/domain/match-analysis";
 import { ParticipantPanels, type PanelKey } from "./participant-panels";
 import { ScoreSummary } from "./performance-panel";
 import { usePhone } from "@/components/ui/use-phone";
-import { workspaceWindowMax } from "@/components/ui/posture";
+import { onRootSize, workspaceWindowMax } from "@/components/ui/posture";
 import { segmentClass, segmentedGroupClass } from "@/components/ui/segmented";
 import { finalScoresOf } from "@/domain/performance-inputs";
 import { cn } from "@/lib/cn";
@@ -440,7 +440,11 @@ function fitRoom(room: HTMLElement): number {
  * Pages by measure (`fitPages`: the workspace's game window, as tall as its content up to the screen, nothing scrolling inside):
  * the view drawn whole while it fits its parent, its three pages (Player, Build, Scoreboard) where it does
  * not (a game with a long build path or long names at 1366 × 657, the workspace's floor). Measured as it
- * is drawn and as its parts arrive (the timeline, the groups, the ranks), and again when the room changes.
+ * is drawn and as its parts arrive (the timeline, the groups, the ranks), and again when the room changes:
+ * the view or its parent resized, the window it opens in resized, or the root's size changed (fitRoom's
+ * most height is the screen's less 1rem above and below). The window is as tall as its content, so a screen
+ * made shorter or taller with the game open resizes neither the view nor its parent (a window held at its
+ * most only shrinks the frame round them): the resize itself is what asks (decision of 30 Nov 2026).
  */
 function useFitPages(enabled: boolean, rootRef: React.RefObject<HTMLDivElement | null>): boolean {
   const [paged, setPaged] = React.useState(false);
@@ -465,7 +469,13 @@ function useFitPages(enabled: boolean, rootRef: React.RefObject<HTMLDivElement |
     const ro = typeof ResizeObserver === "function" ? new ResizeObserver(check) : null;
     ro?.observe(root);
     ro?.observe(room);
-    return () => ro?.disconnect();
+    window.addEventListener("resize", check);
+    const offRoot = onRootSize(check);
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener("resize", check);
+      offRoot();
+    };
   }, [enabled, rootRef]);
   return enabled && paged;
 }

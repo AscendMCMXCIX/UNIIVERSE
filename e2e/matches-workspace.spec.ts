@@ -405,6 +405,74 @@ test("at the floor (1366 × 657) every game of a page fits the game window, whol
   }
 });
 
+/** The game window's view as drawn: paged by measure or whole, its height, and the room it has at a screen `h` tall (post-game.tsx, fitRoom: the window at its tallest less what it draws round the view). */
+async function gameRoom(page: Page) {
+  return page.evaluate(() => {
+    const d = document.querySelector<HTMLElement>("dialog[open][data-testid=match-detail]")!;
+    const bd = d.querySelector<HTMLElement>("[data-testid=match-breakdown]")!;
+    const frame = bd.parentElement!.parentElement!;
+    const s = getComputedStyle(frame);
+    const round = d.getBoundingClientRect().height - frame.getBoundingClientRect().height + (parseFloat(s.paddingTop) || 0) + (parseFloat(s.paddingBottom) || 0);
+    return { paged: bd.dataset.pagedBy ?? null, view: bd.getBoundingClientRect().height, round, rootPx: parseFloat(getComputedStyle(document.documentElement).fontSize) };
+  });
+}
+const roomAt = (h: number, g: { round: number; rootPx: number }) => h - 2 * g.rootPx - g.round;
+
+/*
+  The game window pages its view by measure against the window at its tallest (post-game.tsx, fitRoom), and the screen's height
+  alone changes that room. The window is as tall as its content (fit, don't fill: 30 Nov 2026), so as the screen gets shorter or
+  taller with a game open neither the view nor its room changes size: the view is checked again on the resize itself. At the game
+  window's width (76rem, the same from 1280px wide), a view whole at 1440 × 900 that does not fit the floor's room goes to its pages
+  there and is whole again at 1440 × 900; at 1280 × 720 the same for a game as tall as a long one (the Production check reads an
+  open game at 1440 × 900, then at 1280 × 720: scripts/live-check.mjs).
+*/
+test("the game window checks its pages again as the screen's height changes with a game open: whole at 1440 × 900, paged where it would not fit (the floor, 1280 × 720), whole again at 1440 × 900", async ({ page }) => {
+  test.setTimeout(150_000);
+  const id = await demoPlayerId(page);
+  await openAt(page, `${MH(id)}?per=10`, [1440, 900], "expanded");
+  const first = (await page.getByTestId("match-row").first().getAttribute("data-match"))!;
+  await page.goto(`${MH(id)}?per=10&match=${first}`);
+  const breakdown = page.locator("dialog[open] [data-testid=match-breakdown]");
+  await expect(breakdown).toBeVisible();
+  // The first game of the page whose whole view is taller than the floor's room (the demo's views are 527–559px at this width).
+  let g = await gameRoom(page);
+  for (let i = 0; i < 10; i++) {
+    await expect(breakdown).toBeVisible();
+    await expect(breakdown).not.toHaveAttribute("data-timeline", "loading", { timeout: 15_000 });
+    await expectWindowFits(page, `1440x900, game ${i + 1}`);
+    g = await gameRoom(page);
+    if (g.view > roomAt(FLOOR[1], g) + 4) break;
+    await page.getByTestId("match-detail-next").click();
+    await expect(page.getByTestId("match-detail-position")).toHaveText(new RegExp(`^Game ${i + 2} of`));
+  }
+  expect(g.paged, "whole at 1440 × 900").toBeNull();
+  expect(g.view, "a game taller than the floor's room").toBeGreaterThan(roomAt(FLOOR[1], g));
+  // Shorter, the game open: its pages, inside the window.
+  await page.setViewportSize({ width: FLOOR[0], height: FLOOR[1] });
+  await expect.poll(async () => (await gameRoom(page)).paged, { message: "the floor: the view in its pages" }).toBe("measure");
+  await expectWindowFits(page, "1440x900 to the floor");
+  // Taller again: whole, inside the window.
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await expect.poll(async () => (await gameRoom(page)).paged, { message: "1440 × 900 again: the view whole" }).toBeNull();
+  await expectWindowFits(page, "the floor to 1440x900");
+  // A game as tall as a long one (a long build path, long names, a group's line): the view given the height it lacks to end a
+  // little past 1280 × 720's room, inside 1440 × 900's (a style the test adds: the view's own bottom padding).
+  g = await gameRoom(page);
+  const extra = Math.ceil(roomAt(720, g) - g.view) + 24;
+  await page.addStyleTag({ content: `[data-testid=match-breakdown]{padding-bottom:${extra}px!important}` });
+  await expect.poll(async () => Math.round((await gameRoom(page)).view), { message: "the taller game drawn" }).toBe(Math.round(g.view + extra));
+  g = await gameRoom(page);
+  expect(g.paged, "the taller game whole at 1440 × 900").toBeNull();
+  expect(g.view, "the taller game fits 1440 × 900's room, not 1280 × 720's").toBeGreaterThan(roomAt(720, g));
+  await expectWindowFits(page, "1440x900, the taller game");
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await expect.poll(async () => (await gameRoom(page)).paged, { message: "1280 × 720: the taller game in its pages" }).toBe("measure");
+  await expectWindowFits(page, "1440x900 to 1280x720, the taller game");
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await expect.poll(async () => (await gameRoom(page)).paged, { message: "1440 × 900 again: the taller game whole" }).toBeNull();
+  await expectWindowFits(page, "1280x720 to 1440x900, the taller game");
+});
+
 test("a new page size keeps the game open in the window on the list's page, so its Next goes on from it", async ({ page }) => {
   test.setTimeout(90_000);
   const id = await demoPlayerId(page);
