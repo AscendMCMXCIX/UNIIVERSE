@@ -242,10 +242,10 @@ export function readFit() {
   if (!li || !card || !region || !bd) return { open: false };
   const pinned = dialog ? 0 : parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) || 0;
   const height = Math.round(region.getBoundingClientRect().bottom - card.getBoundingClientRect().top);
-  // The window is as tall as its content (30 Nov 2026), at most the screen less 1rem above and below: the game fits it where it
-  // ends inside the window's own foot, and that foot is inside the screen's (1rem above its edge).
+  // The window is as tall as its content (30 Nov 2026), at most the screen less 1rem above and below: the game fits where it ends
+  // inside the window at its tallest (from its top, never past the screen's foot), less its room's bottom padding.
   const inset = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
-  const room = dialog ? Math.floor(Math.min(innerHeight - inset, dialog.getBoundingClientRect().bottom) - dialog.getBoundingClientRect().top - (parseFloat(getComputedStyle(region.parentElement.parentElement).paddingBottom) || 0)) : Math.floor(innerHeight - pinned);
+  const room = dialog ? Math.floor(Math.min(innerHeight - dialog.getBoundingClientRect().top, innerHeight - 2 * inset) - (parseFloat(getComputedStyle(region.parentElement.parentElement).paddingBottom) || 0)) : Math.floor(innerHeight - pinned);
   let scrollers = 0;
   let clipped = 0;
   for (const el of [bd, ...bd.querySelectorAll("*")]) {

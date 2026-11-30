@@ -69,12 +69,14 @@ async function insideFaults(breakdown: Locator): Promise<string[]> {
 const openedFit = (page: Page) =>
   page.locator("li[data-expanded], dialog[open][data-testid=match-detail][data-size=workspace]").first().evaluate((open) => {
     // In the one-screen workspace (a desktop window in the gate) the game opens in the game window: the window's top to the
-    // view's end, against the window less its room's bottom padding (docs/RESPONSIVE.md, "One-screen desktop pages").
+    // view's end, against the window at its tallest (the screen less 1rem above and below: it is as tall as its content since
+    // 30 Nov 2026, so its own foot would always fit) less its room's bottom padding (docs/RESPONSIVE.md, "One-screen desktop pages").
     if (open.tagName === "DIALOG") {
       const box = open.getBoundingClientRect();
       const view = open.querySelector("[data-testid=match-breakdown]")!;
       const room = view.parentElement!.parentElement!;
-      return { height: Math.round(view.getBoundingClientRect().bottom - box.top), room: Math.floor(Math.min(innerHeight, box.bottom) - box.top - (parseFloat(getComputedStyle(room).paddingBottom) || 0)) };
+      const most = innerHeight - 2 * parseFloat(getComputedStyle(document.documentElement).fontSize);
+      return { height: Math.round(view.getBoundingClientRect().bottom - box.top), room: Math.floor(Math.min(innerHeight - box.top, most) - (parseFloat(getComputedStyle(room).paddingBottom) || 0)) };
     }
     const top = open.querySelector("[data-testid=match-card]")!.getBoundingClientRect().top;
     const height = Math.round(open.querySelector("[data-testid=match-expanded]")!.getBoundingClientRect().bottom - top);
