@@ -3,8 +3,14 @@
   offline, it shows a small offline page instead of the browser's error. Nothing else is cached:
   no page, no data and nothing personal is kept on the device, so there is never an old version
   of the app or someone's data to serve. A new version of this file replaces the old one at once.
+
+  The offline page is cached only when the worker installs, and a browser installs it again only
+  when this file changes. So the cache's name ends with the first 8 hex digits of the SHA-256 of
+  public/offline.html: an edited offline page changes this file, every installed app takes the new
+  page, and the old cache is deleted on activation. src/components/service-worker.test.ts fails
+  until the name matches the page (`sha256sum public/offline.html | cut -c1-8`).
 */
-const CACHE = "uniiverse-offline-v1";
+const CACHE = "uniiverse-offline-365d6a39";
 const OFFLINE_URL = "/offline.html";
 
 self.addEventListener("install", (event) => {
