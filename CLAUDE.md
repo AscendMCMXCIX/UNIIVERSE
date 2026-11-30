@@ -1,6 +1,6 @@
 # UNIIVERSE: notes for coding agents
 
-These rules apply to every change: features, bug fixes, UI changes and docs. The aim is to keep quality and automatic Vercel deploys while keeping GitHub Actions usage small and meaningful. The repository has been public since 6 Nov 2026, so GitHub does not bill the minutes its standard runners spend on it (while it was private they came out of the 3,000 a month of the owner's GitHub Pro plan, which November nearly used up). A full CI run takes about 20 minutes of wall-clock time since 19 Nov 2026, with the browser suite in four parallel shards and WebKit beside them (one browser job took 34–54 minutes before); the details are in `docs/CI_USAGE.md`. Public also means the repository, its history, its Actions logs and its artifacts can be read by anyone: never commit personal data, and never print a username, Riot ID, PUUID or other personal data in a job's output (counts and anonymous labels only). Branch protection is not configured on `main` (Pro would allow it; turning it on is the owner's decision), so these rules are the protection. Follow them even when nothing stops you.
+These rules apply to every change: features, bug fixes, UI changes and docs. The aim is to keep quality and automatic Vercel deploys while keeping GitHub Actions usage small and meaningful. The repository has been public since 6 Nov 2026, so GitHub does not bill the minutes its standard runners spend on it (while it was private they came out of the 3,000 a month of the owner's GitHub Pro plan, which November nearly used up). A full CI run takes about 30 minutes of wall-clock time, with the browser suite in four parallel shards weighted by their measured times since 30 Nov 2026 and WebKit beside them (equal shards had grown to about 40 minutes; one browser job took 34–54 minutes before 19 Nov); the details are in `docs/CI_USAGE.md`. Public also means the repository, its history, its Actions logs and its artifacts can be read by anyone: never commit personal data, and never print a username, Riot ID, PUUID or other personal data in a job's output (counts and anonymous labels only). Branch protection is not configured on `main` (Pro would allow it; turning it on is the owner's decision), so these rules are the protection. Follow them even when nothing stops you.
 
 ## 1. Branch
 
@@ -9,7 +9,7 @@ These rules apply to every change: features, bug fixes, UI changes and docs. The
 
 ## 2. Develop and validate locally
 
-Locally, test what the change touches. CI is the full-suite gate (since 28 Nov 2026, at the owner's request): every ready pull request runs every unit, database and browser test, in four shards plus WebKit, in about 20 minutes. So don't repeat the whole browser suite locally. It takes over an hour on a session's machine and duplicates CI.
+Locally, test what the change touches. CI is the full-suite gate (since 28 Nov 2026, at the owner's request): every ready pull request runs every unit, database and browser test, in four shards plus WebKit, in about 30 minutes. So don't repeat the whole browser suite locally. It takes over an hour on a session's machine and duplicates CI.
 
 | Changed | Run |
 |---|---|
@@ -31,7 +31,7 @@ Locally, test what the change touches. CI is the full-suite gate (since 28 Nov 2
 
 - **Pushes:**
   - Pushing a branch with no PR, or with a draft PR, runs no CI and costs nothing.
-  - Every push to a ready PR runs the full CI (about 20 minutes), and a newer push cancels the running one. So push to a ready PR when a batch of changes passes its targeted checks, not after each small fix.
+  - Every push to a ready PR runs the full CI (about 30 minutes), and a newer push cancels the running one. So push to a ready PR when a batch of changes passes its targeted checks, not after each small fix.
   - Pushes at the end of a session turn are fine on a branch without a ready PR.
 - **Opening the PR:**
   - Open it early: as a draft while the branch takes shape. Mark it "Ready for review" as soon as the first batch passes its targeted local checks, so CI runs the full suite while the work goes on.

@@ -31,3 +31,20 @@ describe("e2e/desktop-only.ts", () => {
     expect(left("e2e/match-history-layout.spec.ts")).toBe(false);
   });
 });
+
+describe("CI's shard weights (playwright.config.ts, 30 Nov 2026)", () => {
+  // Playwright cuts the tests into contiguous runs; the weights move the cuts to where the suite's time is, so the four
+  // shards finish together. Four non-negative whole numbers, or Playwright refuses the run (PWTEST_SHARD_WEIGHTS).
+  const source = readFileSync(join(process.cwd(), "playwright.config.ts"), "utf8");
+  const weights = /export const CI_SHARD_WEIGHTS = "([^"]+)"/.exec(source)?.[1] ?? "";
+  it("are four whole numbers for CI's four shards", () => {
+    const parts = weights.split(":");
+    expect(parts).toHaveLength(4);
+    for (const w of parts) expect(w).toMatch(/^\d+$/);
+    expect(parts.map(Number).reduce((a, b) => a + b, 0)).toBeGreaterThan(0);
+  });
+  it("apply only to CI's run of four shards, never over weights set by hand", () => {
+    expect(source).toMatch(/process\.env\.CI && !process\.env\.PWTEST_SHARD_WEIGHTS && process\.argv\.some\(/);
+    expect(source).toContain("\\/4$");
+  });
+});
