@@ -1501,6 +1501,10 @@ Show more, a game under its card.
   (`DetailModal`'s `headlessClose`); opened by a click, the window itself. Close is the steps' last
   control, in the window's top-right corner, and the window's content keeps 12px clear of the steps.
   The scoreboard's marks for players met lead to their games (Encounters), closing the window.
+  All Champions opens an opponent's games in the same window (since 30 Nov 2026, the owner's report: until then it
+  opened the bare match window): "Game 2 of 7" is the game's place among that opponent's games as the preview lists
+  them, Previous and Next go through them (the address replaced, from the preview's cached answer, so nothing is asked
+  again), and on a phone or a tablet the match window carries the same steps below (`e2e/champion-preview.spec.ts`).
 - **Names whole on the cards.** A player's name on a card's teams that is wider than its slot (a
   long Riot name, or one beside an opponent's rank: "Demo Rival 6" at 1366 × 768 with the sidebar
   open, once the opponents' ranks were read) takes a second line in the workspace instead of an

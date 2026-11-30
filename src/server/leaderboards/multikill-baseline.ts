@@ -105,9 +105,27 @@ function baselineStatement(matchIds: readonly string[], memberPuuids: readonly s
       GROUP BY position, champion_id) groups`;
 }
 
+/**
+ * Runs the comparison's statement with the planner told to read `match_multikills` in sequence
+ * (30 Nov 2026). On production the planner chose the primary key's index for the season's thousands
+ * of games (the table's counters since 27 Nov: 1.29 million rows fetched through its index against 3
+ * sequential scans), so a first run after the database had been idle fetched its ~1,200 heap pages
+ * one 8 KB read at a time from Supabase's disk: 650.6 ms cold against 41 ms warm in the probe of
+ * 30 Nov (Data jobs 46504668573; the counting rule took 37.5 ms of the rest). A sequential scan reads
+ * the same pages ahead in large reads: 25–33 ms cold locally for the same amount of data
+ * (docs/PERFORMANCE.md, "On production"). `set_config(…, true)` is `SET LOCAL`: it ends with the
+ * transaction, so the pooled connection is left as it was. The answer is the same statement's.
+ */
+async function inSequence<T>(db: Db, run: (tx: Pick<Db, "execute">) => Promise<T>): Promise<T> {
+  return db.transaction(async (tx) => {
+    await tx.execute(sql`SELECT set_config('enable_indexscan', 'off', true), set_config('enable_bitmapscan', 'off', true)`);
+    return run(tx);
+  });
+}
+
 /** The comparison's rows for these games, leaving the members out (exported for the equivalence test). */
 export async function readBaseline(db: Db, matchIds: readonly string[], memberPuuids: readonly string[]): Promise<BaselineRow[]> {
-  const result = await db.execute(baselineStatement(matchIds, memberPuuids));
+  const result = await inSequence(db, (tx) => tx.execute(baselineStatement(matchIds, memberPuuids)));
   const [answer] = rowsOf<{ rows: unknown }>(result);
   const rows: BaselineRow[] = parse<Row[]>(answer?.rows ?? []).map(([position, championId, games, n2, n3, n4, n5, s2, s3, s4, s5]) => ({
     position,
@@ -129,6 +147,8 @@ export interface BaselinePlan {
   temp: number;
   /** The tables the plan reads, by name (the comparison reads match_multikills only). */
   relations: string[];
+  /** How the plan reads each table: its scan node and the table, e.g. "Seq Scan on match_multikills" (no index name, no value). */
+  scans: string[];
 }
 
 /**
@@ -139,22 +159,27 @@ export interface BaselinePlan {
  */
 export async function explainMultikillBaseline(db: Db, data: Pick<LeaderboardData, "games" | "memberPuuids">, season: number): Promise<BaselinePlan> {
   const matchIds = [...new Set(seasonGames(data.games, season).map((g) => g.matchId))];
-  const result = await db.execute(sql`EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) ${baselineStatement(matchIds, data.memberPuuids ?? [])}`);
+  const result = await inSequence(db, (tx) => tx.execute(sql`EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) ${baselineStatement(matchIds, data.memberPuuids ?? [])}`));
   const [row] = rowsOf<Record<string, unknown>>(result);
   const value = parse<unknown>(row ? Object.values(row)[0] : null);
   const top = (Array.isArray(value) ? value[0] : value) as { Plan?: PlanNode; "Execution Time"?: number } | undefined;
   const relations = new Set<string>();
+  const scans = new Set<string>();
   const walk = (node: PlanNode | undefined) => {
     if (!node) return;
-    if (typeof node["Relation Name"] === "string") relations.add(node["Relation Name"]);
+    if (typeof node["Relation Name"] === "string") {
+      relations.add(node["Relation Name"]);
+      if (typeof node["Node Type"] === "string") scans.add(`${node["Node Type"]} on ${node["Relation Name"]}`);
+    }
     for (const child of node.Plans ?? []) walk(child);
   };
   walk(top?.Plan);
   const n = (k: keyof PlanNode) => Number(top?.Plan?.[k] ?? 0) || 0;
-  return { executionMs: Math.round((top?.["Execution Time"] ?? 0) * 10) / 10, hit: n("Shared Hit Blocks"), read: n("Shared Read Blocks"), temp: n("Temp Read Blocks") + n("Temp Written Blocks"), relations: [...relations].sort() };
+  return { executionMs: Math.round((top?.["Execution Time"] ?? 0) * 10) / 10, hit: n("Shared Hit Blocks"), read: n("Shared Read Blocks"), temp: n("Temp Read Blocks") + n("Temp Written Blocks"), relations: [...relations].sort(), scans: [...scans].sort() };
 }
 
 interface PlanNode {
+  "Node Type"?: string;
   "Relation Name"?: string;
   "Shared Hit Blocks"?: number;
   "Shared Read Blocks"?: number;

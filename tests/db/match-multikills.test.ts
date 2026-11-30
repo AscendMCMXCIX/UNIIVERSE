@@ -245,8 +245,25 @@ describe("the players' multikill counters (match_multikills)", () => {
     const games = ids.map((matchId) => ({ matchId, playerId: "x", championId: "Ahri", role: "MID", queueId: 420, patch: "16.20", win: true, gameCreation: 1, durationS: 1800 }) as never);
     const plan = await explainMultikillBaseline(db, { games, memberPuuids: ["m-0"] }, 16);
     expect(plan.relations).toEqual(["match_multikills"]);
+    // In sequence, never one index probe a game (30 Nov 2026: 650 ms cold on production's disk through the index).
+    expect(plan.scans).toHaveLength(1);
+    expect(plan.scans[0]).toMatch(/^(Parallel )?Seq Scan on match_multikills$/);
     expect(plan.executionMs).toBeGreaterThanOrEqual(0);
     expect(plan.hit + plan.read).toBeGreaterThan(0);
+  });
+
+  it("reads the table in sequence even where the planner would take the index, and leaves the connection as it was (30 Nov 2026)", async () => {
+    const db = handle.db;
+    // Five games of a table of thousands of players: the planner's own choice is the primary key's index.
+    const ids = Array.from({ length: 5 }, (_, g) => `EUW1_EQ_${g}`);
+    const own = rowsOf<{ "QUERY PLAN": unknown }>(await db.execute(sql`EXPLAIN (FORMAT JSON) SELECT count(*) FROM match_multikills WHERE match_id = ANY (string_to_array(${ids.join(",")}, ','))`));
+    expect(JSON.stringify(own)).toMatch(/Index/);
+    const games = ids.map((matchId) => ({ matchId, playerId: "x", championId: "Ahri", role: "MID", queueId: 420, patch: "16.20", win: true, gameCreation: 1, durationS: 1800 }) as never);
+    const plan = await explainMultikillBaseline(db, { games, memberPuuids: ["m-0"] }, 16);
+    expect(plan.scans).toEqual(["Seq Scan on match_multikills"]);
+    // SET LOCAL ends with its transaction: the next statement on the handle plans as before.
+    const after = rowsOf<Record<string, string>>(await db.execute(sql`SELECT current_setting('enable_indexscan') AS i, current_setting('enable_bitmapscan') AS b`));
+    expect(after[0]).toEqual({ i: "on", b: "on" });
   });
 
   it("is rebuilt from the records by rewriting them (docs/BACKUPS.md, after a partial restore)", async () => {
