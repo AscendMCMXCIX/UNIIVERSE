@@ -220,9 +220,16 @@ const measureLayout = (page: Page, o: { cards?: string; rows?: string; truncates
     const limitOf = (card: Element) => {
       const dialog = card.closest<HTMLElement>("dialog[open]");
       if (dialog) {
+        // Read as the window's content draws it, its grow-only hold let go for the moment (DetailModal's useGrowOnly), as the
+        // row budget reads it: what the hold adds is room the window keeps, not the content's.
+        const held = dialog.style.minHeight;
+        dialog.style.minHeight = "";
         const r = dialog.getBoundingClientRect();
         const bb = parseFloat(getComputedStyle(dialog).borderBottomWidth) || 0;
-        return dialog.dataset.size === "workspace" ? r.top + (innerHeight - 2 * rootPx) - bb - Math.max(0, r.bottom - bb - card.getBoundingClientRect().bottom) : r.bottom - bb;
+        const out = dialog.dataset.size === "workspace" ? r.top + (innerHeight - 2 * rootPx) - bb - Math.max(0, r.bottom - bb - card.getBoundingClientRect().bottom) : r.bottom - bb;
+        const cardBottom = card.getBoundingClientRect().bottom;
+        dialog.style.minHeight = held;
+        return out - cardBottom + card.getBoundingClientRect().bottom;
       }
       const frame = card.closest("[data-ws-frame]");
       if (frame) {

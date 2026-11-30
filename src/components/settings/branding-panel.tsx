@@ -119,7 +119,8 @@ function ImageCard({ kind, title, hint, branding, onChange }: { kind: BrandAsset
   };
 
   return (
-    <div className="panel-depth flex min-w-0 flex-col gap-3 rounded-panel border border-border bg-surface p-4" data-testid={`brand-${kind}`} data-ready={interactive ? "true" : undefined}>
+    // The two image slots share their row's height, their buttons on one baseline (data-ws-fill: equal-row).
+    <div className="panel-depth flex min-w-0 flex-col gap-3 rounded-panel border border-border bg-surface p-4" data-testid={`brand-${kind}`} data-ready={interactive ? "true" : undefined} data-ws-fill="equal-row">
       <div>
         <div className="text-sm font-semibold text-fg">{title}</div>
         <p className="text-sm text-fg-muted md:min-h-10" data-brand-hint="">{hint}</p>

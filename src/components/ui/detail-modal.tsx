@@ -125,14 +125,24 @@ function useGrowOnly(ref: React.RefObject<HTMLDialogElement | null>, active: boo
       dialog.style.minHeight = `${h}px`;
       dialog.dataset.wsHeld = String(Math.round(h));
     };
-    const observer = typeof ResizeObserver === "function" ? new ResizeObserver(grow) : null;
+    // Read a frame later: a measure's own render (every row drawn for an instant, never painted: useRowBreaks) can reach the
+    // observer as a size the window never shows; held, it would keep the window at the screen's height.
+    let frame = 0;
+    const later = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        frame = requestAnimationFrame(grow);
+      });
+    };
+    const observer = typeof ResizeObserver === "function" ? new ResizeObserver(later) : null;
     observer?.observe(dialog);
     const resized = () => {
       release();
-      grow();
+      later();
     };
     window.addEventListener("resize", resized);
     return () => {
+      cancelAnimationFrame(frame);
       observer?.disconnect();
       window.removeEventListener("resize", resized);
       release();

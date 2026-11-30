@@ -222,13 +222,15 @@ test("the window of every champion: pages of the rows that fit, every champion o
   const before = await height(page);
   await panel(page).getByTestId("lookup-change").click();
   const win = page.getByTestId("lookup-picker");
-  await expect(win).toHaveAttribute("data-size", "wide");
+  // A workspace window at a game's width, as tall as its page of portraits (fit, don't fill: 30 Nov 2026).
+  await expect(win).toHaveAttribute("data-size", "workspace");
+  await expect(win).toHaveAttribute("data-width", "game");
   const grid = win.getByTestId("lookup-picker-grid");
   await expect(grid.locator("button[data-champion]").first()).toBeVisible();
   await settled(page);
   expect(await height(page)).toBe(before);
   await fits(page, "1366x768 expanded: the window of every champion", { workspace: true });
-  // The window's body never scrolls; the grid's rows end above its footer.
+  // The window's body never scrolls; the grid's card ends at least 12px above the window's foot at its tallest.
   expect(await win.evaluate((d) => [...d.querySelectorAll("*")].filter((e) => /(auto|scroll)/.test(getComputedStyle(e).overflowY) && e.scrollHeight > e.clientHeight + 1).length)).toBe(0);
   const m = await measureWorkspace(page, { cards: "[data-testid=lookup-picker-grid]" });
   for (const g of m.margins) if (g !== null) expect(g).toBeGreaterThanOrEqual(12);

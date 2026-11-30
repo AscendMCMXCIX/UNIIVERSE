@@ -684,7 +684,7 @@ test("profile Overview on one screen with room to spare for every seeded member,
       const at = `${name} at ${width} × ${height}, sidebar ${sidebar}${wide ? ", wider text" : ""}`;
       // Measured once the rail's champions are fitted (and the pool's fold decided, in the same pass): the room settles there.
       await expect.poll(async () => (await overviewSpare(page)).fitted, { message: `${at}: the rail's champions fitted` }).toBe(true);
-      // In the one-screen workspace (every size here) the pools' card reaches the window's foot and pages its rows
+      // In the one-screen workspace (every size here) the pools' card is as tall as its page of rows, paged to the window
       // (docs/RESPONSIVE.md, "Profile Overview"): the margin is the rail's, and the pools end above the page's padding.
       await expect.poll(async () => (await overviewSpare(page)).right, { message: `${at}: room under the rail` }).toBeGreaterThanOrEqual(OVERVIEW_SPARE);
       const f = await overviewSpare(page);
