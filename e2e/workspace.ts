@@ -183,8 +183,9 @@ export interface WorkspaceMeasure {
 }
 
 /**
- * The page's measures (see the file's header). `cards`: the cards held to the frame's foot, each
- * holding everything it draws; `rows`: the rows whose bottom is held MARGIN above their card's footer;
+ * The page's measures (see the file's header). `cards`: the cards held above #content's padding, each
+ * holding everything it draws, a paged one ending MARGIN above its limit; `rows`: the rows a card's
+ * footer pinned to its foot keeps MARGIN under them;
  * `truncates`: the truncations that must show their text whole (every one in #content by default).
  */
 export const measureWorkspace = async (page: Page, o: { cards?: string; rows?: string; truncates?: string } = {}): Promise<WorkspaceMeasure> => ({
