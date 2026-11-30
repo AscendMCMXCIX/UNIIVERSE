@@ -7,6 +7,29 @@ UNIIVERSE runs on the free plans of Supabase (the Postgres database) and Vercel 
 
 This page records what caused that, what was changed, how it was measured, and how to check it again. The second pass, after egress reached 7.14 GB on 20 Oct, is the next section.
 
+## 30 Nov 2026: Champion Intel's global builds (built, switched off: they cost nothing yet)
+
+**What changed** (docs/GLOBAL_BUILDS.md): Champion Intel's builds and runes move from the team's own games to counts of a
+global sample of public matches, collected once a day on GitHub's runner (`.github/workflows/global-builds.yml`) and
+posted to the app (`POST /api/global-builds`). Switched off: the workflow's job is skipped without the repository's
+variable, the collector exits at once, the route writes nothing, so today the change costs nothing on any plan. The
+Master+ sampling's slice (`high-elo-sample`, switched off and never run) left the tick, so its budget below (27 Nov) no
+longer applies.
+
+| | Once switched on (estimates; the first runs measure them) |
+|---|---|
+| GitHub Actions | about 100 minutes a run, once a day (the job's timeout 120): free for this public repository. About a minute more for the checkout and install |
+| Riot key | at most 60% of americas' and europe's regional limits, 50% of asia's, 25% of sea's (the members' match traffic), and half of each platform host's for the ladders (a quarter of oc1's, the members' rank traffic): the runner's own limiter, apart from Vercel's, so the shares leave the rest of every window to the app |
+| Vercel Active CPU | about 15 window requests, one state request a day, and once a patch 15 ladder-size requests and one names request: each a strict parse and a merge of at most a few thousand rows, well under a CPU-second, so a few CPU-seconds a day at most, against about 480 |
+| Vercel Provisioned Memory | the same requests at 2 GB × their wall time (a second or two each): about 0.01–0.02 GB-h a day, against about 12 |
+| Supabase storage | about 10–30 MB for two patches (one packed row per patch, category, champion and role, at most 40 values per kind), capped at 60 MB with bloat counted (the route refuses to write above it); older patches deleted before every write and daily |
+| Supabase egress | the page's read: one champion's rows on two patches and their augments' names, a few KB to some tens of KB, shared cache an hour; the route reads only the rows it merges. Well under a MB a day |
+| Vercel request body | at most 4 MB a window (under Vercel's 4.5 MB): a window's kinds keep up to 200 values each, fewer if a large one would not fit |
+
+- **What to watch after switching on:** the first run's log (counts per platform window, the ladder sizes measured, the
+  requests per host), Admin → Data & Integrations' Global builds card (games per category and patch, storage against
+  the cap), and `db-usage` for the five `global_build*` tables after a week.
+
 ## 27 Nov 2026: the multikill comparison's own table (migration 0070) and the fairness check
 
 **What changed** (docs/PERFORMANCE.md, "The multikill comparison: the players' counters in their
@@ -65,7 +88,7 @@ player, kept by the database from the records.
   and none within six hours of the last. About a second of function time and, cold, under 0.2 MB of
   egress a run; with about 7 runs a day (6 deploys and the daily run) at most about 1.5 MB a day and
   10 CPU-s. The populated builds facts add one page load and one Swap (a server render) a run.
-- **The Master+ sampling** (`high-elo-sample`): **switched off; it costs nothing** (no request, no
+- **The Master+ sampling** (`high-elo-sample`; retired on 30 Nov 2026, superseded by the global builds above): **switched off; it costs nothing** (no request, no
   write, no interval). Its budgets once on are in docs/HIGH_ELO_EVIDENCE.md, "Budgets": at most
   12–36 CPU-s and 0.8 GB-h of memory a day hourly (half in the 120-minute pilot), about 25 MB of
   storage for two patches capped at 40 MB, and at most about 10 MB a day of egress for the page's

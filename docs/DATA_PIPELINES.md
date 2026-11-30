@@ -179,7 +179,7 @@ Members are never checked this way: their own sync reads their rank, and their r
 - They are matched by PUUID, or by Riot ID when a new API key changed the PUUIDs; a PUUID learned that way is added to their record.
 - Sync log lines name accounts by a short id, never a Riot ID.
 
-## Champion Intel's builds: the audit and the Master+ sampling (Release 19)
+## Champion Intel's builds: the audit (Release 19) and the global builds' collector (30 Nov 2026)
 
 - **`builds-audit`** (check, read-only, on demand and by the Production check; never scheduled):
   finds the champion-role-queues with builds on the current patch window (one statement over the
@@ -189,13 +189,21 @@ Members are never checked this way: their own sync reads their rank, and their r
   Counts and anonymous labels only; the two champions the Production check opens are sealed under
   `CRON_SECRET`. A violation fails the run. Its key needs no migration (`data_refresh_status` keys are
   text).
-- **`high-elo-sample`** (refresh; **switched off**): one slice of anonymous Master+ sampling for
-  Champion Intel's builds (docs/HIGH_ELO_EVIDENCE.md). Without both keys (the code's
-  `HIGH_ELO_LADDER_REGISTERED`, false; the deployment's `UNIIVERSE_HIGH_ELO_COLLECTION=on`, unset)
-  and a Riot key it returns at once, "off", with no Riot request and nothing written; it has no
-  interval while off, so the tick (where it is last) never runs it. When on: 60 s and 120 requests a
-  slice at most, 1,000 games a day, counts only into `high_elo_counts`, a 40 MB cap, old patches
-  deleted.
+- **`high-elo-sample`** (the Master+ sampling, docs/HIGH_ELO_EVIDENCE.md): **retired on 30 Nov 2026**
+  without ever running, superseded by the global builds below. Its key is among `RETIRED_JOB_KEYS`
+  (its old status row is left out of every view), and its tables stay as they are.
+- **The global builds' collector** (docs/GLOBAL_BUILDS.md; **switched off**): not a job of the app.
+  `.github/workflows/global-builds.yml` runs `scripts/global-builds/run.ts` once a day on GitHub's
+  runner, skipped unless the repository's variable `GLOBAL_BUILDS_COLLECTION` is `on`; the collector
+  checks the code switch (`GLOBAL_BUILDS_REGISTERED`, false), the variable, `RIOT_API_KEY`, `APP_URL`
+  and `CRON_SECRET` first and exits at once without a request if any is off. When on: the app's state
+  (`GET /api/global-builds`), each platform's ladder sizes once a patch, Arena's augment names once a
+  patch, then per regional host a worker drawing ladder players and reading their ranked and normal
+  games of the platform's window (cursor to an hour ago, a day at most), for at most 100 minutes;
+  one `POST /api/global-builds` per platform window, which the app counts exactly once (cursor
+  compare-and-set with the merge, one transaction), into the five `global_build*` tables, capped at
+  60 MB, older patches deleted before each write and by `integrity` daily. Its log is counts,
+  servers and outcomes only.
 
 ## Health and self-monitoring
 

@@ -145,27 +145,12 @@ The owner approved OD9 on 23 Nov 2026. The notice's "Account activity log" row s
 - Permanent removal replaces the person's name in the log with "Erased member", as before.
 - Tests: `tests/db/member-admin.test.ts` ("the permission hierarchy").
 
-## Champion Intel's build totals (25 Nov 2026)
+## Champion Intel's builds no longer use members' games (30 Nov 2026)
 
-The owner's request of 25 Nov 2026 ("Recommended builds and runes") added a use of the stored match
-records and timelines, said in the notice's match-records row (`PRIVACY_UPDATED` 26 November 2026):
-Champion Intel counts what players chose on a champion (runes, stat shards, summoner spells,
-starting items, boots, completed items, skill order) and how often those games were won, over every
-player on that champion in the stored draft games a current team member played (both teams).
-docs/CHAMPION_INTEL.md, "Builds and runes", has the rules.
-
-- **Totals only.** One statement per champion counts inside the database; only counts leave it (a
-  value, its games, its wins, how many were a team member's own). No PUUID, name, Riot ID or match
-  id is read into the app or shown, and nothing about any one player is kept
-  (`tests/db/champion-builds.test.ts` checks the answer).
-- **Who sees it.** Members who may see teammates' statistics (`view-teammate-stats`, the default
-  access): the team members' own games are among the counts, and a champion only one member plays
-  would show that member's choices and results. A personal-use profile's own games are never
-  counted (only matches a current team member played are), and the section is not shown to it.
-- **Nothing new is stored.** The counts are kept up to six hours in Next's data cache (shared by the
-  server's instances), dropped at once by an erasure; no table holds them.
-- **Erased people** are already out of the records and timelines (`removed`, timeline entries
-  deleted), and the counts skip a removed place.
+Champion Intel's build totals of the team's stored games (25–30 Nov 2026) are retired with the move to the global
+builds (docs/GLOBAL_BUILDS.md, the owner's request of 30 Nov 2026): the notice's match-records row no longer names them
+(`PRIVACY_UPDATED` 30 November 2026). Nothing was ever stored for them (only totals, cached for up to six hours), so
+nothing is left to delete. The global builds use no member's game at all (see "Prepared, not active: global builds").
 
 ## Matchup Intel's lane totals and reviewed notes (27 Nov 2026)
 
@@ -193,12 +178,40 @@ with a lane (docs/MATCHUP_INTEL.md). Two uses, said in the notice (`PRIVACY_UPDA
   note (`src/server/privacy/erasure.ts`; the preview counts the notes), as the account's deletion does
   (the links are `ON DELETE SET NULL`). The curation queue in Admin shows champion names and counts only, never whose games.
 
-## Prepared, not active: high-elo statistics (D2)
+## Prepared, not active: global builds (30 Nov 2026)
 
-Champion Intel's anonymous Master+ builds are built, merged and **switched off** (Release 19, migration `0072`, docs/HIGH_ELO_EVIDENCE.md; ported from Matchup Intel's 23 Nov 2026 work, commit 6dfccdd0). Nothing is collected: the Riot client has no apex-ladder request and the deployment's switch is unset, so the tables stay empty. The notice must not describe them as collected until the collection is switched on. When it is, the notice gains this row (the owner approves it: docs/HIGH_ELO_EVIDENCE.md, "For the owner", step 3), and `PRIVACY_UPDATED` changes with it:
+Champion Intel's global builds are built and **switched off** (migration `0073`, docs/GLOBAL_BUILDS.md, the owner's
+request of 30 Nov 2026). Nothing is collected: the Riot client refuses the ladder request while
+`GLOBAL_BUILDS_REGISTERED` is false, the workflow's job is skipped without the repository's variable
+`GLOBAL_BUILDS_COLLECTION=on`, and the app's ingestion route writes nothing while the code switch is off; the in-memory
+demo's counts are seeded, never collected. The notice must not describe them as collected until the collection is
+switched on. When it is, the notice gains this row (the owner approves it: docs/GLOBAL_BUILDS.md, "For the owner",
+step 3), and `PRIVACY_UPDATED` changes with it:
 
-> **What:** Anonymous high-elo statistics: from Ranked Solo/Duo games of Master, Grandmaster and Challenger players who are not members, in every region Riot's API serves, counts per patch, role and champion of the rune pages, summoner spells, skill orders, starting items, boots and completed items chosen, and of the games won. While a sample is taken, those players' Riot identifiers are used only in memory: no name, Riot ID, PUUID or match identifier is stored. **Why:** Champion Intel's builds and runes from Master+ ranked games, shown apart from the team's own. **Who sees it:** Members who may see teammates' statistics, as totals only. **Kept:** The current and previous patch; older counts are deleted automatically. They name no one, so there is nothing to remove for a person.
+> **What:** Anonymous counts of what players on the ranked ladders of every region and tier play: from a sample of public Summoner's Rift and Arena games of players who are not members, counts per patch, champion and Summoner's Rift role or Arena of the rune pages, summoner spells, skill orders, starting items, boots and completed items chosen, of Arena's augments, and of the games won. While a sample is taken, once a day on GitHub's servers, those players' Riot identifiers are used only in memory: no name, Riot ID, PUUID or match identifier is stored, sent to UNIIVERSE or shown. **Why:** Champion Intel's builds and runes, from games across the player base rather than the team's own. **Who sees it:** Members who can open Champion Intel, as counts only. **Kept:** The current and previous patch; older counts are deleted automatically. They name no one, so there is nothing to remove for a person.
 
-What makes the row true in the code (Release 19 fixes, 27 Nov 2026, before anything is collected): the sampler takes the team's own linked accounts out of every ladder it reads, so a member's games are never sampled and their seat is never counted ("players who are not members"); a failed request's reason is kept in the job's runs as Riot's status only, never Riot's message, which names the request's route and so a match's id ("no … match identifier is stored"); and older patches' counts are deleted by each slice before it writes, whatever its regions do, and by the daily housekeeping (`integrity`) whether or not the collection runs ("older counts are deleted automatically"). `tests/db/high-elo.test.ts` and `tests/db/high-elo-job.test.ts` hold each of the three.
+And the notice's services list (`src/app/privacy/page.tsx`, section "services") gains GitHub's runners: "Champion
+Intel's daily sample of public games is taken on GitHub's servers (GitHub Actions); the sampled players' Riot identifiers
+are used there in memory for the run, never written down, and only the counts are sent to the app".
 
-The enabling pull request (the one setting `HIGH_ELO_LADDER_REGISTERED = true`) adds the row to `src/app/privacy/page.tsx` and its check to `e2e/privacy.spec.ts`. Nothing to erase in the meantime: no `high_elo_*` column can match a person (tests/db/high-elo.test.ts), and a restore needs no removal step for them.
+What makes the row true in the code (before anything is collected):
+- **"players who are not members":** the app's state answer gives the collector the team's linked accounts only as keyed
+  digests (HMAC under `CRON_SECRET`, `src/server/global-builds/exclude.ts`), and only while collection is open; the
+  collector leaves those players out of every ladder page it draws and out of every game's seats
+  (`src/server/global-builds/collector/run.test.ts`, "never draws or counts the team's own accounts").
+- **"used only in memory … never stored, sent or shown":** the collector keeps PUUIDs and match ids in memory for the
+  run, prints counts, servers and outcomes only (a Riot error by its status: its message names its route, which can hold a
+  match id), and posts counts only; the ingestion route's strict schemas refuse any field the counts do not have and any
+  value outside the kinds' formats, and never repeat a value in an answer (`tests/db/global-builds-ingest.test.ts`); no
+  `global_build*` column can hold a player, a match or a Riot ID (`tests/db/global-builds.test.ts`).
+- **"older counts are deleted automatically":** older patches are deleted from every table before each ingest and by the
+  daily housekeeping (`integrity`), whether or not collection runs.
+
+The enabling pull request (the one setting `GLOBAL_BUILDS_REGISTERED = true`) adds the row and the services entry
+to `src/app/privacy/page.tsx` and their check to `e2e/privacy.spec.ts`. Nothing to erase in the meantime or after: no
+`global_build*` column can match a person, and a restore needs no removal step for them. Riot's deletion requests
+concern identifiers, and none is kept.
+
+The Master+ design's prepared row (docs/HIGH_ELO_EVIDENCE.md, D2 of 26 Nov 2026) is superseded by this one: its
+collection was retired before it ever ran, and its tables (`high_elo_*`, migration 0072) stay empty in production.
+

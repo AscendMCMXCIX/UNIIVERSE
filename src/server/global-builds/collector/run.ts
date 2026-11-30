@@ -236,6 +236,7 @@ export async function runCollector(deps: CollectorDeps): Promise<CollectorSummar
         return null;
       }
       if (outOfTime(err)) return null;
+      if (err instanceof RiotNotRegisteredError) throw err;
       if (err instanceof RiotApiError && err.status >= 400 && err.status < 500) {
         skippedPlatforms.add(platform);
         deps.log(`global-builds: ${platform}: ladder answered ${riotWords(err)}; platform skipped this run`);
@@ -373,8 +374,13 @@ export async function runCollector(deps: CollectorDeps): Promise<CollectorSummar
     return seen ? { category: seen.category, patch: seen.patch, observations: seen.observations, base: 0, tiers: new Set() } : null;
   };
 
-  // Every worker and every measurement settles before the summary; an unexpected error is thrown after.
-  const settled = await Promise.allSettled([...RIOT_REGIONS.map((r) => worker(r)), ...population.values()]);
+  // Every worker and every measurement settles before the summary; an unexpected error stops every
+  // host at its next step (nothing more is sent) and is thrown after.
+  const halt = (err: unknown) => {
+    stop = true;
+    throw err;
+  };
+  const settled = await Promise.allSettled([...RIOT_REGIONS.map((r) => worker(r).catch(halt)), ...[...population.values()].map((p) => p.catch(halt))]);
   const unexpected = settled.find((r): r is PromiseRejectedResult => r.status === "rejected" && !(r.reason instanceof KeyRefused));
   if (unexpected) throw unexpected.reason;
   summary.population = { platforms: measuredPlatforms, strata: measuredStrata };
