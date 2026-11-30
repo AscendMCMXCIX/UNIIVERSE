@@ -17,6 +17,8 @@
 # AscendMCMXCIX/uniiverse-backups (docs/BACKUPS.md). The daily run checks the database's size against its plan (DB_PLAN_MB, default 500: the free plan's 0.5 GB in decimal megabytes, the
 # safer reading). From 80% it opens one database-size issue, once, with the remedy; from 95% the
 # check fails too. On Mondays it runs the perf probe (about 6 MB of egress, docs/HOSTING_USAGE.md).
+# The daily run also runs the patch-day format check (scripts/patch-check.ts: Data Dragon's public
+# files only, no secret): a format change Riot made fails it; Data Dragon not answering is a warning.
 # A failure opens one issue labelled production-check (or comments on the open one) with what failed
 # and the run's link; the next passing run closes it (scripts/report-issue.sh). About 3 Actions
 # minutes a run (docs/CI_USAGE.md).
@@ -225,6 +227,36 @@ jobs:
             echo "::warning::The perf probe did not answer (see this step's log); production's pages were checked above."
           fi
 
+      # The patch-day format check (scripts/patch-check.ts, docs/PATCH_MAINTENANCE.md), on the daily run
+      # only: the app's Champion Intel rules over Data Dragon's latest public files, beside the committed
+      # fixture. It reads public files only, needs no secret and writes nothing; run by hand only, a
+      # format change Riot made would degrade Champion Intel quietly. A format change (exit 1) fails the
+      # check and goes into the production-check issue; an exception whose Riot text changed is a
+      # warning to review; Data Dragon not answering (exit 2) is a warning, not a failure.
+      - name: Patch-day format check (daily run)
+        id: patch
+        if: ${{ !cancelled() && github.event_name == 'schedule' }}
+        run: |
+          status=0
+          pnpm exec tsx scripts/patch-check.ts > patch-check.log 2>&1 || status=$?
+          cat patch-check.log
+          stale="$(grep -c '^::warning::' patch-check.log || true)"
+          {
+            echo "## Patch-day format check"
+            case "$status" in
+              0) echo "- ok: Champion Intel's rules read Data Dragon's latest files with no drop beyond the limit (scripts/patch-check.ts)." ;;
+              2) echo "- warning: Data Dragon did not answer, so its latest files were not checked (scripts/patch-check.ts)." ;;
+              *)
+                echo "- FAIL: Champion Intel's rules over Data Dragon's latest files: a format change Riot made (scripts/patch-check.ts; docs/PATCH_MAINTENANCE.md, step 5):"
+                problems="$(grep '^PROBLEM: ' patch-check.log | sed 's/^PROBLEM: /  - /' || true)"
+                if [ -n "$problems" ]; then echo "$problems"; else echo "  - $(tail -n 1 patch-check.log)"; fi ;;
+            esac
+            if [ "${stale:-0}" -gt 0 ]; then echo "- warning: $stale exception(s) pinned to Riot's old text or array, to review (docs/PATCH_MAINTENANCE.md, step 4)."; fi
+          } > patch-check.md
+          cat patch-check.md >> "$GITHUB_STEP_SUMMARY"
+          if [ "$status" = 2 ]; then echo "::warning::Data Dragon did not answer; the patch-day format check is skipped this run."; exit 0; fi
+          exit $status
+
       # Artifacts of a public repository can be downloaded by anyone signed in to GitHub. Once the
       # verification account exists, the screenshots show member pages (the team's players, games
       # and ranks), so they are left out of the artifact unless the repository is private; the
@@ -256,6 +288,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           LIVE: ${{ steps.live.outcome }}
           DATA: ${{ steps.data.outcome }}
+          PATCH: ${{ steps.patch.outcome }}
           EVENT: ${{ github.event_name }}
           COMMIT: ${{ github.event.deployment.sha || github.sha }}
           DB_MB: ${{ steps.data.outputs.db_mb }}
@@ -279,7 +312,7 @@ jobs:
               scripts/report-issue.sh database-size "$size_title" ok
             fi
           fi
-          if [ "$LIVE" = "failure" ] || [ "$DATA" = "failure" ]; then
+          if [ "$LIVE" = "failure" ] || [ "$DATA" = "failure" ] || [ "$PATCH" = "failure" ]; then
             {
               echo "The production check failed ($EVENT, commit ${COMMIT:0:7}): $RUN_URL"
               echo
@@ -289,6 +322,7 @@ jobs:
               if [ -f verify-account.md ]; then cat verify-account.md; fi
               if [ -f audits.md ] && grep -q '^- FAIL' audits.md; then grep '^- FAIL\|^  - ' audits.md; fi
               if [ -f data-check.md ]; then grep -E '^- (FAIL|warning)' data-check.md || true; fi
+              if [ -f patch-check.md ] && grep -q '^- FAIL' patch-check.md; then grep '^- FAIL\|^  - ' patch-check.md; fi
               echo
               echo "Screenshots and the full report: the run's production-check artifact."
             } > issue.md

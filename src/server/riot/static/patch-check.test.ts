@@ -1,6 +1,10 @@
+import { spawnSync } from "node:child_process";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { abilityFixture } from "./ability-fixture";
-import { patchCounts, patchDiff, patchProblems } from "./patch-check";
+import { DataDragonUnavailable, downloadStatusError, PATCH_CHECK_UNAVAILABLE, patchCheckAnnotations, patchCheckExit, patchCounts, patchDiff, patchProblems } from "./patch-check";
 import { NOT_THE_MECHANIC } from "@/domain/champion-lookup/mechanics";
 import type { DdragonChampionAbilities } from "@/domain/champion-lookup/types";
 
@@ -79,5 +83,130 @@ describe("the patch check's counts", () => {
     const problems = patchProblems({ unreadable: [], baseline, next, maxDropPct: 5 });
     expect(problems).toHaveLength(1);
     expect(problems[0]).toMatch(/^resolved cooldowns fell from \d+(\.\d)?% to 0% of spells \(more than 5 points\)$/);
+  });
+});
+
+/*
+  How a run ends (30 Nov 2026): the Production check's daily run now runs this check, so its exit
+  codes decide what fails there. A format change (a problem, a file no longer served, an answer that
+  is not JSON) is 1 and fails the run into its production-check issue; Data Dragon not answering is 2,
+  a warning; an exception whose Riot text changed never fails, it is a warning to review.
+*/
+describe("the patch check's outcome", () => {
+  it("is 1 for a problem, 0 without one, whatever exceptions went stale (they are never a problem)", () => {
+    expect(patchCheckExit({ problems: ["1 champion(s) the rules could not read: Aatrox"] })).toBe(1);
+    expect(patchCheckExit({ problems: [] })).toBe(0);
+    // A stale exception is not a problem: patchProblems never sees the diff.
+    const next = clone();
+    const [key] = [...NOT_THE_MECHANIC.keys()];
+    const [champion, slot] = key!.split("|");
+    next[champion!]!.abilities.find((a) => a.slot === slot)!.textHash = "0000000000000000";
+    expect(patchDiff(fixture.champions, next).staleMechanicExceptions).toEqual([key]);
+    const problems = patchProblems({ unreadable: [], baseline: patchCounts(fixture.champions), next: patchCounts(next), maxDropPct: 5 });
+    expect(problems).toEqual([]);
+    expect(patchCheckExit({ problems })).toBe(0);
+  });
+
+  it("is 2 when Data Dragon did not answer (the network, a timeout, a 5xx or 429), 1 for a missing file or any other error", () => {
+    expect(PATCH_CHECK_UNAVAILABLE).toBe(2);
+    expect(patchCheckExit({ error: new DataDragonUnavailable("Data Dragon did not answer for https://example.invalid (TimeoutError)") })).toBe(2);
+    for (const status of [500, 502, 503, 504, 429]) expect(patchCheckExit({ error: downloadStatusError(status, "u") }), String(status)).toBe(2);
+    for (const status of [403, 404, 410]) expect(patchCheckExit({ error: downloadStatusError(status, "u") }), String(status)).toBe(1);
+    expect(downloadStatusError(404, "https://ddragon.leagueoflegends.com/x.json").message).toBe("Data Dragon answered 404 for https://ddragon.leagueoflegends.com/x.json");
+    expect(patchCheckExit({ error: new SyntaxError("Unexpected token < in JSON") })).toBe(1);
+    expect(patchCheckExit({ error: new Error("Not a Data Dragon version: x") })).toBe(1);
+    expect(patchCheckExit({ error: "a thrown string" })).toBe(1);
+  });
+
+  it("annotates GitHub's run: a warning for each stale exception, an error for each problem, each on one line", () => {
+    const lines = patchCheckAnnotations({ staleMechanicExceptions: ["Ahri|E"], staleCooldownExceptions: ["Zed|R"], problems: ["resolved costs fell from 94% to 80% of spells (more than 5 points)", "two\nlines"] });
+    expect(lines).toEqual([
+      "::warning::Patch check: the mechanics exception Ahri|E is pinned to Riot's old text; review it (docs/PATCH_MAINTENANCE.md, step 4).",
+      "::warning::Patch check: the cooldown exception Zed|R is pinned to Riot's old array; review it (docs/PATCH_MAINTENANCE.md, step 4).",
+      "::error::Patch check: resolved costs fell from 94%25 to 80%25 of spells (more than 5 points) (docs/PATCH_MAINTENANCE.md, step 5).",
+      "::error::Patch check: two%0Alines (docs/PATCH_MAINTENANCE.md, step 5).",
+    ]);
+    expect(patchCheckAnnotations({ staleMechanicExceptions: [], staleCooldownExceptions: [], problems: [] })).toEqual([]);
+  });
+});
+
+/*
+  The Production check's step (production-check.yml, "Patch-day format check"): the daily scheduled
+  run only, after the install, with its result in the step summary and, on a failure, in the
+  production-check issue. The step's own script runs here with a stand-in for the check.
+*/
+describe("the Production check's patch-day step", () => {
+  const ROOT = path.resolve(__dirname, "../../../..");
+  const WORKFLOW = readFileSync(path.join(ROOT, ".github/workflows/production-check.yml"), "utf8");
+  const LINES = WORKFLOW.split("\n");
+  const stepAt = LINES.findIndex((l) => l.trim() === "- name: Patch-day format check (daily run)");
+
+  function stepScript(): string {
+    const run = LINES.findIndex((l, i) => i > stepAt && /^\s+run: \|$/.test(l));
+    const indent = LINES[run]!.search(/\S/);
+    const body: string[] = [];
+    for (const line of LINES.slice(run + 1)) {
+      if (line.trim() !== "" && line.search(/\S/) <= indent) break;
+      body.push(line);
+    }
+    const margin = Math.min(...body.filter((l) => l.trim() !== "").map((l) => l.search(/\S/)));
+    return body.map((l) => l.slice(margin)).join("\n");
+  }
+
+  /** Runs the step as GitHub does (`bash -e`), with `pnpm` printing `output` and exiting `code`. */
+  function runStep(output: string, code: number) {
+    const dir = mkdtempSync(path.join(tmpdir(), "patch-step-"));
+    try {
+      const bin = path.join(dir, "bin");
+      mkdirSync(bin);
+      writeFileSync(path.join(dir, "out.txt"), output);
+      writeFileSync(path.join(bin, "pnpm"), `#!/usr/bin/env bash\n[ "$*" = "exec tsx scripts/patch-check.ts" ] || exit 99\ncat "${path.join(dir, "out.txt")}"\nexit ${code}\n`);
+      chmodSync(path.join(bin, "pnpm"), 0o755);
+      writeFileSync(path.join(dir, "step.sh"), stepScript());
+      const summary = path.join(dir, "summary.md");
+      const r = spawnSync("bash", ["-e", path.join(dir, "step.sh")], { cwd: dir, encoding: "utf8", env: { PATH: `${bin}:${process.env.PATH ?? ""}`, GITHUB_STEP_SUMMARY: summary } as unknown as NodeJS.ProcessEnv });
+      return { status: r.status, out: r.stdout, summary: readFileSync(summary, "utf8"), md: readFileSync(path.join(dir, "patch-check.md"), "utf8") };
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  it("runs on the daily scheduled run only, after the install, never skipped by an earlier failure, and its failure reaches the issue", () => {
+    expect(stepAt).toBeGreaterThan(LINES.findIndex((l) => l.trim() === "- run: pnpm install --frozen-lockfile"));
+    expect(LINES[stepAt + 1]!.trim()).toBe("id: patch");
+    expect(LINES[stepAt + 2]!.trim()).toBe("if: ${{ !cancelled() && github.event_name == 'schedule' }}");
+    expect(stepScript()).toContain("pnpm exec tsx scripts/patch-check.ts > patch-check.log 2>&1 || status=$?");
+    // The Report step: its outcome fails the check, its lines go into the issue.
+    expect(WORKFLOW).toContain("PATCH: ${{ steps.patch.outcome }}");
+    expect(WORKFLOW).toContain('[ "$PATCH" = "failure" ]');
+    expect(WORKFLOW).toContain("if [ -f patch-check.md ] && grep -q '^- FAIL' patch-check.md; then grep '^- FAIL\\|^  - ' patch-check.md; fi");
+  });
+
+  it("passes with no problem, and counts stale exceptions as warnings without failing", () => {
+    const ok = runStep("No problem: the rules read every champion.\n", 0);
+    expect(ok.status).toBe(0);
+    expect(ok.md).toMatch(/^## Patch-day format check\n- ok: /);
+    expect(ok.summary).toBe(ok.md);
+    const stale = runStep("::warning::Patch check: the mechanics exception Ahri|E is pinned to Riot's old text; review it.\n::warning::Patch check: the cooldown exception Zed|R is pinned to Riot's old array; review it.\nNo problem.\n", 0);
+    expect(stale.status).toBe(0);
+    expect(stale.md).toContain("- warning: 2 exception(s) pinned to Riot's old text or array, to review (docs/PATCH_MAINTENANCE.md, step 4).");
+    expect(stale.md).not.toContain("FAIL");
+  });
+
+  it("fails on a format change, naming each problem, or the error when there is none", () => {
+    const changed = runStep("::error::Patch check: resolved costs fell.\nPROBLEM: resolved costs fell from 94% to 80% of spells (more than 5 points)\nPROBLEM: 2 champion(s) the rules could not read: Ahri, Zed\nSee docs/PATCH_MAINTENANCE.md.\n", 1);
+    expect(changed.status).toBe(1);
+    expect(changed.md).toContain("- FAIL: Champion Intel's rules over Data Dragon's latest files: a format change Riot made");
+    expect(changed.md).toContain("  - resolved costs fell from 94% to 80% of spells (more than 5 points)\n  - 2 champion(s) the rules could not read: Ahri, Zed\n");
+    const missing = runStep("Data Dragon answered 404 for https://ddragon.leagueoflegends.com/cdn/16.24.1/data/en_US/championFull.json\n", 1);
+    expect(missing.status).toBe(1);
+    expect(missing.md).toContain("  - Data Dragon answered 404 for https://ddragon.leagueoflegends.com/cdn/16.24.1/data/en_US/championFull.json\n");
+  });
+
+  it("only warns when Data Dragon did not answer", () => {
+    const down = runStep("Data Dragon did not answer for https://ddragon.leagueoflegends.com/api/versions.json (TimeoutError)\n", 2);
+    expect(down.status).toBe(0);
+    expect(down.md).toContain("- warning: Data Dragon did not answer, so its latest files were not checked");
+    expect(down.out).toContain("::warning::Data Dragon did not answer; the patch-day format check is skipped this run.");
   });
 });
