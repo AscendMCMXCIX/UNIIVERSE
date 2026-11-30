@@ -1326,10 +1326,15 @@ second line), the range and the inline Pager at its foot. The log is read by key
 while older entries remain the range says "· more older" and Next stays enabled on the last page
 (the Pager's `more`), where it loads the next 50 and shows the page holding the first of them (the
 same page where the last had room, its rows still first); nothing loads without that press. The rows
-hold no control, so the pager is the keyboard's way through. The flow (phones, tablets, short
+hold no control, so the pager is the keyboard's way through. While Next's batch loads the range
+says "· loading older…" (the longer words reserved, so the buttons stay put); a page the reader turns
+to meanwhile stands when the batch lands; and where the last batch lands on the page shown, Next
+turns off and the focus goes to that page's button (the Pager's focus also follows the end being
+reached, not only a change of page; the review of 30 Nov 2026). The flow (phones, tablets, short
 windows) is unchanged: every entry loaded, Load older under them. Tests: the platform spec's rows,
 and `e2e/audit-workspace.spec.ts` (a walk across batches, the demo's `uniiverse-test-audit-batch`
-lowering the 50; the flow in a short window).
+lowering the 50; the focus after a last batch on the same page; a turn back while a batch is held;
+the flow in a short window).
 
 ### Personal data, Accounts and Access levels (28 Nov 2026)
 
