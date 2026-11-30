@@ -297,7 +297,7 @@ describe("the stored rows", () => {
   it("refuses rows that could not be counted, naming the field and never a value", () => {
     const [good] = rowsOf("16.22", seats(3, { page: PAGE_A, spells: "4,14" }));
     expect(rowProblem(good)).toBeNull();
-    const bad: Array<[unknown, string]> = [
+    const bad: Array<[unknown, string | null]> = [
       [{ ...good, patch: "26.22.1" }, "patch"],
       [{ ...good, category: "mayhem" }, "category"],
       [{ ...good, champion: 0 }, "champion"],
@@ -308,7 +308,9 @@ describe("the stored rows", () => {
       [{ ...good, ww: 99 }, "counts"],
       [{ ...good, w2: 0.5 }, "counts"],
       [{ ...good, tl: 4 }, "timeline count"],
-      [{ ...good, puuid: "x" }, null],
+      [{ ...good, puuid: "x" }, "unknown field"],
+      [{ ...good, matchId: "OC1_123456789" }, "unknown field"],
+      [[], "not a row"],
       [{ ...good, kinds: { augment: [["41", 1, 1, 1, 1]] } }, "kind augment"],
       [{ ...good, kinds: { matchId: [] } }, "kind unknown"],
       [{ ...good, kinds: { spells: [["OC1_123456789", 1, 1, 1, 1]] } }, "spells: a value outside its format"],
@@ -348,6 +350,7 @@ describe("the stored rows", () => {
     expect(totalsProblem({ ...t, category: "mayhem" })).toBe("category");
     expect(totalsProblem({ ...t, firstWindow: "yesterday" })).toBe("firstWindow");
     expect(totalsProblem({ ...t, n: -1 })).toBe("counts");
+    expect(totalsProblem({ ...t, players: ["x"] })).toBe("unknown field");
   });
 });
 

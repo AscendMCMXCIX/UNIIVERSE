@@ -345,15 +345,20 @@ export function validCounts(c: unknown): c is WeightedCounts {
 }
 
 const countsOf = (e: CountedValue): WeightedCounts => ({ n: e[1], w: e[2], w2: e[3], ww: e[4] });
+/** A row's and the totals' only fields: anything else (an identifier among them) is refused. */
+const ROW_FIELDS = new Set(["patch", "category", "champion", "role", "n", "w", "w2", "ww", "tl", "kinds"]);
+const TOTALS_FIELDS = new Set(["patch", "category", "n", "w", "platforms", "tiers", "firstWindow", "lastWindow"]);
 
 /**
  * The first problem with a row, in words that never repeat a value (so a refusal cannot echo
- * anything it was sent); null for a row that may be stored. `maxValues`: each kind's most values
+ * anything it was sent); null for a row that may be stored. A field the row does not have (a
+ * player's or a match's identifier among them) is refused, not ignored. `maxValues`: each kind's most values
  * (MAX_VALUES_PER_KIND for a stored row; the ingestion route may allow an untrimmed delta more).
  */
 export function rowProblem(row: unknown, maxValues = MAX_VALUES_PER_KIND): string | null {
-  if (!row || typeof row !== "object") return "not a row";
+  if (!row || typeof row !== "object" || Array.isArray(row)) return "not a row";
   const r = row as Record<string, unknown>;
+  if (Object.keys(r).some((k) => !ROW_FIELDS.has(k))) return "unknown field";
   if (typeof r.patch !== "string" || !PATCH_FORMAT.test(r.patch)) return "patch";
   if (!isCollectedCategory(r.category)) return "category";
   if (!finite(r.champion) || !Number.isInteger(r.champion) || r.champion < 1 || r.champion > 99_999) return "champion";
@@ -393,8 +398,9 @@ export function rowProblem(row: unknown, maxValues = MAX_VALUES_PER_KIND): strin
 
 /** A category's totals' first problem (counts, servers and tiers only), or null. */
 export function totalsProblem(t: unknown): string | null {
-  if (!t || typeof t !== "object") return "not totals";
+  if (!t || typeof t !== "object" || Array.isArray(t)) return "not totals";
   const r = t as Record<string, unknown>;
+  if (Object.keys(r).some((k) => !TOTALS_FIELDS.has(k))) return "unknown field";
   if (typeof r.patch !== "string" || !PATCH_FORMAT.test(r.patch)) return "patch";
   if (!isCollectedCategory(r.category)) return "category";
   if (!finite(r.n) || !Number.isInteger(r.n) || r.n < 0 || !finite(r.w) || r.w < 0) return "counts";
