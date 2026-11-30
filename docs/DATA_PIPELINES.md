@@ -181,14 +181,10 @@ Members are never checked this way: their own sync reads their rank, and their r
 
 ## Champion Intel's builds: the audit (Release 19) and the global builds' collector (30 Nov 2026)
 
-- **`builds-audit`** (check, read-only, on demand and by the Production check; never scheduled):
-  finds the champion-role-queues with builds on the current patch window (one statement over the
-  team's stored draft games; only those with 20 games leave the database), counts up to six
-  champions through the builds page's own cached path and key (`countChampionBuilds`, so it warms the
-  page), and re-derives every rule from the raw counts (docs/LIVE_VALIDATION.md, "The builds audit").
-  Counts and anonymous labels only; the two champions the Production check opens are sealed under
-  `CRON_SECRET`. A violation fails the run. Its key needs no migration (`data_refresh_status` keys are
-  text).
+- **`builds-audit`** (the team builds' check, Release 19): **retired on 30 Nov 2026** with the team
+  builds it re-checked (Champion Intel's builds come from the global sample alone, docs/CHAMPION_INTEL.md
+  "Builds and runes"). Its old status row is left out of every status view (`RETIRED_JOB_KEYS`); the
+  Production check no longer calls it and opens popular champions itself (docs/LIVE_VALIDATION.md).
 - **`high-elo-sample`** (the Master+ sampling, docs/HIGH_ELO_EVIDENCE.md): **retired on 30 Nov 2026**
   without ever running, superseded by the global builds below. Its key is among `RETIRED_JOB_KEYS`
   (its old status row is left out of every view), and its tables stay as they are.

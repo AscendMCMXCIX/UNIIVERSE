@@ -10,9 +10,10 @@ above the board. The first column is the champion played ("Playing"), the second
 ("Against"). Nothing says "you": the page is opened for teammates' pairs too.
 
 - **Address:** `/lookup?champion=Riven&champion2=Darius&lane=TOP` (`lane=TOP|JUNGLE|MID|BOTTOM|SUPPORT`,
-  written only with two champions; any spelling of a position is read: `mid`, `bot`, `adc`). The page's
-  queue is `queue=solo|flex|draft|clash` (Ranked Solo/Duo left out), the same parameter as the builds
-  by queue. A lane is page state like a champion: chosen with `router.replace` (no history entry),
+  written only with two champions; any spelling of a position is read: `mid`, `bot`, `adc`). The band's
+  queue is `queue=solo|flex|draft|clash` (Ranked Solo/Duo left out), the band's alone since 30 Nov 2026
+  (the builds come from a global sample with categories of their own, `build=`; docs/CHAMPION_INTEL.md,
+  "Address"). A lane is page state like a champion: chosen with `router.replace` (no history entry),
   Swap and ✕ waiting while it is on its way, the band's skeleton at once. **Swap** keeps the lane and
   shows the other side of the same games; **✕** drops the lane; changing either champion keeps it.
 - **Old links:** `/resources/matchups?role=top&champion=Riven&vs=Mordekaiser` answers 308 to
@@ -21,8 +22,9 @@ above the board. The first column is the champion played ("Playing"), the second
   two-against-two is gone.
 - **All Champions' preview:** an opened opponent links to "Riven vs Darius in Matchup Intel"
   (`intelHref(me, them, { lane: position })`).
-- **Builds:** with a lane, each column's builds open on that role where the champion has builds in it
-  (20 games: the builds' own rule); a role chosen in the builds still wins.
+- **Builds:** with a lane, each column's Summoner's Rift builds open on that role where the champion
+  has builds in it (the global builds' own rule: 100 weighted games); a role chosen in the builds still
+  wins.
 
 ## The band: three blocks, each named by the kind of evidence it is
 
@@ -39,7 +41,7 @@ no colour for good or bad. The section is named "Matchup Intel, Top: Riven again
 | Block | Kind | Who sees it | Source | Patch-aware how |
 |---|---|---|---|---|
 | **Reviewed notes** | human-reviewed | every signed-in account | notes a team administrator writes and reviews in Admin → Platform Settings → Matchup notes | fresh on the patch reviewed and the next; "not re-checked" two and three patches on; hidden from the fourth, and at once when Riot's data for either champion changed since the review |
-| **In the team's matches** | statistical evidence | accounts holding `view-teammate-stats` (as the builds) | the team's stored records and timelines, every lane of them, counted on read | the season, or only the games since Riot's latest recorded change to either champion where 10 of them exist, said either way |
+| **In the team's matches** | statistical evidence | accounts holding `view-teammate-stats` | the team's stored records and timelines, every lane of them, counted on read | the season, or only the games since Riot's latest recorded change to either champion where 10 of them exist, said either way |
 | **From Riot's data** · Level 1 | automated extraction | every signed-in account | Data Dragon as version-check stored it | rebuilt at every read from the stored version; what changed since the previous stored version is named |
 
 ### From Riot's data (`src/domain/matchup/early-kit.ts`)
@@ -101,8 +103,9 @@ no colour for good or bad. The section is named "Matchup Intel, Top: Riven again
   own, chosen in the block's own select (and with it the page's queue); never pooled. Swiftplay,
   Quickplay and Blind Pick are not counted.
 - **Mirror:** a champion is picked once in a draft game, so the same champion twice has no games.
-- **High-elo (D2):** off. When the D2 lane enables its collection, Master+ lane aggregates join as a
-  second sub-block, never mixed with the team's; the ⓘ says "high-elo games are not collected" until then.
+- **High-elo (D2):** retired (30 Nov 2026) with the Master+ collection it would have read; Champion
+  Intel's global builds (docs/GLOBAL_BUILDS.md) count builds, not lanes. The block's ⓘ says its figures
+  are "Not a global sample of League players."
 - **No ranking anywhere for members:** one pair at a time, chosen by hand; no list of opponents by win
   rate, no "counters", no suggestion.
 
