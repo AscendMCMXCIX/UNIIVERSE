@@ -278,9 +278,11 @@ test("the first card's art loads first, and on phones the other cards' art waits
   });
   // The page's load event waits for the first art, which is held: wait for the page itself.
   await page.goto("/team", { waitUntil: "domcontentloaded" });
-  // The connection to Data Dragon is asked for in the shell's <head> (added 30 Nov 2026): a preconnect()
-  // call reached a streamed page only as a hint in its data, acted on once the app's code had loaded.
-  await expect(page.locator('head link[rel="preconnect"][href="https://ddragon.leagueoflegends.com"]')).toHaveCount(1);
+  // The connection to Data Dragon is asked for in the server's <head> (added 30 Nov 2026): a preconnect()
+  // call reached a streamed page only as a hint in its data, which React adds to the head once the app's
+  // code has loaded, so the page as the server sent it is what is read here.
+  const sent = await (await page.request.get("/team")).text();
+  expect(sent.slice(0, sent.indexOf("</head>"))).toContain('<link rel="preconnect" href="https://ddragon.leagueoflegends.com"/>');
   const track = page.getByTestId("lineup-overview");
   await expect(track).toHaveAttribute("data-ready", "true");
   const cells = page.getByTestId("lineup-cell");
