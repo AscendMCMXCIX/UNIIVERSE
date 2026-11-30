@@ -34,7 +34,7 @@ No new features or redesigns. Plus the owner's report the same evening: a game o
 
 ### Done (by PR)
 - **#363:** All Champions opens an opponent's games in Match History's game window, with "Game n of N" and Previous and Next through that opponent's games. The multikill comparison now reads its table in sequence, and the probe reports the plan's scan type. Production check 46520538240: 844 passed, 0 failed, 0 warnings, signed in.
-- **#364:** Dependabot #361's updates, with Tailwind held at 4.3.3: Safari 26's filter sheet ended 10px past the screen's foot under 4.3.5. Also CI's WebKit image moved to v1.65.1, and the forward-capture size test measures with pglz.
+- **#364:** Dependabot #361's updates, with Tailwind held at 4.3.3: Safari 26's filter sheet ended 10px past the screen's foot under 4.3.5. Also CI's WebKit image moved to v1.65.1, and the forward-capture size test measures with pglz. Merged 30 Nov 2026 (84a3c33); Production check 46534015024: 844 passed, 0 failed, 0 warnings, signed in. #361 closed as merged.
 - **#365:**
   - Paged lists keep the right count after a resize down and back.
   - A link to an older Team Matches game opens.
