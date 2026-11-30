@@ -35,7 +35,7 @@ No new features or redesigns. Plus the owner's report the same evening: a game o
 ### Done (by PR)
 - **#363:** All Champions opens an opponent's games in Match History's game window, with "Game n of N" and Previous and Next through that opponent's games. The multikill comparison now reads its table in sequence, and the probe reports the plan's scan type. Production check 46520538240: 844 passed, 0 failed, 0 warnings, signed in.
 - **#364:** Dependabot #361's updates, with Tailwind held at 4.3.3: Safari 26's filter sheet ended 10px past the screen's foot under 4.3.5. Also CI's WebKit image moved to v1.65.1, and the forward-capture size test measures with pglz.
-- **{PR_BATCH}:**
+- **#365:**
   - Paged lists keep the right count after a resize down and back.
   - A link to an older Team Matches game opens.
   - CI's four shards are weighted by measured time (about 40 minutes down to an expected 26–28).
@@ -137,6 +137,7 @@ None of these is worth a design change.
 - **Node.js 22 end of life (30 Apr 2027):** move the workflows and the build to Node 24 before about March 2027.
 - **2028's ranked year:** before about December 2027. System Health raises a notice when a patch has none.
 - **The perf probe's global builds step:** comes with the enabling PR.
+- **All Champions, a pre-existing local flake:** an Escape within about 5 ms of the preview's handover from its window to the pane is ignored, and the game's window stays open. It fails 2 in 5 on a loaded machine, on `main` too, and has passed first time in CI. No person can press that fast.
 - **The resize regression test** (`e2e/all-champions-workspace.spec.ts`) stops the browser watching `#content`: in Chromium that watcher measures again after every resize, which hid the bug, so a plain resize test could not fail.
 - **If production ever moves to PostgreSQL 19:** set `default_toast_compression = pglz`, or large jsonb grows about 50%.
 
@@ -368,7 +369,7 @@ The same day the owner asked for a leaner process: targeted local tests, CI as t
     - In the flow it ignores ?section=. Outside the gate every section is stacked, so nothing is hidden.
     - A statically prerendered page would need a Suspense boundary; every page that uses it today is dynamic.
   - **Personal data:** the Check result card in "Erase a former member" was not measured, because it needs Riot.
-  - **Admin Audit Logs: done in {PR_BATCH}** (paged to the window; its platform rows check it with entries, and paged two a page).
+  - **Admin Audit Logs: done in #365** (paged to the window; its platform rows check it with entries, and paged two a page).
   - **usePagedGrid's cumulative mode** still counts its page on the page drawn. No page uses it, and its docs say it is not for client lists.
   - **admin-people's phone check** for no destructive buttons reads a row's whole text. A "Deactivated" badge, or an account name with "erase" in it, left by an earlier test can fail it, which makes the test fragile.
 - **Tracked (batch 2):**
