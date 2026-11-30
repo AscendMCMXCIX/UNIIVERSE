@@ -190,12 +190,14 @@ export function MatchDetailModal({ playerId, matchId, championsById, onClose, ba
             {said}
           </span>
         </div>
-        {/* The room the view fills: PostGame measures itself against its parent (fitPages), the fade's box, as tall as the room. */}
-        <div className="min-h-0 flex-1 px-5 pb-4 pt-3">
+        {/* The view's room, as tall as the view (the window follows its content: fit, don't fill): PostGame pages itself where
+            it would not fit the window at its tallest (fitPages, post-game.tsx's fitRoom). flex-auto, never flex-1: a zero-basis
+            child of a content-sized window is drawn empty by Safari 26 (detail-modal.tsx, BODY_SCROLLS). */}
+        <div className="min-h-0 flex-auto px-5 pb-4 pt-3">
           {!result ? (
             <DetailSkeleton />
           ) : (
-            <div className="h-full motion-safe:fade-in" key={matchId}>
+            <div className="motion-safe:fade-in" key={matchId}>
               {result.status !== "ok" ? (
                 <p className="rounded-panel border border-dashed border-border p-4 text-sm text-fg-muted" data-testid="match-detail-message">
                   {result.message}

@@ -1,7 +1,8 @@
 "use client";
 
 import * as React from "react";
-import { cumulativeRows, firstColumnRun, pageStarts, rowBudget, type DrawnRow, type GroupBox, type LineBox } from "./row-budget";
+import { workspaceWindowMax } from "./posture";
+import { cumulativeRows, firstColumnRun, pageHeight, pageStarts, rowBudget, type DrawnRow, type GroupBox, type LineBox } from "./row-budget";
 
 /*
   Fit rows (Release 16, round 3): a list on a one-screen page that shows as many rows as fit above the
@@ -206,26 +207,80 @@ export function FitChampions({ total, heading, cssMore, children }: { total: num
 }
 
 /**
- * Where a paged list's card ends for its rows (useRowBudget), before the guard band and the footer: the
- * window's foot less #content's bottom padding and the card's bottom border; or, for a card inside an
- * open window (All Champions' workspace window), that window's own foot less its bottom border (the
- * window's height is fixed, a share of the screen, so this is never circular); or, inside a fixed frame
- * marked [data-ws-frame] (the docked Peek's fitted body), that frame's foot less its border and padding. In the page's
- * coordinates as the rows' tops are read (the window is fixed: its box plus the scroll).
+ * Reads the layout with the heights held on purpose let go for the moment (`fn`): a paged list held to its tallest page and a
+ * workspace window that only grows while it is open (data-ws-held, an inline min-height). The measures read what the rows
+ * themselves take, so a held height never feeds back into the count it was held for. Synchronous: put back before anything
+ * is painted.
  */
-export function rowBudgetEdge(card: HTMLElement): number {
-  const border = parseFloat(getComputedStyle(card).borderBottomWidth) || 0;
-  const box = card.closest("dialog[open]");
-  if (box) return box.getBoundingClientRect().bottom - (parseFloat(getComputedStyle(box).borderBottomWidth) || 0) - border + window.scrollY;
+export function readNatural<T>(els: ReadonlyArray<Element | null | undefined>, fn: () => T): T {
+  const held = els.filter((el): el is HTMLElement => el instanceof HTMLElement && !!el.style.minHeight).map((el) => [el, el.style.minHeight] as const);
+  for (const [el] of held) el.style.minHeight = "";
+  try {
+    return fn();
+  } finally {
+    for (const [el, h] of held) el.style.minHeight = h;
+  }
+}
+
+/**
+ * Where a paged list's card may end (its border box's foot, in the page's coordinates as the rows' tops are read): the
+ * window's foot less #content's bottom padding; inside a fixed frame marked [data-ws-frame] (the docked Peek's fitted body),
+ * that frame's content box's foot; inside an open workspace window (DetailModal size "workspace", as tall as its content up
+ * to the screen less 1rem above and below), the foot the window would have at its tallest, less what the window draws
+ * under the card (its body's padding): the window's top, its most height and what lies under the card do not depend on the
+ * rows, so this is never circular (the window's own foot would be: it follows the rows). Inside another open window (a fixed
+ * height: the champion picker's), that window's foot less its bottom border. Read with nothing held (readNatural).
+ */
+export function cardEdge(card: HTMLElement): number {
+  const box = card.closest<HTMLElement>("dialog[open]");
+  if (box) {
+    const r = box.getBoundingClientRect();
+    const bb = parseFloat(getComputedStyle(box).borderBottomWidth) || 0;
+    if (box.dataset.size === "workspace") {
+      // Under the card: what the window draws after it (its body's padding), 0 where the card runs past the window's foot.
+      const under = Math.max(0, r.bottom - bb - card.getBoundingClientRect().bottom);
+      return r.top + workspaceWindowMax() - bb - under + window.scrollY;
+    }
+    return r.bottom - bb + window.scrollY;
+  }
   // A frame of a fixed height that holds the card (the docked Peek's fitted body, [data-ws-frame]): its content box's foot.
   const frame = card.closest("[data-ws-frame]");
   if (frame) {
     const s = getComputedStyle(frame);
-    return frame.getBoundingClientRect().bottom - (parseFloat(s.borderBottomWidth) || 0) - (parseFloat(s.paddingBottom) || 0) - border + window.scrollY;
+    return frame.getBoundingClientRect().bottom - (parseFloat(s.borderBottomWidth) || 0) - (parseFloat(s.paddingBottom) || 0) + window.scrollY;
   }
   const main = document.getElementById("content");
   const pad = main ? parseFloat(getComputedStyle(main).paddingBottom) || 0 : 0;
-  return window.innerHeight - pad - border;
+  return window.innerHeight - pad;
+}
+
+/** Where a paged list's card ends inside its bottom border (cardEdge less that border): the edge a footer pinned to the card's foot stands on. */
+export function rowBudgetEdge(card: HTMLElement): number {
+  return cardEdge(card) - (parseFloat(getComputedStyle(card).borderBottomWidth) || 0);
+}
+
+/** A footer pinned to its card's foot (data-ws-pinned: WorkspaceFoot `pinned`, in an equal-height layout), not following the rows. */
+const pinnedFoot = (foot: Element) => foot.hasAttribute("data-ws-pinned");
+
+/**
+ * Where a paged list's content may end (its own box's foot for the cumulative mode; with `rows`, its last row's foot), in the
+ * page's coordinates, read with nothing held (readNatural): the card's edge less the guard band and what the card draws after
+ * the list. A footer that follows the rows (fit, don't fill): everything from the list's foot to the card's (the bands under
+ * it, the footer, the card's padding and border) follows the list, so it comes off as measured, and the card ends at least the
+ * guard above its edge. A footer pinned to the card's foot (an equal-height layout): the footer's height and the `below` bands,
+ * less their slack, as before; the room between the rows and that footer is the card's own.
+ */
+export function listLimit(list: HTMLElement, o: { foot: HTMLElement; card: HTMLElement; below?: () => ReadonlyArray<Element | null | undefined>; belowSlack?: () => number; rows?: readonly HTMLElement[] }): number {
+  const { foot, card } = o;
+  if (pinnedFoot(foot)) return rowBudgetEdge(card) - fitGuardPx() - foot.getBoundingClientRect().height - belowRoom(list, o.below, o.belowSlack);
+  const end = list.getBoundingClientRect().bottom;
+  const bands = (o.below?.() ?? []).filter((b): b is Element => !!b && b.getBoundingClientRect().height > 0).map((b) => b.getBoundingClientRect().bottom);
+  // What follows the list to the card's foot (or a footer drawn under the card, or a band past it).
+  const after = Math.max(card.getBoundingClientRect().bottom, foot.getBoundingClientRect().bottom, ...bands) - end;
+  // Under the last row inside the list (its padding, a group's): it follows the row.
+  const drawn = o.rows?.filter((r) => r.getBoundingClientRect().height > 0) ?? [];
+  const tail = drawn.length ? Math.max(0, end - Math.max(...drawn.map((r) => r.getBoundingClientRect().bottom))) : 0;
+  return cardEdge(card) - fitGuardPx() - Math.max(0, after) - tail;
 }
 
 /**
@@ -348,17 +403,20 @@ export function useRowBudget(
     // A list not drawn at all (a column its first paint's CSS hides) has no rows or top to measure: the count it has stands
     // until it is drawn (its footer then resizes). Measured, it came out as every row fitting from the window's top.
     if (!list.getClientRects().length) return;
-    const limit = rowBudgetEdge(card) - fitGuardPx() - foot.getBoundingClientRect().height - belowRoom(list, opts.current.below, opts.current.belowSlack);
-    const drawn = [...list.querySelectorAll<HTMLElement>(rowSelector)].filter((r) => r.getBoundingClientRect().height > 0);
-    const first = drawn[0] ?? list;
-    const top = first.getBoundingClientRect().top + window.scrollY;
     const root = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
-    // The tallest drawn row (they are one height), a divided list's last row counted with its border.
-    const rowPx = drawn.length ? Math.max(...drawn.map((r) => r.getBoundingClientRect().height + (r.nextElementSibling ? 0 : lastLess))) : probeRem * root;
-    // The cumulative mode reads the drawn rows of the first column (a two-column grid's second column starts again from
-    // the top: counted on, it would double the column); with none drawn yet, both count at the probe's height.
-    const column = mode === "cumulative" ? drawn.slice(0, firstColumnRun(drawn.map((r) => r.getBoundingClientRect()))) : drawn;
-    let next = mode === "cumulative" && column.length ? cumulativeRows({ room: limit - top, rows: drawnRows(column, top), gap: rowGap(list, column), lastLess, min: 1, max: opts.current.cap ?? Infinity }) : rowBudget({ room: limit - top, rowPx, lastLess, min: 1, max: opts.current.cap ?? Infinity });
+    // Read with nothing held (the list held to its tallest page, the window that only grows): the rows' own room.
+    let next = readNatural([list, card.closest("dialog[open]")], () => {
+      const drawn = [...list.querySelectorAll<HTMLElement>(rowSelector)].filter((r) => r.getBoundingClientRect().height > 0);
+      const limit = listLimit(list, { foot, card, below: opts.current.below, belowSlack: opts.current.belowSlack, rows: drawn });
+      const first = drawn[0] ?? list;
+      const top = first.getBoundingClientRect().top + window.scrollY;
+      // The tallest drawn row (they are one height), a divided list's last row counted with its border.
+      const rowPx = drawn.length ? Math.max(...drawn.map((r) => r.getBoundingClientRect().height + (r.nextElementSibling ? 0 : lastLess))) : probeRem * root;
+      // The cumulative mode reads the drawn rows of the first column (a two-column grid's second column starts again from
+      // the top: counted on, it would double the column); with none drawn yet, both count at the probe's height.
+      const column = mode === "cumulative" ? drawn.slice(0, firstColumnRun(drawn.map((r) => r.getBoundingClientRect()))) : drawn;
+      return mode === "cumulative" && column.length ? cumulativeRows({ room: limit - top, rows: drawnRows(column, top), gap: rowGap(list, column), lastLess, min: 1, max: opts.current.cap ?? Infinity }) : rowBudget({ room: limit - top, rowPx, lastLess, min: 1, max: opts.current.cap ?? Infinity });
+    });
     const was = current.current;
     if (next === was) return;
     const t = taken.current;
@@ -393,12 +451,25 @@ export function useRowBudget(
   return rows;
 }
 
+/** The tallest of a cumulative list's pages (pure, for its unit test): pageHeight of each page `starts` cuts, the most of them. */
+export function tallestPage(lines: readonly LineBox[], groups: readonly GroupBox[], starts: readonly number[], lastLess = 0, tail = 0): number {
+  let most = 0;
+  for (let p = 0; p < starts.length; p++) {
+    const from = starts[p]!;
+    const to = Math.min(lines.length, p + 1 < starts.length ? starts[p + 1]! : lines.length) - 1;
+    if (to >= from && from < lines.length) most = Math.max(most, pageHeight(lines, groups, from, to, lastLess, tail));
+  }
+  return most;
+}
+
 /** The lines of a cumulative list as measured with every line drawn (useRowBreaks), and what they were drawn at. */
 interface MeasuredLines {
   lines: LineBox[];
   groups: GroupBox[];
   /** The list's own bottom padding and border, under a page's last line. */
   tail: number;
+  /** Over a page's first line (or its group's heading): the list's own top padding and border, as the first page draws them. */
+  lead: number;
   /** The list's width and the root's size they were drawn at, and the rows' key: another of any is measured again. */
   width: number;
   root: number;
@@ -407,7 +478,7 @@ interface MeasuredLines {
 
 const rootPx = () => parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
 
-const sameLines = (a: MeasuredLines | null, b: MeasuredLines) => !!a && a.key === b.key && a.width === b.width && a.root === b.root && a.tail === b.tail && JSON.stringify([a.lines, a.groups]) === JSON.stringify([b.lines, b.groups]);
+const sameLines = (a: MeasuredLines | null, b: MeasuredLines) => !!a && a.key === b.key && a.width === b.width && a.root === b.root && a.tail === b.tail && a.lead === b.lead && JSON.stringify([a.lines, a.groups]) === JSON.stringify([b.lines, b.groups]);
 
 /**
  * A cumulative list's lines as drawn, every line at once (pure but for the DOM it reads, for
@@ -438,7 +509,9 @@ export function readLines(list: HTMLElement, o: { rowSelector: string; groupSele
   }
   const style = getComputedStyle(list);
   const tail = (parseFloat(style.paddingBottom) || 0) + (parseFloat(style.borderBottomWidth) || 0);
-  return { lines: lines.slice(0, o.total), groups, tail, width: box.width, root: rootPx(), key: o.key };
+  const first = lines[0];
+  const lead = first ? Math.max(0, first.group != null && groups[first.group] ? groups[first.group]!.top : first.top) : 0;
+  return { lines: lines.slice(0, o.total), groups, tail, lead, width: box.width, root: rootPx(), key: o.key };
 }
 
 /**
@@ -487,7 +560,7 @@ export function useRowBreaks(
     /** The rows there are. */
     total: number;
   },
-): { starts: number[] | null; measuring: boolean } {
+): { starts: number[] | null; measuring: boolean; tallest: number | null } {
   const opts = React.useRef(o);
   React.useLayoutEffect(() => {
     opts.current = o;
@@ -509,8 +582,8 @@ export function useRowBreaks(
     const foot = opts.current.footRef.current;
     const card = opts.current.cardRef.current;
     if (!list || !foot || !card || !list.getClientRects().length) return null;
-    const limit = rowBudgetEdge(card) - fitGuardPx() - foot.getBoundingClientRect().height - belowRoom(list, opts.current.below, opts.current.belowSlack);
-    return limit - (list.getBoundingClientRect().top + window.scrollY);
+    // The list's own foot is the limit (a page's height counts its tail: pageHeight), read with nothing held.
+    return readNatural([list, card.closest("dialog[open]")], () => listLimit(list, { foot, card, below: opts.current.below, belowSlack: opts.current.belowSlack }) - (list.getBoundingClientRect().top + window.scrollY));
   }, [listRef]);
   const keepRoom = React.useCallback((next: number | null) => {
     if (next !== null) setRoom((was) => (was !== null && Math.abs(was - next) < 0.01 ? was : next));
@@ -567,5 +640,7 @@ export function useRowBreaks(
   }, [active, key, cap, check, listRef]);
 
   const starts = React.useMemo(() => (lines && room !== null ? pageStarts({ lines: lines.lines, groups: lines.groups, room, lastLess, tail: lines.tail, max: cap ?? Infinity }) : null), [lines, room, lastLess, cap]);
-  return { starts, measuring };
+  // The tallest page's height as drawn (the list's box: its lead, the page, its tail), for the hold of a list of more than one page.
+  const tallest = React.useMemo(() => (lines && starts && starts.length > 1 ? lines.lead + tallestPage(lines.lines, lines.groups, starts, lastLess, lines.tail) : null), [lines, starts, lastLess]);
+  return { starts, measuring, tallest };
 }

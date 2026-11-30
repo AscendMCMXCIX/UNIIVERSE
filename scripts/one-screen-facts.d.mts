@@ -75,3 +75,17 @@ export interface WorkspaceRegion {
 }
 /** A workspace page's paged lists: each settled (drawn with its page size), and the settled ones' pages holding every row. */
 export function workspaceRegionVerdicts(input: { kind: string; name: string; regions: WorkspaceRegion[] }): Verdict[];
+/** The reasons a container may be taller than its content (data-ws-fill="<reason>"), each with its sentence. */
+export const FILL_REASONS: Record<"equal-row" | "centred" | "canvas" | "docked-panel" | "panes", string>;
+/** The empty band a card may hold before it is a hole, in rem. */
+export const HOLE_REM: number;
+export interface HolesInput {
+  /** The least band reported, in rem (HOLE_REM). */
+  holeRem?: number;
+  /** The data-ws-fill reasons that exempt an element (the keys of FILL_REASONS). */
+  reasons?: string[];
+  /** The margin a paged list's page before its last may leave under its rows besides a row and the guard, in px. */
+  margin?: number;
+}
+/** Each drawn card's, panel's and workspace window's largest empty band over holeRem ("div[test-id].a.b.c: 312px trailing"), and each unknown data-ws-fill reason. */
+export function readHoles(input?: HolesInput): string[];

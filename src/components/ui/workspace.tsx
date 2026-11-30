@@ -3,7 +3,7 @@
 import * as React from "react";
 import { cn } from "@/lib/cn";
 import { useWorkspace, useWorkspaceShort, useWorkspaceShortNarrow } from "./posture";
-import { WS_CARD_FILL, WS_CARD_SURFACE, WS_FOOT, WS_SECTION } from "./workspace-classes";
+import { WS_CARD_FILL, WS_CARD_SURFACE, WS_FOOT, WS_FOOT_PINNED, WS_SECTION } from "./workspace-classes";
 
 /*
   The one-screen workspace's shared parts (docs/RESPONSIVE.md, "One-screen desktop pages"; the owner's
@@ -16,9 +16,14 @@ import { WS_CARD_FILL, WS_CARD_SURFACE, WS_FOOT, WS_SECTION } from "./workspace-
   The data contract every workspace page keeps (e2e/workspace.ts and the Production check read it):
     data-workspace     the section, while the gate may hold (the server's HTML and the hydration render,
                        where the CSS decides), and not once the page knows it does not;
-    data-ws-card       a card that reaches the frame's foot (its bottom is held above #content's padding);
-    data-ws-foot       a card's footer (the range and the pager), the list's rows ending at least 12px
-                       above it;
+    data-ws-card       a card in the workspace, as tall as what it holds (its bottom held above #content's
+                       padding: the window's height is its limit, never its height);
+    data-ws-foot       a card's footer (the range and the pager), right under its rows: a paged card ends at
+                       least 12px above its limit (the guard, 1rem);
+    data-ws-pinned     a footer pinned to its card's foot, in an equal-height layout only (data-ws-fill);
+    data-ws-held       a paged list held to its tallest page (more than one page), so its pager stays put;
+    data-ws-fill       an element taller than its content on purpose, with its reason (FILL_REASONS in
+                       scripts/one-screen-facts.mjs; the hole check reads every other card and panel);
     data-ws-row        a measured row (useRowBudget's default selector);
     data-ws-region     a paged list's region, with data-per, data-page, data-pages and data-total.
 
@@ -34,7 +39,7 @@ import { WS_CARD_FILL, WS_CARD_SURFACE, WS_FOOT, WS_SECTION } from "./workspace-
 
 // The class constants live in a module without "use client" (workspace-classes.ts), so a server component (the admin
 // layout, Settings) reads their strings: a client module's exports are references there, not values.
-export { WS_CARD_FILL, WS_CARD_SURFACE, WS_COLUMN, WS_FOOT, WS_SECTION } from "./workspace-classes";
+export { WS_CARD_FILL, WS_CARD_SURFACE, WS_COLUMN, WS_FOOT, WS_FOOT_PINNED, WS_SECTION } from "./workspace-classes";
 
 /** What a workspace page reads of the gate (useWorkspaceMarks). */
 export interface WorkspaceMarks {
@@ -149,9 +154,11 @@ export function WorkspaceSection({
 }
 
 /**
- * A card that fills the workspace's frame to its foot (data-ws-card: the tests hold its bottom above
- * #content's padding). `bare` drops the surface (a list that is not in a card of its own). Other props
- * (a paged list's region attributes, its id) go on the element.
+ * A card in the workspace (data-ws-card: the tests hold its bottom above #content's padding), as tall as
+ * what it holds: its paged list shows the rows that fit the window, and the card ends under them (fit,
+ * don't fill). `bare` drops the surface (a list that is not in a card of its own). Other props (a paged
+ * list's region attributes, its id, data-ws-fill where an equal-height layout stretches it on purpose)
+ * go on the element.
  */
 export function WorkspaceCard({ as = "div", bare = false, testId, className, ref, children, ...rest }: { as?: Tag | "aside" | "form" | "fieldset"; bare?: boolean; testId?: string; className?: string; ref?: React.Ref<HTMLElement>; children?: React.ReactNode } & Omit<React.HTMLAttributes<HTMLElement>, "className" | "children">) {
   const Element = as as React.ElementType;
@@ -162,10 +169,14 @@ export function WorkspaceCard({ as = "div", bare = false, testId, className, ref
   );
 }
 
-/** A card's footer in the workspace (data-ws-foot): its range and pager (PagedFooter), drawn in the workspace only. */
-export function WorkspaceFoot({ testId, className, ref, children }: { testId?: string; className?: string; ref?: React.Ref<HTMLDivElement>; children?: React.ReactNode }) {
+/**
+ * A card's footer in the workspace (data-ws-foot): its range and pager (PagedFooter), drawn in the workspace only, right under
+ * the card's rows. `pinned` keeps it at the card's foot (data-ws-pinned): only in an equal-height layout, where the card is taller
+ * than its rows on purpose (Leaderboards' boards of a grid row), so the footers beside each other keep one baseline.
+ */
+export function WorkspaceFoot({ testId, className, pinned = false, ref, children }: { testId?: string; className?: string; pinned?: boolean; ref?: React.Ref<HTMLDivElement>; children?: React.ReactNode }) {
   return (
-    <div ref={ref} className={cn(WS_FOOT, className)} data-ws-foot="" data-testid={testId}>
+    <div ref={ref} className={cn(WS_FOOT, pinned && WS_FOOT_PINNED, className)} data-ws-foot="" data-ws-pinned={pinned ? "" : undefined} data-testid={testId}>
       {children}
     </div>
   );

@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { createElement as h } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { WS_TIER_ROWS, wsTierClass as championsTier } from "@/components/players/all-champions";
-import { WS_CARD_FILL, WS_CARD_SURFACE, WS_COLUMN, WS_FOOT, WorkspaceCard, WorkspaceFoot, WorkspaceSection, workspaceMarks, wsTierClass } from "./workspace";
+import { WS_CARD_FILL, WS_CARD_SURFACE, WS_COLUMN, WS_FOOT, WS_FOOT_PINNED, WorkspaceCard, WorkspaceFoot, WorkspaceSection, workspaceMarks, wsTierClass } from "./workspace";
 
 /*
   The workspace's shared parts (ui/workspace.tsx; docs/RESPONSIVE.md, "One-screen desktop pages"):
@@ -76,15 +76,19 @@ describe("the section's and the card's elements", () => {
 });
 
 describe("WorkspaceCard and WorkspaceFoot", () => {
-  it("a card fills the frame (data-ws-card), its surface unless bare, a paged list's region attributes passed through", () => {
+  it("a card is as tall as what it holds (data-ws-card, never flex-1: fit, don't fill), its surface unless bare, a paged list's region attributes passed through", () => {
+    expect(WS_CARD_FILL).toBe("ws:flex ws:flex-col");
+    expect(WS_CARD_FILL).not.toMatch(/flex-1|h-full|self-stretch/);
     const out = html(h(WorkspaceCard, { testId: "c", "data-ws-region": "list", "data-per": 7 } as never, "rows"));
     expect(out).toBe(`<div class="relative min-w-0 ${WS_CARD_SURFACE} ${WS_CARD_FILL}" data-ws-card="" data-testid="c" data-ws-region="list" data-per="7">rows</div>`);
     expect(html(h(WorkspaceCard, { bare: true, as: "aside" }))).toBe(`<aside class="relative min-w-0 ${WS_CARD_FILL}" data-ws-card=""></aside>`);
   });
 
-  it("a footer is drawn in the workspace only, at the card's foot (data-ws-foot)", () => {
-    expect(WS_FOOT).toBe("mt-auto hidden min-h-11 items-center gap-3 border-t border-border/70 px-3 ws:flex");
+  it("a footer is drawn in the workspace only, right under its rows (data-ws-foot), or pinned to its card's foot where asked (data-ws-pinned: an equal-height layout)", () => {
+    expect(WS_FOOT).toBe("hidden min-h-11 items-center gap-3 border-t border-border/70 px-3 ws:flex");
     expect(html(h(WorkspaceFoot, { testId: "f", className: "@min-[76rem]:px-4" }, "pager"))).toBe(`<div class="${WS_FOOT} @min-[76rem]:px-4" data-ws-foot="" data-testid="f">pager</div>`);
+    expect(html(h(WorkspaceFoot, { testId: "f", pinned: true }, "pager"))).toBe(`<div class="${WS_FOOT} ${WS_FOOT_PINNED}" data-ws-foot="" data-ws-pinned="" data-testid="f">pager</div>`);
+    expect(WS_FOOT_PINNED).toBe("mt-auto");
   });
 });
 
