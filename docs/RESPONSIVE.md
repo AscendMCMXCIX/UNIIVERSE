@@ -1224,8 +1224,9 @@ personal data. No query's cost changes: the server already slices a list it hold
   ```
 
   The fields are `name`, `path` (`{player}` for a demo profile), `admin`, `cookies`, `at` (`EIGHT`,
-  `EIGHT_AND_FLOOR` or `at([...sizes])`), `then` (a state, which must not grow the page), and fits'
-  options (`workspace`, `pager`, `cards`, `rows`, `truncates`).
+  `EIGHT_AND_FLOOR` or `at([...sizes])`), `then` (a state, which must not grow the page), `before`
+  (what the page needs made first: Audit Logs' entries), and fits' options (`workspace`, `pager`,
+  `cards`, `rows`, `truncates`).
 
   It began with the pages that already fit, measured on 28 Nov 2026 (the default demo, the wider
   text):
@@ -1250,8 +1251,10 @@ personal data. No query's cost changes: the server already slices a list it hold
     with CI's 4 and 165px over at 1366 × 768 with 12. Its roster is paged to the room since lane D
     (batch 3), so its row holds the eight and the floor whatever the specs before it made.
   - **Audit Logs** (50 entries at a time, with Load older; the demo's log is empty and each account
-    made adds an entry): 117px over at 1366 × 768 with 12. Its row holds the page's chrome and its
-    empty state, filtered to a day with nothing recorded, until a lane pages it (tracked).
+    made adds an entry): 117px over at 1366 × 768 with 12. Paged to the window since 30 Nov 2026
+    (below, "Audit Logs"): its rows make eight entries first (`before`) and hold the eight and the
+    floor whatever the specs before them recorded, paged two a page too, and empty (filtered to a day
+    with nothing recorded).
 - **The Production check** loads no new page (production's CPU is rationed). Where it already loads a
   page at a desktop width, it may add the generic fact "a page carrying `data-workspace` does not
   scroll, and nothing in main scrolls". Admin pages and the folded sidebar are CI's only. It does on
@@ -1314,6 +1317,19 @@ Warnings), Diagnostics, Environment and Riot compliance (Demo data too on an emp
   through the skip link, the Audit Logs line's place in the markup, the windows fitting with no inner
   scroll and growing nothing, the flow outside the gate); the platform
   spec's rows (each section, and both windows open).
+
+### Audit Logs (30 Nov 2026)
+
+`/admin/audit` (`components/admin/audit-log.tsx`), pattern (a): the filters, then one card holding
+the entries that fit the window (`usePagedRows`, cumulative: a sentence or its details may take a
+second line), the range and the inline Pager at its foot. The log is read by keyset, 50 at a time:
+while older entries remain the range says "· more older" and Next stays enabled on the last page
+(the Pager's `more`), where it loads the next 50 and shows the page holding the first of them (the
+same page where the last had room, its rows still first); nothing loads without that press. The rows
+hold no control, so the pager is the keyboard's way through. The flow (phones, tablets, short
+windows) is unchanged: every entry loaded, Load older under them. Tests: the platform spec's rows,
+and `e2e/audit-workspace.spec.ts` (a walk across batches, the demo's `uniiverse-test-audit-batch`
+lowering the 50; the flow in a short window).
 
 ### Personal data, Accounts and Access levels (28 Nov 2026)
 
