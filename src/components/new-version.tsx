@@ -81,13 +81,25 @@ function holdsTyping(): boolean {
   return false;
 }
 
-/** The browser's own question before leaving a page with unsaved typing (asked once). */
-const askFirst = (e: BeforeUnloadEvent) => e.preventDefault();
+/**
+ * The browser's own question before leaving a page with unsaved typing, asked only for the reload
+ * below. It listens from the first typing on: Chromium skipped the question for a listener added
+ * just before the reload. Some browsers ask only when returnValue is set as well (Chromium's
+ * headless shell among them), so both are. A page nobody typed on has no beforeunload listener
+ * (one would keep Firefox from keeping the page for Back).
+ */
+let asking = false;
+const askFirst = (e: BeforeUnloadEvent) => {
+  if (!asking) return;
+  asking = false;
+  e.preventDefault();
+  e.returnValue = true;
+};
 
 /** Reloads the page for the new version, unless the guard refuses; says whether it did. */
 export function reloadForNewVersion(): boolean {
   if (!claimReload(sessionStore(), Date.now())) return false;
-  if (holdsTyping()) window.addEventListener("beforeunload", askFirst, { once: true });
+  asking = holdsTyping();
   window.location.reload();
   return true;
 }
@@ -95,6 +107,7 @@ export function reloadForNewVersion(): boolean {
 /** Mounted once by the root layout: reloads the page when an action of an earlier build fails anywhere on it. */
 export function NewVersionReload() {
   React.useEffect(() => {
+    let listening = false;
     const onRejection = (e: PromiseRejectionEvent) => {
       if (fromEarlierVersion(e.reason) && reloadForNewVersion()) e.preventDefault();
     };
@@ -102,7 +115,10 @@ export function NewVersionReload() {
       if (fromEarlierVersion(e.error) && reloadForNewVersion()) e.preventDefault();
     };
     const onInput = (e: Event) => {
-      if (isTextEntry(e.target)) typed.add(e.target);
+      if (!isTextEntry(e.target)) return;
+      typed.add(e.target);
+      if (!listening) window.addEventListener("beforeunload", askFirst);
+      listening = true;
     };
     window.addEventListener("unhandledrejection", onRejection);
     window.addEventListener("error", onError);
@@ -111,6 +127,7 @@ export function NewVersionReload() {
       window.removeEventListener("unhandledrejection", onRejection);
       window.removeEventListener("error", onError);
       document.removeEventListener("input", onInput, true);
+      window.removeEventListener("beforeunload", askFirst);
     };
   }, []);
   return null;
