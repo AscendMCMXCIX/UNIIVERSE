@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { FIT_GUARD_REM, belowExtent, fitCount, fitGuardPx, fitLimit, measureFit, rowBudgetEdge, tallestPage } from "./fit-rows";
+import { FIT_GUARD_REM, bandParents, belowExtent, fitCount, fitGuardPx, fitLimit, measureFit, rowBudgetEdge, tallestPage, watchBands } from "./fit-rows";
 
 /*
   The fitted list's count (fit-rows.tsx, Release 19): as many rows as end at or above the limit the
@@ -239,5 +239,75 @@ describe("tallestPage", () => {
     expect(tallestPage(lines, groups, [0], 0, 8)).toBe(192);
     // Pages cut for more lines than there are (a search narrowing while the cut catches up): within the lines.
     expect(tallestPage(lines, groups, [0, 2, 9], 0, 0)).toBe(104);
+  });
+});
+
+describe("watchBands: the bands above a card followed as they mount and go (bandsAbove's levels)", () => {
+  afterEach(() => vi.unstubAllGlobals());
+  /** A fake element: its parent, whether it is a workspace section, and whether it is in the document. */
+  const node = (parentElement: unknown = null, o: { workspace?: boolean; id?: string } = {}) => ({ parentElement, id: o.id ?? "", isConnected: true, hasAttribute: (n: string) => n === "data-workspace" && !!o.workspace });
+
+  it("names the card's levels from its parent up to its workspace section, or #content", () => {
+    const content = node(null, { id: "content" });
+    const section = node(content, { workspace: true });
+    const column = node(section);
+    expect(bandParents(node(column) as unknown as Element)).toEqual([column, section]);
+    const plain = node(content);
+    expect(bandParents(node(plain) as unknown as Element)).toEqual([plain, content]);
+    expect(bandParents(null)).toEqual([]);
+  });
+
+  it("watches those levels for their children only, observes each band once, observes a band that mounts later, and lets go of one that goes and asks at once", () => {
+    const section = node(null, { workspace: true });
+    const column = node(section);
+    const card = node(column) as unknown as Element;
+    const [a, b, late] = [node(column), node(section), node(column)] as unknown as Element[];
+    let bands: Element[] = [a!, b!];
+    const observed: Element[] = [];
+    const unobserved: Element[] = [];
+    const observer = { observe: (el: Element) => void observed.push(el), unobserve: (el: Element) => void unobserved.push(el) };
+    let changed: () => void = () => undefined;
+    const watched: Array<[unknown, unknown]> = [];
+    let stopped = false;
+    vi.stubGlobal(
+      "MutationObserver",
+      class {
+        constructor(cb: () => void) {
+          changed = cb;
+        }
+        observe(el: unknown, opts: unknown) {
+          watched.push([el, opts]);
+        }
+        disconnect() {
+          stopped = true;
+        }
+      },
+    );
+    const afresh = vi.fn();
+    const stop = watchBands(card, () => bands, observer, afresh);
+    expect(observed).toEqual([a, b]);
+    expect(afresh).not.toHaveBeenCalled();
+    // Children only (never the subtree: a page turn changes rows inside the card, never these levels).
+    expect(watched).toEqual([
+      [column, { childList: true }],
+      [section, { childList: true }],
+    ]);
+    // A band mounts after the list measured (the highlights after a filter that kept the count): observed from then on, and the list asked afresh.
+    bands = [late!, a!, b!];
+    changed();
+    expect(observed).toEqual([a, b, late]);
+    expect(afresh).toHaveBeenCalledTimes(1);
+    // It goes: let go, and the list asked afresh (the room it took is free again).
+    (late as unknown as { isConnected: boolean }).isConnected = false;
+    bands = [a!, b!];
+    changed();
+    expect(unobserved).toEqual([late]);
+    expect(afresh).toHaveBeenCalledTimes(2);
+    // A change at those levels that leaves the bands as they were (a page turn's, were there one): nothing observed again, nothing asked.
+    changed();
+    expect(observed).toHaveLength(3);
+    expect(afresh).toHaveBeenCalledTimes(2);
+    stop();
+    expect(stopped).toBe(true);
   });
 });

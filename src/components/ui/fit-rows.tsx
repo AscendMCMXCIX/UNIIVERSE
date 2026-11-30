@@ -282,6 +282,53 @@ export function bandsAbove(card: Element | null): Element[] {
   return out;
 }
 
+/** The elements whose children are a card's bands (bandsAbove's levels): from the card's parent up to its workspace section or #content. */
+export function bandParents(card: Element | null): Element[] {
+  const out: Element[] = [];
+  for (let el: Element | null = card?.parentElement ?? null; el; el = el.parentElement) {
+    out.push(el);
+    if (el.hasAttribute("data-workspace") || el.id === "content") break;
+  }
+  return out;
+}
+
+/**
+ * Observes a list's bands for their size (`observer`: the list's own ResizeObserver) and follows them as they mount and go: the
+ * card's levels (bandParents) are watched for their children only, never deeper, so a page turn (rows changing inside the card)
+ * never wakes it; on a change the bands are read again (`bands`), each new one observed, each one gone let go (the size it last
+ * had no longer comes off), and `changed` called once: the list measures again, afresh (useRowBudget forgets the counts it took,
+ * so the count a band took away comes back once it goes). A band that mounts after the list measured (Encounters' highlights,
+ * after a filter that kept the count) is then followed like the ones that were there. Returns the way to stop watching (the
+ * observer is the caller's to disconnect).
+ */
+export function watchBands(card: Element | null, bands: () => ReadonlyArray<Element | null | undefined>, observer: Pick<ResizeObserver, "observe" | "unobserve">, changed: () => void): () => void {
+  const watched = new Set<Element>();
+  const add = () => {
+    let added = false;
+    for (const band of bands())
+      if (band && !watched.has(band)) {
+        watched.add(band);
+        observer.observe(band);
+        added = true;
+      }
+    return added;
+  };
+  add();
+  if (!card || typeof MutationObserver !== "function") return () => undefined;
+  const changes = new MutationObserver(() => {
+    let left = false;
+    for (const band of [...watched])
+      if (!band.isConnected) {
+        watched.delete(band);
+        observer.unobserve(band);
+        left = true;
+      }
+    if (add() || left) changed();
+  });
+  for (const parent of bandParents(card)) changes.observe(parent, { childList: true });
+  return () => changes.disconnect();
+}
+
 /**
  * What a card draws after its list that moves with the list (the DOM it reads, for listLimit): from the list up to the card,
  * at each level the elements stacked under it in its parent (a band, the footer, a gap: those whose top is at or below its
@@ -398,7 +445,7 @@ export function useRowBudget(
     /** 1 for a divided list whose last row has no border (Tailwind's divide-y). */
     lastLess?: number;
     active: boolean;
-    /** The fixed bands above the rows (read when it subscribes): a wrap there moves the first row. */
+    /** The bands above the rows (read when it subscribes, and again as the card's column changes: watchBands): a wrap there moves the first row. */
     observe?: () => ReadonlyArray<Element | null | undefined>;
     /**
      * The bands drawn after the list, between its rows and the footer inside the card (read at each measure, and
@@ -474,6 +521,12 @@ export function useRowBudget(
     current.current = next;
     setRows(next);
   }, [listRef]);
+  // A band above or below the rows mounted or went (watchBands): the room changed from outside the list, so the counts taken
+  // before are forgotten (a count a band took away, measured again once it goes, is not a flip back) and the list measures afresh.
+  const afresh = React.useCallback(() => {
+    taken.current = [];
+    measure();
+  }, [measure]);
   React.useLayoutEffect(() => {
     // Inactive (the list not drawn: an opponent's games in its place), the last count is kept for when it comes back.
     if (!active) return;
@@ -483,16 +536,19 @@ export function useRowBudget(
     void document.fonts?.ready.then(measure);
     const observer = typeof ResizeObserver === "function" ? new ResizeObserver(() => measure()) : null;
     const frame = document.getElementById("content");
+    let unwatch: () => void = () => undefined;
     if (observer) {
       if (frame) observer.observe(frame);
       if (opts.current.footRef.current) observer.observe(opts.current.footRef.current);
-      for (const band of [...(opts.current.observe?.() ?? []), ...(opts.current.below?.() ?? [])]) if (band) observer.observe(band);
+      // The bands, followed as they mount and go (watchBands).
+      unwatch = watchBands(opts.current.cardRef.current, () => [...(opts.current.observe?.() ?? []), ...(opts.current.below?.() ?? [])], observer, afresh);
     }
     return () => {
       window.removeEventListener("resize", measure);
+      unwatch();
       observer?.disconnect();
     };
-  }, [active, key, cap, measure]);
+  }, [active, key, cap, measure, afresh]);
   // The last count measured, also while inactive: a list that gives way to an opponent's games, and comes back, keeps its
   // pages (and the page it was on) rather than starting again from none.
   return rows;
@@ -594,7 +650,7 @@ export function useRowBreaks(
     /** 1 for a divided list whose last row has no border (Tailwind's divide-y). */
     lastLess?: number;
     active: boolean;
-    /** The fixed bands above the rows (read when it subscribes): a wrap there moves the list's top. */
+    /** The bands above the rows (read when it subscribes, and again as the card's column changes: watchBands): a wrap there moves the list's top. */
     observe?: () => ReadonlyArray<Element | null | undefined>;
     /** The bands drawn after the list, before the card's footer (useRowBudget's `below`): the room from the list's end to the last one's end comes off. */
     below?: () => ReadonlyArray<Element | null | undefined>;
@@ -672,16 +728,19 @@ export function useRowBreaks(
         if (opts.current.active) setAsked(true);
       });
     const observer = typeof ResizeObserver === "function" ? new ResizeObserver(() => check()) : null;
+    let unwatch: () => void = () => undefined;
     if (observer) {
       const frame = document.getElementById("content");
       if (frame) observer.observe(frame);
       if (opts.current.footRef.current) observer.observe(opts.current.footRef.current);
       // The list itself for its width (a page turn changes its height only: the width is compared, the room read again).
       if (listRef.current) observer.observe(listRef.current);
-      for (const band of [...(opts.current.observe?.() ?? []), ...(opts.current.below?.() ?? [])]) if (band) observer.observe(band);
+      // The bands, followed as they mount and go (watchBands).
+      unwatch = watchBands(opts.current.cardRef.current, () => [...(opts.current.observe?.() ?? []), ...(opts.current.below?.() ?? [])], observer, check);
     }
     return () => {
       window.removeEventListener("resize", check);
+      unwatch();
       observer?.disconnect();
     };
   }, [active, key, cap, check, listRef]);

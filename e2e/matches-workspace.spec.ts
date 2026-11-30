@@ -756,6 +756,33 @@ test("Encounters' Previous and Next stay at one height as its pages are walked, 
   expect(feet.at(-1)!.held, "page 1, a full page as tall as the hold, carries none").toBeNull();
 });
 
+/*
+  What lies above a list's card moves its first row: the list measures again when a band above it changes size, mounts or goes
+  (fit-rows.tsx, bandsAbove, followed as the column's children change: watchBands). A band that mounts after the list measured
+  (Encounters' highlights, after a filter that keeps the count) is watched from then on, so the rows that fit come back once it goes.
+*/
+test("a band mounted above Encounters' card after it measured is followed: fewer rows while it stands, the rows that fit again once it goes", async ({ page }) => {
+  test.setTimeout(90_000);
+  const id = await demoPlayerId(page);
+  await page.context().clearCookies();
+  await openAt(page, `${MH(id)}?view=encounters`, FLOOR, "expanded");
+  const per = (await region(page, "encounters"))!.per;
+  expect(per, "rows to lose").toBeGreaterThan(2);
+  // A band of about two rows mounted above the card, in its column (the highlights' place).
+  await page.evaluate(() => {
+    const card = document.querySelector<HTMLElement>("[data-testid=encounter-table]")!;
+    const band = document.createElement("div");
+    band.id = "e2e-band";
+    band.style.height = "88px";
+    card.parentElement!.insertBefore(band, card);
+  });
+  await expect.poll(async () => (await region(page, "encounters"))?.per, { message: "fewer rows under the band", timeout: 15_000 }).toBeLessThan(per);
+  await settled(page);
+  await page.evaluate(() => document.getElementById("e2e-band")?.remove());
+  await expect.poll(async () => (await region(page, "encounters"))?.per, { message: "the rows that fit again once the band goes", timeout: 15_000 }).toBe(per);
+  await fits(page, "1366x657 Encounters, the band gone", { workspace: true, pager: "encounter-pager" });
+});
+
 test("Team Matches pages its cards, every game once, and its game window steps across the pages", async ({ page }) => {
   test.setTimeout(120_000);
   await openAt(page, "/matches", [1366, 768], "expanded");
