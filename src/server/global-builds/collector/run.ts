@@ -33,9 +33,11 @@ import { AppError } from "./app";
      players, a page of it uniformly and a player of that page (the team's own left out), reads their
      ranked and normal match lists in the window, fetches two of each list's games with their
      timelines, and observes every seat of each game a category counts (observe.ts); a game one of
-     the team's own accounts played in counts nowhere and its timeline is not read. Each game's
-     weight is one over the draw's chance of reaching it, over the window's draws (drawWeight); a
-     game reached twice adds both weights to one observation.
+     the team's own accounts played in counts nowhere and its timeline is not read. Each draw adds
+     one over its chance of reaching the game through its drawn player, over the window's draws
+     (drawWeight); a game reached twice adds both weights to one observation. A game can be reached
+     through each of its players on the ladder, so its expected weight is their number: every seat
+     counted, the counts weigh each game by its ranked players (docs/GLOBAL_BUILDS.md, "Weights").
   5. One POST per platform window: its counts (rows merged by key, untrimmed up to the route's
      bound) and its cursor's compare-and-set, so a window is counted exactly once; a window with no
      completed draw is left for the next run.

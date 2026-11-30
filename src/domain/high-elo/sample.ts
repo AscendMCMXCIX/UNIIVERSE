@@ -116,10 +116,16 @@ export function observationWeight(input: { population: number; inGame: number; s
  * uniformly, and `sampled` of the `pagePlayers` players on that page (inclusionProbability); the run
  * makes `draws` such draws of the window. Each drawn player's games in one of their match lists are
  * fetched `fetched` of `found` (chosen uniformly), in a window covering `coverage` of the time since
- * the cursor. The weight is one over the draw's chance of reaching the game, over the draws: the
- * Hansen–Hurwitz estimator across draws (each draw is unbiased for the window's every ladder
- * player's games, so their mean is too), Horvitz–Thompson within one. 0 when the game could not
- * have been reached (nothing to weigh), never infinite.
+ * the cursor. The weight is one over the draw's chance of reaching the game through its drawn
+ * player, over the draws: the Hansen–Hurwitz estimator across draws (each draw is unbiased for the
+ * window's every ladder player's games, so their mean is too), Horvitz–Thompson within one. A game
+ * with m players on the ladder is in m players' lists and can be reached through each, so when its
+ * every seat is counted at the weights of the draws that reached it (the collector), its expected
+ * weight is m, not 1: the estimate is of the games in the ladder players' match histories, each
+ * once for each of its ladder players (a Ranked Solo/Duo game about ten times, a normal game with
+ * two ranked players twice). sample.test.ts holds this; docs/GLOBAL_BUILDS.md, "Weights", says
+ * what it means and the owner's choice. 0 when the game could not have been reached (nothing to
+ * weigh), never infinite.
  */
 export function drawWeight(input: { stratumShare: number; pages: number; pagePlayers: number; sampled: number; draws: number; found: number; fetched: number; coverage: number }): number {
   const pages = Math.floor(input.pages);

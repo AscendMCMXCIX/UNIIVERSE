@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { FRESH_PATCHES, SHOWN_PATCHES } from "@/domain/matchup/notes";
+import { OPTIONS_PER_PART, RIFT_QUEUES, WIN_RATE_GAMES } from "@/domain/global-builds";
+import { LADDER_SHARE, LADDER_SHARE_OC1, REGION_SHARE } from "@/server/global-builds/collector/run";
 
 /*
   The product's description in Riot's Developer Portal must describe every use: "Any new features
@@ -12,9 +14,11 @@ import { FRESH_PATCHES, SHOWN_PATCHES } from "@/domain/matchup/notes";
   owner's request of 30 Nov 2026) names Champion Intel (Champion Lookup until 24 Nov 2026) in its
   place, with its ranges, Compare's early-lane band and its builds and runes from the global builds'
   collector (switched off until it is reviewed, docs/GLOBAL_BUILDS.md); the team's own build totals
-  and the Master+ collection are no longer in it. docs/GLOBAL_BUILDS.md ("For the owner") repeats the
-  collector's sentences word for word, and docs/CHAMPION_INTEL.md ("For the owner") the whole
-  Champion Intel part, so the copies never drift apart and all keep saying what Riot needs to know.
+  and the Master+ collection are no longer in it. The proposed text is the one the owner was given
+  on 30 Nov 2026 (and may have pasted), quoted word for word: docs/GLOBAL_BUILDS.md ("For the
+  owner") repeats its builds sentences, docs/CHAMPION_INTEL.md ("For the owner") the whole Champion
+  Intel part and docs/MATCHUP_INTEL.md the band's, so the copies never drift apart and all keep
+  saying what Riot needs to know.
 */
 
 const ROOT = path.resolve(__dirname, "../../..");
@@ -36,15 +40,9 @@ const proposed = quoteAfter(read("docs/RIOT_COMPLIANCE.md"), "**Proposed descrip
 const championIntel = quoteAfter(read("docs/CHAMPION_INTEL.md"), "## For the owner");
 /** The proposed description's Champion Intel part: from its name to the end of its own sentence about timers. */
 const proposedChampionIntel = /Champion Intel, for signed-in accounts[\s\S]*?no timers or tracking\./.exec(proposed)?.[0] ?? "";
-/** Its global builds' sentences: from "Its builds and runes" to the sentence about ARAM: Mayhem. */
-const globalBuilds = /Its builds and runes are counts[\s\S]*?ARAM: Mayhem is not collected\./.exec(proposed)?.[0] ?? "";
+/** Its global builds' sentences: from "It also shows the builds and runes" to the sentence about CommunityDragon. */
+const globalBuilds = /It also shows the builds and runes[\s\S]*?Arena augment names come from CommunityDragon\./.exec(proposed)?.[0] ?? "";
 const globalBuildsDoc = quoteAfter(read("docs/GLOBAL_BUILDS.md"), "## For the owner");
-/**
- * Until the Champion Intel page's own work (30 Nov 2026) rewrites docs/CHAMPION_INTEL.md, whose "For
- * the owner" still quotes the part that described the team's own build totals, that copy is not
- * compared: from then on it must be the proposed part word for word.
- */
-const championIntelDocStale = championIntel.includes("the team's stored completed games, one queue at a time");
 /** The registered description's Matchup Intel part: from its name to the end of its own sentence about timers. */
 const matchupIntel = /Matchup Intel, [\s\S]*?no timers or tracking\./.exec(registration)?.[0] ?? "";
 
@@ -65,11 +63,11 @@ describe("the registration's description", () => {
   });
 
   it("GLOBAL_BUILDS.md repeats the collector's sentences word for word", () => {
-    expect(globalBuilds).toMatch(/^Its builds and runes are counts/);
+    expect(globalBuilds).toMatch(/^It also shows the builds and runes/);
     expect(globalBuildsDoc).toBe(globalBuilds);
   });
 
-  it.skipIf(championIntelDocStale)("CHAMPION_INTEL.md repeats the Champion Intel part word for word", () => {
+  it("CHAMPION_INTEL.md repeats the Champion Intel part word for word", () => {
     expect(championIntel).toBe(proposedChampionIntel);
   });
 
@@ -77,31 +75,47 @@ describe("the registration's description", () => {
     for (const words of ["static reference", "one or two champions chosen by hand", "base cooldowns per rank from Data Dragon", "description", "cost", "base statistics from Data Dragon", "with Riot's sentence for each", "ability haste", "no Riot API request", "no timers or tracking"]) {
       expect(proposedChampionIntel, words).toContain(words);
     }
-    // Its builds and runes (the owner's request of 30 Nov 2026): where they come from, the
-    // endpoints, where the job runs, its share of the limits, what is kept and shown, switched on
-    // only after the description is reviewed; and nothing of the team's own build totals or the
-    // Master+ collection they replace.
+    // Its builds and runes (the owner's request of 30 Nov 2026; the text the owner was given that
+    // day): where they come from, the endpoints, where the job runs, its share of the limits, what
+    // is kept and shown; and nothing of the team's own build totals or the Master+ collection they
+    // replace.
     for (const words of [
-      "a global sample of public matches, never the team's own games",
-      "switched on only after this description is reviewed",
-      "once a day a job on GitHub's runner, outside the app's host",
-      "Ranked Solo/Duo ladders of every tier and division on each server (LEAGUE-EXP-V4 entries)",
-      "ranked and normal match ids",
-      "matches with their timelines (MATCH-V5)",
-      "within a small share of the key's rate limits",
-      "anonymous weighted counts per patch, champion and Summoner's Rift role or Arena",
-      "Arena's augments",
-      "only those counts are sent to the app",
-      "no player identifier, name, Riot ID or match id is stored, sent or shown",
-      "the team's own accounts are left out",
+      "anonymous sample of public matches",
+      "once a day a scheduled job on GitHub Actions",
+      "Ranked Solo/Duo ladders of every tier and division on each server (LEAGUE-EXP-V4)",
+      "the match ids of a few randomly chosen players for one day (MATCH-V5)",
+      "some of those matches and timelines",
+      "at most 60% of the key's rate limits",
+      "on americas and europe, 50% on asia and 25% on sea",
+      "at most half of each server's ladder limit (a quarter on oc1)",
+      "members' own accounts are left out",
+      "Summoner's Rift games of the standard queues (Ranked Solo/Duo, Ranked Flex, Draft, Blind, Quickplay and Clash) and Arena games, each kept apart",
+      "weighted by ladder size",
+      "No player identifier, name, Riot ID or match id is stored or sent to the app",
+      "nothing is shown about any player",
       "counts older than the previous patch are deleted",
-      "win rates on Summoner's Rift only (none for Arena's augments or items)",
-      "no advice",
+      "up to three per part, with pick rates and numbers of games",
+      "labelled as a sample and not every game",
+      "gives no advice",
+      "win rates only on Summoner's Rift, from 100 games",
+      "none for Arena augments or items",
       "ARAM: Mayhem is not collected",
+      "Arena augment names come from CommunityDragon",
     ]) {
       expect(globalBuilds, words).toContain(words);
     }
     for (const gone of ["the team's stored completed games, one queue", "not a global sample", "anonymous high-elo games", "Challenger, Grandmaster and Master", "only from 30 games"]) expect(proposed, gone).not.toContain(gone);
+  });
+
+  // Added 30 Nov 2026: the figures the builds' sentences give are the code's.
+  it("gives the collector's shares of the limits, the queues and the page's thresholds as the code has them", () => {
+    expect(REGION_SHARE).toEqual({ americas: 0.6, europe: 0.6, asia: 0.5, sea: 0.25 });
+    expect([LADDER_SHARE, LADDER_SHARE_OC1]).toEqual([0.5, 0.25]);
+    // Draft 400, Ranked Solo/Duo 420, Blind 430, Ranked Flex 440, Quickplay 490, Clash 700.
+    expect(RIFT_QUEUES).toEqual([400, 420, 430, 440, 490, 700]);
+    expect([OPTIONS_PER_PART, WIN_RATE_GAMES]).toEqual([3, 100]);
+    expect(globalBuilds).toContain("up to three per part");
+    expect(globalBuilds).toContain("from 100 games");
   });
 
   // 27 Nov 2026: the text said notes are reviewed "each patch"; the code shows one up to three patches after its review, labelled.
@@ -109,7 +123,7 @@ describe("the registration's description", () => {
     expect([FRESH_PATCHES, SHOWN_PATCHES]).toEqual([1, 3]);
     const clause = "short notes the team's administrators write and review, labelled as reviewed notes with the patch each was reviewed on, marked as not re-checked from the second patch after that review and hidden from the fourth, or at once when Riot's data for either champion changes.";
     expect(proposedChampionIntel).toContain(clause);
-    if (!championIntelDocStale) expect(championIntel).toContain(clause);
+    expect(championIntel).toContain(clause);
     expect(proposed).not.toMatch(/review each patch/);
     // docs/MATCHUP_INTEL.md quotes the band's sentences, wrapped.
     const matchupDoc = read("docs/MATCHUP_INTEL.md");

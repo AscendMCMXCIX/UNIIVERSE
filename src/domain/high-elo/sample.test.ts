@@ -227,6 +227,57 @@ describe("the global builds' stratified draws", () => {
     expect(Math.abs(wPick / w - truth)).toBeLessThan(0.01);
   });
 
+  // Added 30 Nov 2026 (review statistics-1): the collector counts every seat of a reached game, and a game can be reached through each of its ladder players, so its expected weight is m, its number of ladder players, not 1. This holds the estimand the code has (games weighted by their ranked players) until the owner chooses another (docs/GLOBAL_BUILDS.md, "Weights").
+  it("weigh a game by its players on the ladder when every seat is counted: each draw is one over its own player's chance, and m players can reach it", () => {
+    const random = rng(11);
+    const PLAYERS = 2_000;
+    const PAGE = 200;
+    // 1,000 Ranked Solo/Duo games with ten ladder players each (8 of their 10 seats play A), and 1,000 normal games with two ladder players each (4 of 10 play A).
+    const games = [
+      ...Array.from({ length: 1_000 }, (_, g) => ({ ladder: Array.from({ length: 10 }, (_, k) => (g * 10 + k) % PLAYERS), a: 8 })),
+      ...Array.from({ length: 1_000 }, (_, g) => ({ ladder: Array.from({ length: 2 }, (_, k) => (g * 2 + k) % PLAYERS), a: 4 })),
+    ];
+    const listOf = Array.from({ length: PLAYERS }, () => [] as number[]);
+    games.forEach((game, i) => game.ladder.forEach((p) => listOf[p]!.push(i)));
+    const DRAWS = 40_000;
+    const reached = new Map<number, number>();
+    for (let d = 0; d < DRAWS; d += 1) {
+      const pages = PLAYERS / PAGE;
+      const page = 1 + Math.floor(random() * pages);
+      const player = (page - 1) * PAGE + Math.floor(random() * PAGE);
+      const list = listOf[player]!;
+      const chosen = sampleBySeed(list, 2, `m|${d}`, String);
+      const base = drawWeight({ stratumShare: 1, pages, pagePlayers: PAGE, sampled: 1, draws: 1, found: list.length, fetched: chosen.length, coverage: 1 });
+      for (const g of chosen) reached.set(g, (reached.get(g) ?? 0) + base);
+    }
+    let w = 0;
+    let wA = 0;
+    let adjusted = 0;
+    let adjustedA = 0;
+    for (const [g, base] of reached) {
+      const weight = base / DRAWS;
+      w += weight * 10;
+      wA += weight * games[g]!.a;
+      // The multiplicity-adjusted estimator (each game's weight over its ladder players) for comparison.
+      adjusted += (weight / games[g]!.ladder.length) * 10;
+      adjustedA += (weight / games[g]!.ladder.length) * games[g]!.a;
+    }
+    const ladderSeats = games.reduce((s, g) => s + g.ladder.length, 0);
+    // The weights sum to the games' ladder players (12,000), not the games (2,000): ten seats each.
+    expect(w / 10 / ladderSeats).toBeGreaterThan(0.97);
+    expect(w / 10 / ladderSeats).toBeLessThan(1.03);
+    // So A's share is the share weighted by ladder players (88/120 ≈ 73%), not every seat's (60%).
+    const truth = games.reduce((s, g) => s + g.a, 0) / (games.length * 10);
+    const byLadderPlayers = games.reduce((s, g) => s + g.ladder.length * g.a, 0) / (ladderSeats * 10);
+    expect(truth).toBeCloseTo(0.6, 10);
+    expect(byLadderPlayers).toBeCloseTo(88 / 120, 10);
+    expect(Math.abs(wA / w - byLadderPlayers)).toBeLessThan(0.01);
+    expect(wA / w - truth).toBeGreaterThan(0.1);
+    // Dividing each game's weight by its ladder players would give every game once (the owner's choice: docs/GLOBAL_BUILDS.md).
+    expect(Math.abs(adjusted / 10 / games.length - 1)).toBeLessThan(0.03);
+    expect(Math.abs(adjustedA / adjusted - truth)).toBeLessThan(0.01);
+  });
+
   it("start a platform's first window a whole day before its end, 25 hours ago", () => {
     const now = Date.UTC(2026, 11, 1, 12);
     expect(windowFor(null, now, GLOBAL_WINDOW_FIRST_MS)).toEqual({ start: now - 25 * 3_600_000, end: now - 3_600_000, coverage: 1 });
