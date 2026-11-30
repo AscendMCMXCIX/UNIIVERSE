@@ -56,7 +56,8 @@ export function globalBuildsCacheKey(champion: number, window: GlobalPatchWindow
 
 async function readCached(db: Db, champion: number, window: GlobalPatchWindow): Promise<ChampionGlobalBuilds> {
   const patches = window.previous ? [window.current, window.previous] : [window.current];
-  const read = () => readChampionGlobalBuilds(db, { champion, patches });
+  // The counts, then the kinds of only the rows the views show (store.ts).
+  const read = () => readChampionGlobalBuilds(db, { champion, patches, window });
   return (await sharedCacheFor(db)) ? unstable_cache(read, globalBuildsCacheKey(champion, window), { revalidate: CACHE_SECONDS, tags: [GLOBAL_BUILDS_CACHE_TAG] })() : read();
 }
 

@@ -13,7 +13,16 @@ import { GLOBAL_BUILD_TABLES, globalBuildsBytes, putGlobalBuilds, readChampionGl
 import { loadGlobalBuilds, loadGlobalBuildsView } from "@/server/global-builds/load";
 import { globalBuildsHealth, globalBuildsState } from "@/server/global-builds/state";
 import { demoGlobalBuilds, seedDemoGlobalBuilds } from "@/server/demo/global-builds";
-import { countObservations, rowProblem, totalsProblem, validKindValue, type GlobalKind } from "@/domain/global-builds";
+import { countObservations, globalBuildsViews, rowProblem, totalsProblem, validKindValue, type GlobalKind } from "@/domain/global-builds";
+import type { IconResolver } from "@/domain/build-icons";
+
+/** Icons by id alone (the views' shape, without the static data). */
+const testIcons: IconResolver = {
+  item: (id) => ({ url: "", name: `Item ${id}` }),
+  rune: (id) => ({ url: "", name: `Rune ${id}` }),
+  shard: (id, row) => ({ url: "", name: `Shard ${id} ${row}` }),
+  spell: (key) => ({ url: "", name: `Spell ${key}` }),
+};
 
 /*
   Champion Intel's global builds against a real database (docs/GLOBAL_BUILDS.md, "Storage"): the five
@@ -114,6 +123,26 @@ describe("the global builds' storage, read and demo (switched off)", () => {
       return rowsOf<Record<string, string>>(await tx.execute(sql`EXPLAIN SELECT * FROM global_builds WHERE champion = 86 AND patch IN ('16.22', '16.21')`));
     });
     expect(plan.map((r) => Object.values(r)[0]).join("\n")).toContain("global_builds_pk");
+  });
+
+  // Added 30 Nov 2026 (review ops-6): the page read every row's packed kinds on both patches (about 150–250 KB a champion at full rows) though it shows one patch's shown roles.
+  it("reads the packed kinds only of the rows the page shows: the patch shown's roles with enough games and its Arena row", async () => {
+    const window = { current: "16.22", previous: "16.21" };
+    for (const [name, key] of Object.entries(KEYS)) {
+      const all = await readChampionGlobalBuilds(db, { champion: key, patches: ["16.22", "16.21"] });
+      const shown = await readChampionGlobalBuilds(db, { champion: key, patches: ["16.22", "16.21"], window });
+      // Every row's counts still come (the patch and the roles are chosen from them); only their kinds are left out.
+      expect(shown.rows.map(({ kinds: _k, ...r }) => r), name).toEqual(all.rows.map(({ kinds: _k, ...r }) => r));
+      const views = (stored: typeof all) => globalBuildsViews({ championName: name, window, ...stored, icons: testIcons });
+      expect(views(shown), name).toEqual(views(all));
+      expect(JSON.stringify(shown).length, name).toBeLessThanOrEqual(JSON.stringify(all).length);
+    }
+    // Thresh is shown on the current patch: its previous patch's rows come without kinds, and the current patch's thin role too.
+    const thresh = await readChampionGlobalBuilds(db, { champion: KEYS.Thresh, patches: ["16.22", "16.21"], window });
+    const withKinds = thresh.rows.filter((r) => Object.keys(r.kinds).length).map((r) => `${r.patch} ${r.category} ${r.role}`);
+    expect(withKinds.length).toBeGreaterThan(0);
+    expect(withKinds.every((k) => k.startsWith("16.22 "))).toBe(true);
+    expect(thresh.rows.some((r) => r.patch === "16.21" && Object.keys(r.kinds).length === 0)).toBe(true);
   });
 
   it("gives the page the demo's states: two roles and a close part, the previous patch, too few, none, Arena with names, Mayhem blocked", async () => {

@@ -51,8 +51,8 @@ import type { BuildIcon, IconResolver, SkillKey } from "@/domain/build-icons";
   Factual statistics only: no advice and no verdict.
 */
 
-/** The contract's revision: part of the page's cache key, so a change of rules reads the rows again. */
-export const GLOBAL_BUILDS_FORMAT = 1;
+/** The contract's revision: part of the page's cache key, so a change of rules reads the rows again (2, 30 Nov 2026: the cached read holds only the shown rows' kinds, chosen by these rules). */
+export const GLOBAL_BUILDS_FORMAT = 2;
 
 /* ---------------------------------------------------------------------------------------------
    Categories, and how a match is classified.
@@ -783,7 +783,7 @@ function decoders(icons: IconResolver, augmentName: (id: number) => { name: stri
  * role has SHOW_GAMES effective games on it, else the previous one where a role has them there;
  * otherwise "few" (the most games in one role, on the patch with more) or "none" (nothing counted).
  */
-function choosePatch(rows: readonly GlobalBuildRow[], window: GlobalPatchWindow): { patch: string; previous: boolean } | { few: { games: number; role: GlobalRole | null; patch: string } } | null {
+function choosePatch(rows: ReadonlyArray<GlobalRowCounts>, window: GlobalPatchWindow): { patch: string; previous: boolean } | { few: { games: number; role: GlobalRole | null; patch: string } } | null {
   const best = (patch: string | null) => {
     let top: { games: number; role: GlobalRole | null } = { games: 0, role: null };
     if (patch === null) return top;
@@ -817,6 +817,26 @@ function sampleOf(totals: readonly GlobalBuildTotals[], category: CollectedCateg
 }
 
 const roleOf = (role: GlobalRole | null): Role | null => (role && isRiftPosition(role) ? RIOT_POSITION_TO_ROLE[role]! : null);
+
+/** A stored row without its packed kinds: what the patch and the roles are chosen from. */
+export type GlobalRowCounts = Omit<GlobalBuildRow, "kinds">;
+
+/**
+ * The rows whose packed kinds a champion's views read, from its rows' counts alone: on each
+ * category's patch shown (choosePatch), Summoner's Rift's roles with SHOW_GAMES effective games and
+ * Arena's one row; none for "few" or "none". The page reads the counts first and then only these
+ * rows' kinds (server/global-builds/store.ts), so the patch it does not show costs nothing.
+ */
+export function shownRowKeys(rows: ReadonlyArray<GlobalRowCounts>, window: GlobalPatchWindow): Array<{ patch: string; category: CollectedCategory; role: GlobalRole }> {
+  const out: Array<{ patch: string; category: CollectedCategory; role: GlobalRole }> = [];
+  for (const category of COLLECTED_CATEGORIES) {
+    const of = rows.filter((r) => r.category === category && validRole(category, r.role) && validCounts(r));
+    const chosen = choosePatch(of, window);
+    if (!chosen || "few" in chosen) continue;
+    for (const r of of) if (r.patch === chosen.patch && (category === "arena" ? r.role === ALL_ROLE : effectiveGames(r) >= SHOW_GAMES)) out.push({ patch: r.patch, category, role: r.role });
+  }
+  return out;
+}
 
 /** One category's view of one champion from its stored rows (the module's header). */
 export function globalBuildsView(input: GlobalBuildsInput, category: GlobalCategory): GlobalBuildsView {

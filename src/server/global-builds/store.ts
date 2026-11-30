@@ -1,7 +1,7 @@
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, sql, type SQL } from "drizzle-orm";
 import type { Db } from "@/server/db/types";
 import { globalBuildNames, globalBuildTotals, globalBuilds } from "@/server/db/schema";
-import { AUGMENT_RARITIES, isCollectedCategory, PATCH_FORMAT, type AugmentRarity, type GlobalBuildName, type GlobalBuildRow, type GlobalBuildTotals, type GlobalRole } from "@/domain/global-builds";
+import { AUGMENT_RARITIES, isCollectedCategory, PATCH_FORMAT, shownRowKeys, type AugmentRarity, type GlobalBuildName, type GlobalBuildRow, type GlobalBuildTotals, type GlobalPatchWindow, type GlobalRole } from "@/domain/global-builds";
 import { comparePatches, previousPatch } from "@/domain/patch";
 import { getCurrentPatch, listPatchesDesc } from "@/server/repositories/champions";
 
@@ -35,20 +35,24 @@ export interface ChampionGlobalBuilds {
  * patches, and only the augment names its Arena rows hold (a few hundred bytes, not the patch's
  * whole list). JSON-safe (dates as ISO strings), so the page can cache it. Throws on a database
  * failure (the loader turns that into the "unavailable" view).
+ *
+ * With `window` (the page's read), in two steps: every row's counts first, then the packed kinds
+ * of only the rows the views show (domain/global-builds shownRowKeys: the patch shown's roles with
+ * enough games and its Arena row) and only that Arena row's augment names. The other rows come
+ * with no kinds, which the views never read: a full row is about 20 KB, so a champion costs the
+ * rows it shows, not both patches' every role. Without `window` every row's kinds are read (the
+ * tests' and the ingestion's checks).
  */
-export async function readChampionGlobalBuilds(db: Db, input: { champion: number; patches: readonly string[] }): Promise<ChampionGlobalBuilds> {
+export async function readChampionGlobalBuilds(db: Db, input: { champion: number; patches: readonly string[]; window?: GlobalPatchWindow }): Promise<ChampionGlobalBuilds> {
   const patches = [...new Set(input.patches)];
   if (!patches.length || !Number.isInteger(input.champion)) return { rows: [], totals: [], names: [] };
   const patchList = sql.join(
     patches.map((p) => sql`${p}`),
     sql`, `,
   );
-  const [rows, totals, names] = await Promise.all([
-    db
-      .select({ patch: globalBuilds.patch, category: globalBuilds.category, champion: globalBuilds.champion, role: globalBuilds.role, n: globalBuilds.n, w: globalBuilds.w, w2: globalBuilds.w2, ww: globalBuilds.ww, tl: globalBuilds.tl, kinds: globalBuilds.kinds })
-      .from(globalBuilds)
-      .where(and(eq(globalBuilds.champion, input.champion), inArray(globalBuilds.patch, patches))),
-    db.select().from(globalBuildTotals).where(inArray(globalBuildTotals.patch, patches)),
+  const ofChampion = and(eq(globalBuilds.champion, input.champion), inArray(globalBuilds.patch, patches));
+  const counts = { patch: globalBuilds.patch, category: globalBuilds.category, champion: globalBuilds.champion, role: globalBuilds.role, n: globalBuilds.n, w: globalBuilds.w, w2: globalBuilds.w2, ww: globalBuilds.ww, tl: globalBuilds.tl };
+  const namesOf = (arenaRows: SQL) =>
     db.execute(sql`
       SELECT n.patch, n.kind, n.id, n.name, n.rarity
       FROM global_build_names n
@@ -56,9 +60,42 @@ export async function readChampionGlobalBuilds(db: Db, input: { champion: number
         AND n.id IN (
           SELECT (e ->> 0)::int
           FROM global_builds g, jsonb_array_elements(COALESCE(g.kinds -> 'augment', '[]'::jsonb)) e
-          WHERE g.champion = ${input.champion} AND g.patch IN (${patchList}) AND g.category = 'arena' AND e ->> 0 ~ '^[0-9]{1,5}$'
-        )`),
-  ]);
+          WHERE g.champion = ${input.champion} AND g.category = 'arena' AND ${arenaRows} AND e ->> 0 ~ '^[0-9]{1,5}$'
+        )`);
+  let rows: Array<Omit<GlobalBuildRow, "category" | "role" | "kinds"> & { category: string; role: string; kinds: GlobalBuildRow["kinds"] | null }>;
+  let totals: Array<typeof globalBuildTotals.$inferSelect>;
+  let names: unknown;
+  if (!input.window) {
+    [rows, totals, names] = await Promise.all([db.select({ ...counts, kinds: globalBuilds.kinds }).from(globalBuilds).where(ofChampion), db.select().from(globalBuildTotals).where(inArray(globalBuildTotals.patch, patches)), namesOf(sql`g.patch IN (${patchList})`)]);
+  } else {
+    const [countRows, totalRows] = await Promise.all([db.select(counts).from(globalBuilds).where(ofChampion), db.select().from(globalBuildTotals).where(inArray(globalBuildTotals.patch, patches))]);
+    totals = totalRows;
+    const keys = shownRowKeys(
+      countRows.filter((r) => isCollectedCategory(r.category)).map((r) => ({ ...r, category: r.category as GlobalBuildRow["category"], role: r.role as GlobalRole })),
+      input.window,
+    );
+    const arena = keys.find((k) => k.category === "arena");
+    const [kindRows, nameRows] = await Promise.all([
+      keys.length
+        ? db
+            .select({ patch: globalBuilds.patch, category: globalBuilds.category, role: globalBuilds.role, kinds: globalBuilds.kinds })
+            .from(globalBuilds)
+            .where(
+              and(
+                ofChampion,
+                sql`(${globalBuilds.patch}, ${globalBuilds.category}, ${globalBuilds.role}) IN (${sql.join(
+                  keys.map((k) => sql`(${k.patch}, ${k.category}, ${k.role})`),
+                  sql`, `,
+                )})`,
+              ),
+            )
+        : Promise.resolve([]),
+      arena ? namesOf(sql`g.patch = ${arena.patch} AND g.role = ${arena.role}`) : Promise.resolve([]),
+    ]);
+    const kindsOf = new Map(kindRows.map((k) => [`${k.patch}|${k.category}|${k.role}`, k.kinds]));
+    rows = countRows.map((r) => ({ ...r, kinds: kindsOf.get(`${r.patch}|${r.category}|${r.role}`) ?? {} }));
+    names = nameRows;
+  }
   return {
     rows: rows.filter((r) => isCollectedCategory(r.category)).map((r) => ({ ...r, category: r.category as GlobalBuildRow["category"], role: r.role as GlobalRole, kinds: r.kinds ?? {} })),
     totals: totals
