@@ -49,7 +49,7 @@ import {
   partEmptyWords,
   roleGamesTip,
   roleGamesWords,
-  roleShareSaid,
+  ROLE_SHARE_SAID,
   roleShareWords,
   roleSwitchLabel,
   sampleGamesWords,
@@ -248,7 +248,7 @@ function Option({ part, o, lead, total }: { part: GlobalPartKey; o: GlobalOption
         </span>
         {o.winRate !== null ? (
           <span className={cn("inline-flex items-center pr-1 pointer-coarse:pr-3.5", lead ? "text-fg-muted" : "text-fg-subtle")}>
-            <InfoTip label={`About ${winWords(o.winRate)}`} text={winTip(o.winRate, o.games, o.winRange)} testId="lookup-build-win">
+            <InfoTip text={winTip(o.winRate, o.games, o.winRange)} testId="lookup-build-win">
               {winWords(o.winRate)}
             </InfoTip>
           </span>
@@ -264,11 +264,11 @@ function PartRow({ part, built, className }: { part: GlobalPartKey; built: Globa
   const label = PART_LABELS[part];
   const mark =
     built.status !== "shown" ? null : built.clear ? (
-      <InfoTip label={`About ${MOST_COMMON.toLowerCase()}`} text={MOST_COMMON_TIP} testId="lookup-build-clear">
+      <InfoTip text={MOST_COMMON_TIP} testId="lookup-build-clear">
         <span className="text-2xs font-medium text-accent-2">{MOST_COMMON}</span>
       </InfoTip>
     ) : built.options.length > 1 ? (
-      <InfoTip label={`About ${CLOSE_WORDS.toLowerCase()} choices`} text={CLOSE_TIP} testId="lookup-build-close">
+      <InfoTip text={CLOSE_TIP} testId="lookup-build-close">
         <span className="text-2xs font-medium text-fg-subtle">{CLOSE_WORDS}</span>
       </InfoTip>
     ) : null;
@@ -333,20 +333,19 @@ function RoleChoice({ view, role, championName, onChange }: { view: RiftShownVie
       <span className="-my-1 inline-flex min-h-9 items-center gap-1.5 text-xs font-medium text-fg-muted pointer-coarse:min-h-11" data-testid="lookup-build-one-role" data-value={only.role}>
         <RoleIcon role={only.role} className="h-3.5 w-3.5" decorative />
         {ROLE_LABELS[only.role]}
-        <span className="text-2xs tabular-nums text-fg-subtle">
-          <span aria-hidden>{roleShareWords(only.share)}</span>
-          <span className="sr-only">, {roleShareSaid(only.role, only.share)}</span>
-        </span>
+        <span className="text-2xs tabular-nums text-fg-subtle">{roleShareWords(only.share)}</span>
+        <span className="sr-only">{ROLE_SHARE_SAID}</span>
       </span>
     );
   }
   return (
     <div role="radiogroup" aria-label={roleSwitchLabel(championName)} className={segmentedGroupClass("-my-1")} data-testid="lookup-build-role">
       {view.roles.map((r) => (
-        <button key={r.role} type="button" role="radio" aria-checked={role === r.role} aria-label={roleShareSaid(r.role, r.share)} onClick={() => onChange(r.role)} className={segmentClass(role === r.role)} data-value={r.role} data-share={r.share.toFixed(4)} data-games={Math.round(r.games)}>
+        <button key={r.role} type="button" role="radio" aria-checked={role === r.role} onClick={() => onChange(r.role)} className={segmentClass(role === r.role)} data-value={r.role} data-share={r.share.toFixed(4)} data-games={Math.round(r.games)}>
           <RoleIcon role={r.role} className="h-3.5 w-3.5 shrink-0" decorative />
           <span>{ROLE_LABELS[r.role]}</span>
           <span className="text-2xs font-medium tabular-nums text-fg-subtle">{roleShareWords(r.share)}</span>
+          <span className="sr-only">{ROLE_SHARE_SAID}</span>
         </button>
       ))}
     </div>
@@ -360,7 +359,7 @@ function SourceLine({ view, games, observed, small, role, championName, extra, c
     <div className={cn("flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-xs text-fg-muted", className)}>
       <p className="min-w-0" data-testid="lookup-build-source" data-line={sourceWords(s)} data-games={s.categoryGames} data-patch={s.patch} data-current-patch={s.currentPatch} data-previous={String(s.previousPatch)}>
         <span className="inline-flex items-center pr-1 pointer-coarse:pr-3.5">
-          <InfoTip label="About the global sample" text={SOURCE_TIP} testId="lookup-build-source-tip">
+          <InfoTip text={SOURCE_TIP} testId="lookup-build-source-tip">
             {SOURCE_WORDS}
           </InfoTip>
         </span>
@@ -375,13 +374,13 @@ function SourceLine({ view, games, observed, small, role, championName, extra, c
       </p>
       <p className="inline-flex min-w-0 flex-wrap items-center gap-x-2" data-testid="lookup-build-role-games" data-games={Math.round(games)} data-observed={observed} data-small={String(small)}>
         <span className="inline-flex items-center pr-1 pointer-coarse:pr-3.5">
-          <InfoTip label={`About ${championName}'s games`} text={roleGamesTip(championName, observed, games)} testId="lookup-build-games">
+          <InfoTip text={roleGamesTip(championName, observed, games)} testId="lookup-build-games">
             {roleGamesWords(role, games)}
           </InfoTip>
         </span>
         {small ? (
           <span className="inline-flex items-center pr-1 pointer-coarse:pr-3.5">
-            <InfoTip label="About the small sample" text={SMALL_SAMPLE_TIP} testId="lookup-build-small">
+            <InfoTip text={SMALL_SAMPLE_TIP} testId="lookup-build-small">
               <span className="text-2xs font-medium text-warn">{SMALL_SAMPLE_WORDS}</span>
             </InfoTip>
           </span>

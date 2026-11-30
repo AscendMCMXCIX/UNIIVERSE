@@ -18,7 +18,7 @@ import {
   partEmptyWords,
   roleGamesTip,
   roleGamesWords,
-  roleShareSaid,
+  ROLE_SHARE_SAID,
   sampleGamesWords,
   samplePatchWords,
   sourceWords,
@@ -69,7 +69,7 @@ describe("the global builds' words", () => {
     expect(roleGamesWords("SUPPORT", 1234.4)).toBe("1,234 games as Support");
     expect(roleGamesWords(null, 1)).toBe("1 game");
     expect(roleGamesTip("Thresh", 1600, 1234)).toBe("1,600 of Thresh's games were seen. Weighted by ladder size, they count as 1,234 games: every share and threshold uses that.");
-    expect(roleShareSaid("ADC", 0.114)).toBe("Bottom, 11% of the champion's games");
+    expect(`Support ${"82%"}${ROLE_SHARE_SAID}`).toBe("Support 82% of the champion's games");
   });
 
   it("give each choice its share and games, and a win rate with its likely range", () => {

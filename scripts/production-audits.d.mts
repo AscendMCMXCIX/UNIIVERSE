@@ -5,5 +5,4 @@ export interface JobAnswer {
   error?: string;
 }
 export function leaderboardAuditLines(answer: JobAnswer): { lines: string[]; env: Record<string, string>; failed: boolean; warning?: string };
-export function buildsAuditLines(answer: JobAnswer, secret: string): { lines: string[]; ids: string[]; failed: boolean; warning?: string };
 export function runAudits(input: { base: string; secret: string; summaryFile: string; envFile: string; fetchImpl?: typeof fetch; log?: (line: string) => void }): Promise<number>;

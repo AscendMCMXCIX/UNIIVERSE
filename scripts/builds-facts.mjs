@@ -1,77 +1,66 @@
 /*
-  CHAMPION INTEL's populated builds in the Production check (scripts/live-check.mjs,
-  buildsChampionFacts; docs/LIVE_VALIDATION.md, "What it checks"; docs/CHAMPION_INTEL.md): the
-  builds of champions the team's data has builds for, opened from the builds audit's sealed probe
-  (LIVE_BUILDS_CHAMPIONS, scripts/builds-probe.mjs; LIVE_LOCAL=1: the demo's Thresh and Leona), read
-  in the page and judged here, apart from the browser so a unit test can hand it any state
-  (src/server/ops/live-check-builds.test.ts).
+  CHAMPION INTEL's builds and runes in the Production check (scripts/live-check.mjs,
+  buildsChampionFacts; docs/LIVE_VALIDATION.md, "What it checks"; docs/GLOBAL_BUILDS.md, "What the
+  page shows"): the builds come from the global sample of public matches, never the team's games,
+  and the page is held to /api/health's one flag, `globalBuilds.collection`:
 
-  One page load (the two champions side by side, or one), then only the page's own state: the
-  "Highest win rate" view where offered, each other role, the queue choice (Ranked Flex, then back
-  to Ranked Solo/Duo), the offer of another queue where there is one, and Swap (one request). The
-  rules are the page's (BUILD_RULES, held equal to src/domain/champion-builds.ts by the unit test):
-  every shown choice from 10 games and a tenth of its part, its win and pick rates as counted, each
-  win rate's likely range in its ⓘ and the small ones greyed, a "Highest win rate" choice only from
-  30 games and 15% of its part, 2 points and 99% clearly above the most common (Newcombe's interval
-  re-computed from the page's own counts), the queue one at a time, both columns of Compare on the
-  same queue, each part's row level across them. Read in the page only: counts, true or false, px
-  and the page's fixed words; the champions are never named in a fact (the live check hides their
-  names from everything it writes).
+  - "off" (the collection switched off until the owner's steps are done): one popular champion
+    opened (never a member's: the list is fixed, POPULAR_CHAMPIONS), its builds the compact "not
+    collected yet" line in Summoner's Rift and in Arena, ARAM Mayhem's one line, the three
+    categories offered, and no word of the team's games;
+  - "on": popular champions opened two at a time (at most two page loads) until one shows Summoner's
+    Rift builds; then its source line (a global sample, its games, all regions and ranks, the patch
+    /api/health names or the previous one said so), its default role (the most games), the roles'
+    shares, each part's shape (up to three choices, each from 10 games and 5% of its part, most common
+    first, shares that add up, a win rate only from 100 games with its likely range in its ⓘ, "Most
+    common" only where the page says it is clear), and Arena (chosen in the page: no win rate at all,
+    the line that says why) and ARAM Mayhem's line;
+  - LIVE_LOCAL=1: the in-memory demo, whose seeded counts are shown while its flag says "off"
+    ("demo"): Thresh, as "on".
+  The rules are the page's (BUILD_RULES, held equal to src/domain/global-builds.ts by the unit test).
+  Read in the page only: counts, true or false and the page's fixed words. The champions are popular
+  ones chosen here, so naming them names no one.
 */
 
-import { BUILDS_LINE, FEW_LINE, QUEUE_NAMES } from "./champion-lookup-facts.mjs";
+/** The page's rules (src/domain/global-builds.ts; the unit test holds them equal). */
+export const BUILD_RULES = { show: 100, small: 500, part: 50, optionGames: 10, optionShare: 0.05, options: 3, winGames: 100 };
+/** The categories as the page names them (src/domain/global-builds-words.ts CATEGORY_LABELS; the unit test holds them equal). */
+export const CATEGORY_NAMES = { rift: "Summoner's Rift", arena: "Arena", mayhem: "ARAM Mayhem" };
+/** The source line: a global sample, its games, all regions and ranks, the patch (the previous one said so). */
+export const SOURCE_LINE = /^Global sample · \d[\d,]* games? · all regions and ranks · patch (\d+\.\d+)(?: · not enough games on (\d+\.\d+) yet)?$/;
+/** Not collected yet (collection off, or the champion never counted). */
+export const NONE_LINE = /^(?:Summoner's Rift|Arena) builds are not collected yet$/;
+/** Not enough games yet, with the count. */
+export const FEW_LINE = /^Not enough games yet on patch \d+\.\d+ \(\d[\d,]* of 100\)$/;
+/** ARAM Mayhem's line (Riot keeps its matches private). */
+export const MAYHEM_LINE = "ARAM Mayhem builds aren't available: Riot keeps these matches private.";
+/** Arena's line: no win rates. */
+export const ARENA_NO_WIN = "No win rates: Riot does not allow them for Arena augments and items.";
+/** The team builds' words (retired on 30 Nov 2026): never anywhere in the section. */
+export const TEAM_WORDS = /in the team's matches|team's (?:stored )?(?:matches|games\b(?! play no part))|\bteammates?\b|Master\+|Ranked Solo\/Duo|Ranked Flex|Normal Draft|Highest win rate/i;
+/** Champions the whole player base plays a lot, tried in this order (never a member's choice, so naming them names no one). */
+export const POPULAR_CHAMPIONS = ["Ezreal", "Kaisa", "Jhin", "LeeSin"];
+/** The local demo's champion with Summoner's Rift and Arena builds (src/server/demo/global-builds.ts). */
+export const LOCAL_CHAMPIONS = ["Thresh", "Jinx"];
+const RIFT_PARTS = ["page", "spells", "skills", "start", "boots", "core", "build", "item4", "item5", "item6"];
+const ARENA_PARTS = ["augments", "aitems", "boots", "skills"];
+/** Kinds a seat holds several values of: their shares are each of the seats, so they need not add up to one. */
+const MULTI_PARTS = ["augments", "aitems"];
 
-/** The page's rules (src/domain/champion-builds.ts; the unit test holds them equal). */
-export const BUILD_RULES = { section: 20, part: 20, choiceGames: 10, choiceShare: 0.1, performerGames: 30, performerShare: 0.15, performerZ: 2.5758293035489004, margin: 0.02, firmGames: 30 };
-const Z_95 = 1.959963984540054;
-const PARTS = ["runes", "shards", "spells", "skills", "start", "boots", "core"];
-const TIMELINE_PARTS = ["skills", "start", "boots", "core"];
-
-/** The Wilson score interval of wins of games (95% by default); null without games. */
-export function wilson(wins, games, z = Z_95) {
-  if (!(games > 0)) return null;
-  const p = Math.min(Math.max(wins / games, 0), 1);
-  const z2 = z * z;
-  const centre = (p + z2 / (2 * games)) / (1 + z2 / games);
-  const half = (z / (1 + z2 / games)) * Math.sqrt((p * (1 - p)) / games + z2 / (4 * games * games));
-  return { low: Math.max(0, centre - half), high: Math.min(1, centre + half) };
-}
-
-/** Newcombe's (1998) interval of a − b from the two Wilson intervals (method 10); null without games. */
-export function newcombe(a, b, z = Z_95) {
-  const ia = wilson(a.wins, a.games, z);
-  const ib = wilson(b.wins, b.games, z);
-  if (!ia || !ib) return null;
-  const pa = a.wins / a.games;
-  const pb = b.wins / b.games;
-  const d = pa - pb;
-  return { low: d - Math.hypot(pa - ia.low, ib.high - pb), high: d + Math.hypot(ia.high - pa, pb - ib.low) };
-}
-
-/**
- * The probe from the environment ("Thresh:solo,Leona:solo"), or the demo's champions for a local
- * run. One page load holds one queue for both columns, so a champion after the first is opened only
- * on the first's queue (the builds audit names them so; an entry of another queue, from an older
- * deployment's audit, is left out rather than opened on a queue it has no builds in).
- */
-export function probeFrom(value, local) {
-  const parsed = String(value ?? "")
-    .split(",")
-    .map((p) => /^([A-Za-z0-9]{1,40}):(solo|flex|draft|clash)$/.exec(p.trim()))
-    .filter(Boolean)
-    .map((m) => ({ champion: m[1], queue: m[2] }));
-  if (parsed.length) return parsed.filter((p, i) => i === 0 || (p.queue === parsed[0].queue && p.champion !== parsed[0].champion)).slice(0, 2);
-  return local ? [{ champion: "Thresh", queue: "solo" }, { champion: "Leona", queue: "solo" }] : [];
-}
-
-/** The page's address for the probe: both champions (or one), the queue left out for Ranked Solo/Duo. */
-export function probePath(probe) {
-  const [a, b] = probe;
+/** The page's address for two champions side by side (or one), with the category (Summoner's Rift left out). */
+export function buildsPath(champions, category = "rift") {
   const q = new URLSearchParams();
-  q.set("champion", a.champion);
-  if (b) q.set("champion2", b.champion);
-  if (a.queue !== "solo") q.set("queue", a.queue);
+  q.set("champion", champions[0]);
+  if (champions[1]) q.set("champion2", champions[1]);
+  if (category !== "rift") q.set("build", category);
   return `/lookup?${q.toString()}`;
+}
+
+/** The champions to open, two per page load, for the collection's state. */
+export function buildsPlan(collection, local) {
+  if (local) return [LOCAL_CHAMPIONS];
+  if (collection === "off") return [POPULAR_CHAMPIONS.slice(0, 1)];
+  return [POPULAR_CHAMPIONS.slice(0, 2), POPULAR_CHAMPIONS.slice(2, 4)];
 }
 
 /** Both columns' builds sections, read in the page (Playwright's evaluate: self-contained). */
@@ -87,51 +76,57 @@ export function readBuildsColumns() {
       const view = document.querySelector(`[data-testid="lookup-panel"][data-panel="${n}"] [data-testid="lookup-builds-view"]`);
       if (!view) return null;
       const source = view.querySelector('[data-testid="lookup-build-source"]');
-      const queue = view.querySelector('[data-testid="lookup-build-queue"]');
-      const offer = view.querySelector('[data-testid="lookup-build-other-queue"]');
+      const games = view.querySelector('[data-testid="lookup-build-role-games"]');
+      const state = view.querySelector('[data-testid="lookup-build-state"]');
+      const choice = view.querySelector('[data-testid="lookup-build-category"]');
       return {
         n,
         status: view.getAttribute("data-status"),
-        queue: view.getAttribute("data-queue"),
-        source: view.getAttribute("data-source"),
-        queueShown: queue ? (queue instanceof HTMLSelectElement ? text(queue.selectedOptions[0]) : text(queue.querySelector("[data-select-label]"))) : "",
+        category: view.getAttribute("data-category"),
+        categories: [...(choice?.querySelectorAll("[role=radio]") ?? [])].map((b) => ({ value: b.getAttribute("data-value"), name: text(b), on: b.getAttribute("aria-checked") === "true" })),
         role: view.getAttribute("data-role"),
-        roles: (view.getAttribute("data-roles") ?? "").split(",").filter(Boolean).map((x) => ({ role: x.split(":")[0], games: Number(x.split(":")[1]) })),
-        mode: view.getAttribute("data-mode"),
-        offersHighest: !!view.querySelector('[data-testid="lookup-build-mode"]'),
+        defaultRole: view.getAttribute("data-default-role"),
+        roles: (view.getAttribute("data-roles") ?? "")
+          .split(",")
+          .filter(Boolean)
+          .map((x) => {
+            const [role, g, share] = x.split(":");
+            return { role, games: Number(g), share: Number(share) };
+          }),
         line: source?.getAttribute("data-line") ?? "",
-        games: num(source, "data-games"),
-        patches: (source?.getAttribute("data-patches") ?? "").split(",").filter(Boolean),
-        currentGames: num(source, "data-current-games"),
-        timelineGames: num(source, "data-timeline-games"),
-        few: text(view.querySelector('[data-testid="lookup-build-few"]')),
-        offer: offer ? { queue: offer.getAttribute("data-queue"), text: text(offer) } : null,
+        sourceTip: tipOf(view.querySelector('[data-testid="lookup-build-source-tip"]')),
+        sampleGames: num(source, "data-games"),
+        roleGames: num(games, "data-games"),
+        small: games ? games.getAttribute("data-small") === "true" : null,
+        stateLine: text(state?.querySelector("span")),
+        state: state?.getAttribute("data-state") ?? null,
+        noWin: text(view.querySelector('[data-testid="lookup-build-no-win"]')),
+        wins: view.querySelectorAll('[data-testid="lookup-build-win"]').length,
         top: Math.round(view.getBoundingClientRect().top),
-        parts: [...view.querySelectorAll('[data-testid="lookup-build-part"]')].map((r) => {
-          const win = r.querySelector('[data-testid="lookup-build-win"]');
-          const firm = r.querySelector("[data-firm]");
-          return {
-            part: r.getAttribute("data-part") ?? "",
-            state: r.getAttribute("data-state") ?? "",
-            choice: r.getAttribute("data-choice"),
-            games: num(r, "data-games"),
-            wins: num(r, "data-wins"),
-            total: num(r, "data-total"),
-            key: r.getAttribute("data-key"),
-            commonGames: num(r, "data-common-games"),
-            commonWins: num(r, "data-common-wins"),
-            commonKey: r.getAttribute("data-common-key"),
-            fourth: r.hasAttribute("data-fourth-games") ? { games: num(r, "data-fourth-games"), total: num(r, "data-fourth-total") } : null,
-            fifth: r.hasAttribute("data-fifth-games") ? { games: num(r, "data-fifth-games"), total: num(r, "data-fifth-total") } : null,
-            win: text(win),
-            pick: text(r.querySelector('[data-testid="lookup-build-pick"]')),
-            tip: tipOf(win),
-            firm: firm ? firm.getAttribute("data-firm") === "true" : null,
-            greyed: firm ? firm.classList.contains("text-fg-subtle") : null,
-            pictures: r.querySelectorAll('[data-testid="lookup-build-choice"] img, [data-testid="lookup-build-choice"] [role=img]').length,
-            top: Math.round(r.getBoundingClientRect().top),
-          };
-        }),
+        parts: [...view.querySelectorAll('[data-testid="lookup-build-part"]')].map((r) => ({
+          part: r.getAttribute("data-part") ?? "",
+          status: r.getAttribute("data-status") ?? "",
+          clear: r.hasAttribute("data-clear") ? r.getAttribute("data-clear") === "true" : null,
+          total: num(r, "data-total"),
+          mostCommon: !!r.querySelector('[data-testid="lookup-build-clear"]'),
+          close: !!r.querySelector('[data-testid="lookup-build-close"]'),
+          top: Math.round(r.getBoundingClientRect().top),
+          options: [...r.querySelectorAll('[data-testid="lookup-build-option"]')].map((o) => {
+            const win = o.querySelector('[data-testid="lookup-build-win"]');
+            return {
+              share: num(o, "data-share"),
+              games: num(o, "data-games"),
+              win: num(o, "data-win"),
+              shown: text(o.querySelector('[data-testid="lookup-build-share"]')),
+              winText: text(win),
+              winTip: tipOf(win),
+              pictures: o.querySelectorAll('[data-testid="lookup-build-choice"] img, [data-testid="lookup-build-choice"] [role=img]').length,
+              words: text(o.querySelector('[data-testid="lookup-build-choice"]')),
+            };
+          }),
+        })),
+        // The team builds' words anywhere in the section (its tips' words included).
+        teamWords: /in the team's matches|team's (?:stored )?(?:matches|games\b(?! play no part))|\bteammates?\b|Master\+|Ranked Solo\/Duo|Ranked Flex|Normal Draft|Highest win rate/i.test(view.textContent ?? ""),
         // A Riot ID ("Name#TAG") or an account id (a long unbroken token) anywhere in the section, text or attributes.
         identity: (() => {
           const said = [view.textContent ?? "", ...[...view.querySelectorAll("*")].flatMap((e) => [...e.attributes].map((a) => a.value))].join(" ");
@@ -141,10 +136,10 @@ export function readBuildsColumns() {
       };
     })
     .filter(Boolean);
-  return { url: location.pathname + location.search, queueInAddress: new URLSearchParams(location.search).get("queue"), loads: performance.getEntriesByType("navigation").length, mark: !!window.__buildsMark, columns };
+  const q = new URLSearchParams(location.search);
+  return { url: location.pathname + location.search, buildInAddress: q.get("build"), queueInAddress: q.get("queue"), roleInAddress: q.get("role"), loads: performance.getEntriesByType("navigation").length, mark: !!window.__buildsMark, columns };
 }
 
-const pct = (x) => `${Math.round(x * 100)}%`;
 const publicPatch = (patch) => {
   const m = /^(\d+)\.(\d+)/.exec(patch ?? "");
   if (!m) return null;
@@ -152,121 +147,139 @@ const publicPatch = (patch) => {
   return `${major >= 15 && major < 25 ? major + 10 : major}.${Number(m[2])}`;
 };
 
-/** What is wrong with one column's shown section, as short reasons (empty: nothing). Counts and the page's words only. */
-export function sectionProblems(col, rules = BUILD_RULES) {
+/** What is wrong with one part's choices (empty: nothing). `winRates`: Summoner's Rift (true) or Arena (false, none at all). */
+export function partProblems(p, winRates, rules = BUILD_RULES) {
   const out = [];
-  if (col.status !== "shown") return ["not shown"];
-  if (!BUILDS_LINE.test(col.line)) out.push("source line");
-  if (!(col.games >= rules.section)) out.push("section games");
-  if (col.patches.length === 2 ? !(col.currentGames < rules.section) : col.patches.length !== 1) out.push("window");
-  if (col.currentGames > col.games) out.push("current games");
-  const parts = col.parts.map((p) => p.part);
-  for (const p of PARTS) if (!parts.includes(p)) out.push(`${p} missing`);
-  // The full build follows the core: its row where the core shows a choice (its later items, or the line that none is common), none where the core is too few or varied.
-  const coreShown = col.parts.find((p) => p.part === "core")?.state === "shown";
-  if (coreShown !== parts.includes("full")) out.push(coreShown ? "full missing" : "full without a core");
-  for (const p of col.parts.filter((x) => PARTS.includes(x.part))) {
-    if (p.state === "few" ? !(p.total < rules.part) : !(p.total >= rules.part)) out.push(`${p.part} state`);
-    if (p.total > col.games || (TIMELINE_PARTS.includes(p.part) && col.timelineGames !== null && p.total > col.timelineGames)) out.push(`${p.part} total`);
-    if (p.state !== "shown") continue;
-    // The most common, or in the other view the highest win rate's: each from 10 games and a tenth of its part.
-    if (!(p.games >= rules.choiceGames) || !(p.games / p.total >= rules.choiceShare)) out.push(`${p.part} threshold`);
-    if (p.win !== pct(p.wins / p.games) || p.pick !== pct(p.games / p.total)) out.push(`${p.part} figures`);
-    if (!/likely \d{1,3}–\d{1,3}%/.test(p.tip)) out.push(`${p.part} range`);
-    if (p.firm !== p.games >= rules.firmGames || p.greyed !== !p.firm) out.push(`${p.part} small sample`);
-    // Riot's pictures for every choice but the skill order (its keys) and "No boots" (words: a game that completed three items without boots).
-    if (p.part !== "skills" && !(p.part === "boots" && p.key === "none") && p.pictures === 0) out.push(`${p.part} icons`);
-  }
-  for (const f of col.parts.filter((x) => x.part === "full" && x.state === "shown")) {
-    for (const later of [f.fourth, f.fifth].filter(Boolean)) if (!(later.games >= rules.choiceGames) || !(later.games / later.total >= rules.choiceShare)) out.push("full later items");
-  }
-  return out;
-}
-
-/** What is wrong with the "Highest win rate" view's rows (the view open): each such row's rule, re-computed. */
-export function highestProblems(col, rules = BUILD_RULES) {
-  const out = [];
-  const rows = col.parts.filter((p) => p.choice === "highest" && PARTS.includes(p.part));
-  if (!rows.length) out.push("no row differs");
-  for (const p of rows) {
-    const d = newcombe({ wins: p.wins, games: p.games }, { wins: p.commonWins, games: p.commonGames }, rules.performerZ);
-    const ok = p.games >= rules.performerGames && p.games / p.total >= rules.performerShare && p.key !== p.commonKey && p.wins / p.games - p.commonWins / p.commonGames >= rules.margin && !!d && d.low > 0;
-    if (!ok) out.push(`${p.part} rule`);
-  }
-  return out;
-}
-
-/**
- * What the check asserts on the builds champions (`probe`): the page as it opened (`at`), the
- * "Highest win rate" view where offered (`highest`), each other role of the first column (`roles`),
- * Ranked Flex chosen in the page (`flex`), the offer pressed where there was one (`offered`), Ranked
- * Solo/Duo chosen again (`back`), Swap (`swapped`), and /api/health's patch. An undefined read was
- * not reached (named in the fact that needed it). No champion's name in any fact.
- */
-export function buildsVerdicts({ kind, probe, at, highest, roles = [], flex, offered, back, swapped, healthPatch }) {
-  const out = [];
-  const fact = (name, ok, detail) => out.push({ name: `${kind}: builds champion: ${name}`, status: ok ? "PASS" : "FAIL", detail });
-  const warn = (name, detail) => out.push({ name: `${kind}: builds champion: ${name}`, status: "WARN", detail });
-  if (!probe?.length) {
-    warn("not applicable: no champion has enough games on this patch window yet (or no probe from the builds audit)", null);
+  if (p.status === "few") {
+    if (!(p.total < rules.part) || p.options.length) out.push(`${p.part}: few`);
     return out;
   }
-  const queue = probe[0].queue;
-  const cols = at?.columns ?? [];
-  fact(`the champion${probe.length > 1 ? "s" : ""} the team's data has builds for show${probe.length > 1 ? "" : "s"} them`, cols.length === probe.length && cols.every((c) => c.status === "shown"), { columns: cols.map((c) => c.status) });
-  fact(
-    queue === "solo" ? "the builds open on Ranked Solo/Duo, and the address names no queue" : "the builds open on the queue the address names",
-    cols.every((c) => c.queue === queue && c.queueShown === QUEUE_NAMES[queue] && c.source === "team") && (queue === "solo" ? at.queueInAddress === null : at.queueInAddress === queue),
-    { queues: cols.map((c) => c.queue), shown: cols.map((c) => c.queueShown), inAddress: at?.queueInAddress ?? null },
-  );
-  const game = publicPatch(healthPatch ?? null);
-  const newest = cols.map((c) => {
-    const m = BUILDS_LINE.exec(c.line);
-    return m ? (m[1] ?? m[2] ?? m[3]) : null;
+  if (!(p.total >= rules.part)) out.push(`${p.part}: total`);
+  if (p.status === "varied") {
+    if (p.options.length) out.push(`${p.part}: varied`);
+    return out;
+  }
+  if (p.status !== "shown") return [`${p.part}: ${p.status}`];
+  if (!(p.options.length >= 1 && p.options.length <= rules.options)) out.push(`${p.part}: options`);
+  let sum = 0;
+  p.options.forEach((o, i) => {
+    sum += o.share ?? 0;
+    // The games are rounded on the page: 10 effective games may read 10.
+    if (!(o.games >= rules.optionGames) || !(o.share >= rules.optionShare - 1e-4) || !(o.share <= 1)) out.push(`${p.part}: threshold`);
+    if (i > 0 && !((p.options[i - 1].share ?? 0) >= (o.share ?? 0) - 1e-4)) out.push(`${p.part}: order`);
+    if (o.shown !== `${Math.round((o.share ?? 0) * 100)}%`) out.push(`${p.part}: share shown`);
+    if (winRates) {
+      if (o.win !== null && !(o.games >= rules.winGames)) out.push(`${p.part}: win rate under ${rules.winGames} games`);
+      if (o.win !== null && (o.winText !== `${Math.round(o.win * 100)}% won` || !/likely \d{1,3}–\d{1,3}%/.test(o.winTip))) out.push(`${p.part}: win rate and its range`);
+      // Rounded on the page, so 100 may read 100 from 99.6.
+      if (o.win === null && o.games >= rules.winGames + 1) out.push(`${p.part}: no win rate from ${rules.winGames} games`);
+    } else if (o.win !== null || o.winText) out.push(`${p.part}: a win rate in Arena`);
+    if (p.part !== "skills" && !(p.part === "boots" && o.words === "No boots") && p.part !== "augments" && o.pictures === 0) out.push(`${p.part}: icons`);
+    if (p.part === "augments" && !o.words) out.push(`${p.part}: name`);
   });
-  if (game) fact("the source line's newest patch is /api/health's", newest.every((p) => p === game), { newest, game });
-  const problems = cols.map((c) => sectionProblems(c));
-  fact("every part shown with its thresholds kept (10 games and a tenth of its part), its win and pick rates as counted, its likely range in its ⓘ, small samples greyed, items and skills within the games with a timeline", problems.every((p) => p.length === 0), { problems });
-  fact("no Riot ID or account id in the builds", cols.every((c) => !c.identity), { identity: cols.map((c) => c.identity) });
-  if (cols.length === 2) {
-    const level = PARTS.every((p) => {
-      const [a, b] = cols.map((c) => c.parts.find((x) => x.part === p)?.top ?? null);
-      return a !== null && b !== null && Math.abs(a - b) <= 1;
-    });
-    fact("Compare: each part's row level across the two champions' builds, nothing scrolling inside", level && cols.every((c) => c.scrollers === 0), { level, scrollers: cols.map((c) => c.scrollers) });
+  if (!MULTI_PARTS.includes(p.part) && sum > 1 + 1e-3) out.push(`${p.part}: shares above 100%`);
+  // "Most common" only where the page says the first is clearly ahead; "Close" where it is not and more than one is shown.
+  if (p.mostCommon !== (p.clear === true)) out.push(`${p.part}: most common mark`);
+  if (p.close !== (p.clear === false && p.options.length > 1)) out.push(`${p.part}: close mark`);
+  return out;
+}
+
+/** What is wrong with one column's shown section (empty: nothing): the source line, the roles, every part. */
+export function sectionProblems(col, game, rules = BUILD_RULES) {
+  const out = [];
+  if (col.status !== "shown") return ["not shown"];
+  const m = SOURCE_LINE.exec(col.line);
+  if (!m) out.push("source line");
+  else if (game && !(m[1] === game || m[2] === game)) out.push("source patch");
+  if (!/not every game/.test(col.sourceTip) || !/the team's own games play no part/.test(col.sourceTip)) out.push("source tip");
+  if (!(col.roleGames >= rules.show - 0.5)) out.push("games");
+  if (col.small !== col.roleGames < rules.small) out.push("small sample");
+  if (col.category === "rift") {
+    if (!col.roles.length || col.roles.some((r) => !(r.games >= rules.show - 0.5) || !(r.share > 0 && r.share <= 1))) out.push("roles");
+    if (col.roles.reduce((s, r) => s + r.share, 0) > 1 + 1e-3) out.push("role shares");
+    if (col.roles.some((r, i) => i > 0 && r.games > col.roles[i - 1].games)) out.push("role order");
+    if (col.defaultRole !== col.roles[0]?.role) out.push("default role");
+    const parts = col.parts.map((p) => p.part);
+    if (RIFT_PARTS.some((p) => !parts.includes(p))) out.push("parts");
+    for (const p of col.parts) out.push(...partProblems(p, true, rules));
+  } else if (col.category === "arena") {
+    if (col.noWin !== ARENA_NO_WIN || col.wins !== 0) out.push("arena win rates");
+    const parts = col.parts.map((p) => p.part);
+    if (ARENA_PARTS.some((p) => !parts.includes(p))) out.push("parts");
+    for (const p of col.parts) out.push(...partProblems(p, false, rules));
   }
-  // "Highest win rate": offered only with a row that qualifies; each such row's rule re-computed from the page's own counts.
-  const first = cols[0];
-  if (first?.offersHighest) {
-    const hp = highest ? highestProblems(highest.columns[0]) : ["not read"];
-    fact("a \"Highest win rate\" choice comes from 30 games and 15% of its part, 2 points and 99% clearly above the most common (re-computed from its counts)", hp.length === 0, { problems: hp });
-    if (highest) fact("the \"Highest win rate\" view keeps every other rule too", sectionProblems(highest.columns[0]).length === 0, { problems: sectionProblems(highest.columns[0]) });
-  } else if (first) {
-    // A part with no choice (too few, or none common) names none: only the shown rows say which.
-    fact("no \"Highest win rate\" view without a choice that qualifies: every row the most common", first.parts.every((p) => p.state !== "shown" || p.choice === "common"), { choices: first.parts.map((p) => p.choice) });
+  return out;
+}
+
+/** A column's line where it shows nothing (empty: right): its words for its status. */
+export function lineProblems(col) {
+  if (col.status === "none") return NONE_LINE.test(col.stateLine) && col.parts.length === 0 ? [] : ["not-collected line"];
+  if (col.status === "few") return FEW_LINE.test(col.stateLine) && col.parts.length === 0 ? [] : ["few line"];
+  if (col.status === "blocked") return col.stateLine === MAYHEM_LINE && col.parts.length === 0 ? [] : ["Mayhem line"];
+  if (col.status === "unavailable") return ["unavailable"];
+  return [];
+}
+
+/** The three categories offered, the one shown chosen. */
+const categoriesOffered = (col) => col.categories.map((c) => c.value).join(",") === "rift,arena,mayhem" && col.categories.every((c) => c.name === CATEGORY_NAMES[c.value]) && col.categories.filter((c) => c.on).length === 1 && col.categories.find((c) => c.on)?.value === col.category;
+
+/**
+ * What the check asserts on the builds (`collection`: /api/health's globalBuilds.collection, "on",
+ * "off", "demo" for a local run, or null when it does not say): the page as it opened (`at`), Arena
+ * and ARAM Mayhem chosen in the page (`arena`, `mayhem`), Summoner's Rift again (`back`), and the
+ * other loads tried (`tried`, the reads before one showed builds). An undefined read was not reached.
+ */
+export function buildsVerdicts({ kind, collection, at, arena, mayhem, back, tried = [], healthPatch }) {
+  const out = [];
+  const fact = (name, ok, detail) => out.push({ name: `${kind}: builds: ${name}`, status: ok ? "PASS" : "FAIL", detail });
+  const warn = (name, detail) => out.push({ name: `${kind}: builds: ${name}`, status: "WARN", detail });
+  if (collection !== "on" && collection !== "off" && collection !== "demo") {
+    warn("/api/health does not say whether the global builds' collection is on (a deployment from before it said so): not judged", { collection: collection ?? null });
+    return out;
   }
-  // Each other role: its own games, the same rules.
-  if (first && first.roles.length > 1) {
-    const ok = roles.length === first.roles.length - 1 && roles.every((r) => {
-      const c = r.columns[0];
-      const asked = first.roles.find((x) => x.role === c.role);
-      return !!asked && asked.games >= BUILD_RULES.section && c.games === asked.games && sectionProblems(c).length === 0;
-    });
-    fact("each other role offered has 20 games or more, and choosing it shows that role's own counts under the same rules", ok, { roles: first.roles, read: roles.map((r) => ({ role: r.columns[0].role, games: r.columns[0].games, problems: sectionProblems(r.columns[0]) })) });
+  const cols = at?.columns ?? [];
+  if (!cols.length) {
+    fact("the builds section is on the page", false, { columns: 0 });
+    return out;
   }
-  // The queue, the page's (D5): Ranked Flex chosen here with no page load, both columns on it, the address saying so.
-  if (flex === undefined) fact("Ranked Flex chosen in the page (the queue choice could not be used)", false, null);
-  else {
-    const ok = flex.mark && flex.queueInAddress === "flex" && flex.columns.length === cols.length && flex.columns.every((c) => c.queue === "flex" && c.queueShown === QUEUE_NAMES.flex && (c.status === "shown" ? sectionProblems(c).length === 0 : FEW_LINE.test(c.few) && c.few.includes("Ranked Flex")));
-    fact("Ranked Flex chosen in the page: both columns read it, with no page load, the address says queue=flex; its builds, or the honest line naming Ranked Flex", ok, { inAddress: flex.queueInAddress, noLoad: flex.mark, columns: flex.columns.map((c) => ({ queue: c.queue, status: c.status })) });
-    const withOffer = flex.columns.find((c) => c.offer);
-    if (withOffer && offered) fact("the offer of another queue opens that queue's builds, which the reader chose", offered.columns[withOffer.n - 1]?.queue === withOffer.offer.queue && offered.columns[withOffer.n - 1]?.status === "shown", { offered: withOffer.offer.queue, then: offered.columns.map((c) => ({ queue: c.queue, status: c.status })) });
-    for (const c of flex.columns.filter((x) => x.status === "few" && !x.offer)) if (c) warn("no other queue offered beside Ranked Flex's honest line (no other queue has builds for it)", null);
+  const game = publicPatch(healthPatch ?? null);
+  const reads = [...tried, at, arena, mayhem, back].filter(Boolean);
+  const all = reads.flatMap((r) => r.columns);
+  fact("the three categories are offered (Summoner's Rift, Arena, ARAM Mayhem), the page opening on Summoner's Rift with no build= in the address", cols.every((c) => categoriesOffered(c) && c.category === "rift") && at.buildInAddress === null, { categories: cols.map((c) => c.categories.map((x) => `${x.value}${x.on ? "*" : ""}`).join(",")), inAddress: at.buildInAddress });
+  fact("no word of the team's games, of Master+ or of the team's queues in the builds", all.every((c) => !c.teamWords), { teamWords: all.map((c) => c.teamWords) });
+  fact("no Riot ID or account id in the builds", all.every((c) => !c.identity), { identity: all.map((c) => c.identity) });
+  if (collection === "off") {
+    fact("/api/health says the global builds' collection is off, and every champion opened says its Summoner's Rift builds are not collected yet, in one line", cols.every((c) => c.status === "none" && lineProblems(c).length === 0), { status: cols.map((c) => c.status), lines: cols.map((c) => c.stateLine) });
+    if (arena) fact("Arena chosen in the page (no page load, build=arena in the address): not collected yet, in one line", arena.mark && arena.buildInAddress === "arena" && arena.columns.every((c) => c.category === "arena" && c.status === "none" && lineProblems(c).length === 0), { status: arena.columns.map((c) => c.status), inAddress: arena.buildInAddress, noLoad: arena.mark });
+    else fact("Arena chosen in the page (the category choice could not be used)", false, null);
+  } else {
+    const shown = cols.find((c) => c.status === "shown");
+    if (!shown) {
+      // Popular champions with no builds yet: the first days of a patch, or a collection just switched on. Each says so in its line.
+      warn(`/api/health says the collection is ${collection}, but none of the popular champions opened has Summoner's Rift builds yet (a new patch, or a collection just switched on)`, { status: all.map((c) => c.status) });
+      fact("each champion without builds says so in one line (not collected yet, or not enough games yet with the count)", all.every((c) => c.status === "shown" || lineProblems(c).length === 0), { lines: all.map((c) => c.stateLine) });
+    } else {
+      const problems = sectionProblems(shown, game);
+      fact("a popular champion's Summoner's Rift builds: the source line (a global sample, its games, all regions and ranks, /api/health's patch or the previous one said so) and its ⓘ (not every game, the team's own games no part)", !problems.some((p) => /^source/.test(p)), { line: shown.line, game, problems: problems.filter((p) => /^source/.test(p)) });
+      fact("they open on the champion's most common role (the most games), the address naming no role; each role offered has 100 games or more, its share of the champion's games, the shares adding up to no more than 100%", at.roleInAddress === null && shown.role === shown.defaultRole && !problems.some((p) => /^(roles|role shares|role order|default role|games)$/.test(p)), { role: shown.role, defaultRole: shown.defaultRole, roles: shown.roles, problems: problems.filter((p) => /role|games/.test(p)) });
+      fact("every part of the Summoner's Rift builds: up to three choices, each from 10 games and 5% of its part, the most common first, shares adding up, a win rate only from 100 games with its likely range, \"Most common\" only where it is clear", !problems.some((p) => /:/.test(p) || p === "parts" || p === "small sample"), { problems: problems.filter((p) => /:/.test(p) || p === "parts" || p === "small sample") });
+      for (const c of all.filter((x) => x.status !== "shown")) if (lineProblems(c).length) fact("a champion without builds says so in one line", false, { status: c.status, line: c.stateLine });
+      if (cols.length === 2 && cols.every((c) => c.status === "shown")) {
+        const level = RIFT_PARTS.every((p) => {
+          const [a, b] = cols.map((c) => c.parts.find((x) => x.part === p)?.top ?? null);
+          return a !== null && b !== null && Math.abs(a - b) <= 1;
+        });
+        fact("Compare: each part's row level across the two champions' builds, nothing scrolling inside", level && cols.every((c) => c.scrollers === 0), { level, scrollers: cols.map((c) => c.scrollers) });
+      }
+    }
+    if (arena) {
+      const a = arena.columns[shown ? shown.n - 1 : 0];
+      const ok = arena.mark && arena.buildInAddress === "arena" && arena.queueInAddress === null && !!a && a.category === "arena" && (a.status === "shown" ? sectionProblems(a, game).length === 0 : lineProblems(a).length === 0);
+      fact("Arena chosen in the page (no page load, build=arena in the address, no queue): shares and games only, no win rate at all and the line that says why, or its one line", ok, { status: a?.status ?? null, problems: a?.status === "shown" ? sectionProblems(a, game) : a ? lineProblems(a) : ["not read"], inAddress: arena.buildInAddress, noLoad: arena.mark });
+    } else fact("Arena chosen in the page (the category choice could not be used)", false, null);
   }
-  if (back !== undefined) fact("Ranked Solo/Duo chosen again: the address names no queue, both columns on it", back.queueInAddress === null && back.columns.every((c) => c.queue === "solo"), { inAddress: back.queueInAddress, queues: back.columns.map((c) => c.queue) });
-  if (cols.length === 2) {
-    if (swapped === undefined) fact("Swap keeps the page's queue (Swap could not be used)", false, null);
-    else fact("Swap keeps the page's queue in the address and both columns", swapped.queueInAddress === "flex" && swapped.columns.every((c) => c.queue === "flex"), { inAddress: swapped.queueInAddress, queues: swapped.columns.map((c) => c.queue) });
-  }
+  if (mayhem) fact("ARAM Mayhem chosen in the page: one line, Riot keeps its matches private", mayhem.buildInAddress === "mayhem" && mayhem.columns.every((c) => c.category === "mayhem" && c.status === "blocked" && lineProblems(c).length === 0), { status: mayhem.columns.map((c) => c.status), lines: mayhem.columns.map((c) => c.stateLine) });
+  else fact("ARAM Mayhem chosen in the page (the category choice could not be used)", false, null);
+  if (back) fact("Summoner's Rift chosen again: the address names no category", back.buildInAddress === null && back.columns.every((c) => c.category === "rift"), { inAddress: back.buildInAddress });
   return out;
 }

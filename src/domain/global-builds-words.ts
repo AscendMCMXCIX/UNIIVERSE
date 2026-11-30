@@ -69,13 +69,11 @@ export function roleGamesTip(name: string, observed: number, effective: number):
   return `${formatCount(observed)} of ${name}'s games were seen. Weighted by ladder size, they count as ${games(effective)}: every share and threshold uses that.`;
 }
 
-/** A role's share of the champion's games ("82%"), and its ⓘ-free words for a screen reader. */
+/** A role's share of the champion's games ("82%"), and the words a screen reader hears after it ("Support 82% of the champion's games"). */
 export function roleShareWords(share: number): string {
   return pct(share);
 }
-export function roleShareSaid(role: Role, share: number): string {
-  return `${ROLE_LABELS[role]}, ${pct(share)} of the champion's games`;
-}
+export const ROLE_SHARE_SAID = " of the champion's games";
 
 /** Arena: why no win rate shows (Riot's policy). */
 export const ARENA_NO_WIN_RATES = "No win rates: Riot does not allow them for Arena augments and items.";

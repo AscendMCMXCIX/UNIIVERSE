@@ -10,13 +10,12 @@
   champion's name and searched. Then Compare with Jinx (one request: the page builds the second
   champion on the server), read at 1440 × 900 on the aligned board; Swap (one request), read; and ✕
   on the first column (one request), which leaves Ahri alone again. Each read also takes the
-  champion's builds and runes (counted in the team's stored matches, streamed in after the
-  abilities): whether they show, the queue they count (Ranked Solo/Duo when the address names none,
-  one queue at a time: D5), the source line, each part's choice with its win and pick rate or why
-  there is none (the runes with both trees' icons), or the honest line that the patch has too few
-  games in that queue; and that no Riot ID or account id is anywhere in them. The populated builds,
-  their thresholds and the queue choice are judged on a champion the team's data has builds for
-  (scripts/builds-facts.mjs). Where a step of Compare does not
+  champion's builds and runes (from the global sample of public matches, streamed in after the
+  abilities): whether they show, the three categories offered (Summoner's Rift when the address
+  names none), the source line or the one line that says why there are none, held to /api/health's
+  globalBuilds.collection (off: not collected yet), each part's choices, no word of the team's
+  games, and no Riot ID or account id anywhere in them. The builds' shares, roles, win rates and
+  categories are judged on popular champions (scripts/builds-facts.mjs). Where a step of Compare does not
   finish, only that step is judged (and fails, named); the steps after it never ran and are not. Then Matchup Intel's old address, which must land here in
   Compare with both champions and its lane. Each read also takes every row's range (docs/CHAMPION_INTEL.md, "Ranges"): whether one
   is shown, hidden since Riot changed the ability or none, Riot's numbers behind it and the words
@@ -24,6 +23,8 @@
   the passive, the numbers shown Riot's own). Read in the page only: counts, true or false,
   px, numbers and the page's own fixed words; no name but champions' and abilities'.
 */
+
+import { FEW_LINE, NONE_LINE, SOURCE_LINE } from "./builds-facts.mjs";
 
 /** What the page shows, read in the page at its current size (Playwright's evaluate: self-contained). */
 export function readChampionLookup() {
@@ -131,30 +132,25 @@ export function readChampionLookup() {
     });
   }
 
-  /** The builds section of a column: its state, its queue, its source line, the honest line, and each part's row. */
+  /** The builds section of a column: its state, its category and the ones offered, its source line, its one line where it shows nothing, and each part. */
   function readBuilds(column) {
     const view = column?.querySelector('[data-testid="lookup-builds-view"]') ?? null;
-    const queue = view?.querySelector('[data-testid="lookup-build-queue"]') ?? null;
+    const choice = view?.querySelector('[data-testid="lookup-build-category"]') ?? null;
     return {
       buildsStatus: view?.getAttribute("data-status") ?? null,
-      // The queue the section counts (its key), the name its choice shows (the popover's label, or the phone's own select), and whether the address names one.
-      buildsQueue: view?.getAttribute("data-queue") ?? null,
-      buildsSource: view?.getAttribute("data-source") ?? null,
-      buildsQueueShown: queue ? (queue instanceof HTMLSelectElement ? text(queue.selectedOptions[0]) : text(queue.querySelector("[data-select-label]"))) : "",
-      buildsAddressQueue: new URLSearchParams(location.search).has("queue"),
-      // Whether the queue choice offers the Master+ source (the phone's own select's options, or the popover's names, all drawn to size it).
-      buildsMasterOffered: queue ? (queue instanceof HTMLSelectElement ? [...queue.options].some((o) => o.value === "master") : /all regions/.test(queue.textContent ?? "")) : false,
+      buildsCategory: view?.getAttribute("data-category") ?? null,
+      // The categories offered, in order ("rift,arena,mayhem"), and whether the address names one.
+      buildsCategories: [...(choice?.querySelectorAll("[role=radio]") ?? [])].map((b) => b.getAttribute("data-value")).join(","),
+      buildsAddressBuild: new URLSearchParams(location.search).has("build"),
       buildsLine: view?.querySelector('[data-testid="lookup-build-source"]')?.getAttribute("data-line") ?? "",
-      buildsFew: text(view?.querySelector('[data-testid="lookup-build-few"]')),
+      buildsState: text(view?.querySelector('[data-testid="lookup-build-state"] span')),
+      // The retired team builds' words anywhere in the section (its tips' words included).
+      buildsTeamWords: /in the team's matches|team's (?:stored )?(?:matches|games)|\bteammates?\b|Master\+|Ranked Solo\/Duo|Ranked Flex|Normal Draft|Highest win rate/i.test(view?.textContent ?? ""),
       buildsParts: [...(view?.querySelectorAll('[data-testid="lookup-build-part"]') ?? [])].map((r) => ({
         part: r.getAttribute("data-part") ?? "",
-        state: r.getAttribute("data-state") ?? "",
-        win: text(r.querySelector('[data-testid="lookup-build-win"]')),
-        pick: text(r.querySelector('[data-testid="lookup-build-pick"]')),
+        status: r.getAttribute("data-status") ?? "",
+        options: r.querySelectorAll('[data-testid="lookup-build-option"]').length,
         pictures: r.querySelectorAll('[data-testid="lookup-build-choice"] img, [data-testid="lookup-build-choice"] [role=img]').length,
-        // The rune page's trees drawn (the primary's before its keystone, the secondary's before its runes).
-        trees: r.querySelectorAll('[data-testid="lookup-build-tree"] img, [data-testid="lookup-build-tree"] [role=img]').length,
-        text: text(r.querySelector('[role="cell"]')),
       })),
     };
   }
@@ -171,13 +167,6 @@ export function readChampionWindow() {
   const paged = region ? { per: Number(region.getAttribute("data-per")), pages: Number(region.getAttribute("data-pages")), page: Number(region.getAttribute("data-page")) } : null;
   return { open: !!win, shown: region ? Number(region.getAttribute("data-total")) : grid.length, drawn: grid.length, paged, counted, first: grid[0]?.getAttribute("data-champion") ?? null, found: win?.querySelector('[data-testid="lookup-picker-count"]')?.textContent?.trim() ?? "" };
 }
-
-/** The builds' queues as the page names them (src/domain/champion-builds-words.ts QUEUE_LABELS; its unit test holds them equal). */
-export const QUEUE_NAMES = { solo: "Ranked Solo/Duo", flex: "Ranked Flex", draft: "Normal Draft", clash: "Clash" };
-/** The builds' source line (D5: no queue in it, the queue choice beside it): the games, the team's matches, the patch window, all ranks. */
-export const BUILDS_LINE = /^From \d[\d,]* games? in the team's matches · (?:patch (\d+\.\d+)|patches \d+\.\d+–(\d+\.\d+)|patch \d+\.\d+, none yet on (\d+\.\d+)) · all ranks$/;
-/** The builds' honest line in a queue with too few games. */
-export const FEW_LINE = /^Not enough (?:Ranked Solo\/Duo|Ranked Flex|Normal Draft|Clash) games on patch \d+\.\d+ in the team's matches yet$/;
 
 /** Riot's general rule, as the page writes it: base × 100 / (100 + haste), to two decimals. */
 export const hasted = (base, haste) => Math.round(((base * 100) / (100 + haste)) * 100) / 100;
@@ -234,7 +223,7 @@ export function rangeProblems(ranges) {
  * (`legacy`), and /api/health's patch (`healthPatch`, Data Dragon's numbering; undefined: not
  * compared). Each fact: its name, PASS, FAIL or WARN, and what was found.
  */
-export function championLookupVerdicts({ kind, champion, at, wide, hastedRead, all, search, dual, swapped, removed, stopped, legacy, healthPatch, healthHighElo }) {
+export function championLookupVerdicts({ kind, champion, at, wide, hastedRead, all, search, dual, swapped, removed, stopped, legacy, healthPatch, healthGlobalBuilds }) {
   const out = [];
   const fact = (name, ok, detail) => out.push({ name: `${kind}: ${name}`, status: ok ? "PASS" : "FAIL", detail });
   const warn = (name, detail) => out.push({ name: `${kind}: ${name}`, status: "WARN", detail });
@@ -299,30 +288,23 @@ export function championLookupVerdicts({ kind, champion, at, wide, hastedRead, a
   if (removed !== undefined) {
     fact("✕ on the first column leaves the second champion alone, as the first, its haste with it", removed.panels === 1 && removed.champion === champion && /^\/lookup\?champion=[^&]+&haste=20$/.test(removed.url), { panels: removed.panels, champion: removed.champion, url: removed.url });
   }
-  // Builds and runes, counted in the team's stored matches (docs/CHAMPION_INTEL.md, "Builds and runes"):
-  // the check signs in as a member with the default access, which may see teammates' statistics.
+  // Builds and runes, from the global sample of public matches (docs/CHAMPION_INTEL.md, "Builds and runes";
+  // docs/GLOBAL_BUILDS.md): for every signed-in account, held to /api/health's globalBuilds.collection.
   const game = publicPatch(healthPatch ?? null) ?? /patch (\d+\.\d+)/.exec(at.source)?.[1] ?? null;
-  fact("the builds and runes are shown to a member who may see teammates' statistics: the builds, or the line that the patch has too few games yet", at.buildsStatus === "shown" || at.buildsStatus === "few", { status: at.buildsStatus });
-  if (at.buildsStatus === "shown" || at.buildsStatus === "few") {
-    // D5 (26 Nov 2026): Ranked Solo/Duo by default, one queue named, never several.
-    fact("the builds open on Ranked Solo/Duo, and the address names no queue", at.buildsQueue === "solo" && at.buildsQueueShown === QUEUE_NAMES.solo && !at.buildsAddressQueue, { queue: at.buildsQueue, shown: at.buildsQueueShown, inAddress: at.buildsAddressQueue });
-    fact("the builds name one queue's games, never several: the queue choice shows one of the four queues, the one the section counts", Object.hasOwn(QUEUE_NAMES, at.buildsQueue ?? "") && QUEUE_NAMES[at.buildsQueue] === at.buildsQueueShown && at.buildsSource === "team", { queue: at.buildsQueue, shown: at.buildsQueueShown, source: at.buildsSource });
-    // D2: the Master+ source only while /api/health says its collection is on (prepared and switched off until the owner's steps).
-    if (healthHighElo === "off" || healthHighElo === "on") fact(`/api/health says the Master+ builds' collection is ${healthHighElo}, and the builds ${healthHighElo === "on" ? "offer" : "offer no"} Master+ source`, at.buildsMasterOffered === (healthHighElo === "on"), { collection: healthHighElo, offered: at.buildsMasterOffered });
-    else if (healthHighElo === null) warn("/api/health does not say whether the Master+ builds' collection is on (a deployment from before it said so)", { collection: healthHighElo ?? null });
-  }
-  if (at.buildsStatus === "shown") {
-    // The current patch; with the previous one added, the range; with none yet on the current one, the previous patch alone, said as that.
-    const m = BUILDS_LINE.exec(at.buildsLine);
-    const newest = m?.[1] ?? m?.[2] ?? m?.[3] ?? null;
-    fact("the builds' source line says the games, the team's matches, the current patch (the previous one added, or counted alone while the current has none, only where it says so) and all ranks", !!m && (game === null || newest === game), { line: at.buildsLine, game });
-    const ok = (r) => (r.state === "shown" ? (r.part === "full" || (/^\d{1,3}%$/.test(r.win) && /^\d{1,3}%$/.test(r.pick))) && (r.part === "skills" || r.pictures > 0) : r.text.length > 0);
-    const parts = at.buildsParts.map((r) => r.part);
-    fact("each part of the builds shows its choice as icons with its win rate and pick rate, or says why there is none", at.buildsParts.length >= 7 && at.buildsParts.every(ok) && ["runes", "shards", "spells", "skills", "start", "boots", "core"].every((p) => parts.includes(p)), { parts: at.buildsParts.map((r) => `${r.part}:${r.state}`) });
-    const runes = at.buildsParts.find((r) => r.part === "runes");
-    if (runes?.state === "shown") fact("the runes draw both trees: the primary's before its keystone, the secondary's before its runes", runes.trees === 2, { trees: runes.trees });
-  } else if (at.buildsStatus === "few") {
-    fact("the builds' honest line names the queue and the current patch: no build made up from too few games", FEW_LINE.test(at.buildsFew) && at.buildsFew.includes(`Not enough ${QUEUE_NAMES[at.buildsQueue] ?? "?"} games`) && (game === null || at.buildsFew.includes(`patch ${game} `)) && at.buildsParts.length === 0, { line: at.buildsFew, game });
+  fact("the builds and runes are shown to every signed-in account: the builds, or one line saying why there are none", ["shown", "few", "none"].includes(at.buildsStatus ?? ""), { status: at.buildsStatus });
+  if (at.buildsStatus !== null) {
+    fact("the builds offer Summoner's Rift, Arena and ARAM Mayhem, opening on Summoner's Rift with no build= in the address", at.buildsCategories === "rift,arena,mayhem" && at.buildsCategory === "rift" && !at.buildsAddressBuild, { categories: at.buildsCategories, category: at.buildsCategory, inAddress: at.buildsAddressBuild });
+    fact("no word of the team's games, of Master+ or of the team's queues in the builds", !at.buildsTeamWords && !(dual?.buildsTeamWords ?? false), { at: at.buildsTeamWords, dual: dual?.buildsTeamWords ?? null });
+    if (healthGlobalBuilds === "off") fact(`/api/health says the global builds' collection is off, and ${champion}'s builds say they are not collected yet, in one line`, at.buildsStatus === "none" && NONE_LINE.test(at.buildsState) && at.buildsParts.length === 0, { status: at.buildsStatus, line: at.buildsState });
+    else if (healthGlobalBuilds === "on" || healthGlobalBuilds === "demo") {
+      if (at.buildsStatus === "shown") {
+        const m = SOURCE_LINE.exec(at.buildsLine);
+        fact("the builds' source line says a global sample, its games, all regions and ranks and the current patch (or the previous one, said so)", !!m && (game === null || m[1] === game || m[2] === game), { line: at.buildsLine, game });
+        const parts = at.buildsParts.map((r) => r.part);
+        const ok = (r) => (r.status === "shown" ? r.options >= 1 && r.options <= 3 && (r.part === "skills" || r.part === "boots" || r.pictures > 0) : r.options === 0);
+        fact("each part of the builds shows up to three choices as icons, or says why there are none", ["page", "spells", "skills", "start", "boots", "core", "build", "item4", "item5", "item6"].every((p) => parts.includes(p)) && at.buildsParts.every(ok), { parts: at.buildsParts.map((r) => `${r.part}:${r.status}:${r.options}`) });
+      } else fact("the builds' one line says why there are none: not collected yet, or not enough games yet with the count", (at.buildsStatus === "none" ? NONE_LINE : FEW_LINE).test(at.buildsState) && at.buildsParts.length === 0, { status: at.buildsStatus, line: at.buildsState });
+    } else if (healthGlobalBuilds === null) warn("/api/health does not say whether the global builds' collection is on (a deployment from before it said so)", { collection: null });
   }
   fact("the builds name no player: no Riot ID or account id in them, one champion or two", !at.buildsIdentity && !(dual?.buildsIdentity ?? false), { at: at.buildsIdentity, dual: dual?.buildsIdentity ?? null });
   if (dual !== undefined && dual.buildsLevel !== null) fact("Compare: each champion's builds on one row after R, level in both columns", dual.buildsLevel === true, { level: dual.buildsLevel });
