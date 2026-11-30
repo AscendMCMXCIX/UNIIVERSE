@@ -336,9 +336,10 @@ function PickerBody({ champions, selected, recent, inputRef, onPick, paged = fal
       <p className={typed ? "text-sm text-fg-muted" : "sr-only"} aria-live="polite" data-testid="lookup-picker-count">
         {typed ? (results.length ? `${results.length} ${results.length === 1 ? "champion" : "champions"} found` : `No champion matches “${query.trim()}”.`) : ""}
       </p>
-      {/* In the workspace a column of the grid's pages, as tall as they are (AfterOpen's own wrapper made one too): no zero-basis
-          flex child in a window sized to its content (Safari 26 draws them empty: detail-modal.tsx, BODY_SCROLLS). */}
-      <div className={paged ? "flex flex-col [&>div]:flex [&>div]:flex-col" : "contents"}>
+      {/* In the workspace a column of the grid's pages, as tall as they are: no zero-basis flex child in a window sized to its
+          content (Safari 26 draws them empty: detail-modal.tsx, BODY_SCROLLS), and the skeleton keeps its own grid (a flex
+          column over it stacked its 18 tiles 1.8k px tall, which the window, growing only while open, then kept). */}
+      <div className={paged ? "flex flex-col" : "contents"}>
       <AfterOpen fallback={<GridSkeleton />}>
         {typed ? (
           <section aria-label="Search results" className={paged ? "flex flex-col" : "space-y-2"}>
