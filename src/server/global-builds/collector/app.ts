@@ -20,7 +20,7 @@ const stateSchema = z.object({
   cursors: z.record(z.string().max(8), instant),
   population: z.array(z.object({ platform: z.string().max(8), tier: z.string().max(12), division: z.string().max(3), players: z.number().int().min(0), pages: z.number().int().min(0), readAt: instant })).max(1_000),
   names: z.number().int().min(0),
-  storage: z.object({ bytes: z.number().min(0), maxBytes: z.number().min(0) }),
+  storage: z.object({ bytes: z.number().min(0), maxBytes: z.number().min(0), diskBytes: z.number().min(0) }),
   exclude: z.array(z.string().regex(EXCLUDE_TOKEN)).max(10_000),
   keyToken: z.string().regex(EXCLUDE_TOKEN).nullable(),
 });

@@ -1,7 +1,7 @@
 import { sql } from "drizzle-orm";
 import type { Db } from "@/server/db/types";
 import type { GlobalBuildTotals } from "@/domain/global-builds";
-import { globalBuildsBytes, globalBuildsTotals, GLOBAL_BUILDS_MAX_BYTES } from "./store";
+import { globalBuildsBytes, globalBuildsDiskBytes, globalBuildsTotals, GLOBAL_BUILDS_MAX_BYTES } from "./store";
 import { globalBuildsCollection, ingestionGate } from "./switch";
 
 /*
@@ -23,8 +23,10 @@ export interface GlobalBuildsState {
   off: Array<"not-registered" | "demo">;
   /** Stored rows (champion, role, category and patch). */
   rows: number;
+  /** The live data the cap counts, the cap, and the files' size with free and dead space. */
   bytes: number;
   maxBytes: number;
+  diskBytes: number;
   /** Each category's sample per patch, newest first. */
   samples: GlobalBuildTotals[];
   /** Platforms with a cursor, the latest window end among them (ISO), and when the last window was counted (ISO), or null. */
@@ -35,12 +37,13 @@ const rowsOf = <T,>(result: unknown): T[] => ((result as { rows?: T[] }).rows ??
 
 export async function globalBuildsState(db: Db, env: NodeJS.ProcessEnv = process.env): Promise<GlobalBuildsState> {
   const gate = ingestionGate(env);
-  const [[count], bytes, samples, [cursor]] = await Promise.all([
+  const [[count], bytes, diskBytes, samples, [cursor]] = await Promise.all([
     db.execute(sql`SELECT count(*)::int AS rows FROM global_builds`).then((r) => rowsOf<{ rows: number }>(r)),
     globalBuildsBytes(db),
+    globalBuildsDiskBytes(db),
     globalBuildsTotals(db),
     db.execute(sql`SELECT count(*)::int AS platforms, max(window_end) AS latest, max(updated_at) AS ingested FROM global_build_cursors`).then((r) => rowsOf<{ platforms: number; latest: Date | string | null; ingested: Date | string | null }>(r)),
   ]);
   const iso = (d: Date | string | null | undefined) => (d ? new Date(d).toISOString() : null);
-  return { collection: globalBuildsCollection(env), off: gate.off, rows: Number(count?.rows ?? 0), bytes, maxBytes: GLOBAL_BUILDS_MAX_BYTES, samples, cursors: { platforms: Number(cursor?.platforms ?? 0), latest: iso(cursor?.latest), lastIngestAt: iso(cursor?.ingested) } };
+  return { collection: globalBuildsCollection(env), off: gate.off, rows: Number(count?.rows ?? 0), bytes, maxBytes: GLOBAL_BUILDS_MAX_BYTES, diskBytes, samples, cursors: { platforms: Number(cursor?.platforms ?? 0), latest: iso(cursor?.latest), lastIngestAt: iso(cursor?.ingested) } };
 }

@@ -140,6 +140,15 @@ export const MULTI_KINDS: readonly GlobalKind[] = ["augment", "aitem"];
 export const KIND_TOTAL = "";
 /** Each kind keeps its values with the largest w, re-trimmed at every merge (the total entry besides). */
 export const MAX_VALUES_PER_KIND = 40;
+/**
+ * …and at each merge also the window's own FRESH_VALUES_PER_KIND heaviest values (by the window's
+ * weight), so a value that becomes common mid-patch (a hotfix, a build found late, one region's
+ * choice) is stored from the window it is common in and counted from then on, instead of competing
+ * with one window's weight against the 40th value's whole patch (mergeRows). A stored kind holds at
+ * most STORED_VALUES_PER_KIND values.
+ */
+export const FRESH_VALUES_PER_KIND = 10;
+export const STORED_VALUES_PER_KIND = MAX_VALUES_PER_KIND + FRESH_VALUES_PER_KIND;
 /** No value is this long or longer (the longest, a rune page with shards, is 54 characters). */
 export const MAX_VALUE_LENGTH = 60;
 
@@ -362,9 +371,9 @@ const TOTALS_FIELDS = new Set(["patch", "category", "n", "w", "platforms", "tier
  * The first problem with a row, in words that never repeat a value (so a refusal cannot echo
  * anything it was sent); null for a row that may be stored. A field the row does not have (a
  * player's or a match's identifier among them) is refused, not ignored. `maxValues`: each kind's most values
- * (MAX_VALUES_PER_KIND for a stored row; the ingestion route may allow an untrimmed delta more).
+ * (STORED_VALUES_PER_KIND for a stored row; the ingestion route may allow an untrimmed delta more).
  */
-export function rowProblem(row: unknown, maxValues = MAX_VALUES_PER_KIND): string | null {
+export function rowProblem(row: unknown, maxValues = STORED_VALUES_PER_KIND): string | null {
   if (!row || typeof row !== "object" || Array.isArray(row)) return "not a row";
   const r = row as Record<string, unknown>;
   if (Object.keys(r).some((k) => !ROW_FIELDS.has(k))) return "unknown field";
@@ -491,8 +500,14 @@ export function trimKinds(kinds: GlobalKinds, max = MAX_VALUES_PER_KIND): Global
   return out;
 }
 
-/** Two rows of the same key added (counts, tl and every kind's values), then trimmed (trimKinds). */
-export function mergeRows(a: GlobalBuildRow, b: GlobalBuildRow, max = MAX_VALUES_PER_KIND): GlobalBuildRow {
+/**
+ * A stored row `a` and a window's row `b` of the same key added (counts, tl and every kind's values),
+ * each kind then trimmed to its total, its `max` heaviest values, and `b`'s own `fresh` heaviest
+ * values (by b's weight: FRESH_VALUES_PER_KIND), ordered as trimKinds orders them. The ingestion
+ * route does the same in SQL (server/global-builds/ingest.ts), so the two must stay in step
+ * (tests/db/global-builds-ingest.test.ts compares them).
+ */
+export function mergeRows(a: GlobalBuildRow, b: GlobalBuildRow, max = MAX_VALUES_PER_KIND, fresh = FRESH_VALUES_PER_KIND): GlobalBuildRow {
   if (rowKey(a) !== rowKey(b)) throw new Error("mergeRows: different rows");
   const kinds: GlobalKinds = {};
   for (const kind of GLOBAL_KINDS) {
@@ -501,9 +516,15 @@ export function mergeRows(a: GlobalBuildRow, b: GlobalBuildRow, max = MAX_VALUES
       const was = merged.get(e[0]);
       merged.set(e[0], was ? [e[0], was[1] + e[1], was[2] + e[2], was[3] + e[3], was[4] + e[4]] : [...e]);
     }
-    if (merged.size) kinds[kind] = [...merged.values()];
+    if (!merged.size) continue;
+    const all = [...merged.values()];
+    const total = all.find((e) => e[0] === KIND_TOTAL);
+    const values = all.filter((e) => e[0] !== KIND_TOTAL).sort(byWeight);
+    const keep = new Set(values.slice(0, max).map((e) => e[0]));
+    for (const e of (b.kinds[kind] ?? []).filter((x) => x[0] !== KIND_TOTAL).sort(byWeight).slice(0, fresh)) keep.add(e[0]);
+    kinds[kind] = [...(total ? [total] : []), ...values.filter((e) => keep.has(e[0]))];
   }
-  return { ...a, n: a.n + b.n, w: a.w + b.w, w2: a.w2 + b.w2, ww: a.ww + b.ww, tl: a.tl + b.tl, kinds: trimKinds(kinds, max) };
+  return { ...a, n: a.n + b.n, w: a.w + b.w, w2: a.w2 + b.w2, ww: a.ww + b.ww, tl: a.tl + b.tl, kinds };
 }
 
 /* ---------------------------------------------------------------------------------------------

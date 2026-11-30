@@ -4,8 +4,9 @@ import type { GlobalBuildTotals } from "@/domain/global-builds";
 
 /*
   Admin's view of Champion Intel's global builds' collection (docs/GLOBAL_BUILDS.md, "Visible
-  state"): on or off with each reason the app can see, the last ingest, the games counted per
-  category and patch, and the storage used against the cap. Counts only. Read-only: the collection
+  state"): on or off with each reason the app can see, the last ingest (marked stale when the
+  collection is on and no window was counted for STALE_HOURS), the games counted per category and
+  patch, and the live data against the cap with the files' size beside it. Counts only. Read-only: the collection
   is switched on by the owner's steps (the enabling pull request and the repository's variable),
   never here; the runner's own switches (the variable, the Riot key secret) are the collector's to
   report in its run.
@@ -17,6 +18,7 @@ export interface GlobalBuildsStateView {
   rows: number;
   bytes: number;
   maxBytes: number;
+  diskBytes: number;
   samples: GlobalBuildTotals[];
   cursors: { platforms: number; latest: string | null; lastIngestAt: string | null };
 }
@@ -28,18 +30,21 @@ const OFF_WORDS: Record<GlobalBuildsStateView["off"][number], string> = {
 const CATEGORY_WORDS: Record<GlobalBuildTotals["category"], string> = { rift: "Summoner's Rift", arena: "Arena" };
 
 const mb = (bytes: number) => `${formatNumber(bytes / (1024 * 1024), 1)} MB`;
+/** The collection runs once a day: with it on, no window counted for this long is a run that failed or did not run. */
+export const STALE_HOURS = 36;
 
 /** The lines the card shows, in order (pure, for its test). */
-export function globalBuildsLines(s: GlobalBuildsStateView): string[] {
+export function globalBuildsLines(s: GlobalBuildsStateView, now = Date.now()): string[] {
   const lines: string[] = s.collection === "off" ? s.off.map((o) => OFF_WORDS[o]) : [];
-  lines.push(s.cursors.lastIngestAt ? `Last ingest: ${formatDateTime(s.cursors.lastIngestAt)}, ${formatCount(s.cursors.platforms)} platforms` : "Last ingest: none");
+  const stale = s.collection === "on" && (!s.cursors.lastIngestAt || now - Date.parse(s.cursors.lastIngestAt) > STALE_HOURS * 3_600_000);
+  lines.push(`${s.cursors.lastIngestAt ? `Last ingest: ${formatDateTime(s.cursors.lastIngestAt)}, ${formatCount(s.cursors.platforms)} platforms` : "Last ingest: none"}${stale ? ` (stale: no window counted for ${STALE_HOURS} hours; see the Global builds workflow's runs)` : ""}`);
   const patches = [...new Set(s.samples.map((t) => t.patch))];
   for (const patch of patches) {
     const of = s.samples.filter((t) => t.patch === patch);
     lines.push(`Patch ${publicPatchName(patch)}: ${of.map((t) => `${CATEGORY_WORDS[t.category]} ${formatCount(t.n)} games`).join(", ")}`);
   }
   if (!patches.length) lines.push("Games counted: none");
-  lines.push(`Stored: ${formatCount(s.rows)} rows (${mb(s.bytes)} of ${mb(s.maxBytes)})${s.bytes > s.maxBytes ? ": over the cap, nothing more is written" : ""}`);
+  lines.push(`Stored: ${formatCount(s.rows)} rows (${mb(s.bytes)} of ${mb(s.maxBytes)}, ${mb(s.diskBytes)} on disk)${s.bytes >= s.maxBytes ? ": over the cap, nothing more is written until the retention deletes a patch" : ""}`);
   return lines;
 }
 

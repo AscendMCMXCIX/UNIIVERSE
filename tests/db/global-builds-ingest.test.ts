@@ -10,7 +10,8 @@ import { syncStaticData } from "@/server/riot/static/sync";
 import { invalidateChampionCaches } from "@/server/repositories/champions";
 import { invalidateCache } from "@/server/observability/cache";
 import { patchSortKey } from "@/domain/patch";
-import { countObservations, rowProblem, type GlobalBuildRow, type GlobalObservation } from "@/domain/global-builds";
+import { countObservations, mergeRows, rowProblem, trimKinds, type GlobalBuildRow, type GlobalObservation } from "@/domain/global-builds";
+import { processEgress } from "@/server/db/egress";
 import { createPlayer, getOrCreateTeam } from "@/server/repositories/team";
 
 /*
@@ -41,7 +42,7 @@ import { GET, POST } from "@/app/api/global-builds/route";
 import { collectorState, ingestWindow } from "@/server/global-builds/ingest";
 import { windowSchema } from "@/server/global-builds/ingest-schema";
 import { excludeToken, riotKeyToken } from "@/server/global-builds/exclude";
-import { pruneGlobalBuilds, readChampionGlobalBuilds } from "@/server/global-builds/store";
+import { globalBuildsBytes, globalBuildsDiskBytes, pruneGlobalBuilds, putGlobalBuilds, readChampionGlobalBuilds } from "@/server/global-builds/store";
 
 const rowsOf = <T,>(r: unknown): T[] => ((r as { rows?: T[] }).rows ?? (r as T[])) as T[];
 const SECRET = "global-builds-ingest-test-secret";
@@ -162,6 +163,109 @@ describe("the global builds' ingestion", () => {
     expect(row!.kinds.start!.length).toBe(41);
     expect(row!.kinds.start![0]).toEqual(["", 120, many[0]!.kinds.start![0]![2], many[0]!.kinds.start![0]![3], many[0]!.kinds.start![0]![4]]);
     expect(rowProblem(row)).toBeNull();
+  });
+
+  /** A seeded generator (mulberry32), so the rows are the same on every run. */
+  const rng = (seed: number) => () => {
+    seed = (seed + 0x6d2b79f5) >>> 0;
+    let t = seed;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  /** A window's rows: `champions` × five roles, `seats` each, every kind with many values and fractional weights (as the collector's). */
+  function busyRows(random: () => number, patch: string, champions: number[], seats: number, spread = 60): GlobalBuildRow[] {
+    const roles = ["TOP", "JUNGLE", "MIDDLE", "BOTTOM", "UTILITY"] as const;
+    const id = (base: number) => `${base + Math.floor(random() ** 2 * spread)}`;
+    const obs: GlobalObservation[] = [];
+    for (const champion of champions)
+      for (const role of roles)
+        for (let i = 0; i < seats; i += 1) {
+          const items = [id(3000), id(3100), id(3200), id(3300), id(3400), id(3500)];
+          if (new Set(items).size < 6) continue;
+          obs.push({ category: "rift", champion, role, win: random() < 0.5, weight: 50 + random() * 4_000, timeline: true, values: { page: PAGE, spells: "4,14", start: id(1000), core: items.slice(0, 3).join(">"), build: items.slice(0, 5).join(">"), item4: items[3]!, item5: items[4]!, item6: items[5]!, boots: random() < 0.1 ? "none" : "3006" } });
+        }
+    return countObservations(obs, patch);
+  }
+
+  // Added 30 Nov 2026 (review integrity-ingest-egress, ops-1): the merge read every stored row of the window's champions back into the app, about the whole patch per window.
+  it("merges inside the database: a window over a full patch sends back a few kilobytes, not the stored rows", async () => {
+    const random = rng(11);
+    const champions = Array.from({ length: 40 }, (_, i) => 1 + i);
+    // A patch's rows at their bound (40 values a kind), stored.
+    await putGlobalBuilds(db, { rows: busyRows(random, "16.23", champions, 120).map((r) => ({ ...r, kinds: trimKinds(r.kinds) })) });
+    const storedText = rowsOf<{ bytes: number | string }>(await db.execute(sql`SELECT sum(length(kinds::text)) AS bytes FROM global_builds`))[0]!.bytes;
+    expect(Number(storedText)).toBeGreaterThan(1_500_000);
+    const delta = busyRows(random, "16.23", champions, 6);
+    const before = processEgress().bytes;
+    expect(await ingestWindow(db, parsed(windowBody({ rows: delta })), ON)).toMatchObject({ ok: true, outcome: "counted", rows: delta.length });
+    const sent = processEgress().bytes - before;
+    expect(sent).toBeLessThan(20_000);
+  });
+
+  // Added 30 Nov 2026 (review integrity-ingest-egress, integrity-trim-lockout): the database's merge is domain/global-builds mergeRows, window after window.
+  it("merges as mergeRows does: the same counts, the same values kept in the same order, the window's freshest values included", async () => {
+    const random = rng(29);
+    const champions = [222, 103];
+    let expected = new Map<string, GlobalBuildRow>();
+    for (let i = 0; i < 6; i += 1) {
+      // The spread grows: later windows bring values the first never saw.
+      const delta = busyRows(random, "16.23", champions, 40, 30 + i * 25);
+      const end = NOW - (30 - i * 2) * H;
+      const cursor = i === 0 ? null : iso(end - 2 * H);
+      expect(await ingestWindow(db, parsed(windowBody({ cursor, start: iso(end - 2 * H), end: iso(end), rows: delta })), ON)).toMatchObject({ outcome: "counted" });
+      const next = new Map(expected);
+      for (const d of delta) {
+        const key = `${d.champion}|${d.role}`;
+        const was = next.get(key);
+        next.set(key, was ? mergeRows(was, d) : { ...d, kinds: trimKinds(d.kinds) });
+      }
+      expected = next;
+    }
+    const got = [...(await stored(db, 222)), ...(await stored(db, 103))];
+    expect(got).toHaveLength(expected.size);
+    for (const row of got) {
+      const want = expected.get(`${row.champion}|${row.role}`)!;
+      expect(rowProblem(row)).toBeNull();
+      expect(row.n).toBe(want.n);
+      expect(row.tl).toBe(want.tl);
+      for (const k of ["w", "w2", "ww"] as const) expect(row[k] / want[k]).toBeCloseTo(1, 12);
+      expect(Object.keys(row.kinds).sort()).toEqual(Object.keys(want.kinds).sort());
+      for (const [kind, entries] of Object.entries(want.kinds)) {
+        const mine = row.kinds[kind as keyof typeof row.kinds]!;
+        expect(mine.map((e) => e[0]), kind).toEqual(entries!.map((e) => e[0]));
+        for (const [j, e] of entries!.entries()) {
+          expect(mine[j]![1]).toBe(e[1]);
+          for (const c of [2, 3, 4] as const) expect(Math.abs(mine[j]![c] - e[c])).toBeLessThanOrEqual(1e-9 * Math.max(1, Math.abs(e[c])));
+        }
+      }
+    }
+    // Some kind holds more than its 40 heaviest: a window's freshest values stayed.
+    expect(got.some((r) => Object.values(r.kinds).some((e) => e!.length > 41))).toBe(true);
+  });
+
+  // Added 30 Nov 2026 (review integrity-cap-latch, ops-5): the cap counted the files' size, which the retention's deletions and autovacuum never shrink, so once over it every write was refused for good.
+  it("counts live data against the cap: after rewrites and the retention's deletion of a patch, the next window is counted", async () => {
+    const random = rng(5);
+    const champions = Array.from({ length: 12 }, (_, i) => 300 + i);
+    await putGlobalBuilds(db, { rows: [...busyRows(random, "16.22", champions, 60), ...busyRows(random, "16.23", champions, 60)].map((r) => ({ ...r, kinds: trimKinds(r.kinds) })) });
+    const full = await globalBuildsBytes(db);
+    const cap = Math.round(full * 1.25);
+    // Several windows rewrite the current patch's rows (each merge leaves the old versions behind until a vacuum).
+    for (let i = 0; i < 4; i += 1) {
+      const end = NOW - (20 - i * 2) * H;
+      expect(await ingestWindow(db, parsed(windowBody({ cursor: i === 0 ? null : iso(end - 2 * H), start: iso(end - 2 * H), end: iso(end), rows: busyRows(random, "16.23", champions, 4) })), { ...ON, maxBytes: cap })).toMatchObject({ outcome: "counted" });
+    }
+    expect(await globalBuildsDiskBytes(db)).toBeGreaterThan(cap);
+    // A new patch: 16.22 is no longer kept, and its deletion makes room at once.
+    await makeCurrent(db, "16.24", "16.23");
+    try {
+      const end = NOW - 4 * H;
+      expect(await ingestWindow(db, parsed(windowBody({ cursor: iso(NOW - 14 * H), start: iso(NOW - 14 * H), end: iso(end), rows: busyRows(random, "16.24", champions, 4), totals: [{ patch: "16.24", category: "rift", n: 1, w: 2, tiers: ["GOLD"] }] })), { ...ON, maxBytes: cap })).toMatchObject({ outcome: "counted" });
+      expect(await globalBuildsBytes(db)).toBeLessThan(cap);
+    } finally {
+      await makeCurrent(db, "16.23", "16.22");
+    }
   });
 
   it("deletes older patches before every write, drops their counts, and keeps a patch newer than the current one", async () => {

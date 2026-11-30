@@ -12,8 +12,10 @@ import { getCurrentPatch, listPatchesDesc } from "@/server/repositories/champion
   route's (ingest.ts).
 */
 
-/** The most these tables may take on disk, bloat included (the design's cap); over it the ingestion route writes nothing. */
+/** The most live data these tables may hold (the design's cap; globalBuildsBytes); over it the ingestion route writes nothing. */
 export const GLOBAL_BUILDS_MAX_BYTES = 60 * 1024 * 1024;
+/** What globalBuildsBytes counts for a global_builds row besides its kinds: its other columns, the tuple's header and its primary key's index entry (about 100 bytes, rounded up). */
+export const ROW_OVERHEAD_BYTES = 128;
 /** Every table of the feature: the cap counts them all. */
 export const GLOBAL_BUILD_TABLES = ["global_builds", "global_build_totals", "global_build_cursors", "global_build_population", "global_build_names"] as const;
 
@@ -66,8 +68,28 @@ export async function readChampionGlobalBuilds(db: Db, input: { champion: number
   };
 }
 
-/** The tables' size on disk with their indexes and TOAST (bytes): what the cap counts. */
+/**
+ * The tables' live data (bytes): what the cap counts. Each global_builds row's kinds as stored
+ * (compressed or in TOAST: pg_column_size reads the size from the value's header and fetches
+ * nothing) and ROW_OVERHEAD_BYTES for the rest of it, and the four small tables' rows. Unlike the
+ * files' size (globalBuildsDiskBytes), it falls as soon as the retention deletes a patch: the dead
+ * versions every merge leaves until autovacuum reuses their space never lock the writes out.
+ * One number back: no row leaves the database.
+ */
 export async function globalBuildsBytes(db: Db): Promise<number> {
+  const [row] = rowsOf<{ bytes: number | string }>(
+    await db.execute(sql`
+      SELECT (SELECT coalesce(sum(pg_column_size(g.kinds)), 0) + count(*) * ${ROW_OVERHEAD_BYTES}::integer FROM global_builds g)
+           + (SELECT coalesce(sum(pg_column_size(t.*)), 0) FROM global_build_totals t)
+           + (SELECT coalesce(sum(pg_column_size(c.*)), 0) FROM global_build_cursors c)
+           + (SELECT coalesce(sum(pg_column_size(p.*)), 0) FROM global_build_population p)
+           + (SELECT coalesce(sum(pg_column_size(n.*)), 0) FROM global_build_names n) AS bytes`),
+  );
+  return Number(row?.bytes ?? 0);
+}
+
+/** The tables' size on disk with their indexes and TOAST, free and dead space included (bytes): Admin's and the state's information, never the cap. */
+export async function globalBuildsDiskBytes(db: Db): Promise<number> {
   const [row] = rowsOf<{ bytes: number | string }>(
     await db.execute(sql`SELECT ${sql.raw(GLOBAL_BUILD_TABLES.map((t) => `pg_total_relation_size('${t}')`).join(" + "))} AS bytes`),
   );

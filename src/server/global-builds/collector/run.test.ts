@@ -136,7 +136,7 @@ function state(over: Partial<CollectorState> = {}): CollectorState {
     cursors: {},
     population: [...strata("euw1", { "GOLD II": 450, "EMERALD I": 120 }), ...strata("kr", { "GOLD II": 300 }), ...strata("na1", { "DIAMOND I": 90 }), ...strata("oc1", { "SILVER IV": 40 }), ...GLOBAL_PLATFORMS.filter((p) => !["euw1", "kr", "na1", "oc1"].includes(p)).flatMap((p) => strata(p, {}))],
     names: 0,
-    storage: { bytes: 1_000, maxBytes: 60 * 1024 * 1024 },
+    storage: { bytes: 1_000, maxBytes: 60 * 1024 * 1024, diskBytes: 8_192 },
     exclude: [excludeToken(SECRET, MEMBER)],
     keyToken: riotKeyToken(SECRET, ENV.RIOT_API_KEY),
     ...over,
@@ -353,7 +353,7 @@ describe("the collector, switched on (the test's switch)", () => {
   // Added 30 Nov 2026 (review integrity-cap-latch): a run at the cap spent its 100 minutes for nothing.
   it("reads nothing from Riot when the app's tables are at their storage cap, and fails the run", async () => {
     const w = world();
-    const full = state({ storage: { bytes: 60 * 1024 * 1024, maxBytes: 60 * 1024 * 1024 } });
+    const full = state({ storage: { bytes: 60 * 1024 * 1024, maxBytes: 60 * 1024 * 1024, diskBytes: 70 * 1024 * 1024 } });
     expect(await main(ENV, (l) => w.logs.push(l), deps(w, {}, full))).toBe(1);
     expect(w.calls).toEqual([]);
     expect(w.posts).toEqual([]);

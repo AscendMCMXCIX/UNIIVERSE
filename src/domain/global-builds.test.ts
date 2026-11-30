@@ -14,6 +14,7 @@ import {
   globalCategoryFromParam,
   KIND_TOTAL,
   KINDS_OF,
+  FRESH_VALUES_PER_KIND,
   MAX_VALUES_PER_KIND,
   mergeRows,
   orderedValue,
@@ -30,6 +31,7 @@ import {
   SMALL_SAMPLE_GAMES,
   spellsValue,
   startValue,
+  STORED_VALUES_PER_KIND,
   totalsProblem,
   trimKinds,
   unavailableGlobalBuilds,
@@ -285,6 +287,46 @@ describe("the stored rows", () => {
     expect(() => mergeRows(a, { ...b, role: "TOP" })).toThrow();
   });
 
+  // Added 30 Nov 2026 (review integrity-trim-lockout): a value that became common after the first windows could never enter the 40 kept values, as each window it competed with one window's weight against the 40th value's whole patch.
+  it("keeps a value that becomes common mid-patch: each window's own heaviest values stay, and count from then on", () => {
+    let seed = 20261130;
+    const random = () => {
+      seed = (seed + 0x6d2b79f5) >>> 0;
+      let t = seed;
+      t = Math.imul(t ^ (t >>> 15), t | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+    // item4 over 70 items, long-tailed (Zipf): the first a fifth of the seats, the 40th about one in two hundred.
+    const zipf = Array.from({ length: 70 }, (_, i) => 1 / (i + 1));
+    const sum = zipf.reduce((a, b) => a + b, 0);
+    const pick = () => {
+      let u = random() * sum;
+      return `${3100 + zipf.findIndex((z) => (u -= z) < 0)}`;
+    };
+    const NEW = "3300";
+    const windowOf = (shifted: boolean) =>
+      countObservations(
+        Array.from({ length: 50 }, (): GlobalObservation => ({ category: "rift", champion: 222, role: "BOTTOM", win: random() < 0.5, weight: 1, timeline: true, values: { item4: shifted && random() < 0.15 ? NEW : pick() } })),
+        "16.23",
+      )[0]!;
+    let stored: GlobalBuildRow | null = null;
+    let seen = 0;
+    for (let i = 0; i < 240; i += 1) {
+      const delta = windowOf(i >= 120);
+      seen += delta.kinds.item4!.find((e) => e[0] === NEW)?.[1] ?? 0;
+      stored = stored ? mergeRows(stored, delta) : { ...delta, kinds: trimKinds(delta.kinds) };
+      expect(rowProblem(stored)).toBeNull();
+    }
+    const entries = stored!.kinds.item4!;
+    // The new item was observed on about 7.5% of the patch's seats, more than the third most common old item: it is stored, every seat of it counted.
+    expect(seen / stored!.n).toBeGreaterThan(0.07);
+    expect(entries.find((e) => e[0] === NEW)?.[1]).toBe(seen);
+    expect(entries.slice(1, 4).map((e) => e[0])).toContain(NEW);
+    // The bound: the 40 heaviest, and each window's own heaviest besides.
+    expect(entries.length).toBeLessThanOrEqual(1 + MAX_VALUES_PER_KIND + FRESH_VALUES_PER_KIND);
+  });
+
   it("trims without losing the total, and keeps ties in the value's order", () => {
     const kinds = trimKinds({ spells: [["4,14", 2, 2, 2, 1], ["3,4", 2, 2, 2, 1], [KIND_TOTAL, 9, 9, 9, 4], ["4,12", 5, 5, 5, 2]] }, 2);
     expect(kinds.spells).toEqual([
@@ -319,7 +361,8 @@ describe("the stored rows", () => {
       [{ ...good, kinds: { spells: [["", 1, 1, 1, 1], ["4,14", 2, 2, 2, 1]] } }, "spells: values above the total"],
       [{ ...good, kinds: { spells: [["4,14", 9, 9, 9, 1]] } }, "spells: more seats than the row"],
       [{ ...good, kinds: { spells: [["4,14", 1, 1]] } }, "spells: not an entry"],
-      [{ ...good, kinds: { spells: Array.from({ length: 41 }, (_, i) => [`4,${100 + i}`, 1, 1, 1, 0]) } }, "spells: too many values"],
+      // A stored kind holds its 40 heaviest values and a window's 10 freshest (changed 30 Nov 2026 from 40).
+      [{ ...good, kinds: { spells: Array.from({ length: STORED_VALUES_PER_KIND + 1 }, (_, i) => [`4,${100 + i}`, 1, 1, 1, 0]) } }, "spells: too many values"],
       [null, "not a row"],
     ];
     for (const [row, problem] of bad) {
