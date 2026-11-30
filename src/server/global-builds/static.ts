@@ -1,5 +1,5 @@
 import { itemClasses, type BuildItemInfo, type ItemClasses, type SkillRanks } from "@/domain/champion-builds";
-import { augmentRarity, PATCH_FORMAT, type AugmentRarity } from "@/domain/global-builds";
+import { AUGMENT_NAME, augmentRarity, PATCH_FORMAT, type AugmentRarity } from "@/domain/global-builds";
 import { isRiftItem } from "@/server/riot/static/assets";
 
 /*
@@ -105,9 +105,6 @@ export function augmentNames(cherryAugments: unknown): Array<{ id: number; name:
   }
   return [...out.values()].sort((a, b) => a.id - b.id);
 }
-
-/** An augment's name: letters, digits, spaces and a little punctuation, up to 60 characters (what CommunityDragon's names use; never a "#", so never a Riot ID). */
-export const AUGMENT_NAME = /^[\p{L}\p{N}][\p{L}\p{N} '’:!?,.&-]{0,59}$/u;
 
 /** What the collector reads of a patch: its item classes on both maps and the abilities' ranks; null parts where Data Dragon had nothing. */
 export interface PatchStatic {

@@ -1,13 +1,15 @@
 import { and, eq, inArray, sql } from "drizzle-orm";
 import type { Db } from "@/server/db/types";
 import { globalBuildNames, globalBuildTotals, globalBuilds } from "@/server/db/schema";
-import { AUGMENT_RARITIES, isCollectedCategory, type AugmentRarity, type GlobalBuildName, type GlobalBuildRow, type GlobalBuildTotals, type GlobalRole } from "@/domain/global-builds";
+import { AUGMENT_RARITIES, isCollectedCategory, PATCH_FORMAT, type AugmentRarity, type GlobalBuildName, type GlobalBuildRow, type GlobalBuildTotals, type GlobalRole } from "@/domain/global-builds";
+import { comparePatches, previousPatch } from "@/domain/patch";
+import { getCurrentPatch, listPatchesDesc } from "@/server/repositories/champions";
 
 /*
-  The global builds' tables (docs/GLOBAL_BUILDS.md, "Storage"; migration 0073): the page's read and
-  the state's sizes. Counts only: nothing here takes or returns a player, a match or a Riot ID. The
-  writes (the ingestion route's merge, the cursors, the retention and the cap) are the collection's
-  (phase 2).
+  The global builds' tables (docs/GLOBAL_BUILDS.md, "Storage"; migration 0073): the page's read, the
+  state's sizes, the kept patches and the retention. Counts only: nothing here takes or returns a
+  player, a match or a Riot ID. The collection's writes (the merge, the cursors) are the ingestion
+  route's (ingest.ts).
 */
 
 /** The most these tables may take on disk, bloat included (the design's cap); over it the ingestion route writes nothing. */
@@ -104,4 +106,57 @@ export async function putGlobalBuilds(db: Db, data: { rows?: readonly GlobalBuil
       .insert(globalBuildNames)
       .values(names.map((n) => ({ patch: n.patch, kind: n.kind, id: n.id, name: n.name, rarity: n.rarity ?? "" })))
       .onConflictDoUpdate({ target: [globalBuildNames.patch, globalBuildNames.kind, globalBuildNames.id], set: { name: sql`excluded.name`, rarity: sql`excluded.rarity` } });
+}
+
+/** The patches the app keeps: its current patch from Data Dragon and the previous one; a newer patch (Riot's patch day, before Data Dragon has it) is kept too. */
+export interface KeptPatches {
+  current: string;
+  previous: string | null;
+  /** Whether a patch's counts are kept: the previous patch or any later one. */
+  keeps(patch: string): boolean;
+  /** The kept patches among some rows' (for a read of their stored rows). */
+  patchesIn(rows: ReadonlyArray<{ patch: string }>): string[];
+}
+
+/** The kept patches, or null while the app knows no current patch (the offline fixture's is none): then nothing is written or deleted. */
+export async function keptGlobalPatches(db: Db): Promise<KeptPatches | null> {
+  const current = await getCurrentPatch(db);
+  if (!current || current.isFixture || !PATCH_FORMAT.test(current.patch)) return null;
+  const previous = previousPatch(current.patch, await listPatchesDesc(db));
+  const oldest = previous ?? current.patch;
+  const keeps = (patch: string) => PATCH_FORMAT.test(patch) && comparePatches(patch, oldest) >= 0;
+  return { current: current.patch, previous, keeps, patchesIn: (rows) => [...new Set(rows.map((r) => r.patch))].filter(keeps) };
+}
+
+/**
+ * The retention (the privacy notice's "Kept"): deletes every table's rows of patches older than the
+ * previous one. Nothing without a current patch (never everything). Run before each ingestion's
+ * write and by the daily housekeeping (jobs/integrity.ts), whether or not the collection runs.
+ * Gives the rows deleted (a count).
+ */
+export async function deleteOldGlobalBuilds(db: Db, kept: KeptPatches | null): Promise<number> {
+  if (!kept) return 0;
+  const stored = rowsOf<{ patch: string }>(
+    await db.execute(sql`SELECT patch FROM global_builds UNION SELECT patch FROM global_build_totals UNION SELECT patch FROM global_build_names UNION SELECT patch FROM global_build_population`),
+  ).map((r) => r.patch);
+  const old = stored.filter((p) => !kept.keeps(p));
+  if (!old.length) return 0;
+  const list = sql.join(
+    old.map((p) => sql`${p}`),
+    sql`, `,
+  );
+  const [row] = rowsOf<{ deleted: number | string }>(
+    await db.execute(sql`
+      WITH a AS (DELETE FROM global_builds WHERE patch IN (${list}) RETURNING 1),
+           b AS (DELETE FROM global_build_totals WHERE patch IN (${list}) RETURNING 1),
+           c AS (DELETE FROM global_build_names WHERE patch IN (${list}) RETURNING 1),
+           d AS (DELETE FROM global_build_population WHERE patch IN (${list}) RETURNING 1)
+      SELECT (SELECT count(*) FROM a) + (SELECT count(*) FROM b) + (SELECT count(*) FROM c) + (SELECT count(*) FROM d) AS deleted`),
+  );
+  return Number(row?.deleted ?? 0);
+}
+
+/** deleteOldGlobalBuilds with the kept patches read from the database: the daily housekeeping's step. */
+export async function pruneGlobalBuilds(db: Db): Promise<number> {
+  return deleteOldGlobalBuilds(db, await keptGlobalPatches(db));
 }

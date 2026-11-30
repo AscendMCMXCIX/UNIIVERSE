@@ -316,6 +316,9 @@ export interface GlobalBuildName {
   rarity: AugmentRarity | null;
 }
 
+/** An augment's stored name: letters, digits, spaces and a little punctuation, up to 60 characters (what CommunityDragon's names use; never a "#", so never a Riot ID). */
+export const AUGMENT_NAME = /^[\p{L}\p{N}][\p{L}\p{N} '’:!?,.&-]{0,59}$/u;
+
 /** CommunityDragon's rarity ("kSilver", "kGold", "kPrismatic") as stored; null for any other. */
 export function augmentRarity(raw: unknown): AugmentRarity | null {
   const r = typeof raw === "string" ? raw.replace(/^k/, "").toLowerCase() : "";

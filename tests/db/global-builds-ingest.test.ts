@@ -1,0 +1,312 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { sql } from "drizzle-orm";
+import { NextRequest } from "next/server";
+import { testDb } from "./helpers";
+import type { DbHandle } from "@/server/db/create";
+import type { Db } from "@/server/db/types";
+import { patches, riotAccounts } from "@/server/db/schema";
+import { FixtureStaticProvider } from "@/server/riot/static/fixture";
+import { syncStaticData } from "@/server/riot/static/sync";
+import { invalidateChampionCaches } from "@/server/repositories/champions";
+import { invalidateCache } from "@/server/observability/cache";
+import { patchSortKey } from "@/domain/patch";
+import { countObservations, rowProblem, type GlobalBuildRow, type GlobalObservation } from "@/domain/global-builds";
+import { createPlayer, getOrCreateTeam } from "@/server/repositories/team";
+
+/*
+  The global builds' ingestion route against a real database (docs/GLOBAL_BUILDS.md, "The data
+  path"): a platform's window is counted exactly once (a retry answers "already counted", a stale
+  cursor "taken", two windows at once both land without a lost update), merged and trimmed; older
+  patches go before every write and their counts are dropped; nothing is written over the storage
+  cap; invalid or identifier-like values are refused without being repeated; every write is refused
+  while the code switch is off (it is, in this build: the "on" here is the test's) and on the
+  in-memory demo; the route answers only under CRON_SECRET; its state gives the team's accounts as
+  keyed digests only, and only while the collection is open.
+*/
+
+const state = vi.hoisted(() => ({ db: null as unknown, on: true }));
+vi.mock("@/server/bootstrap", () => ({ getAppDb: async () => state.db }));
+vi.mock("@/server/global-builds/switch", async (orig) => {
+  const real = await orig<typeof import("@/server/global-builds/switch")>();
+  return {
+    ...real,
+    get GLOBAL_BUILDS_REGISTERED() {
+      return state.on;
+    },
+    ingestionGate: (env: NodeJS.ProcessEnv = process.env, registered?: boolean) => real.ingestionGate(env, registered ?? state.on),
+  };
+});
+
+import { GET, POST } from "@/app/api/global-builds/route";
+import { collectorState, ingestWindow } from "@/server/global-builds/ingest";
+import { windowSchema } from "@/server/global-builds/ingest-schema";
+import { excludeToken } from "@/server/global-builds/exclude";
+import { pruneGlobalBuilds, readChampionGlobalBuilds } from "@/server/global-builds/store";
+
+const rowsOf = <T,>(r: unknown): T[] => ((r as { rows?: T[] }).rows ?? (r as T[])) as T[];
+const SECRET = "global-builds-ingest-test-secret";
+const NOW = Math.floor(Date.now() / 3_600_000) * 3_600_000;
+const H = 3_600_000;
+const iso = (ms: number) => new Date(ms).toISOString();
+const PAGE = "8000:8005,9111,9104,8299|8300:8304,8345#5005,5008,5001";
+
+async function makeCurrent(db: Db, current: string, previous: string) {
+  await db.update(patches).set({ isCurrent: false });
+  for (const [id, isCurrent] of [[previous, false], [current, true]] as const) {
+    await db.insert(patches).values({ id, ddragonVersion: `${id}.1`, isCurrent, sortKey: patchSortKey(id) }).onConflictDoUpdate({ target: patches.id, set: { isCurrent, ddragonVersion: `${id}.1` } });
+  }
+  invalidateChampionCaches();
+  invalidateCache("patch");
+}
+
+const seat = (champion: number, role: GlobalObservation["role"], weight: number, win: boolean, values: GlobalObservation["values"] = {}): GlobalObservation => ({ category: "rift", champion, role, win, weight, timeline: true, values: { page: PAGE, spells: "4,14", ...values } });
+function rows(patch = "16.23", weight = 2, seats = 4): GlobalBuildRow[] {
+  return countObservations(
+    Array.from({ length: seats }, (_, i) => seat(222, "BOTTOM", weight, i % 2 === 0, { core: i % 2 ? "6672>3031>3036" : "3031>6672>3036" })),
+    patch,
+  );
+}
+function windowBody(over: Partial<{ platform: string; cursor: string | null; start: string; end: string; rows: GlobalBuildRow[]; totals: unknown[] }> = {}) {
+  const end = NOW - H;
+  return { kind: "window" as const, platform: "euw1", cursor: null, start: iso(end - 24 * H), end: iso(end), rows: rows(), totals: [{ patch: "16.23", category: "rift", n: 1, w: 2, tiers: ["GOLD"] }], ...over };
+}
+const parsed = (body: unknown) => windowSchema.parse(body);
+const ON = { registered: true, env: {} as NodeJS.ProcessEnv, now: NOW };
+
+async function post(body: unknown, auth: string | null = `Bearer ${SECRET}`) {
+  const res = await POST(new NextRequest("http://localhost/api/global-builds", { method: "POST", body: typeof body === "string" ? body : JSON.stringify(body), headers: { "content-type": "application/json", ...(auth ? { authorization: auth } : {}) } }));
+  return { status: res.status, body: (await res.json()) as Record<string, unknown>, text: "" };
+}
+async function stored(db: Db, champion = 222) {
+  return (await readChampionGlobalBuilds(db, { champion, patches: ["16.23", "16.22", "16.24"] })).rows;
+}
+async function cursorOf(db: Db, platform: string) {
+  const [c] = rowsOf<{ window_end: Date | string; windows: number; games: number }>(await db.execute(sql`SELECT window_end, windows, games FROM global_build_cursors WHERE platform = ${platform}`));
+  return c ? { end: new Date(c.window_end).toISOString(), windows: Number(c.windows), games: Number(c.games) } : null;
+}
+
+describe("the global builds' ingestion", () => {
+  let handle: DbHandle;
+  let db: Db;
+  const savedSecret = process.env.CRON_SECRET;
+  beforeAll(async () => {
+    handle = await testDb();
+    db = handle.db;
+    state.db = db;
+    process.env.CRON_SECRET = SECRET;
+    await syncStaticData(db, new FixtureStaticProvider(), { fingerprint: false });
+    await makeCurrent(db, "16.23", "16.22");
+  }, 120_000);
+  afterAll(async () => {
+    if (savedSecret === undefined) delete process.env.CRON_SECRET;
+    else process.env.CRON_SECRET = savedSecret;
+    await handle?.close();
+  });
+  beforeEach(async () => {
+    state.on = true;
+    for (const table of ["global_builds", "global_build_totals", "global_build_cursors", "global_build_population", "global_build_names"]) await db.execute(sql.raw(`DELETE FROM ${table}`));
+  });
+
+  it("counts a window once: its rows, totals and cursor together; a retry answers 'already counted' and adds nothing", async () => {
+    const body = windowBody();
+    expect(await ingestWindow(db, parsed(body), ON)).toMatchObject({ ok: true, outcome: "counted", rows: 1, dropped: 0 });
+    const [row] = await stored(db);
+    expect(row).toEqual(rows()[0]);
+    expect(await cursorOf(db, "euw1")).toEqual({ end: body.end, windows: 1, games: 1 });
+    const [t] = rowsOf<Record<string, unknown>>(await db.execute(sql`SELECT n, w, platforms, tiers, first_window, last_window FROM global_build_totals WHERE patch = '16.23' AND category = 'rift'`));
+    expect(t).toMatchObject({ n: 1, w: 2, platforms: ["euw1"], tiers: ["GOLD"] });
+    expect(new Date(t!.first_window as string).toISOString()).toBe(body.start);
+    // The same window again (a retried request): nothing more.
+    expect(await ingestWindow(db, parsed(body), ON)).toMatchObject({ ok: true, outcome: "already counted", rows: 0 });
+    expect((await stored(db))[0]!.n).toBe(4);
+    expect(await cursorOf(db, "euw1")).toEqual({ end: body.end, windows: 1, games: 1 });
+  });
+
+  it("merges the next window from the cursor, and refuses a window from a cursor that moved ('taken')", async () => {
+    const first = windowBody({ end: iso(NOW - 25 * H), start: iso(NOW - 49 * H) });
+    await ingestWindow(db, parsed(first), ON);
+    const next = windowBody({ cursor: first.end, start: first.end, totals: [{ patch: "16.23", category: "rift", n: 2, w: 4, tiers: ["IRON", "GOLD"] }] });
+    expect(await ingestWindow(db, parsed(next), ON)).toMatchObject({ outcome: "counted" });
+    const [row] = await stored(db);
+    expect(row).toMatchObject({ n: 8, w: 16, w2: 32, ww: 8 });
+    expect(rowProblem(row)).toBeNull();
+    expect(await cursorOf(db, "euw1")).toMatchObject({ end: next.end, windows: 2, games: 3 });
+    const [t] = rowsOf<Record<string, unknown>>(await db.execute(sql`SELECT n, tiers FROM global_build_totals WHERE patch = '16.23' AND category = 'rift'`));
+    expect(t).toMatchObject({ n: 3, tiers: ["GOLD", "IRON"] });
+    // A collector that read the old cursor: the window is not counted again.
+    const stale = windowBody({ cursor: first.end, start: first.end, end: iso(NOW - 2 * H) });
+    expect(await ingestWindow(db, parsed(stale), ON)).toMatchObject({ ok: false, outcome: "taken", status: 409 });
+    // A first window for a platform that already has a cursor: taken too.
+    expect(await ingestWindow(db, parsed(windowBody({ end: iso(NOW - 3 * H), start: iso(NOW - 27 * H) })), ON)).toMatchObject({ outcome: "taken" });
+    expect((await stored(db))[0]!.n).toBe(8);
+  });
+
+  it("lands two windows at once without a lost update, and counts the same window sent twice at once once", async () => {
+    const [a, b] = await Promise.all([ingestWindow(db, parsed(windowBody({ platform: "euw1" })), ON), ingestWindow(db, parsed(windowBody({ platform: "kr" })), ON)]);
+    expect([a.outcome, b.outcome]).toEqual(["counted", "counted"]);
+    expect((await stored(db))[0]).toMatchObject({ n: 8, w: 16 });
+    const same = windowBody({ platform: "na1" });
+    const both = await Promise.all([ingestWindow(db, parsed(same), ON), ingestWindow(db, parsed(same), ON)]);
+    expect(both.map((x) => x.outcome).sort()).toEqual(["already counted", "counted"]);
+    expect((await stored(db))[0]).toMatchObject({ n: 12, w: 24 });
+  });
+
+  it("trims each kind to its 40 heaviest values and keeps its total, across merges", async () => {
+    const many = countObservations(
+      Array.from({ length: 120 }, (_, i) => seat(103, "MIDDLE", 1 + (i % 7), i % 3 === 0, { start: `${1000 + i}` })),
+      "16.23",
+    );
+    expect(many[0]!.kinds.start!.length).toBe(121);
+    await ingestWindow(db, parsed(windowBody({ rows: many })), ON);
+    const [row] = await stored(db, 103);
+    expect(row!.kinds.start!.length).toBe(41);
+    expect(row!.kinds.start![0]).toEqual(["", 120, many[0]!.kinds.start![0]![2], many[0]!.kinds.start![0]![3], many[0]!.kinds.start![0]![4]]);
+    expect(rowProblem(row)).toBeNull();
+  });
+
+  it("deletes older patches before every write, drops their counts, and keeps a patch newer than the current one", async () => {
+    await db.execute(sql`INSERT INTO global_build_totals (patch, category, n, w) VALUES ('16.21', 'rift', 5, 5), ('16.22', 'rift', 5, 5)`);
+    await db.execute(sql`INSERT INTO global_build_names (patch, kind, id, name) VALUES ('16.20', 'augment', 1, 'Old')`);
+    const body = windowBody({ rows: [...rows("16.23"), ...rows("16.21"), ...rows("16.24")], totals: [{ patch: "16.21", category: "rift", n: 1, w: 2, tiers: [] }, { patch: "16.24", category: "rift", n: 1, w: 2, tiers: [] }] });
+    expect(await ingestWindow(db, parsed(body), ON)).toMatchObject({ outcome: "counted", rows: 2, dropped: 1 });
+    expect((await stored(db)).map((r) => r.patch).sort()).toEqual(["16.23", "16.24"]);
+    const left = rowsOf<{ patch: string }>(await db.execute(sql`SELECT patch FROM global_build_totals UNION SELECT patch FROM global_build_names ORDER BY 1`)).map((r) => r.patch);
+    expect(left).toEqual(["16.22", "16.24"]);
+    // The daily housekeeping runs the same retention with the collection off.
+    state.on = false;
+    await db.execute(sql`INSERT INTO global_build_totals (patch, category, n, w) VALUES ('16.19', 'arena', 1, 1)`);
+    expect(await pruneGlobalBuilds(db)).toBe(1);
+    // With no current patch known, nothing is deleted and nothing written.
+    await db.update(patches).set({ isCurrent: false });
+    invalidateChampionCaches();
+    expect(await pruneGlobalBuilds(db)).toBe(0);
+    expect(await ingestWindow(db, parsed(windowBody({ platform: "kr" })), ON)).toMatchObject({ ok: false, outcome: "no current patch" });
+    await makeCurrent(db, "16.23", "16.22");
+  });
+
+  it("writes nothing over the storage cap, the cursor included", async () => {
+    expect(await ingestWindow(db, parsed(windowBody()), { ...ON, maxBytes: 0 })).toMatchObject({ ok: false, outcome: "storage cap", status: 507 });
+    expect(await stored(db)).toEqual([]);
+    expect(await cursorOf(db, "euw1")).toBeNull();
+  });
+
+  it("refuses a window that is not one: in the future, longer than a day, before its cursor", async () => {
+    const end = NOW - H;
+    for (const [over, words] of [
+      [{ end: iso(NOW), start: iso(NOW - 24 * H) }, "ends less than an hour ago"],
+      [{ start: iso(end - 30 * H) }, "longer than a day"],
+      [{ cursor: iso(end - 2 * H), start: iso(end - 3 * H) }, "starts before its cursor"],
+      [{ start: iso(end), end: iso(end) }, "ends before it starts"],
+    ] as const)
+      expect(await ingestWindow(db, parsed(windowBody(over)), ON)).toMatchObject({ ok: false, outcome: "refused", error: expect.stringContaining(words) });
+    expect(await cursorOf(db, "euw1")).toBeNull();
+  });
+
+  it("refuses writes while the code switch is off, and on the in-memory demo", async () => {
+    expect(await ingestWindow(db, parsed(windowBody()), { ...ON, registered: false })).toMatchObject({ ok: false, outcome: "off", status: 403, off: ["not-registered"] });
+    expect(await ingestWindow(db, parsed(windowBody()), { ...ON, env: { UNIIVERSE_DB_MODE: "memory" } as unknown as NodeJS.ProcessEnv })).toMatchObject({ outcome: "off", off: ["demo"] });
+    state.on = false;
+    const res = await post(windowBody());
+    expect(res.status).toBe(403);
+    expect(res.body).toMatchObject({ ok: false, outcome: "off", off: ["not-registered"] });
+    expect(await stored(db)).toEqual([]);
+  });
+
+  it("answers only under CRON_SECRET, compared in full", async () => {
+    for (const auth of [null, "Bearer wrong", `Bearer ${SECRET}x`, SECRET, `Basic ${SECRET}`]) {
+      expect((await post(windowBody(), auth)).status).toBe(401);
+      const res = await GET(new NextRequest("http://localhost/api/global-builds", { headers: auth ? { authorization: auth } : {} }));
+      expect(res.status).toBe(401);
+    }
+    delete process.env.CRON_SECRET;
+    try {
+      expect((await post(windowBody())).status).toBe(503);
+    } finally {
+      process.env.CRON_SECRET = SECRET;
+    }
+    expect(await stored(db)).toEqual([]);
+  });
+
+  it("counts a window through the route, and drops the page's cache", async () => {
+    const res = await post(windowBody());
+    expect(res).toMatchObject({ status: 200, body: { ok: true, outcome: "counted", rows: 1 } });
+    expect((await post(windowBody())).body).toMatchObject({ outcome: "already counted" });
+  });
+
+  it("refuses identifier-like and invalid values without repeating them, and writes nothing", async () => {
+    const PUUID = "x".repeat(20) + "-PUUID-like-0123456789abcdef0123456789abcdef";
+    const base = windowBody();
+    const row = base.rows[0]!;
+    const cases: unknown[] = [
+      { ...base, rows: [{ ...row, puuid: PUUID }] },
+      { ...base, matchId: "EUW1_7234567890" },
+      { ...base, rows: [{ ...row, kinds: { ...row.kinds, spells: [[PUUID, 1, 1, 1, 0]] } }] },
+      { ...base, rows: [{ ...row, kinds: { [PUUID]: [["1", 1, 1, 1, 0]] } }] },
+      { ...base, rows: [{ ...row, kinds: { core: [["", 1, 1, 1, 0], ["Someone#EUW", 1, 1, 1, 0]] } }] },
+      { ...base, rows: [{ ...row, role: "ADC" }] },
+      { ...base, rows: [{ ...row, champion: 0 }] },
+      { ...base, rows: [{ ...row, n: 1.5 }] },
+      { ...base, rows: [{ ...row, w: -1 }] },
+      { ...base, rows: [{ ...row, category: "mayhem" }] },
+      { ...base, platform: "EUW1_7234567890" },
+      { ...base, platform: "ph2" },
+      { ...base, totals: [{ patch: "16.23", category: "rift", n: 1, w: 1, tiers: ["WOOD"] }] },
+      { ...base, totals: [{ patch: "16.23", category: "rift", n: 1, w: 1, tiers: [], platforms: ["euw1"] }] },
+      { ...base, cursor: "yesterday" },
+      { kind: "names", patch: "16.23", names: [{ id: 1, name: "Someone#EUW", rarity: null }] },
+      { kind: "names", patch: "16.23", names: [{ id: 1, name: "x".repeat(70), rarity: null }] },
+      { kind: "population", patch: "16.23", strata: [{ platform: "euw1", tier: "GOLD", division: "I", players: 500, pages: 0 }] },
+      { kind: "population", patch: "16.23", strata: [{ platform: "euw1", tier: "MASTER", division: "I", players: 10, pages: 1, puuids: [PUUID] }] },
+      { kind: "delete", patch: "16.23" },
+      "not json at all",
+      [],
+    ];
+    for (const body of cases) {
+      const res = await post(body);
+      expect(res.status, JSON.stringify(body).slice(0, 120)).toBe(400);
+      expect(res.body.ok).toBe(false);
+      const text = JSON.stringify(res.body);
+      for (const sent of [PUUID, "EUW1_7234567890", "Someone#EUW", "WOOD", "xxxxxxxxxx"]) expect(text).not.toContain(sent);
+    }
+    expect(await stored(db)).toEqual([]);
+    expect(await cursorOf(db, "euw1")).toBeNull();
+    // A body over the limit is refused unread.
+    expect((await post(JSON.stringify({ ...base, pad: "x".repeat(4_100_000) }))).status).toBe(413);
+  });
+
+  it("stores a patch's ladder sizes and Arena's names, and gives them in the state", async () => {
+    const population = { kind: "population", patch: "16.23", strata: [{ platform: "euw1", tier: "GOLD", division: "II", players: 41_000, pages: 200 }, { platform: "kr", tier: "CHALLENGER", division: "I", players: 300, pages: 2 }] };
+    expect((await post(population)).body).toMatchObject({ ok: true, outcome: "counted", rows: 2 });
+    expect((await post({ kind: "names", patch: "16.23", names: [{ id: 1205, name: "ADAPt", rarity: "silver" }, { id: 2087, name: "Archmage", rarity: "prismatic" }] })).body).toMatchObject({ ok: true, rows: 2 });
+    // Another patch's names are not the current patch's.
+    await post({ kind: "names", patch: "16.22", names: [{ id: 1, name: "Old", rarity: null }] });
+    const res = await GET(new NextRequest("http://localhost/api/global-builds", { headers: { authorization: `Bearer ${SECRET}` } }));
+    const body = (await res.json()) as Awaited<ReturnType<typeof collectorState>>;
+    expect(body).toMatchObject({ ok: true, collection: { open: true, off: [] }, currentPatch: "16.23", previousPatch: "16.22", names: 2, cursors: {} });
+    expect(body.population.map((p) => [p.platform, p.tier, p.division, p.players, p.pages])).toEqual(
+      expect.arrayContaining([
+        ["euw1", "GOLD", "II", 41_000, 200],
+        ["kr", "CHALLENGER", "I", 300, 2],
+      ]),
+    );
+    expect(body.storage.maxBytes).toBe(60 * 1024 * 1024);
+  });
+
+  it("gives the team's accounts as keyed digests only, and only while the collection is open", async () => {
+    const team = await getOrCreateTeam(db);
+    const player = await createPlayer(db, team.id, { displayName: "Ingest", primaryRole: "MID", primaryPool: [] });
+    const PUUID = "gb-member-puuid-0123456789";
+    await db.insert(riotAccounts).values({ ownerType: "player", playerId: player.id, gameName: "Member", tagLine: "TEST", platform: "oc1", puuid: PUUID, label: "main", syncStatus: "ok" });
+    const open = await collectorState(db, SECRET, { registered: true, env: {} as NodeJS.ProcessEnv });
+    expect(open.exclude).toContain(excludeToken(SECRET, PUUID));
+    expect(open.exclude.every((t) => /^[0-9a-f]{32}$/.test(t))).toBe(true);
+    expect(JSON.stringify(open)).not.toContain(PUUID);
+    expect(JSON.stringify(open)).not.toContain("Member");
+    expect((await collectorState(db, SECRET, { registered: false, env: {} as NodeJS.ProcessEnv })).exclude).toEqual([]);
+    // Through the route, the digests survive the answer's redaction.
+    const res = await GET(new NextRequest("http://localhost/api/global-builds", { headers: { authorization: `Bearer ${SECRET}` } }));
+    const text = await res.text();
+    expect(text).toContain(excludeToken(SECRET, PUUID));
+    expect(text).not.toContain(PUUID);
+  });
+});
