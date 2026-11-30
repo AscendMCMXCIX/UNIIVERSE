@@ -890,7 +890,15 @@ with `mode: "cumulative"`, and its pages are cut once over the whole list by the
     is drawn in the same task. That render comes when the rows change (`rows`, `search`, `order`,
     `measureKey`), the list's width or the root's size change (a resize, the sidebar, a zoom) and once
     the fonts have loaded. A change of height alone reads the room again and re-cuts the same rows,
-    drawing nothing more. Don't slice `rows` yourself, and keep effects off `shown`.
+    drawing nothing more. Don't slice `rows` yourself, and keep effects off `shown`. The document runs
+    past the window for that render, so its read is taken with the root's overflow hidden for the
+    moment (`withoutRootScrollbar`, 30 Nov 2026): where scrollbars take room (Chrome or Edge on
+    Windows, a Mac set to always show them) the root's scrollbar took 10px off the list for that read
+    alone, and a Players roster a few px over 84rem was read two across while drawn three across (pages
+    of 12 rows drawn as four lines of three, two empty lines under each). The page drawn has none, as
+    a cumulative list pages only where the root never scrolls (the workspace, a window over a page it
+    locks, a fitted frame). Playwright's Chromium hides scrollbars, so the spec launches one without
+    `--hide-scrollbars`.
 - **What it gets:** `starts` (where each page starts, 0-based; null while not paged), `pageOf(index)`
   (the page holding a row), `range`, `offset`, `shown`, `pages`, and `perPage` as the most rows a page
   holds: pages differ, so never multiply `perPage` by a page number; use `starts`, `range` and
@@ -1654,7 +1662,10 @@ again on that page, cut its pages again and came back to the first page, so Next
 with the card the window's height, that page's last rows were clipped out of view instead. Held by
 `e2e/players-directory.spec.ts` ("rows of several heights"): four taller members last A to Z and members
 of two lines until the second page is full, then every page walked forward and back at 1440 × 900, each
-fitting, cutting no row and keeping its pages when measured again. A search, the role or the lineup
+fitting, cutting no row and keeping its pages when measured again; the members of two lines are named to sort
+first, so a taller row an earlier spec left on the first page is pushed off it. And ("classic scrollbars"), with
+scrollbars that take room, at a width that leaves the roster 4px over 84rem, three pages of players: the pages are
+those without them, start at a line's first row, and each fits without a hole. A search, the role or the lineup
 filter goes back to the first page; the Peek's ‹ › open the next player and the roster turns to their
 page. The first paint hides rows past `{ gate: 10, mid: 14, tall: 18 }` in the workspace (the measuring
 render draws them all). The demo's nine players are one page at every size; the test cookie pages them
