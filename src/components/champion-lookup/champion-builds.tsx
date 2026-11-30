@@ -489,7 +489,9 @@ function RoleChoice({ view, role, championName, onChange }: { view: RiftShownVie
 function SourceLine({ view, games, observed, small, role, championName, extra, className }: { view: RiftShownView | ArenaShownView; games: number; observed: number; small: boolean; role: Role | null; championName: string; extra?: React.ReactNode; className?: string }) {
   const s = view.sample;
   return (
-    <div className={cn("flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-xs text-fg-muted", className)}>
+    // Its items at the row's top: in Compare this row is a subgrid row as tall as the taller column's, and a column whose
+    // games line did not wrap would otherwise centre its source line half a line lower than the other's.
+    <div className={cn("flex min-w-0 flex-wrap items-start gap-x-3 gap-y-1 text-xs text-fg-muted", className)}>
       <p className="min-w-0" data-testid="lookup-build-source" data-line={sourceWords(s)} data-games={s.categoryGames} data-patch={s.patch} data-current-patch={s.currentPatch} data-previous={String(s.previousPatch)}>
         <span className="inline-flex items-center pr-1 pointer-coarse:pr-3.5">
           <InfoTip text={sourceTip(s.platforms)} testId="lookup-build-source-tip">

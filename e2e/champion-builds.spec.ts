@@ -268,6 +268,17 @@ test("Compare: both columns share the category, each its own role; the group swi
     for (const p of parts) expect(Math.abs(one!.parts[p]! - two!.parts[p]!), `${group}: ${p} level in both columns`).toBeLessThanOrEqual(1);
     expect(Math.abs(one!.source! - two!.source!), "the source lines level").toBeLessThanOrEqual(1);
   }
+  // At every width of a desktop's flow, whichever column's games line wraps: the source lines level. Where one column's
+  // line wrapped ("1,224 games as Support") and the other's did not ("687 …"), the shorter row, stretched to the row's
+  // height, centred its source line 10px lower: CI's text at 1440 (run 46415372397), and here at 1456.
+  if (info.project.name === "desktop") {
+    for (let width = 1280; width <= 1680; width += 8) {
+      await page.setViewportSize({ width, height: FLOW_DESKTOP.height });
+      const [a, b] = await tops();
+      expect(Math.abs(a!.source! - b!.source!), `the source lines level at ${width}px`).toBeLessThanOrEqual(1);
+    }
+    await page.setViewportSize(FLOW_DESKTOP);
+  }
   await expect(builds(page, 1).getByTestId("lookup-build-group-choice").getByRole("radio")).toHaveText(["Runes", "Early items", "Full build"]);
   await expect(builds(page, 1).getByTestId("lookup-build-group-choice")).toHaveAccessibleName("Thresh's builds: parts shown");
   // Each column its own role: the bot lane for Thresh, Leona stays in support.
