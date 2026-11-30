@@ -282,7 +282,7 @@ jobs:
     # those libraries from the runner's Ubuntu mirror took 42 of the job's 45 minutes (#319).
     runs-on: ubuntu-24.04
     container:
-      image: mcr.microsoft.com/playwright:v1.64.1-noble
+      image: mcr.microsoft.com/playwright:v1.65.1-noble
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
@@ -297,7 +297,7 @@ jobs:
       # The image's WebKit must be the one this Playwright drives (its version is in the image's tag).
       - run: |
           want="$(node -p "require('@playwright/test/package.json').version")"
-          [ "$want" = "1.64.1" ] || { echo "::error::Playwright is $want; update the WebKit job's image tag (v1.64.1-noble)."; exit 1; }
+          [ "$want" = "1.65.1" ] || { echo "::error::Playwright is $want; update the WebKit job's image tag (v1.65.1-noble)."; exit 1; }
       - id: build
         run: pnpm build
         env:
