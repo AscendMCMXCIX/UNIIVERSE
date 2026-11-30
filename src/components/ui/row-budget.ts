@@ -83,6 +83,61 @@ export interface GroupBox {
   bottom: number;
 }
 
+/** A drawn row of a cumulative list as the measure reads it (readLines): its box below the list's top, its divider (a row after it in its parent) and its group. */
+export interface RowBox {
+  top: number;
+  bottom: number;
+  divided: boolean;
+  group: number | null;
+}
+
+/**
+ * A cumulative list's lines from its drawn rows, in their order (pure, for readLines): a row whose top is within 1px of the
+ * line's top, in the same group, is on that line (a grid's two or three cells side by side: Players' roster), so a line of a
+ * grid is counted once, not once a cell; a list of one row a line (a column of rows, the champion picker's lines, Team
+ * Matches' groups) has a line a row, as before. A line's box runs from its top to its tallest row's bottom (a grid's line is as
+ * tall as its tallest cell); its divider is its last row's, its group its first row's. `firsts` holds each line's first row (an
+ * index into the rows), where its page starts when a page starts on it (lineStartsToRows). Rows past `total` are left out (the
+ * render that measures new rows may still draw the old); rows the list did not draw (`total` more than drawn) are counted after
+ * the last, `across` a line (the last drawn line filled first), each line `probe` px.
+ */
+export function rowLines(rows: readonly RowBox[], o: { total: number; across?: number; probe: number }): { lines: LineBox[]; firsts: number[] } {
+  const lines: LineBox[] = [];
+  const firsts: number[] = [];
+  const drawn = rows.slice(0, Math.max(0, o.total));
+  drawn.forEach((r, i) => {
+    const line = lines[lines.length - 1];
+    if (line && Math.abs(r.top - line.top) <= 1 && (r.group ?? null) === (line.group ?? null)) {
+      line.top = Math.min(line.top, r.top);
+      line.bottom = Math.max(line.bottom, r.bottom);
+      line.divided = r.divided;
+      return;
+    }
+    lines.push({ top: r.top, bottom: r.bottom, divided: r.divided, group: r.group ?? null });
+    firsts.push(i);
+  });
+  const across = Math.max(1, Math.floor(o.across ?? 1) || 1);
+  let placed = drawn.length;
+  // The last drawn line's free cells take the first rows not drawn (a grid's line of one of two).
+  if (lines.length && placed < o.total) placed = Math.min(o.total, placed + Math.max(0, across - (placed - firsts[firsts.length - 1]!)));
+  while (placed < o.total) {
+    const top = lines.length ? lines[lines.length - 1]!.bottom : 0;
+    lines.push({ top, bottom: top + o.probe, divided: false, group: null });
+    firsts.push(placed);
+    placed += across;
+  }
+  return { lines, firsts };
+}
+
+/**
+ * Where a cumulative list's pages start as row indexes (pure): pageStarts cuts lines, and a page starting on a line starts at
+ * that line's first row (`firsts`: rowLines'), so the list's pages (usePagedRows' startsRange, startsSizes, startsPageOf and its
+ * data-starts) count rows, a grid's line of two rows two of them. A list of a line a row is unchanged.
+ */
+export function lineStartsToRows(starts: readonly number[], firsts: readonly number[]): number[] {
+  return starts.map((s) => firsts[s] ?? s);
+}
+
 /**
  * The height a page of lines `from`..`to` (0-based, inclusive) is drawn at (pure, for pageStarts):
  * from its first line's top, less the heading its group draws above it (a page that starts inside a

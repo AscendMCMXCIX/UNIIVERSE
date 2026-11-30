@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { FIT_GUARD_REM, bandParents, belowExtent, fitCount, fitGuardPx, fitLimit, measureFit, rowBudgetEdge, tallestPage, watchBands } from "./fit-rows";
+import { FIT_GUARD_REM, bandParents, belowExtent, fitCount, fitGuardPx, fitLimit, measureFit, readLines, rowBudgetEdge, tallestPage, watchBands } from "./fit-rows";
+import { lineStartsToRows, pageStarts, startsSizes } from "./row-budget";
 
 /*
   The fitted list's count (fit-rows.tsx, Release 19): as many rows as end at or above the limit the
@@ -309,5 +310,83 @@ describe("watchBands: the bands above a card followed as they mount and go (band
     expect(afresh).toHaveBeenCalledTimes(2);
     stop();
     expect(stopped).toBe(true);
+  });
+});
+
+/*
+  readLines (useRowBreaks' measure, every row drawn at once): the rows side by side are one line (a grid's cells, Players'
+  roster), each line with its first row's index, so the pages cut over the lines start at rows. A stub list in page
+  coordinates: its rows' boxes, their order (a row after it in its parent: its divider), no groups.
+*/
+describe("readLines: a grid's cells read as one line each, a column's rows as before", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  /** A list at y = 100 drawing `cells` ({ top, height } below the list's top, in order), with a bottom padding of `pad`. */
+  function drawnList(cells: ReadonlyArray<{ top: number; height: number }>, pad = 0) {
+    const html = { root: true };
+    const listTop = 100;
+    const rows: Array<Record<string, unknown>> = [];
+    cells.forEach((c, i) => {
+      rows.push({
+        getBoundingClientRect: () => ({ top: listTop + c.top, bottom: listTop + c.top + c.height, height: c.height }),
+        closest: () => null,
+        get nextElementSibling() {
+          return rows[i + 1] ?? null;
+        },
+      });
+    });
+    const list = {
+      getClientRects: () => [{}],
+      getBoundingClientRect: () => ({ top: listTop, width: 900 }),
+      querySelectorAll: (selector: string) => (selector === "[data-ws-row]" ? rows : []),
+      contains: () => true,
+    };
+    vi.stubGlobal("document", { documentElement: html });
+    vi.stubGlobal("getComputedStyle", (el: unknown) => (el === html ? { fontSize: "16px" } : { paddingBottom: `${pad}px`, borderBottomWidth: "0px" }));
+    return list as unknown as HTMLElement;
+  }
+  const read = (list: HTMLElement, total: number, across?: number) => readLines(list, { rowSelector: "[data-ws-row]", groupSelector: "[data-ws-group]", total, probeRem: 4, key: "k", across })!;
+
+  it("a grid of two columns: a line a pair of cells, from its top to its tallest cell, each line's first row its index", () => {
+    // Players at 1440 × 900: lines of 64px, then a line of a tagline's rows (97px), then one row alone on the last line.
+    const cells = [0, 0, 64, 64, 128, 128, 225].map((top, i) => ({ top, height: i === 4 || i === 5 ? 97 : 64 }));
+    const m = read(drawnList(cells, 0), 7, 2);
+    expect(m.lines.map((l) => [l.top, l.bottom, l.divided])).toEqual([
+      [0, 64, true],
+      [64, 128, true],
+      [128, 225, true],
+      [225, 289, false],
+    ]);
+    expect(m.firsts).toEqual([0, 2, 4, 6]);
+    expect(m.width).toBe(900);
+    // Its pages cut over the lines start at rows: in 160px, two lines of 64px (four rows), the taller line alone (two rows), the last row.
+    const starts = lineStartsToRows(pageStarts({ lines: m.lines, room: 160 }), m.firsts);
+    expect(starts).toEqual([0, 4, 6]);
+    expect(startsSizes(starts, 7)).toEqual([4, 2, 1]);
+  });
+
+  it("a column of rows: a line a row, the probe's lines for rows not drawn, the list's bottom padding as its tail", () => {
+    const m = read(drawnList([0, 50, 100].map((top) => ({ top, height: 50 })), 6), 5);
+    expect(m.lines.map((l) => [l.top, l.bottom])).toEqual([
+      [0, 50],
+      [50, 100],
+      [100, 150],
+      [150, 214],
+      [214, 278],
+    ]);
+    expect(m.firsts).toEqual([0, 1, 2, 3, 4]);
+    expect(m.tail).toBe(6);
+    expect(m.lead).toBe(0);
+  });
+
+  it("a grid with rows not drawn: they fill the last drawn line, then make lines of `across` at the probe's height", () => {
+    const m = read(drawnList([0, 0, 64].map((top) => ({ top, height: 64 }))), 6, 2);
+    // Drawn: [0, 1] and [2]; the fourth row fills the second line, the fifth and sixth make a probe line.
+    expect(m.firsts).toEqual([0, 2, 4]);
+    expect(m.lines.map((l) => [l.top, l.bottom])).toEqual([
+      [0, 64],
+      [64, 128],
+      [128, 192],
+    ]);
   });
 });

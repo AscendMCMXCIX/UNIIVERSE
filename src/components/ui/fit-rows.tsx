@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { workspaceWindowMax } from "./posture";
-import { cumulativeRows, firstColumnRun, pageHeight, pageStarts, rowBudget, type DrawnRow, type GroupBox, type LineBox } from "./row-budget";
+import { cumulativeRows, firstColumnRun, lineStartsToRows, pageHeight, pageStarts, rowBudget, rowLines, type DrawnRow, type GroupBox, type LineBox } from "./row-budget";
 
 /*
   Fit rows (Release 16, round 3): a list on a one-screen page that shows as many rows as fit above the
@@ -219,6 +219,25 @@ export function readNatural<T>(els: ReadonlyArray<Element | null | undefined>, f
     return fn();
   } finally {
     for (const [el, h] of held) el.style.minHeight = h;
+  }
+}
+
+/**
+ * Reads the layout (`fn`) with the root given no scrollbar for the moment, for a cumulative list's measuring render
+ * (useRowBreaks): it draws every row at once, and the document runs past the window for that one render. Where scrollbars
+ * take room (Chrome or Edge on Windows, a Mac set to always show them) the root's scrollbar would come off the list's width
+ * for that read alone (a roster just over 84rem read two across while it is drawn three across). The page drawn has none: a
+ * cumulative list pages only where the root never scrolls (the one-screen workspace, a window over a page it locks, a
+ * fitted frame), so the read is taken at the width the page is drawn at. Synchronous: put back before anything is painted.
+ */
+export function withoutRootScrollbar<T>(fn: () => T): T {
+  const root = document.documentElement;
+  const was = root.style.overflow;
+  root.style.overflow = "hidden";
+  try {
+    return fn();
+  } finally {
+    root.style.overflow = was;
   }
 }
 
@@ -568,6 +587,8 @@ export function tallestPage(lines: readonly LineBox[], groups: readonly GroupBox
 /** The lines of a cumulative list as measured with every line drawn (useRowBreaks), and what they were drawn at. */
 interface MeasuredLines {
   lines: LineBox[];
+  /** Each line's first row (an index into the rows): where a page starting on that line starts (rowLines). */
+  firsts: number[];
   groups: GroupBox[];
   /** The list's own bottom padding and border, under a page's last line. */
   tail: number;
@@ -581,16 +602,18 @@ interface MeasuredLines {
 
 const rootPx = () => parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
 
-const sameLines = (a: MeasuredLines | null, b: MeasuredLines) => !!a && a.key === b.key && a.width === b.width && a.root === b.root && a.tail === b.tail && a.lead === b.lead && JSON.stringify([a.lines, a.groups]) === JSON.stringify([b.lines, b.groups]);
+const sameLines = (a: MeasuredLines | null, b: MeasuredLines) => !!a && a.key === b.key && a.width === b.width && a.root === b.root && a.tail === b.tail && a.lead === b.lead && JSON.stringify([a.lines, a.firsts, a.groups]) === JSON.stringify([b.lines, b.firsts, b.groups]);
 
 /**
  * A cumulative list's lines as drawn, every line at once (pure but for the DOM it reads, for
  * useRowBreaks): each row's box below the list's top, its divider (a row after it in its parent), and
- * its group (the nearest `groupSelector` inside the list round it), with each group's box. Rows the
- * list did not draw (it must draw every row while measuring) are counted after the last at the probe's
- * height. Null where the list is not drawn.
+ * its group (the nearest `groupSelector` inside the list round it), with each group's box; the rows
+ * side by side on one line (a grid's cells: Players' roster) made one line, as tall as its tallest
+ * row, with the index of its first row (rowLines). Rows the list did not draw (it must draw every row
+ * while measuring) are counted after the last at the probe's height, `across` a line. Null where the
+ * list is not drawn.
  */
-export function readLines(list: HTMLElement, o: { rowSelector: string; groupSelector: string; total: number; probeRem: number; key: string }): MeasuredLines | null {
+export function readLines(list: HTMLElement, o: { rowSelector: string; groupSelector: string; total: number; probeRem: number; key: string; across?: number }): MeasuredLines | null {
   if (!list.getClientRects().length) return null;
   const box = list.getBoundingClientRect();
   const groupEls = [...list.querySelectorAll<HTMLElement>(o.groupSelector)];
@@ -600,21 +623,19 @@ export function readLines(list: HTMLElement, o: { rowSelector: string; groupSele
     return { top: r.top - box.top, bottom: r.bottom - box.top };
   });
   const rows = [...list.querySelectorAll<HTMLElement>(o.rowSelector)].filter((r) => r.getBoundingClientRect().height > 0);
-  const lines: LineBox[] = rows.map((row) => {
-    const r = row.getBoundingClientRect();
-    const g = row.closest<HTMLElement>(o.groupSelector);
-    return { top: r.top - box.top, bottom: r.bottom - box.top, divided: !!row.nextElementSibling, group: g && g !== list && list.contains(g) ? (groupOf.get(g) ?? null) : null };
-  });
-  const probe = o.probeRem * rootPx();
-  while (lines.length < o.total) {
-    const top = lines.length ? lines[lines.length - 1]!.bottom : 0;
-    lines.push({ top, bottom: top + probe, divided: false, group: null });
-  }
+  const { lines, firsts } = rowLines(
+    rows.map((row) => {
+      const r = row.getBoundingClientRect();
+      const g = row.closest<HTMLElement>(o.groupSelector);
+      return { top: r.top - box.top, bottom: r.bottom - box.top, divided: !!row.nextElementSibling, group: g && g !== list && list.contains(g) ? (groupOf.get(g) ?? null) : null };
+    }),
+    { total: o.total, across: o.across, probe: o.probeRem * rootPx() },
+  );
   const style = getComputedStyle(list);
   const tail = (parseFloat(style.paddingBottom) || 0) + (parseFloat(style.borderBottomWidth) || 0);
   const first = lines[0];
   const lead = first ? Math.max(0, first.group != null && groups[first.group] ? groups[first.group]!.top : first.top) : 0;
-  return { lines: lines.slice(0, o.total), groups, tail, lead, width: box.width, root: rootPx(), key: o.key };
+  return { lines, firsts, groups, tail, lead, width: box.width, root: rootPx(), key: o.key };
 }
 
 /**
@@ -625,12 +646,18 @@ export function readLines(list: HTMLElement, o: { rowSelector: string; groupSele
  *
  * The lines are measured with every row drawn at once: while `measuring` is true the caller draws every
  * row (usePagedRows' `shown`), in its groups as a page draws them, for one render that is never painted
- * (the measure runs in a layout effect, and the page it decides is drawn in the same task). That render
+ * (the measure runs in a layout effect, and the page it decides is drawn in the same task), read without
+ * the root scrollbar that render alone would give the page (withoutRootScrollbar). That render
  * comes when the rows change (`key`), the list's width or the root's size change (a resize, the
  * sidebar, a zoom) and once the fonts have loaded. A change of height alone (a resize, a band above
  * wrapping, the footer) reads the room again and cuts the same lines again, drawing nothing more. The
  * pages depend on the list and the room only, never on the page drawn, so they hold still as the list
  * is walked.
+ *
+ * A line is the rows drawn side by side (readLines, rowLines): one row in a column of rows, a grid's
+ * two or three cells filled line by line (Players' roster), as tall as its tallest cell. The pages are
+ * cut over the lines and start at their lines' first rows (`starts` are row indexes), so a page holds
+ * whole lines and a grid's line is counted once, not once a cell.
  *
  * A group is the element holding a group's heading and its rows, marked `data-ws-group`
  * (`groupSelector`): a page that starts inside a group draws its heading again, and the measure counts
@@ -662,6 +689,8 @@ export function useRowBreaks(
     cap?: number | null;
     /** The rows there are. */
     total: number;
+    /** Rows a line holds where the list is a grid filled line by line (Players' roster: 1, 2 or 3), for the rows it did not draw while measuring. 1 by default. */
+    across?: number;
   },
 ): { starts: number[] | null; measuring: boolean; tallest: number | null } {
   const opts = React.useRef(o);
@@ -696,10 +725,12 @@ export function useRowBreaks(
   React.useLayoutEffect(() => {
     if (!measuring) return;
     const list = listRef.current;
-    const { rowSelector = "[data-ws-row]", groupSelector = "[data-ws-group]", probeRem } = opts.current;
-    const next = list ? readLines(list, { rowSelector, groupSelector, total, probeRem, key }) : null;
+    const { rowSelector = "[data-ws-row]", groupSelector = "[data-ws-group]", probeRem, across } = opts.current;
+    // Read as the page is drawn, without the root's scrollbar the whole list drawn at once would give it (withoutRootScrollbar).
+    const read = list ? withoutRootScrollbar(() => ({ lines: readLines(list, { rowSelector, groupSelector, total, probeRem, key, across }), room: readRoom() })) : null;
+    const next = read?.lines ?? null;
     if (next) {
-      keepRoom(readRoom());
+      keepRoom(read!.room);
       setLines((was) => (sameLines(was, next) ? was : next));
       // Known at once to the triggers below (their first check runs in this same commit).
       linesRef.current = next;
@@ -745,8 +776,11 @@ export function useRowBreaks(
     };
   }, [active, key, cap, check, listRef]);
 
-  const starts = React.useMemo(() => (lines && room !== null ? pageStarts({ lines: lines.lines, groups: lines.groups, room, lastLess, tail: lines.tail, max: cap ?? Infinity }) : null), [lines, room, lastLess, cap]);
+  // The pages cut over the lines (a browser test's cap counts lines, as the uniform mode's count does), then started at their
+  // lines' first rows: the list pages rows (a grid's line of two rows is two of them).
+  const lineStarts = React.useMemo(() => (lines && room !== null ? pageStarts({ lines: lines.lines, groups: lines.groups, room, lastLess, tail: lines.tail, max: cap ?? Infinity }) : null), [lines, room, lastLess, cap]);
+  const starts = React.useMemo(() => (lines && lineStarts ? lineStartsToRows(lineStarts, lines.firsts) : null), [lines, lineStarts]);
   // The tallest page's height as drawn (the list's box: its lead, the page, its tail), for the hold of a list of more than one page.
-  const tallest = React.useMemo(() => (lines && starts && starts.length > 1 ? lines.lead + tallestPage(lines.lines, lines.groups, starts, lastLess, lines.tail) : null), [lines, starts, lastLess]);
+  const tallest = React.useMemo(() => (lines && lineStarts && lineStarts.length > 1 ? lines.lead + tallestPage(lines.lines, lines.groups, lineStarts, lastLess, lines.tail) : null), [lines, lineStarts, lastLess]);
   return { starts, measuring, tallest };
 }

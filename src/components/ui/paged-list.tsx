@@ -174,9 +174,10 @@ export interface PagedRowsOptions<T> {
   lastLess?: number;
   /**
    * "uniform": rows of one height, every page `perPage` rows (useRowBudget; the default). "cumulative": rows
-   * of several heights, in groups or not, the pages cut once over the whole list by the rows' own heights
-   * (useRowBreaks): while it measures, `shown` is every row for one render that is never painted; a group's
-   * element carries `data-ws-group` and a page that starts inside a group draws its heading again.
+   * of several heights, in groups or not, one or several a line (a grid), the pages cut once over the whole
+   * list by its lines' own heights (useRowBreaks): while it measures, `shown` is every row for one render that
+   * is never painted; a group's element carries `data-ws-group` and a page that starts inside a group draws its
+   * heading again.
    */
   mode?: "uniform" | "cumulative";
   /** The fixed bands above the rows inside the card (a toolbar, the column heads): a wrap there moves the first row. */
@@ -210,9 +211,10 @@ export interface PagedRowsOptions<T> {
   /** The rows the flow draws (outside the workspace, and before it measures): every row by default. */
   flowRows?: readonly T[];
   /**
-   * Rows a measured line holds (a grid of several columns filled line by line, its lines one height: Players' roster): a
-   * page is the lines that fit times this, every page the same size. The uniform mode only (a cumulative list's lines are
-   * its rows). 1 by default.
+   * Rows a line holds (a grid of several columns filled line by line). The uniform mode (its lines one height): a page is the
+   * lines that fit times this, every page the same size. The cumulative mode reads its lines as drawn (the rows side by side
+   * are one line, as tall as its tallest: useRowBreaks), and this counts only the rows it did not draw while measuring (Players'
+   * roster, whose lines are of several heights: a tagline, a long name). 1 by default.
    */
   across?: number;
 }
@@ -418,7 +420,7 @@ export function usePagedRows<T>(o: PagedRowsOptions<T>): PagedRows<T> {
     cap: o.cap ?? null,
   });
   // A cumulative list's pages, cut once over the whole list (useRowBreaks); the uniform mode's measure is useRowBudget's alone.
-  const breaks = useRowBreaks(listRef, { footRef, cardRef, rowSelector: o.rowSelector, probeRem: o.probeRem, lastLess: o.lastLess, active: active && total > 0 && cumulative, observe: o.observe, below: o.below, belowSlack: o.belowSlack, key: measureKey, cap: o.cap ?? null, total });
+  const breaks = useRowBreaks(listRef, { footRef, cardRef, rowSelector: o.rowSelector, probeRem: o.probeRem, lastLess: o.lastLess, active: active && total > 0 && cumulative, observe: o.observe, below: o.below, belowSlack: o.belowSlack, key: measureKey, cap: o.cap ?? null, total, across: o.across });
   // The rows they were cut for may be more than there are for the one render that measures the new rows (a search): within them.
   const cut = cumulative && active && breaks.starts ? breaks.starts.filter((s, i) => i === 0 || s < total).join(",") : null;
   const starts = React.useMemo(() => (cut === null ? null : cut.split(",").map(Number)), [cut]);

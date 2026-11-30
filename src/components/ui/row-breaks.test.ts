@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { listKeyTarget } from "./paged-list";
-import { pageHeight, pageStarts, pagedListNext, startsPageOf, startsRange, startsSizes, type GroupBox, type LineBox, type PagedInputs, type PagedState } from "./row-budget";
+import { lineStartsToRows, pageHeight, pageStarts, pagedListNext, rowBudget, rowLines, startsPageOf, startsRange, startsSizes, type GroupBox, type LineBox, type PagedInputs, type PagedState, type RowBox } from "./row-budget";
 
 /*
   A cumulative list's pages (usePagedRows' mode "cumulative"; useRowBreaks in fit-rows.tsx measures
@@ -189,6 +189,135 @@ describe("pageStarts: the lines cut once over the whole list", () => {
     expect(startsSizes(pageStarts({ lines, groups, room: 5000, lastLess: DIVIDER, max: 3 }), 16)).toEqual([3, 3, 3, 3, 3, 1]);
     expect(pageStarts({ lines: [], room: 400 })).toEqual([0]);
     expect(startsSizes([0], 0)).toEqual([0]);
+  });
+});
+
+/*
+  A grid's lines (Players' roster, 30 Nov 2026): the rows drawn side by side are one line, as tall as its tallest cell, and the
+  pages are cut over the lines, then started at their lines' first rows, so the list pages rows. Until then the roster paged as
+  uniform rows, its page size measured on the page drawn: CI run 46375908723 at 1440 × 900 measured 18 rows (nine lines of two)
+  on a first page of two-line rows, drew a second page with taller rows (a tagline under a long name) past the window, measured
+  again there, cut its pages again and came back to the first page: Next did nothing.
+*/
+
+/** A grid drawn line by line: `heights` a line, `across` cells each (the last line may hold fewer), every cell as tall as its line. */
+function drawGrid(heights: readonly number[], across: number, total: number): RowBox[] {
+  const rows: RowBox[] = [];
+  let top = 0;
+  heights.forEach((h) => {
+    for (let c = 0; c < across && rows.length < total; c++) rows.push({ top, bottom: top + h, divided: true, group: null });
+    top += h;
+  });
+  rows[rows.length - 1]!.divided = false;
+  return rows;
+}
+
+describe("rowLines: a cumulative list's rows read as lines", () => {
+  it("a column of rows: a line a row, as the measure read it before (the champion picker's lines, Team Matches' groups)", () => {
+    const rows: RowBox[] = [
+      { top: 0, bottom: 40, divided: true, group: 0 },
+      { top: 41, bottom: 93, divided: false, group: 0 },
+      { top: 117, bottom: 169, divided: true, group: 1 },
+      { top: 170, bottom: 222, divided: false, group: 1 },
+    ];
+    const { lines, firsts } = rowLines(rows, { total: 4, probe: 64 });
+    expect(lines).toEqual(rows);
+    expect(firsts).toEqual([0, 1, 2, 3]);
+  });
+
+  it("a grid of two or three columns: a line once, not once a cell, from its top to its tallest cell's bottom, its divider its last cell's", () => {
+    // Players at 1440 × 900: two columns, a line of a tagline's rows 97px.
+    const { lines, firsts } = rowLines(drawGrid([64, 64, 97, 64], 2, 7), { total: 7, across: 2, probe: 64 });
+    expect(lines).toEqual([
+      { top: 0, bottom: 64, divided: true, group: null },
+      { top: 64, bottom: 128, divided: true, group: null },
+      { top: 128, bottom: 225, divided: true, group: null },
+      { top: 225, bottom: 289, divided: false, group: null },
+    ]);
+    expect(firsts).toEqual([0, 2, 4, 6]);
+    // A cell that does not stretch to its line (another alignment): the line is as tall as its tallest cell.
+    const uneven = rowLines(
+      [
+        { top: 0, bottom: 64, divided: true, group: null },
+        { top: 0, bottom: 97, divided: true, group: null },
+        { top: 0, bottom: 80, divided: true, group: null },
+      ],
+      { total: 3, probe: 64 },
+    );
+    expect(uneven.lines).toEqual([{ top: 0, bottom: 97, divided: true, group: null }]);
+    expect(uneven.firsts).toEqual([0]);
+  });
+
+  it("tops within 1px are one line (a fractional layout's rounding); more than 1px, or another group, starts a new one", () => {
+    const at = (top: number, group: number | null = null): RowBox => ({ top, bottom: top + 50, divided: true, group });
+    expect(rowLines([at(100), at(100.6), at(99.2)], { total: 3, probe: 64 }).firsts).toEqual([0]);
+    expect(rowLines([at(100), at(101.5)], { total: 2, probe: 64 }).firsts).toEqual([0, 1]);
+    // Two groups side by side (a group of one row beside the next's first): never one line across groups.
+    expect(rowLines([at(0, 0), at(0, 1)], { total: 2, probe: 64 }).firsts).toEqual([0, 1]);
+  });
+
+  it("rows not drawn while measuring count `across` a line after the last at the probe's height, the last drawn line filled first", () => {
+    // Five of nine drawn in two columns: the fifth's line takes the sixth, then the seventh and eighth, then the ninth.
+    const { lines, firsts } = rowLines(drawGrid([64, 64, 64], 2, 5), { total: 9, across: 2, probe: 70 });
+    expect(firsts).toEqual([0, 2, 4, 6, 8]);
+    expect(lines.slice(3)).toEqual([
+      { top: 192, bottom: 262, divided: false, group: null },
+      { top: 262, bottom: 332, divided: false, group: null },
+    ]);
+    // A column of rows: a line a row not drawn, as before.
+    const column = rowLines(drawGrid([64, 64], 1, 2), { total: 4, probe: 70 });
+    expect(column.firsts).toEqual([0, 1, 2, 3]);
+    expect(column.lines.map((l) => [l.top, l.bottom])).toEqual([
+      [0, 64],
+      [64, 128],
+      [128, 198],
+      [198, 268],
+    ]);
+    // Nothing drawn: the probe's lines from the top.
+    expect(rowLines([], { total: 5, across: 2, probe: 64 }).firsts).toEqual([0, 2, 4]);
+  });
+
+  it("rows past the total are left out (the render that measures new rows still drawing the old ones)", () => {
+    const { lines, firsts } = rowLines(drawGrid([64, 64, 64], 2, 6), { total: 3, across: 2, probe: 64 });
+    expect(firsts).toEqual([0, 2]);
+    expect(lines).toHaveLength(2);
+  });
+});
+
+describe("lineStartsToRows: a grid's pages cut over its lines, started at their rows", () => {
+  it("CI's roster (34 players, two columns at 1440 × 900): every page fits the room, every player on exactly one page, pages of whole lines", () => {
+    // Nine lines of two-line rows, then lines of taller rows among them (a tagline under a long name: 97px), 34 rows.
+    const heights = [...Array.from({ length: 9 }, () => 64), 64, 97, 64, 97, 97, 64, 64, 97];
+    const rows = drawGrid(heights, 2, 34);
+    const { lines, firsts } = rowLines(rows, { total: 34, across: 2, probe: 64 });
+    expect(lines).toHaveLength(17);
+    const room = 611;
+    const lineStarts = pageStarts({ lines, room });
+    const starts = lineStartsToRows(lineStarts, firsts);
+    expect(starts[0]).toBe(0);
+    for (const s of starts) expect(s % 2, `page starting at row ${s + 1}: a whole line`).toBe(0);
+    expect(startsSizes(starts, 34).reduce((a, b) => a + b, 0)).toBe(34);
+    lineStarts.forEach((s, p) => {
+      const to = (p + 1 < lineStarts.length ? lineStarts[p + 1]! : lines.length) - 1;
+      expect(pageHeight(lines, [], s, to), `page ${p + 1} fits`).toBeLessThanOrEqual(room);
+    });
+    // The first page: nine lines of two (18 rows), as the uniform count measured it; the second holds fewer, taller lines.
+    expect(startsSizes(starts, 34)[0]).toBe(18);
+    expect(startsSizes(starts, 34)[1]!).toBeLessThan(18);
+    // The defect: the first page's count (rowBudget at the two-line rows' 64px) cut the second page past the room.
+    const per = rowBudget({ room, rowPx: 64 }) * 2;
+    expect(per).toBe(18);
+    expect(pageHeight(lines, [], per / 2, Math.min(lines.length, per) - 1)).toBeGreaterThan(room);
+    // A row's page, a page's range and the keys read rows.
+    expect(startsPageOf(starts, 17)).toBe(1);
+    expect(startsPageOf(starts, 18)).toBe(2);
+    expect(startsRange(starts, 2, 34).from).toBe(19);
+  });
+
+  it("a column of rows is unchanged (firsts are the rows themselves); a start past the lines stays as it was", () => {
+    expect(lineStartsToRows([0, 7, 13], [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15])).toEqual([0, 7, 13]);
+    expect(lineStartsToRows([0, 2], [0, 3, 6])).toEqual([0, 6]);
+    expect(lineStartsToRows([0], [])).toEqual([0]);
   });
 });
 
