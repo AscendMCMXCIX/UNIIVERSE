@@ -524,6 +524,7 @@ export function DetailModal({
   headless = false,
   headlessClose,
   workspaceWidth = "pane",
+  fitHeight = false,
 }: {
   open: boolean;
   onClose: () => void;
@@ -602,6 +603,12 @@ export function DetailModal({
   headlessClose?: string;
   /** With size="workspace": the window's width (WORKSPACE_WIDTH), All Champions' pane by default. */
   workspaceWidth?: WorkspaceWidth;
+  /**
+   * With size="full": as tall as its content on wider screens, at most the screen less 1.5rem above and below, its body
+   * scrolling only past that (fit, don't fill: 30 Nov 2026; the profile's pools editor, whose short pools left a band of nothing
+   * above its footer). The phone's whole screen is unchanged.
+   */
+  fitHeight?: boolean;
 }) {
   const generated = React.useId();
   const titleId = titleIdProp ?? `modal-title-${generated}`;
@@ -1045,7 +1052,7 @@ export function DetailModal({
         MOTION[size] ?? MODAL_MOTION,
         // A table's sheet (the one-screen workspace's data windows: System Health's page speed and job runs): 60rem, its columns whole.
         // A workspace window's width (WORKSPACE_WIDTH): All Champions' pane by default, a game's or an editor's wide window.
-        size === "sheet" && sheetWidth !== "standard" ? SIZE.sheet.replace("sm:w-[min(30rem,calc(100%-2rem))]", sheetWidth === "picker" ? "sm:w-[min(42rem,calc(100%-2rem))]" : sheetWidth === "table" ? "sm:w-[min(60rem,calc(100%-2rem))]" : "sm:w-[min(34rem,calc(100%-2rem))]") : size === "workspace" && workspaceWidth !== "pane" ? SIZE.workspace.replace(WORKSPACE_WIDTH.pane, WORKSPACE_WIDTH[workspaceWidth]) : SIZE[size],
+        size === "sheet" && sheetWidth !== "standard" ? SIZE.sheet.replace("sm:w-[min(30rem,calc(100%-2rem))]", sheetWidth === "picker" ? "sm:w-[min(42rem,calc(100%-2rem))]" : sheetWidth === "table" ? "sm:w-[min(60rem,calc(100%-2rem))]" : "sm:w-[min(34rem,calc(100%-2rem))]") : size === "workspace" && workspaceWidth !== "pane" ? SIZE.workspace.replace(WORKSPACE_WIDTH.pane, WORKSPACE_WIDTH[workspaceWidth]) : size === "full" && fitHeight ? SIZE.full.replace("sm:h-[calc(100%-3rem)]", "sm:h-fit sm:max-h-[calc(100%-3rem)]") : SIZE[size],
         className,
       )}
       data-testid={testId}

@@ -995,6 +995,7 @@ export function ProfileEditor({
         <DetailModal
           open
           size="full"
+          fitHeight
           title="Roles & champion pools"
           onClose={() => setEditing(false)}
           testId="pools-edit-window"
