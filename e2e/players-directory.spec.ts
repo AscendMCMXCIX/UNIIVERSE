@@ -1,9 +1,9 @@
 import { devices, expect, test, type Browser, type Locator, type Page } from "./test";
 import { rosterRowLines } from "../scripts/roster-lines.mjs";
-import { choosePassword, createMember, onRoster, rosterNames } from "./member-account";
+import { choosePassword, createMember, memberContext, onRoster, rosterNames } from "./member-account";
 import { closeFilterSheet, openFilterBar } from "./filters";
 import { playerEntry } from "./players";
-import { settled } from "./workspace";
+import { expectEveryRecord, fits, region, settled, walkBack, walkPages } from "./workspace";
 
 /*
   THE PLAYERS ROSTER: ONE PANEL OF ROWS, EVERY ROW WHOLE. Each player is one row of one panel at
@@ -375,6 +375,126 @@ test("Players: a shorter last page keeps its rows at their height; the list's ho
     rowsBottom: Math.max(...[...ol.children].map((c) => c.getBoundingClientRect().bottom)),
   }));
   if (held) expect(rowsBottom - listTop, "the last page's rows end above the held height").toBeLessThan(held - 1);
+  await ctx.close();
+});
+
+/**
+ * A member whose roster row is about four lines (CI's taller rows): a long name in wide capitals, which wraps beside the row's
+ * links and its Riot note (its words whole: the names are never cut), and a tagline on a line of its own under it.
+ */
+async function makeTallMember(browser: Browser, admin: Page, who: { base: string; display: string; tagline: string }) {
+  const { context, page } = await memberContext(browser, admin, { width: 1440, height: 900 }, { base: who.base, display: who.display });
+  await page.goto("/settings?section=links");
+  const links = page.getByTestId("social-links-form");
+  // Settings is drawn on the server: type the first link until the hydrated form has taken it.
+  await expect(async () => {
+    await links.getByLabel("YouTube", { exact: true }).fill(`youtube.com/@${who.base}Plays`);
+    await expect(page.getByTestId("social-links-save")).toBeEnabled({ timeout: 2_000 });
+  }).toPass({ timeout: 30_000 });
+  await links.getByLabel("Twitch", { exact: true }).fill(`${who.base.toLowerCase()}_live`);
+  await links.getByLabel("Discord", { exact: true }).fill(`${who.base.toLowerCase()}.oce`);
+  for (const kind of ["youtube", "twitch", "discord"]) await links.getByTestId(`social-public-${kind}`).click();
+  await page.getByTestId("social-links-save").click();
+  await expect(page.getByText("Social links saved.")).toBeVisible();
+  await page.goto("/overview");
+  const studio = page.getByTestId("card-studio");
+  // The button works once the page has hydrated.
+  await expect(async () => {
+    await page.getByTestId("customise-card").first().click();
+    await expect(studio).toBeVisible({ timeout: 1_000 });
+  }).toPass({ timeout: 15_000 });
+  await page.getByTestId("studio-tab-identity").click();
+  await page.getByTestId("tagline-input").fill(who.tagline);
+  await page.getByRole("radiogroup", { name: "Name style" }).locator("[data-value=wide]").click();
+  await page.getByTestId("save-card-style").click();
+  await expect(studio).toBeHidden();
+  await context.close();
+}
+
+/** The roster's page as drawn: each row's key (its player) and box, the panel's inner bottom and the window's height (px). */
+const rosterPage = (page: Page) =>
+  page.getByTestId("players-directory").evaluate((panel) => {
+    const box = panel.getBoundingClientRect();
+    const rows = [...panel.querySelectorAll<HTMLElement>("[data-testid=player-card-item]")].filter((r) => r.getBoundingClientRect().height > 0);
+    return {
+      rem: parseFloat(getComputedStyle(document.documentElement).fontSize),
+      panelBottom: box.bottom - parseFloat(getComputedStyle(panel).borderBottomWidth),
+      window: innerHeight,
+      rows: rows.map((r) => ({ key: r.dataset.rowKey ?? "", name: r.dataset.playerName ?? "", height: r.getBoundingClientRect().height, bottom: r.getBoundingClientRect().bottom })),
+    };
+  });
+
+/** Members whose rows are about four lines, last A to Z ("Z…"): two lines of the grid's two columns. */
+const TALL = [
+  { display: "Zephyrine of the Northern Skies", tagline: "Fortune favours the bold and the warded" },
+  { display: "Zoltan the Unbroken Stormcaller", tagline: "Calm in the chaos, loud in the lane" },
+  { display: "Zarathustra of the Silent Peaks", tagline: "Patience wins the long game every time" },
+  { display: "Zenobia Queen of the Desert Sun", tagline: "Every lane a kingdom, every ward a wall" },
+];
+
+test("Players: rows of several heights (a tagline, a long name) page by their own heights at 1440 × 900, every page turning, fitting the window and holding its own rows, forward and back (CI run 46375908723)", async ({ browser, page: admin, baseURL }, info) => {
+  test.skip(info.project.name !== "desktop", "the paged roster of the one-screen workspace");
+  test.setTimeout(900_000);
+  // CI's shared server (run 46375908723, home-layout.spec.ts's rosterNames): the first page's rows were all two lines (4rem) and
+  // measured 18 a page (nine lines of two); Next drew the second page, whose taller rows (a tagline under a long name) ran past
+  // the window, and the list, measured again on that page (as uniform rows at its tallest), cut its pages again and came back
+  // to the first: Next did nothing. The roster pages once over the whole list by its lines' own heights (usePagedRows' mode
+  // "cumulative", a grid's line counted once), so every page fits and the pages hold still as the list is walked.
+  // The taller members first (last A to Z), then members of two lines (created by an administrator: no tagline, a short name)
+  // until the first page is all rows of two lines and the second is full, the taller rows on it or later (on CI's server the
+  // accounts earlier specs made may page the roster already).
+  for (const [i, t] of TALL.entries()) await makeTallMember(browser, admin, { ...t, base: `Tall${info.retry}${i}` });
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  await ctx.addCookies([{ name: "uniiverse_sidebar", value: "expanded", url: baseURL! }, { name: "uniiverse_view", value: "player", url: baseURL! }]);
+  const page = await ctx.newPage();
+  const open = async () => {
+    await page.goto("/players");
+    await expect(page.locator("main [data-testid=player-card-item]").first()).toBeVisible();
+    await settled(page);
+  };
+  const short = (p: Awaited<ReturnType<typeof rosterPage>>) => p.rows.every((r) => r.height <= 4 * p.rem + 1);
+  let made = 0;
+  let ready = false;
+  for (let n = 0; n < 40 && !ready; n++) {
+    await open();
+    const first = await rosterPage(page);
+    const r = (await region(page, "players"))!;
+    // The first page's rows, where it is paged and all of two lines: the second page is full once there are twice as many.
+    const lack = r.pages > 1 && short(first) ? 2 * first.rows.length - r.total : 1;
+    ready = lack <= 0;
+    for (let k = 0; k < Math.min(Math.max(lack, 0), 8); k++) await createMember(admin, `Fit${info.retry}${made++}`);
+  }
+  expect(ready, "the roster pages, its first page all rows of two lines and its second full").toBe(true);
+  const at = "1440x900 expanded: Players";
+  const drawn: Array<Array<{ name: string; height: number }>> = [];
+  let rem = 16;
+  const read = async () => {
+    const r = (await region(page, "players"))!;
+    const where = `${at}, page ${r.page} of ${r.pages}`;
+    await fits(page, where, { workspace: true, pager: "players-pager" });
+    const p = await rosterPage(page);
+    rem = p.rem;
+    for (const row of p.rows) {
+      expect(row.bottom, `${where}: a row ends inside the panel (none cut)`).toBeLessThanOrEqual(p.panelBottom + 1);
+      expect(row.bottom, `${where}: a row ends inside the window`).toBeLessThanOrEqual(p.window);
+    }
+    // The list measured again on this page (a resize, a band, a late font) keeps its pages: they never depend on the page drawn.
+    await page.evaluate(() => window.dispatchEvent(new Event("resize")));
+    await settled(page);
+    expect(await region(page, "players"), `${where}: the same pages once measured again on it`).toEqual(r);
+    drawn[r.page - 1] = p.rows.map((row) => ({ name: row.name, height: Math.round(row.height) }));
+    return p.rows.map((row) => row.key);
+  };
+  // Every page turns, forward from the first: each one fits and draws its own rows, every player once across them.
+  const forward = await walkPages(page, "players", "players-next", read);
+  expectEveryRecord(forward, forward.meta[0]!.total, at);
+  const later = drawn.slice(1).flat();
+  expect(later.some((r) => r.height > 4 * rem + 1), `${at}: a later page holds a row taller than two lines (rows ${drawn.map((p) => p.map((r) => r.height).join("/")).join(" | ")})`).toBe(true);
+  for (const t of TALL) expect(later.some((r) => r.name === t.display), `${at}: a taller member on a later page`).toBe(true);
+  // And back: Previous comes back through the same pages, never cut again as the list is walked.
+  const back = await walkBack(page, "players", "players-prev", read);
+  expect([...back.pages].reverse(), `${at}: Previous shows the pages Next showed`).toEqual(forward.pages);
+  for (const m of [...forward.meta, ...back.meta]) expect(m.starts ?? m.per, `${at}: the pages as the walk began`).toEqual(forward.meta[0]!.starts ?? forward.meta[0]!.per);
   await ctx.close();
 });
 
