@@ -3,10 +3,11 @@ import type { Db } from "@/server/db/types";
 import { getDbHandle } from "@/server/db/client";
 import { hasPermission, type Session } from "@/server/auth/permissions";
 import { getCurrentPatch, listPatchesDesc } from "@/server/repositories/champions";
-import { assetUrl, loadRiotAssets, loadRiotBuildData, type RiotAssets } from "@/server/riot/static/assets";
+import { loadRiotAssets, loadRiotBuildData, type RiotAssets } from "@/server/riot/static/assets";
+import { iconResolver } from "@/server/riot/static/build-icons";
 import { log } from "@/server/observability/log";
 import { cachedFor } from "@/server/observability/cache";
-import { BUILDS_FORMAT, championBuildsViews, itemClasses, previousPatch, type BuildCountRow, type BuildIcon, type ChampionBuildsViews, type IconResolver, type PatchWindow, type SkillRanks } from "@/domain/champion-builds";
+import { BUILDS_FORMAT, championBuildsViews, itemClasses, previousPatch, type BuildCountRow, type ChampionBuildsViews, type PatchWindow, type SkillRanks } from "@/domain/champion-builds";
 import type { Slot } from "@/domain/champion-lookup/types";
 import { readBuildCounts } from "./query";
 import { highEloChampionCounts } from "./high-elo/store";
@@ -36,51 +37,15 @@ import { highEloBuildRows } from "@/domain/high-elo/counts";
     fails the page.
 */
 
+// Moved to server/riot/static/build-icons on 30 Nov 2026 (the global builds draw the same icons); re-exported for the builds audit and its tests.
+export { iconResolver };
+
 export const BUILDS_CACHE_TAG = "champion-builds";
 /** The Master+ counts' tag (no person in them; an erasure may drop it, it costs nothing). */
 export const HIGH_ELO_CACHE_TAG = "champion-builds-high-elo";
 const CACHE_SECONDS = 6 * 3600;
 /** The Master+ counts change with every slice while collection is on: an hour. */
 const HIGH_ELO_CACHE_SECONDS = 3600;
-
-/** Riot's stat shard ids and their Data Dragon icons (cdn/img/perk-images/StatMods), the same table as Match History's (server/players/match-history.ts SHARD_ICONS): runesReforged.json has no shards. */
-const SHARD_ICONS: Readonly<Record<number, string>> = {
-  5001: "StatModsHealthScalingIcon.png",
-  5002: "StatModsArmorIcon.png",
-  5003: "StatModsMagicResIcon.png",
-  5005: "StatModsAttackSpeedIcon.png",
-  5007: "StatModsCDRScalingIcon.png",
-  5008: "StatModsAdaptiveForceIcon.png",
-  5010: "StatModsMovementSpeedIcon.png",
-  5011: "StatModsHealthPlusIcon.png",
-  5013: "StatModsTenacityIcon.png",
-};
-/** Data Dragon has icons for the shards but no names (OD7): each is named by its row. */
-const SHARD_ROWS = ["Offense shard", "Flex shard", "Defense shard"];
-
-/** Icons for the counted ids, from the stored names and Data Dragon's URLs at the current version; an id the data cannot name gets a plain name and no URL (the page draws a stand-in). */
-export function iconResolver(assets: RiotAssets | null): IconResolver {
-  const version = assets?.version ?? null;
-  const plain = (name: string): BuildIcon => ({ url: "", name });
-  return {
-    item: (id) => {
-      const name = assets?.items[String(id)];
-      return name && version ? { url: assetUrl.item(version, id), name } : plain(name ?? `Item ${id}`);
-    },
-    rune: (id) => {
-      const r = assets?.runes[String(id)];
-      return r ? { url: assetUrl.rune(r.icon), name: r.name } : plain(`Rune ${id}`);
-    },
-    spell: (key) => {
-      const s = assets?.spells[String(key)];
-      return s && version ? { url: assetUrl.spell(version, s.id), name: s.name } : plain(s?.name ?? "Summoner spell");
-    },
-    shard: (id, row) => {
-      const name = SHARD_ROWS[row] ?? "Stat shard";
-      return Object.hasOwn(SHARD_ICONS, id) ? { url: assetUrl.rune(`perk-images/StatMods/${SHARD_ICONS[id]}`), name } : plain(name);
-    },
-  };
-}
 
 /** The ranks of a champion's Q, W, E and R as the page holds them (each ability's Data Dragon maxrank); null when one is missing. */
 export function skillRanksOf(abilities: ReadonlyArray<{ slot: Slot; ranks: number }> | null | undefined): SkillRanks | null {

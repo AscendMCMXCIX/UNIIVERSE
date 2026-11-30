@@ -1,6 +1,12 @@
 import { LANE_ORDER } from "@/domain/match-analysis";
-import { comparePatches, publicPatchName } from "@/domain/patch";
+import { previousPatch, publicPatchName } from "@/domain/patch";
 import { RIOT_POSITION_TO_ROLE, type Role } from "@/domain/roles";
+import { differenceInterval, wilsonInterval, Z_95 } from "@/domain/statistics";
+import type { BuildIcon, IconResolver, SkillKey } from "@/domain/build-icons";
+
+// Moved to neutral modules on 30 Nov 2026 (Champion Intel's global builds read them too); re-exported so every importer keeps working.
+export { differenceInterval, wilsonInterval, Z_95, previousPatch };
+export type { BuildIcon, IconResolver, SkillKey };
 
 /*
   CHAMPION INTEL's builds and runes (docs/CHAMPION_INTEL.md, "Builds and runes"; the owner's
@@ -83,35 +89,8 @@ export const PERFORMER_MAX_ONE_PLAYER = 1 / 3;
 export const FIRM_WIN_RATE_GAMES = 30;
 /** What is bought in the first minute, less what is sold in it, is the starting set. */
 export const START_MS = 60_000;
-/** The two-sided 95% normal quantile. */
-export const Z_95 = 1.959963984540054;
 
 export type BuildLane = (typeof LANE_ORDER)[number];
-export type SkillKey = "Q" | "W" | "E" | "R";
-
-/** Wilson score interval of a win rate (wins of games), 95% by default; null without games. */
-export function wilsonInterval(wins: number, games: number, z = Z_95): { low: number; high: number } | null {
-  if (!(games > 0)) return null;
-  const p = Math.min(Math.max(wins / games, 0), 1);
-  const z2 = z * z;
-  const centre = (p + z2 / (2 * games)) / (1 + z2 / games);
-  const half = (z / (1 + z2 / games)) * Math.sqrt((p * (1 - p)) / games + z2 / (4 * games * games));
-  return { low: Math.max(0, centre - half), high: Math.min(1, centre + half) };
-}
-
-/**
- * The interval of a win rate's difference, a − b, from the two Wilson intervals: Newcombe (1998),
- * method 10 (its Table II: 56/70 − 48/80 gives 0.0524 to 0.3339). Null without games on either side.
- */
-export function differenceInterval(a: { wins: number; games: number }, b: { wins: number; games: number }, z = Z_95): { low: number; high: number } | null {
-  const ia = wilsonInterval(a.wins, a.games, z);
-  const ib = wilsonInterval(b.wins, b.games, z);
-  if (!ia || !ib) return null;
-  const pa = Math.min(Math.max(a.wins / a.games, 0), 1);
-  const pb = Math.min(Math.max(b.wins / b.games, 0), 1);
-  const d = pa - pb;
-  return { low: d - Math.hypot(pa - ia.low, ib.high - pb), high: d + Math.hypot(ia.high - pa, pb - ib.low) };
-}
 
 /* ---------------------------------------------------------------------------------------------
    Items: which purchases are a starting item, boots, or a completed item.
@@ -264,25 +243,6 @@ export interface BuildCountRow {
   weight?: BuildWeights;
 }
 
-/** A Riot image with its name, as the page draws it (the same shape as Match History's icons). */
-export interface BuildIcon {
-  url: string;
-  name: string;
-}
-
-/**
- * Turns the counted ids into icons with names (the server's static data: names and Data Dragon's
- * URLs). One the static data cannot name still gets an icon, with an empty URL and a plain name
- * ("Item 3078"): the page draws a stand-in, and a choice is never dropped or replaced for it.
- */
-export interface IconResolver {
-  item(id: number): BuildIcon;
-  rune(id: number): BuildIcon;
-  spell(key: number): BuildIcon;
-  /** A stat shard in its row (0 offense, 1 flex, 2 defense). */
-  shard(id: number, row: number): BuildIcon;
-}
-
 /** One choice of a part, with its own record. */
 export interface BuildChoice<V> {
   /** The family's key (near-identical choices share it). */
@@ -400,20 +360,6 @@ export type ChampionBuildsViews =
 export interface PatchWindow {
   current: string;
   previous: string | null;
-}
-
-/**
- * The patch before `current` among the known patches (newest first), else the number before it in
- * the same season; never across a season (a new season changes items and runes), never one that
- * is not older.
- */
-export function previousPatch(current: string, knownDesc: readonly string[]): string | null {
-  const m = /^(\d+)\.(\d+)$/.exec(current);
-  if (!m) return null;
-  const season = m[1];
-  const older = knownDesc.filter((p) => /^\d+\.\d+$/.test(p) && comparePatches(p, current) < 0).sort((a, b) => comparePatches(b, a));
-  const prev = older[0] ?? (Number(m[2]) > 1 ? `${season}.${Number(m[2]) - 1}` : null);
-  return prev && prev.split(".")[0] === season ? prev : null;
 }
 
 /**

@@ -97,3 +97,18 @@ export function patchesAfter(earlier: string, later: string, knownDesc: readonly
   const known = new Set(knownDesc.filter((p) => isValidPatch(p) && comparePatches(p, earlier) > 0 && comparePatches(p, later) <= 0).map(canonicalPatch)).size;
   return Math.max(known, floor);
 }
+
+/**
+ * The patch before `current` among the known patches (newest first), else the number before it in
+ * the same season; never across a season (a new season changes items and runes), never one that
+ * is not older. (Moved here from domain/champion-builds on 30 Nov 2026: Champion Intel's global
+ * builds read it too.)
+ */
+export function previousPatch(current: string, knownDesc: readonly string[]): string | null {
+  const m = /^(\d+)\.(\d+)$/.exec(current);
+  if (!m) return null;
+  const season = m[1];
+  const older = knownDesc.filter((p) => /^\d+\.\d+$/.test(p) && comparePatches(p, current) < 0).sort((a, b) => comparePatches(b, a));
+  const prev = older[0] ?? (Number(m[2]) > 1 ? `${season}.${Number(m[2]) - 1}` : null);
+  return prev && prev.split(".")[0] === season ? prev : null;
+}
