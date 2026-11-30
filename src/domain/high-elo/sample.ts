@@ -1,10 +1,11 @@
 /*
-  The high-elo sampling (docs/HIGH_ELO_EVIDENCE.md, "How games are chosen"; ported from Matchup
-  Intel's 23 Nov 2026 work, unchanged, for Champion Intel's builds): which server a slice reads,
-  which of its Master+ players, which window of time, and the weight each observed game carries so
-  the sums estimate every Master+ player's games without regional bias (Horvitz–Thompson: one over
-  the probability that the slice included it). Pure: the job passes the slice's random seed, the
-  clock and the counts it read. Collection is switched off (server/champion-builds/high-elo/switch.ts).
+  The sampling's weights (docs/HIGH_ELO_EVIDENCE.md, "How games are chosen", ported from Matchup
+  Intel's 23 Nov 2026 work for the Master+ design, now superseded; reused since 30 Nov 2026 by
+  Champion Intel's global builds, docs/GLOBAL_BUILDS.md, whose strata are (platform, tier, division)):
+  which stratum, players and games a run reads, which window of time, and the weight each observed
+  game carries so the sums estimate every ladder player's games without regional or rank bias
+  (Horvitz–Thompson: one over the probability that the run included it). Pure: the caller passes
+  the run's random seed, the clock and the counts it read.
 */
 
 /** One hour: a game is read only once it is at least this old, so its record is complete. */
@@ -62,14 +63,17 @@ export function pickWeighted<T>(items: ReadonlyArray<{ item: T; weight: number |
   return items[items.length - 1]!.item;
 }
 
+/** The global builds' first window of a platform: a whole day, so it starts 25 hours ago (docs/GLOBAL_BUILDS.md, "Windows, exactly once"). */
+export const GLOBAL_WINDOW_FIRST_MS = 24 * 60 * 60_000;
+
 /**
- * The window a visit reads: from the server's cursor (the end of its last window) to an hour ago,
+ * The window a visit reads (`firstMs`: a platform's first window, before it has a cursor): from the server's cursor (the end of its last window) to an hour ago,
  * at most WINDOW_MAX_MS long. `coverage` is the share of the time since the cursor it covers (1 when
  * it covers all of it), which the weights divide by. Null when there is nothing new to read.
  */
-export function windowFor(cursorEnd: number | null, now: number): { start: number; end: number; coverage: number } | null {
+export function windowFor(cursorEnd: number | null, now: number, firstMs: number = WINDOW_FIRST_MS): { start: number; end: number; coverage: number } | null {
   const end = now - WINDOW_LAG_MS;
-  const from = cursorEnd ?? end - WINDOW_FIRST_MS;
+  const from = cursorEnd ?? end - firstMs;
   if (end <= from) return null;
   const start = Math.max(from, end - WINDOW_MAX_MS);
   return { start, end, coverage: (end - start) / (end - from) };
@@ -103,4 +107,28 @@ export function observationWeight(input: { population: number; inGame: number; s
   const coverage = Math.min(1, Math.max(0, input.coverage));
   const p = found * kept * coverage;
   return p > 0 ? 1 / p : 0;
+}
+
+/**
+ * The weight of a game found through one stratified draw (the global builds, docs/GLOBAL_BUILDS.md,
+ * "How games are chosen"). One draw of a platform's window picks a stratum (tier and division) with
+ * probability `stratumShare` (its players over the platform's), one of its `pages` ladder pages
+ * uniformly, and `sampled` of the `pagePlayers` players on that page (inclusionProbability); the run
+ * makes `draws` such draws of the window. Each drawn player's games in one of their match lists are
+ * fetched `fetched` of `found` (chosen uniformly), in a window covering `coverage` of the time since
+ * the cursor. The weight is one over the draw's chance of reaching the game, over the draws: the
+ * Hansen–Hurwitz estimator across draws (each draw is unbiased for the window's every ladder
+ * player's games, so their mean is too), Horvitz–Thompson within one. 0 when the game could not
+ * have been reached (nothing to weigh), never infinite.
+ */
+export function drawWeight(input: { stratumShare: number; pages: number; pagePlayers: number; sampled: number; draws: number; found: number; fetched: number; coverage: number }): number {
+  const pages = Math.floor(input.pages);
+  const draws = Math.floor(input.draws);
+  if (!(pages > 0) || !(draws > 0)) return 0;
+  const share = Math.min(1, Math.max(0, input.stratumShare));
+  const player = share * (1 / pages) * inclusionProbability(input.pagePlayers, 1, input.sampled);
+  const kept = input.found > 0 ? Math.min(1, Math.max(0, input.fetched) / input.found) : 0;
+  const coverage = Math.min(1, Math.max(0, input.coverage));
+  const p = draws * player * kept * coverage;
+  return p > 0 && Number.isFinite(p) ? 1 / p : 0;
 }

@@ -44,15 +44,16 @@ function allKnown(purchases: ObservedTimeline["purchases"], items: ItemClasses):
 }
 
 /**
- * The first five completed items in purchase order (the first purchase of each), when every purchase
- * is an item the data knows; null otherwise.
+ * The first `max` completed items in purchase order (the first purchase of each; five for the team's
+ * builds, six for the global builds' sixth item), when every purchase is an item the data knows;
+ * null otherwise.
  */
-export function completedInOrder(purchases: ObservedTimeline["purchases"], items: ItemClasses): number[] | null {
+export function completedInOrder(purchases: ObservedTimeline["purchases"], items: ItemClasses, max = 5): number[] | null {
   if (!allKnown(purchases, items)) return null;
   const completed = new Set(items.completed);
   const seen: number[] = [];
   for (const [, id] of purchases) if (completed.has(String(id)) && !seen.includes(id)) seen.push(id);
-  return seen.slice(0, 5);
+  return seen.slice(0, max);
 }
 
 /**
