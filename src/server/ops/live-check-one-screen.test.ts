@@ -109,17 +109,17 @@ describe("one screen", () => {
     expect(margin([])).toBeUndefined();
   });
 
-  it("fit, don't fill (30 Nov 2026): no card, panel or window holds an empty band over 3rem, a warning for now, its detail test ids and px only", () => {
+  it("fit, don't fill (30 Nov 2026): no card, panel or window holds an empty band over 3rem, a failure since 1 Dec 2026, its detail test ids and px only", () => {
     expect(HOLE_REM).toBe(3);
     expect(holesInput()).toEqual({ holeRem: 3, reasons: Object.keys(FILL_REASONS), margin: 12 });
     expect(holeVerdicts({ kind: "1440 × 900", holes: [] })).toEqual([{ name: "1440 × 900: fit, don't fill: no card, panel or window holds an empty band over 3rem", status: "PASS", detail: { holes: 0 } }]);
     const found = holeVerdicts({ kind: "desktop: the game window", holes: ["dialog[match-detail].h-fit: 312px trailing"] });
-    expect(found).toEqual([{ name: "desktop: the game window: fit, don't fill: no card, panel or window holds an empty band over 3rem", status: "WARN", detail: { holes: ["dialog[match-detail].h-fit: 312px trailing"] } }]);
-    // A reading of the workspace with holes: the page's own facts stay as they were, the holes a warning beside them.
+    expect(found).toEqual([{ name: "desktop: the game window: fit, don't fill: no card, panel or window holds an empty band over 3rem", status: "FAIL", detail: { holes: ["dialog[match-detail].h-fit: 312px trailing"] } }]);
+    // A reading of the workspace with holes: the page's own facts stay as they were, the holes a failure beside them.
     const ws: OneScreenRead = { ...PROFILE_1440, pad: 28, workspace: true, scrollers: 0, margins: [20], holes: ["section[champion-pools].rounded-card: 290px between"] };
     const read = oneScreenVerdicts({ page: "profile", size: "1440 × 900", read: ws });
-    expect(read.find((v) => v.name.includes("fit, don't fill"))).toMatchObject({ status: "WARN", detail: { holes: ["section[champion-pools].rounded-card: 290px between"] } });
-    expect(read.filter((v) => v.status === "FAIL")).toEqual([]);
+    expect(read.find((v) => v.name.includes("fit, don't fill"))).toMatchObject({ status: "FAIL", detail: { holes: ["section[champion-pools].rounded-card: 290px between"] } });
+    expect(read.filter((v) => v.status === "FAIL").map((v) => v.name)).toEqual(["1440 × 900: fit, don't fill: no card, panel or window holds an empty band over 3rem"]);
     // Each reason the check knows has its sentence (the registry fits() and the Production check share).
     expect(Object.keys(FILL_REASONS)).toEqual(["equal-row", "centred", "canvas", "docked-panel", "panes"]);
   });
