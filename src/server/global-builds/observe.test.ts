@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { countObservations, rowProblem, type CollectedCategory, type GlobalObservation } from "@/domain/global-builds";
 import { countedMatch, observeMatch, type ObserveContext } from "./observe";
-import { augmentNames, ddragonVersionFor, itemClassesByMap, skillRanksFrom } from "./static";
+import { augmentNames, ddragonVersionFor, itemClassesByMap, skillRanksFrom, staticReader } from "./static";
 import { arenaGame, CHAMPION_FULL_JSON, ITEM_JSON, PTA_VALUE, riftGame, riotMatch, riotTimeline, type SeatScript } from "./test-matches";
 
 /*
@@ -42,6 +42,43 @@ describe("the static data the collector reads", () => {
     expect(ddragonVersionFor("16.23", ["16.24.1", "16.23.1", "16.22.1"])).toBe("16.23.1");
     expect(ddragonVersionFor("16.25", ["16.24.1"])).toBeNull();
     expect(ddragonVersionFor("lolpatch_16.23", ["16.23.1"])).toBeNull();
+  });
+
+  // Added 30 Nov 2026 (review ops-3): one failed request for versions.json, item.json or championFull.json was kept for the whole run, so a day's games lost their item kinds and skill orders.
+  it("reads a file again after a failure (at most once a minute), and keeps what it read", async () => {
+    const clock = { t: 1_000_000 };
+    const asked: string[] = [];
+    let failVersions = 1;
+    let failItems = 1;
+    const fetchImpl = (async (url: string) => {
+      const file = url.split("/").pop()!;
+      asked.push(file);
+      if (file === "versions.json" && failVersions-- > 0) throw new TypeError("fetch failed");
+      if (file === "item.json" && failItems-- > 0) return new Response("{}", { status: 503 });
+      const body = file === "versions.json" ? ["16.23.1"] : file === "item.json" ? ITEM_JSON : CHAMPION_FULL_JSON;
+      return new Response(JSON.stringify(body), { status: 200 });
+    }) as unknown as typeof fetch;
+    const reader = staticReader({ fetchImpl, now: () => clock.t });
+    expect(await reader.patch("16.23")).toEqual({ items: null, ranks: null });
+    // Within the minute, nothing is asked again.
+    clock.t += 30_000;
+    expect(await reader.patch("16.23")).toEqual({ items: null, ranks: null });
+    expect(asked).toEqual(["versions.json"]);
+    // After it, the versions are read again; the item file fails once in turn, the abilities' file is kept.
+    clock.t += 31_000;
+    const partly = await reader.patch("16.23");
+    expect(partly.items).toBeNull();
+    expect(partly.ranks!.get(222)).toEqual({ 1: 5, 2: 5, 3: 5, 4: 3 });
+    clock.t += 61_000;
+    const whole = await reader.patch("16.23");
+    expect(whole.items!.rift.boots).toEqual(["3006"]);
+    expect(whole.ranks!.get(222)).toEqual({ 1: 5, 2: 5, 3: 5, 4: 3 });
+    // Once read whole, a patch is never asked for again in the run.
+    const before = asked.length;
+    clock.t += 10 * 60_000;
+    await reader.patch("16.23");
+    expect(asked.length).toBe(before);
+    expect(asked.filter((f) => f === "versions.json")).toHaveLength(2);
   });
 
   it("keeps CommunityDragon's augments as ids, plain names and rarities, and nothing that is not one", () => {
@@ -118,6 +155,22 @@ describe("a Summoner's Rift game's seats", () => {
     expect(seatOf(seen.observations, 86)!.values).toMatchObject({ boots: "none", core: "6672>3031>3072", skills: "QEW|QWE", start: "1055" });
     expect(seatOf(seen.observations, 86)!.values.build).toBeUndefined();
     expect(seatOf(seen.observations, 86)!.values.item4).toBeUndefined();
+  });
+
+  // Added 30 Nov 2026 (review statistics-4): boots were recorded for any seat that bought them, "none" only after three items, so games that ended early counted boots and not their absence.
+  it("records boots only for a seat that completed three items, so boots and no boots share one count", () => {
+    const seats: SeatScript[] = [
+      { puuid: "gb-s1", championId: 222, teamPosition: "BOTTOM", win: true, purchases: [[15_000, 1055], [300_000, 3006], [700_000, 6672]], skills: [1, 2, 3] },
+      { puuid: "gb-s2", championId: 86, teamPosition: "TOP", win: false, purchases: [[15_000, 1055], [700_000, 6672]], skills: [1, 2, 3] },
+    ];
+    const m = riotMatch({ matchId: "TEST_S", queueId: 420, mapId: 11, gameMode: "CLASSIC", gameDuration: 900, seats });
+    const v = observeMatch(m, riotTimeline("TEST_S", seats), 1, ctx())!;
+    expect(seatOf(v.observations, 222)!.values.boots).toBeUndefined();
+    expect(seatOf(v.observations, 86)!.values.boots).toBeUndefined();
+    expect(seatOf(v.observations, 222)!.values.start).toBe("1055");
+    // From three completed items: the first boots, or none.
+    expect(seatOf(seen.observations, 222)!.values.boots).toBe("3006");
+    expect(seatOf(seen.observations, 86)!.values.boots).toBe("none");
   });
 
   it("gives no item kinds for a seat whose purchases hold an item the patch does not know, and keeps its other kinds", () => {

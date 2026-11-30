@@ -9,7 +9,7 @@ import { expectNoSeriousAxe } from "./axe";
   previous 26.21): Thresh on Summoner's Rift in support (his most common role) and the bot lane (a
   small sample), his rune page clearly the most common and his boots close; Leona in support; Ahri
   on the previous patch only; Cassiopeia with too few games; Garen and Jinx with Arena too; every
-  other champion (Nasus) not collected yet; ARAM Mayhem never. The category (build=, never the
+  other champion (Nasus) not collected yet; ARAM: Mayhem never. The category (build=, never the
   queue= Matchup Intel's band reads), the role (role=, the most common left out), the source line
   and its ⓘ, the parts with up to three choices and their figures (win rates on Summoner's Rift
   only), Compare's group switch and level rows, phones and tablets with nothing wider than the
@@ -51,7 +51,7 @@ test("Summoner's Rift by default: the champion's most common role, the others of
   // The three categories, Summoner's Rift chosen; the address names none.
   const choice = view.getByTestId("lookup-build-category");
   await expect(choice).toHaveAccessibleName("Thresh's builds: game mode");
-  await expect(choice.getByRole("radio")).toHaveText(["Summoner's Rift", "Arena", "ARAM Mayhem"]);
+  await expect(choice.getByRole("radio")).toHaveText(["Summoner's Rift", "Arena", "ARAM: Mayhem"]);
   await expect(category(page, "rift")).toHaveAttribute("aria-checked", "true");
   expect(param(page, "build")).toBeNull();
   // The most common role (support), the bot lane offered beside it with its share.
@@ -162,7 +162,7 @@ test("the role is chosen here, with no request: the bot lane's own builds (a sma
   await expect(builds(page)).toHaveAttribute("data-role", "ADC");
 });
 
-test("the category is chosen here, with no request, in the address as build= (never queue=): Arena's shares and games with no win rate and the line that says why, ARAM Mayhem's one line, a reload keeps it", async ({ page }) => {
+test("the category is chosen here, with no request, in the address as build= (never queue=): Arena's shares and games with no win rate and the line that says why, ARAM: Mayhem's one line, a reload keeps it", async ({ page }) => {
   await page.goto("/lookup?champion=Garen");
   await ready(page);
   let requests = 0;
@@ -187,10 +187,10 @@ test("the category is chosen here, with no request, in the address as build= (ne
   await expect(augments.getByTestId("lookup-build-choice")).toHaveText([/^Goliath\s*prismatic$/, /^Courage of the Colossus\s*prismatic$/, /^Tank Engine\s*gold$/]);
   await expect(augments.getByTestId("lookup-build-close")).toHaveText("Close");
   await expect(part(page, "boots").getByTestId("lookup-build-choice").nth(2)).toHaveText("No boots");
-  // ARAM Mayhem: one line, Riot keeps its matches private.
+  // ARAM: Mayhem: one line, Riot keeps its matches private.
   await category(page, "mayhem").click();
   await expect(view).toHaveAttribute("data-status", "blocked");
-  await expect(view.getByTestId("lookup-build-state")).toHaveText("ARAM Mayhem builds aren't available: Riot keeps these matches private.");
+  await expect(view.getByTestId("lookup-build-state")).toHaveText("ARAM: Mayhem builds aren't available, as Riot keeps these matches private.");
   await expect(page).toHaveURL(/\/lookup\?champion=Garen&build=mayhem$/);
   await expect(view.getByTestId("lookup-build-part")).toHaveCount(0);
   expect(requests).toBe(0);
@@ -353,7 +353,7 @@ test("the desktop: one champion's builds and Compare's fit one screen with room 
   }
 });
 
-test("axe: the builds single and compared, Arena, ARAM Mayhem, too few games, not collected yet", async ({ page }) => {
+test("axe: the builds single and compared, Arena, ARAM: Mayhem, too few games, not collected yet", async ({ page }) => {
   await page.goto("/lookup?champion=Thresh&champion2=Leona");
   await ready(page);
   await expectNoSeriousAxe(page, "builds compared", ["[data-testid=lookup-builds]"]);
@@ -363,7 +363,7 @@ test("axe: the builds single and compared, Arena, ARAM Mayhem, too few games, no
   await page.goto("/lookup?champion=Garen&champion2=Jinx&build=arena");
   await ready(page);
   await expectNoSeriousAxe(page, "builds compared, Arena", ["[data-testid=lookup-builds]"]);
-  for (const [path, label] of [["/lookup?champion=Thresh&build=mayhem", "ARAM Mayhem"], ["/lookup?champion=Cassiopeia", "too few games"], ["/lookup?champion=Nasus", "not collected yet"]]) {
+  for (const [path, label] of [["/lookup?champion=Thresh&build=mayhem", "ARAM: Mayhem"], ["/lookup?champion=Cassiopeia", "too few games"], ["/lookup?champion=Nasus", "not collected yet"]]) {
     await page.goto(path!);
     await ready(page);
     await expectNoSeriousAxe(page, `builds, ${label}`, ["[data-testid=lookup-builds]"]);

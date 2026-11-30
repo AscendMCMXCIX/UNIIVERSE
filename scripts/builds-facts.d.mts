@@ -2,6 +2,8 @@
 export interface BuildsOptionRead {
   share: number | null;
   games: number | null;
+  /** The choice's own effective games (its win rate's gate besides its shown games); absent on a page before 30 Nov 2026. */
+  sampleGames?: number | null;
   win: number | null;
   shown: string;
   winText: string;

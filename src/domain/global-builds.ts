@@ -30,12 +30,17 @@ import type { BuildIcon, IconResolver, SkillKey } from "@/domain/build-icons";
     effective games on it, else the previous patch where one has them there (said: "previousPatch"),
     else "few" with the count, or "none" where nothing at all was counted. One patch per view, so
     every role, share and figure on the page is of the same patch.
-  - Roles (Summoner's Rift): those with SHOW_GAMES effective games on the patch shown, most games
-    first; the default is the first. A role's share is its weighted share of the champion's games in
+  - Roles (Summoner's Rift): those with SHOW_GAMES effective games on the patch shown, the largest
+    share first (ties: more effective games, then Riot's position order); the default is the first,
+    the champion's most common role. A role's share is its weighted share of the champion's games in
     every role on that patch. Arena has one role, "all".
   - Each part shows up to OPTIONS_PER_PART observed configurations (each one stored value: the whole
     rune page, the three core items in order, never a combination of separately popular pieces),
-    each with OPTION_MIN_GAMES effective games and OPTION_MIN_SHARE of the part, most common first.
+    each with OPTION_MIN_GAMES games (as shown, and of its own effective games) and
+    OPTION_MIN_SHARE of the part, most common first. A
+    configuration's games are its share of the part's effective games, so they follow the shares
+    and add up to at most the part's (each value's own effective games do neither: they measure
+    its precision, and are kept as sampleGames for its win rate).
     A part needs PART_MIN_GAMES effective games that record it ("few" under it); "varied" when no
     configuration is common enough.
   - "clear": the first is clearly ahead of its strongest rival (the next most common value, shown
@@ -44,8 +49,8 @@ import type { BuildIcon, IconResolver, SkillKey } from "@/domain/build-icons";
     must lie wholly above one half (clearlyAhead). It needs the games the design's research table
     names (60% against 30%: 35; 40% against 30%: 265), where Newcombe's interval for independent
     samples would need about half as many.
-  - Win rates: Summoner's Rift only, for a configuration of WIN_RATE_GAMES effective games or more,
-    with its 95% Wilson range. Never in Arena (Riot's policy forbids win rates for augments and Arena
+  - Win rates: Summoner's Rift only, for a configuration of WIN_RATE_GAMES games or more (shown, and
+    of its own effective games), with its 95% Wilson range on its own effective games. Never in Arena (Riot's policy forbids win rates for augments and Arena
     items, so the category shows none at all). Popularity alone orders the configurations.
   - ARAM: Mayhem is never collected (Riot keeps its matches private): always "blocked".
   Factual statistics only: no advice and no verdict.
@@ -575,8 +580,10 @@ export interface GlobalOption<V> {
   key: string;
   /** Decoded: icons with names. */
   value: V;
-  /** Its effective games. */
+  /** Its games: its share of the part's effective games (what the page shows; additive across the part's choices). */
   games: number;
+  /** Its own effective games, (Σw)²/Σw² of its seats: the win rate's gate and its range's sample size, never shown as a count. */
+  sampleGames: number;
   /** Its weighted share of the part's seats. */
   share: number;
   /** Its weighted win rate: Summoner's Rift only, from WIN_RATE_GAMES effective games; null otherwise (always in Arena). */
@@ -664,7 +671,7 @@ export interface RiftShownView {
   status: "shown";
   category: "rift";
   sample: GlobalSample;
-  /** The roles shown (SHOW_GAMES or more), most games first, each with its share of the champion's games in every role. */
+  /** The roles shown (SHOW_GAMES or more), the largest share first, each with its effective games and its share of the champion's games in every role. */
   roles: Array<{ role: Role; games: number; share: number }>;
   /** The champion's most common role on the patch shown. */
   defaultRole: Role;
@@ -738,12 +745,18 @@ function partOf<V>(row: GlobalBuildRow, kind: GlobalKind, decode: (value: string
   const base = totalEntry && validCounts(countsOf(totalEntry)) ? countsOf(totalEntry) : MULTI_KINDS.includes(kind) ? row : sum;
   const total = effectiveGames(base);
   if (total < PART_MIN_GAMES) return { status: "few", total, options: [], clear: false };
-  const shown = values.filter((e) => effectiveGames(countsOf(e)) >= OPTION_MIN_GAMES && e[2] / base.w >= OPTION_MIN_SHARE).slice(0, OPTIONS_PER_PART);
+  const shareOf = (e: CountedValue) => Math.min(e[2] / base.w, 1);
+  // Its share of the part's games (multiplied first, so whole counts stay whole).
+  const gamesOf = (e: CountedValue) => Math.min((e[2] * total) / base.w, total);
+  // Shown with OPTION_MIN_GAMES both as shown and of its own seats (a few heavy seats are not a configuration's evidence).
+  const shown = values.filter((e) => Math.min(gamesOf(e), effectiveGames(countsOf(e))) >= OPTION_MIN_GAMES && shareOf(e) >= OPTION_MIN_SHARE).slice(0, OPTIONS_PER_PART);
   if (!shown.length) return { status: "varied", total, options: [], clear: false };
   const options = shown.map((e): GlobalOption<V> => {
-    const games = effectiveGames(countsOf(e));
-    const winRate = winRates && games >= WIN_RATE_GAMES ? Math.min(Math.max(e[4] / e[2], 0), 1) : null;
-    return { key: e[0], value: decode(e[0]), games, share: Math.min(e[2] / base.w, 1), winRate, winRange: winRate === null ? null : wilsonInterval(winRate * games, games) };
+    const share = shareOf(e);
+    const games = gamesOf(e);
+    const sampleGames = effectiveGames(countsOf(e));
+    const winRate = winRates && Math.min(games, sampleGames) >= WIN_RATE_GAMES ? Math.min(Math.max(e[4] / e[2], 0), 1) : null;
+    return { key: e[0], value: decode(e[0]), games, sampleGames, share, winRate, winRange: winRate === null ? null : wilsonInterval(winRate * sampleGames, sampleGames) };
   });
   const leader = shown[0]!;
   const rival = values.find((e) => e !== leader) ?? null;
@@ -872,7 +885,7 @@ export function globalBuildsView(input: GlobalBuildsInput, category: GlobalCateg
   const shown = onPatch
     .map((r) => ({ r, games: effectiveGames(r) }))
     .filter((x) => x.games >= SHOW_GAMES)
-    .sort((a, b) => b.games - a.games || RIFT_POSITIONS.indexOf(a.r.role as RiftPosition) - RIFT_POSITIONS.indexOf(b.r.role as RiftPosition));
+    .sort((a, b) => b.r.w - a.r.w || b.games - a.games || RIFT_POSITIONS.indexOf(a.r.role as RiftPosition) - RIFT_POSITIONS.indexOf(b.r.role as RiftPosition));
   const builds: Partial<Record<Role, RiftRoleBuilds>> = {};
   for (const { r, games } of shown) {
     const role = roleOf(r.role)!;

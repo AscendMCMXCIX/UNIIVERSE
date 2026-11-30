@@ -10,7 +10,7 @@ import type { Role } from "@/domain/roles";
   page's view (LookupView), which writes it to the address:
   - the role, each column's own (role, role2), swapped with its champion and dropped when the
     champion changes;
-  - the category (Summoner's Rift, Arena, ARAM Mayhem), the page's (build=): both columns of
+  - the category (Summoner's Rift, Arena, ARAM: Mayhem), the page's (build=): both columns of
     Compare read the same category, so changing either column's choice changes both, and Swap, ✕
     and a new champion keep it. Not Matchup Intel's queue (queue=), which only its band reads;
   - in Compare, which group of Summoner's Rift's parts both columns show (Runes and spells, Early

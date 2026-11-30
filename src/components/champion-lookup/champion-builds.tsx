@@ -38,10 +38,10 @@ import {
   RUNE_PAGE_WORDS,
   SMALL_SAMPLE_TIP,
   SMALL_SAMPLE_WORDS,
-  SOURCE_TIP,
+  sourceTip,
   SOURCE_WORDS,
   UNAVAILABLE_WORDS,
-  WHERE_WORDS,
+  whereWords,
   categoryChoiceLabel,
   groupChoiceLabel,
   fewTip,
@@ -81,7 +81,7 @@ import { useBuildsChoice } from "./builds-choice";
   docs/GLOBAL_BUILDS.md, "What the page shows"): what the wider player base plays on it, from the
   global sample of public matches (server/global-builds), never the team's own games.
 
-  - The category: Summoner's Rift (the default), Arena or ARAM Mayhem, one at a time, a compact
+  - The category: Summoner's Rift (the default), Arena or ARAM: Mayhem, one at a time, a compact
     segmented choice in the heading (the page's, build= in the address, so both columns of Compare
     read the same category). Every category's view came with the page: a change reads nothing.
   - Summoner's Rift: the champion's most common role by default, the others offered beside it with
@@ -96,7 +96,7 @@ import { useBuildsChoice } from "./builds-choice";
     part is marked "Close".
   - Arena: augments (names), completed items, boots and skill order: shares and games only, with one
     line saying why there are no win rates (Riot's policy).
-  - ARAM Mayhem, not collected yet, not enough games yet and unavailable: one compact line each.
+  - ARAM: Mayhem, not collected yet, not enough games yet and unavailable: one compact line each.
   Factual statistics only: no advice, no verdict, popularity alone orders the choices.
 
   Sized to its content (no stretching): two groups of parts side by side where the section is wide
@@ -251,6 +251,7 @@ function Option({ part, o, lead, total }: { part: GlobalPartKey; o: GlobalOption
       data-key={o.key}
       data-share={o.share.toFixed(4)}
       data-games={Math.round(o.games)}
+      data-sample-games={Math.round(o.sampleGames)}
       data-win={o.winRate === null ? undefined : o.winRate.toFixed(4)}
       data-lead={lead ? "true" : undefined}
     >
@@ -362,7 +363,7 @@ function SlotPart({ part, built, className }: { part: "item4" | "item5" | "item6
               </span>
             );
             return (
-              <li key={o.key} className="flex min-w-0 flex-wrap items-center gap-x-1.5 text-xs tabular-nums" data-testid="lookup-build-option" data-key={o.key} data-share={o.share.toFixed(4)} data-games={Math.round(o.games)} data-win={o.winRate === null ? undefined : o.winRate.toFixed(4)} data-lead={lead ? "true" : undefined}>
+              <li key={o.key} className="flex min-w-0 flex-wrap items-center gap-x-1.5 text-xs tabular-nums" data-testid="lookup-build-option" data-key={o.key} data-share={o.share.toFixed(4)} data-games={Math.round(o.games)} data-sample-games={Math.round(o.sampleGames)} data-win={o.winRate === null ? undefined : o.winRate.toFixed(4)} data-lead={lead ? "true" : undefined}>
                 <span className="min-w-0" data-testid="lookup-build-choice">
                   <Icon icon={o.value as BuildIcon} size={px(22, lead)} />
                 </span>
@@ -431,7 +432,7 @@ function Heading({ id, children, className }: { id: string; children?: React.Rea
 /** A segment never wider than its line: where one is alone on a line too short for it (a narrow phone at a large text size), its words wrap. */
 const SEGMENT_WRAPS = "max-w-full whitespace-normal";
 
-/** The category choice: Summoner's Rift, Arena, ARAM Mayhem (the page's: both columns of Compare read it). */
+/** The category choice: Summoner's Rift, Arena, ARAM: Mayhem (the page's: both columns of Compare read it). */
 function CategoryChoice({ championName, value, onChange }: { championName: string; value: GlobalCategory; onChange: (c: GlobalCategory) => void }) {
   return (
     <div role="radiogroup" aria-label={categoryChoiceLabel(championName)} className={segmentedGroupClass("-my-1")} data-testid="lookup-build-category">
@@ -491,14 +492,16 @@ function SourceLine({ view, games, observed, small, role, championName, extra, c
     <div className={cn("flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-xs text-fg-muted", className)}>
       <p className="min-w-0" data-testid="lookup-build-source" data-line={sourceWords(s)} data-games={s.categoryGames} data-patch={s.patch} data-current-patch={s.currentPatch} data-previous={String(s.previousPatch)}>
         <span className="inline-flex items-center pr-1 pointer-coarse:pr-3.5">
-          <InfoTip text={SOURCE_TIP} testId="lookup-build-source-tip">
+          <InfoTip text={sourceTip(s.platforms)} testId="lookup-build-source-tip">
             {SOURCE_WORDS}
           </InfoTip>
         </span>
         <Sep />
         {sampleGamesWords(s)}
         <Sep />
-        {WHERE_WORDS}
+        <span data-testid="lookup-build-where" data-platforms={s.platforms.length}>
+          {whereWords(s.platforms)}
+        </span>
         <Sep />
         <span className={cn(s.previousPatch && "text-warn")} data-testid="lookup-build-patch">
           {samplePatchWords(s)}
@@ -575,7 +578,7 @@ export function ChampionBuilds({ views }: { views: GlobalBuildsViews }) {
           ? { words: UNAVAILABLE_WORDS, tip: null }
           : view.status === "none"
             ? { words: noneWords(view.category), tip: noneTip(name, view.currentPatch) }
-            : { words: fewWords(view.games, view.patch), tip: fewTip(name, view.games, view.role) };
+            : { words: fewWords(view.games, view.patch, view.currentPatch), tip: fewTip(name, view.games, view.role, view.patch !== view.currentPatch ? view.patch : null) };
     return (
       <section aria-label={sectionName(name)} className={cn("min-w-0 space-y-2", shell)} data-testid="lookup-builds-view" {...sectionData}>
         <Heading id={headingId}>{categoryChoice}</Heading>

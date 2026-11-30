@@ -17,7 +17,8 @@ import {
   type BuildsRead,
 } from "../../../scripts/builds-facts.mjs";
 import { OPTIONS_PER_PART, OPTION_MIN_GAMES, OPTION_MIN_SHARE, PART_MIN_GAMES, SHOW_GAMES, SMALL_SAMPLE_GAMES, WIN_RATE_GAMES } from "@/domain/global-builds";
-import { ARENA_NO_WIN_RATES, CATEGORY_LABELS, MAYHEM_WORDS, SOURCE_TIP, fewWords, noneWords, sourceWords } from "@/domain/global-builds-words";
+import { GLOBAL_PLATFORMS } from "@/domain/global-builds";
+import { ARENA_NO_WIN_RATES, CATEGORY_LABELS, MAYHEM_WORDS, SOURCE_TIP, fewWords, noneWords, sourceTip, sourceWords } from "@/domain/global-builds-words";
 
 /*
   The Production check's builds facts (scripts/builds-facts.mjs; docs/LIVE_VALIDATION.md, "What it
@@ -100,10 +101,17 @@ describe("the Production check's builds facts", () => {
   it("hold the page's rules and words", () => {
     expect(BUILD_RULES).toEqual({ show: SHOW_GAMES, small: SMALL_SAMPLE_GAMES, part: PART_MIN_GAMES, optionGames: OPTION_MIN_GAMES, optionShare: OPTION_MIN_SHARE, options: OPTIONS_PER_PART, winGames: WIN_RATE_GAMES });
     expect(CATEGORY_NAMES).toEqual(CATEGORY_LABELS);
-    expect(SOURCE_LINE.test(sourceWords({ categoryGames: 41_250, patch: "26.23", currentPatch: "26.23", previousPatch: false }))).toBe(true);
-    expect(SOURCE_LINE.exec(sourceWords({ categoryGames: 1, patch: "26.22", currentPatch: "26.23", previousPatch: true }))?.slice(1)).toEqual(["26.22", "26.23"]);
+    const all = [...GLOBAL_PLATFORMS];
+    expect(SOURCE_LINE.test(sourceWords({ categoryGames: 41_250, patch: "26.23", currentPatch: "26.23", previousPatch: false, platforms: all }))).toBe(true);
+    expect(SOURCE_LINE.exec(sourceWords({ categoryGames: 1, patch: "26.22", currentPatch: "26.23", previousPatch: true, platforms: all }))?.slice(1)).toEqual(["26.22", "26.23"]);
+    // Added 30 Nov 2026 (review ops-4): with a region not counted the line says how many are, and its ⓘ still says what the sample is.
+    expect(SOURCE_LINE.test(sourceWords({ categoryGames: 41_250, patch: "26.23", currentPatch: "26.23", previousPatch: false, platforms: all.slice(2) }))).toBe(true);
+    expect(SOURCE_LINE.test("Global sample · 41,250 games · all regions · patch 26.23")).toBe(false);
+    expect(sectionProblems(column(1, { line: sourceWords({ categoryGames: 41_250, patch: "26.23", currentPatch: "26.23", previousPatch: false, platforms: all.slice(1) }), sourceTip: sourceTip(all.slice(1)) }), "26.23")).toEqual([]);
     expect(lineProblems(none(1))).toEqual([]);
     expect(lineProblems(column(1, { status: "few", stateLine: fewWords(42, "26.23"), parts: [] }))).toEqual([]);
+    // Added 30 Nov 2026 (review privacy-few-previous-patch): the previous patch's count, said so.
+    expect(lineProblems(column(1, { status: "few", stateLine: fewWords(42, "26.22", "26.23"), parts: [] }))).toEqual([]);
     expect(lineProblems(mayhem(1))).toEqual([]);
     expect(noneWords("arena")).toBe("Arena builds are not collected yet");
     // The source's ⓘ says "the team's own games play no part": that is not a team word.
@@ -133,12 +141,12 @@ describe("the Production check's builds facts", () => {
     expect(failed({ ...OFF, arena: read([arenaShown(1)], { buildInAddress: "arena", mark: true }) })).toEqual(["Arena chosen in the page (no page load, build=arena in the address): not collected yet, in one line"]);
   });
 
-  it("three categories offered, Summoner's Rift first and chosen, no build= in the address; ARAM Mayhem's line", () => {
-    const offered = "the three categories are offered (Summoner's Rift, Arena, ARAM Mayhem), the page opening on Summoner's Rift with no build= in the address";
+  it("three categories offered, Summoner's Rift first and chosen, no build= in the address; ARAM: Mayhem's line", () => {
+    const offered = "the three categories are offered (Summoner's Rift, Arena, ARAM: Mayhem), the page opening on Summoner's Rift with no build= in the address";
     expect(failed({ ...OFF, at: read([{ ...none(1), categories: CATEGORIES("rift").slice(0, 2) }]) })).toEqual([offered]);
     expect(failed({ ...OFF, at: read([none(1)], { buildInAddress: "rift" }) })).toEqual([offered]);
-    expect(failed({ ...OFF, mayhem: read([{ ...mayhem(1), stateLine: "Not collected yet" }], { buildInAddress: "mayhem" }) })).toEqual(["ARAM Mayhem chosen in the page: one line, Riot keeps its matches private"]);
-    expect(failed({ ...OFF, mayhem: undefined })).toEqual(["ARAM Mayhem chosen in the page (the category choice could not be used)"]);
+    expect(failed({ ...OFF, mayhem: read([{ ...mayhem(1), stateLine: "Not collected yet" }], { buildInAddress: "mayhem" }) })).toEqual(["ARAM: Mayhem chosen in the page: one line, Riot keeps its matches private"]);
+    expect(failed({ ...OFF, mayhem: undefined })).toEqual(["ARAM: Mayhem chosen in the page (the category choice could not be used)"]);
   });
 
   it("no team word and no identity anywhere, in any read", () => {
@@ -155,23 +163,28 @@ describe("the Production check's builds facts", () => {
   });
 
   it("on: the default role is the most common, each role from 100 games with a share, the shares no more than 100%", () => {
-    const roles = "they open on the champion's most common role (the most games), the address naming no role; each role offered has 100 games or more, its share of the champion's games, the shares adding up to no more than 100%";
+    const roles = "they open on the champion's most common role (the largest share), the address naming no role; each role offered has 100 games or more, its share of the champion's games, the largest first, the shares adding up to no more than 100%";
     expect(failed({ ...ON, at: read([column(1, { defaultRole: "ADC" })]) })).toEqual([roles]);
     expect(failed({ ...ON, at: read([column(1, { role: "ADC" })]) })).toEqual([roles]);
     expect(failed({ ...ON, at: read([column(1, { roles: [{ role: "SUPPORT", games: 1450, share: 0.82 }, { role: "ADC", games: 90, share: 0.09 }] })]) })).toEqual([roles]);
-    expect(failed({ ...ON, at: read([column(1, { roles: [{ role: "SUPPORT", games: 1450, share: 0.82 }, { role: "ADC", games: 1600, share: 0.09 }] })]) })).toEqual([roles]);
+    // Changed 30 Nov 2026 (review statistics-2): the roles go by share, not effective games: more games behind a smaller share is in order, a larger share second is not.
+    expect(failed({ ...ON, at: read([column(1, { roles: [{ role: "SUPPORT", games: 1450, share: 0.82 }, { role: "ADC", games: 1600, share: 0.09 }] })]) })).toEqual([]);
+    expect(failed({ ...ON, at: read([column(1, { roles: [{ role: "SUPPORT", games: 1450, share: 0.3 }, { role: "ADC", games: 160, share: 0.5 }] })]) })).toEqual([roles]);
     expect(failed({ ...ON, at: read([column(1, { roles: [{ role: "SUPPORT", games: 1450, share: 0.82 }, { role: "ADC", games: 160, share: 0.3 }] })]) })).toEqual([roles]);
     expect(failed({ ...ON, at: read([column(1)], { roleInAddress: "SUPPORT" }) })).toEqual([roles]);
   });
 
   it("on: each part's shape: up to three choices, each from 10 games and 5%, most common first, shares adding up, win rates from 100 games with their range, marks as the page says", () => {
-    const shape = "every part of the Summoner's Rift builds: up to three choices, each from 10 games and 5% of its part, the most common first, shares adding up, a win rate only from 100 games with its likely range, \"Most common\" only where it is clear";
+    const shape = "every part of the Summoner's Rift builds: up to three choices, each from 10 games and 5% of its part, the most common first, shares adding up, a win rate only from 100 games (as shown and of its own) with its likely range, \"Most common\" only where it is clear";
     const withPart = (p: BuildsPartRead) => ({ ...ON, at: read([column(1, { parts: RIFT.map((x) => (x === p.part ? p : part(x))) })]) });
     expect(failed(withPart(part("core", { options: [option(), option({ share: 0.2, shown: "20%" }), option({ share: 0.1, shown: "10%" }), option({ share: 0.06, shown: "6%" })] })))).toEqual([shape]);
     expect(failed(withPart(part("core", { options: [option({ share: 0.3, shown: "30%" }), option({ share: 0.56, shown: "56%" })] })))).toEqual([shape]);
     expect(failed(withPart(part("core", { options: [option(), option({ share: 0.6, shown: "60%" })] })))).toEqual([shape]);
     expect(failed(withPart(part("core", { options: [option(), option({ share: 0.04, shown: "4%", games: 40, win: null, winText: "", winTip: "" })] })))).toEqual([shape]);
     expect(failed(withPart(part("core", { options: [option({ games: 80 })] })))).toEqual([shape]);
+    // Added 30 Nov 2026 (review statistics-3): a win rate needs 100 of the choice's own games too; under them, none is right.
+    expect(failed(withPart(part("core", { options: [option({ sampleGames: 80 })] })))).toEqual([shape]);
+    expect(failed(withPart(part("core", { options: [option({ sampleGames: 80, win: null, winText: "", winTip: "" })] })))).toEqual([]);
     expect(failed(withPart(part("core", { options: [option({ winTip: "Won 51% of 812 games." })] })))).toEqual([shape]);
     expect(failed(withPart(part("item5", { options: [option({ winText: "56%", winTip: "Won 51% of 812 games." })] })))).toEqual([shape]);
     expect(failed(withPart(part("core", { options: [option({ win: null, winText: "", winTip: "" })] })))).toEqual([shape]);
@@ -220,7 +233,7 @@ describe("the Production check's builds facts", () => {
     const reads = (g: string, a: (n: number) => BuildsColumnRead = inGroup(g)) => read([a(1), a(2)], { mark: true });
     const grouped = { ...ON, at: reads("runes"), groups: [reads("early"), reads("build")] };
     expect(failed(grouped)).toEqual([]);
-    const shape = "every part of the Summoner's Rift builds: up to three choices, each from 10 games and 5% of its part, the most common first, shares adding up, a win rate only from 100 games with its likely range, \"Most common\" only where it is clear";
+    const shape = "every part of the Summoner's Rift builds: up to three choices, each from 10 games and 5% of its part, the most common first, shares adding up, a win rate only from 100 games (as shown and of its own) with its likely range, \"Most common\" only where it is clear";
     const level = "Compare: each part's row level across the two champions' builds, group by group, every part in one of them, nothing scrolling inside";
     expect(failed({ ...grouped, groups: [reads("early")] })).toEqual([shape, level]);
     const uneven = (n: number) => column(n, { group: "build", parts: GROUP_PARTS.build!.map((p, i) => part(p, { top: 500 + i * 40 + (n === 2 && p === "item5" ? 9 : 0) })) });

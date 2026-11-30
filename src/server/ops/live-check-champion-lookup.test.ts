@@ -164,7 +164,7 @@ describe("Champion Intel's Production check facts", () => {
 
   it("hold the builds to every account's view and to /api/health's flag: off, the not-collected line; on, the builds or one line; three categories; no team words; never a player's identity", () => {
     const shown = "desktop: the builds and runes are shown to every signed-in account: the builds, or one line saying why there are none";
-    const categories = "desktop: the builds offer Summoner's Rift, Arena and ARAM Mayhem, opening on Summoner's Rift with no build= in the address";
+    const categories = "desktop: the builds offer Summoner's Rift, Arena and ARAM: Mayhem, opening on Summoner's Rift with no build= in the address";
     const team = "desktop: no word of the team's games, of Master+ or of the team's queues in the builds";
     const off = "desktop: /api/health says the global builds' collection is off, and Ahri's builds say they are not collected yet, in one line";
     const line = "desktop: the builds' source line says a global sample, its games, all regions and ranks and the current patch (or the previous one, said so)";

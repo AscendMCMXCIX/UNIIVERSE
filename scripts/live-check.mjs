@@ -1475,7 +1475,7 @@ async function championLookupFacts(page, kind) {
  * checks"; scripts/builds-facts.mjs), held to /api/health's globalBuilds.collection: off, one popular
  * champion opened (its builds not collected yet, in Summoner's Rift and Arena); on, popular champions
  * two at a time (at most two page loads) until one shows Summoner's Rift builds; LIVE_LOCAL=1, the
- * demo's Thresh and Jinx. Then, in the page and with no request: Arena, ARAM Mayhem, and Summoner's
+ * demo's Thresh and Jinx. Then, in the page and with no request: Arena, ARAM: Mayhem, and Summoner's
  * Rift again. The champions are a fixed list of popular ones, never a member's.
  */
 async function buildsChampionFacts(page, log, kind) {

@@ -8,8 +8,9 @@ import { isRiftItem } from "@/server/riot/static/assets";
   items, map 11, and Arena's, map 30) and championFull.json (the abilities' ranks, for the skill
   order), and CommunityDragon's cherry-augments.json (Arena's augment names and rarity, once a patch:
   names only, no icons). Riot's static files, never the Riot API: no key is sent. Each file is read
-  once a run per patch, and a patch whose files cannot be read gives no item kinds and no skill
-  order, never another patch's.
+  once a run once it has been read; one that failed is read again on a later game, at most once
+  every RETRY_MS (a timeout or a 5xx is not kept for the whole run). Meanwhile its patch gives no
+  item kinds or no skill order, never another patch's.
 */
 
 const DDRAGON = (process.env.DDRAGON_BASE_URL ?? "https://ddragon.leagueoflegends.com").replace(/\/$/, "");
@@ -112,10 +113,14 @@ export interface PatchStatic {
   ranks: Map<number, SkillRanks> | null;
 }
 
-/** Reads Data Dragon and CommunityDragon for the collector, each file once a run. `fetchImpl` is the test's. */
-export function staticReader(options: { fetchImpl?: typeof fetch; timeoutMs?: number } = {}) {
+/** How long a file that could not be read waits before it is asked for again. */
+export const RETRY_MS = 60_000;
+
+/** Reads Data Dragon and CommunityDragon for the collector, each file once a run once read (a failure retried, the module's header). `fetchImpl` and `now` are the tests'. */
+export function staticReader(options: { fetchImpl?: typeof fetch; timeoutMs?: number; now?: () => number } = {}) {
   const fetchImpl = options.fetchImpl ?? fetch;
   const timeoutMs = options.timeoutMs ?? 30_000;
+  const now = options.now ?? (() => Date.now());
   const json = async (url: string): Promise<unknown> => {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -127,23 +132,29 @@ export function staticReader(options: { fetchImpl?: typeof fetch; timeoutMs?: nu
       clearTimeout(timer);
     }
   };
-  let versions: Promise<string[]> | null = null;
-  const patches = new Map<string, Promise<PatchStatic>>();
-  const listVersions = () => (versions ??= json(`${DDRAGON}/api/versions.json`).then((v) => strings(v)).catch(() => []));
+  // Each file by its address: read and parsed once, or, after a failure, asked for again from RETRY_MS on (concurrent games share one request).
+  const files = new Map<string, { at: number; ok: boolean; value: Promise<unknown> }>();
+  const read = <T,>(url: string, parse: (v: unknown) => T): Promise<T | null> => {
+    const was = files.get(url);
+    if (was && (was.ok || now() - was.at < RETRY_MS)) return was.value as Promise<T | null>;
+    const entry = { at: now(), ok: false, value: Promise.resolve<unknown>(null) };
+    entry.value = json(url).then(
+      (v) => {
+        entry.ok = true;
+        return parse(v);
+      },
+      () => null,
+    );
+    files.set(url, entry);
+    return entry.value as Promise<T | null>;
+  };
   return {
-    /** A patch's item classes and ranks (cached for the run); a part Data Dragon cannot give is null. */
-    patch(patch: string): Promise<PatchStatic> {
-      let p = patches.get(patch);
-      if (!p) {
-        p = (async () => {
-          const version = ddragonVersionFor(patch, await listVersions());
-          if (!version) return { items: null, ranks: null };
-          const [items, champions] = await Promise.all([json(`${DDRAGON}/cdn/${version}/data/en_US/item.json`).catch(() => null), json(`${DDRAGON}/cdn/${version}/data/en_US/championFull.json`).catch(() => null)]);
-          return { items: items ? itemClassesByMap(items) : null, ranks: champions ? skillRanksFrom(champions) : null };
-        })();
-        patches.set(patch, p);
-      }
-      return p;
+    /** A patch's item classes and ranks; a part Data Dragon cannot give (yet) is null. */
+    async patch(patch: string): Promise<PatchStatic> {
+      const version = ddragonVersionFor(patch, (await read(`${DDRAGON}/api/versions.json`, strings)) ?? []);
+      if (!version) return { items: null, ranks: null };
+      const [items, ranks] = await Promise.all([read(`${DDRAGON}/cdn/${version}/data/en_US/item.json`, itemClassesByMap), read(`${DDRAGON}/cdn/${version}/data/en_US/championFull.json`, skillRanksFrom)]);
+      return { items, ranks };
     },
     /** Arena's augment names from CommunityDragon (an empty list when it cannot be read). */
     async augments(): Promise<Array<{ id: number; name: string; rarity: AugmentRarity | null }>> {

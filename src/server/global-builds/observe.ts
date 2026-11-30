@@ -25,7 +25,9 @@ import type { RiotMatch, RiotMatchTimeline, RiotParticipant } from "@/server/rio
     with its shards, the summoner spells, and from the timeline the skill order, the starting items,
     the first boots, the first three completed items in order, the first five (the build), and the
     4th, 5th and 6th completed items (domain/champion-builds-observe's rules: a seat whose purchases
-    include an item the patch's data does not know gives no item kinds, never a wrong one).
+    include an item the patch's data does not know gives no item kinds, never a wrong one). Boots
+    (the first bought, or "none") only for a seat that completed three items, in both categories,
+    so a game that ended early counts neither boots nor their absence.
   - Arena: one role, "all". Each augment chosen (playerAugment1..6, 0 an empty slot), each completed
     item the seat finished with (Arena's own items, map 30), and from the timeline the first boots
     and the skill order. Riot's win flag (placements 1 to 3) is counted like any category's and the
@@ -79,7 +81,7 @@ function spells(p: RiotParticipant): string | undefined {
 
 type Seat = ReturnType<typeof timelineParticipants>[number];
 
-/** The timeline's kinds, both categories' rules: skills, and with every purchase known, the first boots ("none" after three completed items without), and the completed items in order. */
+/** The timeline's kinds, both categories' rules: skills, and with every purchase known, the completed items in order and, for a seat that completed three, its first boots or "none" (one count for both: a game that ended before three items records neither). */
 function fromTimeline(tl: Seat, items: ItemClasses | null, ranks: SkillRanks | null): { skills?: string; boots?: string; done: number[] | null; start?: string } {
   const out: { skills?: string; boots?: string; done: number[] | null; start?: string } = { done: null };
   if (ranks) {
@@ -92,10 +94,11 @@ function fromTimeline(tl: Seat, items: ItemClasses | null, ranks: SkillRanks | n
   out.done = done;
   const start = startingSet(tl.purchases, tl.sold ?? []);
   if (start.length) out.start = startValue(start);
-  const boots = new Set(items.boots);
-  const first = tl.purchases.find(([, id]) => boots.has(String(id)));
-  if (first) out.boots = String(first[1]);
-  else if (done.length >= 3) out.boots = "none";
+  if (done.length >= 3) {
+    const boots = new Set(items.boots);
+    const first = tl.purchases.find(([, id]) => boots.has(String(id)));
+    out.boots = first ? String(first[1]) : "none";
+  }
   return out;
 }
 

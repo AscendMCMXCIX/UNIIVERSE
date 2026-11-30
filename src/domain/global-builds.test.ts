@@ -495,11 +495,26 @@ describe("Summoner's Rift's roles", () => {
     expect(shownGlobalRole(v, "JUNGLE", "TOP")).toBe("SUPPORT");
   });
 
-  it("weighs the shares and the games: a role of fewer heavier seats can be the most common", () => {
+  // Changed 30 Nov 2026 (review statistics-2): the roles were ordered by effective games (a measure of precision), so a 33% role opened before a 67% one.
+  it("weighs the shares: a role of fewer heavier seats can be the most common, and then it comes first and is the default", () => {
     const rows = rowsOf("16.22", seats(300, { spells: "4,14" }, { weight: () => 1 }), seats(200, { spells: "4,7" }, { role: "BOTTOM", weight: () => 3 }));
     const v = shownRift(rows);
-    expect(v.roles.map((r) => r.role)).toEqual(["SUPPORT", "ADC"]); // games (effective) order: 300 vs 200
-    expect(v.roles[1]!.share).toBeCloseTo(600 / 900, 10);
+    expect(v.roles.map((r) => r.role)).toEqual(["ADC", "SUPPORT"]); // shares 600 against 300 of 900, though 200 against 300 games
+    expect(v.roles[0]!.share).toBeCloseTo(600 / 900, 10);
+    expect(v.defaultRole).toBe("ADC");
+  });
+
+  it("opens on the role with the largest share, not the most effective games", () => {
+    const row = (role: GlobalBuildRow["role"], n: number, w: number, effective: number): GlobalBuildRow => ({ patch: "16.22", category: "rift", champion: 103, role, n, w, w2: (w * w) / effective, ww: w / 2, tl: n, kinds: {} });
+    const v = shownRift([row("MIDDLE", 400, 6_000, 150), row("TOP", 250, 4_000, 200)]);
+    expect(v.defaultRole).toBe("MID");
+    expect(v.roles.map((r) => [r.role, Math.round(r.games), r.share])).toEqual([
+      ["MID", 150, 0.6],
+      ["TOP", 200, 0.4],
+    ]);
+    // Equal shares: more games first, then the positions' order.
+    const tie = shownRift([row("TOP", 300, 3_000, 120), row("MIDDLE", 300, 3_000, 180), row("JUNGLE", 300, 3_000, 180)]);
+    expect(tie.roles.map((r) => r.role)).toEqual(["JUNGLE", "MID", "TOP"]);
   });
 
   it("marks a role under 500 games as a small sample", () => {
@@ -564,6 +579,22 @@ describe("a part's configurations", () => {
     const part = shownRift([trimmed]).builds.SUPPORT!.alternatives.item5;
     expect(part.total).toBe(500);
     expect(part.options[0]).toMatchObject({ key: "3075", share: 0.4 });
+  });
+
+  // Added 30 Nov 2026 (review statistics-3): each choice showed its own effective games beside a share of the part's, so a rarer choice could show more games, and the choices more than the part.
+  it("gives each choice its share of the part's games: the games follow the shares and add up to at most the part's", () => {
+    const rows = rowsOf("16.22", seats(120, { boots: "3047" }), seats(80, { boots: "3006" }, { weight: () => 8 }));
+    const boots = shownRift(rows).builds.SUPPORT!.boots;
+    expect(boots.total).toBeCloseTo((760 * 760) / (120 + 80 * 64), 10);
+    const [first, second] = boots.options;
+    expect([first!.key, second!.key]).toEqual(["3006", "3047"]);
+    expect(first!.share).toBeCloseTo(640 / 760, 10);
+    expect(first!.games).toBeCloseTo(first!.share * boots.total, 10);
+    expect(second!.games).toBeCloseTo(second!.share * boots.total, 10);
+    expect(first!.games).toBeGreaterThan(second!.games);
+    expect(first!.games + second!.games).toBeLessThanOrEqual(boots.total + 1e-9);
+    // Each choice's own effective games stay for its win rate's precision.
+    expect([first!.sampleGames, second!.sampleGames]).toEqual([80, 120]);
   });
 
   it("shows a Summoner's Rift win rate from 100 effective games only, with its likely range", () => {
