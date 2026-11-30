@@ -267,6 +267,22 @@ export function rowBudgetEdge(card: HTMLElement): number {
 const pinnedFoot = (foot: Element) => foot.hasAttribute("data-ws-pinned") && !foot.closest("dialog[open][data-size=workspace]");
 
 /**
+ * What a card's top follows (for useRowBudget's `observe`): the elements drawn above it in its column, from the card up to its
+ * workspace section ([data-workspace]): a filters row or a summary that wraps moves the list's first row. Observed for their
+ * size, they ask the list to measure again. Never the card itself: as tall as its page (fit, don't fill), it changes height with
+ * every page of rows of other heights, and a cumulative list measured again on each page would change its page size as it is
+ * walked (Team Matches' pages, 30 Nov 2026).
+ */
+export function bandsAbove(card: Element | null): Element[] {
+  const out: Element[] = [];
+  for (let el: Element | null = card; el && el.parentElement; el = el.parentElement) {
+    for (let sib = el.previousElementSibling; sib; sib = sib.previousElementSibling) out.push(sib);
+    if (el.parentElement.hasAttribute("data-workspace") || el.parentElement.id === "content") break;
+  }
+  return out;
+}
+
+/**
  * What a card draws after its list that moves with the list (the DOM it reads, for listLimit): from the list up to the card,
  * at each level the elements stacked under it in its parent (a band, the footer, a gap: those whose top is at or below its
  * foot) and each parent's bottom padding and border, the card's own included. An element beside it (an ability's pane next

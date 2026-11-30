@@ -21,7 +21,7 @@ import { formatCount, formatDate, percent } from "@/lib/format";
 import { cn } from "@/lib/cn";
 import { isPlainClick } from "@/lib/back-to-top";
 import { MatchHistoryHeader, scopeText } from "./match-history-header";
-import { useRowBudget } from "@/components/ui/fit-rows";
+import { bandsAbove, useRowBudget } from "@/components/ui/fit-rows";
 import { Pager } from "@/components/ui/pager";
 import { rangeText, rangeWords } from "@/components/ui/paged-list";
 import { WS_SECTION, WorkspaceFoot, useWorkspaceMarks, wsTierClass } from "@/components/ui/workspace";
@@ -327,7 +327,7 @@ export function EncountersView({ data, basePath, status, refresh }: { data: Enco
     lastLess: 1,
     mode: "cumulative",
     active: marks.paged && page.total > 0,
-    observe: () => [cardRef.current, toolbarRef.current],
+    observe: () => [...bandsAbove(cardRef.current), toolbarRef.current],
     key: [page.total, c.relation, c.q, c.min, c.sort],
     cap: data.cap ?? null,
   });

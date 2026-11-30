@@ -40,7 +40,7 @@ import { fmtDuration, fmtInt, fmtNum } from "./match-format";
 import { WINDOW_POSTURE_QUERY, keepsEscape, modalOpen, prefersWindow } from "@/components/ui/posture";
 import { Pager } from "@/components/ui/pager";
 import { keepsLoadedDetails, pageSizeWrite } from "./pager";
-import { useRowBudget } from "@/components/ui/fit-rows";
+import { bandsAbove, useRowBudget } from "@/components/ui/fit-rows";
 import { WS_SECTION, WorkspaceCard, useWorkspaceMarks, wsTierClass } from "@/components/ui/workspace";
 import { rangeWords } from "@/components/ui/paged-list";
 import { useReaderBusy, whenReaderIdle } from "@/components/ui/reader-idle";
@@ -696,7 +696,7 @@ export function MatchHistoryView({ data, championsById, basePath, playerId, play
     mode: "cumulative",
     active: marks.paged && data.total > 0,
     // The header and the line above the cards wrapping (a long scope, the wider text) move the first card: the card's box tells it.
-    observe: () => [cardRef.current],
+    observe: () => bandsAbove(cardRef.current),
     // Measured again for another list (a filter, the sessions), not for another page of it: a page whose sessions draw more
     // headers grows the frame, which measures it again (fewer cards), and the count never flips back and forth across pages.
     key: [data.total, listName],
