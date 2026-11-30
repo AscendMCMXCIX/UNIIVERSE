@@ -231,6 +231,33 @@ test.describe("fit, don't fill: no card, panel or workspace window holds an empt
     expect((await measureWorkspace(page)).holes).toEqual([]);
   });
 
+  test("a hold is read against the natural height: a stretched window holding its own height (what useGrowOnly records first) is reported; a content-sized one holding its own, or a taller game's, passes", async ({ page }) => {
+    // The shape DetailModal draws: the window's first height recorded as its hold (an inline min-height and data-ws-held), so
+    // carrying a hold says nothing about the window being held taller than its content.
+    const open = async (style: string, hold: "own" | number) => {
+      await draw(page, `<dialog data-size="workspace" data-testid="game" style="${style};box-sizing:border-box;padding:0;border:1px solid #333"><h2 style="margin:0;padding:8px 16px">Victory · a game</h2><div style="padding:12px 20px"><p style="margin:0">The game's view, shorter than the screen.</p></div></dialog>`);
+      await page.evaluate((hold) => {
+        const d = document.querySelector("dialog")!;
+        d.showModal();
+        const h = hold === "own" ? d.getBoundingClientRect().height : hold;
+        d.style.minHeight = `${h}px`;
+        d.dataset.wsHeld = String(Math.round(h));
+      }, hold);
+    };
+    // A window stretched to the screen (SIZE.workspace at a fixed height) holding its own height: reported, as without a hold.
+    await open("height:calc(100% - 2rem);max-height:none", "own");
+    expect((await measureWorkspace(page)).holes).toEqual([expect.stringMatching(/^dialog\[game\]\.: \d+px trailing$/)]);
+    // As tall as its content, holding its own height: passes.
+    await open("height:fit-content;max-height:calc(100% - 2rem)", "own");
+    expect((await measureWorkspace(page)).holes).toEqual([]);
+    // As tall as its content, held at a longer game's height after a step: the hold is the window's on purpose, and passes.
+    await open("height:fit-content;max-height:calc(100% - 2rem)", 600);
+    expect((await measureWorkspace(page)).holes).toEqual([]);
+    // Stretched and held taller still: the band its natural box holds under the content is reported.
+    await open("height:calc(100% - 8rem);max-height:none", 700);
+    expect((await measureWorkspace(page)).holes).toEqual([expect.stringMatching(/^dialog\[game\]\.: \d+px trailing$/)]);
+  });
+
   test("a link's hit area over a card (absolutely placed, with the card's radius) and a fixed layer inside a card are not holes", async ({ page }) => {
     await draw(page, `<article class="rounded-card" data-ws-fill="equal-row" style="position:relative;height:300px;border:1px solid #333"><p style="margin:0">A lineup card</p><button class="rounded-card" style="position:absolute;inset:0;opacity:0" aria-label="Open"></button></article>`);
     expect((await measureWorkspace(page)).holes).toEqual([]);

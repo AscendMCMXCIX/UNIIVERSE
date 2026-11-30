@@ -192,7 +192,9 @@ export const HOLE_REM = 3;
  * Production check): each one's empty vertical bands over `holeRem` (leading, between two marks, trailing), where a mark is
  * what a reader sees, inside the element's content box: a text's lines, a picture or a control, a rule, a small filled
  * shape, a card or a panel inside it (read on its own) and an element holding a height on purpose (data-ws-held: a paged
- * list held to its tallest page, a window that only grows while it is open). A paged list on a page before its last may
+ * list held to its tallest page, a window that only grows while it is open). Such an element read for its own holes is read
+ * against its natural height (its inline min-height let go): the hold's band is not a hole, a box stretched past its content
+ * is, whether or not it carries a hold (a window's first height is its hold). A paged list on a page before its last may
  * leave up to a row and the guard under its rows (the pages are cut by whole rows). An element marked data-ws-fill with a
  * reason in `reasons` is not read; one with another reason is reported. Test ids, classes and px only, never text.
  */
@@ -289,7 +291,19 @@ export function readHoles(input = {}) {
       const last = Math.max(...rows.map((r) => r.bottom));
       add(last, last + Math.max(...rows.map((r) => r.height)) + root + margin);
     }
-    const held = el.hasAttribute("data-ws-held") && box.height <= Number(el.getAttribute("data-ws-held")) + 1.5;
+    // An element holding a height on purpose (data-ws-held with its inline min-height: a window that only grows while it is
+    // open, a paged list held to its tallest page) is read against its natural height, the hold let go for the moment: the band
+    // the hold adds under its content is its own, never a hole, but a box taller than its content without the hold (a window
+    // stretched to the screen, whose first height its hold records) is. Measured from the same content top (a centred window
+    // moves as its hold goes).
+    let end = bottom;
+    if (el.hasAttribute("data-ws-held") && el.style.minHeight) {
+      const hold = el.style.minHeight;
+      el.style.minHeight = "";
+      const natural = el.getBoundingClientRect().height;
+      el.style.minHeight = hold;
+      end = Math.min(bottom, top + natural - (box.height - (bottom - top)));
+    }
     marks.sort((a, b) => a[0] - b[0]);
     const holes = [];
     let at = top;
@@ -300,7 +314,7 @@ export function readHoles(input = {}) {
       at = Math.max(at, b);
     }
     if (!marks.length) holes.push([Math.round(bottom - top), "empty"]);
-    else if (bottom - at > least && !held) holes.push([Math.round(bottom - at), "trailing"]);
+    else if (end - at > least) holes.push([Math.round(end - at), "trailing"]);
     if (holes.length) {
       const [px, where] = holes.reduce((a, b) => (b[0] > a[0] ? b : a));
       out.push(`${name(el)}: ${px}px ${where}`);

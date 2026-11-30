@@ -27,32 +27,47 @@ async function cards(page: Page, row = "[data-testid=match-item]") {
   return page.evaluate((sel) => [...document.querySelectorAll<HTMLElement>(sel)].filter((el) => el.getBoundingClientRect().height > 0).map((el) => Number(el.getAttribute("aria-posinset"))), row);
 }
 
-/** The open game window: its box against the screen, and the view's bottom against its room (nothing past the window's foot, nothing scrolling). */
+/**
+ * The open game window: its box against the screen, the view's bottom against the window's inner foot (its bottom less its border
+ * and the padding of the view's room: nothing past the window's foot, its overflow being visible), nothing scrolling, and its
+ * height against its game read with the window's hold let go (useGrowOnly's min-height): `under`, the room under the view in the
+ * window at its natural height, so a window stretched past its game shows whether or not it carries a hold; `natural`, that
+ * height, against the window's drawn `height`.
+ */
 async function gameWindow(page: Page) {
   return page.evaluate(() => {
     const d = document.querySelector<HTMLElement>("dialog[open][data-testid=match-detail]");
     const bd = d?.querySelector<HTMLElement>("[data-testid=match-breakdown]");
     if (!d || !bd) return null;
-    const room = bd.parentElement!.getBoundingClientRect();
+    // The view's room: the frame round the view (match-detail.tsx: px-5 pb-4 pt-3), the window's last part.
+    const frame = bd.parentElement!.parentElement!;
     const box = d.getBoundingClientRect();
+    const inner = box.bottom - (parseFloat(getComputedStyle(d).borderBottomWidth) || 0) - (parseFloat(getComputedStyle(frame).paddingBottom) || 0);
+    const viewBottom = bd.getBoundingClientRect().bottom;
+    const hold = d.style.minHeight;
+    d.style.minHeight = "";
+    const natural = d.getBoundingClientRect();
+    const under = natural.bottom - bd.getBoundingClientRect().bottom;
+    d.style.minHeight = hold;
     const scrolls = [d, ...d.querySelectorAll<HTMLElement>("*")].filter((el) => {
       const s = getComputedStyle(el);
       return (/(auto|scroll)/.test(s.overflowY) && el.scrollHeight > el.clientHeight + 1) || (/(auto|scroll)/.test(s.overflowX) && el.scrollWidth > el.clientWidth + 1);
     }).length;
-    return { size: d.dataset.size, width: d.dataset.width, top: box.top, bottom: box.bottom, height: box.height, viewBottom: bd.getBoundingClientRect().bottom, roomBottom: room.bottom, paged: bd.dataset.pagedBy ?? null, scrolls, position: d.querySelector("[data-testid=match-detail-position]")?.textContent ?? null, rootPx: parseFloat(getComputedStyle(document.documentElement).fontSize), under: box.bottom - bd.getBoundingClientRect().bottom, held: d.dataset.wsHeld !== undefined && box.height <= Number(d.dataset.wsHeld) + 1.5 && d.style.minHeight !== "" && box.height > bd.getBoundingClientRect().bottom - box.top + 3 * parseFloat(getComputedStyle(document.documentElement).fontSize) };
+    return { size: d.dataset.size, width: d.dataset.width, top: box.top, bottom: box.bottom, height: box.height, natural: natural.height, viewBottom, inner, paged: bd.dataset.pagedBy ?? null, scrolls, position: d.querySelector("[data-testid=match-detail-position]")?.textContent ?? null, rootPx: parseFloat(getComputedStyle(document.documentElement).fontSize), under };
   });
 }
 
 /**
  * The open game window fits, once its layout has settled: a part that has just arrived (the timeline, the groups) is measured
  * by the view's ResizeObserver before the next paint, which pages the view where it no longer fits; a read in between (a
- * task between React's commit and that frame) sees the view as it was for an instant no reader sees.
+ * task between React's commit and that frame) sees the view as it was for an instant no reader sees. `first`: the first game
+ * the window opened on, so nothing it holds is held over from another game or from its skeleton: as tall as its game.
  */
-async function expectWindowFits(page: Page, at: string) {
-  await expect(async () => expectWindowFitsNow(page, at)).toPass({ timeout: 5_000 });
+async function expectWindowFits(page: Page, at: string, o: { first?: boolean } = {}) {
+  await expect(async () => expectWindowFitsNow(page, at, o)).toPass({ timeout: 5_000 });
 }
 
-async function expectWindowFitsNow(page: Page, at: string) {
+async function expectWindowFitsNow(page: Page, at: string, o: { first?: boolean } = {}) {
   const w = await gameWindow(page);
   expect(w, `${at}: the game window is open`).not.toBeNull();
   const inner = await page.evaluate(() => innerHeight);
@@ -63,9 +78,11 @@ async function expectWindowFitsNow(page: Page, at: string) {
   expect(w!.bottom, `${at}: inside the screen, 1rem from its foot at least`).toBeLessThanOrEqual(inner - w!.rootPx + 1);
   expect(w!.height, `${at}: at most the screen less 1rem above and below`).toBeLessThanOrEqual(inner - 2 * w!.rootPx + 1);
   expect(Math.abs(w!.top - (inner - w!.bottom)), `${at}: centred`).toBeLessThanOrEqual(1.5);
-  expect(w!.viewBottom, `${at}: the view ends inside its room (its pages where it does not fit)`).toBeLessThanOrEqual(w!.roomBottom + 0.5);
-  // Its height follows the game: no empty band under the view (a window held taller while open aside: data-ws-held).
-  expect(w!.held || w!.under <= 3 * w!.rootPx, `${at}: the window ends under its game, not at the screen's foot (${Math.round(w!.under)}px under the view)`).toBe(true);
+  expect(w!.viewBottom, `${at}: the view ends inside the window, over its room's padding (its pages where it does not fit)`).toBeLessThanOrEqual(w!.inner + 0.5);
+  // Its height follows the game: at its natural height (the hold let go) the window ends under its view, its room's padding and
+  // its border; a window held taller while it is open (useGrowOnly, after a longer game) is that and no more.
+  expect(w!.under, `${at}: the window ends under its game, not at the screen's foot (${Math.round(w!.under)}px under the view, the hold let go)`).toBeLessThanOrEqual(3 * w!.rootPx);
+  if (o.first) expect(w!.height - w!.natural, `${at}: the first game's window as tall as its game (nothing held over from its skeleton)`).toBeLessThanOrEqual(1);
   expect(w!.scrolls, `${at}: nothing in the window scrolls`).toBe(0);
 }
 
@@ -131,7 +148,7 @@ test("the game window: every game opens over the list, fits the window, steps on
   // Nothing under the card, the list where it was, and the page no taller.
   await expect(page.getByTestId("match-expanded")).toHaveCount(0);
   expect(await page.evaluate(() => document.documentElement.scrollHeight)).toBe(before);
-  await expectWindowFits(page, "1366x768");
+  await expectWindowFits(page, "1366x768", { first: true });
   await expect(page.getByTestId("match-detail-position")).toHaveText(`Game 4 of ${total}`);
   await expect(page).toHaveURL(new RegExp(`match=${lastId}`));
   const entries = await page.evaluate(() => history.length);
@@ -380,7 +397,7 @@ test("at the floor (1366 × 657) every game of a page fits the game window, whol
       const b = document.querySelector("dialog[open] [data-testid=match-breakdown]");
       return !!b && b.getAttribute("data-timeline") !== "loading";
     }, null, { timeout: 15_000 });
-    await expectWindowFits(page, `game ${i + 1}`);
+    await expectWindowFits(page, `game ${i + 1}`, { first: i === 0 });
     const next = page.getByTestId("match-detail-next");
     if (await next.isDisabled()) break;
     await next.click();
