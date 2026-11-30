@@ -341,6 +341,43 @@ async function saveTagline(browser: Browser, baseURL: string, player: string, ta
   await context.close();
 }
 
+test("Players: a shorter last page keeps its rows at their height; the list's hold (useHeldPage) never stretches a grid's rows (CI's 128px rows on c63fe023)", async ({ browser, page: admin, baseURL }, info) => {
+  test.skip(info.project.name !== "desktop", "the paged roster of the one-screen workspace");
+  // Accounts added until the roster takes more than one page at the workspace's floor, its last page shorter, so the list is held
+  // (on CI's shared server the accounts earlier specs made already page it).
+  const ctx = await browser.newContext({ viewport: { width: 1366, height: 657 } });
+  await ctx.addCookies([{ name: "uniiverse_sidebar", value: "expanded", url: baseURL! }, { name: "uniiverse_view", value: "player", url: baseURL! }]);
+  const page = await ctx.newPage();
+  const next = page.getByTestId("players-next");
+  const list = page.locator("[data-ws-region=players] ol");
+  const open = async () => {
+    await page.goto("/players");
+    await expect(page.locator("main [data-testid=player-card-item]").first()).toBeVisible();
+    await settled(page);
+  };
+  await open();
+  for (let n = 0; n < 12 && !((await next.count()) && (await next.isVisible())); n++) {
+    await createMember(admin, `Held${info.retry}${n}`);
+    await open();
+  }
+  const pages = await measurePages(page);
+  expect(pages.length, "the roster is paged here").toBeGreaterThan(1);
+  for (const [n, p] of pages.entries()) {
+    for (const r of p.rows) {
+      const side = p.rows.filter((o) => Math.abs(o.top - r.top) <= 1);
+      if (side.every((o) => o.lines <= 2)) expect(Math.abs(r.height - 4 * p.rem), `page ${n + 1}, ${r.player}: a row of two lines is 4rem tall`).toBeLessThanOrEqual(1);
+    }
+  }
+  // The last page (measurePages ends on it): where it is held to a full page's height, the hold is room under its rows, not taller rows.
+  const { held, rowsBottom, listTop } = await list.evaluate((ol) => ({
+    held: Number((ol as HTMLElement).dataset.wsHeld ?? 0),
+    listTop: ol.getBoundingClientRect().top,
+    rowsBottom: Math.max(...[...ol.children].map((c) => c.getBoundingClientRect().bottom)),
+  }));
+  if (held) expect(rowsBottom - listTop, "the last page's rows end above the held height").toBeLessThan(held - 1);
+  await ctx.close();
+});
+
 test("Players on the Production check's phone: a row with a tagline is three lines, and a row of two lines at most 72px, as the live check counts them", async ({ browser, page, baseURL }, info) => {
   test.skip(info.project.name !== "phone", "the live check's phone, 390 × 844");
   // Production's roster when #277 was deployed (17 Nov 2026) had at least one row of this shape: a

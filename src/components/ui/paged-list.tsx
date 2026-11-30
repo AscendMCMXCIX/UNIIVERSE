@@ -319,8 +319,9 @@ export interface PagedRows<T> {
  * rows, as above), so a page shorter than one already shown holds its pager where that one had it; it starts again from the page
  * drawn when the key changes or the window is resized (the rows' heights follow its width). Published as data-ws-held (px) only
  * where it holds the list taller than its rows (a full page as tall as the hold carries none), which the hole check reads as
- * content (scripts/one-screen-facts.mjs, readHoles). One page, or not paged: nothing held. Set after every render, read with the
- * hold let go (readNatural).
+ * content (scripts/one-screen-facts.mjs, readHoles). The hold is room under the rows, never taller rows: the list is aligned to its
+ * start while held (a grid shares a min-height out among its auto rows). One page, or not paged: nothing held. Set after every
+ * render, read with the hold let go (readNatural).
  */
 export function useHeldPage(listRef: React.RefObject<HTMLElement | null>, o: { active: boolean; tallest?: number | null; per?: number | null; across?: number; lastLess?: number; rowSelector?: string; grow?: string | null }) {
   const { active, tallest = null, per = null, across = 1, lastLess = 0, rowSelector = "[data-ws-row]", grow = null } = o;
@@ -333,6 +334,7 @@ export function useHeldPage(listRef: React.RefObject<HTMLElement | null>, o: { a
       if (!list) return;
       const release = () => {
         if (list.style.minHeight) list.style.minHeight = "";
+        if (list.style.alignContent) list.style.alignContent = "";
         if (list.dataset.wsHeld !== undefined) delete list.dataset.wsHeld;
       };
       if (!active || (tallest === null && !per)) return release();
@@ -361,6 +363,9 @@ export function useHeldPage(listRef: React.RefObject<HTMLElement | null>, o: { a
       if (held <= read.natural + 0.5) return release();
       const px = `${Math.round(held * 100) / 100}px`;
       if (list.style.minHeight !== px) list.style.minHeight = px;
+      // The hold is room under the rows: a grid (the Players roster) would otherwise share it out among its auto rows
+      // (align-content: normal stretches them), drawing a shorter page's rows taller than every other page's.
+      if (list.style.alignContent !== "start") list.style.alignContent = "start";
       const label = String(Math.round(held));
       if (list.dataset.wsHeld !== label) list.dataset.wsHeld = label;
     };
