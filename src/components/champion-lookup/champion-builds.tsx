@@ -196,8 +196,8 @@ function ItemPath({ items, lead }: { items: readonly BuildIcon[]; lead: boolean 
 /** An Arena augment: its name (no icon: the page makes no request to CommunityDragon) and its rarity in words. */
 function AugmentName({ v, lead }: { v: AugmentValue; lead: boolean }) {
   return (
-    <span className="flex min-w-0 items-baseline gap-1.5">
-      <span className={cn("font-medium", lead ? "text-sm text-fg" : "text-xs text-fg-muted")}>{v.name}</span>
+    <span className="flex min-w-0 flex-wrap items-baseline gap-x-1.5">
+      <span className={cn("min-w-0 font-medium", lead ? "text-sm text-fg" : "text-xs text-fg-muted")}>{v.name}</span>
       {v.rarity ? <span className="text-2xs text-fg-subtle">{v.rarity}</span> : null}
     </span>
   );
@@ -368,7 +368,7 @@ function RoleChoice({ view, role, championName, onChange }: { view: RiftShownVie
   if (view.roles.length < 2) {
     const only = view.roles[0]!;
     return (
-      <span className="-my-1 inline-flex min-h-9 items-center gap-1.5 text-xs font-medium text-fg-muted pointer-coarse:min-h-11" data-testid="lookup-build-one-role" data-value={only.role}>
+      <span className="-my-1 inline-flex min-h-9 max-w-full flex-wrap items-center gap-x-1.5 text-xs font-medium text-fg-muted pointer-coarse:min-h-11" data-testid="lookup-build-one-role" data-value={only.role}>
         <RoleIcon role={only.role} className="h-3.5 w-3.5" decorative />
         {ROLE_LABELS[only.role]}{" "}
         <span className="text-2xs tabular-nums text-fg-subtle">{roleShareWords(only.share)}</span>
