@@ -8,7 +8,7 @@ Only what no automated check can see: real touch and Safari on a real iPhone, th
 
 1. ☐ **Team:** swipe the lineup cards both ways, past Support and past Top. Good: one card at a time, the dots follow, nothing jumps, and an upward swipe still scrolls the page.
 2. ☐ **Leaderboards:** tap a multikill **Score**, then tap outside it. Good: the breakdown opens whole beside the row; the outside tap closes it and opens nothing else.
-3. ☐ **Champion Intel:** tap the haste field and type 20, then tap the ⓘ beside a build's win rate. Good: no page zoom; the keyboard covers neither the field nor the numbers; the bubble opens inside the screen and a second tap closes it.
+3. ☐ **Champion Intel:** tap the haste field and type 20, then tap the ⓘ beside it. Good: no page zoom; the keyboard covers neither the field nor the cooldowns; the bubble opens inside the screen and a second tap closes it. (Until the global builds are collected, the builds show one "not collected yet" line, with no win rate to tap.)
 4. ☐ **A profile → All Champions:** tap a champion, then pull its sheet's header down. Good: the sheet opens with every opponent row reachable by scrolling; the pull closes it, and the list is where you left it.
 5. ☐ **Match History:** open a game, scroll within it, then swipe back from the screen's left edge. Good: the page behind does not move, and the swipe closes the game, not the whole page.
 6. ☐ **Turn the phone sideways** on Team and on a profile. Good: one compact bar at the top, no bottom bar, and nothing under the notch or the home indicator.
