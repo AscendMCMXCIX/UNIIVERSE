@@ -119,6 +119,37 @@ describe("the ranked year's boundary (2026 to 2027)", () => {
     expect(rankMovement(any, now)?.from.label).toBe("Iron IV");
   });
 
+  it("opens 2027 at a visual reset to Iron IV that keeps Riot's count (2027's announced \"Ranked Rush\", 30 Nov 2026)", () => {
+    // Gold II at 150-140 in December, then Iron IV with the same count on 7 January, then a win: the reset kept the count.
+    const kept = [snap(Y(2026, 12, 20), "GOLD", "II", 40, 150, 140), snap(Y(2027, 1, 7, 2), "IRON", "IV", 0, 150, 140), snap(Y(2027, 1, 7, 4), "IRON", "III", 20, 151, 140)];
+    const now = Y(2027, 1, 20);
+    const t = rankTimeline(kept, now);
+    expect(t.ladder.year.year).toBe(2027);
+    expect(t.ladder.opened).toBe("reset");
+    expect(t.ladder.from).toBe(Y(2027, 1, 7, 2));
+    expect(t.readings.map((r) => r.label)).toEqual(["Iron IV", "Iron III"]);
+    expect(t.peak?.label).toBe("Iron III");
+    expect(rankMovement(t, now)).toMatchObject({ kind: "divisions", amount: 1 });
+    // The figure over the last days never crosses it: no dozen divisions down from Gold II.
+    const any = rankTimeline(kept, now, { anyYear: true });
+    expect(rankMovement(any, now)?.from.label).toBe("Iron IV");
+    expect(any.markers.map((m) => m.kind)).toEqual(["reset", "promotion"]);
+    // Read later, after several wins (Iron II), it is the same reset.
+    const later = [kept[0]!, snap(Y(2027, 1, 9), "IRON", "II", 60, 156, 141)];
+    expect(rankTimeline(later, now).ladder).toMatchObject({ opened: "reset", from: Y(2027, 1, 9) });
+  });
+
+  it("takes no fall into Iron as a reset away from a year's first days, nor a fall of less than a tier", () => {
+    // Mid-year, Bronze I to Iron IV between two readings (a long gap of losses): a demotion, the same year.
+    const june = [snap(Y(2026, 6, 10), "BRONZE", "I", 10, 40, 40), snap(Y(2026, 6, 14), "IRON", "IV", 0, 40, 52)];
+    const t = rankTimeline(june, Y(2026, 6, 20));
+    expect(t.ladder.year.year).toBe(2026);
+    expect(t.markers.map((m) => m.kind)).toEqual(["demotion"]);
+    // In January, Iron I to Iron IV (three divisions) with the count kept: not a visual reset, still 2026.
+    const iron = [snap(Y(2026, 12, 28), "IRON", "I", 20, 30, 30), snap(Y(2027, 1, 8), "IRON", "IV", 0, 30, 30)];
+    expect(rankTimeline(iron, Y(2027, 1, 20)).ladder.year.year).toBe(2026);
+  });
+
   it("takes a reset a few days before the estimate (Riot early, or another region's day) as the year's start", () => {
     const early = [...december.slice(0, 1), snap(Y(2027, 1, 3), null, null, null, null, null), snap(Y(2027, 1, 5), "IRON", "IV", 15, 1, 0)];
     const t = rankTimeline(early, Y(2027, 1, 6));

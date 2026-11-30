@@ -70,6 +70,25 @@ unchanged opens nothing. An account first read after 2027's first day (linked th
 by date. The 30-day change never crosses the reset (`anyYear` keeps every reading for Match
 History's summary and Team's panel; a reset is a reset link either way).
 
+**A visual reset that keeps Riot's count** (30 Nov 2026, the completion phase's 2027 review). Riot
+said the visual rank resets to Iron IV "but MMR will be the same", and not whether the wins and
+losses restart. Where they do not, the reset reading's count does not fall, so by the rule above it
+would open nothing: the account would stay on 2026's ladder, its 30-day change a dozen divisions
+down. So a fall of a whole tier or more into Iron between two readings, the later one from 21 days
+before a later year's first day to 30 days after it, is that year's reset too (`visualReset`,
+`src/domain/rank-timeline.ts`; tests: "opens 2027 at a visual reset to Iron IV that keeps Riot's
+count" and "takes no fall into Iron as a reset away from a year's first days"). Nothing else drops a
+whole tier into Iron between two readings: a demotion is one division at a time, and the rank watch
+reads an active account every few minutes. An Iron player's reset (less than a tier) still needs
+the count to fall, as before; the 5 Jan 2027 check reads `rank-audit`'s `yearStarts` on production.
+
+**Checked again on 30 Nov 2026:** Riot has still published no 2027 start date, first patch or split
+count (the /dev update of 16 Nov above is the latest word); the 7 January estimate stands.
+
+**2028** needs a hand step before about December 2027: `RANKED_YEARS` has no 2028 entry, so a
+`18.x` game gets no ranked year (no LP mark) and ladders cannot leave 2027 until one is added
+(docs/PATCH_MAINTENANCE.md, the ranked year; STATUS.md's tracked list).
+
 **The estimate.** 2027's first day is an **estimate**, 7 January 2027 (`RANKED_2027_FROM`,
 `confirmed: false`), used only where no reading decides: an account with no reading, the season
 named by date, and `rank-audit`'s listing. When Riot publishes the date (27.1's patch notes, or a
