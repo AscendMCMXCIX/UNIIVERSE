@@ -1,0 +1,451 @@
+import { inArray } from "drizzle-orm";
+import type { Db } from "@/server/db/types";
+import { champions } from "@/server/db/schema";
+import { getCurrentPatch, listPatchesDesc } from "@/server/repositories/champions";
+import { previousPatch } from "@/domain/patch";
+import { countObservations, GLOBAL_PLATFORMS, LADDER_TIERS, orderedValue, trimKinds, type CollectedCategory, type GlobalBuildName, type GlobalBuildRow, type GlobalBuildTotals, type GlobalObservation, type GlobalRole } from "@/domain/global-builds";
+import { putGlobalBuilds } from "@/server/global-builds/store";
+
+/*
+  The in-memory demo's global builds (test data only, never on a deployment: bootstrap seeds them
+  only on the in-memory demo, at every start, with no cookie), made the way the collector makes them:
+  synthetic seats with the kinds' own values and unequal sampling weights, counted by the contract's
+  own countObservations and trimmed as stored. So Champion Intel's builds and runes can be built and
+  tested while the real collection is switched off (docs/GLOBAL_BUILDS.md). Ids are the e2e Data
+  Dragon version's (16.22.1: the items, runes and spells the team builds' demo uses); the current
+  patch is the server's (16.22 for the browser tests), the previous one the patch before it.
+
+  - Thresh: Summoner's Rift support with plenty of games (the default role) and a minor bot-lane role
+    (shown, small sample). His rune page is clearly ahead; his boots are close (Ionian Boots and
+    Plated Steelcaps within a few points: not clear).
+  - Leona: Summoner's Rift support, one dominant build.
+  - Ahri: Summoner's Rift mid on the previous patch only (too few on the current): the previous-patch
+    label.
+  - Cassiopeia: Summoner's Rift mid with about 40 games: not enough games yet.
+  - Garen: Summoner's Rift top, and Arena (augments with their names).
+  - Jinx: Summoner's Rift bottom, and Arena.
+  - Every other champion (Nasus among them): nothing counted, "not collected yet".
+  ARAM: Mayhem has nothing, as always.
+*/
+
+/** A small seeded generator, so the demo's counts are the same on every start. */
+function rng(seed: number) {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+type Pick<V> = ReadonlyArray<readonly [value: V, share: number]>;
+
+/** The completed items in purchase order, with the chance to have finished each of the 4th, 5th and 6th. */
+interface DemoItems {
+  builds: Pick<readonly number[]>;
+  /** Sixth items (after the build's five). */
+  sixth: Pick<number>;
+  /** The win rate of a seat on this build (by its first three items). */
+  winRates: Readonly<Record<string, number>>;
+}
+
+interface RiftCell {
+  champion: string;
+  role: GlobalRole;
+  /** Seats on the current and the previous patch. */
+  seats: { current: number; previous: number };
+  page: Pick<string>;
+  spells: Pick<string>;
+  skills: Pick<string>;
+  start: Pick<string>;
+  boots: Pick<string>;
+  items: DemoItems;
+}
+
+interface ArenaCell {
+  champion: string;
+  seats: { current: number; previous: number };
+  /** Augment ids with their popularity: each seat takes four different ones. */
+  augments: Pick<string>;
+  /** Items with their popularity: each seat finishes three to five different ones. */
+  items: Pick<string>;
+  boots: Pick<string>;
+  skills: Pick<string>;
+}
+
+const THRESH_ITEMS: DemoItems = {
+  builds: [
+    [[3190, 3107, 3109, 3222, 3050], 0.4],
+    [[3190, 3109, 3107, 3050, 3222], 0.25],
+    [[3050, 3190, 3109, 3107, 3075], 0.15],
+    [[3109, 3190, 3050, 3222, 3107], 0.12],
+    [[3190, 3222, 3107, 3109, 3075], 0.08],
+  ],
+  sixth: [
+    [3075, 0.5],
+    [3143, 0.3],
+    [3065, 0.2],
+  ],
+  winRates: { "3190>3107>3109": 0.5, "3190>3109>3107": 0.53, "3050>3190>3109": 0.49, "3109>3190>3050": 0.51, "3190>3222>3107": 0.47 },
+};
+
+const RIFT: RiftCell[] = [
+  {
+    champion: "Thresh",
+    role: "UTILITY",
+    seats: { current: 1600, previous: 1200 },
+    page: [
+      ["8400:8439,8463,8473,8242|8300:8304,8347#5007,5008,5001", 0.56],
+      ["8400:8465,8463,8473,8242|8300:8304,8347#5007,5008,5001", 0.3],
+      ["8300:8351,8304,8345,8347|8400:8473,8242#5007,5008,5001", 0.14],
+    ],
+    spells: [
+      ["4,14", 0.7],
+      ["3,4", 0.3],
+    ],
+    skills: [
+      ["QEW|QWE", 0.62],
+      ["QEW|QEW", 0.33],
+      ["EQW|QEW", 0.05],
+    ],
+    start: [
+      ["2003,2003,3865", 0.95],
+      ["2003,3865", 0.05],
+    ],
+    // Close: within a few points, so neither is clearly ahead.
+    boots: [
+      ["3158", 0.48],
+      ["3047", 0.46],
+      ["3111", 0.06],
+    ],
+    items: THRESH_ITEMS,
+  },
+  {
+    champion: "Thresh",
+    role: "BOTTOM",
+    seats: { current: 180, previous: 120 },
+    page: [["8400:8439,8463,8473,8242|8300:8304,8347#5007,5008,5001", 1]],
+    spells: [["4,14", 1]],
+    skills: [["QEW|QWE", 1]],
+    start: [["2003,2003,3865", 1]],
+    boots: [["3047", 1]],
+    items: THRESH_ITEMS,
+  },
+  {
+    champion: "Leona",
+    role: "UTILITY",
+    seats: { current: 900, previous: 700 },
+    page: [
+      ["8400:8439,8463,8473,8242|8300:8304,8347#5007,5008,5001", 0.85],
+      ["8400:8439,8401,8444,8242|8300:8304,8347#5007,5008,5001", 0.15],
+    ],
+    spells: [
+      ["4,14", 0.8],
+      ["3,4", 0.2],
+    ],
+    skills: [["EQW|EQW", 1]],
+    start: [["2003,2003,3865", 1]],
+    boots: [
+      ["3047", 0.75],
+      ["3111", 0.25],
+    ],
+    items: {
+      builds: [
+        [[3190, 3109, 3050, 3075, 3143], 0.7],
+        [[3190, 3050, 3109, 3143, 3075], 0.3],
+      ],
+      sixth: [[3065, 1]],
+      winRates: { "3190>3109>3050": 0.51, "3190>3050>3109": 0.5 },
+    },
+  },
+  {
+    champion: "Ahri",
+    role: "MIDDLE",
+    // Too few on the current patch: the previous one is shown, and said.
+    seats: { current: 40, previous: 600 },
+    page: [
+      ["8100:8112,8139,8140,8135|8200:8226,8210#5008,5008,5001", 0.7],
+      ["8200:8229,8226,8210,8237|8100:8139,8135#5008,5008,5001", 0.3],
+    ],
+    spells: [
+      ["4,14", 0.75],
+      ["4,12", 0.25],
+    ],
+    skills: [["QWE|QEW", 1]],
+    start: [["1056,2003,2003", 1]],
+    boots: [["3020", 1]],
+    items: {
+      builds: [
+        [[6655, 4645, 3089, 3157, 3135], 0.65],
+        [[6655, 3089, 4645, 3135, 3157], 0.35],
+      ],
+      sixth: [[3102, 1]],
+      winRates: { "6655>4645>3089": 0.52, "6655>3089>4645": 0.5 },
+    },
+  },
+  {
+    champion: "Cassiopeia",
+    role: "MIDDLE",
+    // About 40 effective games: not enough games yet.
+    seats: { current: 52, previous: 20 },
+    page: [["8000:8010,9111,9105,8299|8300:8304,8347#5008,5008,5001", 1]],
+    spells: [["4,12", 1]],
+    skills: [["EQW|QEW", 1]],
+    start: [["1056,2003,2003", 1]],
+    boots: [["none", 1]],
+    items: { builds: [[[6653, 3116, 3089, 3157, 3135], 1]], sixth: [[3102, 1]], winRates: {} },
+  },
+  {
+    champion: "Garen",
+    role: "TOP",
+    seats: { current: 800, previous: 650 },
+    page: [
+      ["8000:8010,9111,9104,8299|8400:8444,8451#5005,5008,5001", 0.8],
+      ["8000:8010,9111,9105,8299|8400:8444,8451#5005,5008,5001", 0.2],
+    ],
+    spells: [
+      ["4,14", 0.55],
+      ["4,12", 0.35],
+      ["4,6", 0.1],
+    ],
+    skills: [["EQW|QEW", 1]],
+    start: [["1054,2003", 1]],
+    boots: [
+      ["3047", 0.6],
+      ["3111", 0.4],
+    ],
+    items: {
+      builds: [
+        [[6631, 3071, 3053, 3742, 3065], 0.5],
+        [[3078, 3071, 3053, 3742, 3075], 0.3],
+        [[6631, 3053, 3071, 3065, 3742], 0.2],
+      ],
+      sixth: [
+        [3075, 0.6],
+        [3143, 0.4],
+      ],
+      winRates: { "6631>3071>3053": 0.52, "3078>3071>3053": 0.5, "6631>3053>3071": 0.51 },
+    },
+  },
+  {
+    champion: "Jinx",
+    role: "BOTTOM",
+    seats: { current: 1100, previous: 900 },
+    page: [
+      ["8000:8008,9111,9104,8014|8300:8304,8345#5005,5008,5001", 0.75],
+      ["8000:8021,9111,9104,8014|8300:8304,8345#5005,5008,5001", 0.25],
+    ],
+    spells: [
+      ["4,7", 0.85],
+      ["4,21", 0.15],
+    ],
+    skills: [["QWE|QWE", 1]],
+    start: [["1055,2003", 1]],
+    boots: [["3006", 1]],
+    items: {
+      builds: [
+        [[6672, 3031, 3094, 3036, 3072], 0.55],
+        [[6672, 3031, 3046, 3036, 3072], 0.3],
+        [[3031, 6672, 3094, 3072, 3036], 0.15],
+      ],
+      sixth: [
+        [3026, 0.6],
+        [3139, 0.4],
+      ],
+      winRates: { "6672>3031>3094": 0.51, "6672>3031>3046": 0.5, "3031>6672>3094": 0.49 },
+    },
+  },
+];
+
+const ARENA: ArenaCell[] = [
+  {
+    champion: "Garen",
+    seats: { current: 420, previous: 380 },
+    augments: [
+      ["41", 0.2],
+      ["18", 0.17],
+      ["313", 0.15],
+      ["20", 0.1],
+      ["36", 0.08],
+      ["28", 0.07],
+      ["181", 0.06],
+      ["112", 0.05],
+      ["108", 0.04],
+      ["136", 0.03],
+      ["49", 0.03],
+      ["32", 0.02],
+    ],
+    items: [
+      ["6631", 0.25],
+      ["3053", 0.22],
+      ["3071", 0.2],
+      ["3742", 0.15],
+      ["3065", 0.1],
+      ["3078", 0.08],
+    ],
+    boots: [
+      ["3047", 0.55],
+      ["3111", 0.35],
+      ["none", 0.1],
+    ],
+    skills: [["EQW|QEW", 1]],
+  },
+  {
+    champion: "Jinx",
+    seats: { current: 520, previous: 450 },
+    augments: [
+      ["87", 0.18],
+      ["52", 0.17],
+      ["6", 0.14],
+      ["71", 0.12],
+      ["29", 0.1],
+      ["22", 0.08],
+      ["58", 0.06],
+      ["195", 0.05],
+      ["2", 0.04],
+      ["85", 0.03],
+      ["180", 0.02],
+      ["36", 0.01],
+    ],
+    items: [
+      ["6672", 0.24],
+      ["3031", 0.22],
+      ["3094", 0.16],
+      ["3036", 0.14],
+      ["3072", 0.12],
+      ["3153", 0.12],
+    ],
+    boots: [
+      ["3006", 0.8],
+      ["none", 0.2],
+    ],
+    skills: [["QWE|QWE", 1]],
+  },
+];
+
+/** The Arena augments the demo names (CommunityDragon's names and rarities). */
+const AUGMENT_NAMES: ReadonlyArray<readonly [number, string, GlobalBuildName["rarity"]]> = [
+  [2, "Apex Inventor", "gold"],
+  [6, "Blade Waltz", "prismatic"],
+  [18, "Courage of the Colossus", "prismatic"],
+  [20, "Dawnbringer's Resolve", "gold"],
+  [22, "Deft", "silver"],
+  [28, "Erosion", "silver"],
+  [29, "Ethereal Weapon", "gold"],
+  [32, "Executioner", "silver"],
+  [36, "Firebrand", "gold"],
+  [41, "Goliath", "prismatic"],
+  [49, "Juice Box", "silver"],
+  [52, "Lightning Strikes", "gold"],
+  [58, "Mystic Punch", "prismatic"],
+  [71, "Scopier Weapons", "gold"],
+  [85, "Tormentor", "silver"],
+  [87, "Typhoon", "silver"],
+  [108, "Self Destruct", "silver"],
+  [112, "Ultimate Unstoppable", "silver"],
+  [136, "Slap Around", "silver"],
+  [180, "Big Brain", "gold"],
+  [181, "Heavy Hitter", "silver"],
+  [195, "Giant Slayer", "prismatic"],
+  [313, "Tank Engine", "gold"],
+];
+
+/** A game's weight: one over its chance of being drawn, from a few strata of different sizes (so the effective games are fewer than the seats). */
+const WEIGHTS = [800, 1200, 2000, 3500];
+
+function pick<V>(r: () => number, choices: Pick<V>): V {
+  let u = r();
+  for (const [value, share] of choices) if ((u -= share) < 0) return value;
+  return choices[choices.length - 1]![0];
+}
+
+/** `count` different values, each drawn by its popularity among those left. */
+function pickSome(r: () => number, choices: Pick<string>, count: number): string[] {
+  const left = [...choices];
+  const out: string[] = [];
+  while (out.length < count && left.length) {
+    const total = left.reduce((s, [, share]) => s + share, 0);
+    let u = r() * total;
+    const found = left.findIndex(([, share]) => (u -= share) < 0);
+    const i = found === -1 ? left.length - 1 : found;
+    out.push(left[i]![0]);
+    left.splice(i, 1);
+  }
+  return out;
+}
+
+function riftSeats(cell: RiftCell, key: number, count: number, r: () => number): GlobalObservation[] {
+  return Array.from({ length: count }, () => {
+    const timeline = r() < 0.97;
+    const build = pick(r, cell.items.builds);
+    // Most seats finish four items, fewer five, fewer still six.
+    const done = r() < 0.9 ? (r() < 0.75 ? (r() < 0.45 ? 6 : 5) : 4) : 3;
+    const items = [...build.slice(0, Math.min(done, 5)), ...(done >= 6 ? [pick(r, cell.items.sixth)] : [])];
+    const core = orderedValue(items.slice(0, 3));
+    const values: GlobalObservation["values"] = { page: pick(r, cell.page), spells: pick(r, cell.spells) };
+    if (timeline) {
+      Object.assign(values, { skills: pick(r, cell.skills), start: pick(r, cell.start), boots: pick(r, cell.boots), core });
+      if (items.length >= 5) values.build = orderedValue(items.slice(0, 5));
+      if (items.length >= 4) values.item4 = String(items[3]);
+      if (items.length >= 5) values.item5 = String(items[4]);
+      if (items.length >= 6) values.item6 = String(items[5]);
+    }
+    return { category: "rift" as const, champion: key, role: cell.role, win: r() < (cell.items.winRates[core] ?? 0.5), weight: WEIGHTS[Math.floor(r() * WEIGHTS.length)]!, timeline, values };
+  });
+}
+
+function arenaSeats(cell: ArenaCell, key: number, count: number, r: () => number): GlobalObservation[] {
+  return Array.from({ length: count }, () => ({
+    category: "arena" as const,
+    champion: key,
+    role: "all" as const,
+    // Riot's win flag in Arena: placements 1 to 3. Counted, never shown.
+    win: r() < 0.5,
+    weight: WEIGHTS[Math.floor(r() * WEIGHTS.length)]!,
+    timeline: r() < 0.97,
+    values: { augment: pickSome(r, cell.augments, 4), aitem: pickSome(r, cell.items, 3 + Math.floor(r() * 3)), boots: pick(r, cell.boots), skills: pick(r, cell.skills) },
+  }));
+}
+
+/** The demo's rows, totals and names on `current` and `previous` (internal patch names), for the champions whose keys are known. */
+export function demoGlobalBuilds(window: { current: string; previous: string | null }, keys: ReadonlyMap<string, number>): { rows: GlobalBuildRow[]; totals: GlobalBuildTotals[]; names: GlobalBuildName[] } {
+  const r = rng(30_11_2026);
+  const patches = [window.current, ...(window.previous ? [window.previous] : [])];
+  const rows: GlobalBuildRow[] = [];
+  for (const patch of patches) {
+    const which = patch === window.current ? "current" : "previous";
+    const observations: GlobalObservation[] = [];
+    for (const cell of RIFT) {
+      const key = keys.get(cell.champion);
+      if (key) observations.push(...riftSeats(cell, key, cell.seats[which], r));
+    }
+    for (const cell of ARENA) {
+      const key = keys.get(cell.champion);
+      if (key) observations.push(...arenaSeats(cell, key, cell.seats[which], r));
+    }
+    rows.push(...countObservations(observations, patch).map((row) => ({ ...row, kinds: trimKinds(row.kinds) })));
+  }
+  const day = (d: number) => new Date(Date.UTC(2026, 10, d)).toISOString();
+  const totals = (category: CollectedCategory, patch: string, n: number, platforms: readonly string[]): GlobalBuildTotals => ({ patch, category, n, w: n * 1_900, platforms: [...platforms], tiers: [...LADDER_TIERS], firstWindow: day(patch === window.current ? 26 : 12), lastWindow: day(patch === window.current ? 29 : 25) });
+  const someServers = GLOBAL_PLATFORMS.slice(0, 12);
+  return {
+    rows,
+    totals: [
+      totals("rift", window.current, 41_250, GLOBAL_PLATFORMS),
+      totals("arena", window.current, 6_120, someServers),
+      ...(window.previous ? [totals("rift", window.previous, 63_480, GLOBAL_PLATFORMS), totals("arena", window.previous, 9_870, someServers)] : []),
+    ],
+    names: patches.flatMap((patch) => AUGMENT_NAMES.map(([id, name, rarity]) => ({ patch, kind: "augment" as const, id, name, rarity }))),
+  };
+}
+
+/** Seeds the demo's global builds at its current and previous patch (a second start writes the same rows again). */
+export async function seedDemoGlobalBuilds(db: Db): Promise<void> {
+  const current = await getCurrentPatch(db);
+  if (!current || current.isFixture) return;
+  const ids = [...new Set([...RIFT, ...ARENA].map((c) => c.champion))];
+  const keys = new Map((await db.select({ id: champions.id, key: champions.key }).from(champions).where(inArray(champions.id, ids))).map((c) => [c.id, c.key]));
+  await putGlobalBuilds(db, demoGlobalBuilds({ current: current.patch, previous: previousPatch(current.patch, await listPatchesDesc(db)) }, keys));
+}

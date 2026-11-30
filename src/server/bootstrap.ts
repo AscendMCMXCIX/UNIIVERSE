@@ -6,6 +6,7 @@ import { applyFullRosterFixture, applyScreenshotFixture, applyWideChampionFixtur
 import { applyDemoEncounters } from "@/server/demo/encounters-fixture";
 import { applyDemoBuilds } from "@/server/demo/builds-fixture";
 import { seedDemoHighElo } from "@/server/demo/high-elo";
+import { seedDemoGlobalBuilds } from "@/server/demo/global-builds";
 import { applyDemoMatchups } from "@/server/demo/matchup-fixture";
 import { seedChampionAbilitiesFromFixture } from "@/server/riot/static/abilities";
 
@@ -74,6 +75,8 @@ async function bootstrap(handle: DbHandle): Promise<void> {
     if (handle.mode !== "postgres") await applyDemoBuilds(db).catch((err) => console.error("[bootstrap] demo builds not applied:", err));
     // Champion Intel's Master+ source: synthetic counts made by the sampler's own code, shown only with the browser tests' cookie (in-memory demo only).
     if (handle.mode === "pglite-memory") await seedDemoHighElo(db).catch((err) => console.error("[bootstrap] demo high-elo counts not seeded:", err));
+    // Champion Intel's global builds: synthetic weighted counts made by the contract's own counting, on every start, no cookie (in-memory demo only).
+    if (handle.mode === "pglite-memory") await seedDemoGlobalBuilds(db).catch((err) => console.error("[bootstrap] demo global builds not seeded:", err));
     // Matchup Intel: two pairs met often enough in one lane, and two reviewed notes (synthetic DEMO_ games and demo notes only).
     if (handle.mode !== "postgres") await applyDemoMatchups(db).catch((err) => console.error("[bootstrap] demo matchups not applied:", err));
     // All Champions' workspace: a champion with dozens of lane opponents and a list of 30 (in-memory demo only: demoWideChampion).
