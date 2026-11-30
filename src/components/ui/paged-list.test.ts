@@ -5,6 +5,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { NOTHING_SAID, PagedFooter, inDialogWithin, keepSaid, listKeyTarget, positionAttributes, rangeText, rangeWords, rowAttributes, usePagedRows, type PagedRows, type Said } from "./paged-list";
 import { cumulativeRows, firstColumnRun, rowBudget, type DrawnRow } from "./row-budget";
 import { WorkspaceCard, WorkspaceSection } from "./workspace";
+import { Pager, type PagerProps } from "./pager";
 
 /*
   The shared paged list (ui/paged-list.tsx; docs/RESPONSIVE.md, "One-screen desktop pages"): the
@@ -204,6 +205,21 @@ describe("the range and its words", () => {
     expect(renderToStaticMarkup(h("p", null, rangeText(words, { from: 8, to: 14 }, 3, 30)))).toBe('<p><span class="sr-only">Players </span>8–14 of 30</p>');
     expect(renderToStaticMarkup(h("p", null, rangeText(words, { from: 1, to: 6 }, 1, 6)))).toBe("<p>6 players</p>");
     expect(renderToStaticMarkup(h("p", null, rangeText(words, null, 1, 1)))).toBe("<p>1 player</p>");
+  });
+});
+
+describe("the Pager with more to load past its last page (Audit Logs' older entries)", () => {
+  const base = { layout: "inline" as const, label: "Audit log pages", onPage: () => undefined, range: "1–2 of 2", prevLabel: "Previous page", nextLabel: "Next page", testId: "audit-pager", prevTestId: "audit-prev", nextTestId: "audit-next" };
+  const next = (p: PagerProps) => renderToStaticMarkup(h(Pager, p)).match(/<button[^>]*data-testid="audit-next"[^>]*>/)?.[0] ?? null;
+  it("keeps Next enabled on the last page, and draws the inline buttons for a single page", () => {
+    expect(next({ ...base, page: 2, pages: 2 })).toContain(' disabled=""');
+    expect(next({ ...base, page: 2, pages: 2, more: true })).not.toContain(' disabled=""');
+    expect(next({ ...base, page: 1, pages: 1 }), "one page, nothing more: no buttons").toBeNull();
+    expect(next({ ...base, page: 1, pages: 1, more: true })).not.toContain(' disabled=""');
+    expect(next({ ...base, layout: "stacked", page: 3, pages: 3 })).toContain(' disabled=""');
+    expect(next({ ...base, layout: "stacked", page: 3, pages: 3, more: true })).not.toContain(' disabled=""');
+    // A pending page (Match History's) still disables it.
+    expect(next({ ...base, page: 2, pages: 2, more: true, disabled: true })).toContain(' disabled=""');
   });
 });
 

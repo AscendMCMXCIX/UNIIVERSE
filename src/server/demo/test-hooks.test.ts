@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ROWS_PER_PAGE_TEST_COOKIE, championsFirstForTest, championsPerPageForTest, kitChangedForTest, longestNotesForTest, noteAgeForTest, opponentSearchFromForTest, opponentsPerColumnForTest, rowsPerPageCap, rowsPerPageForTest } from "./test-hooks";
+import { AUDIT_BATCH_TEST_COOKIE, ROWS_PER_PAGE_TEST_COOKIE, auditBatchCap, auditBatchForTest, championsFirstForTest, championsPerPageForTest, kitChangedForTest, longestNotesForTest, noteAgeForTest, opponentSearchFromForTest, opponentsPerColumnForTest, rowsPerPageCap, rowsPerPageForTest } from "./test-hooks";
 
 describe("All Champions' Show all test hook", () => {
   afterEach(() => vi.unstubAllEnvs());
@@ -104,5 +104,30 @@ describe("the workspace lists' rows-per-page test hook", () => {
     vi.stubEnv("UNIIVERSE_DB_MODE", "memory");
     vi.stubEnv("DATABASE_URL", "postgres://x");
     expect(rowsPerPageForTest("3")).toBeNull();
+  });
+});
+
+describe("Audit Logs' batch test hook", () => {
+  afterEach(() => vi.unstubAllEnvs());
+  const jar = (value?: string) => ({ get: (name: string) => (name === AUDIT_BATCH_TEST_COOKIE && value !== undefined ? { value } : undefined) });
+  it("is read on the in-memory demo only, for 1 to 49 entries a batch, from a request's cookies", () => {
+    vi.stubEnv("UNIIVERSE_DB_MODE", "memory");
+    vi.stubEnv("VERCEL", "");
+    vi.stubEnv("DATABASE_URL", "");
+    expect(AUDIT_BATCH_TEST_COOKIE).toBe("uniiverse-test-audit-batch");
+    expect(auditBatchForTest("2")).toBe(2);
+    expect(auditBatchForTest("49")).toBe(49);
+    for (const bad of ["0", "50", "100", "-1", "2x", "02", "", null, undefined]) expect(auditBatchForTest(bad)).toBeNull();
+    expect(auditBatchCap(jar("3"))).toBe(3);
+    expect(auditBatchCap(jar())).toBeNull();
+    vi.stubEnv("VERCEL", "1");
+    expect(auditBatchForTest("2")).toBeNull();
+    expect(auditBatchCap(jar("3"))).toBeNull();
+    vi.stubEnv("VERCEL", "");
+    vi.stubEnv("UNIIVERSE_DB_MODE", "postgres");
+    expect(auditBatchForTest("2")).toBeNull();
+    vi.stubEnv("UNIIVERSE_DB_MODE", "memory");
+    vi.stubEnv("DATABASE_URL", "postgres://x");
+    expect(auditBatchForTest("2")).toBeNull();
   });
 });

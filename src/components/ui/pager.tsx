@@ -49,6 +49,11 @@ export interface PagerProps {
   nextLabel: string;
   /** Match History's pending page. */
   disabled?: boolean;
+  /**
+   * More rows to load past the last page (Audit Logs' older entries, loaded by keyset: their count is not known): Next stays
+   * enabled on the last page, and the inline buttons are drawn for a single page too; pressed there, it asks for `pages + 1`.
+   */
+  more?: boolean;
   /** Inline: the words read out after a page change the reader made (empty otherwise). */
   live?: string;
   testId: string;
@@ -67,7 +72,7 @@ const gap = (key: string, className?: string) => (
 );
 
 /** Match History's: the DOM it has drawn since Release 16, unchanged. */
-function StackedPager({ label, page, pages, onPage, range, prevLabel, nextLabel, disabled = false, testId, prevTestId, nextTestId }: PagerProps) {
+function StackedPager({ label, page, pages, onPage, range, prevLabel, nextLabel, disabled = false, more = false, testId, prevTestId, nextTestId }: PagerProps) {
   const items = pagerItems(page, pages);
   const fold = pagerFold(items);
   return (
@@ -88,7 +93,7 @@ function StackedPager({ label, page, pages, onPage, range, prevLabel, nextLabel,
             </React.Fragment>
           ),
         )}
-        <button type="button" disabled={page >= pages || disabled} onClick={() => onPage(page + 1)} className={ARROW} aria-label={nextLabel} data-testid={nextTestId}>
+        <button type="button" disabled={(page >= pages && !more) || disabled} onClick={() => onPage(page + 1)} className={ARROW} aria-label={nextLabel} data-testid={nextTestId}>
           <ChevronRight className="h-4 w-4" aria-hidden />
         </button>
       </span>
@@ -98,7 +103,7 @@ function StackedPager({ label, page, pages, onPage, range, prevLabel, nextLabel,
 }
 
 /** A workspace footer's: the range and the buttons on one line, at a constant width. */
-function InlinePager({ label, page, pages, onPage, range, widest, rangeId, prevLabel, nextLabel, disabled = false, live = "", testId, prevTestId, nextTestId }: PagerProps) {
+function InlinePager({ label, page, pages, onPage, range, widest, rangeId, prevLabel, nextLabel, disabled = false, more = false, live = "", testId, prevTestId, nextTestId }: PagerProps) {
   const navRef = React.useRef<HTMLElement>(null);
   const rangeRef = React.useRef<HTMLSpanElement>(null);
   const pressed = React.useRef(false);
@@ -133,15 +138,17 @@ function InlinePager({ label, page, pages, onPage, range, widest, rangeId, prevL
     onPage(to);
   };
   const items = pagerItems(page, pages);
+  // The buttons: a list of several pages, or of one with more to load past it (`more`).
+  const buttons = pages > 1 || more;
   // The widest line this many pages draw (folded or not), reserved: the arrows stay where they are on every page.
-  const line = pages > 1 ? pagerRem(lineItems(widestItems(pages), folded), MOUSE_BUTTON_REM) : 0;
+  const line = buttons ? pagerRem(lineItems(widestItems(pages), folded), MOUSE_BUTTON_REM) : 0;
   return (
     <>
       <nav ref={navRef} aria-label={label} className="flex min-w-0 flex-1 items-center justify-end gap-3" data-testid={testId} data-folded={folded || undefined}>
         <span ref={rangeRef} id={rangeId} className="shrink-0 whitespace-nowrap text-right text-xs tabular-nums text-fg-subtle" style={widest ? { minWidth: `${widest.length}ch` } : undefined} data-testid={`${testId}-range`}>
           {range}
         </span>
-        {pages > 1 ? (
+        {buttons ? (
           <span className="flex shrink-0 items-center gap-1" style={{ minWidth: `${line}rem` }} data-testid={`${testId}-buttons`}>
             <button type="button" disabled={page <= 1 || disabled} onClick={() => go(page - 1)} className={ARROW} aria-label={prevLabel} data-testid={prevTestId}>
               <ChevronLeft className="h-4 w-4" aria-hidden />
@@ -162,7 +169,7 @@ function InlinePager({ label, page, pages, onPage, range, widest, rangeId, prevL
                 ),
               )}
             </span>
-            <button type="button" disabled={page >= pages || disabled} onClick={() => go(page + 1)} className={ARROW} aria-label={nextLabel} data-testid={nextTestId}>
+            <button type="button" disabled={(page >= pages && !more) || disabled} onClick={() => go(page + 1)} className={ARROW} aria-label={nextLabel} data-testid={nextTestId}>
               <ChevronRight className="h-4 w-4" aria-hidden />
             </button>
           </span>
