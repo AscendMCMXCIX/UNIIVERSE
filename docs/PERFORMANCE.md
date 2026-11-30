@@ -575,6 +575,28 @@ forgotten first, as always:
   most of the ~0.6 s is the counting rule's statement over `account_matches` or the first run's cold
   pages: an inference the split will settle.
 
+**The split, and the fix (30 Nov 2026).** Data jobs 46504668573 (20:18 UTC, on 10a6e66) read the cold
+step as 693.3 ms: **the counting rule 37.5 ms, the statement 650.6 ms**, and the statement explained
+straight after it 41.1 ms in the database with every page from the cache. So the time is the
+statement's first read of `match_multikills` from disk, not the counting rule and not the plan's work.
+The table's own counters (`db-usage`, the same run) say how it read: since 27 Nov, 1.29 million rows
+fetched through its index and 3 sequential scans in all. On production's statistics the planner
+probes the primary key once a game and fetches the ~1,200 heap pages one 8 KB read at a time, which a
+cold disk serves slowly; a sequential scan reads the same pages ahead in large reads (the design
+map's cold runs: 872 pages read in sequence in 25–33 ms, with Postgres restarted and the OS cache
+dropped). The statement now runs in a transaction that turns index and bitmap scans off for itself
+alone (`set_config(…, true)`, which is `SET LOCAL` and ends with the transaction, so the pooled
+connection is left as it was); the answer is the same statement's, strictly equal to the 26 Nov
+reference (`tests/db/match-multikills.test.ts`), and a test holds that five games of a large table,
+where the planner's own choice is the index, are still read in sequence. The probe's
+`leaderboards.multikill-statement` note now ends with the plan's scan ("Seq Scan on
+match_multikills"), so the next probe shows the plan production runs and its cold time. Cost: none
+(the same pages, read in larger reads; one more round trip for the setting, a few ms).
+If the cold step still stays well above 0.5 s after this, the remaining lever is to take the
+statement out of the visit altogether: a stored result (aggregates only, as now), refreshed in the
+background when the team's history changes and deleted by an erasure. That needs a migration and a
+privacy review, so it is not built unless the next probe shows it is needed.
+
 - **Rejected:** an index on an expression of the players (Postgres recomputed it from the heap and
   TOAST: no faster); a generated column with a compact summary in `match_details` (rewrites the
   table under an exclusive lock and grows every other reader's heap); a longer or shared cache on

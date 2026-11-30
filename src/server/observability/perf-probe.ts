@@ -338,7 +338,7 @@ export async function runPerfProbe(
         await step("leaderboards.multikill-statement", () => explainMultikillBaseline(db, data, recordsSeason(data, {})), {
           note: (r) => {
             const p = r as BaselinePlan;
-            return `${p.executionMs} ms in the database · ${p.hit} pages from its cache · ${p.read} read · ${p.temp} temporary · reads ${p.relations.join(" and ") || "no table"}`;
+            return `${p.executionMs} ms in the database · ${p.hit} pages from its cache · ${p.read} read · ${p.temp} temporary · reads ${p.relations.join(" and ") || "no table"} · ${p.scans.join(", ") || "no scan"}`;
           },
         }),
       );
