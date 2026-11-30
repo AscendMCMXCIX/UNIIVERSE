@@ -313,31 +313,39 @@ function PartRow({ part, built, className }: { part: GlobalPartKey; built: Globa
  * The later items: the 4th, 5th and 6th completed item side by side, each a part of its own (its
  * label, its mark, up to three items with their share and games, the win rate behind the share's ⓘ
  * where the view gives one), in one row of the builds so the item build stays one screen. Narrower
- * than 28rem the three slots stack.
+ * than 28rem the three slots stack. In Compare, where the two columns sit side by side but a part is
+ * under 28rem (a board from 22rem to 61.25rem: a tablet, a phone of 390px), the row and its grid
+ * give way (display: contents) so the label and each slot take a row of the board of their own, level
+ * with the other champion's.
  */
-function LaterItems({ b, className }: { b: RiftRoleBuilds; className?: string }) {
+function LaterItems({ b, className, compare = false }: { b: RiftRoleBuilds; className?: string; compare?: boolean }) {
   const id = `${React.useId()}-later`;
+  const giveWay = compare ? COMPARE_SLOT_ROWS : undefined;
   return (
-    <div role="group" aria-labelledby={id} className={cn("@container/part min-w-0 py-1", className)} data-testid="lookup-build-later">
-      <div className="grid min-w-0 gap-x-3 gap-y-0.5 @min-[28rem]/part:grid-cols-[6.5rem_minmax(0,1fr)]">
-        <span id={id} className="block text-xs font-medium text-fg-muted">
+    <div role="group" aria-labelledby={id} className={cn("@container/part min-w-0 py-1", className, giveWay)} data-testid="lookup-build-later">
+      <div className={cn("grid min-w-0 gap-x-3 gap-y-0.5 @min-[28rem]/part:grid-cols-[6.5rem_minmax(0,1fr)]", giveWay)}>
+        <span id={id} className={cn("block text-xs font-medium text-fg-muted", compare && COMPARE_SLOT_ROW)}>
           {LATER_ITEMS}
         </span>
-        <div className="grid min-w-0 gap-x-4 gap-y-1.5 @min-[28rem]/part:grid-cols-3">
+        <div className={cn("grid min-w-0 gap-x-4 gap-y-1.5 @min-[28rem]/part:grid-cols-3", giveWay)}>
           {(["item4", "item5", "item6"] as const).map((slot) => (
-            <SlotPart key={slot} part={slot} built={b.alternatives[slot] as GlobalPart<unknown>} />
+            <SlotPart key={slot} part={slot} built={b.alternatives[slot] as GlobalPart<unknown>} className={compare ? COMPARE_SLOT_ROW : undefined} />
           ))}
         </div>
       </div>
     </div>
   );
 }
+/** Compare with the columns side by side and a part under 28rem: the later items' row gives way to a row of the board per slot. */
+const COMPARE_SLOT_ROWS = "@min-[22rem]/board:@max-[61.25rem]/board:contents";
+/** Each of those rows: a part row's divider and padding. */
+const COMPARE_SLOT_ROW = "@min-[22rem]/board:@max-[61.25rem]/board:border-t @min-[22rem]/board:@max-[61.25rem]/board:border-border/60 @min-[22rem]/board:@max-[61.25rem]/board:py-1";
 
 /** One slot of the later items: its label and mark, then its items, one a line. */
-function SlotPart({ part, built }: { part: "item4" | "item5" | "item6"; built: GlobalPart<unknown> }) {
+function SlotPart({ part, built, className }: { part: "item4" | "item5" | "item6"; built: GlobalPart<unknown>; className?: string }) {
   const id = `${React.useId()}-slot`;
   return (
-    <div role="group" aria-labelledby={id} className="min-w-0" data-testid="lookup-build-part" data-part={part} data-status={built.status} data-clear={built.status === "shown" ? String(built.clear) : undefined} data-total={Math.round(built.total)} data-options={built.options.length}>
+    <div role="group" aria-labelledby={id} className={cn("min-w-0", className)} data-testid="lookup-build-part" data-part={part} data-status={built.status} data-clear={built.status === "shown" ? String(built.clear) : undefined} data-total={Math.round(built.total)} data-options={built.options.length}>
       <div className="flex min-w-0 flex-wrap items-center gap-x-2">
         <span id={id} className="text-2xs font-medium text-fg-muted">
           {PART_LABELS[part]}
@@ -589,7 +597,7 @@ export function ChampionBuilds({ views }: { views: GlobalBuildsViews }) {
       ? (() => {
           const role = shownGlobalRole(view, asked, lane);
           const b = view.builds[role]!;
-          const draw = (row: RiftRow) => (row === "later" ? <LaterItems key="later" b={b} className={rowClass} /> : <PartRow key={row} part={row} built={riftPart(b, row as Exclude<RiftPartKey, "item4" | "item5" | "item6">)} className={rowClass} />);
+          const draw = (row: RiftRow) => (row === "later" ? <LaterItems key="later" b={b} className={rowClass} compare={compare} /> : <PartRow key={row} part={row} built={riftPart(b, row as Exclude<RiftPartKey, "item4" | "item5" | "item6">)} className={rowClass} />);
           // One champion: every part, in two columns where wide. Compare: the group chosen, the same in both columns.
           return (compare ? [RIFT_PARTS[group]] : RIFT_COLUMNS).map((rows) => rows.map(draw));
         })()
