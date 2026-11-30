@@ -478,12 +478,12 @@ Riot ID typed (account creation, or an Alt added on the profile)
   | figures-backfill | 60 min |
   | integrity | 24 h |
 
-  - `static-sync` (forced) and the diagnostic jobs run on demand only. Diagnostic jobs: `auth-audit`, `data-audit`, `perf-probe`, `riot-check`, `skin-audit`, `proficiency-audit`, `multikill-audit` (the multikill score's fairness check, 27 Nov 2026: docs/TEAM_LEADERBOARDS.md, "Fairness evaluation"), `builds-audit` (for the Production check to call before its live check, once its workflow step is in: docs/LIVE_VALIDATION.md, "The builds audit"). `high-elo-sample` is a refresh job prepared and switched off (no interval, no request: docs/HIGH_ELO_EVIDENCE.md). One-off repairs, also on demand only: `history-rescan`, `erasure-reconcile` and `lane-opponent-recompute` (docs/DATA_PIPELINES.md).
+  - `static-sync` (forced) and the diagnostic jobs run on demand only. Diagnostic jobs: `auth-audit`, `data-audit`, `perf-probe`, `riot-check`, `skin-audit`, `proficiency-audit`, `multikill-audit` (the multikill score's fairness check, 27 Nov 2026: docs/TEAM_LEADERBOARDS.md, "Fairness evaluation"). `builds-audit` (the team builds' check) was retired on 30 Nov 2026 with the team builds. `high-elo-sample` (the Master+ sampling, docs/HIGH_ELO_EVIDENCE.md) was retired on 30 Nov 2026 without ever running: Champion Intel's global builds collect on GitHub's runner instead (`.github/workflows/global-builds.yml`, switched off: docs/GLOBAL_BUILDS.md), posting counts to `/api/global-builds`; no tick job is involved. One-off repairs, also on demand only: `history-rescan`, `erasure-reconcile` and `lane-opponent-recompute` (docs/DATA_PIPELINES.md).
 - **Triggers:** GitHub hourly (best-effort; often skipped), Vercel daily 04:00 UTC, visits (every 30 min while people use the site), and since 7 Nov 2026 `pg_cron`: the tick every 10 minutes and the rank watch every 5.
 - **Retry / back-off:**
   - Accounts: 5 min after the first failure, doubling up to 6 h.
   - Interrupted runs count as failed runs: the job's next start (after 15 min) or `integrity` records each one and closes its `job_runs` row.
-  - `integrity` unsticks interrupted runs, deletes sessions a week after they ended, prunes failed sign-ins past the throttling window and run records older than 60 days (bounded batches), and deletes Master+ build counts of patches older than the previous one (docs/HIGH_ELO_EVIDENCE.md, "Retention").
+  - `integrity` unsticks interrupted runs, deletes sessions a week after they ended, prunes failed sign-ins past the throttling window and run records older than 60 days (bounded batches), and deletes the global builds' counts of patches older than the previous one (docs/GLOBAL_BUILDS.md, "Storage"), whether or not that collection runs.
 - **Sync priorities (accounts):**
   1. New or failing links.
   2. Accounts still collecting this season.

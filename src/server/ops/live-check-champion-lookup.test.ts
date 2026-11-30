@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { QUEUE_NAMES, championLookupVerdicts, hasted, rangeProblems, type AbilityRangeRead, type ChampionLookupRead, type ChampionWindowRead } from "../../../scripts/champion-lookup-facts.mjs";
-import { QUEUE_LABELS } from "@/domain/champion-builds-words";
+import { championLookupVerdicts, hasted, rangeProblems, type AbilityRangeRead, type ChampionLookupRead, type ChampionWindowRead } from "../../../scripts/champion-lookup-facts.mjs";
 
 /* The Production check's Champion Intel facts (scripts/champion-lookup-facts.mjs), on states handed in. */
 
@@ -55,23 +54,15 @@ const AT: ChampionLookupRead = {
   timerWords: false,
   url: "/lookup?champion=Ahri",
   secondChampion: null,
-  buildsStatus: "shown",
-  buildsQueue: "solo",
-  buildsSource: "team",
-  buildsQueueShown: "Ranked Solo/Duo",
-  buildsAddressQueue: false,
-  buildsMasterOffered: false,
-  buildsLine: "From 143 games in the team's matches · patch 26.23 · all ranks",
-  buildsFew: "",
-  buildsParts: [
-    { part: "runes", state: "shown", win: "54%", pick: "61%", pictures: 8, trees: 2, text: "" },
-    { part: "shards", state: "shown", win: "52%", pick: "40%", pictures: 3, trees: 0, text: "" },
-    { part: "spells", state: "shown", win: "53%", pick: "88%", pictures: 2, trees: 0, text: "" },
-    { part: "skills", state: "shown", win: "55%", pick: "70%", pictures: 0, trees: 0, text: "" },
-    { part: "start", state: "shown", win: "52%", pick: "64%", pictures: 2, trees: 0, text: "" },
-    { part: "boots", state: "shown", win: "51%", pick: "45%", pictures: 1, trees: 0, text: "" },
-    { part: "core", state: "few", win: "", pick: "", pictures: 0, trees: 0, text: "Too few recorded yet (18 games)" },
-  ],
+  // Collection off (the default fixture): Summoner's Rift's line, the three categories offered.
+  buildsStatus: "none",
+  buildsCategory: "rift",
+  buildsCategories: "rift,arena,mayhem",
+  buildsAddressBuild: false,
+  buildsLine: "",
+  buildsState: "Summoner's Rift builds are not collected yet",
+  buildsTeamWords: false,
+  buildsParts: [],
   buildsLevel: null,
   buildsIdentity: false,
   abilityRanges: RANGES,
@@ -86,7 +77,7 @@ const ALL: ChampionWindowRead = { open: true, shown: 173, counted: 173, first: "
 const SEARCH: ChampionWindowRead = { open: true, shown: 1, counted: 173, first: "Ahri", found: "1 champion found" };
 // Matchup Intel's old address since 27 Nov 2026: Compare with both champions and the lane.
 const LEGACY = { url: "/lookup?champion=Riven&champion2=Mordekaiser&lane=TOP", champion: "Riven", secondChampion: "Mordekaiser", heading: "Champion Intel" };
-const run = (over: Partial<Parameters<typeof championLookupVerdicts>[0]> = {}) => championLookupVerdicts({ kind: "desktop", champion: "Ahri", at: AT, wide: WIDE, hastedRead: HASTED, all: ALL, search: SEARCH, dual: DUAL, swapped: SWAPPED, removed: REMOVED, legacy: LEGACY, healthPatch: "16.23", healthHighElo: "off", ...over });
+const run = (over: Partial<Parameters<typeof championLookupVerdicts>[0]> = {}) => championLookupVerdicts({ kind: "desktop", champion: "Ahri", at: AT, wide: WIDE, hastedRead: HASTED, all: ALL, search: SEARCH, dual: DUAL, swapped: SWAPPED, removed: REMOVED, legacy: LEGACY, healthPatch: "16.23", healthGlobalBuilds: "off", ...over });
 const failed = (over: Partial<Parameters<typeof championLookupVerdicts>[0]> = {}) => run(over).filter((v) => v.status === "FAIL").map((v) => v.name);
 
 describe("Champion Intel's Production check facts", () => {
@@ -171,51 +162,56 @@ describe("Champion Intel's Production check facts", () => {
     expect(failed({ at: { ...AT, slotKeys: "QWER" } })).toEqual(["desktop: each ability's slot key is a tile of its own, P to R"]);
   });
 
-  it("hold the builds to a member's view: shown with their source line and every part, or the honest line naming the current patch; never a player's identity", () => {
-    const shown = "desktop: the builds and runes are shown to a member who may see teammates' statistics: the builds, or the line that the patch has too few games yet";
-    const line = "desktop: the builds' source line says the games, the team's matches, the current patch (the previous one added, or counted alone while the current has none, only where it says so) and all ranks";
-    const solo = "desktop: the builds open on Ranked Solo/Duo, and the address names no queue";
-    const one = "desktop: the builds name one queue's games, never several: the queue choice shows one of the four queues, the one the section counts";
-    const trees = "desktop: the runes draw both trees: the primary's before its keystone, the secondary's before its runes";
-    const parts = "desktop: each part of the builds shows its choice as icons with its win rate and pick rate, or says why there is none";
-    const honest = "desktop: the builds' honest line names the queue and the current patch: no build made up from too few games";
+  it("hold the builds to every account's view and to /api/health's flag: off, the not-collected line; on, the builds or one line; three categories; no team words; never a player's identity", () => {
+    const shown = "desktop: the builds and runes are shown to every signed-in account: the builds, or one line saying why there are none";
+    const categories = "desktop: the builds offer Summoner's Rift, Arena and ARAM: Mayhem, opening on Summoner's Rift with no build= in the address";
+    const team = "desktop: no word of the team's games, of Master+ or of the team's queues in the builds";
+    const off = "desktop: /api/health says the global builds' collection is off, and Ahri's builds say they are not collected yet, in one line";
+    const line = "desktop: the builds' source line says a global sample, its games, all regions and ranks and the current patch (or the previous one, said so)";
+    const parts = "desktop: each part of the builds shows up to three choices as icons, or says why there are none";
+    const one = "desktop: the builds' one line says why there are none: not collected yet, or not enough games yet with the count";
     const identity = "desktop: the builds name no player: no Riot ID or account id in them, one champion or two";
     const level = "desktop: Compare: each champion's builds on one row after R, level in both columns";
-    for (const name of [shown, line, parts, trees, identity, level, solo, one]) expect(run().find((v) => v.name === name)?.status, name).toBe("PASS");
-    // D5: Ranked Solo/Duo by default, no queue in the address; one queue named, the one counted.
-    expect(failed({ at: { ...AT, buildsAddressQueue: true } })).toEqual([solo]);
-    expect(failed({ at: { ...AT, buildsQueue: "flex", buildsQueueShown: "Ranked Flex" } })).toEqual([solo]);
-    expect(failed({ at: { ...AT, buildsQueueShown: "Ranked Flex" } })).toEqual([solo, one]);
-    expect(failed({ at: { ...AT, buildsQueueShown: "Draft and Ranked" } })).toEqual([solo, one]);
-    expect(failed({ at: { ...AT, buildsSource: "master" } })).toEqual([one]);
-    // The queue left the source line (the queue choice beside it says it): a line still naming queues is not this one.
-    expect(failed({ at: { ...AT, buildsLine: "From 143 games in the team's matches · patch 26.23 · all ranks · Draft and Ranked" } })).toEqual([line]);
-    // The primary tree left out (or the secondary): the runes' trees fail; judged only where the runes are shown.
-    expect(failed({ at: { ...AT, buildsParts: AT.buildsParts.map((r) => (r.part === "runes" ? { ...r, trees: 1 } : r)) } })).toEqual([trees]);
-    expect(run({ at: { ...AT, buildsParts: AT.buildsParts.map((r) => (r.part === "runes" ? { ...r, state: "few", win: "", pick: "", pictures: 0, trees: 0, text: "Too few recorded yet (12 games)" } : r)) } }).some((v) => v.name === trees)).toBe(false);
+    for (const name of [shown, categories, team, off, identity, level]) expect(run().find((v) => v.name === name)?.status, name).toBe("PASS");
+    // Off: the not-collected line, never builds.
+    expect(failed({ at: { ...AT, buildsState: "Not enough games yet on patch 26.23 (42 of 100)", buildsStatus: "few" } })).toEqual([off]);
+    expect(failed({ at: { ...AT, buildsStatus: "shown", buildsState: "", buildsLine: "Global sample · 41,250 games · all regions and ranks · patch 26.23" } })).toEqual([off]);
+    // The three categories, Summoner's Rift first and chosen, no build= in the address.
+    expect(failed({ at: { ...AT, buildsCategories: "rift,arena" } })).toEqual([categories]);
+    expect(failed({ at: { ...AT, buildsCategory: "arena" } })).toEqual([categories]);
+    expect(failed({ at: { ...AT, buildsAddressBuild: true } })).toEqual([categories]);
+    // The team builds' words, in one champion's builds or in Compare's.
+    expect(failed({ at: { ...AT, buildsTeamWords: true } })).toEqual([team]);
+    expect(failed({ dual: { ...DUAL, buildsTeamWords: true } })).toEqual([team]);
     // No section, or one that could not be read.
     expect(failed({ at: { ...AT, buildsStatus: null } })).toEqual([shown]);
-    expect(failed({ at: { ...AT, buildsStatus: "unavailable" } })).toEqual([shown]);
-    // The previous patch added is said; an older patch alone, or another patch, is not this one.
-    expect(failed({ at: { ...AT, buildsLine: "From 31 games in the team's matches · patches 26.22–26.23 · all ranks" } })).toEqual([]);
-    expect(failed({ at: { ...AT, buildsLine: "From 31 games in the team's matches · patch 26.22 · all ranks" } })).toEqual([line]);
-    // No game yet on the current patch: the previous patch alone, said as that, names the current one.
-    expect(failed({ at: { ...AT, buildsLine: "From 31 games in the team's matches · patch 26.22, none yet on 26.23 · all ranks" } })).toEqual([]);
-    expect(failed({ at: { ...AT, buildsLine: "From 31 games in the team's matches · patch 26.21, none yet on 26.22 · all ranks" } })).toEqual([line]);
-    expect(failed({ at: { ...AT, buildsLine: "From 31 games · patch 26.23" } })).toEqual([line]);
-    // A part with no figures, no icons, or missing.
-    expect(failed({ at: { ...AT, buildsParts: AT.buildsParts.map((r) => (r.part === "runes" ? { ...r, win: "" } : r)) } })).toEqual([parts]);
-    expect(failed({ at: { ...AT, buildsParts: AT.buildsParts.map((r) => (r.part === "spells" ? { ...r, pictures: 0 } : r)) } })).toEqual([parts]);
-    expect(failed({ at: { ...AT, buildsParts: AT.buildsParts.filter((r) => r.part !== "boots") } })).toEqual([parts]);
-    // Too few games: the honest line, naming this patch, with no part.
-    const few = { ...AT, buildsStatus: "few", buildsLine: "", buildsParts: [], buildsFew: "Not enough Ranked Solo/Duo games on patch 26.23 in the team's matches yet" };
-    expect(failed({ at: few })).toEqual([]);
-    expect(run({ at: few }).find((v) => v.name === honest)?.status).toBe("PASS");
-    expect(failed({ at: { ...few, buildsFew: "Not enough Ranked Solo/Duo games on patch 26.22 in the team's matches yet" } })).toEqual([honest]);
-    // The line names the queue the section counts, never another, never none.
-    expect(failed({ at: { ...few, buildsFew: "Not enough games on patch 26.23 in the team's matches yet" } })).toEqual([honest]);
-    expect(failed({ at: { ...few, buildsFew: "Not enough Ranked Flex games on patch 26.23 in the team's matches yet" } })).toEqual([honest]);
-    expect(failed({ at: { ...few, buildsParts: AT.buildsParts } })).toEqual([honest]);
+    expect(failed({ at: { ...AT, buildsStatus: "unavailable" } })).toContain(shown);
+    // On: the builds with their source line and every part, or one line.
+    const SHOWN = {
+      ...AT,
+      buildsStatus: "shown",
+      buildsState: "",
+      buildsLine: "Global sample · 41,250 games · all regions and ranks · patch 26.23",
+      buildsParts: ["page", "spells", "skills", "start", "boots", "core", "build", "item4", "item5", "item6"].map((part) => ({ part, status: "shown", options: 2, pictures: part === "skills" ? 0 : 3 })),
+    };
+    expect(failed({ healthGlobalBuilds: "on", at: SHOWN, dual: { ...DUAL, buildsStatus: SHOWN.buildsStatus, buildsState: SHOWN.buildsState, buildsLine: SHOWN.buildsLine, buildsParts: SHOWN.buildsParts } })).toEqual([]);
+    for (const name of [line, parts]) expect(run({ healthGlobalBuilds: "on", at: SHOWN }).find((v) => v.name === name)?.status, name).toBe("PASS");
+    // The previous patch, said so, names the current one.
+    expect(failed({ healthGlobalBuilds: "on", at: { ...SHOWN, buildsLine: "Global sample · 63,480 games · all regions and ranks · patch 26.22 · not enough games on 26.23 yet" } })).toEqual([]);
+    expect(failed({ healthGlobalBuilds: "on", at: { ...SHOWN, buildsLine: "Global sample · 63,480 games · all regions and ranks · patch 26.22" } })).toEqual([line]);
+    expect(failed({ healthGlobalBuilds: "on", at: { ...SHOWN, buildsLine: "From 143 games in the team's matches · patch 26.23 · all ranks" } })).toEqual([line]);
+    // A part with more than three choices, no icons, choices where it says none, or missing.
+    expect(failed({ healthGlobalBuilds: "on", at: { ...SHOWN, buildsParts: SHOWN.buildsParts.map((r) => (r.part === "page" ? { ...r, options: 4 } : r)) } })).toEqual([parts]);
+    expect(failed({ healthGlobalBuilds: "on", at: { ...SHOWN, buildsParts: SHOWN.buildsParts.map((r) => (r.part === "spells" ? { ...r, pictures: 0 } : r)) } })).toEqual([parts]);
+    expect(failed({ healthGlobalBuilds: "on", at: { ...SHOWN, buildsParts: SHOWN.buildsParts.map((r) => (r.part === "core" ? { ...r, status: "few" } : r)) } })).toEqual([parts]);
+    expect(failed({ healthGlobalBuilds: "on", at: { ...SHOWN, buildsParts: SHOWN.buildsParts.filter((r) => r.part !== "item6") } })).toEqual([parts]);
+    // On, without builds for this champion yet: one line, with the count where there are a few.
+    expect(failed({ healthGlobalBuilds: "on" })).toEqual([]);
+    expect(run({ healthGlobalBuilds: "on" }).find((v) => v.name === one)?.status).toBe("PASS");
+    expect(failed({ healthGlobalBuilds: "on", at: { ...AT, buildsStatus: "few", buildsState: "Not enough games yet on patch 26.23 (42 of 100)" } })).toEqual([]);
+    expect(failed({ healthGlobalBuilds: "on", at: { ...AT, buildsStatus: "few", buildsState: "Not enough Ranked Solo/Duo games on patch 26.23 in the team's matches yet" } })).toEqual([one]);
+    // A deployment from before the flag: a warning, nothing judged.
+    expect(run({ healthGlobalBuilds: null }).find((v) => v.name.includes("does not say whether"))?.status).toBe("WARN");
     // Never a player's identity, in one champion's builds or in Compare's.
     expect(failed({ at: { ...AT, buildsIdentity: true } })).toEqual([identity]);
     expect(failed({ dual: { ...DUAL, buildsIdentity: true } })).toEqual([identity]);
@@ -224,24 +220,11 @@ describe("Champion Intel's Production check facts", () => {
     expect(run({ dual: { ...DUAL, buildsLevel: null } }).some((v) => v.name === level)).toBe(false);
   });
 
-  it("hold the Master+ source to /api/health: offered only while its collection is on", () => {
-    const off = "desktop: /api/health says the Master+ builds' collection is off, and the builds offer no Master+ source";
-    expect(run({ healthHighElo: "off" }).find((v) => v.name === off)?.status).toBe("PASS");
-    expect(failed({ healthHighElo: "off", at: { ...AT, buildsMasterOffered: true } })).toEqual([off]);
-    expect(failed({ healthHighElo: "on" })).toEqual(["desktop: /api/health says the Master+ builds' collection is on, and the builds offer Master+ source"]);
-    expect(failed({ healthHighElo: "on", at: { ...AT, buildsMasterOffered: true } })).toEqual([]);
-    expect(run({ healthHighElo: null }).find((v) => v.name.includes("does not say whether"))?.status).toBe("WARN");
-  });
-
-  it("name the queues as the page does", () => {
-    expect(QUEUE_NAMES).toEqual(QUEUE_LABELS);
-  });
-
   it("compare the patch with /api/health's, and accept the line that says the game is ahead", () => {
-    // The abilities' patch, and the builds' (always counted on the game's current patch), both against it.
-    expect(failed({ healthPatch: "16.24" })).toHaveLength(2);
-    expect(failed({ healthPatch: "16.24", at: { ...AT, source: "Riot Data Dragon 16.23.1 · patch 26.23 · the game is on patch 26.24", buildsLine: "From 22 games in the team's matches · patches 26.23–26.24 · all ranks" } })).toEqual([]);
-    expect(run({ healthPatch: undefined, healthHighElo: undefined }).some((v) => v.name.includes("/api/health"))).toBe(false);
+    // The abilities' patch against it (the builds' source line is judged against it only where builds show: above).
+    expect(failed({ healthPatch: "16.24" })).toHaveLength(1);
+    expect(failed({ healthPatch: "16.24", at: { ...AT, source: "Riot Data Dragon 16.23.1 · patch 26.23 · the game is on patch 26.24" } })).toEqual([]);
+    expect(run({ healthPatch: undefined, healthGlobalBuilds: undefined }).some((v) => v.name.includes("/api/health"))).toBe(false);
   });
 
   it("hold the ranges to the reviewed rule: Riot's numbers as shown, never on the passive, never a placeholder, only \"Range\" or \"Global\"; in Compare each column's own", () => {

@@ -5,15 +5,15 @@ import { requirePageAccess } from "@/server/auth/page-access";
 import { hasPermission, type Session } from "@/server/auth/permissions";
 import type { Db } from "@/server/db/types";
 import { loadLookupPage } from "@/server/champion-lookup/view";
-import { loadChampionBuilds, skillRanksOf } from "@/server/champion-builds/load";
+import { loadGlobalBuilds } from "@/server/global-builds/load";
+import { listChampions } from "@/server/repositories/champions";
 import { behindPatch, type LookupChampion } from "@/domain/champion-lookup/view";
-import { HIGH_ELO_TEST_COOKIE, highEloShown } from "@/server/champion-builds/high-elo/switch";
 import { loadLaneEvidence } from "@/server/matchup/lane-evidence";
 import { notesForPair } from "@/server/matchup/notes-store";
 import { KIT_CHANGED_TEST_COOKIE, LONGEST_NOTES_TEST_COOKIE, NOTE_AGE_TEST_COOKIE, kitChangedForTest, longestNotesForTest, noteAgeForTest } from "@/server/demo/test-hooks";
 import { earlyKitLines, kitChange } from "@/domain/matchup/early-kit";
 import type { Role } from "@/domain/roles";
-import { hasteFromAddress, laneFromAddress, paramOf, queueFromAddress, roleFromAddress, sourceFromAddress } from "@/components/champion-lookup/address";
+import { buildFromAddress, hasteFromAddress, laneFromAddress, paramOf, queueFromAddress, roleFromAddress } from "@/components/champion-lookup/address";
 import { ChampionBuilds, ChampionBuildsLoading } from "@/components/champion-lookup/champion-builds";
 import { LookupView } from "@/components/champion-lookup/lookup-view";
 import { MatchupBand } from "@/components/champion-lookup/matchup-band";
@@ -30,23 +30,25 @@ type Search = Record<string, string | string[] | undefined>;
  * sidebar entry of its own (CHAMPION_INTEL, src/lib/nav.ts): choose any champion, or compare two on
  * one aligned board, and read its five abilities, their base cooldowns per rank from Riot's Data
  * Dragon and those cooldowns at an ability haste, its costs, the mechanics Riot's descriptions name,
- * its facts and base statistics, for every signed-in account; and, for accounts that may see
- * teammates' statistics, each champion's builds and runes counted in the team's stored matches
- * (LookupView's `builds`, server/champion-builds: totals only, cached, streamed in after the
- * abilities so they never wait for it; every queue's counts at once, each shown on its own). The
- * champions, hastes, builds roles and the page's queue come from the address
- * (?champion=<id or name>&haste=<n>&role=<role>&champion2=<id or name>&haste2=<n>&role2=<role>&queue=<solo|flex|draft|clash>);
+ * its facts and base statistics, and each champion's builds and runes from the global sample of
+ * public matches (docs/GLOBAL_BUILDS.md; LookupView's `builds`, server/global-builds: anonymous
+ * counts, cached, streamed in after the abilities so they never wait for it; every category's view
+ * at once, one shown at a time), for every signed-in account. The champions, hastes, builds roles,
+ * the builds' category and Matchup Intel's queue come from the address
+ * (?champion=<id or name>&haste=<n>&role=<role>&champion2=<id or name>&haste2=<n>&role2=<role>&build=<arena|mayhem>&queue=<solo|flex|draft|clash>);
  * each champion is checked against the roster. With two champions and a lane (&lane=TOP…), MATCHUP
  * INTEL's early-lane band (docs/MATCHUP_INTEL.md) is streamed above the board the same way: Riot's
  * level-1 differences, the team's lane figures at 10:00 for accounts that may see teammates'
- * statistics, and the reviewed notes; the page's queue chooses whose figures show, the builds' and
- * the band's alike. The page reads the session, the cached roster and current patch, the stored
- * abilities of the champions chosen, their build totals and the pair's lane totals and notes: no
- * Riot request, no one player's data.
+ * statistics, and the reviewed notes; the queue chooses whose figures the band shows (the band's
+ * alone: the builds have categories of their own). The page reads the session, the cached roster
+ * and current patch, the stored abilities of the champions chosen, their global build counts and
+ * the pair's lane totals and notes: no Riot request, no one player's data.
  */
 /** One champion's builds, read while the rest of the page is already shown. */
-async function Builds({ db, session, champion, master }: { db: Db; session: Session; champion: LookupChampion; master: boolean }) {
-  const views = await loadChampionBuilds(db, session, { championId: champion.champion.id, championName: champion.champion.name, ranks: skillRanksOf(champion.abilities) }, { master });
+async function Builds({ db, champion }: { db: Db; champion: LookupChampion }) {
+  // The stored rows' key is Riot's numeric champion key (the roster's, cached per process).
+  const key = (await listChampions(db)).find((c) => c.id === champion.champion.id)?.key;
+  const views = key ? await loadGlobalBuilds(db, { key, name: champion.champion.name }) : null;
   return views ? <ChampionBuilds views={views} /> : null;
 }
 
@@ -68,19 +70,18 @@ export default async function ChampionIntelPage({ searchParams }: { searchParams
   // A second champion with no first (or a first the roster lacks) is the first: its haste goes with it.
   const haste = hasteFromAddress(page.firstFrom === "champion2" ? sp.haste2 : sp.haste);
   const haste2 = hasteFromAddress(sp.haste2);
-  // Builds need the game's current patch, and the right to see teammates' statistics (the team's
-  // own games are among them); a champion whose abilities are not stored has none either.
-  const withBuilds = !!currentPatch && hasPermission(session, "view-teammate-stats");
-  // The Master+ source (docs/HIGH_ELO_EVIDENCE.md): offered only while its collection is on, or with the browser tests' cookie on the in-memory demo.
-  const master = withBuilds && highEloShown((await cookies()).get(HIGH_ELO_TEST_COOKIE)?.value ?? null);
+  // Builds need the game's current patch (the counts are kept by patch). They are anonymous counts
+  // of a public sample, nothing about any member or player, so every signed-in account sees them
+  // (docs/GLOBAL_BUILDS.md, "The loader"; docs/DATABASE_PERMISSIONS.md).
+  const withBuilds = !!currentPatch;
   const buildsOf = (c: LookupChampion | null) =>
-    withBuilds && c?.abilities ? (
+    withBuilds && c ? (
       <Suspense fallback={<ChampionBuildsLoading />}>
-        <Builds db={db} session={session} champion={c} master={master} />
+        <Builds db={db} champion={c} />
       </Suspense>
     ) : undefined;
   const roles: [ReturnType<typeof roleFromAddress>, ReturnType<typeof roleFromAddress>] = [roleFromAddress(page.firstFrom === "champion2" ? sp.role2 : sp.role), second ? roleFromAddress(sp.role2) : null];
-  // Matchup Intel: a lane only with two champions; the queue is the page's (Ranked Solo/Duo by default).
+  // Matchup Intel: a lane only with two champions; its queue is the band's (Ranked Solo/Duo by default).
   const lane = lookup && second ? laneFromAddress(sp.lane) : null;
   const queue = queueFromAddress(sp.queue);
   let matchup: React.ReactNode = undefined;
@@ -111,7 +112,7 @@ export default async function ChampionIntelPage({ searchParams }: { searchParams
         initialRoles={roles}
         initialLane={lane}
         initialQueue={queue}
-        initialSource={master ? sourceFromAddress(sp.source) : "team"}
+        initialBuild={buildFromAddress(sp.build)}
         matchup={matchup}
         initialSection={paramOf(sp.section) ?? null}
         builds={{ first: buildsOf(lookup), second: buildsOf(second) }}

@@ -578,21 +578,23 @@ counting nested", plus the games stored since): production evidence that the ans
 
 ## Stored game records: the champions' index (26 Nov 2026)
 
-Champion Intel's builds (docs/CHAMPION_INTEL.md, "Builds and runes") count, per champion, the
-stored records it appears in. Without an index that is the scan of every record the players' index
-(below) was made to avoid: production unpacks each from TOAST storage (0.9–2.4 s for comparable
-scans).
+Made for Champion Intel's team build totals (retired 30 Nov 2026, replaced by the global builds:
+docs/GLOBAL_BUILDS.md), which counted, per champion, the stored records it appears in; today its user
+is Matchup Intel's lane figures in Compare (`src/server/matchup/lane-query.ts`), which open only the
+records holding both champions of a pair. Without an index that is the scan of every record the
+players' index (below) was made to avoid: production unpacks each from TOAST storage (0.9–2.4 s for
+comparable scans).
 
 - **What changed** (migration `0069_match_details_champions`): a GIN index on the records'
   champions alone (`jsonb_path_query_array(participants, '$[*].championId')`), `fastupdate` off as
-  for the players' index. The builds' statement (`src/server/champion-builds/query.ts`) finds the
-  records with the same expression and the champion bound (`?| ARRAY[$1]::text[]`), so only that
-  champion's records are opened (a popular champion is in a few percent of them).
+  for the players' index. The lane figures' statement finds the records with the same expression and
+  the pair bound (`?& ARRAY[$1, $2]::text[]`), so only records with both champions are opened (the
+  retired builds' statement bound one champion, `?| ARRAY[$1]::text[]`).
 - **Size**: the champions repeat across records (about 170 distinct values against the players'
   thousands), so it is expected under the players' 8 MB; `db-usage` gives the figure once deployed.
-- `tests/db/champion-builds.test.ts` checks that the condition uses the index (table scans off), so
-  the statement and the index cannot drift apart unnoticed.
-- The answer is cached six hours in Next's data cache (docs/HOSTING_USAGE.md, "26 Nov 2026").
+- `tests/db/lane-matchups.test.ts` checks that the condition uses the index (table scans off) and
+  that `lane-query.ts` still writes it, so the statement and the index cannot drift apart unnoticed
+  (`tests/db/champion-builds.test.ts` did this for the retired builds' statement).
 
 ## Stored game records: the players' index (26 Oct 2026)
 

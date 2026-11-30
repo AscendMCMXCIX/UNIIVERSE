@@ -34,19 +34,19 @@ export interface ChampionLookupRead {
   timerWords: boolean;
   url: string;
   secondChampion: string | null;
-  /** The first champion's builds section: "shown", "few", "unavailable", or null (none). */
+  /** The first champion's builds section: "shown", "few", "none", "blocked", "unavailable", or null (none). */
   buildsStatus: string | null;
-  /** The queue the section counts ("solo", "flex", "draft", "clash"), its source ("team", "master"), the name its queue choice shows, and whether the address names a queue. */
-  buildsQueue: string | null;
-  buildsSource: string | null;
-  buildsQueueShown: string;
-  buildsAddressQueue: boolean;
-  /** Whether the queue choice offers the Master+ source. */
-  buildsMasterOffered: boolean;
+  /** The category shown ("rift", "arena", "mayhem"), the ones offered in order ("rift,arena,mayhem"), and whether the address names one. */
+  buildsCategory: string | null;
+  buildsCategories: string;
+  buildsAddressBuild: boolean;
   buildsLine: string;
-  buildsFew: string;
-  /** Each part's row; `trees`: the rune page's tree icons drawn (two where the runes are shown). */
-  buildsParts: Array<{ part: string; state: string; win: string; pick: string; pictures: number; trees: number; text: string }>;
+  /** The one line where the section shows nothing. */
+  buildsState: string;
+  /** The retired team builds' words anywhere in the section. */
+  buildsTeamWords: boolean;
+  /** Each part: its status, its choices shown, the pictures drawn. */
+  buildsParts: Array<{ part: string; status: string; options: number; pictures: number }>;
   /** Compare: the two builds slots level; null with fewer than two. */
   buildsLevel: boolean | null;
   buildsIdentity: boolean;
@@ -85,9 +85,6 @@ export interface Verdict {
   detail: unknown;
 }
 
-export const QUEUE_NAMES: Record<"solo" | "flex" | "draft" | "clash", string>;
-export const BUILDS_LINE: RegExp;
-export const FEW_LINE: RegExp;
 export function readChampionLookup(): ChampionLookupRead;
 export function readChampionWindow(): ChampionWindowRead;
 export function hasted(base: number, haste: number): number;
@@ -108,6 +105,6 @@ export function championLookupVerdicts(input: {
   /** Matchup Intel's old address, landed: Compare with both champions and the lane (since 27 Nov 2026). */
   legacy: Pick<ChampionLookupRead, "url" | "champion" | "secondChampion" | "heading">;
   healthPatch?: string | null;
-  /** /api/health's highElo.collection ("on" or "off"); undefined or null: not said. */
-  healthHighElo?: string | null;
+  /** /api/health's globalBuilds.collection ("on" or "off"; "demo" for a local run, whose demo counts show while it says off); undefined or null: not said. */
+  healthGlobalBuilds?: string | null;
 }): Verdict[];

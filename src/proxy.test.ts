@@ -53,6 +53,15 @@ describe("route protection", () => {
     expect((await proxy(new NextRequest("https://team.example/api/freshness?scope=team", cookie))).headers.get("x-middleware-next")).toBe("1");
     expect((await visit("/api/jobs/tick")).headers.get("x-middleware-next")).toBe("1");
   });
+  // Added 30 Nov 2026 (the global builds): the collector on GitHub's runner sends only its Bearer CRON_SECRET, which the route checks itself (as /api/jobs).
+  it("passes the global builds' ingestion route to its handler without a session, and only that route", async () => {
+    for (const method of ["GET", "POST"]) {
+      const res = await proxy(new NextRequest("https://team.example/api/global-builds", { method, headers: { authorization: "Bearer abc" } }));
+      expect(res.headers.get("x-middleware-next"), method).toBe("1");
+    }
+    expect((await visit("/api/global-buildsx")).status).toBe(401);
+    expect((await visit("/api/freshness?scope=team")).status).toBe(401);
+  });
   it("keeps Riot's ownership file to the code alone (no newline, nothing else)", () => {
     expect(readFileSync("public/riot.txt", "utf8")).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
   });

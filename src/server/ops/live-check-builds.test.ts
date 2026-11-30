@@ -1,201 +1,247 @@
 import { describe, expect, it } from "vitest";
-import { BUILD_RULES, buildsVerdicts, highestProblems, newcombe, probeFrom, probePath, sectionProblems, wilson, type BuildsColumnRead, type BuildsPartRead, type BuildsRead } from "../../../scripts/builds-facts.mjs";
-import { FIRM_WIN_RATE_GAMES, MIN_CHOICE_GAMES, MIN_CHOICE_SHARE, MIN_PART_GAMES, MIN_PERFORMER_GAMES, MIN_PERFORMER_SHARE, MIN_SECTION_GAMES, PERFORMER_MARGIN, PERFORMER_Z, differenceInterval, wilsonInterval } from "@/domain/champion-builds";
+import {
+  BUILD_RULES,
+  CATEGORY_NAMES,
+  POPULAR_CHAMPIONS,
+  SOURCE_LINE,
+  TEAM_WORDS,
+  buildsPath,
+  buildsPlan,
+  buildsVerdicts,
+  lineProblems,
+  partProblems,
+  sectionProblems,
+  type BuildsColumnRead,
+  type BuildsOptionRead,
+  type BuildsPartRead,
+  type BuildsRead,
+} from "../../../scripts/builds-facts.mjs";
+import { OPTIONS_PER_PART, OPTION_MIN_GAMES, OPTION_MIN_SHARE, PART_MIN_GAMES, SHOW_GAMES, SMALL_SAMPLE_GAMES, WIN_RATE_GAMES } from "@/domain/global-builds";
+import { GLOBAL_PLATFORMS } from "@/domain/global-builds";
+import { ARENA_NO_WIN_RATES, CATEGORY_LABELS, MAYHEM_WORDS, SOURCE_TIP, fewWords, noneWords, sourceTip, sourceWords } from "@/domain/global-builds-words";
 
 /*
-  The Production check's populated builds facts (scripts/builds-facts.mjs; docs/LIVE_VALIDATION.md,
-  "What it checks"): the rules are the page's, the intervals the domain's, and each fact passes on a
-  page that keeps the rules and fails, naming what, on one that does not: a choice under its
-  thresholds, a figure that is not its count, a missing likely range, a small sample not greyed, a
-  "Highest win rate" that is not 99% clear, a queue mixed or not followed, Compare's rows not level.
-  No champion's name in any fact.
+  The Production check's builds facts (scripts/builds-facts.mjs; docs/LIVE_VALIDATION.md, "What it
+  checks"): the rules and words are the page's (held equal here), and each fact passes on a page
+  that keeps them and fails, naming what, on one that does not: builds shown while the collection
+  is off, a source line that is not the global sample's, a default role that is not the most
+  common, more than three choices, shares that do not add up, a win rate under 100 games or in
+  Arena, "Most common" where it is not clear, a team word, a category not offered.
 */
 
-const part = (over: Partial<BuildsPartRead> & { part: string }): BuildsPartRead => ({
-  state: "shown",
-  choice: "common",
-  games: 60,
-  wins: 33,
-  total: 100,
-  key: "k",
-  commonGames: null,
-  commonWins: null,
-  commonKey: null,
-  fourth: null,
-  fifth: null,
-  win: "55%",
-  pick: "60%",
-  tip: "Won 55% of 60 games with these summoner spells, likely 42–67%. 60% of 100 games with summoner spells recorded made it.",
-  firm: true,
-  greyed: false,
-  pictures: 2,
-  top: 500,
+const option = (over: Partial<BuildsOptionRead> = {}): BuildsOptionRead => ({ share: 0.56, games: 812, win: 0.514, shown: "56%", winText: "51% won", winTip: "Won 51% of 812 games, likely 48–55%. A record of these games, not a forecast.", pictures: 3, words: "", ...over });
+const RIFT = ["page", "spells", "skills", "start", "boots", "core", "build", "item4", "item5", "item6"];
+const SLOTS = ["item4", "item5", "item6"];
+const part = (name: string, over: Partial<BuildsPartRead> = {}): BuildsPartRead => ({
+  part: name,
+  status: "shown",
+  clear: true,
+  total: 1450,
+  mostCommon: true,
+  close: false,
+  top: 500 + RIFT.indexOf(name) * 40,
+  // The later items' slots: the win rate behind the share's ⓘ (its text the share's).
+  options: [option({ pictures: name === "skills" ? 0 : 3, ...(SLOTS.includes(name) ? { winText: "56%" } : {}) }), option({ share: 0.3, shown: "30%", games: 435, win: 0.5, winText: SLOTS.includes(name) ? "30%" : "50% won", pictures: name === "skills" ? 0 : 3 })],
   ...over,
 });
-const PARTS: BuildsPartRead[] = [
-  ...["runes", "shards", "spells", "skills", "start", "boots", "core"].map((p, i) => part({ part: p, top: 500 + i * 30, pictures: p === "skills" ? 0 : 2 })),
-  part({ part: "full", games: null, wins: null, total: null, key: null, win: "", pick: "", tip: "", firm: null, greyed: null, fourth: { games: 20, total: 50 }, fifth: null, top: 710 }),
-];
+const CATEGORIES = (on: string) => (["rift", "arena", "mayhem"] as const).map((value) => ({ value, name: CATEGORY_NAMES[value], on: value === on }));
 const column = (n: number, over: Partial<BuildsColumnRead> = {}): BuildsColumnRead => ({
   n,
   status: "shown",
-  queue: "solo",
-  source: "team",
-  queueShown: "Ranked Solo/Duo",
+  category: "rift",
+  group: null,
+  categories: CATEGORIES("rift"),
   role: "SUPPORT",
-  roles: [{ role: "SUPPORT", games: 120 }],
-  mode: "common",
-  offersHighest: false,
-  line: "From 120 games in the team's matches · patch 26.23 · all ranks",
-  games: 120,
-  patches: ["26.23"],
-  currentGames: 120,
-  timelineGames: 110,
-  few: "",
-  offer: null,
+  defaultRole: "SUPPORT",
+  roles: [
+    { role: "SUPPORT", games: 1450, share: 0.82 },
+    { role: "ADC", games: 160, share: 0.09 },
+  ],
+  line: "Global sample · 41,250 games · all regions and ranks · patch 26.23",
+  sourceTip: SOURCE_TIP,
+  sampleGames: 41_250,
+  roleGames: 1450,
+  small: false,
+  stateLine: "",
+  state: null,
+  noWin: "",
+  wins: 20,
   top: 480,
-  parts: PARTS,
+  parts: RIFT.map((p) => part(p)),
+  teamWords: false,
   identity: false,
   scrollers: 0,
   ...over,
 });
-const read = (over: Partial<BuildsRead> = {}, cols: BuildsColumnRead[] = [column(1), column(2)]): BuildsRead => ({ url: "/lookup?champion=x&champion2=y", queueInAddress: null, loads: 1, mark: true, columns: cols, ...over });
-const probe = [
-  { champion: "Thresh", queue: "solo" as const },
-  { champion: "Leona", queue: "solo" as const },
-];
-const FLEX = read({ queueInAddress: "flex" }, [column(1, { queue: "flex", queueShown: "Ranked Flex", status: "few", few: "Not enough Ranked Flex games on patch 26.23 in the team's matches yet", parts: [], offer: { queue: "solo", text: "Show Ranked Solo/Duo (120 games as Support)" } }), column(2, { queue: "flex", queueShown: "Ranked Flex", status: "few", few: "Not enough Ranked Flex games on patch 26.23 in the team's matches yet", parts: [], offer: null })]);
-const OFFERED = read({ queueInAddress: null });
-const SWAPPED = read({ queueInAddress: "flex" }, [column(1, { queue: "flex", status: "few", parts: [] }), column(2, { queue: "flex", status: "few", parts: [] })]);
-const base = { kind: "desktop", probe, at: read(), flex: FLEX, offered: OFFERED, back: read(), swapped: SWAPPED, healthPatch: "16.23" };
-const run = (over: Partial<Parameters<typeof buildsVerdicts>[0]> = {}) => buildsVerdicts({ ...base, ...over });
-const failed = (over: Partial<Parameters<typeof buildsVerdicts>[0]> = {}) => run(over).filter((v) => v.status === "FAIL").map((v) => v.name);
-
-describe("the populated builds facts", () => {
-  it("hold the page's rules and the domain's intervals", () => {
-    expect(BUILD_RULES).toEqual({ section: MIN_SECTION_GAMES, part: MIN_PART_GAMES, choiceGames: MIN_CHOICE_GAMES, choiceShare: MIN_CHOICE_SHARE, performerGames: MIN_PERFORMER_GAMES, performerShare: MIN_PERFORMER_SHARE, performerZ: PERFORMER_Z, margin: PERFORMER_MARGIN, firmGames: FIRM_WIN_RATE_GAMES });
-    for (const [w, n] of [[14, 20], [33, 60], [0, 10], [10, 10]]) expect(wilson(w!, n!)).toEqual(wilsonInterval(w!, n!));
-    for (const [a, b] of [[[56, 70], [48, 80]], [[23, 30], [50, 100]], [[5, 56], [0, 29]]] as const) {
-      const x = { wins: a[0], games: a[1] };
-      const y = { wins: b[0], games: b[1] };
-      expect(newcombe(x, y, PERFORMER_Z)).toEqual(differenceInterval(x, y, PERFORMER_Z));
-    }
+const read = (columns: BuildsColumnRead[], over: Partial<BuildsRead> = {}): BuildsRead => ({ url: "/lookup?champion=Ezreal", buildInAddress: null, queueInAddress: null, roleInAddress: null, loads: 1, mark: false, columns, ...over });
+const none = (n: number, category: "rift" | "arena" = "rift"): BuildsColumnRead => column(n, { status: "none", category, categories: CATEGORIES(category), stateLine: `${CATEGORY_LABELS[category]} builds are not collected yet`, state: "none", parts: [], roles: [], role: null, defaultRole: null, line: "", roleGames: null, small: null, wins: 0 });
+const mayhem = (n: number): BuildsColumnRead => column(n, { status: "blocked", category: "mayhem", categories: CATEGORIES("mayhem"), stateLine: MAYHEM_WORDS, state: "blocked", parts: [], roles: [], role: null, defaultRole: null, line: "", wins: 0 });
+const arenaShown = (n: number): BuildsColumnRead =>
+  column(n, {
+    category: "arena",
+    categories: CATEGORIES("arena"),
+    role: null,
+    defaultRole: null,
+    roles: [],
+    noWin: ARENA_NO_WIN_RATES,
+    wins: 0,
+    parts: ["augments", "aitems", "boots", "skills"].map((p) =>
+      part(p, { options: [option({ win: null, winText: "", winTip: "", words: p === "augments" ? "Goliath prismatic" : "", pictures: p === "augments" || p === "skills" ? 0 : 1 }), option({ share: 0.17, shown: "17%", games: 70, win: null, winText: "", winTip: "", words: p === "augments" ? "Courage of the Colossus prismatic" : "", pictures: p === "augments" || p === "skills" ? 0 : 1 })] }),
+    ),
   });
 
-  it("read the probe from the builds audit, or the demo's champions for a local run, and open them in one address, on one queue", () => {
-    // The page holds one queue for both columns: a champion of another queue is never opened beside the first (it would show "few" on a correct page).
-    expect(probeFrom("Thresh:solo,Leona:flex,Nasus:solo", false)).toEqual([{ champion: "Thresh", queue: "solo" }, { champion: "Nasus", queue: "solo" }]);
-    expect(probeFrom("Thresh:solo,Jinx:flex", false)).toEqual([{ champion: "Thresh", queue: "solo" }]);
-    expect(probeFrom("Jinx:flex,Ashe:flex", false)).toEqual([{ champion: "Jinx", queue: "flex" }, { champion: "Ashe", queue: "flex" }]);
-    expect(probeFrom("Thresh:solo,Thresh:solo", false)).toEqual([{ champion: "Thresh", queue: "solo" }]);
-    expect(probeFrom("", true)).toEqual(probe);
-    expect(probeFrom(undefined, false)).toEqual([]);
-    expect(probeFrom("<script>:solo", false)).toEqual([]);
-    expect(probePath(probe)).toBe("/lookup?champion=Thresh&champion2=Leona");
-    expect(probePath([{ champion: "Jinx", queue: "flex" }])).toBe("/lookup?champion=Jinx&queue=flex");
+const ON = { kind: "desktop", collection: "on" as const, healthPatch: "16.23", at: read([column(1), column(2)]), arena: read([arenaShown(1), arenaShown(2)], { buildInAddress: "arena", mark: true }), mayhem: read([mayhem(1), mayhem(2)], { buildInAddress: "mayhem", mark: true }), back: read([column(1), column(2)], { mark: true }) };
+const OFF = { kind: "desktop", collection: "off" as const, healthPatch: "16.23", at: read([none(1)]), arena: read([none(1, "arena")], { buildInAddress: "arena", mark: true }), mayhem: read([mayhem(1)], { buildInAddress: "mayhem", mark: true }), back: read([none(1)], { mark: true }) };
+const failed = (input: Parameters<typeof buildsVerdicts>[0]) =>
+  buildsVerdicts(input)
+    .filter((v) => v.status === "FAIL")
+    .map((v) => v.name.replace(/^desktop: builds: /, ""));
+
+describe("the Production check's builds facts", () => {
+  it("hold the page's rules and words", () => {
+    expect(BUILD_RULES).toEqual({ show: SHOW_GAMES, small: SMALL_SAMPLE_GAMES, part: PART_MIN_GAMES, optionGames: OPTION_MIN_GAMES, optionShare: OPTION_MIN_SHARE, options: OPTIONS_PER_PART, winGames: WIN_RATE_GAMES });
+    expect(CATEGORY_NAMES).toEqual(CATEGORY_LABELS);
+    const all = [...GLOBAL_PLATFORMS];
+    expect(SOURCE_LINE.test(sourceWords({ categoryGames: 41_250, patch: "26.23", currentPatch: "26.23", previousPatch: false, platforms: all }))).toBe(true);
+    expect(SOURCE_LINE.exec(sourceWords({ categoryGames: 1, patch: "26.22", currentPatch: "26.23", previousPatch: true, platforms: all }))?.slice(1)).toEqual(["26.22", "26.23"]);
+    // Added 30 Nov 2026 (review ops-4): with a region not counted the line says how many are, and its ⓘ still says what the sample is.
+    expect(SOURCE_LINE.test(sourceWords({ categoryGames: 41_250, patch: "26.23", currentPatch: "26.23", previousPatch: false, platforms: all.slice(2) }))).toBe(true);
+    expect(SOURCE_LINE.test("Global sample · 41,250 games · all regions · patch 26.23")).toBe(false);
+    expect(sectionProblems(column(1, { line: sourceWords({ categoryGames: 41_250, patch: "26.23", currentPatch: "26.23", previousPatch: false, platforms: all.slice(1) }), sourceTip: sourceTip(all.slice(1)) }), "26.23")).toEqual([]);
+    expect(lineProblems(none(1))).toEqual([]);
+    expect(lineProblems(column(1, { status: "few", stateLine: fewWords(42, "26.23"), parts: [] }))).toEqual([]);
+    // Added 30 Nov 2026 (review privacy-few-previous-patch): the previous patch's count, said so.
+    expect(lineProblems(column(1, { status: "few", stateLine: fewWords(42, "26.22", "26.23"), parts: [] }))).toEqual([]);
+    expect(lineProblems(mayhem(1))).toEqual([]);
+    expect(noneWords("arena")).toBe("Arena builds are not collected yet");
+    // The source's ⓘ says "the team's own games play no part": that is not a team word.
+    expect(TEAM_WORDS.test(SOURCE_TIP)).toBe(false);
+    for (const old of ["From 143 games in the team's matches · patch 26.23 · all ranks", "Ranked Solo/Duo", "Highest win rate", "Master+ ranked games"]) expect(TEAM_WORDS.test(old), old).toBe(true);
   });
 
-  it("pass a page that keeps every rule, naming no champion", () => {
-    const v = run();
-    expect(v.filter((x) => x.status === "FAIL")).toEqual([]);
-    expect(v.map((x) => x.name).join(" ")).not.toMatch(/Thresh|Leona/);
-    expect(v.some((x) => x.name.includes("Swap keeps the page's queue") && x.status === "PASS")).toBe(true);
-    expect(v.some((x) => x.name.includes("offer of another queue") && x.status === "PASS")).toBe(true);
+  it("open popular champions only, two at a time, at most two page loads; locally the demo's", () => {
+    expect(buildsPlan("off", false)).toEqual([[POPULAR_CHAMPIONS[0]]]);
+    expect(buildsPlan("on", false)).toEqual([POPULAR_CHAMPIONS.slice(0, 2), POPULAR_CHAMPIONS.slice(2, 4)]);
+    expect(buildsPlan("demo", true)).toEqual([["Thresh", "Jinx"]]);
+    expect(buildsPath(["Ezreal", "Kaisa"])).toBe("/lookup?champion=Ezreal&champion2=Kaisa");
+    expect(buildsPath(["Ezreal"], "arena")).toBe("/lookup?champion=Ezreal&build=arena");
   });
 
-  it("warn, never fail, with no probe", () => {
-    const v = run({ probe: [] });
-    expect(v).toHaveLength(1);
-    expect(v[0]!.status).toBe("WARN");
-    expect(v[0]!.name).toContain("not applicable");
+  it("pass a page that keeps every rule, collection on or off", () => {
+    expect(failed(ON)).toEqual([]);
+    expect(failed(OFF)).toEqual([]);
+    expect(buildsVerdicts(ON).filter((v) => v.status !== "PASS")).toEqual([]);
+    expect(buildsVerdicts(OFF).filter((v) => v.status !== "PASS")).toEqual([]);
   });
 
-  it("fail a section that is not shown, or a choice under its thresholds, figures not its counts, no likely range, a small sample not greyed", () => {
-    const rules = "desktop: builds champion: every part shown with its thresholds kept (10 games and a tenth of its part), its win and pick rates as counted, its likely range in its ⓘ, small samples greyed, items and skills within the games with a timeline";
-    const shown = "desktop: builds champion: the champions the team's data has builds for show them";
-    const withPart = (p: Partial<BuildsPartRead>) => read({}, [column(1, { parts: PARTS.map((x) => (x.part === "spells" ? { ...x, ...p } : x)) }), column(2)]);
-    expect(failed({ at: read({}, [column(1, { status: "few", parts: [] }), column(2)]) })).toEqual(expect.arrayContaining([shown]));
-    // 9 games; 9.6% of its part (shown as "10%"); a win rate that is not its count; no likely range; under 30 games not greyed.
-    expect(sectionProblems(withPart({ games: 9, wins: 5, win: "56%", pick: "9%", firm: false, greyed: true }).columns[0]!)).toContain("spells threshold");
-    expect(sectionProblems(withPart({ games: 10, wins: 5, total: 104, win: "50%", pick: "10%", firm: false, greyed: true }).columns[0]!)).toEqual(["spells threshold"]);
-    expect(failed({ at: withPart({ win: "56%" }) })).toEqual([rules]);
-    expect(failed({ at: withPart({ tip: "Won 55% of 60 games." }) })).toEqual([rules]);
-    expect(failed({ at: withPart({ games: 29, wins: 16, win: "55%", pick: "29%", firm: true, greyed: false }) })).toEqual([rules]);
-    expect(failed({ at: withPart({ games: 29, wins: 16, win: "55%", pick: "29%", firm: false, greyed: true }) })).toEqual([]);
-    // "few" with 20 games or more; a window holding the previous patch while the current has enough.
-    expect(sectionProblems(column(1, { parts: PARTS.map((x) => (x.part === "core" ? { ...x, state: "few", total: 24 } : x)) }))).toContain("core state");
-    expect(sectionProblems(column(1, { patches: ["26.23", "26.22"], currentGames: 40 }))).toContain("window");
-    // A timeline part above the games with a timeline.
-    expect(sectionProblems(column(1, { timelineGames: 50 }))).toContain("skills total");
+  it("off: never builds, and every opened champion's line says so", () => {
+    const name = "/api/health says the global builds' collection is off, and every champion opened says its Summoner's Rift builds are not collected yet, in one line";
+    expect(failed({ ...OFF, at: read([column(1)]) })).toContain(name);
+    expect(failed({ ...OFF, at: read([column(1, { status: "few", stateLine: fewWords(42, "26.23"), parts: [] })]) })).toEqual([name]);
+    expect(failed({ ...OFF, arena: read([arenaShown(1)], { buildInAddress: "arena", mark: true }) })).toEqual(["Arena chosen in the page (no page load, build=arena in the address): not collected yet, in one line"]);
   });
 
-  it("accept every state a correct page draws: no full build where the core items are too few or varied, \"No boots\" in words, a part with no choice beside the most common", () => {
-    const rules = "desktop: builds champion: every part shown with its thresholds kept (10 games and a tenth of its part), its win and pick rates as counted, its likely range in its ⓘ, small samples greyed, items and skills within the games with a timeline";
-    const withoutFull = PARTS.filter((x) => x.part !== "full");
-    const core = (over: Partial<BuildsPartRead>) => withoutFull.map((x) => (x.part === "core" ? { ...x, games: null, wins: null, key: null, choice: null, win: "", pick: "", tip: "", firm: null, greyed: null, pictures: 0, ...over } : x));
-    // The core "few" (15 games with three completed items: a support) or "varied" (40 spread over many sets): the page draws no full build row.
-    const few = column(1, { parts: core({ state: "few", total: 15 }) });
-    const varied = column(1, { parts: core({ state: "varied", total: 40 }) });
-    expect(sectionProblems(few)).toEqual([]);
-    expect(sectionProblems(varied)).toEqual([]);
-    expect(failed({ at: read({}, [few, varied]) })).toEqual([]);
-    // A core shown needs its full build row (its later items, or the line that none is common); none may follow a core that shows nothing.
-    expect(sectionProblems(column(1, { parts: withoutFull }))).toEqual(["full missing"]);
-    expect(sectionProblems(column(1, { parts: [...core({ state: "few", total: 15 }), PARTS.at(-1)!] }))).toEqual(["full without a core"]);
-    expect(sectionProblems(column(1, { parts: PARTS.map((x) => (x.part === "full" ? { ...x, state: "varied", fourth: null } : x)) }))).toEqual([]);
-    // "No boots" (a game that completed three items without any) is words, not a picture; any other boots choice draws one.
-    const boots = (over: Partial<BuildsPartRead>) => column(1, { parts: PARTS.map((x) => (x.part === "boots" ? { ...x, ...over } : x)) });
-    expect(sectionProblems(boots({ key: "none", pictures: 0 }))).toEqual([]);
-    expect(failed({ at: read({}, [boots({ key: "none", pictures: 0 }), column(2)]) })).toEqual([]);
-    expect(sectionProblems(boots({ key: "3158", pictures: 0 }))).toEqual(["boots icons"]);
-    expect(failed({ at: read({}, [boots({ key: "3158", pictures: 0 }), column(2)]) })).toEqual([rules]);
-    // No "Highest win rate" offered and a part with no choice (too few stat shards recorded): it names no choice, which is not a "Highest win rate" row.
-    const shardsFew = column(1, { parts: PARTS.map((x) => (x.part === "shards" ? { ...x, state: "few", total: 8, choice: null, games: null, wins: null, key: null, win: "", pick: "", tip: "", firm: null, greyed: null, pictures: 0 } : x)) });
-    expect(failed({ at: read({}, [shardsFew, column(2)]) })).toEqual([]);
+  it("three categories offered, Summoner's Rift first and chosen, no build= in the address; ARAM: Mayhem's line", () => {
+    const offered = "the three categories are offered (Summoner's Rift, Arena, ARAM: Mayhem), the page opening on Summoner's Rift with no build= in the address";
+    expect(failed({ ...OFF, at: read([{ ...none(1), categories: CATEGORIES("rift").slice(0, 2) }]) })).toEqual([offered]);
+    expect(failed({ ...OFF, at: read([none(1)], { buildInAddress: "rift" }) })).toEqual([offered]);
+    expect(failed({ ...OFF, mayhem: read([{ ...mayhem(1), stateLine: "Not collected yet" }], { buildInAddress: "mayhem" }) })).toEqual(["ARAM: Mayhem chosen in the page: one line, Riot keeps its matches private"]);
+    expect(failed({ ...OFF, mayhem: undefined })).toEqual(["ARAM: Mayhem chosen in the page (the category choice could not be used)"]);
   });
 
-  it("re-compute every \"Highest win rate\" row from its counts: 30 games, 15%, 2 points, 99% clear", () => {
-    const rule = 'desktop: builds champion: a "Highest win rate" choice comes from 30 games and 15% of its part, 2 points and 99% clearly above the most common (re-computed from its counts)';
-    const highestRead = (p: Partial<BuildsPartRead>) => read({}, [column(1, { mode: "highest", parts: PARTS.map((x) => (x.part === "core" ? { ...x, choice: "highest", games: 30, wins: 23, total: 110, key: "b", commonGames: 100, commonWins: 50, commonKey: "a", win: "77%", pick: "27%", ...p } : x)) })]);
-    const at = read({}, [column(1, { offersHighest: true }), column(2)]);
-    expect(highestProblems(highestRead({}).columns[0]!)).toEqual([]);
-    expect(failed({ at, highest: highestRead({}) })).toEqual([]);
-    // 22 of 30 against 50 of 100: not 99% clear.
-    expect(failed({ at, highest: highestRead({ wins: 22, win: "73%" }) })).toEqual([rule]);
-    // 29 games; 14% of the part; the same family as the most common.
-    expect(highestProblems(highestRead({ games: 29, wins: 23, win: "79%", pick: "22%" }).columns[0]!)).toEqual(["core rule"]);
-    expect(highestProblems(highestRead({ total: 220, pick: "14%" }).columns[0]!)).toEqual(["core rule"]);
-    expect(highestProblems(highestRead({ key: "a" }).columns[0]!)).toEqual(["core rule"]);
-    // Offered with no row that differs.
-    expect(highestProblems(read({}, [column(1)]).columns[0]!)).toEqual(["no row differs"]);
-    // Not offered: every row the most common.
-    expect(failed({ at: read({}, [column(1, { parts: PARTS.map((x) => (x.part === "core" ? { ...x, choice: "highest" } : x)) }), column(2)]) })).toEqual(['desktop: builds champion: no "Highest win rate" view without a choice that qualifies: every row the most common']);
+  it("no team word and no identity anywhere, in any read", () => {
+    expect(failed({ ...ON, arena: read([{ ...arenaShown(1), teamWords: true }, arenaShown(2)], { buildInAddress: "arena", mark: true }) })).toEqual(["no word of the team's games, of Master+ or of the team's queues in the builds"]);
+    expect(failed({ ...OFF, at: read([{ ...none(1), identity: true }]) })).toEqual(["no Riot ID or account id in the builds"]);
   });
 
-  it("hold each other role to its own games, the queue to the page (never mixed, followed by both columns, kept by Swap), and Compare's rows level", () => {
-    const roles = "desktop: builds champion: each other role offered has 20 games or more, and choosing it shows that role's own counts under the same rules";
-    const two = read({}, [column(1, { roles: [{ role: "SUPPORT", games: 120 }, { role: "MID", games: 34 }] }), column(2)]);
-    const mid = read({}, [column(1, { role: "MID", games: 34, currentGames: 34, line: "From 34 games in the team's matches · patch 26.23 · all ranks", timelineGames: 34, parts: PARTS.map((x) => (x.total !== null ? { ...x, games: 20, wins: 11, total: 30, win: "55%", pick: "67%", firm: false, greyed: true } : x)) })]);
-    expect(failed({ at: two, roles: [mid] })).toEqual([]);
-    expect(failed({ at: two, roles: [] })).toEqual([roles]);
-    expect(failed({ at: two, roles: [read({}, [column(1, { role: "MID", games: 30 })])] })).toEqual([roles]);
-    // The queue: opened on Solo/Duo with no queue in the address; Ranked Flex chosen, both columns, no page load.
-    const opened = "desktop: builds champion: the builds open on Ranked Solo/Duo, and the address names no queue";
-    expect(failed({ at: read({ queueInAddress: "solo" }) })).toEqual([opened]);
-    expect(failed({ at: read({}, [column(1, { queueShown: "Draft and Ranked" }), column(2)]) })).toEqual([opened]);
-    const flexFact = "desktop: builds champion: Ranked Flex chosen in the page: both columns read it, with no page load, the address says queue=flex; its builds, or the honest line naming Ranked Flex";
-    expect(failed({ flex: { ...FLEX, mark: false } })).toEqual([flexFact]);
-    expect(failed({ flex: { ...FLEX, columns: [FLEX.columns[0]!, { ...FLEX.columns[1]!, queue: "solo" }] } })).toEqual([flexFact]);
-    expect(failed({ flex: { ...FLEX, columns: [FLEX.columns[0]!, { ...FLEX.columns[1]!, few: "Not enough games on patch 26.23 in the team's matches yet" }] } })).toEqual([flexFact]);
-    expect(failed({ flex: undefined, offered: undefined })).toEqual(["desktop: builds champion: Ranked Flex chosen in the page (the queue choice could not be used)"]);
-    expect(failed({ back: read({ queueInAddress: "flex" }) })).toEqual(["desktop: builds champion: Ranked Solo/Duo chosen again: the address names no queue, both columns on it"]);
-    expect(failed({ swapped: read({ queueInAddress: null }) })).toEqual(["desktop: builds champion: Swap keeps the page's queue in the address and both columns"]);
-    // Compare's rows level; the patch /api/health names.
-    expect(failed({ at: read({}, [column(1), column(2, { parts: PARTS.map((x) => (x.part === "boots" ? { ...x, top: x.top + 4 } : x)) })]) })).toEqual(["desktop: builds champion: Compare: each part's row level across the two champions' builds, nothing scrolling inside"]);
-    expect(failed({ healthPatch: "16.24" })).toEqual(["desktop: builds champion: the source line's newest patch is /api/health's"]);
-    // One champion: no Compare or Swap facts.
-    const one = buildsVerdicts({ ...base, probe: [probe[0]!], at: read({}, [column(1)]), flex: { ...FLEX, columns: [FLEX.columns[0]!] }, offered: read({}, [column(1)]), back: read({}, [column(1)]), swapped: undefined });
-    expect(one.filter((v) => v.status === "FAIL")).toEqual([]);
-    expect(one.some((v) => /Compare|Swap/.test(v.name))).toBe(false);
+  it("on: the source line is the global sample's on /api/health's patch, or the previous one said so", () => {
+    const source = "a popular champion's Summoner's Rift builds: the source line (a global sample, its games, all regions and ranks, /api/health's patch or the previous one said so) and its ⓘ (not every game, the team's own games no part)";
+    expect(failed({ ...ON, at: read([column(1, { line: "Global sample · 41,250 games · all regions and ranks · patch 26.22 · not enough games on 26.23 yet" })]) })).toEqual([]);
+    expect(failed({ ...ON, at: read([column(1, { line: "Global sample · 41,250 games · all regions and ranks · patch 26.22" })]) })).toEqual([source]);
+    expect(failed({ ...ON, at: read([column(1, { line: "From 143 games in the team's matches · patch 26.23 · all ranks" })]) })).toEqual([source]);
+    expect(failed({ ...ON, at: read([column(1, { sourceTip: "Public matches." })]) })).toEqual([source]);
+  });
+
+  it("on: the default role is the most common, each role from 100 games with a share, the shares no more than 100%", () => {
+    const roles = "they open on the champion's most common role (the largest share), the address naming no role; each role offered has 100 games or more, its share of the champion's games, the largest first, the shares adding up to no more than 100%";
+    expect(failed({ ...ON, at: read([column(1, { defaultRole: "ADC" })]) })).toEqual([roles]);
+    expect(failed({ ...ON, at: read([column(1, { role: "ADC" })]) })).toEqual([roles]);
+    expect(failed({ ...ON, at: read([column(1, { roles: [{ role: "SUPPORT", games: 1450, share: 0.82 }, { role: "ADC", games: 90, share: 0.09 }] })]) })).toEqual([roles]);
+    // Changed 30 Nov 2026 (review statistics-2): the roles go by share, not effective games: more games behind a smaller share is in order, a larger share second is not.
+    expect(failed({ ...ON, at: read([column(1, { roles: [{ role: "SUPPORT", games: 1450, share: 0.82 }, { role: "ADC", games: 1600, share: 0.09 }] })]) })).toEqual([]);
+    expect(failed({ ...ON, at: read([column(1, { roles: [{ role: "SUPPORT", games: 1450, share: 0.3 }, { role: "ADC", games: 160, share: 0.5 }] })]) })).toEqual([roles]);
+    expect(failed({ ...ON, at: read([column(1, { roles: [{ role: "SUPPORT", games: 1450, share: 0.82 }, { role: "ADC", games: 160, share: 0.3 }] })]) })).toEqual([roles]);
+    expect(failed({ ...ON, at: read([column(1)], { roleInAddress: "SUPPORT" }) })).toEqual([roles]);
+  });
+
+  it("on: each part's shape: up to three choices, each from 10 games and 5%, most common first, shares adding up, win rates from 100 games with their range, marks as the page says", () => {
+    const shape = "every part of the Summoner's Rift builds: up to three choices, each from 10 games and 5% of its part, the most common first, shares adding up, a win rate only from 100 games (as shown and of its own) with its likely range, \"Most common\" only where it is clear";
+    const withPart = (p: BuildsPartRead) => ({ ...ON, at: read([column(1, { parts: RIFT.map((x) => (x === p.part ? p : part(x))) })]) });
+    expect(failed(withPart(part("core", { options: [option(), option({ share: 0.2, shown: "20%" }), option({ share: 0.1, shown: "10%" }), option({ share: 0.06, shown: "6%" })] })))).toEqual([shape]);
+    expect(failed(withPart(part("core", { options: [option({ share: 0.3, shown: "30%" }), option({ share: 0.56, shown: "56%" })] })))).toEqual([shape]);
+    expect(failed(withPart(part("core", { options: [option(), option({ share: 0.6, shown: "60%" })] })))).toEqual([shape]);
+    expect(failed(withPart(part("core", { options: [option(), option({ share: 0.04, shown: "4%", games: 40, win: null, winText: "", winTip: "" })] })))).toEqual([shape]);
+    expect(failed(withPart(part("core", { options: [option({ games: 80 })] })))).toEqual([shape]);
+    // Added 30 Nov 2026 (review statistics-3): a win rate needs 100 of the choice's own games too; under them, none is right.
+    expect(failed(withPart(part("core", { options: [option({ sampleGames: 80 })] })))).toEqual([shape]);
+    expect(failed(withPart(part("core", { options: [option({ sampleGames: 80, win: null, winText: "", winTip: "" })] })))).toEqual([]);
+    expect(failed(withPart(part("core", { options: [option({ winTip: "Won 51% of 812 games." })] })))).toEqual([shape]);
+    expect(failed(withPart(part("item5", { options: [option({ winText: "56%", winTip: "Won 51% of 812 games." })] })))).toEqual([shape]);
+    expect(failed(withPart(part("core", { options: [option({ win: null, winText: "", winTip: "" })] })))).toEqual([shape]);
+    expect(failed(withPart(part("spells", { options: [option({ pictures: 0 })] })))).toEqual([shape]);
+    expect(failed(withPart(part("core", { clear: false })))).toEqual([shape]);
+    expect(failed(withPart(part("core", { clear: false, mostCommon: false, close: true })))).toEqual([]);
+    expect(failed(withPart(part("core", { clear: false, mostCommon: false, close: false })))).toEqual([shape]);
+    // A part with too few games, or no common choice: no choices, its total on the right side of 50.
+    expect(failed(withPart(part("item6", { status: "few", total: 42, options: [], clear: null, mostCommon: false })))).toEqual([]);
+    expect(failed(withPart(part("item6", { status: "few", total: 60, options: [], clear: null, mostCommon: false })))).toEqual([shape]);
+    expect(failed(withPart(part("item6", { status: "varied", total: 300, options: [], clear: null, mostCommon: false })))).toEqual([]);
+    expect(failed({ ...ON, at: read([column(1, { parts: RIFT.filter((p) => p !== "item6").map((p) => part(p)) })]) })).toEqual([shape]);
+    // The later items' slots show the win rate behind the share (its text the share's).
+    expect(partProblems(part("item4", { options: [option({ winText: "56%" }), option({ share: 0.3, shown: "30%", games: 435, win: 0.5, winText: "30%" })] }), true)).toEqual([]);
+    expect(partProblems(part("item4", { options: [option({ winText: "51% won" })] }), true)).toEqual(["item4: win rate and its range"]);
+    // "No boots" is words, not an icon; the skill order is keys.
+    expect(partProblems(part("boots", { options: [option({ pictures: 0, words: "No boots" })] }), true)).toEqual([]);
+    expect(partProblems(part("skills", { options: [option({ pictures: 0 })] }), true)).toEqual([]);
+  });
+
+  it("on: Arena chosen in the page shows no win rate at all and the line that says why", () => {
+    const arena = "Arena chosen in the page (no page load, build=arena in the address, no queue): shares and games only, no win rate at all and the line that says why, or its one line";
+    expect(failed({ ...ON, arena: read([{ ...arenaShown(1), wins: 1 }, arenaShown(2)], { buildInAddress: "arena", mark: true }) })).toEqual([arena]);
+    expect(failed({ ...ON, arena: read([{ ...arenaShown(1), noWin: "" }, arenaShown(2)], { buildInAddress: "arena", mark: true }) })).toEqual([arena]);
+    const winning = arenaShown(1);
+    winning.parts[0] = { ...winning.parts[0]!, options: [option({ words: "Goliath prismatic", pictures: 0 })] };
+    expect(sectionProblems(winning, "26.23")).toContain("augments: a win rate in Arena");
+    expect(failed({ ...ON, arena: read([arenaShown(1), arenaShown(2)], { buildInAddress: "arena", mark: false }) })).toEqual([arena]);
+    expect(failed({ ...ON, arena: read([arenaShown(1), arenaShown(2)], { buildInAddress: "arena", mark: true, queueInAddress: "flex" }) })).toEqual([arena]);
+    // Arena with no builds for this champion: its one line.
+    expect(failed({ ...ON, arena: read([none(1, "arena"), none(2, "arena")], { buildInAddress: "arena", mark: true }) })).toEqual([]);
+  });
+
+  it("on: Compare's rows level; a popular champion without builds yet is a warning with its line, never a failure", () => {
+    const level = "Compare: each part's row level across the two champions' builds, group by group, every part in one of them, nothing scrolling inside";
+    expect(failed({ ...ON, at: read([column(1), column(2, { parts: RIFT.map((p, i) => part(p, { top: 500 + i * 40 + (p === "core" ? 6 : 0) })) })]) })).toEqual([level]);
+    const empty = { ...ON, at: read([none(1), column(2, { status: "few", stateLine: fewWords(42, "26.23"), parts: [], roles: [] })]), arena: read([none(1, "arena"), none(2, "arena")], { buildInAddress: "arena", mark: true }) };
+    expect(failed(empty)).toEqual([]);
+    expect(buildsVerdicts(empty).some((v) => v.status === "WARN" && /none of the popular champions/.test(v.name))).toBe(true);
+    expect(failed({ ...empty, at: read([{ ...none(1), stateLine: "Not enough Ranked Flex games" }]) })).toEqual(["each champion without builds says so in one line (not collected yet, or not enough games yet with the count)"]);
+  });
+
+  it("Compare's groups: each group read in the page completes the parts, each level in both columns; a group never read leaves parts missing", () => {
+    const GROUP_PARTS: Record<string, string[]> = { runes: ["page", "spells", "skills"], early: ["start", "boots", "core"], build: ["build", "item4", "item5", "item6"] };
+    const inGroup = (g: string, over: Partial<BuildsColumnRead> = {}) => (n: number) => column(n, { group: g, parts: GROUP_PARTS[g]!.map((p, i) => part(p, { top: 500 + i * 40 })), ...over });
+    const reads = (g: string, a: (n: number) => BuildsColumnRead = inGroup(g)) => read([a(1), a(2)], { mark: true });
+    const grouped = { ...ON, at: reads("runes"), groups: [reads("early"), reads("build")] };
+    expect(failed(grouped)).toEqual([]);
+    const shape = "every part of the Summoner's Rift builds: up to three choices, each from 10 games and 5% of its part, the most common first, shares adding up, a win rate only from 100 games (as shown and of its own) with its likely range, \"Most common\" only where it is clear";
+    const level = "Compare: each part's row level across the two champions' builds, group by group, every part in one of them, nothing scrolling inside";
+    expect(failed({ ...grouped, groups: [reads("early")] })).toEqual([shape, level]);
+    const uneven = (n: number) => column(n, { group: "build", parts: GROUP_PARTS.build!.map((p, i) => part(p, { top: 500 + i * 40 + (n === 2 && p === "item5" ? 9 : 0) })) });
+    expect(failed({ ...grouped, groups: [reads("early"), reads("build", uneven)] })).toEqual([level]);
+  });
+
+  it("a deployment from before the flag: a warning, nothing judged; a page with no section fails", () => {
+    expect(buildsVerdicts({ ...ON, collection: null }).map((v) => v.status)).toEqual(["WARN"]);
+    expect(failed({ ...ON, at: read([]) })).toEqual(["the builds section is on the page"]);
   });
 });

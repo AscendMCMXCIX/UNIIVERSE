@@ -126,7 +126,7 @@ counts them as `tip-length.test.ts` does; `refused-words.ts` holds both lists).
 | Where | Words |
 |---|---|
 | Reviewed notes ⓘ (`NOTES_TIP`) | "Written and checked by a team administrator from the sources shown. Observations about the two kits, not advice." |
-| In the team's matches ⓘ (`TEAM_TIP`) | "Counted in the team's stored matches, both teams, with a timeline to 10:00. Not a global sample; high-elo games are not collected." |
+| In the team's matches ⓘ (`TEAM_TIP`) | "Counted in the team's stored matches, both teams, with a timeline to 10:00. Not a global sample of League players." |
 | From Riot's data ⓘ (`RIOT_TIP`) | "Riot's level 1 numbers side by side, the same quantity only. Riot's data cannot show every balance change; cooldowns are in the rows below." |
 | Under 10 games (`FEW_TIP`) | "A few games can lean either way by chance, so figures show from 10 games with a timeline." |
 | A share's range (`shareTip`) | "The likely range of the share over many more such games (95%)." then "A range that includes 50% shows no difference beyond chance." or, where it does, "It includes 50%: these games don't show a difference beyond chance." |

@@ -26,7 +26,7 @@ export const AGAINST_LABEL = "Against";
 export const NO_LANE = "No lane";
 
 export const NOTES_TIP = "Written and checked by a team administrator from the sources shown. Observations about the two kits, not advice.";
-export const TEAM_TIP = "Counted in the team's stored matches, both teams, with a timeline to 10:00. Not a global sample; high-elo games are not collected.";
+export const TEAM_TIP = "Counted in the team's stored matches, both teams, with a timeline to 10:00. Not a global sample of League players.";
 export const RIOT_TIP = "Riot's level 1 numbers side by side, the same quantity only. Riot's data cannot show every balance change; cooldowns are in the rows below.";
 export const FEW_TIP = `A few games can lean either way by chance, so figures show from ${MIN_LANE_GAMES} games with a timeline.`;
 const RANGE_FIRST = "The likely range of the share over many more such games (95%).";

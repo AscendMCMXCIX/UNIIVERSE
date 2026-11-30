@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { hash32, inclusionProbability, observationWeight, pickWeighted, sampleBySeed, windowFor, WINDOW_FIRST_MS, WINDOW_LAG_MS, WINDOW_MAX_MS } from "./sample";
+import { drawWeight, GLOBAL_WINDOW_FIRST_MS, hash32, inclusionProbability, observationWeight, pickWeighted, sampleBySeed, windowFor, WINDOW_FIRST_MS, WINDOW_LAG_MS, WINDOW_MAX_MS } from "./sample";
 
 /** A small seeded generator (mulberry32), so the simulations are the same on every run. */
 function rng(seed: number) {
@@ -160,5 +160,128 @@ describe("the weights remove regional bias", () => {
     }
     expect(nPick / n).toBeCloseTo(0.2, 1);
     expect(Math.abs(wPick / w - truth)).toBeLessThan(0.01);
+  });
+});
+
+/*
+  The global builds' stratified draws (docs/GLOBAL_BUILDS.md, "How games are chosen"): strata
+  (platform, tier, division) of different sizes, pages of different sizes (the last one short),
+  players who play different numbers of games with different picks by stratum. Each draw picks a
+  stratum by its players, a page uniformly and players from it; the fetched games' weights
+  (drawWeight) make the weighted share the population's, games and players alike, where the raw
+  share leans to the small strata and short pages.
+*/
+describe("the global builds' stratified draws", () => {
+  it("weigh one over the draw's chance: stratum, page, players on it, games fetched of found, coverage, over the draws", () => {
+    // A stratum of a tenth of the platform, 4 pages, 2 of the 200 players on the page, 1 of 4 games fetched, the whole window, 10 draws.
+    const p = 0.1 * (1 / 4) * (2 / 200) * (1 / 4) * 1 * 10;
+    expect(drawWeight({ stratumShare: 0.1, pages: 4, pagePlayers: 200, sampled: 2, draws: 10, found: 4, fetched: 1, coverage: 1 })).toBeCloseTo(1 / p, 6);
+    // Half the gap covered: twice the weight.
+    expect(drawWeight({ stratumShare: 0.1, pages: 4, pagePlayers: 200, sampled: 2, draws: 10, found: 4, fetched: 1, coverage: 0.5 })).toBeCloseTo(2 / p, 6);
+    // Nothing could be reached: no weight, never infinite.
+    for (const bad of [{ pages: 0 }, { draws: 0 }, { found: 0 }, { fetched: 0 }, { stratumShare: 0 }, { pagePlayers: 0 }, { coverage: 0 }])
+      expect(drawWeight({ stratumShare: 0.1, pages: 4, pagePlayers: 200, sampled: 2, draws: 10, found: 4, fetched: 1, coverage: 1, ...bad })).toBe(0);
+  });
+
+  it("recover the population's share of games where the raw share does not", () => {
+    const random = rng(7);
+    // Two strata of one platform: one whose players play a lot, one whose players play little, with a short last page.
+    const PAGE = 200;
+    const strata = [
+      { players: 2_000, pick: 0.5, games: 8 },
+      { players: 2_050, pick: 0.1, games: 1 },
+    ];
+    const total = strata.reduce((s, x) => s + x.players, 0);
+    // The truth: every player's games, the pick's share of them.
+    const truth = strata.reduce((s, x) => s + x.players * x.games * x.pick, 0) / strata.reduce((s, x) => s + x.players * x.games, 0);
+    const DRAWS = 20_000;
+    let w = 0;
+    let wPick = 0;
+    let n = 0;
+    let nPick = 0;
+    for (let d = 0; d < DRAWS; d += 1) {
+      // A stratum by its players, then a page uniformly, then one player of that page.
+      const u = random() * total;
+      const s = u < strata[0]!.players ? strata[0]! : strata[1]!;
+      const pages = Math.ceil(s.players / PAGE);
+      const page = 1 + Math.floor(random() * pages);
+      const onPage = page < pages ? PAGE : s.players - (pages - 1) * PAGE;
+      // Two games of the player's found ones fetched (or all, when fewer).
+      const fetched = Math.min(2, s.games);
+      const weight = drawWeight({ stratumShare: s.players / total, pages, pagePlayers: onPage, sampled: 1, draws: DRAWS, found: s.games, fetched, coverage: 1 });
+      for (let g = 0; g < fetched; g += 1) {
+        const picked = random() < s.pick;
+        w += weight;
+        n += 1;
+        if (picked) {
+          wPick += weight;
+          nPick += 1;
+        }
+      }
+    }
+    // The weights estimate the window's every game: about the strata's players times their games.
+    expect(w / (2_000 * 8 + 2_050 * 1)).toBeGreaterThan(0.95);
+    expect(w / (2_000 * 8 + 2_050 * 1)).toBeLessThan(1.05);
+    // The raw share leans to the stratum whose players play less (only two of a player's games are fetched) and to the short last page's players.
+    expect(Math.abs(nPick / n - truth)).toBeGreaterThan(0.02);
+    expect(Math.abs(wPick / w - truth)).toBeLessThan(0.01);
+  });
+
+  // Added 30 Nov 2026 (review statistics-1): the collector counts every seat of a reached game, and a game can be reached through each of its ladder players, so its expected weight is m, its number of ladder players, not 1. This holds the estimand the code has (games weighted by their ranked players) until the owner chooses another (docs/GLOBAL_BUILDS.md, "Weights").
+  it("weigh a game by its players on the ladder when every seat is counted: each draw is one over its own player's chance, and m players can reach it", () => {
+    const random = rng(11);
+    const PLAYERS = 2_000;
+    const PAGE = 200;
+    // 1,000 Ranked Solo/Duo games with ten ladder players each (8 of their 10 seats play A), and 1,000 normal games with two ladder players each (4 of 10 play A).
+    const games = [
+      ...Array.from({ length: 1_000 }, (_, g) => ({ ladder: Array.from({ length: 10 }, (_, k) => (g * 10 + k) % PLAYERS), a: 8 })),
+      ...Array.from({ length: 1_000 }, (_, g) => ({ ladder: Array.from({ length: 2 }, (_, k) => (g * 2 + k) % PLAYERS), a: 4 })),
+    ];
+    const listOf = Array.from({ length: PLAYERS }, () => [] as number[]);
+    games.forEach((game, i) => game.ladder.forEach((p) => listOf[p]!.push(i)));
+    const DRAWS = 40_000;
+    const reached = new Map<number, number>();
+    for (let d = 0; d < DRAWS; d += 1) {
+      const pages = PLAYERS / PAGE;
+      const page = 1 + Math.floor(random() * pages);
+      const player = (page - 1) * PAGE + Math.floor(random() * PAGE);
+      const list = listOf[player]!;
+      const chosen = sampleBySeed(list, 2, `m|${d}`, String);
+      const base = drawWeight({ stratumShare: 1, pages, pagePlayers: PAGE, sampled: 1, draws: 1, found: list.length, fetched: chosen.length, coverage: 1 });
+      for (const g of chosen) reached.set(g, (reached.get(g) ?? 0) + base);
+    }
+    let w = 0;
+    let wA = 0;
+    let adjusted = 0;
+    let adjustedA = 0;
+    for (const [g, base] of reached) {
+      const weight = base / DRAWS;
+      w += weight * 10;
+      wA += weight * games[g]!.a;
+      // The multiplicity-adjusted estimator (each game's weight over its ladder players) for comparison.
+      adjusted += (weight / games[g]!.ladder.length) * 10;
+      adjustedA += (weight / games[g]!.ladder.length) * games[g]!.a;
+    }
+    const ladderSeats = games.reduce((s, g) => s + g.ladder.length, 0);
+    // The weights sum to the games' ladder players (12,000), not the games (2,000): ten seats each.
+    expect(w / 10 / ladderSeats).toBeGreaterThan(0.97);
+    expect(w / 10 / ladderSeats).toBeLessThan(1.03);
+    // So A's share is the share weighted by ladder players (88/120 ≈ 73%), not every seat's (60%).
+    const truth = games.reduce((s, g) => s + g.a, 0) / (games.length * 10);
+    const byLadderPlayers = games.reduce((s, g) => s + g.ladder.length * g.a, 0) / (ladderSeats * 10);
+    expect(truth).toBeCloseTo(0.6, 10);
+    expect(byLadderPlayers).toBeCloseTo(88 / 120, 10);
+    expect(Math.abs(wA / w - byLadderPlayers)).toBeLessThan(0.01);
+    expect(wA / w - truth).toBeGreaterThan(0.1);
+    // Dividing each game's weight by its ladder players would give every game once (the owner's choice: docs/GLOBAL_BUILDS.md).
+    expect(Math.abs(adjusted / 10 / games.length - 1)).toBeLessThan(0.03);
+    expect(Math.abs(adjustedA / adjusted - truth)).toBeLessThan(0.01);
+  });
+
+  it("start a platform's first window a whole day before its end, 25 hours ago", () => {
+    const now = Date.UTC(2026, 11, 1, 12);
+    expect(windowFor(null, now, GLOBAL_WINDOW_FIRST_MS)).toEqual({ start: now - 25 * 3_600_000, end: now - 3_600_000, coverage: 1 });
+    // The Master+ design's three hours stay the default.
+    expect(windowFor(null, now)?.start).toBe(now - WINDOW_LAG_MS - WINDOW_FIRST_MS);
   });
 });

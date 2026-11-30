@@ -1,7 +1,9 @@
 import type { z } from "zod";
 import { DEFAULT_RATE_LIMITS, parseRateLimits, processRiotLimiters, RateLimiterPool, sameLimits, type Limiter } from "./rate-limiter";
-import { accountSchema, activeRegionSchema, championMasterySchema, leagueEntriesSchema, matchIdsSchema, matchSchema, matchTimelineSchema, platformStatusSchema, type ChampionMastery, type LeagueEntry, type RiotAccount, type RiotMatch, type RiotMatchTimeline } from "./schemas";
+import { accountSchema, activeRegionSchema, championMasterySchema, ladderEntriesSchema, leagueEntriesSchema, matchIdsSchema, matchSchema, matchTimelineSchema, platformStatusSchema, type ChampionMastery, type LadderEntry, type LeagueEntry, type RiotAccount, type RiotMatch, type RiotMatchTimeline } from "./schemas";
 import { accountRegionFor, DEFAULT_RIOT_PLATFORM, parsePlatforms as parsePlatformList, regionFor as regionForPlatform, type RiotRegion } from "@/domain/riot-platforms";
+import { GLOBAL_BUILDS_REGISTERED } from "@/server/global-builds/switch";
+import { APEX_TIERS, LADDER_DIVISIONS, LADDER_TIERS, type LadderDivision, type LadderTier } from "@/domain/global-builds";
 
 export type Region = RiotRegion;
 
@@ -57,6 +59,21 @@ export class RiotDeadlineError extends RiotApiError {
     this.name = "RiotDeadlineError";
   }
 }
+
+/**
+ * A request this build may not make yet: its endpoint is pending Riot's registration (the ladder
+ * pages of Champion Intel's global builds while GLOBAL_BUILDS_REGISTERED is false,
+ * server/global-builds/switch.ts). Thrown before any request is sent or counted.
+ */
+export class RiotNotRegisteredError extends RiotApiError {
+  constructor(what: string) {
+    super(`${what} is not registered with Riot yet: this build makes no such request`, 0, false);
+    this.name = "RiotNotRegisteredError";
+  }
+}
+
+/** MATCH-V5's match-list types (its `type` filter). */
+export type MatchListType = "ranked" | "normal" | "tourney" | "tutorial";
 
 /** Plain-language cause of a failed Riot request, for job summaries and the Data health panel. */
 export function explainRiotError(err: unknown): string {
@@ -258,12 +275,22 @@ export class RiotApiClient {
     return this.get(platform, `/lol/status/v4/platform-data`, platformStatusSchema);
   }
 
-  /** Match ids of one queue, newest first; `start` pages further back through the list. */
-  matchIdsByPuuid(platform: string, puuid: string, options: { startTime?: number; endTime?: number; queue?: number; count?: number; start?: number } = {}): Promise<string[]> {
+  /**
+   * Match ids, newest first; `start` pages further back through the list. Filtered by `queue` (one
+   * queue id) or `type` (Riot's match types), or both (Riot applies both). With neither, Ranked
+   * Solo/Duo (420) as always; `queue: null` asks for no queue filter (with a `type`, every queue of
+   * that type: the global builds' lists, docs/GLOBAL_BUILDS.md).
+   */
+  matchIdsByPuuid(platform: string, puuid: string, options: { startTime?: number; endTime?: number; queue?: number | null; type?: MatchListType; count?: number; start?: number } = {}): Promise<string[]> {
     const params = new URLSearchParams();
     if (options.startTime) params.set("startTime", String(Math.floor(options.startTime)));
     if (options.endTime) params.set("endTime", String(Math.floor(options.endTime)));
-    params.set("queue", String(options.queue ?? 420));
+    const queue = options.queue === undefined ? (options.type ? null : 420) : options.queue;
+    if (queue !== null) params.set("queue", String(queue));
+    if (options.type) {
+      if (!["ranked", "normal", "tourney", "tutorial"].includes(options.type)) return Promise.reject(new RiotApiError("Not a match-list type", 0, false));
+      params.set("type", options.type);
+    }
     params.set("count", String(options.count ?? 100));
     if (options.start) params.set("start", String(options.start));
     return this.get(regionFor(platform), `/lol/match/v5/matches/by-puuid/${encodeURIComponent(puuid)}/ids?${params.toString()}`, matchIdsSchema);
@@ -303,6 +330,20 @@ export class RiotApiClient {
 
   leagueEntriesByPuuid(platform: string, puuid: string): Promise<LeagueEntry[]> {
     return this.get(platform, `/lol/league/v4/entries/by-puuid/${encodeURIComponent(puuid)}`, leagueEntriesSchema);
+  }
+
+  /**
+   * One page of a Ranked Solo/Duo ladder (LEAGUE-EXP-V4 entries; pages from 1, an empty page past
+   * the last): the sampling frame of Champion Intel's global builds (docs/GLOBAL_BUILDS.md). PENDING
+   * REGISTRATION: while GLOBAL_BUILDS_REGISTERED is false it refuses before sending or counting any
+   * request (src/server/riot/api/endpoints.test.ts lists it as pending, not registered). The tier,
+   * division and page are checked against the ladder's own values, so nothing else can reach the path.
+   */
+  ladderEntries(platform: string, tier: LadderTier, division: LadderDivision, page: number): Promise<LadderEntry[]> {
+    if (!GLOBAL_BUILDS_REGISTERED) return Promise.reject(new RiotNotRegisteredError("LEAGUE-EXP-V4 entries"));
+    if (!(LADDER_TIERS as readonly string[]).includes(tier) || !(LADDER_DIVISIONS as readonly string[]).includes(division) || ((APEX_TIERS as readonly string[]).includes(tier) && division !== "I")) return Promise.reject(new RiotApiError("Not a ladder tier and division", 0, false));
+    if (!Number.isInteger(page) || page < 1 || page > 100_000) return Promise.reject(new RiotApiError("Not a ladder page", 0, false));
+    return this.get(platform, `/lol/league-exp/v4/entries/RANKED_SOLO_5x5/${tier}/${division}?page=${page}`, ladderEntriesSchema);
   }
 }
 

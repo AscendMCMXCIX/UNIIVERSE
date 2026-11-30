@@ -181,14 +181,14 @@
 */
 import { chromium } from "@playwright/test";
 import { AxeBuilder } from "@axe-core/playwright";
-import { hideTerms, redact } from "./redact.mjs";
+import { redact } from "./redact.mjs";
 import { softWait } from "./soft-wait.mjs";
 import { riotFiguresOnPage, riotKeysOnPage } from "./riot-keys.mjs";
 import { accountsPageVerdict, bookmarkVerdict, jobsSessionVerdict, MANAGEMENT_CONTROLS, managementVerdict, noProfileVerdict, readBookmarkControls, readManagementControls } from "./boundary-facts.mjs";
 import { auditCounts, leaderboardScopeVerdicts, readLeaderboardScope } from "./leaderboard-facts.mjs";
 import { rosterRowLines } from "./roster-lines.mjs";
 import { championLookupVerdicts, readChampionLookup, readChampionWindow } from "./champion-lookup-facts.mjs";
-import { buildsVerdicts, probeFrom, probePath, readBuildsColumns } from "./builds-facts.mjs";
+import { buildsPath, buildsPlan, buildsVerdicts, readBuildsColumns } from "./builds-facts.mjs";
 import { MATCHUP_READ, matchupVerdicts, readMatchup } from "./matchup-facts.mjs";
 import { fitVerdicts, gameDrawn, postGameVerdicts, readFit, readInspection, readPostGame, switchVerdicts } from "./post-game-facts.mjs";
 import { championPreviewVerdicts, firstWithGames, readChampionPreview, readChampionRows, targetRow } from "./champion-preview-facts.mjs";
@@ -266,7 +266,7 @@ async function deployment() {
       body = null;
     }
     report.deployment = body?.deployment ?? null;
-    report.health = body ? { ok: body.ok === true, db: body.db?.ok ?? null, notices: Array.isArray(body.notices) ? body.notices.length : null, patch: typeof body.patch === "string" ? body.patch : null, highElo: typeof body.highElo?.collection === "string" ? body.highElo.collection : null } : null;
+    report.health = body ? { ok: body.ok === true, db: body.db?.ok ?? null, notices: Array.isArray(body.notices) ? body.notices.length : null, patch: typeof body.patch === "string" ? body.patch : null, globalBuilds: typeof body.globalBuilds?.collection === "string" ? body.globalBuilds.collection : null } : null;
     report.healthNotices = Array.isArray(body?.notices) ? body.notices : [];
     // Matchup Intel's reviewed notes by state (numbers only): null where the endpoint names none.
     report.healthMatchupNotes = body && "matchupNotes" in body ? body.matchupNotes : undefined;
@@ -1370,11 +1370,11 @@ async function resourcesFacts(page, kind) {
  * test. It reads nothing beyond what the page itself reads (the session, the cached roster and
  * patch, the chosen champions' stored abilities and their cached build totals).
  */
-/** /api/health's Master+ collection state ("on", "off", or null when it does not say): no page load. */
-function healthHighEloNow() {
+/** /api/health's global builds' collection state ("on", "off", or null when it does not say): no page load. */
+function healthGlobalBuildsNow() {
   try {
     const body = JSON.parse(http("/api/health").text);
-    return typeof body?.highElo?.collection === "string" ? body.highElo.collection : null;
+    return typeof body?.globalBuilds?.collection === "string" ? body.globalBuilds.collection : null;
   } catch {
     return null;
   }
@@ -1469,93 +1469,79 @@ async function championLookupFacts(page, kind) {
   const legacy = await page.evaluate(readChampionLookup);
   // The patch /api/health names (read at the start against production; a local run asks once here).
   const healthPatch = report.health ? report.health.patch : healthPatchNow();
-  // Whether the Master+ builds' collection is on (/api/health; docs/HIGH_ELO_EVIDENCE.md): off, the page offers no Master+ source.
-  const healthHighElo = report.health ? report.health.highElo : healthHighEloNow();
-  for (const v of championLookupVerdicts({ kind, champion: "Ahri", at, wide, hastedRead, all, search, dual, swapped, removed, stopped, legacy, healthPatch, healthHighElo })) check("champion-lookup", v.name, v.status, v.detail);
+  // Whether the global builds' collection is on (/api/health; docs/GLOBAL_BUILDS.md): off, every champion's builds say they are not collected yet. The local demo shows its seeded counts.
+  const healthGlobalBuilds = local ? "demo" : report.health ? report.health.globalBuilds : healthGlobalBuildsNow();
+  for (const v of championLookupVerdicts({ kind, champion: "Ahri", at, wide, hastedRead, all, search, dual, swapped, removed, stopped, legacy, healthPatch, healthGlobalBuilds })) check("champion-lookup", v.name, v.status, v.detail);
 }
 
 /**
- * CHAMPION INTEL's populated builds (docs/LIVE_VALIDATION.md, "What it checks"; scripts/builds-facts.mjs):
- * the champions the builds audit found builds for (LIVE_BUILDS_CHAMPIONS, opened from its sealed probe
- * by the workflow; LIVE_LOCAL=1: the demo's Thresh and Leona), side by side, one page load. Their names
- * are hidden from everything written. Then, in the page and with no request: the "Highest win rate"
- * view where offered, each other role, Ranked Flex in the queue choice (and the offer of another
- * queue where there is one), Ranked Solo/Duo again; then Swap with Ranked Flex chosen (one request).
- * With no probe (no champion has enough games yet), one WARN, never a failure.
+ * CHAMPION INTEL's builds and runes from the global sample (docs/LIVE_VALIDATION.md, "What it
+ * checks"; scripts/builds-facts.mjs), held to /api/health's globalBuilds.collection: off, one popular
+ * champion opened (its builds not collected yet, in Summoner's Rift and Arena); on, popular champions
+ * two at a time (at most two page loads) until one shows Summoner's Rift builds; LIVE_LOCAL=1, the
+ * demo's Thresh and Jinx. Then, in the page and with no request: Arena, ARAM: Mayhem, and Summoner's
+ * Rift again. The champions are a fixed list of popular ones, never a member's.
  */
 async function buildsChampionFacts(page, log, kind) {
-  const probe = probeFrom(process.env.LIVE_BUILDS_CHAMPIONS, local);
   const healthPatch = report.health ? report.health.patch : healthPatchNow();
+  const collection = local ? "demo" : report.health ? report.health.globalBuilds : healthGlobalBuildsNow();
   const say = (input) => {
-    for (const v of buildsVerdicts({ kind, probe, healthPatch, ...input })) check("builds", v.name, v.status, v.detail);
+    for (const v of buildsVerdicts({ kind, collection, healthPatch, ...input })) check("builds", v.name, v.status, v.detail);
   };
-  if (!probe.length) return say({});
-  hideTerms(probe.map((p) => p.champion));
-  if (!(await visit(page, log, kind, "builds", probePath(probe), { fullPage: false, shownPath: "/lookup?champion=<builds champion>" }))) return;
-  await softWait(page.getByTestId("lookup-view").and(page.locator("[data-ready=true]")), { timeout: 20_000 });
-  // On a desktop window the builds are the board's Builds and runes section (docs/CHAMPION_INTEL.md, "One screen on a desktop"): shown first, no request.
-  const buildsSection = page.locator('[data-testid="lookup-section"][data-target="builds"]');
-  if (await buildsSection.isVisible().catch(() => false)) await buildsSection.click({ timeout: 5_000 }).catch(() => {});
-  for (let n = 1; n <= probe.length; n++) await softWait(page.locator(`[data-panel="${n}"] [data-testid="lookup-builds-view"]`), { timeout: 20_000 });
-  // Their names as the page writes them (an id is not always the name): hidden too.
-  hideTerms(await page.locator('[data-testid="lookup-name"]').allTextContents().catch(() => []));
-  await axe(page, kind, "builds", "[data-testid=lookup-builds]");
+  if (collection !== "on" && collection !== "off" && collection !== "demo") return say({});
   const column = (n) => page.locator(`[data-testid="lookup-panel"][data-panel="${n}"] [data-testid="lookup-builds-view"]`);
   const read = () => page.evaluate(readBuildsColumns);
-  const at = await read();
-  const input = { at, roles: [] };
-  // A page load from here on would drop this mark: the queue's facts say whether one happened.
-  await page.evaluate(() => (window.__buildsMark = true));
-  const one = at.columns[0];
-  try {
-    if (one?.offersHighest) {
-      await column(1).locator('[data-testid="lookup-build-mode"] [data-value="highest"]').click({ timeout: 5_000 });
-      await page.locator('[data-panel="1"] [data-testid="lookup-builds-view"][data-mode="highest"]').waitFor({ timeout: 5_000 });
-      input.highest = await read();
-      await column(1).locator('[data-testid="lookup-build-mode"] [data-value="common"]').click({ timeout: 5_000 });
+  const tried = [];
+  let at;
+  for (const champions of buildsPlan(collection, local)) {
+    if (!(await visit(page, log, kind, "builds", buildsPath(champions), { fullPage: false }))) return say({ tried });
+    await softWait(page.getByTestId("lookup-view").and(page.locator("[data-ready=true]")), { timeout: 20_000 });
+    // On a desktop window the builds are the board's Builds and runes section (docs/CHAMPION_INTEL.md, "One screen on a desktop"): shown first, no request.
+    const buildsSection = page.locator('[data-testid="lookup-section"][data-target="builds"]');
+    if (await buildsSection.isVisible().catch(() => false)) await buildsSection.click({ timeout: 5_000 }).catch(() => {});
+    for (let n = 1; n <= champions.length; n++) await softWait(column(n), { timeout: 20_000 });
+    const r = await read();
+    if (collection === "off" || r.columns.some((c) => c.status === "shown")) {
+      at = r;
+      break;
     }
-    for (const r of one?.roles.slice(1) ?? []) {
-      await column(1).locator(`[data-testid="lookup-build-role"] [data-value="${r.role}"]`).click({ timeout: 5_000 });
-      await page.locator(`[data-panel="1"] [data-testid="lookup-builds-view"][data-role="${r.role}"]`).waitFor({ timeout: 5_000 });
-      input.roles.push(await read());
-    }
-    if (one && one.roles.length > 1) await column(1).locator(`[data-testid="lookup-build-role"] [data-value="${one.roles[0].role}"]`).click({ timeout: 5_000 });
-  } catch {
-    // A step that did not finish leaves its read undefined: its fact names it.
+    tried.push(r);
   }
-  // The page's queue: the choice in the first column (the desktop's popover), Ranked Flex, then Ranked Solo/Duo.
-  const choose = async (value) => {
-    const control = column(1).getByTestId("lookup-build-queue");
-    if ((await control.evaluate((e) => e.tagName)) === "SELECT") await control.selectOption(value);
-    else {
-      await control.click({ timeout: 5_000 });
-      await page.locator(`[id="${await control.getAttribute("aria-controls")}"] [role=option][data-value="${value}"]`).click({ timeout: 5_000 });
-    }
-    await page.locator(`[data-panel="1"] [data-testid="lookup-builds-view"][data-queue="${value}"]`).waitFor({ timeout: 5_000 });
+  if (!at) {
+    // None showed builds: the last load is judged as it is (each line), with nothing to switch.
+    at = tried.pop();
+    if (!at) return say({ tried });
+  }
+  await axe(page, kind, "builds", "[data-testid=lookup-builds]");
+  const input = { at, tried };
+  // A page load from here on would drop this mark: the category's facts say whether one happened.
+  await page.evaluate(() => (window.__buildsMark = true));
+  // Compare shows Summoner's Rift's parts a group at a time: each other group read in the page (no request), then the first again.
+  const group = async (value) => {
+    await column(1).locator(`[data-testid="lookup-build-group-choice"] [data-value="${value}"]`).click({ timeout: 5_000 });
+    await page.locator(`[data-panel="1"] [data-testid="lookup-builds-view"][data-group="${value}"]`).waitFor({ timeout: 5_000 });
+    return read();
   };
   try {
-    await choose("flex");
-    input.flex = await read();
-    const offer = page.locator('[data-testid="lookup-build-other-queue"]').first();
-    if (await offer.count()) {
-      const to = await offer.getAttribute("data-queue");
-      await offer.click({ timeout: 5_000 });
-      await page.locator(`[data-panel="1"] [data-testid="lookup-builds-view"][data-queue="${to}"]`).waitFor({ timeout: 5_000 });
-      input.offered = await read();
-    }
-    await choose("solo");
-    await page.waitForFunction(() => !new URLSearchParams(location.search).has("queue"), null, { timeout: 5_000 }).catch(() => {});
-    input.back = await read();
-    if (probe.length > 1) {
-      await choose("flex");
-      await page.getByTestId("lookup-swap").click({ timeout: 5_000 });
-      await page.waitForFunction((first) => new URLSearchParams(location.search).get("champion") !== first, probe[0].champion, { timeout: 20_000 });
-      await page.locator('[data-testid="lookup-view"][data-ready=true]').waitFor({ timeout: 20_000 });
-      await page.waitForFunction(() => !document.querySelector('[data-testid="lookup-panel"][aria-busy]'), null, { timeout: 20_000 }).catch(() => {});
-      input.swapped = await read();
+    if (at.columns[0]?.group) {
+      input.groups = [await group("early"), await group("build")];
+      await group("runes");
     }
   } catch {
-    // As above: the facts name the step that could not be read.
+    // A group that could not be read: the parts' fact names what is missing.
+  }
+  const choose = async (value) => {
+    await column(1).locator(`[data-testid="lookup-build-category"] [data-value="${value}"]`).click({ timeout: 5_000 });
+    await page.locator(`[data-panel="1"] [data-testid="lookup-builds-view"][data-category="${value}"]`).waitFor({ timeout: 5_000 });
+    await page.waitForFunction((v) => (new URLSearchParams(location.search).get("build") ?? "rift") === v, value, { timeout: 5_000 }).catch(() => {});
+    return read();
+  };
+  try {
+    input.arena = await choose("arena");
+    input.mayhem = await choose("mayhem");
+    input.back = await choose("rift");
+  } catch {
+    // A step that did not finish leaves its read undefined: its fact names it.
   }
   say(input);
 }
@@ -2896,8 +2882,8 @@ for (const [kind, options] of Object.entries(VIEWPORTS)) {
         await championLookupFacts(page, kind);
       }
     });
-    // The builds of champions the team's data has builds for (the builds audit's probe): one page load, one Swap.
-    await guarded("builds", `${kind}: Champion Intel's populated builds`, async () => buildsChampionFacts(page, log, kind));
+    // Champion Intel's builds from the global sample, held to /api/health's flag: one or two page loads, then the categories in the page.
+    await guarded("builds", `${kind}: Champion Intel's builds and runes`, async () => buildsChampionFacts(page, log, kind));
     // Matchup Intel: Compare with a lane, one page load and the swap.
     await guarded("matchup", `${kind}: Matchup Intel`, async () => {
       if (await visit(page, log, kind, "matchup", "/lookup?champion=Ahri&champion2=Zed&lane=MID", { fullPage: false })) {

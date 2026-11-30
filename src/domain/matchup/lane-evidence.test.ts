@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { wilsonInterval } from "@/domain/champion-builds";
+import { wilsonInterval } from "@/domain/statistics";
 import { LANE_MS, MIN_LANE_GAMES, laneEvidence, laneFigures, laneWindow, lastRecordedChange, observeGame, quantile, type LaneGameRow, type LaneObservation } from "./lane-evidence";
 
 /* Matchup Intel's "In the team's matches" block (docs/MATCHUP_INTEL.md): one pair's lane at 10:00, in the team's stored games, by queue. */

@@ -1,0 +1,683 @@
+import { describe, expect, it } from "vitest";
+import {
+  ALL_ROLE,
+  ARENA_KINDS,
+  augmentRarity,
+  categoryOf,
+  clearlyAhead,
+  COLLECTED_CATEGORIES,
+  countObservations,
+  effectiveGames,
+  GLOBAL_PLATFORMS,
+  globalBuildsView,
+  globalBuildsViews,
+  globalCategoryFromParam,
+  KIND_TOTAL,
+  KINDS_OF,
+  FRESH_VALUES_PER_KIND,
+  MAX_VALUES_PER_KIND,
+  mergeRows,
+  orderedValue,
+  pageValue,
+  parsePage,
+  PART_MIN_GAMES,
+  RIFT_KINDS,
+  RIFT_QUEUES,
+  riftPositionOf,
+  rowProblem,
+  SHOW_GAMES,
+  shownGlobalRole,
+  skillsValue,
+  SMALL_SAMPLE_GAMES,
+  spellsValue,
+  startValue,
+  STORED_VALUES_PER_KIND,
+  totalsProblem,
+  trimKinds,
+  unavailableGlobalBuilds,
+  validCounts,
+  validKindValue,
+  validRole,
+  WIN_RATE_GAMES,
+  type CountedValue,
+  type GlobalBuildRow,
+  type GlobalBuildsInput,
+  type GlobalBuildTotals,
+  type GlobalKind,
+  type GlobalObservation,
+  type RiftShownView,
+} from "./global-builds";
+import type { IconResolver } from "./build-icons";
+
+/*
+  The global builds' contract (docs/GLOBAL_BUILDS.md): the classification, the kinds' strict
+  formats, the stored rows' counting, merging and trimming, the thresholds and the views.
+*/
+
+const icons: IconResolver = {
+  item: (id) => ({ url: `item/${id}`, name: `Item ${id}` }),
+  rune: (id) => ({ url: `rune/${id}`, name: `Rune ${id}` }),
+  spell: (k) => ({ url: `spell/${k}`, name: `Spell ${k}` }),
+  shard: (id, row) => ({ url: `shard/${id}`, name: `Shard ${row}` }),
+};
+
+const PAGE_A = "8400:8439,8463,8473,8242|8300:8304,8347#5007,5008,5001";
+const PAGE_B = "8400:8465,8463,8473,8242|8300:8304,8347#5007,5008,5001";
+const WINDOW = { current: "16.22", previous: "16.21" };
+
+/** `count` unweighted seats of one Rift role, each with `values` and a win every `winEvery` seats. */
+function seats(count: number, values: GlobalObservation["values"], options: { role?: GlobalObservation["role"]; category?: GlobalObservation["category"]; champion?: number; weight?: (i: number) => number; win?: (i: number) => boolean; timeline?: boolean } = {}): GlobalObservation[] {
+  return Array.from({ length: count }, (_, i) => ({
+    category: options.category ?? "rift",
+    champion: options.champion ?? 412,
+    role: options.role ?? "UTILITY",
+    win: options.win ? options.win(i) : i % 2 === 0,
+    weight: options.weight ? options.weight(i) : 1,
+    timeline: options.timeline ?? true,
+    values,
+  }));
+}
+
+const rowsOf = (patch: string, ...groups: GlobalObservation[][]) => countObservations(groups.flat(), patch);
+const input = (rows: GlobalBuildRow[], over: Partial<GlobalBuildsInput> = {}): GlobalBuildsInput => ({ championName: "Thresh", window: WINDOW, rows, totals: [], names: [], icons, ...over });
+const rift = (rows: GlobalBuildRow[], over: Partial<GlobalBuildsInput> = {}) => globalBuildsView(input(rows, over), "rift");
+const shownRift = (rows: GlobalBuildRow[], over: Partial<GlobalBuildsInput> = {}): RiftShownView => {
+  const v = rift(rows, over);
+  if (v.status !== "shown" || v.category !== "rift") throw new Error(`not shown: ${v.status}`);
+  return v;
+};
+
+describe("classifying a match by its own record", () => {
+  it("counts Summoner's Rift's six queues on map 11 in CLASSIC, and nothing else there", () => {
+    for (const queueId of RIFT_QUEUES) expect(categoryOf({ queueId, mapId: 11, gameMode: "CLASSIC" })).toBe("rift");
+    expect(RIFT_QUEUES).toEqual([400, 420, 430, 440, 490, 700]);
+    expect(categoryOf({ queueId: 480, mapId: 11, gameMode: "CLASSIC" })).toBeNull(); // Swiftplay: a faster economy
+    expect(categoryOf({ queueId: 450, mapId: 12, gameMode: "ARAM" })).toBeNull();
+    expect(categoryOf({ queueId: 420, mapId: 12, gameMode: "CLASSIC" })).toBeNull();
+    expect(categoryOf({ queueId: 420, mapId: 11, gameMode: "URF" })).toBeNull();
+    expect(categoryOf({ queueId: 0, mapId: 11, gameMode: "CLASSIC" })).toBeNull(); // custom
+    expect(categoryOf({ queueId: 890, mapId: 11, gameMode: "CLASSIC" })).toBeNull(); // bots
+    expect(categoryOf({})).toBeNull();
+  });
+
+  it("counts Arena by its mode and map, whatever its queue", () => {
+    for (const queueId of [1700, 1710, 1740, 1750, 1799]) expect(categoryOf({ queueId, mapId: 30, gameMode: "CHERRY" })).toBe("arena");
+    expect(categoryOf({ queueId: 1700, mapId: 11, gameMode: "CHERRY" })).toBeNull();
+    expect(categoryOf({ queueId: 1700, mapId: 30, gameMode: "CLASSIC" })).toBeNull();
+  });
+
+  it("classifies ARAM: Mayhem by its queue or its mode, and never collects it", () => {
+    expect(categoryOf({ queueId: 2400, mapId: 12, gameMode: "KIWI" })).toBe("mayhem");
+    expect(categoryOf({ queueId: 2401, mapId: 12, gameMode: "KIWI" })).toBe("mayhem");
+    expect(categoryOf({ queueId: 2400, mapId: 11, gameMode: "CLASSIC" })).toBe("mayhem");
+    expect(COLLECTED_CATEGORIES).toEqual(["rift", "arena"]);
+  });
+
+  it("reads the address's category, Summoner's Rift by default", () => {
+    expect(globalCategoryFromParam(null)).toBe("rift");
+    expect(globalCategoryFromParam("arena")).toBe("arena");
+    expect(globalCategoryFromParam("mayhem")).toBe("mayhem");
+    expect(globalCategoryFromParam("ARENA")).toBe("rift");
+    expect(globalCategoryFromParam("solo")).toBe("rift");
+  });
+
+  it("has a Rift position for each role and one role for Arena", () => {
+    for (const p of ["TOP", "JUNGLE", "MIDDLE", "BOTTOM", "UTILITY"]) expect(validRole("rift", p)).toBe(true);
+    expect(validRole("rift", "all")).toBe(false);
+    expect(validRole("rift", "SUPPORT")).toBe(false);
+    expect(validRole("rift", "")).toBe(false);
+    expect(validRole("arena", ALL_ROLE)).toBe(true);
+    expect(validRole("arena", "UTILITY")).toBe(false);
+    expect(riftPositionOf("SUPPORT")).toBe("UTILITY");
+    expect(riftPositionOf("ADC")).toBe("BOTTOM");
+    expect(riftPositionOf("MID")).toBe("MIDDLE");
+  });
+
+  it("samples the fifteen live platforms and the ten tiers", () => {
+    expect(GLOBAL_PLATFORMS).toHaveLength(15);
+    expect(GLOBAL_PLATFORMS).not.toContain("ph2");
+    expect(GLOBAL_PLATFORMS).not.toContain("th2");
+  });
+});
+
+describe("the kinds' strict formats", () => {
+  const valid: Record<GlobalKind, string[]> = {
+    page: [PAGE_A, "8100:8112,8139,8138,8135|8200:8226,8210#5008,5008,5001"],
+    spells: ["4,14", "3,4", "11,2202"],
+    skills: ["QEW|QWE", "EQW|EQW", "QWER|QQW"],
+    start: ["1055,2003", "2003,2003,3865", "1056", "1054,2003,2003,2003,2003,2003"],
+    boots: ["3047", "none", "223158"],
+    core: ["3078>3053>3071", "443054>3053>3071"],
+    build: ["3078>3053>3071>3065>3075"],
+    item4: ["3065"],
+    item5: ["3075"],
+    item6: ["447121"],
+    augment: ["41", "1205", "99999"],
+    aitem: ["3078", "443054"],
+  };
+  const invalid: Record<GlobalKind, string[]> = {
+    page: ["8400:8439,8463,8473,8242|8300:8304,8347", "8400:8439,8463,8473,8242|8400:8304,8347#5007,5008,5001", "8400:8439,8463,8473|8300:8304,8347#5007,5008,5001", "08400:8439,8463,8473,8242|8300:8304,8347#5007,5008,5001"],
+    spells: ["14,4", "4,4", "4", "4,14,3", "0,4"],
+    skills: ["QQW|QWE", "QWR|QWE", "QW|QWE", "QWE|QW", "qwe|qwe", "QWE"],
+    start: ["2003,1055", "1055,,2003", "1055,2003,2003,2003,2003,2003,2003", "0"],
+    boots: ["None", "boots", "1234567"],
+    core: ["3078>3078>3071", "3078>3053", "3078,3053,3071", "3078>3053>3071>3065"],
+    build: ["3078>3053>3071>3065", "3078>3053>3071>3065>3078"],
+    item4: ["none", "1234567", "-1"],
+    item5: [""],
+    item6: ["3065,3075"],
+    augment: ["123456", "a1"],
+    aitem: ["none"],
+  };
+
+  it("accepts each kind's configurations", () => {
+    for (const [kind, values] of Object.entries(valid)) for (const v of values) expect(validKindValue(kind as GlobalKind, v), `${kind} ${v}`).toBe(true);
+  });
+
+  it("refuses anything outside them", () => {
+    for (const [kind, values] of Object.entries(invalid)) for (const v of values) expect(validKindValue(kind as GlobalKind, v), `${kind} ${v}`).toBe(false);
+  });
+
+  it("refuses every form an identifier could take, in every kind, and the total entry as a value", () => {
+    const identifiers = [
+      "x".repeat(78), // a PUUID's length
+      "AbCdEf0123456789-_AbCdEf0123456789-_AbCdEf0123456789-_AbCdEf0123456789-_ABCDEF",
+      "OC1_123456789",
+      "EUW1_7012345678",
+      "7012345678",
+      "Player#OCE",
+      "Player Name",
+      KIND_TOTAL,
+      "1".repeat(60),
+    ];
+    for (const kind of [...RIFT_KINDS, ...ARENA_KINDS]) for (const v of identifiers) expect(validKindValue(kind, v), `${kind} ${v}`).toBe(false);
+    expect(validKindValue("page", 8400 as unknown as string)).toBe(false);
+  });
+
+  it("writes each value in its stored format", () => {
+    expect(pageValue({ primary: 8400, perks: [8439, 8463, 8473, 8242], secondary: 8300, secondaryPerks: [8304, 8347], shards: [5007, 5008, 5001] })).toBe(PAGE_A);
+    expect(parsePage(PAGE_A)).toEqual({ primary: 8400, perks: [8439, 8463, 8473, 8242], secondary: 8300, secondaryPerks: [8304, 8347], shards: [5007, 5008, 5001] });
+    expect(parsePage("8400:8439")).toBeNull();
+    expect(spellsValue(14, 4)).toBe("4,14");
+    expect(skillsValue(["Q", "E", "W"], ["Q", "W", "E"])).toBe("QEW|QWE");
+    expect(startValue([3865, 2003, 2003])).toBe("2003,2003,3865");
+    expect(orderedValue([3078, 3053, 3071])).toBe("3078>3053>3071");
+    for (const [kind, v] of [["spells", spellsValue(14, 4)], ["start", startValue([3865, 2003, 2003])], ["core", orderedValue([3078, 3053, 3071])]] as const) expect(validKindValue(kind, v)).toBe(true);
+  });
+
+  it("names augment rarities as stored", () => {
+    expect(augmentRarity("kSilver")).toBe("silver");
+    expect(augmentRarity("kGold")).toBe("gold");
+    expect(augmentRarity("kPrismatic")).toBe("prismatic");
+    expect(augmentRarity("kBronze")).toBeNull();
+    expect(augmentRarity(3)).toBeNull();
+  });
+});
+
+describe("the stored rows", () => {
+  it("counts seats with their weights, the timeline count and each kind's total", () => {
+    const [row, ...rest] = rowsOf("16.22", [
+      { category: "rift", champion: 412, role: "UTILITY", win: true, weight: 2, timeline: true, values: { page: PAGE_A, spells: "4,14", core: "3190>3107>3109" } },
+      { category: "rift", champion: 412, role: "UTILITY", win: false, weight: 3, timeline: false, values: { page: PAGE_A, spells: "4,14" } },
+      { category: "rift", champion: 412, role: "UTILITY", win: true, weight: 1, timeline: true, values: { page: PAGE_B, spells: "4,14", core: "3190>3107>3109" } },
+    ]);
+    expect(rest).toEqual([]);
+    expect(row).toMatchObject({ patch: "16.22", category: "rift", champion: 412, role: "UTILITY", n: 3, w: 6, w2: 14, ww: 3, tl: 2 });
+    expect(row!.kinds.page).toEqual([
+      [KIND_TOTAL, 3, 6, 14, 3],
+      [PAGE_A, 2, 5, 13, 2],
+      [PAGE_B, 1, 1, 1, 1],
+    ]);
+    expect(row!.kinds.core).toEqual([
+      [KIND_TOTAL, 2, 3, 5, 3],
+      ["3190>3107>3109", 2, 3, 5, 3],
+    ]);
+    expect(rowProblem(row)).toBeNull();
+  });
+
+  it("counts each of a seat's augments and finished items once, and the seat once in their totals", () => {
+    const [row] = rowsOf("16.22", [
+      { category: "arena", champion: 86, role: "all", win: true, weight: 1, timeline: true, values: { augment: ["41", "18", "41"], aitem: ["3078", "3053"] } },
+      { category: "arena", champion: 86, role: "all", win: false, weight: 1, timeline: true, values: { augment: ["41"], aitem: [] } },
+    ]);
+    expect(row!.kinds.augment).toEqual([
+      [KIND_TOTAL, 2, 2, 2, 1],
+      ["41", 2, 2, 2, 1],
+      ["18", 1, 1, 1, 1],
+    ]);
+    expect(row!.kinds.aitem?.[0]).toEqual([KIND_TOTAL, 1, 1, 1, 1]);
+    expect(rowProblem(row)).toBeNull();
+  });
+
+  it("leaves out a value outside its format, a kind the category does not count, and a seat it cannot place", () => {
+    const rows = rowsOf(
+      "16.22",
+      [
+        { category: "rift", champion: 412, role: "UTILITY", win: true, weight: 1, timeline: true, values: { page: "OC1_123456789", spells: "4,14", augment: "41" } },
+        { category: "rift", champion: 412, role: "all", win: true, weight: 1, timeline: true, values: { spells: "4,14" } },
+        { category: "arena", champion: 412, role: "UTILITY", win: true, weight: 1, timeline: true, values: {} },
+        { category: "mayhem" as never, champion: 412, role: "all", win: true, weight: 1, timeline: true, values: {} },
+        { category: "rift", champion: 412, role: "UTILITY", win: true, weight: 0, timeline: true, values: { spells: "4,14" } },
+        { category: "rift", champion: 412, role: "UTILITY", win: true, weight: Number.NaN, timeline: true, values: { spells: "4,14" } },
+        { category: "rift", champion: 0, role: "UTILITY", win: true, weight: 1, timeline: true, values: { spells: "4,14" } },
+      ],
+    );
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ n: 1, kinds: { spells: [[KIND_TOTAL, 1, 1, 1, 1], ["4,14", 1, 1, 1, 1]] } });
+    expect(rows[0]!.kinds.page).toBeUndefined();
+    expect(rows[0]!.kinds.augment).toBeUndefined();
+  });
+
+  it("merges two rows of a key and keeps each kind's total and its 40 heaviest values", () => {
+    const many = (offset: number) => Array.from({ length: 30 }, (_, i) => ["item4", `${3000 + offset + i}`, i + 1] as const);
+    const a: GlobalBuildRow = { patch: "16.22", category: "rift", champion: 412, role: "UTILITY", n: 500, w: 500, w2: 500, ww: 250, tl: 400, kinds: { item4: [[KIND_TOTAL, 465, 465, 465, 200], ...many(0).map(([, v, n]) => [v, n, n, n, 0] as CountedValue)] } };
+    const b: GlobalBuildRow = { ...a, ww: 100, tl: 200, kinds: { item4: [[KIND_TOTAL, 465, 465, 465, 100], ...many(20).map(([, v, n]) => [v, n, n, n, 0] as CountedValue)] } };
+    const m = mergeRows(a, b);
+    expect(m).toMatchObject({ n: 1000, w: 1000, w2: 1000, ww: 350, tl: 600 });
+    const entries = m.kinds.item4!;
+    expect(entries[0]).toEqual([KIND_TOTAL, 930, 930, 930, 300]);
+    expect(entries).toHaveLength(MAX_VALUES_PER_KIND + 1);
+    // 3020..3029 are in both: their counts add (i + 1 from a, i - 19 from b).
+    expect(entries.find((e) => e[0] === "3025")).toEqual(["3025", 26 + 6, 32, 32, 0]);
+    // The lightest are trimmed; the order is by weight.
+    const ws = entries.slice(1).map((e) => e[2]);
+    expect([...ws].sort((x, y) => y - x)).toEqual(ws);
+    expect(entries.some((e) => e[0] === "3000")).toBe(false);
+    expect(rowProblem(m)).toBeNull();
+    expect(() => mergeRows(a, { ...b, role: "TOP" })).toThrow();
+  });
+
+  // Added 30 Nov 2026 (review integrity-trim-lockout): a value that became common after the first windows could never enter the 40 kept values, as each window it competed with one window's weight against the 40th value's whole patch.
+  it("keeps a value that becomes common mid-patch: each window's own heaviest values stay, and count from then on", () => {
+    let seed = 20261130;
+    const random = () => {
+      seed = (seed + 0x6d2b79f5) >>> 0;
+      let t = seed;
+      t = Math.imul(t ^ (t >>> 15), t | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+    // item4 over 70 items, long-tailed (Zipf): the first a fifth of the seats, the 40th about one in two hundred.
+    const zipf = Array.from({ length: 70 }, (_, i) => 1 / (i + 1));
+    const sum = zipf.reduce((a, b) => a + b, 0);
+    const pick = () => {
+      let u = random() * sum;
+      return `${3100 + zipf.findIndex((z) => (u -= z) < 0)}`;
+    };
+    const NEW = "3300";
+    const windowOf = (shifted: boolean) =>
+      countObservations(
+        Array.from({ length: 50 }, (): GlobalObservation => ({ category: "rift", champion: 222, role: "BOTTOM", win: random() < 0.5, weight: 1, timeline: true, values: { item4: shifted && random() < 0.15 ? NEW : pick() } })),
+        "16.23",
+      )[0]!;
+    let stored: GlobalBuildRow | null = null;
+    let seen = 0;
+    for (let i = 0; i < 240; i += 1) {
+      const delta = windowOf(i >= 120);
+      seen += delta.kinds.item4!.find((e) => e[0] === NEW)?.[1] ?? 0;
+      stored = stored ? mergeRows(stored, delta) : { ...delta, kinds: trimKinds(delta.kinds) };
+      expect(rowProblem(stored)).toBeNull();
+    }
+    const entries = stored!.kinds.item4!;
+    // The new item was observed on about 7.5% of the patch's seats, more than the third most common old item: it is stored, every seat of it counted.
+    expect(seen / stored!.n).toBeGreaterThan(0.07);
+    expect(entries.find((e) => e[0] === NEW)?.[1]).toBe(seen);
+    expect(entries.slice(1, 4).map((e) => e[0])).toContain(NEW);
+    // The bound: the 40 heaviest, and each window's own heaviest besides.
+    expect(entries.length).toBeLessThanOrEqual(1 + MAX_VALUES_PER_KIND + FRESH_VALUES_PER_KIND);
+  });
+
+  it("trims without losing the total, and keeps ties in the value's order", () => {
+    const kinds = trimKinds({ spells: [["4,14", 2, 2, 2, 1], ["3,4", 2, 2, 2, 1], [KIND_TOTAL, 9, 9, 9, 4], ["4,12", 5, 5, 5, 2]] }, 2);
+    expect(kinds.spells).toEqual([
+      [KIND_TOTAL, 9, 9, 9, 4],
+      ["4,12", 5, 5, 5, 2],
+      ["3,4", 2, 2, 2, 1],
+    ]);
+  });
+
+  it("refuses rows that could not be counted, naming the field and never a value", () => {
+    const [good] = rowsOf("16.22", seats(3, { page: PAGE_A, spells: "4,14" }));
+    expect(rowProblem(good)).toBeNull();
+    const bad: Array<[unknown, string | null]> = [
+      [{ ...good, patch: "26.22.1" }, "patch"],
+      [{ ...good, category: "mayhem" }, "category"],
+      [{ ...good, champion: 0 }, "champion"],
+      [{ ...good, champion: "Thresh" }, "champion"],
+      [{ ...good, role: "SUPPORT" }, "role"],
+      [{ ...good, role: "all" }, "role"],
+      [{ ...good, n: 0 }, "counts"],
+      [{ ...good, ww: 99 }, "counts"],
+      [{ ...good, w2: 0.5 }, "counts"],
+      [{ ...good, tl: 4 }, "timeline count"],
+      [{ ...good, puuid: "x" }, "unknown field"],
+      [{ ...good, matchId: "OC1_123456789" }, "unknown field"],
+      [[], "not a row"],
+      [{ ...good, kinds: { augment: [["41", 1, 1, 1, 1]] } }, "kind augment"],
+      [{ ...good, kinds: { matchId: [] } }, "kind unknown"],
+      [{ ...good, kinds: { spells: [["OC1_123456789", 1, 1, 1, 1]] } }, "spells: a value outside its format"],
+      [{ ...good, kinds: { spells: [["4,14", 1, 1, 1, 1], ["4,14", 1, 1, 1, 1]] } }, "spells: a value twice"],
+      [{ ...good, kinds: { spells: [["", 1, 1, 1, 1], ["", 1, 1, 1, 1]] } }, "spells: two totals"],
+      [{ ...good, kinds: { spells: [["", 1, 1, 1, 1], ["4,14", 2, 2, 2, 1]] } }, "spells: values above the total"],
+      [{ ...good, kinds: { spells: [["4,14", 9, 9, 9, 1]] } }, "spells: more seats than the row"],
+      [{ ...good, kinds: { spells: [["4,14", 1, 1]] } }, "spells: not an entry"],
+      // A stored kind holds its 40 heaviest values and a window's 10 freshest (changed 30 Nov 2026 from 40).
+      [{ ...good, kinds: { spells: Array.from({ length: STORED_VALUES_PER_KIND + 1 }, (_, i) => [`4,${100 + i}`, 1, 1, 1, 0]) } }, "spells: too many values"],
+      [null, "not a row"],
+    ];
+    for (const [row, problem] of bad) {
+      const said = rowProblem(row);
+      if (problem === null) expect(said).toBeNull();
+      else expect(said, JSON.stringify(row)?.slice(0, 80)).toBe(problem);
+      expect(said ?? "").not.toMatch(/OC1|Thresh|4,14/);
+    }
+    // An untrimmed delta may carry more values where the route allows it.
+    expect(rowProblem({ ...good, n: 50, w: 50, w2: 50, ww: 0, tl: 50, kinds: { spells: Array.from({ length: 41 }, (_, i) => [`4,${100 + i}`, 1, 1, 1, 0]) } }, 200)).toBeNull();
+  });
+
+  it("holds weighted counts to what a sample can give", () => {
+    expect(validCounts({ n: 3, w: 6, w2: 14, ww: 3 })).toBe(true);
+    expect(validCounts({ n: 3, w: 6, w2: 11.9, ww: 3 })).toBe(false); // Σw² below (Σw)²/n
+    expect(validCounts({ n: 3, w: 6, w2: 36.1, ww: 3 })).toBe(false); // Σw² above (Σw)²
+    expect(validCounts({ n: 1.5, w: 1, w2: 1, ww: 0 })).toBe(false);
+    expect(validCounts({ n: 1, w: Infinity, w2: 1, ww: 0 })).toBe(false);
+    expect(validCounts({ n: 1, w: 1, w2: 1, ww: -1 })).toBe(false);
+  });
+
+  it("refuses totals with anything but counts, servers and tiers", () => {
+    const t: GlobalBuildTotals = { patch: "16.22", category: "rift", n: 10, w: 20, platforms: ["euw1", "kr"], tiers: ["GOLD"], firstWindow: "2026-11-20T00:00:00.000Z", lastWindow: null };
+    expect(totalsProblem(t)).toBeNull();
+    expect(totalsProblem({ ...t, platforms: ["euw1", "ph2"] })).toBe("platforms");
+    expect(totalsProblem({ ...t, platforms: ["euw1", "euw1"] })).toBe("platforms");
+    expect(totalsProblem({ ...t, tiers: ["GOLD IV"] })).toBe("tiers");
+    expect(totalsProblem({ ...t, category: "mayhem" })).toBe("category");
+    expect(totalsProblem({ ...t, firstWindow: "yesterday" })).toBe("firstWindow");
+    expect(totalsProblem({ ...t, n: -1 })).toBe("counts");
+    expect(totalsProblem({ ...t, players: ["x"] })).toBe("unknown field");
+  });
+});
+
+describe("effective games and a clear leader", () => {
+  it("is the seats observed when every seat weighs the same, less when the weights differ, never more", () => {
+    expect(effectiveGames({ n: 120, w: 120, w2: 120 })).toBe(120);
+    expect(effectiveGames({ n: 120, w: 240, w2: 480 })).toBe(120);
+    expect(effectiveGames({ n: 3, w: 6, w2: 14 })).toBeCloseTo(36 / 14, 10);
+    expect(effectiveGames({ n: 2, w: 2, w2: 1 })).toBe(2);
+    expect(effectiveGames({ n: 0, w: 0, w2: 0 })).toBe(0);
+  });
+
+  it("needs the games the design's research names before it calls a share clearly ahead", () => {
+    const u = (n: number) => ({ n, w: n, w2: n, ww: 0 });
+    const needed = (p1: number, p2: number) => {
+      let n = 1;
+      while (n < 10_000 && !clearlyAhead(u(Math.round(p1 * n)), u(Math.round(p2 * n)))) n += 1;
+      return n;
+    };
+    // The research's table (docs/GLOBAL_BUILDS.md): 35, 73, 188, 265, 476, 534 and 995 games; within rounding.
+    const table: Array<[number, number, number]> = [
+      [0.6, 0.3, 35],
+      [0.5, 0.3, 73],
+      [0.3, 0.2, 188],
+      [0.4, 0.3, 265],
+      [0.12, 0.08, 476],
+      [0.2, 0.15, 534],
+      [0.35, 0.3, 995],
+    ];
+    for (const [p1, p2, games] of table) expect(Math.abs(needed(p1, p2) - games) / games, `${p1} vs ${p2}`).toBeLessThan(0.1);
+  });
+
+  it("is never clear between equal shares, nor for a rival with more, and reads weighted games", () => {
+    expect(clearlyAhead({ n: 5000, w: 5000, w2: 5000, ww: 0 }, { n: 5000, w: 5000, w2: 5000, ww: 0 })).toBe(false);
+    expect(clearlyAhead({ n: 100, w: 100, w2: 100, ww: 0 }, { n: 200, w: 200, w2: 200, ww: 0 })).toBe(false);
+    expect(clearlyAhead({ n: 60, w: 60, w2: 60, ww: 0 }, { n: 30, w: 30, w2: 30, ww: 0 })).toBe(true);
+    // The same shares from unequal weights are worth fewer games: not clear any more.
+    expect(clearlyAhead({ n: 60, w: 60, w2: 600, ww: 0 }, { n: 30, w: 30, w2: 300, ww: 0 })).toBe(false);
+    expect(clearlyAhead({ n: 20, w: 20, w2: 20, ww: 0 }, null)).toBe(true);
+    expect(clearlyAhead({ n: 2, w: 2, w2: 2, ww: 0 }, null)).toBe(false);
+  });
+});
+
+describe("the patch a view shows", () => {
+  const thresh = (n: number) => seats(n, { page: PAGE_A, spells: "4,14" });
+
+  it("is the current patch where a role has 100 effective games on it", () => {
+    const v = shownRift([...rowsOf("16.22", thresh(SHOW_GAMES)), ...rowsOf("16.21", thresh(900))]);
+    expect(v.sample).toMatchObject({ patch: "26.22", currentPatch: "26.22", previousPatch: false });
+    expect(v.builds.SUPPORT!.games).toBe(SHOW_GAMES);
+  });
+
+  it("is the previous patch, said, where the current one has too few", () => {
+    const v = shownRift([...rowsOf("16.22", thresh(SHOW_GAMES - 1)), ...rowsOf("16.21", thresh(300))]);
+    expect(v.sample).toMatchObject({ patch: "26.21", currentPatch: "26.22", previousPatch: true });
+    expect(v.builds.SUPPORT!.games).toBe(300);
+  });
+
+  it("is none of them where neither has enough: not enough games yet, with the count", () => {
+    expect(rift([...rowsOf("16.22", thresh(40)), ...rowsOf("16.21", thresh(30))])).toEqual({ status: "few", category: "rift", games: 40, role: "SUPPORT", patch: "26.22", currentPatch: "26.22" });
+    expect(rift(rowsOf("16.21", thresh(60)))).toEqual({ status: "few", category: "rift", games: 60, role: "SUPPORT", patch: "26.21", currentPatch: "26.22" });
+    // Effective games, not seats: 150 seats of very unequal weights are worth fewer than 100.
+    const uneven = rowsOf("16.22", seats(150, { spells: "4,14" }, { weight: (i) => (i < 10 ? 50 : 1) }));
+    const few = rift(uneven);
+    expect(few.status).toBe("few");
+    expect(few.status === "few" && few.games).toBeLessThan(SHOW_GAMES);
+  });
+
+  it("is not collected yet where nothing was counted on either patch, older patches ignored", () => {
+    expect(rift([])).toEqual({ status: "none", category: "rift", currentPatch: "26.22" });
+    expect(rift(rowsOf("16.19", thresh(900)))).toEqual({ status: "none", category: "rift", currentPatch: "26.22" });
+    expect(rift(rowsOf("16.22", thresh(900)), { window: { current: "16.23", previous: null } })).toEqual({ status: "none", category: "rift", currentPatch: "26.23" });
+  });
+
+  it("says the category's sample: its games, the servers and the tiers seen", () => {
+    const totals: GlobalBuildTotals[] = [
+      { patch: "16.22", category: "rift", n: 41_234, w: 9e6, platforms: ["kr", "euw1", "oc1", "unknown"], tiers: ["GOLD", "IRON", "CHALLENGER"], firstWindow: null, lastWindow: null },
+      { patch: "16.22", category: "arena", n: 7, w: 1, platforms: [], tiers: [], firstWindow: null, lastWindow: null },
+    ];
+    const v = shownRift(rowsOf("16.22", thresh(200)), { totals });
+    expect(v.sample).toEqual({ patch: "26.22", currentPatch: "26.22", previousPatch: false, categoryGames: 41_234, platforms: ["oc1", "euw1", "kr"], tiers: ["IRON", "GOLD", "CHALLENGER"] });
+    expect(shownRift(rowsOf("16.22", thresh(200))).sample.categoryGames).toBe(0);
+  });
+});
+
+describe("Summoner's Rift's roles", () => {
+  it("shows the roles with 100 games, most first, each with its share of every role's games, the most common the default", () => {
+    const rows = rowsOf("16.22", seats(700, { spells: "4,14" }), seats(150, { spells: "4,7" }, { role: "BOTTOM" }), seats(50, { spells: "4,12" }, { role: "TOP" }), seats(100, { spells: "4,14" }, { role: "MIDDLE" }));
+    const v = shownRift(rows);
+    expect(v.roles.map((r) => r.role)).toEqual(["SUPPORT", "ADC", "MID"]);
+    expect(v.roles.map((r) => r.games)).toEqual([700, 150, 100]);
+    expect(v.roles.map((r) => r.share)).toEqual([0.7, 0.15, 0.1]);
+    expect(v.defaultRole).toBe("SUPPORT");
+    expect(Object.keys(v.builds).sort()).toEqual(["ADC", "MID", "SUPPORT"]);
+    expect(v.builds.TOP).toBeUndefined();
+    expect(shownGlobalRole(v, "ADC")).toBe("ADC");
+    expect(shownGlobalRole(v, "TOP")).toBe("SUPPORT");
+    expect(shownGlobalRole(v, null, "MID")).toBe("MID");
+    expect(shownGlobalRole(v, "JUNGLE", "TOP")).toBe("SUPPORT");
+  });
+
+  // Changed 30 Nov 2026 (review statistics-2): the roles were ordered by effective games (a measure of precision), so a 33% role opened before a 67% one.
+  it("weighs the shares: a role of fewer heavier seats can be the most common, and then it comes first and is the default", () => {
+    const rows = rowsOf("16.22", seats(300, { spells: "4,14" }, { weight: () => 1 }), seats(200, { spells: "4,7" }, { role: "BOTTOM", weight: () => 3 }));
+    const v = shownRift(rows);
+    expect(v.roles.map((r) => r.role)).toEqual(["ADC", "SUPPORT"]); // shares 600 against 300 of 900, though 200 against 300 games
+    expect(v.roles[0]!.share).toBeCloseTo(600 / 900, 10);
+    expect(v.defaultRole).toBe("ADC");
+  });
+
+  it("opens on the role with the largest share, not the most effective games", () => {
+    const row = (role: GlobalBuildRow["role"], n: number, w: number, effective: number): GlobalBuildRow => ({ patch: "16.22", category: "rift", champion: 103, role, n, w, w2: (w * w) / effective, ww: w / 2, tl: n, kinds: {} });
+    const v = shownRift([row("MIDDLE", 400, 6_000, 150), row("TOP", 250, 4_000, 200)]);
+    expect(v.defaultRole).toBe("MID");
+    expect(v.roles.map((r) => [r.role, Math.round(r.games), r.share])).toEqual([
+      ["MID", 150, 0.6],
+      ["TOP", 200, 0.4],
+    ]);
+    // Equal shares: more games first, then the positions' order.
+    const tie = shownRift([row("TOP", 300, 3_000, 120), row("MIDDLE", 300, 3_000, 180), row("JUNGLE", 300, 3_000, 180)]);
+    expect(tie.roles.map((r) => r.role)).toEqual(["JUNGLE", "MID", "TOP"]);
+  });
+
+  it("marks a role under 500 games as a small sample", () => {
+    expect(shownRift(rowsOf("16.22", seats(SMALL_SAMPLE_GAMES - 1, { spells: "4,14" }))).builds.SUPPORT!.small).toBe(true);
+    expect(shownRift(rowsOf("16.22", seats(SMALL_SAMPLE_GAMES, { spells: "4,14" }))).builds.SUPPORT!.small).toBe(false);
+  });
+});
+
+describe("a part's configurations", () => {
+  it("shows up to three observed configurations of 10 games and 5%, most common first, with their shares", () => {
+    const groups = [
+      seats(400, { core: "3190>3107>3109" }),
+      seats(300, { core: "3190>3109>3107" }), // the same items in another order: its own configuration
+      seats(150, { core: "3190>3050>3109" }),
+      seats(100, { core: "3050>3190>3109" }),
+      seats(40, { core: "3222>3190>3109" }), // 4%: under 5%
+      seats(10, { core: "3107>3109>3190" }),
+    ];
+    const b = shownRift(rowsOf("16.22", ...groups)).builds.SUPPORT!;
+    expect(b.core.status).toBe("shown");
+    expect(b.core.total).toBe(1000);
+    expect(b.core.options.map((o) => o.key)).toEqual(["3190>3107>3109", "3190>3109>3107", "3190>3050>3109"]);
+    expect(b.core.options.map((o) => o.share)).toEqual([0.4, 0.3, 0.15]);
+    expect(b.core.options[0]!.value.map((i) => i.name)).toEqual(["Item 3190", "Item 3107", "Item 3109"]);
+    expect(b.core.options[1]!.value.map((i) => i.name)).toEqual(["Item 3190", "Item 3109", "Item 3107"]);
+    // 400 against 300 of 1,000: the leader's share of the two is 57%, clear on 700 games.
+    expect(b.core.clear).toBe(true);
+  });
+
+  it("calls the top ones close when the first is not clearly ahead of the next", () => {
+    const b = shownRift(rowsOf("16.22", seats(110, { spells: "4,14" }), seats(100, { spells: "4,12" }))).builds.SUPPORT!;
+    expect(b.spells.options.map((o) => o.key)).toEqual(["4,14", "4,12"]);
+    expect(b.spells.clear).toBe(false);
+  });
+
+  it("compares the first with the next most common value even when that one is not shown", () => {
+    // The rival has 9 seats of a heavy weight: fewer than 10 effective games, so it is not shown, but
+    // it holds nearly as much of the part as the leader; the 40 others hold under 5% each.
+    const others = Array.from({ length: 40 }, (_, i) => seats(30, { boots: String(3100 + i) }));
+    const rows = rowsOf("16.22", seats(300, { boots: "3047" }), seats(9, { boots: "3158" }, { weight: () => 30 }), ...others);
+    const b = shownRift(rows).builds.SUPPORT!;
+    expect(b.boots.options.map((o) => o.key)).toEqual(["3047"]);
+    expect(b.boots.clear).toBe(false);
+    // Without that rival, the next is one of the 30-seat values: the leader is clearly ahead of it.
+    expect(shownRift(rowsOf("16.22", seats(300, { boots: "3047" }), ...others)).builds.SUPPORT!.boots).toMatchObject({ clear: true, options: [{ key: "3047" }] });
+  });
+
+  it("is 'few' under 50 effective games that record it, and 'varied' when none is common enough", () => {
+    const rows = rowsOf("16.22", seats(200, { spells: "4,14" }), seats(PART_MIN_GAMES - 1, { build: "3190>3107>3109>3222>3050" }));
+    const b = shownRift(rows).builds.SUPPORT!;
+    expect(b.build).toEqual({ status: "few", total: PART_MIN_GAMES - 1, options: [], clear: false });
+    expect(b.page).toEqual({ status: "few", total: 0, options: [], clear: false });
+    const varied = rowsOf("16.22", ...Array.from({ length: 25 }, (_, i) => seats(8, { item4: String(3000 + i) })));
+    expect(shownRift(varied).builds.SUPPORT!.alternatives.item4).toEqual({ status: "varied", total: 200, options: [], clear: false });
+  });
+
+  it("reads a part's share of all its seats, its rarer values trimmed away included", () => {
+    const tail = Array.from({ length: 60 }, (_, i) => seats(5, { item5: String(3100 + i) }));
+    const [row] = rowsOf("16.22", seats(200, { item5: "3075" }), ...tail);
+    const trimmed = { ...row!, kinds: trimKinds(row!.kinds) };
+    expect(trimmed.kinds.item5).toHaveLength(MAX_VALUES_PER_KIND + 1);
+    const part = shownRift([trimmed]).builds.SUPPORT!.alternatives.item5;
+    expect(part.total).toBe(500);
+    expect(part.options[0]).toMatchObject({ key: "3075", share: 0.4 });
+  });
+
+  // Added 30 Nov 2026 (review statistics-3): each choice showed its own effective games beside a share of the part's, so a rarer choice could show more games, and the choices more than the part.
+  it("gives each choice its share of the part's games: the games follow the shares and add up to at most the part's", () => {
+    const rows = rowsOf("16.22", seats(120, { boots: "3047" }), seats(80, { boots: "3006" }, { weight: () => 8 }));
+    const boots = shownRift(rows).builds.SUPPORT!.boots;
+    expect(boots.total).toBeCloseTo((760 * 760) / (120 + 80 * 64), 10);
+    const [first, second] = boots.options;
+    expect([first!.key, second!.key]).toEqual(["3006", "3047"]);
+    expect(first!.share).toBeCloseTo(640 / 760, 10);
+    expect(first!.games).toBeCloseTo(first!.share * boots.total, 10);
+    expect(second!.games).toBeCloseTo(second!.share * boots.total, 10);
+    expect(first!.games).toBeGreaterThan(second!.games);
+    expect(first!.games + second!.games).toBeLessThanOrEqual(boots.total + 1e-9);
+    // Each choice's own effective games stay for its win rate's precision.
+    expect([first!.sampleGames, second!.sampleGames]).toEqual([80, 120]);
+  });
+
+  it("shows a Summoner's Rift win rate from 100 effective games only, with its likely range", () => {
+    const rows = rowsOf("16.22", seats(WIN_RATE_GAMES, { spells: "4,14" }, { win: (i) => i < 60 }), seats(WIN_RATE_GAMES - 1, { spells: "4,12" }));
+    const [first, second] = shownRift(rows).builds.SUPPORT!.spells.options;
+    expect(first!.winRate).toBeCloseTo(0.6, 10);
+    expect(first!.winRange!.low).toBeLessThan(0.6);
+    expect(first!.winRange!.high).toBeGreaterThan(0.6);
+    expect(second).toMatchObject({ winRate: null, winRange: null });
+  });
+
+  it("weighs a win rate by the seats' weights", () => {
+    const rows = rowsOf("16.22", seats(200, { spells: "4,14" }, { weight: (i) => (i < 100 ? 3 : 1), win: (i) => i < 100 }));
+    expect(shownRift(rows).builds.SUPPORT!.spells.options[0]!.winRate).toBeCloseTo(0.75, 10);
+  });
+
+  it("decodes every Rift part to icons with names", () => {
+    const rows = rowsOf("16.22", seats(200, { page: PAGE_A, spells: "4,14", skills: "QEW|QWE", start: "2003,2003,3865", boots: "none", core: "3190>3107>3109", build: "3190>3107>3109>3222>3050", item4: "3222", item5: "3050", item6: "3075" }));
+    const b = shownRift(rows).builds.SUPPORT!;
+    expect(b.page.options[0]!.value).toEqual({
+      primaryTree: icons.rune(8400),
+      keystone: icons.rune(8439),
+      primary: [icons.rune(8463), icons.rune(8473), icons.rune(8242)],
+      secondaryTree: icons.rune(8300),
+      secondary: [icons.rune(8304), icons.rune(8347)],
+      shards: [icons.shard(5007, 0), icons.shard(5008, 1), icons.shard(5001, 2)],
+    });
+    expect(b.spells.options[0]!.value).toEqual([icons.spell(4), icons.spell(14)]);
+    expect(b.skills.options[0]!.value).toEqual({ order: ["Q", "E", "W"], first: ["Q", "W", "E"] });
+    expect(b.start.options[0]!.value).toEqual([{ icon: icons.item(2003), count: 2 }, { icon: icons.item(3865), count: 1 }]);
+    expect(b.boots.options[0]!.value).toBe("none");
+    expect(b.build.options[0]!.value.map((i) => i.name)).toEqual(["Item 3190", "Item 3107", "Item 3109", "Item 3222", "Item 3050"]);
+    expect(b.alternatives.item6.options[0]!.value).toEqual(icons.item(3075));
+    for (const part of [b.page, b.spells, b.skills, b.start, b.boots, b.core, b.build, b.alternatives.item4]) expect(part.options[0]!.share).toBe(1);
+  });
+});
+
+describe("Arena", () => {
+  const arena = (rows: GlobalBuildRow[], over: Partial<GlobalBuildsInput> = {}) => globalBuildsView(input(rows, { championName: "Garen", ...over }), "arena");
+  const games = (n: number) => seats(n, { augment: ["41", "18", "313"], aitem: ["3078", "3053"], boots: "3047", skills: "QEW|QWE" }, { category: "arena", role: "all", champion: 86, win: () => true });
+
+  it("shows augments with their names and rarities, items, boots and the skill order, by popularity only: no win rate at all", () => {
+    const rows = rowsOf("16.22", games(300), seats(100, { augment: ["36"], aitem: ["3065"], boots: "none", skills: "EQW|EQW" }, { category: "arena", role: "all", champion: 86 }));
+    const v = arena(rows, { names: [{ patch: "16.22", kind: "augment", id: 41, name: "Goliath", rarity: "prismatic" }, { patch: "16.21", kind: "augment", id: 18, name: "Courage of the Colossus", rarity: "prismatic" }, { patch: "16.21", kind: "augment", id: 41, name: "Old name", rarity: null }] });
+    if (v.status !== "shown" || v.category !== "arena") throw new Error(v.status);
+    expect(v).toMatchObject({ games: 400, observed: 400, small: true });
+    expect(v.augments.options.map((o) => o.value)).toEqual([
+      { id: 18, name: "Courage of the Colossus", rarity: "prismatic" },
+      { id: 313, name: "Augment 313", rarity: null },
+      { id: 41, name: "Goliath", rarity: "prismatic" },
+    ]);
+    // Each augment's share is of the seats (every seat took several).
+    expect(v.augments.options.map((o) => o.share)).toEqual([0.75, 0.75, 0.75]);
+    expect(v.aitems.options.map((o) => o.key)).toEqual(["3053", "3078", "3065"]);
+    expect(v.boots.options.map((o) => o.key)).toEqual(["3047", "none"]);
+    expect(v.skills.options.map((o) => o.key)).toEqual(["QEW|QWE", "EQW|EQW"]);
+    for (const part of [v.augments, v.aitems, v.boots, v.skills]) for (const o of part.options) expect(o).toMatchObject({ winRate: null, winRange: null });
+  });
+
+  it("has its own patch choice and states, apart from Summoner's Rift's", () => {
+    const rows = [...rowsOf("16.22", seats(500, { spells: "4,14" }, { champion: 86, role: "TOP" })), ...rowsOf("16.21", games(150))];
+    const views = globalBuildsViews(input(rows, { championName: "Garen" }));
+    expect(views.views.rift).toMatchObject({ status: "shown", sample: { previousPatch: false } });
+    expect(views.views.arena).toMatchObject({ status: "shown", sample: { patch: "26.21", previousPatch: true } });
+    expect(views.views.mayhem).toEqual({ status: "blocked", category: "mayhem" });
+    expect(arena(rowsOf("16.22", games(20)))).toEqual({ status: "few", category: "arena", games: 20, role: null, patch: "26.22", currentPatch: "26.22" });
+    expect(arena([])).toEqual({ status: "none", category: "arena", currentPatch: "26.22" });
+  });
+});
+
+describe("ARAM: Mayhem and failures", () => {
+  it("is always blocked: Riot keeps its matches private", () => {
+    const rows = rowsOf("16.22", seats(900, { spells: "4,14" }));
+    expect(globalBuildsView(input(rows), "mayhem")).toEqual({ status: "blocked", category: "mayhem" });
+    expect(globalBuildsView(input([{ ...rows[0]!, category: "mayhem" as never }]), "rift")).toEqual({ status: "none", category: "rift", currentPatch: "26.22" });
+  });
+
+  it("says unavailable when the read failed, Mayhem's line apart", () => {
+    expect(unavailableGlobalBuilds("Thresh")).toEqual({ championName: "Thresh", currentPatch: null, views: { rift: { status: "unavailable", category: "rift" }, arena: { status: "unavailable", category: "arena" }, mayhem: { status: "blocked", category: "mayhem" } } });
+  });
+
+  it("names every category's kinds", () => {
+    expect(KINDS_OF.rift).toEqual(["page", "spells", "skills", "start", "boots", "core", "build", "item4", "item5", "item6"]);
+    expect(KINDS_OF.arena).toEqual(["augment", "aitem", "boots", "skills"]);
+  });
+});

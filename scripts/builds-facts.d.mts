@@ -1,52 +1,58 @@
 /** Types for scripts/builds-facts.mjs (the live check is plain JavaScript run by node). */
+export interface BuildsOptionRead {
+  share: number | null;
+  games: number | null;
+  /** The choice's own effective games (its win rate's gate besides its shown games); absent on a page before 30 Nov 2026. */
+  sampleGames?: number | null;
+  win: number | null;
+  shown: string;
+  winText: string;
+  winTip: string;
+  pictures: number;
+  words: string;
+}
+
 export interface BuildsPartRead {
   part: string;
-  state: string;
-  choice: string | null;
-  games: number | null;
-  wins: number | null;
+  status: string;
+  clear: boolean | null;
   total: number | null;
-  key: string | null;
-  commonGames: number | null;
-  commonWins: number | null;
-  commonKey: string | null;
-  fourth: { games: number | null; total: number | null } | null;
-  fifth: { games: number | null; total: number | null } | null;
-  win: string;
-  pick: string;
-  tip: string;
-  firm: boolean | null;
-  greyed: boolean | null;
-  pictures: number;
+  mostCommon: boolean;
+  close: boolean;
   top: number;
+  options: BuildsOptionRead[];
 }
 
 export interface BuildsColumnRead {
   n: number;
   status: string | null;
-  queue: string | null;
-  source: string | null;
-  queueShown: string;
+  category: string | null;
+  group: string | null;
+  categories: Array<{ value: string | null; name: string; on: boolean }>;
   role: string | null;
-  roles: Array<{ role: string; games: number }>;
-  mode: string | null;
-  offersHighest: boolean;
+  defaultRole: string | null;
+  roles: Array<{ role: string; games: number; share: number }>;
   line: string;
-  games: number | null;
-  patches: string[];
-  currentGames: number | null;
-  timelineGames: number | null;
-  few: string;
-  offer: { queue: string | null; text: string } | null;
+  sourceTip: string;
+  sampleGames: number | null;
+  roleGames: number | null;
+  small: boolean | null;
+  stateLine: string;
+  state: string | null;
+  noWin: string;
+  wins: number;
   top: number;
   parts: BuildsPartRead[];
+  teamWords: boolean;
   identity: boolean;
   scrollers: number;
 }
 
 export interface BuildsRead {
   url: string;
+  buildInAddress: string | null;
   queueInAddress: string | null;
+  roleInAddress: string | null;
   loads: number;
   mark: boolean;
   columns: BuildsColumnRead[];
@@ -58,25 +64,24 @@ export interface Verdict {
   detail: unknown;
 }
 
-export type ProbeQueue = "solo" | "flex" | "draft" | "clash";
+export type Collection = "on" | "off" | "demo" | null | undefined;
 
-export const BUILD_RULES: { section: number; part: number; choiceGames: number; choiceShare: number; performerGames: number; performerShare: number; performerZ: number; margin: number; firmGames: number };
-export function wilson(wins: number, games: number, z?: number): { low: number; high: number } | null;
-export function newcombe(a: { wins: number; games: number }, b: { wins: number; games: number }, z?: number): { low: number; high: number } | null;
-export function probeFrom(value: string | undefined | null, local: boolean): Array<{ champion: string; queue: ProbeQueue }>;
-export function probePath(probe: ReadonlyArray<{ champion: string; queue: ProbeQueue }>): string;
+export const BUILD_RULES: { show: number; small: number; part: number; optionGames: number; optionShare: number; options: number; winGames: number };
+export const CATEGORY_NAMES: Record<"rift" | "arena" | "mayhem", string>;
+export const SOURCE_LINE: RegExp;
+export const NONE_LINE: RegExp;
+export const FEW_LINE: RegExp;
+export const MAYHEM_LINE: string;
+export const ARENA_NO_WIN: string;
+export const TEAM_WORDS: RegExp;
+export const POPULAR_CHAMPIONS: string[];
+export const LOCAL_CHAMPIONS: string[];
+export function buildsPath(champions: readonly string[], category?: "rift" | "arena" | "mayhem"): string;
+export function buildsPlan(collection: Collection, local: boolean): string[][];
 export function readBuildsColumns(): BuildsRead;
-export function sectionProblems(col: BuildsColumnRead, rules?: typeof BUILD_RULES): string[];
-export function highestProblems(col: BuildsColumnRead, rules?: typeof BUILD_RULES): string[];
-export function buildsVerdicts(input: {
-  kind: string;
-  probe: ReadonlyArray<{ champion: string; queue: ProbeQueue }>;
-  at?: BuildsRead;
-  highest?: BuildsRead;
-  roles?: BuildsRead[];
-  flex?: BuildsRead;
-  offered?: BuildsRead;
-  back?: BuildsRead;
-  swapped?: BuildsRead;
-  healthPatch?: string | null;
-}): Verdict[];
+export function partProblems(p: BuildsPartRead, winRates: boolean, rules?: typeof BUILD_RULES): string[];
+export function sectionProblems(col: BuildsColumnRead, game: string | null, rules?: typeof BUILD_RULES): string[];
+export function lineProblems(col: BuildsColumnRead): string[];
+export const RIFT_GROUPS: string[];
+export function withGroups(col: BuildsColumnRead, also?: BuildsRead[]): BuildsColumnRead;
+export function buildsVerdicts(input: { kind: string; collection: Collection; at?: BuildsRead; groups?: BuildsRead[]; arena?: BuildsRead; mayhem?: BuildsRead; back?: BuildsRead; tried?: BuildsRead[]; healthPatch?: string | null }): Verdict[];

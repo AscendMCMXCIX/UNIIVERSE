@@ -92,7 +92,10 @@ const ROWS: OneScreenRow[] = [
   // Compare's band with the longest description in the game (Aurelion Sol's R), the rows paged (Teemo and Jayce at 40 haste, the
   // longest rows), the builds side by side, Matchup with the longest notes a note may hold, and the window of every champion.
   { name: "Champion Intel, the pane with the longest description", path: "/lookup?champion=AurelionSol&haste=20", at: EIGHT_AND_FLOOR, workspace: true, then: (page) => page.locator('[data-panel="1"] [data-testid="lookup-ability"][data-slot="R"] [data-pane-row]').click() },
+  // The builds from the global sample (docs/GLOBAL_BUILDS.md): Summoner's Rift's two groups side by side, the bot lane's, and Arena's.
   { name: "Champion Intel, builds and runes", path: "/lookup?champion=Thresh&section=builds", at: EIGHT_AND_FLOOR, workspace: true },
+  { name: "Champion Intel, builds and runes in another role", path: "/lookup?champion=Thresh&role=ADC&section=builds", at: EIGHT_AND_FLOOR, workspace: true },
+  { name: "Champion Intel, builds and runes in Arena", path: "/lookup?champion=Garen&build=arena&section=builds", at: EIGHT_AND_FLOOR, workspace: true },
   { name: "Champion Intel, Compare's longest rows", path: "/lookup?champion=Teemo&champion2=Jayce&haste=40&haste2=40", at: EIGHT_AND_FLOOR, workspace: true },
   {
     name: "Champion Intel, Compare's band with the longest description",
@@ -105,7 +108,11 @@ const ROWS: OneScreenRow[] = [
     },
   },
   { name: "Champion Intel, Compare's base stats", path: "/lookup?champion=Ahri&champion2=Garen", at: EIGHT_AND_FLOOR, workspace: true, then: (page) => page.getByTestId("lookup-stats-open").click() },
+  // Compare's builds: one group of Summoner's Rift's parts at a time in both columns (Runes, Early items, Full build), and Arena.
   { name: "Champion Intel, Compare's builds and runes", path: "/lookup?champion=Thresh&champion2=Leona&section=builds", at: EIGHT_AND_FLOOR, workspace: true },
+  { name: "Champion Intel, Compare's builds, the early items", path: "/lookup?champion=Thresh&champion2=Leona&section=builds", at: EIGHT_AND_FLOOR, workspace: true, then: (page) => page.locator('[data-panel="1"] [data-testid="lookup-build-group-choice"] [data-value="early"]').click() },
+  { name: "Champion Intel, Compare's builds, the full build", path: "/lookup?champion=Thresh&champion2=Leona&section=builds", at: EIGHT_AND_FLOOR, workspace: true, then: (page) => page.locator('[data-panel="1"] [data-testid="lookup-build-group-choice"] [data-value="build"]').click() },
+  { name: "Champion Intel, Compare's builds in Arena", path: "/lookup?champion=Garen&champion2=Jinx&build=arena&section=builds", at: EIGHT_AND_FLOOR, workspace: true },
   { name: "Champion Intel, Matchup with the longest notes", path: "/lookup?champion=Ahri&champion2=Zed&lane=MID", cookies: { "uniiverse-test-longest-notes": "1" }, at: EIGHT_AND_FLOOR, workspace: true },
   {
     name: "Champion Intel, the window of every champion",

@@ -395,21 +395,23 @@ test("Champion Intel on an iPhone: the search is 16px and a tap on a match choos
   await expect(second).toHaveCount(0);
 });
 
-test("Champion Intel's builds on an iPhone: the queue choice is the phone's own picker, a choice applies with no page load, and the offer of another queue is a 44px target", async ({ page }) => {
+test("Champion Intel's builds on an iPhone: the category and role choices are 44px targets, a choice applies with no page load, and nothing is wider than the phone", async ({ page }) => {
   await page.goto("/lookup?champion=Thresh");
   const view = page.locator('[data-testid="lookup-panel"][data-panel="1"] [data-testid="lookup-builds-view"]');
-  await expect(view).toHaveAttribute("data-queue", "solo");
-  const queue = view.getByTestId("lookup-build-queue");
-  await expect(queue).toHaveAttribute("data-ready", "true");
-  expect(await queue.evaluate((e) => e.tagName)).toBe("SELECT");
-  await queue.selectOption("flex");
-  await expect(view).toHaveAttribute("data-queue", "flex");
-  await expect(page).toHaveURL(/[?&]champion=Thresh&queue=flex$/);
-  const offer = view.getByTestId("lookup-build-other-queue");
-  expect((await offer.boundingBox())!.height).toBeGreaterThanOrEqual(44);
-  await offer.tap();
-  await expect(view).toHaveAttribute("data-queue", "solo");
-  await expect(page).toHaveURL(/[?&]champion=Thresh$/);
+  await expect(view).toHaveAttribute("data-category", "rift");
+  await expect(page.getByTestId("lookup-view")).toHaveAttribute("data-ready", "true");
+  const arena = view.locator('[data-testid="lookup-build-category"] [data-value="arena"]');
+  const bottom = view.locator('[data-testid="lookup-build-role"] [data-value="ADC"]');
+  for (const target of [arena, bottom]) expect((await target.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  await bottom.tap();
+  await expect(view).toHaveAttribute("data-role", "ADC");
+  await expect(page).toHaveURL(/[?&]champion=Thresh&role=ADC$/);
+  await arena.tap();
+  await expect(view).toHaveAttribute("data-category", "arena");
+  // The line's words, then its ⓘ (the tip's text is the button's description, not part of the line).
+  await expect(view.getByTestId("lookup-build-state").locator(":scope > span").first()).toHaveText("Arena builds are not collected yet");
+  await expect(view.getByTestId("lookup-build-state-tip")).toHaveAccessibleDescription("No games of Thresh have been counted in the global sample on patch 26.22 or the one before.");
+  await expect(page).toHaveURL(/[?&]champion=Thresh&role=ADC&build=arena$/);
   await fitsWidth(page, "Champion Intel's builds");
 });
 

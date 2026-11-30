@@ -12,8 +12,10 @@ const MATCHUP_INTEL_PATH = "/resources/matchups";
  * server layout handles the open mode.
  */
 // The public pages (/public, /api/public) are open to everyone (no switch): server/public decides,
-// field by field, what they serve; branding images are shown on the sign-in page.
-const PUBLIC_PATHS = ["/login", "/setup", "/recover", "/privacy", "/invite", "/api/health", "/api/jobs", "/api/auth", "/api/branding", "/public", "/api/public"];
+// field by field, what they serve; branding images are shown on the sign-in page. /api/jobs and
+// /api/global-builds (the global builds' collector on GitHub's runner, which has no session) check
+// their own `Authorization: Bearer $CRON_SECRET` and refuse every request without it.
+const PUBLIC_PATHS = ["/login", "/setup", "/recover", "/privacy", "/invite", "/api/health", "/api/jobs", "/api/global-builds", "/api/auth", "/api/branding", "/public", "/api/public"];
 
 function isPublic(pathname: string): boolean {
   // "/" decides on the server: the app for members, the public team page or sign-in for visitors.

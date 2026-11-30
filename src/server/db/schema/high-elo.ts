@@ -3,11 +3,10 @@ import { doublePrecision, integer, pgTable, primaryKey, text, timestamp } from "
 /*
   The high-elo statistics for Champion Intel's builds (docs/HIGH_ELO_EVIDENCE.md, "What is stored"):
   anonymous counts of what Master, Grandmaster and Challenger players chose in Ranked Solo/Duo games,
-  PREPARED AND SWITCHED OFF (server/champion-builds/high-elo/switch.ts): nothing writes here until
-  Riot's registration describes the collection and the owner switches it on. Counts only: no player,
-  game or Riot ID column exists, and tests/db/high-elo.test.ts refuses one in any `high_elo_*` table
-  and checks every value's form. Counts older than the previous patch are deleted by the sampler;
-  it refuses to write above HIGH_ELO_MAX_BYTES.
+  SUPERSEDED on 30 Nov 2026 by Champion Intel's global builds (docs/GLOBAL_BUILDS.md; migration 0073):
+  the sampler that would have written here is retired, so nothing writes here; the tables are kept
+  as they are (no destructive migration), and nothing reads them. Counts only: no player, game or
+  Riot ID column exists, and tests/db/global-builds.test.ts refuses one in any `high_elo*` table.
 */
 
 /**

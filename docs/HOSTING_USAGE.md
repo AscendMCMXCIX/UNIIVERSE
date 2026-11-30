@@ -7,6 +7,31 @@ UNIIVERSE runs on the free plans of Supabase (the Postgres database) and Vercel 
 
 This page records what caused that, what was changed, how it was measured, and how to check it again. The second pass, after egress reached 7.14 GB on 20 Oct, is the next section.
 
+## 30 Nov 2026: Champion Intel's global builds (built, switched off: they cost nothing yet)
+
+**What changed** (docs/GLOBAL_BUILDS.md): Champion Intel's builds and runes move from the team's own games to counts of a
+global sample of public matches, collected once a day on GitHub's runner (`.github/workflows/global-builds.yml`) and
+posted to the app (`POST /api/global-builds`). Switched off: the workflow's job is skipped without the repository's
+variable, the collector exits at once, the route writes nothing, so today the change costs nothing on any plan. The
+Master+ sampling's slice (`high-elo-sample`, switched off and never run) left the tick, so its budget below (27 Nov) no
+longer applies. The team's own build totals are retired too: their counting statement (26 Nov below), its six-hour
+cache and the Production check's `builds-audit` (27 Nov below) are gone, and with them their costs (under 1 MB of egress
+and a few seconds of database time a day for the statement, about 1.5 MB and 10 CPU-s a day at most for the audit).
+
+| | Once switched on (estimates; the first runs measure them) |
+|---|---|
+| GitHub Actions | about 100 minutes a run, once a day (the job's timeout 120): free for this public repository. About a minute more for the checkout and install |
+| Riot key | at most 60% of americas' and europe's regional limits, 50% of asia's, 25% of sea's (the members' match traffic), and half of each platform host's for the ladders (a quarter of oc1's, the members' rank traffic): the runner's own limiter, apart from Vercel's, so the shares leave the rest of every window to the app |
+| Vercel Active CPU | about 15 window requests, one state request a day, and once a patch 15 ladder-size requests and one names request: each a strict parse, the merge done inside Postgres (no stored row read into the function), well under a CPU-second, so a few CPU-seconds a day at most, against about 480 |
+| Vercel Provisioned Memory | the same requests at 2 GB × their wall time (a second or two each): about 0.01–0.02 GB-h a day, against about 12 |
+| Supabase storage | about 10–35 MB for two patches (one packed row per patch, category, champion and role, at most 40 values per kind and a window's 10 heaviest besides: a full Rift row about 12 KB stored), capped at 60 MB of live data (the rows' own sizes, so the retention's deletions make room again; the files' size, dead row versions included, is shown beside it); the route refuses to write at the cap; older patches deleted before every write and daily |
+| Supabase egress | the ingestion: a few KB a window (its answers and the totals' rows; the merge runs inside Postgres and reads nothing back; `tests/db/global-builds-ingest.test.ts` holds a window over a full patch under 20 KB, where the first design's read-back measured 3.65 MB, about 150–300 MB a day at 15 windows), so well under a MB a day; the state call a few KB. The page's read without the cache: every row's counts (a few hundred bytes each) and the packed kinds of only the rows it shows, about 20–25 KB each at full rows, so about 25–125 KB a champion, cached an hour: about 2–6 MB a day at 50 champions opened |
+| Vercel request body | at most 4 MB a window (under Vercel's 4.5 MB): a window's kinds keep up to 200 values each, fewer if a large one would not fit |
+
+- **What to watch after switching on:** the first run's log (counts per platform window, the ladder sizes measured, the
+  requests per host), Admin → Data & Integrations' Global builds card (games per category and patch, storage against
+  the cap), and `db-usage` for the five `global_build*` tables after a week.
+
 ## 27 Nov 2026: the multikill comparison's own table (migration 0070) and the fairness check
 
 **What changed** (docs/PERFORMANCE.md, "The multikill comparison: the players' counters in their
@@ -50,7 +75,10 @@ player, kept by the database from the records.
   still above the 300 ms expected, to be read again on 30 Nov). The fairness check took 1.6 s with a
   317 KB answer.
 
-## 27 Nov 2026: Champion Intel's builds by queue, the builds audit, and the Master+ sampling (switched off)
+## 27 Nov 2026: Champion Intel's builds by queue, the builds audit, and the Master+ sampling (switched off; all three retired 30 Nov 2026)
+
+Retired on 30 Nov 2026 (above): the builds statement, the builds audit and the Master+ sampling no longer exist, so none
+of the costs below applies any more. Kept as history.
 
 - **The builds statement counts every queue at once** (D5): each row carries its queue and the most
   games one player had with its value (worked out inside the database). Its answer grows by about
@@ -65,7 +93,7 @@ player, kept by the database from the records.
   and none within six hours of the last. About a second of function time and, cold, under 0.2 MB of
   egress a run; with about 7 runs a day (6 deploys and the daily run) at most about 1.5 MB a day and
   10 CPU-s. The populated builds facts add one page load and one Swap (a server render) a run.
-- **The Master+ sampling** (`high-elo-sample`): **switched off; it costs nothing** (no request, no
+- **The Master+ sampling** (`high-elo-sample`; retired on 30 Nov 2026, superseded by the global builds above): **switched off; it costs nothing** (no request, no
   write, no interval). Its budgets once on are in docs/HIGH_ELO_EVIDENCE.md, "Budgets": at most
   12–36 CPU-s and 0.8 GB-h of memory a day hourly (half in the 120-minute pilot), about 25 MB of
   storage for two patches capped at 40 MB, and at most about 10 MB a day of egress for the page's
@@ -97,7 +125,11 @@ for at most a few hundred games take a few ms; the band is a server component. T
 adds one page load and one request a run (about one CPU-second). If it ever weighs: a `db-usage` run
 names the statement `with match_details <hash>`, its sample opening "WITH lane_rec AS MATERIALIZED".
 
-## 26 Nov 2026: Champion Intel's builds and runes (one counting statement per champion, cached six hours)
+## 26 Nov 2026: Champion Intel's builds and runes (one counting statement per champion, cached six hours; retired 30 Nov 2026)
+
+Retired on 30 Nov 2026 with the team's own build totals (above): `src/server/champion-builds/query.ts`, its tests and its
+cache are gone, and the statement costs nothing any more. The index of migration 0069 stays, used by Matchup Intel's lane
+figures (docs/PERFORMANCE.md). Kept as history.
 
 **What it reads.** Champion Intel's builds (docs/CHAMPION_INTEL.md, "Builds and runes") count what
 players chose on a champion in the team's stored draft games: one statement per champion and patch
@@ -737,4 +769,4 @@ Read-only `data-audit` and `db-usage` runs on 2 Nov 2026 (after the deploy of 8b
 
 ## 27 Nov 2026 (Release 19): the Production check's audits
 
-The Production check now calls two protected check jobs before it opens the pages (docs/LIVE_VALIDATION.md, "What it checks"): `leaderboard-audit` (one statement of under 1 KB, one Leaderboards data load, which its games cache answers while the stored history is unchanged and otherwise reads about 0.3 MB, then about 20 views at shifted times in memory: about 1 to 2 CPU-seconds) and the builds lane's `builds-audit`. On a deploy day of up to 6 deploys and the daily run, that is at most about 15 to 25 CPU-seconds and 3 MB a day at worst, against about 480 CPU-seconds and 120 MB. A run's other new facts read pages it already loads, plus four GET requests on the desktop (a teammate's Riot Accounts, My Profile twice, and the jobs endpoint refused at once). Watch the first deploy day's reading in `db-usage` and the Vercel Usage readings (docs/OWNER_ACTIONS.md, item 6).
+The Production check now calls two protected check jobs before it opens the pages (docs/LIVE_VALIDATION.md, "What it checks"): `leaderboard-audit` (one statement of under 1 KB, one Leaderboards data load, which its games cache answers while the stored history is unchanged and otherwise reads about 0.3 MB, then about 20 views at shifted times in memory: about 1 to 2 CPU-seconds) and the builds lane's `builds-audit` (retired 30 Nov 2026 with the team's build totals: the Production check no longer calls it). On a deploy day of up to 6 deploys and the daily run, that is at most about 15 to 25 CPU-seconds and 3 MB a day at worst, against about 480 CPU-seconds and 120 MB. A run's other new facts read pages it already loads, plus four GET requests on the desktop (a teammate's Riot Accounts, My Profile twice, and the jobs endpoint refused at once). Watch the first deploy day's reading in `db-usage` and the Vercel Usage readings (docs/OWNER_ACTIONS.md, item 6).
