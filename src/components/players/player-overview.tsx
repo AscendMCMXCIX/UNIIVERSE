@@ -306,9 +306,10 @@ function PerformanceCard({ data, basePath }: { data: PlayerOverviewData; basePat
 const GRID_2X2 = "min-[90rem]:@min-[68rem]/ov:grid-cols-[minmax(0,1fr)_clamp(20rem,40%,30rem)]";
 /*
   The one-screen workspace (docs/RESPONSIVE.md, "Profile Overview"; the owner's requirement of 28 Nov 2026, every desktop
-  page one screen): from a 1280px window the 2×2 with every side card, its grid the window's remaining height. The season's
-  card at the top left, the pools under it filling the rest of the column to the window's foot (their pages: profile-editor.tsx),
-  the rail of Ranked progress over Recent form (or Recent form alone) beside them, its own height. Without a side card, one
+  page one screen): from a 1280px window the 2×2 with every side card, its grid the window's remaining height (an invisible
+  frame). The season's card at the top left, the pools under it as tall as what they hold (their pages: profile-editor.tsx,
+  as many rows as fit above the window's foot; fit, don't fill: 30 Nov 2026, the page's background under a short pool), the
+  rail of Ranked progress over Recent form (or Recent form alone) beside them, its own height. Without a side card, one
   column: the season, then the pools. Outside the workspace: the arrangements above, as ever.
 */
 const WS_GRID = "ws:min-h-0 ws:flex-1 ws:grid-rows-[auto_minmax(0,1fr)] ws:gap-3.5 ws-short:gap-3";
@@ -317,7 +318,7 @@ const WS_GRID = "ws:min-h-0 ws:flex-1 ws:grid-rows-[auto_minmax(0,1fr)] ws:gap-3
 const WS_GRID_SIDE = "ws:grid-cols-[minmax(0,1fr)_clamp(20rem,40%,30rem)]! ws-short:grid-cols-[minmax(0,1fr)_clamp(20rem,40%,26rem)]!";
 const WS_PERF = "ws:col-start-1 ws:row-start-1 ws:self-start";
 const WS_RAIL = "ws:col-start-2 ws:row-span-2 ws:row-start-1 ws:flex ws:min-w-0 ws:flex-col ws:gap-3.5 ws:self-start ws-short:gap-3";
-const WS_POOLS = "ws:col-span-1! ws:col-start-1 ws:row-start-2 ws:flex ws:min-h-0 ws:flex-col ws:self-stretch";
+const WS_POOLS = "ws:col-span-1! ws:col-start-1 ws:row-start-2 ws:self-start";
 function OverviewDashboard({ perf, form, ranked, pools }: { perf: React.ReactNode; form?: React.ReactNode; ranked?: React.ReactNode; pools?: React.ReactNode }) {
   // The card beside the season's (Ranked progress, else Recent form), and the one across the width under them (Recent form, with Ranked progress beside the card).
   const side = !!(ranked ?? form);

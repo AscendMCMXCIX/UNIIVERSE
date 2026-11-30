@@ -1192,7 +1192,7 @@ export function AllChampions({ data, basePath, championsById, playerId, isOwn, i
           stylesheet, and the workspace's must win wherever it applies. */}
       {/* Once hydrated the grid is split wherever the page opened the pane (useRoomForPane decided it); the bounds' queries draw the first paint only. */}
       <div className={cn(split ? (hydrated ? SPLIT_OPEN : SPLIT_FIRST_PAINT) : "ws:flex ws:flex-1 ws:flex-col")} data-testid="all-champions-layout" data-split={split || undefined}>
-      <div ref={cardRef} className={cn("group/list relative min-w-0 rounded-card border border-border bg-surface panel-depth", split ? "@container ws:flex ws:flex-col" : "ws:flex ws:flex-1 ws:flex-col")} data-split={split || undefined} data-testid="all-champions-table" data-ws-region={range ? "list" : undefined} data-per={perPage ?? undefined} data-page={range ? page : undefined} data-pages={range ? pages : undefined} data-total={range ? rows.length : undefined}>
+      <div ref={cardRef} className={cn("group/list relative min-w-0 rounded-card border border-border bg-surface panel-depth", split ? "@container ws:flex ws:flex-col" : "ws:flex ws:flex-1 ws:flex-col")} data-split={split || undefined} data-testid="all-champions-table" data-ws-fill={workspace ? "panes" : undefined} data-ws-region={range ? "list" : undefined} data-per={perPage ?? undefined} data-page={range ? page : undefined} data-pages={range ? pages : undefined} data-total={range ? rows.length : undefined}>
         {data.topChampions.length ? (
           // Below 76rem the toolbar has the rows' padding, so the search lines up with the champions.
           // From a 20.5rem card (a 360px phone) the search and Sort by share one row; on a narrower
@@ -1311,7 +1311,7 @@ export function AllChampions({ data, basePath, championsById, playerId, isOwn, i
         {workspace && rows.length ? (
           // The workspace's footer, at the card's foot: the multikill legend (the wide list, where its marks are drawn), then
           // the range and the pager. Before the page measures, the total only.
-          <div ref={listFootRef} className="mt-auto hidden min-h-11 items-center gap-3 border-t border-border/70 px-3 ws:flex @min-[76rem]:px-4" data-ws-foot="" data-testid="all-champions-foot">
+          <div ref={listFootRef} className="mt-auto hidden min-h-11 items-center gap-3 border-t border-border/70 px-3 ws:flex @min-[76rem]:px-4" data-ws-foot="" data-ws-pinned="" data-testid="all-champions-foot">
             {range && !split && (multikillsIncomplete || killsIncomplete) ? <MultikillLegend multikills={multikillsIncomplete} kills={killsIncomplete} className="min-w-0 flex-[0_1_auto]" /> : null}
             <Pager
               layout="inline"
@@ -1349,12 +1349,12 @@ export function AllChampions({ data, basePath, championsById, playerId, isOwn, i
         <div ref={paneColumnRef} className={cn(hydrated ? PANE_COLUMN_OPEN : PANE_COLUMN_SHOWN, "min-w-0 self-stretch [overflow-anchor:none] ws:flex-col")} data-testid="champion-preview-column">
           <div ref={paneSpacerRef} aria-hidden data-pane-spacer />
           {/* The workspace: in the frame, not pinned, its overflow visible (a flex item that clips gets no least height and would cut silently). */}
-          <aside ref={paneRef} className="sticky top-[calc(var(--bar-top)+var(--tabs-top)+0.75rem)] min-w-0 overflow-clip rounded-card border border-border bg-surface panel-depth ws:static ws:flex ws:flex-1 ws:flex-col ws:overflow-visible" aria-labelledby="champion-preview-title" data-preview-pane data-testid="champion-preview">
+          <aside ref={paneRef} className="sticky top-[calc(var(--bar-top)+var(--tabs-top)+0.75rem)] min-w-0 overflow-clip rounded-card border border-border bg-surface panel-depth ws:static ws:flex ws:flex-1 ws:flex-col ws:overflow-visible" aria-labelledby="champion-preview-title" data-preview-pane data-ws-fill="panes" data-testid="champion-preview">
             <span className="sr-only" aria-live="polite" data-testid="champion-preview-announce">
               {announce(selected, selRole)}
             </span>
             {/* Another champion cross-fades in (120ms; at once with reduced motion). */}
-            <div key={selected.championId} className="px-5 pb-5 motion-safe:swap-in ws:flex ws:flex-1 ws:flex-col ws:pb-0">
+            <div key={selected.championId} className="px-5 pb-5 motion-safe:swap-in ws:flex ws:flex-auto ws:flex-col ws:pb-0">
               <PreviewContent
                 {...contentProps(selected, selRole)}
                 chrome="pane"

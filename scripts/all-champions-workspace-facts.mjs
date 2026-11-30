@@ -13,7 +13,11 @@
   request; the previews open through the page's two light server actions, as a member's click does.
 */
 
-/** The least room between a list's last row and its footer (docs/STANDARDS.md, "A layout held to a measure keeps a margin"). */
+/**
+ * The least room a paged card keeps to spare (docs/STANDARDS.md, "A layout held to a measure keeps a margin"): its foot above the
+ * window's limit, or, with its footer pinned to its foot (data-ws-pinned: All Champions' panes, the owner's one-window design of
+ * 27 Nov 2026, the list and the pane side by side with their footers on one baseline), its last row above that footer.
+ */
 export const WORKSPACE_MARGIN = 12;
 
 /** The workspace as drawn (self-contained, for evaluate): the window, the cards, their margins, the scrollers and each paged list. */
@@ -29,7 +33,9 @@ export function readWorkspace() {
     const foot = [...card.querySelectorAll("[data-ws-foot]")].find(shown);
     const rows = [...card.querySelectorAll(ROWS)].filter(shown);
     const last = rows.length ? Math.max(...rows.map((r) => r.getBoundingClientRect().bottom)) : null;
-    return { card: card.matches("aside") ? "preview" : "list", bottom: Math.round(card.getBoundingClientRect().bottom * 10) / 10, margin: foot && last !== null ? Math.round(foot.getBoundingClientRect().top - last) : null };
+    // Pinned to the card's foot (the panes' baseline): the rows above that footer; else the card's own foot above the window's limit.
+    const margin = !foot || last === null ? null : foot.hasAttribute("data-ws-pinned") ? Math.round(foot.getBoundingClientRect().top - last) : Math.round(innerHeight - pad - card.getBoundingClientRect().bottom);
+    return { card: card.matches("aside") ? "preview" : "list", bottom: Math.round(card.getBoundingClientRect().bottom * 10) / 10, margin };
   });
   const scrolls = (el) => {
     const s = getComputedStyle(el);
@@ -110,7 +116,7 @@ export function workspaceVerdicts({ size, read, list, opponents, games, steps })
   fact("All Champions is one workspace: the page does not scroll, its cards end above the page's padding, nothing in main scrolls", read.height <= read.window && read.cards.every((c) => c.bottom <= limit) && read.scrollers === 0, { window: read.window, height: read.height, bottoms: read.cards.map((c) => c.bottom), limit: Math.round(limit), scrollers: read.scrollers, short: !!read.short });
   const margins = read.cards.map((c) => c.margin).filter((m) => typeof m === "number");
   const least = margins.length ? Math.min(...margins) : null;
-  if (least !== null) out.push({ name: `${size}: room to spare: each list ends at least ${WORKSPACE_MARGIN}px above its footer`, status: least >= WORKSPACE_MARGIN ? "PASS" : least >= 0 ? "WARN" : "FAIL", detail: { margins, min: WORKSPACE_MARGIN } });
+  if (least !== null) out.push({ name: `${size}: room to spare: each list ends at least ${WORKSPACE_MARGIN}px above its footer (pinned to the panes' foot) or its card above the window's limit`, status: least >= WORKSPACE_MARGIN ? "PASS" : least >= 0 ? "WARN" : "FAIL", detail: { margins, min: WORKSPACE_MARGIN } });
   if (list) {
     const pages = Math.max(1, Math.ceil(list.total / Math.max(1, list.per)));
     fact("every champion is reachable through the list's pages", list.distinct === list.total && list.repeats === 0 && list.distinct === read.scope && list.pages === pages, { distinct: list.distinct, total: list.total, scope: read.scope, repeats: list.repeats, pages: list.pages, expected: pages });

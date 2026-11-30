@@ -1,9 +1,10 @@
+import { chromium } from "@playwright/test";
 import { devices, expect, test, type Browser, type Locator, type Page } from "./test";
 import { rosterRowLines } from "../scripts/roster-lines.mjs";
-import { choosePassword, createMember, onRoster, rosterNames } from "./member-account";
+import { choosePassword, createMember, memberContext, onRoster, rosterNames } from "./member-account";
 import { closeFilterSheet, openFilterBar } from "./filters";
 import { playerEntry } from "./players";
-import { settled } from "./workspace";
+import { expectEveryRecord, fits, measureWorkspace, region, settled, walkBack, walkPages } from "./workspace";
 
 /*
   THE PLAYERS ROSTER: ONE PANEL OF ROWS, EVERY ROW WHOLE. Each player is one row of one panel at
@@ -340,6 +341,251 @@ async function saveTagline(browser: Browser, baseURL: string, player: string, ta
   await expect(page.getByTestId("profile-header").getByTestId("card-tagline")).toHaveCount(tagline ? 1 : 0);
   await context.close();
 }
+
+test("Players: a shorter last page keeps its rows at their height; the list's hold (useHeldPage) never stretches a grid's rows (CI's 128px rows on c63fe023)", async ({ browser, page: admin, baseURL }, info) => {
+  test.skip(info.project.name !== "desktop", "the paged roster of the one-screen workspace");
+  // Accounts added until the roster takes more than one page at the workspace's floor, its last page shorter, so the list is held
+  // (on CI's shared server the accounts earlier specs made already page it).
+  const ctx = await browser.newContext({ viewport: { width: 1366, height: 657 } });
+  await ctx.addCookies([{ name: "uniiverse_sidebar", value: "expanded", url: baseURL! }, { name: "uniiverse_view", value: "player", url: baseURL! }]);
+  const page = await ctx.newPage();
+  const next = page.getByTestId("players-next");
+  const list = page.locator("[data-ws-region=players] ol");
+  const open = async () => {
+    await page.goto("/players");
+    await expect(page.locator("main [data-testid=player-card-item]").first()).toBeVisible();
+    await settled(page);
+  };
+  await open();
+  for (let n = 0; n < 12 && !((await next.count()) && (await next.isVisible())); n++) {
+    await createMember(admin, `Held${info.retry}${n}`);
+    await open();
+  }
+  const pages = await measurePages(page);
+  expect(pages.length, "the roster is paged here").toBeGreaterThan(1);
+  for (const [n, p] of pages.entries()) {
+    for (const r of p.rows) {
+      const side = p.rows.filter((o) => Math.abs(o.top - r.top) <= 1);
+      if (side.every((o) => o.lines <= 2)) expect(Math.abs(r.height - 4 * p.rem), `page ${n + 1}, ${r.player}: a row of two lines is 4rem tall`).toBeLessThanOrEqual(1);
+    }
+  }
+  // The last page (measurePages ends on it): where it is held to a full page's height, the hold is room under its rows, not taller rows.
+  const { held, rowsBottom, listTop } = await list.evaluate((ol) => ({
+    held: Number((ol as HTMLElement).dataset.wsHeld ?? 0),
+    listTop: ol.getBoundingClientRect().top,
+    rowsBottom: Math.max(...[...ol.children].map((c) => c.getBoundingClientRect().bottom)),
+  }));
+  if (held) expect(rowsBottom - listTop, "the last page's rows end above the held height").toBeLessThan(held - 1);
+  await ctx.close();
+});
+
+/**
+ * A member whose roster row is about four lines (CI's taller rows): a long name in wide capitals, which wraps beside the row's
+ * links and its Riot note (its words whole: the names are never cut), and a tagline on a line of its own under it.
+ */
+async function makeTallMember(browser: Browser, admin: Page, who: { base: string; display: string; tagline: string }) {
+  const { context, page } = await memberContext(browser, admin, { width: 1440, height: 900 }, { base: who.base, display: who.display });
+  await page.goto("/settings?section=links");
+  const links = page.getByTestId("social-links-form");
+  // Settings is drawn on the server: type the first link until the hydrated form has taken it.
+  await expect(async () => {
+    await links.getByLabel("YouTube", { exact: true }).fill(`youtube.com/@${who.base}Plays`);
+    await expect(page.getByTestId("social-links-save")).toBeEnabled({ timeout: 2_000 });
+  }).toPass({ timeout: 30_000 });
+  await links.getByLabel("Twitch", { exact: true }).fill(`${who.base.toLowerCase()}_live`);
+  await links.getByLabel("Discord", { exact: true }).fill(`${who.base.toLowerCase()}.oce`);
+  for (const kind of ["youtube", "twitch", "discord"]) await links.getByTestId(`social-public-${kind}`).click();
+  await page.getByTestId("social-links-save").click();
+  await expect(page.getByText("Social links saved.")).toBeVisible();
+  await page.goto("/overview");
+  const studio = page.getByTestId("card-studio");
+  // The button works once the page has hydrated.
+  await expect(async () => {
+    await page.getByTestId("customise-card").first().click();
+    await expect(studio).toBeVisible({ timeout: 1_000 });
+  }).toPass({ timeout: 15_000 });
+  await page.getByTestId("studio-tab-identity").click();
+  await page.getByTestId("tagline-input").fill(who.tagline);
+  await page.getByRole("radiogroup", { name: "Name style" }).locator("[data-value=wide]").click();
+  await page.getByTestId("save-card-style").click();
+  await expect(studio).toBeHidden();
+  await context.close();
+}
+
+/** The roster's page as drawn: each row's key (its player) and box, the panel's inner bottom and the window's height (px). */
+const rosterPage = (page: Page) =>
+  page.getByTestId("players-directory").evaluate((panel) => {
+    const box = panel.getBoundingClientRect();
+    const rows = [...panel.querySelectorAll<HTMLElement>("[data-testid=player-card-item]")].filter((r) => r.getBoundingClientRect().height > 0);
+    return {
+      rem: parseFloat(getComputedStyle(document.documentElement).fontSize),
+      panelBottom: box.bottom - parseFloat(getComputedStyle(panel).borderBottomWidth),
+      window: innerHeight,
+      rows: rows.map((r) => ({ key: r.dataset.rowKey ?? "", name: r.dataset.playerName ?? "", height: r.getBoundingClientRect().height, bottom: r.getBoundingClientRect().bottom })),
+    };
+  });
+
+/** Members whose rows are about four lines, last A to Z ("Z…"): two lines of the grid's two columns. */
+const TALL = [
+  { display: "Zephyrine of the Northern Skies", tagline: "Fortune favours the bold and the warded" },
+  { display: "Zoltan the Unbroken Stormcaller", tagline: "Calm in the chaos, loud in the lane" },
+  { display: "Zarathustra of the Silent Peaks", tagline: "Patience wins the long game every time" },
+  { display: "Zenobia Queen of the Desert Sun", tagline: "Every lane a kingdom, every ward a wall" },
+];
+
+test("Players: rows of several heights (a tagline, a long name) page by their own heights at 1440 × 900, every page turning, fitting the window and holding its own rows, forward and back (CI run 46375908723)", async ({ browser, page: admin, baseURL }, info) => {
+  test.skip(info.project.name !== "desktop", "the paged roster of the one-screen workspace");
+  test.setTimeout(900_000);
+  // CI's shared server (run 46375908723, home-layout.spec.ts's rosterNames): the first page's rows were all two lines (4rem) and
+  // measured 18 a page (nine lines of two); Next drew the second page, whose taller rows (a tagline under a long name) ran past
+  // the window, and the list, measured again on that page (as uniform rows at its tallest), cut its pages again and came back
+  // to the first: Next did nothing. The roster pages once over the whole list by its lines' own heights (usePagedRows' mode
+  // "cumulative", a grid's line counted once), so every page fits and the pages hold still as the list is walked.
+  // The taller members first (last A to Z), then members of two lines (created by an administrator: no tagline, a short name)
+  // until the first page is all rows of two lines and the second is full, the taller rows on it or later (on CI's server the
+  // accounts earlier specs made may page the roster already). On a fresh server the first page is then all rows of two lines
+  // (demo players and "Fit…": CI's shape in run 46375908723, where the uniform count failed). The loop asks no more than the
+  // second page full (review F2): a taller row an earlier spec in the same shard left on the first page (its specs share one
+  // server), sorting before "Fit…", never leaves it however many members are made, and members named to sort first would push
+  // the demo players later specs look for off the first page. The walk is checked the same either way.
+  for (const [i, t] of TALL.entries()) await makeTallMember(browser, admin, { ...t, base: `Tall${info.retry}${i}` });
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  await ctx.addCookies([{ name: "uniiverse_sidebar", value: "expanded", url: baseURL! }, { name: "uniiverse_view", value: "player", url: baseURL! }]);
+  const page = await ctx.newPage();
+  const open = async () => {
+    await page.goto("/players");
+    await expect(page.locator("main [data-testid=player-card-item]").first()).toBeVisible();
+    await settled(page);
+  };
+  let made = 0;
+  let ready = false;
+  for (let n = 0; n < 40 && !ready; n++) {
+    await open();
+    const first = await rosterPage(page);
+    const r = (await region(page, "players"))!;
+    // The second page is full once there are twice as many rows as the first holds.
+    const lack = r.pages > 1 ? 2 * first.rows.length - r.total : 1;
+    ready = lack <= 0;
+    if (ready) info.annotations.push({ type: "first page", description: first.rows.every((row) => row.height <= 4 * first.rem + 1) ? "all rows of two lines (CI's shape)" : "holds a taller row an earlier spec left" });
+    for (let k = 0; k < Math.min(Math.max(lack, 0), 8); k++) await createMember(admin, `Fit${info.retry}${made++}`);
+  }
+  expect(ready, "the roster pages and its second page is full").toBe(true);
+  const at = "1440x900 expanded: Players";
+  const drawn: Array<Array<{ name: string; height: number }>> = [];
+  let rem = 16;
+  const read = async () => {
+    const r = (await region(page, "players"))!;
+    const where = `${at}, page ${r.page} of ${r.pages}`;
+    await fits(page, where, { workspace: true, pager: "players-pager" });
+    const p = await rosterPage(page);
+    rem = p.rem;
+    for (const row of p.rows) {
+      expect(row.bottom, `${where}: a row ends inside the panel (none cut)`).toBeLessThanOrEqual(p.panelBottom + 1);
+      expect(row.bottom, `${where}: a row ends inside the window`).toBeLessThanOrEqual(p.window);
+    }
+    // The list measured again on this page (a resize, a band, a late font) keeps its pages: they never depend on the page drawn.
+    await page.evaluate(() => window.dispatchEvent(new Event("resize")));
+    await settled(page);
+    expect(await region(page, "players"), `${where}: the same pages once measured again on it`).toEqual(r);
+    drawn[r.page - 1] = p.rows.map((row) => ({ name: row.name, height: Math.round(row.height) }));
+    return p.rows.map((row) => row.key);
+  };
+  // Every page turns, forward from the first: each one fits and draws its own rows, every player once across them.
+  const forward = await walkPages(page, "players", "players-next", read);
+  expectEveryRecord(forward, forward.meta[0]!.total, at);
+  const later = drawn.slice(1).flat();
+  expect(later.some((r) => r.height > 4 * rem + 1), `${at}: a later page holds a row taller than two lines (rows ${drawn.map((p) => p.map((r) => r.height).join("/")).join(" | ")})`).toBe(true);
+  for (const t of TALL) expect(later.some((r) => r.name === t.display), `${at}: a taller member on a later page`).toBe(true);
+  // And back: Previous comes back through the same pages, never cut again as the list is walked.
+  const back = await walkBack(page, "players", "players-prev", read);
+  expect([...back.pages].reverse(), `${at}: Previous shows the pages Next showed`).toEqual(forward.pages);
+  for (const m of [...forward.meta, ...back.meta]) expect(m.starts ?? m.per, `${at}: the pages as the walk began`).toEqual(forward.meta[0]!.starts ?? forward.meta[0]!.per);
+  await ctx.close();
+});
+
+test("Players with classic scrollbars: a roster a few px over 84rem is measured three across, as it is drawn, so it pages as it does without them and every page fits without a hole", async ({ browser: hidden, page: admin, baseURL }, info) => {
+  test.skip(info.project.name !== "desktop", "the paged roster of the one-screen workspace");
+  test.setTimeout(600_000);
+  // The measuring render draws every row at once, and with a roster of several pages the document runs past the window for
+  // that render. With scrollbars that take room (Chrome or Edge on Windows, a Mac set to always show them; Playwright's
+  // Chromium hides them unless told not to), the root's scrollbar took 10px off the roster for that read: a roster just over
+  // 84rem was read two across while it is drawn three across, so its pages were cut for lines of two (pages of 12 rows drawn
+  // as four lines of three) and the hold, the tallest page as measured, left two empty lines under every page. The page drawn
+  // has no scrollbar (the workspace never scrolls), so the measuring read gives the root none either.
+  const classic = await chromium.launch({ ...(process.env.PW_CHROMIUM_PATH ? { executablePath: process.env.PW_CHROMIUM_PATH } : {}), ignoreDefaultArgs: ["--hide-scrollbars"] });
+  try {
+    const height = 720;
+    let width = 1490;
+    const at = () => `${width}x${height} collapsed: Players`;
+    const openIn = async (b: Browser) => {
+      const ctx = await b.newContext({ viewport: { width, height } });
+      await ctx.addCookies([{ name: "uniiverse_sidebar", value: "collapsed", url: baseURL! }, { name: "uniiverse_view", value: "player", url: baseURL! }]);
+      const page = await ctx.newPage();
+      await page.goto("/players");
+      await expect(page.locator("main [data-testid=player-card-item]").first()).toBeVisible();
+      await settled(page);
+      return { ctx, page };
+    };
+    const panelWidth = (page: Page) => page.getByTestId("players-directory").evaluate((el) => el.getBoundingClientRect().width);
+    // The roster's width a few px over 84rem (1344px at 16px), less than a classic scrollbar's width over it: the window widened
+    // or narrowed by what the roster lacks or has over (it follows the window one for one at these widths).
+    for (let n = 0; n < 4; n++) {
+      const { ctx, page } = await openIn(hidden);
+      const off = 84 * 16 + 4 - (await panelWidth(page));
+      await ctx.close();
+      if (Math.abs(off) < 1) break;
+      width = Math.round(width + off);
+    }
+    // Members until the roster is three pages here, so that the whole list drawn at once runs well past the window (on CI's
+    // server earlier specs' accounts may page it already).
+    for (let n = 0; n < 12; n++) {
+      const { ctx, page } = await openIn(hidden);
+      const r = (await region(page, "players"))!;
+      await ctx.close();
+      if (r.pages >= 3) break;
+      // Named to sort after "Demo …", so the demo players later specs look for keep to the first page.
+      for (let k = 0; k < 4; k++) await createMember(admin, `Wide${info.retry}${n}${k}`);
+    }
+    const ref = await openIn(hidden);
+    const expected = (await region(ref.page, "players"))!;
+    await ref.ctx.close();
+    expect(expected.pages, `${at()}: the roster is three pages or more`).toBeGreaterThanOrEqual(3);
+    const { ctx, page } = await openIn(classic);
+    const panel = await panelWidth(page);
+    expect(panel, `${at()}: the roster a few px over 84rem`).toBeGreaterThan(84 * 16);
+    expect(panel, `${at()}: the roster less than a scrollbar over 84rem`).toBeLessThan(84 * 16 + 8);
+    const columns = await page.getByTestId("players-directory").locator("ol").evaluate((el) => getComputedStyle(el).gridTemplateColumns.split(/\s+/).filter(Boolean).length);
+    expect(columns, `${at()}: drawn three across`).toBe(3);
+    // The same pages as without classic scrollbars: neither page drawn has one.
+    const first = (await region(page, "players"))!;
+    expect(first, `${at()}: with classic scrollbars the roster pages as it does without them`).toEqual(expected);
+    expect(first.starts!.filter((s) => s % columns !== 0), `${at()}: every page starts at a line's first row`).toEqual([]);
+    // Each page fits (fits()'s rules), but for a tagline's line clamp: three across, a tagline under a long name in wide capitals
+    // beside a Riot note and three links has the name's column alone and is cut to one line (its whole text in its title), the
+    // roster row's own layout, the same on main and outside this test's subject (a pre-existing finding, tracked with PR #359).
+    const read = async () => {
+      const r = (await region(page, "players"))!;
+      const where = `${at()}, classic scrollbars, page ${r.page} of ${r.pages}`;
+      await expect(page.getByTestId("players-pager"), `${where}: its pager is drawn`).toBeVisible();
+      const m = await measureWorkspace(page);
+      expect(m.workspace, `${where}: the workspace applied`).toBe(true);
+      expect(m.height, `${where}: the page is the window (no document scroll)`).toBeLessThanOrEqual(m.window);
+      for (const b of m.bottoms) expect(b, `${where}: a card ends above #content's bottom padding`).toBeLessThanOrEqual(m.limit + 0.5);
+      expect(m.holes, `${where}: no card or panel holds an empty band (fit, don't fill)`).toEqual([]);
+      expect(m.scrollers, `${where}: nothing in #content scrolls`).toEqual([]);
+      expect(m.clipped.filter((c) => !c.includes("[card-tagline]")), `${where}: nothing but a tagline's clamp is clipped by an overflow`).toEqual([]);
+      expect(m.outside, `${where}: everything inside its card`).toEqual([]);
+      const p = await rosterPage(page);
+      for (const row of p.rows) expect(row.bottom, `${where}: a row ends inside the panel (none cut)`).toBeLessThanOrEqual(p.panelBottom + 1);
+      return p.rows.map((row) => row.key);
+    };
+    const walk = await walkPages(page, "players", "players-next", read);
+    expectEveryRecord(walk, first.total, at());
+    await ctx.close();
+  } finally {
+    await classic.close();
+  }
+});
 
 test("Players on the Production check's phone: a row with a tagline is three lines, and a row of two lines at most 72px, as the live check counts them", async ({ browser, page, baseURL }, info) => {
   test.skip(info.project.name !== "phone", "the live check's phone, 390 × 844");

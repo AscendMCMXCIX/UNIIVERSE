@@ -18,10 +18,12 @@ import { LABELLED_CLOSE, WINDOW_CONTROL_TOUCH } from "./window-control";
  * on-screen keyboard (see useKeyboardFit) never leaves a field or the button out of reach; wider
  * screens get a compact centred window. `screen` is a whole screen of its own wherever it is used
  * (the phone's account menu): fixed to the screen's four edges, its header in place under the
- * status bar and only its body scrolling, when it must. `workspace` is All Champions' workspace
- * window (docs/RESPONSIVE.md, "All Champions' workspace"): the docked pane's narrow form, as tall as
- * the window it opens in less 1rem above and below and up to 56.25rem wide, whose content (the pane's,
- * in measured pages) fills it and never scrolls.
+ * status bar and only its body scrolling, when it must. `workspace` is a one-screen workspace's
+ * window (docs/RESPONSIVE.md, "Windows in the workspace": the game window, All Champions' pane window,
+ * the Matchup notes editor): as tall as its content, at most the window it opens in less 1rem above
+ * and below, centred, up to 56.25rem wide (or a game's 76rem), whose content (in measured pages where
+ * it would not fit) never scrolls. It only grows while it is open, so stepping through games never
+ * makes it jump (useGrowOnly).
  *
  * Every size is placed and sized by the screen it is fixed to (its containing block: insets, and
  * percentages of it), not by viewport units (vh, svh, dvh, lvh, vw) or by measuring the viewport
@@ -91,10 +93,69 @@ const SIZE: Record<ModalSize, string> = {
   // its own, nothing measured), under the status bar and the Dynamic Island (pt-safe), clear of the
   // notch sideways (the dialog's px-safe). Its content keeps a readable width (mobile-nav.tsx).
   screen: "inset-0 h-auto w-auto max-h-none rounded-none border-0 pt-safe",
-  // All Champions' workspace window (1280–1355px with the sidebar open, or a larger root): a fixed height, the box it is
-  // fixed to less 1rem above and below (m-auto centres it), never content-sized; its measured pages fill it.
-  workspace: "h-[calc(100%-2rem)] w-[min(56.25rem,calc(100%-2rem))] max-h-none rounded-card",
+  // A workspace window (the game window, All Champions' pane window, the Matchup notes editor): as tall as its content (fit,
+  // don't fill: 30 Nov 2026), at most the box it is fixed to less 1rem above and below (WORKSPACE_WINDOW_INSET_REM; m-auto
+  // centres it). Its measured pages are counted against that most height (fit-rows.tsx, cardEdge), never against its own box,
+  // and it only grows while it is open (useGrowOnly).
+  workspace: "h-fit max-h-[calc(100%-2rem)] w-[min(56.25rem,calc(100%-2rem))] rounded-card",
 };
+
+/**
+ * A workspace window only grows while it is open (decision of 30 Nov 2026, with its content-sized height: SIZE.workspace): it
+ * holds a min-height of the tallest it has been drawn (data-ws-held), so Previous and Next through games of other lengths never
+ * make it jump; it lets go when it closes and when the window it opens in is resized (the screen's room changed: it is sized
+ * to its content again). The measures inside it read it with that height let go (fit-rows.tsx, readNatural), so the hold never
+ * feeds back into what it holds. A loading placeholder is not content (an element marked data-ws-loading: the game window's
+ * skeleton, the champion picker's grid while the window opens): its height is never recorded, so a window that opens on a
+ * shorter result (a game that cannot be shown: its message) is as tall as that result, and a step to the next game keeps the
+ * last game's height while the next one loads. data-ws-held is the hold in px, which can be the window's own height: the
+ * hole check reads the window with the hold let go (scripts/one-screen-facts.mjs, readHoles).
+ */
+function useGrowOnly(ref: React.RefObject<HTMLDialogElement | null>, active: boolean) {
+  React.useLayoutEffect(() => {
+    const dialog = ref.current;
+    if (!dialog || !active) return;
+    let held = 0;
+    const release = () => {
+      held = 0;
+      dialog.style.minHeight = "";
+      delete dialog.dataset.wsHeld;
+    };
+    const grow = () => {
+      if (!dialog.open) return;
+      // A placeholder is not content: read again a frame or two on, until what it stands for is drawn (whose height may be the
+      // placeholder's own, which no resize would then report).
+      if (dialog.querySelector("[data-ws-loading]")) return later();
+      const h = dialog.getBoundingClientRect().height;
+      if (h <= held + 0.5) return;
+      held = h;
+      dialog.style.minHeight = `${h}px`;
+      dialog.dataset.wsHeld = String(Math.round(h));
+    };
+    // Read a frame later: a measure's own render (every row drawn for an instant, never painted: useRowBreaks) can reach the
+    // observer as a size the window never shows; held, it would keep the window at the screen's height.
+    let frame = 0;
+    const later = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        frame = requestAnimationFrame(grow);
+      });
+    };
+    const observer = typeof ResizeObserver === "function" ? new ResizeObserver(later) : null;
+    observer?.observe(dialog);
+    const resized = () => {
+      release();
+      later();
+    };
+    window.addEventListener("resize", resized);
+    return () => {
+      cancelAnimationFrame(frame);
+      observer?.disconnect();
+      window.removeEventListener("resize", resized);
+      release();
+    };
+  }, [ref, active]);
+}
 
 /**
  * The workspace window's widths (`workspaceWidth`): `pane`, All Champions' (the docked pane's narrow form,
@@ -470,6 +531,7 @@ export function DetailModal({
   headless = false,
   headlessClose,
   workspaceWidth = "pane",
+  fitHeight = false,
 }: {
   open: boolean;
   onClose: () => void;
@@ -548,6 +610,12 @@ export function DetailModal({
   headlessClose?: string;
   /** With size="workspace": the window's width (WORKSPACE_WIDTH), All Champions' pane by default. */
   workspaceWidth?: WorkspaceWidth;
+  /**
+   * With size="full": as tall as its content on wider screens, at most the screen less 1.5rem above and below, its body
+   * scrolling only past that (fit, don't fill: 30 Nov 2026; the profile's pools editor, whose short pools left a band of nothing
+   * above its footer). The phone's whole screen is unchanged.
+   */
+  fitHeight?: boolean;
 }) {
   const generated = React.useId();
   const titleId = titleIdProp ?? `modal-title-${generated}`;
@@ -593,6 +661,7 @@ export function DetailModal({
   React.useLayoutEffect(() => {
     latest.current = { onClose, canClose, onSettled };
   });
+  useGrowOnly(ref, open && size === "workspace");
   const settle = React.useCallback(
     () =>
       React.startTransition(() => {
@@ -984,13 +1053,13 @@ export function DetailModal({
         // draws no ring: nothing in it is lit up.
         screen ? "m-0 px-safe outline-none" : "m-auto px-safe outline-none",
         !innerScroll && !pinned && !docked && !screen && size !== "workspace" && "short:overflow-y-auto short:overscroll-contain",
-        // The workspace window is filled by measured pages: its overflow is visible, so anything that ever did not fit would show, not be cut.
+        // The workspace window holds measured pages counted against its most height: its overflow is visible, so anything that ever did not fit would show, not be cut.
         size === "workspace" ? "overflow-visible" : flow ? "overflow-y-auto overscroll-contain" : "overflow-hidden",
         MODAL_BACKDROP,
         MOTION[size] ?? MODAL_MOTION,
         // A table's sheet (the one-screen workspace's data windows: System Health's page speed and job runs): 60rem, its columns whole.
         // A workspace window's width (WORKSPACE_WIDTH): All Champions' pane by default, a game's or an editor's wide window.
-        size === "sheet" && sheetWidth !== "standard" ? SIZE.sheet.replace("sm:w-[min(30rem,calc(100%-2rem))]", sheetWidth === "picker" ? "sm:w-[min(42rem,calc(100%-2rem))]" : sheetWidth === "table" ? "sm:w-[min(60rem,calc(100%-2rem))]" : "sm:w-[min(34rem,calc(100%-2rem))]") : size === "workspace" && workspaceWidth !== "pane" ? SIZE.workspace.replace(WORKSPACE_WIDTH.pane, WORKSPACE_WIDTH[workspaceWidth]) : SIZE[size],
+        size === "sheet" && sheetWidth !== "standard" ? SIZE.sheet.replace("sm:w-[min(30rem,calc(100%-2rem))]", sheetWidth === "picker" ? "sm:w-[min(42rem,calc(100%-2rem))]" : sheetWidth === "table" ? "sm:w-[min(60rem,calc(100%-2rem))]" : "sm:w-[min(34rem,calc(100%-2rem))]") : size === "workspace" && workspaceWidth !== "pane" ? SIZE.workspace.replace(WORKSPACE_WIDTH.pane, WORKSPACE_WIDTH[workspaceWidth]) : size === "full" && fitHeight ? SIZE.full.replace("sm:h-[calc(100%-3rem)]", "sm:h-fit sm:max-h-[calc(100%-3rem)]") : SIZE[size],
         className,
       )}
       data-testid={testId}

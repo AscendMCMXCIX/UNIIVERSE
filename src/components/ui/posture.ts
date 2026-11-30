@@ -120,6 +120,17 @@ export function rootPx(): number {
   return parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
 }
 
+/**
+ * A workspace window's inset (DetailModal size "workspace": the game window, All Champions' pane window, the Matchup notes
+ * editor): as tall as its content, at most the screen less this much above and below (max-h-[calc(100%-2rem)]), centred.
+ */
+export const WORKSPACE_WINDOW_INSET_REM = 1;
+
+/** The tallest a workspace window may be, in px: the window it is fixed to less its inset above and below. */
+export function workspaceWindowMax(): number {
+  return window.innerHeight - 2 * WORKSPACE_WINDOW_INSET_REM * rootPx();
+}
+
 /** Whether the workspace applies now: the CSS gate, and the window at least WS_MIN_HEIGHT_REM of the page's own rem tall. */
 export function workspaceNow(): boolean {
   return typeof window !== "undefined" && window.matchMedia(WS_QUERY).matches && window.innerHeight >= WS_MIN_HEIGHT_REM * rootPx() - 0.5;

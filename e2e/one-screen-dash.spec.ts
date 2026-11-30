@@ -61,6 +61,14 @@ test("profile Overview: Edit opens the pools' editor in a window over the page; 
   await expect(win.getByTestId("pool-remove").first()).toBeVisible();
   // The window's body fits at 1366 × 768: nothing in it scrolls, and the page behind is as it was.
   expect(await win.evaluate((d) => [...d.querySelectorAll<HTMLElement>("*")].filter((el) => /(auto|scroll)/.test(getComputedStyle(el).overflowY) && el.scrollHeight > el.clientHeight + 1).length)).toBe(0);
+  // As tall as its content (fit, don't fill: 30 Nov 2026): no band of nothing between the last role and the footer.
+  const band = await win.evaluate((d) => {
+    const body = [...d.children].find((c) => [...c.children].some((x) => x.querySelector("[data-testid=role-section]")))!;
+    const s = getComputedStyle(body);
+    const last = Math.max(...[...body.querySelectorAll("*")].filter((el) => el.getBoundingClientRect().height > 0).map((el) => el.getBoundingClientRect().bottom));
+    return { gap: body.getBoundingClientRect().bottom - parseFloat(s.paddingBottom) - last, rem: parseFloat(getComputedStyle(document.documentElement).fontSize) };
+  });
+  expect(band.gap, "the pools editor ends under its content").toBeLessThanOrEqual(3 * band.rem);
   expect(await page.evaluate(() => document.documentElement.scrollHeight)).toBe(height);
   await win.getByTestId("pools-edit").click();
   await expect(win).toBeHidden();

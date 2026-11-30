@@ -77,9 +77,12 @@ export function PlayersDirectory({ entries, championsById, archived = null, myPr
   const peekIds = React.useMemo(() => shown.filter((e) => e.player.primaryRole).map((e) => e.player.id), [shown]);
   const names = React.useMemo(() => new Map(entries.map((e) => [e.player.id, e.player.displayName])), [entries]);
   const { peek, row: peekRow, panel } = usePlayerPeek({ ids: peekIds, names, viewerPlayerId: entries.find((e) => e.isYou)?.player.id ?? null });
-  // The one-screen workspace (docs/RESPONSIVE.md, "Players"): the roster's panel reaches the window's foot and shows the lines
-  // of rows that fit (one, two or three rows a line, by the roster's width), a page at a time; a search or a filter goes back
-  // to the first page, and the Peek's ‹ › turn the page with the player it shows.
+  // The one-screen workspace (docs/RESPONSIVE.md, "Players"): the roster's panel is as tall as its page, the lines of rows that
+  // fit above the window's foot (one, two or three rows a line, by the roster's width), a page at a time; a search or a filter
+  // goes back to the first page, and the Peek's ‹ › turn the page with the player it shows. The lines are of several heights (a
+  // tagline under the name, a long name on two lines: never cut), so the pages are cut once over the whole roster by each
+  // line's own height (usePagedRows' cumulative mode), never at a count measured on the page drawn: every page fits, and Next
+  // and Previous walk the same pages (CI run 46375908723: a later page's taller rows ran past the window and Next did nothing).
   const marks = useWorkspaceMarks();
   const listRef = React.useRef<HTMLOListElement>(null);
   const cardRef = React.useRef<HTMLDivElement>(null);
@@ -92,6 +95,7 @@ export function PlayersDirectory({ entries, championsById, archived = null, myPr
     testId: "players",
     region: "players",
     probeRem: 4,
+    mode: "cumulative",
     active: marks.paged,
     listRef,
     cardRef,
@@ -176,11 +180,11 @@ export function PlayersDirectory({ entries, championsById, archived = null, myPr
       {/* One panel of rows (docs/MOBILE.md: lists are rows in one panel), filled row by row. Hairlines
           divide the rows and the columns; the list runs a pixel past the panel's right and bottom
           edges, which clip it, so the last column and the last row draw no line of their own. */}
-      <div ref={cardRef} className={cn(DIRECTORY_PANEL, "ws:flex ws:min-h-0 ws:flex-1 ws:flex-col")} data-testid="players-directory" data-ws-card="" {...list.regionProps}>
+      <div ref={cardRef} className={cn(DIRECTORY_PANEL, "ws:flex ws:flex-col")} data-testid="players-directory" data-ws-card="" {...list.regionProps}>
         {shown.length ? (
           <ol ref={listRef} className={DIRECTORY_GRID} aria-label="Players" onKeyDown={list.onListKeyDown} {...list.listProps}>
             {list.shown.map((e, i) => (
-              <Row key={e.player.id} entry={e} role={filtered} championsById={championsById} peek={e.player.primaryRole ? peekRow(e.player.id) : undefined} itemProps={list.rowProps(e)} itemClassName={list.paged ? undefined : wsTierClass(i, ROSTER_TIERS)} />
+              <Row key={e.player.id} entry={e} role={filtered} championsById={championsById} peek={e.player.primaryRole ? peekRow(e.player.id) : undefined} itemProps={list.rowProps(e)} itemClassName={list.paged || list.measuring ? undefined : wsTierClass(i, ROSTER_TIERS)} />
             ))}
           </ol>
         ) : (

@@ -94,7 +94,7 @@ const BOOK_COLS = "[--dl-cols:3rem_minmax(5rem,1fr)_auto_1rem] @max-[16rem]/list
 export function SeasonRecords({ records, player, champ, viewer, className }: { records: RecordsView; player: (id: string) => BoardPlayer; champ: (id: string | null) => PortraitChampion | null; /** The viewer's player, when they are on the board. */ viewer: string | null; className?: string }) {
   return (
     <section id={SECTIONS.records} aria-labelledby="season-records-title" className={cn("flex min-w-0 flex-col", className)} data-testid="records" data-ws-after="">
-      <div className={cn(BOARD_PANEL, "flex flex-auto flex-col")} data-testid="records-book">
+      <div className={cn(BOARD_PANEL, "flex flex-auto flex-col")} data-testid="records-book" data-ws-fill="equal-row">
         <BoardTitle
           id="season-records-title"
           icon={<Trophy className="h-4 w-4 shrink-0 text-fg-subtle" aria-hidden />}
@@ -381,6 +381,7 @@ export function Multikills({ records, player, champions, className, cap }: { rec
         columns={MK_COLS}
         className="flex-auto"
         testId="records-multikills"
+        fill="equal-row"
         headsTestId="multikill-heads"
         headsClassName={cn("hidden @min-[26rem]/list:grid", TABLE_GAP)}
         heads={board.rows.length ? MK_HEADS : undefined}
@@ -569,7 +570,7 @@ export function Milestones({ records, player, champ, className }: { records: Rec
   const { items, more } = records.milestones;
   return (
     <section id={SECTIONS.milestones} aria-labelledby="milestones-title" className={cn("flex min-w-0 flex-col", className)} data-testid="milestones" data-ws-after="">
-      <div className={cn(BOARD_PANEL, "flex flex-auto flex-col")} data-testid="records-milestones">
+      <div className={cn(BOARD_PANEL, "flex flex-auto flex-col")} data-testid="records-milestones" data-ws-fill="equal-row">
         <BoardTitle
           id="milestones-title"
           icon={<Sparkles className="h-4 w-4 shrink-0 text-fg-subtle" aria-hidden />}

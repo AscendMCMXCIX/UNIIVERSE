@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { FILL_ROW_MAX_REM, FILL_SPARE_MAX, ONE_SCREEN_SECTIONS, ROOM_MIN, oneScreenInput, oneScreenVerdicts, showAllCounts, workspaceRegionVerdicts, type OneScreenRead } from "../../../scripts/one-screen-facts.mjs";
+import { FILL_REASONS, FILL_ROW_MAX_REM, FILL_SPARE_MAX, HOLE_REM, ONE_SCREEN_SECTIONS, ROOM_MIN, holeVerdicts, holesInput, oneScreenInput, oneScreenVerdicts, showAllCounts, workspaceRegionVerdicts, type OneScreenRead } from "../../../scripts/one-screen-facts.mjs";
 
 /*
   The Production check's one-screen facts (scripts/one-screen-facts.mjs, Release 16): the readings
@@ -85,14 +85,14 @@ describe("one screen", () => {
     expect(oneScreenVerdicts({ page: "profile", size: "1440 × 900", read: PROFILE_1440 }).some((v) => v.name.includes("room to spare"))).toBe(false);
   });
 
-  it("in the one-screen workspace, room to spare is the workspace's rule: the page fits and nothing scrolls, each paged list 12px above its footer (28 Nov 2026)", () => {
-    // Batch 3's tracked item: the one-screen Overview's pools card reaches the frame's foot by design, so the flow's 12px under
-    // the sections warned with room 0 at 1440 × 900, 1920 × 950 and 1920 × 1080 (the demo as the local check read it).
+  it("in the one-screen workspace, room to spare is the workspace's rule: the page fits and nothing scrolls, each paged card 12px to spare (28 and 30 Nov 2026)", () => {
+    // Batch 3's tracked item: the one-screen Overview's pools card reached the frame's foot then (30 Nov 2026: it is as tall as
+    // its page, fit, don't fill), so the flow's 12px under the sections warned with room 0; the workspace keeps its own rule.
     const ws: OneScreenRead = { ...PROFILE_1440, pad: 28, workspace: true, scrollers: 0, margins: [14], boxes: [box("season-figures", 140, 404), box("ranked-progress", 140, 470), box("recent-form", 486, 760), box("champion-pools", 420, 872)] };
     const fitted = oneScreenVerdicts({ page: "profile", size: "1440 × 900", read: ws });
     expect(fitted.filter((v) => v.name.includes("room to spare")).map((v) => [v.name, v.status])).toEqual([
       ["1440 × 900: room to spare in the workspace: the page does not scroll, every section ends above the page's own bottom padding, nothing in it scrolls", "PASS"],
-      ["1440 × 900: room to spare in the workspace: each paged list ends at least 12px above its footer", "PASS"],
+      ["1440 × 900: room to spare in the workspace: each paged card ends at least 12px above the window's limit (or its rows above a footer pinned to its foot)", "PASS"],
     ]);
     expect(statuses(fitted)).not.toContain("WARN");
     // The flow's reading of the same page (no data-workspace) keeps the flow's rule: room 0 is a warning there, as ever.
@@ -102,11 +102,26 @@ describe("one screen", () => {
     expect(failsWith({ height: 901 })).toBe("FAIL");
     expect(failsWith({ scrollers: 1 })).toBe("FAIL");
     expect(failsWith({ boxes: [box("season-figures", 140, 404), box("champion-pools", 420, 873)] })).toBe("FAIL");
-    const margin = (margins: number[]) => oneScreenVerdicts({ page: "profile", size: "1440 × 900", read: { ...ws, margins } }).find((v) => v.name.includes("above its footer"))?.status;
+    const margin = (margins: number[]) => oneScreenVerdicts({ page: "profile", size: "1440 × 900", read: { ...ws, margins } }).find((v) => v.name.includes("each paged card"))?.status;
     expect(margin([14, 11])).toBe("WARN");
     expect(margin([-2])).toBe("FAIL");
     // No paged list's footer drawn (Leaderboards where every row fits): no margin to judge.
     expect(margin([])).toBeUndefined();
+  });
+
+  it("fit, don't fill (30 Nov 2026): no card, panel or window holds an empty band over 3rem, a warning for now, its detail test ids and px only", () => {
+    expect(HOLE_REM).toBe(3);
+    expect(holesInput()).toEqual({ holeRem: 3, reasons: Object.keys(FILL_REASONS), margin: 12 });
+    expect(holeVerdicts({ kind: "1440 × 900", holes: [] })).toEqual([{ name: "1440 × 900: fit, don't fill: no card, panel or window holds an empty band over 3rem", status: "PASS", detail: { holes: 0 } }]);
+    const found = holeVerdicts({ kind: "desktop: the game window", holes: ["dialog[match-detail].h-fit: 312px trailing"] });
+    expect(found).toEqual([{ name: "desktop: the game window: fit, don't fill: no card, panel or window holds an empty band over 3rem", status: "WARN", detail: { holes: ["dialog[match-detail].h-fit: 312px trailing"] } }]);
+    // A reading of the workspace with holes: the page's own facts stay as they were, the holes a warning beside them.
+    const ws: OneScreenRead = { ...PROFILE_1440, pad: 28, workspace: true, scrollers: 0, margins: [20], holes: ["section[champion-pools].rounded-card: 290px between"] };
+    const read = oneScreenVerdicts({ page: "profile", size: "1440 × 900", read: ws });
+    expect(read.find((v) => v.name.includes("fit, don't fill"))).toMatchObject({ status: "WARN", detail: { holes: ["section[champion-pools].rounded-card: 290px between"] } });
+    expect(read.filter((v) => v.status === "FAIL")).toEqual([]);
+    // Each reason the check knows has its sentence (the registry fits() and the Production check share).
+    expect(Object.keys(FILL_REASONS)).toEqual(["equal-row", "centred", "canvas", "docked-panel", "panes"]);
   });
 
   it("fails a board below the window, or a page without one it promises", () => {

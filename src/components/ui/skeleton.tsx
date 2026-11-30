@@ -141,11 +141,11 @@ export function PlayersSkeleton() {
  */
 export function ChampionsSkeleton() {
   // On a workspace window (globals.css, the `ws` variant; all-champions.tsx) the page's shape: the
-  // one-line heading, one card filling the frame to the window's foot, its rows the list's first-paint
-  // tiers (WS_TIER_ROWS), and the footer its pager stands in; everywhere else today's page.
+  // one-line heading, one card as tall as its rows (the list's first-paint tiers, WS_TIER_ROWS), and
+  // the footer its pager stands in, right under them; everywhere else today's page.
   // (3 rows below board-at-mid: WS_TIER_ROWS.gate, the gate's 41rem; 6 from it; 9 at board-at-tall.)
   return (
-    <div className="space-y-3 ws:flex ws:flex-1 ws:flex-col" role="status" aria-live="polite" aria-label="Loading" data-workspace="" data-testid="champions-skeleton">
+    <div className="space-y-3 ws:flex ws:flex-col" role="status" aria-live="polite" aria-label="Loading" data-workspace="" data-testid="champions-skeleton">
       <div className="ws:hidden">
         <HeadingSkeleton />
       </div>
@@ -153,7 +153,7 @@ export function ChampionsSkeleton() {
         <Skeleton className="h-7 w-40" />
         <Skeleton className="h-4 w-[min(20rem,100%)]" />
       </div>
-      <div className="rounded-card border border-border bg-surface panel-depth ws:flex ws:flex-1 ws:flex-col" aria-hidden>
+      <div className="rounded-card border border-border bg-surface panel-depth ws:flex ws:flex-col" aria-hidden>
         <div className="flex items-center gap-3 border-b border-border px-3 py-2.5 ws:py-2">
           <Skeleton className="h-11 w-full max-w-xs md:pointer-fine:h-9" />
         </div>
@@ -171,7 +171,7 @@ export function ChampionsSkeleton() {
             </div>
           ))}
         </div>
-        <div className="mt-auto hidden h-11 items-center justify-end border-t border-border/70 px-3 ws:flex">
+        <div className="hidden h-11 items-center justify-end border-t border-border/70 px-3 ws:flex">
           <Skeleton className="h-4 w-40" />
         </div>
       </div>

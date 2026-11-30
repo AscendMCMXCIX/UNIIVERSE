@@ -128,7 +128,7 @@ function NotesBlock({ data, headingId }: { data: MatchupBandData; headingId: str
     </p>
   ));
   return (
-    // In the workspace a column the block's pages fill (matchup-notes.tsx), its sources and pager at its foot.
+    // In the workspace a column of the block's pages (matchup-notes.tsx), its sources and pager under them.
     <div className={cn(BLOCK, "group/notes ws:flex ws:flex-col")} data-testid="matchup-notes" data-state={shown.length ? "shown" : "none"} data-notes={shown.length} data-hidden={hidden.length}>
       <BlockHeading id={headingId} title={NOTES_TITLE} tip={NOTES_TIP} tipLabel="About reviewed notes" tipId="matchup-notes-tip" meta={meta} metaTone={!fresh && stale ? "warn" : "muted"} metaTestId="matchup-notes-meta" />
       {shown.length ? (
@@ -180,7 +180,7 @@ export function MatchupBand({ data }: { data: MatchupBandData }) {
   return (
     <section
       aria-labelledby={id("title")}
-      className="@container/band panel-depth overflow-hidden rounded-panel border border-border bg-surface ws:flex ws:flex-1 ws:flex-col"
+      className="@container/band panel-depth overflow-hidden rounded-panel border border-border bg-surface ws:flex ws:flex-col"
       data-testid="matchup-band"
       data-lane={data.role}
       data-a={data.a.id}
@@ -197,7 +197,8 @@ export function MatchupBand({ data }: { data: MatchupBandData }) {
           {data.patch ? ` · patch ${data.patch}` : ""}
         </p>
       </div>
-      <div className={cn("grid grid-cols-1 divide-y divide-border ws:flex-1 @min-[60rem]/band:divide-x @min-[60rem]/band:divide-y-0", blocks === 3 ? "@min-[60rem]/band:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)_minmax(0,0.85fr)]" : "@min-[60rem]/band:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]")}>
+      {/* The blocks side by side share the band's height (divided columns: data-ws-fill, equal-row); the band is as tall as the tallest. */}
+      <div data-ws-fill="equal-row" className={cn("grid grid-cols-1 divide-y divide-border @min-[60rem]/band:divide-x @min-[60rem]/band:divide-y-0", blocks === 3 ? "@min-[60rem]/band:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)_minmax(0,0.85fr)]" : "@min-[60rem]/band:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]")}>
         <NotesBlock data={data} headingId={id("notes")} />
         {data.evidence ? (
           <div className={BLOCK}>

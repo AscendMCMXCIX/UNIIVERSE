@@ -67,7 +67,7 @@ test("Personal data: three sections beside a quiet rail, the records' count; Bac
   await expect(page.getByTestId("privacy-procedure")).toHaveAttribute("open", "");
 });
 
-test("Personal data: with records, they are paged to the room under the actions, the card to the frame's foot", async ({ page }) => {
+test("Personal data: with records, they are paged to the room under the actions, the card as tall as its page", async ({ page }) => {
   test.setTimeout(120_000);
   // An erasure makes a record (an account made for this test, erased from its view).
   const { username } = await createMember(page, "Record");

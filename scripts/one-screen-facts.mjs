@@ -15,10 +15,12 @@
 
   Room to spare under the sections (Release 19) follows the posture since 28 Nov 2026: in the flow,
   every section at least 12px above the page's own bottom padding (a warning under it); in the
-  one-screen workspace (docs/RESPONSIVE.md, "One-screen desktop pages"), where a card reaches the
-  frame's foot by design (the profile's pools), the workspace's rule: the page does not scroll, every
-  section ends above that padding and nothing in it scrolls, and each paged list ends at least 12px
-  above its footer (All Champions' margin).
+  one-screen workspace (docs/RESPONSIVE.md, "One-screen desktop pages") the workspace's rule: the
+  page does not scroll, every section ends above that padding and nothing in it scrolls, and each
+  paged card keeps 12px to spare (since 30 Nov 2026, fit, don't fill: the card's foot at least 12px
+  above the window's limit, or, its footer pinned to its foot in an equal-height layout, its rows
+  12px above that footer). And no card or panel holds an empty band over 3rem (readHoles: a warning
+  for now, docs/LIVE_VALIDATION.md).
 
   Read in the page only: positions in px, counts, true or false and the Show all's own words with
   their counts ("Show all 9 · 6 more"). No name, no address and no id leaves it: a broken word is
@@ -137,7 +139,8 @@ export function readOneScreen(input) {
   const content = document.getElementById("content");
   const pad = content ? Math.round(parseFloat(getComputedStyle(content).paddingBottom) || 0) : 0;
   // The one-screen workspace (the page carries data-workspace): what in #content scrolls (a window over the page aside), and
-  // each drawn footer of a paged list ([data-ws-foot]) less the lowest drawn row before it in its card, in px.
+  // each drawn paged card's room to spare, in px: its foot above the window's limit (innerHeight less #content's padding), or,
+  // its footer pinned to its foot (data-ws-pinned: an equal-height layout), that footer less the lowest drawn row before it.
   const workspace = !!document.querySelector("[data-workspace]");
   const scrolls = (el) => {
     const s = getComputedStyle(el);
@@ -149,7 +152,9 @@ export function readOneScreen(input) {
     .map((foot) => {
       const card = foot.closest("[data-ws-card]") ?? foot.parentElement;
       const rows = card ? [...card.querySelectorAll("[data-ws-row]")].filter((r) => shown(r) && r.compareDocumentPosition(foot) & Node.DOCUMENT_POSITION_FOLLOWING) : [];
-      return rows.length ? round(foot.getBoundingClientRect().top - Math.max(...rows.map((r) => r.getBoundingClientRect().bottom))) : null;
+      if (!rows.length) return null;
+      if (foot.hasAttribute("data-ws-pinned") || foot.closest("[data-ws-frame]")) return round(foot.getBoundingClientRect().top - Math.max(...rows.map((r) => r.getBoundingClientRect().bottom)));
+      return round(innerHeight - pad - card.getBoundingClientRect().bottom);
     })
     .filter((m) => m !== null);
   return { window: innerHeight, width: innerWidth, height: document.documentElement.scrollHeight, pad, boxes, folds, words, ...(fills ? { spare } : {}), workspace, scrollers, margins };
@@ -162,6 +167,173 @@ export function readOneScreen(input) {
  * and rosters vary, and the window itself is the hard limit (the fact above).
  */
 export const ROOM_MIN = 12;
+
+/**
+ * FIT, DON'T FILL (the owner's request of 30 Nov 2026; docs/RESPONSIVE.md, "One-screen desktop pages"): a card, a panel or a
+ * workspace window is as tall as what it holds, the window's height a limit and never a target. The reasons a container may be
+ * taller than its content, each a design choice made on purpose: an element marked data-ws-fill="<reason>" with one of these is
+ * not read for holes (its descendants still are). A reason that is not here is reported, so a new exception is written down
+ * with its reason before it passes (CLAUDE.md §7: a genuine exception goes into the check's own list, with its reason).
+ */
+export const FILL_REASONS = {
+  "equal-row":
+    "Cards side by side in one row share the row's height on purpose: Team Overview's lineup cards (the owner's equal-height player cards), Leaderboards' boards of a grid row (25 Nov 2026: no blank band, the shorter board's rows share the room), the matchup band's divided blocks and Admin Branding's two image slots (their buttons on one baseline).",
+  centred: "A frame that centres what it holds in the room it is given: Team Overview's lineup, centred in the window under the page's header.",
+  canvas: "A canvas fitted to the window: Admin Previews' scaled device, as large as the room allows.",
+  "docked-panel": "A drawer docked to the window's edge, as tall as the window: the Peek's panel beside a page.",
+  panes: "All Champions' one window (the owner's design of 27 Nov 2026, docs/STANDARDS.md): the list and the open champion's pane side by side, their footers on one baseline at the frame's foot.",
+};
+
+/** The empty band a card may hold before it is a hole, in rem (48px at a 16px root): a part's gap is at most 1.5rem, a row at least 2.5rem. */
+export const HOLE_REM = 3;
+
+/**
+ * The holes in the drawn cards, panels and workspace windows (self-contained, for evaluate; e2e/workspace.ts' fits() and the
+ * Production check): each one's empty vertical bands over `holeRem` (leading, between two marks, trailing), where a mark is
+ * what a reader sees, inside the element's content box: a text's lines, a picture or a control, a rule, a small filled
+ * shape, a card or a panel inside it (read on its own) and an element holding a height on purpose (data-ws-held: a paged
+ * list held to its tallest page, a window that only grows while it is open). Such an element read for its own holes is read
+ * against its natural height (its inline min-height let go): the hold's band is not a hole, a box stretched past its content
+ * is, whether or not it carries a hold (a window's first height is its hold). A paged list on a page before its last may
+ * leave up to a row and the guard under its rows (the pages are cut by whole rows). An element marked data-ws-fill with a
+ * reason in `reasons` is not read; one with another reason is reported. Test ids, classes and px only, never text.
+ */
+export function readHoles(input = {}) {
+  const { holeRem = 3, reasons = [], margin = 12 } = input;
+  const root = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+  const least = holeRem * root;
+  const CANDIDATE = "#content [data-ws-card], #content .rounded-card, #content .rounded-panel, dialog[open][data-size=workspace]";
+  const shown = (el) => {
+    const r = el.getBoundingClientRect();
+    return r.width > 0 && r.height > 0 && (typeof el.checkVisibility !== "function" || el.checkVisibility({ visibilityProperty: true }));
+  };
+  const name = (el) => `${el.tagName.toLowerCase()}${el.getAttribute("data-testid") ? `[${el.getAttribute("data-testid")}]` : ""}.${[...el.classList].slice(0, 3).join(".")}`;
+  const srOnly = (el) => {
+    const s = getComputedStyle(el);
+    return s.position === "absolute" && el.clientWidth <= 1 && el.clientHeight <= 1 && (s.clipPath.startsWith("inset(50%") || s.clip.startsWith("rect(0"));
+  };
+  const MARK = "img, svg, canvas, video, iframe, input, select, textarea, button, meter, progress, hr, [role=img], [role=progressbar]";
+  const filled = (s) => (s.backgroundColor && !/rgba\(0, 0, 0, 0\)|transparent/.test(s.backgroundColor)) || (s.backgroundImage && s.backgroundImage !== "none");
+  const bordered = (s) => ["Top", "Bottom", "Left", "Right"].some((side) => parseFloat(s[`border${side}Width`]) > 0 && s[`border${side}Style`] !== "none");
+  const out = [];
+  // Drawn, and in the page's flow (an absolutely placed layer with a card's radius is a link's hit area over a card, not a card).
+  const candidates = [...document.querySelectorAll(CANDIDATE)].filter((el) => shown(el) && (el.tagName === "DIALOG" || !/absolute|fixed/.test(getComputedStyle(el).position)));
+  const isCandidate = new Set(candidates);
+  for (const el of candidates) {
+    const fill = el.getAttribute("data-ws-fill");
+    if (fill !== null) {
+      if (!reasons.includes(fill)) out.push(`${name(el)}: data-ws-fill="${fill}" is not a known reason`);
+      continue;
+    }
+    const s = getComputedStyle(el);
+    const box = el.getBoundingClientRect();
+    const top = box.top + (parseFloat(s.borderTopWidth) || 0) + (parseFloat(s.paddingTop) || 0);
+    const bottom = box.bottom - (parseFloat(s.borderBottomWidth) || 0) - (parseFloat(s.paddingBottom) || 0);
+    if (bottom - top < least) continue;
+    const marks = [];
+    const add = (t, b) => {
+      const a = Math.max(t, top);
+      const z = Math.min(b, bottom);
+      if (z > a - 0.5) marks.push([a, Math.max(a, z)]);
+    };
+    // A fixed layer inside it (a popover, a toast) is not its content.
+    const inLayer = (d) => {
+      for (let at = d; at && at !== el; at = at.parentElement) if (getComputedStyle(at).position === "fixed") return true;
+      return false;
+    };
+    const area = box.width * box.height;
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {
+      acceptNode(n) {
+        if (n.nodeType === Node.TEXT_NODE) return n.textContent.trim() ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT;
+        const ds = getComputedStyle(n);
+        if (ds.display === "none" || srOnly(n)) return NodeFilter.FILTER_REJECT;
+        if (ds.position === "fixed") return NodeFilter.FILTER_REJECT;
+        // A backdrop drawn behind everything (a splash's picture): absolutely placed over most of the box.
+        if (ds.position === "absolute") {
+          const r = n.getBoundingClientRect();
+          if (r.width * r.height >= 0.9 * area) return NodeFilter.FILTER_REJECT;
+        }
+        // A card or a panel inside it is read on its own (its box is content here); so is an element holding a height on
+        // purpose (data-ws-held, data-ws-fill): its box is the mark, and nothing under it is read again.
+        if (isCandidate.has(n) || n.hasAttribute("data-ws-held") || n.hasAttribute("data-ws-fill")) {
+          if (shown(n) && !inLayer(n)) {
+            const r = n.getBoundingClientRect();
+            add(r.top, r.bottom);
+          }
+          return NodeFilter.FILTER_REJECT;
+        }
+        return NodeFilter.FILTER_ACCEPT;
+      },
+    });
+    const range = document.createRange();
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+      if (n.nodeType === Node.TEXT_NODE) {
+        if (getComputedStyle(n.parentElement).visibility === "hidden") continue;
+        range.selectNodeContents(n);
+        for (const r of range.getClientRects()) if (r.width > 0 && r.height > 0) add(r.top, r.bottom);
+        continue;
+      }
+      if (!shown(n) || inLayer(n)) continue;
+      const r = n.getBoundingClientRect();
+      const ns = getComputedStyle(n);
+      if (n.matches(MARK) || ((filled(ns) || bordered(ns)) && r.height < least)) add(r.top, r.bottom);
+      else if (bordered(ns) && r.width >= box.width / 2) {
+        // A rule across it (a divider's border): the line itself.
+        if (parseFloat(ns.borderTopWidth) > 0) add(r.top, r.top + parseFloat(ns.borderTopWidth));
+        if (parseFloat(ns.borderBottomWidth) > 0) add(r.bottom - parseFloat(ns.borderBottomWidth), r.bottom);
+      }
+    }
+    // A paged list on a page before its last: up to a row, the guard and the margin under its last row (whole rows a page).
+    for (const region of [el, ...el.querySelectorAll("[data-ws-region]")]) {
+      if (!region.hasAttribute("data-ws-region") || Number(region.getAttribute("data-page")) >= Number(region.getAttribute("data-pages"))) continue;
+      const rows = [...region.querySelectorAll("[data-ws-row]")].filter(shown).map((r) => r.getBoundingClientRect());
+      if (!rows.length) continue;
+      const last = Math.max(...rows.map((r) => r.bottom));
+      add(last, last + Math.max(...rows.map((r) => r.height)) + root + margin);
+    }
+    // An element holding a height on purpose (data-ws-held with its inline min-height: a window that only grows while it is
+    // open, a paged list held to its tallest page) is read against its natural height, the hold let go for the moment: the band
+    // the hold adds under its content is its own, never a hole, but a box taller than its content without the hold (a window
+    // stretched to the screen, whose first height its hold records) is. Measured from the same content top (a centred window
+    // moves as its hold goes).
+    let end = bottom;
+    if (el.hasAttribute("data-ws-held") && el.style.minHeight) {
+      const hold = el.style.minHeight;
+      el.style.minHeight = "";
+      const natural = el.getBoundingClientRect().height;
+      el.style.minHeight = hold;
+      end = Math.min(bottom, top + natural - (box.height - (bottom - top)));
+    }
+    marks.sort((a, b) => a[0] - b[0]);
+    const holes = [];
+    let at = top;
+    let first = true;
+    for (const [t, b] of marks) {
+      if (t - at > least) holes.push([Math.round(t - at), first ? "leading" : "between"]);
+      first = false;
+      at = Math.max(at, b);
+    }
+    if (!marks.length) holes.push([Math.round(bottom - top), "empty"]);
+    else if (end - at > least) holes.push([Math.round(end - at), "trailing"]);
+    if (holes.length) {
+      const [px, where] = holes.reduce((a, b) => (b[0] > a[0] ? b : a));
+      out.push(`${name(el)}: ${px}px ${where}`);
+    }
+  }
+  return out;
+}
+
+/** The input readHoles takes on every page the check reads: the hole's least height and the data-ws-fill reasons. */
+export const holesInput = () => ({ holeRem: HOLE_REM, reasons: Object.keys(FILL_REASONS), margin: WORKSPACE_MARGIN });
+
+/**
+ * Fit, don't fill (30 Nov 2026), as the Production check reports it: no card, panel or workspace window holds an empty band
+ * over 3rem (readHoles). A warning for now, not a failure: real rosters and names vary, and the check's first deploys with it
+ * show what production draws (docs/LIVE_VALIDATION.md). The detail is readHoles' own: test ids, classes and px only.
+ */
+export function holeVerdicts({ kind, holes }) {
+  return [{ name: `${kind}: fit, don't fill: no card, panel or window holds an empty band over ${HOLE_REM}rem`, status: holes.length ? "WARN" : "PASS", detail: holes.length ? { holes: holes.slice(0, 8) } : { holes: 0 } }];
+}
 
 /** The input readOneScreen takes for a page. */
 export const oneScreenInput = (page) => ({ sections: ONE_SCREEN_SECTIONS[page], overviews: OVERVIEWS[page], whole: WHOLE[page], fills: FILLS[page] });
@@ -203,10 +375,10 @@ export function oneScreenVerdicts({ page, size, read }) {
     fact(`${label}: ${f.shown === f.total ? "every row shown, no Show all" : "the rows not shown are behind a Show all that says how many"}`, ok, { rows: f.total, shown: f.shown, button: f.button, says: f.words ? [all, more] : null });
   }
   // The room under the sections (Release 19): a reading with the page's padding (the check's reader always has it). In the
-  // one-screen workspace a card reaches the frame's foot by design (the profile's pools fill their column), so the room is the
-  // workspace's rule instead (fits() in e2e/workspace.ts): the page does not scroll, every section ends above the page's own
-  // bottom padding, nothing in it scrolls (each a failure), and each paged list ends at least 12px above its footer (under it a
-  // warning, as All Champions' margin; past it a failure). In the flow it is as before.
+  // one-screen workspace it is the workspace's rule (fits() in e2e/workspace.ts): the page does not scroll, every section ends
+  // above the page's own bottom padding, nothing in it scrolls (each a failure), and each paged card keeps at least 12px to
+  // spare (above the window's limit, or its rows above a footer pinned to its foot: under it a warning, as All Champions'
+  // margin; past it a failure). In the flow it is as before.
   if (read.workspace && typeof read.pad === "number" && drawn.length) {
     const limit = read.window - read.pad + 0.5;
     const room = Math.min(...drawn.map((b) => read.window - read.pad - b.bottom));
@@ -214,8 +386,9 @@ export function oneScreenVerdicts({ page, size, read }) {
     const margins = read.margins ?? [];
     if (margins.length) {
       const least = Math.min(...margins);
-      out.push({ name: `${size}: room to spare in the workspace: each paged list ends at least ${WORKSPACE_MARGIN}px above its footer`, status: least >= WORKSPACE_MARGIN ? "PASS" : least >= 0 ? "WARN" : "FAIL", detail: { margins, min: WORKSPACE_MARGIN } });
+      out.push({ name: `${size}: room to spare in the workspace: each paged card ends at least ${WORKSPACE_MARGIN}px above the window's limit (or its rows above a footer pinned to its foot)`, status: least >= WORKSPACE_MARGIN ? "PASS" : least >= 0 ? "WARN" : "FAIL", detail: { margins, min: WORKSPACE_MARGIN } });
     }
+    if (read.holes) out.push(...holeVerdicts({ kind: size, holes: read.holes }));
   } else if (typeof read.pad === "number" && drawn.length) {
     const room = Math.min(...drawn.map((b) => read.window - read.pad - b.bottom));
     out.push({ name: `${size}: room to spare: every section ends at least ${ROOM_MIN}px above the page's own bottom padding`, status: room >= ROOM_MIN ? "PASS" : "WARN", detail: { room, min: ROOM_MIN, pad: read.pad } });

@@ -21,9 +21,9 @@ import { formatCount, formatDate, percent } from "@/lib/format";
 import { cn } from "@/lib/cn";
 import { isPlainClick } from "@/lib/back-to-top";
 import { MatchHistoryHeader, scopeText } from "./match-history-header";
-import { useRowBudget } from "@/components/ui/fit-rows";
+import { bandsAbove, useRowBudget } from "@/components/ui/fit-rows";
 import { Pager } from "@/components/ui/pager";
-import { rangeText, rangeWords } from "@/components/ui/paged-list";
+import { rangeText, rangeWords, useHeldPage } from "@/components/ui/paged-list";
 import { WS_SECTION, WorkspaceFoot, useWorkspaceMarks, wsTierClass } from "@/components/ui/workspace";
 import { budgetPageOf, forgetListPer, rememberListPer } from "@/lib/list-per";
 import { useReaderBusy, whenReaderIdle } from "@/components/ui/reader-idle";
@@ -327,7 +327,7 @@ export function EncountersView({ data, basePath, status, refresh }: { data: Enco
     lastLess: 1,
     mode: "cumulative",
     active: marks.paged && page.total > 0,
-    observe: () => [cardRef.current, toolbarRef.current],
+    observe: () => [...bandsAbove(cardRef.current), toolbarRef.current],
     key: [page.total, c.relation, c.q, c.min, c.sort],
     cap: data.cap ?? null,
   });
@@ -356,6 +356,10 @@ export function EncountersView({ data, basePath, status, refresh }: { data: Enco
   const paged = perPage !== null && c.per !== null;
   const pages = paged ? Math.max(1, Math.ceil(page.total / c.per!)) : 1;
   const offset = paged ? (c.page - 1) * c.per! : 0;
+  // The pager is under the rows (Match History's and Team Matches' stand above theirs): the list holds the tallest page drawn
+  // for this list, each a full page of its size (useHeldPage `grow`: the server draws one page, the others' heights are not
+  // known), so Previous and Next stay where they were as the list is walked, never moving under the pointer onto a row's link.
+  useHeldPage(listRef, { active: paged && pages > 1, per: c.per, lastLess: 1, grow: JSON.stringify([f.season, f.mode, f.accountId ?? null, c.relation, c.q, c.min, c.sort, c.per, page.total]) });
   // The rows drawn: no more than the budget while a page of that size is on its way.
   const rows = perPage !== null && page.list.length > perPage ? page.list.slice(0, perPage) : page.list;
   const tiered = data.perFrom === "default" && perPage === null && ws !== false;
@@ -444,7 +448,7 @@ export function EncountersView({ data, basePath, status, refresh }: { data: Enco
           {/* One card: its toolbar (the filter, the search, and from md the minimum and Sort by
               where the column names are not shown), the column names (each sorts; pinned under the
               section tabs as the list scrolls), the players, then the next page one press away. */}
-          <div ref={cardRef} className="@container/enc rounded-card border border-border bg-surface panel-depth ws:flex ws:flex-1 ws:flex-col" data-testid="encounter-table" data-ws-card="" {...regionProps}>
+          <div ref={cardRef} className="@container/enc rounded-card border border-border bg-surface panel-depth ws:flex ws:flex-col" data-testid="encounter-table" data-ws-card="" {...regionProps}>
             <div ref={toolbarRef} className="flex flex-wrap items-center gap-2 border-b border-border/70 px-3 py-2.5 @min-[40rem]/enc:px-4">
               <nav aria-label="Which players" className={segmentedGroupClass("@max-[40rem]/enc:min-w-0 @max-[40rem]/enc:flex-[1_1_auto]")} data-testid="encounter-relations">
                 {RELATIONS.map((r) => (
