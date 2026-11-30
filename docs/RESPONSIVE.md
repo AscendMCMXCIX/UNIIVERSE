@@ -746,7 +746,8 @@ What `e2e/workspace.ts` (and, where it already loads a page, the Production chec
 | `data-ws-card` | a card | a card in the workspace, as tall as what it holds; its bottom is held above `#content`'s padding |
 | `data-ws-foot` | a card's footer | the range and the pager, right under the rows; a paged card ends at least 12px above its limit |
 | `data-ws-pinned` | a footer | pinned to its card's foot (`WorkspaceFoot pinned`), in an equal-height layout only; the rows end at least 12px above it |
-| `data-ws-held` | a paged list, a workspace window | holds a height on purpose (px): a list of more than one page held to its tallest page, a window that only grows while it is open |
+| `data-ws-held` | a paged list, a workspace window | holds a height on purpose (px, with an inline min-height): a list of more than one page held to its tallest page (only where it is held taller than its rows), a window that only grows while it is open (its hold, which can be its own height). The hole check reads the element with the hold let go, so the hold's band is never a hole and a box taller than its content without it always is |
+| `data-ws-loading` | a loading placeholder | not content: a workspace window's grow-only height never records it (the game window's skeleton, the champion picker's grid skeleton) |
 | `data-ws-fill` | an element | taller than its content on purpose, with its reason (`FILL_REASONS`, below); every other card and panel is read for holes |
 | `data-ws-row` | a row, a cell, a divider | a measured row (`useRowBudget`'s default selector) |
 | `data-row-key` | a row or a cell | its key, for the keys across pages and the focus |
@@ -1079,7 +1080,14 @@ body".
   `fit-rows.tsx`) and PostGame's `fitRoom` work from the window's top plus its most height, less what
   the window draws round the content. While it is open it only grows (`useGrowOnly`: a min-height of
   the tallest it has been, `data-ws-held`, let go when it closes and when the window is resized), so
-  Previous and Next through games of other lengths never make it jump. Inside it, no zero-basis flex
+  Previous and Next through games of other lengths never make it jump. A loading placeholder
+  (`data-ws-loading`: the game window's skeleton, drawn for the window's first 120ms or more, and the
+  picker's grid skeleton) is never recorded, so a window that opens on a shorter result (a game it
+  cannot show: its message) is as tall as that result, and a step keeps the last game's height while
+  the next one loads. Because the window follows its content, a screen made shorter or taller with
+  it open resizes neither the content nor its room: what pages by measure in it checks again on the
+  window's resize itself (PostGame's `useFitPages`, and `onRootSize` for the root's size), so a game
+  whole at 1440 × 900 goes to its pages at 1280 × 720 or the floor and back. Inside it, no zero-basis flex
   child (`flex-1`): Safari 26 draws those empty in a window sized to its content (`BODY_SCROLLS`);
   `flex-auto` or `flex-none` instead.
 
@@ -1102,12 +1110,25 @@ Containers size to their content; the window's height is a limit, never a target
   card that follows its rows changes height with every page, so a list never observes its own card
   for a new measure: it observes the bands above it (`bandsAbove`), whose wrap moves its first row; a
   cumulative server-paged list re-measured on each page changed its page size as it was walked (Team
-  Matches, found by `e2e/matches-workspace.spec.ts`).
+  Matches, found by `e2e/matches-workspace.spec.ts`). The bands are followed as they mount and go
+  (`watchBands`: the card's levels watched for their children only, never deeper, so a page turn
+  never wakes it): a band that mounts after the list measured (Encounters' highlights after a filter
+  that kept the count) is observed from then on, one that goes is let go, and the list measures
+  afresh (its flip guard forgets the counts it took), so the rows a band took come back once it goes.
 - **A paged list of more than one page holds its tallest page's height** (`useHeldPage` in
   `paged-list.tsx`, `data-ws-held`): the uniform mode's page of `per` rows at the drawn pitch, the
   cumulative mode's tallest `pageHeight`. Its footer and pager stay put as it is walked; one page holds
-  nothing. Server-paged lists (Match History, Encounters, Team Matches) do not hold: the server draws
-  one page and its others' heights are not known.
+  nothing, and a page as tall as the hold carries none (`data-ws-held` only where the list is held
+  taller than its rows). A server-paged list whose pager is under its rows (Encounters) holds the
+  tallest page drawn for the same list (`useHeldPage`'s `grow`: its filters, side, search, order, page
+  size and count), each page counted as a full page of its size at the drawn pitch, and starts again
+  when that key changes or the window is resized: the server draws one page at a time, so a page
+  shorter than one already drawn (the last, or any page reached by Previous or by a link) keeps the
+  pager where it was. A page taller than any drawn yet (more players met on the other side too, with a
+  second line) is not known before it is drawn: it lowers the pager once, and nothing raises it again.
+  The card is never stretched to the window for it (decision of 30 Nov 2026). Match History's and Team
+  Matches' pagers stand above their rows (the toolbar's row, the filters' row), so not holding those
+  lists moves no pager.
 - **The margin.** A paged card ends at least 12px (`MARGIN`) above its limit: the window's foot less
   `#content`'s padding, the docked Peek's frame, a workspace window's foot at its tallest. The guard
   (1rem) keeps it. With a pinned footer, its last row ends at least 12px above that footer, as before.
@@ -1122,7 +1143,10 @@ Containers size to their content; the window's height is a limit, never a target
   `.rounded-card`, `.rounded-panel` in `#content`) and every open workspace window is read for empty
   vertical bands over 3rem (leading, between two marks, trailing), where a mark is what a reader
   sees: text, a picture or a control, a rule, a small filled shape, a card inside it, an element
-  holding a height on purpose. A paged list's page before its last may leave a row, the guard and the
+  holding a height on purpose. An element read for its own holes that carries a hold (`data-ws-held`
+  with its inline min-height: the game window, whose first height is its hold) is read against its
+  natural height, the hold let go: the band the hold adds is not a hole, but a window stretched past
+  its content is, hold or none. A paged list's page before its last may leave a row, the guard and the
   margin under its rows. `fits()` asserts none (every row of `e2e/one-screen.spec.ts` and every page
   spec that calls it), so a stretched card fails CI; `e2e/workspace-helper.spec.ts` holds the check to
   what it must catch. The Production check reports it as a warning for now (docs/LIVE_VALIDATION.md).
@@ -1458,7 +1482,10 @@ Show more, a game under its card.
 - **PostGame's pages by measure** (`fitPages`): the view drawn whole while it fits the window's room,
   two pages where it does not (the window is wide: "Player and build", the player with the build
   panels beside it and the lane under it; "Scoreboard", the scoreboard over its notes), until the room
-  grows or changes width (a phone's three pages are unchanged). Measured with the timeline drawn:
+  grows or changes width (a phone's three pages are unchanged). Measured again when the window it
+  opens in is resized and when the root's size changes, not only when the view or its room does: the
+  window follows its content, so a screen made shorter with the game open changes neither
+  (`e2e/matches-workspace.spec.ts`: 1440 × 900 to the floor and to 1280 × 720 and back). Measured with the timeline drawn:
   a demo game is 607px against the floor's 542px room (1366 × 657), so the floor pages it; from
   1366 × 768 (a 653px room) every game measured is whole.
 - **A link to a game** (`?match=`) opens with the list on the game's page, the window's Previous, Next

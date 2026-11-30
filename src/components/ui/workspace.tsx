@@ -21,7 +21,9 @@ import { WS_CARD_FILL, WS_CARD_SURFACE, WS_FOOT, WS_FOOT_PINNED, WS_SECTION } fr
     data-ws-foot       a card's footer (the range and the pager), right under its rows: a paged card ends at
                        least 12px above its limit (the guard, 1rem);
     data-ws-pinned     a footer pinned to its card's foot, in an equal-height layout only (data-ws-fill);
-    data-ws-held       a paged list held to its tallest page (more than one page), so its pager stays put;
+    data-ws-held       a paged list held to its tallest page (more than one page, and only where held taller than its
+                       rows), so its pager stays put; a workspace window's grow-only hold (read with it let go);
+    data-ws-loading    a loading placeholder, never recorded by a workspace window's grow-only hold;
     data-ws-fill       an element taller than its content on purpose, with its reason (FILL_REASONS in
                        scripts/one-screen-facts.mjs; the hole check reads every other card and panel);
     data-ws-row        a measured row (useRowBudget's default selector);
