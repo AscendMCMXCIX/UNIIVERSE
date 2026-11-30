@@ -444,7 +444,7 @@ export function EncountersView({ data, basePath, status, refresh }: { data: Enco
           {/* One card: its toolbar (the filter, the search, and from md the minimum and Sort by
               where the column names are not shown), the column names (each sorts; pinned under the
               section tabs as the list scrolls), the players, then the next page one press away. */}
-          <div ref={cardRef} className="@container/enc rounded-card border border-border bg-surface panel-depth ws:flex ws:flex-1 ws:flex-col" data-testid="encounter-table" data-ws-card="" {...regionProps}>
+          <div ref={cardRef} className="@container/enc rounded-card border border-border bg-surface panel-depth ws:flex ws:flex-col" data-testid="encounter-table" data-ws-card="" {...regionProps}>
             <div ref={toolbarRef} className="flex flex-wrap items-center gap-2 border-b border-border/70 px-3 py-2.5 @min-[40rem]/enc:px-4">
               <nav aria-label="Which players" className={segmentedGroupClass("@max-[40rem]/enc:min-w-0 @max-[40rem]/enc:flex-[1_1_auto]")} data-testid="encounter-relations">
                 {RELATIONS.map((r) => (

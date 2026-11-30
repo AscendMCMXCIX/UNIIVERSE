@@ -142,7 +142,9 @@ export function PagedRanking({ rows, keys, label, pagerLabel, testId, className,
   }, [pages, tryWithout]);
   return (
     <>
-      <div ref={none} hidden />
+      {/* The measure's footer stand-in, pinned (data-ws-pinned): the boards of a grid row share its height (equal-row), so the
+          rows' room is measured to the board's foot, the legend, the footer and the bands under the grid off it, as ever. */}
+      <div ref={none} hidden data-ws-pinned="" />
       {/* With pages, the footer's own rule under the rows (or the legend), 12px under the last row (the board's divide-y rule steps aside for it). */}
       <ol ref={listRef} aria-label={label} data-testid={testId} className={cn("divide-y divide-border/60", FOOT_NEXT, className, footer && !legend && "pb-3")} data-ws-paged={pages ? "" : undefined} onKeyDown={list.onListKeyDown} {...list.listProps} {...list.regionProps}>
         {list.shown.map(({ i }) => (
@@ -150,7 +152,7 @@ export function PagedRanking({ rows, keys, label, pagerLabel, testId, className,
         ))}
       </ol>
       {legend}
-      {footer ? <PagedFooter footRef={footRef} pager={list.pagerProps} testId={list.footTestId} /> : null}
+      {footer ? <PagedFooter footRef={footRef} pager={list.pagerProps} testId={list.footTestId} pinned /> : null}
     </>
   );
 }

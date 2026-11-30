@@ -1059,7 +1059,7 @@ export function MatchHistoryView({ data, championsById, basePath, playerId, play
 
       <MatchDetailCacheContext.Provider value={cache}>
         <EncounterLinkContext.Provider value={encounterLink}>
-          {/* The list: in the workspace the frame's remainder, its complete cards a page (the region), its foot the window's. */}
+          {/* The list: in the workspace its complete cards a page (the region), as many as fit above the window's foot; as tall as they are. */}
           <WorkspaceCard bare ref={cardRef} testId="match-list" onKeyDown={onListKeyDown} {...regionProps}>
           <div ref={listRef} className={cn("transition-opacity", pending && "opacity-60")} aria-describedby={paged && data.pages > 1 ? "match-pages-range" : undefined}>
             {data.total === 0 ? (
@@ -1085,8 +1085,8 @@ export function MatchHistoryView({ data, championsById, basePath, playerId, play
               </ol>
             )}
           </div>
-          {/* Where the cards may end (useRowBudget's foot): the window's foot less #content's padding; nothing drawn. */}
-          <div ref={endRef} aria-hidden className="mt-auto" />
+          {/* The list's end (useRowBudget's foot, right under the cards): nothing drawn. */}
+          <div ref={endRef} aria-hidden />
           </WorkspaceCard>
 
           {/* The flow's pager, under the list (the workspace's is on the scope line). */}

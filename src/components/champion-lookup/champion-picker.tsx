@@ -229,8 +229,9 @@ function PagedPortraits({ list, selected, onPick, onExitTop, query }: { list: re
     live: paged.live && range ? rangeWords(CHAMPION_WORDS, range.from, range.to, list.length) : "",
   };
   return (
-    // The card reaches the window body's edges (its padding given back to the rows), so its footer, from edge to edge, is inside it.
-    <div ref={cardRef} className="-mx-4 -mb-4 flex min-h-0 flex-1 flex-col sm:-mx-6 sm:-mb-5" data-ws-card="" data-testid="lookup-picker-grid" data-columns={columns} {...regionProps}>
+    // The card reaches the window body's edges (its padding given back to the rows), so its footer, from edge to edge, is inside it;
+    // as tall as its page (the window follows it: fit, don't fill), its footer right under the portraits.
+    <div ref={cardRef} className="-mx-4 -mb-4 flex flex-col sm:-mx-6 sm:-mb-5" data-ws-card="" data-testid="lookup-picker-grid" data-columns={columns} {...regionProps}>
       <div className="px-4 sm:px-6">
         <div ref={listRef} className="flex flex-col" aria-describedby={paged.paged ? pager.rangeId : undefined}>
           {drawn.map((line) => (
@@ -242,7 +243,7 @@ function PagedPortraits({ list, selected, onPick, onExitTop, query }: { list: re
           ))}
         </div>
       </div>
-      <PagedFooter footRef={footRef} pager={pager} testId="lookup-picker-foot" className="mt-auto" />
+      <PagedFooter footRef={footRef} pager={pager} testId="lookup-picker-foot" />
     </div>
   );
 }
@@ -262,7 +263,7 @@ function PickerBody({ champions, selected, recent, inputRef, onPick, paged = fal
   };
   const grid = (list: PickerChampion[]) =>
     paged ? (
-      <div ref={gridRef} className="flex min-h-0 flex-1 flex-col">
+      <div ref={gridRef} className="flex flex-col">
         <PagedPortraits list={list} selected={selected} onPick={pick} onExitTop={() => inputRef.current?.focus()} query={query} />
       </div>
     ) : (
@@ -272,7 +273,7 @@ function PickerBody({ champions, selected, recent, inputRef, onPick, paged = fal
     </div>
     );
   return (
-    <div className={paged ? "flex min-h-0 flex-1 flex-col gap-4" : "space-y-4"}>
+    <div className={paged ? "flex flex-col gap-4" : "space-y-4"}>
       {/* The search stays at the top of the window while the roster scrolls under it (not in a short
           window, which scrolls as one under its own pinned title); its band covers the window
           body's top padding too, so no strip of portraits shows above it. Its clear button is 44px,
@@ -335,17 +336,18 @@ function PickerBody({ champions, selected, recent, inputRef, onPick, paged = fal
       <p className={typed ? "text-sm text-fg-muted" : "sr-only"} aria-live="polite" data-testid="lookup-picker-count">
         {typed ? (results.length ? `${results.length} ${results.length === 1 ? "champion" : "champions"} found` : `No champion matches “${query.trim()}”.`) : ""}
       </p>
-      {/* In the workspace a column the grid's pages fill to the window's foot (AfterOpen's own wrapper made one too). */}
-      <div className={paged ? "flex min-h-0 flex-1 flex-col [&>div]:flex [&>div]:min-h-0 [&>div]:flex-1 [&>div]:flex-col" : "contents"}>
+      {/* In the workspace a column of the grid's pages, as tall as they are (AfterOpen's own wrapper made one too): no zero-basis
+          flex child in a window sized to its content (Safari 26 draws them empty: detail-modal.tsx, BODY_SCROLLS). */}
+      <div className={paged ? "flex flex-col [&>div]:flex [&>div]:flex-col" : "contents"}>
       <AfterOpen fallback={<GridSkeleton />}>
         {typed ? (
-          <section aria-label="Search results" className={paged ? "flex min-h-0 flex-1 flex-col" : "space-y-2"}>
+          <section aria-label="Search results" className={paged ? "flex flex-col" : "space-y-2"}>
             {results.length ? grid(found) : null}
           </section>
         ) : (
-          <div className={paged ? "flex min-h-0 flex-1 flex-col gap-5" : "space-y-5"}>
+          <div className={paged ? "flex flex-col gap-5" : "space-y-5"}>
             <RecentRow choices={recent} selected={selected} onPick={pick} />
-            <section aria-label="All champions" className={paged ? "flex min-h-0 flex-1 flex-col gap-2" : "space-y-2"}>
+            <section aria-label="All champions" className={paged ? "flex flex-col gap-2" : "space-y-2"}>
               <h3 className="text-sm font-semibold text-fg" data-testid="lookup-picker-all-title">
                 All champions <span className="font-normal text-fg-muted">· {all.length}</span>
               </h3>
@@ -362,13 +364,16 @@ function PickerBody({ champions, selected, recent, inputRef, onPick, paged = fal
 /** The window of every champion, for Champion Intel: a champion's name (to change it), Compare, and All champions where none is chosen. */
 export function ChampionPickerWindow({ champions, selected, recent, onPick, onClose, title = "All champions" }: { champions: readonly ChampionChoice[]; selected: string | null; recent: readonly ChampionChoice[]; onPick: (id: string) => void; onClose: () => void; title?: string }) {
   const inputRef = React.useRef<HTMLInputElement>(null);
-  // The workspace's window: wide and of a fixed height, its grid in pages (known once the page runs: the window opens from a click).
+  // The workspace's window: a workspace window (a game's width), as tall as its grid's page up to the screen less 1rem above and
+  // below, its grid in pages of the portraits that fit (known once the page runs: the window opens from a click). A search that
+  // narrows the grid leaves the window as tall as it was while it is open (it only grows: DetailModal's useGrowOnly).
   const paged = useWorkspace() === true;
   return (
     <DetailModal
       open
       onClose={onClose}
-      size={paged ? "wide" : "standard"}
+      size={paged ? "workspace" : "standard"}
+      workspaceWidth={paged ? "game" : undefined}
       bodyClassName={paged ? "flex flex-col" : undefined}
       title={title}
       description="Choose a champion."

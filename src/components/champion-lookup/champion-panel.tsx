@@ -236,8 +236,8 @@ export function ChampionPanel({
         {ws?.bar}
         {abilities ? (
           // In the workspace the pane is a column beside the rows at every width, 24rem wide (20rem below a 64rem panel: the 1280px window with the sidebar open),
-          // so the longest description (Aurelion Sol's R) keeps to the frame at 1366 × 657 while the rows keep their wide form; as tall as the frame leaves.
-          <div className="grid grid-cols-1 @min-[64rem]/panel:grid-cols-[minmax(0,1fr)_19rem] @min-[76rem]/panel:grid-cols-[minmax(0,1fr)_24rem] ws:flex-1 ws:@max-[64rem]/panel:grid-cols-[minmax(0,1fr)_20rem] ws:@min-[64rem]/panel:grid-cols-[minmax(0,1fr)_24rem]!">
+          // so the longest description (Aurelion Sol's R) keeps to the frame at 1366 × 657 while the rows keep their wide form; as tall as the taller of the two.
+          <div className="grid grid-cols-1 @min-[64rem]/panel:grid-cols-[minmax(0,1fr)_19rem] @min-[76rem]/panel:grid-cols-[minmax(0,1fr)_24rem] ws:@max-[64rem]/panel:grid-cols-[minmax(0,1fr)_20rem] ws:@min-[64rem]/panel:grid-cols-[minmax(0,1fr)_24rem]!">
             <div className={cn("min-w-0", hideA)}>
               <RankHeading ranks={ranks} mode="single" className="border-b border-border" />
               {list("")}
@@ -263,7 +263,7 @@ export function ChampionPanel({
           <NoAbilities lookup={lookup} />
         ) : null}
       </>,
-      "@container/panel ws:flex ws:flex-1 ws:flex-col",
+      "@container/panel ws:flex ws:flex-col",
     );
   }
 

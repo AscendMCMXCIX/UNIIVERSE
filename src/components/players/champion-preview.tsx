@@ -311,7 +311,7 @@ export function PreviewContent({ playerId, isOwn, row, role, vs, champ, data, on
     ) : null
   ) : null;
   return (
-    <div id="champion-preview" className={cn("@container/detail flex flex-col gap-4", ws && "ws:flex-1 ws:gap-0")} data-testid="champion-preview-content" data-champion={row.championId} data-role={role ?? ""}>
+    <div id="champion-preview" className={cn("@container/detail flex flex-col gap-4", ws && "ws:flex-auto ws:gap-0")} data-testid="champion-preview-content" data-champion={row.championId} data-role={role ?? ""}>
       {/* In the sheet (its controls are the window's), the identity goes under the portrait where less than 10rem is left beside
           it (a 320px phone at 200% text), rather than squeeze "Mastery 167K" past the sheet's edge. */}
       {/* The workspace's P1: one line where it fits (the portrait 36px), not pinned (nothing scrolls); its corners the

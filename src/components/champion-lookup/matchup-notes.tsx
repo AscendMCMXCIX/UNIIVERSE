@@ -127,14 +127,14 @@ export function NotesPoints({ first, rest, sources, names, clamp, lines, summary
       </>
     );
   return (
-    <div ref={cardRef} className="flex min-h-0 flex-1 flex-col" {...list.regionProps}>
+    <div ref={cardRef} className="flex flex-col" {...list.regionProps}>
       <ul ref={listRef} className="mt-1 space-y-1" data-testid="matchup-points" {...list.listProps}>
         {list.shown.map((p) => (
           <PointItem key={p.key} point={p} names={names} rowProps={{ ...list.rowProps(p) }} />
         ))}
       </ul>
-      {/* Under the points, held above the block's foot: a hidden note's line, the sources, the pager (the pages end above all three). */}
-      <div ref={footRef} className="mt-auto space-y-2 pt-3">
+      {/* Under the points: a hidden note's line, the sources, the pager (the pages end so that all three fit above the window's foot). */}
+      <div ref={footRef} className="space-y-2 pt-3">
         {after}
         <Sources sources={sources} />
         <PagedFooter footRef={pagerFootRef} pager={list.pagerProps} testId={list.footTestId} className="-mx-3 -mb-2.5 sm:-mx-4" />

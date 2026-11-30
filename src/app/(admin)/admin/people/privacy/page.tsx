@@ -73,12 +73,12 @@ export default async function AdminPrivacyPage() {
       title: "Erasure records",
       marker: { count: records.length },
       content: (
-        <Panel className={paged ? "ws:flex ws:flex-1 ws:flex-col" : undefined}>
+        <Panel className={paged ? "ws:flex ws:flex-col" : undefined}>
           <PanelHeader title="Erasure records" subtitle="Each erasure leaves a reference and keyed codes, never a name, Riot ID or account id. They keep the person out of games synced later and stop their Riot accounts being linked again by accident." />
           {/* With records, in the workspace a flex column: the backups fold first, then the actions, then the records (paged to
               the room left, to the foot), in the markup in that order once the page knows it is there (ErasureRecords places the
               fold, its `notes`); with none, the panel as tall as its words, as in the flow. */}
-          <PanelBody className={paged ? "space-y-3 ws:flex ws:flex-1 ws:flex-col" : "space-y-3"}>
+          <PanelBody className={paged ? "space-y-3 ws:flex ws:flex-col" : "space-y-3"}>
             <ErasureRecords
               records={records}
               viewerIsOwner={isOwner(session)}

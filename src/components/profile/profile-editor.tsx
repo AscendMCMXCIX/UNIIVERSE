@@ -773,7 +773,7 @@ export function ProfileEditor({
   const offFolds = !!stats && !live && offCount > 0;
   const toggleRole = (r: Role) => setOpenRoles((was) => (was.has(r) ? new Set([...was].filter((x) => x !== r)) : new Set([...was, r])));
 
-  // The one-screen workspace (docs/RESPONSIVE.md, "Profile Overview"): the pools are a card that reaches the window's foot.
+  // The one-screen workspace (docs/RESPONSIVE.md, "Profile Overview"): the pools are a card as tall as the open pool's page.
   // One role's pool is open at a time (the primary one first), its champions in pages of the rows that fit above the card's
   // footer (usePagedRows); every other role is its one-line summary, whose Show opens it in the open one's place. Editing
   // opens in a window over the page (EDIT_WINDOW), so nothing grows the page. Outside the workspace: as ever.
@@ -917,11 +917,11 @@ export function ProfileEditor({
     </>
   );
   // The flow (outside the workspace), and the workspace's first paint, before the page knows it is one (the server's HTML and the
-  // hydration render): the pools as ever, the card reaching the window's foot by the CSS, the primary pool's rows past the
+  // hydration render): the pools as ever, the card as tall as what it holds, the primary pool's rows past the
   // window's tier hidden (POOL_TIERS) and the footer drawn by the CSS, so the first paint fits and only gains rows.
   if (!paged)
     return (
-      <div ref={workspace ? cardRef : undefined} className={cn("space-y-1.5", workspace && "ws:flex ws:min-h-0 ws:flex-1 ws:flex-col")} data-testid="profile-editor" data-editing={live || undefined}>
+      <div ref={workspace ? cardRef : undefined} className={cn("space-y-1.5", workspace && "ws:flex ws:flex-col")} data-testid="profile-editor" data-editing={live || undefined}>
         {header(true, editButton("pools-edit"))}
         {body}
         {workspace ? <PagedFooter footRef={list.footRef} pager={list.pagerProps} testId={list.footTestId} className="-mx-3 sm:-mx-4" /> : null}
@@ -943,7 +943,7 @@ export function ProfileEditor({
     ) : null;
   const openIndex = wsOpen ? sections.indexOf(wsOpen) : 0;
   return (
-    <div ref={cardRef} className="space-y-1.5 ws:flex ws:min-h-0 ws:flex-1 ws:flex-col" data-testid="profile-editor" data-editing={live || undefined} {...list.regionProps}>
+    <div ref={cardRef} className="space-y-1.5 ws:flex ws:flex-col" data-testid="profile-editor" data-editing={live || undefined} {...list.regionProps}>
       <div ref={headRef} className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
         <div className="min-w-0">{heading}</div>
         {sections.length > 1 || live ? (

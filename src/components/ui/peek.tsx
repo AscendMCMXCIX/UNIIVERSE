@@ -345,6 +345,9 @@ export function Peek({ peek, title, itemKey, children, actions, hero, windowSize
       className="fixed right-0 top-[var(--bar-top)] isolate bottom-0 z-30 before:pointer-events-none before:absolute before:inset-y-0 before:right-full before:w-8 before:bg-gradient-to-r before:from-transparent before:to-bg/85 before:content-[''] flex w-[clamp(26rem,34vw,36rem)] max-w-full flex-col border-l border-border bg-bg-elevated shadow-2xl shadow-black/50 motion-safe:peek-in data-[closing=true]:peek-out max-md:bottom-[calc(4rem+env(safe-area-inset-bottom))]"
       data-testid={testId}
       data-peek-item={shown.key}
+      // A drawer docked to the window's edge, as tall as the window (FILL_REASONS in scripts/one-screen-facts.mjs): its content
+      // is as tall as it is, the panel's own surface under it.
+      data-ws-fill="docked-panel"
     >
       {/* The panel's left edge fades what it lies over (a 2rem wash into the page's ink, before:), so a
           column it covers reads as under a layer, never as cut through its text (Release 16's review). */}

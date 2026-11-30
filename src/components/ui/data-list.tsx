@@ -71,9 +71,9 @@ export const BOARD_PANEL = cn("@container/list min-w-0 overflow-clip", SURFACE.p
  * multikills and the milestones), the headings, groups and captions are the body's direct children, in
  * that order, so one divide-y draws every line between them and a missing group never doubles one.
  */
-export function DataList({ columns, title, heads, headsTestId, headsClassName, surface = "panel", className, testId, children }: { columns?: string; /** The board's own title row, above its headings. */ title?: React.ReactNode; /** aria-hidden column headings (DataHead), on the board's columns; every row names its own figures for screen readers. */ heads?: React.ReactNode; headsTestId?: string; headsClassName?: string; surface?: keyof typeof SURFACE; className?: string; testId?: string; children: React.ReactNode }) {
+export function DataList({ columns, title, heads, headsTestId, headsClassName, surface = "panel", className, testId, fill, children }: { columns?: string; /** The board's own title row, above its headings. */ title?: React.ReactNode; /** aria-hidden column headings (DataHead), on the board's columns; every row names its own figures for screen readers. */ heads?: React.ReactNode; headsTestId?: string; headsClassName?: string; surface?: keyof typeof SURFACE; className?: string; testId?: string; /** Taller than its rows on purpose (data-ws-fill, a reason of scripts/one-screen-facts.mjs' FILL_REASONS): Leaderboards' boards of one grid row. */ fill?: "equal-row"; children: React.ReactNode }) {
   return (
-    <div className={cn("@container/list min-w-0 overflow-clip", SURFACE[surface], className)} data-testid={testId}>
+    <div className={cn("@container/list min-w-0 overflow-clip", SURFACE[surface], className)} data-testid={testId} data-ws-fill={fill}>
       <div className={cn("divide-y divide-border/70", columns)}>
         {title}
         {heads ? (

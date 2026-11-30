@@ -134,7 +134,7 @@ export function RosterCard({ slot, championsById, canManageLineup, editingLineup
   const controls = (own && !editingLineup ? 1 : 0) + (flip ? 1 : 0) + (bench ? 1 : 0);
 
   return (
-    <article className={cn(!bench && "rise-in", "group/card @container/card relative flex h-full w-full min-w-0 flex-col overflow-hidden rounded-card border bg-surface transition-[transform,opacity,box-shadow,border-color,filter] duration-200 ease-out motion-reduce:transition-none", editingLineup ? "border-accent/50" : "border-border hover:border-border-strong", selected && "z-[1] -translate-y-1 border-accent shadow-xl shadow-black/40 ring-2 ring-accent motion-reduce:translate-y-0", dimmed && "opacity-50 saturate-[0.6]")} data-selected={selected || undefined} style={p ? { ...cardShellStyle(p.look), ...(editingLineup ? { borderColor: undefined } : {}) } : { ["--card-accent" as string]: accent }} data-frame={p?.look.style.frame} data-fx-host data-testid={bench ? `lineup-sub-${slot.role}` : `lineup-row-${slot.role}`} data-player-id={p?.id} data-player-name={p?.name} data-pool-size={slot.champions.length} data-off-role={status ? status === "off" : undefined} data-role-status={status ?? undefined}>
+    <article className={cn(!bench && "rise-in", "group/card @container/card relative flex h-full w-full min-w-0 flex-col overflow-hidden rounded-card border bg-surface transition-[transform,opacity,box-shadow,border-color,filter] duration-200 ease-out motion-reduce:transition-none", editingLineup ? "border-accent/50" : "border-border hover:border-border-strong", selected && "z-[1] -translate-y-1 border-accent shadow-xl shadow-black/40 ring-2 ring-accent motion-reduce:translate-y-0", dimmed && "opacity-50 saturate-[0.6]")} data-selected={selected || undefined} style={p ? { ...cardShellStyle(p.look), ...(editingLineup ? { borderColor: undefined } : {}) } : { ["--card-accent" as string]: accent }} data-frame={p?.look.style.frame} data-fx-host data-ws-fill="equal-row" data-testid={bench ? `lineup-sub-${slot.role}` : `lineup-row-${slot.role}`} data-player-id={p?.id} data-player-name={p?.name} data-pool-size={slot.champions.length} data-off-role={status ? status === "off" : undefined} data-role-status={status ?? undefined}>
       <CardFrame look={p?.look} />
       {p ? (
         // The whole card opens the detail panel; the controls are drawn above this button. On the
@@ -772,7 +772,7 @@ function PeekPool({ slot, championsById, canEdit, editHref }: { slot: RosterSlot
   const list = usePagedRows({ rows: slot.champions, keyOf: peekPoolKey, words: PEEK_POOL_WORDS, testId: "peek-pool", region: "peek-pool", probeRem: 4.25, lastLess: 1, mode: "cumulative", active: fitted, reset: p.id, cardRef, listRef, footRef });
   const place = React.useMemo(() => new Map(slot.champions.map((c, i) => [c.championId, i])), [slot.champions]);
   return (
-      <section aria-labelledby="detail-pool" className={cn("space-y-2.5", fitted && "flex min-h-0 flex-1 flex-col")} style={cardColourVars(p.look)}>
+      <section aria-labelledby="detail-pool" className={cn("space-y-2.5", fitted && "flex flex-col")} style={cardColourVars(p.look)}>
         {/* Wraps where the row is short of room (320px at 200% text): "Edit on profile" ran off the screen. */}
         <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
           <h3 id="detail-pool" className="min-w-0 text-sm font-semibold text-fg">
@@ -790,7 +790,8 @@ function PeekPool({ slot, championsById, canEdit, editHref }: { slot: RosterSlot
         ) : (
           // One aligned list, in order of preference, under one row of column names (as the
           // profile's pools); the first choice is marked in its row, in the card's own colour.
-          <div ref={cardRef} className={cn("@container/pool overflow-hidden rounded-panel border border-border", fitted && "flex min-h-0 flex-1 flex-col")} data-ws-card={fitted ? "" : undefined} {...list.regionProps}>
+          // In the fitted Peek the card is as tall as its page of rows (fit, don't fill), its footer under them.
+          <div ref={cardRef} className={cn("@container/pool overflow-hidden rounded-panel border border-border", fitted && "flex flex-col")} data-ws-card={fitted ? "" : undefined} {...list.regionProps}>
             {p.statsVisible ? <PoolColumnNames support={support} /> : null}
             <ol ref={listRef} className="divide-y divide-border/60" data-testid="pool-list" aria-label={`${slot.roleLabel} champion pool, in order of preference`} onKeyDown={list.onListKeyDown} {...list.listProps}>
               {list.shown.map((c) => (
@@ -799,7 +800,7 @@ function PeekPool({ slot, championsById, canEdit, editHref }: { slot: RosterSlot
             </ol>
             {/* The pages in the fitted Peek (its own footer: the panel is outside the page's workspace section, where WorkspaceFoot is drawn). */}
             {fitted ? (
-              <div ref={footRef} className="mt-auto flex min-h-11 items-center gap-3 border-t border-border/70 px-3" data-ws-foot="" data-testid={list.footTestId}>
+              <div ref={footRef} className="flex min-h-11 items-center gap-3 border-t border-border/70 px-3" data-ws-foot="" data-testid={list.footTestId}>
                 <Pager {...list.pagerProps} />
               </div>
             ) : null}
@@ -1131,7 +1132,7 @@ export function TeamRoster({ team, slots, complete, champions, canManageLineup, 
     // never adds a scroll.
     // The members' page in a short desktop window (under 46rem tall, the one-screen workspace's short form: docs/RESPONSIVE.md,
     // "Team Overview"): the header a step smaller, the art's floor lower and the page's foot 12px, so the lineup fits 1366 × 657.
-    <div className={cn(frameClass(!!guest), !guest && "ws-short:gap-4")} data-testid="lineup-frame" data-fills-height {...lineupMarks.attrs}>
+    <div className={cn(frameClass(!!guest), !guest && "ws-short:gap-4")} data-testid="lineup-frame" data-fills-height data-ws-fill="centred" {...lineupMarks.attrs}>
       {/* The team's identity: logo, name and the lineup's state, with Edit lineup. Wider screens: one
           row, the logo and Edit lineup either side of the name, its line and the state. Phones: the
           logo and the name on the first line, then the state and Edit lineup on a line of their own,

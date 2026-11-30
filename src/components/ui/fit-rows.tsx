@@ -263,24 +263,51 @@ export function rowBudgetEdge(card: HTMLElement): number {
 const pinnedFoot = (foot: Element) => foot.hasAttribute("data-ws-pinned");
 
 /**
+ * What a card draws after its list that moves with the list (the DOM it reads, for listLimit): from the list up to the card,
+ * at each level the elements stacked under it in its parent (a band, the footer, a gap: those whose top is at or below its
+ * foot) and each parent's bottom padding and border, the card's own included. An element beside it (an ability's pane next
+ * to the rows, a grid cell stretched to that pane's height) does not follow the rows, so it is not counted: the rows may run
+ * down beside it. A footer drawn under the card (outside it) counts from the card's foot.
+ */
+export function followingExtent(list: HTMLElement, card: HTMLElement, foot?: HTMLElement | null): number {
+  let sum = 0;
+  for (let el: HTMLElement | null = list; el && el !== card; el = el.parentElement) {
+    const parent: HTMLElement | null = el.parentElement;
+    if (!parent) break;
+    const bottom = el.getBoundingClientRect().bottom;
+    let lowest = bottom;
+    for (let sib = el.nextElementSibling; sib; sib = sib.nextElementSibling) {
+      const r = sib.getBoundingClientRect();
+      if (r.height <= 0 && r.width <= 0) continue;
+      if (/absolute|fixed/.test(getComputedStyle(sib).position)) continue;
+      if (r.top >= bottom - 1) lowest = Math.max(lowest, r.bottom);
+    }
+    sum += Math.max(0, lowest - bottom);
+    const ps = getComputedStyle(parent);
+    sum += (parseFloat(ps.paddingBottom) || 0) + (parseFloat(ps.borderBottomWidth) || 0);
+  }
+  if (foot && !card.contains(foot)) sum += Math.max(0, foot.getBoundingClientRect().bottom - card.getBoundingClientRect().bottom);
+  return sum;
+}
+
+/**
  * Where a paged list's content may end (its own box's foot for the cumulative mode; with `rows`, its last row's foot), in the
  * page's coordinates, read with nothing held (readNatural): the card's edge less the guard band and what the card draws after
- * the list. A footer that follows the rows (fit, don't fill): everything from the list's foot to the card's (the bands under
- * it, the footer, the card's padding and border) follows the list, so it comes off as measured, and the card ends at least the
+ * the list. A footer that follows the rows (fit, don't fill): what follows the list to the card's foot (the bands under it, the
+ * footer, the paddings and borders: followingExtent) moves with it, so it comes off as measured, and the card ends at least the
  * guard above its edge. A footer pinned to the card's foot (an equal-height layout): the footer's height and the `below` bands,
  * less their slack, as before; the room between the rows and that footer is the card's own.
  */
 export function listLimit(list: HTMLElement, o: { foot: HTMLElement; card: HTMLElement; below?: () => ReadonlyArray<Element | null | undefined>; belowSlack?: () => number; rows?: readonly HTMLElement[] }): number {
   const { foot, card } = o;
   if (pinnedFoot(foot)) return rowBudgetEdge(card) - fitGuardPx() - foot.getBoundingClientRect().height - belowRoom(list, o.below, o.belowSlack);
+  // The card the list ends: the nearest data-ws-card round the measured one (a card's inner column: the profile's pools), its border included.
+  const outer = card.closest<HTMLElement>("[data-ws-card]") ?? card;
   const end = list.getBoundingClientRect().bottom;
-  const bands = (o.below?.() ?? []).filter((b): b is Element => !!b && b.getBoundingClientRect().height > 0).map((b) => b.getBoundingClientRect().bottom);
-  // What follows the list to the card's foot (or a footer drawn under the card, or a band past it).
-  const after = Math.max(card.getBoundingClientRect().bottom, foot.getBoundingClientRect().bottom, ...bands) - end;
   // Under the last row inside the list (its padding, a group's): it follows the row.
   const drawn = o.rows?.filter((r) => r.getBoundingClientRect().height > 0) ?? [];
   const tail = drawn.length ? Math.max(0, end - Math.max(...drawn.map((r) => r.getBoundingClientRect().bottom))) : 0;
-  return cardEdge(card) - fitGuardPx() - Math.max(0, after) - tail;
+  return cardEdge(outer) - fitGuardPx() - followingExtent(list, outer, foot) - tail;
 }
 
 /**
