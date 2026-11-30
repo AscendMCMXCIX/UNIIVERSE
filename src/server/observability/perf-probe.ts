@@ -8,7 +8,7 @@ import { processEgress } from "@/server/db/egress";
 import { getTeamRoster } from "@/server/team/roster";
 import { invalidateLeaderboardCache, loadLeaderboardData, type LeaderboardData } from "@/server/leaderboards/service";
 import { buildFormView, buildRecordsView, recordsSeason, type FormView, type RecordsView } from "@/server/leaderboards/recent-view";
-import { explainMultikillBaseline, invalidateMultikillBaselineCache, loadMultikillBaseline, type BaselinePlan } from "@/server/leaderboards/multikill-baseline";
+import { explainMultikillBaseline, invalidateMultikillBaselineCache, loadMultikillBaseline, type BaselinePlan, type BaselineTiming } from "@/server/leaderboards/multikill-baseline";
 import { invalidateMultikillCountingCache } from "@/server/accounts/multikill-counting";
 import type { MultikillBaseline } from "@/domain/multikill-score";
 import { invalidatePlayedTogetherCache, loadPlayedTogether, type PlayedTogether } from "@/server/matches/played-together";
@@ -317,14 +317,18 @@ export async function runPerfProbe(
       );
       // The multikill score's comparison: the other players in the season's stored records, as
       // aggregates (cold computes it with Riot's counting rule, as a fresh instance does after a
-      // deploy; warm reuses its cache). Counts only.
+      // deploy; warm reuses its cache). Counts only. The cold time is split into its two parts, the
+      // counting rule's reading and the comparison's statement, so a cold time above 500 ms says
+      // which part to look at before anything changes (30 Nov 2026: 644.7 ms cold, its statement
+      // 52.5 ms in the database; docs/PERFORMANCE.md, "On production").
       invalidateMultikillBaselineCache();
       invalidateMultikillCountingCache();
-      const comparison = await step("leaderboards.multikill-baseline", () => loadMultikillBaseline(db, team.id, data, recordsSeason(data, {})), {
+      const parts: BaselineTiming = {};
+      const comparison = await step("leaderboards.multikill-baseline", () => loadMultikillBaseline(db, team.id, data, recordsSeason(data, {}), undefined, parts), {
         warm: true,
         note: (r) => {
           const b = r as MultikillBaseline;
-          return `${b.all.games} comparison games · ${Object.keys(b.roles).length} roles · ${Object.keys(b.champions).length} role and champion groups · counting ${b.reading.shown ? b.reading.rule : "assumed nested"}`;
+          return `${b.all.games} comparison games · ${Object.keys(b.roles).length} roles · ${Object.keys(b.champions).length} role and champion groups · counting ${b.reading.shown ? b.reading.rule : "assumed nested"} · cold: counting rule ${parts.countingMs ?? "cached"} ms, statement ${parts.statementMs ?? "cached"} ms`;
         },
       });
       push(comparison);

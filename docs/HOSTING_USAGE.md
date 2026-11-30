@@ -74,6 +74,11 @@ player, kept by the database from the records.
   day. The comparison reads 967 ms cold against 2,991 ms before (docs/PERFORMANCE.md, "On production":
   still above the 300 ms expected, to be read again on 30 Nov). The fairness check took 1.6 s with a
   317 KB answer.
+- **Read again on 30 Nov** (Production check 46465802161's probe, by hand; its steps read about
+  3.6 MB): 644.7 ms cold, 1.2 ms warm, the statement 52.5 ms in the database; the database 187 MB,
+  37% of its plan. Still above 500 ms, so the probe now times the counting rule and the statement
+  apart (#362) at no extra read: the same two statements, timed one by one. Monday 7 Dec's scheduled
+  probe reads them.
 
 ## 27 Nov 2026: Champion Intel's builds by queue, the builds audit, and the Master+ sampling (switched off; all three retired 30 Nov 2026)
 

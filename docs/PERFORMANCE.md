@@ -561,6 +561,20 @@ counting nested", plus the games stored since): production evidence that the ans
 - The fairness check (`multikill-audit`) on the same run: 1.6 s in all (531 ms in the database), a
   317 KB answer.
 
+**Read again (30 Nov 2026)**, Production check 46465802161's probe, by hand (GitHub had not started
+Monday's scheduled run by 16:46 UTC), on 6a1e8b3, about three hours after its deploy; both caches
+forgotten first, as always:
+- `leaderboards.multikill-baseline`: **644.7 ms cold** (967 ms on 27 Nov), 1.2 ms warm; "21,898
+  comparison games · 5 roles · 660 role and champion groups · counting nested".
+- `leaderboards.multikill-statement`: 52.5 ms in the database and 77.4 ms in all, all 2,517 pages
+  from the database's cache, nothing read from disk, nothing temporary, `match_multikills` only.
+- **Still above 0.5 s,** so the probe now times the two parts apart (#362): `loadMultikillBaseline`
+  takes an optional timing record, filled only when it computes, and the step's note ends "cold:
+  counting rule X ms, statement Y ms". Monday 7 Dec's scheduled probe reads them, and nothing else
+  changes before then. The explained run after the cold one takes about 50 ms in the database, so
+  most of the ~0.6 s is the counting rule's statement over `account_matches` or the first run's cold
+  pages: an inference the split will settle.
+
 - **Rejected:** an index on an expression of the players (Postgres recomputed it from the heap and
   TOAST: no faster); a generated column with a compact summary in `match_details` (rewrites the
   table under an exclusive lock and grows every other reader's heap); a longer or shared cache on
@@ -784,6 +798,12 @@ So:
 - **TTFB on phones:** ≤ 1 s, and none reported a redirect (the next section). The rest is consistent with the lab, where the art arrived about 2.3 s after the server answered on slow 4G. The field cannot split LCP further.
 - **Other devices:** desktops ≤ 3 s (58% good); the tablet ≤ 2 s, every reading good.
 
+**The verdict (30 Nov 2026): not passed.** GitHub had not started Monday's scheduled Production check by 16:46 UTC, so the probe ran by hand (Production check 46465802161, on 6a1e8b3). Its `last7` covers Team's loads since 24 Nov, wholly after S3 (Release 6, 20 Nov) and none of them the verification account's.
+- **Phones:** Team's LCP p75 ≤ 4 s, 36% good, against ≤ 2.5 s. 23 Nov's scheduled probe (45216093327, from 17 Nov): ≤ 3.5 s, 33% good; Release 9's (44812103121, from 14 Nov): ≤ 3.0 s, 33% good.
+- **TTFB on phones:** ≤ 1.8 s over 11 loads, their `SERVER` ≤ 300 ms (the next section). Most of their LCP comes after the first byte, as the lab's art timing predicts (the first card's full-size art, #324), and most of the first byte comes before the server answers.
+- **Not a week of one design:** 16 production deploys from 24 to 30 Nov, each starting every function cold, against 18 Team loads, and Team Overview changed four times (#343, #345, #356, #359).
+- **Other devices:** desktops ≤ 3 s, 67% good; no tablet load in the window.
+
 ## The start page's two functions (4 Nov 2026)
 
 **The field showed Team's first byte as the outlier.** Production check run 15's probe covered the 28 days to 4 Nov, all from before this change and #191:
@@ -833,6 +853,21 @@ The probe gives TTFB's good share for the page as a whole, not per device (LCP's
 - **Desktops are not** (≤ 3 s). 12 of their 13 loads reported a redirect, such as opening the app at `/`: the redirect took ≤ 1 s at p75 (past `REDIRECT`'s 600 ms "poor" line), and the page's own request ≤ 1 s, so both parts are slow. In the same probe `team.roster` took 0.15 s warm and 0.52 s cold. What remains is most likely a cold start, but that is an inference: a probe shows the time, not its cause.
 - **Asked of the owner:** confirm in Vercel (Project → Settings → Functions) whether Fluid compute is on. It probably is already (above), so this is a check, not a lever to count on.
 - **Small samples:** 21 loads in a week. Each Monday's probe reads `last7` again.
+
+**The verdict (30 Nov 2026): not passed** (Production check 46465802161, by hand at 16:46 UTC, since GitHub had not started Monday's scheduled run; `last7`, Team's loads since 24 Nov):
+
+| Team, 24–30 Nov | Loads | TTFB p75 | Loads reporting a redirect | Redirect p75 | Request p75 (`SERVER`) |
+|---|---|---|---|---|---|
+| Phones | 11 | ≤ 1.8 s | 2 | ≤ 1.5 s | ≤ 300 ms |
+| Desktop | 7 | ≤ 3 s | 5 | ≤ 1 s | ≤ 1.5 s |
+| All | 18 | ≤ 1.8 s, 39% good | 7 | ≤ 1.5 s | ≤ 1 s |
+
+- **23 Nov's scheduled probe** (45216093327, from 17 Nov; not recorded until now): ≤ 1.5 s over 32 loads, 44% good; phones ≤ 1.5 s over 16 (3 with a redirect, `SERVER` ≤ 100 ms), desktops ≤ 1.5 s over 16 (8 with a redirect of ≤ 800 ms, `SERVER` ≤ 1.5 s).
+- **Above the target** again: Team's TTFB p75 ≤ 1.8 s, against ≤ 1 s.
+- **Phones:** their server answers within 300 ms at p75 and 2 of 11 reported a redirect, so most of their first byte comes before the request: the connection, the worker's start or an unreported trip through `/` ("Phones are within 1 s", above, says why the probe cannot split it).
+- **Desktops:** the redirect (≤ 1 s) and the request (≤ 1.5 s) are both slow, most likely cold starts (an inference): the week held 16 production deploys, each starting every function cold, against 18 Team loads.
+- **The page's own data is not the delay:** `team.roster` took 550 ms cold and 148.4 ms warm in the same probe (23 Nov: 675.4 and 146.8).
+- **Next:** unchanged. Desktops wait for OD5 (STATUS.md, "Needs the owner" 26: Fluid compute and Vercel's Usage readings). Each Monday's probe reads `last7` again; a week with few deploys is the cleaner reading.
 
 ## Mobile redesign (4 Nov 2026)
 
