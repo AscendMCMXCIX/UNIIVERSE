@@ -230,6 +230,16 @@ test("the window of every champion: pages of the rows that fit, every champion o
   await settled(page);
   expect(await height(page)).toBe(before);
   await fits(page, "1366x768 expanded: the window of every champion", { workspace: true });
+  // As tall as its page of portraits: nothing held over from its first paint (the skeleton stacked in a flex column was 1.8k px
+  // tall, and the window, growing only while it is open, kept the screen's height over a shorter page: 30 Nov 2026).
+  const held = await win.evaluate((d) => {
+    const h = d.style.minHeight;
+    d.style.minHeight = "";
+    const natural = d.getBoundingClientRect().height;
+    d.style.minHeight = h;
+    return d.getBoundingClientRect().height - natural;
+  });
+  expect(held, "the window as tall as its page, nothing held over").toBeLessThanOrEqual(1);
   // The window's body never scrolls; the grid's card ends at least 12px above the window's foot at its tallest.
   expect(await win.evaluate((d) => [...d.querySelectorAll("*")].filter((e) => /(auto|scroll)/.test(getComputedStyle(e).overflowY) && e.scrollHeight > e.clientHeight + 1).length)).toBe(0);
   const m = await measureWorkspace(page, { cards: "[data-testid=lookup-picker-grid]" });
