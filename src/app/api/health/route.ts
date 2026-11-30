@@ -14,7 +14,7 @@ import { log } from "@/server/observability/log";
 import { digestHealth } from "@/server/riot/static/digests";
 import { staticDataHealth } from "@/server/ops/static-health";
 import { STATIC_ATTEMPT_KEY, type StaticAttempt } from "@/server/riot/static/assets";
-import { highEloGate } from "@/server/champion-builds/high-elo/switch";
+import { globalBuildsHealth } from "@/server/global-builds/state";
 import { notesCounts } from "@/server/matchup/notes-store";
 
 export const dynamic = "force-dynamic";
@@ -36,9 +36,9 @@ const RANK_SCHEDULE_SILENT_MS = 20 * 60_000;
  * refresh's state (server/ops/static-health.ts: ok, failed validation or stale; patch names and counts only), listed in
  * `failingJobs` as "static-data" when not ok. `notices` says what is off by choice
  * (server/ops/health-notices.ts): the five-minute schedule turned off after it was on, and jobs set
- * to 0 in Admin; they warn in the Production check and never fail a scheduled run. `highElo` says
- * whether the Master+ builds' collection is on or off (server/champion-builds/high-elo/switch.ts),
- * nothing more. `matchupNotes`
+ * to 0 in Admin; they warn in the Production check and never fail a scheduled run. `globalBuilds`
+ * says whether Champion Intel's global builds' collection is on or off (server/global-builds/switch.ts:
+ * the code switch, and never on the in-memory demo), nothing more. `matchupNotes`
  * counts Matchup Intel's published notes by their state now (numbers only).
  */
 export async function GET() {
@@ -142,8 +142,8 @@ export async function GET() {
       matchupNotes,
       staticData,
       riot: { credential: credential.state },
-      // Champion Intel's Master+ builds (docs/HIGH_ELO_EVIDENCE.md): whether collection is on, only (no counts, no reasons).
-      highElo: { collection: highEloGate().on ? "on" : "off" },
+      // Champion Intel's global builds (docs/GLOBAL_BUILDS.md): whether collection is on, only (no counts, no reasons).
+      globalBuilds: globalBuildsHealth(),
       ms: Math.round((performance.now() - started) * 10) / 10,
     });
   } catch (err) {

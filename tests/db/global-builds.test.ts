@@ -183,7 +183,7 @@ describe("the global builds' storage, read and demo (switched off)", () => {
 
   it("states the collection off for the reason the app can see, with counts only", async () => {
     const state = await globalBuildsState(db, {} as NodeJS.ProcessEnv);
-    expect(state).toMatchObject({ collection: "off", off: ["not-registered"], cursors: { platforms: 0, latest: null } });
+    expect(state).toMatchObject({ collection: "off", off: ["not-registered"], cursors: { platforms: 0, latest: null, lastIngestAt: null } });
     expect(state.rows).toBeGreaterThan(10);
     expect(state.bytes).toBeGreaterThan(0);
     expect(state.bytes).toBeLessThan(state.maxBytes);

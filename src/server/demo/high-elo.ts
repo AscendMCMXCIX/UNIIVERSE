@@ -92,7 +92,7 @@ export function demoHighEloDeltas(patch: string): CountDelta[] {
       out.push(...countDeltas(observations, patch, region));
     }
   }
-  // Every region's "all" rows are one row each, summed, as the sampler's writes add up (store.ts commitVisit).
+  // Every region's "all" rows are one row each, summed, as the retired sampler's writes added up.
   const merged = new Map<string, CountDelta>();
   for (const d of out) {
     const key = [d.champion, d.patch, d.role, d.region, d.opponent, d.kind, d.value].join("|");

@@ -56,9 +56,10 @@ describe("/api/health", () => {
     expect(((await (await GET()).json()) as { data: { accounts: string | null } }).data.accounts).toBeNull();
   });
 
-  it("says whether Champion Intel's Master+ collection is on, and nothing more (off in this build)", async () => {
-    const body = (await (await GET()).json()) as { highElo: unknown };
-    expect(body.highElo).toEqual({ collection: "off" });
+  it("says whether Champion Intel's global builds' collection is on, and nothing more (off in this build); the Master+ flag is gone", async () => {
+    const body = (await (await GET()).json()) as { globalBuilds: unknown; highElo?: unknown };
+    expect(body.globalBuilds).toEqual({ collection: "off" });
+    expect(body).not.toHaveProperty("highElo");
   });
 
   it("never shows a visitor the database driver's message: it can name the host, region and user", async () => {

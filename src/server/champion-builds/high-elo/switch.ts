@@ -1,4 +1,9 @@
 /*
+  SUPERSEDED (30 Nov 2026) by Champion Intel's global builds (docs/GLOBAL_BUILDS.md): the Master+
+  sampling job, its slice and its Admin card are retired, and nothing collects for this source any
+  more. What stays is the page's Master+ option and its in-memory demo, until the page moves to the
+  global builds (that work removes this module).
+
   THE SWITCHES FOR THE HIGH-ELO COLLECTION (docs/HIGH_ELO_EVIDENCE.md, "Switching on"; the owner's
   D2 of 26 Nov 2026: develop it, keep collection DISABLED until every Riot registration, privacy, API
   and hosting requirement is satisfied). Two keys, both required, and a hard guard:
@@ -10,9 +15,7 @@
      ladder requests, the privacy notice's row and the registered description.
   2. The deployment's: UNIIVERSE_HIGH_ELO_COLLECTION=on (exactly), set by the owner in Vercel
      (Production). Never on the in-memory demo.
-  The job (server/jobs/high-elo-sample.ts) refuses to run without both and a Riot key, and the slice
-  (sampler.ts) checks again before it makes any client. Admin → Data & Integrations shows the state;
-  /api/health says only "on" or "off".
+  (The job and the slice that checked them are retired; neither key can collect anything now.)
 */
 
 /** Key 1, in code: the apex-ladder requests are in the Riot client only once Riot's registration describes this collection. */
@@ -21,17 +24,6 @@ export const HIGH_ELO_LADDER_REGISTERED = false;
 /** Key 2, the deployment's: on only where the server's environment says exactly "on", never on the in-memory demo. */
 export function highEloSwitchOn(env: NodeJS.ProcessEnv = process.env): boolean {
   return env.UNIIVERSE_HIGH_ELO_COLLECTION === "on" && env.UNIIVERSE_DB_MODE !== "memory";
-}
-
-export type HighEloOff = "not-registered" | "switch-off" | "no-key";
-
-/** Whether a slice may run, and if not, every reason (words only). */
-export function highEloGate(env: NodeJS.ProcessEnv = process.env, registered: boolean = HIGH_ELO_LADDER_REGISTERED): { on: boolean; off: HighEloOff[] } {
-  const off: HighEloOff[] = [];
-  if (!registered) off.push("not-registered");
-  if (!highEloSwitchOn(env)) off.push("switch-off");
-  if (!env.RIOT_API_KEY) off.push("no-key");
-  return { on: off.length === 0, off };
 }
 
 /**

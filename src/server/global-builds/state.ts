@@ -8,7 +8,8 @@ import { globalBuildsCollection, ingestionGate } from "./switch";
   The global builds' state (docs/GLOBAL_BUILDS.md, "Switches", "Visible state"), counts only:
   /api/health's one flag, and Admin → Data & Integrations' card (on or off with each reason the app
   can see, the games per category and patch, the storage used and the cap, the platforms' cursors).
-  Read-only. Phase 2 adds the last run's outcome (the ingestion route records it).
+  Read-only: the last ingest is when a platform's cursor last moved (the ingestion route moves it with
+  each window's counts).
 */
 
 /** /api/health's flag, and nothing more. */
@@ -26,8 +27,8 @@ export interface GlobalBuildsState {
   maxBytes: number;
   /** Each category's sample per patch, newest first. */
   samples: GlobalBuildTotals[];
-  /** Platforms with a cursor, and the latest window end among them (ISO), or null. */
-  cursors: { platforms: number; latest: string | null };
+  /** Platforms with a cursor, the latest window end among them (ISO), and when the last window was counted (ISO), or null. */
+  cursors: { platforms: number; latest: string | null; lastIngestAt: string | null };
 }
 
 const rowsOf = <T,>(result: unknown): T[] => ((result as { rows?: T[] }).rows ?? (result as T[])) as T[];
@@ -38,8 +39,8 @@ export async function globalBuildsState(db: Db, env: NodeJS.ProcessEnv = process
     db.execute(sql`SELECT count(*)::int AS rows FROM global_builds`).then((r) => rowsOf<{ rows: number }>(r)),
     globalBuildsBytes(db),
     globalBuildsTotals(db),
-    db.execute(sql`SELECT count(*)::int AS platforms, max(window_end) AS latest FROM global_build_cursors`).then((r) => rowsOf<{ platforms: number; latest: Date | string | null }>(r)),
+    db.execute(sql`SELECT count(*)::int AS platforms, max(window_end) AS latest, max(updated_at) AS ingested FROM global_build_cursors`).then((r) => rowsOf<{ platforms: number; latest: Date | string | null; ingested: Date | string | null }>(r)),
   ]);
-  const latest = cursor?.latest ? new Date(cursor.latest).toISOString() : null;
-  return { collection: globalBuildsCollection(env), off: gate.off, rows: Number(count?.rows ?? 0), bytes, maxBytes: GLOBAL_BUILDS_MAX_BYTES, samples, cursors: { platforms: Number(cursor?.platforms ?? 0), latest } };
+  const iso = (d: Date | string | null | undefined) => (d ? new Date(d).toISOString() : null);
+  return { collection: globalBuildsCollection(env), off: gate.off, rows: Number(count?.rows ?? 0), bytes, maxBytes: GLOBAL_BUILDS_MAX_BYTES, samples, cursors: { platforms: Number(cursor?.platforms ?? 0), latest: iso(cursor?.latest), lastIngestAt: iso(cursor?.ingested) } };
 }
