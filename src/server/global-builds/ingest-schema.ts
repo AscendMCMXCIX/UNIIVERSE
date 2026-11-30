@@ -4,8 +4,9 @@ import { ALL_ROLE, AUGMENT_NAME, AUGMENT_RARITIES, COLLECTED_CATEGORIES, FRAME_T
 /*
   What the global builds' ingestion route accepts (docs/GLOBAL_BUILDS.md, "The data path"): strict
   schemas, so a request can only ever carry counts of the kinds' formats, servers, the frame's tiers
-  (Diamond to Challenger, FRAME_TIERS: a tier below the floor is refused) and augment names. Every object is strict (a field it does not have, a player's or a match's identifier among
-  them, is refused, not ignored); every number is finite and non-negative, every count a whole
+  (Diamond to Challenger, FRAME_TIERS: a tier below the floor is refused) and augment names. Every
+  object is strict (a field it does not have, a player's or a match's identifier among them, is
+  refused, not ignored); every number is finite and non-negative, every count a whole
   number, every list bounded; the rows' and totals' deep rules are the contract's (domain/global-builds
   rowProblem, totalsProblem). A refusal names the field or the rule, never the value sent.
 */
