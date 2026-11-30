@@ -323,8 +323,18 @@ test("a long name on a card's teams shows whole in the workspace, on a second li
   await expect(card.getByTestId("slot-rank").first()).toBeVisible();
   await settled(page);
   const before = (await card.boundingBox())!.height;
-  // An opponent with a rank: the name a Riot name's longest.
-  const slot = card.locator("[data-testid=team-slot]:not([data-you]):not([data-member]):has([data-testid=slot-rank])").first();
+  // An opponent with a rank whose name is on one line: the name a Riot name's longest. A demo opponent's rank comes from an id
+  // made afresh on each server, and beside a wide rank a demo name can already take two lines ("Demo Rival 5" beside "D4ˢ" at
+  // the 12px floor, CI run 46400610634): such a slot has no second line left to take, so it cannot show the card making room.
+  const ranked = card.locator("[data-testid=team-slot]:not([data-you]):not([data-member]):has([data-testid=slot-rank])");
+  const oneLine = await ranked.evaluateAll((slots) =>
+    slots.findIndex((s) => {
+      const el = s.querySelector<HTMLElement>("[data-testid=team-slot-name]")!;
+      return Math.round(el.getBoundingClientRect().height / parseFloat(getComputedStyle(el).lineHeight)) === 1;
+    }),
+  );
+  expect(oneLine, "an opponent with a rank whose name is on one line").toBeGreaterThanOrEqual(0);
+  const slot = ranked.nth(oneLine);
   const name = slot.getByTestId("team-slot-name");
   const slotBefore = (await slot.boundingBox())!.height;
   const LONG = "WanderingKnightX";
