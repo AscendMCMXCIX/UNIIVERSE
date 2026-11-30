@@ -250,7 +250,9 @@ export async function runCollector(deps: CollectorDeps): Promise<CollectorSummar
 
   // Each platform's ladder sizes on the current patch: stored, or measured now (all platforms at once: each has its own host).
   // Only the frame's strata (LADDER_STRATA, Diamond IV to Challenger): a stored stratum below the floor (or any other) is
-  // never drawn, and the platform counts as measured only once it holds every one of the frame's.
+  // never drawn, and the platform counts as measured only once it holds every one of the frame's. measure() already
+  // looks up stored sizes by LADDER_STRATA alone, so the isFrameStratum filter below is defence in depth: a stratum
+  // outside the frame never enters storedPop even if measure() or the draw ever came to read storedPop another way.
   type Stratum = { tier: LadderTier; division: LadderDivision; players: number; pages: number };
   const storedPop = new Map<string, Stratum[]>();
   for (const p of state.population) {

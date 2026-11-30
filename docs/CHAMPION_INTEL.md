@@ -7,10 +7,10 @@ Lookup renamed and extended: one champion, or two compared on one aligned board,
 five abilities as rows on one grid of rank columns (cooldowns and costs per rank, the cooldowns at
 that champion's own ability haste), the mechanics Riot's descriptions name as chips on each row,
 Riot's whole description of each ability behind its row, the champion's facts and its base
-statistics, all from Riot's Data Dragon; and the **builds and runes** the wider player base plays
-on it, from a global sample of public matches across every region and rank (the owner's request of
-30 Nov 2026, below; [GLOBAL_BUILDS.md](GLOBAL_BUILDS.md) is the data's design), never the team's own
-games. Nothing is guessed. A second-monitor reference during play. Champion Lookup (23 Nov 2026) replaced Matchup Intel
+statistics, all from Riot's Data Dragon; and the **builds and runes** high-elo players play on it,
+from a global sample of public matches of players ranked Diamond and above in every region (the
+owner's requests of 30 Nov 2026, below; [GLOBAL_BUILDS.md](GLOBAL_BUILDS.md) is the data's design),
+never the team's own games. Nothing is guessed. A second-monitor reference during play. Champion Lookup (23 Nov 2026) replaced Matchup Intel
 ([MATCHUP_INTEL.md](MATCHUP_INTEL.md) says what was retired); `docs/CHAMPION_LOOKUP.md` is a pointer
 here.
 

@@ -345,9 +345,10 @@ export const LADDER_TIERS = ["IRON", "BRONZE", "SILVER", "GOLD", "PLATINUM", "EM
 export type LadderTier = (typeof LADDER_TIERS)[number];
 /**
  * The sampling frame's lowest tier (the owner's request of 30 Nov 2026: "Global Champion Intel should
- * represent high-elo games across all supported regions"): Diamond IV to Challenger, the top ~5% of
- * each ladder (docs/GLOBAL_BUILDS.md, "The floor"). Changing it is this one constant, the words that
- * name it (domain/global-builds-words, the registration text and the docs) and their tests.
+ * represent high-elo games across all supported regions"): Diamond IV to Challenger, about the top 5%
+ * of ranked players across the 15 regions (a third-party estimate, docs/GLOBAL_BUILDS.md, "The
+ * floor"). Changing it is this one constant, the words that name it (domain/global-builds-words, the
+ * registration text and the docs) and their tests.
  */
 export const FRAME_FLOOR = "DIAMOND" satisfies LadderTier;
 /** The tiers of the frame: the floor and every tier above it, in the ladder's order. */
