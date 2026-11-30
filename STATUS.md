@@ -1,6 +1,6 @@
 # UNIIVERSE status
 
-**The one status record and the one backlog.** What is live, what is verified, what is still open and what comes next, with the evidence for each. Detail stays in the linked PRs and docs. `OVERNIGHT_ENGINEERING_REPORT.md` and `SESSION_REVIEW.md` are historical records; where they differ from this file, this file is right. Last updated 28 Nov 2026, about 22:55 UTC, for the platform one-screen work: batch 3 live (#356), so all three batches are live, in its section's "State"; before that, about 15:40 UTC, for batch 2 live (#355) and batch 3 (#356); before that, about 11:45 UTC, for batch 1 live (#354) and batch 2; before that the same day, about 08:40 UTC, for its first batch; before that, about 06:00 UTC, for the All Champions follow-up (#350 and #352: live and verified, its section's "The follow-up"), the leaner process (#351, CLAUDE.md §8) and the platform-wide one-screen work (the new section "One-screen desktop pages across the platform"); before that 27 Nov 2026, about 16:30 UTC, for All Champions' one-screen workspace (the new section "All Champions, one-screen workspace": live and production-verified, two known limits being closed by a follow-up); before that the same day, about 11:10 UTC, for Release 19's deploy and its checks on production (its section's "State", the multikill audit's first outcome, the scheduled checks); before that the same day for Release 19, the owner's request of 26 Nov 2026 (the new section "Release 19"; the owner's actions now gathered in docs/OWNER_ACTIONS.md and the manual check in docs/OWNER_CHECKLIST.md; Deferred's Release 18 follow-ups and the scheduled checks updated), and the owner's request of 27 Nov 2026 for All Champions as a one-screen workspace (built after Release 19, its own PR); before that 26 Nov 2026, about 23:00 UTC, for Release 18 (live and verified: its section's "State"), the owner's two requests of 25 Nov 2026 (the new section "Release 18 (the owner's requests of 25 Nov 2026)" and "Needs the owner" items 43 to 48; Releases 16 and 17, 24–25 Nov, are recorded in their PRs, #335 to #342); before that 23 Nov 2026, about 16:00 UTC, for Release 15's deploy, that day's database egress and what the releases since Release 11 changed (in "One coordinating session", "Production", the note under the coverage counts, "Merge order" and the opening of "Needs the owner"'s items 23 to 42); at about 14:30 UTC that day for Releases 10 and 11 of the overhaul and their checks on production (in "One coordinating session", "Production", the overhaul's releases table, its stage, coverage, CI-time and veto paragraphs, In progress, and the opening of "Needs the owner"'s items 23 to 42); on 20 Nov 2026, about 22:45 UTC, for the overhaul of the owner's directive of 19 Nov through Release 9 (in the opening paragraph on routine maintenance, "Production", the new section "The overhaul (directive of 19 Nov 2026)", Maintenance readiness's LP and verification-coverage rows, the Live table's opening line, In progress, the branches' first sentence, Scheduled checks, the opening of "Needs the owner" and its items 23 to 42, Deferred's large-text item and records 1 to 3); on 19 Nov 2026, 00:40 UTC, for release batch 2 (eight PRs merged in one batch, one deploy) and the work begun on the owner's two requests of 18 Nov (in the opening paragraph on routine maintenance, "Production", Maintenance readiness's verification coverage, the Live table's nine new rows (#308 and batch 2's eight) and its accessibility (#173), Leaderboards (#177, #185, #188), navigation (#216) and Profile Overview (#289) rows, In progress, the branches, Scheduled checks, "Needs the owner" 9, 15 and 22, Deferred and record 1; docs/ARCHITECTURE.md's collapsed-rail note no longer names a drawer); on 18 Nov 2026, 12:50 UTC, for release batch 1 (nine PRs merged in two batches) and the owner's directive of that day (in the opening paragraph on routine maintenance, "One coordinating session", "Production", the Live table's nine new rows, In progress, the branches, Scheduled checks, "Needs the owner" 8, 9, 15 and 19, Deferred and record 8); at 02:31 UTC that day for that day's three deploys (#287, #293, #295) and their Production checks, the backup repair and the deletion of the two public backup copies (17 Nov), the read-only security review and the owner's instruction of 17 Nov (in "Production", the Live table, In progress, "Needs the owner" 17, 18 and 20, Deferred and record 9); on 17 Nov 2026, 19:40 UTC (#295's local validation to 20:04 UTC), for the owner's approvals of that day, #296's merge, that day's scheduled Production check and the drafts' latest validation (in "One coordinating session", "Production", the Live table's #296 row, In progress, "Needs the owner" and the branches' first sentence); at 07:10 UTC that day for the opening paragraphs, production and the deploys since 10 Nov (with their Live rows and the verification account's row in Maintenance readiness), In progress, "Needs the owner", Deferred, and what they correct elsewhere (the Production jobs row's rank watch, the public output row and the two security rows of 7 Nov, the Production monitoring and #266 rows, the 1 Dec check-in, the branches' first sentence and record 9's two copies); 16 Nov's field result as of that day (the probe of 14:01 UTC: Outstanding, record 3, and the rows it touches); the rest as of 10 Nov 2026, 14:00 UTC.
+**The one status record and the one backlog.** What is live, what is verified, what is still open and what comes next, with the evidence for each. Detail stays in the linked PRs and docs. `OVERNIGHT_ENGINEERING_REPORT.md` and `SESSION_REVIEW.md` are historical records; where they differ from this file, this file is right. Last updated 30 Nov 2026, about 14:20 UTC, for the owner's request of 30 Nov 2026 (the new section "Fit, don't fill, and Champion Intel's global builds": #359 and #360 live and production-verified, the global sample's collection waiting for the owner); before that 28 Nov 2026, about 22:55 UTC, for the platform one-screen work: batch 3 live (#356), so all three batches are live, in its section's "State"; before that, about 15:40 UTC, for batch 2 live (#355) and batch 3 (#356); before that, about 11:45 UTC, for batch 1 live (#354) and batch 2; before that the same day, about 08:40 UTC, for its first batch; before that, about 06:00 UTC, for the All Champions follow-up (#350 and #352: live and verified, its section's "The follow-up"), the leaner process (#351, CLAUDE.md §8) and the platform-wide one-screen work (the new section "One-screen desktop pages across the platform"); before that 27 Nov 2026, about 16:30 UTC, for All Champions' one-screen workspace (the new section "All Champions, one-screen workspace": live and production-verified, two known limits being closed by a follow-up); before that the same day, about 11:10 UTC, for Release 19's deploy and its checks on production (its section's "State", the multikill audit's first outcome, the scheduled checks); before that the same day for Release 19, the owner's request of 26 Nov 2026 (the new section "Release 19"; the owner's actions now gathered in docs/OWNER_ACTIONS.md and the manual check in docs/OWNER_CHECKLIST.md; Deferred's Release 18 follow-ups and the scheduled checks updated), and the owner's request of 27 Nov 2026 for All Champions as a one-screen workspace (built after Release 19, its own PR); before that 26 Nov 2026, about 23:00 UTC, for Release 18 (live and verified: its section's "State"), the owner's two requests of 25 Nov 2026 (the new section "Release 18 (the owner's requests of 25 Nov 2026)" and "Needs the owner" items 43 to 48; Releases 16 and 17, 24–25 Nov, are recorded in their PRs, #335 to #342); before that 23 Nov 2026, about 16:00 UTC, for Release 15's deploy, that day's database egress and what the releases since Release 11 changed (in "One coordinating session", "Production", the note under the coverage counts, "Merge order" and the opening of "Needs the owner"'s items 23 to 42); at about 14:30 UTC that day for Releases 10 and 11 of the overhaul and their checks on production (in "One coordinating session", "Production", the overhaul's releases table, its stage, coverage, CI-time and veto paragraphs, In progress, and the opening of "Needs the owner"'s items 23 to 42); on 20 Nov 2026, about 22:45 UTC, for the overhaul of the owner's directive of 19 Nov through Release 9 (in the opening paragraph on routine maintenance, "Production", the new section "The overhaul (directive of 19 Nov 2026)", Maintenance readiness's LP and verification-coverage rows, the Live table's opening line, In progress, the branches' first sentence, Scheduled checks, the opening of "Needs the owner" and its items 23 to 42, Deferred's large-text item and records 1 to 3); on 19 Nov 2026, 00:40 UTC, for release batch 2 (eight PRs merged in one batch, one deploy) and the work begun on the owner's two requests of 18 Nov (in the opening paragraph on routine maintenance, "Production", Maintenance readiness's verification coverage, the Live table's nine new rows (#308 and batch 2's eight) and its accessibility (#173), Leaderboards (#177, #185, #188), navigation (#216) and Profile Overview (#289) rows, In progress, the branches, Scheduled checks, "Needs the owner" 9, 15 and 22, Deferred and record 1; docs/ARCHITECTURE.md's collapsed-rail note no longer names a drawer); on 18 Nov 2026, 12:50 UTC, for release batch 1 (nine PRs merged in two batches) and the owner's directive of that day (in the opening paragraph on routine maintenance, "One coordinating session", "Production", the Live table's nine new rows, In progress, the branches, Scheduled checks, "Needs the owner" 8, 9, 15 and 19, Deferred and record 8); at 02:31 UTC that day for that day's three deploys (#287, #293, #295) and their Production checks, the backup repair and the deletion of the two public backup copies (17 Nov), the read-only security review and the owner's instruction of 17 Nov (in "Production", the Live table, In progress, "Needs the owner" 17, 18 and 20, Deferred and record 9); on 17 Nov 2026, 19:40 UTC (#295's local validation to 20:04 UTC), for the owner's approvals of that day, #296's merge, that day's scheduled Production check and the drafts' latest validation (in "One coordinating session", "Production", the Live table's #296 row, In progress, "Needs the owner" and the branches' first sentence); at 07:10 UTC that day for the opening paragraphs, production and the deploys since 10 Nov (with their Live rows and the verification account's row in Maintenance readiness), In progress, "Needs the owner", Deferred, and what they correct elsewhere (the Production jobs row's rank watch, the public output row and the two security rows of 7 Nov, the Production monitoring and #266 rows, the 1 Dec check-in, the branches' first sentence and record 9's two copies); 16 Nov's field result as of that day (the probe of 14:01 UTC: Outstanding, record 3, and the rows it touches); the rest as of 10 Nov 2026, 14:00 UTC.
 
 **Routine maintenance from 7 to 19 Nov 2026, one UX pass and Matchup Intel.** Since 19 Nov the owner's overhaul directive governs the work ("The overhaul (directive of 19 Nov 2026)", below); this paragraph is the record up to it. Until then development was finished: no new features, with two exceptions the owner asked for. The first, asked on 8 Nov, is a UX and visual-design pass: less scrolling, navigation always in reach, desktop width used, phones designed for their screen, a stronger identity. It changes no statistic, calculation, authentication, database, Riot use or feature, and removes nothing; it ships as focused PRs, each validated and read on production ("In progress", UX pass). The second, asked on 16 Nov, is Matchup Intel (#292, live since 18 Nov: Live): a static reference in Resources for two champions chosen by hand, with no Riot API request, no timer and no tracking. On 18 Nov the owner asked for more of each, both approved and being built: navigation, Leaderboards and Ranked progress refinements (release batch 3, which at the owner's request also takes Ranked progress's "History and coverage" off the page: presentation only, no data or job change), and Matchup Intel's complete coverage in a single-screen design (In progress). Otherwise what remains is reading the Production check after each deploy and the scheduled check-ins below, fixing what they find, and the owner's decisions (Outstanding, "Needs the owner"). **Since 9 Nov production deploys are rationed** for Vercel's Active CPU, which ran out on 8 Nov (In progress, "Vercel Active CPU"; CLAUDE.md §4: at most about 3 a day until 19 Nov and about 6 since (#319), a batch of merges counting as one). On 10 Nov, at the owner's request, the two fixes for the phone's account menu on an iPhone (#278, #280) deployed alone; then app deploys waited for the 30-day window to recover, from 13:47 UTC that day to 16 Nov, 06:16 UTC, and resumed: three on 16 Nov, three on 17 Nov, on 18 Nov three single deploys, then release batch 1 in two batches, and on 19 Nov release batch 2 as one deploy, the first of the three planned that day ("Production", below). The state of each area is in "Maintenance readiness", just below.
 
@@ -13,6 +13,107 @@
 - **Deployed:** on `main` and live. Where the check opens its pages, they load cleanly on production at three widths (no error, no sideways scroll, no serious axe violation), but the check asserts nothing of the change itself; CI checked its behaviour on demo data.
 - **In progress:** a session or an open PR is on it.
 - **Retired:** removed on purpose. Do not bring it back.
+
+## Fit, don't fill, and Champion Intel's global builds (the owner's request of 30 Nov 2026)
+
+**The request.** Two parts.
+1. **Fit, don't fill, site-wide:**
+   - cards, panels and windows as tall as their content, a maximum height a limit and not a target;
+   - compact empty states;
+   - post-game windows centred and sized to their content;
+   - no nested scroll or hidden overflow;
+   - the intentional equal-height layouts kept;
+   - regression checks that detect stretching, not only overflow.
+2. **Champion Intel's builds and runes from the global player base:**
+   - all regions and ranks, the current patch;
+   - Summoner's Rift, Arena and ARAM: Mayhem kept apart;
+   - the most common role first;
+   - observed configurations with shares, sample sizes and win rates where reliable;
+   - permitted Riot API sampling refreshed automatically, cached aggregates and no request on navigation;
+   - the last valid dataset kept and a previous patch labelled;
+   - never the team's own statistics as a fallback, nothing made up;
+   - the exact blockers named, with what the owner must do.
+
+**State: both parts live and production-verified.** Collecting the global sample waits for the owner ("Needs the owner (global builds)", below).
+
+### Part 1: fit, don't fill (#359, merged 30 Nov 2026 at 11:55:01 UTC as 940a607a)
+- **What changed:**
+  - **Shared primitives:**
+    - `WS_CARD_FILL` and `WS_FOOT` no longer stretch;
+    - a pinned footer is opt-in (`data-ws-pinned`);
+    - paged lists hold their tallest page as room under the rows (`data-ws-held`, aligned to their start);
+    - workspace windows are as tall as their content (`DetailModal` `h-fit`, grow-only while open);
+    - the game window pages against the window at its tallest.
+  - **Pages:** the stretch is gone from Profile, Champion Intel, Encounters, Players, the Peek, Match History, Team Matches, Personal data, Resources and Matchup notes. The intentional fills are marked `data-ws-fill` with their reasons (`FILL_REASONS`).
+  - **Regression checks:** `readHoles` flags an empty band over 3rem in a card, panel or open window; `fits()` asserts none, so every one-screen spec now fails on a stretched card; a static guard covers `ws:flex-1`.
+- **CI found three problems before the merge, each fixed with a regression test:**
+  1. A held grid shared its hold among its rows.
+  2. The Players roster's uniform paging re-cut itself on rows of several heights: Next returned to page 1 on CI's shared server. On `main` the same page 2 was clipped. The fix is cumulative paging of a grid by its lines (`rowLines`), plus a measuring read without the root scrollbar.
+  3. A Match History test's precondition depended on a demo rank drawn per server (test only, pre-existing).
+- **Reviews (CLAUDE.md §8, shared architecture):**
+  - One independent review of the layout diff: 5 findings, all fixed.
+  - One of the paging fix: 2 findings, both fixed.
+- **Production check 46413834934 on 940a607:**
+  - 849 passed, 0 failed, 0 warnings, signed in, member pages opened;
+  - the holes fact: 0 on Profile, Leaderboards and the game window at 1440×900, 1920×950 and 1920×1080.
+
+### Part 2: global builds (#360, merged 30 Nov 2026 at 13:58:24 UTC as 6a1e8b30)
+- **Source:**
+  - A daily job on GitHub Actions samples public matches through the Riot API: LEAGUE-EXP-V4 ladder pages of every tier on all 15 platforms, then MATCH-V5 games with timelines.
+  - It weights each game by the inverse of its draw's probability and sends only counts to the app.
+  - No PUUID, Riot ID or match id is stored, sent or logged.
+  - Members' games are left out whole.
+- **Storage:** migration `0073_global_builds` adds five tables with the grants block, and keeps the current and previous patch only.
+  - Live data has a 60 MB cap.
+  - Merging happens in SQL: a window sends back under 20 KB.
+- **Page:** the category is chosen at page level (Summoner's Rift, Arena, ARAM: Mayhem) and the most common role opens first.
+  - The source line names the sample, its regions and its patch. A previous patch shows in the warning colour; a small sample is marked.
+  - Each part shows up to three observed configurations with their games.
+  - Win rates come from 100 games with their likely range. Arena shows none, by Riot's rule.
+  - Every short state is one compact line.
+  - The page makes no Riot or external request.
+- **Removed:** the team's build totals (aggregate, loader, cache, audit job) and the Master+ collector.
+- **Review (CLAUDE.md §8, security, privacy, data, a migration):** five reviewers and a skeptic. 2 blocking, 7 should-fix and 6 low findings, all fixed with regression tests. The estimand is left to the owner.
+- **Collection is off.** Three switches stay off until the owner acts: `GLOBAL_BUILDS_REGISTERED=false`, the Actions variable `GLOBAL_BUILDS_COLLECTION`, and the `RIOT_API_KEY` secret. Until then the page says the global builds are not collected yet.
+- **CI found three problems before the merge, each fixed:**
+  1. A WebKit-only test read the state line's ⓘ as part of its words. Test only.
+  2. Matchup Intel's phone page budget: the ratchet's exception for the two new choices, with its `why`.
+  3. Compare's source lines sat 10px apart where one column's games line wrapped. Real; fixed with `items-start`, and a width-sweep regression test.
+- **Production check 46434164956 on 6a1e8b3:** 844 passed, 0 failed, 0 warnings, signed in. Its builds facts assert that:
+  - `/api/health` says collection is off;
+  - every champion's builds say they are not collected yet, in one line;
+  - the three categories are offered;
+  - no word of the team's games or Master+ appears, and no Riot ID;
+  - Compare's columns are level.
+- **Data jobs 46435371861 (`auth-audit db-usage`) on 6a1e8b3:**
+  - `auth-audit` ok, migrations through `0073_global_builds`, `tablesWithoutRowLevelSecurity` empty;
+  - `db-usage` lists the five `global_build*` tables.
+- **Weekly backup (30 Nov, 12:19 UTC, before #360's deploy):** 50 tables, newest migration `0072_high_elo`, every table's rows restored and counted, as docs/BACKUPS.md expected. The next run should read 55 tables and `0073_global_builds`.
+
+### Needs the owner (global builds)
+1. **Riot registration:** paste docs/RIOT_COMPLIANCE.md's proposed description (the text given on 30 Nov 2026) into the Developer Portal. Riot decides whether a Personal key covers it or a Production key is needed.
+2. **Privacy:** approve the prepared row in docs/PRIVACY.md (members' one-way codes for the run).
+3. **The key:** add the application's Riot key as the Actions secret `RIOT_API_KEY`. It must be the app's own key, because PUUIDs are encrypted per application; the job checks this.
+4. **CommunityDragon:** accept it as the source of Arena augment names, read once a patch.
+5. **The estimand** (docs/GLOBAL_BUILDS.md):
+   - (a) every seat of a reached game, weighted by its ladder players (current code);
+   - (b) the drawn player's seat only;
+   - (c) dividing by each game's ladder players, which needs LEAGUE-V4 `entries/by-puuid` and a new endpoint in the registration text.
+6. **Switching on:**
+   - the enabling PR: `GLOBAL_BUILDS_REGISTERED`, the endpoints, the privacy row and the System Health panel;
+   - the variable `GLOBAL_BUILDS_COLLECTION=on`;
+   - approval of the job's daily schedule (CLAUDE.md §6).
+7. **ARAM: Mayhem** is not collectable: Riot keeps its matches private (developer-relations issue 1154).
+
+### Known, tracked (30 Nov 2026)
+- **Encounters' Against and Alongside views:** a page taller than any drawn so far lowers the pager once.
+- **Row count after resizing down and back:** `useRowBudget`'s flip guard keeps the smaller count. Pre-existing.
+- **LP chip touch target:** on a tablet it overlaps about 12px of the folded card's first line. Pre-existing.
+- **All Champions' lone list** keeps its panes' exception.
+- **The holes fact** is a WARN on production for now.
+- **Players tagline clamp:** three across, a long tagline under a long wide name is cut to one line. Pre-existing.
+- **Admin Personal data records** page in the uniform mode while their rows can differ in height; switching to cumulative is one line.
+- **Global builds:** clustering makes niche champions' intervals up to about 12–14% too narrow; Arena's completed items have no order.
 
 ## One-screen desktop pages across the platform (the owner's instruction of 28 Nov 2026)
 
