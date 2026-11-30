@@ -1986,7 +1986,7 @@ test("the window handing over to the pane keeps the focus in the preview: a game
     await expect(pane(page)).toBeVisible();
     if (how === "Escape") await page.keyboard.press("Escape");
     else await page.goBack();
-    await expect(page).not.toHaveURL(/match=/);
+    await expect(page, `${how}: the game's window closed`).not.toHaveURL(/match=/);
     await expect.poll(() => page.evaluate(() => !!document.activeElement?.closest("aside[data-preview-pane]")), `${how}: the focus in the pane`).toBe(true);
   }
   // The opponents' page buttons: the window's pager on its second page, its "Page 2" focused (a press moves the focus there);
