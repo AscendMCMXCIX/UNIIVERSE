@@ -1,4 +1,4 @@
-import { wilsonInterval } from "@/domain/champion-builds";
+import { wilsonInterval } from "@/domain/statistics";
 import { valueAt } from "@/domain/matchups";
 import { comparePatches } from "@/domain/patch";
 import { seasonOfPatch } from "@/domain/season";
