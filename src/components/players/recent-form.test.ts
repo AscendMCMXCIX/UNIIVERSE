@@ -2,29 +2,47 @@ import { describe, expect, it } from "vitest";
 import { recentForm, type FormGame } from "@/domain/recent-form";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { RECENT_CHAMPIONS_SHOWN, RECENT_FORM_HELP, RecentFormStrip } from "./recent-form";
+import { RECENT_CHAMPIONS_TOP, RECENT_FORM_HELP, RecentFormStrip } from "./recent-form";
 
 describe("Recent form's champions (the Overview's 2×2)", () => {
   // 20 recent games: Ahri 9 (5 won), Orianna 6, Azir 2, then one game each of Syndra, Galio and Jax.
   const plan = [...Array<string>(9).fill("Ahri"), ...Array<string>(6).fill("Orianna"), "Azir", "Azir", "Syndra", "Galio", "Jax"];
-  const form = recentForm(plan.map((championId, i) => ({ matchId: `m${i}`, win: championId === "Ahri" ? i < 5 : i % 2 === 0, gameCreation: 1_000_000 - i, championId, kills: 5, deaths: 3, assists: 6, cs: 180, visionScore: 20, gameDuration: 1800 })));
-  const render = (champions: boolean) => renderToStaticMarkup(createElement(RecentFormStrip, { form, championsById: {}, historyHref: "/h", champions }));
+  const formOf = (champions: readonly string[]) => recentForm(champions.map((championId, i) => ({ matchId: `m${i}`, win: championId === "Ahri" ? i < 5 : i % 2 === 0, gameCreation: 1_000_000 - i, championId, kills: 5, deaths: 3, assists: 6, cs: 180, visionScore: 20, gameDuration: 1800 })));
+  const form = formOf(plan);
+  const render = (champions: boolean, f = form) => renderToStaticMarkup(createElement(RecentFormStrip, { form: f, championsById: {}, historyHref: "/h", champions }));
+  const listed = (html: string) => [...html.matchAll(/data-champion="([^"]+)"/g)].map((m) => m[1]);
 
-  it("lists the champions of the same games, most played first, each with its record: one to three in the server's drawing by the window's height (a row fewer than fits, Release 19), the rest as a count on the heading's line, every row there for the fitted list", () => {
+  it("lists only the three champions played most in the same games, most played first, each with its record (the owner's request of 30 Nov 2026), under a heading that says so", () => {
     const html = render(true);
-    const rows = [...html.matchAll(/data-champion="([^"]+)"/g)].map((m) => m[1]);
-    // Every champion's row is drawn (the list shows as many as fit once interactive: FitChampions); each carries its rank.
-    expect(rows).toEqual(["Ahri", "Orianna", "Azir", "Syndra", "Galio", "Jax"]);
-    expect(html).toContain('data-champion="Jax" data-ov-rank="6"');
+    // The three most played, and no row at all for the rest: not drawn, so neither the fit nor a wider window can show them.
+    expect(listed(html)).toEqual(["Ahri", "Orianna", "Azir"]);
+    expect(RECENT_CHAMPIONS_TOP).toBe(3);
+    expect(html).toContain('data-champion="Azir" data-ov-rank="3"');
+    expect(html).not.toContain("data-ov-rank=\"4\"");
     expect(html).toContain("9 games · 5W 4L");
-    // Until measured ("css"), "and N more" for the window's height: one row shown under board-at-mid, two from it, RECENT_CHAMPIONS_SHOWN from board-at-short
-    // (Release 19: a row fewer than fits there, so the first paint keeps a margin above the window; the fit adds rows at the list's end).
-    expect(RECENT_CHAMPIONS_SHOWN).toBe(3);
-    expect(html).toContain('<span class="board-at-mid:hidden">and 5 more</span><span class="hidden board-at-mid:board-below-short:inline">and 4 more</span><span class="hidden board-at-short:inline">and 3 more</span>');
+    expect(html).toContain("Most played in these games");
+    expect(html).not.toContain("Champions in these games");
+  });
+
+  it("breaks a tie by the newest game, and lists fewer where the games hold fewer champions", () => {
+    // Newest first: Ahri 3, then Orianna, Zed and Lux two games each. Third place is a tie between Zed and Lux: Zed's game is the newer, so Zed is listed and Lux is not.
+    expect(listed(render(true, formOf(["Ahri", "Ahri", "Ahri", "Orianna", "Orianna", "Zed", "Lux", "Zed", "Lux"])))).toEqual(["Ahri", "Orianna", "Zed"]);
+    // Two champions: two rows, and nothing said to be left out once the window holds them (board-at-short).
+    const two = render(true, formOf(["Ahri", "Orianna", "Ahri", "Orianna", "Ahri", "Ahri"]));
+    expect(listed(two)).toEqual(["Ahri", "Orianna"]);
+    expect(two).toContain('<span class="board-at-mid:hidden">and 1 more</span>');
+    expect(two).not.toContain("hidden board-at-mid:board-below-short:inline");
+    expect(two).not.toContain("hidden board-at-short:inline");
+  });
+
+  it("shows one to three of the three in the server's drawing by the window's height (a row fewer than fits, Release 19), those left out as a count on the heading's line, every row there for the fitted list", () => {
+    const html = render(true);
+    // Until measured ("css"): one row under board-at-mid, two from it, all three from board-at-short; the fit adds rows at the list's end.
+    expect(html).toContain('<span class="board-at-mid:hidden">and 2 more</span><span class="hidden board-at-mid:board-below-short:inline">and 1 more</span>');
+    expect(html).not.toContain("hidden board-at-short:inline");
     expect(html).toMatch(/class="flex min-w-0 items-center gap-2.5 py-1" data-champion="Ahri"/);
     expect(html).toMatch(/class="flex min-w-0 items-center gap-2.5 py-1 group-data-\[fit=css\]\/fit:board-below-mid:hidden" data-champion="Orianna"/);
     expect(html).toMatch(/class="flex min-w-0 items-center gap-2.5 py-1 group-data-\[fit=css\]\/fit:board-below-short:hidden" data-champion="Azir"/);
-    expect(html).toMatch(/class="flex min-w-0 items-center gap-2.5 py-1 group-data-\[fit=css\]\/fit:hidden" data-champion="Syndra"/);
     expect(html).toContain('data-fit="css"');
     // Only where the 2×2 applies (a 1440px window, a 68rem dashboard), by CSS: no other layout grows.
     expect(html).toMatch(/class="hidden min-\[90rem\]:@min-\[68rem\]\/ov:block" data-testid="recent-form-champions"/);
@@ -32,7 +50,8 @@ describe("Recent form's champions (the Overview's 2×2)", () => {
 
   it("draws one champion fewer in each height where Ranked progress has an account select (its title can take two lines), never none", () => {
     const html = renderToStaticMarkup(createElement(RecentFormStrip, { form, championsById: {}, historyHref: "/h", champions: true, fewer: true }));
-    expect(html).toContain('<span class="board-at-mid:hidden">and 5 more</span><span class="hidden board-at-mid:board-below-short:inline">and 5 more</span><span class="hidden board-at-short:inline">and 4 more</span>');
+    expect(listed(html)).toEqual(["Ahri", "Orianna", "Azir"]);
+    expect(html).toContain('<span class="board-at-mid:hidden">and 2 more</span><span class="hidden board-at-mid:board-below-short:inline">and 2 more</span><span class="hidden board-at-short:inline">and 1 more</span>');
     expect(html).toMatch(/class="flex min-w-0 items-center gap-2.5 py-1" data-champion="Ahri"/);
     expect(html).toMatch(/class="flex min-w-0 items-center gap-2.5 py-1 group-data-\[fit=css\]\/fit:board-below-short:hidden" data-champion="Orianna"/);
     expect(html).toMatch(/class="flex min-w-0 items-center gap-2.5 py-1 group-data-\[fit=css\]\/fit:hidden" data-champion="Azir"/);

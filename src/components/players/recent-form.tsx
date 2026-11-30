@@ -128,17 +128,20 @@ export function RecentFormStrip({ form, championsById, historyHref, narrowed = n
 }
 
 /**
- * How many of the recent games' champions the 2×2's Recent form lists before "and N more" in the
- * server's drawing (Release 16; one row fewer since Release 19): Recent form is the rail's last card
- * since Ranked progress went above it, so it lists as many as the window's height holds, by the
- * one-screen tiers of globals.css (board-at-*): one under board-at-mid (1440 × 780), two from it
- * (1920 × 950), three from board-at-short (1440 × 900). That is a row fewer than fits there, so the
- * first paint never ends within a few pixels of the window (it did by 1–2px at 1440 × 900, which a
- * browser that sets text a hair wider turned into a scroll). Once the page is interactive the list
- * shows as many more as fit above the window's bottom with the guard band (FitChampions,
- * fit-rows.tsx), every champion of the games where there is room, added at the list's end.
+ * The most champions the 2×2's Recent form lists: the three played most in its games, no more (the
+ * owner's request of 30 Nov 2026: what the player has been on lately, not every champion of the
+ * twenty games; Match History, the strip's link, still lists every game).
+ *
+ * The server's drawing shows them by the one-screen tiers of globals.css (board-at-*; Release 16,
+ * one row fewer since Release 19): Recent form is the rail's last card since Ranked progress went
+ * above it, so one under board-at-mid (1440 × 780), two from it (1920 × 950), all three from
+ * board-at-short (1440 × 900). That is a row fewer than fits there, so the first paint never ends
+ * within a few pixels of the window (it did by 1–2px at 1440 × 900, which a browser that sets text a
+ * hair wider turned into a scroll). Once the page is interactive the list shows as many more of the
+ * three as fit above the window's bottom with the guard band (FitChampions, fit-rows.tsx), added at
+ * the list's end.
  */
-export const RECENT_CHAMPIONS_SHOWN = 3;
+export const RECENT_CHAMPIONS_TOP = 3;
 /**
  * Each row's fold in the server's drawing (the "css" mode), by its index: literal classes, for Tailwind.
  * With an account select in Ranked progress (`fewer`) one row fewer in each height: in a narrow rail
@@ -152,13 +155,15 @@ const CHAMPION_ROW_FOLD = (i: number, fewer: boolean) => {
 };
 
 /**
- * The champions of the same recent games, most played first (the newest game breaking a tie), each
- * with its record in them: what the player has been on lately. Only in the Overview's 2×2 (a 1440px
- * window, a 68rem dashboard), where the rail beside the season's card and the pools has the room: it
- * balances the two columns with the card's own data (the UX review of Release 13), where a stretched
- * Ranked progress made small LP moves look large. Neutral, as the rest of Recent form: no win-rate colour.
- * The rest are never hidden without saying so: "and N more" on the heading's line, its count the one
- * shown, and Match History (the strip's link) lists every game.
+ * The three champions played most in the same recent games (the newest game breaking a tie), each
+ * with its record in them: what the player has been on lately (the owner's request of 30 Nov 2026:
+ * the top three, not every champion of the games). Only in the Overview's 2×2 (a 1440px window, a
+ * 68rem dashboard), where the rail beside the season's card and the pools has the room: it balances
+ * the two columns with the card's own data (the UX review of Release 13), where a stretched Ranked
+ * progress made small LP moves look large. Neutral, as the rest of Recent form: no win-rate colour.
+ * The heading says it is the most played; a champion played less is not listed, and Match History
+ * (the strip's link) lists every game. Where the window's height holds fewer than the three, those
+ * left out are never hidden without saying so: "and N more" on the heading's line.
  */
 function RecentChampions({ last, champ, fewer }: { last: RecentForm["last"]; champ: (id: string) => PortraitChampion; fewer: boolean }) {
   const by = new Map<string, { id: string; games: number; wins: number; at: number }>();
@@ -169,13 +174,13 @@ function RecentChampions({ last, champ, fewer }: { last: RecentForm["last"]; cha
     c.at = Math.max(c.at, g.at);
     by.set(g.championId, c);
   }
-  const rows = [...by.values()].sort((a, b) => b.games - a.games || b.at - a.at);
-  // "and N more" in each height until measured: one, two or three rows shown (one, one or two with `fewer`: the first always shows).
+  const rows = [...by.values()].sort((a, b) => b.games - a.games || b.at - a.at).slice(0, RECENT_CHAMPIONS_TOP);
+  // "and N more" of the three in each height until measured: one, two or three rows shown (one, one or two with `fewer`: the first always shows).
   const more = (n: number) => Math.max(0, rows.length - Math.max(1, fewer ? n - 1 : n));
   const counts: Array<[number, string]> = [
     [more(1), "board-at-mid:hidden"],
     [more(2), "hidden board-at-mid:board-below-short:inline"],
-    [more(RECENT_CHAMPIONS_SHOWN), "hidden board-at-short:inline"],
+    [more(RECENT_CHAMPIONS_TOP), "hidden board-at-short:inline"],
   ];
   // The heading on a 16px line and 4px over the list (25 Nov 2026): the sentence-case label is 12px on desktops where
   // the capitals were 11px, and with four rows a member whose Ranked progress card is taller ran 2px past a 1440 × 900
@@ -184,7 +189,7 @@ function RecentChampions({ last, champ, fewer }: { last: RecentForm["last"]; cha
     <div className="hidden min-[90rem]:@min-[68rem]/ov:block" data-testid="recent-form-champions">
       <FitChampions
         total={rows.length}
-        heading={<h3 className="label-text leading-4">Champions in these games</h3>}
+        heading={<h3 className="label-text leading-4">Most played in these games</h3>}
         cssMore={
           more(1) ? (
             <p className="text-xs text-fg-subtle" data-testid="recent-form-champions-more">

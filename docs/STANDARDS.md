@@ -223,10 +223,11 @@ on purpose carries `data-ws-fill` with one of the registered reasons (`FILL_REAS
 centred, canvas, docked-panel, panes). Empty states are one compact line or block, never a minimum
 height. The
 Overview's 2×2 balances its columns with its own data instead: there Ranked progress heads the rail
-and Recent form, under it, lists the champions of its games that fit above the window's bottom (one
-to three by the window's height in the server's drawing, a row fewer than fits, then as many as fit
-with a guard band of 1rem above the page's bottom padding: `RecentChampions`, `FitChampions`,
-`FIT_GUARD_REM`; "and N more" on its heading's line), and a primary pool of more than six shows its
+and Recent form, under it, lists the three champions played most in its games (`RECENT_CHAMPIONS_TOP`,
+the owner's request of 30 Nov 2026), as many of them as fit above the window's bottom (one to three
+by the window's height in the server's drawing, a row fewer than fits, then as many of the three as
+fit with a guard band of 1rem above the page's bottom padding: `RecentChampions`, `FitChampions`,
+`FIT_GUARD_REM`; "and N more" on its heading's line for any of the three left out), and a primary pool of more than six shows its
 first five champions with a Show all on its heading's line (`PRIMARY_POOL_TOP`,
 `PRIMARY_POOL_FOLD_OVER`); in the 2×2 a pool of six folds its sixth row the same way where six would
 end within that guard band and five do not (`usePoolFit`, the owner's decision O1 of 26 Nov 2026),
