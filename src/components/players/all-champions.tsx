@@ -26,6 +26,7 @@ import { PreviewWindow, SiblingSteps, type PreviewSiblings } from "@/components/
 import { pageLockGap, type CloseRequest } from "@/components/ui/detail-modal";
 import { LABELLED_CLOSE } from "@/components/ui/window-control";
 import { PreviewContent, selectionFor, usePreviewAddress, usePreviewData, type ListScope } from "./champion-preview";
+import { useAnswer } from "./preview-data";
 import { RoleIcons, roleFigures, roleMarkAt } from "./champion-roles";
 import { focusCounterpart, markFocus, sameControl, type FocusMark } from "./preview-focus";
 import { MatchDetailModal } from "@/components/match-history/match-detail";
@@ -710,6 +711,11 @@ export function AllChampions({ data, basePath, championsById, playerId, isOwn, i
   // to the game (docs/MOBILE.md, "Back").
   const game = useAddressItem("match");
   const match = game.id;
+  // The game window is Match History's own (the owner's report of 30 Nov 2026: a game opened from an opponent's
+  // games showed the old window): in the one-screen workspace the wide game window, headless, its pages fitted and
+  // its Previous and Next in its header line; elsewhere the phone's and the tablet's window with its steps below.
+  // Its steps go through the opponent's games the preview lists, in their order: the same answer the pane drew
+  // (the preview's cache, seeded by the server's render of a linked one), so stepping asks nothing again.
   // Where it opens (the owner's request of 25 Nov 2026: no panel over the table): beside the list, in
   // a pane of its own, the list narrowing to the champions, their positions, games and win rates;
   // a sheet on a touch phone, in a window under 768px (the phone's frame) or a short one (posture.ts),
@@ -1120,6 +1126,18 @@ export function AllChampions({ data, basePath, championsById, playerId, isOwn, i
         }),
     [shown, champ, sorted, total, selectedKey, selRole, split, hydrated, previewData, range, offset, rows.length],
   );
+  const pairingVs = match ? (address.sel?.vs ?? null) : null;
+  const pairingKey = selected && selRole && pairingVs ? `${previewData.scopeKey}|${selected.championId}|${selRole}|${pairingVs}` : null;
+  const pairingSeed = previewData.initial.pairing;
+  const pairingAnswer = useAnswer<PairingGamesData>(
+    pairingKey,
+    previewData.generation,
+    selected && selRole && pairingVs ? () => previewData.pairing(selected.championId, selRole, pairingVs) : null,
+    pairingSeed && selected && pairingSeed.champion === selected.championId && pairingSeed.role === selRole && pairingSeed.vs === pairingVs ? pairingSeed : null,
+  );
+  const gameIds = React.useMemo(() => (pairingAnswer?.status === "ok" ? pairingAnswer.data.games.map((g) => g.matchId) : []), [pairingAnswer]);
+  const gameAt = match ? gameIds.indexOf(match) : -1;
+  const gameNav = gameAt >= 0 ? { prev: gameIds[gameAt - 1] ?? null, next: gameIds[gameAt + 1] ?? null, go: game.open, index: gameAt, total: gameIds.length } : null;
   const contentProps = (c: ChampionRow, role: Role | null) => ({ playerId, isOwn, row: c, role, vs: address.sel?.vs ?? null, champ, data: previewData, onVs: address.setVs, onRole: address.setRole, titleId: "champion-preview-title", onMatch: game.open, searchFrom: opponentSearchFrom, paged, perColumnCap: pageCaps?.opponents ?? null });
   // What the preview shows, read out as it opens or switches (polite: the focus stays where it is).
   const announce = (c: ChampionRow, role: Role | null) => {
@@ -1436,7 +1454,7 @@ export function AllChampions({ data, basePath, championsById, playerId, isOwn, i
           <PreviewContent {...contentProps(selected, selRole)} chrome="sheet" />
         </PreviewWindow>
       ) : null}
-      {match ? <MatchDetailModal playerId={playerId} matchId={match} championsById={championsById} onClose={game.close} /> : null}
+      {match ? <MatchDetailModal playerId={playerId} matchId={match} championsById={championsById} onClose={game.close} nav={gameNav} workspace={ws === true && !windowed} /> : null}
     </section>
   );
 }
