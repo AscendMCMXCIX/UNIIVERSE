@@ -703,6 +703,30 @@ test("a resize, a zoom and the sidebar keep one screen and the selected row on t
   await context.close();
 });
 
+test("a window made shorter, then as tall again, each in one step, shows as many rows as it did at first", async ({ page }) => {
+  // useRowBudget's flip guard (a count that flips back to the one before settles on the smaller) took a resize down and back for
+  // a flip until 30 Nov 2026: back at 900px a resize followed by no other measure kept the count measured at 700 (a maximise, a
+  // restore, a snap). A window resize now forgets the counts taken at the other size (fit-rows.tsx, afresh). Here the frame's
+  // ResizeObserver also measures after each resize, and its second measure let the held count go; it is left out (the frame,
+  // #content, unobserved), so the window's resize event is the only measure, as in the case the fix is for. Without the fix this
+  // test fails (the 700px count stays); the list's other measures are unchanged.
+  await page.addInitScript(() => {
+    const observe = ResizeObserver.prototype.observe;
+    ResizeObserver.prototype.observe = function (this: ResizeObserver, target: Element, options?: ResizeObserverOptions) {
+      if (target.id !== "content") observe.call(this, target, options);
+    };
+  });
+  await open(page, top, [1440, 900], "expanded");
+  const first = (await region(page, "list")).per;
+  await page.setViewportSize({ width: 1440, height: 700 });
+  await expect.poll(async () => (await region(page, "list")).per, "1440x700: fewer rows a page").toBeLessThan(first);
+  await settled(page);
+  const shorter = (await region(page, "list")).per;
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await settled(page);
+  expect((await region(page, "list")).per, `1440x900, then 1440x700 (${shorter} rows), then 1440x900: the rows of the first reading`).toBe(first);
+});
+
 test("keys: PageDown, PageUp, Home and End on the list; ↓ down the opponents' first column, then the second, then the next page; ←/→ across; Enter opens; Escape in order", async ({ page }) => {
   await open(page, top, [1366, 768], "expanded");
   const per = (await region(page, "list")).per;
