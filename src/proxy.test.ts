@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { proxy } from "./proxy";
+import { config, proxy } from "./proxy";
 
 const visit = (path: string) => proxy(new NextRequest(`https://team.example${path}`));
 
@@ -64,5 +64,22 @@ describe("route protection", () => {
   });
   it("keeps Riot's ownership file to the code alone (no newline, nothing else)", () => {
     expect(readFileSync("public/riot.txt", "utf8")).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+  });
+});
+
+// Added 30 Nov 2026 (Team Overview's first load): on Vercel the proxy is a function of its own, so it
+// is left out where it would only pass the request on. The pattern itself is checked here; Next adds
+// the transport forms (.rsc and the rest) to it at build time.
+describe("the proxy's matcher", () => {
+  const matches = (path: string) => config.matcher.some((m) => new RegExp(`^${m}$`).test(path));
+  it("skips the start page and the public files and icons that need no session", () => {
+    for (const path of ["/", "/sw.js", "/offline.html", "/manifest.webmanifest", "/riot.txt", "/icons/icon-192.png", "/icons/shortcuts/team.png", "/icon.png", "/apple-icon.png", "/favicon.ico", "/_next/static/chunks/a.js", "/_next/image"]) {
+      expect(matches(path), path).toBe(false);
+    }
+  });
+  it("still runs on every page, API route and anything else, near-misses of the skipped names included", () => {
+    for (const path of ["/team", "/login", "/public", "/admin", "/api/freshness", "/api/jobs/tick", "/api/avatars/x", "/resources/matchups", "/riot.txt/x", "/riot.txtx", "/sw.jsx", "/icon.pngx", "/manifest.webmanifest/x", "/iconsx", "/brand/logo"]) {
+      expect(matches(path), path).toBe(true);
+    }
   });
 });

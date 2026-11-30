@@ -50,6 +50,16 @@ export async function proxy(request: NextRequest) {
   return NextResponse.redirect(login);
 }
 
+/*
+  Where the proxy runs. On Vercel it is a function of its own (Routing Middleware), invoked, and billed
+  in Active CPU, for every address it matches, before the page or file. It is left out where it would
+  only pass the request on: the start page "/" (it decides on the server), and the public files and
+  metadata images that need no session (the service worker, the offline page, the manifest, Riot's
+  ownership file, the app's icons). Opening the app at "/" then starts no proxy before its redirect,
+  and the browser's icon and service-worker checks start no function. The icons were also redirected
+  to sign-in for a visitor until then, since isPublic does not name them. Every other address,
+  "/riot.txt/x" included, still passes through it (src/proxy.test.ts, "the proxy's matcher").
+*/
 export const config = {
-  matcher: ["/((?!_next/static|_next/image|favicon.ico).*)"],
+  matcher: ["/((?!_next/static|_next/image|favicon\\.ico|sw\\.js$|offline\\.html$|manifest\\.webmanifest$|riot\\.txt$|icons/|icon\\.png$|apple-icon\\.png$).+)"],
 };
