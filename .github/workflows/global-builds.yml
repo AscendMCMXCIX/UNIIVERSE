@@ -1,0 +1,55 @@
+# Champion Intel's global builds' collector (docs/GLOBAL_BUILDS.md): once a day, a sample of public
+# matches of the ranked ladders' players in every region and tier, reduced on the runner to
+# anonymous counts and posted to the app (POST /api/global-builds under CRON_SECRET), the only
+# writer of the counts. SWITCHED OFF: the job runs only when the repository variable
+# GLOBAL_BUILDS_COLLECTION is exactly "on" (otherwise it is skipped and bills no runner minute), and
+# the collector checks every switch again (the code switch GLOBAL_BUILDS_REGISTERED, the variable,
+# RIOT_API_KEY, APP_URL, CRON_SECRET) and exits at once, with no request made, while any is off.
+# Secrets: RIOT_API_KEY (new: the same key as Vercel's), and the existing APP_URL and CRON_SECRET
+# that Data jobs uses. No database credential: the app applies every guard. About 100 minutes a run
+# at most (free for this public repository); its log is counts and servers only, never a player, a
+# Riot ID or a match id (the repository's Actions logs are public).
+name: Global builds
+
+on:
+  schedule:
+    # Off-peak for the team's own Riot traffic (02:43 in Sydney, when the members' accounts are quiet).
+    - cron: "43 15 * * *"
+  workflow_dispatch:
+    inputs:
+      minutes:
+        description: "Minutes to collect for (1 to 100; empty: 100)"
+        required: false
+        default: ""
+
+# No GITHUB_TOKEN scope: the job reads this public repository and calls Riot and the deployed app only.
+permissions: {}
+
+# One run at a time; a scheduled run waits for a manual one rather than cancelling it (the app counts each window once either way).
+concurrency:
+  group: global-builds
+  cancel-in-progress: false
+
+jobs:
+  collect:
+    if: ${{ vars.GLOBAL_BUILDS_COLLECTION == 'on' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Collect
+        env:
+          GLOBAL_BUILDS_COLLECTION: ${{ vars.GLOBAL_BUILDS_COLLECTION }}
+          RIOT_API_KEY: ${{ secrets.RIOT_API_KEY }}
+          APP_URL: ${{ secrets.APP_URL }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+          GLOBAL_BUILDS_MINUTES: ${{ github.event.inputs.minutes }}
+        run: pnpm exec tsx scripts/global-builds/run.ts
