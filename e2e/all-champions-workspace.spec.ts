@@ -226,8 +226,9 @@ async function fits(page: Page, at: string) {
 
 /**
  * The workspace window's promise (1280–1355px with the sidebar open): fits() for the page and the
- * window's body (its lists' margins, nothing scrolling, clipped or outside it), and the window inside
- * the screen, as tall as it less 1rem above and below, its body ending at its foot.
+ * window's body (its lists' margins, nothing scrolling, clipped or outside it, no hole: its height
+ * follows its content since 30 Nov 2026), and the window inside the screen, at most as tall as it less
+ * 1rem above and below, centred, its body ending at its foot.
  */
 async function fitsWindow(page: Page, at: string) {
   await fits(page, at);
@@ -235,9 +236,10 @@ async function fitsWindow(page: Page, at: string) {
   expect(w, `${at}: the workspace window is open`).not.toBeNull();
   expect(w!.size, `${at}: the workspace window, not the sheet`).toBe("workspace");
   const win = await page.evaluate(() => innerHeight);
-  expect(w!.top, `${at}: the window inside the screen`).toBeGreaterThanOrEqual(0);
-  expect(w!.bottom, `${at}: the window inside the screen`).toBeLessThanOrEqual(win);
-  expect(Math.abs(w!.height - (win - 2 * w!.rootPx)), `${at}: the window as tall as the screen less 1rem above and below`).toBeLessThanOrEqual(1);
+  expect(w!.top, `${at}: the window inside the screen, 1rem from its top at least`).toBeGreaterThanOrEqual(w!.rootPx - 1);
+  expect(w!.bottom, `${at}: the window inside the screen, 1rem from its foot at least`).toBeLessThanOrEqual(win - w!.rootPx + 1);
+  expect(w!.height, `${at}: the window at most the screen less 1rem above and below`).toBeLessThanOrEqual(win - 2 * w!.rootPx + 1);
+  expect(Math.abs(w!.top - (win - w!.bottom)), `${at}: the window centred`).toBeLessThanOrEqual(1.5);
   expect(w!.body, `${at}: its body ends at its foot`).toBeLessThanOrEqual(w!.bottom + 0.5);
 }
 

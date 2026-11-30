@@ -743,8 +743,11 @@ What `e2e/workspace.ts` (and, where it already loads a page, the Production chec
 | Attribute | On | Meaning |
 |---|---|---|
 | `data-workspace` | the section | the gate may hold (removed once the page knows it does not) |
-| `data-ws-card` | a card | it reaches the frame's foot; its bottom is held above `#content`'s padding |
-| `data-ws-foot` | a card's footer | the range and the pager; the list's rows end at least 12px above it |
+| `data-ws-card` | a card | a card in the workspace, as tall as what it holds; its bottom is held above `#content`'s padding |
+| `data-ws-foot` | a card's footer | the range and the pager, right under the rows; a paged card ends at least 12px above its limit |
+| `data-ws-pinned` | a footer | pinned to its card's foot (`WorkspaceFoot pinned`), in an equal-height layout only; the rows end at least 12px above it |
+| `data-ws-held` | a paged list, a workspace window | holds a height on purpose (px): a list of more than one page held to its tallest page, a window that only grows while it is open |
+| `data-ws-fill` | an element | taller than its content on purpose, with its reason (`FILL_REASONS`, below); every other card and panel is read for holes |
 | `data-ws-row` | a row, a cell, a divider | a measured row (`useRowBudget`'s default selector) |
 | `data-row-key` | a row or a cell | its key, for the keys across pages and the focus |
 | `data-ws-region` with `data-per`, `data-page`, `data-pages`, `data-total` | a paged list's region | its pages, while paged |
@@ -756,8 +759,9 @@ What `e2e/workspace.ts` (and, where it already loads a page, the Production chec
 ### The frame
 
 In the workspace the shell's `main`, its frame and every wrapper down to the section are flex
-columns (`ws-host:`). The section is the flex remainder of the window-tall column, and its cards
-stretch to the frame's foot.
+columns (`ws-host:`). The section is the flex remainder of the window-tall column: an invisible
+frame. Its cards are as tall as what they hold (fit, don't fill, below), and the page's background
+shows in the room they do not need.
 
 - **Every wrapper between the frame and a section carries `WS_COLUMN`** (`ui/workspace.tsx`: `ws-host:flex
   ws-host:w-full ws-host:flex-1 ws-host:flex-col`, the profile column's own classes).
@@ -791,8 +795,9 @@ Each is built from the shared modules below.
 - **(b) Sectioned workspace.** A rail of the page's sections, one section at a time filling the frame.
   The section is in the address (`?section=`), so Back works. Outside the gate every section stays
   stacked, as before. Examples: Settings, System Health, Personal data.
-- **(c) Fitted dashboard.** Cards fill the frame, and the lists inside them are paged (or fitted).
-  Examples: Profile Overview, Leaderboards, Team Overview.
+- **(c) Fitted dashboard.** Cards as tall as their content, the lists inside them paged (or fitted)
+  to the window. Examples: Profile Overview, Leaderboards (its equal-height rows), Team Overview (its
+  centred lineup).
 - **(d) Fitted canvas.** A preview drawn to the frame's size: the admin Previews.
 
 ### The shared modules (`src/components/ui`)
@@ -808,8 +813,11 @@ Each is built from the shared modules below.
   gives its marks to what it holds (`useWorkspaceSection()`, `WorkspaceMarksProvider`). `as` is a
   section, a div or an article, never a `main`: every section is inside the shell's `<main>`.
 - `<WorkspaceCard as bare? testId className ref …attributes>`: the card's surface (unless `bare`) and
-  `ws:flex ws:flex-1 ws:flex-col`, `data-ws-card`. A paged list's `regionProps` go on it.
-- `<WorkspaceFoot testId className ref>`: the footer, drawn in the workspace only (`data-ws-foot`).
+  `ws:flex ws:flex-col` (`WS_CARD_FILL`: never `flex-1`), `data-ws-card`. A paged list's
+  `regionProps` go on it.
+- `<WorkspaceFoot testId className pinned? ref>`: the footer, drawn in the workspace only
+  (`data-ws-foot`), right under the rows. `pinned` (`mt-auto`, `data-ws-pinned`) keeps it at the
+  card's foot: only in an equal-height layout (Leaderboards' boards of a grid row).
 - `wsTierClass(i, { gate, mid, tall })`: the first paint's rows by the window's height tiers
   (`board-*`), before the page can measure. Each page proves its tiers from its own chrome.
 
@@ -1063,6 +1071,57 @@ body".
 - **A docked panel (the Peek) never scrolls inside** in the workspace: a Peek whose content is laid out to
   the panel passes `fit` (the player Peeks); content that is not, a game, opens in a window that fits
   instead (Leaderboards' record game in Match History's game window: "Leaderboards", below).
+- **A workspace window is as tall as its content** (`DetailModal size="workspace"`, 30 Nov 2026: the
+  game window, All Champions' pane window, the Matchup notes editor and Champion Intel's window of
+  every champion): `h-fit`, at most the screen less 1rem above and below
+  (`WORKSPACE_WINDOW_INSET_REM`), centred. Its measured pages are counted against that most height,
+  never against its own box, which follows them: `rowBudgetEdge`'s window branch (`cardEdge` in
+  `fit-rows.tsx`) and PostGame's `fitRoom` work from the window's top plus its most height, less what
+  the window draws round the content. While it is open it only grows (`useGrowOnly`: a min-height of
+  the tallest it has been, `data-ws-held`, let go when it closes and when the window is resized), so
+  Previous and Next through games of other lengths never make it jump. Inside it, no zero-basis flex
+  child (`flex-1`): Safari 26 draws those empty in a window sized to its content (`BODY_SCROLLS`);
+  `flex-auto` or `flex-none` instead.
+
+### Fit, don't fill (30 Nov 2026)
+
+The owner's request of 30 Nov 2026: the one-screen work had made containers as tall as the window.
+Containers size to their content; the window's height is a limit, never a target.
+
+- **A card is as tall as what it holds.** `WS_CARD_FILL` has no `flex-1`; a grid cell holding a card
+  aligns to its start. A card with three rows is three rows tall, and the page's background shows
+  under it. Invisible frames (`WS_COLUMN`, `WS_SECTION`, the shell) still fill the window.
+- **A footer follows its rows.** `WS_FOOT` has no `mt-auto`. `WorkspaceFoot pinned` keeps one at its
+  card's foot only in an equal-height layout (Leaderboards' boards, whose `boardSlack` reads it), and
+  marks it `data-ws-pinned`, which the measure reads.
+- **The row budget stays window-based.** `useRowBudget` and `useRowBreaks` count the rows that fit
+  between the first row and the window's foot (less `#content`'s padding, the guard and what the card
+  draws after the list: `listLimit` and `followingExtent` in `fit-rows.tsx`, which counts the bands,
+  the footer, the paddings and borders stacked under the list, never a pane beside it). A pinned
+  footer keeps the old arithmetic (the footer's height and the `below` bands, less their slack).
+- **A paged list of more than one page holds its tallest page's height** (`useHeldPage` in
+  `paged-list.tsx`, `data-ws-held`): the uniform mode's page of `per` rows at the drawn pitch, the
+  cumulative mode's tallest `pageHeight`. Its footer and pager stay put as it is walked; one page holds
+  nothing. Server-paged lists (Match History, Encounters, Team Matches) do not hold: the server draws
+  one page and its others' heights are not known.
+- **The margin.** A paged card ends at least 12px (`MARGIN`) above its limit: the window's foot less
+  `#content`'s padding, the docked Peek's frame, a workspace window's foot at its tallest. The guard
+  (1rem) keeps it. With a pinned footer, its last row ends at least 12px above that footer, as before.
+- **Empty states are compact**: one line or block where content is missing, never a minimum height.
+- **Intentional fills are marked** `data-ws-fill="<reason>"`, the reasons in one registry
+  (`FILL_REASONS` in `scripts/one-screen-facts.mjs`, a sentence each): `equal-row` (Team Overview's
+  lineup cards, Leaderboards' boards of a grid row, the matchup band's divided blocks), `centred`
+  (Team Overview's lineup frame), `canvas` (Admin Previews' fitted canvas), `docked-panel` (the
+  Peek's panel), `panes` (All Champions' list and pane, the owner's one-window design of 27 Nov 2026,
+  docs/STANDARDS.md). A new exception is added to the registry with its reason before it passes.
+- **The hole check** (`readHoles` in `scripts/one-screen-facts.mjs`): every drawn card (`data-ws-card`,
+  `.rounded-card`, `.rounded-panel` in `#content`) and every open workspace window is read for empty
+  vertical bands over 3rem (leading, between two marks, trailing), where a mark is what a reader
+  sees: text, a picture or a control, a rule, a small filled shape, a card inside it, an element
+  holding a height on purpose. A paged list's page before its last may leave a row, the guard and the
+  margin under its rows. `fits()` asserts none (every row of `e2e/one-screen.spec.ts` and every page
+  spec that calls it), so a stretched card fails CI; `e2e/workspace-helper.spec.ts` holds the check to
+  what it must catch. The Production check reports it as a warning for now (docs/LIVE_VALIDATION.md).
 
 ### Server-paged lists
 
@@ -1370,7 +1429,10 @@ Show more, a game under its card.
   card once it has come, Home and End the list's first and last game.
 - **The game window.** `MatchDetailModal` with `workspace`: `DetailModal` `size="workspace"` with
   `workspaceWidth="game"` (the match window's 76rem, so the post-game view keeps its two columns; the
-  pane's 56.25rem drops it to its taller grid) at the workspace's height, headless. One header line:
+  pane's 56.25rem drops it to its taller grid), as tall as the game (at most the screen less 1rem above
+  and below; it only grows while open, so stepping through games never makes it jump: "Windows in the
+  workspace"), headless; the game in its pages where it would not fit the window at its tallest
+  (PostGame's `fitRoom`). One header line:
   the result, the champion and the length; the queue, the date and the patch; a ranked game's LP;
   then Previous, "Game 5 of 208" (its place on the whole list) and Next (`GameSteps` `where="window"`:
   `match-detail-prev`, `-next`, `-close`). Previous and Next go on across the list's pages: the
@@ -1424,7 +1486,8 @@ Show more, a game under its card.
 (`players/player-overview.tsx`, `profile/profile-editor.tsx`).
 
 - **The 2×2 from 1280px.** In the workspace the Overview is the 2×2 at every width the gate allows: the
-  season's card at the top left, the pools under it filling the column to the window's foot, the rail
+  season's card at the top left, the pools under it as tall as the open pool's page (fit, don't fill:
+  30 Nov 2026; a short pool leaves the page's background under its card), the rail
   of Ranked progress over Recent form (or Recent form alone) beside them, at its own height. Without a
   side card, one column. This replaces, in the workspace only, the owner's rule of 8 Nov 2026 that kept
   the 2×2 to windows of 1440px and wider (the one-screen requirement of 28 Nov 2026 needs it from 1280);
@@ -1523,8 +1586,8 @@ platform row holds every `.truncate` since the integration of 28 Nov 2026).
 
 ### Players (28 Nov 2026)
 
-`players/players-directory.tsx`; pattern (a). The roster's panel reaches the window's foot and shows the
-lines of rows that fit (one, two or three rows a line by the roster's width: `usePagedRows`' `across`),
+`players/players-directory.tsx`; pattern (a). The roster's panel is as tall as its page and shows the
+lines of rows that fit above the window's foot (one, two or three rows a line by the roster's width: `usePagedRows`' `across`),
 a page at a time (region `players`, test ids `players-pager`, `-prev`, `-next`); its rows are one height at
 each width (64px at 1366, measured with 12 accounts made: the uniform mode, `across` times the lines). A search, the role or
 the lineup filter goes back to the first page; the Peek's ‹ › open the next player and the roster turns
@@ -1573,7 +1636,8 @@ Pattern (b), a sectioned workspace inside one card, with (a)'s detail pane and p
 - **Paged.** The ability rows (cumulative, the first column measured, both columns drawn on the same
   page; the pager at the switch's end, only where there is more than one page), the reviewed notes'
   points (the notes block's own footer, its sources held above the pager) and the window of every
-  champion (`wide`, a fixed height; rows of as many portraits as its width draws, cut by their own
+  champion (a workspace window of a game's width, as tall as its page of portraits up to the screen
+  less 1rem above and below, since 30 Nov 2026; rows of as many portraits as its width draws, cut by their own
   heights and drawn from `shown`; the region in champions, `data-starts` the rows' starts times the
   columns).
 - **The frame.** The page's column (`/lookup`'s server page) takes `WS_COLUMN` from

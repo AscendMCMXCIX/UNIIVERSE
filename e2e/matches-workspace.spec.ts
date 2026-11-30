@@ -39,7 +39,7 @@ async function gameWindow(page: Page) {
       const s = getComputedStyle(el);
       return (/(auto|scroll)/.test(s.overflowY) && el.scrollHeight > el.clientHeight + 1) || (/(auto|scroll)/.test(s.overflowX) && el.scrollWidth > el.clientWidth + 1);
     }).length;
-    return { size: d.dataset.size, width: d.dataset.width, top: box.top, bottom: box.bottom, height: box.height, viewBottom: bd.getBoundingClientRect().bottom, roomBottom: room.bottom, paged: bd.dataset.pagedBy ?? null, scrolls, position: d.querySelector("[data-testid=match-detail-position]")?.textContent ?? null, rootPx: parseFloat(getComputedStyle(document.documentElement).fontSize) };
+    return { size: d.dataset.size, width: d.dataset.width, top: box.top, bottom: box.bottom, height: box.height, viewBottom: bd.getBoundingClientRect().bottom, roomBottom: room.bottom, paged: bd.dataset.pagedBy ?? null, scrolls, position: d.querySelector("[data-testid=match-detail-position]")?.textContent ?? null, rootPx: parseFloat(getComputedStyle(document.documentElement).fontSize), under: box.bottom - bd.getBoundingClientRect().bottom, held: d.dataset.wsHeld !== undefined && box.height <= Number(d.dataset.wsHeld) + 1.5 && d.style.minHeight !== "" && box.height > bd.getBoundingClientRect().bottom - box.top + 3 * parseFloat(getComputedStyle(document.documentElement).fontSize) };
   });
 }
 
@@ -58,10 +58,14 @@ async function expectWindowFitsNow(page: Page, at: string) {
   const inner = await page.evaluate(() => innerHeight);
   expect(w!.size, `${at}: the workspace's window`).toBe("workspace");
   expect(w!.width, `${at}: at the match window's width`).toBe("game");
-  expect(w!.top, `${at}: inside the screen`).toBeGreaterThanOrEqual(0);
-  expect(w!.bottom, `${at}: inside the screen`).toBeLessThanOrEqual(inner);
-  expect(Math.abs(w!.height - (inner - 2 * w!.rootPx)), `${at}: as tall as the screen less 1rem above and below`).toBeLessThanOrEqual(1);
+  // As tall as its game (fit, don't fill: 30 Nov 2026), at most the screen less 1rem above and below, centred.
+  expect(w!.top, `${at}: inside the screen, 1rem from its top at least`).toBeGreaterThanOrEqual(w!.rootPx - 1);
+  expect(w!.bottom, `${at}: inside the screen, 1rem from its foot at least`).toBeLessThanOrEqual(inner - w!.rootPx + 1);
+  expect(w!.height, `${at}: at most the screen less 1rem above and below`).toBeLessThanOrEqual(inner - 2 * w!.rootPx + 1);
+  expect(Math.abs(w!.top - (inner - w!.bottom)), `${at}: centred`).toBeLessThanOrEqual(1.5);
   expect(w!.viewBottom, `${at}: the view ends inside its room (its pages where it does not fit)`).toBeLessThanOrEqual(w!.roomBottom + 0.5);
+  // Its height follows the game: no empty band under the view (a window held taller while open aside: data-ws-held).
+  expect(w!.held || w!.under <= 3 * w!.rootPx, `${at}: the window ends under its game, not at the screen's foot (${Math.round(w!.under)}px under the view)`).toBe(true);
   expect(w!.scrolls, `${at}: nothing in the window scrolls`).toBe(0);
 }
 
