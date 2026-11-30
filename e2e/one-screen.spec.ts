@@ -108,9 +108,10 @@ const ROWS: OneScreenRow[] = [
     },
   },
   { name: "Champion Intel, Compare's base stats", path: "/lookup?champion=Ahri&champion2=Garen", at: EIGHT_AND_FLOOR, workspace: true, then: (page) => page.getByTestId("lookup-stats-open").click() },
-  // Compare's builds: one group of Summoner's Rift's five parts at a time in both columns (Runes and setup, then Items), and Arena.
+  // Compare's builds: one group of Summoner's Rift's parts at a time in both columns (Runes, Early items, Full build), and Arena.
   { name: "Champion Intel, Compare's builds and runes", path: "/lookup?champion=Thresh&champion2=Leona&section=builds", at: EIGHT_AND_FLOOR, workspace: true },
-  { name: "Champion Intel, Compare's builds, the items", path: "/lookup?champion=Thresh&champion2=Leona&section=builds", at: EIGHT_AND_FLOOR, workspace: true, then: (page) => page.locator('[data-panel="1"] [data-testid="lookup-build-group-choice"] [data-value="items"]').click() },
+  { name: "Champion Intel, Compare's builds, the early items", path: "/lookup?champion=Thresh&champion2=Leona&section=builds", at: EIGHT_AND_FLOOR, workspace: true, then: (page) => page.locator('[data-panel="1"] [data-testid="lookup-build-group-choice"] [data-value="early"]').click() },
+  { name: "Champion Intel, Compare's builds, the full build", path: "/lookup?champion=Thresh&champion2=Leona&section=builds", at: EIGHT_AND_FLOOR, workspace: true, then: (page) => page.locator('[data-panel="1"] [data-testid="lookup-build-group-choice"] [data-value="build"]').click() },
   { name: "Champion Intel, Compare's builds in Arena", path: "/lookup?champion=Garen&champion2=Jinx&build=arena&section=builds", at: EIGHT_AND_FLOOR, workspace: true },
   { name: "Champion Intel, Matchup with the longest notes", path: "/lookup?champion=Ahri&champion2=Zed&lane=MID", cookies: { "uniiverse-test-longest-notes": "1" }, at: EIGHT_AND_FLOOR, workspace: true },
   {

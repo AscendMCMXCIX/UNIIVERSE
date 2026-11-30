@@ -170,7 +170,7 @@ export function LookupView({
   const [queue, setQueue] = React.useState<LaneQueueKey>(initialQueue);
   const [buildCategory, setBuildCategory] = React.useState<GlobalCategory>(initialBuild);
   // Compare: the group of Summoner's Rift's parts both columns show (the page's state, not in the address).
-  const [buildGroup, setBuildGroup] = React.useState<RiftGroup>("setup");
+  const [buildGroup, setBuildGroup] = React.useState<RiftGroup>("runes");
   const [lane, setLane] = React.useState<Role | null>(second ? initialLane : null);
   const page = { lane, queue, build: buildCategory };
   // The page as the server sent it: champions, hastes and roles. When it changes, an address opened

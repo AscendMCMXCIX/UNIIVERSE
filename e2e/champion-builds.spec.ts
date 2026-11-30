@@ -31,8 +31,8 @@ const ready = (page: Page) => expect(page.getByTestId("lookup-view")).toHaveAttr
 const overflow = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
 const scrollers = (page: Page) => page.evaluate(() => [...document.querySelectorAll("main *")].filter((e) => /(auto|scroll)/.test(getComputedStyle(e).overflowY) && e.scrollHeight > e.clientHeight + 1).length);
 const RIFT = ["page", "spells", "skills", "start", "boots", "core", "build", "item4", "item5", "item6"];
-const SETUP = ["page", "spells", "skills", "start", "boots"];
-const ITEMS = ["core", "build", "item4", "item5", "item6"];
+/** Compare's three groups. */
+const GROUPS = { runes: ["page", "spells", "skills"], early: ["start", "boots", "core"], build: ["build", "item4", "item5", "item6"] };
 /** The team builds' words (retired 30 Nov 2026), anywhere in a section. */
 const TEAM_WORDS = /in the team's matches|team's (?:stored )?(?:matches|games)|Master\+|Ranked Solo\/Duo|Ranked Flex|Highest win rate/i;
 /** A layout measure keeps this much room, so text a little wider (CI's browser) never flips it. */
@@ -236,7 +236,7 @@ test("the states with nothing to show: the previous patch said in the line, not 
   await expect(builds(page).getByTestId("lookup-build-category").getByRole("radio")).toHaveCount(3);
 });
 
-test("Compare: both columns share the category, each its own role; the group switch shows the same five parts in both, level part by part; Swap and ✕ keep the category", async ({ page }, info) => {
+test("Compare: both columns share the category, each its own role; the group switch shows the same parts in both, level part by part; Swap and ✕ keep the category", async ({ page }, info) => {
   // Side by side from a 390px phone (the phone project's 375px stacks the two columns).
   if (info.project.name === "phone") await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/lookup?champion=Thresh&champion2=Leona");
@@ -252,27 +252,22 @@ test("Compare: both columns share the category, each its own role; the group swi
         return {
           parts: Object.fromEntries([...view.querySelectorAll('[data-testid="lookup-build-part"]')].map((r) => [r.getAttribute("data-part"), top(r)])),
           source: top(view.querySelector('[data-testid="lookup-build-source"]')),
-          groups: top(view.querySelector('[data-testid="lookup-build-groups"]')),
         };
       }),
     );
-  // The setup group first: the same five parts in both columns, each level with the other's, whatever each heading holds (Thresh two roles, Leona one).
-  for (const n of [1, 2] as const) {
-    await expect(builds(page, n)).toHaveAttribute("data-group", "setup");
-    expect(await builds(page, n).getByTestId("lookup-build-part").evaluateAll((els) => els.map((e) => e.getAttribute("data-part")))).toEqual(SETUP);
+  // The runes first; then each group chosen in either column: the same parts in both, each level with the other's, whatever each heading holds (Thresh two roles, Leona one).
+  for (const [group, parts] of Object.entries(GROUPS)) {
+    if (group !== "runes") await builds(page, group === "early" ? 2 : 1).locator(`[data-testid="lookup-build-group-choice"] [data-value="${group}"]`).click();
+    for (const n of [1, 2] as const) {
+      await expect(builds(page, n)).toHaveAttribute("data-group", group);
+      expect(await builds(page, n).getByTestId("lookup-build-part").evaluateAll((els) => els.map((e) => e.getAttribute("data-part")))).toEqual(parts);
+    }
+    const [one, two] = await tops();
+    for (const p of parts) expect(Math.abs(one!.parts[p]! - two!.parts[p]!), `${group}: ${p} level in both columns`).toBeLessThanOrEqual(1);
+    expect(Math.abs(one!.source! - two!.source!), "the source lines level").toBeLessThanOrEqual(1);
   }
-  let [one, two] = await tops();
-  for (const p of SETUP) expect(Math.abs(one!.parts[p]! - two!.parts[p]!), `${p} level in both columns`).toBeLessThanOrEqual(1);
-  expect(Math.abs(one!.source! - two!.source!), "the source lines level").toBeLessThanOrEqual(1);
-  expect(Math.abs(one!.groups! - two!.groups!), "the group switches level").toBeLessThanOrEqual(1);
-  // Items, chosen in the second column: both show them.
-  await builds(page, 2).locator('[data-testid="lookup-build-group-choice"] [data-value="items"]').click();
-  for (const n of [1, 2] as const) {
-    await expect(builds(page, n)).toHaveAttribute("data-group", "items");
-    expect(await builds(page, n).getByTestId("lookup-build-part").evaluateAll((els) => els.map((e) => e.getAttribute("data-part")))).toEqual(ITEMS);
-  }
-  [one, two] = await tops();
-  for (const p of ITEMS) expect(Math.abs(one!.parts[p]! - two!.parts[p]!), `${p} level in both columns`).toBeLessThanOrEqual(1);
+  await expect(builds(page, 1).getByTestId("lookup-build-group-choice").getByRole("radio")).toHaveText(["Runes", "Early items", "Full build"]);
+  await expect(builds(page, 1).getByTestId("lookup-build-group-choice")).toHaveAccessibleName("Thresh's builds: parts shown");
   // Each column its own role: the bot lane for Thresh, Leona stays in support.
   await builds(page, 1).getByTestId("lookup-build-role").locator('[data-value="ADC"]').click();
   await expect(builds(page, 1)).toHaveAttribute("data-role", "ADC");

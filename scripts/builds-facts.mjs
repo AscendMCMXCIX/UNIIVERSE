@@ -44,6 +44,8 @@ export const POPULAR_CHAMPIONS = ["Ezreal", "Kaisa", "Jhin", "LeeSin"];
 export const LOCAL_CHAMPIONS = ["Thresh", "Jinx"];
 const RIFT_PARTS = ["page", "spells", "skills", "start", "boots", "core", "build", "item4", "item5", "item6"];
 const ARENA_PARTS = ["augments", "aitems", "boots", "skills"];
+/** The later items' slots, side by side in one row: each one's win rate is behind its share's ⓘ. */
+const SLOT_PARTS = ["item4", "item5", "item6"];
 /** Kinds a seat holds several values of: their shares are each of the seats, so they need not add up to one. */
 const MULTI_PARTS = ["augments", "aitems"];
 
@@ -171,7 +173,9 @@ export function partProblems(p, winRates, rules = BUILD_RULES) {
     if (o.shown !== `${Math.round((o.share ?? 0) * 100)}%`) out.push(`${p.part}: share shown`);
     if (winRates) {
       if (o.win !== null && !(o.games >= rules.winGames)) out.push(`${p.part}: win rate under ${rules.winGames} games`);
-      if (o.win !== null && (o.winText !== `${Math.round(o.win * 100)}% won` || !/likely \d{1,3}–\d{1,3}%/.test(o.winTip))) out.push(`${p.part}: win rate and its range`);
+      // The later items' slots (4th, 5th, 6th) keep the win rate behind the share's ⓘ; every other part shows it ("51% won").
+      const winShown = SLOT_PARTS.includes(p.part) ? o.shown : `${Math.round((o.win ?? 0) * 100)}% won`;
+      if (o.win !== null && (o.winText !== winShown || !/likely \d{1,3}–\d{1,3}%/.test(o.winTip))) out.push(`${p.part}: win rate and its range`);
       // Rounded on the page, so 100 may read 100 from 99.6.
       if (o.win === null && o.games >= rules.winGames + 1) out.push(`${p.part}: no win rate from ${rules.winGames} games`);
     } else if (o.win !== null || o.winText) out.push(`${p.part}: a win rate in Arena`);

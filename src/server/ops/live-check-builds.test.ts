@@ -30,6 +30,7 @@ import { ARENA_NO_WIN_RATES, CATEGORY_LABELS, MAYHEM_WORDS, SOURCE_TIP, fewWords
 
 const option = (over: Partial<BuildsOptionRead> = {}): BuildsOptionRead => ({ share: 0.56, games: 812, win: 0.514, shown: "56%", winText: "51% won", winTip: "Won 51% of 812 games, likely 48–55%. A record of these games, not a forecast.", pictures: 3, words: "", ...over });
 const RIFT = ["page", "spells", "skills", "start", "boots", "core", "build", "item4", "item5", "item6"];
+const SLOTS = ["item4", "item5", "item6"];
 const part = (name: string, over: Partial<BuildsPartRead> = {}): BuildsPartRead => ({
   part: name,
   status: "shown",
@@ -38,7 +39,8 @@ const part = (name: string, over: Partial<BuildsPartRead> = {}): BuildsPartRead 
   mostCommon: true,
   close: false,
   top: 500 + RIFT.indexOf(name) * 40,
-  options: [option({ pictures: name === "skills" ? 0 : 3 }), option({ share: 0.3, shown: "30%", games: 435, win: 0.5, winText: "50% won", pictures: name === "skills" ? 0 : 3 })],
+  // The later items' slots: the win rate behind the share's ⓘ (its text the share's).
+  options: [option({ pictures: name === "skills" ? 0 : 3, ...(SLOTS.includes(name) ? { winText: "56%" } : {}) }), option({ share: 0.3, shown: "30%", games: 435, win: 0.5, winText: SLOTS.includes(name) ? "30%" : "50% won", pictures: name === "skills" ? 0 : 3 })],
   ...over,
 });
 const CATEGORIES = (on: string) => (["rift", "arena", "mayhem"] as const).map((value) => ({ value, name: CATEGORY_NAMES[value], on: value === on }));
@@ -170,6 +172,7 @@ describe("the Production check's builds facts", () => {
     expect(failed(withPart(part("core", { options: [option(), option({ share: 0.04, shown: "4%", games: 40, win: null, winText: "", winTip: "" })] })))).toEqual([shape]);
     expect(failed(withPart(part("core", { options: [option({ games: 80 })] })))).toEqual([shape]);
     expect(failed(withPart(part("core", { options: [option({ winTip: "Won 51% of 812 games." })] })))).toEqual([shape]);
+    expect(failed(withPart(part("item5", { options: [option({ winText: "56%", winTip: "Won 51% of 812 games." })] })))).toEqual([shape]);
     expect(failed(withPart(part("core", { options: [option({ win: null, winText: "", winTip: "" })] })))).toEqual([shape]);
     expect(failed(withPart(part("spells", { options: [option({ pictures: 0 })] })))).toEqual([shape]);
     expect(failed(withPart(part("core", { clear: false })))).toEqual([shape]);
@@ -180,6 +183,9 @@ describe("the Production check's builds facts", () => {
     expect(failed(withPart(part("item6", { status: "few", total: 60, options: [], clear: null, mostCommon: false })))).toEqual([shape]);
     expect(failed(withPart(part("item6", { status: "varied", total: 300, options: [], clear: null, mostCommon: false })))).toEqual([]);
     expect(failed({ ...ON, at: read([column(1, { parts: RIFT.filter((p) => p !== "item6").map((p) => part(p)) })]) })).toEqual([shape]);
+    // The later items' slots show the win rate behind the share (its text the share's).
+    expect(partProblems(part("item4", { options: [option({ winText: "56%" }), option({ share: 0.3, shown: "30%", games: 435, win: 0.5, winText: "30%" })] }), true)).toEqual([]);
+    expect(partProblems(part("item4", { options: [option({ winText: "51% won" })] }), true)).toEqual(["item4: win rate and its range"]);
     // "No boots" is words, not an icon; the skill order is keys.
     expect(partProblems(part("boots", { options: [option({ pictures: 0, words: "No boots" })] }), true)).toEqual([]);
     expect(partProblems(part("skills", { options: [option({ pictures: 0 })] }), true)).toEqual([]);

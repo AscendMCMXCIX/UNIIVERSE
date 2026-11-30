@@ -29,6 +29,7 @@ import {
   GROUP_LABELS,
   RIFT_GROUPS,
   IN_ORDER_WORDS,
+  LATER_ITEMS,
   MAYHEM_WORDS,
   MOST_COMMON,
   MOST_COMMON_TIP,
@@ -58,6 +59,7 @@ import {
   sampleGamesWords,
   samplePatchWords,
   shareWords,
+  slotWinTip,
   sourceWords,
   winTip,
   winWords,
@@ -237,14 +239,14 @@ function ChoiceIcons({ part, value, lead }: { part: GlobalPartKey; value: unknow
 
 /**
  * One choice of a part: what it is, then its share, its games and (Summoner's Rift, where the view
- * gives one) its win rate behind an ⓘ with its likely range. Where the part is wide enough (30rem)
+ * gives one) its win rate behind an ⓘ with its likely range. Where the part is wide enough (28rem)
  * each choice is a row of the part's grid (a subgrid), so the figures of its choices line up in
  * columns; narrower, its figures follow its icons and wrap under them.
  */
 function Option({ part, o, lead, total }: { part: GlobalPartKey; o: GlobalOption<unknown>; lead: boolean; total: number }) {
   return (
     <li
-      className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-xs tabular-nums @min-[30rem]/part:col-span-full @min-[30rem]/part:grid @min-[30rem]/part:grid-cols-subgrid"
+      className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-xs tabular-nums @min-[28rem]/part:col-span-full @min-[28rem]/part:grid @min-[28rem]/part:grid-cols-subgrid"
       data-testid="lookup-build-option"
       data-key={o.key}
       data-share={o.share.toFixed(4)}
@@ -256,7 +258,7 @@ function Option({ part, o, lead, total }: { part: GlobalPartKey; o: GlobalOption
         <ChoiceIcons part={part} value={o.value} lead={lead} />
       </span>
       <span className="sr-only">{optionTip(part, o, total)}</span>
-      <span aria-hidden className={cn("@min-[30rem]/part:text-right", lead ? "text-sm font-semibold text-fg" : "font-medium text-fg-muted")} data-testid="lookup-build-share">
+      <span aria-hidden className={cn("@min-[28rem]/part:text-right", lead ? "text-sm font-semibold text-fg" : "font-medium text-fg-muted")} data-testid="lookup-build-share">
         {shareWords(o.share)}
       </span>
       <span aria-hidden className="whitespace-nowrap text-fg-subtle">
@@ -269,7 +271,7 @@ function Option({ part, o, lead, total }: { part: GlobalPartKey; o: GlobalOption
           </InfoTip>
         </span>
       ) : (
-        <span aria-hidden className="hidden @min-[30rem]/part:block" />
+        <span aria-hidden className="hidden @min-[28rem]/part:block" />
       )}
     </li>
   );
@@ -279,41 +281,125 @@ function Option({ part, o, lead, total }: { part: GlobalPartKey; o: GlobalOption
  * One part: its label (with "Most common" where its first choice is clearly ahead, "Close" where
  * the top ones are too close to call), then its choices, one a line, the most common first and
  * larger. The part measures itself (@container/part: it is an item of Compare's subgrid, never a
- * subgrid itself): from 30rem the label sits beside its choices and their figures line up.
+ * subgrid itself): from 28rem the label sits beside its choices and their figures line up.
  */
 function PartRow({ part, built, className }: { part: GlobalPartKey; built: GlobalPart<unknown>; className?: string }) {
   const id = `${React.useId()}-part`;
   const label = PART_LABELS[part];
-  const mark =
-    built.status !== "shown" ? null : built.clear ? (
-      <InfoTip text={MOST_COMMON_TIP} testId="lookup-build-clear">
-        <span className="text-2xs font-medium text-fg-subtle">{MOST_COMMON}</span>
-      </InfoTip>
-    ) : built.options.length > 1 ? (
-      <InfoTip text={CLOSE_TIP} testId="lookup-build-close">
-        <span className="text-2xs font-medium text-fg-subtle">{CLOSE_WORDS}</span>
-      </InfoTip>
-    ) : null;
   return (
     <div role="group" aria-labelledby={id} className={cn("@container/part min-w-0 py-1", className)} data-testid="lookup-build-part" data-part={part} data-status={built.status} data-clear={built.status === "shown" ? String(built.clear) : undefined} data-total={Math.round(built.total)} data-options={built.options.length}>
-      <div className="grid min-w-0 gap-x-3 gap-y-0.5 @min-[30rem]/part:grid-cols-[6.5rem_minmax(0,1fr)]">
-        <div className="flex min-w-0 flex-wrap items-center gap-x-2 @min-[30rem]/part:block">
+      <div className="grid min-w-0 gap-x-3 gap-y-0.5 @min-[28rem]/part:grid-cols-[6.5rem_minmax(0,1fr)]">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-2 @min-[28rem]/part:block">
           <span id={id} className="block text-xs font-medium text-fg-muted">
             {label}
           </span>
-          {mark ? <span className="inline-flex pr-1 pointer-coarse:pr-3.5">{mark}</span> : null}
+          <PartMark built={built} />
         </div>
         {built.status === "shown" ? (
-          <ol className="flex min-w-0 flex-col gap-y-0.5 @min-[30rem]/part:grid @min-[30rem]/part:grid-cols-[minmax(0,max-content)_auto_auto_auto] @min-[30rem]/part:justify-start @min-[30rem]/part:items-center @min-[30rem]/part:gap-x-2">
+          <ol className="flex min-w-0 flex-col gap-y-0.5 @min-[28rem]/part:grid @min-[28rem]/part:grid-cols-[minmax(0,max-content)_auto_auto_auto] @min-[28rem]/part:justify-start @min-[28rem]/part:items-center @min-[28rem]/part:gap-x-2">
             {built.options.map((o, i) => (
               <Option key={o.key} part={part} o={o} lead={i === 0} total={built.total} />
             ))}
           </ol>
         ) : (
-          <p className="text-xs text-fg-subtle @min-[30rem]/part:pt-0.5">{partEmptyWords(built.status, built.total)}</p>
+          <p className="text-xs text-fg-subtle @min-[28rem]/part:pt-0.5">{partEmptyWords(built.status, built.total)}</p>
         )}
       </div>
     </div>
+  );
+}
+
+/**
+ * The later items: the 4th, 5th and 6th completed item side by side, each a part of its own (its
+ * label, its mark, up to three items with their share and games, the win rate behind the share's ⓘ
+ * where the view gives one), in one row of the builds so the item build stays one screen. Narrower
+ * than 28rem the three slots stack.
+ */
+function LaterItems({ b, className }: { b: RiftRoleBuilds; className?: string }) {
+  const id = `${React.useId()}-later`;
+  return (
+    <div role="group" aria-labelledby={id} className={cn("@container/part min-w-0 py-1", className)} data-testid="lookup-build-later">
+      <div className="grid min-w-0 gap-x-3 gap-y-0.5 @min-[28rem]/part:grid-cols-[6.5rem_minmax(0,1fr)]">
+        <span id={id} className="block text-xs font-medium text-fg-muted">
+          {LATER_ITEMS}
+        </span>
+        <div className="grid min-w-0 gap-x-4 gap-y-1.5 @min-[28rem]/part:grid-cols-3">
+          {(["item4", "item5", "item6"] as const).map((slot) => (
+            <SlotPart key={slot} part={slot} built={b.alternatives[slot] as GlobalPart<unknown>} />
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** One slot of the later items: its label and mark, then its items, one a line. */
+function SlotPart({ part, built }: { part: "item4" | "item5" | "item6"; built: GlobalPart<unknown> }) {
+  const id = `${React.useId()}-slot`;
+  return (
+    <div role="group" aria-labelledby={id} className="min-w-0" data-testid="lookup-build-part" data-part={part} data-status={built.status} data-clear={built.status === "shown" ? String(built.clear) : undefined} data-total={Math.round(built.total)} data-options={built.options.length}>
+      <div className="flex min-w-0 flex-wrap items-center gap-x-2">
+        <span id={id} className="text-2xs font-medium text-fg-muted">
+          {PART_LABELS[part]}
+        </span>
+        <PartMark built={built} />
+      </div>
+      {built.status === "shown" ? (
+        <ol className="flex min-w-0 flex-col gap-y-0.5">
+          {built.options.map((o, i) => {
+            const lead = i === 0;
+            const share = (
+              <span className={cn(lead ? "font-semibold text-fg" : "font-medium text-fg-muted")} data-testid="lookup-build-share">
+                {shareWords(o.share)}
+              </span>
+            );
+            return (
+              <li key={o.key} className="flex min-w-0 flex-wrap items-center gap-x-1.5 text-xs tabular-nums" data-testid="lookup-build-option" data-key={o.key} data-share={o.share.toFixed(4)} data-games={Math.round(o.games)} data-win={o.winRate === null ? undefined : o.winRate.toFixed(4)} data-lead={lead ? "true" : undefined}>
+                <span className="min-w-0" data-testid="lookup-build-choice">
+                  <Icon icon={o.value as BuildIcon} size={px(22, lead)} />
+                </span>
+                <span className="sr-only">{optionTip(part, o, built.total)}</span>
+                {o.winRate !== null ? (
+                  <span className="inline-flex items-center pr-1 pointer-coarse:pr-3.5">
+                    <InfoTip text={slotWinTip(o.winRate, o.games, o.winRange)} testId="lookup-build-win">
+                      {share}
+                    </InfoTip>
+                  </span>
+                ) : (
+                  <span aria-hidden>{share}</span>
+                )}
+                <span aria-hidden className="whitespace-nowrap text-fg-subtle">
+                  {optionGamesWords(o.games)}
+                </span>
+              </li>
+            );
+          })}
+        </ol>
+      ) : (
+        <p className="text-xs text-fg-subtle">{partEmptyWords(built.status, built.total)}</p>
+      )}
+    </div>
+  );
+}
+
+/** "Most common" where a part's first choice is clearly ahead, "Close" where the top ones are too close to call (nothing for one choice, or none). */
+function PartMark({ built }: { built: GlobalPart<unknown> }) {
+  if (built.status !== "shown") return null;
+  if (built.clear)
+    return (
+      <span className="inline-flex pr-1 pointer-coarse:pr-3.5">
+        <InfoTip text={MOST_COMMON_TIP} testId="lookup-build-clear">
+          <span className="text-2xs font-medium text-fg-subtle">{MOST_COMMON}</span>
+        </InfoTip>
+      </span>
+    );
+  if (built.options.length < 2) return null;
+  return (
+    <span className="inline-flex pr-1 pointer-coarse:pr-3.5">
+      <InfoTip text={CLOSE_TIP} testId="lookup-build-close">
+        <span className="text-2xs font-medium text-fg-subtle">{CLOSE_WORDS}</span>
+      </InfoTip>
+    </span>
   );
 }
 
@@ -432,17 +518,26 @@ function SourceLine({ view, games, observed, small, role, championName, extra, c
 /** Each champion's section its own name (Compare holds two: one landmark each). */
 const sectionName = (championName: string) => `${championName}'s builds and runes`;
 
-const RIFT_PARTS: Record<RiftGroup, RiftPartKey[]> = {
-  setup: ["page", "spells", "skills", "start", "boots"],
-  items: ["core", "build", "item4", "item5", "item6"],
+/** A row of the builds: one part, or the later items' three slots side by side. */
+type RiftRow = RiftPartKey | "later";
+/** One champion: two columns where wide (the setup, then the items). */
+const RIFT_COLUMNS: RiftRow[][] = [
+  ["page", "spells", "skills", "start", "boots"],
+  ["core", "build", "later"],
+];
+/** Compare: a group at a time, the same in both columns. */
+const RIFT_PARTS: Record<RiftGroup, RiftRow[]> = {
+  runes: ["page", "spells", "skills"],
+  early: ["start", "boots", "core"],
+  build: ["build", "later"],
 };
 const ARENA_GROUPS: ArenaPartKey[][] = [
   ["augments", "aitems"],
   ["boots", "skills"],
 ];
 
-function riftPart(b: RiftRoleBuilds, part: RiftPartKey): GlobalPart<unknown> {
-  return (part === "item4" || part === "item5" || part === "item6" ? b.alternatives[part] : b[part]) as GlobalPart<unknown>;
+function riftPart(b: RiftRoleBuilds, part: Exclude<RiftPartKey, "item4" | "item5" | "item6">): GlobalPart<unknown> {
+  return b[part] as GlobalPart<unknown>;
 }
 
 function arenaPart(v: ArenaShownView, part: ArenaPartKey): GlobalPart<unknown> {
@@ -456,7 +551,7 @@ function arenaPart(v: ArenaShownView, part: ArenaPartKey): GlobalPart<unknown> {
  */
 export function ChampionBuilds({ views }: { views: GlobalBuildsViews }) {
   const headingId = `${React.useId()}-builds`;
-  const { role: asked, setRole, category, setCategory, group = "setup", setGroup, compare = false, lane = null } = useBuildsChoice();
+  const { role: asked, setRole, category, setCategory, group = "runes", setGroup, compare = false, lane = null } = useBuildsChoice();
   const view: GlobalBuildsView = views.views[category];
   const name = views.championName;
   const categoryChoice = <CategoryChoice championName={name} value={category} onChange={setCategory} />;
@@ -488,15 +583,17 @@ export function ChampionBuilds({ views }: { views: GlobalBuildsViews }) {
     );
   }
 
-  const groups: Array<Array<{ part: GlobalPartKey; built: GlobalPart<unknown> }>> =
+  const rowClass = compare ? "border-t border-border/60" : undefined;
+  const groups: React.ReactNode[][] =
     view.category === "rift"
       ? (() => {
           const role = shownGlobalRole(view, asked, lane);
           const b = view.builds[role]!;
-          // One champion: both groups, side by side where wide. Compare: the group chosen, the same in both columns.
-          return (compare ? [group] : RIFT_GROUPS).map((g) => RIFT_PARTS[g].map((part) => ({ part, built: riftPart(b, part) })));
+          const draw = (row: RiftRow) => (row === "later" ? <LaterItems key="later" b={b} className={rowClass} /> : <PartRow key={row} part={row} built={riftPart(b, row as Exclude<RiftPartKey, "item4" | "item5" | "item6">)} className={rowClass} />);
+          // One champion: every part, in two columns where wide. Compare: the group chosen, the same in both columns.
+          return (compare ? [RIFT_PARTS[group]] : RIFT_COLUMNS).map((rows) => rows.map(draw));
         })()
-      : ARENA_GROUPS.map((g) => g.map((part) => ({ part, built: arenaPart(view, part) })));
+      : ARENA_GROUPS.map((g) => g.map((part) => <PartRow key={part} part={part} built={arenaPart(view, part)} className={rowClass} />));
 
   let roleChoice: React.ReactNode = null;
   let source: React.ReactNode;
@@ -540,20 +637,19 @@ export function ChampionBuilds({ views }: { views: GlobalBuildsViews }) {
       <Heading id={headingId}>
         {categoryChoice}
         {roleChoice}
+        {/* Compare: which group of parts both columns show, at the heading's end (no row of its own: the board fits a desktop window). */}
+        {compare && view.category === "rift" && setGroup ? (
+          <div className="ml-auto min-w-0" data-testid="lookup-build-groups">
+            <GroupChoice championName={name} value={group} onChange={setGroup} />
+          </div>
+        ) : null}
       </Heading>
       {source}
-      {compare && view.category === "rift" && setGroup ? (
-        <div className="min-w-0" data-testid="lookup-build-groups">
-          <GroupChoice championName={name} value={group} onChange={setGroup} />
-        </div>
-      ) : null}
       {/* One champion: two groups side by side where the section is wide. Compare: the parts take the board's rows (the groups are no boxes there). */}
-      <div className={cn("min-w-0", compare ? (view.category === "rift" ? "@min-[22rem]/board:row-span-9" : "@min-[22rem]/board:row-span-10") + " @min-[22rem]/board:grid @min-[22rem]/board:grid-rows-subgrid" : "grid gap-x-8 @min-[56rem]/builds:grid-cols-2")}>
+      <div className={cn("min-w-0", compare ? "@min-[22rem]/board:row-span-10 @min-[22rem]/board:grid @min-[22rem]/board:grid-rows-subgrid" : "grid gap-x-8 @min-[56rem]/builds:grid-cols-2")}>
         {groups.map((g, i) => (
           <div key={i} className={compare ? "contents" : "min-w-0"} data-testid="lookup-build-group">
-            {g.map(({ part, built }) => (
-              <PartRow key={part} part={part} built={built} className={compare ? "border-t border-border/60" : undefined} />
-            ))}
+            {g}
           </div>
         ))}
       </div>

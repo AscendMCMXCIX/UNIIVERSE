@@ -13,8 +13,8 @@ import type { Role } from "@/domain/roles";
   - the category (Summoner's Rift, Arena, ARAM Mayhem), the page's (build=): both columns of
     Compare read the same category, so changing either column's choice changes both, and Swap, ✕
     and a new champion keep it. Not Matchup Intel's queue (queue=), which only its band reads;
-  - in Compare, which group of Summoner's Rift's parts both columns show (Runes and setup, or
-    Items: five parts each, so the board fits a desktop window), the page's, not in the address;
+  - in Compare, which group of Summoner's Rift's parts both columns show (Runes and spells, Early
+    items, Full build: so the board fits a desktop window), the page's, not in the address;
   - whether it sits in a column of Compare (its rows then take the board's own, so the two
     champions' parts line up), and Matchup Intel's lane (the role shown where none is chosen).
   Outside the page (a test) the section keeps its own, as one champion's.
@@ -47,6 +47,6 @@ export function useBuildsChoice(): BuildsChoice {
   const held = React.useContext(BuildsChoiceContext);
   const [role, setRole] = React.useState<Role | null>(null);
   const [category, setCategory] = React.useState<GlobalCategory>(DEFAULT_GLOBAL_CATEGORY);
-  const [group, setGroup] = React.useState<RiftGroup>("setup");
+  const [group, setGroup] = React.useState<RiftGroup>("runes");
   return held ?? { role, setRole, category, setCategory, group, setGroup };
 }

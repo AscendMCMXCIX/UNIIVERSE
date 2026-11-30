@@ -16,10 +16,10 @@ export const BUILDS_TITLE = "Builds and runes";
 /** The three categories, as the choice names them (Summoner's Rift first: the page's default). */
 export const CATEGORY_LABELS: Record<GlobalCategory, string> = { rift: "Summoner's Rift", arena: "Arena", mayhem: "ARAM Mayhem" };
 
-/** Summoner's Rift's parts in two groups: side by side for one champion, one at a time in Compare (each column a group of five, so the board fits a desktop window). */
-export const RIFT_GROUPS = ["setup", "items"] as const;
+/** Compare shows Summoner's Rift's parts a group at a time in both columns (so the board fits a desktop window); one champion shows them all. */
+export const RIFT_GROUPS = ["runes", "early", "build"] as const;
 export type RiftGroup = (typeof RIFT_GROUPS)[number];
-export const GROUP_LABELS: Record<RiftGroup, string> = { setup: "Runes and setup", items: "Items" };
+export const GROUP_LABELS: Record<RiftGroup, string> = { runes: "Runes", early: "Early items", build: "Full build" };
 
 /** The group choice's accessible name (Compare). */
 export function groupChoiceLabel(championName: string): string {
@@ -93,6 +93,8 @@ export const ARENA_NO_WIN_RATES = "No win rates: Riot does not allow them for Ar
 --------------------------------------------------------------------------------------------- */
 
 export type RiftPartKey = "page" | "spells" | "skills" | "start" | "boots" | "core" | "build" | "item4" | "item5" | "item6";
+/** The row that holds the 4th, 5th and 6th items side by side. */
+export const LATER_ITEMS = "Later items";
 export type ArenaPartKey = "augments" | "aitems" | "boots" | "skills";
 export type GlobalPartKey = RiftPartKey | ArenaPartKey;
 
@@ -141,6 +143,11 @@ export function shareWords(share: number): string {
 }
 export function optionGamesWords(n: number): string {
   return games(n);
+}
+
+/** A later item's figures in its slot: its share, its games, and (where the view gives one) its win rate behind the share's ⓘ. */
+export function slotWinTip(winRate: number, n: number, range: { low: number; high: number } | null): string {
+  return winTip(winRate, n, range);
 }
 
 /** One choice in words, for its ⓘ and a screen reader: how many of the part's games played it. */
