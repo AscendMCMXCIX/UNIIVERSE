@@ -190,7 +190,7 @@ describe("the global builds' storage, read and demo (switched off)", () => {
     expect(state.samples.map((s) => `${s.patch} ${s.category}`)).toEqual(["16.22 arena", "16.22 rift", "16.21 arena", "16.21 rift"]);
     expect(JSON.stringify(state)).not.toMatch(/puuid|Thresh/i);
     expect(globalBuildsHealth({} as NodeJS.ProcessEnv)).toEqual({ collection: "off" });
-    expect(globalBuildsHealth({ UNIIVERSE_DB_MODE: "memory" } as NodeJS.ProcessEnv)).toEqual({ collection: "off" });
+    expect(globalBuildsHealth({ UNIIVERSE_DB_MODE: "memory" } as unknown as NodeJS.ProcessEnv)).toEqual({ collection: "off" });
   });
 
   it("keeps the demo's rows inside a few KB per champion (the design's 10–30 MB for every champion on two patches)", () => {
