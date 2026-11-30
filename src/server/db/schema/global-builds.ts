@@ -80,6 +80,8 @@ export const globalBuildPopulation = pgTable(
     /** I … IV ("I" for Master and above). */
     division: text("division").notNull(),
     players: integer("players").notNull(),
+    /** The stratum's pages (its last page's number): a sampled page is drawn uniformly from 1 to this. */
+    pages: integer("pages").notNull(),
     readAt: timestamp("read_at", { withTimezone: true }).notNull(),
   },
   (t) => [primaryKey({ name: "global_build_population_pk", columns: [t.patch, t.platform, t.tier, t.division] })],

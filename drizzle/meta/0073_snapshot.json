@@ -5238,6 +5238,12 @@
           "primaryKey": false,
           "notNull": true
         },
+        "pages": {
+          "name": "pages",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
         "read_at": {
           "name": "read_at",
           "type": "timestamp with time zone",

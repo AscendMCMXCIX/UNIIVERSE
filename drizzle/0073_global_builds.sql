@@ -21,6 +21,7 @@ CREATE TABLE "global_build_population" (
 	"tier" text NOT NULL,
 	"division" text NOT NULL,
 	"players" integer NOT NULL,
+	"pages" integer NOT NULL,
 	"read_at" timestamp with time zone NOT NULL,
 	CONSTRAINT "global_build_population_pk" PRIMARY KEY("patch","platform","tier","division")
 );
