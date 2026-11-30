@@ -314,6 +314,7 @@ describe("design tokens", () => {
   // The genuine exceptions, each a data-ws-fill reason of scripts/one-screen-facts.mjs' FILL_REASONS, with where they are.
   const WS_FILL_LATER: Record<string, string> = {
     "src/components/players/all-champions.tsx: ws:flex-1": "panes: All Champions' pane beside the list, their footers on one baseline (the owner's one-window design of 27 Nov 2026)",
+    "src/components/admin/preview-studio.tsx: ws:flex-1": "canvas: Admin Previews' device scaled into the window's room",
   };
   it("keeps cards as tall as their content: no card or panel class list stretches it in the workspace (ws:flex-1, ws:h-full, ws:self-stretch, ws:grow), but the listed exceptions", () => {
     const found = sourceFiles(path.join(ROOT, "src")).flatMap((file) => {
