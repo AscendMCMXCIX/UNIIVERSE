@@ -1,3 +1,4 @@
+import { chromium } from "@playwright/test";
 import { devices, expect, test, type Browser, type Locator, type Page } from "./test";
 import { rosterRowLines } from "../scripts/roster-lines.mjs";
 import { choosePassword, createMember, memberContext, onRoster, rosterNames } from "./member-account";
@@ -496,6 +497,75 @@ test("Players: rows of several heights (a tagline, a long name) page by their ow
   expect([...back.pages].reverse(), `${at}: Previous shows the pages Next showed`).toEqual(forward.pages);
   for (const m of [...forward.meta, ...back.meta]) expect(m.starts ?? m.per, `${at}: the pages as the walk began`).toEqual(forward.meta[0]!.starts ?? forward.meta[0]!.per);
   await ctx.close();
+});
+
+test("Players with classic scrollbars: a roster a few px over 84rem is measured three across, as it is drawn, so it pages as it does without them and every page fits without a hole", async ({ browser: hidden, page: admin, baseURL }, info) => {
+  test.skip(info.project.name !== "desktop", "the paged roster of the one-screen workspace");
+  test.setTimeout(600_000);
+  // The measuring render draws every row at once, and with a roster of several pages the document runs past the window for
+  // that render. With scrollbars that take room (Chrome or Edge on Windows, a Mac set to always show them; Playwright's
+  // Chromium hides them unless told not to), the root's scrollbar took 10px off the roster for that read: a roster just over
+  // 84rem was read two across while it is drawn three across, so its pages were cut for lines of two (pages of 12 rows drawn
+  // as four lines of three) and the hold, the tallest page as measured, left two empty lines under every page. The page drawn
+  // has no scrollbar (the workspace never scrolls), so the measuring read gives the root none either.
+  const classic = await chromium.launch({ ...(process.env.PW_CHROMIUM_PATH ? { executablePath: process.env.PW_CHROMIUM_PATH } : {}), ignoreDefaultArgs: ["--hide-scrollbars"] });
+  try {
+    const height = 720;
+    let width = 1490;
+    const at = () => `${width}x${height} collapsed: Players`;
+    const openIn = async (b: Browser) => {
+      const ctx = await b.newContext({ viewport: { width, height } });
+      await ctx.addCookies([{ name: "uniiverse_sidebar", value: "collapsed", url: baseURL! }, { name: "uniiverse_view", value: "player", url: baseURL! }]);
+      const page = await ctx.newPage();
+      await page.goto("/players");
+      await expect(page.locator("main [data-testid=player-card-item]").first()).toBeVisible();
+      await settled(page);
+      return { ctx, page };
+    };
+    const panelWidth = (page: Page) => page.getByTestId("players-directory").evaluate((el) => el.getBoundingClientRect().width);
+    // The roster's width a few px over 84rem (1344px at 16px), less than a classic scrollbar's width over it: the window widened
+    // or narrowed by what the roster lacks or has over (it follows the window one for one at these widths).
+    for (let n = 0; n < 4; n++) {
+      const { ctx, page } = await openIn(hidden);
+      const off = 84 * 16 + 4 - (await panelWidth(page));
+      await ctx.close();
+      if (Math.abs(off) < 1) break;
+      width = Math.round(width + off);
+    }
+    // Members until the roster is three pages here, so that the whole list drawn at once runs well past the window (on CI's
+    // server earlier specs' accounts may page it already).
+    for (let n = 0; n < 12; n++) {
+      const { ctx, page } = await openIn(hidden);
+      const r = (await region(page, "players"))!;
+      await ctx.close();
+      if (r.pages >= 3) break;
+      for (let k = 0; k < 4; k++) await createMember(admin, `Bar${info.retry}${n}${k}`);
+    }
+    const ref = await openIn(hidden);
+    const expected = (await region(ref.page, "players"))!;
+    await ref.ctx.close();
+    expect(expected.pages, `${at()}: the roster is three pages or more`).toBeGreaterThanOrEqual(3);
+    const { ctx, page } = await openIn(classic);
+    const panel = await panelWidth(page);
+    expect(panel, `${at()}: the roster a few px over 84rem`).toBeGreaterThan(84 * 16);
+    expect(panel, `${at()}: the roster less than a scrollbar over 84rem`).toBeLessThan(84 * 16 + 8);
+    const columns = await page.getByTestId("players-directory").locator("ol").evaluate((el) => getComputedStyle(el).gridTemplateColumns.split(/\s+/).filter(Boolean).length);
+    expect(columns, `${at()}: drawn three across`).toBe(3);
+    // The same pages as without classic scrollbars: neither page drawn has one.
+    const first = (await region(page, "players"))!;
+    expect(first, `${at()}: with classic scrollbars the roster pages as it does without them`).toEqual(expected);
+    expect(first.starts!.filter((s) => s % columns !== 0), `${at()}: every page starts at a line's first row`).toEqual([]);
+    const read = async () => {
+      const r = (await region(page, "players"))!;
+      await fits(page, `${at()}, classic scrollbars, page ${r.page} of ${r.pages}`, { workspace: true, pager: "players-pager" });
+      return (await rosterPage(page)).rows.map((row) => row.key);
+    };
+    const walk = await walkPages(page, "players", "players-next", read);
+    expectEveryRecord(walk, first.total, at());
+    await ctx.close();
+  } finally {
+    await classic.close();
+  }
 });
 
 test("Players on the Production check's phone: a row with a tagline is three lines, and a row of two lines at most 72px, as the live check counts them", async ({ browser, page, baseURL }, info) => {

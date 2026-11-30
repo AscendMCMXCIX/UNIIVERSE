@@ -223,6 +223,25 @@ export function readNatural<T>(els: ReadonlyArray<Element | null | undefined>, f
 }
 
 /**
+ * Reads the layout (`fn`) with the root given no scrollbar for the moment, for a cumulative list's measuring render
+ * (useRowBreaks): it draws every row at once, and the document runs past the window for that one render. Where scrollbars
+ * take room (Chrome or Edge on Windows, a Mac set to always show them) the root's scrollbar would come off the list's width
+ * for that read alone (a roster just over 84rem read two across while it is drawn three across). The page drawn has none: a
+ * cumulative list pages only where the root never scrolls (the one-screen workspace, a window over a page it locks, a
+ * fitted frame), so the read is taken at the width the page is drawn at. Synchronous: put back before anything is painted.
+ */
+export function withoutRootScrollbar<T>(fn: () => T): T {
+  const root = document.documentElement;
+  const was = root.style.overflow;
+  root.style.overflow = "hidden";
+  try {
+    return fn();
+  } finally {
+    root.style.overflow = was;
+  }
+}
+
+/**
  * Where a paged list's card may end (its border box's foot, in the page's coordinates as the rows' tops are read): the
  * window's foot less #content's bottom padding; inside a fixed frame marked [data-ws-frame] (the docked Peek's fitted body),
  * that frame's content box's foot; inside an open workspace window (DetailModal size "workspace", as tall as its content up
@@ -627,7 +646,8 @@ export function readLines(list: HTMLElement, o: { rowSelector: string; groupSele
  *
  * The lines are measured with every row drawn at once: while `measuring` is true the caller draws every
  * row (usePagedRows' `shown`), in its groups as a page draws them, for one render that is never painted
- * (the measure runs in a layout effect, and the page it decides is drawn in the same task). That render
+ * (the measure runs in a layout effect, and the page it decides is drawn in the same task), read without
+ * the root scrollbar that render alone would give the page (withoutRootScrollbar). That render
  * comes when the rows change (`key`), the list's width or the root's size change (a resize, the
  * sidebar, a zoom) and once the fonts have loaded. A change of height alone (a resize, a band above
  * wrapping, the footer) reads the room again and cuts the same lines again, drawing nothing more. The
@@ -706,9 +726,11 @@ export function useRowBreaks(
     if (!measuring) return;
     const list = listRef.current;
     const { rowSelector = "[data-ws-row]", groupSelector = "[data-ws-group]", probeRem, across } = opts.current;
-    const next = list ? readLines(list, { rowSelector, groupSelector, total, probeRem, key, across }) : null;
+    // Read as the page is drawn, without the root's scrollbar the whole list drawn at once would give it (withoutRootScrollbar).
+    const read = list ? withoutRootScrollbar(() => ({ lines: readLines(list, { rowSelector, groupSelector, total, probeRem, key, across }), room: readRoom() })) : null;
+    const next = read?.lines ?? null;
     if (next) {
-      keepRoom(readRoom());
+      keepRoom(read!.room);
       setLines((was) => (sameLines(was, next) ? was : next));
       // Known at once to the triggers below (their first check runs in this same commit).
       linesRef.current = next;
