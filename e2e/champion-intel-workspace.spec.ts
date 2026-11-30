@@ -1,6 +1,5 @@
 import { expect, test, type Page } from "./test";
 import { expectNoSeriousAxe } from "./axe";
-import { pick } from "./select";
 import { FLOOR, expectEveryRecord, fits, flowUnchanged, measureWorkspace, openAt, region, resizeTo, settled, walkPages } from "./workspace";
 import { readChampionLookup } from "../scripts/champion-lookup-facts.mjs";
 
@@ -50,11 +49,11 @@ test("the board's sections: one at a time, in the address, Back and Forward step
   await expect(panel(page).getByTestId("lookup-builds")).toBeVisible();
   await expect(panel(page).getByTestId("lookup-abilities")).toBeHidden();
   expect(await height(page), "a section switch never grows the page").toBe(before);
-  // The builds work in their section as on the flow's board: the page's queue chosen here, no request, the section kept.
-  await pick(panel(page).getByTestId("lookup-build-queue"), "flex");
-  await expect(panel(page).getByTestId("lookup-builds-view")).toHaveAttribute("data-queue", "flex");
-  await expect(page).toHaveURL(/\/lookup\?champion=Thresh&queue=flex&section=builds$/);
-  await pick(panel(page).getByTestId("lookup-build-queue"), "solo");
+  // The builds work in their section as on the flow's board: the category chosen here, no request, the section kept.
+  await panel(page).locator('[data-testid="lookup-build-category"] [data-value="arena"]').click();
+  await expect(panel(page).getByTestId("lookup-builds-view")).toHaveAttribute("data-category", "arena");
+  await expect(page).toHaveURL(/\/lookup\?champion=Thresh&build=arena&section=builds$/);
+  await panel(page).locator('[data-testid="lookup-build-category"] [data-value="rift"]').click();
   await expect(page).toHaveURL(/\/lookup\?champion=Thresh&section=builds$/);
   await page.goBack();
   await expect(page).toHaveURL(/\/lookup\?champion=Thresh$/);

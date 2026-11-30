@@ -334,12 +334,15 @@ function Heading({ id, children, className }: { id: string; children?: React.Rea
   );
 }
 
+/** A segment never wider than its line: where one is alone on a line too short for it (a narrow phone at a large text size), its words wrap. */
+const SEGMENT_WRAPS = "max-w-full whitespace-normal";
+
 /** The category choice: Summoner's Rift, Arena, ARAM Mayhem (the page's: both columns of Compare read it). */
 function CategoryChoice({ championName, value, onChange }: { championName: string; value: GlobalCategory; onChange: (c: GlobalCategory) => void }) {
   return (
     <div role="radiogroup" aria-label={categoryChoiceLabel(championName)} className={segmentedGroupClass("-my-1")} data-testid="lookup-build-category">
       {GLOBAL_CATEGORIES.map((c) => (
-        <button key={c} type="button" role="radio" aria-checked={value === c} onClick={() => onChange(c)} className={segmentClass(value === c)} data-value={c}>
+        <button key={c} type="button" role="radio" aria-checked={value === c} onClick={() => onChange(c)} className={segmentClass(value === c, { className: SEGMENT_WRAPS })} data-value={c}>
           {CATEGORY_LABELS[c]}
         </button>
       ))}
@@ -352,7 +355,7 @@ function GroupChoice({ championName, value, onChange }: { championName: string; 
   return (
     <div role="radiogroup" aria-label={groupChoiceLabel(championName)} className={segmentedGroupClass("-my-1")} data-testid="lookup-build-group-choice">
       {RIFT_GROUPS.map((g) => (
-        <button key={g} type="button" role="radio" aria-checked={value === g} onClick={() => onChange(g)} className={segmentClass(value === g)} data-value={g}>
+        <button key={g} type="button" role="radio" aria-checked={value === g} onClick={() => onChange(g)} className={segmentClass(value === g, { className: SEGMENT_WRAPS })} data-value={g}>
           {GROUP_LABELS[g]}
         </button>
       ))}
@@ -367,7 +370,7 @@ function RoleChoice({ view, role, championName, onChange }: { view: RiftShownVie
     return (
       <span className="-my-1 inline-flex min-h-9 items-center gap-1.5 text-xs font-medium text-fg-muted pointer-coarse:min-h-11" data-testid="lookup-build-one-role" data-value={only.role}>
         <RoleIcon role={only.role} className="h-3.5 w-3.5" decorative />
-        {ROLE_LABELS[only.role]}
+        {ROLE_LABELS[only.role]}{" "}
         <span className="text-2xs tabular-nums text-fg-subtle">{roleShareWords(only.share)}</span>
         <span className="sr-only">{ROLE_SHARE_SAID}</span>
       </span>
@@ -376,9 +379,9 @@ function RoleChoice({ view, role, championName, onChange }: { view: RiftShownVie
   return (
     <div role="radiogroup" aria-label={roleSwitchLabel(championName)} className={segmentedGroupClass("-my-1")} data-testid="lookup-build-role">
       {view.roles.map((r) => (
-        <button key={r.role} type="button" role="radio" aria-checked={role === r.role} onClick={() => onChange(r.role)} className={segmentClass(role === r.role)} data-value={r.role} data-share={r.share.toFixed(4)} data-games={Math.round(r.games)}>
+        <button key={r.role} type="button" role="radio" aria-checked={role === r.role} onClick={() => onChange(r.role)} className={segmentClass(role === r.role, { className: SEGMENT_WRAPS })} data-value={r.role} data-share={r.share.toFixed(4)} data-games={Math.round(r.games)}>
           <RoleIcon role={r.role} className="h-3.5 w-3.5 shrink-0" decorative />
-          <span>{ROLE_LABELS[r.role]}</span>
+          <span>{ROLE_LABELS[r.role]}</span>{" "}
           <span className="text-2xs font-medium tabular-nums text-fg-subtle">{roleShareWords(r.share)}</span>
           <span className="sr-only">{ROLE_SHARE_SAID}</span>
         </button>

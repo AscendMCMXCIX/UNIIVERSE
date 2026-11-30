@@ -103,9 +103,10 @@ export function readChampionLookup() {
       const slots = shown.map((s) => s.querySelector('[data-testid="lookup-builds"]')).filter(Boolean).map((e) => e.getBoundingClientRect()).filter((r) => r.width > 0 && r.height > 0);
       return slots.length === 2 ? Math.abs(slots[0].top - slots[1].top) <= 1 && Math.abs(slots[0].height - slots[1].height) <= 1 : null;
     })(),
-    // A Riot ID ("Name#TAG") or an account id (a long unbroken token) anywhere in the builds sections, text or attributes.
+    // A Riot ID ("Name#TAG") or an account id (a long unbroken token) anywhere in the builds sections, text or attributes (but a
+    // choice's data-key: its stored ids, whose rune page writes its shards after a "#", "8100:…#5008,5008,5001").
     buildsIdentity: [...document.querySelectorAll('[data-testid="lookup-builds"]')].some((el) => {
-      const said = [el.textContent ?? "", ...[...el.querySelectorAll("*")].flatMap((e) => [...e.attributes].map((a) => a.value))].join(" ");
+      const said = [el.textContent ?? "", ...[...el.querySelectorAll("*")].flatMap((e) => [...e.attributes].filter((a) => a.name !== "data-key").map((a) => a.value))].join(" ");
       return /#[A-Za-z0-9]{2,5}\b/.test(said) || /[A-Za-z0-9_-]{60,}/.test(said);
     }),
   };

@@ -127,9 +127,10 @@ export function readBuildsColumns() {
         })),
         // The team builds' words anywhere in the section (its tips' words included).
         teamWords: /in the team's matches|team's (?:stored )?(?:matches|games\b(?! play no part))|\bteammates?\b|Master\+|Ranked Solo\/Duo|Ranked Flex|Normal Draft|Highest win rate/i.test(view.textContent ?? ""),
-        // A Riot ID ("Name#TAG") or an account id (a long unbroken token) anywhere in the section, text or attributes.
+        // A Riot ID ("Name#TAG") or an account id (a long unbroken token) anywhere in the section, text or attributes (but a
+        // choice's data-key: its stored ids, whose rune page writes its shards after a "#").
         identity: (() => {
-          const said = [view.textContent ?? "", ...[...view.querySelectorAll("*")].flatMap((e) => [...e.attributes].map((a) => a.value))].join(" ");
+          const said = [view.textContent ?? "", ...[...view.querySelectorAll("*")].flatMap((e) => [...e.attributes].filter((a) => a.name !== "data-key").map((a) => a.value))].join(" ");
           return /#[A-Za-z0-9]{2,5}\b/.test(said) || /[A-Za-z0-9_-]{60,}/.test(said);
         })(),
         scrollers: [...view.querySelectorAll("*")].filter((e) => /(auto|scroll)/.test(getComputedStyle(e).overflowY) && e.scrollHeight > e.clientHeight + 1).length,
