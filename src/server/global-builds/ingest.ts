@@ -3,7 +3,7 @@ import type { Db } from "@/server/db/types";
 import { globalBuildCursors, globalBuildNames, globalBuildPopulation, globalBuildTotals, globalBuilds, riotAccounts } from "@/server/db/schema";
 import { GLOBAL_PLATFORMS, mergeRows, rowProblem, trimKinds, type GlobalBuildRow, type GlobalRole } from "@/domain/global-builds";
 import { WINDOW_LAG_MS, WINDOW_MAX_MS } from "@/domain/high-elo/sample";
-import { excludeToken } from "./exclude";
+import { excludeToken, riotKeyToken } from "./exclude";
 import { deleteOldGlobalBuilds, globalBuildsBytes, GLOBAL_BUILDS_MAX_BYTES, keptGlobalPatches, type KeptPatches } from "./store";
 import { GLOBAL_BUILDS_REGISTERED, ingestionGate } from "./switch";
 import type { NamesBody, PopulationBody, WindowBody } from "./ingest-schema";
@@ -233,6 +233,8 @@ export interface CollectorState {
   storage: { bytes: number; maxBytes: number };
   /** The team's own accounts as keyed digests (exclude.ts), only while the collection is open. */
   exclude: string[];
+  /** The app's Riot key as a keyed digest (exclude.ts riotKeyToken), only while the collection is open: the collector reads nothing from Riot with another key. */
+  keyToken: string | null;
 }
 
 /** The collector's state (counts, servers, times, and the team's accounts as digests while open). */
@@ -256,5 +258,6 @@ export async function collectorState(db: Db, secret: string, options: Pick<Inges
     names: Number(names?.count ?? 0),
     storage: { bytes, maxBytes: GLOBAL_BUILDS_MAX_BYTES },
     exclude: [...new Set(accounts.flatMap((a) => (a.puuid ? [excludeToken(secret, a.puuid)] : [])))],
+    keyToken: gate.open ? riotKeyToken(secret, (options.env ?? process.env).RIOT_API_KEY) : null,
   };
 }

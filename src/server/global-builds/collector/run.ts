@@ -5,12 +5,13 @@ import { comparePatches } from "@/domain/patch";
 import { regionFor, RIOT_REGIONS, type RiotRegion } from "@/domain/riot-platforms";
 import { RiotApiError, RiotDeadlineError, RiotNotRegisteredError, type MatchListType } from "@/server/riot/api/client";
 import type { RiotMatch, RiotMatchTimeline } from "@/server/riot/api/schemas";
-import { excludedBy } from "../exclude";
+import { excludedBy, riotKeyToken } from "../exclude";
 import type { CollectorState } from "../ingest";
 import { MAX_BODY_BYTES, MAX_DELTA_VALUES } from "../ingest-schema";
 import { countedMatch, observeMatch } from "../observe";
 import type { StaticReader } from "../static";
 import { collectorGate, GLOBAL_BUILDS_REGISTERED, type GlobalBuildsOff } from "../switch";
+import { AppError } from "./app";
 
 /*
   THE GLOBAL BUILDS' COLLECTOR (docs/GLOBAL_BUILDS.md, "How games are chosen", "The data path"), run
@@ -20,7 +21,10 @@ import { collectorGate, GLOBAL_BUILDS_REGISTERED, type GlobalBuildsOff } from ".
      variable, RIOT_API_KEY, with APP_URL and CRON_SECRET): any off and it prints one line of
      reasons and exits 0, with no Riot client made and nothing asked of the app.
   2. The app's state (GET /api/global-builds): the current patch, each platform's cursor, the
-     current patch's ladder sizes, whether Arena's names are stored, the team's accounts as digests.
+     current patch's ladder sizes, whether Arena's names are stored, the storage used against the
+     cap, the team's accounts as digests and the app's Riot key as a digest. Nothing is read from
+     Riot when the state cannot be read, when the tables are at their cap, or when the runner's key
+     is not the app's (members' PUUIDs, encrypted per Riot application, could not be matched).
   3. Once a patch, each platform's ladder sizes stratum by stratum (Iron IV to Challenger: the last
      page found by doubling, then halving), posted to the app; Arena's augment names, once a patch.
   4. Per regional host a worker with its share of the key's limits and the run's time limit. Each of
@@ -37,7 +41,11 @@ import { collectorGate, GLOBAL_BUILDS_REGISTERED, type GlobalBuildsOff } from ".
   Logs are counts, servers and outcomes only (the repository's Actions logs are public): never a
   PUUID, a Riot ID, a match id, a champion's name or a Riot error's own message (its route names the
   match). A 401 or 403 from a ladder or a match list stops every host; a 4xx ladder skips its
-  platform for the run. It exits non-zero only for an unexpected error.
+  platform for the run. With the collection on, a run that could not do its work fails
+  (collectorFailure: main exits 1 with one ::error:: line, so GitHub's failed-run email reaches the
+  owner): the state unreadable, the cap reached, another key, a refused key, a window the app
+  refused, or windows sent and none counted. A platform with nothing drawn, or a window another run
+  counted first ("taken"), is not a failure.
 */
 
 /** The share of each regional host's limits the collector may fill (the members' match traffic is on sea). */
@@ -100,6 +108,27 @@ export interface CollectorSummary {
   keyRefused: boolean;
   requests?: Record<string, number>;
   minutes?: number;
+  /** Why the run stopped before reading Riot, in words with no identifier (collectorFailure reports it). */
+  failure?: string;
+}
+
+/** Window outcomes that mean the app did not take a window the run sent (the route's words, or `answer <status>`). */
+const REFUSED_OUTCOMES = new Set(["refused", "storage cap", "off"]);
+const refusedOutcome = (outcome: string) => REFUSED_OUTCOMES.has(outcome) || /^answer (0|[45]\d\d)$/.test(outcome);
+
+/**
+ * Why a run with the collection on did not do its work, in words with no identifier, or null: main
+ * exits 1 with it (the module's header). Off (a switch) is never a failure.
+ */
+export function collectorFailure(summary: CollectorSummary): string | null {
+  if (summary.collection !== "on") return null;
+  if (summary.failure) return summary.failure;
+  if (summary.keyRefused) return "Riot refused the key; nothing more was read";
+  const refused = summary.windows.filter((w) => refusedOutcome(w.outcome));
+  if (refused.length) return `the app took ${summary.windows.length - refused.length} of ${summary.windows.length} windows sent (${[...new Set(refused.map((w) => w.outcome))].join(", ")})`;
+  const sent = summary.windows.filter((w) => w.outcome !== "nothing drawn" && w.outcome !== "stopped");
+  if (sent.length && !sent.some((w) => w.outcome === "counted" || w.outcome === "already counted" || w.outcome === "taken")) return `none of the ${sent.length} windows sent was counted`;
+  return null;
 }
 
 /** A Riot refusal of the key itself (from a ladder or a match list): every host stops. */
@@ -178,13 +207,22 @@ export async function runCollector(deps: CollectorDeps): Promise<CollectorSummar
   try {
     state = await app.state();
   } catch (err) {
-    deps.log(`global-builds: the app's state could not be read (${(err as Error)?.name ?? "error"}); nothing collected`);
-    return { ...summary, patch: null };
+    const why = err instanceof AppError ? `answer ${err.status}` : ((err as Error)?.name ?? "error");
+    deps.log(`global-builds: the app's state could not be read (${why}); nothing collected`);
+    return { ...summary, patch: null, failure: `the app's state could not be read (${why})` };
   }
   summary.patch = state.currentPatch;
   if (!state.collection.open || !state.currentPatch) {
     deps.log(`global-builds: the app takes no writes (${state.collection.open ? "no current patch" : state.collection.off.join(", ")}); no Riot request made`);
     return summary;
+  }
+  if (state.storage.bytes >= state.storage.maxBytes) {
+    deps.log(`global-builds: the app's tables are at their storage cap (${Math.round(state.storage.bytes / 1_048_576)} of ${Math.round(state.storage.maxBytes / 1_048_576)} MB); no Riot request made`);
+    return { ...summary, failure: "the app's tables are at their storage cap" };
+  }
+  if (!state.keyToken || state.keyToken !== riotKeyToken(deps.env.CRON_SECRET!, deps.env.RIOT_API_KEY)) {
+    deps.log("global-builds: the runner's Riot key is not the app's: members could not be left out; no Riot request made, nothing collected");
+    return { ...summary, failure: "the runner's Riot key is not the app's (set the RIOT_API_KEY secret to Vercel's key)" };
   }
   const current = state.currentPatch;
   const oldest = state.previousPatch ?? current;

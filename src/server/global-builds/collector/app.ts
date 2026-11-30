@@ -22,6 +22,7 @@ const stateSchema = z.object({
   names: z.number().int().min(0),
   storage: z.object({ bytes: z.number().min(0), maxBytes: z.number().min(0) }),
   exclude: z.array(z.string().regex(EXCLUDE_TOKEN)).max(10_000),
+  keyToken: z.string().regex(EXCLUDE_TOKEN).nullable(),
 });
 
 /** The app's address, if it is one the secret may be sent to: HTTPS, or a local address. */

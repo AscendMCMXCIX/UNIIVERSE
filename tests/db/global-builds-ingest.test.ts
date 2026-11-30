@@ -40,7 +40,7 @@ vi.mock("@/server/global-builds/switch", async (orig) => {
 import { GET, POST } from "@/app/api/global-builds/route";
 import { collectorState, ingestWindow } from "@/server/global-builds/ingest";
 import { windowSchema } from "@/server/global-builds/ingest-schema";
-import { excludeToken } from "@/server/global-builds/exclude";
+import { excludeToken, riotKeyToken } from "@/server/global-builds/exclude";
 import { pruneGlobalBuilds, readChampionGlobalBuilds } from "@/server/global-builds/store";
 
 const rowsOf = <T,>(r: unknown): T[] => ((r as { rows?: T[] }).rows ?? (r as T[])) as T[];
@@ -308,5 +308,16 @@ describe("the global builds' ingestion", () => {
     const text = await res.text();
     expect(text).toContain(excludeToken(SECRET, PUUID));
     expect(text).not.toContain(PUUID);
+  });
+
+  // Added 30 Nov 2026 (review security-3): the collector compares its key with the app's, so members' PUUIDs (encrypted per Riot application) can be matched.
+  it("gives the app's Riot key as a keyed digest only, and only while the collection is open", async () => {
+    const KEY = "RGAPI-12345678-1234-1234-1234-123456789abc";
+    const open = await collectorState(db, SECRET, { registered: true, env: { RIOT_API_KEY: KEY } as unknown as NodeJS.ProcessEnv });
+    expect(open.keyToken).toBe(riotKeyToken(SECRET, KEY));
+    expect(open.keyToken).toMatch(/^[0-9a-f]{32}$/);
+    expect(JSON.stringify(open)).not.toContain("12345678");
+    expect((await collectorState(db, SECRET, { registered: true, env: {} as NodeJS.ProcessEnv })).keyToken).toBeNull();
+    expect((await collectorState(db, SECRET, { registered: false, env: { RIOT_API_KEY: KEY } as unknown as NodeJS.ProcessEnv })).keyToken).toBeNull();
   });
 });

@@ -2,12 +2,12 @@ import { describe, expect, it, vi } from "vitest";
 import { GLOBAL_PLATFORMS, LADDER_STRATA, type LadderDivision, type LadderTier } from "@/domain/global-builds";
 import { RiotApiError, RiotDeadlineError } from "@/server/riot/api/client";
 import type { RiotMatch, RiotMatchTimeline } from "@/server/riot/api/schemas";
-import { excludeToken } from "../exclude";
+import { excludeToken, riotKeyToken } from "../exclude";
 import type { CollectorState } from "../ingest";
 import { ingestSchema } from "../ingest-schema";
 import { itemClassesByMap, skillRanksFrom, type StaticReader } from "../static";
 import { CHAMPION_FULL_JSON, ITEM_JSON, MARKSMAN_PURCHASES, riotMatch, riotTimeline, SKILLS_QEW, type SeatScript } from "../test-matches";
-import { appBase, appClient } from "./app";
+import { AppError, appBase, appClient } from "./app";
 import { main } from "./main";
 import { ladderSize, runCollector, windowRows, type CollectorApp, type CollectorDeps, type CollectorRiot } from "./run";
 
@@ -137,6 +137,7 @@ function state(over: Partial<CollectorState> = {}): CollectorState {
     names: 0,
     storage: { bytes: 1_000, maxBytes: 60 * 1024 * 1024 },
     exclude: [excludeToken(SECRET, MEMBER)],
+    keyToken: riotKeyToken(SECRET, ENV.RIOT_API_KEY),
     ...over,
   };
 }
@@ -286,9 +287,10 @@ describe("the collector, switched on (the test's switch)", () => {
     expect(windows(w).filter((x) => x.platform === "euw1")).toEqual([]);
     expect(w.logs.some((l) => l.startsWith("::warning::global-builds: Riot refused the key"))).toBe(true);
     expect(w.logs.join("\n")).not.toContain("/lol/");
-    // main still exits 0: a refused key is reported, not a crash.
+    // main fails the run (GitHub emails the owner), in words with no identifier. Changed 30 Nov 2026 (review ops-2): it exited 0.
     const w2 = world({ ladderError: new Map([["kr", new RiotApiError("x", 401, false)]]) });
-    expect(await main(ENV, (l) => w2.logs.push(l), { ...deps(w2) })).toBe(0);
+    expect(await main(ENV, (l) => w2.logs.push(l), { ...deps(w2) })).toBe(1);
+    expect(w2.logs.at(-1)).toBe("::error::global-builds: Riot refused the key; nothing more was read");
   });
 
   it("skips a platform whose ladder answers 4xx, and goes on with the others", async () => {
@@ -318,6 +320,56 @@ describe("the collector, switched on (the test's switch)", () => {
     const failing: CollectorApp = { state: async () => Promise.reject(new TypeError("fetch failed for https://uniiverse.example")), post: async () => ({ status: 0, outcome: null }) };
     expect(await runCollector(deps(w2, { app: () => failing }))).toMatchObject({ windows: [] });
     expect(w2.logs).toEqual(["global-builds: the app's state could not be read (TypeError); nothing collected"]);
+  });
+
+  // Added 30 Nov 2026 (review ops-2, security-1): a run that cannot reach the app, or whose windows the app refuses, failed silently with exit 0.
+  it("fails the run, with the app's answer and no identifier, when the state cannot be read", async () => {
+    for (const status of [401, 403, 0]) {
+      const w = world();
+      const denied: CollectorApp = { state: async () => Promise.reject(new AppError(status)), post: async () => ({ status: 0, outcome: null }) };
+      expect(await main(ENV, (l) => w.logs.push(l), deps(w, { app: () => denied }))).toBe(1);
+      expect(w.logs).toEqual([`global-builds: the app's state could not be read (answer ${status}); nothing collected`, `::error::global-builds: the app's state could not be read (answer ${status})`]);
+      expect(w.calls).toEqual([]);
+    }
+  });
+
+  it("fails the run when the app refuses the windows sent, and passes when it counts them or another run did", async () => {
+    for (const [answer, code] of [[{ status: 400, outcome: "refused" }, 1], [{ status: 507, outcome: "storage cap" }, 1], [{ status: 0, outcome: null }, 1], [{ status: 404, outcome: null }, 1], [{ status: 200, outcome: "counted" }, 0], [{ status: 200, outcome: "already counted" }, 0], [{ status: 409, outcome: "taken" }, 0]] as const) {
+      const w = world();
+      const app: CollectorApp = { state: async () => state({ names: 3 }), post: async () => answer };
+      const lines: string[] = [];
+      expect(await main(ENV, (l) => lines.push(l), deps(w, { app: () => app, log: (l) => lines.push(l) })), JSON.stringify(answer)).toBe(code);
+      if (code === 1) expect(lines.at(-1)).toMatch(/^::error::global-builds: the app took 0 of 4 windows sent \((refused|storage cap|answer 0|answer 404)\)$/);
+      else expect(lines.some((l) => l.startsWith("::error::"))).toBe(false);
+    }
+  });
+
+  // Added 30 Nov 2026 (review integrity-cap-latch): a run at the cap spent its 100 minutes for nothing.
+  it("reads nothing from Riot when the app's tables are at their storage cap, and fails the run", async () => {
+    const w = world();
+    const full = state({ storage: { bytes: 60 * 1024 * 1024, maxBytes: 60 * 1024 * 1024 } });
+    expect(await main(ENV, (l) => w.logs.push(l), deps(w, {}, full))).toBe(1);
+    expect(w.calls).toEqual([]);
+    expect(w.posts).toEqual([]);
+    expect(w.logs).toEqual(["global-builds: the app's tables are at their storage cap (60 of 60 MB); no Riot request made", "::error::global-builds: the app's tables are at their storage cap"]);
+  });
+
+  // Added 30 Nov 2026 (review security-3): with another Riot application's key no member's PUUID would match, and members would be drawn and counted.
+  it("reads nothing from Riot when the runner's key is not the app's, and fails the run", async () => {
+    for (const keyToken of [riotKeyToken(SECRET, "RGAPI-11111111-1111-1111-1111-111111111111"), null]) {
+      const w = world();
+      const riot = vi.fn(() => fakeRiot(w));
+      expect(await main(ENV, (l) => w.logs.push(l), deps(w, { riot }, state({ keyToken })))).toBe(1);
+      expect(riot).not.toHaveBeenCalled();
+      expect(w.calls).toEqual([]);
+      expect(w.posts).toEqual([]);
+      expect(w.logs).toEqual(["global-builds: the runner's Riot key is not the app's: members could not be left out; no Riot request made, nothing collected", "::error::global-builds: the runner's Riot key is not the app's (set the RIOT_API_KEY secret to Vercel's key)"]);
+      noIdentifiers(w);
+    }
+    // The same key, quoted or with spaces as a secret may hold it, is the same key.
+    const w = world();
+    expect(await main({ ...ENV, RIOT_API_KEY: ` "${ENV.RIOT_API_KEY}" ` } as NodeJS.ProcessEnv, (l) => w.logs.push(l), deps(w, { env: { ...ENV, RIOT_API_KEY: ` "${ENV.RIOT_API_KEY}" ` } as NodeJS.ProcessEnv }))).toBe(0);
+    expect(windows(w).length).toBe(4);
   });
 
   it("exits 1 from main on an unexpected error, naming no identifier", async () => {
