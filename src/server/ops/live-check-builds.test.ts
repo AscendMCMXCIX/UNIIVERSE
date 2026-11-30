@@ -48,6 +48,7 @@ const column = (n: number, over: Partial<BuildsColumnRead> = {}): BuildsColumnRe
   n,
   status: "shown",
   category: "rift",
+  group: null,
   categories: CATEGORIES("rift"),
   role: "SUPPORT",
   defaultRole: "SUPPORT",
@@ -205,12 +206,25 @@ describe("the Production check's builds facts", () => {
   });
 
   it("on: Compare's rows level; a popular champion without builds yet is a warning with its line, never a failure", () => {
-    const level = "Compare: each part's row level across the two champions' builds, nothing scrolling inside";
+    const level = "Compare: each part's row level across the two champions' builds, group by group, every part in one of them, nothing scrolling inside";
     expect(failed({ ...ON, at: read([column(1), column(2, { parts: RIFT.map((p, i) => part(p, { top: 500 + i * 40 + (p === "core" ? 6 : 0) })) })]) })).toEqual([level]);
     const empty = { ...ON, at: read([none(1), column(2, { status: "few", stateLine: fewWords(42, "26.23"), parts: [], roles: [] })]), arena: read([none(1, "arena"), none(2, "arena")], { buildInAddress: "arena", mark: true }) };
     expect(failed(empty)).toEqual([]);
     expect(buildsVerdicts(empty).some((v) => v.status === "WARN" && /none of the popular champions/.test(v.name))).toBe(true);
     expect(failed({ ...empty, at: read([{ ...none(1), stateLine: "Not enough Ranked Flex games" }]) })).toEqual(["each champion without builds says so in one line (not collected yet, or not enough games yet with the count)"]);
+  });
+
+  it("Compare's groups: each group read in the page completes the parts, each level in both columns; a group never read leaves parts missing", () => {
+    const GROUP_PARTS: Record<string, string[]> = { runes: ["page", "spells", "skills"], early: ["start", "boots", "core"], build: ["build", "item4", "item5", "item6"] };
+    const inGroup = (g: string, over: Partial<BuildsColumnRead> = {}) => (n: number) => column(n, { group: g, parts: GROUP_PARTS[g]!.map((p, i) => part(p, { top: 500 + i * 40 })), ...over });
+    const reads = (g: string, a: (n: number) => BuildsColumnRead = inGroup(g)) => read([a(1), a(2)], { mark: true });
+    const grouped = { ...ON, at: reads("runes"), groups: [reads("early"), reads("build")] };
+    expect(failed(grouped)).toEqual([]);
+    const shape = "every part of the Summoner's Rift builds: up to three choices, each from 10 games and 5% of its part, the most common first, shares adding up, a win rate only from 100 games with its likely range, \"Most common\" only where it is clear";
+    const level = "Compare: each part's row level across the two champions' builds, group by group, every part in one of them, nothing scrolling inside";
+    expect(failed({ ...grouped, groups: [reads("early")] })).toEqual([shape, level]);
+    const uneven = (n: number) => column(n, { group: "build", parts: GROUP_PARTS.build!.map((p, i) => part(p, { top: 500 + i * 40 + (n === 2 && p === "item5" ? 9 : 0) })) });
+    expect(failed({ ...grouped, groups: [reads("early"), reads("build", uneven)] })).toEqual([level]);
   });
 
   it("a deployment from before the flag: a warning, nothing judged; a page with no section fails", () => {

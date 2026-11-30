@@ -25,6 +25,7 @@ export interface BuildsColumnRead {
   n: number;
   status: string | null;
   category: string | null;
+  group: string | null;
   categories: Array<{ value: string | null; name: string; on: boolean }>;
   role: string | null;
   defaultRole: string | null;
@@ -79,4 +80,6 @@ export function readBuildsColumns(): BuildsRead;
 export function partProblems(p: BuildsPartRead, winRates: boolean, rules?: typeof BUILD_RULES): string[];
 export function sectionProblems(col: BuildsColumnRead, game: string | null, rules?: typeof BUILD_RULES): string[];
 export function lineProblems(col: BuildsColumnRead): string[];
-export function buildsVerdicts(input: { kind: string; collection: Collection; at?: BuildsRead; arena?: BuildsRead; mayhem?: BuildsRead; back?: BuildsRead; tried?: BuildsRead[]; healthPatch?: string | null }): Verdict[];
+export const RIFT_GROUPS: string[];
+export function withGroups(col: BuildsColumnRead, also?: BuildsRead[]): BuildsColumnRead;
+export function buildsVerdicts(input: { kind: string; collection: Collection; at?: BuildsRead; groups?: BuildsRead[]; arena?: BuildsRead; mayhem?: BuildsRead; back?: BuildsRead; tried?: BuildsRead[]; healthPatch?: string | null }): Verdict[];

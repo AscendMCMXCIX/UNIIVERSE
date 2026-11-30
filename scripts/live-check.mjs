@@ -1512,6 +1512,20 @@ async function buildsChampionFacts(page, log, kind) {
   const input = { at, tried };
   // A page load from here on would drop this mark: the category's facts say whether one happened.
   await page.evaluate(() => (window.__buildsMark = true));
+  // Compare shows Summoner's Rift's parts a group at a time: each other group read in the page (no request), then the first again.
+  const group = async (value) => {
+    await column(1).locator(`[data-testid="lookup-build-group-choice"] [data-value="${value}"]`).click({ timeout: 5_000 });
+    await page.locator(`[data-panel="1"] [data-testid="lookup-builds-view"][data-group="${value}"]`).waitFor({ timeout: 5_000 });
+    return read();
+  };
+  try {
+    if (at.columns[0]?.group) {
+      input.groups = [await group("early"), await group("build")];
+      await group("runes");
+    }
+  } catch {
+    // A group that could not be read: the parts' fact names what is missing.
+  }
   const choose = async (value) => {
     await column(1).locator(`[data-testid="lookup-build-category"] [data-value="${value}"]`).click({ timeout: 5_000 });
     await page.locator(`[data-panel="1"] [data-testid="lookup-builds-view"][data-category="${value}"]`).waitFor({ timeout: 5_000 });

@@ -15,6 +15,9 @@
     first, shares that add up, a win rate only from 100 games with its likely range in its ⓘ, "Most
     common" only where the page says it is clear), and Arena (chosen in the page: no win rate at all,
     the line that says why) and ARAM Mayhem's line;
+  - Compare shows Summoner's Rift's parts a group at a time (Runes, Early items, Full build): the
+    check reads each group in the page (no request) and judges the parts of all three, each group's
+    rows level in both columns;
   - LIVE_LOCAL=1: the in-memory demo, whose seeded counts are shown while its flag says "off"
     ("demo"): Thresh, as "on".
   The rules are the page's (BUILD_RULES, held equal to src/domain/global-builds.ts by the unit test).
@@ -58,6 +61,16 @@ export function buildsPath(champions, category = "rift") {
   return `/lookup?${q.toString()}`;
 }
 
+/** Compare's groups of Summoner's Rift's parts, in the order the page offers them (a group at a time in both columns). */
+export const RIFT_GROUPS = ["runes", "early", "build"];
+
+/** One column's parts across Compare's groups (`also`: the reads of the other groups): every part once, as one champion's section shows them. */
+export function withGroups(col, also = []) {
+  const parts = [...col.parts];
+  for (const read of also) for (const p of read.columns.find((c) => c.n === col.n)?.parts ?? []) if (!parts.some((x) => x.part === p.part)) parts.push(p);
+  return { ...col, parts };
+}
+
 /** The champions to open, two per page load, for the collection's state. */
 export function buildsPlan(collection, local) {
   if (local) return [LOCAL_CHAMPIONS];
@@ -85,6 +98,8 @@ export function readBuildsColumns() {
         n,
         status: view.getAttribute("data-status"),
         category: view.getAttribute("data-category"),
+        // Compare: the group of Summoner's Rift's parts shown (runes, early, build); null for one champion.
+        group: view.getAttribute("data-group"),
         categories: [...(choice?.querySelectorAll("[role=radio]") ?? [])].map((b) => ({ value: b.getAttribute("data-value"), name: text(b), on: b.getAttribute("aria-checked") === "true" })),
         role: view.getAttribute("data-role"),
         defaultRole: view.getAttribute("data-default-role"),
@@ -234,7 +249,7 @@ const categoriesOffered = (col) => col.categories.map((c) => c.value).join(",") 
  * and ARAM Mayhem chosen in the page (`arena`, `mayhem`), Summoner's Rift again (`back`), and the
  * other loads tried (`tried`, the reads before one showed builds). An undefined read was not reached.
  */
-export function buildsVerdicts({ kind, collection, at, arena, mayhem, back, tried = [], healthPatch }) {
+export function buildsVerdicts({ kind, collection, at, groups = [], arena, mayhem, back, tried = [], healthPatch }) {
   const out = [];
   const fact = (name, ok, detail) => out.push({ name: `${kind}: builds: ${name}`, status: ok ? "PASS" : "FAIL", detail });
   const warn = (name, detail) => out.push({ name: `${kind}: builds: ${name}`, status: "WARN", detail });
@@ -258,7 +273,9 @@ export function buildsVerdicts({ kind, collection, at, arena, mayhem, back, trie
     if (arena) fact("Arena chosen in the page (no page load, build=arena in the address): not collected yet, in one line", arena.mark && arena.buildInAddress === "arena" && arena.columns.every((c) => c.category === "arena" && c.status === "none" && lineProblems(c).length === 0), { status: arena.columns.map((c) => c.status), inAddress: arena.buildInAddress, noLoad: arena.mark });
     else fact("Arena chosen in the page (the category choice could not be used)", false, null);
   } else {
-    const shown = cols.find((c) => c.status === "shown");
+    // Compare shows Summoner's Rift's parts a group at a time: the other groups' reads (`groups`) complete each column.
+    const first = cols.find((c) => c.status === "shown");
+    const shown = first ? withGroups(first, groups) : undefined;
     if (!shown) {
       // Popular champions with no builds yet: the first days of a patch, or a collection just switched on. Each says so in its line.
       warn(`/api/health says the collection is ${collection}, but none of the popular champions opened has Summoner's Rift builds yet (a new patch, or a collection just switched on)`, { status: all.map((c) => c.status) });
@@ -270,11 +287,17 @@ export function buildsVerdicts({ kind, collection, at, arena, mayhem, back, trie
       fact("every part of the Summoner's Rift builds: up to three choices, each from 10 games and 5% of its part, the most common first, shares adding up, a win rate only from 100 games with its likely range, \"Most common\" only where it is clear", !problems.some((p) => /:/.test(p) || p === "parts" || p === "small sample"), { problems: problems.filter((p) => /:/.test(p) || p === "parts" || p === "small sample") });
       for (const c of all.filter((x) => x.status !== "shown")) if (lineProblems(c).length) fact("a champion without builds says so in one line", false, { status: c.status, line: c.stateLine });
       if (cols.length === 2 && cols.every((c) => c.status === "shown")) {
-        const level = RIFT_PARTS.every((p) => {
-          const [a, b] = cols.map((c) => c.parts.find((x) => x.part === p)?.top ?? null);
-          return a !== null && b !== null && Math.abs(a - b) <= 1;
+        // Each group's read: the parts it shows, level in both columns; every part in one of them.
+        const reads = [at, ...groups];
+        const level = reads.every((r) => {
+          const [one, two] = r.columns;
+          return !!one && !!two && one.parts.length > 0 && one.parts.every((p) => {
+            const other = two.parts.find((x) => x.part === p.part);
+            return !!other && Math.abs(p.top - other.top) <= 1;
+          });
         });
-        fact("Compare: each part's row level across the two champions' builds, nothing scrolling inside", level && cols.every((c) => c.scrollers === 0), { level, scrollers: cols.map((c) => c.scrollers) });
+        const every = RIFT_PARTS.every((p) => reads.some((r) => r.columns[0]?.parts.some((x) => x.part === p)));
+        fact("Compare: each part's row level across the two champions' builds, group by group, every part in one of them, nothing scrolling inside", level && every && reads.every((r) => r.columns.every((c) => c.scrollers === 0)), { level, every, groups: reads.map((r) => r.columns[0]?.group ?? null), scrollers: cols.map((c) => c.scrollers) });
       }
     }
     if (arena) {
