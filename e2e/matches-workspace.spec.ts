@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "./test";
-import { FLOOR, cfg, demoPlayerId, expectEveryRecord, fits, flowUnchanged, openAt, region, resizeTo, settled, walkPages, withWideText, type Side, type Size } from "./workspace";
+import { FLOOR, cfg, demoPlayerId, expectEveryRecord, fits, flowUnchanged, openAt, region, resizeTo, settled, walkBack, walkPages, withWideText, type Side, type Size } from "./workspace";
 import { cardOf } from "./match-history";
 import { CLEARANCE } from "./modal-corner";
 
@@ -713,6 +713,47 @@ test("Encounters pages its table by its rows: every player once, the pager in Sh
   await expect(page.getByTestId("encounters")).toHaveAttribute("data-ready", "true");
   await expect.poll(async () => (await region(page, "encounters"))?.page).toBe(walk.pages.length);
   await expect(page.locator(`[data-encounter-row="${key}"]`)).toBeFocused();
+});
+
+/** Encounters' footer as drawn: the top of its Previous, its Next and the footer itself, and whether its list carries a hold. */
+const encounterFoot = (page: Page) =>
+  page.evaluate(() => {
+    const top = (id: string) => document.querySelector(`[data-testid=${id}]`)!.getBoundingClientRect().top;
+    const list = document.querySelector<HTMLElement>("[data-testid=encounter-list]")!;
+    return { prev: top("encounter-prev"), next: top("encounter-next"), foot: top("encounter-foot"), held: list.dataset.wsHeld === undefined ? null : Number(list.dataset.wsHeld) };
+  });
+
+/*
+  Encounters' pager is under its rows (Match History's and Team Matches' stand above theirs, on the toolbar's and the filters'
+  row). As tall as its page (fit, don't fill), its card would bring Previous and Next up on the last, shorter page and down again
+  on the way back, under the pointer: a second press on Previous would land on the last row's link. The server draws one page at
+  a time, so the list holds the tallest page drawn for the same list, each page counted as a full one (the rows it lacks at the
+  drawn rows' pitch: paged-list.tsx, useHeldPage `grow`), and Previous and Next stay at one height as the list is walked, forward
+  and back; a page as tall as the hold carries none (data-ws-held only where it holds taller).
+*/
+test("Encounters' Previous and Next stay at one height as its pages are walked, forward and back: the last, shorter page held to a full page's height", async ({ page }) => {
+  test.setTimeout(120_000);
+  const id = await demoPlayerId(page);
+  await page.context().clearCookies();
+  await openAt(page, `${MH(id)}?view=encounters`, FLOOR, "expanded", { cookies: capAt(3) });
+  const r = (await region(page, "encounters"))!;
+  expect(r.pages, "more than one page").toBeGreaterThan(1);
+  expect(r.total % r.per, "the last page shorter than the others").toBeGreaterThan(0);
+  const feet: Array<{ page: number; prev: number; next: number; foot: number; held: number | null }> = [];
+  const read = async () => {
+    feet.push({ page: (await region(page, "encounters"))!.page, ...(await encounterFoot(page)) });
+    return page.evaluate(() => [...document.querySelectorAll<HTMLElement>("[data-testid=encounter-row]")].filter((el) => el.getBoundingClientRect().height > 0).map((el) => el.dataset.rowKey!));
+  };
+  const walk = await walkPages(page, "encounters", "encounter-next", read);
+  expect(walk.pages.at(-1)!.length, "the last page draws fewer rows").toBeLessThan(r.per);
+  expect(feet.at(-1)!.held, "the last page's list held (data-ws-held)").not.toBeNull();
+  await fits(page, "1366x657 Encounters, the last page held", { workspace: true, pager: "encounter-pager" });
+  await walkBack(page, "encounters", "encounter-prev", read);
+  for (const k of ["prev", "next", "foot"] as const) {
+    const ys = feet.map((f) => f[k]);
+    expect(Math.max(...ys) - Math.min(...ys), `Encounters' ${k} at one height on every page (${feet.map((f) => `page ${f.page}: ${Math.round(f[k])}`).join(", ")})`).toBeLessThanOrEqual(1);
+  }
+  expect(feet.at(-1)!.held, "page 1, a full page as tall as the hold, carries none").toBeNull();
 });
 
 test("Team Matches pages its cards, every game once, and its game window steps across the pages", async ({ page }) => {
