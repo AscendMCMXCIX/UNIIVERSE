@@ -37,7 +37,7 @@ describe("the integrity job and pg_cron's run log", () => {
     expect(result.summary).not.toHaveProperty("skipped");
   });
 
-  it("deletes the run log of runs that ended over a week ago, in bounded batches, and counts them in the summary", async () => {
+  it("deletes the run log of runs that ended over a week ago (or, with no end time, started then), in bounded batches, and counts them in the summary", async () => {
     const db = handle.db;
     await db.execute(sql`create schema cron`);
     try {
@@ -53,14 +53,16 @@ describe("the integrity job and pg_cron's run log", () => {
       await insert(6); // 7: inside the week
       await insert(0); // 8: today
       await insert(null); // 9: still running (no end time)
+      // 10: started a month ago and never given an end time (a run pg_cron lost track of): its start counts.
+      await db.execute(sql`insert into cron.job_run_details (jobid, status, start_time, end_time) values (1, 'running', ${days(30)}, null)`);
 
       // The batch bound: two batches of two, so a backlog takes several runs, never one big delete.
       expect(await pruneCronRunHistory(db, { batch: 2, maxBatches: 2 })).toEqual({ deleted: 4 });
-      expect((await runids()).length).toBe(5);
+      expect((await runids()).length).toBe(6);
 
       const result = await runJob(db, "integrity", "test");
       expect(result.ok).toBe(true);
-      expect(result.summary).toMatchObject({ cronRunLogs: { deleted: 2 } });
+      expect(result.summary).toMatchObject({ cronRunLogs: { deleted: 3 } });
       expect(await runids()).toEqual([7, 8, 9]);
       // Nothing left to delete: the next run deletes none.
       expect(await pruneCronRunHistory(db)).toEqual({ deleted: 0 });

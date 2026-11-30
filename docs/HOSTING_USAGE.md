@@ -11,11 +11,12 @@ This page records what caused that, what was changed, how it was measured, and h
 
 **pg_cron never deletes its own run log** (`cron.job_run_details`): a row for every run of each database schedule (the
 five-minute rank watch and the ten-minute tick, about 430 rows a day). It held 6.5 MB on 30 Nov 2026 and grew by about
-0.2 MB a day: 70–85 MB a year on the 500 MB plan, for logs nothing reads past the last hour (`rank-schedule-status`).
+0.2 MB a day: 70–85 MB a year on the 500 MB plan. In the app only `rank-schedule-status` reads it: the last hour's runs,
+and the rank schedule's latest failed run, which after the prune is kept for a week only (an older one is no longer listed).
 
-- **What changed:** the daily `integrity` job deletes the rows of runs that ended over a week ago
-  (`server/ops/cron-history.ts`, `CRON_RUN_KEEP_DAYS`), in batches of 5,000 and at most 50,000 rows a run, so the first
-  run over the backlog stays small. pg_cron's run logs only: never a schedule (`cron.job`) or the app's data.
+- **What changed:** the daily `integrity` job deletes the rows of runs that ended over a week ago, or started over a week
+  ago with no end recorded (`server/ops/cron-history.ts`, `CRON_RUN_KEEP_DAYS`), in batches of 5,000 and at most 50,000
+  rows a run, so the first run over the backlog stays small. pg_cron's run logs only: never a schedule (`cron.job`) or the app's data.
 - **What it costs:** one small check (`to_regclass`) and a few deletes a day, inside a job that already runs. The run log
   then stays at about a week of rows (well under 1 MB); the space the deleted rows held is reused by new rows (Postgres's
   autovacuum), not handed back, so the database's size stops growing from it rather than falling at once.

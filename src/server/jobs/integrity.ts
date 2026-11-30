@@ -43,14 +43,6 @@ defineJob({
       ctx.log(`Global build counts of older patches not deleted: ${(err as Error)?.name ?? "error"}`);
       return null;
     });
-    // pg_cron's own run log (cron.job_run_details), which pg_cron never deletes: rows of runs that
-    // ended over a week ago, in bounded batches (server/ops/cron-history.ts). Its run logs only,
-    // never a schedule or the app's data; skipped where there is no pg_cron (local, PGlite, CI).
-    // Its failure (a role without the right on that table) never stops the rest either.
-    const cronRunLogs = await pruneCronRunHistory(ctx.db).catch((err: unknown) => {
-      ctx.log(`pg_cron's old run log not deleted: ${(err as Error)?.name ?? "error"}`);
-      return null;
-    });
     // Games a teammate's collection stored that an account's own list never did (data-audit's
     // "places missing from own history"): folded from the stored record, a bounded batch a day,
     // through the sync's own fold-from-record path. No Riot request.
@@ -67,6 +59,16 @@ defineJob({
     // What it removed must not live on in this instance's caches either (the same list as an
     // administrator's erasure).
     if (erasures.people || erasures.traces) clearCachesAfterErasure();
+    // pg_cron's own run log (cron.job_run_details), which pg_cron never deletes: rows of runs that
+    // ended over a week ago, in bounded batches (server/ops/cron-history.ts). Its run logs only,
+    // never a schedule or the app's data; skipped where there is no pg_cron (local, PGlite, CI).
+    // Last, after the erasures: the table is pg_cron's, so a lock held on it could keep the delete
+    // waiting, and the privacy safety net above must never wait on it. Its failure (a role without
+    // the right on that table) is logged and never fails the job.
+    const cronRunLogs = await pruneCronRunHistory(ctx.db).catch((err: unknown) => {
+      ctx.log(`pg_cron's old run log not deleted: ${(err as Error)?.name ?? "error"}`);
+      return null;
+    });
     const unusable = erasures.unusable ? `${erasures.unusable} erasure record(s) were made under another UNIIVERSE_AUTH_SECRET and cannot be applied (docs/BACKUPS.md).` : undefined;
     return {
       ok: true,

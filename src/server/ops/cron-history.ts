@@ -6,15 +6,20 @@ import type { Db } from "@/server/db/types";
   (production's five-minute rank watch and ten-minute tick, docs/DEPLOYMENT.md and
   docs/RANKED_PROGRESS.md), about 430 rows a day. pg_cron never deletes it: 6.5 MB on 30 Nov 2026,
   about 0.2 MB a day, so 70–85 MB a year on the 500 MB plan (docs/HOSTING_USAGE.md). The daily
-  integrity job deletes the rows of runs that ended over a week ago, in bounded batches, so a first
-  run over a long backlog stays small. It deletes pg_cron's run logs only, never the schedules
-  (`cron.job`) or any of the app's data; `rank-schedule-status` reads the last hour only.
+  integrity job deletes the rows of runs that ended over a week ago (a run with no end recorded,
+  by when it started), in bounded batches, so a first run over a long backlog stays small. It
+  deletes pg_cron's run logs only, never the schedules (`cron.job`) or any of the app's data. What
+  reads the log is `rank-schedule-status` (server/jobs/rank-schedule.ts): the last hour's runs, and
+  the rank schedule's latest failed run, which after the prune is kept for a week only.
 
   Where there is no pg_cron (local Postgres, PGlite, CI) the table does not exist and nothing is
   asked of it: the prune reports itself skipped.
 */
 
-/** How long pg_cron's run log is kept: a week, more than `rank-schedule-status` (the last hour) ever reads. */
+/**
+ * How long pg_cron's run log is kept: a week. `rank-schedule-status` reads the last hour's runs and
+ * the rank schedule's latest failed run, so a failure older than this is no longer listed there.
+ */
 export const CRON_RUN_KEEP_DAYS = 7;
 /** Rows deleted per statement, and statements per run: at most 50,000 rows a day (over 100 days of runs). */
 export const CRON_RUN_PRUNE_BATCH = 5000;
@@ -27,7 +32,9 @@ const rowsOf = (result: unknown): Row[] => ((result as { rows?: Row[] }).rows ??
 
 /**
  * Deletes pg_cron's run log rows of runs that ended over CRON_RUN_KEEP_DAYS ago, a bounded batch a
- * statement. Skipped (nothing deleted, no error) where the database has no pg_cron. Counts only.
+ * statement. A row with no end time (a run pg_cron lost track of, say at a restart) goes by its start
+ * time, so it is not kept for ever; one still running started within the week and stays. Skipped
+ * (nothing deleted, no error) where the database has no pg_cron. Counts only.
  */
 export async function pruneCronRunHistory(db: Db, options: { batch?: number; maxBatches?: number } = {}): Promise<CronRunPrune> {
   const batch = options.batch ?? CRON_RUN_PRUNE_BATCH;
@@ -40,7 +47,7 @@ export async function pruneCronRunHistory(db: Db, options: { batch?: number; max
       await db.execute(sql`
         with gone as (
           delete from cron.job_run_details
-          where runid in (select runid from cron.job_run_details where end_time < now() - make_interval(days => ${CRON_RUN_KEEP_DAYS}::int) limit ${batch}::int)
+          where runid in (select runid from cron.job_run_details where coalesce(end_time, start_time) < now() - make_interval(days => ${CRON_RUN_KEEP_DAYS}::int) limit ${batch}::int)
           returning 1
         )
         select count(*)::int as n from gone`),

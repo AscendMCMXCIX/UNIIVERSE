@@ -171,10 +171,14 @@ describe("the Production check's patch-day step", () => {
     }
   }
 
-  it("runs on the daily scheduled run only, after the install, never skipped by an earlier failure, and its failure reaches the issue", () => {
-    expect(stepAt).toBeGreaterThan(LINES.findIndex((l) => l.trim() === "- run: pnpm install --frozen-lockfile"));
+  it("runs on the daily scheduled run only, after a successful install, never skipped by another earlier failure, and its failure reaches the issue", () => {
+    const install = LINES.findIndex((l) => l.trim() === "- id: install");
+    expect(install).toBeGreaterThan(0);
+    expect(LINES[install + 1]!.trim()).toBe("run: pnpm install --frozen-lockfile");
+    expect(stepAt).toBeGreaterThan(install);
     expect(LINES[stepAt + 1]!.trim()).toBe("id: patch");
-    expect(LINES[stepAt + 2]!.trim()).toBe("if: ${{ !cancelled() && github.event_name == 'schedule' }}");
+    // A failed install (pnpm missing, exit 127) is not a format change Riot made: the step is skipped.
+    expect(LINES[stepAt + 2]!.trim()).toBe("if: ${{ !cancelled() && github.event_name == 'schedule' && steps.install.outcome == 'success' }}");
     expect(stepScript()).toContain("pnpm exec tsx scripts/patch-check.ts > patch-check.log 2>&1 || status=$?");
     // The Report step: its outcome fails the check, its lines go into the issue.
     expect(WORKFLOW).toContain("PATCH: ${{ steps.patch.outcome }}");
@@ -193,14 +197,28 @@ describe("the Production check's patch-day step", () => {
     expect(stale.md).not.toContain("FAIL");
   });
 
-  it("fails on a format change, naming each problem, or the error when there is none", () => {
+  it("fails on a format change, naming each problem", () => {
     const changed = runStep("::error::Patch check: resolved costs fell.\nPROBLEM: resolved costs fell from 94% to 80% of spells (more than 5 points)\nPROBLEM: 2 champion(s) the rules could not read: Ahri, Zed\nSee docs/PATCH_MAINTENANCE.md.\n", 1);
     expect(changed.status).toBe(1);
     expect(changed.md).toContain("- FAIL: Champion Intel's rules over Data Dragon's latest files: a format change Riot made");
     expect(changed.md).toContain("  - resolved costs fell from 94% to 80% of spells (more than 5 points)\n  - 2 champion(s) the rules could not read: Ahri, Zed\n");
-    const missing = runStep("Data Dragon answered 404 for https://ddragon.leagueoflegends.com/cdn/16.24.1/data/en_US/championFull.json\n", 1);
+  });
+
+  it("fails without calling it a format change when the check listed no problem, naming its last line", () => {
+    // A file Data Dragon no longer serves, or refuses (a 4xx): the check stopped before reading anything.
+    const missing = runStep("Data Dragon answered 403 for https://ddragon.leagueoflegends.com/cdn/16.24.1/data/en_US/championFull.json\n", 1);
     expect(missing.status).toBe(1);
-    expect(missing.md).toContain("  - Data Dragon answered 404 for https://ddragon.leagueoflegends.com/cdn/16.24.1/data/en_US/championFull.json\n");
+    expect(missing.md).toContain("- FAIL: the patch check could not run: Data Dragon answered 403 for https://ddragon.leagueoflegends.com/cdn/16.24.1/data/en_US/championFull.json (exit 1; ");
+    expect(missing.md).not.toContain("format change");
+    // The check never started (a missing tool, exit 127).
+    const notRun = runStep("sh: 1: tsx: not found\n", 127);
+    expect(notRun.status).toBe(127);
+    expect(notRun.md).toContain("- FAIL: the patch check could not run: sh: 1: tsx: not found (exit 127; ");
+    expect(notRun.md).not.toContain("format change");
+    const silent = runStep("", 1);
+    expect(silent.md).toContain("- FAIL: the patch check could not run: no output (exit 1; ");
+    // Each still reaches the issue (the Report step takes the step's "- FAIL" lines).
+    for (const r of [missing, notRun, silent]) expect(r.md.split("\n").filter((l) => /^- FAIL|^ {2}- /.test(l))).toHaveLength(1);
   });
 
   it("only warns when Data Dragon did not answer", () => {

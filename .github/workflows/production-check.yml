@@ -65,7 +65,8 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
-      - run: pnpm install --frozen-lockfile
+      - id: install
+        run: pnpm install --frozen-lockfile
       - id: playwright
         run: echo "version=$(node -p "require('@playwright/test/package.json').version")" >> "$GITHUB_OUTPUT"
       - uses: actions/cache@v6
@@ -230,12 +231,14 @@ jobs:
       # The patch-day format check (scripts/patch-check.ts, docs/PATCH_MAINTENANCE.md), on the daily run
       # only: the app's Champion Intel rules over Data Dragon's latest public files, beside the committed
       # fixture. It reads public files only, needs no secret and writes nothing; run by hand only, a
-      # format change Riot made would degrade Champion Intel quietly. A format change (exit 1) fails the
-      # check and goes into the production-check issue; an exception whose Riot text changed is a
-      # warning to review; Data Dragon not answering (exit 2) is a warning, not a failure.
+      # format change Riot made would degrade Champion Intel quietly. Exit 1 fails the check and goes
+      # into the production-check issue: called a format change when the check listed its problems,
+      # otherwise "could not run" with the check's last line (a file Data Dragon no longer serves, an
+      # answer that is not JSON). An exception whose Riot text changed is a warning to review; Data
+      # Dragon not answering (exit 2) is a warning, not a failure. Skipped when the install failed.
       - name: Patch-day format check (daily run)
         id: patch
-        if: ${{ !cancelled() && github.event_name == 'schedule' }}
+        if: ${{ !cancelled() && github.event_name == 'schedule' && steps.install.outcome == 'success' }}
         run: |
           status=0
           pnpm exec tsx scripts/patch-check.ts > patch-check.log 2>&1 || status=$?
@@ -247,9 +250,14 @@ jobs:
               0) echo "- ok: Champion Intel's rules read Data Dragon's latest files with no drop beyond the limit (scripts/patch-check.ts)." ;;
               2) echo "- warning: Data Dragon did not answer, so its latest files were not checked (scripts/patch-check.ts)." ;;
               *)
-                echo "- FAIL: Champion Intel's rules over Data Dragon's latest files: a format change Riot made (scripts/patch-check.ts; docs/PATCH_MAINTENANCE.md, step 5):"
                 problems="$(grep '^PROBLEM: ' patch-check.log | sed 's/^PROBLEM: /  - /' || true)"
-                if [ -n "$problems" ]; then echo "$problems"; else echo "  - $(tail -n 1 patch-check.log)"; fi ;;
+                if [ -n "$problems" ]; then
+                  echo "- FAIL: Champion Intel's rules over Data Dragon's latest files: a format change Riot made (scripts/patch-check.ts; docs/PATCH_MAINTENANCE.md, step 5):"
+                  echo "$problems"
+                else
+                  last="$(tail -n 1 patch-check.log)"
+                  echo "- FAIL: the patch check could not run: ${last:-no output} (exit $status; scripts/patch-check.ts, docs/PATCH_MAINTENANCE.md)."
+                fi ;;
             esac
             if [ "${stale:-0}" -gt 0 ]; then echo "- warning: $stale exception(s) pinned to Riot's old text or array, to review (docs/PATCH_MAINTENANCE.md, step 4)."; fi
           } > patch-check.md
