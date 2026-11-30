@@ -1098,7 +1098,11 @@ Containers size to their content; the window's height is a limit, never a target
   between the first row and the window's foot (less `#content`'s padding, the guard and what the card
   draws after the list: `listLimit` and `followingExtent` in `fit-rows.tsx`, which counts the bands,
   the footer, the paddings and borders stacked under the list, never a pane beside it). A pinned
-  footer keeps the old arithmetic (the footer's height and the `below` bands, less their slack).
+  footer keeps the old arithmetic (the footer's height and the `below` bands, less their slack). A
+  card that follows its rows changes height with every page, so a list never observes its own card
+  for a new measure: it observes the bands above it (`bandsAbove`), whose wrap moves its first row; a
+  cumulative server-paged list re-measured on each page changed its page size as it was walked (Team
+  Matches, found by `e2e/matches-workspace.spec.ts`).
 - **A paged list of more than one page holds its tallest page's height** (`useHeldPage` in
   `paged-list.tsx`, `data-ws-held`): the uniform mode's page of `per` rows at the drawn pitch, the
   cumulative mode's tallest `pageHeight`. Its footer and pager stay put as it is walked; one page holds
