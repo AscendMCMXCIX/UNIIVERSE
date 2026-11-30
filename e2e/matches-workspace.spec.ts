@@ -729,9 +729,10 @@ const encounterFoot = (page: Page) =>
   on the way back, under the pointer: a second press on Previous would land on the last row's link. The server draws one page at
   a time, so the list holds the tallest page drawn for the same list, each page counted as a full one (the rows it lacks at the
   drawn rows' pitch: paged-list.tsx, useHeldPage `grow`), and Previous and Next stay at one height as the list is walked, forward
-  and back; a page as tall as the hold carries none (data-ws-held only where it holds taller).
+  and back; a page as tall as the hold carries none (data-ws-held only where it holds taller). A page taller than any drawn yet
+  (more players with a second line) is not known before it is drawn: it lowers them once, and nothing raises them again.
 */
-test("Encounters' Previous and Next stay at one height as its pages are walked, forward and back: the last, shorter page held to a full page's height", async ({ page }) => {
+test("Encounters' Previous and Next stay at one height as its pages are walked, forward and back: the last, shorter page held to a full page's height; a taller page lowers them once, never raising them", async ({ page }) => {
   test.setTimeout(120_000);
   const id = await demoPlayerId(page);
   await page.context().clearCookies();
@@ -754,6 +755,18 @@ test("Encounters' Previous and Next stay at one height as its pages are walked, 
     expect(Math.max(...ys) - Math.min(...ys), `Encounters' ${k} at one height on every page (${feet.map((f) => `page ${f.page}: ${Math.round(f[k])}`).join(", ")})`).toBeLessThanOrEqual(1);
   }
   expect(feet.at(-1)!.held, "page 1, a full page as tall as the hold, carries none").toBeNull();
+  // Against, two a page: its second page is taller than its first (a player met on the other side too has a second line, "Also …").
+  // Its height is not known before it is drawn, so the footer goes down to it once, never up: on the way back it stays there.
+  feet.length = 0;
+  await page.context().clearCookies();
+  await openAt(page, `${MH(id)}?view=encounters&rel=against`, FLOOR, "expanded", { cookies: capAt(2) });
+  expect((await region(page, "encounters"))!.pages, "Against: more than one page").toBeGreaterThan(1);
+  await walkPages(page, "encounters", "encounter-next", read);
+  const forward = feet.length;
+  await walkBack(page, "encounters", "encounter-prev", read);
+  for (let i = 1; i < forward; i++) expect(feet[i]!.next, `Against: the pager never goes up on the way forward (page ${feet[i]!.page})`).toBeGreaterThanOrEqual(feet[i - 1]!.next - 1);
+  const lowest = Math.max(...feet.slice(0, forward).map((f) => f.next));
+  for (const f of feet.slice(forward)) expect(Math.abs(f.next - lowest), `Against: on the way back the pager stays where the tallest page put it (page ${f.page})`).toBeLessThanOrEqual(1);
 });
 
 /*
