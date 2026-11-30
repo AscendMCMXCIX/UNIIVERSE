@@ -1,0 +1,195 @@
+import { formatCount, percent, percentRange } from "@/lib/format";
+import { ROLE_LABELS, type Role } from "@/domain/roles";
+import { SHOW_GAMES, SMALL_SAMPLE_GAMES, type GlobalCategory, type GlobalSample } from "@/domain/global-builds";
+
+/*
+  Champion Intel's builds and runes in words (docs/CHAMPION_INTEL.md, "Builds and runes";
+  docs/GLOBAL_BUILDS.md, "What the page shows"): the category choice, the source line and its ⓘ, the
+  role choice, each part's label, the states' one-line words, and every ⓘ, each one plain idea of at
+  most about 25 words (global-builds-words.test.ts counts them as tip-length.test.ts does). Factual:
+  what the sample holds and how often a choice was played and won, never advice, a verdict or "best";
+  a sample is never called every game, and the team's own games play no part.
+*/
+
+export const BUILDS_TITLE = "Builds and runes";
+
+/** The three categories, as the choice names them (Summoner's Rift first: the page's default). */
+export const CATEGORY_LABELS: Record<GlobalCategory, string> = { rift: "Summoner's Rift", arena: "Arena", mayhem: "ARAM Mayhem" };
+
+/** The category choice's accessible name. */
+export function categoryChoiceLabel(championName: string): string {
+  return `${championName}'s builds: game mode`;
+}
+
+/** The role choice's accessible name. */
+export function roleSwitchLabel(championName: string): string {
+  return `${championName}'s builds by role`;
+}
+
+const games = (n: number) => `${formatCount(n)} game${Math.round(n) === 1 ? "" : "s"}`;
+const pct = (x: number) => percent(x, 0);
+
+/* ---------------------------------------------------------------------------------------------
+   The source line.
+--------------------------------------------------------------------------------------------- */
+
+/** The source line's first words, behind its ⓘ. */
+export const SOURCE_WORDS = "Global sample";
+/** What the sample is: never every game, never the team's. */
+export const SOURCE_TIP = "Public matches of players on the ranked ladders of every region and tier, weighted by ladder size. A sample, not every game; the team's own games play no part.";
+/** Where the sample's games come from. */
+export const WHERE_WORDS = "all regions and ranks";
+
+/** "41,250 games": the category's games observed on the patch shown, every champion. */
+export function sampleGamesWords(s: Pick<GlobalSample, "categoryGames">): string {
+  return games(s.categoryGames);
+}
+
+/** "patch 26.22", or on the previous patch "patch 26.21 · not enough games on 26.22 yet". */
+export function samplePatchWords(s: Pick<GlobalSample, "patch" | "currentPatch" | "previousPatch">): string {
+  return s.previousPatch ? `patch ${s.patch} · not enough games on ${s.currentPatch} yet` : `patch ${s.patch}`;
+}
+
+/** The whole source line ("Global sample · 41,250 games · all regions and ranks · patch 26.22"). */
+export function sourceWords(s: Pick<GlobalSample, "categoryGames" | "patch" | "currentPatch" | "previousPatch">): string {
+  return `${SOURCE_WORDS} · ${sampleGamesWords(s)} · ${WHERE_WORDS} · ${samplePatchWords(s)}`;
+}
+
+/** The "small sample" mark beside a champion's games. */
+export const SMALL_SAMPLE_WORDS = "small sample";
+export const SMALL_SAMPLE_TIP = `Fewer than ${formatCount(SMALL_SAMPLE_GAMES)} games once weighted: shares can still move a fair way as more games are counted.`;
+
+/** "1,234 games as Support": the champion's own games in the role shown (effective, once weighted). */
+export function roleGamesWords(role: Role | null, n: number): string {
+  return role ? `${games(n)} as ${ROLE_LABELS[role]}` : games(n);
+}
+
+/** The champion's games, weighted: how many were seen, and what they are worth as a sample. */
+export function roleGamesTip(name: string, observed: number, effective: number): string {
+  return `${formatCount(observed)} of ${name}'s games were seen. Weighted by ladder size, they count as ${games(effective)}: every share and threshold uses that.`;
+}
+
+/** A role's share of the champion's games ("82%"), and its ⓘ-free words for a screen reader. */
+export function roleShareWords(share: number): string {
+  return pct(share);
+}
+export function roleShareSaid(role: Role, share: number): string {
+  return `${ROLE_LABELS[role]}, ${pct(share)} of the champion's games`;
+}
+
+/** Arena: why no win rate shows (Riot's policy). */
+export const ARENA_NO_WIN_RATES = "No win rates: Riot does not allow them for Arena augments and items.";
+
+/* ---------------------------------------------------------------------------------------------
+   The parts.
+--------------------------------------------------------------------------------------------- */
+
+export type RiftPartKey = "page" | "spells" | "skills" | "start" | "boots" | "core" | "build" | "item4" | "item5" | "item6";
+export type ArenaPartKey = "augments" | "aitems" | "boots" | "skills";
+export type GlobalPartKey = RiftPartKey | ArenaPartKey;
+
+/** Each part's row label. */
+export const PART_LABELS: Record<GlobalPartKey, string> = {
+  page: "Runes",
+  spells: "Summoner spells",
+  skills: "Skill order",
+  start: "Starting items",
+  boots: "Boots",
+  core: "Core items",
+  build: "Completed build",
+  item4: "4th item",
+  item5: "5th item",
+  item6: "6th item",
+  augments: "Augments",
+  aitems: "Items",
+};
+
+/** What one game of each part is ("with this rune page"): what was counted together, so a figure never claims more than it counts. */
+const PART_NOUN: Record<GlobalPartKey, { choice: string; recorded: string }> = {
+  page: { choice: "this rune page and stat shards", recorded: "with a rune page" },
+  spells: { choice: "these summoner spells", recorded: "with summoner spells" },
+  skills: { choice: "this skill order", recorded: "with a skill order" },
+  start: { choice: "these starting items", recorded: "with starting items" },
+  boots: { choice: "this choice of boots", recorded: "with boots or three items" },
+  core: { choice: "these three items in this order", recorded: "with three items completed" },
+  build: { choice: "these five items in this order", recorded: "with five items completed" },
+  item4: { choice: "this item fourth", recorded: "with a fourth item" },
+  item5: { choice: "this item fifth", recorded: "with a fifth item" },
+  item6: { choice: "this item sixth", recorded: "with a sixth item" },
+  augments: { choice: "this augment", recorded: "with augments" },
+  aitems: { choice: "this item", recorded: "with items" },
+};
+
+/** The mark of a part whose first choice is clearly ahead of the next. */
+export const MOST_COMMON = "Most common";
+export const MOST_COMMON_TIP = "Played clearly more often than the next choice, not just by chance in the sample.";
+/** The mark of a part whose top choices are too close to name one. */
+export const CLOSE_WORDS = "Close";
+export const CLOSE_TIP = "The top choices are played about as often: the sample cannot tell which is more common.";
+
+/** One choice's figures: "56%" and "1,234 games". */
+export function shareWords(share: number): string {
+  return pct(share);
+}
+export function optionGamesWords(n: number): string {
+  return games(n);
+}
+
+/** One choice in words, for its ⓘ and a screen reader: how many of the part's games played it. */
+export function optionTip(part: GlobalPartKey, o: { share: number; games: number }, total: number): string {
+  const noun = PART_NOUN[part];
+  return `${pct(o.share)} of ${games(total)} ${noun.recorded} played ${noun.choice} (${games(o.games)}, weighted).`;
+}
+
+/** A win rate as the row shows it ("51% won"). */
+export function winWords(winRate: number): string {
+  return `${pct(winRate)} won`;
+}
+
+/** A win rate's ⓘ: its likely range. */
+export function winTip(winRate: number, n: number, range: { low: number; high: number } | null): string {
+  const likely = range ? `, likely ${percentRange(range.low, range.high)}` : "";
+  return `Won ${pct(winRate)} of ${games(n)}${likely}. A record of these games, not a forecast.`;
+}
+
+/** Arena boots part's choice where seats finished without boots, and the Rift's where three items were completed without them. */
+export const NO_BOOTS = "No boots";
+
+/** A part with nothing to name: too few games record it, or no choice is common enough. */
+export function partEmptyWords(status: "few" | "varied", total: number): string {
+  return status === "few" ? `Too few games yet (${games(total)})` : `No common choice in ${games(total)}`;
+}
+
+/** For a screen reader, before a skill order's first points. */
+export const FIRST_POINTS_WORDS = "first";
+/** For a screen reader, before a rune page's icons. */
+export const RUNE_PAGE_WORDS = "Rune page and stat shards:";
+/** For a screen reader, before ordered items. */
+export const IN_ORDER_WORDS = "In purchase order:";
+
+/* ---------------------------------------------------------------------------------------------
+   The states with nothing to show: one compact line each.
+--------------------------------------------------------------------------------------------- */
+
+/** Not collected yet: nothing counted for the champion in this category on the current or previous patch. */
+export function noneWords(category: "rift" | "arena"): string {
+  return `${CATEGORY_LABELS[category]} builds are not collected yet`;
+}
+export function noneTip(championName: string, currentPatch: string): string {
+  return `No games of ${championName} have been counted in the global sample on patch ${currentPatch} or the one before.`;
+}
+
+/** Not enough games yet, with the count. */
+export function fewWords(games: number, patch: string): string {
+  return `Not enough games yet on patch ${patch} (${formatCount(games)} of ${formatCount(SHOW_GAMES)})`;
+}
+export function fewTip(championName: string, games: number, role: Role | null): string {
+  const where = role ? ` as ${ROLE_LABELS[role]}` : "";
+  return `Builds show from ${formatCount(SHOW_GAMES)} weighted games in one role. ${championName} has ${formatCount(games)}${where} in the global sample so far.`;
+}
+
+/** ARAM Mayhem: Riot keeps its matches private. */
+export const MAYHEM_WORDS = "ARAM Mayhem builds aren't available: Riot keeps these matches private.";
+
+/** The read failed. */
+export const UNAVAILABLE_WORDS = "Builds can't be loaded right now.";

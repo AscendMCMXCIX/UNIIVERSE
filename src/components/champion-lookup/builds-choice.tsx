@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { DEFAULT_BUILD_QUEUE, type BuildQueueKey, type BuildSource } from "@/domain/champion-builds";
+import { DEFAULT_GLOBAL_CATEGORY, type GlobalCategory } from "@/domain/global-builds";
 import type { Role } from "@/domain/roles";
 
 /*
@@ -9,24 +9,21 @@ import type { Role } from "@/domain/roles";
   page's view (LookupView), which writes it to the address:
   - the role, each column's own (role, role2), swapped with its champion and dropped when the
     champion changes;
-  - the queue and the source, the page's (queue, source): both columns of Compare read the same
-    population, so changing either column's choice changes both, and Swap, ✕ and a new champion
-    keep them;
+  - the category (Summoner's Rift, Arena, ARAM Mayhem), the page's (build=): both columns of
+    Compare read the same category, so changing either column's choice changes both, and Swap, ✕
+    and a new champion keep it. Not Matchup Intel's queue (queue=), which only its band reads;
   - whether it sits in a column of Compare (its rows then take the board's own, so the two
-    champions' parts line up).
+    champions' parts line up), and Matchup Intel's lane (the role shown where none is chosen).
   Outside the page (a test) the section keeps its own, as one champion's.
 */
 
 export interface BuildsChoice {
-  /** The role chosen; null for the section's default (its most played role). */
+  /** The role chosen; null for the section's default (the champion's most common role). */
   role: Role | null;
   setRole: (role: Role | null) => void;
-  /** The queue the builds count (Ranked Solo/Duo by default; never several). */
-  queue: BuildQueueKey;
-  setQueue: (queue: BuildQueueKey) => void;
-  /** The team's matches, or anonymous Master+ games where the page offers them. */
-  source: BuildSource;
-  setSource: (source: BuildSource) => void;
+  /** The category shown (Summoner's Rift by default). */
+  category: GlobalCategory;
+  setCategory: (category: GlobalCategory) => void;
   /** The section sits in a column of Compare's board (its subgrid rows), not across one champion's. */
   compare?: boolean;
   /** Matchup Intel's lane (Compare with a lane chosen): the role shown when none is chosen, where the champion has builds in it. */
@@ -43,7 +40,6 @@ export function BuildsChoiceProvider({ value, children }: { value: BuildsChoice;
 export function useBuildsChoice(): BuildsChoice {
   const held = React.useContext(BuildsChoiceContext);
   const [role, setRole] = React.useState<Role | null>(null);
-  const [queue, setQueue] = React.useState<BuildQueueKey>(DEFAULT_BUILD_QUEUE);
-  const [source, setSource] = React.useState<BuildSource>("team");
-  return held ?? { role, setRole, queue, setQueue, source, setSource };
+  const [category, setCategory] = React.useState<GlobalCategory>(DEFAULT_GLOBAL_CATEGORY);
+  return held ?? { role, setRole, category, setCategory };
 }

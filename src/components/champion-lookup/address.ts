@@ -1,19 +1,21 @@
 import { clampHaste } from "@/domain/champion-lookup/haste";
-import { BUILD_QUEUE_KEYS, DEFAULT_BUILD_QUEUE, type BuildQueueKey, type BuildSource } from "@/domain/champion-builds";
+import { DEFAULT_LANE_QUEUE, LANE_QUEUE_KEYS, type LaneQueueKey } from "@/domain/matchup/queues";
+import { DEFAULT_GLOBAL_CATEGORY, globalCategoryFromParam, type GlobalCategory } from "@/domain/global-builds";
 import { isRole, parseRole, type Role } from "@/domain/roles";
 
 /*
   CHAMPION INTEL's address (docs/CHAMPION_INTEL.md, "Address"):
-  /lookup?champion=<id>&haste=<n>&role=<role>&champion2=<id>&haste2=<n>&role2=<role>&lane=<lane>&queue=<queue>&source=<source>&section=<section>,
+  /lookup?champion=<id>&haste=<n>&role=<role>&champion2=<id>&haste2=<n>&role2=<role>&lane=<lane>&queue=<queue>&build=<category>&section=<section>,
   so a reload, a bookmark and a shared link open the same champions at the same hastes, each builds
   section on the role chosen there (left out for its default), in Compare Matchup Intel's lane
-  (lane=TOP|JUNGLE|MID|BOTTOM|SUPPORT, written only with a second champion), and the page's queue
-  and builds source (queue=solo|flex|draft|clash, Ranked Solo/Duo left out, read by the builds and
-  by Matchup Intel's band alike; source=master for the Master+ builds where offered). The path
-  stayed /lookup when Champion Lookup was renamed Champion Intel (24 Nov 2026), so every link made
-  before still opens. Each part is left out when empty or the default (no champion; haste 0; Ranked
-  Solo/Duo; the team's matches). A plain module, used by the page, by links elsewhere and by the
-  proxy (Matchup Intel's old address).
+  (lane=TOP|JUNGLE|MID|BOTTOM|SUPPORT, written only with a second champion), Matchup Intel's queue
+  (queue=solo|flex|draft|clash, Ranked Solo/Duo left out: its band's alone), and the builds'
+  category (build=arena|mayhem, Summoner's Rift left out: both columns' builds read it). The old
+  builds source (source=master, the retired Master+ option) is ignored. The path stayed /lookup when
+  Champion Lookup was renamed Champion Intel (24 Nov 2026), so every link made before still opens.
+  Each part is left out when empty or the default (no champion; haste 0; Ranked Solo/Duo; Summoner's
+  Rift). A plain module, used by the page, by links elsewhere and by the proxy (Matchup Intel's old
+  address).
 */
 
 /** Champion Intel's page (CHAMPION_INTEL in src/lib/nav.ts). */
@@ -34,11 +36,13 @@ export interface AddressChampion {
   role?: Role | null;
 }
 
-/** The page's own parts after both champions: Matchup Intel's lane (Compare only), the queue, the builds' source and the workspace's section. */
+/** The page's own parts after both champions: Matchup Intel's lane (Compare only) and queue, the builds' category and the workspace's section. */
 export interface AddressPage {
   lane?: Role | null;
-  queue?: BuildQueueKey | null;
-  source?: BuildSource;
+  /** Matchup Intel's queue (its band's). */
+  queue?: LaneQueueKey | null;
+  /** The builds' category (both columns'). */
+  build?: GlobalCategory | null;
   /** The one-screen workspace's section (intel-sections.tsx: "abilities", "builds", "matchup"), null for the page's first. */
   section?: string | null;
 }
@@ -48,11 +52,9 @@ const LANE_PARAM: Record<Role, string> = { TOP: "TOP", JUNGLE: "JUNGLE", MID: "M
 
 /**
  * Champion Intel's address for one champion, or two side by side: champion, haste and role for
- * the first, champion2, haste2 and role2 for the second, then the page's lane, queue and source. A
- * second champion with no first is written as the first; a haste of 0, a role not chosen, Ranked
- * Solo/Duo and the team's matches are left out; the lane only with two champions. The Master+
- * builds are Ranked Solo/Duo by definition, but the page's queue is still Matchup Intel's band's, so
- * it is written beside `source=master` too (a reload and Swap keep the band on it).
+ * the first, champion2, haste2 and role2 for the second, then the page's lane, queue and builds
+ * category. A second champion with no first is written as the first; a haste of 0, a role not
+ * chosen, Ranked Solo/Duo and Summoner's Rift are left out; the lane only with two champions.
  */
 export function intelHref(first: AddressChampion | null, second?: AddressChampion | null, page: AddressPage = {}): string {
   const q = new URLSearchParams();
@@ -68,9 +70,9 @@ export function intelHref(first: AddressChampion | null, second?: AddressChampio
     if (page.lane) q.set("lane", LANE_PARAM[page.lane]);
   }
   if (a?.id) {
-    // The queue is the page's (the builds' and Matchup Intel's band's): kept beside the Master+ source, which reads Ranked Solo/Duo of its own while the band still reads it.
-    if (page.queue && page.queue !== DEFAULT_BUILD_QUEUE) q.set("queue", page.queue);
-    if (page.source === "master") q.set("source", "master");
+    // Matchup Intel's queue (its band's) and the builds' category: two parameters, never one.
+    if (page.queue && page.queue !== DEFAULT_LANE_QUEUE) q.set("queue", page.queue);
+    if (page.build && page.build !== DEFAULT_GLOBAL_CATEGORY) q.set("build", page.build);
     // The desktop workspace's section (none for the first): a link and a reload open on it; the flow stacks every section and ignores it.
     if (page.section) q.set("section", page.section);
   }
@@ -78,7 +80,7 @@ export function intelHref(first: AddressChampion | null, second?: AddressChampio
   return query ? `${LOOKUP_PATH}?${query}` : LOOKUP_PATH;
 }
 
-/** Two champions exchanged: the second becomes the first, each with its own haste (Compare's Swap); the lane, the queue and the source stay, so the matchup is seen from the other side. */
+/** Two champions exchanged: the second becomes the first, each with its own haste (Compare's Swap); the lane, the queue and the builds' category stay, so the matchup is seen from the other side. */
 export function swappedHref(first: AddressChampion, second: AddressChampion, page: AddressPage = {}): string {
   return intelHref(second, first, page);
 }
@@ -86,10 +88,10 @@ export function swappedHref(first: AddressChampion, second: AddressChampion, pag
 /**
  * Two champions less one (Compare's ✕ on either column): removing the second leaves the first;
  * removing the first makes the second the first, its haste with it. The lane goes with Compare (and
- * its Matchup section); the queue, the source and another section stay.
+ * its Matchup section); the queue, the builds' category and another section stay.
  */
 export function withoutHref(first: AddressChampion, second: AddressChampion, removed: 0 | 1, page: AddressPage = {}): string {
-  return intelHref(removed === 0 ? second : first, null, { queue: page.queue, source: page.source, section: page.section === "matchup" ? null : page.section });
+  return intelHref(removed === 0 ? second : first, null, { queue: page.queue, build: page.build, section: page.section === "matchup" ? null : page.section });
 }
 
 /** One value of a parameter: the first of a repeated one, trimmed; "" for none. */
@@ -109,15 +111,15 @@ export function roleFromAddress(v: string | string[] | undefined): Role | null {
   return isRole(s) ? s : null;
 }
 
-/** The page's queue as the address gives it ("flex", in any case), or Ranked Solo/Duo for none or anything else: one parameter for the builds and Matchup Intel's band. */
-export function queueFromAddress(v: string | string[] | undefined): BuildQueueKey {
+/** Matchup Intel's queue as the address gives it ("flex", in any case), or Ranked Solo/Duo for none or anything else: its band's alone. */
+export function queueFromAddress(v: string | string[] | undefined): LaneQueueKey {
   const s = one(v).toLowerCase();
-  return (BUILD_QUEUE_KEYS as readonly string[]).includes(s) ? (s as BuildQueueKey) : DEFAULT_BUILD_QUEUE;
+  return (LANE_QUEUE_KEYS as readonly string[]).includes(s) ? (s as LaneQueueKey) : DEFAULT_LANE_QUEUE;
 }
 
-/** The builds' source as the address gives it: "master" (the page shows it only where the server offers it), else the team's matches. */
-export function sourceFromAddress(v: string | string[] | undefined): BuildSource {
-  return one(v).toLowerCase() === "master" ? "master" : "team";
+/** The builds' category as the address gives it ("arena", "mayhem", in any case), or Summoner's Rift for none or anything else. */
+export function buildFromAddress(v: string | string[] | undefined): GlobalCategory {
+  return globalCategoryFromParam(one(v).toLowerCase());
 }
 
 /** Matchup Intel's lane as the address gives it ("MID", "BOTTOM", "bot", "adc", any case), or null for none or anything else. */

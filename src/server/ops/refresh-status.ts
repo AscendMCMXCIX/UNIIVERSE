@@ -31,7 +31,6 @@ export type JobKey =
   | "rank-schedule-status"
   | "verify-account"
   | "lane-opponent-recompute"
-  | "builds-audit"
   | "tick";
 
 export interface JobOutcome {
@@ -168,10 +167,11 @@ export function failuresInARow(s: { status: string; consecutiveFailures: number;
 /**
  * Jobs of removed features (Draft; Meta & Trends; Clash Scout's accuracy check; the Master+ builds'
  * sampling, superseded on 30 Nov 2026 by the global builds' collector on GitHub's runner,
- * docs/GLOBAL_BUILDS.md). Their old status rows stay in the database until a cleanup deletes them,
- * and are left out of every status view and warning.
+ * docs/GLOBAL_BUILDS.md; the team builds' check, builds-audit, retired the same day with the team
+ * builds it checked). Their old status rows stay in the database until a cleanup deletes them, and
+ * are left out of every status view and warning.
  */
-export const RETIRED_JOB_KEYS: ReadonlySet<string> = new Set(["engine-probe", "data-sufficiency", "ranked-discover", "ranked-ingest", "aggregate", "pro-sync", "trends", "lab-benchmark", "high-elo-sample"]);
+export const RETIRED_JOB_KEYS: ReadonlySet<string> = new Set(["engine-probe", "data-sufficiency", "ranked-discover", "ranked-ingest", "aggregate", "pro-sync", "trends", "lab-benchmark", "high-elo-sample", "builds-audit"]);
 
 /**
  * What every status view reads of a job's status. Not `details` (the last run's whole summary,
