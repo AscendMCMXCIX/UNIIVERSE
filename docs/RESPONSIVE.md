@@ -1662,10 +1662,13 @@ again on that page, cut its pages again and came back to the first page, so Next
 with the card the window's height, that page's last rows were clipped out of view instead. Held by
 `e2e/players-directory.spec.ts` ("rows of several heights"): four taller members last A to Z and members
 of two lines until the second page is full, then every page walked forward and back at 1440 × 900, each
-fitting, cutting no row and keeping its pages when measured again; the members of two lines are named to sort
-first, so a taller row an earlier spec left on the first page is pushed off it. And ("classic scrollbars"), with
-scrollbars that take room, at a width that leaves the roster 4px over 84rem, three pages of players: the pages are
-those without them, start at a line's first row, and each fits without a hole. A search, the role or the lineup
+fitting, cutting no row and keeping its pages when measured again. Its setup asks only for a full second page: on
+a fresh server the first page is then all rows of two lines (CI's shape), and a taller row an earlier spec of the
+shard left on the first page (sorting before the fillers) does not hold it up (an annotation records which). And
+("classic scrollbars"), with scrollbars that take room, at a width that leaves the roster 4px over 84rem, three pages
+of players: the pages are those without them, start at a line's first row, and each fits without a hole (a
+tagline's line clamp aside: three across, a tagline under a long wide name beside a Riot note and three links is cut
+to one line, the row's own pre-existing layout, tracked). A search, the role or the lineup
 filter goes back to the first page; the Peek's ‹ › open the next player and the roster turns to their
 page. The first paint hides rows past `{ gate: 10, mid: 14, tall: 18 }` in the workspace (the measuring
 render draws them all). The demo's nine players are one page at every size; the test cookie pages them

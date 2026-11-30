@@ -562,7 +562,7 @@ test("Players with classic scrollbars: a roster a few px over 84rem is measured 
     expect(first.starts!.filter((s) => s % columns !== 0), `${at()}: every page starts at a line's first row`).toEqual([]);
     // Each page fits (fits()'s rules), but for a tagline's line clamp: three across, a tagline under a long name in wide capitals
     // beside a Riot note and three links has the name's column alone and is cut to one line (its whole text in its title), the
-    // roster row's own layout, the same on main and outside this test's subject (STATUS.md, tracked).
+    // roster row's own layout, the same on main and outside this test's subject (a pre-existing finding, tracked with PR #359).
     const read = async () => {
       const r = (await region(page, "players"))!;
       const where = `${at()}, classic scrollbars, page ${r.page} of ${r.pages}`;
