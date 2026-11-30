@@ -282,7 +282,9 @@ test("the first card's art loads first, and on phones the other cards' art waits
   // call reached a streamed page only as a hint in its data, which React adds to the head once the app's
   // code has loaded, so the page as the server sent it is what is read here.
   const sent = await (await page.request.get("/team")).text();
-  expect(sent.slice(0, sent.indexOf("</head>"))).toContain('<link rel="preconnect" href="https://ddragon.leagueoflegends.com"/>');
+  const headEnd = sent.indexOf("</head>");
+  expect(headEnd, "the page as sent has a head").toBeGreaterThan(0);
+  expect(sent.slice(0, headEnd)).toContain('<link rel="preconnect" href="https://ddragon.leagueoflegends.com"/>');
   const track = page.getByTestId("lineup-overview");
   await expect(track).toHaveAttribute("data-ready", "true");
   const cells = page.getByTestId("lineup-cell");

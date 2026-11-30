@@ -78,7 +78,7 @@ describe("the proxy's matcher", () => {
     }
   });
   it("still runs on every page, API route and anything else, near-misses of the skipped names included", () => {
-    for (const path of ["/team", "/login", "/public", "/admin", "/api/freshness", "/api/jobs/tick", "/api/avatars/x", "/resources/matchups", "/riot.txt/x", "/riot.txtx", "/sw.jsx", "/icon.pngx", "/manifest.webmanifest/x", "/iconsx", "/brand/logo"]) {
+    for (const path of ["/team", "/login", "/public", "/admin", "/api/freshness", "/api/jobs/tick", "/api/avatars/x", "/resources/matchups", "/riot.txt/x", "/riot.txtx", "/sw.jsx", "/icon.pngx", "/manifest.webmanifest/x", "/iconsx", "/brand/logo", "/favicon.ico/x", "/favicon.icox", "/icons/%2e%2e/team", "/icons/../team", "/icons/x/../../admin", "/icons/", "/icons/a.png/x"]) {
       expect(matches(path), path).toBe(true);
     }
   });

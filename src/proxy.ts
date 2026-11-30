@@ -61,5 +61,7 @@ export async function proxy(request: NextRequest) {
   "/riot.txt/x" included, still passes through it (src/proxy.test.ts, "the proxy's matcher").
 */
 export const config = {
-  matcher: ["/((?!_next/static|_next/image|favicon\\.ico|sw\\.js$|offline\\.html$|manifest\\.webmanifest$|riot\\.txt$|icons/|icon\\.png$|apple-icon\\.png$).+)"],
+  // Each skipped name is anchored, and /icons/ only to a file name ending in .png: a path shaped like a traversal or an encoded
+  // dot segment (/icons/%2e%2e/team, /favicon.ico/x) is never skipped, whatever normalises it later (the review of 30 Nov 2026).
+  matcher: ["/((?!_next/static|_next/image|favicon\\.ico$|sw\\.js$|offline\\.html$|manifest\\.webmanifest$|riot\\.txt$|icons/(?:[\\w-]+/)*[\\w-]+\\.png$|icon\\.png$|apple-icon\\.png$).+)"],
 };
