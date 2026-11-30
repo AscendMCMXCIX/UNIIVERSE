@@ -20,6 +20,7 @@ export const DESKTOP_ONLY_SPECS: readonly string[] = [
   "admin-safety.spec.ts",
   "admin.spec.ts",
   "all-champions-workspace.spec.ts",
+  "audit-workspace.spec.ts",
   "auto-update.spec.ts",
   "bookmarks.spec.ts",
   "card-layout.spec.ts",

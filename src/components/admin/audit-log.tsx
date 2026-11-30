@@ -70,11 +70,10 @@ const MORE_OLDER = "more older";
   Audit Logs) the filters, then one card holding the page of entries that fit the window (paged by
   their own heights: a sentence or its details may wrap), the range and the pager at its foot. The
   pages run over the entries loaded; while older ones remain, the range says so ("13–24 of 50 · more
-  older") and Next stays enabled on the last page. The next 50 are asked for as the reader turns to the
-  page before the last (Next, PageDown, End), so the last is whole when reached; Next (or PageDown) on
-  the last page loads them, or waits for those on their way, then shows the page holding the first of
-  them. Elsewhere (phones, tablets, short windows) the page is as before: every entry loaded, one under
-  the other, and Load older under them.
+  older") and Next stays enabled on the last page, where it loads the next 50 and shows the page holding
+  the first of them (the same page where the last had room: its rows stay first, the new ones after
+  them; nothing is repeated or skipped). Elsewhere (phones, tablets, short windows) the page is as
+  before: every entry loaded, one under the other, and Load older under them.
 */
 export function AuditLog({ entries: first, more: firstMore, filters, people, cap = null }: { entries: AuditEntry[]; more: boolean; filters: AuditFilterValues; people: Array<{ id: string; name: string }>; /** A browser test's cap on the entries a page (rowsPerPageCap). */ cap?: number | null }) {
   const router = useRouter();
@@ -123,7 +122,7 @@ export function AuditLog({ entries: first, more: firstMore, filters, people, cap
     return run;
   };
 
-  // The first of the entries loaded by Next or PageDown on the last page: its page is shown (usePagedRows' `selected`), then let go.
+  // The first of the entries Next loaded on the last page: its page is shown (usePagedRows' `selected`), then let go.
   const [want, setWant] = React.useState<string | null>(null);
   // That page's range, read out as a turn the reader makes is (the Pager's live words).
   const [said, setSaid] = React.useState<Said>(NOTHING_SAID);
@@ -153,7 +152,6 @@ export function AuditLog({ entries: first, more: firstMore, filters, people, cap
     cap,
     selected: want,
   });
-  const lastPage = list.paged && list.page >= list.pages;
   const wantAt = want === null ? -1 : entries.findIndex((e) => entryKey(e) === want);
   // Its page shown, once the pages are cut again for the entries loaded (a cumulative list measures new rows first): let go, so
   // later loads and resizes keep the page as usual, and its range is read out (decided during render, as the list's page is).
@@ -161,29 +159,23 @@ export function AuditLog({ entries: first, more: firstMore, filters, people, cap
     setWant(null);
     if (list.paged && list.range) setSaid({ text: rangeWords(ENTRY_WORDS, list.range.from, list.range.to, entries.length), page: list.page });
   }
-  const live = list.live || keepSaid(said, list.page).text;
+  // The page Next filled or turned to by loading is read out before an earlier turn's words for the same page (a turn clears it).
+  const live = keepSaid(said, list.page).text || list.live;
 
-  // Next (or PageDown, `focus`: the first of them focused) on the last page while older entries remain: they load (or the load
-  // already on its way is waited for), then the page holding the first of them is shown.
-  const onward = async (focus: boolean) => {
-    const loaded = await loadOlder();
-    const firstLoaded = loaded?.[0];
-    if (!firstLoaded) return;
-    setWant(entryKey(firstLoaded));
-    if (focus) list.focusKey(entryKey(firstLoaded));
-  };
-  // Ahead of the reader: the next 50 asked for as they turn to the page before the last (or the last), so the last page they reach is whole.
-  const ahead = (p: number) => {
-    if (more && p >= list.pages - 1) void loadOlder();
+  // Next on the last page while older entries remain: the next 50 load (a second press waits for the same request), then the page
+  // holding the first of them is shown. Where the last page had room left, that is the same page, the rows it showed still first.
+  const onward = async () => {
+    const firstLoaded = (await loadOlder())?.[0];
+    if (firstLoaded) setWant(entryKey(firstLoaded));
   };
 
   const pager = {
     ...list.pagerProps,
     more: list.paged && more,
     onPage: (p: number) => {
-      if (p > list.pages && more) return void onward(false);
+      if (p > list.pages && more) return void onward();
+      setSaid(NOTHING_SAID);
       list.turn(p);
-      ahead(p);
     },
     range: more ? (
       <>
@@ -194,17 +186,6 @@ export function AuditLog({ entries: first, more: firstMore, filters, people, cap
     ),
     widest: `${list.pagerProps.widest}${more ? ` · ${MORE_OLDER}` : ""}`,
     live: live && more ? `${live}, ${MORE_OLDER}` : live,
-  };
-  const onListKeyDown = (e: React.KeyboardEvent) => {
-    const plain = !e.altKey && !e.ctrlKey && !e.metaKey;
-    // PageDown on the last page while older entries remain: they load, and the focus goes to the first of them.
-    if (e.key === "PageDown" && plain && lastPage && more) {
-      e.preventDefault();
-      void onward(true);
-      return;
-    }
-    list.onListKeyDown(e);
-    if (plain && list.paged && (e.key === "PageDown" || e.key === "End")) ahead(e.key === "End" ? list.pages : list.page + 1);
   };
 
   const summary = [filters.category ? AUDIT_CATEGORIES[filters.category as keyof typeof AUDIT_CATEGORIES]?.label : "Everything", filters.person ? people.find((p) => p.id === filters.person)?.name : null, filters.from || filters.to ? "chosen dates" : null].filter(Boolean).join(" · ");
@@ -256,7 +237,8 @@ export function AuditLog({ entries: first, more: firstMore, filters, people, cap
       <WorkspaceCard ref={cardRef} {...list.regionProps} as="section" className="hidden" testId={paged ? "admin-activity" : undefined}>
         {paged ? (
           entries.length ? (
-            <ul ref={listRef} {...list.listProps} onKeyDown={onListKeyDown} className="divide-y divide-border" data-testid="audit-list">
+            // Its rows hold nothing to focus (sentences, no controls): the pager is the keyboard's way through the pages. Busy while older entries load.
+            <ul ref={listRef} {...list.listProps} aria-busy={busy || undefined} className="divide-y divide-border" data-testid="audit-list">
               {list.shown.map((e) => (
                 <AuditRow key={e.id} entry={e} rowProps={list.rowProps(e)} className="px-3 sm:px-4" />
               ))}
