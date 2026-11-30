@@ -451,6 +451,17 @@ click, so nothing moves under the finger first). A sheet:
   back), and a touch that would move nothing inside it never moves the page behind (no rubber band,
   no toolbar sliding).
 
+### The installed app left open across a deploy (30 Nov 2026)
+
+An installed app is often left open for days, so it is the page most likely to be from an earlier
+build when a new version is deployed. The first time one of its Server Actions is no longer known
+(opening a game, a save), the page reloads itself once and comes back as the new version: an open
+game is in the address, so it opens again and loads (`src/components/new-version.tsx`;
+ARCHITECTURE.md, "Pages open across a deploy"). Where a field still holds something typed, browsers
+ask before leaving the page; Safari on iPhone and iPad never asks, so there the reload goes ahead
+and the typing is lost, as a manual reload would lose it. `e2e/new-version.spec.ts` runs the game
+case on the phone project.
+
 ### The phone header budget (S2b, 20 Nov 2026)
 
 Every phone page spends its first screen on content, not on saying where you are twice:
