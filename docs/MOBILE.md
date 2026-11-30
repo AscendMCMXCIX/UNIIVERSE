@@ -593,7 +593,10 @@ allowed), and touch targets under 44px on the first screen.
   ceilings of the pages it changes to its acceptance figures, never raises one. The one exception is
   a control a later stage added on purpose, measured in its release plus 2%, with its reason on the
   entry (`why`): in Release 6, Matchup Intel's lane selector (S7a) and Settings' "Sign out of other
-  devices" (S9b), built beside S2b, so measured only once the lanes met.
+  devices" (S9b), built beside S2b, so measured only once the lanes met; on 30 Nov 2026 (#360),
+  Champion Intel's global builds on Matchup Intel's Compare (`matchup`, 3.03 → 3.88 screens at i15
+  and 12.11 → 13.84 at se1 150%): the game mode and parts-shown choices, three 44px targets each
+  stacked in a phone's column, over the demo's global builds where the team's own had one line.
 
 The setups are the mobile audit's (Chromium with touch and an iPhone's safe areas through CDP; the
 text size is the browser's own, `Page.setFontSizes`, so the breakpoints move as with a real setting).
