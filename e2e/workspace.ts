@@ -1,4 +1,5 @@
 import { chromium } from "@playwright/test";
+import { FILL_REASONS, HOLE_REM, readHoles } from "../scripts/one-screen-facts.mjs";
 import { slotPages, startsSizes } from "../src/components/ui/row-budget";
 import { expect, type Page } from "./test";
 import { widenText } from "./wide-text";
@@ -8,15 +9,20 @@ import { widenText } from "./wide-text";
   (e2e/one-screen.spec.ts; docs/RESPONSIVE.md, "One-screen desktop pages"). Lifted from All Champions'
   own spec (e2e/all-champions-workspace.spec.ts, which keeps its own copies until it moves onto these)
   and read through the data contract (ui/workspace.tsx): data-workspace on a workspace section,
-  data-ws-card on a card that reaches the frame's foot, data-ws-foot on its footer, data-ws-row on a
+  data-ws-card on a card in the workspace, data-ws-foot on its footer (data-ws-pinned where it is
+  pinned to its card's foot, in an equal-height layout), data-ws-row on a
   measured row, data-ws-region with data-per, data-page, data-pages and data-total on a paged list
   (and data-divider on a paged grid whose pages draw a divider slot: usePagedGrid's `divider`; and
   data-starts on a cumulative list, whose pages are cut by their lines' own heights: where each starts).
 
   The promise held (fits): the page is the window (scrollHeight ≤ innerHeight, nothing wider than it);
   every card ends above #content's bottom padding, and everything a card draws lies inside it (a long
-  cell or label would overlap the pane beside it: All Champions' own rule); a paged list's last row
-  ends at least MARGIN px above its footer; nothing in #content scrolls on its own; nothing a reader
+  cell or label would overlap the pane beside it: All Champions' own rule); a paged card ends at least
+  MARGIN px above its limit (the window's foot less #content's padding, the docked Peek's frame, a
+  workspace window's foot at its tallest), or, with its footer pinned to its foot (an equal-height
+  layout), its last row ends at least MARGIN px above that footer; no card, panel or workspace window
+  holds an empty band over 3rem (fit, don't fill: the owner's request of 30 Nov 2026; readHoles in
+  scripts/one-screen-facts.mjs, with its data-ws-fill reasons); nothing in #content scrolls on its own; nothing a reader
   needs (text, a control, a picture) is clipped by an overflow, whether it lies past its clipping
   ancestor or is a text's own lines cut by a fixed height or a line clamp (read-out-only text and an
   aria-hidden decoration aside); no truncation in #content cuts its text; nothing a reader needs is
@@ -46,7 +52,10 @@ export const OWNER_CONFIGS: ReadonlyArray<{ size: Size; side: Side }> = SIDES.fl
 export const FLOOR: Size = [1366, 657];
 /** Sizes at the workspace's edges: the short form's bound (46rem), the floor, the narrow section. */
 export const EDGE_SIZES = { short: [1366, 736] as Size, floor: FLOOR, narrow: [1280, 800] as Size };
-/** The least room between a list's last row and its footer (docs/STANDARDS.md, "A layout held to a measure keeps a margin"). */
+/**
+ * The least room a paged card keeps above its limit, or, with its footer pinned to its foot, its last row above that footer
+ * (docs/STANDARDS.md, "A layout held to a measure keeps a margin"): the guard band (1rem) keeps it.
+ */
 export const MARGIN = 12;
 
 /** The suite's server (playwright.config.ts). */
@@ -157,7 +166,10 @@ export interface WorkspaceMeasure {
   /** innerHeight less #content's bottom padding: where a card must end. */
   limit: number;
   bottoms: number[];
+  /** Each paged card's room to spare (null where it has no footer or no row): above its limit, or, its footer pinned, its last row above that footer. */
   margins: Array<number | null>;
+  /** The cards, panels and workspace windows holding an empty band over 3rem (readHoles), and unknown data-ws-fill reasons. */
+  holes: string[];
   scrollers: string[];
   clipped: string[];
   cut: string[];
@@ -175,7 +187,12 @@ export interface WorkspaceMeasure {
  * holding everything it draws; `rows`: the rows whose bottom is held MARGIN above their card's footer;
  * `truncates`: the truncations that must show their text whole (every one in #content by default).
  */
-export const measureWorkspace = (page: Page, o: { cards?: string; rows?: string; truncates?: string } = {}): Promise<WorkspaceMeasure> =>
+export const measureWorkspace = async (page: Page, o: { cards?: string; rows?: string; truncates?: string } = {}): Promise<WorkspaceMeasure> => ({
+  ...(await measureLayout(page, o)),
+  holes: await page.evaluate(readHoles, { holeRem: HOLE_REM, reasons: Object.keys(FILL_REASONS), margin: MARGIN }),
+});
+
+const measureLayout = (page: Page, o: { cards?: string; rows?: string; truncates?: string } = {}): Promise<WorkspaceMeasure> =>
   page.evaluate(({ cards: cardSel, rows: rowSel, truncates }) => {
     const root = document.documentElement;
     const content = document.getElementById("content")!;
@@ -197,11 +214,30 @@ export const measureWorkspace = (page: Page, o: { cards?: string; rows?: string;
     const cards = [...document.querySelectorAll<HTMLElement>(cardSel)].filter(shown);
     // A card in a window, or in a fixed frame of its own (the docked Peek's fitted body, [data-ws-frame]), ends at that frame's foot.
     const inWindow = (card: Element) => !!card.closest("dialog, [data-ws-frame]");
+    const rootPx = parseFloat(getComputedStyle(root).fontSize) || 16;
+    // Where a card may end: the window's foot less #content's padding; the docked Peek's frame's content box; a workspace window's
+    // foot at its tallest (the screen less 1rem above and below: it is as tall as its content); another window's own foot.
+    const limitOf = (card: Element) => {
+      const dialog = card.closest<HTMLElement>("dialog[open]");
+      if (dialog) {
+        const r = dialog.getBoundingClientRect();
+        const bb = parseFloat(getComputedStyle(dialog).borderBottomWidth) || 0;
+        return dialog.dataset.size === "workspace" ? r.top + (innerHeight - 2 * rootPx) - bb - Math.max(0, r.bottom - bb - card.getBoundingClientRect().bottom) : r.bottom - bb;
+      }
+      const frame = card.closest("[data-ws-frame]");
+      if (frame) {
+        const s = getComputedStyle(frame);
+        return frame.getBoundingClientRect().bottom - parseFloat(s.borderBottomWidth) - parseFloat(s.paddingBottom);
+      }
+      return innerHeight - pad;
+    };
     const margins = cards.map((card) => {
       const foot = [...card.querySelectorAll("[data-ws-foot]")].find(shown);
       const rows = [...card.querySelectorAll(rowSel)].filter(shown);
       if (!foot || !rows.length) return null;
-      return Math.round(foot.getBoundingClientRect().top - Math.max(...rows.map((r) => r.getBoundingClientRect().bottom)));
+      // Pinned to the card's foot (an equal-height layout): the rows above that footer. Else the card's own foot above its limit.
+      if (foot.hasAttribute("data-ws-pinned")) return Math.round(foot.getBoundingClientRect().top - Math.max(...rows.map((r) => r.getBoundingClientRect().bottom)));
+      return Math.round(limitOf(card) - card.getBoundingClientRect().bottom);
     });
     const all = [...content.querySelectorAll<HTMLElement>("*")];
     const scrollers = all.filter((el) => {
@@ -319,6 +355,7 @@ export const measureWorkspace = (page: Page, o: { cards?: string; rows?: string;
       limit: innerHeight - pad,
       bottoms: cards.filter((c) => !inWindow(c)).map((c) => c.getBoundingClientRect().bottom),
       margins,
+      holes: [],
       scrollers: scrollers.map(name),
       clipped: clipped.map((el) => `${name(el)} ${el.scrollWidth}/${el.clientWidth} ${el.scrollHeight}/${el.clientHeight}`),
       cut: cut.map(name),
@@ -349,7 +386,8 @@ export async function fits(page: Page, at: string, o: FitsOptions = {}) {
   expect(m.height, `${at}: the page is the window (no document scroll)`).toBeLessThanOrEqual(m.window);
   expect(m.width, `${at}: nothing wider than the window`).toBeLessThanOrEqual(m.windowWidth);
   for (const b of m.bottoms) expect(b, `${at}: a card ends above #content's bottom padding`).toBeLessThanOrEqual(m.limit + 0.5);
-  for (const g of m.margins) if (g !== null) expect(g, `${at}: a list ends at least ${MARGIN}px above its footer`).toBeGreaterThanOrEqual(MARGIN);
+  for (const g of m.margins) if (g !== null) expect(g, `${at}: a paged card ends at least ${MARGIN}px above its limit (or its rows above a footer pinned to its foot)`).toBeGreaterThanOrEqual(MARGIN);
+  expect(m.holes, `${at}: no card, panel or window holds an empty band over ${HOLE_REM}rem (fit, don't fill)`).toEqual([]);
   expect(m.scrollers, `${at}: nothing in #content scrolls`).toEqual([]);
   expect(m.clipped, `${at}: nothing is clipped by an overflow`).toEqual([]);
   expect(m.cut, `${at}: every truncated text whole`).toEqual([]);
@@ -373,17 +411,19 @@ export async function fits(page: Page, at: string, o: FitsOptions = {}) {
 
 /**
  * A workspace window's promise (DetailModal size="workspace"): fits() for the page and the window's
- * body, and the window inside the screen, as tall as it less 1rem above and below, its body ending at
- * its foot.
+ * body (no hole in it: its height follows its content), and the window inside the screen, at most as
+ * tall as it less 1rem above and below, centred (as much room above as below), its body ending at its
+ * foot.
  */
 export async function fitsWindow(page: Page, at: string, o: FitsOptions = {}) {
   await fits(page, at, o);
   const w = (await measureWorkspace(page, o)).windowBox;
   expect(w, `${at}: the workspace window is open`).not.toBeNull();
   const win = await page.evaluate(() => innerHeight);
-  expect(w!.top, `${at}: the window inside the screen`).toBeGreaterThanOrEqual(0);
-  expect(w!.bottom, `${at}: the window inside the screen`).toBeLessThanOrEqual(win);
-  expect(Math.abs(w!.height - (win - 2 * w!.rootPx)), `${at}: the window as tall as the screen less 1rem above and below`).toBeLessThanOrEqual(1);
+  expect(w!.top, `${at}: the window inside the screen, 1rem from its top at least`).toBeGreaterThanOrEqual(w!.rootPx - 1);
+  expect(w!.bottom, `${at}: the window inside the screen, 1rem from its foot at least`).toBeLessThanOrEqual(win - w!.rootPx + 1);
+  expect(w!.height, `${at}: the window at most the screen less 1rem above and below`).toBeLessThanOrEqual(win - 2 * w!.rootPx + 1);
+  expect(Math.abs(w!.top - (win - w!.bottom)), `${at}: the window centred`).toBeLessThanOrEqual(1.5);
   expect(w!.body, `${at}: its body ends at its foot`).toBeLessThanOrEqual(w!.bottom + 0.5);
 }
 
@@ -446,10 +486,16 @@ export function expectEveryRecord(walk: { pages: string[][]; meta: RegionPage[] 
   for (const [i, p] of walk.pages.entries()) expect(p, `${at}: page ${i + 1} holds ${sizes[i]} rows`).toHaveLength(sizes[i]!);
 }
 
-/** Each card's page but the last is full: the room under its last row is less than a row and the guard (1rem). */
+/**
+ * Each in-page card's page but the last is full: the room between its foot and its limit (the window's foot less #content's
+ * padding; with its footer pinned to its foot, between its last row and that footer) is less than a row, the guard (1rem) and
+ * the margin under it: another row would not have fitted.
+ */
 export async function pageFull(page: Page, at: string, rows = "[data-ws-row]") {
   const room = await page.evaluate((sel) => {
-    return [...document.querySelectorAll("[data-ws-card]")].flatMap((card) => {
+    const pad = parseFloat(getComputedStyle(document.getElementById("content")!).paddingBottom) || 0;
+    return [...document.querySelectorAll("#content [data-ws-card]")].flatMap((card) => {
+      if (card.closest("dialog, [data-ws-frame]")) return [];
       const foot = [...card.querySelectorAll("[data-ws-foot]")].find((f) => f.getBoundingClientRect().height > 0);
       const drawn = [...card.querySelectorAll(sel)].filter((r) => r.getBoundingClientRect().height > 0);
       const region = card.closest("[data-ws-region]") ?? card.querySelector("[data-ws-region]") ?? card;
@@ -458,7 +504,8 @@ export async function pageFull(page: Page, at: string, rows = "[data-ws-row]") {
       const last = Math.max(...drawn.map((d) => d.getBoundingClientRect().bottom));
       const row = Math.max(...drawn.map((d) => d.getBoundingClientRect().height));
       const guard = parseFloat(getComputedStyle(document.documentElement).fontSize);
-      return [{ spare: foot.getBoundingClientRect().top - last, limit: row + guard + 1 }];
+      const spare = foot.hasAttribute("data-ws-pinned") ? foot.getBoundingClientRect().top - last : innerHeight - pad - card.getBoundingClientRect().bottom;
+      return [{ spare, limit: row + guard + 12 + 1 }];
     });
   }, rows);
   for (const r of room) expect(r.spare, `${at}: a page holds every row that fits`).toBeLessThan(r.limit);

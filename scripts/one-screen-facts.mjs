@@ -284,7 +284,7 @@ export function readHoles(input = {}) {
       const last = Math.max(...rows.map((r) => r.bottom));
       add(last, last + Math.max(...rows.map((r) => r.height)) + root + margin);
     }
-    const held = el.hasAttribute("data-ws-held") && box.height <= Number(el.getAttribute("data-ws-held")) + 1;
+    const held = el.hasAttribute("data-ws-held") && box.height <= Number(el.getAttribute("data-ws-held")) + 1.5;
     marks.sort((a, b) => a[0] - b[0]);
     const holes = [];
     let at = top;

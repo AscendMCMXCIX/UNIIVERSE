@@ -1,3 +1,4 @@
+import { FILL_REASONS } from "../scripts/one-screen-facts.mjs";
 import { expect, test, type Page } from "./test";
 import { expectEveryRecord, fits, measureWorkspace, pageSizes, regionSizes, type RegionPage } from "./workspace";
 
@@ -156,5 +157,87 @@ test.describe("a cumulative list's uneven pages (usePagedRows' mode \"cumulative
     await expect(fits(page, "a page short of its rows")).rejects.toThrow(/draws its own rows/);
     await draw(page, region({ starts: "0,7,7" }));
     await expect(fits(page, "pages out of order")).rejects.toThrow(/pages in order/);
+  });
+});
+
+test.describe("fit, don't fill: no card, panel or workspace window holds an empty band (readHoles, the owner's request of 30 Nov 2026)", () => {
+  const rows = (n: number) => Array.from({ length: n }, (_, i) => `<li data-ws-row style="height:40px;border-bottom:1px solid #333">Row ${i + 1}</li>`).join("");
+  const foot = (extra = "") => `<div data-ws-foot style="height:44px;border-top:1px solid #333;display:flex;align-items:center;${extra}">1–3 of 3</div>`;
+  /** A column the window's height (the workspace's frame), holding `card`. */
+  const frame = (card: string) => `<div style="display:flex;flex-direction:column;height:700px">${card}</div>`;
+
+  test.beforeEach(async ({ page }) => {
+    await page.setViewportSize({ width: 1366, height: 768 });
+  });
+
+  test("a card stretched to the frame (flex-1) with three rows is reported, as a trailing band; the same card as tall as its rows passes", async ({ page }) => {
+    await draw(page, frame(`<div data-ws-card data-testid="pools" class="rounded-card" style="flex:1;border:1px solid #333"><ul style="margin:0;padding:0;list-style:none">${rows(3)}</ul></div>`));
+    let m = await measureWorkspace(page);
+    expect(m.holes).toEqual([expect.stringMatching(/^div\[pools\]\.rounded-card: \d+px trailing$/)]);
+    await expect(fits(page, "a stretched card")).rejects.toThrow(/empty band over 3rem/);
+    await draw(page, frame(`<div data-ws-card data-testid="pools" class="rounded-card" style="border:1px solid #333"><ul style="margin:0;padding:0;list-style:none">${rows(3)}</ul>${foot()}</div>`));
+    m = await measureWorkspace(page);
+    expect(m.holes).toEqual([]);
+    await fits(page, "a card as tall as its rows");
+  });
+
+  test("a footer pinned to the foot of a stretched card (mt-auto) is reported, as a band between the rows and the footer", async ({ page }) => {
+    await draw(page, frame(`<div data-ws-card data-testid="list" style="flex:1;display:flex;flex-direction:column;border:1px solid #333"><ul style="margin:0;padding:0;list-style:none">${rows(3)}</ul>${foot("margin-top:auto")}</div>`));
+    expect((await measureWorkspace(page)).holes).toEqual([expect.stringMatching(/^div\[list\]\.: \d+px between$/)]);
+  });
+
+  test("a tall panel with one line of text at its top (an empty state in a full-height card) is reported; a compact one passes", async ({ page }) => {
+    await draw(page, `<p class="rounded-panel" data-testid="empty" style="height:400px;margin:0;padding:16px;border:1px dashed #333">No builds for this champion yet.</p>`);
+    expect((await measureWorkspace(page)).holes).toEqual([expect.stringMatching(/^p\[empty\]\.rounded-panel: \d+px trailing$/)]);
+    await draw(page, `<p class="rounded-panel" data-testid="empty" style="margin:0;padding:16px;border:1px dashed #333">No builds for this champion yet.</p>`);
+    expect((await measureWorkspace(page)).holes).toEqual([]);
+  });
+
+  test("an element taller than its content on purpose (data-ws-fill with a known reason) is not read; an unknown reason is reported", async ({ page }) => {
+    const card = (fill: string) => `<div style="display:grid;grid-template-columns:1fr 1fr;gap:12px"><div class="rounded-card" data-testid="a" data-ws-fill="${fill}" style="border:1px solid #333"><ul style="margin:0;padding:0;list-style:none">${rows(1)}</ul></div><div class="rounded-card" data-ws-fill="${fill}" style="border:1px solid #333"><ul style="margin:0;padding:0;list-style:none">${rows(8)}</ul></div></div>`;
+    await draw(page, card("equal-row"));
+    expect((await measureWorkspace(page)).holes).toEqual([]);
+    await draw(page, card("looks-nicer"));
+    expect((await measureWorkspace(page)).holes).toEqual([expect.stringMatching(/^div\[a\]\.rounded-card: data-ws-fill="looks-nicer" is not a known reason$/), expect.stringMatching(/data-ws-fill="looks-nicer" is not a known reason$/)]);
+    // The same short card stretched by its grid row with no reason given: reported.
+    await draw(page, card("equal-row").replaceAll(' data-ws-fill="equal-row"', ""));
+    expect((await measureWorkspace(page)).holes).toEqual([expect.stringMatching(/^div\[a\]\.rounded-card: \d+px trailing$/)]);
+  });
+
+  test("a paged list's page before its last may leave a row and the guard under its rows; a page past that, or its last page, may not", async ({ page }) => {
+    // Rows of 40px: a page before its last may leave up to 40 + 16 + 12px under them (whole rows a page).
+    const card = (o: { page: number; gap: number }) => `<div data-ws-card data-testid="list" data-ws-region="list" data-per="3" data-page="${o.page}" data-pages="2" data-total="6" style="border:1px solid #333"><ul style="margin:0;padding:0;list-style:none">${rows(3)}</ul><div style="height:${o.gap}px"></div>${foot()}</div>`;
+    await draw(page, card({ page: 1, gap: 60 }));
+    expect((await measureWorkspace(page)).holes).toEqual([]);
+    await draw(page, card({ page: 1, gap: 120 }));
+    expect((await measureWorkspace(page)).holes).toEqual([expect.stringMatching(/^div\[list\]\.: \d+px between$/)]);
+    await draw(page, card({ page: 2, gap: 60 }));
+    expect((await measureWorkspace(page)).holes).toEqual([expect.stringMatching(/^div\[list\]\.: \d+px between$/)]);
+    // The last page's list held to its tallest page (data-ws-held: usePagedRows' hold) is content: its pager stays put.
+    await draw(page, `<div data-ws-card data-testid="list" data-ws-region="list" data-per="3" data-page="2" data-pages="2" data-total="4" style="border:1px solid #333"><ul data-ws-held="123" style="margin:0;padding:0;list-style:none;min-height:123px">${rows(1)}</ul>${foot()}</div>`);
+    expect((await measureWorkspace(page)).holes).toEqual([]);
+  });
+
+  test("a workspace window as tall as the screen with short content is reported; as tall as its content, or held taller while it is open (data-ws-held), it passes", async ({ page }) => {
+    const open = async (style: string, held = "") => {
+      await draw(page, `<dialog data-size="workspace" data-testid="game" ${held} style="${style};padding:0;border:1px solid #333"><h2 style="margin:0;padding:8px 16px">Victory · a game</h2><div style="padding:12px 20px"><p style="margin:0">The game's view, shorter than the screen.</p></div></dialog>`);
+      await page.evaluate(() => document.querySelector("dialog")!.showModal());
+    };
+    await open("height:calc(100% - 2rem);max-height:none");
+    expect((await measureWorkspace(page)).holes).toEqual([expect.stringMatching(/^dialog\[game\]\.: \d+px trailing$/)]);
+    await open("height:fit-content;max-height:calc(100% - 2rem)");
+    expect((await measureWorkspace(page)).holes).toEqual([]);
+    await open("box-sizing:border-box;height:fit-content;min-height:600px;max-height:calc(100% - 2rem)", 'data-ws-held="600"');
+    expect((await measureWorkspace(page)).holes).toEqual([]);
+  });
+
+  test("a link's hit area over a card (absolutely placed, with the card's radius) and a fixed layer inside a card are not holes", async ({ page }) => {
+    await draw(page, `<article class="rounded-card" data-ws-fill="equal-row" style="position:relative;height:300px;border:1px solid #333"><p style="margin:0">A lineup card</p><button class="rounded-card" style="position:absolute;inset:0;opacity:0" aria-label="Open"></button></article>`);
+    expect((await measureWorkspace(page)).holes).toEqual([]);
+  });
+
+  test("every data-ws-fill reason has its sentence, and the registry is the one fits() reads", () => {
+    for (const [reason, why] of Object.entries(FILL_REASONS)) expect(why.length, reason).toBeGreaterThan(40);
+    expect(Object.keys(FILL_REASONS).sort()).toEqual(["canvas", "centred", "docked-panel", "equal-row", "panes"]);
   });
 });
