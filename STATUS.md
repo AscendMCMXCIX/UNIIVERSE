@@ -41,7 +41,8 @@ No new features or redesigns. Plus the owner's report the same evening: a game o
   - CI's four shards are weighted by measured time (about 40 minutes down to an expected 26–28).
   - The probe reads Postgres's own statistics for the multikill statement.
   - 2027: a visual reset into Iron that keeps Riot's count opens the year, and rollover tests cover the profile's pages.
-  - Admin Audit Logs is a one-screen paged list.
+  - Admin Audit Logs is a one-screen paged list: on a desktop window the entries are paged to the window, and Next on the last page loaded loads the next 50 older entries. Phones, tablets and short windows keep Load older. Pager gained an optional `more` (Next stays enabled while older entries remain), reviewed once as shared paging (CLAUDE.md §8).
+  - The Overview's Recent form lists only the three champions played most in its games, "Most played in these games" (the owner's request of 30 Nov 2026).
   - Team Overview: the Data Dragon preconnect is in the shell's `<head>`, and the proxy skips `/`, the public files and the icons. This also fixes visitors' favicon redirect to /login.
   - The holes fact is a failure on production.
   - Stale lines in CLAUDE.md corrected.
@@ -136,6 +137,7 @@ None of these is worth a design change.
 - **Node.js 22 end of life (30 Apr 2027):** move the workflows and the build to Node 24 before about March 2027.
 - **2028's ranked year:** before about December 2027. System Health raises a notice when a patch has none.
 - **The perf probe's global builds step:** comes with the enabling PR.
+- **The resize regression test** (`e2e/all-champions-workspace.spec.ts`) stops the browser watching `#content`: in Chromium that watcher measures again after every resize, which hid the bug, so a plain resize test could not fail.
 - **If production ever moves to PostgreSQL 19:** set `default_toast_compression = pglz`, or large jsonb grows about 50%.
 
 ## Fit, don't fill, and Champion Intel's global builds (the owner's request of 30 Nov 2026)
@@ -290,7 +292,6 @@ The same day the owner asked for a leaner process: targeted local tests, CI as t
 
 **State: done.** All three batches are live: #354, #355 and #356.
 - **The fit:** every page a member or admin works in is built to fit a desktop window in the gate. `e2e/one-screen.spec.ts` holds each page and state at the owner's eight configurations and at 1366×657, on demo data. The known exceptions are in the tracked lists below:
-  - Admin Audit Logs once it has entries;
   - a fourth Owner-made access level;
   - 4 or more linked accounts on Profile Accounts, an estimate;
   - the windows that may keep one scrolling body at 1366×657 (decision 5).
@@ -367,7 +368,7 @@ The same day the owner asked for a leaner process: targeted local tests, CI as t
     - In the flow it ignores ?section=. Outside the gate every section is stacked, so nothing is hidden.
     - A statically prerendered page would need a Suspense boundary; every page that uses it today is dynamic.
   - **Personal data:** the Check result card in "Erase a former member" was not measured, because it needs Riot.
-  - **Admin Audit Logs** shows 50 entries at a time with "Load older", so it overflows once entries exist. Its platform row checks only the empty, filtered state. It needs paging by the row budget, which goes into a later batch.
+  - **Admin Audit Logs: done in {PR_BATCH}** (paged to the window; its platform rows check it with entries, and paged two a page).
   - **usePagedGrid's cumulative mode** still counts its page on the page drawn. No page uses it, and its docs say it is not for client lists.
   - **admin-people's phone check** for no destructive buttons reads a row's whole text. A "Deactivated" badge, or an account name with "erase" in it, left by an earlier test can fail it, which makes the test fragile.
 - **Tracked (batch 2):**
