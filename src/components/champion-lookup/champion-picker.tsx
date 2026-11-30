@@ -66,10 +66,13 @@ function RecentRow({ choices, selected, onPick }: { choices: readonly ChampionCh
   );
 }
 
-/** What the grid shows while the window opens (its portraits render once the motion is over), in the grid's own columns. */
+/**
+ * What the grid shows while the window opens (its portraits render once the motion is over), in the grid's own columns: a
+ * placeholder, never content (data-ws-loading: the workspace window's grow-only height does not hold it).
+ */
 function GridSkeleton() {
   return (
-    <div className="grid grid-cols-[repeat(auto-fill,minmax(6rem,1fr))] gap-1" aria-hidden>
+    <div className="grid grid-cols-[repeat(auto-fill,minmax(6rem,1fr))] gap-1" aria-hidden data-ws-loading="">
       {Array.from({ length: 18 }, (_, i) => (
         <div key={i} className="h-24 animate-pulse rounded-lg bg-surface-2" />
       ))}

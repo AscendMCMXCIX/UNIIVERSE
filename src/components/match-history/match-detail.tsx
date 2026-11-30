@@ -261,9 +261,10 @@ const NAV_BUTTON = "inline-flex h-[44px] min-w-[44px] shrink-0 items-center just
 /** A step's word: shown where the row has room for both words and the position, else for screen readers only. */
 const NAV_WORD = "@max-[17rem]/mdnav:sr-only";
 
+/** While the game loads: a placeholder, never content (data-ws-loading: the workspace window's grow-only height does not hold it). */
 function DetailSkeleton() {
   return (
-    <div className="space-y-3" role="status">
+    <div className="space-y-3" role="status" data-ws-loading="">
       <span className="sr-only">Loading the match</span>
       <div className="h-20 animate-pulse rounded-lg bg-surface-2" aria-hidden />
       <div className="grid grid-cols-3 gap-2" aria-hidden>

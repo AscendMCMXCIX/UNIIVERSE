@@ -105,7 +105,11 @@ const SIZE: Record<ModalSize, string> = {
  * holds a min-height of the tallest it has been drawn (data-ws-held), so Previous and Next through games of other lengths never
  * make it jump; it lets go when it closes and when the window it opens in is resized (the screen's room changed: it is sized
  * to its content again). The measures inside it read it with that height let go (fit-rows.tsx, readNatural), so the hold never
- * feeds back into what it holds.
+ * feeds back into what it holds. A loading placeholder is not content (an element marked data-ws-loading: the game window's
+ * skeleton, the champion picker's grid while the window opens): its height is never recorded, so a window that opens on a
+ * shorter result (a game that cannot be shown: its message) is as tall as that result, and a step to the next game keeps the
+ * last game's height while the next one loads. data-ws-held is the hold in px, which can be the window's own height: the
+ * hole check reads the window with the hold let go (scripts/one-screen-facts.mjs, readHoles).
  */
 function useGrowOnly(ref: React.RefObject<HTMLDialogElement | null>, active: boolean) {
   React.useLayoutEffect(() => {
@@ -119,6 +123,9 @@ function useGrowOnly(ref: React.RefObject<HTMLDialogElement | null>, active: boo
     };
     const grow = () => {
       if (!dialog.open) return;
+      // A placeholder is not content: read again a frame or two on, until what it stands for is drawn (whose height may be the
+      // placeholder's own, which no resize would then report).
+      if (dialog.querySelector("[data-ws-loading]")) return later();
       const h = dialog.getBoundingClientRect().height;
       if (h <= held + 0.5) return;
       held = h;

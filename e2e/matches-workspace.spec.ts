@@ -473,6 +473,36 @@ test("the game window checks its pages again as the screen's height changes with
   await expectWindowFits(page, "1280x720 to 1440x900, the taller game");
 });
 
+/*
+  A game the window cannot show (not this player's, not collected yet, no longer served by Riot) opens as its message, and the
+  window is as tall as that message: the skeleton the window draws while it loads (taller than the message, and drawn every time
+  for the window's first 120ms) is never held by the window's grow-only height (useGrowOnly: nothing is held while the window
+  shows a loading placeholder, data-ws-loading).
+*/
+test("a game the window cannot show: the window as tall as its message, nothing held over from its skeleton", async ({ page }) => {
+  test.setTimeout(60_000);
+  const id = await demoPlayerId(page);
+  // A kept budget (the list's cookie at 1440 × 900's count), so the list behind writes no page size while the window opens.
+  await openAt(page, `${MH(id)}?match=EUW1_0000000000`, [1440, 900], "expanded", { cookies: { uniiverse_per_games: "5" } });
+  const win = page.locator("dialog[open][data-testid=match-detail][data-size=workspace]");
+  await expect(win.getByTestId("match-detail-message")).toBeVisible();
+  await expect(async () => {
+    const m = await page.evaluate(() => {
+      const d = document.querySelector<HTMLElement>("dialog[open][data-testid=match-detail]")!;
+      const message = d.querySelector<HTMLElement>("[data-testid=match-detail-message]")!;
+      const box = d.getBoundingClientRect();
+      const hold = d.style.minHeight;
+      d.style.minHeight = "";
+      const natural = d.getBoundingClientRect().height;
+      d.style.minHeight = hold;
+      return { under: box.bottom - message.getBoundingClientRect().bottom, height: box.height, natural, held: d.dataset.wsHeld === undefined ? null : Number(d.dataset.wsHeld), rootPx: parseFloat(getComputedStyle(document.documentElement).fontSize) };
+    });
+    expect(m.under, `the window ends under its message (${Math.round(m.under)}px under it)`).toBeLessThanOrEqual(3 * m.rootPx);
+    expect(m.height - m.natural, "the window as tall as its message: nothing held over from the skeleton").toBeLessThanOrEqual(1);
+    if (m.held !== null) expect(m.held, "a hold no taller than the message's window").toBeLessThanOrEqual(m.natural + 1.5);
+  }).toPass({ timeout: 5_000 });
+});
+
 test("a new page size keeps the game open in the window on the list's page, so its Next goes on from it", async ({ page }) => {
   test.setTimeout(90_000);
   const id = await demoPlayerId(page);
