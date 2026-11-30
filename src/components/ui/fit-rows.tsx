@@ -259,8 +259,12 @@ export function rowBudgetEdge(card: HTMLElement): number {
   return cardEdge(card) - (parseFloat(getComputedStyle(card).borderBottomWidth) || 0);
 }
 
-/** A footer pinned to its card's foot (data-ws-pinned: WorkspaceFoot `pinned`, in an equal-height layout), not following the rows. */
-const pinnedFoot = (foot: Element) => foot.hasAttribute("data-ws-pinned");
+/**
+ * A footer pinned to its card's foot (data-ws-pinned: WorkspaceFoot `pinned`, in an equal-height layout), not following the rows.
+ * Not in a workspace window: the window is as tall as its content, so a pinned footer there follows the rows all the same (All
+ * Champions' pane in its window).
+ */
+const pinnedFoot = (foot: Element) => foot.hasAttribute("data-ws-pinned") && !foot.closest("dialog[open][data-size=workspace]");
 
 /**
  * What a card draws after its list that moves with the list (the DOM it reads, for listLimit): from the list up to the card,

@@ -155,10 +155,26 @@ const measure = (page: Page) =>
     const cards = [...document.querySelectorAll<HTMLElement>("[data-testid=all-champions-table], aside[data-preview-pane], dialog[open] [data-preview-pane]")].filter(shown);
     const inWindow = (card: Element) => !!card.closest("dialog");
     const ROWS = "[data-testid=top-champion], [data-testid=champion-preview-opponent], [data-testid=champion-preview-small-divider], [data-testid=champion-preview-games] > li";
+    const rootSize = parseFloat(getComputedStyle(root).fontSize);
     const margins = cards.map((card) => {
       const foot = [...card.querySelectorAll("[data-ws-foot]")].find(shown);
       const rows = [...card.querySelectorAll(ROWS)].filter(shown);
       if (!foot || !rows.length) return null;
+      // In the workspace window (as tall as its content since 30 Nov 2026) the pane's footer follows its rows: the pane ends at
+      // least the margin above the window's foot at its tallest (the screen less 1rem above and below), read with the window's
+      // grow-only hold let go, as the row budget reads it. Docked beside the list, the panes' footers are pinned: the rows end
+      // the margin above them.
+      const win = card.closest<HTMLElement>("dialog[open][data-size=workspace]");
+      if (win) {
+        const held = win.style.minHeight;
+        win.style.minHeight = "";
+        const r = win.getBoundingClientRect();
+        const bb = parseFloat(getComputedStyle(win).borderBottomWidth) || 0;
+        const bottom = card.getBoundingClientRect().bottom;
+        const room = r.top + (innerHeight - 2 * rootSize) - bb - Math.max(0, r.bottom - bb - bottom) - bottom;
+        win.style.minHeight = held;
+        return Math.round(room);
+      }
       return Math.round(foot.getBoundingClientRect().top - Math.max(...rows.map((r) => r.getBoundingClientRect().bottom)));
     });
     const all = [...document.querySelectorAll<HTMLElement>("#content *")];

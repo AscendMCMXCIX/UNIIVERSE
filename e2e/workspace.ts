@@ -243,7 +243,8 @@ const measureLayout = (page: Page, o: { cards?: string; rows?: string; truncates
       const rows = [...card.querySelectorAll(rowSel)].filter(shown);
       if (!foot || !rows.length) return null;
       // Pinned to the card's foot (an equal-height layout): the rows above that footer. Else the card's own foot above its limit.
-      if (foot.hasAttribute("data-ws-pinned")) return Math.round(foot.getBoundingClientRect().top - Math.max(...rows.map((r) => r.getBoundingClientRect().bottom)));
+      // (In a workspace window, as tall as its content, a pinned footer follows the rows: the window's limit is the rule.)
+      if (foot.hasAttribute("data-ws-pinned") && !card.closest("dialog[open][data-size=workspace]")) return Math.round(foot.getBoundingClientRect().top - Math.max(...rows.map((r) => r.getBoundingClientRect().bottom)));
       return Math.round(limitOf(card) - card.getBoundingClientRect().bottom);
     });
     const all = [...content.querySelectorAll<HTMLElement>("*")];
