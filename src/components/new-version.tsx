@@ -1,0 +1,117 @@
+"use client";
+
+import * as React from "react";
+import { unstable_isUnrecognizedActionError } from "next/navigation";
+
+/*
+  A PAGE LEFT OPEN ACROSS A DEPLOY (docs/ARCHITECTURE.md, "Pages open across a deploy"). The browser
+  calls a Server Action by an id the build gave it. The ids come from a key the build keeps in
+  Next's build cache for 14 days, so they change when that key is renewed, when a build runs without
+  the cache, or when an action is renamed or moved. A tab or the installed app drawn by the earlier
+  build still sends the old id; the new server answers that it does not know it, and Next throws
+  UnrecognizedActionError and does nothing else. Match History's game window then stayed a skeleton,
+  a save stayed busy, and a form posting through an action showed an error page, until the member
+  reloaded. Navigating already recovers by itself (Next loads the new version's page in full).
+
+  Here such an error reloads the page once, wherever it surfaces: a promise nobody caught (most call
+  sites await their action in an event handler or an effect), an error React reports (an async
+  transition, or one reaching Next's own root error page), and the route groups' error pages
+  (PageError). A call site that catches its own errors keeps its own message.
+  - Loops: the reload is remembered in this tab (sessionStorage) and a second one within a minute is
+    refused, so a page that fails the same way as it loads again is left as it is. Without storage
+    (blocked, a private window) nothing is reloaded automatically: no loop can be ruled out.
+  - Typing: when a text field on the page holds something the member typed, the reload goes through
+    the browser's own "Leave site?" question first (the one the profile editor and the card studio
+    already ask). Safari on iPhone and iPad never asks that question, so there the page reloads.
+*/
+
+/** sessionStorage: when this tab last reloaded itself for a new version (ms since the epoch). */
+export const NEW_VERSION_RELOAD_KEY = "uniiverse.new-version-reload";
+/** A second reload this soon after the first is refused (a page failing the same way as it loads). */
+export const NEW_VERSION_RELOAD_PAUSE_MS = 60_000;
+
+/** The error Next throws when the server no longer knows the page's Server Action (the page came from an earlier build). */
+export function fromEarlierVersion(error: unknown): boolean {
+  return unstable_isUnrecognizedActionError(error) || (error instanceof Error && error.name === "UnrecognizedActionError");
+}
+
+type ReloadStore = Pick<Storage, "getItem" | "setItem">;
+
+/**
+ * Whether the page may reload itself now, recording it when it may: not twice within the pause, and
+ * never without storage (a loop could not be stopped).
+ */
+export function claimReload(storage: ReloadStore | null, now: number): boolean {
+  if (!storage) return false;
+  try {
+    const last = Number(storage.getItem(NEW_VERSION_RELOAD_KEY));
+    if (last > 0 && Math.abs(now - last) < NEW_VERSION_RELOAD_PAUSE_MS) return false;
+    storage.setItem(NEW_VERSION_RELOAD_KEY, String(now));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function sessionStore(): ReloadStore | null {
+  try {
+    return window.sessionStorage;
+  } catch {
+    return null;
+  }
+}
+
+/** Fields whose typing counts as the member's work (a search box does not). */
+const TYPED_INPUTS = new Set(["text", "email", "url", "tel", "password", "number"]);
+const typed = new WeakSet<EventTarget>();
+
+function isTextEntry(target: EventTarget | null): target is HTMLInputElement | HTMLTextAreaElement | HTMLElement {
+  if (target instanceof HTMLTextAreaElement) return true;
+  if (target instanceof HTMLInputElement) return TYPED_INPUTS.has(target.type);
+  return target instanceof HTMLElement && target.isContentEditable;
+}
+
+/** A field on the page still holds something the member typed into it. */
+function holdsTyping(): boolean {
+  for (const el of document.querySelectorAll<HTMLElement>("input, textarea, [contenteditable]")) {
+    if (!typed.has(el)) continue;
+    const value = el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement ? el.value : (el.textContent ?? "");
+    if (value.trim()) return true;
+  }
+  return false;
+}
+
+/** The browser's own question before leaving a page with unsaved typing (asked once). */
+const askFirst = (e: BeforeUnloadEvent) => e.preventDefault();
+
+/** Reloads the page for the new version, unless the guard refuses; says whether it did. */
+export function reloadForNewVersion(): boolean {
+  if (!claimReload(sessionStore(), Date.now())) return false;
+  if (holdsTyping()) window.addEventListener("beforeunload", askFirst, { once: true });
+  window.location.reload();
+  return true;
+}
+
+/** Mounted once by the root layout: reloads the page when an action of an earlier build fails anywhere on it. */
+export function NewVersionReload() {
+  React.useEffect(() => {
+    const onRejection = (e: PromiseRejectionEvent) => {
+      if (fromEarlierVersion(e.reason) && reloadForNewVersion()) e.preventDefault();
+    };
+    const onError = (e: ErrorEvent) => {
+      if (fromEarlierVersion(e.error) && reloadForNewVersion()) e.preventDefault();
+    };
+    const onInput = (e: Event) => {
+      if (isTextEntry(e.target)) typed.add(e.target);
+    };
+    window.addEventListener("unhandledrejection", onRejection);
+    window.addEventListener("error", onError);
+    document.addEventListener("input", onInput, true);
+    return () => {
+      window.removeEventListener("unhandledrejection", onRejection);
+      window.removeEventListener("error", onError);
+      document.removeEventListener("input", onInput, true);
+    };
+  }, []);
+  return null;
+}
