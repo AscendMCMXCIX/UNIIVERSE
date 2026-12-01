@@ -259,9 +259,9 @@ whole thing one player played, never a combination of separately popular parts):
   a VACUUM shrinks the files, so a cap on `pg_total_relation_size` would lock the writes out for good once crossed
   (review integrity-cap-latch). Admin and the state show the files' size beside it. The collector reads nothing from
   Riot when the state says the tables are at the cap.
-- The Master+ design's tables (`high_elo_*`, migration 0072) are left as they are (no destructive migration): nothing
-  reads or writes them; the Master+ source is superseded by this one and its page option, demo, job and Admin card are
-  removed.
+- The Master+ design's tables (`high_elo_*`, migration 0072), empty and read and written by nothing, were dropped by
+  migration `0074_retire_high_elo` (1 Dec 2026, with the owner's approval; docs/DATA_PIPELINES.md, "Dropped tables");
+  the Master+ source is superseded by this one and its page option, demo, job and Admin card are removed.
 
 ## The data path
 
@@ -578,9 +578,9 @@ What was built on the contract, and the choices made where the design was silent
 - **Retired** (the Master+ design, docs/HIGH_ELO_EVIDENCE.md): the `high-elo-sample` job (out of the tick, kept among
   `RETIRED_JOB_KEYS` so its old status row is left out of every view), its slice, client, observation, ability ranks and
   Admin card, `/api/health`'s `highElo` flag (now `globalBuilds`), and the daily housekeeping's Master+ pruning (it runs
-  this design's retention instead). Migration 0072's tables (read and written by nothing; `tests/db/global-builds.test.ts`
-  holds their columns free of identifiers) and the reusable domain module `domain/high-elo/sample` stay; `counts`, the
-  page's Master+ option and its in-memory demo are removed.
+  this design's retention instead). The reusable domain module `domain/high-elo/sample` stays; `counts`, the page's
+  Master+ option and its in-memory demo are removed, and migration 0072's tables (read and written by nothing, empty)
+  were dropped by migration 0074 on 1 Dec 2026.
 - **Tests:** `src/domain/high-elo/sample.test.ts` (draw weights and their simulations: strata, a short last page, games
   with several ladder players; the first day), `observe.test.ts` (static data and its retries, classification, every
   kind of every category, ARAM's seats in one role with map 12's items, boots from three items, a member's game left out whole, unknown items, no identifier out),
@@ -603,7 +603,7 @@ What was built on the contract, and the choices made where the design was silent
   90 MB cap, the pooled kinds in SQL equal to `poolRows` with fractional weights and about one row's egress a shown key,
   the population and names, the members' and the key's digests; an ARAM window's rows and totals merged apart, an ARAM
   row with a Rift role and `mayhem` refused) with `tests/db/global-builds.test.ts` (no identifier
-  column in any `global_build*` or `high_elo*` table; ARAM's rows beside the Rift's stored and read back; the demo on
+  column in any `global_build*` table, and no `high_elo*` table left; ARAM's rows beside the Rift's stored and read back; the demo on
   three patches, ARAM's views with win rates and apart from the Rift's; the page's pooled read gives the same
   views as the full per-patch read, its kinds `poolRows`') and `tests/db/health-route.test.ts`.
 

@@ -171,7 +171,8 @@ Members are never checked this way: their own sync reads their rank, and their r
   Production check no longer calls it and opens popular champions itself (docs/LIVE_VALIDATION.md).
 - **`high-elo-sample`** (the Master+ sampling, docs/HIGH_ELO_EVIDENCE.md): **retired on 30 Nov 2026**
   without ever running, superseded by the global builds below. Its key is among `RETIRED_JOB_KEYS`
-  (its old status row is left out of every view), and its tables stay as they are.
+  (its old status row is left out of every view). Its three tables, never written, were dropped by
+  migration `0074` on 1 Dec 2026 ("Dropped tables (the Master+ design)", below).
 - **The global builds' collector** (docs/GLOBAL_BUILDS.md; **switched off**): not a job of the app.
   `.github/workflows/global-builds.yml` runs `scripts/global-builds/run.ts` once a day on GitHub's
   runner, skipped unless the repository's variable `GLOBAL_BUILDS_COLLECTION` is `on`; the collector
@@ -222,3 +223,17 @@ Clash Scout was removed (`docs/CLASH_SCOUT.md`). Its pages, actions, Riot reques
 | `clash_scout_accounts` | The verified PUUIDs of each saved scout |
 
 The same change removed their schema (`src/server/db/schema/clash.ts`) and the code that cleared erased people from them (permanent erasure and its reconciliation). `db-usage` keeps listing them among `retired`, reported as gone. Old `lab-benchmark` status rows are hidden like the other retired jobs' (`RETIRED_JOB_KEYS`). Recovery, if ever needed: `pg_restore --table` from that backup, then revert the change.
+
+## Dropped tables (the Master+ design, retired 2026-11-30)
+
+The Master+ builds (docs/HIGH_ELO_EVIDENCE.md) were built with their collection switched off, then retired on 30 Nov 2026 without ever running, superseded by the global builds (docs/GLOBAL_BUILDS.md). Their sampler, job, page option and Admin card went then; their three tables stayed, empty:
+
+| Tables | Would have held |
+|---|---|
+| `high_elo_counts` | Anonymous weighted counts per champion, patch, lane, region, kind and value |
+| `high_elo_cursors` | Each server's sampling cursor |
+| `high_elo_population` | Each server's Master+ ladder sizes |
+
+**Migration `0074_retire_high_elo`** drops them, under the owner's decision of 1 Dec 2026: "Dormant empty tables: approved for removal, provided a verified backup exists and there are no active dependencies." The weekly backup of 30 Nov 2026 (`uniiverse-backups` run 46417552919, kept until 28 Dec) restored all three with 0 rows each (`docs/BACKUPS.md`). Nothing depends on them: no code reads or writes them, and on a migrated database no foreign key, view, function, trigger, policy or publication refers to them; only their own keys, defaults and row types, which go with them. Before any drop the migration locks the three tables and raises an exception if any of them holds a row, so it can only ever drop empty tables: a fired guard rolls back the run's transaction and nothing is dropped. No CASCADE, so a dependency nobody expected also fails it. `tests/db/retire-high-elo.test.ts` proves both refusals and the drop on production's migration path.
+
+Production applies migrations when a server instance starts (`src/server/db/create.ts`; every pending one in a single transaction under an advisory lock, `src/server/db/migrator.ts`). If the guard ever fired there, that instance could not open the database, and every request needing it would fail and try again, until the change is reverted (the previous deployment, without `0074`, works as before with the tables in place) or the rows are dealt with by the owner's decision. `db-usage` lists the three among `retired`: a run before the merge shows their rows, reads, writes and dependents on production, and a run after it reports them gone. `account_match_prep` is not covered by that decision (it holds rows) and stays. Recovery, if ever needed: revert the change; the tables' definitions are in migration `0072`.

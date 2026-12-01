@@ -8,10 +8,12 @@
 > frame"; a floor is one constant, `FRAME_FLOOR`, should the owner want one again).
 > This design's collection never ran and is retired: the `high-elo-sample` job, its slice, its Riot client, its Admin card and `/api/health`'s `highElo`
 > flag are gone (the job's key is among `RETIRED_JOB_KEYS`; the health flag is now `globalBuilds`). Migration 0072's
-> tables stay as they are, empty in production (no destructive migration), and its reusable parts live on: the
+> tables, empty in production, were dropped by migration `0074_retire_high_elo` (1 Dec 2026, the owner's approval of
+> dormant empty tables: a guard refuses the drop if any holds a row; docs/DATA_PIPELINES.md, "Dropped tables"), and the
+> design's reusable parts live on: the
 > Horvitz–Thompson weights of `src/domain/high-elo/sample.ts` (generalised to the global builds' strata, `drawWeight`).
 > The counts of `src/domain/high-elo/counts.ts`, the page's Master+ option and its in-memory demo are removed with the
-> page's move to the global builds (nothing reads or writes the `high_elo_*` tables now). The owner's steps below are
+> page's move to the global builds (nothing read or wrote the `high_elo_*` tables after it). The owner's steps below are
 > no longer to be taken: GLOBAL_BUILDS.md, "For the owner", has the current ones, and RIOT_COMPLIANCE.md's proposed description no longer describes this collection. The
 > rest of this file is the record of the design as it was.
 
@@ -47,9 +49,10 @@ builds.
 
 **Where it is in the code:**
 
-The files as they were on 27 Nov 2026 (history: since 30 Nov 2026 only `src/domain/high-elo/sample.ts` with its test,
-migration `drizzle/0072_high_elo.sql` and `src/server/db/schema/high-elo.ts` exist; every other file below is removed, and
-`tests/db/global-builds.test.ts` holds the `high_elo_*` tables' columns free of identifiers):
+The files as they were on 27 Nov 2026 (history: since 30 Nov 2026 only `src/domain/high-elo/sample.ts` with its test
+and migration `drizzle/0072_high_elo.sql` exist, the latter as part of the migration chain; every other file below is
+removed, `src/server/db/schema/high-elo.ts` with migration `0074_retire_high_elo` on 1 Dec 2026, which dropped the
+tables):
 
 | Part | File |
 |---|---|
@@ -121,7 +124,8 @@ where the unweighted one does not.
 ## What is stored (no identifiers)
 
 Migration `0072_high_elo`: three tables, each with row-level security on, nothing granted to
-Supabase's Data API roles, and `SELECT` for the backup role (docs/DATABASE_PERMISSIONS.md).
+Supabase's Data API roles, and `SELECT` for the backup role (docs/DATABASE_PERMISSIONS.md). Never
+written in production; dropped, empty, by migration `0074_retire_high_elo` on 1 Dec 2026.
 
 | Table | Holds |
 |---|---|
