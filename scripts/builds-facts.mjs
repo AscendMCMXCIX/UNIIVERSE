@@ -6,22 +6,25 @@
 
   - "off" (the collection switched off until the owner's steps are done): one popular champion
     opened (never a member's: the list is fixed, POPULAR_CHAMPIONS), its builds the compact "not
-    collected yet" line in Summoner's Rift and in Arena, ARAM: Mayhem's one line, the three
+    collected yet" line in Summoner's Rift, in Arena and in ARAM, ARAM: Mayhem's one line, the four
     categories offered, and no word of the team's games;
   - "on": popular champions opened two at a time (at most two page loads) until one shows Summoner's
-    Rift builds; then its source line (a global sample, its games, all regions at Diamond and above
-    or how many regions are counted, the patch /api/health names or the previous one said so) and
-    its ⓘ (players at Diamond and above, not every game, the team's own games no part), its default role
+    Rift builds; then its source line (a global sample, its games, all regions and ranks or how many
+    regions are counted, the patches counted together: "last 3 patches"), its current patch the one
+    /api/health names, and its ⓘ (the ranked ladders of every tier, not every game, the team's own
+    games no part), its default role
     (the largest share), the roles' shares, largest first, each part's shape (up to three choices,
     each from 10 games and 5% of its part, most common first, shares that add up, a win rate only from
     100 games, as shown and of the choice's own, with its likely range in its ⓘ, "Most
-    common" only where the page says it is clear), and Arena (chosen in the page: no win rate at all,
-    the line that says why) and ARAM: Mayhem's line;
+    common" only where the page says it is clear), Arena (chosen in the page: no win rate at all,
+    the line that says why), ARAM (chosen in the page, since 1 Dec 2026: Summoner's Rift's parts
+    with no role, win rates as on the Rift, and the line saying it is the Howling Abyss's ARAM, never
+    ARAM: Mayhem) and ARAM: Mayhem's line;
   - Compare shows Summoner's Rift's parts a group at a time (Runes, Early items, Full build): the
     check reads each group in the page (no request) and judges the parts of all three, each group's
     rows level in both columns;
   - LIVE_LOCAL=1: the in-memory demo, whose seeded counts are shown while its flag says "off"
-    ("demo"): Thresh, as "on".
+    ("demo"): Thresh and Jinx, as "on" (Jinx has ARAM builds).
   The rules are the page's (BUILD_RULES, held equal to src/domain/global-builds.ts by the unit test).
   Read in the page only: counts, true or false and the page's fixed words. The champions are popular
   ones chosen here, so naming them names no one.
@@ -30,22 +33,26 @@
 /** The page's rules (src/domain/global-builds.ts; the unit test holds them equal). */
 export const BUILD_RULES = { show: 100, small: 500, part: 50, optionGames: 10, optionShare: 0.05, options: 3, winGames: 100 };
 /** The categories as the page names them (src/domain/global-builds-words.ts CATEGORY_LABELS; the unit test holds them equal). */
-export const CATEGORY_NAMES = { rift: "Summoner's Rift", arena: "Arena", mayhem: "ARAM: Mayhem" };
-/** The source line: a global sample, its games, all regions at Diamond and above (or how many of the 15 regions are counted), the patch (the previous one said so). */
-export const SOURCE_LINE = /^Global sample · \d[\d,]* games? · (?:all regions, Diamond\+|\d{1,2} of 15 regions, Diamond\+) · patch (\d+\.\d+)(?: · not enough games on (\d+\.\d+) yet)?$/;
+export const CATEGORY_NAMES = { rift: "Summoner's Rift", arena: "Arena", aram: "ARAM", mayhem: "ARAM: Mayhem" };
+/** The source line: a global sample, its games, all regions and ranks (or how many of the 15 regions are counted), the patches counted together ("last 3 patches", or 2 early in a season; one or two named where those are what has games). */
+export const SOURCE_LINE = /^Global sample · \d[\d,]* games? · (?:all regions|\d{1,2} of 15 regions), all ranks · (?:last [23] patches|patch(?:es)? \d+\.\d+(?: and \d+\.\d+)?)$/;
 /** Not collected yet (collection off, or the champion never counted). */
-export const NONE_LINE = /^(?:Summoner's Rift|Arena) builds are not collected yet$/;
-/** Not enough games yet, with the count: the current patch's, or the previous patch's said so. */
-export const FEW_LINE = /^(?:Not enough games yet on patch \d+\.\d+ \(\d[\d,]* of 100\)|Not enough games on patch \d+\.\d+ yet \(previous patch \d+\.\d+: \d[\d,]* of 100\))$/;
+export const NONE_LINE = /^(?:Summoner's Rift|Arena|ARAM) builds are not collected yet$/;
+/** Not enough games yet, with the count, over the window (the last 3 patches; one patch on a season's first). */
+export const FEW_LINE = /^Not enough games yet (?:in the last [23] patches|on patch \d+\.\d+) \(\d[\d,]* of 100\)$/;
+/** The source's ⓘ: the ranked ladders of every tier (every region, or the regions counted). */
+const SOURCE_TIP_FRAME = /ranked ladders of (?:every region and tier|every tier|\d{1,2} of 15 regions, every tier)/;
 /** ARAM: Mayhem's line (Riot keeps its matches private). */
 export const MAYHEM_LINE = "ARAM: Mayhem builds aren't available, as Riot keeps these matches private.";
 /** Arena's line: no win rates. */
 export const ARENA_NO_WIN = "No win rates: Riot does not allow them for Arena augments and items.";
+/** ARAM's line: the Howling Abyss's ARAM only, never ARAM: Mayhem (src/domain/global-builds-words.ts ARAM_ONLY; the unit test holds them equal). */
+export const ARAM_ONLY_LINE = "Howling Abyss ARAM only; ARAM: Mayhem is private and not counted.";
 /** The team builds' words (retired on 30 Nov 2026): never anywhere in the section. */
 export const TEAM_WORDS = /in the team's matches|team's (?:stored )?(?:matches|games\b(?! play no part))|\bteammates?\b|Master\+|Ranked Solo\/Duo|Ranked Flex|Normal Draft|Highest win rate/i;
 /** Champions the whole player base plays a lot, tried in this order (never a member's choice, so naming them names no one). */
 export const POPULAR_CHAMPIONS = ["Ezreal", "Kaisa", "Jhin", "LeeSin"];
-/** The local demo's champion with Summoner's Rift and Arena builds (src/server/demo/global-builds.ts). */
+/** The local demo's champions with Summoner's Rift, Arena and ARAM builds (src/server/demo/global-builds.ts). */
 export const LOCAL_CHAMPIONS = ["Thresh", "Jinx"];
 const RIFT_PARTS = ["page", "spells", "skills", "start", "boots", "core", "build", "item4", "item5", "item6"];
 const ARENA_PARTS = ["augments", "aitems", "boots", "skills"];
@@ -113,6 +120,7 @@ export function readBuildsColumns() {
             return { role, games: Number(g), share: Number(share) };
           }),
         line: source?.getAttribute("data-line") ?? "",
+        currentPatch: source?.getAttribute("data-current-patch") ?? null,
         sourceTip: tipOf(view.querySelector('[data-testid="lookup-build-source-tip"]')),
         sampleGames: num(source, "data-games"),
         roleGames: num(games, "data-games"),
@@ -120,6 +128,7 @@ export function readBuildsColumns() {
         stateLine: text(state?.querySelector("span")),
         state: state?.getAttribute("data-state") ?? null,
         noWin: text(view.querySelector('[data-testid="lookup-build-no-win"]')),
+        aramOnly: text(view.querySelector('[data-testid="lookup-build-aram-only"]')),
         wins: view.querySelectorAll('[data-testid="lookup-build-win"]').length,
         top: Math.round(view.getBoundingClientRect().top),
         parts: [...view.querySelectorAll('[data-testid="lookup-build-part"]')].map((r) => ({
@@ -168,7 +177,7 @@ const publicPatch = (patch) => {
   return `${major >= 15 && major < 25 ? major + 10 : major}.${Number(m[2])}`;
 };
 
-/** What is wrong with one part's choices (empty: nothing). `winRates`: Summoner's Rift (true) or Arena (false, none at all). */
+/** What is wrong with one part's choices (empty: nothing). `winRates`: Summoner's Rift and ARAM (true) or Arena (false, none at all). */
 export function partProblems(p, winRates, rules = BUILD_RULES) {
   const out = [];
   if (p.status === "few") {
@@ -213,12 +222,14 @@ export function partProblems(p, winRates, rules = BUILD_RULES) {
 export function sectionProblems(col, game, rules = BUILD_RULES) {
   const out = [];
   if (col.status !== "shown") return ["not shown"];
-  const m = SOURCE_LINE.exec(col.line);
-  if (!m) out.push("source line");
-  else if (game && !(m[1] === game || m[2] === game)) out.push("source patch");
-  if (!/players at Diamond and above/.test(col.sourceTip) || !/not every game/.test(col.sourceTip) || !/the team's own games play no part/.test(col.sourceTip)) out.push("source tip");
+  if (!SOURCE_LINE.test(col.line)) out.push("source line");
+  // The window's current patch (the source's data-current-patch) is the one /api/health names.
+  if (game && col.currentPatch !== game) out.push("source patch");
+  if (!SOURCE_TIP_FRAME.test(col.sourceTip) || !/not every game/.test(col.sourceTip) || !/the team's own games play no part/.test(col.sourceTip)) out.push("source tip");
   if (!(col.roleGames >= rules.show - 0.5)) out.push("games");
   if (col.small !== col.roleGames < rules.small) out.push("small sample");
+  // ARAM's line on ARAM's view only: it is never said anywhere else (it names the mode shown).
+  if ((col.category === "aram") !== (col.aramOnly === ARAM_ONLY_LINE)) out.push("aram line");
   if (col.category === "rift") {
     if (!col.roles.length || col.roles.some((r) => !(r.games >= rules.show - 0.5) || !(r.share > 0 && r.share <= 1))) out.push("roles");
     if (col.roles.reduce((s, r) => s + r.share, 0) > 1 + 1e-3) out.push("role shares");
@@ -233,6 +244,12 @@ export function sectionProblems(col, game, rules = BUILD_RULES) {
     const parts = col.parts.map((p) => p.part);
     if (ARENA_PARTS.some((p) => !parts.includes(p))) out.push("parts");
     for (const p of col.parts) out.push(...partProblems(p, false, rules));
+  } else if (col.category === "aram") {
+    // Summoner's Rift's parts with no role offered, win rates as on the Rift, never Arena's line.
+    if (col.roles.length || col.role !== null || col.noWin) out.push("aram roles");
+    const parts = col.parts.map((p) => p.part);
+    if (RIFT_PARTS.some((p) => !parts.includes(p))) out.push("parts");
+    for (const p of col.parts) out.push(...partProblems(p, true, rules));
   }
   return out;
 }
@@ -246,16 +263,17 @@ export function lineProblems(col) {
   return [];
 }
 
-/** The three categories offered, the one shown chosen. */
-const categoriesOffered = (col) => col.categories.map((c) => c.value).join(",") === "rift,arena,mayhem" && col.categories.every((c) => c.name === CATEGORY_NAMES[c.value]) && col.categories.filter((c) => c.on).length === 1 && col.categories.find((c) => c.on)?.value === col.category;
+/** The four categories offered (ARAM beside ARAM: Mayhem since 1 Dec 2026), the one shown chosen. */
+const categoriesOffered = (col) => col.categories.map((c) => c.value).join(",") === "rift,arena,aram,mayhem" && col.categories.every((c) => c.name === CATEGORY_NAMES[c.value]) && col.categories.filter((c) => c.on).length === 1 && col.categories.find((c) => c.on)?.value === col.category;
 
 /**
  * What the check asserts on the builds (`collection`: /api/health's globalBuilds.collection, "on",
- * "off", "demo" for a local run, or null when it does not say): the page as it opened (`at`), Arena
- * and ARAM: Mayhem chosen in the page (`arena`, `mayhem`), Summoner's Rift again (`back`), and the
- * other loads tried (`tried`, the reads before one showed builds). An undefined read was not reached.
+ * "off", "demo" for a local run, or null when it does not say): the page as it opened (`at`), Arena,
+ * ARAM and ARAM: Mayhem chosen in the page (`arena`, `aram`, `mayhem`), Summoner's Rift again
+ * (`back`), and the other loads tried (`tried`, the reads before one showed builds). An undefined
+ * read was not reached.
  */
-export function buildsVerdicts({ kind, collection, at, groups = [], arena, mayhem, back, tried = [], healthPatch }) {
+export function buildsVerdicts({ kind, collection, at, groups = [], arena, aram, mayhem, back, tried = [], healthPatch }) {
   const out = [];
   const fact = (name, ok, detail) => out.push({ name: `${kind}: builds: ${name}`, status: ok ? "PASS" : "FAIL", detail });
   const warn = (name, detail) => out.push({ name: `${kind}: builds: ${name}`, status: "WARN", detail });
@@ -269,15 +287,17 @@ export function buildsVerdicts({ kind, collection, at, groups = [], arena, mayhe
     return out;
   }
   const game = publicPatch(healthPatch ?? null);
-  const reads = [...tried, at, arena, mayhem, back].filter(Boolean);
+  const reads = [...tried, at, arena, aram, mayhem, back].filter(Boolean);
   const all = reads.flatMap((r) => r.columns);
-  fact("the three categories are offered (Summoner's Rift, Arena, ARAM: Mayhem), the page opening on Summoner's Rift with no build= in the address", cols.every((c) => categoriesOffered(c) && c.category === "rift") && at.buildInAddress === null, { categories: cols.map((c) => c.categories.map((x) => `${x.value}${x.on ? "*" : ""}`).join(",")), inAddress: at.buildInAddress });
+  fact("the four categories are offered (Summoner's Rift, Arena, ARAM, ARAM: Mayhem), the page opening on Summoner's Rift with no build= in the address", cols.every((c) => categoriesOffered(c) && c.category === "rift") && at.buildInAddress === null, { categories: cols.map((c) => c.categories.map((x) => `${x.value}${x.on ? "*" : ""}`).join(",")), inAddress: at.buildInAddress });
   fact("no word of the team's games, of Master+ or of the team's queues in the builds", all.every((c) => !c.teamWords), { teamWords: all.map((c) => c.teamWords) });
   fact("no Riot ID or account id in the builds", all.every((c) => !c.identity), { identity: all.map((c) => c.identity) });
   if (collection === "off") {
     fact("/api/health says the global builds' collection is off, and every champion opened says its Summoner's Rift builds are not collected yet, in one line", cols.every((c) => c.status === "none" && lineProblems(c).length === 0), { status: cols.map((c) => c.status), lines: cols.map((c) => c.stateLine) });
     if (arena) fact("Arena chosen in the page (no page load, build=arena in the address): not collected yet, in one line", arena.mark && arena.buildInAddress === "arena" && arena.columns.every((c) => c.category === "arena" && c.status === "none" && lineProblems(c).length === 0), { status: arena.columns.map((c) => c.status), inAddress: arena.buildInAddress, noLoad: arena.mark });
     else fact("Arena chosen in the page (the category choice could not be used)", false, null);
+    if (aram) fact("ARAM chosen in the page (no page load, build=aram in the address): not collected yet, in one line", aram.mark && aram.buildInAddress === "aram" && aram.columns.every((c) => c.category === "aram" && c.status === "none" && lineProblems(c).length === 0), { status: aram.columns.map((c) => c.status), inAddress: aram.buildInAddress, noLoad: aram.mark });
+    else fact("ARAM chosen in the page (the category choice could not be used)", false, null);
   } else {
     // Compare shows Summoner's Rift's parts a group at a time: the other groups' reads (`groups`) complete each column.
     const first = cols.find((c) => c.status === "shown");
@@ -288,7 +308,7 @@ export function buildsVerdicts({ kind, collection, at, groups = [], arena, mayhe
       fact("each champion without builds says so in one line (not collected yet, or not enough games yet with the count)", all.every((c) => c.status === "shown" || lineProblems(c).length === 0), { lines: all.map((c) => c.stateLine) });
     } else {
       const problems = sectionProblems(shown, game);
-      fact("a popular champion's Summoner's Rift builds: the source line (a global sample, its games, all regions at Diamond and above, /api/health's patch or the previous one said so) and its ⓘ (players at Diamond and above, not every game, the team's own games no part)", !problems.some((p) => /^source/.test(p)), { line: shown.line, game, problems: problems.filter((p) => /^source/.test(p)) });
+      fact("a popular champion's Summoner's Rift builds: the source line (a global sample, its games, all regions and ranks, the last 3 patches counted together, the current one /api/health's) and its ⓘ (the ranked ladders of every tier, not every game, the team's own games no part)", !problems.some((p) => /^source/.test(p)), { line: shown.line, game, problems: problems.filter((p) => /^source/.test(p)) });
       fact("they open on the champion's most common role (the largest share), the address naming no role; each role offered has 100 games or more, its share of the champion's games, the largest first, the shares adding up to no more than 100%", at.roleInAddress === null && shown.role === shown.defaultRole && !problems.some((p) => /^(roles|role shares|role order|default role|games)$/.test(p)), { role: shown.role, defaultRole: shown.defaultRole, roles: shown.roles, problems: problems.filter((p) => /role|games/.test(p)) });
       fact("every part of the Summoner's Rift builds: up to three choices, each from 10 games and 5% of its part, the most common first, shares adding up, a win rate only from 100 games (as shown and of its own) with its likely range, \"Most common\" only where it is clear", !problems.some((p) => /:/.test(p) || p === "parts" || p === "small sample"), { problems: problems.filter((p) => /:/.test(p) || p === "parts" || p === "small sample") });
       for (const c of all.filter((x) => x.status !== "shown")) if (lineProblems(c).length) fact("a champion without builds says so in one line", false, { status: c.status, line: c.stateLine });
@@ -311,6 +331,12 @@ export function buildsVerdicts({ kind, collection, at, groups = [], arena, mayhe
       const ok = arena.mark && arena.buildInAddress === "arena" && arena.queueInAddress === null && !!a && a.category === "arena" && (a.status === "shown" ? sectionProblems(a, game).length === 0 : lineProblems(a).length === 0);
       fact("Arena chosen in the page (no page load, build=arena in the address, no queue): shares and games only, no win rate at all and the line that says why, or its one line", ok, { status: a?.status ?? null, problems: a?.status === "shown" ? sectionProblems(a, game) : a ? lineProblems(a) : ["not read"], inAddress: arena.buildInAddress, noLoad: arena.mark });
     } else fact("Arena chosen in the page (the category choice could not be used)", false, null);
+    if (aram) {
+      // ARAM's view of the same column: shown on its own (a champion may have Summoner's Rift builds and none on ARAM yet, or the other way), or its one line.
+      const m = aram.columns[shown ? shown.n - 1 : 0];
+      const ok = aram.mark && aram.buildInAddress === "aram" && aram.queueInAddress === null && !!m && m.category === "aram" && (m.status === "shown" ? sectionProblems(m, game).length === 0 : lineProblems(m).length === 0);
+      fact("ARAM chosen in the page (no page load, build=aram in the address, no queue): Summoner's Rift's parts with no role, win rates as on the Rift, the line that it is the Howling Abyss's ARAM and not ARAM: Mayhem, or its one line", ok, { status: m?.status ?? null, problems: m?.status === "shown" ? sectionProblems(m, game) : m ? lineProblems(m) : ["not read"], inAddress: aram.buildInAddress, noLoad: aram.mark });
+    } else fact("ARAM chosen in the page (the category choice could not be used)", false, null);
   }
   if (mayhem) fact("ARAM: Mayhem chosen in the page: one line, Riot keeps its matches private", mayhem.buildInAddress === "mayhem" && mayhem.columns.every((c) => c.category === "mayhem" && c.status === "blocked" && lineProblems(c).length === 0), { status: mayhem.columns.map((c) => c.status), lines: mayhem.columns.map((c) => c.stateLine) });
   else fact("ARAM: Mayhem chosen in the page (the category choice could not be used)", false, null);

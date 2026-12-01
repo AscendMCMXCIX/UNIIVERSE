@@ -178,13 +178,15 @@ Members are never checked this way: their own sync reads their rank, and their r
   checks the code switch (`GLOBAL_BUILDS_REGISTERED`, false), the variable, `RIOT_API_KEY`, `APP_URL`
   and `CRON_SECRET` first and exits at once without a request if any is off. When on: the app's state
   (`GET /api/global-builds`), each platform's ladder sizes once a patch, Arena's augment names once a
-  patch, then per regional host a worker drawing players at Diamond and above from the ladders (Diamond IV
-  to Challenger: the frame, docs/GLOBAL_BUILDS.md, "The floor") and reading their ranked and normal
-  games of the platform's window (cursor to an hour ago, a day at most), for at most 100 minutes;
+  patch, then per regional host a worker drawing players of every rank from the ladders (every tier, Iron
+  IV to Challenger: the frame, docs/GLOBAL_BUILDS.md, "The frame") and reading their ranked and normal
+  games of the platform's window (cursor to an hour ago, a day at most; Summoner's Rift, ARAM and Arena
+  games each counted apart, ARAM: Mayhem's never), for at most 100 minutes;
   one `POST /api/global-builds` per platform window, which the app counts exactly once (cursor
   compare-and-set with the merge, one transaction; the merge runs inside Postgres), into the five
-  `global_build*` tables, capped at 60 MB of live data, older patches deleted before each write and
-  by `integrity` daily. A game any member played in is left out whole, and nothing is read from Riot
+  `global_build*` tables, capped at 90 MB of live data, the current patch and the two before it kept
+  (the page counts the three together), older patches deleted before each write and by `integrity`
+  daily. A game any member played in is left out whole, and nothing is read from Riot
   when the runner's key is not the app's. Its log is counts, servers and outcomes only; with the
   collection on, a run that could not do its work fails (exit 1), so GitHub emails the owner.
 

@@ -10,7 +10,7 @@ import { syncStaticData } from "@/server/riot/static/sync";
 import { invalidateChampionCaches } from "@/server/repositories/champions";
 import { invalidateCache } from "@/server/observability/cache";
 import { patchSortKey } from "@/domain/patch";
-import { countObservations, mergeRows, rowProblem, trimKinds, type GlobalBuildRow, type GlobalObservation } from "@/domain/global-builds";
+import { countObservations, mergeRows, poolRows, rowProblem, STORED_VALUES_PER_KIND, trimKinds, type GlobalBuildRow, type GlobalObservation } from "@/domain/global-builds";
 import { processEgress } from "@/server/db/egress";
 import { createPlayer, getOrCreateTeam } from "@/server/repositories/team";
 
@@ -42,7 +42,7 @@ import { GET, POST } from "@/app/api/global-builds/route";
 import { collectorState, ingestWindow } from "@/server/global-builds/ingest";
 import { windowSchema } from "@/server/global-builds/ingest-schema";
 import { excludeToken, riotKeyToken } from "@/server/global-builds/exclude";
-import { globalBuildsBytes, globalBuildsDiskBytes, pruneGlobalBuilds, putGlobalBuilds, readChampionGlobalBuilds } from "@/server/global-builds/store";
+import { globalBuildsBytes, globalBuildsDiskBytes, GLOBAL_BUILDS_MAX_BYTES, keptGlobalPatches, pruneGlobalBuilds, putGlobalBuilds, readChampionGlobalBuilds } from "@/server/global-builds/store";
 
 const rowsOf = <T,>(r: unknown): T[] => ((r as { rows?: T[] }).rows ?? (r as T[])) as T[];
 const SECRET = "global-builds-ingest-test-secret";
@@ -79,7 +79,7 @@ async function post(body: unknown, auth: string | null = `Bearer ${SECRET}`) {
   return { status: res.status, body: (await res.json()) as Record<string, unknown>, text: "" };
 }
 async function stored(db: Db, champion = 222) {
-  return (await readChampionGlobalBuilds(db, { champion, patches: ["16.23", "16.22", "16.24"] })).rows;
+  return (await readChampionGlobalBuilds(db, { champion, patches: ["16.24", "16.23", "16.22", "16.21", "16.20"] })).rows;
 }
 async function cursorOf(db: Db, platform: string) {
   const [c] = rowsOf<{ window_end: Date | string; windows: number; games: number }>(await db.execute(sql`SELECT window_end, windows, games FROM global_build_cursors WHERE platform = ${platform}`));
@@ -140,6 +140,38 @@ describe("the global builds' ingestion", () => {
     // A first window for a platform that already has a cursor: taken too.
     expect(await ingestWindow(db, parsed(windowBody({ end: iso(NOW - 3 * H), start: iso(NOW - 27 * H) })), ON)).toMatchObject({ outcome: "taken" });
     expect((await stored(db))[0]!.n).toBe(8);
+  });
+
+  // Added 1 Dec 2026 (the owner's request: ARAM in the builds and runes, not just Mayhem).
+  it("counts a window's ARAM games in rows and totals of their own, beside the same champion's Summoner's Rift rows, merged apart across windows", async () => {
+    const aram = (n: number, weight: number) =>
+      countObservations(
+        Array.from({ length: n }, (_, i): GlobalObservation => ({ category: "aram", champion: 222, role: "all", win: i % 2 === 0, weight, timeline: true, values: { page: PAGE, spells: "4,32", start: "1038,2003", core: "6672>3094>3031", boots: "3006" } })),
+        "16.23",
+      );
+    const first = windowBody({ end: iso(NOW - 25 * H), start: iso(NOW - 49 * H), rows: [...rows(), ...aram(3, 5)], totals: [{ patch: "16.23", category: "rift", n: 1, w: 2, tiers: ["GOLD"] }, { patch: "16.23", category: "aram", n: 1, w: 5, tiers: ["SILVER"] }] });
+    expect(await ingestWindow(db, parsed(first), ON)).toMatchObject({ ok: true, outcome: "counted", rows: 2 });
+    const next = windowBody({ cursor: first.end, start: first.end, rows: aram(2, 4), totals: [{ patch: "16.23", category: "aram", n: 1, w: 4, tiers: ["IRON"] }] });
+    expect(await ingestWindow(db, parsed(next), ON)).toMatchObject({ ok: true, outcome: "counted", rows: 1 });
+    const all = await stored(db);
+    const rift = all.find((r) => r.category === "rift")!;
+    const aramRow = all.find((r) => r.category === "aram")!;
+    // The Rift row is the first window's alone; ARAM's holds both windows' ARAM seats, merged as mergeRows merges them.
+    expect(rift).toEqual(rows()[0]);
+    expect(aramRow).toEqual(mergeRows(aram(3, 5)[0]!, aram(2, 4)[0]!));
+    expect(aramRow).toMatchObject({ role: "all", n: 5, w: 23 });
+    expect(rowProblem(aramRow)).toBeNull();
+    const totals = rowsOf<Record<string, unknown>>(await db.execute(sql`SELECT category, n, w, tiers FROM global_build_totals WHERE patch = '16.23' ORDER BY category`));
+    expect(totals).toEqual([
+      { category: "aram", n: 2, w: 9, tiers: ["SILVER", "IRON"] },
+      { category: "rift", n: 1, w: 2, tiers: ["GOLD"] },
+    ]);
+    // An ARAM row with a Summoner's Rift position, or a Rift row with ARAM's one role, is refused (ARAM has no roles), and ARAM: Mayhem is no category at all.
+    for (const bad of [{ ...aram(1, 1)[0]!, role: "BOTTOM" }, { ...rows()[0]!, role: "all" }, { ...aram(1, 1)[0]!, category: "mayhem" }]) expect(windowSchema.safeParse(windowBody({ rows: [bad as GlobalBuildRow] })).success).toBe(false);
+    expect(windowSchema.safeParse(windowBody({ totals: [{ patch: "16.23", category: "mayhem", n: 1, w: 1, tiers: [] }] })).success).toBe(false);
+    // Each category's totals on each of a window's patches fit in one request.
+    const many = ["16.21", "16.22", "16.23", "16.24"].flatMap((patch) => ["rift", "arena", "aram"].map((category) => ({ patch, category, n: 1, w: 1, tiers: ["GOLD"] })));
+    expect(windowSchema.safeParse(windowBody({ totals: many })).success).toBe(true);
   });
 
   it("lands two windows at once without a lost update, and counts the same window sent twice at once once", async () => {
@@ -244,6 +276,46 @@ describe("the global builds' ingestion", () => {
     expect(got.some((r) => Object.values(r.kinds).some((e) => e!.length > 41))).toBe(true);
   });
 
+  // Added 1 Dec 2026 (the window of three patches): the page's read pools the window's kinds inside the database, as poolRows does, and reads about one stored row's kinds per shown key.
+  it("pools the window's kinds inside the database as poolRows does, and reads about one row's kinds per key the page shows", async () => {
+    const random = rng(41);
+    const champion = 222;
+    const window = { current: "16.23", patches: ["16.23", "16.22", "16.21"] };
+    // Each patch's rows at their stored bound (50 values a kind), with fractional weights; a fourth patch outside the window.
+    const perPatch = ["16.23", "16.22", "16.21", "16.20"].flatMap((patch, i) => busyRows(random, patch, [champion], 60 + i * 10, 60 + i * 15).map((r) => ({ ...r, kinds: trimKinds(r.kinds, STORED_VALUES_PER_KIND) })));
+    await putGlobalBuilds(db, { rows: perPatch });
+    let before = processEgress().bytes;
+    const full = await readChampionGlobalBuilds(db, { champion, patches: window.patches });
+    const fullBytes = processEgress().bytes - before;
+    expect(new Set(full.rows.map((r) => r.patch))).toEqual(new Set(window.patches));
+    const want = poolRows(full.rows, window);
+    before = processEgress().bytes;
+    const pooled = await readChampionGlobalBuilds(db, { champion, patches: window.patches, window });
+    const pooledBytes = processEgress().bytes - before;
+    const shown = pooled.rows.filter((r) => Object.keys(r.kinds).length);
+    expect(shown).toHaveLength(5);
+    for (const row of pooled.rows) {
+      const w = want.find((x) => x.role === row.role)!;
+      expect(row.n).toBe(w.n);
+      expect(row.tl).toBe(w.tl);
+      for (const k of ["w", "w2", "ww"] as const) expect(row[k] / w[k]).toBeCloseTo(1, 12);
+      expect(Object.keys(row.kinds).sort()).toEqual(Object.keys(w.kinds).sort());
+      for (const [kind, entries] of Object.entries(w.kinds)) {
+        const mine = row.kinds[kind as keyof typeof row.kinds]!;
+        expect(mine.map((e) => e[0]), kind).toEqual(entries!.map((e) => e[0]));
+        for (const [j, e] of entries!.entries()) {
+          expect(mine[j]![1]).toBe(e[1]);
+          for (const c of [2, 3, 4] as const) expect(Math.abs(mine[j]![c] - e[c])).toBeLessThanOrEqual(1e-9 * Math.max(1, Math.abs(e[c])));
+        }
+      }
+    }
+    // Some kind was trimmed: more values over the three patches than the stored bound.
+    expect(shown.some((r) => Object.values(r.kinds).some((e) => e!.length === STORED_VALUES_PER_KIND + 1))).toBe(true);
+    // About one row's kinds per shown key (a full row is about 12 KB), well under the three patches' rows.
+    expect(pooledBytes / shown.length).toBeLessThan(30_000);
+    expect(pooledBytes).toBeLessThan(fullBytes * 0.6);
+  });
+
   // Added 30 Nov 2026 (review integrity-cap-latch, ops-5): the cap counted the files' size, which the retention's deletions and autovacuum never shrink, so once over it every write was refused for good.
   it("counts live data against the cap: after rewrites and the retention's deletion of a patch, the next window is counted", async () => {
     const random = rng(5);
@@ -268,23 +340,34 @@ describe("the global builds' ingestion", () => {
     }
   });
 
-  it("deletes older patches before every write, drops their counts, and keeps a patch newer than the current one", async () => {
-    await db.execute(sql`INSERT INTO global_build_totals (patch, category, n, w) VALUES ('16.21', 'rift', 5, 5), ('16.22', 'rift', 5, 5)`);
-    await db.execute(sql`INSERT INTO global_build_names (patch, kind, id, name) VALUES ('16.20', 'augment', 1, 'Old')`);
-    const body = windowBody({ rows: [...rows("16.23"), ...rows("16.21"), ...rows("16.24")], totals: [{ patch: "16.21", category: "rift", n: 1, w: 2, tiers: [] }, { patch: "16.24", category: "rift", n: 1, w: 2, tiers: [] }] });
-    expect(await ingestWindow(db, parsed(body), ON)).toMatchObject({ outcome: "counted", rows: 2, dropped: 1 });
-    expect((await stored(db)).map((r) => r.patch).sort()).toEqual(["16.23", "16.24"]);
+  // Changed 1 Dec 2026 (the window of three patches): the current patch and the one before it were kept.
+  it("deletes patches older than the two before the current one before every write, drops their counts, and keeps a patch newer than the current one", async () => {
+    // The known patches are 16.23 and 16.22: the window's third, 16.21, comes from the numbers.
+    expect(await keptGlobalPatches(db)).toMatchObject({ current: "16.23", previous: "16.22", window: ["16.23", "16.22", "16.21"], oldest: "16.21" });
+    await db.execute(sql`INSERT INTO global_build_totals (patch, category, n, w) VALUES ('16.20', 'rift', 5, 5), ('16.21', 'rift', 5, 5), ('16.22', 'rift', 5, 5)`);
+    await db.execute(sql`INSERT INTO global_build_names (patch, kind, id, name) VALUES ('16.19', 'augment', 1, 'Old')`);
+    const body = windowBody({ rows: [...rows("16.23"), ...rows("16.21"), ...rows("16.20"), ...rows("16.24")], totals: [{ patch: "16.20", category: "rift", n: 1, w: 2, tiers: [] }, { patch: "16.21", category: "rift", n: 1, w: 2, tiers: [] }, { patch: "16.24", category: "rift", n: 1, w: 2, tiers: [] }] });
+    expect(await ingestWindow(db, parsed(body), ON)).toMatchObject({ outcome: "counted", rows: 3, dropped: 1 });
+    expect((await stored(db)).map((r) => r.patch).sort()).toEqual(["16.21", "16.23", "16.24"]);
     const left = rowsOf<{ patch: string }>(await db.execute(sql`SELECT patch FROM global_build_totals UNION SELECT patch FROM global_build_names ORDER BY 1`)).map((r) => r.patch);
-    expect(left).toEqual(["16.22", "16.24"]);
+    expect(left).toEqual(["16.21", "16.22", "16.24"]);
     // The daily housekeeping runs the same retention with the collection off.
     state.on = false;
-    await db.execute(sql`INSERT INTO global_build_totals (patch, category, n, w) VALUES ('16.19', 'arena', 1, 1)`);
-    expect(await pruneGlobalBuilds(db)).toBe(1);
+    await db.execute(sql`INSERT INTO global_build_totals (patch, category, n, w) VALUES ('16.19', 'arena', 1, 1), ('16.20', 'arena', 1, 1)`);
+    expect(await pruneGlobalBuilds(db)).toBe(2);
+    // A new patch: the oldest of the three goes.
+    await makeCurrent(db, "16.24", "16.23");
+    expect(await pruneGlobalBuilds(db)).toBe(2); // 16.21's row and totals
+    expect(rowsOf<{ patch: string }>(await db.execute(sql`SELECT patch FROM global_build_totals UNION SELECT patch FROM global_builds ORDER BY 1`)).map((r) => r.patch)).toEqual(["16.22", "16.23", "16.24"]);
+    // A season's first patch keeps only itself (and anything newer).
+    await makeCurrent(db, "17.1", "16.24");
+    expect((await keptGlobalPatches(db))?.window).toEqual(["17.1"]);
     // With no current patch known, nothing is deleted and nothing written.
     await db.update(patches).set({ isCurrent: false });
     invalidateChampionCaches();
     expect(await pruneGlobalBuilds(db)).toBe(0);
     expect(await ingestWindow(db, parsed(windowBody({ platform: "kr" })), ON)).toMatchObject({ ok: false, outcome: "no current patch" });
+    await db.execute(sql`DELETE FROM patches WHERE id IN ('17.1', '16.24')`);
     await makeCurrent(db, "16.23", "16.22");
   });
 
@@ -378,47 +461,53 @@ describe("the global builds' ingestion", () => {
     expect((await post(JSON.stringify({ ...base, pad: "x".repeat(4_100_000) }))).status).toBe(413);
   });
 
-  // Added 30 Nov 2026 (the high-elo frame, Diamond IV to Challenger): the route took every tier of the ladder.
-  it("refuses a window's totals tier and a population stratum below the floor, naming the field and never the value", async () => {
+  // Changed 1 Dec 2026 (every rank, Iron IV to Challenger): from 30 Nov the route refused the tiers below Diamond.
+  it("refuses a window's totals tier and a population stratum that is not the ladder's, naming the field and never the value", async () => {
     const base = windowBody();
-    const stratum = { platform: "euw1", tier: "DIAMOND", division: "IV", players: 41_000, pages: 200 };
+    const stratum = { platform: "euw1", tier: "GOLD", division: "IV", players: 41_000, pages: 200 };
     const cases: Array<[unknown, RegExp]> = [
-      [{ ...base, totals: [{ patch: "16.23", category: "rift", n: 1, w: 2, tiers: ["DIAMOND", "GOLD"] }] }, /^totals\.\[0\]\.tiers\.\[1\]: /],
-      [{ ...base, totals: [{ patch: "16.23", category: "rift", n: 1, w: 2, tiers: ["EMERALD"] }] }, /^totals\.\[0\]\.tiers\.\[0\]: /],
-      [{ kind: "population", patch: "16.23", strata: [stratum, { ...stratum, tier: "GOLD", division: "II" }] }, /^strata\.\[1\]\.tier: /],
-      [{ kind: "population", patch: "16.23", strata: [{ ...stratum, tier: "EMERALD", division: "I" }] }, /^strata\.\[0\]\.tier: /],
+      [{ ...base, totals: [{ patch: "16.23", category: "rift", n: 1, w: 2, tiers: ["GOLD", "DIAMOND IV"] }] }, /^totals\.\[0\]\.tiers\.\[1\]: /],
+      [{ ...base, totals: [{ patch: "16.23", category: "rift", n: 1, w: 2, tiers: ["gold"] }] }, /^totals\.\[0\]\.tiers\.\[0\]: /],
+      [{ kind: "population", patch: "16.23", strata: [stratum, { ...stratum, tier: "WOOD", division: "II" }] }, /^strata\.\[1\]\.tier: /],
       // An apex tier has one division, I: Master II is no stratum of the frame.
       [{ kind: "population", patch: "16.23", strata: [{ ...stratum, tier: "MASTER", division: "II" }] }, /^strata\.\[0\]\.division: not a stratum of the frame$/],
-      // At most every platform's 7 strata (105).
-      [{ kind: "population", patch: "16.23", strata: Array.from({ length: 106 }, () => stratum) }, /^strata: /],
+      [{ kind: "population", patch: "16.23", strata: [{ ...stratum, division: "V" }] }, /^strata\.\[0\]\.division: /],
+      // At most every platform's 31 strata (465).
+      [{ kind: "population", patch: "16.23", strata: Array.from({ length: 466 }, () => stratum) }, /^strata: /],
     ];
     for (const [body, error] of cases) {
       const res = await post(body);
       expect(res.status, JSON.stringify(body).slice(0, 160)).toBe(400);
       expect(res.body).toMatchObject({ ok: false, outcome: "refused" });
       expect(String(res.body.error)).toMatch(error);
-      for (const sent of ["GOLD", "EMERALD"]) expect(JSON.stringify(res.body)).not.toContain(sent);
+      for (const sent of ["DIAMOND IV", "gold", "WOOD"]) expect(JSON.stringify(res.body)).not.toContain(sent);
     }
     expect(await cursorOf(db, "euw1")).toBeNull();
     expect(rowsOf(await db.execute(sql`SELECT 1 FROM global_build_population`))).toEqual([]);
     expect(rowsOf(await db.execute(sql`SELECT 1 FROM global_build_totals`))).toEqual([]);
-    // Every platform's 7 strata in one request are taken.
-    const all = { kind: "population", patch: "16.23", strata: ["oc1", "euw1", "eun1", "na1", "kr", "br1", "la1", "la2", "jp1", "tr1", "ru", "me1", "sg2", "tw2", "vn2"].flatMap((platform) => ["DIAMOND IV", "DIAMOND III", "DIAMOND II", "DIAMOND I", "MASTER I", "GRANDMASTER I", "CHALLENGER I"].map((s) => ({ platform, tier: s.split(" ")[0], division: s.split(" ")[1], players: 400, pages: 2 }))) };
-    expect((await post(all)).body).toMatchObject({ ok: true, outcome: "counted", rows: 105 });
+    // Every platform's 31 strata, Iron IV to Challenger, in one request are taken.
+    const strata = ["IRON", "BRONZE", "SILVER", "GOLD", "PLATINUM", "EMERALD", "DIAMOND"].flatMap((tier) => ["IV", "III", "II", "I"].map((division) => `${tier} ${division}`)).concat(["MASTER I", "GRANDMASTER I", "CHALLENGER I"]);
+    expect(strata).toHaveLength(31);
+    const all = { kind: "population", patch: "16.23", strata: ["oc1", "euw1", "eun1", "na1", "kr", "br1", "la1", "la2", "jp1", "tr1", "ru", "me1", "sg2", "tw2", "vn2"].flatMap((platform) => strata.map((s) => ({ platform, tier: s.split(" ")[0], division: s.split(" ")[1], players: 400, pages: 2 }))) };
+    expect((await post(all)).body).toMatchObject({ ok: true, outcome: "counted", rows: 465 });
+    // A window's totals of the lower tiers are taken too.
+    expect((await post({ ...base, totals: [{ patch: "16.23", category: "rift", n: 1, w: 2, tiers: ["IRON", "GOLD", "CHALLENGER"] }] })).body).toMatchObject({ ok: true, outcome: "counted" });
   });
 
-  // Added 30 Nov 2026 (the high-elo frame): a stored stratum below the floor (the frame before 30 Nov) is never given to the collector.
-  it("gives the collector only the frame's strata of the current patch's ladder sizes", async () => {
+  // Changed 1 Dec 2026 (every rank): from 30 Nov this left out the strata below Diamond.
+  it("gives the collector only the frame's strata of the current patch's ladder sizes (never Master II, never another platform)", async () => {
     const readAt = new Date(NOW);
     await db.insert(globalBuildPopulation).values([
       { patch: "16.23", platform: "euw1", tier: "GOLD", division: "II", players: 41_000, pages: 200, readAt },
       { patch: "16.23", platform: "euw1", tier: "MASTER", division: "II", players: 10, pages: 1, readAt },
       { patch: "16.23", platform: "euw1", tier: "DIAMOND", division: "I", players: 9_000, pages: 45, readAt },
       { patch: "16.23", platform: "kr", tier: "CHALLENGER", division: "I", players: 300, pages: 2, readAt },
+      { patch: "16.23", platform: "ph2", tier: "IRON", division: "IV", players: 300, pages: 2, readAt },
     ]);
     const answer = await collectorState(db, SECRET, { registered: true, env: {} as NodeJS.ProcessEnv });
     expect(answer.population.map((p) => [p.platform, p.tier, p.division]).sort()).toEqual([
       ["euw1", "DIAMOND", "I"],
+      ["euw1", "GOLD", "II"],
       ["kr", "CHALLENGER", "I"],
     ]);
   });
@@ -431,14 +520,16 @@ describe("the global builds' ingestion", () => {
     await post({ kind: "names", patch: "16.22", names: [{ id: 1, name: "Old", rarity: null }] });
     const res = await GET(new NextRequest("http://localhost/api/global-builds", { headers: { authorization: `Bearer ${SECRET}` } }));
     const body = (await res.json()) as Awaited<ReturnType<typeof collectorState>>;
-    expect(body).toMatchObject({ ok: true, collection: { open: true, off: [] }, currentPatch: "16.23", previousPatch: "16.22", names: 2, cursors: {} });
+    expect(body).toMatchObject({ ok: true, collection: { open: true, off: [] }, currentPatch: "16.23", previousPatch: "16.22", oldestPatch: "16.21", names: 2, cursors: {} });
     expect(body.population.map((p) => [p.platform, p.tier, p.division, p.players, p.pages])).toEqual(
       expect.arrayContaining([
         ["euw1", "DIAMOND", "II", 41_000, 200],
         ["kr", "CHALLENGER", "I", 300, 2],
       ]),
     );
-    expect(body.storage.maxBytes).toBe(60 * 1024 * 1024);
+    // The cap, raised with the window of three patches (1 Dec 2026).
+    expect(body.storage.maxBytes).toBe(GLOBAL_BUILDS_MAX_BYTES);
+    expect(GLOBAL_BUILDS_MAX_BYTES).toBe(90 * 1024 * 1024);
   });
 
   it("gives the team's accounts as keyed digests only, and only while the collection is open", async () => {

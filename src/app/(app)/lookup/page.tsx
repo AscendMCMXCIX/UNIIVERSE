@@ -26,13 +26,13 @@ type Search = Record<string, string | string[] | undefined>;
  * counts, cached, streamed in after the abilities so they never wait for it; every category's view
  * at once, one shown at a time), for every signed-in account. The champions, hastes, builds roles
  * and the builds' category come from the address
- * (?champion=<id or name>&haste=<n>&role=<role>&champion2=<id or name>&haste2=<n>&role2=<role>&build=<arena|mayhem>);
- * each champion is checked against the roster. Champion Intel is a quick lookup of abilities and
- * builds and runes only (the owner's request of 1 Dec 2026): Matchup Intel's early-lane band, its
- * lane and queue were removed that day (docs/MATCHUP_INTEL.md), and an old address's `lane=` and
- * `queue=` are ignored and dropped. The page reads the session, the cached roster and current patch,
- * the stored abilities of the champions chosen and their global build counts: no Riot request, no
- * one player's data.
+ * (?champion=<id or name>&haste=<n>&role=<role>&champion2=<id or name>&haste2=<n>&role2=<role>&build=<arena|aram|mayhem>);
+ * each champion is checked against the roster. Champions (Champion Intel until 1 Dec 2026) is a quick
+ * lookup of abilities and builds and runes only (the owner's request of 1 Dec 2026): Matchup Intel's
+ * early-lane band, its lane and queue were removed that day (docs/MATCHUP_INTEL.md), and an old
+ * address's `lane=` and `queue=` are ignored and dropped. The page reads the session, the cached
+ * roster and current patch, the stored abilities of the champions chosen and their global build
+ * counts: no Riot request, no one player's data.
  */
 /** One champion's builds, read while the rest of the page is already shown. */
 async function Builds({ db, champion }: { db: Db; champion: LookupChampion }) {

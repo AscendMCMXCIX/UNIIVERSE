@@ -2,15 +2,16 @@ import { describe, expect, it } from "vitest";
 import { countObservations, rowProblem, type CollectedCategory, type GlobalObservation } from "@/domain/global-builds";
 import { countedMatch, observeMatch, type ObserveContext } from "./observe";
 import { augmentNames, ddragonVersionFor, itemClassesByMap, skillRanksFrom, staticReader } from "./static";
-import { arenaGame, CHAMPION_FULL_JSON, ITEM_JSON, PTA_VALUE, riftGame, riotMatch, riotTimeline, type SeatScript } from "./test-matches";
+import { aramGame, arenaGame, CHAMPION_FULL_JSON, ITEM_JSON, PTA_VALUE, riftGame, riotMatch, riotTimeline, type SeatScript } from "./test-matches";
 
 /*
   The global builds' observations (docs/GLOBAL_BUILDS.md, "What is counted"), from Riot-shaped
   matches and timelines (test-matches.ts): every seat of a counted game with the game's weight; the
   category from the match's own record; Summoner's Rift's role from teamPosition (a seat with none
   is not counted); each kind in its stored format, items classified on the match's own patch and
-  map; Arena's augments, finished items, boots and skill order; the team's own seats left out; and
-  nothing that names a player or the match in what comes out.
+  map; Arena's augments, finished items, boots and skill order; ARAM's seats (queue 450, map 12) in
+  one role by Summoner's Rift's rules with map 12's items, apart from every other category; the
+  team's own seats left out; and nothing that names a player or the match in what comes out.
 */
 
 const items = itemClassesByMap(ITEM_JSON);
@@ -34,6 +35,13 @@ describe("the static data the collector reads", () => {
     expect(items.arena.completed).toEqual(["3430", "223031", "223094", "226672", "228003"]);
     expect(items.arena.boots).toEqual(["223006"]);
     expect(items.arena.known).not.toContain("3031");
+    // ARAM: the builds' own rule over map 12's items (Doran's Blade and the ward are the Rift's only).
+    expect(items.aram.completed).toEqual(["3026", "3031", "3036", "3072", "3094", "6672"]);
+    expect(items.aram.boots).toEqual(["3006"]);
+    expect(items.aram.known).toContain("1038");
+    expect(items.aram.known).not.toContain("1055");
+    expect(items.aram.known).not.toContain("3340");
+    expect(items.aram.known).not.toContain("223031");
   });
 
   it("reads each champion's ability ranks by Riot's key, and a patch's Data Dragon version", () => {
@@ -106,15 +114,20 @@ describe("a match's category, by its own record", () => {
   const seats: SeatScript[] = [{ puuid: "gb-x", championId: 86, teamPosition: "TOP", win: true }];
   const of = (queueId: number, mapId: number, gameMode: string, more: { gameDuration?: number; endOfGameResult?: string; gameVersion?: string } = {}) => countedMatch(riotMatch({ matchId: "TEST_C", queueId, mapId, gameMode, seats, ...more }));
 
-  it("counts Summoner's Rift's six queues and Arena's every queue, on the game's patch", () => {
+  it("counts Summoner's Rift's six queues, Arena's every queue and ARAM's queue 450, on the game's patch", () => {
     for (const q of [400, 420, 430, 440, 490, 700]) expect(of(q, 11, "CLASSIC")).toEqual({ category: "rift", patch: "16.23" });
     for (const q of [1700, 1710, 1750, 1790]) expect(of(q, 30, "CHERRY")).toEqual({ category: "arena", patch: "16.23" });
+    // Added 1 Dec 2026 (the owner's request: ARAM in the builds and runes, not just Mayhem).
+    expect(of(450, 12, "ARAM")).toEqual({ category: "aram", patch: "16.23" });
+    expect(of(450, 12, "ARAM", { gameDuration: 240 })).toBeNull();
   });
 
-  it("counts nothing else: Swiftplay, ARAM, ARAM: Mayhem, URF, a remake, a game that did not end, an unreadable version", () => {
+  it("counts nothing else: Swiftplay, ARAM: Mayhem (on the Howling Abyss too), ARAM Clash, URF, a remake, a game that did not end, an unreadable version", () => {
     expect(of(480, 11, "CLASSIC")).toBeNull();
-    expect(of(450, 12, "ARAM")).toBeNull();
+    expect(of(720, 12, "ARAM")).toBeNull();
     expect(of(2400, 12, "KIWI")).toBeNull();
+    expect(of(2400, 12, "ARAM")).toBeNull();
+    expect(of(450, 12, "KIWI")).toBeNull();
     expect(of(1900, 11, "URF")).toBeNull();
     expect(of(420, 11, "CLASSIC", { gameDuration: 240 })).toBeNull();
     expect(of(420, 11, "CLASSIC", { endOfGameResult: "Abort_Unexpected" })).toBeNull();
@@ -220,6 +233,58 @@ describe("a Summoner's Rift game's seats", () => {
     expect(rows.every((r) => rowProblem(r) === null)).toBe(true);
     const text = JSON.stringify([seen, rows]);
     expect(text).not.toMatch(/gb-|TEST_|Name\d|"puuid"/);
+  });
+});
+
+// Added 1 Dec 2026 (the owner's request: "Be sure to include ARAAM in the builds and runes not just mayhem").
+describe("an ARAM game's seats", () => {
+  const { match, timeline } = aramGame();
+  const seen = observeMatch(match, timeline, 1.5, ctx())!;
+
+  it("counts all ten seats in one role, with no position needed, each with the game's weight and win", () => {
+    expect(seen).toMatchObject({ category: "aram", patch: "16.23" });
+    expect(seen.observations).toHaveLength(10);
+    expect(seen.observations.every((o) => o.category === "aram" && o.role === "all" && o.weight === 1.5 && o.timeline)).toBe(true);
+    expect(seen.observations.filter((o) => o.win)).toHaveLength(5);
+  });
+
+  it("reads Summoner's Rift's kinds in their stored formats, items classified on map 12", () => {
+    expect(seatOf(seen.observations, 222)!.values).toEqual({
+      page: PTA_VALUE,
+      spells: "4,32",
+      skills: "QEW|QWE",
+      start: "1038,2003",
+      boots: "3006",
+      core: "6672>3031>3036",
+      build: "6672>3031>3036>3072>3094",
+      item4: "3072",
+      item5: "3094",
+    });
+    expect(seatOf(seen.observations, 64)!.values).toMatchObject({ boots: "none", core: "6672>3031>3072", start: "1038" });
+    // Doran's Blade is not map 12's: that seat gives no item kinds, and keeps the rest.
+    const doran = seatOf(seen.observations, 89)!.values;
+    expect(doran.core).toBeUndefined();
+    expect(doran.start).toBeUndefined();
+    expect(doran).toMatchObject({ spells: "4,32", skills: "WQE|WQE" });
+  });
+
+  it("never reads Summoner's Rift's or Arena's item classes for an ARAM game, nor ARAM's for theirs", () => {
+    const asked: string[] = [];
+    const spy = ctx({ itemsFor: (patch, category) => (asked.push(category), patch === "16.23" ? items[category] : null) });
+    observeMatch(match, timeline, 1, spy);
+    observeMatch(riftGame().match, riftGame().timeline, 1, spy);
+    observeMatch(arenaGame().match, arenaGame().timeline, 1, spy);
+    expect(asked).toEqual(["aram", "rift", "arena"]);
+  });
+
+  it("makes rows the store accepts, apart from Summoner's Rift's, with nothing that names a player or the match", () => {
+    const rift = observeMatch(riftGame().match, riftGame().timeline, 1, ctx())!;
+    const rows = countObservations([...seen.observations, ...rift.observations], "16.23");
+    expect(rows.every((r) => rowProblem(r) === null)).toBe(true);
+    expect(rows.filter((r) => r.category === "aram").map((r) => r.role)).toEqual(Array(10).fill("all"));
+    // Jinx: one ARAM row and one Summoner's Rift row, each with its own seat.
+    expect(rows.filter((r) => r.champion === 222).map((r) => `${r.category} ${r.role} ${r.n}`).sort()).toEqual(["aram all 1", "rift BOTTOM 1"]);
+    expect(JSON.stringify([seen, rows])).not.toMatch(/gb-|TEST_|Name\d|"puuid"/);
   });
 });
 

@@ -76,7 +76,11 @@ describe("the address", () => {
     expect(buildFromAddress(back.get("build") ?? undefined)).toBe("arena");
     expect(buildFromAddress("ARENA")).toBe("arena");
     expect(buildFromAddress(["mayhem", "arena"])).toBe("mayhem");
-    for (const v of [undefined, "", "rift", "flex", "solo", "aram", "master", "x".repeat(80)]) expect(buildFromAddress(v), String(v)).toBe("rift");
+    // ARAM (1 Dec 2026): its own category, never ARAM: Mayhem's; the band's queue never reads it.
+    expect(buildFromAddress("aram")).toBe("aram");
+    expect(buildFromAddress("ARAM")).toBe("aram");
+    expect(intelHref({ id: "Jinx", haste: 0 }, null, { build: "aram" })).toBe("/lookup?champion=Jinx&build=aram");
+    for (const v of [undefined, "", "rift", "flex", "solo", "aram-mayhem", "450", "master", "x".repeat(80)]) expect(buildFromAddress(v), String(v)).toBe("rift");
   });
 
   it("keeps the section on Swap and ✕, any section (an old section=matchup reads as the first on the page: intel-sections)", () => {

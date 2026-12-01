@@ -12,10 +12,10 @@ Intel) is Champion Lookup renamed and extended: one champion, or two compared on
 five abilities as rows on one grid of rank columns (cooldowns and costs per rank, the cooldowns at
 that champion's own ability haste), the mechanics Riot's descriptions name as chips on each row,
 Riot's whole description of each ability behind its row, the champion's facts and its base
-statistics, all from Riot's Data Dragon; and the **builds and runes** high-elo players play on it,
-from a global sample of public matches of players ranked Diamond and above in every region (the
-owner's requests of 30 Nov 2026, below; [GLOBAL_BUILDS.md](GLOBAL_BUILDS.md) is the data's design),
-never the team's own games. Nothing is guessed. A second-monitor reference during play. Champion Lookup (23 Nov 2026) replaced Matchup Intel
+statistics, all from Riot's Data Dragon; and the **builds and runes** players of every rank play on
+it, from a global sample of public matches of the players on every region's ranked ladders, counted
+together over the last three patches (the owner's requests of 30 Nov and 1 Dec 2026, below;
+[GLOBAL_BUILDS.md](GLOBAL_BUILDS.md) is the data's design), never the team's own games. Nothing is guessed. A second-monitor reference during play. Champion Lookup (23 Nov 2026) replaced Matchup Intel
 ([MATCHUP_INTEL.md](MATCHUP_INTEL.md) says what was retired); `docs/CHAMPION_LOOKUP.md` is a pointer
 here. Since 1 Dec 2026 it is a quick lookup of abilities and builds and runes only (the owner's
 request: "I only want matchup intel to be a quick lookup for champs abilities and runes"): Matchup
@@ -130,10 +130,10 @@ as it always was: every part stacked, the rows folding open in place.
   and the last champion, ↑ from the first row to the search, and a search shows its first page.
 - **Measured** (28 Nov 2026, the demo build; `e2e/one-screen.spec.ts` holds each at the eight
   configurations and 1366 × 657 with CI's wider text): one champion, Udyr at 40 haste, Thresh's builds
-  (support, the bot lane, Garen's Arena), Compare (Ahri and Jinx; Teemo and Jayce at 40 haste),
-  Compare's builds (Thresh and Leona in each of the three groups, Garen and Jinx in Arena) and the
-  window fit everywhere (Matchup's row, Ahri and Zed in Mid with the longest notes, went with the
-  section on 1 Dec 2026). The
+  (support, the bot lane, Garen's Arena, Jinx's ARAM), Compare (Ahri and Jinx; Teemo and Jayce at 40 haste),
+  Compare's builds (Thresh and Leona in each of the three groups, Garen and Jinx in Arena, Jinx and Garen
+  in ARAM) and the window fit everywhere (Matchup's row, Ahri and Zed in Mid with the longest notes, went
+  with the section on 1 Dec 2026). The
   longest description in the game, Aurelion Sol's R (617 characters, with its two-abilities line),
   ends 49px above the frame's foot in the pane and 37px in Compare's band at 1366 × 657 with the
   sidebar open (it ran 87 and 54px past before the pane widened to 24rem and the band's text took its
@@ -592,12 +592,18 @@ name then focused. No compare is forced, and it is no destination of its own.
 ## Builds and runes
 
 The owner's requests of 30 Nov 2026: replace the builds counted in the team's own matches (too few
-games, nothing for champions the team rarely plays) with popularity-based configurations from
-high-elo games ("Global Champion Intel should represent high-elo games across all supported
-regions": players ranked Diamond and above, Diamond IV to Challenger, on all 15 platforms), the
-current patch where there is enough data, three independent categories, the champion's most common
-role by default; never fall back to members'
-statistics, never fabricate missing information, never present a sample as every game. The data, its
+games, nothing for champions the team rarely plays) with popularity-based configurations from the
+global player base, three independent categories, the champion's most common role by default; never
+fall back to members' statistics, never fabricate missing information, never present a sample as
+every game. A second request that day narrowed the sample to high elo (Diamond and above); the
+owner's request of 1 Dec 2026 widened it back and pooled the patches: "Also don't make runes / build
+tied to the patch. Make it average out across the last 3 patches with all Riot players and ranks for
+better data averages." A third request that day added ARAM: "Be sure to include ARAAM in the builds
+and runes not just mayhem": the ordinary ARAM (queue 450) is a fourth category, counted apart, while
+ARAM: Mayhem stays not collected. So the sample is of the players on the Ranked Solo/Duo ladders of every tier,
+Iron IV to Challenger, on all 15 platforms (unranked and Flex-only players are on no ladder Riot
+lists: they appear only as other players in a sampled game), and the page counts the current patch
+and the two before it together. The data, its
 collection (switched off until the owner's steps), its storage, budgets and privacy are
 [GLOBAL_BUILDS.md](GLOBAL_BUILDS.md)'s; this section is what the page shows and how. Code: the
 section `src/components/champion-lookup/champion-builds.tsx` (its choices in `builds-choice.tsx`,
@@ -613,33 +619,40 @@ was retired, GLOBAL_BUILDS.md).
 **Who sees them.** Every signed-in account: the counts are anonymous counts of a public sample and
 hold nothing about any member or player (the team builds needed "view-teammate-stats" because the
 members' own games were in them). The section needs the game's current patch (the counts are kept by
-patch); without one (the offline fixture) there is none, as before. It no longer needs the
+patch, and the window of three patches counted together is the current one and the two before it,
+never across a season: one patch on a season's first, two on its second); without one (the offline fixture) there is none, as before. It no longer needs the
 champion's stored abilities.
 
-**The category** (a segmented choice in the section's heading, "Summoner's Rift", "Arena", "ARAM:
-Mayhem", Riot's name for the mode; its name "Thresh's builds: game mode"): Summoner's Rift by default. The page's, so both
-columns of Compare read the same category; in the address as `build=arena` or `build=mayhem`
-(Summoner's Rift left out; an old link's `queue=`, Matchup Intel's band's until 1 Dec 2026, is ignored). Every category's
+**The category** (a segmented choice in the section's heading, "Summoner's Rift", "Arena", "ARAM",
+"ARAM: Mayhem", Riot's name for the mode; its name "Thresh's builds: game mode"; ARAM since the owner's
+request of 1 Dec 2026, "Be sure to include ARAAM in the builds and runes not just mayhem", beside ARAM:
+Mayhem so the two read as two modes; on a 375px phone the four wrap to a second row): Summoner's Rift
+by default. The page's, so both columns of Compare read the same category; in the address as
+`build=arena`, `build=aram` or `build=mayhem` (Summoner's Rift left out; an old link's `queue=`,
+Matchup Intel's band's until 1 Dec 2026, is ignored). Every category's
 view comes with the page: a change reads nothing, and Swap, ✕ and a new champion keep it.
 
-**The role** (Summoner's Rift): the champion's most common role on the patch shown (the largest
-share of its weighted games), its others offered beside it as segments with their shares of the
-champion's games, largest first ("Support 89%", "Bottom 11%"; a screen reader hears "of the champion's games"); a champion with one role shown names it with
+**The role** (Summoner's Rift): the champion's most common role over the window (the largest share
+of its weighted games on the three patches), its others offered beside it as segments with their
+shares of the champion's games, largest first ("Support 95%", "Bottom 5%"; a screen reader hears "of the champion's games"); a champion with one role shown names it with
 its share. Each column's own, in the address as `role=` / `role2=` (the most common left out; a role
 the champion has no builds in opens the most common). An old link's `lane=` (Matchup Intel's, until
 1 Dec 2026) no longer picks it.
 
-**The source line**: "Global sample · 41,250 games · all regions, Diamond+ · patch 26.22", its first
-words behind an ⓘ: "Public matches of players at Diamond and above on every region's ranked ladders,
+**The source line**: "Global sample · 163,630 games · all regions, all ranks · last 3 patches", its
+first words behind an ⓘ: "Public matches of players on the ranked ladders of every region and tier,
 weighted by ladder size. A sample, not every game; the team's own games play no part." The games are
-the category's games on the patch, every champion (the totals). On the previous patch it says so in
-the line, in the warning colour: "patch 26.21 · not enough games on 26.22 yet". While some of the 15
-regions has no game counted on the patch shown, it says how many have ("12 of 15 regions, Diamond+")
-and its ⓘ names up to two missing ones ("Public matches of players at Diamond and above, none yet
-from OCE, VN, …"), more as a count ("… in 12 of 15 regions, …"). Beside it the champion's own games
-in the role shown, weighted ("1,224 games as Support"; its ⓘ: how many were seen and what they count
-as "weighted by ladder size and each match's players at Diamond and above"), and under 500 the mark
-"small sample" with its ⓘ.
+the category's games over the window, every champion (the totals of its patches added). The patches
+are those with games: "last 3 patches", "last 2 patches" (a season's second patch, or the oldest
+with none), "patch 27.1" (one), or both named, older first, where they are not the newest
+("patches 26.20 and 26.22"). Every patch counts as much as its sample's games, not a third each, so
+a new patch weighs little at first (GLOBAL_BUILDS.md, "What the page shows"). While some of the 15
+regions has no game counted in the window, it says how many have ("12 of 15 regions, all ranks") and
+its ⓘ names up to two missing ones ("Public matches from the ranked ladders of every tier, none yet
+from OCE, VN, …"), more as a count ("… of 12 of 15 regions, every tier, …"). Beside it the
+champion's own games in the role shown, weighted, over the window ("2,821 games as Support"; its ⓘ:
+how many were seen and what they count as "weighted by ladder size and each match's ranked
+players"), and under 500 the mark "small sample" with its ⓘ.
 
 **Summoner's Rift's parts**, each a row: Runes (the whole rune page with its stat shards, one
 configuration: each tree's icon, the keystone larger, the shards after), Summoner spells, Skill
@@ -648,16 +661,25 @@ that completed three items: the first boots, or "No boots" without), Core items 
 order), Completed build (the first five, in purchase order) and Later items (the 4th, 5th and 6th
 completed item side by side, the alternatives by slot). Each part shows its most common
 configuration and up to two more, one a line, the alternatives a step smaller: its share of the
-part's games ("58%"), its games (that share of the part's weighted games, so they follow the shares
-and add up to the part's: "705 games") and, from 100 games (as shown and of its own), its win rate
-("48% won", its ⓘ
-"Won 48% of 705 games, likely 44–52%. A record of these games, not a forecast."; in the later items'
-slots the win rate is behind the share's ⓘ). Under the label, "Most common" only where the first is
+part's games ("56%"), its games (that share of the part's weighted games, so they follow the shares
+and add up to the part's: "1,583 games") and, from 100 games (as shown and of its own), its win rate
+("50% won", its ⓘ
+"Won 50% of 1,583 games, likely 47–52%. A record of these games, not a forecast."; in the later items'
+slots the win rate is behind the share's ⓘ). A choice whose item or rune the current patch's data
+no longer names (removed since an older patch of the window) is not shown, its games still in the
+part's. Under the label, "Most common" only where the first is
 clearly ahead of the next (its ⓘ: played clearly more often, not just by chance in the sample);
 otherwise "Close" ("the sample cannot tell which is more common"). A part with too few games says
-"Too few games yet (35 games)"; one with no common choice "No common choice in 300 games". The rules
+"Too few games yet (41 games)"; one with no common choice "No common choice in 300 games". The rules
 (100 games for a role, 500 for no small-sample mark, 50 for a part, 10 games and 5% for a choice, up
 to three, the clear-lead test) are the contract's (GLOBAL_BUILDS.md, "The contract").
+
+**ARAM** (the Howling Abyss's queue 450, counted apart from Summoner's Rift and Arena): Summoner's
+Rift's parts, rows and rules as above, win rates included (a win or a loss, five against five), with
+no role choice (ARAM has none): the source line is ARAM's own sample ("Global sample · 71,650 games ·
+all regions, all ranks · last 3 patches" on the demo), the champion's ARAM games beside it ("304
+games", "small sample" under 500), and one line: "Howling Abyss ARAM only; ARAM: Mayhem is private and
+not counted." Compare shows its parts a group at a time, as on the Rift.
 
 **Arena**: Augments (by name and rarity, never an id; "Augment 41" where no name is stored), Items
 (the completed items the seats finished with), Boots and Skill order: shares and games only, and the
@@ -666,13 +688,14 @@ items are several per seat, so each share is of the seats and they need not add 
 
 **One line where there is nothing to show**, the heading and the category choice above it:
 - **ARAM: Mayhem**: "ARAM: Mayhem builds aren't available, as Riot keeps these matches private." (always).
-- **Not collected yet** (the collection off, or the champion never counted on the current or the
-  previous patch): "Summoner's Rift builds are not collected yet" (or Arena's), its ⓘ "No games of
-  Nasus have been counted in the global sample on patch 26.22 or the one before." While the
-  collection is switched off, every champion shows this.
-- **Not enough games yet**: "Not enough games yet on patch 26.22 (40 of 100)", its ⓘ the rule and the
-  champion's games in its role; where the previous patch holds more, it says so: "Not enough games on
-  patch 26.22 yet (previous patch 26.21: 40 of 100)", its ⓘ "… on the previous patch, 26.21".
+- **Not collected yet** (the collection off, or the champion never counted in the window):
+  "Summoner's Rift builds are not collected yet" (or Arena's, or ARAM's), its ⓘ "No games of Nasus have been
+  counted in the global sample on patches 26.20 to 26.22." While the collection is switched off,
+  every champion shows this.
+- **Not enough games yet** (fewer than 100 in every role over the window): "Not enough games yet in
+  the last 3 patches (53 of 100)" ("on patch 27.1" when the window is one patch), its ⓘ the rule and
+  the champion's games in its role "over the last 3 patches" (in Arena and ARAM, which have no
+  roles, "Builds show from 100 weighted games.").
 - **Unavailable** (the read failed): "Builds can't be loaded right now."
 
 **Layout** (sized to its content, nothing stretched). One champion: the heading (title, category,
@@ -691,15 +714,20 @@ other column's. A segment alone on a line too short for it wraps its words (a 32
 The section streams in after the abilities (Suspense, its skeleton keeping its place) and never
 delays them.
 
-**Cost.** One read per champion (its rows on both patches, every category, the totals and its
-augments' names), cached an hour in Next's shared cache on the production database
-(GLOBAL_BUILDS.md, "The loader"); page views never contact Riot or CommunityDragon.
+**Cost.** One read per champion (its rows' counts on the window's three patches, every category, the
+totals and its augments' names; then the shown roles' kinds pooled over the three patches inside the
+database, about one stored row's each, so the same egress as reading one patch), cached an hour in
+Next's shared cache on the production database (GLOBAL_BUILDS.md, "The loader"); page views never
+contact Riot or CommunityDragon.
 
 **The demo** (in-memory only, `src/server/demo/global-builds.ts`, seeded at every start by the
-contract's own counting): Thresh on Summoner's Rift in support and the bot lane (a small sample), his
-rune page clearly the most common and his boots close; Leona in support; Ahri on the previous patch
-only; Cassiopeia with about 40 games; Garen and Jinx with Arena too; every other champion (Nasus) not
-collected yet. The demo's flag says "off" (the ingestion never opens on the in-memory demo), but its
+contract's own counting, stored per patch on the window's three): Thresh on Summoner's Rift on all
+three patches in support and the bot lane (a small sample), his rune page clearly the most common and
+his boots close; Leona in support; Ahri on the previous patch only (shown, the window pooled);
+Cassiopeia with about 50 games over the window; Garen and Jinx with Arena too (counted on two patches:
+"12 of 15 regions, all ranks · last 2 patches") and ARAM (on three, 71,650 games: Jinx's 2,400 seats,
+her ARAM rune page apart from her Rift one, and Garen's 400, a small sample); every other champion
+(Nasus; Thresh in ARAM) not collected yet. The demo's flag says "off" (the ingestion never opens on the in-memory demo), but its
 seeded counts show: the Production check's local run reads it as "demo".
 
 ## Choosing a champion
@@ -860,13 +888,13 @@ there Champion Intel, its name until 1 Dec 2026).
   "used" or "ready at", and nothing records when an ability was used (`words.test.ts` and the browser
   spec check the words). No advice, ranking or matchup verdict.
 - **Builds: anonymous counts of a global sample, worded as observations.** The builds are counts of
-  what high-elo players played, Diamond and above on every server (GLOBAL_BUILDS.md: the collector,
-  its endpoints and its share of the key's limits, switched off until the registration describes
-  it), shown with their sample ("Global sample · 41,250 games · all regions, Diamond+ · patch 26.22",
-  "a sample, not every game"),
+  what the players on every server's ranked ladders played, every tier, over the last three patches
+  (GLOBAL_BUILDS.md: the collector, its endpoints and its share of the key's limits, switched off
+  until the registration describes it), shown with their sample ("Global sample · 163,630 games · all
+  regions, all ranks · last 3 patches", "a sample, not every game"),
   their shares and games, "Most common" only where the lead is clear, never "recommended" or "best":
   statistics of what was played, not an app that dictates a player's decisions. Win rates on
-  Summoner's Rift only, with their likely range; none at all in Arena (Riot's policy for augments
+  Summoner's Rift and ARAM only, with their likely range; none at all in Arena (Riot's policy for augments
   and Arena items). ARAM: Mayhem is not collected (Riot keeps its matches private). No player is
   stored or named. The registration's description says it (RIOT_COMPLIANCE.md item 9; "For the
   owner").
@@ -942,38 +970,41 @@ there Champion Intel, its name until 1 Dec 2026).
   the most common role and the others' shares, the source line and its ⓘ, every part with up to three
   choices, most common first, "Most common" and "Close", win rates from 100 games with their range;
   the role chosen with no request and kept in the address, a small sample; the category chosen with
-  no request as build= (never queue=), Arena with no win rate and its line, ARAM: Mayhem's line, a
-  reload; the previous patch, too few games, not collected yet; Compare's groups level part by part,
-  each column its role, the category the page's, Swap and ✕; an old lane= and queue= no longer moving the role; phones and tablets at
+  no request as build= (never queue=), Arena with no win rate and its line, ARAM with the Rift's parts,
+  no role, win rates and its line, ARAM: Mayhem's line, a reload; Compare in ARAM; the window pooled (a
+  champion with no games on the current patch shown from the patches before it), too few games over the
+  window, not collected yet; Compare's groups level part by part, each column its role, the category the
+  page's, Swap and ✕; an old lane= and queue= no longer moving the role; phones and tablets at
   100% and 200%; the desktop one screen; axe), `e2e/champion-intel-workspace.spec.ts` (the category in
   the builds section), `e2e/one-screen.spec.ts` (the builds rows), `e2e/webkit.spec.ts` (the category
   and role segments 44px on an iPhone, no page load).
 - Production check: `scripts/champion-lookup-facts.mjs` (Ahri: the builds section for every account,
-  the three categories, no word of the team's games, held to `/api/health`'s globalBuilds.collection)
-  and `scripts/builds-facts.mjs` (popular champions' builds, or the not-collected line while the
+  the four categories, no word of the team's games, held to `/api/health`'s globalBuilds.collection)
+  and `scripts/builds-facts.mjs` (popular champions' builds, Arena's and ARAM's chosen in the page, or the not-collected line while the
   collection is off: LIVE_VALIDATION.md, "What it checks").
 
 ## For the owner
 
 **The registration's description** (Riot's Developer Portal) still describes Matchup Intel. The
 proposed description (RIOT_COMPLIANCE.md, "Proposed description for the registration"; the owner's D1
-of 26 Nov 2026, rewritten for the owner's requests of 30 Nov 2026, the builds' sample of players
-ranked Diamond and above among them) covers everything Champions (then Champion Intel)
-shows or prepares: its static reference, the ability ranges where reviewed (D3), Compare's early-lane
-band (Matchup Intel's return in this form), and the builds and runes from the global builds'
-collector, prepared and switched off until it is reviewed (docs/GLOBAL_BUILDS.md); the team's own
-build totals and the Master+ collection are no longer in it. Its Champion Intel part is, word for
-word (`src/server/riot/registration-description.test.ts` keeps the copies the same; it still names
-the page Champion Intel, as RIOT_COMPLIANCE.md does, until the owner renames it there too):
+of 26 Nov 2026, rewritten for the owner's requests of 30 Nov and 1 Dec 2026: the builds' sample of
+players of every rank, the current and two previous patches counted together, games of the standard
+ARAM queue kept apart with win rates, and the page's name, Champions) covers what Champions shows or
+prepares: its static reference, the ability ranges where reviewed (D3), and the builds and runes from
+the global builds' collector, prepared and switched off until it is reviewed (docs/GLOBAL_BUILDS.md);
+the team's own build totals, the Master+ collection and Compare's early-lane band with its lane
+figures and the administrators' notes (removed at the owner's request of 1 Dec 2026) are no longer in
+it. Its Champions part is, word for word (`src/server/riot/registration-description.test.ts` keeps
+the copies the same):
 
-> Champion Intel, for signed-in accounts, is a static reference for one or two champions chosen by hand: each ability's name, icon, description, cost and base cooldowns per rank from Data Dragon, those cooldowns at an ability haste the reader chooses, by Riot's published formula, each ability's range where Data Dragon's value has been reviewed for the patch, each champion's base statistics from Data Dragon, and the mechanics its ability descriptions name, with Riot's sentence for each. It also shows the builds and runes commonly chosen on each champion in high-elo play, from an anonymous sample of public matches of players ranked Diamond and above: once a day a scheduled job on GitHub Actions reads pages of the Ranked Solo/Duo ladders from Diamond IV to Challenger on each server (LEAGUE-EXP-V4), the match ids of a few randomly chosen players on those pages for one day (MATCH-V5), and some of those matches and timelines, using at most 60% of the key's rate limits on americas and europe, 50% on asia and 25% on sea, and at most half of each server's ladder limit (a quarter on oc1); members' own accounts are left out. It keeps only Summoner's Rift games of the standard queues (Ranked Solo/Duo, Ranked Flex, Draft, Blind, Quickplay and Clash) and Arena games, each kept apart, and reduces them at once to counts per patch, game mode, role and champion of the rune pages with stat shards, summoner spells, skill orders, starting items, boots, completed items in purchase order and Arena augments, weighted by ladder size. No player identifier, name, Riot ID or match id is stored or sent to the app, nothing is shown about any player, and counts older than the previous patch are deleted. The page shows the most common configurations, up to three per part, with pick rates and numbers of games, labelled as a sample and not every game, and gives no advice; win rates only on Summoner's Rift, from 100 games, with their likely ranges, and none for Arena augments or items. ARAM: Mayhem is not collected, as its matches are private. Arena augment names come from CommunityDragon. In Compare, for a lane chosen by hand, it also states the differences between the two champions' Data Dragon values in neutral words, totals of the lane at 10 minutes (gold, experience and CS differences, kills between the two, first blood and results) over the team's stored completed games of that pairing in that role, with the number of games and shown from 10 games, and short notes the team's administrators write and review, labelled as reviewed notes with the patch each was reviewed on, marked as not re-checked from the second patch after that review and hidden from the fourth, or at once when Riot's data for either champion changes. It shows one pair at a time, with no matchup ranking, counter list, pick suggestion or advice. Champion Intel's pages make no Riot API request and have no timers or tracking.
+> Champions (the champion lookup), for signed-in accounts, is a static reference for one or two champions chosen by hand: each ability's name, icon, description, cost and base cooldowns per rank from Data Dragon, those cooldowns at an ability haste the reader chooses, by Riot's published formula, each ability's range where Data Dragon's value has been reviewed for the patch, each champion's base statistics from Data Dragon, and the mechanics its ability descriptions name, with Riot's sentence for each. It also shows the builds and runes players commonly choose on each champion, from an anonymous sample of public matches of players of every rank: once a day a scheduled job on GitHub Actions reads pages of the Ranked Solo/Duo ladders of every tier and division, from Iron IV to Challenger, on each server (LEAGUE-EXP-V4), the match ids of a few randomly chosen players on those pages for one day (MATCH-V5), and some of those matches and timelines, using at most 60% of the key's rate limits on americas and europe, 50% on asia and 25% on sea, and at most half of each server's ladder limit (a quarter on oc1); members' own accounts are left out. It keeps only Summoner's Rift games of the standard queues (Ranked Solo/Duo, Ranked Flex, Draft, Blind, Quickplay and Clash), games of the standard ARAM queue and Arena games, each kept apart, and reduces them at once to counts per patch, game mode, role and champion of the rune pages with stat shards, summoner spells, skill orders, starting items, boots, completed items in purchase order and Arena augments, weighted by ladder size. No player identifier, name, Riot ID or match id is stored or sent to the app, nothing is shown about any player, and counts older than the two patches before the current one are deleted. The page shows the most common configurations of the current and two previous patches counted together, up to three per part, with pick rates and numbers of games, labelled as a sample and not every game, and gives no advice; win rates only on Summoner's Rift and ARAM, from 100 games, with their likely ranges, and none for Arena augments or items. ARAM: Mayhem is not collected, as its matches are private. Arena augment names come from CommunityDragon. The Champions page makes no Riot API request and has no timers or tracking.
 
 Pasting it is the owner's action (docs/GLOBAL_BUILDS.md, "For the owner", step 2). Where a part
 does not ship before the paste, RIOT_COMPLIANCE.md lists the exact clause to delete. If the portal's
 field refuses the whole text's length, tell the session the limit.
 
-**What to expect from the builds while the collection is off**: every champion's Summoner's Rift and
-Arena builds say "not collected yet" in one line, ARAM: Mayhem says Riot keeps its matches private,
+**What to expect from the builds while the collection is off**: every champion's Summoner's Rift,
+Arena and ARAM builds say "not collected yet" in one line, ARAM: Mayhem says Riot keeps its matches private,
 and the Production check holds the page to `/api/health`'s `globalBuilds.collection` "off". Once the
 owner's steps are done and the collector runs, a champion-role shows from 100 weighted games on the
 current patch (or the previous one, said so); popular champions first, rarer ones as the days add up.

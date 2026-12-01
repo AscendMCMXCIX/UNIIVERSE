@@ -25,22 +25,24 @@ import { AppError } from "./app";
      cap, the team's accounts as digests and the app's Riot key as a digest. Nothing is read from
      Riot when the state cannot be read, when the tables are at their cap, or when the runner's key
      is not the app's (members' PUUIDs, encrypted per Riot application, could not be matched).
-  3. Once a patch, each platform's ladder sizes stratum by stratum of the frame (Diamond IV to
-     Challenger, LADDER_STRATA: the last page found by doubling, then halving), posted to the app;
-     a stored stratum outside the frame is never used, so nothing below the floor is drawn. Arena's
-     augment names, once a patch.
+  3. Once a patch, each platform's ladder sizes stratum by stratum of the frame (every tier, Iron IV
+     to Challenger: LADDER_STRATA's 31, the last page found by doubling, then halving), posted to
+     the app once all 31 are read; a stored stratum outside the frame (Master II) is never used.
+     Arena's augment names, once a patch.
   4. Per regional host a worker with its share of the key's limits and the run's time limit. Each of
      the host's platforms with a window to read ([cursor, an hour ago), a day at most; the first a
      whole day) gets the host's time in proportion to its players. A draw picks a stratum by its
      players, a page of it uniformly and a player of that page (the team's own left out), reads their
      ranked and normal match lists in the window, fetches two of each list's games with their
-     timelines, and observes every seat of each game a category counts (observe.ts); a game one of
-     the team's own accounts played in counts nowhere and its timeline is not read. Each draw adds
+     timelines, and observes every seat of each game a category counts (observe.ts: Summoner's Rift,
+     Arena and ARAM, each apart; ARAM's games come from the same normal list and the same match
+     fetches, and add only their timelines); a game one of the team's own accounts played in counts
+     nowhere and its timeline is not read. Each draw adds
      one over its chance of reaching the game through its drawn player, over the window's draws
      (drawWeight); a game reached twice adds both weights to one observation. A game can be reached
      through each of its players in the frame, so its expected weight is their number: every seat
-     counted, the counts weigh each game by its players at Diamond and above (docs/GLOBAL_BUILDS.md,
-     "What the weights estimate").
+     counted, the counts weigh each game by its ranked players (docs/GLOBAL_BUILDS.md, "What the
+     weights estimate").
   5. One POST per platform window: its counts (rows merged by key, untrimmed up to the route's
      bound) and its cursor's compare-and-set, so a window is counted exactly once; a window with no
      completed draw is left for the next run.
@@ -64,7 +66,7 @@ export const RUN_MINUTES = 100;
 /** Players drawn from a ladder page, and games fetched from each of a player's lists. */
 export const PLAYERS_PER_DRAW = 1;
 export const GAMES_PER_LIST = 2;
-/** The match lists read for each player: ranked (Ranked Solo/Duo and Flex) and normal (Draft, Blind, Quickplay, Arena and the rest, each match then classified by its own record). */
+/** The match lists read for each player: ranked (Ranked Solo/Duo and Flex) and normal (Draft, Blind, Quickplay, Arena, ARAM and the rest, each match then classified by its own record). */
 export const MATCH_LISTS: readonly MatchListType[] = ["ranked", "normal"];
 const IDS_PER_LIST = 100;
 /** Time kept at the end of each platform's share, and of the run, for its POST. */
@@ -109,7 +111,7 @@ export interface CollectorSummary {
   patch?: string | null;
   population?: { platforms: number; strata: number };
   names?: number;
-  windows: Array<{ platform: string; outcome: string; draws: number; games: number; rift: number; arena: number }>;
+  windows: Array<{ platform: string; outcome: string; draws: number; games: number; rift: number; arena: number; aram: number }>;
   skipped: { platforms: number };
   keyRefused: boolean;
   requests?: Record<string, number>;
@@ -231,7 +233,8 @@ export async function runCollector(deps: CollectorDeps): Promise<CollectorSummar
     return { ...summary, failure: "the runner's Riot key is not the app's (set the RIOT_API_KEY secret to Vercel's key)" };
   }
   const current = state.currentPatch;
-  const oldest = state.previousPatch ?? current;
+  // The oldest patch the app keeps (its window's last); from an app on an older commit, the previous patch.
+  const oldest = state.oldestPatch ?? state.previousPatch ?? current;
   const kept = (patch: string) => comparePatches(patch, oldest) >= 0;
   const excluded = excludedBy(deps.env.CRON_SECRET!, state.exclude);
   const riot = deps.riot(deadline);
@@ -249,10 +252,11 @@ export async function runCollector(deps: CollectorDeps): Promise<CollectorSummar
   }
 
   // Each platform's ladder sizes on the current patch: stored, or measured now (all platforms at once: each has its own host).
-  // Only the frame's strata (LADDER_STRATA, Diamond IV to Challenger): a stored stratum below the floor (or any other) is
-  // never drawn, and the platform counts as measured only once it holds every one of the frame's. measure() already
-  // looks up stored sizes by LADDER_STRATA alone, so the isFrameStratum filter below is defence in depth: a stratum
-  // outside the frame never enters storedPop even if measure() or the draw ever came to read storedPop another way.
+  // Only the frame's strata (LADDER_STRATA, Iron IV to Challenger, 31): a stored stratum outside it (Master II, or any
+  // tier a later floor leaves out) is never drawn, and the platform counts as measured only once it holds every one of
+  // the frame's. measure() already looks up stored sizes by LADDER_STRATA alone, so the isFrameStratum filter below is
+  // defence in depth: a stratum outside the frame never enters storedPop even if measure() or the draw ever came to read
+  // storedPop another way.
   type Stratum = { tier: LadderTier; division: LadderDivision; players: number; pages: number };
   const storedPop = new Map<string, Stratum[]>();
   for (const p of state.population) {
@@ -381,7 +385,7 @@ export async function runCollector(deps: CollectorDeps): Promise<CollectorSummar
       }
     }
     const games = [...reached.values()].filter((g): g is Reached => g !== null);
-    const report = { platform, outcome: "nothing drawn", draws, games: games.length, rift: games.filter((g) => g.category === "rift").length, arena: games.filter((g) => g.category === "arena").length };
+    const report = { platform, outcome: "nothing drawn", draws, games: games.length, rift: games.filter((g) => g.category === "rift").length, arena: games.filter((g) => g.category === "arena").length, aram: games.filter((g) => g.category === "aram").length };
     if (!draws || stop) {
       if (stop) report.outcome = "stopped";
       deps.log(`global-builds: ${platform}: ${draws} draws, ${games.length} games; not sent (${report.outcome})`);
@@ -390,7 +394,7 @@ export async function runCollector(deps: CollectorDeps): Promise<CollectorSummar
     const body = windowRequest({ platform, cursor: state.cursors[platform] ?? null, start: new Date(window.start).toISOString(), end: new Date(window.end).toISOString() }, games, draws);
     const res = await app.post(body).catch(() => ({ status: 0, outcome: null }));
     report.outcome = res.outcome ?? `answer ${res.status}`;
-    deps.log(`global-builds: ${platform}: ${Math.round((window.end - window.start) / 3_600_000)} h window, ${draws} draws, ${games.length} games (Summoner's Rift ${report.rift}, Arena ${report.arena}): ${report.outcome}`);
+    deps.log(`global-builds: ${platform}: ${Math.round((window.end - window.start) / 3_600_000)} h window, ${draws} draws, ${games.length} games (Summoner's Rift ${report.rift}, Arena ${report.arena}, ARAM ${report.aram}): ${report.outcome}`);
     return report;
   };
 
@@ -437,7 +441,7 @@ export async function runCollector(deps: CollectorDeps): Promise<CollectorSummar
   if (summary.keyRefused) deps.log("::warning::global-builds: Riot refused the key (401 or 403 on a ladder or a match list); every host stopped, the windows not sent are read again next run");
   const counted = summary.windows.filter((w) => w.outcome === "counted");
   deps.log(
-    `global-builds: done in ${summary.minutes} min; patch ${current}; ${counted.length} of ${summary.windows.length} windows counted, ${counted.reduce((s, w) => s + w.games, 0)} games (Summoner's Rift ${counted.reduce((s, w) => s + w.rift, 0)}, Arena ${counted.reduce((s, w) => s + w.arena, 0)}); ladder sizes measured on ${measuredPlatforms} platforms; ${skippedPlatforms.size} platforms skipped; requests ${Object.entries(summary.requests)
+    `global-builds: done in ${summary.minutes} min; patch ${current}; ${counted.length} of ${summary.windows.length} windows counted, ${counted.reduce((s, w) => s + w.games, 0)} games (Summoner's Rift ${counted.reduce((s, w) => s + w.rift, 0)}, Arena ${counted.reduce((s, w) => s + w.arena, 0)}, ARAM ${counted.reduce((s, w) => s + w.aram, 0)}); ladder sizes measured on ${measuredPlatforms} platforms; ${skippedPlatforms.size} platforms skipped; requests ${Object.entries(summary.requests)
       .map(([h, n]) => `${h} ${n}`)
       .join(", ")}`,
   );

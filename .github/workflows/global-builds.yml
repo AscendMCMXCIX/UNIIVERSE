@@ -1,5 +1,5 @@
 # Champion Intel's global builds' collector (docs/GLOBAL_BUILDS.md): once a day, a sample of public
-# matches of the ranked ladders' players at Diamond and above in every region, reduced on the runner to
+# matches of the ranked ladders' players in every region and tier, reduced on the runner to
 # anonymous counts and posted to the app (POST /api/global-builds under CRON_SECRET), the only
 # writer of the counts. SWITCHED OFF: the job runs only when the repository variable
 # GLOBAL_BUILDS_COLLECTION is exactly "on" (otherwise it is skipped and bills no runner minute), and

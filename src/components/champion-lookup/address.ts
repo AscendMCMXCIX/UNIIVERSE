@@ -7,7 +7,7 @@ import { isRole, type Role } from "@/domain/roles";
   /lookup?champion=<id>&haste=<n>&role=<role>&champion2=<id>&haste2=<n>&role2=<role>&build=<category>&section=<section>,
   so a reload, a bookmark and a shared link open the same champions at the same hastes, each builds
   section on the role chosen there (left out for its default), and the builds' category
-  (build=arena|mayhem, Summoner's Rift left out: both columns' builds read it). The old builds
+  (build=arena|aram|mayhem, Summoner's Rift left out: both columns' builds read it). The old builds
   source (source=master, the retired Master+ option) is ignored, and so are Matchup Intel's lane and
   queue (lane=, queue=; removed 1 Dec 2026, the owner's request): the page reads neither and
   writes the address again without them. The path stayed /lookup when Champion Lookup was renamed
@@ -100,7 +100,7 @@ export function roleFromAddress(v: string | string[] | undefined): Role | null {
   return isRole(s) ? s : null;
 }
 
-/** The builds' category as the address gives it ("arena", "mayhem", in any case), or Summoner's Rift for none or anything else. */
+/** The builds' category as the address gives it ("arena", "aram", "mayhem", in any case), or Summoner's Rift for none or anything else. */
 export function buildFromAddress(v: string | string[] | undefined): GlobalCategory {
   return globalCategoryFromParam(one(v).toLowerCase());
 }

@@ -110,6 +110,8 @@ const ROWS: OneScreenRow[] = [
   { name: "Champion Intel, builds and runes", path: "/lookup?champion=Thresh&section=builds", at: EIGHT_AND_FLOOR, workspace: true },
   { name: "Champion Intel, builds and runes in another role", path: "/lookup?champion=Thresh&role=ADC&section=builds", at: EIGHT_AND_FLOOR, workspace: true },
   { name: "Champion Intel, builds and runes in Arena", path: "/lookup?champion=Garen&build=arena&section=builds", at: EIGHT_AND_FLOOR, workspace: true },
+  // ARAM (1 Dec 2026): Summoner's Rift's parts with no role choice and the line that it is not ARAM: Mayhem.
+  { name: "Champion Intel, builds and runes in ARAM", path: "/lookup?champion=Jinx&build=aram&section=builds", at: EIGHT_AND_FLOOR, workspace: true },
   { name: "Champion Intel, Compare's longest rows", path: "/lookup?champion=Teemo&champion2=Jayce&haste=40&haste2=40", at: EIGHT_AND_FLOOR, workspace: true },
   {
     name: "Champion Intel, Compare's band with the longest description",
@@ -127,6 +129,7 @@ const ROWS: OneScreenRow[] = [
   { name: "Champion Intel, Compare's builds, the early items", path: "/lookup?champion=Thresh&champion2=Leona&section=builds", at: EIGHT_AND_FLOOR, workspace: true, then: (page) => page.locator('[data-panel="1"] [data-testid="lookup-build-group-choice"] [data-value="early"]').click() },
   { name: "Champion Intel, Compare's builds, the full build", path: "/lookup?champion=Thresh&champion2=Leona&section=builds", at: EIGHT_AND_FLOOR, workspace: true, then: (page) => page.locator('[data-panel="1"] [data-testid="lookup-build-group-choice"] [data-value="build"]').click() },
   { name: "Champion Intel, Compare's builds in Arena", path: "/lookup?champion=Garen&champion2=Jinx&build=arena&section=builds", at: EIGHT_AND_FLOOR, workspace: true },
+  { name: "Champion Intel, Compare's builds in ARAM", path: "/lookup?champion=Jinx&champion2=Garen&build=aram&section=builds", at: EIGHT_AND_FLOOR, workspace: true },
   {
     name: "Champion Intel, the window of every champion",
     path: "/lookup?champion=Ahri",

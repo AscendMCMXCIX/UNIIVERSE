@@ -112,3 +112,24 @@ export function previousPatch(current: string, knownDesc: readonly string[]): st
   const prev = older[0] ?? (Number(m[2]) > 1 ? `${season}.${Number(m[2]) - 1}` : null);
   return prev && prev.split(".")[0] === season ? prev : null;
 }
+
+/**
+ * The current patch and up to `count - 1` patches before it, newest first: previousPatch applied
+ * again and again over the known patches of the current one's season (a gap in the list's numbers
+ * is taken as the list gives it, an empty list falls back to the numbers), so the list never
+ * crosses a season (a new season changes items and runes) and holds only older patches. On a
+ * season's first patch it is that patch alone, on its second the two. A known patch of an earlier
+ * season (or the offline fixture's "0.0") never stops it short of the numbers. (Added 1 Dec 2026:
+ * Champion Intel's global builds count the last three patches together, the owner's request.)
+ */
+export function recentPatches(current: string, knownDesc: readonly string[], count: number): string[] {
+  const out = [current];
+  const season = current.split(".")[0];
+  const known = knownDesc.filter((p) => p.split(".")[0] === season);
+  while (out.length < count) {
+    const prev = previousPatch(out[out.length - 1]!, known);
+    if (!prev || out.includes(prev)) break;
+    out.push(prev);
+  }
+  return out;
+}
