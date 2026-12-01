@@ -7,14 +7,16 @@ Status: **live.** The owner approved the rules, and these boards replaced the pr
 - **One page since 19 Nov 2026 (the owner's approved change):** Recent form leads and the
   season's records and achievements follow on the same page, with no tabs (docs/TEAM_LEADERBOARDS.md,
   "The page"). The rules below are unchanged.
-- **A multikill score since 23 Nov 2026 (Release 15, the owner's request):** the multikills are
-  ranked by a per-game score against the same roles and champions in the same games, with double
-  kills counted; since 25 Nov 2026 the table's kinds' columns show each player's doubles, triples,
-  quadras and pentas (the "most of each" tiles went: section 4 and docs/TEAM_LEADERBOARDS.md, "The
+- **A multikill score since 23 Nov 2026 (Release 15, the owner's request), made simple on 1 Dec
+  2026 (the owner's request: "find a way to make it fairer for all players but in a way that makes
+  sense when you look at it"):** each player's multikills against the average for the roles they
+  played over as many games, shown side by side on the row, so the score can be checked with a
+  calculator; the table shows the pentas, the multikills made and the role average, and from a
+  40rem board the doubles, triples and quadras (section 4 and docs/TEAM_LEADERBOARDS.md, "The
   multikill score"). The one exception to principles 3 and 4 below.
 - **Where the code is:**
-  - `src/domain/leaderboard-recent.ts`, `src/domain/leaderboard-records.ts` and `src/domain/multikill-score.ts`;
-  - the multikill score's comparison in `src/server/leaderboards/multikill-baseline.ts`;
+  - `src/domain/leaderboard-recent.ts`, `src/domain/leaderboard-records.ts` and `src/domain/multikill-score.ts`
+    (the score and its role averages, `ROLE_RATE`); the role averages' check in `src/domain/multikill-rates.ts`;
   - the page's data in `src/server/leaderboards/recent-view.ts` (both parts from one load);
   - the page in `src/components/leaderboards/leaderboards-dashboard.tsx`, Recent form's board in
     `recent-leaderboards.tsx`, the season records, multikills and milestones in `records.tsx`.
@@ -48,12 +50,12 @@ Status: **live.** The owner approved the rules, and these boards replaced the pr
 2. **Say what counts.** Every row shows its games, its record and its dates.
 3. **Equal opportunity, not equal results.** Playing more does not raise anyone's place. Nobody's
    figures are adjusted, weighted or normalised. The one exception, at the owner's request (23 Nov
-   2026): the multikill score compares a member's multikills per game with their roles' and
-   champions' usual (section 4), because raw counts reward carries and volume; the counts shown
-   beside it are never adjusted.
+   2026): the multikill score holds a member's multikills against the average for the roles they
+   played (section 4; champions too until 1 Dec 2026), because raw counts reward carries, volume and
+   the roles that make the most multikills; the counts shown beside it are never adjusted.
 4. **One plain figure per column.** No composite "impact" score, no hidden formula. The multikill
-   score is one figure whose rule is stated (the board's ⓘ in plain words, the formula in
-   docs/TEAM_LEADERBOARDS.md), never an "impact" mix of unrelated figures.
+   score is one figure whose rule is stated and whose terms are on its row (the multikills and the
+   role average; the board's ⓘ gives the formula), never an "impact" mix of unrelated figures.
 5. **Two experiences, kept apart:** how players are doing lately (Recent performance), and what
    they have achieved (Records & achievements). Since 19 Nov 2026 they share one page, kept apart as its
    sections: Recent form leads as the page's lead card, the records and achievements follow under
@@ -175,38 +177,41 @@ expected of a record.
 - **Multikills this season** (since 23 Nov 2026; a rarest-first tally of triple, quadra and
   pentakills before): a ranking by the multikill score (the most-of-each tiles went on 25 Nov 2026:
   the table's columns show the counts).
-  - **The score:** per game, each kind (double, triple, quadra, penta) against what players on the
-    same roles and champions made in the same stored games (every other participant of the members'
-    season games, never a team member: a real observed baseline, labelled as such, never "high-elo"),
-    100 the usual; every multikill counts once, at its largest, worth its kills (a double 2, a
-    pentakill 5), pooled over the four kinds, so the score's chance spread falls with games (round 2
-    of the review: the first version averaged the four kinds equally and stayed as noisy at any
-    sample size). How Riot's counters count is read from the stored games, nested assumed (the reading
-    that never counts one twice) while they cannot tell; the board shows each multikill once.
-  - **Reliability:** a comparison of at least 1,000 games, else the team's own games (said so); a
-    role's rates lean toward every position's by 200 games, a champion's toward its role's by 50; a
-    cushion of 40 kill points (twenty usual double kills) pulls a score with few games toward 100,
-    chosen by simulation (round 3: against 20, 30 and 60) so members with few games neither top the
-    board out of proportion nor are held back on realistic boards. Each breakdown says how far luck
-    alone moves that score.
-  - **The trade-off:** a pentakill counts as 2.5 doubles (its kills), so over many games a score is
-    mostly doubles and triples; the table's Pentas column keeps pentakills recognised.
+  - **The score** (1 Dec 2026): 100 × (multikills + 20) ÷ (role average + 20), rounded. The
+    multikills count each once, at its largest (a pentakill is one multikill); the role average is,
+    over the games with counts, each game's stored position's multikills per game (`ROLE_RATE`:
+    Top 0.448, Jungle 0.673, Mid 0.646, Bottom 0.960, Support 0.145, every position 0.574 for a game
+    with none; measured by `multikill-audit` on 27 Nov 2026 from 21,799 games of the other players
+    in the members' games), added up and rounded to one decimal before the score. 100 is as many
+    multikills as an average player on the same roles over as many games. How Riot's counters count
+    is read from the stored games, nested assumed (the reading that never counts one twice) while
+    they cannot tell; the board shows each multikill once. Champions and queues are not adjusted for,
+    and the board says so.
+  - **Reliability:** the +20 on both sides (as if every member had made twenty multikills at their
+    roles' average) pulls a short record toward 100: one more multikill moves a 20-game mid about 3
+    points, a 300-game mid about 0.5; with equal skill a 20-game member tops a board of four 20-game
+    and four 300-game members 64% of the time in the seeded simulation (no bias: 50%; held at 70% at
+    most by a test). Each breakdown says how far luck alone moves that score ("about ±11").
+  - **The trade-off:** a pentakill counts as one multikill, like a double, so the score rewards how
+    often a player makes multikills; the 5× column keeps pentakills recognised. The champion step
+    found the truly best member a little more often in the simulation (0.43 against role only's
+    0.38); the owner chose a score anyone can check (1 Dec 2026).
   - **Places:** 20 games with counts for a place; 10–19 provisional and fewer are not listed (25 Nov
-    2026), the thresholds kept; places among the active players shown.
-  - **The table** (25 Nov 2026): place, player with the most-played role's icon (over the score's
-    games), games, doubles, triples, quadras, pentas and the Score; how to read a score at its foot
-    (below 100, 100, above 100). Never called a percentage.
+    2026), the thresholds kept; places among the active players shown; equal shown scores share one.
+  - **The table** (1 Dec 2026): place, player with the most-played role's icon (over the score's
+    games), games, 5×, the multikills made, the role average and the Score; from a 40rem board 2×, 3×
+    and 4× too, and the headings "Multikills" and "Role avg"; on a phone one line under the name
+    ("280 games · 49 multikills · role avg 40.6 · 1 penta"). How to read a score at its foot ("100 =
+    role average · Scores within about 10 can swap on luck"). Never called a percentage.
   - **One count everywhere:** the profiles show the same once-each counts as the board (round 3).
-  - **The reason behind a score:** the Score is a button opening its breakdown (points per kind,
-    earned, typical, +40, the final line that gives the score, the comparison and its fallbacks;
-    docs/TEAM_LEADERBOARDS.md, "The Score breakdown"); the player Peek leads with it in short.
-  - **Fairness:** reviewed on 25 Nov 2026 (docs/TEAM_LEADERBOARDS.md, "Fairness review"): no change
-    to the maths; the limits (queue mix, games without a role, the team-wide fallback) are disclosed.
-    Reassessed on 27 Nov 2026 (docs/TEAM_LEADERBOARDS.md, "Fairness evaluation, 27 Nov 2026"): twelve
-    models compared in a seeded simulation (role and champion adjustment and the +40 cushion confirmed;
-    own kills and per-minute rejected; the member's own game environment the one demonstrated weakness)
-    and on the stored games by the read-only `multikill-audit` job, with a decision rule written before
-    it runs. No formula change until the audit, a calibrated simulation and the owner say so.
+  - **The reason behind a score:** the Score is a button opening its four-line breakdown (the
+    multikills by kind, the role average per position, the arithmetic giving the score, luck;
+    docs/TEAM_LEADERBOARDS.md, "The Score breakdown"); the player Peek leads with its first three.
+  - **Fairness:** reviewed on 25 Nov 2026 and reassessed on 27 Nov 2026 (twelve models in a seeded
+    simulation and on the stored games: docs/TEAM_LEADERBOARDS.md, "Fairness evaluation, 27 Nov
+    2026"); on 1 Dec 2026 the owner chose the role average for its simplicity, with its cost stated.
+    The read-only `multikill-audit` job now measures the role averages again and flags a role that
+    drifts more than 5% or 2 standard errors; new constants are the owner's to agree.
 - **Champion milestones**, under their own "Milestones" heading ("Lifetime and milestones" until 19 Nov 2026):
   - games on one champion this season (25, 50, 100);
   - Riot mastery points on a champion (100,000, 500,000, 1,000,000).
@@ -281,9 +286,9 @@ role), because a board of one or two players is not a competition.
 - that playing more games never raises a player's place by itself;
 - that a 10-game player at 80% does not outrank a 20-game player.
 
-`src/domain/multikill-score.ts` and its tests cover the multikill score: how Riot counts, read from
-the games; each multikill once; the comparison's threshold, role lean and champion factor; worked
-scores (a support with 200 games and no pentakill above a 12-game mid with one); kills as weights;
-the chance spread; the sensitivity behind the 1,000-game threshold; places; and a seeded simulation
-(the spread falls with games, a truly better member's score rises toward its true ratio, members
-with 20 games do not top boards out of proportion).
+`src/domain/multikill-score.ts` and its tests cover the multikill score: the role averages and
+their source; how Riot counts, read from the games; each multikill once; worked rows (a support's
+49 multikills in 280 games above a mid's 192 in 310); a flex player held to each game's role; a
+game with no position; the role average rounded first; the luck; places and ties; and a seeded
+simulation (centred on 100 with the spread the breakdown quotes, a truly better member's score
+rising toward its true ratio, 20-game members not topping equal boards out of proportion).
