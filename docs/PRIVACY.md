@@ -191,7 +191,10 @@ The server reads static game data, never anything about a person, from two outsi
 Champions' global builds (Champion Intel's until 1 Dec 2026) are built and **switched off** (migration `0073`, docs/GLOBAL_BUILDS.md, the owner's
 request of 30 Nov 2026; a sample of the games of players of every rank on every region's ranked ladders, counted over
 the last three patches, since the owner's request of 1 Dec 2026, which reversed the high-elo sample, Diamond and above,
-asked for on 30 Nov; ARAM games counted beside Summoner's Rift's and Arena's since the owner's second request that day).
+asked for on 30 Nov; ARAM games counted beside Summoner's Rift's and Arena's since the owner's second request that day;
+Summoner's Rift's games only of the Ranked Solo/Duo queue and counted per rank group since the owner's third request
+that day: the rank group is the ladder tier of the player through whom a game was found, used in memory for the run and
+kept only as one of four groups, Iron–Silver to Master and above, never with a player or a game; migration `0075`).
 Nothing is collected: the Riot client refuses the ladder request while
 `GLOBAL_BUILDS_REGISTERED` is false, the workflow's job is skipped without the repository's variable
 `GLOBAL_BUILDS_COLLECTION=on`, and the app's ingestion route writes nothing while the code switch is off; the in-memory
@@ -199,7 +202,7 @@ demo's counts are seeded, never collected. The notice must not describe them as 
 switched on. When it is, the notice gains this row (the owner approves it: docs/GLOBAL_BUILDS.md, "For the owner",
 step 3), and `PRIVACY_UPDATED` changes with it:
 
-> **What:** Anonymous counts of what is played in players' public games: from a sample of public Summoner's Rift, ARAM and Arena games found through players on the ranked ladders of every region and tier (games with a member in them are left out), counts per patch, champion and Summoner's Rift role, ARAM or Arena of what every player in those games chose (the rune pages, summoner spells, skill orders, starting items, boots and completed items, and Arena's augments), and of the games won. While a sample is taken, once a day on GitHub's servers, the Riot identifiers of the players in those games are used only in memory: no name, Riot ID, PUUID or match identifier is stored, sent to UNIIVERSE or shown. To leave members and their games out, UNIIVERSE gives that job one-way codes of members' linked Riot accounts, made with the app's secret key, used in memory for the run and never stored there. **Why:** The Champions page's builds and runes, from players' games in every region and rank rather than the team's own. **Who sees it:** Members who can open Champions, as counts only. **Kept:** The current patch and the two before it, shown together; older counts are deleted automatically. They name no one, so there is nothing to remove for a person.
+> **What:** Anonymous counts of what is played in players' public games: from a sample of public Summoner's Rift Ranked Solo/Duo, ARAM and Arena games found through players on the ranked ladders of every region and tier (games with a member in them are left out), counts per patch, champion and Summoner's Rift role and rank group (the ladder tier of the player the game was found through, used in memory and kept only as that group), ARAM or Arena of what every player in those games chose (the rune pages, summoner spells, skill orders, starting items, boots and completed items, and Arena's augments), and of the games won. While a sample is taken, once a day on GitHub's servers, the Riot identifiers of the players in those games are used only in memory: no name, Riot ID, PUUID or match identifier is stored, sent to UNIIVERSE or shown. To leave members and their games out, UNIIVERSE gives that job one-way codes of members' linked Riot accounts, made with the app's secret key, used in memory for the run and never stored there. **Why:** The Champions page's builds and runes, from players' games in every region and rank, for all ranks or one rank group, rather than the team's own. **Who sees it:** Members who can open Champions, as counts only. **Kept:** The current patch and the two before it, shown together; older counts are deleted automatically. They name no one, so there is nothing to remove for a person.
 
 And the notice's services list (`src/app/privacy/page.tsx`, section "services") gains GitHub's runners: "The
 Champions page's daily sample of ranked players' public games is taken on GitHub's servers (GitHub Actions); the Riot
@@ -220,8 +223,10 @@ What makes the row true in the code (before anything is collected):
   or the ladder sizes and takes at most every platform's 31 strata (`tests/db/global-builds-ingest.test.ts`), and the
   collector never draws a stored stratum outside the frame (`run.test.ts`). Unranked and Flex-only players are on no
   ladder Riot lists: they are in the counts only as other players of a sampled game, never drawn.
-- **"Summoner's Rift, ARAM and Arena games" … "Summoner's Rift role, ARAM or Arena":** a game's category comes from its
-  own record (`categoryOf` in `src/domain/global-builds.ts`): Summoner's Rift's six queues on map 11, ARAM's queue 450 on
+- **"Summoner's Rift Ranked Solo/Duo, ARAM and Arena games" … "Summoner's Rift role and rank group, ARAM or Arena":** a
+  game's category comes from its own record (`categoryOf` in `src/domain/global-builds.ts`): Summoner's Rift's Ranked
+  Solo/Duo queue (420) on map 11 (since 1 Dec 2026; its six queues until then), its rank group the drawn player's ladder
+  tier's (`rankGroupOf`, applied in memory on the runner; only the group's name is sent and stored, `rank_group`), ARAM's queue 450 on
   map 12 in its ARAM mode, Arena on map 30, each counted in rows of its own and never mixed, and ARAM: Mayhem (queue 2400)
   never collected nor counted as ARAM (`global-builds.test.ts`, `observe.test.ts`; the ingestion route refuses any other
   category, `tests/db/global-builds-ingest.test.ts`). ARAM's games come from the same match lists and match requests as

@@ -9,7 +9,7 @@ import { itemClassesByMap, skillRanksFrom, type StaticReader } from "../static";
 import { CHAMPION_FULL_JSON, ITEM_JSON, MARKSMAN_PURCHASES, riotMatch, riotTimeline, SKILLS_QEW, type SeatScript } from "../test-matches";
 import { AppError, appBase, appClient } from "./app";
 import { main } from "./main";
-import { ladderSize, runCollector, windowRows, type CollectorApp, type CollectorDeps, type CollectorRiot } from "./run";
+import { ladderRecheck, ladderSize, MATCH_LISTS, runCollector, windowRows, type CollectorApp, type CollectorDeps, type CollectorRiot } from "./run";
 
 /*
   The global builds' collector's run loop (docs/GLOBAL_BUILDS.md, "How games are chosen"), with a
@@ -43,10 +43,14 @@ interface World {
   logs: string[];
   /** platform → error for its ladder pages. */
   ladderError?: Map<string, RiotApiError>;
-  /** Throw this after this many requests. */
-  failAfter?: { n: number; error: unknown };
+  /** Throw this after this many requests (of those `only` counts, every one without it). */
+  failAfter?: { n: number; error: unknown; only?: (what: string) => boolean };
   /** The matches' game version (the test matches' default: 16.23). */
   version?: string;
+  /** Every player's match lists hold the same games (so draws of players in different rank groups reach the same game). */
+  shared?: boolean;
+  /** The normal list holds a Draft game (queue 400) on Summoner's Rift too. */
+  draft?: boolean;
 }
 
 function world(over: Partial<World> = {}): World {
@@ -60,10 +64,10 @@ function world(over: Partial<World> = {}): World {
   return { clock: { t: START }, ladders, calls: [], posts: [], logs: [], ...over };
 }
 
-/** A player's games: three ranked Summoner's Rift games and an Arena game and an ARAM game in the normal list; the member plays as Rakan (497) in the first ranked game of each Diamond II player, with Smolder (901) in that game only. */
-function gamesOf(puuid: string, type: string): string[] {
-  const tag = puuid.replace(/[^a-z0-9]/gi, "").slice(-12);
-  return type === "ranked" ? [1, 2, 3].map((i) => `TEST_R${tag}${i}`) : [`TEST_A${tag}`, `TEST_M${tag}`];
+/** A player's games: three Ranked Solo/Duo games, and an Arena game and an ARAM game in the normal list (with `draft`, a Draft game besides); the member plays as Rakan (497) in the first ranked game of each Diamond II player, with Smolder (901) in that game only. */
+function gamesOf(puuid: string, type: string, w?: World): string[] {
+  const tag = w?.shared ? "shared" : puuid.replace(/[^a-z0-9]/gi, "").slice(-12);
+  return type === "ranked" ? [1, 2, 3].map((i) => `TEST_R${tag}${i}`) : [`TEST_A${tag}`, `TEST_M${tag}`, ...(w?.draft ? [`TEST_D${tag}`] : [])];
 }
 function owner(id: string): string {
   return id;
@@ -79,6 +83,11 @@ function buildMatch(id: string, gameVersion?: string): { match: RiotMatch; timel
     return { match: riotMatch({ matchId: id, queueId: 1700, mapId: 30, gameMode: "CHERRY", gameDuration: 1_200, gameVersion, seats }), timeline: riotTimeline(id, seats) };
   }
   const positions = ["TOP", "JUNGLE", "MIDDLE", "BOTTOM", "UTILITY"];
+  if (kind === "D") {
+    // A normal list's Draft game on Summoner's Rift: Ranked Solo/Duo alone counts there since 1 Dec 2026.
+    const seats: SeatScript[] = Array.from({ length: 10 }, (_, i) => ({ puuid: `gb-${id}-${i}`, championId: 39, teamPosition: positions[i % 5], win: i < 5, skills: SKILLS_QEW }));
+    return { match: riotMatch({ matchId: id, queueId: 400, mapId: 11, gameMode: "CLASSIC", gameVersion, seats }), timeline: riotTimeline(id, seats) };
+  }
   const member = id.includes("DIAMONDII") && !id.includes("DIAMONDIII") && id.endsWith("1");
   const seats: SeatScript[] = Array.from({ length: 10 }, (_, i) => ({
     puuid: i === 9 ? (member ? MEMBER : `gb-${id}-${i}`) : `gb-${id}-${i}`,
@@ -93,11 +102,13 @@ function buildMatch(id: string, gameVersion?: string): { match: RiotMatch; timel
 
 function fakeRiot(w: World): CollectorRiot {
   const byHost: Record<string, number> = {};
+  let counted = 0;
   const take = (host: string, what: string) => {
     w.calls.push(what);
     byHost[host] = (byHost[host] ?? 0) + 1;
     w.clock.t += 300;
-    if (w.failAfter && w.calls.length > w.failAfter.n) throw w.failAfter.error;
+    if (w.failAfter && (!w.failAfter.only || w.failAfter.only(what))) counted += 1;
+    if (w.failAfter && counted > w.failAfter.n) throw w.failAfter.error;
   };
   return {
     async ladderEntries(platform: string, tier: LadderTier, division: LadderDivision, page: number) {
@@ -107,15 +118,17 @@ function fakeRiot(w: World): CollectorRiot {
       const n = w.ladders.get(`${platform} ${tier} ${division}`) ?? 0;
       const from = (page - 1) * PAGE_SIZE;
       const players = Array.from({ length: Math.max(0, Math.min(PAGE_SIZE, n - from)) }, (_, i) => ({ puuid: `gb-${platform}-${tier}-${division}-${from + i}` }));
-      // The member is on euw1's Diamond II ladder, first page.
-      if (platform === "euw1" && tier === "DIAMOND" && division === "II" && page === 1) players[0] = { puuid: MEMBER };
+      // The member is on euw1's Diamond II ladder, first page (where it has players).
+      if (platform === "euw1" && tier === "DIAMOND" && division === "II" && page === 1 && players.length) players[0] = { puuid: MEMBER };
       return players;
     },
     async matchIds(platform, puuid, o) {
       take(platform === "kr" ? "asia" : platform === "na1" ? "americas" : platform === "oc1" ? "sea" : "europe", `ids ${o.type}`);
       if (puuid === MEMBER) throw new Error("the member was drawn");
       expect(o.endTime - o.startTime).toBeLessThanOrEqual(24 * 3600);
-      return gamesOf(owner(puuid), o.type);
+      // The ranked list of Ranked Solo/Duo alone (queue 420), the normal list with no queue (1 Dec 2026).
+      expect(o.queue).toBe(o.type === "ranked" ? 420 : null);
+      return gamesOf(owner(puuid), o.type, w);
     },
     async match(_platform, id) {
       take("region", "match");
@@ -213,7 +226,9 @@ describe("the collector, switched on (the test's switch)", () => {
     }
     const euw = sent.find((x) => x.platform === "euw1")!;
     // Changed 1 Dec 2026 (the owner's request: ARAM in the builds): the normal list's ARAM games, fetched as before, are counted now in their own rows and totals, beside Summoner's Rift's and Arena's.
-    expect(euw.totals.map((t) => t.category).sort()).toEqual(["aram", "arena", "rift"]);
+    // And the same day (rank groups): Summoner's Rift's totals per rank group of the drawn players (euw1's Diamond II and Master), ARAM's and Arena's "all".
+    expect(euw.totals.map((t) => `${t.category} ${(t as { group?: string }).group}`).sort()).toEqual(["aram all", "arena all", "rift all", "rift emerald-diamond", "rift master-plus"]);
+    expect(euw.totals.find((t) => (t as { group?: string }).group === "master-plus")!.tiers).toEqual(["MASTER"]);
     expect(new Set(euw.rows.map((r) => r.category))).toEqual(new Set(["rift", "arena", "aram"]));
     expect(euw.rows.filter((r) => r.category === "aram").every((r) => (r as { role?: string }).role === "all")).toBe(true);
     expect(summary.windows.every((x) => x.outcome === "counted" && x.draws > 0 && x.aram > 0 && x.aram <= x.games)).toBe(true);
@@ -296,11 +311,13 @@ describe("the collector, switched on (the test's switch)", () => {
     });
     await runCollector(deps(w, {}, s));
     const ladderCalls = w.calls.filter((c) => c.startsWith("ladder "));
+    const pops = w.posts.filter((p) => (p as { kind: string }).kind === "population") as Array<{ strata: Array<{ platform: string; tier: string; division: string; players: number }> }>;
     expect(ladderCalls.length).toBeGreaterThan(0);
     expect(ladderCalls.filter((c) => / MASTER II /.test(c))).toEqual([]);
-    // euw1's frame was complete as stored: not measured again. kr's 7 missing strata were measured, and its 31 posted.
-    expect(ladderCalls.some((c) => c.startsWith("ladder euw1 IRON ") || c.startsWith("ladder euw1 CHALLENGER "))).toBe(false);
-    const pops = w.posts.filter((p) => (p as { kind: string }).kind === "population") as Array<{ strata: Array<{ platform: string; tier: string; division: string; players: number }> }>;
+    // euw1's frame was complete as stored: checked (each stratum's stored last page and the one after it; page 1 of an empty one), not measured again. kr's 7 missing strata were measured, and its 31 posted.
+    expect(ladderCalls.filter((c) => c.startsWith("ladder euw1 GOLD II ")).slice(0, 2)).toEqual(["ladder euw1 GOLD II 20", "ladder euw1 GOLD II 21"]);
+    expect(pops.length).toBe(1);
+    expect(ladderCalls.filter((c) => c.startsWith("ladder euw1 IRON IV "))).toEqual(["ladder euw1 IRON IV 1"]);
     expect(pops.flatMap((p) => p.strata.map((x) => x.platform))).not.toContain("euw1");
     expect(pops.flatMap((p) => p.strata.filter((x) => x.platform === "kr").map((x) => `${x.tier} ${x.division}`))).toEqual(LADDER_STRATA.map((x) => `${x.tier} ${x.division}`));
     const high = LADDER_STRATA.filter((x) => ["DIAMOND", "MASTER", "GRANDMASTER", "CHALLENGER"].includes(x.tier));
@@ -330,6 +347,90 @@ describe("the collector, switched on (the test's switch)", () => {
     const older = world({ version: "16.20.712.6386" });
     await runCollector(deps(older, {}, state({ oldestPatch: "16.21" })));
     expect(rowsOf(older)).toEqual([]);
+  });
+
+  // Added 1 Dec 2026 (Summoner's Rift is Ranked Solo/Duo only): the ranked list is asked for queue 420; a normal list's Summoner's Rift game counts nowhere, its timeline never read.
+  it("asks for the Ranked Solo/Duo list and the normal one, and counts no normal Summoner's Rift game", async () => {
+    expect(MATCH_LISTS).toEqual([
+      { type: "ranked", queue: 420 },
+      { type: "normal", queue: null },
+    ]);
+    const w = world({ draft: true, ladders: new Map([["oc1 GOLD IV", 1]]) });
+    const s = state({ population: GLOBAL_PLATFORMS.flatMap((p) => strata(p, p === "oc1" ? { "GOLD IV": 1 } : {})), names: 3 });
+    await runCollector(deps(w, {}, s));
+    const x = windows(w).find((y) => y.platform === "oc1");
+    // The Draft game's champion (39) appears nowhere; its match was fetched when chosen, its timeline never.
+    expect(x!.rows.some((r) => r.champion === 39)).toBe(false);
+    expect(x!.rows.filter((r) => r.category === "rift").every((r) => (r as { group?: string }).group === "gold-platinum")).toBe(true);
+    expect(w.calls.filter((c) => c === "match").length).toBeGreaterThan(w.calls.filter((c) => c === "timeline").length);
+  });
+
+  // Added 1 Dec 2026 (rank groups, Master and above drawn four times as often).
+  it("adds each draw's weight to its drawn player's rank group: a game reached through two groups counts in each", async () => {
+    const w = world({ shared: true, ladders: new Map([["oc1 GOLD IV", 1], ["oc1 MASTER I", 1]]) });
+    const s = state({ population: GLOBAL_PLATFORMS.flatMap((p) => strata(p, p === "oc1" ? { "GOLD IV": 1, "MASTER I": 1 } : {})), names: 3 });
+    const summary = await runCollector(deps(w, {}, s));
+    const x = windows(w).find((y) => y.platform === "oc1");
+    const riftAll = x!.totals.filter((t) => t.category === "rift") as unknown as Array<{ group: string; n: number; w: number; tiers: string[] }>;
+    // Summoner's Rift's distinct games (fix round of 1 Dec 2026): the three shared games once, whichever groups reached them.
+    const all = riftAll.find((t) => t.group === "all")!;
+    expect(all.n).toBe(summary.windows.find((y) => y.platform === "oc1")!.rift);
+    expect(all.n).toBeLessThan(riftAll.filter((t) => t.group !== "all").reduce((n, t) => n + t.n, 0));
+    expect(all.w).toBeCloseTo(riftAll.filter((t) => t.group !== "all").reduce((w, t) => w + t.w, 0), 9);
+    const rift = riftAll.filter((t) => t.group !== "all");
+    expect(rift.map((t) => [t.group, t.tiers])).toEqual([
+      ["gold-platinum", ["GOLD"]],
+      ["master-plus", ["MASTER"]],
+    ].sort((a, b) => rift.findIndex((t) => t.group === a[0]) - rift.findIndex((t) => t.group === b[0])));
+    // The same three games in both groups' totals (one game reached through both counts in each); each group's weights estimate its own players' three games.
+    const games = summary.windows.find((y) => y.platform === "oc1")!.rift;
+    expect(rift.every((t) => t.n <= games)).toBe(true);
+    // ARAM and Arena have no groups: one total each, "all".
+    expect(x!.totals.filter((t) => t.category !== "rift").map((t) => (t as { group?: string }).group)).toEqual(["all", "all"]);
+    // Master and above drawn about four times as often as Gold (shares 1:4 for one player each).
+    const pages = w.calls.filter((c) => /^ladder oc1 (GOLD IV|MASTER I) 1$/.test(c));
+    const master = pages.filter((c) => c.includes("MASTER")).length;
+    expect(master / pages.length).toBeGreaterThan(0.6);
+  });
+
+  // Added 1 Dec 2026: a new season's ladders grow for days after the reset, and the sizes were measured once a patch.
+  it("checks each stored stratum every run and measures again only those whose page count changed", async () => {
+    const w = world({ ladders: new Map([["euw1 GOLD II", 4_600], ["euw1 SILVER I", 4_000], ["euw1 MASTER I", 150]]) });
+    const s = state({ population: [...strata("euw1", { "GOLD II": 4_000, "SILVER I": 4_000, "MASTER I": 120 }), ...GLOBAL_PLATFORMS.filter((p) => p !== "euw1").flatMap((p) => strata(p, {}))], names: 3 });
+    const summary = await runCollector(deps(w, {}, s));
+    const pop = w.posts.find((p) => (p as { kind: string }).kind === "population") as { strata: Array<{ tier: string; division: string; players: number; pages: number }> };
+    // Gold II grew by three pages: measured again; Master I (one page) took its page's players; Silver I unchanged.
+    expect(pop.strata).toHaveLength(31);
+    expect(pop.strata.find((x) => x.tier === "GOLD" && x.division === "II")).toMatchObject({ players: 4_600, pages: 23 });
+    expect(pop.strata.find((x) => x.tier === "MASTER")).toMatchObject({ players: 150, pages: 1 });
+    expect(pop.strata.find((x) => x.tier === "SILVER" && x.division === "I")).toMatchObject({ players: 4_000, pages: 20 });
+    expect(w.calls.filter((c) => c.startsWith("ladder euw1 SILVER I ")).slice(0, 2)).toEqual(["ladder euw1 SILVER I 20", "ladder euw1 SILVER I 21"]);
+    expect(summary.population).toMatchObject({ platforms: 1, strata: 2 });
+    expect(w.logs.some((l) => /^global-builds: euw1: ladder sizes on patch 16\.23 checked, 2 strata measured again \(\d+ players in 3 strata\): counted$/.test(l))).toBe(true);
+    // The other platforms, unchanged, post nothing.
+    expect(w.posts.filter((p) => (p as { kind: string }).kind === "population")).toHaveLength(1);
+  });
+
+  it("checks a stored stratum in two requests (one for an empty one), measuring only on a change", async () => {
+    const ladder = (n: number) => {
+      const asked: number[] = [];
+      return { asked, riot: { ladderEntries: async (_p: string, _t: LadderTier, _d: LadderDivision, page: number) => (asked.push(page), Array.from({ length: Math.max(0, Math.min(PAGE_SIZE, n - (page - 1) * PAGE_SIZE)) }, () => ({ puuid: "x" }))) } };
+    };
+    const same = ladder(4_000);
+    expect(await ladderRecheck(same.riot, "euw1", "GOLD", "II", { players: 4_000, pages: 20 })).toBeNull();
+    expect(same.asked).toEqual([20, 21]);
+    // Within the last page of a longer stratum: left as measured.
+    const within = ladder(3_950);
+    expect(await ladderRecheck(within.riot, "euw1", "GOLD", "II", { players: 4_000, pages: 20 })).toBeNull();
+    // Shrunk by a page, grown by a page, an empty one filled: measured again.
+    expect(await ladderRecheck(ladder(3_700).riot, "euw1", "GOLD", "II", { players: 4_000, pages: 20 })).toEqual({ players: 3_700, pages: 19 });
+    expect(await ladderRecheck(ladder(4_100).riot, "euw1", "GOLD", "II", { players: 4_000, pages: 20 })).toEqual({ players: 4_100, pages: 21 });
+    const empty = ladder(0);
+    expect(await ladderRecheck(empty.riot, "oc1", "CHALLENGER", "I", { players: 0, pages: 0 })).toBeNull();
+    expect(empty.asked).toEqual([1]);
+    expect(await ladderRecheck(ladder(30).riot, "oc1", "CHALLENGER", "I", { players: 0, pages: 0 })).toEqual({ players: 30, pages: 1 });
+    // One page: its players read.
+    expect(await ladderRecheck(ladder(130).riot, "oc1", "MASTER", "I", { players: 120, pages: 1 })).toEqual({ players: 130, pages: 1 });
   });
 
   it("finds a ladder's size in a few requests whatever its length", async () => {
@@ -376,7 +477,8 @@ describe("the collector, switched on (the test's switch)", () => {
   });
 
   it("keeps only complete draws when time runs out mid-draw", async () => {
-    const w = world({ failAfter: { n: 12, error: new RiotDeadlineError("europe", "waiting for Riot's rate limits") } });
+    // Counting euw1's own requests only (the other platforms, with no players, are only checked): its ladder check is 32 (31 strata, Diamond II's last page and the next).
+    const w = world({ ladders: new Map([["euw1 DIAMOND II", 450]]), failAfter: { n: 32 + 12, error: new RiotDeadlineError("europe", "waiting for Riot's rate limits"), only: (what) => !what.startsWith("ladder ") || what.startsWith("ladder euw1 ") } });
     const s = state({ population: GLOBAL_PLATFORMS.flatMap((p) => strata(p, p === "euw1" ? { "DIAMOND II": 450 } : {})), names: 3 });
     const summary = await runCollector(deps(w, {}, s));
     const report = summary.windows.find((x) => x.platform === "euw1")!;
@@ -456,11 +558,33 @@ describe("the collector, switched on (the test's switch)", () => {
 
 describe("a window's rows", () => {
   it("trim each kind to the bound given, keeping its total", () => {
-    const observations = Array.from({ length: 300 }, (_, i) => ({ category: "rift" as const, champion: 222, role: "BOTTOM" as const, win: i % 2 === 0, weight: 1, timeline: true, values: { start: String(1000 + i) } }));
-    const { rows, totals } = windowRows([{ category: "rift", patch: "16.23", observations, base: 4, tiers: new Set<LadderTier>(["DIAMOND"]) }], 2, 50);
+    const observations = Array.from({ length: 300 }, (_, i) => ({ category: "rift" as const, champion: 222, role: "BOTTOM" as const, group: "all" as const, win: i % 2 === 0, weight: 1, timeline: true, values: { start: String(1000 + i) } }));
+    const { rows, totals } = windowRows([{ category: "rift", patch: "16.23", group: "emerald-diamond", observations, base: 4, tiers: new Set<LadderTier>(["DIAMOND"]) }], 2, 50);
     expect(rows[0]!.kinds.start).toHaveLength(51);
     expect(rows[0]!.kinds.start![0]).toEqual(["", 300, 600, 1200, 300]);
-    expect(totals).toEqual([{ patch: "16.23", category: "rift", n: 1, w: 2, tiers: ["DIAMOND"] }]);
+    expect(rows[0]!.group).toBe("emerald-diamond");
+    expect(totals).toEqual([
+      { patch: "16.23", category: "rift", group: "emerald-diamond", n: 1, w: 2, tiers: ["DIAMOND"] },
+      { patch: "16.23", category: "rift", group: "all", n: 1, w: 2, tiers: ["DIAMOND"] },
+    ]);
+  });
+
+  // Added 1 Dec 2026 (rank groups): a game reached through players of two groups counts in each, each at its own draws' weight.
+  it("put a game reached through two rank groups in each group's rows and totals", () => {
+    const observations = [{ category: "rift" as const, champion: 222, role: "BOTTOM" as const, group: "all" as const, win: true, weight: 1, timeline: true, values: {} }];
+    const game = { category: "rift" as const, patch: "16.23", observations };
+    const other = { ...game, observations: [...observations], group: "gold-platinum" as const, base: 2, tiers: new Set<LadderTier>(["PLATINUM"]), game: 1 };
+    const { rows, totals } = windowRows([{ ...game, group: "gold-platinum", base: 6, tiers: new Set<LadderTier>(["GOLD"]), game: 0 }, { ...game, group: "master-plus", base: 2, tiers: new Set<LadderTier>(["MASTER"]), game: 0 }, other], 2);
+    expect(rows.map((r) => [r.group, r.n, r.w])).toEqual([
+      ["gold-platinum", 2, 4],
+      ["master-plus", 1, 1],
+    ]);
+    // Each group counts the game; Summoner's Rift's "all" counts it once (two distinct games), with every group's weights and tiers (fix round of 1 Dec 2026).
+    expect(totals.map((t) => [t.group, t.n, t.w, [...t.tiers].sort()])).toEqual([
+      ["gold-platinum", 2, 4, ["GOLD", "PLATINUM"]],
+      ["all", 2, 5, ["GOLD", "MASTER", "PLATINUM"]],
+      ["master-plus", 1, 1, ["MASTER"]],
+    ]);
   });
 });
 

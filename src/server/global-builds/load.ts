@@ -8,15 +8,15 @@ import { log } from "@/server/observability/log";
 import { cachedFor } from "@/server/observability/cache";
 import { patchFromVersion, publicPatchName, recentPatches } from "@/domain/patch";
 import type { IconResolver } from "@/domain/build-icons";
-import { GLOBAL_BUILDS_FORMAT, globalBuildsViews, unavailableGlobalBuilds, WINDOW_PATCHES, type GlobalBuildsView, type GlobalBuildsViews, type GlobalCategory, type GlobalPatchWindow } from "@/domain/global-builds";
+import { GLOBAL_BUILDS_FORMAT, globalBuildsViews, RANK_GROUPS, unavailableGlobalBuilds, WINDOW_PATCHES, type GlobalBuildsView, type GlobalBuildsViews, type GlobalCategory, type GlobalPatchWindow } from "@/domain/global-builds";
 import { readChampionGlobalBuilds, type ChampionGlobalBuilds } from "./store";
 
 /*
   Champion Intel's global builds for one champion (docs/GLOBAL_BUILDS.md, "What the page shows"),
   built on the server: the patch window (the current patch and the two before it, never across a
   season: domain/patch recentPatches), the stored counts pooled over it (one read per champion,
-  store.ts), and each category's view with every id made an icon with its name
-  (domain/global-builds).
+  store.ts, every rank group at once), and each category's view, and Summoner's Rift's in each rank
+  group, with every id made an icon with its name (domain/global-builds).
 
   - No permission gate here: the counts hold nothing about any member or any player (anonymous
     weighted counts of a public sample); the page decides who sees the page.
@@ -52,9 +52,9 @@ async function sharedCacheFor(db: Db): Promise<boolean> {
   }
 }
 
-/** The read's cache key: the champion, the window's patches and the contract's revision. */
+/** The read's cache key: the champion, the window's patches, the rank groups read (every one: the page switches between them without a request) and the contract's revision. */
 export function globalBuildsCacheKey(champion: number, window: GlobalPatchWindow): string[] {
-  return ["global-builds", String(GLOBAL_BUILDS_FORMAT), String(champion), window.patches.join("+")];
+  return ["global-builds", String(GLOBAL_BUILDS_FORMAT), String(champion), window.patches.join("+"), RANK_GROUPS.join("+")];
 }
 
 async function readCached(db: Db, champion: number, window: GlobalPatchWindow): Promise<ChampionGlobalBuilds> {

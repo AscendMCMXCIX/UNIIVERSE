@@ -9,7 +9,9 @@ import { LADDER_SHARE, LADDER_SHARE_OC1, REGION_SHARE, type CollectorRiot } from
   limits as Riot states them, and the collector's share of each: REGION_SHARE of the regional hosts
   for the match lists, matches and timelines, LADDER_SHARE of the platform hosts for the ladder pages
   (LADDER_SHARE_OC1 on oc1). The runner's pool cannot see the app's own traffic on Vercel, so the
-  shares leave the rest of each window to it. No request starts after the run's deadline.
+  shares leave the rest of each window to it. No request starts after the run's deadline. A match
+  list is asked for with the queue the run gives (run.ts MATCH_LISTS: the ranked list of Ranked
+  Solo/Duo, queue 420; the normal list with none).
 */
 
 export function collectorRiot(apiKey: string, deadline: number, options: { fetchImpl?: typeof fetch } = {}): CollectorRiot {
@@ -21,7 +23,7 @@ export function collectorRiot(apiKey: string, deadline: number, options: { fetch
   const forMatches = (platform: string) => regional.get(regionFor(platform))!;
   return {
     ladderEntries: (platform, tier, division, page) => (platform === "oc1" ? ladderOc1 : ladder).ladderEntries(platform, tier, division, page),
-    matchIds: (platform, puuid, o) => forMatches(platform).matchIdsByPuuid(platform, puuid, { ...o, queue: null }),
+    matchIds: (platform, puuid, o) => forMatches(platform).matchIdsByPuuid(platform, puuid, o),
     match: (platform, id) => forMatches(platform).match(platform, id),
     timeline: (platform, id) => forMatches(platform).matchTimeline(platform, id),
     requestsByHost: () => {

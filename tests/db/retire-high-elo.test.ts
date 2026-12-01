@@ -19,6 +19,8 @@ import { EMBEDDED_MIGRATIONS } from "@/server/db/migrations.generated";
 */
 
 const TAG = "0074_retire_high_elo";
+/** The migrations after it, applied in the same run (0075: the global builds' rank groups, a column on two of 0073's tables). */
+const AFTER = ["0075_global_builds_rank_groups"];
 const RETIRED = ["high_elo_counts", "high_elo_cursors", "high_elo_population"];
 const MIGRATION = EMBEDDED_MIGRATIONS.find((m) => m.tag === TAG)!;
 const upTo = (tag: string) => EMBEDDED_MIGRATIONS.filter((m) => m.tag <= tag);
@@ -107,7 +109,7 @@ describe("migration 0074: the Master+ design's empty tables", () => {
       const others = Object.fromEntries(await Promise.all(kept.map(async (t) => [t, await count(db, t)] as const)));
       expect(others).toMatchObject({ teams: 1, global_build_totals: 1 });
 
-      expect((await runMigrations(db, { useAdvisoryLock: true })).applied).toEqual([TAG]);
+      expect((await runMigrations(db, { useAdvisoryLock: true })).applied).toEqual([TAG, ...AFTER]);
       expect(await tables(db)).toEqual(before.filter((t) => !RETIRED.includes(t)));
       // Their keys and row types went with them; every other table keeps its rows; no warning.
       expect(rowsOf(await db.execute(sql`SELECT typname FROM pg_type WHERE typname LIKE '%high_elo%'`))).toEqual([]);
@@ -136,11 +138,11 @@ describe("migration 0074: the Master+ design's empty tables", () => {
     try {
       const { db } = o;
       await db.execute(SEED[table]!);
-      expect((await runMigrations(db, { useAdvisoryLock: true })).applied).toEqual([TAG]);
+      expect((await runMigrations(db, { useAdvisoryLock: true })).applied).toEqual([TAG, ...AFTER]);
       const left = (await tables(db)).filter((t) => RETIRED.includes(t));
       expect(left).toEqual([table]);
       expect(await count(db, table)).toBe(1);
-      expect((await tags(db)).at(-1)).toBe(TAG);
+      expect(await tags(db)).toContain(TAG);
       if (onPostgres) expect(ownWarnings(o)).toEqual([`migration ${TAG}: kept ${table}: it holds rows, and only an empty table is dropped (Data jobs db-usage lists it)`]);
       // Run again (the statement itself): still no error, the row still kept.
       for (const statement of MIGRATION.statements) await db.execute(sql.raw(statement));
@@ -156,7 +158,7 @@ describe("migration 0074: the Master+ design's empty tables", () => {
     try {
       const { db } = o;
       await db.execute(sql`CREATE VIEW high_elo_check_view AS SELECT champion FROM high_elo_counts`);
-      expect((await runMigrations(db, { useAdvisoryLock: true })).applied).toEqual([TAG]);
+      expect((await runMigrations(db, { useAdvisoryLock: true })).applied).toEqual([TAG, ...AFTER]);
       expect((await tables(db)).filter((t) => RETIRED.includes(t))).toEqual(["high_elo_counts"]);
       expect(rowsOf(await db.execute(sql`SELECT viewname FROM pg_views WHERE viewname = 'high_elo_check_view'`))).toHaveLength(1);
       if (onPostgres) expect(ownWarnings(o)).toEqual([`migration ${TAG}: kept high_elo_counts: another object depends on it (view high_elo_check_view depends on table high_elo_counts), and nothing is dropped with CASCADE (Data jobs db-usage lists it)`]);
@@ -170,7 +172,7 @@ describe("migration 0074: the Master+ design's empty tables", () => {
     try {
       const { db } = o;
       await db.execute(sql`DROP TABLE high_elo_population`);
-      expect((await runMigrations(db, { useAdvisoryLock: true })).applied).toEqual([TAG]);
+      expect((await runMigrations(db, { useAdvisoryLock: true })).applied).toEqual([TAG, ...AFTER]);
       expect((await tables(db)).filter((t) => RETIRED.includes(t))).toEqual([]);
       expect(ownWarnings(o)).toEqual([]);
     } finally {
@@ -183,7 +185,7 @@ describe("migration 0074: the Master+ design's empty tables", () => {
     try {
       const { db } = o;
       await db.execute(SEED.high_elo_cursors!);
-      expect((await runMigrations(db, { useAdvisoryLock: true })).applied).toEqual(["0073_global_builds", TAG]);
+      expect((await runMigrations(db, { useAdvisoryLock: true })).applied).toEqual(["0073_global_builds", TAG, ...AFTER]);
       expect((await tables(db)).filter((t) => RETIRED.includes(t))).toEqual(["high_elo_cursors"]);
       expect((await tables(db)).filter((t) => t.startsWith("global_build"))).toHaveLength(5);
     } finally {
@@ -199,7 +201,7 @@ describe("migration 0074: the Master+ design's empty tables", () => {
       // Another session reading the table holds its ACCESS SHARE lock until it ends (as a backup's dump would).
       await other.query("BEGIN; SELECT count(*) FROM high_elo_cursors;");
       const started = Date.now();
-      expect((await runMigrations(o.db, { useAdvisoryLock: true })).applied).toEqual([TAG]);
+      expect((await runMigrations(o.db, { useAdvisoryLock: true })).applied).toEqual([TAG, ...AFTER]);
       expect(Date.now() - started).toBeLessThan(15_000);
       expect((await tables(o.db)).filter((t) => RETIRED.includes(t))).toEqual(["high_elo_cursors"]);
       expect(ownWarnings(o)).toEqual([`migration ${TAG}: kept high_elo_cursors: its lock was not free within 5 s (Data jobs db-usage lists it)`]);
@@ -216,10 +218,10 @@ describe("migration 0074: the Master+ design's empty tables", () => {
     try {
       await other.query("BEGIN; LOCK TABLE high_elo_counts, high_elo_cursors, high_elo_population IN ACCESS SHARE MODE;");
       const started = Date.now();
-      expect((await runMigrations(o.db, { useAdvisoryLock: true })).applied).toEqual([TAG]);
+      expect((await runMigrations(o.db, { useAdvisoryLock: true })).applied).toEqual([TAG, ...AFTER]);
       expect(Date.now() - started).toBeLessThan(30_000);
       expect((await tables(o.db)).filter((t) => RETIRED.includes(t))).toEqual(RETIRED);
-      expect((await tags(o.db)).at(-1)).toBe(TAG);
+      expect(await tags(o.db)).toContain(TAG);
       const warnings = ownWarnings(o);
       expect(warnings).toHaveLength(3);
       RETIRED.forEach((t, i) => expect(warnings[i]).toMatch(new RegExp(`^migration ${TAG}: kept ${t}: (its lock was not free within 5 s|cancelled \\(statement_timeout\\))`)));
@@ -270,7 +272,7 @@ describe("migration 0074: the Master+ design's empty tables", () => {
       expect((await tables(db)).filter((t) => RETIRED.includes(t))).toEqual(RETIRED);
       if (onPostgres) expect(ownWarnings(o)).toEqual([`migration ${TAG}: kept high_elo_counts, high_elo_cursors and high_elo_population: the transaction is repeatable read, not read committed, so the emptiness check could miss a row (Data jobs db-usage lists them)`]);
       // Under READ COMMITTED, as the migrator runs it, the same database then drops them.
-      expect((await runMigrations(db, { useAdvisoryLock: true })).applied).toEqual([TAG]);
+      expect((await runMigrations(db, { useAdvisoryLock: true })).applied).toEqual([TAG, ...AFTER]);
       expect((await tables(db)).filter((t) => RETIRED.includes(t))).toEqual([]);
     } finally {
       await o.close();

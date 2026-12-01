@@ -13,7 +13,7 @@ import { GLOBAL_BUILD_TABLES, globalBuildsBytes, putGlobalBuilds, readChampionGl
 import { loadGlobalBuilds, loadGlobalBuildsView, windowIcons } from "@/server/global-builds/load";
 import { globalBuildsHealth, globalBuildsState } from "@/server/global-builds/state";
 import { demoGlobalBuilds, seedDemoGlobalBuilds } from "@/server/demo/global-builds";
-import { countObservations, globalBuildsViews, poolRows, rowProblem, shownRowKeys, totalsProblem, validKindValue, type GlobalKind } from "@/domain/global-builds";
+import { allRanksRows, countObservations, globalBuildsViews, poolRows, RANK_GROUPS, rowProblem, shownRowKeys, totalsProblem, validKindValue, type GlobalKind } from "@/domain/global-builds";
 import type { IconResolver } from "@/domain/build-icons";
 
 /** Icons by id alone (the views' shape, without the static data). */
@@ -82,8 +82,8 @@ describe("the global builds' storage, read and demo (switched off)", () => {
   it("stores a row and reads it back exactly, every number and every packed value", async () => {
     const [row] = countObservations(
       [
-        { category: "rift", champion: 1, role: "TOP", win: true, weight: 2.5, timeline: true, values: { page: "8000:8010,9111,9104,8299|8400:8444,8451#5005,5008,5001", spells: "4,12", core: "6631>3071>3053" } },
-        { category: "rift", champion: 1, role: "TOP", win: false, weight: 1.25, timeline: false, values: { page: "8000:8010,9111,9104,8299|8400:8444,8451#5005,5008,5001", spells: "4,14" } },
+        { category: "rift", champion: 1, role: "TOP", group: "gold-platinum", win: true, weight: 2.5, timeline: true, values: { page: "8000:8010,9111,9104,8299|8400:8444,8451#5005,5008,5001", spells: "4,12", core: "6631>3071>3053" } },
+        { category: "rift", champion: 1, role: "TOP", group: "gold-platinum", win: false, weight: 1.25, timeline: false, values: { page: "8000:8010,9111,9104,8299|8400:8444,8451#5005,5008,5001", spells: "4,14" } },
       ],
       "16.10",
     );
@@ -102,23 +102,23 @@ describe("the global builds' storage, read and demo (switched off)", () => {
     const page = "8000:8021,9111,9104,8014|8300:8304,8345#5005,5008,5001";
     const counted = countObservations(
       [
-        { category: "rift", champion: 2, role: "BOTTOM", win: true, weight: 2, timeline: true, values: { page, spells: "4,7", core: "6672>3031>3094" } },
-        { category: "aram", champion: 2, role: "all", win: false, weight: 3, timeline: true, values: { page, spells: "4,32", start: "1038,2003", core: "6672>3094>3031", boots: "3006" } },
-        { category: "aram", champion: 2, role: "all", win: true, weight: 1.5, timeline: false, values: { page, spells: "4,32" } },
+        { category: "rift", champion: 2, role: "BOTTOM", group: "master-plus", win: true, weight: 2, timeline: true, values: { page, spells: "4,7", core: "6672>3031>3094" } },
+        { category: "aram", champion: 2, role: "all", group: "all", win: false, weight: 3, timeline: true, values: { page, spells: "4,32", start: "1038,2003", core: "6672>3094>3031", boots: "3006" } },
+        { category: "aram", champion: 2, role: "all", group: "all", win: true, weight: 1.5, timeline: false, values: { page, spells: "4,32" } },
       ],
       "16.10",
     );
     expect(counted.map((r) => `${r.category} ${r.role} ${r.n}`)).toEqual(["rift BOTTOM 1", "aram all 2"]);
     try {
-      await putGlobalBuilds(db, { rows: counted, totals: [{ patch: "16.10", category: "aram", n: 2, w: 4.5, platforms: ["euw1"], tiers: ["GOLD"], firstWindow: null, lastWindow: null }] });
+      await putGlobalBuilds(db, { rows: counted, totals: [{ patch: "16.10", category: "aram", group: "all", n: 2, w: 4.5, platforms: ["euw1"], tiers: ["GOLD"], firstWindow: null, lastWindow: null }] });
       const read = await readChampionGlobalBuilds(db, { champion: 2, patches: ["16.10"] });
       const byCategory = (a: { category: string }, b: { category: string }) => a.category.localeCompare(b.category);
       expect([...read.rows].sort(byCategory)).toEqual([...counted].sort(byCategory));
       for (const r of read.rows) expect(rowProblem(r)).toBeNull();
-      expect(read.totals).toEqual([{ patch: "16.10", category: "aram", n: 2, w: 4.5, platforms: ["euw1"], tiers: ["GOLD"], firstWindow: null, lastWindow: null }]);
-      // The pooled read keeps them apart too: one pooled row per category.
+      expect(read.totals).toEqual([{ patch: "16.10", category: "aram", group: "all", n: 2, w: 4.5, platforms: ["euw1"], tiers: ["GOLD"], firstWindow: null, lastWindow: null }]);
+      // The pooled read keeps them apart too: one pooled row per category (and Summoner's Rift's rank group, and its All ranks).
       const pooled = await readChampionGlobalBuilds(db, { champion: 2, patches: ["16.10"], window: { current: "16.10", patches: ["16.10"] } });
-      expect(pooled.rows.map((r) => `${r.category} ${r.role} ${r.n}`).sort()).toEqual(["aram all 2", "rift BOTTOM 1"]);
+      expect(pooled.rows.map((r) => `${r.category} ${r.role} ${r.group} ${r.n}`).sort()).toEqual(["aram all all 2", "rift BOTTOM all 1", "rift BOTTOM master-plus 1"]);
     } finally {
       await db.execute(sql`DELETE FROM global_builds WHERE champion = 2`);
       await db.execute(sql`DELETE FROM global_build_totals WHERE patch = '16.10'`);
@@ -128,7 +128,7 @@ describe("the global builds' storage, read and demo (switched off)", () => {
   it("seeds the in-memory demo's counts on the window's three patches, valid in every value, the same on a second start", async () => {
     await makeCurrent(db, "16.22", "16.21");
     await seedDemoGlobalBuilds(db);
-    const snapshot = async () => rowsOf<Record<string, unknown>>(await db.execute(sql`SELECT patch, category, champion, role, n, w, w2, ww, tl, kinds FROM global_builds ORDER BY champion, patch, category, role`));
+    const snapshot = async () => rowsOf<Record<string, unknown>>(await db.execute(sql`SELECT patch, category, champion, role, rank_group AS "group", n, w, w2, ww, tl, kinds FROM global_builds ORDER BY champion, patch, category, role, rank_group`));
     const first = await snapshot();
     // 16.20 is not in the known patches: the window's third comes from the numbers (domain/patch recentPatches).
     expect(new Set(first.map((r) => r.patch))).toEqual(new Set(["16.22", "16.21", "16.20"]));
@@ -139,10 +139,17 @@ describe("the global builds' storage, read and demo (switched off)", () => {
       expect(rowProblem(r), JSON.stringify([r.champion, r.patch, r.role])).toBeNull();
       for (const [kind, entries] of Object.entries(r.kinds as Record<string, Array<[string]>>)) for (const [value] of entries) if (value !== "") expect(validKindValue(kind as GlobalKind, value)).toBe(true);
     }
-    const totals = rowsOf<Record<string, unknown>>(await db.execute(sql`SELECT patch, category, n, w, platforms, tiers FROM global_build_totals ORDER BY patch, category`));
-    // Arena on the current and previous patches only; ARAM and the Rift on all three.
-    expect(totals.map((t) => [t.patch, t.category])).toEqual([["16.20", "aram"], ["16.20", "rift"], ["16.21", "aram"], ["16.21", "arena"], ["16.21", "rift"], ["16.22", "aram"], ["16.22", "arena"], ["16.22", "rift"]]);
+    // Summoner's Rift's rows are each a rank group's, ARAM's and Arena's "all" (1 Dec 2026).
+    expect(new Set(first.filter((r) => r.category === "rift").map((r) => r.group))).toEqual(new Set(RANK_GROUPS));
+    expect(first.filter((r) => r.category !== "rift").every((r) => r.group === "all")).toBe(true);
+    const totals = rowsOf<Record<string, unknown>>(await db.execute(sql`SELECT patch, category, rank_group AS "group", n, w, platforms, tiers FROM global_build_totals ORDER BY patch, category, rank_group`));
+    // Arena on the current and previous patches only; ARAM and the Rift (in each of its four rank groups, and its distinct games, "all") on all three.
+    const rift = (patch: string) => ["all", ...RANK_GROUPS].sort().map((g) => [patch, "rift", g]);
+    expect(totals.map((t) => [t.patch, t.category, t.group])).toEqual([["16.20", "aram", "all"], ...rift("16.20"), ["16.21", "aram", "all"], ["16.21", "arena", "all"], ...rift("16.21"), ["16.22", "aram", "all"], ["16.22", "arena", "all"], ...rift("16.22")]);
     for (const t of totals) expect(totalsProblem({ ...t, firstWindow: null, lastWindow: null })).toBeNull();
+    // Each patch's Summoner's Rift games split by group add up to the patch's.
+    expect(totals.filter((t) => t.patch === "16.22" && t.category === "rift" && t.group !== "all").reduce((n, t) => n + Number(t.n), 0)).toBe(41_250);
+    expect(totals.find((t) => t.patch === "16.22" && t.category === "rift" && t.group === "all")?.n).toBe(41_250);
     await seedDemoGlobalBuilds(db);
     expect(await snapshot()).toEqual(first);
     // The demo's rows are a few KB per champion: well inside the cap, and the cap counts every table.
@@ -152,7 +159,8 @@ describe("the global builds' storage, read and demo (switched off)", () => {
   it("reads one champion's rows as a range of the key, with the totals and only its own augments' names", async () => {
     const garen = await readChampionGlobalBuilds(db, { champion: KEYS.Garen, patches: WINDOW.patches });
     expect(new Set(garen.rows.map((r) => `${r.patch} ${r.category} ${r.role}`))).toEqual(new Set(["16.22 rift TOP", "16.21 rift TOP", "16.20 rift TOP", "16.22 arena all", "16.21 arena all", "16.22 aram all", "16.21 aram all", "16.20 aram all"]));
-    expect(garen.totals).toHaveLength(8);
+    // Summoner's Rift's per rank group and "all" on three patches (15), Arena's on two, ARAM's on three.
+    expect(garen.totals).toHaveLength(20);
     const held = new Set(garen.rows.filter((r) => r.category === "arena").flatMap((r) => (r.kinds.augment ?? []).map((e) => e[0]).filter((v) => v !== "")));
     expect(garen.names.length).toBeGreaterThan(0);
     expect(garen.names.every((n) => held.has(String(n.id)))).toBe(true);
@@ -176,27 +184,59 @@ describe("the global builds' storage, read and demo (switched off)", () => {
     for (const [name, key] of Object.entries(KEYS)) {
       const all = await readChampionGlobalBuilds(db, { champion: key, patches: WINDOW.patches });
       const pooled = await readChampionGlobalBuilds(db, { champion: key, patches: WINDOW.patches, window: WINDOW });
-      const want = poolRows(all.rows, WINDOW);
+      // Each rank group's rows pooled, and Summoner's Rift's All ranks: its groups added up.
+      const want = [...poolRows(all.rows, WINDOW), ...poolRows(allRanksRows(all.rows), WINDOW)];
       // One row per key, every key's counts (the roles and their shares are chosen from them).
       expect(pooled.rows.map(({ kinds: _k, ...r }) => rounded(r)), name).toEqual(want.map(({ kinds: _k, ...r }) => rounded(r)));
       // The shown keys' kinds are poolRows' (the same values in the same order, the same counts); the others come without.
-      const shown = new Set(shownRowKeys(want, WINDOW).map((k) => `${k.category}|${k.role}`));
+      const shown = new Set(shownRowKeys(want, WINDOW).map((k) => `${k.category}|${k.role}|${k.group}`));
       for (const r of pooled.rows) {
-        const w = want.find((x) => x.category === r.category && x.role === r.role)!;
-        expect(rounded(r.kinds), `${name} ${r.category} ${r.role}`).toEqual(shown.has(`${r.category}|${r.role}`) ? rounded(w.kinds) : {});
+        const w = want.find((x) => x.category === r.category && x.role === r.role && x.group === r.group)!;
+        expect(rounded(r.kinds), `${name} ${r.category} ${r.role} ${r.group}`).toEqual(shown.has(`${r.category}|${r.role}|${r.group}`) ? rounded(w.kinds) : {});
       }
       const views = (stored: typeof all) => globalBuildsViews({ championName: name, window: WINDOW, ...stored, icons: testIcons });
       expect(rounded(views(pooled)), name).toEqual(rounded(views(all)));
       expect(JSON.stringify(pooled).length, name).toBeLessThanOrEqual(JSON.stringify(all).length);
     }
-    // Thresh: two shown roles (support and bottom), each one pooled row with its kinds, read once for the three patches.
+    // Thresh: two shown roles for All ranks (support and bottom), each one pooled row with its kinds, read once for the three patches and four groups.
     const thresh = await readChampionGlobalBuilds(db, { champion: KEYS.Thresh, patches: WINDOW.patches, window: WINDOW });
-    expect(thresh.rows.map((r) => [r.patch, r.role, Object.keys(r.kinds).length > 0])).toEqual(expect.arrayContaining([["16.22", "UTILITY", true], ["16.22", "BOTTOM", true]]));
-    expect(thresh.rows).toHaveLength(2);
+    const allRanks = thresh.rows.filter((r) => r.group === "all");
+    expect(allRanks.map((r) => [r.patch, r.role, Object.keys(r.kinds).length > 0])).toEqual(expect.arrayContaining([["16.22", "UTILITY", true], ["16.22", "BOTTOM", true]]));
+    expect(allRanks).toHaveLength(2);
+    // Gold–Platinum's support has its kinds (shown there); its bot lane (too few games in the group) comes without.
+    expect(thresh.rows.filter((r) => r.group === "gold-platinum").map((r) => [r.role, Object.keys(r.kinds).length > 0]).sort()).toEqual([["BOTTOM", false], ["UTILITY", true]]);
     // A window of one patch reads only that patch's rows.
     const one = await readChampionGlobalBuilds(db, { champion: KEYS.Thresh, patches: ["16.22"], window: { current: "16.22", patches: ["16.22"] } });
     const current = (await readChampionGlobalBuilds(db, { champion: KEYS.Thresh, patches: ["16.22"] })).rows;
-    expect(one.rows.map((r) => r.n).sort()).toEqual(current.map((r) => r.n).sort());
+    expect(one.rows.filter((r) => r.group !== "all").map((r) => r.n).sort()).toEqual(current.map((r) => r.n).sort());
+  });
+
+  // Added 1 Dec 2026 (the owner's request: rank-specific statistics told apart from global ones, with their own sample sizes).
+  it("gives Summoner's Rift's rank groups their own views, whose seats add up to All ranks", async () => {
+    const thresh = (await loadGlobalBuilds(db, { key: KEYS.Thresh, name: "Thresh" }))!;
+    const rows = (await readChampionGlobalBuilds(db, { champion: KEYS.Thresh, patches: WINDOW.patches })).rows.filter((r) => r.category === "rift" && r.role === "UTILITY");
+    const all = thresh.views.rift;
+    if (all.status !== "shown" || all.category !== "rift") throw new Error(all.status);
+    // The groups' stored seats add up to All ranks' (3,700).
+    expect(rows.reduce((n, r) => n + r.n, 0)).toBe(all.builds.SUPPORT!.observed);
+    expect(new Set(rows.map((r) => r.group))).toEqual(new Set(RANK_GROUPS));
+    // Gold–Platinum: shown in support alone, its own games and sample (the group's totals).
+    const gold = thresh.riftRanks["gold-platinum"];
+    if (gold.status !== "shown" || gold.category !== "rift") throw new Error(gold.status);
+    expect(gold.rank).toBe("gold-platinum");
+    expect(gold.roles.map((r) => r.role)).toEqual(["SUPPORT"]);
+    expect(gold.builds.SUPPORT!.observed).toBe(rows.filter((r) => r.group === "gold-platinum").reduce((n, r) => n + r.n, 0));
+    expect(gold.builds.SUPPORT!.observed).toBeLessThan(all.builds.SUPPORT!.observed);
+    expect(gold.sample).toMatchObject({ rank: "gold-platinum", tiers: ["GOLD", "PLATINUM"] });
+    expect(gold.sample.categoryGames).toBeLessThan(all.sample.categoryGames);
+    expect(all.sample.rank).toBeNull();
+    // Ahri: mostly the top groups, so Gold–Platinum has too few games ("few", with its games), where All ranks shows.
+    const ahri = (await loadGlobalBuilds(db, { key: KEYS.Ahri, name: "Ahri" }))!;
+    expect(ahri.views.rift.status).toBe("shown");
+    const ahriGold = ahri.riftRanks["gold-platinum"];
+    expect(ahriGold).toMatchObject({ status: "few", category: "rift", rank: "gold-platinum", role: "MID" });
+    expect(ahriGold.status === "few" && ahriGold.games).toBeGreaterThan(0);
+    expect(ahriGold.status === "few" && ahriGold.games).toBeLessThan(100);
   });
 
   it("gives the page the demo's states: two roles over three patches and a close part, shown from the previous patch alone, too few, none, Arena over two patches with names, ARAM apart with win rates, Mayhem blocked", async () => {
@@ -280,7 +320,8 @@ describe("the global builds' storage, read and demo (switched off)", () => {
     try {
       await db.execute(sql`ALTER TABLE global_builds RENAME TO global_builds_away`);
       const failed = await loadGlobalBuilds(db, { key: KEYS.Thresh, name: "Thresh" });
-      expect(failed).toEqual({ championName: "Thresh", currentPatch: "26.22", views: { rift: { status: "unavailable", category: "rift" }, arena: { status: "unavailable", category: "arena" }, aram: { status: "unavailable", category: "aram" }, mayhem: { status: "blocked", category: "mayhem" } } });
+      const rift = { status: "unavailable", category: "rift" };
+      expect(failed).toEqual({ championName: "Thresh", currentPatch: "26.22", views: { rift, arena: { status: "unavailable", category: "arena" }, aram: { status: "unavailable", category: "aram" }, mayhem: { status: "blocked", category: "mayhem" } }, riftRanks: Object.fromEntries(RANK_GROUPS.map((g) => [g, rift])) });
       const logged = errors.mock.calls.map((c) => String(c[0])).join("\n");
       expect(logged).toContain("global-builds.failed");
       expect(logged).not.toContain("Thresh");
@@ -296,7 +337,9 @@ describe("the global builds' storage, read and demo (switched off)", () => {
     expect(state.rows).toBeGreaterThan(10);
     expect(state.bytes).toBeGreaterThan(0);
     expect(state.bytes).toBeLessThan(state.maxBytes);
-    expect(state.samples.map((s) => `${s.patch} ${s.category}`)).toEqual(["16.22 aram", "16.22 arena", "16.22 rift", "16.21 aram", "16.21 arena", "16.21 rift", "16.20 aram", "16.20 rift"]);
+    // Summoner's Rift's per rank group (four a patch).
+    expect([...new Set(state.samples.map((s) => `${s.patch} ${s.category}`))]).toEqual(["16.22 aram", "16.22 arena", "16.22 rift", "16.21 aram", "16.21 arena", "16.21 rift", "16.20 aram", "16.20 rift"]);
+    expect(state.samples.filter((s) => s.patch === "16.22" && s.category === "rift").map((s) => s.group).sort()).toEqual(["all", ...RANK_GROUPS].sort());
     expect(JSON.stringify(state)).not.toMatch(/puuid|Thresh/i);
     expect(globalBuildsHealth({} as NodeJS.ProcessEnv)).toEqual({ collection: "off" });
     expect(globalBuildsHealth({ UNIIVERSE_DB_MODE: "memory" } as unknown as NodeJS.ProcessEnv)).toEqual({ collection: "off" });

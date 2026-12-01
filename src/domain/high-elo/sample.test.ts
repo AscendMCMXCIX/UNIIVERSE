@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { MASTER_PLUS_BOOST, stratumShares } from "@/domain/global-builds";
 import { drawWeight, GLOBAL_WINDOW_FIRST_MS, hash32, inclusionProbability, observationWeight, pickWeighted, sampleBySeed, windowFor, WINDOW_FIRST_MS, WINDOW_LAG_MS, WINDOW_MAX_MS } from "./sample";
 
 /** A small seeded generator (mulberry32), so the simulations are the same on every run. */
@@ -276,6 +277,58 @@ describe("the global builds' stratified draws", () => {
     // Dividing each game's weight by its ladder players would give every game once (the owner's choice: docs/GLOBAL_BUILDS.md).
     expect(Math.abs(adjusted / 10 / games.length - 1)).toBeLessThan(0.03);
     expect(Math.abs(adjustedA / adjusted - truth)).toBeLessThan(0.01);
+  });
+
+  // Added 1 Dec 2026 (rank groups): Master and above are drawn four times as often as their ladder share, so the top group has games enough; the weights take the true draw chance (stratumShares), so they stay unbiased.
+  it("stay unbiased when Master and above are drawn four times as often: the weights take each stratum's true chance", () => {
+    const random = rng(1201);
+    const PAGE = 200;
+    const strata = [
+      { tier: "GOLD" as const, players: 4_000, pick: 0.3, games: 4 },
+      { tier: "DIAMOND" as const, players: 1_000, pick: 0.5, games: 2 },
+      { tier: "MASTER" as const, players: 100, pick: 0.9, games: 6 },
+    ];
+    const shares = stratumShares(strata);
+    const plain = strata.map((x) => x.players / 5_100);
+    // Master's chance of a draw: 4 × 100 over 4,000 + 1,000 + 400.
+    expect(MASTER_PLUS_BOOST).toBe(4);
+    expect(shares[2]).toBeCloseTo(400 / 5_400, 12);
+    const truthGames = strata.reduce((s, x) => s + x.players * x.games, 0);
+    const truth = strata.reduce((s, x) => s + x.players * x.games * x.pick, 0) / truthGames;
+    const DRAWS = 40_000;
+    const sums = { w: 0, wPick: 0, master: 0, masterDraws: 0, wrong: 0, wrongPick: 0 };
+    for (let d = 0; d < DRAWS; d += 1) {
+      let u = random();
+      const i = Math.max(0, shares.findIndex((x) => (u -= x) < 0));
+      const s = strata[i]!;
+      const pages = Math.ceil(s.players / PAGE);
+      const page = 1 + Math.floor(random() * pages);
+      const onPage = page < pages ? PAGE : s.players - (pages - 1) * PAGE;
+      const fetched = Math.min(2, s.games);
+      const weight = drawWeight({ stratumShare: shares[i]!, pages, pagePlayers: onPage, sampled: 1, draws: DRAWS, found: s.games, fetched, coverage: 1 });
+      // The share without the boost, as if the draws were not boosted: what the weights must not take.
+      const wrong = drawWeight({ stratumShare: plain[i]!, pages, pagePlayers: onPage, sampled: 1, draws: DRAWS, found: s.games, fetched, coverage: 1 });
+      if (s.tier === "MASTER") sums.masterDraws += 1;
+      for (let g = 0; g < fetched; g += 1) {
+        const picked = random() < s.pick;
+        sums.w += weight;
+        sums.wrong += wrong;
+        if (picked) {
+          sums.wPick += weight;
+          sums.wrongPick += wrong;
+        }
+        if (s.tier === "MASTER") sums.master += weight;
+      }
+    }
+    // Master's players are drawn about four times their ladder share (100 of 5,100).
+    expect(sums.masterDraws / DRAWS / (100 / 5_100)).toBeGreaterThan(3.5);
+    expect(sums.masterDraws / DRAWS / (100 / 5_100)).toBeLessThan(4.3);
+    // The weights still estimate every game, and the top group's own (100 players × 6 games), and the pick's share.
+    expect(Math.abs(sums.w / truthGames - 1)).toBeLessThan(0.03);
+    expect(Math.abs(sums.master / 600 - 1)).toBeLessThan(0.05);
+    expect(Math.abs(sums.wPick / sums.w - truth)).toBeLessThan(0.01);
+    // With the unboosted share in the weights, Master's games would count about four times over.
+    expect(Math.abs(sums.wrongPick / sums.wrong - truth)).toBeGreaterThan(0.015);
   });
 
   it("start a platform's first window a whole day before its end, 25 hours ago", () => {

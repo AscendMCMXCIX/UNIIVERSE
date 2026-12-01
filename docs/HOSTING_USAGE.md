@@ -71,6 +71,23 @@ and a few seconds of database time a day for the statement, about 1.5 MB and 10 
   every tier and the retention from two patches to three; the rows above say what moved (the Riot key's ladder
   measurement, the games a day, storage and its cap). Egress stays about where it was because the page pools the
   window's kinds inside the database. Still switched off: nothing of this costs anything yet.
+- **1 Dec 2026 (the owner's request: representative statistics by rank; migration 0075):** Summoner's Rift counts
+  Ranked Solo/Duo games only, stored per rank group (four rows where there was one; All ranks added up when the page
+  reads). What moves, still switched off (nothing of this costs anything yet):
+  - **Supabase storage:** Summoner's Rift's rows about 2.4 times those above (the analysis's storage model: 2.35–2.47
+    times, with half the seats and four smaller rows in place of one), so about **35–110 MB** for the window's three
+    patches with Arena and ARAM, against the unchanged **90 MB** cap of live data: at the high end the cap can be reached
+    before the oldest patch ages out (the writes and cursors stop, Admin says so, each run fails and is emailed). Watch
+    the card's live data against the cap in the first two weeks; raising the cap (`GLOBAL_BUILDS_MAX_BYTES`) is the
+    owner's call (the database's 80% alert reads 400 MB, about 200 MB used at the switch-on).
+  - **Supabase egress:** the page reads every rank group with the champion (a change of group reads nothing), so about
+    2.5–4 times the read above: about **7–30 MB a day** at 50 champions opened, cached an hour, of the 120 MB a day.
+  - **Riot key:** no new endpoint; the ranked list asks for Ranked Solo/Duo alone (`queue=420`), a normal list's
+    Summoner's Rift game is fetched without its timeline, and every run after a patch's first checks the stored ladder
+    sizes (about 62 requests a platform host, about 2.5 minutes at the half share, 5 on oc1), measuring again only the
+    strata whose page count changed (docs/GLOBAL_BUILDS.md, "Budgets").
+  - **Vercel:** a window's request may carry up to 8,000 rows and 28 totals (still under 4 MB); a population request on a
+    run whose ladder check found a change. A few CPU-seconds a day at most, as before.
 - **What to watch after switching on:** the first run's log (counts per platform window, the ladder sizes measured, 31
   strata per platform with totals that look like whole ladders, the requests per host), Admin → Data & Integrations' Global builds card (games per category and patch, storage against
   the cap), and `db-usage` for the five `global_build*` tables after a week.

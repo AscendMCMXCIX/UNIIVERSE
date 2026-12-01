@@ -8,7 +8,7 @@ import type { LookupAbility, LookupChampion } from "@/domain/champion-lookup/vie
 import { columnStats, rankColumns } from "@/domain/champion-lookup/board";
 import { clampHaste } from "@/domain/champion-lookup/haste";
 import { SLOTS, type Slot } from "@/domain/champion-lookup/types";
-import { DEFAULT_GLOBAL_CATEGORY, type GlobalCategory } from "@/domain/global-builds";
+import { DEFAULT_GLOBAL_CATEGORY, type GlobalCategory, type RankGroup } from "@/domain/global-builds";
 import type { RiftGroup } from "@/domain/global-builds-words";
 import type { Role } from "@/domain/roles";
 import { ChampionPortrait } from "@/components/champion-portrait";
@@ -36,7 +36,7 @@ import { cn } from "@/lib/cn";
   or two side by side as one aligned board.
 
   The address carries both champions, both hastes, the role each builds section shows where one
-  was chosen, and the builds' category, the page's, left out for Summoner's Rift
+  was chosen, Summoner's Rift's rank group (rank=, left out for All ranks), and the builds' category, the page's, left out for Summoner's Rift
   (/lookup?champion=Ahri&haste=20&champion2=Jinx&haste2=0&role2=ADC&build=arena), so a reload or a
   shared link opens the same; they are the page's state, like a filter, so a change replaces the
   address and never adds a history entry (Back leaves the page in one step). A champion chosen (from its name, which opens the
@@ -107,6 +107,7 @@ export function LookupView({
   initialHaste2,
   initialRoles,
   initialBuild = DEFAULT_GLOBAL_CATEGORY,
+  initialRank = null,
   source,
   dropped,
   builds,
@@ -121,6 +122,8 @@ export function LookupView({
   initialRoles?: [Role | null, Role | null];
   /** The builds' category from the address (build=), both columns'; Summoner's Rift by default. */
   initialBuild?: GlobalCategory;
+  /** Summoner's Rift's rank group from the address (rank=), both columns'; null for All ranks. */
+  initialRank?: RankGroup | null;
   /** The source line beside the title (Riot Data Dragon's version, its patch, the game's patch). */
   source: React.ReactNode;
   dropped: boolean;
@@ -146,14 +149,16 @@ export function LookupView({
   const [roles, setRoles] = React.useState<[Role | null, Role | null]>([roleA, roleB]);
   // The builds' category (both columns alike: Compare reads one category): the page's state, like the hastes.
   const [buildCategory, setBuildCategory] = React.useState<GlobalCategory>(initialBuild);
+  // Summoner's Rift's rank group (both columns alike, like the category): the page's state.
+  const [buildRank, setBuildRank] = React.useState<RankGroup | null>(initialRank);
   // Compare: the group of Summoner's Rift's parts both columns show (the page's state, not in the address).
   const [buildGroup, setBuildGroup] = React.useState<RiftGroup>("runes");
-  const page = { build: buildCategory };
+  const page = { build: buildCategory, rank: buildRank };
   // The page as the server sent it: champions, hastes and roles. When it changes, an address opened
   // from elsewhere (a link, the browser's own navigation) brings its own hastes and roles; the
   // address this page itself sent (`sent`: Swap, ✕, a champion chosen) keeps what was typed or chosen
   // here while it was on its way (a haste typed during a swap is not undone when the swap arrives).
-  const arrived = `${lookup?.champion.id ?? ""}|${second?.champion.id ?? ""}|${initialHaste}|${initialHaste2}|${roleA ?? ""}|${roleB ?? ""}|${initialBuild}`;
+  const arrived = `${lookup?.champion.id ?? ""}|${second?.champion.id ?? ""}|${initialHaste}|${initialHaste2}|${roleA ?? ""}|${roleB ?? ""}|${initialBuild}|${initialRank ?? ""}`;
   const [seen, setSeen] = React.useState(arrived);
   const [sent, setSent] = React.useState<string | null>(null);
   if (seen !== arrived) {
@@ -162,11 +167,12 @@ export function LookupView({
       setHastes([clampHaste(initialHaste), clampHaste(initialHaste2)]);
       setRoles([roleA, roleB]);
       setBuildCategory(initialBuild);
+      setBuildRank(initialRank);
     }
     setSent(null);
   }
   /** The page this page's own change will arrive as (the key `arrived` will have). */
-  const sentKey = (a: string | null, b: string | null, h: readonly [number, number], r: readonly [Role | null, Role | null]) => `${a ?? ""}|${b ?? ""}|${h[0]}|${b ? h[1] : 0}|${r[0] ?? ""}|${b ? (r[1] ?? "") : ""}|${buildCategory}`;
+  const sentKey = (a: string | null, b: string | null, h: readonly [number, number], r: readonly [Role | null, Role | null]) => `${a ?? ""}|${b ?? ""}|${h[0]}|${b ? h[1] : 0}|${r[0] ?? ""}|${b ? (r[1] ?? "") : ""}|${buildCategory}|${buildRank ?? ""}`;
   const [picking, setPicking] = React.useState<Which | null>(null);
   // Compare's two statistics folds, open or closed together.
   const [statsOpen, setStatsOpen] = React.useState(false);
@@ -275,9 +281,9 @@ export function LookupView({
   // section, nothing for a champion the roster lacks (nor an old link's lane= or queue=, which the page ignores).
   React.useEffect(() => {
     if (pending) return;
-    const want = intelHref({ id: first, haste: hastes[0], role: roles[0] }, secondId ? { id: secondId, haste: hastes[1], role: roles[1] } : null, { build: buildCategory, section: sectionNow });
+    const want = intelHref({ id: first, haste: hastes[0], role: roles[0] }, secondId ? { id: secondId, haste: hastes[1], role: roles[1] } : null, { build: buildCategory, rank: buildRank, section: sectionNow });
     if (`${window.location.pathname}${window.location.search}` !== want) window.history.replaceState(window.history.state, "", want);
-  }, [pending, first, secondId, hastes, roles, buildCategory, sectionNow]);
+  }, [pending, first, secondId, hastes, roles, buildCategory, buildRank, sectionNow]);
 
   // Each champion shown joins the window's Recent row.
   React.useEffect(() => {
@@ -317,7 +323,7 @@ export function LookupView({
     const target = loadingOf(which);
     // Each column's builds read and set that column's role and the page's category, and know whether they sit on Compare's rows.
     const builds = own.builds ? (
-      <BuildsChoiceProvider value={{ role: roles[which], setRole: (r) => setRoles((now) => (which === 0 ? [r, now[1]] : [now[0], r])), category: buildCategory, setCategory: setBuildCategory, group: buildGroup, setGroup: setBuildGroup, compare: !!order[1 - which]!.look || !!loadingOf((1 - which) as Which) }}>{own.builds}</BuildsChoiceProvider>
+      <BuildsChoiceProvider value={{ role: roles[which], setRole: (r) => setRoles((now) => (which === 0 ? [r, now[1]] : [now[0], r])), category: buildCategory, setCategory: setBuildCategory, rank: buildRank, setRank: setBuildRank, group: buildGroup, setGroup: setBuildGroup, compare: !!order[1 - which]!.look || !!loadingOf((1 - which) as Which) }}>{own.builds}</BuildsChoiceProvider>
     ) : null;
     return { look: own.look, shown: target ?? own.look?.champion ?? null, loading: !!target, builds };
   };
@@ -401,7 +407,7 @@ export function LookupView({
   const pagerShown = rowsPaged.pages > 1;
   const bySlot = new Map(firstAbilities.map((a) => [a.slot, a]));
   const pane = paneMode ? { chosen: chosen === "stats" ? null : chosen, onChoose: (slot: Slot) => showDetail(slot), controls: both ? `${uid}-detail` : paneId } : null;
-  const hrefFor = (id: IntelSection) => intelHref({ id: first, haste: hastes[0], role: roles[0] }, secondId ? { id: secondId, haste: hastes[1], role: roles[1] } : null, { build: buildCategory, section: sectionParam(id, sectionIds) });
+  const hrefFor = (id: IntelSection) => intelHref({ id: first, haste: hastes[0], role: roles[0] }, secondId ? { id: secondId, haste: hastes[1], role: roles[1] } : null, { build: buildCategory, rank: buildRank, section: sectionParam(id, sectionIds) });
   // Compare's base statistics, in the workspace: a way at the section switch's end (their fold's row is the flow's), opening both tables in the detail.
   const abilitiesShown = wsSection === null || wsSection === "abilities";
   const statsOpener =

@@ -15,7 +15,7 @@ import type { GlobalKinds } from "@/domain/global-builds";
 */
 
 /**
- * One row per patch, category, champion and role: n the seats observed, w, w2 and ww the weighted
+ * One row per patch, category, champion, role and rank group (migration 0075): n the seats observed, w, w2 and ww the weighted
  * sums (Σw, Σw², Σw of the seats that won), tl the seats whose timeline was read, and kinds every
  * counted kind's values packed ({ kind: [[value, n, w, w2, ww], …] }, each kind's total entry first,
  * its 40 heaviest values after it). The key leads with the champion, so the page's read (one
@@ -26,12 +26,14 @@ export const globalBuilds = pgTable(
   {
     /** Internal patch ("16.23"). */
     patch: text("patch").notNull(),
-    /** "rift" or "arena" (ARAM: Mayhem is never collected). */
+    /** "rift", "arena" or "aram" (ARAM: Mayhem is never collected). */
     category: text("category").notNull(),
     /** Riot's numeric champion key. */
     champion: integer("champion").notNull(),
     /** A Rift position (TOP, JUNGLE, MIDDLE, BOTTOM, UTILITY), or "all". */
     role: text("role").notNull(),
+    /** Summoner's Rift's rank group (iron-silver, gold-platinum, emerald-diamond, master-plus: the drawn player's ladder tier, kept only as this group), or "all" (ARAM, Arena). Migration 0075. */
+    rankGroup: text("rank_group").notNull().default("all"),
     n: integer("n").notNull(),
     w: doublePrecision("w").notNull(),
     w2: doublePrecision("w2").notNull(),
@@ -40,15 +42,17 @@ export const globalBuilds = pgTable(
     kinds: jsonb("kinds").$type<GlobalKinds>().notNull().default({}),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [primaryKey({ name: "global_builds_pk", columns: [t.champion, t.patch, t.category, t.role] })],
+  (t) => [primaryKey({ name: "global_builds_pk", columns: [t.champion, t.patch, t.category, t.role, t.rankGroup] })],
 );
 
-/** A category's sample on a patch: games (matches) observed and their Σ weight, the servers and tiers seen, the first and last window: the page's source line. */
+/** A category's sample on a patch, per rank group (Summoner's Rift's; "all" in ARAM and Arena): games (matches) observed and their Σ weight, the servers and tiers seen, the first and last window: the page's source line. */
 export const globalBuildTotals = pgTable(
   "global_build_totals",
   {
     patch: text("patch").notNull(),
     category: text("category").notNull(),
+    /** As global_builds.rank_group. Migration 0075. */
+    rankGroup: text("rank_group").notNull().default("all"),
     n: integer("n").notNull().default(0),
     w: doublePrecision("w").notNull().default(0),
     /** Platform routing values ("euw1"): servers, not people. */
@@ -59,7 +63,7 @@ export const globalBuildTotals = pgTable(
     lastWindow: timestamp("last_window", { withTimezone: true }),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [primaryKey({ name: "global_build_totals_pk", columns: [t.patch, t.category] })],
+  (t) => [primaryKey({ name: "global_build_totals_pk", columns: [t.patch, t.category, t.rankGroup] })],
 );
 
 /** Each platform's window cursor: the end of the last window counted, so every window is counted once (moved in the same transaction as its counts). */

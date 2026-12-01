@@ -19,7 +19,7 @@ import {
 } from "../../../scripts/builds-facts.mjs";
 import { OPTIONS_PER_PART, OPTION_MIN_GAMES, OPTION_MIN_SHARE, PART_MIN_GAMES, SHOW_GAMES, SMALL_SAMPLE_GAMES, WIN_RATE_GAMES } from "@/domain/global-builds";
 import { GLOBAL_PLATFORMS } from "@/domain/global-builds";
-import { ARAM_ONLY, ARENA_NO_WIN_RATES, CATEGORY_LABELS, MAYHEM_WORDS, SOURCE_TIP, fewWords, noneWords, sourceTip, sourceWords } from "@/domain/global-builds-words";
+import { ARAM_ONLY, ARENA_NO_WIN_RATES, CATEGORY_LABELS, MAYHEM_WORDS, RIFT_SOURCE_TIP, SOURCE_TIP, fewWords, noneWords, sourceTip, sourceWords } from "@/domain/global-builds-words";
 
 /*
   The Production check's builds facts (scripts/builds-facts.mjs; docs/LIVE_VALIDATION.md, "What it
@@ -59,9 +59,9 @@ const column = (n: number, over: Partial<BuildsColumnRead> = {}): BuildsColumnRe
     { role: "SUPPORT", games: 1450, share: 0.82 },
     { role: "ADC", games: 160, share: 0.09 },
   ],
-  line: "Global sample · 163,630 games · all regions, all ranks · last 3 patches",
+  line: "Ranked Solo/Duo sample · 163,630 games · all regions · All ranks · last 3 patches",
   currentPatch: "26.23",
-  sourceTip: SOURCE_TIP,
+  sourceTip: RIFT_SOURCE_TIP,
   sampleGames: 41_250,
   roleGames: 1450,
   small: false,
@@ -134,7 +134,16 @@ describe("the Production check's builds facts", () => {
     expect(lineProblems(none(1, "aram"))).toEqual([]);
     // The source's ⓘ says "the team's own games play no part": that is not a team word.
     expect(TEAM_WORDS.test(SOURCE_TIP)).toBe(false);
-    for (const old of ["From 143 games in the team's matches · patch 26.23 · all ranks", "Ranked Solo/Duo", "Highest win rate", "Master+ ranked games"]) expect(TEAM_WORDS.test(old), old).toBe(true);
+    for (const old of ["From 143 games in the team's matches · patch 26.23 · all ranks", "Ranked Flex", "Highest win rate"]) expect(TEAM_WORDS.test(old), old).toBe(true);
+    // Summoner's Rift's queue and the rank groups are the global sample's own words since 1 Dec 2026.
+    expect(TEAM_WORDS.test(RIFT_SOURCE_TIP)).toBe(false);
+    expect(TEAM_WORDS.test("1,234 Master+ games as Support")).toBe(false);
+    // Summoner's Rift's line names its queue and the rank group shown; a group's few line its name and the way back.
+    expect(SOURCE_LINE.test(sourceWords({ ...sample, rank: null }, "rift"))).toBe(true);
+    expect(SOURCE_LINE.test(sourceWords({ ...sample, rank: "master-plus", platforms: all.slice(2) }, "rift"))).toBe(true);
+    expect(SOURCE_LINE.test("Ranked Solo/Duo sample · 41,250 games · all regions, all ranks · last 3 patches")).toBe(false);
+    expect(sectionProblems(column(1, { line: sourceWords({ ...sample, platforms: all.slice(3) }, "rift"), sourceTip: sourceTip(all.slice(3), "rift") }), "26.23")).toEqual([]);
+    expect(lineProblems(column(1, { status: "few", stateLine: `${fewWords(42, W, "gold-platinum")} · Show all ranks`, parts: [] }))).toEqual([]);
   });
 
   it("open popular champions only, two at a time, at most two page loads; locally the demo's", () => {
