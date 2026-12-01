@@ -2,8 +2,10 @@
   Multikill fairness simulation (seeded), the evidence behind docs/TEAM_LEADERBOARDS.md "Fairness
   evaluation, 27 Nov 2026" and the step its decision rule asks for before any formula change (R2.4:
   re-run with the production audit's own figures). Research code, run by hand, never by the app or
-  CI; it imports the real production functions (buildMultikillBaseline, expectedRates, scoreMember)
-  for M0 and asserts its M0 equals scoreMember.
+  CI; for M0 it imports the formula that was in production until 1 Dec 2026 (buildMultikillBaseline,
+  expectedRates, scoreMember, frozen in retired-score.ts) and asserts its M0 equals that scoreMember.
+  The role-average score that replaced it (1 Dec 2026) is nearest model M3 here (role only), counting
+  each multikill as one against fixed role rates, with a +20 cushion.
 
   Run from the repository root:
     pnpm exec tsx scripts/research/multikill-sim/sim.ts [boards] [scenario,...]
@@ -14,7 +16,7 @@
   Output: results-<boards>[-<scenarios>].json beside this file (not committed) and a printed table;
   summarise.mjs prints the comparison tables from those files.
 */
-import { buildMultikillBaseline, expectedRates, scoreMember, type BaselineRow, type MultikillBaseline } from "../../../src/domain/multikill-score";
+import { buildMultikillBaseline, expectedRates, scoreMember, type BaselineRow, type MultikillBaseline } from "./retired-score";
 import { BASE_QUEUE_MIX, QUEUES, ROLES, ROLE_KILLS, burstEvents, convVector, eventsGivenK, makeRng, makeWorld, pts, type Champion, type Queue, type Rng, type Role, type World } from "./lib";
 import { writeFileSync } from "node:fs";
 

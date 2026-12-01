@@ -13,7 +13,7 @@ export const JOB_NAMES: Record<string, { name: string; summary: string }> = {
   egress: { name: "Data sent yesterday", summary: "Compares yesterday's database traffic with the daily budget." },
   "perf-probe": { name: "Speed check", summary: "Times the database and service calls behind the pages." },
   "proficiency-audit": { name: "Champion proficiency check", summary: "Compares champion proficiency under the previous and the current model." },
-  "multikill-audit": { name: "Multikill fairness check", summary: "Compares the multikill score with alternative models on the stored games." },
+  "multikill-audit": { name: "Multikill role averages check", summary: "Measures the multikill score's role averages again on the stored games." },
   "rank-audit": { name: "Rank history check", summary: "Checks this ranked year's rank history against Riot's game counts." },
   "leaderboard-audit": { name: "Leaderboards check", summary: "Checks the boards show exactly the members active in the last 30 days." },
   "rank-schedule-status": { name: "LP schedule check", summary: "Says whether the five-minute rank schedule is on and running." },

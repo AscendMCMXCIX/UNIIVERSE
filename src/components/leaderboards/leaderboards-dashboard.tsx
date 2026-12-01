@@ -150,7 +150,7 @@ export function LeaderboardsDashboard({ view, champions, status, peekable, cap }
           <RecordGamePeek games={recordGames} championsById={champions}>
           <div className={GRID} style={{ "--rank-row": rankRow(Math.max(view.form.rows.length, records.multikills.rows.length)) } as React.CSSProperties} data-testid="leaderboards-grid" data-rank-rows={Math.max(view.form.rows.length, records.multikills.rows.length)}>
             <RecentForm form={view.form} player={player} cap={cap} />
-            <Multikills records={records} player={player} champions={champions} cap={cap} />
+            <Multikills records={records} player={player} cap={cap} />
             <SeasonRecords records={records} player={player} champ={champ} viewer={view.viewer} />
             <Milestones records={records} player={player} champ={champ} />
           </div>

@@ -67,10 +67,6 @@ export interface LeaderboardData {
   rawGames: number;
   /** Each member account as the sync left it, for the members' page status (never on the public boards). */
   accountSync?: Array<AccountSyncFacts & { cursor: number | null; label: string }>;
-  /** The members' accounts' PUUIDs, server-side only: the multikill comparison leaves them out (multikill-baseline.ts). Never sent to a page. */
-  memberPuuids?: string[];
-  /** The stored history's fingerprint the games were read at (the multikill comparison's cache follows it). */
-  historyKey?: string;
 }
 
 interface Cached {
@@ -102,7 +98,7 @@ export async function loadLeaderboardData(db: Db, teamId: string): Promise<Leade
         .where(and(inArray(riotAccounts.playerId, ids), eq(riotAccounts.ownerType, "player")))
     : [];
   const accountIds = accounts.map((a) => a.id).sort();
-  const { games, mastery, rawGames, key: historyKey } = await gamesFor(db, teamId, accountIds, new Map(accounts.map((a) => [a.id, a.playerId!])));
+  const { games, mastery, rawGames } = await gamesFor(db, teamId, accountIds, new Map(accounts.map((a) => [a.id, a.playerId!])));
 
   const rankOf = (playerId: string): CompactRank | null => {
     const mine = accounts.filter((a) => a.playerId === playerId && a.tier);
@@ -125,8 +121,6 @@ export async function loadLeaderboardData(db: Db, teamId: string): Promise<Leade
     lastUpdated: lastSync ? new Date(lastSync).toISOString() : null,
     extraSince,
     rawGames,
-    memberPuuids: accounts.flatMap((a) => (a.puuid ? [a.puuid] : [])),
-    historyKey,
     accountSync: accounts.map((a) => ({ syncStatus: a.syncStatus, syncError: a.syncError, lastSyncAt: a.lastSyncAt, puuid: a.puuid, resolveAttempts: a.resolveAttempts, history: a.historyBackfill, cursor: a.syncCursor, label: a.label })),
   };
 }
@@ -147,11 +141,11 @@ function lastSyncedByPlayer(accounts: ReadonlyArray<Parameters<typeof isSyncable
 
 /**
  * The members, their accounts and their stored games as the page reads them, read only: unlike
- * loadLeaderboardData it copies no figures and caches nothing, so the multikill fairness check
- * (jobs/multikill-audit) changes nothing. `memberAccounts` pairs each account's PUUID with its
- * player, server-side only: never printed, never sent to a page.
+ * loadLeaderboardData it copies no figures and caches nothing, so the multikill role averages check
+ * (jobs/multikill-audit) changes nothing. `memberPuuids`, every member account's PUUID, server-side
+ * only, so the audit's comparison players leave every member out: never printed, never sent to a page.
  */
-export async function readLeaderboardSnapshot(db: Db, teamId: string): Promise<Pick<LeaderboardData, "games" | "currentSeason" | "seasons" | "memberPuuids"> & { players: Array<Pick<LeaderboardPlayer, "id" | "name" | "lastSyncedAt">>; memberAccounts: Array<{ puuid: string; playerId: string }> }> {
+export async function readLeaderboardSnapshot(db: Db, teamId: string): Promise<Pick<LeaderboardData, "games" | "currentSeason" | "seasons"> & { players: Array<Pick<LeaderboardPlayer, "id" | "name" | "lastSyncedAt">>; memberPuuids: string[] }> {
   const [members, season] = await Promise.all([listPlayers(db, teamId), currentSeason(db)]);
   const ids = members.map((p) => p.id);
   const accounts = ids.length
@@ -163,14 +157,12 @@ export async function readLeaderboardSnapshot(db: Db, teamId: string): Promise<P
   const accountIds = accounts.map((a) => a.id).sort();
   const games = await readLeaderboardGames(db, accountIds, new Map(accounts.map((a) => [a.id, a.playerId!])));
   const syncedAt = lastSyncedByPlayer(accounts);
-  const memberAccounts = accounts.flatMap((a) => (a.puuid && a.playerId ? [{ puuid: a.puuid, playerId: a.playerId }] : []));
   return {
     players: members.map((p) => ({ id: p.id, name: p.displayName, lastSyncedAt: syncedAt.get(p.id) ?? null })),
     games,
     currentSeason: season,
     seasons: offeredSeasons(season, games.map((g) => seasonOfPatch(g.patch))),
-    memberPuuids: memberAccounts.map((a) => a.puuid),
-    memberAccounts,
+    memberPuuids: accounts.flatMap((a) => (a.puuid ? [a.puuid] : [])),
   };
 }
 
