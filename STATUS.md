@@ -68,7 +68,7 @@ The cold step was 645–693 ms, then 1,033 ms right after #363's deploy, then 89
 - **Reading in sequence did not shorten it:** 1,227 pages instead of 2,517, but no faster.
 - **Postgres's own figures (probe of 1 Dec, Production check 46546047093):** 56 runs, 665 ms on average on the server, the slowest 2.8 s, **0 pages read from disk** and 130,570 from its cache; the same statement explained straight after the cold run took 39 ms. So it was never the disk or the trip: it is the server's work on a connection's first run, and on a quiet site nearly every visit lands on a fresh instance with an empty cache.
 - **The fix:** the owner's request of 1 Dec for a simpler multikill score removes the statement altogether: the new score compares each player's multikills with fixed role averages (measured from the 27 Nov audit), so the board reads only the members' own games. #367 (a shared cache for the statement, reviewed) was closed unmerged as superseded.
-- **Check:** the probe after the new score's deploy has no `leaderboards.multikill-*` steps, and Leaderboards' cold load drops by the statement's ~0.85 s.
+- **Confirmed on production (probe of 1 Dec, Production check 46602869796, on ba41563):** no `leaderboards.multikill-*` steps; the board's work is in `leaderboards.records`, 62 ms cold (43 warm), where the comparison alone took 893 ms cold that morning. All Champions' answers on the server: `preview.champion` 42 ms cold (32 warm), `preview.pairing` 34 ms cold (23 warm), so an answer's wait on production is the function's start and the session's round trips, not its queries.
 
 ### Team Overview's performance: what the investigation found (record 3)
 The lab: a local production build, Pixel 7 and desktop profiles, a Data Dragon stand-in.
