@@ -267,8 +267,12 @@ test("at 200% text on a 320px phone, All Champions is no wider than the phone: e
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), { message: "sorted by multikills: the page as wide as the phone" }).toBeLessThanOrEqual(0);
 });
 
-test("All Champions on tablets and computers: a quiet bar under each champion's games, its share of every game in the filters, said on screen; a click on it opens the champion", async ({ page }) => {
+test("All Champions on tablets and computers: a quiet bar with each champion's games (under the count in the flow, before it on the workspace's one-line rows), its share of every game in the filters, said on screen; a click on it opens the champion", async ({ page }) => {
   test.skip(test.info().project.name === "phone", "the table's Games column (phones list the games at the row's right)");
+  // The desktop project's window (1440 × 900, a mouse) is the one-screen workspace, where every row is one line (ten a page,
+  // the owner's request of 1 Dec 2026: docs/RESPONSIVE.md, "Ten a page") and the bar stands before the count; the touch
+  // tablet is the flow, where it stands under the count.
+  const workspace = test.info().project.name === "desktop";
   await page.goto("/players");
   // On a desktop window the roster is paged (A to Z), and the accounts earlier specs made can put a player past the first page.
   const href = await (await rosterEntry(page, "Demo Top")).getAttribute("href");
@@ -277,6 +281,9 @@ test("All Champions on tablets and computers: a quiet bar under each champion's 
   for (const filter of ["", "?role=TOP"]) {
     await page.goto(`${href}/champions${filter}`);
     await expect(rows.first()).toBeVisible();
+    // The page in the posture this project draws (the section is marked for the workspace until the flow is known).
+    if (workspace) await expect(page.getByTestId("all-champions")).toHaveAttribute("data-workspace", "");
+    else await expect(page.getByTestId("all-champions")).not.toHaveAttribute("data-workspace", "");
     const more = page.getByTestId("all-champions-more");
     if (await more.count()) await more.click();
     const cells = await rows.evaluateAll((els) =>
@@ -284,7 +291,21 @@ test("All Champions on tablets and computers: a quiet bar under each champion's 
         const cell = r.querySelector<HTMLElement>("[data-testid=champion-games]")!;
         const bar = cell.querySelector<HTMLElement>("[data-testid=champion-games-share]")!;
         const [c, b, n] = [cell.getBoundingClientRect(), bar.getBoundingClientRect(), cell.firstElementChild!.getBoundingClientRect()];
-        return { games: Number(r.dataset.games), share: Number(bar.dataset.value), title: cell.title, read: cell.querySelector(".sr-only")!.textContent, hidden: bar.getAttribute("aria-hidden"), inCell: b.left >= c.left - 0.5 && b.right <= c.right + 0.5, under: b.top >= n.bottom - 0.5, height: Math.round(r.getBoundingClientRect().height) };
+        const mid = (b.top + b.bottom) / 2;
+        return {
+          games: Number(r.dataset.games),
+          share: Number(bar.dataset.value),
+          title: cell.title,
+          read: cell.querySelector(".sr-only")!.textContent,
+          hidden: bar.getAttribute("aria-hidden"),
+          inCell: b.left >= c.left - 0.5 && b.right <= c.right + 0.5,
+          under: b.top >= n.bottom - 0.5,
+          // On the count's line (its middle within the count's box), and wholly before it.
+          beside: mid >= n.top - 0.5 && mid <= n.bottom + 0.5 && b.right <= n.left + 0.5,
+          width: b.width,
+          height: r.getBoundingClientRect().height,
+          root: parseFloat(getComputedStyle(document.documentElement).fontSize),
+        };
       }),
     );
     expect(cells.length).toBeGreaterThan(1);
@@ -296,8 +317,16 @@ test("All Champions on tablets and computers: a quiet bar under each champion's 
       expect(c.title).toBe(`${c.games} game${c.games === 1 ? "" : "s"} · ${words} of the ${total} game${total === 1 ? "" : "s"} in these filters`);
       expect(c.read).toBe(`, ${words} of the games in these filters`);
       expect(c.hidden, "the bar is the figure in words for screen readers, not a second reading").toBe("true");
-      expect(c.inCell && c.under, "under the figure, inside its column").toBe(true);
-      expect(c.height, "the row keeps its height").toBeLessThanOrEqual(56);
+      expect(c.inCell, "inside its column").toBe(true);
+      if (workspace) {
+        // The workspace's one-line rows: the bar on the count's line, before it, and the row as tall as ten a page's (2rem and its divider).
+        expect(c.beside, "on the count's line, before the count").toBe(true);
+        expect(c.width, "a bar, not a sliver").toBeGreaterThanOrEqual(8);
+        expect(c.height, "a one-line row (ten a page)").toBeLessThanOrEqual(2 * c.root + 1.5);
+      } else {
+        expect(c.under, "under the figure").toBe(true);
+        expect(c.height, "the row keeps its height").toBeLessThanOrEqual(56);
+      }
     }
     // What the bar is, on screen for every reader where it is drawn: a key in the toolbar's row.
     const key = page.getByTestId("games-share-legend");
