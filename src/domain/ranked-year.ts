@@ -204,6 +204,17 @@ export function rankedYearHealth(currentPatch: string | null | undefined): Ranke
   };
 }
 
+/**
+ * Admin → System Health's ranked-year line, from rankedYearHealth (the same answer /api/health lists as "ranked-year"): the
+ * current patch's ranked year, or, while a patch has none, a warning naming the entry to add.
+ */
+export function rankedYearLine(h: RankedYearHealth): { text: string; warn: boolean } {
+  if (h.state === "missing") return { text: `Ranked year missing. ${h.message ?? ""}`.trim(), warn: true };
+  if (!h.patch) return { text: "Ranked year: not known until a patch is synced.", warn: false };
+  if (h.year === null) return { text: `Ranked year: none for patch ${h.patch}, which is before ${RANKED_YEARS[0]!.year}.`, warn: false };
+  return { text: `Ranked year: ${h.year} (patch ${h.patch})`, warn: false };
+}
+
 /** "2026 Season 3" */
 export function rankedSeasonName(season: RankedSeason): string {
   return `${season.year} ${season.label}`;

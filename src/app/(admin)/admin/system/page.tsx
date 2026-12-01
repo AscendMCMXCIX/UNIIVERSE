@@ -25,6 +25,7 @@ import { FreshnessWatcher } from "@/components/ui/freshness-watcher";
 import { SectionPanels, SectionRail, SectionedWorkspace, type WorkspaceSectionItem } from "@/components/ui/sectioned-workspace";
 import { WorkspaceFlowFold, WorkspaceOpenFold, WorkspacePlaced } from "@/components/ui/workspace-window";
 import { WS_COLUMN } from "@/components/ui/workspace-classes";
+import { rankedYearHealth, rankedYearLine } from "@/domain/ranked-year";
 
 export const dynamic = "force-dynamic";
 
@@ -60,6 +61,8 @@ export default async function AdminSystemPage() {
   const [{ n: playerCount } = { n: 0 }] = await db.select({ n: sql<number>`count(*)::int` }).from(players);
   const deployment = deploymentInfo();
   const technical = Number(playerCount) === 0 ? "Build, database, job runs, secrets and demo data." : "Build, database, job runs and secrets.";
+  // The current patch's ranked year (domain/ranked-year), the same answer /api/health lists as "ranked-year" while it has none.
+  const rankedYear = rankedYearLine(rankedYearHealth(health.patch?.id ?? null));
   const sections: WorkspaceSectionItem[] = [
     {
       id: "statuses",
@@ -67,6 +70,10 @@ export default async function AdminSystemPage() {
       content: (
         <section aria-label="Statuses">
           <StatusCards items={status} testId="system-status" />
+          <p className={cn("mt-2 text-xs [overflow-wrap:anywhere]", rankedYear.warn ? "text-warn" : "text-fg-muted")} data-testid="system-ranked-year" data-warn={rankedYear.warn ? "true" : undefined}>
+            {rankedYear.warn ? "⚠ " : null}
+            {rankedYear.text}
+          </p>
         </section>
       ),
     },

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { nextRankedYear, RANKED_2027_FROM, RANKED_YEAR_START, RANKED_YEARS, rankedSeasonAt, rankedSeasonName, rankedSeasonOfPatch, rankedYearAt, rankedYearHealth, rankedYearOfPatch, seasonOfYearAt } from "./ranked-year";
+import { nextRankedYear, RANKED_2027_FROM, RANKED_YEAR_START, RANKED_YEARS, rankedSeasonAt, rankedSeasonName, rankedSeasonOfPatch, rankedYearAt, rankedYearHealth, rankedYearLine, rankedYearOfPatch, seasonOfYearAt } from "./ranked-year";
 
 describe("the 2026 ranked year", () => {
   it("starts on 8 January 2026", () => {
@@ -101,5 +101,24 @@ describe("the ranked year of the current patch (/api/health)", () => {
     expect(rankedYearHealth("not a patch")).toEqual({ state: "ok", patch: null, year: null, message: null });
     expect(rankedYearHealth(null)).toEqual({ state: "ok", patch: null, year: null, message: null });
     expect(rankedYearHealth(undefined).state).toBe("ok");
+  });
+});
+
+/* Admin → System Health's line (1 Dec 2026: OWNER_ACTIONS.md and STATUS.md promised a notice there, which only /api/health gave). */
+describe("System Health's ranked-year line", () => {
+  it("names the current patch's ranked year while it has one", () => {
+    expect(rankedYearLine(rankedYearHealth("16.22"))).toEqual({ text: "Ranked year: 2026 (patch 26.22)", warn: false });
+    expect(rankedYearLine(rankedYearHealth("17.1"))).toEqual({ text: "Ranked year: 2027 (patch 27.1)", warn: false });
+  });
+
+  it("warns, naming the entry to add, from the first patch of a year RANKED_YEARS does not know", () => {
+    const line = rankedYearLine(rankedYearHealth("18.1"));
+    expect(line.warn).toBe(true);
+    expect(line.text).toBe("Ranked year missing. Patch 28.1 (game version 18) has no ranked year: add 2028's entry (major 18) to RANKED_YEARS in src/domain/ranked-year.ts (docs/RANKED_PROGRESS.md).");
+  });
+
+  it("says plainly when no patch is synced, or the patch is before the first year, without a warning", () => {
+    expect(rankedYearLine(rankedYearHealth(null))).toEqual({ text: "Ranked year: not known until a patch is synced.", warn: false });
+    expect(rankedYearLine(rankedYearHealth("15.24"))).toEqual({ text: "Ranked year: none for patch 25.24, which is before 2026.", warn: false });
   });
 });
