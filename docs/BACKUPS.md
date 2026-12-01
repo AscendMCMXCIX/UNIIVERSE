@@ -140,6 +140,8 @@ Each run:
 
 A failed run is a failed workflow, so GitHub's usual email reports it, and it opens a `database-backup` issue in the private repository.
 
+**Don't merge a migration that drops or locks tables while a run is going.** The schedule is `43 2 * * 1` (Mondays 02:43 UTC, `docs/backup-repository/.github/workflows/backup.yml`), but GitHub often delivers it hours late (the 30 Nov 2026 run started at 12:19 UTC), and it can be run by hand; the job stops after at most 20 minutes. Look at the private repository's Actions tab first: no "Database backup" run in progress. While one runs, its `pg_dump` holds a share lock on every table, so a drop waits for it (holding back every new server instance's migration), or, written like `0074`, keeps the tables it cannot lock until a later migration (docs/DATA_PIPELINES.md, "Dropped tables (the Master+ design)").
+
 ### One-time setup (the owner)
 
 1. **A read-only database role.**
