@@ -8,14 +8,19 @@ export interface MultikillRowRead {
   counts: number[];
   /** The table's kind cells as drawn, penta to double (null where a cell is missing). */
   cells: Array<number | null>;
+  /** Whether each kind's cell is drawn (has a width), penta to double: all four on the desktop's and the tablet's table. */
+  drawn?: boolean[];
   /** The multikills made (the row's data), and its cell as drawn. */
   made: number | null;
   madeCell: number | null;
-  /** The role average (the row's data), and its cell as drawn. */
+  /** The average (the row's data), and its cell as drawn. */
   average: number | null;
   averageCell: number | null;
-  /** The role average's parts: each position's games and its rate ("ALL" for games with no position). */
-  parts?: Array<{ role: string | null; games: number | null; rate: number | null }>;
+  /**
+   * The average's parts, per position ("ALL" for games with no position): its games and, with the champion rates, their rates added up
+   * in thousandths (rate null); on role rates alone the role's rate (thousandths: games × the rate in thousandths).
+   */
+  parts?: Array<{ role: string | null; games: number | null; rate: number | null; thousandths?: number | null }>;
   counted: number | null;
   /** The games column as drawn. */
   games: number | null;
@@ -32,7 +37,10 @@ export interface MultikillBoardRead {
   present: boolean;
   rows?: MultikillRowRead[];
   heads?: string[] | null;
-  basis?: string;
+  /** The line under the heading, as drawn. */
+  basisLine?: string;
+  /** What each game is held to, as the board states it: "champion" (the stored champion rates) or "role" (they could not be read). */
+  basis?: string | null;
   explained?: boolean;
   /** The legend's parts as drawn. */
   legend?: string[];
@@ -51,13 +59,15 @@ export interface MultikillBreakdownRead {
   /** The first line's multikills made, and each kind's count. */
   made?: number | null;
   kinds?: Array<number | null>;
-  /** The role average's lines: games × rate = figure (with its decimals), and their total. */
+  /** The average's lines, a position each: its games, its rate a game and its figure (with its decimals), and their total. */
   lines?: Array<{ games: number | null; rate: number | null; average: number | null; digits: number }>;
   total?: number | null;
+  /** "champion" or "role", as the breakdown states it. */
+  basis?: string | null;
   luck?: boolean;
   rule?: boolean;
   scrolls?: number;
-  /** Words of the retired score (points, typical results, champions and roles). */
+  /** Words of the retired score (points, typical results). */
   retired?: boolean;
 }
 export interface BreakdownFocusRead {
@@ -79,12 +89,12 @@ export function roleLabelNamed(label: string | null | undefined): boolean;
 export function readMultikillBoard(rolePattern: string): MultikillBoardRead;
 export function readMultikillBreakdown(): MultikillBreakdownRead;
 export function readBreakdownFocus(): BreakdownFocusRead;
-export const MULTIKILL_BASIS: string;
-export const MULTIKILL_LEGEND_PARTS: string[];
+export const MULTIKILL_BASIS: { champion: string; role: string };
+export const MULTIKILL_LEGEND_PARTS: { champion: string[]; role: string[] };
 export const MULTIKILL_HEADS: string[][];
 export function eventsOf(riot: number[], rule: "nested" | "separate"): number[];
 export function scoreFrom(calc: { made: number; average: number; cushion: number }): number;
-export function averageFrom(parts: Array<{ games: number; rate: number }>): number;
+export function averageFrom(parts: Array<{ games: number; rate: number | null; thousandths?: number | null }>): number;
 export function multikillVerdicts(input: { kind: string; read: MultikillBoardRead }): Verdict[];
 export function breakdownVerdicts(input: { kind: string; read: MultikillBreakdownRead; row: { score: number | null; made: number | null; average: number | null } | null | undefined }): Verdict[];
 export function breakdownKeyboardVerdicts(input: { kind: string; forward: BreakdownFocusRead | null; back: BreakdownFocusRead | null }): Verdict[];

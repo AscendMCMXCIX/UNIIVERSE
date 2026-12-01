@@ -1,4 +1,4 @@
-import { MULTIKILL_CUSHION, RATE_ROLES, ROLE_RATE, ROLE_RATE_SOURCE, multikillEvents, roleOfPosition, scoreMember, shownScore, totalMultikills, type CountingRule, type RateKey, type ScoreGame } from "./multikill-score";
+import { MULTIKILL_CUSHION, RATE_ROLES, ROLE_RATE, ROLE_RATE_SOURCE, multikillEvents, roleOfPosition, scoreMember, shownScore, totalMultikills, type CountingRule, type GameRate, type RateKey, type ScoreGame } from "./multikill-score";
 import type { MultikillCounts } from "./multikills";
 import type { GameRole } from "./season-stats";
 
@@ -145,21 +145,28 @@ export interface AuditMember {
 
 /**
  * A member's score worked out again by the formula alone, from their own games: multikills each once
- * under the rule, the role average as games × rate per position (in thousandths, rounded to one
- * decimal), then 100 × (M + 20) ÷ (A + 20), rounded. The guard compares it with scoreMember's.
+ * under the rule, the average as each game's rate added up (its champion in its position, or with
+ * role rates games × rate per position; in thousandths, rounded to one decimal), then
+ * 100 × (M + 20) ÷ (A + 20), rounded. The guard compares it with scoreMember's.
  */
-export function formulaScore(games: readonly ScoreGame[], rule: CountingRule, rates: Readonly<Record<RateKey, number>> = ROLE_RATE): { made: number; average: number; score: number } | null {
+export function formulaScore(games: readonly ScoreGame[], rule: CountingRule, rates: Readonly<Record<RateKey, number>> | GameRate = ROLE_RATE): { made: number; average: number; score: number } | null {
   let made = 0;
+  let counted = 0;
+  let thousandths = 0;
+  const rateOfGame = typeof rates === "function" ? rates : null;
   const byRole = new Map<RateKey, number>();
   for (const g of games) {
     if (!g.counts) continue;
+    counted += 1;
     made += totalMultikills(multikillEvents(g.counts, rule));
-    const key: RateKey = g.role ?? "ALL";
-    byRole.set(key, (byRole.get(key) ?? 0) + 1);
+    if (rateOfGame) thousandths += rateOfGame(g);
+    else {
+      const key: RateKey = g.role ?? "ALL";
+      byRole.set(key, (byRole.get(key) ?? 0) + 1);
+    }
   }
-  if (!byRole.size) return null;
-  let thousandths = 0;
-  for (const [key, n] of byRole) thousandths += n * Math.round(rates[key] * 1000);
+  if (!counted) return null;
+  if (!rateOfGame) for (const [key, n] of byRole) thousandths += n * Math.round((rates as Readonly<Record<RateKey, number>>)[key] * 1000);
   const average = Math.round(thousandths / 100) / 10;
   return { made, average, score: Math.round((100 * (made + MULTIKILL_CUSHION)) / (average + MULTIKILL_CUSHION)) };
 }
@@ -211,7 +218,7 @@ export interface RateOrder {
 }
 
 /** The ranked members' order with the measured rates against the board's own (labels only). */
-export function rateOrder(members: readonly AuditMember[], rule: CountingRule, rates: Readonly<Record<RateKey, number>>): RateOrder {
+export function rateOrder(members: readonly AuditMember[], rule: CountingRule, rates: Readonly<Record<RateKey, number>> | GameRate): RateOrder {
   const scored = members.map((m, i) => {
     const s = scoreMember(m.id, m.games, rule, rates);
     return { label: label(i), index: i, board: m.shown, measured: shownScore(s.score ?? 0), counted: s.counted };
@@ -231,8 +238,8 @@ export function rateOrder(members: readonly AuditMember[], rule: CountingRule, r
 }
 
 /** The guard: every ranked member's score, worked out again by the formula from their games, equals the board's (scoreMember's). */
-export function guardMatches(members: readonly AuditMember[], rule: CountingRule): { matches: boolean; checked: number; different: number } {
-  const different = members.filter((m) => formulaScore(m.games, rule)?.score !== m.shown).length;
+export function guardMatches(members: readonly AuditMember[], rule: CountingRule, rates: Readonly<Record<RateKey, number>> | GameRate = ROLE_RATE): { matches: boolean; checked: number; different: number } {
+  const different = members.filter((m) => formulaScore(m.games, rule, rates)?.score !== m.shown).length;
   return { matches: different === 0, checked: members.length, different };
 }
 
@@ -242,11 +249,24 @@ const r = (x: number | null | undefined, digits = 4) => (x === null || x === und
  * What the job prints: anonymous figures only (rates, counts, drift, labels), never a name, an id, a
  * PUUID or a match id, and no member's games.
  */
-export function rateAuditSummary(input: { season: number; counting: string; measured: MeasuredRates; members: readonly AuditMember[]; rule: CountingRule; cost?: Record<string, number> }) {
+export function rateAuditSummary(input: {
+  season: number;
+  counting: string;
+  measured: MeasuredRates;
+  members: readonly AuditMember[];
+  rule: CountingRule;
+  /** What the board held each game to (its champion rates, or ROLE_RATE when it fell back): the guard works the scores out with it. */
+  boardRates?: GameRate;
+  /** The same champion rates pulled towards the measured role rates instead of ROLE_RATE: the new order's. Without champion rates, the measured role rates. */
+  measuredRates?: GameRate;
+  /** The stored champion rates the board used (anonymous counts only), or why there were none. */
+  champion?: { basis: "champion" | "role"; stored: boolean; poolGames: number | null; cells: number | null; pull: number | null; computedAt: string | null; ageHours: number | null };
+  cost?: Record<string, number>;
+}) {
   const { measured, members, rule } = input;
   const ready = measured.comparisonGames >= RATE_MIN_GAMES && members.length > 0;
-  const guard = guardMatches(members, rule);
-  const order = rateOrder(members, rule, measured.rates);
+  const guard = guardMatches(members, rule, input.boardRates ?? ROLE_RATE);
+  const order = rateOrder(members, rule, input.measuredRates ?? measured.rates);
   const drifted = RATE_ROLES.filter((role) => measured.roles[role]?.flagged);
   return {
     season: input.season,
@@ -271,6 +291,7 @@ export function rateAuditSummary(input: { season: number; counting: string; meas
     drift: { rule: `flagged beyond ${DRIFT_SHARE * 100}% or ${DRIFT_SE} standard errors of ROLE_RATE`, flagged: drifted, proposed: drifted.length ? measured.rates : null },
     order: { ...order, rankCorrelation: r(order.rankCorrelation, 3) },
     guard,
+    ...(input.champion ? { championRates: input.champion } : {}),
     ...(input.cost ? { cost: input.cost } : {}),
   };
 }

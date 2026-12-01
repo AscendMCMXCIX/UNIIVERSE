@@ -4,6 +4,7 @@ import { activationCodes, appSettings, auditEvents, dataRefreshStatus, invites, 
 import { pruneAuthFailures } from "@/server/auth/throttle";
 import { accountSyncLeaseKey, figuresCatchUpLeaseKey, viewRefreshLeaseKey } from "@/server/jobs/background";
 import { summariseMatches } from "@/server/accounts/match-summary";
+import { clearMultikillRates } from "@/server/leaderboards/multikill-rates-row";
 import type { AccessRole } from "@/server/auth/permissions";
 import { isVerificationAccount } from "@/server/auth/verification-account";
 import { getUser, UserError } from "@/server/repositories/users";
@@ -627,6 +628,12 @@ async function applyPlan(tx: Db, plan: Plan): Promise<void> {
       await tx.execute(sql`DELETE FROM team_bookmarks WHERE riot_match_id IN (${textList(batch)})`);
     }
   }
+
+  // The multikill score's stored champion rates (anonymous counts of the other players in the
+  // members' games, server/leaderboards/multikill-rates-store.ts) were worked out from games this
+  // erasure changed or deleted: cleared here, in the same transaction, so none still holds them; the
+  // next page load or the daily refresh works them out again from what is left.
+  if (plan.shared.length || plan.exclusive.length) await clearMultikillRates(tx);
 
   // 2. The other Riot-identity rows.
   if (s.puuids.length) {

@@ -5,10 +5,15 @@
   them, apart from the browser so a unit test can hand it any state
   (src/server/ops/live-check-multikills.test.ts).
 
-  The score (1 Dec 2026, the owner's request): 100 × (multikills + 20) ÷ (role average + 20), the
-  multikills each once at its largest, the role average the games on each position × that role's
-  multikills per game (ROLE_RATE, src/domain/multikill-score.ts; MULTIKILL_ROLE_RATES here, a unit test
-  keeps the two equal). So the check can redo every row's arithmetic from what the row itself shows.
+  The score (1 Dec 2026, the owner's request and decision): 100 × (multikills + 20) ÷ (average + 20),
+  the multikills each once at its largest, the average each game's champion in its position over the
+  comparison pool, pulled towards its role's rate (the stored champion rates,
+  src/domain/multikill-champion-rates.ts); where those could not be read, the games on each position ×
+  that role's multikills per game (ROLE_RATE, src/domain/multikill-score.ts; MULTIKILL_ROLE_RATES here,
+  a unit test keeps the two equal), and the board says so (its basis line, data-average-basis). So the
+  check redoes every row's arithmetic from what the row itself shows: its Score from its shown Made and
+  Avg, its Avg from its parts (each position's games and their rates added up), and on the desktop its
+  four kinds, drawn, adding up to its Made.
 
   Read in the page only: counts, scores, places, rates, true or false, the role icon's accessible
   label as a pattern (matched in the page, never sent: it could only name a position, but the check
@@ -42,10 +47,18 @@ export function readMultikillBoard(rolePattern) {
   const rows = [...board.querySelectorAll("[data-testid=multikill-row]")].map((r) => {
     const role = r.querySelector("[data-testid=multikill-role]");
     const roleLabel = role ? (role.getAttribute("aria-label") ?? role.textContent ?? "").trim() : "";
-    // "MID:60×0.646,TOP:40×0.448": each position's games and its rate (positions only, never a name).
+    // Each position's games and what they are held to (positions only, never a name): the champion rates' "MID:60:42060" (the games'
+    // rates added up, in thousandths), or on role rates alone "MID:60×0.646" (the role's rate).
     const parts = (r.getAttribute("data-average-parts") ?? "").split(",").filter(Boolean).map((p) => {
+      const c = /^([A-Z]+):(\d+):(\d+)$/.exec(p);
+      if (c) return { role: c[1], games: Number(c[2]), rate: null, thousandths: Number(c[3]) };
       const m = /^([A-Z]+):(\d+)×([\d.]+)$/.exec(p);
-      return m ? { role: m[1], games: Number(m[2]), rate: Number(m[3]) } : { role: null, games: null, rate: null };
+      return m ? { role: m[1], games: Number(m[2]), rate: Number(m[3]), thousandths: Number(m[2]) * Math.round(Number(m[3]) * 1000) } : { role: null, games: null, rate: null, thousandths: null };
+    });
+    // The four kinds' cells as drawn (a cell the table hides has no width): the desktop's table draws all four.
+    const drawn = ["penta", "quadra", "triple", "double"].map((k) => {
+      const cell = r.querySelector(`[data-testid=multikill-kind][data-kind=${k}]`);
+      return !!cell && cell.getBoundingClientRect().width > 0;
     });
     return {
       status: r.getAttribute("data-status"),
@@ -54,8 +67,9 @@ export function readMultikillBoard(rolePattern) {
       shown: r.querySelector("[data-testid=multikill-score]")?.textContent?.trim() ?? null,
       // Penta, quadra, triple, double: each multikill once, at its largest (the row's own data).
       counts: ["data-penta", "data-quadra", "data-triple", "data-double"].map((k) => Number(r.getAttribute(k) ?? "0")),
-      // The table's four kind cells, penta to double (their first text: the count; the doubles to quadras drawn from a 40rem table).
+      // The table's four kind cells, penta to double (their first text: the count; all four drawn on a 26rem table and wider).
       cells: ["penta", "quadra", "triple", "double"].map((k) => num(r.querySelector(`[data-testid=multikill-kind][data-kind=${k}]`)?.firstChild?.textContent?.trim() ?? null)),
+      drawn,
       made: num(r.getAttribute("data-made")),
       madeCell: num(r.querySelector("[data-testid=multikill-made]")?.firstChild?.textContent?.trim() ?? null),
       average: num(r.getAttribute("data-average")),
@@ -75,20 +89,28 @@ export function readMultikillBoard(rolePattern) {
   });
   const heads = board.querySelector("[data-testid=multikill-heads]");
   const legend = board.querySelector("[data-testid=multikill-score-legend]");
-  // The headings as drawn: each heading's visible words (a hidden heading, or a hidden word of one, is left out).
-  const drawnHeads = heads && heads.getBoundingClientRect().height > 0 ? [...heads.children].filter((h) => h.getBoundingClientRect().width > 0).map((h) => (h.innerText ?? h.textContent ?? "").replace(/\s+/g, " ").trim()) : null;
+  // The headings as drawn: each heading's visible words (a hidden heading, or a hidden word of one, is left out; the Avg heading's tip,
+  // read out by its own InfoTip only, too).
+  const shownText = (h) => {
+    const copy = h.cloneNode(true);
+    copy.querySelectorAll(".sr-only").forEach((n) => n.remove());
+    return (h.innerText !== undefined ? (copy.innerText ?? copy.textContent) : copy.textContent ?? "").replace(/\s+/g, " ").trim();
+  };
+  const drawnHeads = heads && heads.getBoundingClientRect().height > 0 ? [...heads.children].filter((h) => h.getBoundingClientRect().width > 0).map(shownText) : null;
   return {
     present: true,
     rows,
     // The column headings where they are drawn (a 26rem table and wider; a phone's rows say the same in words).
     heads: drawnHeads,
-    basis: board.querySelector("[data-testid=multikill-basis]")?.textContent?.trim() ?? "",
+    basisLine: board.querySelector("[data-testid=multikill-basis]")?.textContent?.trim() ?? "",
     explained: !!board.querySelector("[data-testid=multikill-explain]"),
     // Its parts as drawn, each its own element ("100 = role average", "Scores within about 10 can swap on luck"; fixed words), its "·" left off.
     legend: legend ? [...legend.querySelectorAll("[data-testid=multikill-legend-part]")].map((c) => (c.textContent ?? "").replace(/\s+/g, " ").replace(/\s*·$/, "").trim()) : [],
     cushion: num(legend?.getAttribute("data-cushion")),
     // How Riot's counters are read: the board states it as data (its words are in the breakdown, drawn only while open).
     rule: legend?.getAttribute("data-counting-rule") ?? null,
+    // What each game is held to: "champion" (the stored champion rates) or "role" (they could not be read; the basis line says so).
+    basis: legend?.getAttribute("data-average-basis") ?? null,
     empty: !!board.querySelector("[data-testid=multikills-empty]"),
     // Nothing scrolling inside the page's main area (no inner scrollbar: 25 Nov 2026).
     scrollers: [...document.querySelectorAll("main *")].filter((e) => {
@@ -110,10 +132,11 @@ export function readMultikillBreakdown() {
   const average = panel.querySelector("[data-testid=breakdown-average]");
   // "44 doubles", "1 quadra": each kind's count (the kind's word is fixed, not sent).
   const kinds = [...panel.querySelectorAll("[data-testid=breakdown-kind]")].map((k) => n(/^([\d,]+)/.exec((k.textContent ?? "").trim())?.[1] ?? null));
-  // "280 Support games × 0.145 = 40.6": the games, the rate and the line's figure (the position's word is fixed, not sent).
+  // Each position's line, "280 Support games on these champions: 42.3, 0.151 a game" (role rates alone: "280 Support games × 0.145 =
+  // 40.6"): its games, its rate and its figure, as the line states them as data (the position's word is fixed, not sent).
   const lines = [...panel.querySelectorAll("[data-testid=breakdown-average-line]")].map((l) => {
-    const m = /([\d,]+) .*?× ([\d.]+) = ([\d,.]+)\s*$/.exec((l.textContent ?? "").replace(/\s+/g, " ").trim());
-    return m ? { games: n(m[1]), rate: n(m[2]), average: n(m[3]), digits: (m[3].split(".")[1] ?? "").length } : { games: null, rate: null, average: null, digits: 0 };
+    const figure = l.getAttribute("data-average") ?? "";
+    return { games: n(l.getAttribute("data-games")), rate: n(l.getAttribute("data-rate")), average: n(figure), digits: (figure.split(".")[1] ?? "").length };
   });
   // Scrolling inside the open panel (it should open whole at the check's sizes).
   const scrolls = [panel, ...panel.querySelectorAll("*")].filter((e) => /(auto|scroll)/.test(getComputedStyle(e).overflowY) && e.scrollHeight > e.clientHeight + 1).length;
@@ -125,11 +148,12 @@ export function readMultikillBreakdown() {
     kinds,
     lines,
     total: n(average?.getAttribute("data-average")),
+    basis: average?.getAttribute("data-basis") ?? null,
     luck: !!panel.querySelector("[data-testid=breakdown-luck]"),
     rule: !!panel.querySelector("[data-testid=breakdown-rule]"),
     scrolls,
-    // Words of the retired score (points, typical results, champions and roles): true or false only.
-    retired: /typical|points|champions and roles/i.test(panel.textContent ?? ""),
+    // Words of the retired score (points, typical results): true or false only.
+    retired: /typical|points/i.test(panel.textContent ?? ""),
   };
 }
 
@@ -150,17 +174,17 @@ export function readBreakdownFocus() {
   };
 }
 
-/** The board's line under its heading. */
-export const MULTIKILL_BASIS = "Ranked by multikills against the average for the roles played.";
+/** The board's line under its heading: the same champions and roles, or (the champion rates could not be read) the role averages, said so. */
+export const MULTIKILL_BASIS = { champion: "Ranked against the average for the same champions and roles.", role: "Ranked against the role averages: the champion averages couldn't be read just now." };
 
-/** The legend's two parts, under the table. */
-export const MULTIKILL_LEGEND_PARTS = ["100 = role average", "Scores within about 10 can swap on luck"];
+/** The legend's two parts, under the table, by what each game is held to. */
+export const MULTIKILL_LEGEND_PARTS = { champion: ["100 = the average", "Scores within about 10 can swap on luck"], role: ["100 = role average", "Scores within about 10 can swap on luck"] };
 
-/** The table's column headings as drawn: the pentas, Made and Avg on a 26rem table; the four kinds, Multikills and Role avg from 40rem. */
-export const MULTIKILL_HEADS = [
-  ["#", "Player", "Games", "5×", "Made", "Avg", "Score"],
-  ["#", "Player", "Games", "2×", "3×", "4×", "5×", "Multikills", "Role avg", "Score"],
-];
+/** The table's column headings as drawn, on every table from 26rem (every desktop window): the four kinds, Made and Avg. */
+export const MULTIKILL_HEADS = [["#", "Player", "Games", "2×", "3×", "4×", "5×", "Made", "Avg", "Score"]];
+
+/** Where a row's kinds are drawn as columns: the desktop's (and the tablet's) table; a phone's rows say the made in words. */
+const KINDS_DRAWN = new Set(["desktop", "tablet"]);
 
 /** Riot's counters (double, triple, quadra, penta) as each multikill once, at its largest, rarest first like the rows' counts. */
 export function eventsOf(riot, rule) {
@@ -172,9 +196,12 @@ export function eventsOf(riot, rule) {
 /** The score's arithmetic, as a reader would do it: 100 × (multikills + cushion) ÷ (role average + cushion), rounded. */
 export const scoreFrom = ({ made, average, cushion }) => Math.round((100 * (made + cushion)) / (average + cushion));
 
-/** A role average from its parts, as the score works it out: each position's games × its rate, added in thousandths, rounded half up to one decimal. */
+/**
+ * An average from its parts, as the score works it out: each position's games' rates added up (the champion rates' thousandths, or
+ * on role rates the games × the role's rate), added in thousandths, rounded half up to one decimal.
+ */
 export function averageFrom(parts) {
-  const thousandths = parts.reduce((s, p) => s + p.games * Math.round(p.rate * 1000), 0);
+  const thousandths = parts.reduce((s, p) => s + (p.thousandths ?? p.games * Math.round(p.rate * 1000)), 0);
   return Math.round(thousandths / 100) / 10;
 }
 
@@ -189,15 +216,18 @@ export function multikillVerdicts({ kind, read }) {
     fact("the multikill table is on the page", false, { present: false });
     return out;
   }
-  const legend = MULTIKILL_LEGEND_PARTS.every((w) => (read.legend ?? []).includes(w));
-  fact("the multikill table says what its score is ranked by (the role average), explains it behind its ⓘ, and how to read a score (100 = role average; scores within about 10 can swap on luck)", read.basis === MULTIKILL_BASIS && read.explained && legend, { basis: read.basis === MULTIKILL_BASIS, explained: read.explained, legend });
+  const basis = read.basis === "role" ? "role" : "champion";
+  const legend = MULTIKILL_LEGEND_PARTS[basis].every((w) => (read.legend ?? []).includes(w));
+  fact("the multikill table says what its score is ranked by (the average for the same champions and roles), explains it behind its ⓘ, and how to read a score (100 = that average; scores within about 10 can swap on luck)", read.basisLine === MULTIKILL_BASIS[basis] && read.explained && legend, { basis, line: read.basisLine === MULTIKILL_BASIS[basis], explained: read.explained, legend });
+  // The champion rates are stored once a day and worked out once by a page when none are; a board on the role averages could not read them.
+  if (basis === "role") out.push({ name: `${kind}: the multikill board holds each game to the average for the same champions and roles (it fell back to the role averages, and says so)`, status: "WARN", detail: { basis } });
   fact("nothing folded on Leaderboards: no Show all, no fold", read.folds === 0, { folds: read.folds });
   fact("nothing scrolls inside the page: no inner scrollbar", (read.scrollers ?? 0) === 0, { scrollers: read.scrollers ?? 0 });
   if (read.empty || read.rows.length === 0) {
     out.push({ name: `${kind}: skipped: no active player has 20 games with multikill counts this season (the table's rows)`, status: "WARN", detail: { rows: 0 } });
     return out;
   }
-  if (read.heads) fact("the table's columns: place, player, games, the pentas (all four kinds from 40rem), the multikills made, the role average and the Score", MULTIKILL_HEADS.some((h) => JSON.stringify(h) === JSON.stringify(read.heads)), { columns: read.heads.length });
+  if (read.heads) fact("the table's columns: place, player, games, the doubles, triples, quadras and pentas, the multikills made, the average and the Score", MULTIKILL_HEADS.some((h) => JSON.stringify(h) === JSON.stringify(read.heads)), { columns: read.heads.length });
   const rows = read.rows;
   const ranked = rows.every((r) => r.status === "ranked" && (r.counted ?? 0) >= 20);
   const byScore = rows.every((r, i) => i === 0 || (r.score <= rows[i - 1].score && (r.place === rows[i - 1].place) === (r.score === rows[i - 1].score)));
@@ -210,19 +240,27 @@ export function multikillVerdicts({ kind, read }) {
   // Made: the kinds added up (each once); under nested counting, Riot's doubles counter (a pentakill's counters nest down to one double).
   const madeWrong = rows.filter((r) => r.made !== r.counts.reduce((s, c) => s + c, 0) || (read.rule === "nested" && r.made !== r.riot?.[0])).length;
   fact("each row's multikills made are its kinds added up (Riot's doubles under nested counting)", madeWrong === 0, { rule: read.rule, rows: rows.length, different: madeWrong });
-  // Avg: each position's games × its role's rate, over exactly the row's games with counts.
+  // Avg, over exactly the row's games with counts: each position's games' rates added up. With the champion rates each position's rates
+  // stay within a game's possible range (0 to 3 multikills a game on average); on role rates alone each is games × that role's rate.
   const rates = Object.entries(MULTIKILL_ROLE_RATES);
   const averageWrong = rows.filter((r) => {
     const parts = r.parts ?? [];
-    const known = parts.every((p) => p.role && rates.some(([role, rate]) => role === p.role && rate === p.rate));
+    const known = parts.every((p) => p.role && (basis === "champion" ? p.rate === null && p.thousandths !== null && p.thousandths >= 0 && p.thousandths <= (p.games ?? 0) * 3000 : rates.some(([role, rate]) => role === p.role && rate === p.rate)));
     return !parts.length || !known || parts.reduce((s, p) => s + (p.games ?? 0), 0) !== r.counted || averageFrom(parts) !== r.average;
   }).length;
-  fact("each row's role average is its games on each position × that role's multikills per game", averageWrong === 0, { rows: rows.length, different: averageWrong });
+  fact(basis === "champion" ? "each row's average is its games' rates on each position added up, over exactly its games with counts" : "each row's role average is its games on each position × that role's multikills per game", averageWrong === 0, { basis, rows: rows.length, different: averageWrong });
   const cushion = read.cushion === MULTIKILL_CUSHION;
   const scoreWrong = rows.filter((r) => r.made === null || r.average === null || scoreFrom({ made: r.made, average: r.average, cushion: MULTIKILL_CUSHION }) !== r.score).length;
-  fact("each row's score reproduces from its multikills and role average: 100 × (made + 20) ÷ (avg + 20)", cushion && scoreWrong === 0, { cushion: read.cushion, rows: rows.length, different: scoreWrong });
+  fact("each row's score reproduces from its multikills and average: 100 × (made + 20) ÷ (avg + 20)", cushion && scoreWrong === 0, { cushion: read.cushion, rows: rows.length, different: scoreWrong });
   const cells = rows.filter((r) => JSON.stringify(r.cells) !== JSON.stringify(r.counts) || r.games !== r.counted || r.madeCell !== r.made || r.averageCell !== r.average).length;
-  fact("each row's cells are its own: games, kinds, multikills made and role average", cells === 0, { rows: rows.length, different: cells });
+  fact("each row's cells are its own: games, kinds, multikills made and average", cells === 0, { rows: rows.length, different: cells });
+  // The desktop's table (and the tablet's) draws the doubles, triples, quadras and pentas on every row (the owner's decision of 1 Dec
+  // 2026), and the four drawn cells add up to the row's drawn Made.
+  if (KINDS_DRAWN.has(kind)) {
+    const hidden = rows.filter((r) => !(r.drawn ?? []).every(Boolean)).length;
+    const unequal = rows.filter((r) => r.madeCell === null || (r.cells ?? []).some((c) => c === null) || r.cells.reduce((s, c) => s + c, 0) !== r.madeCell).length;
+    fact("each row draws its doubles, triples, quadras and pentas, and they add up to its Made (2× + 3× + 4× + 5×)", hidden === 0 && unequal === 0, { rows: rows.length, hidden, unequal });
+  }
   fact("each row's role icon is named by the most-played position over the score's games (or split, or unknown)", rows.every((r) => r.roleNamed), { rows: rows.length, unnamed: rows.filter((r) => !r.roleNamed).length });
   // A phone's row is two lines (the 44px Score's line, the words under it, which may wrap): 96px; the table's one line elsewhere.
   const limit = kind === "phone" ? 96 : 72;
@@ -245,17 +283,18 @@ export function breakdownVerdicts({ kind, read, row }) {
   }
   const c = read.calc;
   const reproduces = !!c && c.cushion === MULTIKILL_CUSHION && c.score === row.score && read.score === row.score && c.made === row.made && c.average === row.average && scoreFrom(c) === row.score;
-  fact("the breakdown's third line, 100 × (multikills + 20) ÷ (role average + 20), is the row's and gives the score shown", reproduces, { shown: row.score, recomputed: c ? scoreFrom(c) : null, cushion: c?.cushion ?? null });
+  fact("the breakdown's third line, 100 × (multikills + 20) ÷ (average + 20), is the row's and gives the score shown", reproduces, { shown: row.score, recomputed: c ? scoreFrom(c) : null, cushion: c?.cushion ?? null });
   const kinds = read.made === row.made && read.kinds.length > 0 === row.made > 0 && read.kinds.every((k) => k !== null && k > 0) && read.kinds.reduce((s, k) => s + (k ?? 0), 0) === row.made;
   fact("the breakdown's first line: the multikills made, the kinds adding up to them", kinds, { kinds: read.kinds.length });
-  // Each line: games × rate written to its decimals; the lines added up (as written) give the total, which is the third line's.
-  const lineOk = read.lines.length > 0 && read.lines.every((l) => l.games !== null && l.rate !== null && l.average !== null && Math.abs(l.games * l.rate - l.average) <= 0.5 * 10 ** -l.digits + 1e-9);
+  // Each line: its figure is its games × its rate a game (the rate is three decimals, the figure written to its own decimals: within the
+  // rounding of both); the lines added up (as written) give the total, which is the third line's.
+  const lineOk = read.lines.length > 0 && read.lines.every((l) => l.games !== null && l.rate !== null && l.average !== null && Math.abs(l.games * l.rate - l.average) <= 0.5 * 10 ** -l.digits + (read.basis === "champion" ? l.games * 0.0005 : 0) + 1e-9);
   const sum = Math.round(read.lines.reduce((s, l) => s + Math.round((l.average ?? 0) * 1000), 0) / 100) / 10;
   const games = read.lines.reduce((s, l) => s + (l.games ?? 0), 0);
-  fact("the breakdown's role average: each position's games × its rate, adding up to the total the score uses", lineOk && read.total === row.average && (read.lines.length === 1 ? read.lines[0].average === read.total || Math.round(read.lines[0].average * 10) / 10 === read.total : sum === read.total) && games > 0, { lines: read.lines.length });
+  fact("the breakdown's average: a line per position (its games and their rate a game), adding up to the total the score uses", lineOk && read.total === row.average && (read.lines.length === 1 ? read.lines[0].average === read.total || Math.round(read.lines[0].average * 10) / 10 === read.total : sum === read.total) && games > 0, { basis: read.basis, lines: read.lines.length });
   fact("the breakdown says how far luck moves the score and how Riot's counters are read", read.luck && read.rule, { luck: read.luck, rule: read.rule });
   fact("the breakdown opens whole, with no scrollbar of its own", read.scrolls === 0, { scrolls: read.scrolls });
-  fact("the breakdown says nothing of the retired score (points, typical results, champions and roles)", !read.retired, { retired: !!read.retired });
+  fact("the breakdown says nothing of the retired score (points, typical results)", !read.retired, { retired: !!read.retired });
   return out;
 }
 /**

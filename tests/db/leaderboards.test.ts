@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { and, eq, inArray, isNull } from "drizzle-orm";
-import { testDb } from "./helpers";
+import { recording, testDb } from "./helpers";
 import type { DbHandle } from "@/server/db/create";
 import { accountMatches, accountMastery, matchDetails, players, riotAccounts, type MatchParticipantDetail } from "@/server/db/schema";
 import { currentSeason } from "@/server/accounts/sync";
@@ -188,7 +188,8 @@ describe("team leaderboards data", () => {
 
   async function probeReportsCountsOnly() {
     const { runPerfProbe } = await import("@/server/observability/perf-probe");
-    const { steps } = await runPerfProbe(handle.db);
+    const recorded = recording(handle.db);
+    const { steps } = await runPerfProbe(recorded.db);
     const data = steps.find((s) => s.name === "leaderboards.data")!;
     expect(data.error).toBeUndefined();
     expect(data.note).toMatch(/^5 players · 25 games \(26 stored rows\) · 2 with match details · 1 with extra figures$/);
@@ -200,10 +201,20 @@ describe("team leaderboards data", () => {
     const records = steps.find((s) => s.name === "leaderboards.records")!;
     expect(records.error).toBeUndefined();
     expect(records.note).toMatch(/^\d+ games this season · \d+ of 7 records held · \d+ ranked on the multikill board · \d+ milestones$/);
-    // The multikill score holds each member to fixed role averages (1 Dec 2026): the comparison's three steps (its load, its statement
-    // explained, its statistics) are retired with it.
-    expect(steps.filter((s) => /^leaderboards\.multikill-/.test(s.name))).toEqual([]);
-    expect(`${form.note} ${records.note}`).not.toMatch(/Ace|Bea/);
+    // The multikill score's champion rates (1 Dec 2026): one step that reads the stored row (or works the rates out without storing
+    // them when none are stored: the probe changes nothing), counts only; the retired comparison's three steps (its load, its
+    // statement explained, its statistics) are gone.
+    expect(steps.filter((s) => /^leaderboards\.multikill-/.test(s.name)).map((s) => s.name)).toEqual(["leaderboards.multikill-rates"]);
+    const rates = steps.find((s) => s.name === "leaderboards.multikill-rates")!;
+    expect(rates.error).toBeUndefined();
+    expect(rates.note).toMatch(/^(stored|worked out now \(none stored\)) · \d+ pool games · \d+ champion-positions · K 25 · [\d.]+ h old$/);
+    const { readStoredMultikillRates } = await import("@/server/leaderboards/multikill-rates-store");
+    expect(await readStoredMultikillRates(handle.db)).toBeNull();
+    // With none stored the rates are worked out once a run (one statement over match_multikills), not again for the
+    // step's warm run and again for the records step.
+    expect(rates.note).toMatch(/^worked out now \(none stored\)/);
+    expect(recorded.statements.filter((q) => q.includes("match_multikills")).length).toBe(1);
+    expect(`${form.note} ${records.note} ${rates.note}`).not.toMatch(/Ace|Bea/);
     // Match History's member counts for the busiest player: counts only, never a name.
     const members = steps.find((s) => s.name === "profile.historyMembers")!;
     expect(members.error).toBeUndefined();
