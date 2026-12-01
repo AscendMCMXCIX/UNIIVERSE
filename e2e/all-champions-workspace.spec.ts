@@ -1243,7 +1243,9 @@ test("a linked preview's first paint: no opponent, game or champion row moves wh
     const at = `${cfg(size, side)} ${path.split("?")[1]}`;
     const { first, hydrated } = await firstPaintThenHydrated(page, path, size, side, () => clickables(page));
     expect(first.height, `${at}: the first paint is no taller than the window`).toBeLessThanOrEqual(first.window);
-    for (const [key, box] of Object.entries(first.boxes)) if (key.startsWith("champion:")) expect(box.h, `${at}: ${key}'s row at its table height`).toBeLessThanOrEqual(56);
+    // A row's most height since 1 Dec 2026: 3.5rem (the rows share the room, WS_ROW_SIZE), at the window's root (html's clamp).
+    const most = 3.5 * Math.min(22, Math.max(16, 16 + (size[0] - 1536) * 0.0045)) + 0.5;
+    for (const [key, box] of Object.entries(first.boxes)) if (key.startsWith("champion:")) expect(box.h, `${at}: ${key}'s row at its table height`).toBeLessThanOrEqual(most);
     const moved = Object.entries(first.boxes)
       .filter(([key]) => hydrated.boxes[key])
       .filter(([key, b]) => Math.abs(hydrated.boxes[key]!.x - b.x) > 1 || Math.abs(hydrated.boxes[key]!.y - b.y) > 1)
