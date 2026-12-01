@@ -4,8 +4,9 @@ import { png } from "./png";
 /*
   Every response carries the site-wide security headers (next.config.ts): pages can be framed
   only by UNIIVERSE itself, content types are not sniffed, and the browser's camera, microphone
-  and location stay off. The page policy (enforced, below) is not sent on API routes, so the routes serving stored
-  images keep their own stricter one (Next would otherwise keep the site-wide header over theirs).
+  and location stay off. The page policy (enforced, below) is not sent on API routes, so the routes
+  serving stored images keep their own stricter one (Next would otherwise keep the site-wide header
+  over theirs).
 */
 
 test.beforeEach(({}, info) => test.skip(info.project.name !== "desktop", "the same headers on every screen size"));
