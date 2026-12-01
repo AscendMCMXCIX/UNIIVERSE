@@ -69,6 +69,14 @@
   - no page scroll at any size, and the pager directly under the table.
 - Other pages that share the components size their rows from the window and do not have this cause.
 
+**Shipped:** #372 merged on 1 Dec 2026 at 22:48 UTC as a566e7cb.
+- Production check 46763959214: 840 passed, 0 failed, 0 warnings.
+- Data jobs 46765170178:
+  - auth-audit ok through `0075_global_builds_rank_groups`;
+  - `db-tls` authorized: trust supabase, the hostname matches, TLSv1.3, the leaf valid to 2030-03-11;
+  - the database at 180 MB.
+- Security stage 2 followed in the next PR.
+
 **Backups:** the private repository's limit was raised to 200 MB (uniiverse-backups #3, merged on 1 Dec).
 
 ## The owner's decisions of 1 Dec 2026 (second set)
