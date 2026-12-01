@@ -306,6 +306,31 @@ test("a profile's sections row at 320, 360 and 390px, at 100% to 200% text: the 
   }
 });
 
+test("a folded sections button keeps its \"Section:\" wherever it fits beside the section shown: Team at 390px and 200% text shows it beside Overview and reads it out only beside Leaderboards", async ({ browser, baseURL }) => {
+  // The review of 1 Dec 2026: "Section:" is hidden by the width the shown name needs (ChromeTabs'
+  // FOLD prefix), not by the set's longest name. At 390px and 200% text Team's row is 11.9rem wide:
+  // room for "Section: Overview" (10.1rem) but not for "Section: Leaderboards" (12rem).
+  for (const [path, label, shown] of [["/team", "Overview", true], ["/leaderboards", "Leaderboards", false]] as const) {
+    const context = await browser.newContext({ viewport: { width: 390, height: 740 }, isMobile: true, hasTouch: true });
+    await context.addCookies([{ name: "uniiverse_view", value: "player", url: baseURL! }]);
+    const page = await context.newPage();
+    const cdp = await context.newCDPSession(page);
+    await cdp.send("Page.setFontSizes", { fontSizes: { standard: 32, fixed: 26 } });
+    await page.goto(`${baseURL}${path}`);
+    await page.evaluate(() => document.fonts.ready);
+    const fold = page.getByTestId("team-chrome-tabs-fold");
+    await expect(fold, path).toBeVisible();
+    await expect(fold, path).toHaveAccessibleName(`Section: ${label}`);
+    const seen = await fold.evaluate((b) => {
+      const [prefix, name] = [...b.querySelectorAll("span")];
+      const visible = (el: Element) => getComputedStyle(el).position !== "absolute" && el.getBoundingClientRect().width > 1;
+      return { prefix: visible(prefix!), name: name!.textContent, cut: name!.scrollWidth > name!.clientWidth + 0.5 };
+    });
+    expect(seen, path).toEqual({ prefix: shown, name: label, cut: false });
+    await context.close();
+  }
+});
+
 test("the avatar opens the account screen: the account's own items only (Settings, Install App, the switch between the modes), the team's mark and the notes; no page is offered twice", async ({ page }) => {
   await page.goto("/team");
   // No menu drawer anywhere (a tablet's destinations are in its top bar).

@@ -55,9 +55,9 @@ export function ChromeTabs({ label, items, current, replace = false, keepScroll 
     <nav aria-label={label} data-testid={testId} className={folded ? "@container/sections" : undefined}>
       {folded && shown ? (
         <button type="button" onClick={() => setSheet(true)} aria-haspopup="dialog" className={cn("hidden min-h-11 w-full items-center gap-1.5 px-2 text-left text-sm font-medium text-fg", folded.button)} data-testid={`${testId}-fold`}>
-          {/* "Section:" read out always, shown while it fits beside the longest name (FOLD's `prefix`);
-              the name wraps rather than being cut short. */}
-          <span className={cn("shrink-0 text-fg-muted", folded.prefix)}>Section:</span>
+          {/* "Section:" read out always, shown while it fits beside the current name (FOLD's `prefix`,
+              by the section shown); the name wraps rather than being cut short. */}
+          <span className={cn("shrink-0 text-fg-muted", prefixClass(folded, shown.key))}>Section:</span>
           <span className="min-w-0 flex-1 break-words">{shown.label}</span>
           <ChevronDown className="h-4 w-4 shrink-0 text-fg-muted" aria-hidden />
         </button>
@@ -138,11 +138,21 @@ export function ChromeTabs({ label, items, current, replace = false, keepScroll 
  * names share the row from a 336px phone at 100% text (a 320px phone shows the fold), and fold at
  * 125% on any phone; Team's share a 320px phone's at 100%.
  *
- * `prefix`: the fold button's "Section:" is shown while it fits beside the set's longest name (with
- * the button's padding, gaps and chevron: Champion Stats 12.8rem, Leaderboards 12rem) and read out
- * only below that, so the name itself is never cut short: whole at 200% text on a 320px phone.
+ * `prefix`: the fold button's "Section:" is shown while it fits beside the name of the section shown
+ * (with the button's padding, gaps and chevron: Champion Stats 12.8rem, Leaderboards 12rem, the others
+ * 9.2–10.2rem: Overview and Accounts 10.14, Matches 9.77, Players 9.25, History 9.19) and read out only
+ * below that, so the name itself is never cut short (whole at 200% text on a 320px phone), and a short
+ * name keeps its "Section:" wherever it fits (the review of 1 Dec 2026: one width per set, sized for
+ * its longest name, hid it beside Team's Overview at 200% text where it fitted whole). Static class
+ * names, one per width, so Tailwind sees each.
  */
+const PREFIX_DEFAULT = "@max-[10.5rem]/sections:sr-only";
 const FOLD = {
-  profile: { row: "@max-[20rem]/sections:hidden", button: "@max-[20rem]/sections:flex", prefix: "@max-[13rem]/sections:sr-only" },
-  team: { row: "@max-[19rem]/sections:hidden", button: "@max-[19rem]/sections:flex", prefix: "@max-[12.25rem]/sections:sr-only" },
-} as const;
+  profile: { row: "@max-[20rem]/sections:hidden", button: "@max-[20rem]/sections:flex", prefix: { champions: "@max-[13rem]/sections:sr-only" } },
+  team: { row: "@max-[19rem]/sections:hidden", button: "@max-[19rem]/sections:flex", prefix: { "/leaderboards": "@max-[12.25rem]/sections:sr-only" } },
+} as const satisfies Record<string, { row: string; button: string; prefix: Readonly<Record<string, string>> }>;
+
+/** The class that hides the fold button's "Section:" below the width the shown section's name needs beside it. */
+function prefixClass(folded: (typeof FOLD)[keyof typeof FOLD], key: string): string {
+  return (folded.prefix as Readonly<Record<string, string>>)[key] ?? PREFIX_DEFAULT;
+}
