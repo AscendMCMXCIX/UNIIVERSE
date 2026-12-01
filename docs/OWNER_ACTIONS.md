@@ -1,93 +1,165 @@
 # What only the owner can do
 
-**The one checklist** (rewritten on 1 Dec 2026 for the completion phase, from a review of every open item in STATUS.md, this file, OWNER_CHECKLIST.md and the live GitHub settings). Everything not listed here is engineering work, done or tracked in STATUS.md. Each item says **what to do and where**, the **recommended** answer, what it **unlocks**, and what **done** looks like. Where you give no answer to an optional item, the recommendation stands.
+**The one checklist** (rewritten on 1 Dec 2026, after the owner's decisions of that day, to close everything out). Everything not listed here is engineering work, done or tracked in STATUS.md. Each open item says **what to do and where**, with the exact link, the **recommended** answer and what **done** looks like. Where you give no answer to an optional item, the recommendation stands. The item numbers are the same as before, so older references still point at the right item; settled items are listed at the end.
 
-Rough time: section A takes no time (a deadline you can let pass), section B about 25 minutes, section C about 20 minutes once, section D two numbers, section E short answers, section F about 15 minutes on your phone.
+**Why these need you:** an engineering session's GitHub access cannot change repository settings, rulesets, Actions permissions or vulnerability reporting, and cannot delete branches. This was tried on 1 Dec 2026 with your approval, and GitHub refused each change. Vercel, Supabase, Riot's portal, your email and your devices are outside its reach.
 
-## A. A deadline
+**How to close it out, in four sittings:**
+1. **At a computer, about 30 minutes:** section A (items 2–8 and 19).
+2. **When you want builds and runes switched on, about 20 minutes:** section B, in order.
+3. **One reply** with section C's two numbers and section D's short answers (a ready-made reply is at D's top).
+4. **On your phone, about 15 minutes:** section E.
 
-1. **The 23 Nov backup expires about 21 Dec 2026.** It is the last backup holding the six tables migration 0068 dropped on 24 Nov with your approval. **Recommended: let it expire (do nothing).** You approved dropping that data for data minimisation (docs/RIOT_COMPLIANCE.md row 5), and the weekly private backups (30 Nov: 50 tables restored and counted) remain the recovery path for everything live. Only if you want it kept: [uniiverse-backups → run 45163645224](https://github.com/AscendMCMXCIX/uniiverse-backups/actions/runs/45163645224) → Artifacts → `database-backup-45163645224`, stored encrypted and offline (docs/BACKUPS.md, "Open and check a backup"). *Done:* tell a session "let it expire" or "kept".
+## Your decisions of 1 Dec 2026: what was done
 
-## B. Settings that make the site safe to leave alone (about 25 minutes)
+| You decided | Done |
+|---|---|
+| Always show doubles, triples, quadras and pentas on desktop; mobile compact; ranking fair across champions and roles | ⟦MK⟧ |
+| Rename the profile's Champions section to Champion Stats; the main page stays Champions | ⟦RENAME⟧ |
+| Counting method: option (a), provisionally | Kept as built. The exact workings are in item 10, for your confirmation before switching on. |
+| CommunityDragon accepted for augment names and the seven stat shards' names | ⟦SHARDS⟧ |
+| Supabase's Data API stays disabled | Recorded. The app never uses it. Item 19 shows how to confirm the switch is off. |
+| Dormant empty tables: remove them, if a verified backup exists and nothing depends on them | ⟦DROP⟧ `account_match_prep` is not empty (3,015 rows), so it was left alone: item 22 asks about it separately. |
+| Old branches: clean up safely merged ones only | Checked: 362 of the 396 branches are safely merged (93 inside `main`, 269 whose pull request merged at exactly their current commit). The other 33 have no pull request, or one closed unmerged, and stay. A session cannot delete branches, so item 8 is one command for you. |
+| The November backup: let it expire, if a newer verified backup exists | It does: the weekly backup of 30 Nov 2026 was restored into a throw-away server and every table's rows were counted (uniiverse-backups run 46417552919; kept until 28 Dec). Weekly backups continue every Monday. The 23 Nov backup expires about 21 Dec with nothing to do. |
 
-2. **Make `CI gate` a required check.** [Settings → Rules → Protect Main](https://github.com/AscendMCMXCIX/UNIIVERSE/settings/rules/27873087) → "Require status checks to pass" → Add checks → **CI gate** (GitHub Actions). Leave "Require branches to be up to date" off. Under "Require a pull request before merging", set Allowed merge methods to **Merge** only. Save. *Unlocks:* GitHub itself refuses a merge with red CI, from any session, scheduled task or Dependabot PR. Today the ruleset is active but its list of required checks is empty. *Done:* a PR with a red gate shows "Merging is blocked".
+**What you asked to confirm:**
+- **The 2027 ranked year:** ⟦ROLLOVER⟧
+- **Builds and runes cover every region, not just OCE:** ⟦REGIONS⟧
+- **Collection stays off** until Riot compliance, your privacy approval and the API key are all done: ⟦OFF⟧
+
+## A. At a computer, once (about 30 minutes)
+
+2. **Make `CI gate` a required check.** Open [Settings → Rules → Protect Main](https://github.com/AscendMCMXCIX/UNIIVERSE/settings/rules/27873087).
+   1. Tick **Require status checks to pass** → **Add checks** → type `CI gate` → choose the one from **GitHub Actions**.
+   2. Leave **Require branches to be up to date before merging** unticked.
+   3. Under **Require a pull request before merging** → **Allowed merge methods**: keep only **Merge**.
+   4. **Save changes.**
+
+   *Why:* GitHub itself then refuses a merge while CI is red, from any session, scheduled task or Dependabot pull request. Today the ruleset is active, but its list of required checks is empty. *Done:* a pull request with a red gate shows "Merging is blocked".
 3. **Failure emails.**
-   - [GitHub → your Settings → Notifications](https://github.com/settings/notifications) → System → Actions: tick Email and "Only notify for failed workflows". Check whether the "Run failed: Data jobs" emails of 24–26 Nov arrived.
-   - Vercel → Account Settings → Notifications: email for failed production deployments, and the usage notifications.
-   - Supabase → Organization → Billing/Usage: the usage emails on.
+   1. [GitHub → Settings → Notifications](https://github.com/settings/notifications) → **System** → **Actions**: tick **Email** and **Only notify for failed workflows**.
+   2. [Vercel](https://vercel.com/dashboard) → your avatar → **Account Settings** → **Notifications**: turn on email for **failed production deployments** and the **usage** alerts.
+   3. [Supabase](https://supabase.com/dashboard) → your organisation → **Billing** / **Usage**: keep the usage emails on.
 
-   *Unlocks:* every scheduled failure reaches you. This is the alert path for an unattended site. *Done:* tell a session whether the 24–26 Nov emails arrived.
-4. **A free outside uptime monitor.** Create an account with an uptime service (e.g. UptimeRobot or Better Stack). Add an HTTP(S) keyword monitor on production's address + `/api/health`, alerting when the body does **not** contain `"failingJobs":[]`, every 15 or 30 minutes (each check is a function call against Vercel's CPU allowance, so not every minute), alerts to email. No credential goes into the repository. *Unlocks:* the only alert that keeps working if GitHub's schedules stop. GitHub disables a public repository's scheduled workflows after 60 days without a commit, from about 29 Jan 2027 if no commit lands after 30 Nov. *Done:* the monitor shows "up"; tell a session.
-5. **Private vulnerability reporting.** [Settings → Advanced Security](https://github.com/AscendMCMXCIX/UNIIVERSE/settings/security_analysis) → Private vulnerability reporting → Enable. Recommended in the same visit: Secret scanning → Validity checks → Enable (free, alerts only). *Unlocks:* the private route SECURITY.md already points reporters to. *Done:* the Security tab offers "Report a vulnerability".
-6. **Actions permissions.** [Settings → Actions → General](https://github.com/AscendMCMXCIX/UNIIVERSE/settings/actions): Workflow permissions → **Read repository contents and packages permissions**; untick "Allow GitHub Actions to create and approve pull requests"; fork pull request workflows → **Require approval for all external contributors**. Save. *Unlocks:* defence in depth for a public repository that will hold a Riot key secret once the global builds start. These settings cannot be read from an engineering session. *Done:* tell a session.
-7. **Vercel secrets: Production only.** Vercel → the project → Settings → Environment Variables. For each of `DATABASE_URL`, `CRON_SECRET`, `RIOT_API_KEY`, `UNIIVERSE_AUTH_SECRET`, `UNIIVERSE_ACCESS_PASSWORD` and `VERIFY_ACCOUNT_SECRET`: Edit → leave only **Production** ticked → Save. *Unlocks:* closes the one path by which a preview deployment could reach production's database. *Done:* filtering by Preview lists none of them.
-8. **Branches.** [Settings → General → Pull Requests](https://github.com/AscendMCMXCIX/UNIIVERSE/settings): tick **Automatically delete head branches**. Then delete the ~382 merged branches; a merged PR's branch can be restored from its PR page. From a full clone: `git fetch --prune origin`, then `for b in $(git for-each-ref --format='%(refname:lstrip=3)' refs/remotes/origin | grep -vx -e HEAD -e main); do git merge-base --is-ancestor origin/$b origin/main && echo $b; done > merged.txt`, review the list, and `xargs -n 20 git push origin --delete < merged.txt`. Keep `research/draft-intelligence`, `clash-live`, `overhaul/plan`, `backup/r6-repair-wip` and the two `ios-sim/` branches. *Unlocks:* a branch list that stays clean by itself.
+   *Why:* these emails are how a failure on an unattended site reaches you. *Done:* tell a session whether the "Run failed: Data jobs" emails of 24–26 Nov arrived.
+4. **A free outside uptime monitor.**
+   1. Sign up at [UptimeRobot](https://uptimerobot.com) (free) or Better Stack.
+   2. Add a **Keyword** monitor on your production address followed by `/api/health`.
+   3. Make it alert when the keyword `"failingJobs":[]` is **not** present.
+   4. Check every **30 minutes** (each check uses a little of Vercel's CPU allowance, so not every minute), with alerts to your email.
 
-## C. Champions' global builds (every rank, the last three patches, with ARAM): in this order
+   No credential goes into the repository. *Why:* it is the only alert that keeps working if GitHub's scheduled jobs stop. GitHub turns off a public repository's schedules after 60 days without a commit. *Done:* the monitor shows "Up"; tell a session.
+5. **Private vulnerability reporting.**
+   1. Open [Settings → Advanced Security](https://github.com/AscendMCMXCIX/UNIIVERSE/settings/security_analysis).
+   2. **Private vulnerability reporting** → **Enable**.
+   3. In the same page, recommended: **Secret scanning → Validity checks → Enable** (free, alerts only).
 
-Built, tested and **switched off**. Nothing reads from Riot for it until the last step below. Since 1 Dec 2026, at your request, the sample is of **public games of players of every rank on all 15 servers** (Iron IV to Challenger), the page counts **the last three patches together**, and **ARAM** (the standard Howling Abyss queue) is its own category beside Summoner's Rift and Arena (docs/GLOBAL_BUILDS.md, "The frame").
+   *Done:* the Security tab offers "Report a vulnerability", the private route SECURITY.md already points to.
+6. **Actions permissions.** Open [Settings → Actions → General](https://github.com/AscendMCMXCIX/UNIIVERSE/settings/actions).
+   1. **Workflow permissions** → **Read repository contents and packages permissions**.
+   2. Untick **Allow GitHub Actions to create and approve pull requests**.
+   3. **Fork pull request workflows** → **Require approval for all external contributors**.
+   4. **Save.**
 
-9. **The frame: every rank (your request of 1 Dec 2026; built).** Nothing to decide. It replaced the Diamond-and-above frame of 30 Nov. The frame is one constant, so a floor can come back if you ever want one.
-10. **The counting option: (a) recommended (built), (b) or (c).** The job picks a random player on a ranked ladder and looks at a couple of their recent games.
-    - **(a) Every player in a sampled game counts.** A game with several ranked players could have been found through any of them, so it counts that much more. A Ranked Solo/Duo game (ten ranked players) counts in full; a normal, ARAM or Arena game where the drawn player queued with unranked friends counts less, though those friends' choices are still in, at that lower weight. No extra Riot request, and about ten counted choices per game fetched, so most champions, ARAM and Arena reach the 100-game threshold for win rates.
-    - **(b) Only the drawn player counts.** The cleanest meaning ("what ranked players choose"), but about ten times fewer counted choices for the same Riot budget: most champions would show "not enough games yet" and Arena would be nearly empty.
-    - **(c) Each game counts once.** It needs the rank of every other player in each game: up to 9 more Riot requests per Rift game and 15 per Arena game, so about three times fewer games, and another use to describe to Riot.
+   Every workflow already declares the permissions it needs, so nothing breaks. *Why:* defence in depth for a public repository that will hold a Riot key secret once builds start. *Done:* tell a session.
+7. **Vercel secrets: Production only.** Open [Vercel](https://vercel.com/dashboard) → the UNIIVERSE project → **Settings** → **Environment Variables**.
+   1. For each of `DATABASE_URL`, `CRON_SECRET`, `RIOT_API_KEY`, `UNIIVERSE_AUTH_SECRET`, `UNIIVERSE_ACCESS_PASSWORD` and `VERIFY_ACCOUNT_SECRET`: **⋯ → Edit** → leave only **Production** ticked → **Save**.
 
-    **Why (a):** about ten times the data within the Personal key's limits, no change to code or to the Riot description, and a lean towards Ranked Solo/Duo games at every rank. *Done:* reply a, b or c, or say nothing.
-11. **Approve the privacy amendment.** Read the prepared row at [docs/PRIVACY.md, "Prepared, not active: global builds"](https://github.com/AscendMCMXCIX/UNIIVERSE/blob/main/docs/PRIVACY.md) and its services sentence. It describes anonymous counts from public Summoner's Rift, ARAM and Arena games of players of every rank on every region's ladders, members and their games left out, nothing identifying stored, sent or shown, kept for the last three patches. Reply "approved" or give edits. *Unlocks:* the privacy part of switching on. The row goes live with the enabling PR, not before.
-12. **CommunityDragon for Arena's augment names.** Reply "CommunityDragon accepted for augment names". **Recommended:** yes, and **"and for the seven stat shards' names"** too, which closes OD7 so the shard names update themselves each patch. *Unlocks:* Arena augment names once collection runs (without it, Arena shows augment ids).
-13. **Riot Developer Portal: paste the description once.** At [developer.riotgames.com](https://developer.riotgames.com), signed in with the account that owns production's key → Apps → UNIIVERSE:
-    - Check that the type reads **Personal** and the status **Approved**.
-    - Replace the description with the text in [docs/RIOT_COMPLIANCE.md, "Proposed description for the registration"](https://github.com/AscendMCMXCIX/UNIIVERSE/blob/main/docs/RIOT_COMPLIANCE.md). The blockquote there is the exact text to paste (2,976 characters since 1 Dec 2026: every rank, the last three patches, ARAM, the page named Champions, and no early-lane band or notes, which were removed; the same file lists which clauses to drop first if the field refuses its length). Save.
-    - Optional, recommended: at [support-developer.riotgames.com](https://support-developer.riotgames.com) ask: *"Our Personal product UNIIVERSE (a private tool for one amateur team) would sample public matches of Ranked Solo/Duo players of every rank, once a day, and keep only anonymous aggregate counts of builds and runes per champion, shown to the team's signed-in members. No player identifier, name or match id is stored or shown. Is this permitted under a Personal key, or does it need a Production key?"* Wait for the answer before item 14.
+   *Why:* it closes the one path by which a preview deployment could reach production's database. *Done:* filtering the list by **Preview** shows none of them.
+8. **Branches** (your decision: clean up safely merged branches only).
+   1. [Settings → General](https://github.com/AscendMCMXCIX/UNIIVERSE/settings) → **Pull Requests** → tick **Automatically delete head branches**. From then on a merged pull request's branch goes by itself.
+   2. Delete the 362 merged branches already there, from any computer with Git where you are signed in to GitHub:
+      ```
+      git clone https://github.com/AscendMCMXCIX/UNIIVERSE.git && cd UNIIVERSE
+      scripts/delete-merged-branches.sh            # dry run: lists the 362
+      scripts/delete-merged-branches.sh --delete   # deletes them, 20 per push
+      ```
+      The list is `scripts/merged-branches.tsv`. Each line gives a branch, its commit and why it is safe: "inside main", or "PR #N merged at this commit". The script deletes a branch only while it still points at the checked commit. It never touches `main`, this session's branch or the 33 branches with outstanding or unmerged work (`research/draft-intelligence`, `clash-live`, `overhaul/plan`, `backup/r6-repair-wip`, the two `ios-sim/` branches, the Matchup Intel lanes and the rest). A deleted branch whose pull request merged can be restored from that pull request's page.
 
-    Never create another application and never move production to another key: Riot encrypts player ids per application, so every stored id would change. *Unlocks:* it also brings the registration up to date for what is live (Champions' reviewed ability ranges, and the removal of Compare's lane band and notes), RIOT_COMPLIANCE rows 1 and 4. *Done:* tell a session the date, that the type is Personal, and Riot's answer when it comes.
-14. **Switch on (last).** Only after items 9–13, and Riot's answer if you asked:
-    1. [Settings → Secrets → Actions](https://github.com/AscendMCMXCIX/UNIIVERSE/settings/secrets/actions) → New repository secret: `RIOT_API_KEY`, the **same** key as Vercel's production `RIOT_API_KEY`. The job checks that it is the app's own key.
-    2. Tell a session **"go"**: that approves the job's daily schedule (CLAUDE.md §6) and the enabling PR. The session builds, validates, merges and deploys it: the code switch, the endpoints, the privacy row, System Health's panel and a perf-probe step for the builds' loader.
-    3. After that deploy, on the same settings page → Variables → New repository variable: `GLOBAL_BUILDS_COLLECTION` = `on`.
+   *Done:* the branch list shows `main` and the kept branches.
+19. **Supabase's Data API: confirm it is off** (your decision: it stays disabled).
+   1. Open [the project's API settings](https://supabase.com/dashboard/project/_/settings/api) (choose the UNIIVERSE project if asked), or **Integrations** → **Data API** in newer dashboards.
+   2. **Enable Data API** should be **off**. If it is on, turn it off and save.
 
-    *Unlocks:* Champions' builds and runes from games of every rank in every region, over the last three patches, with ARAM. ARAM: Mayhem cannot be collected (Riot keeps its matches private); the page already says so, and nothing is asked of you. On the first run, the log's "ARAM N" count confirms that Riot's match lists include ARAM games (Riot does not document it).
+   The app never uses it: `access-audit` on 30 Nov found no call from the `anon` or `authenticated` roles since statistics began on 13 Oct. *Done:* tell a session "Data API off". Its next access-audit and Production check confirm nothing changed.
 
-## D. One reading (two numbers)
+## B. Builds and runes: switching on (in this order, when you want it)
 
-15. **Vercel usage.** Vercel → your account scope → Usage, filtered to the project, last 30 days: **Fluid Active CPU** per day for the last 7 days (seconds), and **Fluid Provisioned Memory** (GB-hours). Send the numbers to a session. *Unlocks:* confirms or lowers the limit of about 6 deploys a day (CLAUDE.md §4), and separates cold starts from server work in Team Overview's desktop first byte (STATUS.md, record 3). You no longer need to confirm Fluid compute: `maxDuration = 300` deploys only with it, so it is on.
+Built, tested and **switched off**. Nothing reads from Riot for it until the last step. The frame covers **public games of players of every rank on all 15 servers** (Iron IV to Challenger, weighted by ladder size). The page counts **the last three patches together**, and **ARAM** is its own category beside Summoner's Rift and Arena (docs/GLOBAL_BUILDS.md). Item 9 (every rank) and item 12 (CommunityDragon) are settled.
 
-## E. Short answers (optional; the recommendation stands without a reply)
+10. **Confirm the counting method, option (a)** (accepted provisionally on 1 Dec 2026). Exactly how it works, from the code:
 
-16. **Team Overview's band above the header at 1920 and 2560 (OD13):** **keep** the approved design (recommended), or cap it at 3rem.
-17. **The iOS Simulator workflow (OD11):** **leave dormant** on its two branches (recommended), or add it to `main`.
-18. **18 Nov's `rank-schedule-off` (OD2):** Admin Mode → Audit Logs → Data & jobs, 18 Nov about 09:00 UTC. Reply "mine" or "not mine". If not yours, reset that account's password.
-19. **Supabase's Data API (new):** switch it off at [supabase.com/dashboard](https://supabase.com/dashboard) → the project → Integrations → Data API → turn off "Enable Data API" (older dashboards: Project Settings → API). **Recommended: yes.** The app never uses it: `access-audit` on 30 Nov found no call from the `anon` or `authenticated` roles since statistics began on 13 Oct, and 6 by `service_role` (Supabase's own dashboard). It removes a public surface for free and turns back on with one click. *Done:* tell a session; its next access-audit and Production check confirm nothing changed.
-20. **The setup key's length:** only if Admin Mode → System Health → Environment shows "Session signing secret" set, replace `UNIIVERSE_ACCESS_PASSWORD` in Vercel (Production) with 32+ random characters from your password manager. The next deploy carries it.
-21. **Three accepted security trade-offs:** reply "accepted" (recommended); each is revisited when its code is next touched (STATUS.md, "Needs the owner" 6). Optionally untick Wikis in Settings → Features (unused).
-22. **A cleanup migration (new, optional):** approve dropping the dormant tables, the three empty `high_elo_*` tables of the retired Master+ design and the unread `account_match_prep`, in a later engineering batch after a weekly backup. Reply "approved" or "not now". Data minimisation and less dead schema; nothing in use is lost.
-23. **Edit histories:** delete the earlier revisions of [issue #251](https://github.com/AscendMCMXCIX/UNIIVERSE/issues/251)'s body and first comment and of [PR #254](https://github.com/AscendMCMXCIX/UNIIVERSE/pull/254)'s description ("edited" → each older revision → "Delete revision from history"). They hold match ids from before the 16 Nov clean-up.
-24. **Three one-screen layout choices (veto only):** Profile Overview's 2×2 from 1280px (what makes it fit at 1366×768), All Champions' preview order leading to the band, and Previews' scaled device mock-up. Reply "accept" (recommended) or name the one to revert.
-25. **Matchup Intel's reviewed notes: no longer asked.** The notes, the early-lane band and Admin's Matchup notes page were removed on 1 Dec 2026 at your request; the stored notes stay, read by no page.
-26. **The live privacy rows of 27 and 30 Nov:** read production's `/privacy` once and reply "fine" or give edits.
-27. **Ability ranges:** nothing unless one looks wrong in use; then name the champion and ability.
+⟦OPTION_A⟧
 
-## F. Once, on your own devices (about 15 minutes)
+    *Done:* reply "option (a) confirmed", or name (b) or (c) (docs/GLOBAL_BUILDS.md, "The three counting options": (b) counts only the drawn player, about ten times fewer choices; (c) counts each game once, at about three times the Riot requests).
+11. **Approve the privacy amendment.** Read [docs/PRIVACY.md, "Prepared, not active: global builds"](https://github.com/AscendMCMXCIX/UNIIVERSE/blob/main/docs/PRIVACY.md) and its services sentence: anonymous counts from public Summoner's Rift, ARAM and Arena games of players of every rank on every region's ladders; members and their games left out; nothing identifying stored, sent or shown; kept for the last three patches. *Done:* reply "approved", or give edits. The row goes live with the enabling pull request, not before.
+13. **Riot Developer Portal: paste the description once.** At [developer.riotgames.com](https://developer.riotgames.com), signed in with the account that owns production's key → **Apps** → **UNIIVERSE**:
+    1. Check that the type reads **Personal** and the status **Approved**.
+    2. Replace the description with the blockquote in [docs/RIOT_COMPLIANCE.md, "Proposed description for the registration"](https://github.com/AscendMCMXCIX/UNIIVERSE/blob/main/docs/RIOT_COMPLIANCE.md) (the exact text to paste; the same section lists which clauses to drop first if the field refuses its length) → **Save**.
+    3. Optional, recommended: at [support-developer.riotgames.com](https://support-developer.riotgames.com) ask: *"Our Personal product UNIIVERSE (a private tool for one amateur team) would sample public matches of ranked players of every rank, once a day, and keep only anonymous aggregate counts of builds and runes per champion, shown to the team's signed-in members. No player identifier, name or match id is stored or shown. Is this permitted under a Personal key, or does it need a Production key?"* Wait for the answer before item 14.
 
-28. **docs/OWNER_CHECKLIST.md**, after this phase's last deploy: lines 1–12 on your iPhone (Safari, then the installed app), lines 13–17 in Admin Mode. Report any line that is not as described, with the page and a screenshot. *Unlocks:* "verified on real devices" for desktop, mobile and the installed app, and Admin's own screens verified on production (OD10, OD12), which no engineering session can do.
+    Never create another application and never move production to another key: Riot encrypts player ids per application, so every stored id would change. *Done:* tell a session the date, that the type is Personal, and Riot's answer when it comes.
+14. **Switch on (last).** Only after items 10, 11 and 13, and Riot's answer if you asked:
+    1. [Settings → Secrets and variables → Actions](https://github.com/AscendMCMXCIX/UNIIVERSE/settings/secrets/actions) → **New repository secret**: name `RIOT_API_KEY`, value the **same** key as Vercel's production `RIOT_API_KEY`. The job checks that it is the app's own key.
+    2. Tell a session **"go"**. That approves the enabling pull request and the job's daily run. The session builds, validates, merges and deploys the code switch, the live privacy row, System Health's panel and a perf-probe step.
+    3. After that deploy, on the same page → **Variables** → **New repository variable**: `GLOBAL_BUILDS_COLLECTION` = `on`.
 
-## No longer asked (done or obsolete, so nobody asks again)
+    *Unlocks:* Champions' builds and runes from games of every rank in every region over the last three patches, with ARAM. ARAM: Mayhem cannot be collected, because Riot keeps its matches private; the page already says so. The first run's log line "ARAM N" confirms that Riot's match lists include ARAM games, which Riot does not document.
 
+## C. One reading (two numbers)
+
+15. **Vercel usage.** [Vercel](https://vercel.com/dashboard) → your account → **Usage**, filtered to the project, last 30 days: **Fluid Active CPU** per day for the last 7 days (seconds), and **Fluid Provisioned Memory** (GB-hours). Send the numbers to a session. *Why:* they confirm or lower the limit of about 6 deploys a day (CLAUDE.md §4), and show whether Team Overview's slow first desktop load is cold starts (STATUS.md, record 3).
+
+## D. Short answers (the recommendation stands if you don't reply)
+
+**A ready-made reply** (copy it, changing any answer you disagree with): *"16 keep · 17 leave dormant · 21 accepted · 22 approved after the 7 Dec backup · 24 accept · 26 fine"*. Items 18 and 20 need a one-minute look each before you answer them.
+
+16. **Team Overview's band above the header at 1920 and 2560 wide (OD13).** **Recommended: keep** the approved design. The alternative caps the space above the header at 3rem; it was previewed on 20 Nov. *Reply:* "16 keep" or "16 cap".
+17. **The iOS Simulator workflow (OD11).** **Recommended: leave it dormant** on its two `ios-sim/` branches (the branch cleanup keeps them). WebKit in CI already checks Safari's engine on every pull request; the Simulator would add a workflow to maintain for little extra. *Reply:* "17 leave dormant" or "17 add it".
+18. **18 Nov's `rank-schedule-off` (OD2).** Open Admin Mode → **Audit Logs** → **Data & jobs**, 18 Nov about 09:00 UTC, and see whose entry it is. *Reply:* "18 mine" or "18 not mine". If not yours, reset that account's password at once (Admin → Accounts).
+20. **The setup key's length.**
+    1. Open Admin Mode → **System Health** → **Environment**.
+    2. **If "Session signing secret" shows as set:** recommended. In Vercel (Production), replace `UNIIVERSE_ACCESS_PASSWORD` with 32 or more random characters from your password manager, then keep it there. The next deploy carries it.
+    3. **If it shows as not set:** change neither. The setup key then also keys the erasure records, so a session must prepare that change with you.
+
+   *Reply:* "20 checked" (and which case).
+21. **Three accepted security trade-offs** (STATUS.md, "Needs the owner" 6): scrypt's cost at 2^14, no nonce-based Content-Security-Policy, and the database's TLS without certificate verification. **Recommended: accept all three**; each is revisited when its code is next touched. Optionally untick **Wikis** in [Settings → General → Features](https://github.com/AscendMCMXCIX/UNIIVERSE/settings) (unused). *Reply:* "21 accepted".
+22. **`account_match_prep` (new; not covered by "empty tables").** It holds 3,015 rows of per-game preparation figures for members' games, from a retired design. No page or job reads or writes it, and a member's erasure removes their rows. **Recommended: drop it** (data minimisation), in a later batch after the weekly backup of 7 Dec holds it. *Reply:* "22 approved after the 7 Dec backup" or "22 keep".
+23. **Edit histories (manual; GitHub offers no API for this).** On [issue #251](https://github.com/AscendMCMXCIX/UNIIVERSE/issues/251) (its description and first comment) and [PR #254](https://github.com/AscendMCMXCIX/UNIIVERSE/pull/254) (its description): click **edited** → each older revision → **Delete revision from history**. They hold match ids from before the 16 Nov clean-up. *Done:* tell a session.
+24. **Three one-screen layout choices (veto only):** Profile Overview's 2×2 from 1280px wide (what makes it fit at 1366×768), Champion Stats' preview order leading to the band, and Previews' scaled device mock-up. **Recommended: accept all three.** *Reply:* "24 accept", or name the one to revert.
+26. **The live privacy rows of 27 and 30 Nov.** Open production's `/privacy` once and read the rows dated 27 and 30 Nov. **Recommended: "fine"** unless something reads wrong to you. *Reply:* "26 fine", or give edits.
+27. **Ability ranges:** nothing to do unless one looks wrong in use; then name the champion and ability.
+
+## E. On your phone and in Admin Mode (about 15 minutes)
+
+28. **The device check**, once after this batch's Production check has passed (Actions → Production check is green). Tick each line. A line that is not as described is not "good": say which line, on which page, and attach a screenshot if you can. No engineering session can check a real device or open Admin Mode on production. The lines are kept in [docs/OWNER_CHECKLIST.md](https://github.com/AscendMCMXCIX/UNIIVERSE/blob/main/docs/OWNER_CHECKLIST.md) and copied here:
+
+⟦DEVICE⟧
+
+## Settled (nothing to do; listed so nobody asks again)
+
+- **1, the 23 Nov backup:** let it expire (your decision of 1 Dec). A newer verified backup exists: 30 Nov, restored and every table counted.
+- **9, the frame:** every rank, on all 15 servers (your request of 1 Dec).
+- **12, CommunityDragon:** accepted for augment names and the seven stat shards' names (your decision of 1 Dec). ⟦SHARDS_SHORT⟧
+- **22, the empty tables:** ⟦DROP_SHORT⟧
+- **25, Matchup Intel's reviewed notes:** removed on 1 Dec at your request; the stored notes stay, read by no page.
+- **The multikill board's columns and the profile section's name** (your decisions of 1 Dec): built (above).
+- **Dependabot's `cross-spawn` alert (13, critical, development only):** fixed by engineering on 1 Dec (7.1.2 through an override; Dependabot's own update had failed).
 - **#212 (Meta & Trends' leftovers):** done another way, by #337 and migration 0068 (24 Nov, with your approval).
 - **`VERIFY_ACCOUNT_SECRET`:** set; the Production check signs in with it.
 - **Confirm Fluid compute:** answered by the deployed code (item 15).
-- **OD21, erasures and the activity log:** `erasure-reconcile-count` ran on 30 Nov (Data jobs 46504668573): 0 erasure records, nothing to reconcile, so no decision is needed until an erasure exists.
+- **OD21, erasures and the activity log:** `erasure-reconcile-count` ran on 30 Nov (Data jobs 46504668573): 0 erasure records, so no decision is needed until an erasure exists.
 - **The one-row lane-opponent repair:** run by an engineering session after its count, as docs/DATA_PIPELINES.md allows (Data jobs 46521831775: 1 changed; data-audit now reads 0 disagreements).
 - **The 60-day schedule rule's workflow fix:** not recommended (it would widen a workflow token). Item 4's monitor and the monthly Dependabot merge cover it.
-- **#308's 45-minute WebKit limit, the "production runs main" workflow, the Master+ switch-on steps, Matchup Intel's old curation questions, the multikill fairness decision, Played Together's held fold:** obsolete, superseded or already in the recommended state (STATUS.md, "Completion phase").
-- **The stale scheduled task of 1 Dec 2026** (the archived session's pre-Release 19 ranked-year prompt): disabled on 30 Nov; the 5 Jan 2027 check covers the transition.
+- **#308's 45-minute WebKit limit, the "production runs main" workflow, the Master+ switch-on steps, Matchup Intel's old curation questions, the earlier multikill fairness decision, Played Together's held fold:** obsolete, superseded or already in the recommended state (STATUS.md, "Completion phase").
+- **The stale scheduled task of 1 Dec 2026** (an archived session's pre-Release 19 ranked-year prompt): disabled on 30 Nov; the 5 Jan 2027 check covers the transition.
 
 ## Not yours (recorded so nobody waits on you)
 
 - **Scheduled checks of the coordinating session:**
-  - 7 Dec 2026: the Monday perf probe (All Champions' preview timings, Leaderboards without the comparison statement), Team's field figures;
-  - 28 Dec 2026: the multikill audit run that measures the role averages again (the new score's rates, their drift and the order under anonymous labels);
+  - 7 Dec 2026: the Monday perf probe (Leaderboards, All Champions' preview timings), Team's field figures;
+  - 28 Dec 2026: the multikill audit run that measures the role averages again;
   - 5 Jan 2027: the ranked-year transition on production.
 - **Engineering's dated work:**
   - setting 2027's ranked start date when Riot publishes it (a one-line change);
