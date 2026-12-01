@@ -101,8 +101,11 @@ compact "not collected yet" state, and nothing is read from Riot for this featur
   each chosen match fetched, classified by its own record, and its timeline fetched only when a category counts it on a
   kept patch (a timeline is needed for the skill order, starting items, boots and purchase order). Arena's games come
   from the normal list (Riot lists Arena as normal) and are classified by their record, so no list of Arena's queue ids is
-  kept and a new Arena queue is counted as soon as it is played; ARAM's games (queue 450) come from the normal list too
-  and are counted in their own category since 1 Dec 2026 (before, fetched and dropped); Swiftplay, ARAM: Mayhem's (when
+  kept and a new Arena queue is counted as soon as it is played; ARAM's games (queue 450) are expected in the normal
+  list too and are counted in their own category since 1 Dec 2026 (before, fetched and dropped). Riot does not document
+  which queues `type=normal` lists, so this is to be confirmed by the first run's "ARAM N" counts: ARAM 0 in every window
+  means the list leaves ARAM out, so ARAM honestly stays "not collected yet", a draw costs what it did before ARAM (the
+  budgets' ARAM estimates do not apply), and collecting ARAM would need another list (a session's change); Swiftplay, ARAM: Mayhem's (when
   Riot gives one) and the rest are fetched and counted nowhere. A ladder page or list that fails ends only that draw (it is not counted); five such draws in a row end the
   window early. A match Riot will not give (a private ARAM: Mayhem game answers 403) counts nowhere.
 - **Weights (`drawWeight`, `src/domain/high-elo/sample.ts`, generalised from the Master+ design's Horvitz–Thompson
@@ -320,7 +323,7 @@ GitHub Actions (global-builds.yml, daily)            Vercel (the app)           
   it. **ARAM (1 Dec 2026)** changes no match request and no list: its games are among the normal list's two fetched
   games, which were fetched before and dropped; now each ARAM game kept adds its timeline (one regional request), so a
   draw's upper bound stays 10 regional requests and a draw whose four games hold k ARAM games costs k more than before
-  (10 − k then). If a draw's games hold on average 0.5 to 1 ARAM game, a draw costs about 5–10% more, so within the same
+  (10 − k then; if the normal list holds ARAM at all, which the first run confirms: "How games are chosen"). If a draw's games hold on average 0.5 to 1 ARAM game, a draw costs about 5–10% more, so within the same
   time limit Summoner's Rift and Arena get about 5–10% fewer games (about 2,300–3,800 a day) and ARAM gets that 0.5 to 1
   game a draw besides, at most half the fetched games (an estimate: the share of ARAM in the normal lists is not known;
   the run's summary and each window's log line count ARAM apart, "ARAM N"). The first run of a patch also measures the frame's ladders: 31 strata × about 2·log₂(pages) + 1 requests on each
@@ -339,7 +342,12 @@ GitHub Actions (global-builds.yml, daily)            Vercel (the app)           
   patch; a full Rift row is about 12 KB stored and 20–25 KB as text, with up to 50 values a kind; every rank shows more
   varied values, so rows sit nearer the full size), and ARAM about 2–6 MB more (one row per champion and patch, about
   170 × 3 rows of at most about 12 KB), so **17–58 MB**; cap **90 MB** of live data (60 MB until 1 Dec 2026: the retention's
-  1.5; the database holds about 180 of its 500 MB, so 90 more stays under the 80% alert). If the cap is reached
+  1.5). The cap counts the rows' live bytes, not the files: the daily upserts of packed jsonb leave dead row versions and
+  TOAST bloat until autovacuum reuses the space, so the tables' files can grow well past 90 MB. What the 80% alert sees is
+  `db-usage`'s database size (docs/MONITORING.md, 400 of the plan's 500 MB), files included: the database held 173 MB on
+  18 Nov 2026 and grows about 2 MB a day, so about 200 MB at the switch-on, and 90 MB of live rows leaves about 110 MB for
+  bloat and growth. Check `db-usage`'s size for the five `global_build*` tables a week after switching on
+  (docs/HOSTING_USAGE.md, "What to watch after switching on"). If the cap is reached
   mid-patch, writes and cursors stop until a patch ages out (up to two weeks of failed runs, each emailed), and Admin
   says so. Egress: the ingestion sends its windows in (ingress) and reads back only its answers and the totals' rows (a
   few KB a window; the review of 30 Nov 2026 measured 3.65 MB a window when the merge read the stored rows back,
@@ -651,7 +659,9 @@ word (`src/server/riot/registration-description.test.ts` keeps the copies the sa
    for a platform before its 31 strata are read) and read its log: the ladder sizes of each platform (31 strata each,
    totals that look like whole ladders, EUW about 3–4 million, with players in Master, Grandmaster and Challenger on the
    large servers and no stratum at a suspicious exact multiple of 205: "The frame"), a window per platform with its draws
-   and games (Summoner's Rift, Arena and ARAM counted apart), `counted`. Admin → Data & Integrations then shows the games per category. The first full run fills the
+   and games (Summoner's Rift, Arena and ARAM counted apart), `counted`. ARAM 0 in every window means Riot's normal match
+   list leaves ARAM out: ARAM then stays "not collected yet" (honestly) and its budget estimates do not apply; tell a
+   session, which would need another list to collect it. Admin → Data & Integrations then shows the games per category. The first full run fills the
    current patch's first day; the page shows a champion-role once it has 100 effective games over the window.
 7. **To stop it:** set the variable to anything but `on` (the next run is skipped); the counts expire three patches
    later (about six weeks), when the daily housekeeping deletes them.
