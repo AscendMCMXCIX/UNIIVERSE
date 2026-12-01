@@ -38,9 +38,13 @@ rem, 736px at 16px, it takes its short form: the totals in the identity bar, the
 label and figure with the subs under them, the kills line and the coverage as one text, an 8px rhythm
 and the page's 12px foot; under 48 where the section is narrow, 1356–1463px with the sidebar open,
 where the tall form's lines wrap, keeping the 28px foot; docs/RESPONSIVE.md, "the short form"). The section is the rest of the window under the profile's
-band, its tabs and the one-line section header; the list and the preview are two cards side by side
-that both reach the window's foot, their footers on one baseline. **Nothing grows the page: the
-champions, the lane opponents and an opponent's games are in pages** of the complete rows that fit
+band, its tabs and the one-line section header; the list and the preview are two cards side by side,
+the preview reaching the window's foot and the list's card as tall as its rows (since 1 Dec 2026;
+until then both reached the foot, their footers on one baseline). **Nothing grows the page: the
+champions are ten a page** at every size (the owner's request of 1 Dec 2026: "All Champions should
+only display 10 per page"; one-line rows, 2rem tall and 1.5rem in the short form, so that ten fit
+everywhere the workspace applies; docs/RESPONSIVE.md, "Ten a page"), **and the lane opponents and an
+opponent's games are in pages** of the complete rows that fit
 between each list's first row and its footer, less a 1rem guard (`useRowBudget`, measured live, so a
 shorter window or a larger root shows fewer rows; text never shrinks; nothing scrolls inside;
 nothing is clipped), with a pager in each footer ("8–14 of 30", the shared `Pager`) that reaches
@@ -57,7 +61,8 @@ first click went back to the grid); Back closes it; ‹ › step champions, the 
 under it; closed, the focus is on the row of the champion it shows (until 28 Nov 2026 the row it was
 opened from). Everywhere else (phones, tablets, short or narrow windows, a larger text size) the
 page keeps the flow described next, unchanged. Measured rows per page (sidebar open and folded): the
-champions 7, 9, 9 and 11 at 1366 × 768, 1440 × 900, 1648 × 900 and 1920 × 1080; Ambessa's lane
+champions 10 at every size since 1 Dec 2026 (7, 9, 9 and 11 at 1366 × 768, 1440 × 900, 1648 × 900 and
+1920 × 1080 before); Ambessa's lane
 opponents 10, 18, 16 and 22 (two columns); an opponent's games 10, 18, 16 and 20.
 
 **Where it opens (the flow).** On a computer (from 768px wide, in a window taller than 480px, where the

@@ -243,13 +243,16 @@ over the one screen. Leaderboards is one screen from a 59rem page too (docs/TEAM
 seven players, 36px for nine), so a full roster of nine fits 1440 × 900, 1920 × 950 and 1920 × 1080.
 All Champions is one screen on a desktop window too (the owner's request of 27 Nov 2026: its
 one-screen workspace, docs/RESPONSIVE.md): at 1366 × 768, 1440 × 900, 1648 × 900 and 1920 × 1080,
-the sidebar open and folded, with text 1% wider, the page never scrolls; its champions, lane opponents
-and an opponent's games are in pages of the rows that fit (`useRowBudget`, `Pager`), and its two cards
-fill the frame to the window's foot, their footers on one baseline (a workspace's panes are its frame,
-the one exception to "no card stretched", marked `data-ws-fill="panes"`, their footers pinned:
-`data-ws-pinned`; its window, where the section is too narrow for the pane, is as tall as its content
-since 30 Nov 2026). A shorter desktop window, down to a laptop's browser
-window (41rem tall: 656px at 16px), keeps the workspace with fewer rows; under 46rem the workspace
+the sidebar open and folded, with text 1% wider, the page never scrolls; its champions are ten a page
+at every size (the owner's request of 1 Dec 2026: one-line rows, 2rem tall and 1.5rem in the short
+form, so that ten fit; the list's card as tall as its rows, the last page held to a full one's
+height), its lane opponents and an opponent's games in pages of the rows that fit (`useRowBudget`,
+`Pager`); the open champion's pane fills the frame to the window's foot (the one exception to "no card
+stretched", marked `data-ws-fill="panes"`, its footer pinned: `data-ws-pinned`; until 1 Dec 2026 the
+list's card too, their footers on one baseline; its window, where the section is too narrow for the
+pane, is as tall as its content since 30 Nov 2026). A shorter desktop window, down to a laptop's browser
+window (41rem tall: 656px at 16px), keeps the workspace with fewer opponents and games a page (the
+champions stay ten); under 46rem the workspace
 takes its short form (the totals in the identity bar, the figures in one row, an 8px rhythm, the
 page's 12px foot), and under 48rem where the section is narrow (1356–1463px with the sidebar open,
 where the tall form's lines wrap), and every state fits, a champion of five positions with an opponent's games open
@@ -267,7 +270,7 @@ are as tall as what they hold (since 30 Nov 2026: fit, don't fill), so the margi
 each paged card's foot to its limit: **a paged card ends at least 12px above the window's foot less
 `#content`'s padding** (or the docked Peek's frame, or a workspace window's foot at its tallest), the
 paged list's own guard band (`useRowBudget`). Where an equal-height layout pins a footer to its card's
-foot (All Champions' panes, Leaderboards' boards: `data-ws-pinned`) it is **from the list's last row
+foot (All Champions' pane, Leaderboards' boards: `data-ws-pinned`) it is **from the list's last row
 to that footer, at least 12px**, as before. It holds everywhere the workspace applies, from 41rem tall
 and in a workspace window, with the wider text too. `e2e/workspace.ts` holds the measure (`fits`,
 `MARGIN`), for every page's spec and the platform's (`e2e/one-screen.spec.ts`).

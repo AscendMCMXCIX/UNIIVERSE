@@ -1,9 +1,9 @@
 /*
   ALL CHAMPIONS' ONE-SCREEN WORKSPACE in the Production check (scripts/live-check.mjs,
   workspaceFacts; docs/LIVE_VALIDATION.md, "What it checks"; the owner's request of 27 Nov 2026): on a
-  desktop window All Champions never scrolls, its champions, the open champion's lane opponents and
-  one opponent's games are in pages of the rows that fit, and every record is reachable through the
-  pages. Read in the page at 1440 × 900, 1920 × 950 and 1920 × 1080 (all of them the workspace) and
+  desktop window All Champions never scrolls, its champions are ten a page (the owner's request of 1 Dec
+  2026), the open champion's lane opponents and one opponent's games are in pages of the rows that fit,
+  and every record is reachable through the pages. Read in the page at 1440 × 900, 1920 × 950 and 1920 × 1080 (all of them the workspace) and
   judged apart from the browser, so a unit test can hand it any state
   (src/server/ops/live-check-workspace.test.ts).
 
@@ -15,8 +15,8 @@
 
 /**
  * The least room a paged card keeps to spare (docs/STANDARDS.md, "A layout held to a measure keeps a margin"): its foot above the
- * window's limit, or, with its footer pinned to its foot (data-ws-pinned: All Champions' panes, the owner's one-window design of
- * 27 Nov 2026, the list and the pane side by side with their footers on one baseline), its last row above that footer.
+ * window's limit (the list's card, as tall as its ten rows since 1 Dec 2026), or, with its footer pinned to its foot
+ * (data-ws-pinned: All Champions' pane, the owner's one-window design of 27 Nov 2026), its last row above that footer.
  */
 export const WORKSPACE_MARGIN = 12;
 
