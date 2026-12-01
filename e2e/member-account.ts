@@ -10,8 +10,11 @@ import { pick } from "./select";
 export const view = (context: BrowserContext, baseURL: string, as: "admin" | "player") => context.addCookies([{ name: "uniiverse_view", value: as, url: baseURL }]);
 export const unique = (base: string) => `${base}${Date.now().toString(36).slice(-5)}`;
 
-/** Creates a team member account in Users & Permissions (as the admin page); returns its username and temporary password. */
-export async function createMember(admin: Page, base = "Viewer"): Promise<{ username: string; temporary: string }> {
+/**
+ * Creates a team member account in Users & Permissions (as the admin page); returns its username and temporary password.
+ * `access: "personal"` makes a personal-use account instead: no team membership, so no roster, board or lineup grows with it.
+ */
+export async function createMember(admin: Page, base = "Viewer", access: "team" | "personal" = "team"): Promise<{ username: string; temporary: string }> {
   const username = unique(base);
   if (!admin.url().startsWith("http")) await admin.goto("/");
   await view(admin.context(), admin.url().split("/").slice(0, 3).join("/"), "admin");
@@ -35,7 +38,7 @@ export async function createMember(admin: Page, base = "Viewer"): Promise<{ user
   }).toPass({ timeout: 30_000 });
   await verify.click();
   await expect(admin.getByTestId("riot-verified")).toBeVisible();
-  await admin.getByTestId("new-access-team").check();
+  await admin.getByTestId(`new-access-${access}`).check();
   await expect(async () => {
     if (await create.isDisabled()) await name.fill(username);
     await expect(create).toBeEnabled({ timeout: 2_000 });
@@ -163,6 +166,28 @@ export async function openPerson(admin: Page, text: string, rowTestId = "admin-p
     await expect(view).toBeVisible({ timeout: 2_000 });
   }).toPass({ timeout: 30_000 });
   return view;
+}
+
+/**
+ * Entries in the audit log, all about one new account (the demo seeds none): a personal-use account made for it (one entry),
+ * then signed out everywhere from its view `count - 1` times (one entry each; it is signed in nowhere, so nothing else changes).
+ * Returns the account's username and id (Audit Logs' ?person=, read from its view's "See all in Audit Logs").
+ */
+export async function auditEntries(admin: Page, count: number, base = "Audited"): Promise<{ username: string; id: string }> {
+  const { username } = await createMember(admin, base, "personal");
+  await admin.goto("/admin/people");
+  const view = await openPerson(admin, username);
+  const all = view.getByTestId("person-activity-all");
+  await expect(all).toBeVisible();
+  const id = new URL((await all.getAttribute("href"))!, "http://x").searchParams.get("person")!;
+  for (let n = 1; n < count; n++) {
+    await view.getByTestId("sign-out-everywhere").click();
+    const confirm = admin.getByRole("dialog", { name: `Sign ${username} out everywhere?` });
+    await confirm.getByTestId("confirm-dialog-confirm").click();
+    await expect(confirm).toBeHidden();
+    await expect(view.getByTestId("sign-out-everywhere")).toBeEnabled();
+  }
+  return { username, id };
 }
 
 /** Signs in with the temporary password and chooses the permanent one; the setup form opens next. */

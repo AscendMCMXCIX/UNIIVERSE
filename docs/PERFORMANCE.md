@@ -575,6 +575,28 @@ forgotten first, as always:
   most of the ~0.6 s is the counting rule's statement over `account_matches` or the first run's cold
   pages: an inference the split will settle.
 
+**The split, and the fix (30 Nov 2026).** Data jobs 46504668573 (20:18 UTC, on 10a6e66) read the cold
+step as 693.3 ms: **the counting rule 37.5 ms, the statement 650.6 ms**, and the statement explained
+straight after it 41.1 ms in the database with every page from the cache. So the time is the
+statement's first read of `match_multikills` from disk, not the counting rule and not the plan's work.
+The table's own counters (`db-usage`, the same run) say how it read: since 27 Nov, 1.29 million rows
+fetched through its index and 3 sequential scans in all. On production's statistics the planner
+probes the primary key once a game and fetches the ~1,200 heap pages one 8 KB read at a time, which a
+cold disk serves slowly; a sequential scan reads the same pages ahead in large reads (the design
+map's cold runs: 872 pages read in sequence in 25–33 ms, with Postgres restarted and the OS cache
+dropped). The statement now runs in a transaction that turns index and bitmap scans off for itself
+alone (`set_config(…, true)`, which is `SET LOCAL` and ends with the transaction, so the pooled
+connection is left as it was); the answer is the same statement's, strictly equal to the 26 Nov
+reference (`tests/db/match-multikills.test.ts`), and a test holds that five games of a large table,
+where the planner's own choice is the index, are still read in sequence. The probe's
+`leaderboards.multikill-statement` note now ends with the plan's scan ("Seq Scan on
+match_multikills"), so the next probe shows the plan production runs and its cold time. Cost: none
+(the same pages, read in larger reads; one more round trip for the setting, a few ms).
+If the cold step still stays well above 0.5 s after this, the remaining lever is to take the
+statement out of the visit altogether: a stored result (aggregates only, as now), refreshed in the
+background when the team's history changes and deleted by an erasure. That needs a migration and a
+privacy review, so it is not built unless the next probe shows it is needed.
+
 - **Rejected:** an index on an expression of the players (Postgres recomputed it from the heap and
   TOAST: no faster); a generated column with a compact summary in `match_details` (rewrites the
   table under an exclusive lock and grows every other reader's heap); a longer or shared cache on
@@ -772,7 +794,11 @@ The server's part was small: TTFB 0.13 s here. The redirect from `/` added about
   - The stage floor's watermark under five cards across (the team's logo, `lineup-stage-floor`) is lazy (`loading="lazy"`) too: no preload names it, and where the floor is hidden (phones, tablets, narrower desktops: wherever the lineup is not five across) it is not fetched.
   - The later cards' members' pictures (`/api/avatars`) wait too (since November 2026): they are not displayed until then, each keeping its round place, so none is fetched while the first card's art is on its way. The first card's own picture and the viewer's in the top bar do not wait. `e2e/team-layout.spec.ts` checks it on a 375 × 667 phone with a member's picture on a later card.
   - Since the carousel (23 Nov 2026) the track loops: once the page is interactive, the last two cards stand before the first (their flex order), ready to swipe to. They are later cards like the rest, their art and pictures waiting the same way (the waiting follows each card's place in the lineup, `data-art-later`, not where it is drawn), and the first card is still the one drawn first, at once. The lineup pager's pictures waited too until it went with the carousel.
-- **Member and public pages preconnect to Data Dragon.** Next sends the hint as a `Link` response header (checked on a local production build). The layout sends it, so it does not wait for the page's data: the connection can open while the server is still building the roster.
+- **Member and public pages preconnect to Data Dragon.** The layouts render `<link rel="preconnect">`, which React puts in the shell's `<head>`, so it is in the first bytes and does not wait for the page's data: the connection can open while the server is still building the roster.
+  - Until 30 Nov 2026 the layouts called react-dom's `preconnect()`. Without streaming Next sent that as a `Link` response header, but once the response streams (the layout waits on the database, as it does in production) the hint reached the page only inside its inline data, which the browser acts on after the app's code has loaded: a local build with the layout and roster held 60 and 150 ms had it in neither the headers nor the head.
+  - `e2e/team-layout.spec.ts` reads the page the server sent and asserts the link before `</head>`.
+  - This environment's Chromium opens no early connection for preconnect hints at all (a static page with the tag or the header showed none), so the gain was not measured here; the field's LCP per device class (`fieldVitals`) is the measure.
+- **The proxy no longer runs for the start page or the public files** (30 Nov 2026). Its matcher skips `/` (the page decides on the server who is asking, and the proxy only let it through), the service worker, the offline page, the manifest, `riot.txt`, the favicon and the app icons, so each of those requests is answered without a function. Each skipped name is anchored and `/icons/` is skipped only for `.png` file names, so a traversal-shaped or encoded path still runs the proxy (`src/proxy.test.ts`).
 
 `e2e/team-layout.spec.ts` checks the order on all three viewports.
 

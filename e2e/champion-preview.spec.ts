@@ -1023,6 +1023,51 @@ test("a game opened from the preview has a history entry of its own: Back closes
   await expect(page).not.toHaveURL(/champion=/);
 });
 
+test("a game opened from an opponent's games is Match History's game window: its place among that opponent's games, Previous and Next through them, the workspace's wide window on a desktop (the owner's report of 30 Nov 2026)", async ({ page }, info) => {
+  // Until 30 Nov 2026 All Champions opened its games in the bare match window: no steps, and on a desktop not the
+  // workspace's game window Match History, Team → Matches and Leaderboards open.
+  const profile = await demoMember(page);
+  await page.goto(`${profile}/champions`);
+  const content = page.getByTestId("champion-preview-content");
+  const win = page.locator("dialog[open][data-testid=match-detail]");
+  // A champion with an opponent met at least twice, so there is a game to step to.
+  await openRow(page, page.getByTestId("top-champion").first());
+  await expect(content.getByTestId("champion-preview-opponent").first()).toBeVisible();
+  let opponent: Locator | null = null;
+  for (const o of await content.getByTestId("champion-preview-opponent").all()) {
+    if (Number(await o.getAttribute("data-games")) >= 2) {
+      opponent = o;
+      break;
+    }
+  }
+  expect(opponent, "the demo's first champion has an opponent met at least twice").not.toBeNull();
+  const games = Number(await opponent!.getAttribute("data-games"));
+  await opponent!.getByRole("button").click();
+  await expect(content.getByTestId("champion-preview-pairing")).toBeVisible();
+  await content.getByTestId("champion-preview-game").first().click();
+  await expect(win).toBeVisible();
+  if (info.project.name === "desktop") {
+    await expect(win, "the workspace's game window").toHaveAttribute("data-size", "workspace");
+    await expect(win, "at the match window's width").toHaveAttribute("data-width", "game");
+  }
+  await expect(win.getByTestId("match-detail-position")).toHaveText(`Game 1 of ${games}`);
+  const first = new URL(page.url()).searchParams.get("match");
+  const entries = await page.evaluate(() => history.length);
+  await expect(win.getByTestId("match-detail-prev")).toBeDisabled();
+  await win.getByTestId("match-detail-next").click();
+  await expect(win.getByTestId("match-detail-position")).toHaveText(`Game 2 of ${games}`);
+  await expect.poll(() => new URL(page.url()).searchParams.get("match"), "the next of that opponent's games").not.toBe(first);
+  expect(await page.evaluate(() => history.length), "a step replaces the game, as in Match History").toBe(entries);
+  await win.getByTestId("match-detail-prev").click();
+  await expect(win.getByTestId("match-detail-position")).toHaveText(`Game 1 of ${games}`);
+  expect(new URL(page.url()).searchParams.get("match")).toBe(first);
+  // Back closes the game in one step, whatever was stepped through, and the preview stays.
+  await page.goBack();
+  await expect(win).toHaveCount(0);
+  await expect(page).not.toHaveURL(/[?&]match=/);
+  await expect(content).toBeVisible();
+});
+
 test("a link away from a game opened from the preview, then Back: each Back undoes one step (the game, the preview, the list), no entry twice", async ({ page }, info) => {
   // Release 11's leftover (A15a, the Release 19 reconciliation): a duplicate history entry after a link away and Back. Not reproduced
   // on Release 18's rebuilt preview; this holds it. The desktop's window has the player's link on screen.

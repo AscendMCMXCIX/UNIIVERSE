@@ -183,8 +183,13 @@ describe("team leaderboards data", () => {
     // Its statement explained (27 Nov 2026): pages and the one table it reads, the players' counters, never the records.
     const statement = steps.find((s) => s.name === "leaderboards.multikill-statement")!;
     expect(statement.error).toBeUndefined();
-    expect(statement.note).toMatch(/^[\d.]+ ms in the database · \d+ pages from its cache · \d+ read · \d+ temporary · reads match_multikills$/);
-    expect(`${form.note} ${records.note} ${comparison.note} ${statement.note}`).not.toMatch(/Ace|Bea/);
+    // …read in sequence, never through an index (30 Nov 2026: the index read cost 650 ms cold on production).
+    expect(statement.note).toMatch(/^[\d.]+ ms in the database · \d+ pages from its cache · \d+ read · \d+ temporary · reads match_multikills · (Parallel )?Seq Scan on match_multikills$/);
+    // Postgres's own figures for the statement (pg_stat_statements where installed): numbers, or that they are unavailable.
+    const statistics = steps.find((s) => s.name === "leaderboards.multikill-statistics")!;
+    expect(statistics.error).toBeUndefined();
+    expect(statistics.note).toMatch(/^(\d+ runs · mean [\d.]+ ms · slowest [\d.]+ ms on the server · \d+ pages read from disk, \d+ from its cache|statement statistics unavailable)$/);
+    expect(`${form.note} ${records.note} ${comparison.note} ${statement.note} ${statistics.note}`).not.toMatch(/Ace|Bea/);
     // Match History's member counts for the busiest player: counts only, never a name.
     const members = steps.find((s) => s.name === "profile.historyMembers")!;
     expect(members.error).toBeUndefined();
