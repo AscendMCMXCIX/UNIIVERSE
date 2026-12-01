@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { ARAM_GAME_MODE, ARAM_MAP_ID, ARAM_QUEUE, categoryOf, COLLECTED_CATEGORIES, FRAME_FLOOR, LADDER_STRATA, OPTIONS_PER_PART, RIFT_QUEUES, WINDOW_PATCHES, WIN_RATE_GAMES } from "@/domain/global-builds";
 import { LADDER_SHARE, LADDER_SHARE_OC1, REGION_SHARE } from "@/server/global-builds/collector/run";
+import { FRESH_PATCHES, SHOWN_PATCHES } from "@/domain/matchup/notes";
 
 /*
   The product's description in Riot's Developer Portal must describe every use: "Any new features
@@ -160,5 +161,43 @@ describe("the registration's description", () => {
   it("is as long as RIOT_COMPLIANCE.md says", () => {
     expect(proposed.length).toBe(2_963);
     expect(read("docs/RIOT_COMPLIANCE.md")).toContain("Length: 2,963 characters");
+  });
+
+  /*
+    Added 1 Dec 2026 (review): the proposed text leaves Compare's early-lane band out, but the band is
+    still live until its removal merges. If the owner pastes while it is shown, the conditional edit puts
+    its sentences back. They must be the band's sentences of 30 Nov 2026 as docs/MATCHUP_INTEL.md quotes
+    them, say how long a reviewed note shows as the code decides it (domain/matchup/notes
+    noteFreshness), and give the length the edit states.
+  */
+  it("keeps the band's sentences for the paste while the band is shown, the same in every copy", () => {
+    const compliance = read("docs/RIOT_COMPLIANCE.md");
+    const entry = compliance.split("\n").find((l) => l.startsWith("- Compare's early-lane band still shown")) ?? "";
+    const sentences = /`(In Compare, for a lane chosen by hand[^`]*)`/.exec(entry)?.[1] ?? "";
+    expect(sentences).toMatch(/pick suggestion or advice\.$/);
+    expect(entry).toContain("insert, after `Arena augment names come from CommunityDragon.`, a space");
+    // How long a reviewed note shows, as the code decides it.
+    expect([FRESH_PATCHES, SHOWN_PATCHES]).toEqual([1, 3]);
+    expect(sentences).toContain(
+      "short notes the team's administrators write and review, labelled as reviewed notes with the patch each was reviewed on, marked as not re-checked from the second patch after that review and hidden from the fourth, or at once when Riot's data for either champion changes.",
+    );
+    // docs/MATCHUP_INTEL.md quotes the same sentences, wrapped.
+    const matchupDoc = read("docs/MATCHUP_INTEL.md");
+    const quoted = matchupDoc
+      .slice(matchupDoc.indexOf("> In Compare, for a lane chosen by hand"))
+      .split("\n")
+      .filter((l, i, all) => all.slice(0, i + 1).every((x) => x.startsWith(">")))
+      .map((l) => l.slice(2))
+      .join(" ");
+    expect(quoted).toBe(sentences);
+    // The edit applies where it says, and the lengths it gives are right (with and without ARAM).
+    const anchor = "Arena augment names come from CommunityDragon.";
+    expect(proposed.split(anchor)).toHaveLength(2);
+    const withBand = proposed.replace(anchor, `${anchor} ${sentences}`);
+    expect(withBand.length - proposed.length).toBe(741);
+    expect(entry).toContain("That adds 741 characters (3,704 in all; 3,661 without ARAM)");
+    expect(withBand.length).toBe(3_704);
+    // The Champion Intel part still ends with its own sentence about timers, so CHAMPION_INTEL.md's copy takes the same edit.
+    expect(/Champion Intel, for signed-in accounts[\s\S]*?no timers or tracking\./.exec(withBand)?.[0]).toContain(sentences);
   });
 });

@@ -244,8 +244,11 @@ from them in a docs note.
 Statistics of completed games and reviewed notes, worded as observations, one pair at a time chosen by
 hand: no matchup ranking, counter or ban list, tier list, pick suggestion or advice. Neutral words only
 (the refused words hold the band's fixed sentences and every note). Riot's registration description
-gains the band (the D1 text; proposed sentence below): until the owner pastes it, the registered text
-describes the old Matchup Intel.
+gained the band (the D1 text; its sentences below): until the owner pastes a proposed text, the
+registered text describes the old Matchup Intel. The proposed text of 1 Dec 2026 leaves the band out,
+as the owner does not want it; while the band is still shown when the owner pastes, these sentences go
+back in (docs/RIOT_COMPLIANCE.md, "If a part does not ship before the paste, or Compare's band is still
+shown"; `src/server/riot/registration-description.test.ts` keeps both copies the same).
 
 > In Compare, for a lane chosen by hand, it also states the differences between the two champions' Data
 > Dragon values in neutral words, totals of the lane at 10 minutes (gold, experience and CS differences,
