@@ -57,6 +57,8 @@ async function ownerJobs(page: Page, size: string) {
   await openDetails(details);
   // The static-data diff, beside the datasets: none recorded yet, or the patch the demo read from Data Dragon with its counts (static-diff.test.ts has every state).
   await expect(details.getByTestId("static-diff").getByTestId("static-diff-line").first()).toHaveText(/^(No patch recorded yet\.|\d+\.\d+ recorded: [\d,]+ champions?, [\d,]+ items?, [\d,]+ runes?\.)$/);
+  // The stat shards' names in the same card: the demo's stored copy of CommunityDragon's (OD7, settled 1 Dec 2026; every state in static-diff.test.ts).
+  await expect(details.getByTestId("static-diff").getByTestId("static-diff-shards")).toHaveText(/^Stat shards' names: 9 of 9, from the demo's copy of CommunityDragon's 26\.23 names, read \d{1,2} [A-Z][a-z]{2} \d{4}\.$/);
   // Matchup Intel's curation priorities left with it (23 Nov 2026).
   await expect(details.getByTestId("curation-priorities")).toHaveCount(0);
   const panel = page.getByTestId("jobs-panel");
