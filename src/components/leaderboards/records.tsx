@@ -364,9 +364,11 @@ const mkHeads = (averageTip: string) => (
     ))}
     <DataHead align="end">Made</DataHead>
     <DataHead align="end">
-      <span title={averageTip} data-testid="multikill-average-head">
+      {/* What the average is, on hover or a tap (the headings are aria-hidden: each Avg cell says it to screen readers; out of the tab
+          order, as the rows' own words already say it). */}
+      <InfoTip text={averageTip} tabIndex={-1} testId="multikill-average-head">
         Avg
-      </span>
+      </InfoTip>
     </DataHead>
     <DataHead align="end" className="pr-1.5">
       Score

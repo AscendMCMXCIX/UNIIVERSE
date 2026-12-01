@@ -318,11 +318,12 @@ export async function runPerfProbe(
       );
       // The multikill score: Riot's counting rule, read once for every page that shows multikills (its own cache, shared with the
       // profiles), and the season's champion rates, one stored row (cold: read from the database; warm: this instance's copy). The
-      // daily refresh works them out (the integrity job); here they are only read, or worked out once if none are stored, as a page
-      // would. Counts only: the pool's size, its champion-positions and the rates' age.
+      // daily refresh works them out (the integrity job); the probe only reads them, or works them out without storing them when none
+      // are stored (it changes nothing), so its time is then a page's first load after a deploy. Counts only: the pool's size, its
+      // champion-positions and the rates' age.
       const multikillCounting = await loadCountingReading(db);
       invalidateMultikillRatesCache();
-      const ratesStep = await step("leaderboards.multikill-rates", () => loadMultikillRates(db, data.currentSeason, multikillCounting.rule), {
+      const ratesStep = await step("leaderboards.multikill-rates", () => loadMultikillRates(db, data.currentSeason, multikillCounting.rule, { store: false }), {
         warm: true,
         note: (r) => {
           const x = r as MultikillRatesLoad;
@@ -330,7 +331,7 @@ export async function runPerfProbe(
         },
       });
       push(ratesStep);
-      const multikillRates = (await loadMultikillRates(db, data.currentSeason, multikillCounting.rule)).table;
+      const multikillRates = (await loadMultikillRates(db, data.currentSeason, multikillCounting.rule, { store: false })).table;
       push(
         await step("leaderboards.records", async () => buildRecordsView(data, {}, null, { multikillCounting, multikillRates }), {
           warm: true,

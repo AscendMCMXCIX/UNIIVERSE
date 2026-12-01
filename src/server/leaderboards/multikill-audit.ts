@@ -101,13 +101,15 @@ export async function runMultikillAudit(db: Db, options: { now?: Date } = {}): P
     // The guard works each score out with what the board held its games to; the new order with the same champions pulled towards the measured role rates.
     boardRates: table?.rate ?? roleRates(),
     measuredRates: rates.stored ? championRateTable(rates.stored, measured.rates).rate : roleRates(measured.rates),
+    // The stored rates' age (none when this check had to work them out itself: none were stored).
     champion: {
       basis: table ? "champion" : "role",
+      stored: !!table && !rates.computed,
       poolGames: table?.poolGames ?? null,
       cells: table?.cells ?? null,
       pull: table?.pull ?? null,
-      computedAt: table?.computedAt ?? null,
-      ageHours: table ? Math.round(((now.getTime() - new Date(table.computedAt).getTime()) / 3_600_000) * 10) / 10 : null,
+      computedAt: table && !rates.computed ? table.computedAt : null,
+      ageHours: table && !rates.computed ? Math.round(((now.getTime() - new Date(table.computedAt).getTime()) / 3_600_000) * 10) / 10 : null,
     },
     cost: { totalMs: Math.round(performance.now() - started), databaseMs: Math.round(databaseMs), positions: totals.length },
   });

@@ -295,9 +295,10 @@ describe("multikills", () => {
     const heads = /<div aria-hidden="true" data-testid="multikill-heads" class="([^"]*)">([\s\S]*?)<\/div>/.exec(html)!;
     expect(heads[1]).toContain("label-text");
     expect(heads[1]).not.toContain("label-caps");
-    expect(decode(heads[2]!.replace(/<[^>]+>/g, "|")).split("|").filter(Boolean)).toEqual(["#", "Player", "Games", "2×", "3×", "4×", "5×", "Made", "Avg", "Score"]);
+    expect(decode(heads[2]!.replace(/<span id="[^"]+" class="sr-only">[^<]*<\/span>/g, "").replace(/<[^>]+>/g, "|")).split("|").filter(Boolean)).toEqual(["#", "Player", "Games", "2×", "3×", "4×", "5×", "Made", "Avg", "Score"]);
     expect(heads[2]).toMatch(/<span class="min-w-0 whitespace-nowrap text-right">2×<\/span>/);
-    expect(heads[2]).toContain('<span title="The average for the same champions and roles, over as many games" data-testid="multikill-average-head">Avg</span>');
+    // The Avg heading's tip (an InfoTip on the word, out of the tab order: each Avg cell says the same to screen readers).
+    expect(heads[2]).toMatch(/<button type="button" [^>]*tabindex="-1" data-testid="multikill-average-head"[^>]*>Avg<\/button><span id="[^"]+" class="sr-only">The average for the same champions and roles, over as many games<\/span>/);
     expect(innerOf(html, "records-multikills")).not.toContain("label-caps");
   });
 

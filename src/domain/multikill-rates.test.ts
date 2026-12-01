@@ -114,7 +114,7 @@ describe("the guard and the new order", () => {
     // Each game held to 0.5 a game, whatever its role: the board's scores on that basis.
     const flat = () => 500;
     const members = board.map((m) => ({ ...m, shown: Math.round(scoreMember(m.id, m.games, "separate", flat).score!) })).sort((a, b) => b.shown - a.shown);
-    const champion = { basis: "champion" as const, poolGames: 21_000, cells: 640, pull: 25, computedAt: "2026-12-01T03:00:00.000Z", ageHours: 9 };
+    const champion = { basis: "champion" as const, stored: true, poolGames: 21_000, cells: 640, pull: 25, computedAt: "2026-12-01T03:00:00.000Z", ageHours: 9 };
     const s = rateAuditSummary({ season: 16, counting: "nested", measured: measureRoleRates(PRODUCTION), members, rule: "separate", boardRates: flat, measuredRates: flat, champion });
     expect(s.guard).toEqual({ matches: true, checked: 4, different: 0 });
     expect(s.order.sameFirst).toBe(true);

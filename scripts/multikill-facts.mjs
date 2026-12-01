@@ -89,8 +89,14 @@ export function readMultikillBoard(rolePattern) {
   });
   const heads = board.querySelector("[data-testid=multikill-heads]");
   const legend = board.querySelector("[data-testid=multikill-score-legend]");
-  // The headings as drawn: each heading's visible words (a hidden heading, or a hidden word of one, is left out).
-  const drawnHeads = heads && heads.getBoundingClientRect().height > 0 ? [...heads.children].filter((h) => h.getBoundingClientRect().width > 0).map((h) => (h.innerText ?? h.textContent ?? "").replace(/\s+/g, " ").trim()) : null;
+  // The headings as drawn: each heading's visible words (a hidden heading, or a hidden word of one, is left out; the Avg heading's tip,
+  // read out by its own InfoTip only, too).
+  const shownText = (h) => {
+    const copy = h.cloneNode(true);
+    copy.querySelectorAll(".sr-only").forEach((n) => n.remove());
+    return (h.innerText !== undefined ? (copy.innerText ?? copy.textContent) : copy.textContent ?? "").replace(/\s+/g, " ").trim();
+  };
+  const drawnHeads = heads && heads.getBoundingClientRect().height > 0 ? [...heads.children].filter((h) => h.getBoundingClientRect().width > 0).map(shownText) : null;
   return {
     present: true,
     rows,

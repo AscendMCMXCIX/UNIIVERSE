@@ -260,7 +260,7 @@ export function rateAuditSummary(input: {
   /** The same champion rates pulled towards the measured role rates instead of ROLE_RATE: the new order's. Without champion rates, the measured role rates. */
   measuredRates?: GameRate;
   /** The stored champion rates the board used (anonymous counts only), or why there were none. */
-  champion?: { basis: "champion" | "role"; poolGames: number | null; cells: number | null; pull: number | null; computedAt: string | null; ageHours: number | null };
+  champion?: { basis: "champion" | "role"; stored: boolean; poolGames: number | null; cells: number | null; pull: number | null; computedAt: string | null; ageHours: number | null };
   cost?: Record<string, number>;
 }) {
   const { measured, members, rule } = input;
