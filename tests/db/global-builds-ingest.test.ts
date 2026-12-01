@@ -378,47 +378,53 @@ describe("the global builds' ingestion", () => {
     expect((await post(JSON.stringify({ ...base, pad: "x".repeat(4_100_000) }))).status).toBe(413);
   });
 
-  // Added 30 Nov 2026 (the high-elo frame, Diamond IV to Challenger): the route took every tier of the ladder.
-  it("refuses a window's totals tier and a population stratum below the floor, naming the field and never the value", async () => {
+  // Changed 1 Dec 2026 (every rank, Iron IV to Challenger): from 30 Nov the route refused the tiers below Diamond.
+  it("refuses a window's totals tier and a population stratum that is not the ladder's, naming the field and never the value", async () => {
     const base = windowBody();
-    const stratum = { platform: "euw1", tier: "DIAMOND", division: "IV", players: 41_000, pages: 200 };
+    const stratum = { platform: "euw1", tier: "GOLD", division: "IV", players: 41_000, pages: 200 };
     const cases: Array<[unknown, RegExp]> = [
-      [{ ...base, totals: [{ patch: "16.23", category: "rift", n: 1, w: 2, tiers: ["DIAMOND", "GOLD"] }] }, /^totals\.\[0\]\.tiers\.\[1\]: /],
-      [{ ...base, totals: [{ patch: "16.23", category: "rift", n: 1, w: 2, tiers: ["EMERALD"] }] }, /^totals\.\[0\]\.tiers\.\[0\]: /],
-      [{ kind: "population", patch: "16.23", strata: [stratum, { ...stratum, tier: "GOLD", division: "II" }] }, /^strata\.\[1\]\.tier: /],
-      [{ kind: "population", patch: "16.23", strata: [{ ...stratum, tier: "EMERALD", division: "I" }] }, /^strata\.\[0\]\.tier: /],
+      [{ ...base, totals: [{ patch: "16.23", category: "rift", n: 1, w: 2, tiers: ["GOLD", "DIAMOND IV"] }] }, /^totals\.\[0\]\.tiers\.\[1\]: /],
+      [{ ...base, totals: [{ patch: "16.23", category: "rift", n: 1, w: 2, tiers: ["gold"] }] }, /^totals\.\[0\]\.tiers\.\[0\]: /],
+      [{ kind: "population", patch: "16.23", strata: [stratum, { ...stratum, tier: "WOOD", division: "II" }] }, /^strata\.\[1\]\.tier: /],
       // An apex tier has one division, I: Master II is no stratum of the frame.
       [{ kind: "population", patch: "16.23", strata: [{ ...stratum, tier: "MASTER", division: "II" }] }, /^strata\.\[0\]\.division: not a stratum of the frame$/],
-      // At most every platform's 7 strata (105).
-      [{ kind: "population", patch: "16.23", strata: Array.from({ length: 106 }, () => stratum) }, /^strata: /],
+      [{ kind: "population", patch: "16.23", strata: [{ ...stratum, division: "V" }] }, /^strata\.\[0\]\.division: /],
+      // At most every platform's 31 strata (465).
+      [{ kind: "population", patch: "16.23", strata: Array.from({ length: 466 }, () => stratum) }, /^strata: /],
     ];
     for (const [body, error] of cases) {
       const res = await post(body);
       expect(res.status, JSON.stringify(body).slice(0, 160)).toBe(400);
       expect(res.body).toMatchObject({ ok: false, outcome: "refused" });
       expect(String(res.body.error)).toMatch(error);
-      for (const sent of ["GOLD", "EMERALD"]) expect(JSON.stringify(res.body)).not.toContain(sent);
+      for (const sent of ["DIAMOND IV", "gold", "WOOD"]) expect(JSON.stringify(res.body)).not.toContain(sent);
     }
     expect(await cursorOf(db, "euw1")).toBeNull();
     expect(rowsOf(await db.execute(sql`SELECT 1 FROM global_build_population`))).toEqual([]);
     expect(rowsOf(await db.execute(sql`SELECT 1 FROM global_build_totals`))).toEqual([]);
-    // Every platform's 7 strata in one request are taken.
-    const all = { kind: "population", patch: "16.23", strata: ["oc1", "euw1", "eun1", "na1", "kr", "br1", "la1", "la2", "jp1", "tr1", "ru", "me1", "sg2", "tw2", "vn2"].flatMap((platform) => ["DIAMOND IV", "DIAMOND III", "DIAMOND II", "DIAMOND I", "MASTER I", "GRANDMASTER I", "CHALLENGER I"].map((s) => ({ platform, tier: s.split(" ")[0], division: s.split(" ")[1], players: 400, pages: 2 }))) };
-    expect((await post(all)).body).toMatchObject({ ok: true, outcome: "counted", rows: 105 });
+    // Every platform's 31 strata, Iron IV to Challenger, in one request are taken.
+    const strata = ["IRON", "BRONZE", "SILVER", "GOLD", "PLATINUM", "EMERALD", "DIAMOND"].flatMap((tier) => ["IV", "III", "II", "I"].map((division) => `${tier} ${division}`)).concat(["MASTER I", "GRANDMASTER I", "CHALLENGER I"]);
+    expect(strata).toHaveLength(31);
+    const all = { kind: "population", patch: "16.23", strata: ["oc1", "euw1", "eun1", "na1", "kr", "br1", "la1", "la2", "jp1", "tr1", "ru", "me1", "sg2", "tw2", "vn2"].flatMap((platform) => strata.map((s) => ({ platform, tier: s.split(" ")[0], division: s.split(" ")[1], players: 400, pages: 2 }))) };
+    expect((await post(all)).body).toMatchObject({ ok: true, outcome: "counted", rows: 465 });
+    // A window's totals of the lower tiers are taken too.
+    expect((await post({ ...base, totals: [{ patch: "16.23", category: "rift", n: 1, w: 2, tiers: ["IRON", "GOLD", "CHALLENGER"] }] })).body).toMatchObject({ ok: true, outcome: "counted" });
   });
 
-  // Added 30 Nov 2026 (the high-elo frame): a stored stratum below the floor (the frame before 30 Nov) is never given to the collector.
-  it("gives the collector only the frame's strata of the current patch's ladder sizes", async () => {
+  // Changed 1 Dec 2026 (every rank): from 30 Nov this left out the strata below Diamond.
+  it("gives the collector only the frame's strata of the current patch's ladder sizes (never Master II, never another platform)", async () => {
     const readAt = new Date(NOW);
     await db.insert(globalBuildPopulation).values([
       { patch: "16.23", platform: "euw1", tier: "GOLD", division: "II", players: 41_000, pages: 200, readAt },
       { patch: "16.23", platform: "euw1", tier: "MASTER", division: "II", players: 10, pages: 1, readAt },
       { patch: "16.23", platform: "euw1", tier: "DIAMOND", division: "I", players: 9_000, pages: 45, readAt },
       { patch: "16.23", platform: "kr", tier: "CHALLENGER", division: "I", players: 300, pages: 2, readAt },
+      { patch: "16.23", platform: "ph2", tier: "IRON", division: "IV", players: 300, pages: 2, readAt },
     ]);
     const answer = await collectorState(db, SECRET, { registered: true, env: {} as NodeJS.ProcessEnv });
     expect(answer.population.map((p) => [p.platform, p.tier, p.division]).sort()).toEqual([
       ["euw1", "DIAMOND", "I"],
+      ["euw1", "GOLD", "II"],
       ["kr", "CHALLENGER", "I"],
     ]);
   });

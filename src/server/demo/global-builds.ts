@@ -10,8 +10,8 @@ import { putGlobalBuilds } from "@/server/global-builds/store";
   The in-memory demo's global builds (test data only, never on a deployment: bootstrap seeds them
   only on the in-memory demo, at every start, with no cookie), made the way the collector makes them:
   synthetic seats with the kinds' own values and unequal sampling weights, counted by the contract's
-  own countObservations and trimmed as stored, its totals of the frame's tiers (Diamond to
-  Challenger, FRAME_TIERS) as the collector's would be. So Champion Intel's builds and runes can be
+  own countObservations and trimmed as stored, its totals of the frame's tiers (every tier, Iron to
+  Challenger: FRAME_TIERS) as the collector's would be. So Champion Intel's builds and runes can be
   built and tested while the real collection is switched off (docs/GLOBAL_BUILDS.md). Ids are the e2e Data
   Dragon version's (16.22.1: the items, runes and spells the team builds' demo uses); the current
   patch is the server's (16.22 for the browser tests), the previous one the patch before it.

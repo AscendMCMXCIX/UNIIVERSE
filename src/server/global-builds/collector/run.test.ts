@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { APEX_TIERS, FRAME_TIERS, GLOBAL_PLATFORMS, LADDER_STRATA, LADDER_TIERS, type LadderDivision, type LadderTier } from "@/domain/global-builds";
+import { GLOBAL_PLATFORMS, LADDER_STRATA, type LadderDivision, type LadderTier } from "@/domain/global-builds";
 import { RiotApiError, RiotDeadlineError } from "@/server/riot/api/client";
 import type { RiotMatch, RiotMatchTimeline } from "@/server/riot/api/schemas";
 import { excludeToken, riotKeyToken } from "../exclude";
@@ -27,20 +27,9 @@ const START = Date.UTC(2026, 11, 2, 3, 17);
 const MEMBER = "gb-member-0001";
 const PAGE_SIZE = 200;
 
-/** Every stratum of a platform's frame (Diamond IV to Challenger) with `players` in those named ("DIAMOND II", "MASTER I") and none elsewhere, as stored. */
+/** Every stratum of a platform's frame (every tier, Iron IV to Challenger: 31) with `players` in those named ("GOLD II", "MASTER I") and none elsewhere, as stored. */
 function strata(platform: string, players: Partial<Record<string, number>>) {
-  return stratumRows(platform, LADDER_STRATA, players);
-}
-/** Every stratum of a platform's whole ladder, Iron IV to Challenger (31: what the frame was before 30 Nov 2026), as stored. */
-function allTierStrata(platform: string, players: Partial<Record<string, number>>) {
-  return stratumRows(
-    platform,
-    LADDER_TIERS.flatMap((tier) => (APEX_TIERS.includes(tier) ? [{ tier, division: "I" as const }] : (["IV", "III", "II", "I"] as const).map((division) => ({ tier, division })))),
-    players,
-  );
-}
-function stratumRows(platform: string, list: ReadonlyArray<{ tier: LadderTier; division: LadderDivision }>, players: Partial<Record<string, number>>) {
-  return list.map(({ tier, division }) => {
+  return LADDER_STRATA.map(({ tier, division }) => {
     const n = players[`${tier} ${division}`] ?? 0;
     return { platform, tier, division, players: n, pages: Math.ceil(n / PAGE_SIZE), readAt: new Date(START - 86_400_000).toISOString() };
   });
@@ -63,8 +52,8 @@ function world(over: Partial<World> = {}): World {
     ["euw1 DIAMOND II", 450],
     ["euw1 MASTER I", 120],
     ["kr DIAMOND II", 300],
-    ["na1 DIAMOND I", 90],
-    ["oc1 DIAMOND IV", 40],
+    ["na1 GOLD I", 90],
+    ["oc1 SILVER IV", 40],
   ]);
   return { clock: { t: START }, ladders, calls: [], posts: [], logs: [], ...over };
 }
@@ -145,7 +134,7 @@ function state(over: Partial<CollectorState> = {}): CollectorState {
     currentPatch: "16.23",
     previousPatch: "16.22",
     cursors: {},
-    population: [...strata("euw1", { "DIAMOND II": 450, "MASTER I": 120 }), ...strata("kr", { "DIAMOND II": 300 }), ...strata("na1", { "DIAMOND I": 90 }), ...strata("oc1", { "DIAMOND IV": 40 }), ...GLOBAL_PLATFORMS.filter((p) => !["euw1", "kr", "na1", "oc1"].includes(p)).flatMap((p) => strata(p, {}))],
+    population: [...strata("euw1", { "DIAMOND II": 450, "MASTER I": 120 }), ...strata("kr", { "DIAMOND II": 300 }), ...strata("na1", { "GOLD I": 90 }), ...strata("oc1", { "SILVER IV": 40 }), ...GLOBAL_PLATFORMS.filter((p) => !["euw1", "kr", "na1", "oc1"].includes(p)).flatMap((p) => strata(p, {}))],
     names: 0,
     storage: { bytes: 1_000, maxBytes: 60 * 1024 * 1024, diskBytes: 8_192 },
     exclude: [excludeToken(SECRET, MEMBER)],
@@ -262,48 +251,59 @@ describe("the collector, switched on (the test's switch)", () => {
     expect(arena.w).toBeCloseTo(1, 6);
   });
 
-  it("measures a platform's ladder sizes once a patch, by doubling then halving, and posts them: the frame's 7 strata, Diamond IV to Challenger", async () => {
+  // Changed 1 Dec 2026 (every rank): from 30 Nov the frame was Diamond IV to Challenger (7 strata).
+  it("measures a platform's ladder sizes once a patch, by doubling then halving, and posts them: the frame's 31 strata, Iron IV to Challenger", async () => {
     const w = world();
     const s = state({ population: state().population.filter((p) => p.platform !== "euw1") });
     await runCollector(deps(w, {}, s));
     const pop = w.posts.find((p) => (p as { kind: string }).kind === "population") as { patch: string; strata: Array<{ platform: string; tier: string; division: string; players: number; pages: number }> };
     expect(pop.patch).toBe("16.23");
-    expect(pop.strata.map((x) => `${x.tier} ${x.division}`)).toEqual(["DIAMOND IV", "DIAMOND III", "DIAMOND II", "DIAMOND I", "MASTER I", "GRANDMASTER I", "CHALLENGER I"]);
+    expect(pop.strata).toHaveLength(31);
+    expect(pop.strata.map((x) => `${x.tier} ${x.division}`)).toEqual(LADDER_STRATA.map((x) => `${x.tier} ${x.division}`));
+    expect(pop.strata.slice(0, 2).map((x) => `${x.tier} ${x.division}`)).toEqual(["IRON IV", "IRON III"]);
     expect(pop.strata.find((x) => x.tier === "DIAMOND" && x.division === "II")).toEqual({ platform: "euw1", tier: "DIAMOND", division: "II", players: 450, pages: 3 });
     expect(pop.strata.find((x) => x.tier === "MASTER" && x.division === "I")).toMatchObject({ players: 120, pages: 1 });
-    expect(pop.strata.filter((x) => x.players === 0)).toHaveLength(5);
-    // No ladder below the floor was asked for.
-    expect(w.calls.filter((c) => c.startsWith("ladder ")).every((c) => FRAME_TIERS.includes(c.split(" ")[2] as LadderTier))).toBe(true);
+    expect(pop.strata.filter((x) => x.players === 0)).toHaveLength(29);
+    // Every stratum of euw1's ladder was asked for, the lowest included.
+    const asked = new Set(w.calls.filter((c) => c.startsWith("ladder euw1 ")).map((c) => c.split(" ").slice(2, 4).join(" ")));
+    expect(LADDER_STRATA.every((x) => asked.has(`${x.tier} ${x.division}`))).toBe(true);
     // The measured platform is sampled too.
     expect(windows(w).map((x) => x.platform)).toContain("euw1");
   });
 
-  // Added 30 Nov 2026 (the high-elo frame): a stored population of the whole ladder (the frame before 30 Nov) held at least as
-  // many strata as the frame's 7, so it counted as measured and its strata below the floor could be drawn.
-  it("never draws a stored stratum below the floor (Diamond), and measures the frame where only such strata are stored", async () => {
-    // euw1: the whole ladder stored, with most players below the floor; the frame's strata all stored too.
+  // Changed 1 Dec 2026 (every rank): from 30 Nov this held a stored stratum below the floor (Diamond) out of the draws.
+  it("never draws a stored stratum that is not one of the ladder's (Master II), and measures a platform whose frame is not complete as stored", async () => {
     const w = world({ ladders: new Map([["euw1 GOLD II", 4_000], ["euw1 SILVER I", 4_000], ["euw1 DIAMOND II", 450], ["kr GOLD II", 4_000], ["kr DIAMOND II", 300]]) });
+    const masterII = (platform: string) => ({ ...strata(platform, {})[0]!, tier: "MASTER", division: "II", players: 50_000, pages: 250 });
     const s = state({
       population: [
-        ...allTierStrata("euw1", { "GOLD II": 4_000, "SILVER I": 4_000, "DIAMOND II": 450 }),
-        // kr: only strata below the floor stored (24 of them, more than the frame's 7): none counts, so kr's frame is measured.
-        ...allTierStrata("kr", { "GOLD II": 4_000 }).filter((x) => !FRAME_TIERS.includes(x.tier)),
+        // euw1: the whole frame stored, and a Master II row with more players than the rest together.
+        ...strata("euw1", { "GOLD II": 4_000, "SILVER I": 4_000, "DIAMOND II": 450 }),
+        masterII("euw1"),
+        // kr: Diamond and above missing (24 of the 31 stored, and Master II besides): measured, its missing strata only.
+        ...strata("kr", { "GOLD II": 4_000 }).filter((x) => !["DIAMOND", "MASTER", "GRANDMASTER", "CHALLENGER"].includes(x.tier)),
+        masterII("kr"),
         ...GLOBAL_PLATFORMS.filter((p) => !["euw1", "kr"].includes(p)).flatMap((p) => strata(p, {})),
       ],
     });
     await runCollector(deps(w, {}, s));
     const ladderCalls = w.calls.filter((c) => c.startsWith("ladder "));
     expect(ladderCalls.length).toBeGreaterThan(0);
-    expect(ladderCalls.filter((c) => !FRAME_TIERS.includes(c.split(" ")[2] as LadderTier))).toEqual([]);
-    // euw1's frame was complete as stored: not measured again. kr's was measured: its 7 strata, posted.
+    expect(ladderCalls.filter((c) => / MASTER II /.test(c))).toEqual([]);
+    // euw1's frame was complete as stored: not measured again. kr's 7 missing strata were measured, and its 31 posted.
+    expect(ladderCalls.some((c) => c.startsWith("ladder euw1 IRON ") || c.startsWith("ladder euw1 CHALLENGER "))).toBe(false);
     const pops = w.posts.filter((p) => (p as { kind: string }).kind === "population") as Array<{ strata: Array<{ platform: string; tier: string; division: string; players: number }> }>;
     expect(pops.flatMap((p) => p.strata.map((x) => x.platform))).not.toContain("euw1");
     expect(pops.flatMap((p) => p.strata.filter((x) => x.platform === "kr").map((x) => `${x.tier} ${x.division}`))).toEqual(LADDER_STRATA.map((x) => `${x.tier} ${x.division}`));
-    // Both platforms were sampled, and every window's totals name only the frame's tiers.
+    const high = LADDER_STRATA.filter((x) => ["DIAMOND", "MASTER", "GRANDMASTER", "CHALLENGER"].includes(x.tier));
+    expect(high.every((x) => ladderCalls.includes(`ladder kr ${x.tier} ${x.division} 1`))).toBe(true);
+    expect(ladderCalls.some((c) => c.startsWith("ladder kr IRON ") || c.startsWith("ladder kr BRONZE "))).toBe(false);
+    // Both platforms were sampled, from their lower tiers too, and every window's totals name only ladder tiers.
     const sent = windows(w);
     expect(sent.map((x) => x.platform).sort()).toEqual(["euw1", "kr"]);
-    expect(sent.flatMap((x) => x.totals.flatMap((t) => t.tiers))).toEqual(expect.arrayContaining(["DIAMOND"]));
-    expect(sent.flatMap((x) => x.totals.flatMap((t) => t.tiers)).every((t) => FRAME_TIERS.includes(t as LadderTier))).toBe(true);
+    const tiers = sent.flatMap((x) => x.totals.flatMap((t) => t.tiers));
+    expect(tiers).toEqual(expect.arrayContaining(["GOLD", "SILVER"]));
+    expect(tiers.every((t) => LADDER_STRATA.some((x) => x.tier === t))).toBe(true);
   });
 
   it("finds a ladder's size in a few requests whatever its length", async () => {

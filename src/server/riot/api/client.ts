@@ -337,9 +337,8 @@ export class RiotApiClient {
    * the last): the sampling frame of Champion Intel's global builds (docs/GLOBAL_BUILDS.md). PENDING
    * REGISTRATION: while GLOBAL_BUILDS_REGISTERED is false it refuses before sending or counting any
    * request (src/server/riot/api/endpoints.test.ts lists it as pending, not registered). The tier,
-   * division and page are checked against the ladder's own values, so nothing else can reach the path,
-   * and the tier against the frame's (FRAME_TIERS): the registration says "from Diamond IV to
-   * Challenger", so a tier below the floor is refused before any request too.
+   * division and page are checked against the ladder's own values and the frame's (FRAME_TIERS: every
+   * tier, Iron IV to Challenger, as the registration says), so nothing else can reach the path.
    */
   ladderEntries(platform: string, tier: LadderTier, division: LadderDivision, page: number): Promise<LadderEntry[]> {
     if (!GLOBAL_BUILDS_REGISTERED) return Promise.reject(new RiotNotRegisteredError("LEAGUE-EXP-V4 entries"));

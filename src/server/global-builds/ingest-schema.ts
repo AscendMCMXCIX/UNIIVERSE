@@ -4,7 +4,7 @@ import { ALL_ROLE, AUGMENT_NAME, AUGMENT_RARITIES, COLLECTED_CATEGORIES, FRAME_T
 /*
   What the global builds' ingestion route accepts (docs/GLOBAL_BUILDS.md, "The data path"): strict
   schemas, so a request can only ever carry counts of the kinds' formats, servers, the frame's tiers
-  (Diamond to Challenger, FRAME_TIERS: a tier below the floor is refused) and augment names. Every
+  (Iron to Challenger, FRAME_TIERS: anything that is not a ladder tier is refused) and augment names. Every
   object is strict (a field it does not have, a player's or a match's identifier among them, is
   refused, not ignored); every number is finite and non-negative, every count a whole
   number, every list bounded; the rows' and totals' deep rules are the contract's (domain/global-builds
@@ -77,7 +77,7 @@ export const windowSchema = z
   })
   .strict();
 
-/** A patch's ladder sizes, stratum by stratum of the frame (players and pages, counted once a patch): at most every platform's LADDER_STRATA. */
+/** A patch's ladder sizes, stratum by stratum of the frame (players and pages, counted once a patch): at most every platform's LADDER_STRATA (15 × 31), each a ladder tier with one of its own divisions (Master II refused). */
 export const populationSchema = z
   .object({
     kind: z.literal("population"),

@@ -312,7 +312,7 @@ export interface GlobalBuildTotals {
   w: number;
   /** Platform routing values seen ("euw1"). */
   platforms: string[];
-  /** Ladder tiers seen, the frame's only ("DIAMOND"). */
+  /** Ladder tiers seen, the frame's only ("GOLD"). */
   tiers: string[];
   /** The first and last window counted (ISO). */
   firstWindow: string | null;
@@ -344,13 +344,14 @@ export function augmentRarity(raw: unknown): AugmentRarity | null {
 export const LADDER_TIERS = ["IRON", "BRONZE", "SILVER", "GOLD", "PLATINUM", "EMERALD", "DIAMOND", "MASTER", "GRANDMASTER", "CHALLENGER"] as const;
 export type LadderTier = (typeof LADDER_TIERS)[number];
 /**
- * The sampling frame's lowest tier (the owner's request of 30 Nov 2026: "Global Champion Intel should
- * represent high-elo games across all supported regions"): Diamond IV to Challenger, about the top 5%
- * of ranked players across the 15 regions (a third-party estimate, docs/GLOBAL_BUILDS.md, "The
- * floor"). Changing it is this one constant, the words that name it (domain/global-builds-words, the
- * registration text and the docs) and their tests.
+ * The sampling frame's lowest tier: Iron, so the frame is every tier, Iron IV to Challenger (the
+ * owner's request of 1 Dec 2026: "average out across the last 3 patches with all Riot players and
+ * ranks"; from 30 Nov it was Diamond, the high-elo frame: docs/GLOBAL_BUILDS.md, "The frame").
+ * Raising it again is this one constant, the words that name it (domain/global-builds-words, the
+ * registration text and the docs) and their tests: every guard (the Riot client, the ingestion
+ * route's schemas, the collector and its state) reads the frame from here.
  */
-export const FRAME_FLOOR = "DIAMOND" satisfies LadderTier;
+export const FRAME_FLOOR = "IRON" satisfies LadderTier;
 /** The tiers of the frame: the floor and every tier above it, in the ladder's order. */
 export const FRAME_TIERS = LADDER_TIERS.slice(LADDER_TIERS.indexOf(FRAME_FLOOR)) as readonly LadderTier[] as readonly [LadderTier, ...LadderTier[]];
 /** Whether a tier is one of the frame's. */
@@ -359,7 +360,7 @@ export const isFrameTier = (tier: unknown): tier is LadderTier => (FRAME_TIERS a
 export const LADDER_DIVISIONS = ["I", "II", "III", "IV"] as const;
 export type LadderDivision = (typeof LADDER_DIVISIONS)[number];
 export const APEX_TIERS: readonly LadderTier[] = ["MASTER", "GRANDMASTER", "CHALLENGER"];
-/** Every stratum of a platform's frame: Diamond IV … Diamond I, then Master, Grandmaster and Challenger (7), each read through LEAGUE-EXP-V4 entries (the apex tiers with division I). */
+/** Every stratum of a platform's frame: Iron IV … Diamond I (four divisions of each of seven tiers), then Master, Grandmaster and Challenger (31), each read through LEAGUE-EXP-V4 entries (the apex tiers with division I). */
 export const LADDER_STRATA: ReadonlyArray<{ tier: LadderTier; division: LadderDivision }> = FRAME_TIERS.flatMap((tier) => (APEX_TIERS.includes(tier) ? [{ tier, division: "I" as const }] : (["IV", "III", "II", "I"] as const).map((division) => ({ tier, division }))));
 /** Whether a stratum is one of the frame's (a frame tier with one of its own divisions). */
 export const isFrameStratum = (s: { tier: unknown; division: unknown }): boolean => LADDER_STRATA.some((x) => x.tier === s.tier && x.division === s.division);
@@ -678,7 +679,7 @@ export interface GlobalSample {
   categoryGames: number;
   /** Platforms seen, in the supported list's order. */
   platforms: string[];
-  /** Tiers seen, in the ladder's order (the frame's, Diamond to Challenger). */
+  /** Tiers seen, in the ladder's order (the frame's, Iron to Challenger). */
   tiers: string[];
 }
 

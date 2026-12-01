@@ -244,7 +244,7 @@ export interface CollectorState {
   previousPatch: string | null;
   /** Each platform's cursor (the end of its last counted window), ISO. */
   cursors: Record<string, string>;
-  /** The current patch's ladder sizes, stratum by stratum of the frame (Diamond IV to Challenger: a stored stratum outside it is left out), with when each was read. */
+  /** The current patch's ladder sizes, stratum by stratum of the frame (Iron IV to Challenger: a stored stratum outside it, Master II among them, is left out), with when each was read. */
   population: Array<{ platform: string; tier: string; division: string; players: number; pages: number; readAt: string }>;
   /** Arena augment names stored for the current patch (a count). */
   names: number;

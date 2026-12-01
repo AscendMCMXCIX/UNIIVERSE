@@ -25,10 +25,10 @@ import { AppError } from "./app";
      cap, the team's accounts as digests and the app's Riot key as a digest. Nothing is read from
      Riot when the state cannot be read, when the tables are at their cap, or when the runner's key
      is not the app's (members' PUUIDs, encrypted per Riot application, could not be matched).
-  3. Once a patch, each platform's ladder sizes stratum by stratum of the frame (Diamond IV to
-     Challenger, LADDER_STRATA: the last page found by doubling, then halving), posted to the app;
-     a stored stratum outside the frame is never used, so nothing below the floor is drawn. Arena's
-     augment names, once a patch.
+  3. Once a patch, each platform's ladder sizes stratum by stratum of the frame (every tier, Iron IV
+     to Challenger: LADDER_STRATA's 31, the last page found by doubling, then halving), posted to
+     the app once all 31 are read; a stored stratum outside the frame (Master II) is never used.
+     Arena's augment names, once a patch.
   4. Per regional host a worker with its share of the key's limits and the run's time limit. Each of
      the host's platforms with a window to read ([cursor, an hour ago), a day at most; the first a
      whole day) gets the host's time in proportion to its players. A draw picks a stratum by its
@@ -39,8 +39,8 @@ import { AppError } from "./app";
      one over its chance of reaching the game through its drawn player, over the window's draws
      (drawWeight); a game reached twice adds both weights to one observation. A game can be reached
      through each of its players in the frame, so its expected weight is their number: every seat
-     counted, the counts weigh each game by its players at Diamond and above (docs/GLOBAL_BUILDS.md,
-     "What the weights estimate").
+     counted, the counts weigh each game by its ranked players (docs/GLOBAL_BUILDS.md, "What the
+     weights estimate").
   5. One POST per platform window: its counts (rows merged by key, untrimmed up to the route's
      bound) and its cursor's compare-and-set, so a window is counted exactly once; a window with no
      completed draw is left for the next run.
@@ -249,10 +249,11 @@ export async function runCollector(deps: CollectorDeps): Promise<CollectorSummar
   }
 
   // Each platform's ladder sizes on the current patch: stored, or measured now (all platforms at once: each has its own host).
-  // Only the frame's strata (LADDER_STRATA, Diamond IV to Challenger): a stored stratum below the floor (or any other) is
-  // never drawn, and the platform counts as measured only once it holds every one of the frame's. measure() already
-  // looks up stored sizes by LADDER_STRATA alone, so the isFrameStratum filter below is defence in depth: a stratum
-  // outside the frame never enters storedPop even if measure() or the draw ever came to read storedPop another way.
+  // Only the frame's strata (LADDER_STRATA, Iron IV to Challenger, 31): a stored stratum outside it (Master II, or any
+  // tier a later floor leaves out) is never drawn, and the platform counts as measured only once it holds every one of
+  // the frame's. measure() already looks up stored sizes by LADDER_STRATA alone, so the isFrameStratum filter below is
+  // defence in depth: a stratum outside the frame never enters storedPop even if measure() or the draw ever came to read
+  // storedPop another way.
   type Stratum = { tier: LadderTier; division: LadderDivision; players: number; pages: number };
   const storedPop = new Map<string, Stratum[]>();
   for (const p of state.population) {
