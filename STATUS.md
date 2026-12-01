@@ -55,7 +55,7 @@
 **Security stage 2** (item 21; built 1 Dec 2026, UTC, on `fix/security-stage2`).
 - Production's `db-tls` (Data jobs 46765170178): authorized, trust "supabase", the host matched, TLSv1.3 on the pooler (6543), chain leaf → Supabase Intermediate 2021 CA → Supabase Root 2021 CA, leaf valid to 2030-03-11; Node's roots alone fail (SELF_SIGNED_CERT_IN_CHAIN). The report-only CSP had no violation in CI (WebKit included) or the Production check.
 - A hosted database's TLS is now verified (Supabase's CAs and Node's roots, host checked); `DATABASE_SSL=require` is the unverified escape hatch, `verify-full` verifies with Supabase's CAs, local hosts stay without TLS. A URL's `sslmode` is now really left to the URL: the option used to be passed as undefined, which postgres-js took over the URL's.
-- The full CSP is enforced with `upgrade-insecure-requests`; the report-only header is gone. The Production check counts a refused load as an app console error.
+- The full CSP is enforced; the report-only header is gone. `upgrade-insecure-requests` is added on Vercel builds only: WebKit upgraded the browser tests' `http://127.0.0.1` links to https (seen locally on `e2e/webkit.spec.ts`), so CI's http build leaves it out, and the Production check asserts it on production. The Production check counts a refused load as an app console error.
 - Left for the owner: scrypt's cost (recommended: accept). Nonce CSP: a later option, not needed.
 
 **Self-sustaining through 2027** (the audit's section below).

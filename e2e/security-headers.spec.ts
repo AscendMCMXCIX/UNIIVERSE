@@ -35,7 +35,9 @@ test("pages and API routes send the security headers", async ({ request }) => {
 /*
   Stage 2 of docs/OWNER_ACTIONS.md item 21: the full page policy is enforced (next.config.ts), after
   stage 1 sent it report-only with no violation in CI or on production. Every browser test fails on a
-  violation of it (e2e/test.ts), so these directives are the ones the whole suite proves.
+  violation of it (e2e/test.ts), so these directives are the ones the whole suite proves. A build on
+  Vercel adds upgrade-insecure-requests, which this http build leaves out (WebKit would upgrade the
+  loopback address too): src/app/page-policy.test.ts, and the Production check on production.
 */
 test("pages enforce the full policy, with only UNIIVERSE and Riot's image hosts as sources", async ({ request }) => {
   for (const path of ["/", "/login", "/team", "/offline.html", "/sw.js"]) {
@@ -60,7 +62,6 @@ test("pages enforce the full policy, with only UNIIVERSE and Riot's image hosts 
       "base-uri": "'self'",
       "form-action": "'self'",
       "object-src": "'none'",
-      "upgrade-insecure-requests": "",
     });
     // No report-uri or report-to: nothing collects reports. No eval: nothing the app runs needs it.
     expect(policy, path).not.toMatch(/report-uri|report-to|unsafe-eval/);

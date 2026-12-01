@@ -24,10 +24,10 @@ const SECURITY_HEADERS = [
   comes from UNIIVERSE itself except the images of Riot's Data Dragon (champion, item, rune and spell
   icons; DDRAGON_BASE_URL when another is set, beside the default some modules name directly) and
   CommunityDragon (role icons, rank crests). Forms post back to UNIIVERSE, plugins never load, pages
-  are framed only by UNIIVERSE (the admin preview studio frames its own pages), and any http://
-  address a page names is fetched over https. Inline scripts and styles stay allowed: Next's own
-  inline scripts and the layout's early script need them until a nonce-based policy (a later option).
-  No report-uri: nothing collects reports; the browser tests fail on any violation (e2e/test.ts) and
+  are framed only by UNIIVERSE (the admin preview studio frames its own pages), and, on Vercel, any
+  http:// address a page names is fetched over https (servedOverHttps, below). Inline scripts and
+  styles stay allowed: Next's own inline scripts and the layout's early script need them until a
+  nonce-based policy (a later option). No report-uri: nothing collects reports; the browser tests fail on any violation (e2e/test.ts) and
   the Production check counts one as a console error (scripts/live-check.mjs). frame-ancestors stays
   before form-action: Data jobs' "web" check reads them in that order (.github/workflows/data-jobs.yml).
   API routes are left out because Next keeps a header set here over the same header set by a route,
@@ -50,8 +50,19 @@ const PAGE_CSP = [
   "base-uri 'self'",
   "form-action 'self'",
   "object-src 'none'",
-  "upgrade-insecure-requests",
+  ...(servedOverHttps() ? ["upgrade-insecure-requests"] : []),
 ].join("; ");
+
+/*
+  A build on Vercel (VERCEL=1 at build time, as at run time) is only ever served over https, so its
+  policy also has the browser fetch any http:// address a page names over https. Other builds (CI's,
+  `pnpm start`) are served over plain http and leave it out: WebKit applies it to the loopback address
+  too and turns every link and form on http://127.0.0.1 into https, which nothing there answers
+  (Chromium exempts the loopback address). The Production check asserts it on production.
+*/
+function servedOverHttps(): boolean {
+  return process.env.VERCEL === "1";
+}
 
 function originOf(url: string | undefined): string | null {
   try {
@@ -77,10 +88,7 @@ const nextConfig: NextConfig = {
   async headers() {
     return [
       { source: "/:path*", headers: SECURITY_HEADERS },
-      {
-        source: "/((?!api/).*)",
-        headers: [{ key: "Content-Security-Policy", value: PAGE_CSP }],
-      },
+      { source: "/((?!api/).*)", headers: [{ key: "Content-Security-Policy", value: PAGE_CSP }] },
       // The service worker is checked for a new version on every visit, never kept from a cache.
       { source: "/sw.js", headers: [{ key: "Cache-Control", value: "no-cache" }] },
     ];

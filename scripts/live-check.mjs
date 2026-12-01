@@ -335,6 +335,10 @@ function healthAndSecurity(playerId) {
   pass("security", "sign-in page: Strict-Transport-Security", /strict-transport-security:/.test(login.headers));
   pass("security", "sign-in page: framing refused (frame-ancestors or X-Frame-Options)", /frame-ancestors|x-frame-options:/.test(login.headers));
   pass("security", "sign-in page: Referrer-Policy", /referrer-policy:/.test(login.headers));
+  // The enforced page policy (next.config.ts, stage 2 of docs/OWNER_ACTIONS.md item 21): a Vercel
+  // build's carries upgrade-insecure-requests, which CI's http build cannot show; no report-only copy.
+  const policy = login.headers.match(/^content-security-policy:(.*)$/m)?.[1] ?? "";
+  pass("security", "sign-in page: the page policy is enforced, upgrading insecure requests", /default-src 'self'/.test(policy) && /upgrade-insecure-requests/.test(policy) && !/content-security-policy-report-only:/.test(login.headers), { enforced: !!policy, upgrades: /upgrade-insecure-requests/.test(policy) });
 }
 
 /** A rank as the app draws one: a tier crest, LP, or a tier and division ("Gold II"). */
