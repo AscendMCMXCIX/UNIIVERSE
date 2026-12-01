@@ -1361,7 +1361,11 @@ test("desktop: an answer that never comes back fails after 15 s with Try again, 
     hung = route;
   });
   const content = page.getByTestId("champion-preview-content");
-  await openRow(page, rows.nth(0));
+  // Opened from the keyboard: a mouse's press would ask ahead of the click, and the click's own history call would then take
+  // the head of the queue from that request, so the request would not be holding the queue as a hung request does.
+  await rows.nth(0).getByTestId("open-champion").focus();
+  await page.keyboard.press("Enter");
+  await expect(content).toHaveAttribute("data-champion", (await rows.nth(0).getAttribute("data-champion"))!);
   const region = content.getByTestId("champion-preview-opponents");
   await expect(region.getByTestId("champion-preview-loading-line")).toBeVisible();
   await expect.poll(() => hung !== null, { message: "the request on its way" }).toBe(true);
