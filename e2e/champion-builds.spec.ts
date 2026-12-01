@@ -101,6 +101,9 @@ test("Summoner's Rift by default: the champion's most common role, the others of
   await expect(runes.getByTestId("lookup-build-share")).toHaveText(["56%", "30%", "13%"]);
   await expect(runes.getByTestId("lookup-build-option").first().locator("[data-tree]")).toHaveCount(3);
   await expect(runes.getByTestId("lookup-build-option").first().locator('[data-tree="shards"] img, [data-tree="shards"] [role=img]')).toHaveCount(3);
+  // Each shard by its name (CommunityDragon's, stored with the patch; the demo's copy: OD7, settled 1 Dec 2026), never its row's ("Offense shard").
+  const shards = runes.getByTestId("lookup-build-option").first().locator('[data-tree="shards"]').getByRole("img");
+  for (const [i, name] of ["Ability Haste", "Adaptive Force", "Health Scaling"].entries()) await expect(shards.nth(i)).toHaveAccessibleName(name);
   await expect(runes.getByTestId("lookup-build-win")).toHaveCount(3);
   // Boots: the top two are close, so none is called the most common.
   const boots = part(page, "boots");

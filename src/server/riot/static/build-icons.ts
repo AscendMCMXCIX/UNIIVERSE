@@ -1,5 +1,6 @@
 import { assetUrl, type RiotAssets } from "@/server/riot/static/assets";
 import type { BuildIcon, IconResolver } from "@/domain/build-icons";
+import { SHARD_ICONS } from "./shard-names";
 
 /*
   Icons with names for a build's counted ids, from the stored Data Dragon names at the current
@@ -7,20 +8,18 @@ import type { BuildIcon, IconResolver } from "@/domain/build-icons";
   builds and the team's builds draw the same icons; the builds loader re-exports it).
 */
 
-/** Riot's stat shard ids and their Data Dragon icons (cdn/img/perk-images/StatMods), the same table as Match History's (server/players/match-history.ts SHARD_ICONS): runesReforged.json has no shards. */
-export const SHARD_ICONS: Readonly<Record<number, string>> = {
-  5001: "StatModsHealthScalingIcon.png",
-  5002: "StatModsArmorIcon.png",
-  5003: "StatModsMagicResIcon.png",
-  5005: "StatModsAttackSpeedIcon.png",
-  5007: "StatModsCDRScalingIcon.png",
-  5008: "StatModsAdaptiveForceIcon.png",
-  5010: "StatModsMovementSpeedIcon.png",
-  5011: "StatModsHealthPlusIcon.png",
-  5013: "StatModsTenacityIcon.png",
-};
-/** Data Dragon has icons for the shards but no names (OD7): each is named by its row. */
+/** Each row's name, for a shard CommunityDragon has not named (none stored yet for its id): never a guessed name. */
 export const SHARD_ROWS = ["Offense shard", "Flex shard", "Defense shard"];
+
+/**
+ * A stat shard's icon (Data Dragon's) and its name: the stored one (CommunityDragon's perks.json,
+ * shard-names.ts, attached to the assets by loadRiotAssets), or else `rowName`. Null for an id not
+ * in SHARD_ICONS (the page shows nothing for it). The same for Match History and the builds.
+ */
+export function shardIcon(assets: Pick<RiotAssets, "shardNames"> | null, id: number, rowName: string): BuildIcon | null {
+  if (!Object.hasOwn(SHARD_ICONS, id)) return null;
+  return { url: assetUrl.rune(`perk-images/StatMods/${SHARD_ICONS[id]}`), name: assets?.shardNames?.[String(id)] ?? rowName };
+}
 
 /** Icons for the counted ids, from the stored names and Data Dragon's URLs at the current version; an id the data cannot name gets a plain name and no URL (the page draws a stand-in). */
 export function iconResolver(assets: RiotAssets | null): IconResolver {
@@ -40,8 +39,8 @@ export function iconResolver(assets: RiotAssets | null): IconResolver {
       return s && version ? { url: assetUrl.spell(version, s.id), name: s.name } : plain(s?.name ?? "Summoner spell");
     },
     shard: (id, row) => {
-      const name = SHARD_ROWS[row] ?? "Stat shard";
-      return Object.hasOwn(SHARD_ICONS, id) ? { url: assetUrl.rune(`perk-images/StatMods/${SHARD_ICONS[id]}`), name } : plain(name);
+      const rowName = SHARD_ROWS[row] ?? "Stat shard";
+      return shardIcon(assets, id, rowName) ?? plain(rowName);
     },
     // Without static data nothing can be told apart: everything counts as named.
     known: (kind, id) => !assets || Object.hasOwn(kind === "item" ? assets.items : assets.runes, String(id)),

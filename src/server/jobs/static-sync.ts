@@ -10,9 +10,12 @@ import { invalidateCache } from "@/server/observability/cache";
 import { ensureStaticDigests } from "@/server/riot/static/digests";
 import { seedChampionAbilitiesFromFixture, syncChampionAbilities, type AbilitySyncResult } from "@/server/riot/static/abilities";
 import { ensureRangeReviewCounts, type RangeReviewCounts } from "@/server/riot/static/range-review";
+import { shardNamesOffline, syncShardNames, type ShardSyncResult } from "@/server/riot/static/shard-names";
 
 /** The longest the champion abilities may take inside a run (their files are requested only on a new version or a first fill). */
 const ABILITY_SYNC_MS = 30_000;
+/** The time a run must have left to ask CommunityDragon for the shards' names (four requests of 6 s at the worst). */
+const SHARD_SYNC_MS = 30_000;
 
 /**
  * Version check + champion sync. Cheap when nothing changed (one request). When a new version
@@ -83,6 +86,21 @@ async function run(ctx: Pick<JobContext, "db" | "log" | "startedAt" | "budgetMs"
       ctx.log(assetsError);
     }
   }
+  // The stat shards' names (shard-names.ts): CommunityDragon's perks.json once a patch, after the
+  // item and rune names they are shown with. A failure keeps the stored names and never degrades the
+  // run (a shard then keeps its earlier name, or its row's); the seeded demo stores its own copy and
+  // asks nothing (shardNamesOffline).
+  let shardNames: ShardSyncResult | null = null;
+  if (!result.usedFixture && result.version && !shardNamesOffline()) {
+    try {
+      if (ctx.startedAt + ctx.budgetMs - Date.now() >= SHARD_SYNC_MS) {
+        shardNames = await syncShardNames(ctx.db, result.version, { force });
+        if (shardNames && !shardNames.source) ctx.log(`Stat shard names not read from CommunityDragon for ${shardNames.patch}; ${shardNames.kept} stored names kept, tried again after a day.`);
+      } else ctx.log("Stat shard names not checked: too little of the run's time left.");
+    } catch (err) {
+      ctx.log(`Stat shard names not refreshed: ${(err as Error).message}`);
+    }
+  }
   // The per-version diff (Admin's Data & Integrations, /api/health): this patch's digests, once
   // (three Data Dragon files), after the abilities they read. A failure leaves the counts alone.
   let digests: number | null = null;
@@ -105,6 +123,8 @@ async function run(ctx: Pick<JobContext, "db" | "log" | "startedAt" | "budgetMs"
     skinsUpserted: result.skinsUpserted ?? 0,
     skinArt,
     assetsUpdated,
+    // Counts only: the patch, the path that answered (patch, latest, or null when neither did), how many ids it named and how many kept an earlier name. Null: nothing was due.
+    shardNames,
     // Counts only: no champion is named in a job's output.
     abilities: abilities && {
       version: abilities.version,

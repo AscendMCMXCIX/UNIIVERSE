@@ -494,6 +494,11 @@ test("Build Path, Skill Order and Runes: one segmented control over one fixed ar
   await panels.getByTestId("panel-runes").click();
   await expect(panels.getByTestId("rune-page").locator("section")).toHaveCount(2);
   await expect(panels.getByTestId("rune-shards")).toBeVisible();
+  // Each shard by its name (CommunityDragon's, stored with the patch; the demo's copy: OD7, settled 1 Dec 2026), never its row's: every demo role takes Adaptive Force in the flex row.
+  const shards = panels.getByTestId("rune-shards").getByRole("img");
+  await expect(shards).toHaveCount(3);
+  await expect(shards.nth(1)).toHaveAccessibleName("Adaptive Force");
+  for (const name of await shards.evaluateAll((els) => els.map((e) => e.getAttribute("aria-label") ?? e.getAttribute("alt") ?? ""))) expect(name).toMatch(/^(Adaptive Force|Attack Speed|Ability Haste|Move Speed|Health Scaling|Health|Tenacity and Slow Resist)$/);
   expect(await at(), "the runes in the same area").toEqual(first);
   // The choice stays while another player is inspected.
   await showGamePage(breakdown, "board");

@@ -1,4 +1,4 @@
-import { formatCount } from "@/lib/format";
+import { formatCount, formatDate } from "@/lib/format";
 import { patchFromVersion, publicPatchName } from "@/domain/patch";
 
 /** Admin's view of the per-version diff of Riot's static data (staticDiffHealth, server/riot/static/digests.ts): counts and patch names only. */
@@ -71,8 +71,30 @@ export function rangeReviewLines(r: RangeReviewSummary): { text: string; warn: b
   return out;
 }
 
-/** The diff as a card beside the datasets: how Riot's static data (champions, items, runes) moved between the last two patches recorded, and how the reviewed ability ranges stand. */
-export function StaticDiffCard({ diff, ranges }: { diff: StaticDiff; ranges?: RangeReviewSummary | null }) {
+/** The stat shards' names as stored (server/riot/static/shard-names.ts, CommunityDragon's perks.json): how many ids are named, the newest read that kept names, and the newest attempt when it kept nothing. */
+export type ShardNamesSummary = {
+  named: number;
+  total: number;
+  read: { patch: string; source: "patch" | "latest" | "fixture"; at: string } | null;
+  failed: { patch: string; at: string } | null;
+};
+
+/** The shards' names in a line: where they were read and when, or that none is stored; and a warning when the newest attempt kept nothing. */
+export function shardNamesLines(s: ShardNamesSummary): { text: string; warn: boolean }[] {
+  const out: { text: string; warn: boolean }[] = [];
+  const r = s.read;
+  if (!r || s.named === 0) out.push({ text: "Stat shards' names: none stored yet, so each shard is named by its row.", warn: false });
+  else {
+    const at = publicPatchName(r.patch);
+    const from = r.source === "patch" ? `CommunityDragon's ${at} file` : r.source === "latest" ? `CommunityDragon's latest file (its ${at} file was missing or could not be read)` : `the demo's copy of CommunityDragon's ${at} names`;
+    out.push({ text: `Stat shards' names: ${formatCount(s.named)} of ${formatCount(s.total)}, from ${from}, read ${formatDate(r.at)}.`, warn: false });
+  }
+  if (s.failed) out.push({ text: `The attempt to read them for ${publicPatchName(s.failed.patch)} on ${formatDate(s.failed.at)} failed; the stored names stay, and it is tried again after a day.`, warn: true });
+  return out;
+}
+
+/** The diff as a card beside the datasets: how Riot's static data (champions, items, runes) moved between the last two patches recorded, how the reviewed ability ranges stand, and where the stat shards' names come from. */
+export function StaticDiffCard({ diff, ranges, shards }: { diff: StaticDiff; ranges?: RangeReviewSummary | null; shards?: ShardNamesSummary | null }) {
   return (
     <div className="min-w-0 rounded-md border border-border bg-surface-2 px-3 py-2 text-sm [overflow-wrap:anywhere]" data-testid="static-diff">
       <div className="font-semibold text-fg">Riot&apos;s static data between patches</div>
@@ -90,7 +112,15 @@ export function StaticDiffCard({ diff, ranges }: { diff: StaticDiff; ranges?: Ra
             </div>
           ))
         : null}
-      <div className="text-xs text-fg-subtle">Source: Riot Data Dragon, compared patch by patch</div>
+      {shards
+        ? shardNamesLines(shards).map((l) => (
+            <div key={l.text} className={l.warn ? "text-warn" : "text-fg-muted"} data-testid={l.warn ? "static-diff-shards-failed" : "static-diff-shards"}>
+              {l.warn ? "⚠ " : null}
+              {l.text}
+            </div>
+          ))
+        : null}
+      <div className="text-xs text-fg-subtle">Source: Riot Data Dragon, compared patch by patch{shards ? "; the stat shards' names, CommunityDragon" : ""}</div>
     </div>
   );
 }

@@ -18,6 +18,7 @@ import { loadSeasonGames } from "@/server/players/season-games";
 import { listAccountsForPlayer } from "@/server/accounts/repository";
 import { storeMatchDetail, storeMatchUnavailable } from "@/server/accounts/match-details";
 import { assetUrl, ddragonVersionOf, loadRiotAssets, type RiotAssets } from "@/server/riot/static/assets";
+import { shardIcon } from "@/server/riot/static/build-icons";
 import { createRiotClient, normaliseRiotKey, RiotApiError, type RiotApiClient } from "@/server/riot/api/client";
 import { loadScoreTimelines, recordedGoldDifferenceOf, scoreFramesOf, scoreTimelineOf, type StoredScoreTimeline } from "@/server/accounts/match-timeline";
 import { finalScoresOf, scoreReadsTimeline, type ScoreParticipant, type ScoreRecord, type ScoreTimeline } from "@/domain/performance-inputs";
@@ -235,7 +236,7 @@ function runePageOf(p: MatchParticipantDetail, assets: RiotAssets | null): RuneP
     return x ? { url: assetUrl.rune(x.icon), name: x.name } : null;
   };
   const list = (ids: number[] | undefined) => (ids ?? []).map(icon).filter((x): x is Icon => !!x);
-  const shards = (r.shards ?? []).flatMap((id, i) => (Object.hasOwn(SHARD_ICONS, id) ? [{ url: assetUrl.rune(`perk-images/StatMods/${SHARD_ICONS[id]}`), name: SHARD_ROWS[i] ?? "Stat shard" }] : []));
+  const shards = (r.shards ?? []).flatMap((id, i) => shardIcon(assets, id, SHARD_ROWS[i] ?? "Stat shard") ?? []);
   return { primaryTree: icon(r.primary), primary: list(r.primaryPerks), secondaryTree: icon(r.secondary), secondary: list(r.secondaryPerks), shards };
 }
 
@@ -660,22 +661,11 @@ export interface RunePage {
   primary: Icon[];
   secondaryTree: Icon | null;
   secondary: Icon[];
-  /** The three stat shards (offense, flex, defense), on records stored from 20 Nov 2026 on; empty before. Data Dragon has icons for them but no names, so they carry a neutral name until the owner decides (OD7). */
+  /** The three stat shards (offense, flex, defense), on records stored from 20 Nov 2026 on; empty before. Data Dragon's icons with CommunityDragon's names (OD7, settled 1 Dec 2026: server/riot/static/shard-names.ts), or their row's name ("Stat shard, offense") for an id never named. */
   shards: Icon[];
 }
 
-/** Riot's stat shard ids (5001 health growing with level, 5011 flat health) and their Data Dragon icons (cdn/img/perk-images/StatMods). Riot's runesReforged.json has no shards, so the table is fixed here; an id not in it shows nothing. */
-const SHARD_ICONS: Readonly<Record<number, string>> = {
-  5001: "StatModsHealthScalingIcon.png",
-  5002: "StatModsArmorIcon.png",
-  5003: "StatModsMagicResIcon.png",
-  5005: "StatModsAttackSpeedIcon.png",
-  5007: "StatModsCDRScalingIcon.png",
-  5008: "StatModsAdaptiveForceIcon.png",
-  5010: "StatModsMovementSpeedIcon.png",
-  5011: "StatModsHealthPlusIcon.png",
-  5013: "StatModsTenacityIcon.png",
-};
+/** Each row's name, for a shard whose id has no stored name (CommunityDragon's, server/riot/static/shard-names.ts): never a guessed name. */
 const SHARD_ROWS = ["Stat shard, offense", "Stat shard, flex", "Stat shard, defense"];
 
 export interface DetailTeam {

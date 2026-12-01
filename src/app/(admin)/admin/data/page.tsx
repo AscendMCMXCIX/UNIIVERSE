@@ -16,6 +16,7 @@ import { FreshnessWatcher } from "@/components/ui/freshness-watcher";
 import { staticDiffHealth } from "@/server/riot/static/digests";
 import { StaticDiffCard } from "@/components/admin/static-diff";
 import { readRangeReviewCounts } from "@/server/riot/static/range-review";
+import { loadShardNamesRecord, shardNamesSummary } from "@/server/riot/static/shard-names";
 import { GlobalBuildsStateCard } from "@/components/admin/global-builds-state";
 import { globalBuildsState } from "@/server/global-builds/state";
 import { log } from "@/server/observability/log";
@@ -32,7 +33,7 @@ export default async function AdminDataPage() {
   const owner = isOwner(session);
   const db = await getAppDb();
   // The per-version diff of Riot's static data (counts and patch names only); one query failing never fails the page.
-  const [health, handle, overrides, version, diff, ranges, globalBuilds] = await Promise.all([
+  const [health, handle, overrides, version, diff, ranges, globalBuilds, shards] = await Promise.all([
     getDataHealth(db),
     getDbHandle(),
     getScheduleOverrides(db),
@@ -49,6 +50,11 @@ export default async function AdminDataPage() {
     // Champion Intel's global builds' collection (counts only; switched off until the owner's steps are done).
     globalBuildsState(db).catch((error: unknown) => {
       log("warn", "admin.global_builds_state_failed", { error });
+      return null;
+    }),
+    // The stat shards' names (CommunityDragon's, once a patch): where and when they were read.
+    loadShardNamesRecord(db).then(shardNamesSummary, (error: unknown) => {
+      log("warn", "admin.shard_names_failed", { error });
       return null;
     }),
   ]);
@@ -91,7 +97,7 @@ export default async function AdminDataPage() {
         <PanelHeader title="Data health" subtitle={`Patch ${health.patch?.id ?? "—"} (Data Dragon ${health.patch?.ddragonVersion ?? "—"}) · ${handle.description}`} />
         <PanelBody className="space-y-3 text-sm">
           <DatasetsList datasets={health.datasets} />
-          {diff ? <StaticDiffCard diff={diff} ranges={ranges} /> : null}
+          {diff ? <StaticDiffCard diff={diff} ranges={ranges} shards={shards} /> : null}
           {globalBuilds ? <GlobalBuildsStateCard state={globalBuilds} /> : null}
           {health.warnings.length === 0 ? <p className="text-good">No job failures.</p> : null}
           {health.warnings.map((w) => (
