@@ -3,15 +3,16 @@ import type { Db } from "@/server/db/types";
 import { champions } from "@/server/db/schema";
 import { getCurrentPatch, listPatchesDesc } from "@/server/repositories/champions";
 import { previousPatch } from "@/domain/patch";
-import { countObservations, GLOBAL_PLATFORMS, LADDER_TIERS, orderedValue, trimKinds, type CollectedCategory, type GlobalBuildName, type GlobalBuildRow, type GlobalBuildTotals, type GlobalObservation, type GlobalRole } from "@/domain/global-builds";
+import { countObservations, FRAME_TIERS, GLOBAL_PLATFORMS, orderedValue, trimKinds, type CollectedCategory, type GlobalBuildName, type GlobalBuildRow, type GlobalBuildTotals, type GlobalObservation, type GlobalRole } from "@/domain/global-builds";
 import { putGlobalBuilds } from "@/server/global-builds/store";
 
 /*
   The in-memory demo's global builds (test data only, never on a deployment: bootstrap seeds them
   only on the in-memory demo, at every start, with no cookie), made the way the collector makes them:
   synthetic seats with the kinds' own values and unequal sampling weights, counted by the contract's
-  own countObservations and trimmed as stored. So Champion Intel's builds and runes can be built and
-  tested while the real collection is switched off (docs/GLOBAL_BUILDS.md). Ids are the e2e Data
+  own countObservations and trimmed as stored, its totals of the frame's tiers (Diamond to
+  Challenger, FRAME_TIERS) as the collector's would be. So Champion Intel's builds and runes can be
+  built and tested while the real collection is switched off (docs/GLOBAL_BUILDS.md). Ids are the e2e Data
   Dragon version's (16.22.1: the items, runes and spells the team builds' demo uses); the current
   patch is the server's (16.22 for the browser tests), the previous one the patch before it.
 
@@ -428,7 +429,7 @@ export function demoGlobalBuilds(window: { current: string; previous: string | n
     rows.push(...countObservations(observations, patch).map((row) => ({ ...row, kinds: trimKinds(row.kinds) })));
   }
   const day = (d: number) => new Date(Date.UTC(2026, 10, d)).toISOString();
-  const totals = (category: CollectedCategory, patch: string, n: number, platforms: readonly string[]): GlobalBuildTotals => ({ patch, category, n, w: n * 1_900, platforms: [...platforms], tiers: [...LADDER_TIERS], firstWindow: day(patch === window.current ? 26 : 12), lastWindow: day(patch === window.current ? 29 : 25) });
+  const totals = (category: CollectedCategory, patch: string, n: number, platforms: readonly string[]): GlobalBuildTotals => ({ patch, category, n, w: n * 1_900, platforms: [...platforms], tiers: [...FRAME_TIERS], firstWindow: day(patch === window.current ? 26 : 12), lastWindow: day(patch === window.current ? 29 : 25) });
   const someServers = GLOBAL_PLATFORMS.slice(0, 12);
   return {
     rows,

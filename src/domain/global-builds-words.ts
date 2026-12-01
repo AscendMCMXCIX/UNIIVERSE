@@ -46,25 +46,27 @@ const pct = (x: number) => percent(x, 0);
 
 /** The source line's first words, behind its ⓘ. */
 export const SOURCE_WORDS = "Global sample";
-/** What the sample is: never every game, never the team's (with every supported region counted on the patch shown). */
-export const SOURCE_TIP = "Public matches of players on the ranked ladders of every region and tier, weighted by ladder size. A sample, not every game; the team's own games play no part.";
+/** What the sample is: high-elo players' matches (the frame's floor, FRAME_FLOOR: Diamond), never every game, never the team's (with every supported region counted on the patch shown). */
+export const SOURCE_TIP = "Public matches of players at Diamond and above on every region's ranked ladders, weighted by ladder size. A sample, not every game; the team's own games play no part.";
+/** The frame's tiers in the source line: Diamond and above (FRAME_FLOOR). */
+const FRAME_WORDS = "Diamond+";
 /** Where the sample's games come from, with every supported region counted on the patch shown. */
-export const WHERE_WORDS = "all regions and ranks";
+export const WHERE_WORDS = `all regions, ${FRAME_WORDS}`;
 
 const countedOf = (platforms: readonly string[]) => GLOBAL_PLATFORMS.filter((p) => platforms.includes(p));
 
-/** Where the sample's games come from: "all regions and ranks" only when every supported region has games counted on the patch shown, else "13 of 15 regions, all ranks". */
+/** Where the sample's games come from: "all regions, Diamond+" only when every supported region has games counted on the patch shown, else "13 of 15 regions, Diamond+". */
 export function whereWords(platforms: readonly string[]): string {
   const counted = countedOf(platforms).length;
-  return counted === GLOBAL_PLATFORMS.length ? WHERE_WORDS : `${formatCount(counted)} of ${formatCount(GLOBAL_PLATFORMS.length)} regions, all ranks`;
+  return counted === GLOBAL_PLATFORMS.length ? WHERE_WORDS : `${formatCount(counted)} of ${formatCount(GLOBAL_PLATFORMS.length)} regions, ${FRAME_WORDS}`;
 }
 
 /** The source's ⓘ: SOURCE_TIP with every region counted; else the regions not counted yet (up to two named, more as a count). */
 export function sourceTip(platforms: readonly string[]): string {
   const missing = GLOBAL_PLATFORMS.filter((p) => !platforms.includes(p));
   if (!missing.length) return SOURCE_TIP;
-  const where = missing.length <= 2 ? `of every tier, none yet from ${missing.map((p) => getRiotPlatform(p)?.label ?? p.toUpperCase()).join(", ")}` : `of ${formatCount(countedOf(platforms).length)} of ${formatCount(GLOBAL_PLATFORMS.length)} regions, every tier`;
-  return `Public matches from the ranked ladders ${where}, weighted by ladder size. A sample, not every game; the team's own games play no part.`;
+  const where = missing.length <= 2 ? `, none yet from ${missing.map((p) => getRiotPlatform(p)?.label ?? p.toUpperCase()).join(", ")}` : ` in ${formatCount(countedOf(platforms).length)} of ${formatCount(GLOBAL_PLATFORMS.length)} regions`;
+  return `Public matches of players at Diamond and above${where}, weighted by ladder size. A sample, not every game; the team's own games play no part.`;
 }
 
 /** "41,250 games": the category's games observed on the patch shown, every champion. */
@@ -77,7 +79,7 @@ export function samplePatchWords(s: Pick<GlobalSample, "patch" | "currentPatch" 
   return s.previousPatch ? `patch ${s.patch} · not enough games on ${s.currentPatch} yet` : `patch ${s.patch}`;
 }
 
-/** The whole source line ("Global sample · 41,250 games · all regions and ranks · patch 26.22"; "13 of 15 regions, all ranks" while some region has none counted). */
+/** The whole source line ("Global sample · 41,250 games · all regions, Diamond+ · patch 26.22"; "13 of 15 regions, Diamond+" while some region has none counted). */
 export function sourceWords(s: Pick<GlobalSample, "categoryGames" | "patch" | "currentPatch" | "previousPatch" | "platforms">): string {
   return `${SOURCE_WORDS} · ${sampleGamesWords(s)} · ${whereWords(s.platforms)} · ${samplePatchWords(s)}`;
 }
@@ -91,9 +93,9 @@ export function roleGamesWords(role: Role | null, n: number): string {
   return role ? `${games(n)} as ${ROLE_LABELS[role]}` : games(n);
 }
 
-/** The champion's games, weighted: how many were seen, and what they are worth as a sample (a match weighs more for each of its players on the ranked ladders: docs/GLOBAL_BUILDS.md, "Weights"). */
+/** The champion's games, weighted: how many were seen, and what they are worth as a sample (a match weighs more for each of its players at Diamond and above: docs/GLOBAL_BUILDS.md, "What the weights estimate"). */
 export function roleGamesTip(name: string, observed: number, effective: number): string {
-  return `${formatCount(observed)} of ${name}'s games were seen. Weighted by ladder size and each match's ranked players, they count as ${games(effective)}: every share and threshold uses that.`;
+  return `${formatCount(observed)} of ${name}'s games were seen. Weighted by ladder size and each match's players at Diamond and above, they count as ${games(effective)}: every share and threshold uses that.`;
 }
 
 /** A role's share of the champion's games ("82%"), and the words a screen reader hears after it ("Support 82% of the champion's games"). */

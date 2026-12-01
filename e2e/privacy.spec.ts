@@ -40,6 +40,8 @@ test("is public, linked from sign-in, and lists what is stored, who sees it and 
   await expect(guest.getByTestId("privacy-stored")).toContainText("a game stays stored after the profiles that played it are deleted");
   await expect(stored.filter({ hasText: "Removal records" })).toContainText("Never a name, Riot ID or PUUID");
   await expect(guest.getByText("It never shows usernames, Riot IDs, ranks or statistics.")).toBeVisible();
+  // The browser's storage: also a tab's note of when it last reloaded itself for a new version (components/new-version.tsx; a time, in that tab only).
+  await expect(guest.locator("#browser")).toContainText("whether Card Studio shows its preview and, for an open tab only, when it last reloaded itself for a new version of the app.");
   expect(await fitsWidth(guest)).toBe(true);
   await context.close();
 });

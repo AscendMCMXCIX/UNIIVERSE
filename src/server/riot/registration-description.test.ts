@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { FRESH_PATCHES, SHOWN_PATCHES } from "@/domain/matchup/notes";
-import { OPTIONS_PER_PART, RIFT_QUEUES, WIN_RATE_GAMES } from "@/domain/global-builds";
+import { FRAME_FLOOR, LADDER_STRATA, OPTIONS_PER_PART, RIFT_QUEUES, WIN_RATE_GAMES } from "@/domain/global-builds";
 import { LADDER_SHARE, LADDER_SHARE_OC1, REGION_SHARE } from "@/server/global-builds/collector/run";
 
 /*
@@ -14,8 +14,10 @@ import { LADDER_SHARE, LADDER_SHARE_OC1, REGION_SHARE } from "@/server/global-bu
   owner's request of 30 Nov 2026) names Champion Intel (Champion Lookup until 24 Nov 2026) in its
   place, with its ranges, Compare's early-lane band and its builds and runes from the global builds'
   collector (switched off until it is reviewed, docs/GLOBAL_BUILDS.md); the team's own build totals
-  and the Master+ collection are no longer in it. The proposed text is the one the owner was given
-  on 30 Nov 2026 (and may have pasted), quoted word for word: docs/GLOBAL_BUILDS.md ("For the
+  and the Master+ collection are no longer in it. The proposed text is the one of 30 Nov 2026,
+  rewritten that day for the high-elo frame (the owner's request: "Global Champion Intel should
+  represent high-elo games across all supported regions": players ranked Diamond and above, the
+  ladders from Diamond IV to Challenger), quoted word for word: docs/GLOBAL_BUILDS.md ("For the
   owner") repeats its builds sentences, docs/CHAMPION_INTEL.md ("For the owner") the whole Champion
   Intel part and docs/MATCHUP_INTEL.md the band's, so the copies never drift apart and all keep
   saying what Riot needs to know.
@@ -82,8 +84,11 @@ describe("the registration's description", () => {
     for (const words of [
       "anonymous sample of public matches",
       "once a day a scheduled job on GitHub Actions",
-      "Ranked Solo/Duo ladders of every tier and division on each server (LEAGUE-EXP-V4)",
-      "the match ids of a few randomly chosen players for one day (MATCH-V5)",
+      // The high-elo frame (changed 30 Nov 2026: "of every tier and division"), as the code has it: FRAME_FLOOR and LADDER_STRATA below.
+      "builds and runes commonly chosen on each champion in high-elo play",
+      "players ranked Diamond and above",
+      "Ranked Solo/Duo ladders from Diamond IV to Challenger on each server (LEAGUE-EXP-V4)",
+      "the match ids of a few randomly chosen players on those pages for one day (MATCH-V5)",
       "some of those matches and timelines",
       "at most 60% of the key's rate limits",
       "on americas and europe, 50% on asia and 25% on sea",
@@ -104,11 +109,15 @@ describe("the registration's description", () => {
     ]) {
       expect(globalBuilds, words).toContain(words);
     }
-    for (const gone of ["the team's stored completed games, one queue", "not a global sample", "anonymous high-elo games", "Challenger, Grandmaster and Master", "only from 30 games"]) expect(proposed, gone).not.toContain(gone);
+    for (const gone of ["the team's stored completed games, one queue", "not a global sample", "anonymous high-elo games", "Challenger, Grandmaster and Master", "only from 30 games", "of every tier and division"]) expect(proposed, gone).not.toContain(gone);
   });
 
   // Added 30 Nov 2026: the figures the builds' sentences give are the code's.
-  it("gives the collector's shares of the limits, the queues and the page's thresholds as the code has them", () => {
+  it("gives the collector's shares of the limits, the queues, the frame and the page's thresholds as the code has them", () => {
+    // The frame the text names, "from Diamond IV to Challenger" (added 30 Nov 2026, the high-elo frame): the code's floor and strata.
+    expect(FRAME_FLOOR).toBe("DIAMOND");
+    expect([LADDER_STRATA[0], LADDER_STRATA.at(-1)]).toEqual([{ tier: "DIAMOND", division: "IV" }, { tier: "CHALLENGER", division: "I" }]);
+    expect(globalBuilds).toContain("from Diamond IV to Challenger");
     expect(REGION_SHARE).toEqual({ americas: 0.6, europe: 0.6, asia: 0.5, sea: 0.25 });
     expect([LADDER_SHARE, LADDER_SHARE_OC1]).toEqual([0.5, 0.25]);
     // Draft 400, Ranked Solo/Duo 420, Blind 430, Ranked Flex 440, Quickplay 490, Clash 700.

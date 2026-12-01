@@ -275,7 +275,7 @@ export default async function PrivacyPage() {
       <Section id="browser">
         <ul className={LIST}>
           <li>Cookies: one keeps you signed in; one holds a short fingerprint of the signed-in account, so an open tab notices when you sign in as someone else; and two remember layout choices (Player or Admin Mode, and the sidebar). There are no advertising, analytics or tracking cookies.</li>
-          <li>Your browser&apos;s own storage keeps the champions you picked recently, the resources you marked as favourites and whether Card Studio shows its preview. What earlier versions left there (an unsaved Clash scout, a text-recognition cache) is deleted the next time {name} opens.</li>
+          <li>Your browser&apos;s own storage keeps the champions you picked recently, the resources you marked as favourites, whether Card Studio shows its preview and, for an open tab only, when it last reloaded itself for a new version of the app. What earlier versions left there (an unsaved Clash scout, a text-recognition cache) is deleted the next time {name} opens.</li>
           <li>The app keeps one offline page in your browser, shown when a page cannot load for lack of a connection.</li>
           <li>No email address or phone number is asked for or stored, and the app sends no email. There is no analytics, advertising or tracking: the only measurement is the anonymous page speed counts above.</li>
         </ul>

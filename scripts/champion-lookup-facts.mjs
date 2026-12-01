@@ -300,7 +300,7 @@ export function championLookupVerdicts({ kind, champion, at, wide, hastedRead, a
     else if (healthGlobalBuilds === "on" || healthGlobalBuilds === "demo") {
       if (at.buildsStatus === "shown") {
         const m = SOURCE_LINE.exec(at.buildsLine);
-        fact("the builds' source line says a global sample, its games, all regions and ranks and the current patch (or the previous one, said so)", !!m && (game === null || m[1] === game || m[2] === game), { line: at.buildsLine, game });
+        fact("the builds' source line says a global sample, its games, all regions at Diamond and above and the current patch (or the previous one, said so)", !!m && (game === null || m[1] === game || m[2] === game), { line: at.buildsLine, game });
         const parts = at.buildsParts.map((r) => r.part);
         const ok = (r) => (r.status === "shown" ? r.options >= 1 && r.options <= 3 && (r.part === "skills" || r.part === "boots" || r.pictures > 0) : r.options === 0);
         fact("each part of the builds shows up to three choices as icons, or says why there are none", ["page", "spells", "skills", "start", "boots", "core", "build", "item4", "item5", "item6"].every((p) => parts.includes(p)) && at.buildsParts.every(ok), { parts: at.buildsParts.map((r) => `${r.part}:${r.status}:${r.options}`) });

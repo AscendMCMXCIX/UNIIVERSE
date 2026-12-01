@@ -7,10 +7,10 @@ Lookup renamed and extended: one champion, or two compared on one aligned board,
 five abilities as rows on one grid of rank columns (cooldowns and costs per rank, the cooldowns at
 that champion's own ability haste), the mechanics Riot's descriptions name as chips on each row,
 Riot's whole description of each ability behind its row, the champion's facts and its base
-statistics, all from Riot's Data Dragon; and the **builds and runes** the wider player base plays
-on it, from a global sample of public matches across every region and rank (the owner's request of
-30 Nov 2026, below; [GLOBAL_BUILDS.md](GLOBAL_BUILDS.md) is the data's design), never the team's own
-games. Nothing is guessed. A second-monitor reference during play. Champion Lookup (23 Nov 2026) replaced Matchup Intel
+statistics, all from Riot's Data Dragon; and the **builds and runes** high-elo players play on it,
+from a global sample of public matches of players ranked Diamond and above in every region (the
+owner's requests of 30 Nov 2026, below; [GLOBAL_BUILDS.md](GLOBAL_BUILDS.md) is the data's design),
+never the team's own games. Nothing is guessed. A second-monitor reference during play. Champion Lookup (23 Nov 2026) replaced Matchup Intel
 ([MATCHUP_INTEL.md](MATCHUP_INTEL.md) says what was retired); `docs/CHAMPION_LOOKUP.md` is a pointer
 here.
 
@@ -589,10 +589,12 @@ name then focused. No compare is forced, and it is no destination of its own.
 
 ## Builds and runes
 
-The owner's request of 30 Nov 2026: replace the builds counted in the team's own matches (too few
-games, nothing for champions the team rarely plays) with popularity-based configurations from the
-global player base: all regions, all ranks, the current patch where there is enough data, three
-independent categories, the champion's most common role by default; never fall back to members'
+The owner's requests of 30 Nov 2026: replace the builds counted in the team's own matches (too few
+games, nothing for champions the team rarely plays) with popularity-based configurations from
+high-elo games ("Global Champion Intel should represent high-elo games across all supported
+regions": players ranked Diamond and above, Diamond IV to Challenger, on all 15 platforms), the
+current patch where there is enough data, three independent categories, the champion's most common
+role by default; never fall back to members'
 statistics, never fabricate missing information, never present a sample as every game. The data, its
 collection (switched off until the owner's steps), its storage, budgets and privacy are
 [GLOBAL_BUILDS.md](GLOBAL_BUILDS.md)'s; this section is what the page shows and how. Code: the
@@ -625,16 +627,17 @@ its share. Each column's own, in the address as `role=` / `role2=` (the most com
 the champion has no builds in opens the most common). With Matchup Intel's lane the lane's role is
 the default where the champion has builds in it.
 
-**The source line**: "Global sample · 41,250 games · all regions and ranks · patch 26.22", its first
-words behind an ⓘ: "Public matches of players on the ranked ladders of every region and tier,
+**The source line**: "Global sample · 41,250 games · all regions, Diamond+ · patch 26.22", its first
+words behind an ⓘ: "Public matches of players at Diamond and above on every region's ranked ladders,
 weighted by ladder size. A sample, not every game; the team's own games play no part." The games are
 the category's games on the patch, every champion (the totals). On the previous patch it says so in
 the line, in the warning colour: "patch 26.21 · not enough games on 26.22 yet". While some of the 15
-regions has no game counted on the patch shown, it says how many have ("12 of 15 regions, all ranks")
-and its ⓘ names up to two missing ones ("none yet from OCE, VN"), more as a count. Beside it the
-champion's own games in the role shown, weighted ("1,224 games as Support"; its ⓘ: how many were seen
-and what they count as "weighted by ladder size and each match's ranked players"), and under 500 the
-mark "small sample" with its ⓘ.
+regions has no game counted on the patch shown, it says how many have ("12 of 15 regions, Diamond+")
+and its ⓘ names up to two missing ones ("Public matches of players at Diamond and above, none yet
+from OCE, VN, …"), more as a count ("… in 12 of 15 regions, …"). Beside it the champion's own games
+in the role shown, weighted ("1,224 games as Support"; its ⓘ: how many were seen and what they count
+as "weighted by ladder size and each match's players at Diamond and above"), and under 500 the mark
+"small sample" with its ⓘ.
 
 **Summoner's Rift's parts**, each a row: Runes (the whole rune page with its stat shards, one
 configuration: each tree's icon, the keystone larger, the shards after), Summoner spells, Skill
@@ -862,9 +865,10 @@ The app-wide checklist is [RIOT_COMPLIANCE.md](RIOT_COMPLIANCE.md), where Champi
   "used" or "ready at", and nothing records when an ability was used (`words.test.ts` and the browser
   spec check the words). No advice, ranking or matchup verdict.
 - **Builds: anonymous counts of a global sample, worded as observations.** The builds are counts of
-  what the wider player base played (GLOBAL_BUILDS.md: the collector, its endpoints and its share of
-  the key's limits, switched off until the registration describes it), shown with their sample
-  ("Global sample · 41,250 games · all regions and ranks · patch 26.22", "a sample, not every game"),
+  what high-elo players played, Diamond and above on every server (GLOBAL_BUILDS.md: the collector,
+  its endpoints and its share of the key's limits, switched off until the registration describes
+  it), shown with their sample ("Global sample · 41,250 games · all regions, Diamond+ · patch 26.22",
+  "a sample, not every game"),
   their shares and games, "Most common" only where the lead is clear, never "recommended" or "best":
   statistics of what was played, not an app that dictates a player's decisions. Win rates on
   Summoner's Rift only, with their likely range; none at all in Arena (Riot's policy for augments
@@ -958,14 +962,15 @@ The app-wide checklist is [RIOT_COMPLIANCE.md](RIOT_COMPLIANCE.md), where Champi
 
 **The registration's description** (Riot's Developer Portal) still describes Matchup Intel. The
 proposed description (RIOT_COMPLIANCE.md, "Proposed description for the registration"; the owner's D1
-of 26 Nov 2026, rewritten for the owner's request of 30 Nov 2026) covers everything Champion Intel
+of 26 Nov 2026, rewritten for the owner's requests of 30 Nov 2026, the builds' sample of players
+ranked Diamond and above among them) covers everything Champion Intel
 shows or prepares: its static reference, the ability ranges where reviewed (D3), Compare's early-lane
 band (Matchup Intel's return in this form), and the builds and runes from the global builds'
 collector, prepared and switched off until it is reviewed (docs/GLOBAL_BUILDS.md); the team's own
 build totals and the Master+ collection are no longer in it. Its Champion Intel part is, word for
 word (`src/server/riot/registration-description.test.ts` keeps the copies the same):
 
-> Champion Intel, for signed-in accounts, is a static reference for one or two champions chosen by hand: each ability's name, icon, description, cost and base cooldowns per rank from Data Dragon, those cooldowns at an ability haste the reader chooses, by Riot's published formula, each ability's range where Data Dragon's value has been reviewed for the patch, each champion's base statistics from Data Dragon, and the mechanics its ability descriptions name, with Riot's sentence for each. It also shows the builds and runes players commonly choose on each champion, from an anonymous sample of public matches: once a day a scheduled job on GitHub Actions reads pages of the Ranked Solo/Duo ladders of every tier and division on each server (LEAGUE-EXP-V4), the match ids of a few randomly chosen players for one day (MATCH-V5), and some of those matches and timelines, using at most 60% of the key's rate limits on americas and europe, 50% on asia and 25% on sea, and at most half of each server's ladder limit (a quarter on oc1); members' own accounts are left out. It keeps only Summoner's Rift games of the standard queues (Ranked Solo/Duo, Ranked Flex, Draft, Blind, Quickplay and Clash) and Arena games, each kept apart, and reduces them at once to counts per patch, game mode, role and champion of the rune pages with stat shards, summoner spells, skill orders, starting items, boots, completed items in purchase order and Arena augments, weighted by ladder size. No player identifier, name, Riot ID or match id is stored or sent to the app, nothing is shown about any player, and counts older than the previous patch are deleted. The page shows the most common configurations, up to three per part, with pick rates and numbers of games, labelled as a sample and not every game, and gives no advice; win rates only on Summoner's Rift, from 100 games, with their likely ranges, and none for Arena augments or items. ARAM: Mayhem is not collected, as its matches are private. Arena augment names come from CommunityDragon. In Compare, for a lane chosen by hand, it also states the differences between the two champions' Data Dragon values in neutral words, totals of the lane at 10 minutes (gold, experience and CS differences, kills between the two, first blood and results) over the team's stored completed games of that pairing in that role, with the number of games and shown from 10 games, and short notes the team's administrators write and review, labelled as reviewed notes with the patch each was reviewed on, marked as not re-checked from the second patch after that review and hidden from the fourth, or at once when Riot's data for either champion changes. It shows one pair at a time, with no matchup ranking, counter list, pick suggestion or advice. Champion Intel's pages make no Riot API request and have no timers or tracking.
+> Champion Intel, for signed-in accounts, is a static reference for one or two champions chosen by hand: each ability's name, icon, description, cost and base cooldowns per rank from Data Dragon, those cooldowns at an ability haste the reader chooses, by Riot's published formula, each ability's range where Data Dragon's value has been reviewed for the patch, each champion's base statistics from Data Dragon, and the mechanics its ability descriptions name, with Riot's sentence for each. It also shows the builds and runes commonly chosen on each champion in high-elo play, from an anonymous sample of public matches of players ranked Diamond and above: once a day a scheduled job on GitHub Actions reads pages of the Ranked Solo/Duo ladders from Diamond IV to Challenger on each server (LEAGUE-EXP-V4), the match ids of a few randomly chosen players on those pages for one day (MATCH-V5), and some of those matches and timelines, using at most 60% of the key's rate limits on americas and europe, 50% on asia and 25% on sea, and at most half of each server's ladder limit (a quarter on oc1); members' own accounts are left out. It keeps only Summoner's Rift games of the standard queues (Ranked Solo/Duo, Ranked Flex, Draft, Blind, Quickplay and Clash) and Arena games, each kept apart, and reduces them at once to counts per patch, game mode, role and champion of the rune pages with stat shards, summoner spells, skill orders, starting items, boots, completed items in purchase order and Arena augments, weighted by ladder size. No player identifier, name, Riot ID or match id is stored or sent to the app, nothing is shown about any player, and counts older than the previous patch are deleted. The page shows the most common configurations, up to three per part, with pick rates and numbers of games, labelled as a sample and not every game, and gives no advice; win rates only on Summoner's Rift, from 100 games, with their likely ranges, and none for Arena augments or items. ARAM: Mayhem is not collected, as its matches are private. Arena augment names come from CommunityDragon. In Compare, for a lane chosen by hand, it also states the differences between the two champions' Data Dragon values in neutral words, totals of the lane at 10 minutes (gold, experience and CS differences, kills between the two, first blood and results) over the team's stored completed games of that pairing in that role, with the number of games and shown from 10 games, and short notes the team's administrators write and review, labelled as reviewed notes with the patch each was reviewed on, marked as not re-checked from the second patch after that review and hidden from the fourth, or at once when Riot's data for either champion changes. It shows one pair at a time, with no matchup ranking, counter list, pick suggestion or advice. Champion Intel's pages make no Riot API request and have no timers or tracking.
 
 Pasting it is the owner's action (docs/GLOBAL_BUILDS.md, "For the owner", step 2). Where a part
 does not ship before the paste, RIOT_COMPLIANCE.md lists the exact clause to delete. If the portal's

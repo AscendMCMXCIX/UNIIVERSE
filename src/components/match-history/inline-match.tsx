@@ -7,6 +7,7 @@ import { UnfoldHeader, UnfoldRegion } from "@/components/ui/unfold";
 import type { MatchDetailResult } from "@/server/players/match-history";
 import type { PortraitChampion } from "@/components/champion-portrait";
 import { MatchDetailCacheContext } from "./match-detail-cache";
+import { UPDATED_WHILE_OPEN, earlierVersionHandled } from "@/components/new-version";
 import { PostGame } from "./post-game";
 import { pinnedTop, screenHeight, scrollToStart } from "@/lib/screen";
 
@@ -258,7 +259,9 @@ export function InlineMatch({ playerId, matchId, champ, fit = true }: { playerId
   React.useEffect(() => {
     let live = true;
     void (cache ? cache.load(playerId, matchId) : Promise.reject(new Error("no cache")))
-      .catch((): MatchDetailResult => ({ status: "unavailable", message: "The match could not be loaded just now. Close it and open it again in a moment." }))
+      // A page from an earlier build reloads itself (new-version.tsx), as a phone's or a desktop's game window does; the words
+      // say so where that reload was refused.
+      .catch((error: unknown): MatchDetailResult => ({ status: "unavailable", message: earlierVersionHandled(error) ? UPDATED_WHILE_OPEN : "The match could not be loaded just now. Close it and open it again in a moment." }))
       .then((r) => {
         if (live) React.startTransition(() => setResult(r));
       });

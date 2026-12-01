@@ -8,6 +8,7 @@ import type { PreviewResult } from "@/server/actions/champion-preview";
 import { getChampionPreviewAction, getPairingGamesAction } from "@/server/actions/champion-preview";
 import type { Role } from "@/domain/roles";
 import { isGameRole } from "@/domain/season-stats";
+import { UPDATED_WHILE_OPEN, earlierVersionHandled } from "@/components/new-version";
 
 /*
   All Champions' preview: its place in the address and in history, and its data (docs/MATCHUPS.md).
@@ -179,7 +180,8 @@ export function answerFrom<T>(cache: AnswerCache<T>, key: string, run: () => Pro
   const { store } = cache;
   const hit = store.get(key);
   if (hit) return hit;
-  const p = run().catch(() => ({ status: "not-found", message: "This champion's games could not be loaded." }) as PreviewResult<T>);
+  // A page from an earlier build reloads itself (new-version.tsx); where that was refused, the words say so.
+  const p = run().catch((error: unknown) => ({ status: "not-found", message: earlierVersionHandled(error) ? UPDATED_WHILE_OPEN : "This champion's games could not be loaded." }) as PreviewResult<T>);
   store.set(key, p);
   void p.then((r) => {
     if (r.status !== "ok" && store.get(key) === p) store.delete(key);

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { PreviewResult } from "@/server/actions/champion-preview";
 import { answerFrom, cacheFor } from "./champion-preview";
+import { UPDATED_WHILE_OPEN } from "@/components/new-version";
 
 const ok = (data: string): PreviewResult<string> => ({ status: "ok", data });
 
@@ -35,6 +36,13 @@ describe("the preview's answers (cacheFor, answerFrom)", () => {
     expect(await answerFrom(cache, "gwen", async () => ({ status: "not-found", message: "No." }) as PreviewResult<string>)).toMatchObject({ status: "not-found" });
     expect((await answerFrom(cache, "gwen", () => Promise.reject(new Error("offline")))).status).toBe("not-found");
     expect(await answerFrom(cache, "gwen", async () => ok("asked"))).toEqual(ok("asked"));
+  });
+
+  it("a page from an earlier build says the app was updated (its reload refused here: no storage), not that the games could not be loaded", async () => {
+    const cache = cacheFor<string>(null, {}, []);
+    const stale = Object.assign(new Error("Server Action was not found on the server."), { name: "UnrecognizedActionError" });
+    expect(await answerFrom(cache, "gwen", () => Promise.reject(stale))).toEqual({ status: "not-found", message: UPDATED_WHILE_OPEN });
+    expect(await answerFrom(cache, "gwen", () => Promise.reject(new Error("offline")))).toEqual({ status: "not-found", message: "This champion's games could not be loaded." });
   });
 });
 

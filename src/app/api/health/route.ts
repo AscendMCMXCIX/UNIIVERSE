@@ -16,6 +16,7 @@ import { staticDataHealth } from "@/server/ops/static-health";
 import { STATIC_ATTEMPT_KEY, type StaticAttempt } from "@/server/riot/static/assets";
 import { globalBuildsHealth } from "@/server/global-builds/state";
 import { notesCounts } from "@/server/matchup/notes-store";
+import { rankedYearHealth } from "@/domain/ranked-year";
 
 export const dynamic = "force-dynamic";
 
@@ -39,7 +40,10 @@ const RANK_SCHEDULE_SILENT_MS = 20 * 60_000;
  * to 0 in Admin; they warn in the Production check and never fail a scheduled run. `globalBuilds`
  * says whether Champion Intel's global builds' collection is on or off (server/global-builds/switch.ts:
  * the code switch, and never on the in-memory demo), nothing more. `matchupNotes`
- * counts Matchup Intel's published notes by their state now (numbers only).
+ * counts Matchup Intel's published notes by their state now (numbers only). `rankedYear` says whether
+ * the current patch's game version has its ranked year (domain/ranked-year.ts `rankedYearHealth`):
+ * listed in `failingJobs` as "ranked-year" from the first patch of a year RANKED_YEARS does not know
+ * (18.1 in January 2028), with what to add; nothing is read for it (the patch above).
  */
 export async function GET() {
   const started = performance.now();
@@ -101,6 +105,11 @@ export async function GET() {
       now,
     });
     if (staticData.state !== "ok") failing.push("static-data");
+    // The ranked years (domain/ranked-year.ts) end with 2027: a patch of a later game version would
+    // place none of its games in a year or season, and nothing else would say so. Listed from that
+    // patch's first hour, so the scheduled Data jobs run fails that day and prints what to add.
+    const rankedYear = rankedYearHealth(patch?.id ?? null);
+    if (rankedYear.state !== "ok") failing.push("ranked-year");
     // While Riot rejects the key (expired or revoked), every linked account waits, backing off
     // for hours, and the account sync finds nothing due and reports success. So the key itself
     // is listed as failing, which fails the scheduled Data jobs run (the owner's email).
@@ -141,6 +150,7 @@ export async function GET() {
       digests,
       matchupNotes,
       staticData,
+      rankedYear,
       riot: { credential: credential.state },
       // Champion Intel's global builds (docs/GLOBAL_BUILDS.md): whether collection is on, only (no counts, no reasons).
       globalBuilds: globalBuildsHealth(),
