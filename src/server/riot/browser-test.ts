@@ -1,7 +1,9 @@
 import { RiotApiClient } from "./api/client";
 import { RateLimiter } from "./api/rate-limiter";
 import fixture from "./fixtures/champions.fixture.json";
-import { seasonForDate } from "@/domain/season";
+import type { Db } from "@/server/db/types";
+import { getDb } from "@/server/db/client";
+import { currentSeason } from "@/server/accounts/sync";
 
 /*
   Browser tests only: with UNIIVERSE_FAKE_RIOT_IDS=1 on the in-memory demo database (never a real
@@ -12,6 +14,9 @@ import { seasonForDate } from "@/domain/season";
   ("browser-test-<name>-<tag>", server/riot/verify-identity.ts): each has played three Ranked
   Solo/Duo games, an hour apart, ending an hour before the stand-in was first asked about it. Any
   other account does not exist, and demo accounts are never asked (server/accounts/refresh.ts).
+  Their game version is of the server's current season (server/accounts/sync currentSeason, read
+  from the synced patch), never of the calendar: CI pins Data Dragon to a 2026 patch, so games
+  stamped by the date would fall in a season not yet offered from 1 January and be hidden.
 
   A match window's rank checks (server/players/participant-ranks.ts) on the demo games get a
   made-up LEAGUE-V4 answer per player, fixed by their id: most ranked in Solo/Duo, some in Flex
@@ -81,8 +86,8 @@ function participants(puuid: string, game: { champion: number; win: boolean }, f
   }));
 }
 
-/** Riot as a profile's Refresh sees it, for the made-up accounts only. */
-async function browserTestFetch(input: string | URL | Request): Promise<Response> {
+/** Riot as a profile's Refresh sees it, for the made-up accounts only; game versions of `db`'s current season. */
+async function browserTestFetch(db: Db | undefined, input: string | URL | Request): Promise<Response> {
   const url = String(input instanceof Request ? input.url : input);
   const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
   const puuidIn = (marker: string) => decodeURIComponent(url.split(marker)[1]!.split(/[/?]/)[0]!);
@@ -118,14 +123,14 @@ async function browserTestFetch(input: string | URL | Request): Promise<Response
     for (const [puuid] of firstAsked) {
       const games = gamesOf(puuid);
       const game = games.find((g) => g.matchId === id);
-      if (game) return json({ metadata: { matchId: id }, info: { gameCreation: game.created, gameDuration: 1_800, gameVersion: `${seasonForDate(new Date(game.created))}.20.1.1`, queueId: 420, teams: [{ teamId: 100, win: game.win, bans: [] }, { teamId: 200, win: !game.win, bans: [] }], participants: participants(puuid, game, game === games[0]) } });
+      if (game) return json({ metadata: { matchId: id }, info: { gameCreation: game.created, gameDuration: 1_800, gameVersion: `${await currentSeason(db ?? (await getDb()))}.20.1.1`, queueId: 420, teams: [{ teamId: 100, win: game.win, bans: [] }, { teamId: 200, win: !game.win, bans: [] }], participants: participants(puuid, game, game === games[0]) } });
     }
   }
   return json({}, 404);
 }
 
-/** The Refresh stand-in, or null outside browser tests. */
-export function browserTestRiotClient(): RiotApiClient | null {
+/** The Refresh stand-in, or null outside browser tests; its games are of `db`'s current season (the process's database when not given). */
+export function browserTestRiotClient(db?: Db): RiotApiClient | null {
   if (!browserTestRiot()) return null;
-  return new RiotApiClient({ apiKey: "browser-test", fetchImpl: browserTestFetch as typeof fetch, limiter: new RateLimiter([{ requests: 1_000, seconds: 1 }]), maxRetries: 0, timeoutMs: 5_000, sleep: async () => {} });
+  return new RiotApiClient({ apiKey: "browser-test", fetchImpl: ((input: string | URL | Request) => browserTestFetch(db, input)) as typeof fetch, limiter: new RateLimiter([{ requests: 1_000, seconds: 1 }]), maxRetries: 0, timeoutMs: 5_000, sleep: async () => {} });
 }

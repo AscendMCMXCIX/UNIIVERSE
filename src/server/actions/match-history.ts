@@ -1,6 +1,7 @@
 "use server";
 
 import { getAppDb } from "@/server/bootstrap";
+import type { Db } from "@/server/db/types";
 import { getSession, needsSetup } from "@/server/auth/session";
 import { canManageRiotAccounts, canViewPlayerStats, hasPermission, isAdmin, isTeamMember } from "@/server/auth/permissions";
 import { mayOpenProfile } from "@/server/auth/profile-access";
@@ -22,7 +23,7 @@ import { invalidateProficiencyCache } from "@/server/proficiency/service";
  * Riot for a profile's Refresh: quick answers, no retries, and no wait for Riot's rate limits past
  * the step's budget (the button must answer within a minute); the stand-in in browser tests.
  */
-const refreshClient = (budgetMs: number) => createRiotClient({ maxRetries: 0, timeoutMs: 10_000, deadline: Date.now() + budgetMs }) ?? browserTestRiotClient();
+const refreshClient = (db: Db, budgetMs: number) => createRiotClient({ maxRetries: 0, timeoutMs: 10_000, deadline: Date.now() + budgetMs }) ?? browserTestRiotClient(db);
 
 /*
   Every action here refuses a caller who has not finished their temporary password and first-time
@@ -145,7 +146,7 @@ export async function refreshMatchesAction(playerId: string): Promise<RefreshOut
   if (session.playerId !== playerId && !canManageRiotAccounts(session, playerId)) return { status: "unavailable", message: "Only the player (or an admin) can refresh this profile." };
   const db = await getAppDb();
   if (!(await mayOpenProfile(db, session, playerId))) return { status: "unavailable", message: CANNOT_REFRESH };
-  const client = refreshClient(REFRESH_BUDGET_MS);
+  const client = refreshClient(db, REFRESH_BUDGET_MS);
   if (!client) return { status: "unavailable", message: "Refresh is not available right now; games keep arriving through the regular sync." };
   try {
     const outcome = await refreshPlayerMatches(db, client, playerId);
@@ -169,7 +170,7 @@ export async function catchUpFiguresAction(playerId: string): Promise<CatchUpOut
   if (session.playerId !== playerId && !canManageRiotAccounts(session, playerId)) return { status: "unavailable", message: "Only the player (or an admin) can refresh this profile." };
   const db = await getAppDb();
   if (!(await mayOpenProfile(db, session, playerId))) return { status: "unavailable", message: CANNOT_REFRESH };
-  const client = refreshClient(CATCH_UP_BUDGET_MS);
+  const client = refreshClient(db, CATCH_UP_BUDGET_MS);
   if (!client) return { status: "unavailable", message: "Refresh is not available right now; the counts keep arriving through the regular sync." };
   try {
     const outcome = await catchUpPlayerFigures(db, client, playerId);
