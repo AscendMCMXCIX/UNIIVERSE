@@ -3,6 +3,7 @@ import { cardLookFor } from "@/domain/card-style";
 import type { LeaderboardGame, LeaderboardMastery } from "@/domain/leaderboards";
 import { formatCompactCount, formatCount } from "@/lib/format";
 import { readCountingRule, scoreMember, type ScoreGame } from "@/domain/multikill-score";
+import { buildChampionRates, championRateTable } from "@/domain/multikill-champion-rates";
 import { averageLines, buildFormView, buildLeaderboardsView, buildRecordsView, leaderboardsHref, parseLeaderboardsQuery, RECORD_QUALIFIERS, RECORD_SHORT, type RecordsView } from "./recent-view";
 import type { LeaderboardData } from "./service";
 
@@ -226,13 +227,14 @@ describe("the multikill board on the fixed team", () => {
     });
   });
 
-  it("gives the Score breakdown its four lines, every number from the score itself: the made, the role average per position, the arithmetic that gives the score, luck", () => {
+  it("without the champion rates, gives the Score breakdown its four lines on the role averages: the made, the role average per position, the arithmetic that gives the score, luck", () => {
     const b = records("bo").multikills.rows[0]!.breakdown;
     expect(b.made).toEqual({ text: "28 multikills in 26 games", kinds: ["27 doubles", "1 penta"] });
     expect(b.average).toEqual({
+      basis: "role",
       lines: [
-        { role: "TOP", games: "25 Top games", rate: "0.448", average: "11.2" },
-        { role: "MID", games: "1 Mid game", rate: "0.646", average: "0.6" },
+        { role: "TOP", games: "25 Top games", count: 25, rate: "0.448", average: "11.2" },
+        { role: "MID", games: "1 Mid game", count: 1, rate: "0.646", average: "0.6" },
       ],
       total: "11.8",
     });
@@ -244,13 +246,17 @@ describe("the multikill board on the fixed team", () => {
     expect(b.coverage).toBeNull();
   });
 
-  it("says what the score is ranked by, the formula and the role averages with their source, how to read it, and how Riot's counters are read", () => {
+  it("without the champion rates, says so in plain words: ranked against the role averages, the formula and the role averages with their source, how to read it, and how Riot's counters are read", () => {
     const m = records(null).multikills;
-    expect(m.basis).toBe("Ranked by multikills against the average for the roles played.");
+    expect(m.averageBasis).toBe("role");
+    expect(m.basis).toBe("Ranked by multikills against the role averages: the champion averages couldn't be read just now.");
     expect(m.explain).toEqual([
-      "Score = 100 × (multikills + 20) ÷ (role average + 20), so 100 means as many multikills as an average player on the same roles over as many games, and the +20 on both sides keeps a short lucky run from topping the board.",
-      "Each multikill counts once, at its largest. Average per game: Top 0.448, Jungle 0.673, Mid 0.646, Bottom 0.960, Support 0.145 (other players in our games, 21,799 games in all, 27 Nov 2026). Champions and queues aren't adjusted for.",
+      "Score = 100 × (multikills + 20) ÷ (average + 20), so 100 means as many multikills as an average player on the same roles over as many games, and the +20 on both sides keeps a short lucky run from topping the board.",
+      "Each multikill counts once, at its largest. Average per game: Top 0.448, Jungle 0.673, Mid 0.646, Bottom 0.960, Support 0.145 (other players in our games, 21,799 games in all, 27 Nov 2026). The champion averages couldn't be read just now, so champions aren't adjusted for this time; queues aren't either.",
     ]);
+    expect(m.averageTip).toBe("The average for the roles played, over as many games (the champion averages couldn't be read just now)");
+    expect(m.rows[0]!.words).toEqual(["26 games", "28 multikills", "role avg 11.8", "1 penta"]);
+    expect(m.rows[0]!.averageParts).toBe("TOP:25×0.448,MID:1×0.646");
     expect(m.legend).toEqual(["100 = role average", "Scores within about 10 can swap on luck"]);
     expect(m.cushion).toBe(20);
     expect(m.rule).toBe("nested");
@@ -259,6 +265,66 @@ describe("the multikill board on the fixed team", () => {
     expect(m.rankedFrom).toBe(20);
     // Never a raw percentage improvement; nothing of the retired score.
     expect(JSON.stringify(m)).not.toMatch(/% more|30%|typical|points|champions and roles/);
+  });
+
+  /*
+    With the season's champion rates (1 Dec 2026, the owner's decision: fair across champions and
+    roles): the pool has 75 Riven games on top with 66 multikills, so Riven on top is (66 + 25 × 0.448)
+    ÷ (75 + 25) = 0.772 a game; the pool has no Zed in mid, so that game keeps Mid's 0.646. Ash's
+    average: 25 × 0.772 + 0.646 = 19.946 → 19.9 → 100 × 48 ÷ 39.9 = 120.3 → 120, luck ±11.
+  */
+  const ratesTable = (season = 16) =>
+    championRateTable(
+      buildChampionRates(
+        [
+          { position: "TOP", championId: "Riven", games: 75, nested: 66, separate: 70 },
+          { position: "UTILITY", championId: "Thresh", games: 40, nested: 4, separate: 4 },
+          { position: null, championId: "Riven", games: 5, nested: 0, separate: 0 },
+        ],
+        { season, rule: "nested", now: NOW, current: true },
+      ),
+    );
+  const championRecords = (viewer: string | null = null) => buildLeaderboardsView(fixture(), {}, viewer, { now: NOW, multikillRates: ratesTable() }).records.multikills;
+
+  it("with the champion rates, holds each game to its champion in its role: Riven on top 0.772 a game, Zed in mid (not in the pool) Mid's 0.646 → 19.9 → 120", () => {
+    const m = championRecords();
+    expect(m.averageBasis).toBe("champion");
+    const ash = m.rows[0]!;
+    expect([ash.madeText, ash.average, ash.score]).toEqual(["28", "19.9", "120"]);
+    expect(ash.averageParts).toBe("TOP:25:19300,MID:1:646");
+    expect(ash.words).toEqual(["26 games", "28 multikills", "avg 19.9", "1 penta"]);
+    expect(ash.averageSpoken).toBe("for the same champions and roles");
+    const b = ash.breakdown;
+    expect(b.average).toEqual({
+      basis: "champion",
+      lines: [
+        { role: "TOP", games: "25 Top games", count: 25, rate: "0.772", average: "19.3" },
+        { role: "MID", games: "1 Mid game", count: 1, rate: "0.646", average: "0.6" },
+      ],
+      total: "19.9",
+    });
+    expect(b.calculation).toEqual({ made: "28", average: "19.9", cushion: "20", score: "120" });
+    expect(Math.round((100 * (28 + 20)) / (19.9 + 20))).toBe(120);
+    expect(b.luck).toBe("±11");
+  });
+
+  it("with the champion rates, says the average is for the same champions and roles, how it is made (the pool, the pull of K games), and that queues are not adjusted for", () => {
+    const m = championRecords();
+    expect(m.basis).toBe("Ranked by multikills against the average for the same champions and roles.");
+    expect(m.averageTip).toBe("The average for the same champions and roles, over as many games");
+    expect(m.explain).toEqual([
+      "Score = 100 × (multikills + 20) ÷ (average + 20), so 100 means as many multikills as an average player on the same champions and roles over as many games, and the +20 on both sides keeps a short lucky run from topping the board.",
+      "Each multikill counts once, at its largest. Each game's average is its champion's multikills per game in that role among the other players in our games this season (120 games), pulled towards the role's average (Top 0.448, Jungle 0.673, Mid 0.646, Bottom 0.960, Support 0.145) by 25 games, so a champion seen in few games counts close to its role. Champions and roles are adjusted for; queues aren't.",
+    ]);
+    expect(m.legend).toEqual(["100 = average for these champions and roles", "Scores within about 10 can swap on luck"]);
+    // Nothing of any other player but the pool's size reaches the page: no champion's own pool figures.
+    expect(JSON.stringify(m)).not.toMatch(/Thresh|"66"|75 games/);
+  });
+
+  it("uses champion rates only for their own season: another season's table leaves the role averages, said so", () => {
+    const m = buildLeaderboardsView(fixture(), {}, null, { now: NOW, multikillRates: ratesTable(15) }).records.multikills;
+    expect(m.averageBasis).toBe("role");
+    expect(m.rows[0]!.score).toBe("151");
   });
 
   it("takes the counting rule every page shares when given: shown by the stored games, and read the same way", () => {
@@ -284,8 +350,8 @@ describe("the role average's lines as the breakdown writes them", () => {
   it("take one decimal where the lines add up to the total shown: 60 Mid and 40 Top games, 38.8 + 17.9 = 56.7", () => {
     const { roles: r, average } = roles([...on(60, "MID"), ...on(40, "TOP")]);
     expect(averageLines(r, average)).toEqual([
-      { role: "MID", games: "60 Mid games", rate: "0.646", average: "38.8" },
-      { role: "TOP", games: "40 Top games", rate: "0.448", average: "17.9" },
+      { role: "MID", games: "60 Mid games", count: 60, rate: "0.646", average: "38.8" },
+      { role: "TOP", games: "40 Top games", count: 40, rate: "0.448", average: "17.9" },
     ]);
   });
 
@@ -300,8 +366,8 @@ describe("the role average's lines as the breakdown writes them", () => {
   it("name a game with no position, held to every position's rate", () => {
     const { roles: r, average } = roles([...on(30, "SUPPORT"), ...on(1, null)]);
     expect(averageLines(r, average)).toEqual([
-      { role: "SUPPORT", games: "30 Support games", rate: "0.145", average: "4.35" },
-      { role: null, games: "1 game with no position", rate: "0.574", average: "0.57" },
+      { role: "SUPPORT", games: "30 Support games", count: 30, rate: "0.145", average: "4.35" },
+      { role: null, games: "1 game with no position", count: 1, rate: "0.574", average: "0.57" },
     ]);
     // 4.35 + 0.574 = 4.924 → 4.9 (one decimal each, 4.4 + 0.6, would make 5.0).
     expect(average).toBe(4.9);
