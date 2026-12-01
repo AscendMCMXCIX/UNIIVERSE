@@ -2,7 +2,7 @@
 
 **The one checklist** (rewritten on 1 Dec 2026, after the owner's decisions of that day, to close everything out). Everything not listed here is engineering work, done or tracked in STATUS.md. Each open item says **what to do and where**, with the exact link, the **recommended** answer and what **done** looks like. Where you give no answer to an optional item, the recommendation stands. The item numbers are the same as before, so older references still point at the right item; settled items are listed at the end.
 
-**Why these need you:** an engineering session's GitHub access cannot change repository settings, rulesets, Actions permissions or vulnerability reporting, and cannot delete branches. This was tried on 1 Dec 2026 with your approval, and GitHub refused each change. Vercel, Supabase, Riot's portal, your email and your devices are outside its reach.
+**Why these need you:** an engineering session's GitHub access cannot change repository settings, rulesets, Actions permissions or vulnerability reporting, and cannot delete branches. This was tried on 1 Dec 2026, when you asked for everything a session can safely do itself, and GitHub refused each change. Vercel, Supabase, Riot's portal, your email and your devices are outside its reach.
 
 **How to close it out, in four sittings:**
 1. **At a computer, about 30 minutes:** section A (items 2–8 and 19).
