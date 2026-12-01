@@ -46,7 +46,7 @@ No new features or redesigns. Plus the owner's report the same evening: a game o
   - Team Overview: the Data Dragon preconnect is in the shell's `<head>`, and the proxy skips `/`, the public files and the icons. This also fixes visitors' favicon redirect to /login.
   - The holes fact is a failure on production.
   - Stale lines in CLAUDE.md corrected.
-- **#366:**
+- **#366** (merged 1 Dec 2026, a5002a2; Production check 46550028974: 844 passed, 0 failed, 0 warnings, signed in; the Diamond+ frame it shipped is replaced by the owner's all-ranks, three-patch request of the same day, collection still off):
   - The high-elo frame: Diamond IV to Challenger on all 15 servers, enforced in the client, the collector and the route, with the registration text and privacy row rewritten. Collection is off.
   - Self-maintenance: the pg_cron run-history prune, the 2028 health notice, the WebKit image read from package.json, the offline page's cache name tied to its content, and the patch-day check in the scheduled Production check.
   - Server Actions across a deploy.
