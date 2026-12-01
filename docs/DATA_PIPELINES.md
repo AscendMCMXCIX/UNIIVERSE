@@ -196,7 +196,8 @@ Members are never checked this way: their own sync reads their rank, and their r
   (`GET /api/global-builds`), each platform's ladder sizes once a patch, Arena's augment names once a
   patch, then per regional host a worker drawing players of every rank from the ladders (every tier, Iron
   IV to Challenger: the frame, docs/GLOBAL_BUILDS.md, "The frame") and reading their ranked and normal
-  games of the platform's window (cursor to an hour ago, a day at most), for at most 100 minutes;
+  games of the platform's window (cursor to an hour ago, a day at most; Summoner's Rift, ARAM and Arena
+  games each counted apart, ARAM: Mayhem's never), for at most 100 minutes;
   one `POST /api/global-builds` per platform window, which the app counts exactly once (cursor
   compare-and-set with the merge, one transaction; the merge runs inside Postgres), into the five
   `global_build*` tables, capped at 90 MB of live data, the current patch and the two before it kept
