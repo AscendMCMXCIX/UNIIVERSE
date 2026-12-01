@@ -582,6 +582,26 @@ describe("the window a view pools", () => {
     expect(shownRift(rows).builds.SUPPORT!.core.options.map((o) => o.key)).toEqual(["3190>3107>3109", "3050>3190>3107", "3190>3050>3107"]);
   });
 
+  // Added 1 Dec 2026 (review): the rival was taken from the nameable values only, so a leader a hidden value outnumbered could still be "Most common".
+  it("never calls the leader clear when a value left out has at least its seats; a lighter one left out does not stop it", () => {
+    const removed = { ...icons, known: (kind: "item" | "rune", id: number) => !(kind === "item" && id === 3109) };
+    // Left out: 450 seats with an item removed since; shown: 400 against 150, clearly ahead of the next shown value.
+    const outnumbered = rowsOf("16.22", seats(450, { core: "3190>3107>3109" }), seats(400, { core: "3050>3190>3107" }), seats(150, { core: "3190>3050>3107" }));
+    const b = shownRift(outnumbered, { icons: removed }).builds.SUPPORT!;
+    expect(b.core.options.map((o) => [o.key, o.share])).toEqual([
+      ["3050>3190>3107", 0.4],
+      ["3190>3050>3107", 0.15],
+    ]);
+    expect(clearlyAhead({ n: 400, w: 400, w2: 400, ww: 0 }, { n: 150, w: 150, w2: 150, ww: 0 })).toBe(true);
+    expect(b.core.clear).toBe(false);
+    // As many seats as the leader: not clear either.
+    const tied = rowsOf("16.22", seats(400, { core: "3190>3107>3109" }), seats(400, { core: "3050>3190>3107" }), seats(150, { core: "3190>3050>3107" }));
+    expect(shownRift(tied, { icons: removed }).builds.SUPPORT!.core.clear).toBe(false);
+    // Fewer seats than the leader: the leader is clear against the next shown value, as before.
+    const lighter = rowsOf("16.22", seats(100, { core: "3190>3107>3109" }), seats(600, { core: "3050>3190>3107" }), seats(300, { core: "3190>3050>3107" }));
+    expect(shownRift(lighter, { icons: removed }).builds.SUPPORT!.core.clear).toBe(true);
+  });
+
   it("chooses the rows whose kinds the page reads from the counts alone, pooled: the roles with 100 games and Arena's row", () => {
     const counts = [...rowsOf("16.22", thresh(60), thresh(150, { role: "BOTTOM" })), ...rowsOf("16.21", thresh(60), thresh(30, { role: "TOP" })), ...rowsOf("16.20", seats(120, { augment: ["41"] }, { category: "arena", role: "all" }))].map(({ kinds: _k, ...r }) => r);
     expect(shownRowKeys(counts, WINDOW)).toEqual([

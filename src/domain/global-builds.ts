@@ -46,7 +46,8 @@ import type { BuildIcon, IconResolver, SkillKey } from "@/domain/build-icons";
     each with OPTION_MIN_GAMES games (as shown, and of its own effective games) and
     OPTION_MIN_SHARE of the part, most common first; a value with an item or rune the current
     patch's static data cannot name (removed since an older patch of the window) is not shown nor
-    taken as the leader's rival, though its seats stay in the part's games. A configuration's games are its share of the part's effective games, so they follow the shares
+    taken as the leader's rival, though its seats stay in the part's games (and one with at least
+    the leader's seats keeps the leader from being called clear). A configuration's games are its share of the part's effective games, so they follow the shares
     and add up to at most the part's (each value's own effective games do neither: they measure
     its precision, and are kept as sampleGames for its win rate).
     A part needs PART_MIN_GAMES effective games that record it ("few" under it); "varied" when no
@@ -883,7 +884,9 @@ function partOf<V>(row: GlobalBuildRow, kind: GlobalKind, decode: (value: string
   });
   const leader = shown[0]!;
   const rival = values.find((e) => e !== leader) ?? null;
-  return { status: "shown", total, options, clear: clearlyAhead(countsOf(leader), rival ? countsOf(rival) : null) };
+  // A hidden value (a removed item or rune) with at least the leader's seats: the leader is not the most common of the part's games, so never "clear".
+  const outweighed = valid.some((e) => !values.includes(e) && e[2] >= leader[2]);
+  return { status: "shown", total, options, clear: !outweighed && clearlyAhead(countsOf(leader), rival ? countsOf(rival) : null) };
 }
 
 function decoders(icons: IconResolver, augmentName: (id: number) => { name: string; rarity: AugmentRarity | null } | null) {

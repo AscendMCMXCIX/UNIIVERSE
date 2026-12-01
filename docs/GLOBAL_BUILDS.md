@@ -448,7 +448,10 @@ migration `0073_global_builds` (`src/server/db/schema/global-builds.ts`), the de
   needs. The test is the leader's weighted share of the two values' games together, on their effective number, whose 95%
   Wilson interval must lie wholly above one half. It reproduces the research's table (60% against 30%: about 35 games;
   40% against 30%: 265; 35% against 30%: 995). The rival is the next most common value, shown or not (a heavy value with
-  fewer than 10 effective games still keeps the leader from being called clear).
+  fewer than 10 effective games still keeps the leader from being called clear). A value the current static data cannot
+  name is not the rival, but one with at least the leader's seats keeps the leader from being called clear: the label
+  would otherwise say "Most common" of a configuration that a hidden value outnumbers (review, 1 Dec 2026; an item
+  removed mid-season can do it for up to four weeks).
 - **Small sample:** carried by each Summoner's Rift role's builds and by the Arena and ARAM views (the roles differ),
   under 500 effective games.
 - **ARAM** (1 Dec 2026): `ARAM_KINDS` are Summoner's Rift's kinds, in rows of their own with one role, `all`; its view

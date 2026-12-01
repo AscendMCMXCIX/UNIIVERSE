@@ -52,6 +52,10 @@ describe("patch helpers", () => {
     expect(recentPatches("17.2", ["17.2", "17.1", "16.24"], 3)).toEqual(["17.2", "17.1"]);
     expect(recentPatches("17.2", [], 3)).toEqual(["17.2", "17.1"]);
     expect(recentPatches("17.3", ["17.3", "17.2", "17.1", "16.24"], 3)).toEqual(["17.3", "17.2", "17.1"]);
+    // Across a two-digit boundary (review, 1 Dec 2026): 16.10, 16.9 and 16.8, with the list and without it.
+    expect(recentPatches("16.10", ["16.10", "16.9", "16.8"], 3)).toEqual(["16.10", "16.9", "16.8"]);
+    expect(recentPatches("16.10", [], 3)).toEqual(["16.10", "16.9", "16.8"]);
+    expect(recentPatches("16.11", ["16.11", "16.10", "16.9", "16.8"], 3)).toEqual(["16.11", "16.10", "16.9"]);
     // Not a patch: only itself.
     expect(recentPatches("garbage", known, 3)).toEqual(["garbage"]);
   });
