@@ -61,14 +61,25 @@ function sessionStore(): ReloadStore | null {
   }
 }
 
-/** Fields whose typing counts as the member's work (a search box does not). */
+/** Fields whose typing counts as the member's work. */
 const TYPED_INPUTS = new Set(["text", "email", "url", "tel", "password", "number"]);
+/** A search box does not count: type="search", or a field that says it finds things (the champion and member finders are type="text" with role="combobox"). */
+const SEARCH_ROLES = new Set(["combobox", "searchbox"]);
 const typed = new WeakSet<EventTarget>();
 
-function isTextEntry(target: EventTarget | null): target is HTMLInputElement | HTMLTextAreaElement | HTMLElement {
-  if (target instanceof HTMLTextAreaElement) return true;
-  if (target instanceof HTMLInputElement) return TYPED_INPUTS.has(target.type);
-  return target instanceof HTMLElement && target.isContentEditable;
+/** What of a field decides whether typing in it counts (an element; `type` read on an input only). */
+export type TypingField = Pick<Element, "tagName" | "getAttribute"> & { isContentEditable: boolean; type?: string };
+
+/** Whether typing in this field counts as the member's work, which a reload would lose. */
+export function countsAsTyping(field: TypingField): boolean {
+  if (SEARCH_ROLES.has((field.getAttribute("role") ?? "").trim().toLowerCase())) return false;
+  if (field.tagName === "TEXTAREA") return true;
+  if (field.tagName === "INPUT") return TYPED_INPUTS.has(field.type ?? "text");
+  return field.isContentEditable;
+}
+
+function isTextEntry(target: EventTarget | null): target is HTMLElement {
+  return target instanceof HTMLElement && countsAsTyping(target);
 }
 
 /** A field on the page still holds something the member typed into it. */

@@ -2,12 +2,12 @@ import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { UnrecognizedActionError } from "next/dist/client/components/unrecognized-action-error";
-import { NEW_VERSION_RELOAD_KEY, NEW_VERSION_RELOAD_PAUSE_MS, claimReload, fromEarlierVersion } from "./new-version";
+import { NEW_VERSION_RELOAD_KEY, NEW_VERSION_RELOAD_PAUSE_MS, claimReload, countsAsTyping, fromEarlierVersion, type TypingField } from "./new-version";
 
 /*
   A page open across a deploy (components/new-version.tsx): the error Next throws when the server
   no longer knows the page's Server Action is recognised, nothing else is, and the reload it leads
-  to is guarded against loops. The browser side (the reload itself, the leave-page question) is in
+  to is guarded against loops; which typing makes it ask first. The browser side (the reload itself, the leave-page question) is in
   e2e/new-version.spec.ts.
 */
 
@@ -70,6 +70,37 @@ describe("claimReload", () => {
     expect(claimReload(reading, now)).toBe(false);
     const writing = { getItem: () => null, setItem: () => { throw new Error("quota"); } };
     expect(claimReload(writing, now)).toBe(false);
+  });
+});
+
+describe("countsAsTyping", () => {
+  /** A field as the browser gives it: the tag in capitals, the input's type ("text" when it names none), its role attribute. */
+  const field = (tagName: string, { type, role, editable = false }: { type?: string; role?: string; editable?: boolean } = {}): TypingField => ({
+    tagName,
+    type: tagName === "INPUT" ? (type ?? "text") : type,
+    isContentEditable: editable,
+    getAttribute: (name: string) => (name === "role" ? (role ?? null) : null),
+  });
+
+  it("counts text the member typed into a text field, a text area or an editable block", () => {
+    expect(countsAsTyping(field("INPUT"))).toBe(true);
+    expect(countsAsTyping(field("INPUT", { type: "email" }))).toBe(true);
+    expect(countsAsTyping(field("TEXTAREA"))).toBe(true);
+    expect(countsAsTyping(field("DIV", { editable: true }))).toBe(true);
+  });
+
+  it("does not count a search box: type=search, or a text field that is a combobox or a searchbox (the champion and member finders)", () => {
+    expect(countsAsTyping(field("INPUT", { type: "search" }))).toBe(false);
+    expect(countsAsTyping(field("INPUT", { type: "text", role: "combobox" }))).toBe(false);
+    expect(countsAsTyping(field("INPUT", { role: "searchbox" }))).toBe(false);
+    expect(countsAsTyping(field("DIV", { editable: true, role: "searchbox" }))).toBe(false);
+  });
+
+  it("does not count controls that hold no typing", () => {
+    expect(countsAsTyping(field("INPUT", { type: "checkbox" }))).toBe(false);
+    expect(countsAsTyping(field("INPUT", { type: "range" }))).toBe(false);
+    expect(countsAsTyping(field("BUTTON", { role: "combobox" }))).toBe(false);
+    expect(countsAsTyping(field("DIV"))).toBe(false);
   });
 });
 

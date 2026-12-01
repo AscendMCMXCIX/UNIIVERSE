@@ -42,7 +42,7 @@ async function clickFirstGame(page: Page) {
 }
 
 test("a game opened on a page from an earlier build reloads the page, and the game then loads", async ({ page, baseURL }, info) => {
-  test.skip(info.project.name === "tablet", "the phone's whole-screen window and the desktop's game window; the tablet's flow opens games the same way");
+  test.skip(info.project.name === "tablet", "the phone's whole-screen window and the desktop's game window; a tablet opens a game under its card (InlineMatch), which keeps its own message (tracked: docs/ARCHITECTURE.md, Pages open across a deploy)");
   await openHistory(page, baseURL!);
   await mark(page);
   const server = await actionsUnknown(page, 1);
