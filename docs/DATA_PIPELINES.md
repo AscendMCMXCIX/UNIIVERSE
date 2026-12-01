@@ -113,8 +113,10 @@ demo seed), and the foreign key's `ON DELETE CASCADE` removes them with it, so t
 disagree with the records. A removed player, and a player whose record has no Riot counters (stored
 before Phase 14, until the figures backfill reaches it), has no row; a value Postgres cannot read as a
 small whole number leaves that player (or that one figure) out and never fails the record's insert.
-The `multikill-audit` check reads it (one SUM and COUNT per position: the role averages, docs/TEAM_LEADERBOARDS.md); the
-multikill score's comparison read it from 27 Nov to 1 Dec 2026, when fixed role averages replaced it (docs/PERFORMANCE.md). Derived data only: rebuilt from the records at any time
+The multikill score's champion rates read it once a day (the `integrity` job: one SUM and COUNT per position and champion over
+the other players in the members' season games, stored as anonymous counts in one `app_settings` row; docs/TEAM_LEADERBOARDS.md,
+"The multikill score"), and the `multikill-audit` check by hand (one SUM and COUNT per position: the role averages); the
+multikill score's comparison read it on every page load from 27 Nov to 1 Dec 2026 (docs/PERFORMANCE.md). Derived data only: rebuilt from the records at any time
 (docs/BACKUPS.md, "The players' multikill counters").
 
 ### Matchup Intel's evidence rows (20–23 Nov 2026) and the patch digests

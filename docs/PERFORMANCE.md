@@ -494,6 +494,29 @@ inertness and focus containment). `content-visibility` on the list barely helped
 modal is kept for its accessibility; opening a match window on that page still shows one long frame
 (367 ms on the phone profile at 4×, 200 ms on a 1440×900 desktop with the CPU slowed 2×; medians of 3).
 
+## The multikill score's champion rates, stored once a day (1 Dec 2026)
+
+The owner's decision of 1 Dec 2026 (fair across champions and roles) brought the champion
+adjustment back without the read that made Leaderboards slow (docs/TEAM_LEADERBOARDS.md, "The
+multikill score", "Cost"):
+- **The page:** one primary-key read of one `app_settings` row (`multikill-champion-rates`: anonymous
+  counts per season, about 20 KB for a season of ~170 champions in five positions, estimated from
+  the retired comparison's 27 KB answer of the same groups), started beside the page's other reads
+  and kept 10 minutes in the instance's memory; scoring from it is memory work inside
+  `leaderboards.records`. No statement over `match_multikills` (`tests/db/leaderboards-multikill-score.test.ts`
+  still holds it), so the ~0.9 s cold read the comparison cost stays gone.
+- **Once only, on a page:** when no rates are stored for the season shown (the first load after the
+  deploy, a new season, after an erasure), that page works them out (the members' games as the
+  boards read them, then one SUM and COUNT per position and champion over `match_multikills`, read
+  in sequence as the retired statement was: 25–33 ms cold locally for 22,000 players, 650 ms cold on
+  production's disk through the index before it was read in sequence) and stores them: a first load
+  of up to about a second, once.
+- **Once a day:** the `integrity` job (the scheduler tick's daily housekeeping, its 20 s budget)
+  works the current season's rates out again after its erasure pass; its failure never fails the job.
+- **The probe:** `leaderboards.multikill-rates` times the stored row's read, cold and warm (read only:
+  with none stored it works them out without storing them), with counts only (pool games,
+  champion-positions, K, age).
+
 ## The multikill score without a comparison (1 Dec 2026)
 
 The owner's request of 1 Dec 2026 replaced the multikill score's comparison with fixed role averages
@@ -510,8 +533,9 @@ The owner's request of 1 Dec 2026 replaced the multikill score's comparison with
   and `leaderboards.multikill-statistics`; `leaderboards.records` stays ("… ranked on the multikill
   board …").
 - **Kept:** `match_multikills` and its trigger (about 12 MB on production; a stored record's write
-  pays for its rows as before), read only by the `multikill-audit` job by hand: one SUM and COUNT
-  per position over the season's comparison players, a few KB from the database.
+  pays for its rows as before), read by the `multikill-audit` job by hand (one SUM and COUNT per
+  position over the season's comparison players, a few KB from the database) and, since the
+  champion rates of the same day, once a day by the `integrity` job (above).
 
 *History: the comparison as it was from 27 Nov to 1 Dec 2026.*
 

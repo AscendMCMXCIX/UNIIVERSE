@@ -7,6 +7,28 @@ UNIIVERSE runs on the free plans of Supabase (the Postgres database) and Vercel 
 
 This page records what caused that, what was changed, how it was measured, and how to check it again. The second pass, after egress reached 7.14 GB on 20 Oct, is the next section.
 
+## 1 Dec 2026: the multikill score's champion rates, worked out once a day
+
+**What changed** (docs/TEAM_LEADERBOARDS.md, "The multikill score"; docs/PERFORMANCE.md, "The
+multikill score's champion rates"): the multikill score holds each game to its champion in its
+position. The rates come from one SUM and COUNT per position and champion over `match_multikills`,
+worked out **once a day** inside the existing scheduler tick (a guarded step of the `integrity`
+job: no new workflow, no new schedule, no migration) and stored as anonymous counts in one
+`app_settings` row.
+- **Supabase egress:** the daily refresh reads the members' games as the boards do (the same read as
+  one cold Leaderboards load) and the statement's answer, a few hundred rows of counts (about 20 KB),
+  then writes the row back: well under 1 MB a day. Each instance reads the stored row (about 20 KB
+  a season) at most once every 10 minutes it serves Leaderboards: under 3 MB on the busiest day
+  imaginable (one instance busy all day), against 120 MB a day.
+- **Vercel Active CPU:** the refresh is a few hundred milliseconds inside the daily tick that runs
+  anyway; a page scores from the stored row in memory (no extra function time beyond the read). Only
+  the first load of a season with no rates stored works them out (about a second, once).
+- **Database size:** one row, about 20 KB a season, kept for past seasons (worked out one last time
+  once a season ends).
+- **After the deploy:** the first Leaderboards load (or the next `integrity` run) stores the current
+  season's rates; the perf probe's `leaderboards.multikill-rates` says whether they are stored, the
+  pool's size and their age.
+
 ## 30 Nov 2026: pg_cron's run log, pruned daily
 
 **pg_cron never deletes its own run log** (`cron.job_run_details`): a row for every run of each database schedule (the

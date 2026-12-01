@@ -79,7 +79,8 @@ Never restore over the live database in place.
 
 ### The players' multikill counters (`match_multikills`, migration 0070)
 
-Read by the `multikill-audit` check only since 1 Dec 2026 (the multikill score's comparison read it until then).
+Read once a day for the multikill score's champion rates (the `integrity` job) and by the `multikill-audit` check by hand (the
+multikill score's comparison read it on every page load until 1 Dec 2026).
 
 It is derived: the database copies it from `match_details` (trigger `match_multikills_rows`), and it is
 in every dump like any table (the backup role reads it). `pg_dump` restores the table's rows with the
@@ -88,7 +89,14 @@ restore leaves it empty or out of step (a `--disable-triggers` data restore, a r
 `match_details` alone), rebuild it from the records in the SQL Editor, once:
 `DELETE FROM match_multikills; UPDATE match_details SET participants = participants;`
 (the update fires the trigger for every record: it reads every record's players once, about 1–5 s,
-and rewrites nothing else). The comparison then answers as before at its next computation.
+and rewrites nothing else). Then clear the stored champion rates so they are worked out again from it
+(`UPDATE app_settings SET value = jsonb_set(value, '{seasons}', '{}') WHERE key = 'multikill-champion-rates';`,
+or wait for the next daily `integrity` run, which works the current season's out again).
+
+**The stored champion rates** (`app_settings` row `multikill-champion-rates`, 1 Dec 2026) are in every
+dump with the table: anonymous counts, worked out again from `match_multikills`. Re-applying the
+erasure records after a restore (`erasure-reconcile`) clears them whenever an erasure finds something
+to remove again, so a restored row never keeps an erased person's games.
 
 ## Backups and permanent removal
 
