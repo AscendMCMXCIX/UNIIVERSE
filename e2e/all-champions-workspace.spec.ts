@@ -1157,7 +1157,8 @@ test("the pagers never change width as their pages turn: the arrows and the rang
       }, pager);
     const seen = [await where()];
     const pages = (await region(page, region0)).pages;
-    expect(pages, `${region0}: several pages`).toBeGreaterThanOrEqual(4);
+    // The champions are ten a page since 1 Dec 2026 (30: three pages); the opponents' pager, the same shared Pager, folds its pages.
+    expect(pages, `${region0}: several pages`).toBeGreaterThanOrEqual(region0 === "list" ? 3 : 4);
     for (let p = 2; p <= pages; p++) {
       await page.getByTestId(next).click();
       await expect.poll(async () => (await region(page, region0)).page).toBe(p);
