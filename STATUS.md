@@ -34,6 +34,21 @@
 - **Old branches:** an engineering session cannot delete branches (refused on 1 Dec), so `scripts/delete-merged-branches.sh` holds the 362 checked branches for the owner (item 8). The 33 with outstanding or unmerged work stay.
 - **The 23 Nov backup:** let it expire. The 30 Nov backup is newer and restore-checked.
 
+**Shipped:** #370 merged on 1 Dec 2026 at 13:09:05 UTC as e6f6c35b, after every CI job passed (CI gate, the four browser shards, WebKit, the database tests, actionlint).
+- **Production check 46653602788:** 840 passed, 0 failed, 0 warnings, signed in with the member pages. Production-verified on the live site:
+  - the 10-column multikill table;
+  - each row's Made equal to its kinds;
+  - each Score reproduced from its Made and Avg;
+  - the champion-and-role wording;
+  - the stored rates in use (a role-rate fallback would have warned);
+  - Champion Stats as one workspace at 1440 to 1920.
+- **Data jobs 46654931303** (`auth-audit db-usage`): auth-audit ok with 74 migrations through `0074_retire_high_elo`; db-usage reports `high_elo_counts`, `high_elo_cursors` and `high_elo_population` gone. The next weekly backup should read 52 tables.
+- **Perf probe** (Production check 46654936693, also 840 passed):
+  - `leaderboards.multikill-rates`: 14.1 ms cold, read from the stored row (21,898 pool games, 660 champion-positions, K 25, 0.2 h old);
+  - `leaderboards.records`: 70.4 ms;
+  - `preview.champion` / `preview.pairing`: 50.4 / 31.4 ms;
+  - `profile.encounters`: 1,402 ms cold, against 460 and 470 ms in today's two earlier probes. It ran two seconds after that db-usage run, and no Encounters server code changed, so it is taken as one contended sample. The 7 Dec probe re-reads it.
+
 **Also asked, and done:**
 - **The 2027 ranked year:** an audit found four gaps, all fixed in this batch:
   - the browser tests' fake Riot stamped games with the calendar year, which would have turned CI red from 1 Jan 2027 and blocked every merge;
