@@ -42,7 +42,6 @@ async function clickFirstGame(page: Page) {
 }
 
 test("a game opened on a page from an earlier build reloads the page, and the game then loads", async ({ page, baseURL }, info) => {
-  test.skip(info.project.name === "tablet", "the phone's whole-screen window and the desktop's game window; a tablet opens a game under its card (InlineMatch), which keeps its own message (tracked: docs/ARCHITECTURE.md, Pages open across a deploy)");
   await openHistory(page, baseURL!);
   await mark(page);
   const server = await actionsUnknown(page, 1);
@@ -54,7 +53,8 @@ test("a game opened on a page from an earlier build reloads the page, and the ga
   expect(server.refused()).toBe(1);
   expect(await marked(page)).toBe(false);
   expect(new URL(page.url()).searchParams.get("match")).toBeTruthy();
-  await expect(page.getByTestId("match-detail").getByTestId("match-breakdown")).toBeVisible();
+  // The phone's whole-screen window and the desktop's game window; a tablet opens the game under its card (InlineMatch).
+  await expect((info.project.name === "tablet" ? page : page.getByTestId("match-detail")).getByTestId("match-breakdown").first()).toBeVisible();
   // Without this, the game window stayed a skeleton and the page threw UnrecognizedActionError (e2e/test.ts fails a test on it).
 });
 

@@ -108,6 +108,21 @@ const askFirst = (e: BeforeUnloadEvent) => {
 };
 
 /** Reloads the page for the new version, unless the guard refuses; says whether it did. */
+/**
+ * For a call site that catches its own action errors and shows its own message (a read with nothing typed to lose: a game
+ * opened under its card, a champion's preview): reloads the page for an error of an earlier build, as the page-wide
+ * listeners do, and says whether the error was one. Where the reload is refused (a second within the pause, or no storage)
+ * the caller shows UPDATED_WHILE_OPEN instead of its own "could not be loaded", which would send the reader round again.
+ */
+export function earlierVersionHandled(error: unknown): boolean {
+  if (!fromEarlierVersion(error)) return false;
+  reloadForNewVersion();
+  return true;
+}
+
+/** What a read says where the page is from an earlier build and could not reload itself. */
+export const UPDATED_WHILE_OPEN = "The app was updated while this page was open. Reload the page to continue.";
+
 export function reloadForNewVersion(): boolean {
   if (!claimReload(sessionStore(), Date.now())) return false;
   asking = holdsTyping();

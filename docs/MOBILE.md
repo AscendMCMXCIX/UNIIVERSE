@@ -460,7 +460,7 @@ game is in the address, so it opens again and loads (`src/components/new-version
 ARCHITECTURE.md, "Pages open across a deploy"). Where a field still holds something typed, browsers
 ask before leaving the page; Safari on iPhone and iPad never asks, so there the reload goes ahead
 and the typing is lost, as a manual reload would lose it. `e2e/new-version.spec.ts` runs the game
-case on the phone project.
+case on the phone and tablet projects (a tablet's game opens under its card).
 
 ### The phone header budget (S2b, 20 Nov 2026)
 
