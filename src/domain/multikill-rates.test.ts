@@ -109,4 +109,17 @@ describe("the guard and the new order", () => {
     const thin = rateAuditSummary({ season: 16, counting: "nested", measured: measureRoleRates([at("TOP", 500, 0.4)]), members: board, rule: "separate" });
     expect(thin.scope).toMatchObject({ ready: false, reason: "fewer than 1,000 comparison games" });
   });
+
+  it("with the champion rates: the guard works each score out with what the board held its games to, and the summary says the rates' pool, cells, K and age (counts only)", () => {
+    // Each game held to 0.5 a game, whatever its role: the board's scores on that basis.
+    const flat = () => 500;
+    const members = board.map((m) => ({ ...m, shown: Math.round(scoreMember(m.id, m.games, "separate", flat).score!) })).sort((a, b) => b.shown - a.shown);
+    const champion = { basis: "champion" as const, poolGames: 21_000, cells: 640, pull: 25, computedAt: "2026-12-01T03:00:00.000Z", ageHours: 9 };
+    const s = rateAuditSummary({ season: 16, counting: "nested", measured: measureRoleRates(PRODUCTION), members, rule: "separate", boardRates: flat, measuredRates: flat, champion });
+    expect(s.guard).toEqual({ matches: true, checked: 4, different: 0 });
+    expect(s.order.sameFirst).toBe(true);
+    expect(s.championRates).toEqual(champion);
+    // Against ROLE_RATE the same shown scores do not reproduce: the guard is reading the champion basis.
+    expect(rateAuditSummary({ season: 16, counting: "nested", measured: measureRoleRates(PRODUCTION), members, rule: "separate" }).guard.matches).toBe(false);
+  });
 });

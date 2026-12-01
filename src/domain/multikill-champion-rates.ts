@@ -16,7 +16,10 @@ import type { GameRole } from "./season-stats";
                     games (CHAMPION_RATE_PULL), so a champion seen in a few pool games counts close to
                     its role, and one seen in hundreds close to its own;
     no position     a game with no position is held to its champion's rate over every position
-                    (key ALL), pulled towards every position's rate (ROLE_RATE.ALL);
+                    (key ALL), pulled towards the role rates of the positions the pool plays it in
+                    (each weighted by its games: a support champion towards Support's 0.145), or
+                    towards every position's rate (ROLE_RATE.ALL) when the pool never saw it with
+                    a position;
     no pool games   a champion-position the pool has not seen is held to its role's rate: exactly
                     ROLE_RATE, the score before champions were adjusted for.
 
@@ -77,9 +80,16 @@ export interface PoolTotals {
 
 const round = (x: number) => Math.round(x);
 
-/** A champion's rate in a position, in thousandths: (multikills + K × the role's rate) ÷ (games + K). */
-export function pulledRate(games: number, made: number, role: RateKey, pull = CHAMPION_RATE_PULL, targets: Readonly<Record<RateKey, number>> = ROLE_RATE): number {
-  return round((1000 * (made + pull * targets[role])) / (games + pull));
+/** A champion's rate in a position, in thousandths: (multikills + K × the role's rate) ÷ (games + K). `target` stands in for the role's rate (a champion over every position). */
+export function pulledRate(games: number, made: number, role: RateKey, pull = CHAMPION_RATE_PULL, targets: Readonly<Record<RateKey, number>> = ROLE_RATE, target?: number): number {
+  return round((1000 * (made + pull * (target ?? targets[role]))) / (games + pull));
+}
+
+/** What a champion over every position is pulled towards: the role rates of the positions the pool plays it in, by their games; every position's rate without any. */
+function allTarget(byRole: ReadonlyArray<{ role: RateKey; games: number }>, targets: Readonly<Record<RateKey, number>>): number {
+  const known = byRole.filter((r) => r.role !== "ALL" && r.games > 0);
+  const games = known.reduce((n, r) => n + r.games, 0);
+  return games ? known.reduce((s, r) => s + r.games * targets[r.role], 0) / games : targets.ALL;
 }
 
 /**
@@ -107,9 +117,10 @@ export function buildChampionRates(totals: readonly PoolTotals[], options: { sea
     addTo("ALL", t.championId, t.games, made);
   }
   const order: RateKey[] = [...RATE_ROLES, "ALL"];
-  const rows: StoredRateRow[] = [...groups.values()]
+  const all = [...groups.values()];
+  const rows: StoredRateRow[] = all
     .sort((a, b) => order.indexOf(a.role) - order.indexOf(b.role) || a.championId.localeCompare(b.championId))
-    .map((g) => [g.role, g.championId, g.games, g.made, pulledRate(g.games, g.made, g.role, pull)]);
+    .map((g) => [g.role, g.championId, g.games, g.made, pulledRate(g.games, g.made, g.role, pull, ROLE_RATE, g.role === "ALL" ? allTarget(all.filter((x) => x.championId === g.championId), ROLE_RATE) : undefined)]);
   return { format: CHAMPION_RATES_FORMAT, season: options.season, pull, rule: options.rule, computedAt: options.now.toISOString(), current: options.current, poolGames, rows };
 }
 
@@ -142,11 +153,12 @@ export function championRateTable(stored: StoredChampionRates, targets?: Readonl
   const byKey = new Map<string, StoredRateRow>();
   for (const row of stored.rows) byKey.set(`${row[0]}|${row[1]}`, row);
   const fallback = targets ?? ROLE_RATE;
+  const rolesOf = (championId: string) => stored.rows.filter((r) => r[1] === championId).map((r) => ({ role: r[0], games: r[2] }));
   const rate: GameRate = ({ role, championId }) => {
     const key: RateKey = role ?? "ALL";
     const row = championId ? byKey.get(`${key}|${championId}`) : undefined;
     if (!row) return Math.round(fallback[key] * 1000);
-    return targets ? pulledRate(row[2], row[3], key, stored.pull, targets) : row[4];
+    return targets ? pulledRate(row[2], row[3], key, stored.pull, targets, key === "ALL" ? allTarget(rolesOf(row[1]), targets) : undefined) : row[4];
   };
   return {
     season: stored.season,
