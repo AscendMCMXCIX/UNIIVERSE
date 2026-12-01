@@ -8,7 +8,7 @@ import { processEgress } from "@/server/db/egress";
 import { getTeamRoster } from "@/server/team/roster";
 import { invalidateLeaderboardCache, loadLeaderboardData, type LeaderboardData } from "@/server/leaderboards/service";
 import { buildFormView, buildRecordsView, recordsSeason, type FormView, type RecordsView } from "@/server/leaderboards/recent-view";
-import { explainMultikillBaseline, invalidateMultikillBaselineCache, loadMultikillBaseline, type BaselinePlan, type BaselineTiming } from "@/server/leaderboards/multikill-baseline";
+import { explainMultikillBaseline, invalidateMultikillBaselineCache, loadMultikillBaseline, multikillStatementStats, type BaselinePlan, type BaselineStatementStats, type BaselineTiming } from "@/server/leaderboards/multikill-baseline";
 import { invalidateMultikillCountingCache } from "@/server/accounts/multikill-counting";
 import type { MultikillBaseline } from "@/domain/multikill-score";
 import { invalidatePlayedTogetherCache, loadPlayedTogether, type PlayedTogether } from "@/server/matches/played-together";
@@ -339,6 +339,16 @@ export async function runPerfProbe(
           note: (r) => {
             const p = r as BaselinePlan;
             return `${p.executionMs} ms in the database · ${p.hit} pages from its cache · ${p.read} read · ${p.temp} temporary · reads ${p.relations.join(" and ") || "no table"} · ${p.scans.join(", ") || "no scan"}`;
+          },
+        }),
+      );
+      // Postgres's own figures for the same statement since its statistics were reset: the slowest run's server time and the
+      // pages read from disk, so a cold step's time splits into the server's work and the trip to it (30 Nov 2026). Numbers only.
+      push(
+        await step("leaderboards.multikill-statistics", () => multikillStatementStats(db), {
+          note: (r) => {
+            const t = r as BaselineStatementStats | null;
+            return t ? `${t.calls} runs · mean ${t.meanMs} ms · slowest ${t.maxMs} ms on the server · ${t.read} pages read from disk, ${t.hit} from its cache` : "statement statistics unavailable";
           },
         }),
       );

@@ -19,6 +19,20 @@ import { notOnTouchProjects } from "./e2e/desktop-only";
 */
 const port = Number(process.env.E2E_PORT ?? 3199);
 
+/*
+  CI's four browser shards, weighted by where the suite's time is (30 Nov 2026). Playwright cuts the
+  tests into contiguous runs, by default of equal counts, and the slow one-screen specs sit late in
+  the alphabet: five runs of 27–30 Nov took about 22, 10, 36 and 36 minutes for shards 1 to 4
+  (46151257633, 46192663005, 46198476603, 46407354059, 46469561153), so the run waited ~40 minutes
+  for the slowest while one shard idled after 10. With each quarter's time spread evenly over its
+  tests, cuts at 26, 52 and 78 of the ~104 minutes fall at 36%, 64% and 82% of the tests: weights
+  36:28:18:18. Playwright reads PWTEST_SHARD_WEIGHTS after it loads this file (lib/cli/testActions.js,
+  resolveShardWeightsOption); unset, or where a later Playwright no longer reads it, the shards are
+  equal again, as before. Only for CI's run of 4 shards: a local run, or another count, is unchanged.
+*/
+export const CI_SHARD_WEIGHTS = "36:28:18:18";
+if (process.env.CI && !process.env.PWTEST_SHARD_WEIGHTS && process.argv.some((a, i, all) => /^--shard=\d+\/4$/.test(a) || (a === "--shard" && /^\d+\/4$/.test(all[i + 1] ?? "")))) process.env.PWTEST_SHARD_WEIGHTS = CI_SHARD_WEIGHTS;
+
 export default defineConfig({
   testDir: "./e2e",
   timeout: 90_000,

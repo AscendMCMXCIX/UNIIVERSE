@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "./test";
+import { auditEntries } from "./member-account";
 import { FLOOR, OWNER_CONFIGS, cfg, demoPlayerId, fits, measureWorkspace, openAt, resizeTo, withWideText, type FitsOptions, type Side, type Size } from "./workspace";
 
 /*
@@ -42,6 +43,8 @@ interface OneScreenRow extends FitsOptions {
   at: readonly Config[];
   /** The state, applied once the page is open (at each sidebar state's first size): it must not grow the page. */
   then?: (page: Page) => Promise<void>;
+  /** What the page needs made first, before it is opened (Audit Logs' entries, which the demo does not seed). */
+  before?: (page: Page) => Promise<void>;
 }
 
 /*
@@ -58,8 +61,9 @@ interface OneScreenRow extends FitsOptions {
   The suite's server is shared: on CI, the specs before this one in its shard have made accounts (4 in
   shard 4 of run 46125624658, where Players was 20px over at the floor), and how many depends on where
   the shard starts. Measured the same day with 12 accounts made first: every row below fits as it is,
-  but two pages grow with them (each is noted at its row): Players, a row of its two columns for
-  every two members, and Audit Logs, an entry an account made (50 at a time, with Load older).
+  but two pages grew with them (each is noted at its row): Players, a row of its two columns for
+  every two members, and Audit Logs, an entry an account made (50 at a time, with Load older); both
+  are paged to the window since (Players by lane D, Audit Logs on 30 Nov 2026).
 
   Lane D (batch 3, the same day) brought Team Overview, Players, Leaderboards and the profile Overview
   to one screen at the eight and the floor, Players' roster paged to the room, with the shared Peek
@@ -71,6 +75,15 @@ const CAP_2 = { "uniiverse-test-rows-per-page": "2" };
 const click = (testId: string, nth = 0) => async (page: Page) => {
   await page.getByTestId(testId).nth(nth).click();
 };
+/** Audit Logs' card and its rows (in the workspace the card carries the flow's admin-activity). */
+const AUDIT = { cards: "[data-testid=admin-activity]", rows: "[data-testid=admin-activity-row]" };
+/** Entries in the audit log, which the demo does not seed: eight about one account made for them, once a worker (member-account.ts, auditEntries). */
+let audited = false;
+async function seedAudit(page: Page) {
+  if (audited) return;
+  await auditEntries(page, 8);
+  audited = true;
+}
 
 const ROWS: OneScreenRow[] = [
   { name: "Team Overview", path: "/team", at: EIGHT_AND_FLOOR },
@@ -203,10 +216,13 @@ const ROWS: OneScreenRow[] = [
   { name: "Admin Settings, Name", path: "/admin/settings", admin: true, at: EIGHT_AND_FLOOR, workspace: true },
   { name: "Admin Settings, Password", path: "/admin/settings?section=password", admin: true, at: EIGHT_AND_FLOOR, workspace: true },
   { name: "Admin Data & Integrations", path: "/admin/data", admin: true, at: EIGHT_AND_FLOOR },
-  // Audit Logs lists 50 entries at a time (Load older) and is not paged to the window yet: the demo's log is empty, and each account an
-  // earlier spec makes adds an entry (with 12 made, 117px over at 1366 × 768, 228 at the floor). No lane converts it yet (tracked): its
-  // row holds the page's chrome and its empty state, filtered to a day with nothing recorded, whatever the specs before it made.
-  { name: "Admin Audit Logs, nothing recorded", path: "/admin/audit?from=2000-01-01&to=2000-01-01", admin: true, at: EIGHT_AND_FLOOR },
+  // Audit Logs (30 Nov 2026): the filters, then the entries that fit the window in one card, the pager at its foot, Next going on past
+  // the 50 loaded (docs/RESPONSIVE.md, "One-screen desktop pages", Audit Logs; until then a list of 50 with Load older, 117px over at
+  // 1366 × 768 with 12 entries). The demo seeds no entries: its rows with entries make eight first (seedAudit), on top of whatever the
+  // specs before them recorded; the empty state is filtered to a day with nothing recorded. The walk past a batch: e2e/audit-workspace.spec.ts.
+  { name: "Admin Audit Logs, entries", path: "/admin/audit", admin: true, at: EIGHT_AND_FLOOR, workspace: true, before: seedAudit, ...AUDIT },
+  { name: "Admin Audit Logs, paged (two entries a page)", path: "/admin/audit", admin: true, cookies: CAP_2, at: EIGHT_AND_FLOOR, workspace: true, pager: "audit-pager", before: seedAudit, ...AUDIT },
+  { name: "Admin Audit Logs, nothing recorded", path: "/admin/audit?from=2000-01-01&to=2000-01-01", admin: true, at: EIGHT_AND_FLOOR, workspace: true },
   // Lane B (28 Nov 2026): Platform Settings' pages.
   { name: "Admin Previews, a phone", path: "/admin/previews", admin: true, at: EIGHT_AND_FLOOR, workspace: true, cards: "[data-testid=preview-studio]" },
   { name: "Admin Previews, a desktop", path: "/admin/previews", admin: true, at: EIGHT_AND_FLOOR, workspace: true, cards: "[data-testid=preview-studio]", then: (page) => page.getByTestId("preview-device-desktop").click() },
@@ -271,6 +287,7 @@ for (const row of ROWS) {
   test(`${row.name} fits one screen: ${row.at.length} configurations`, async ({ page }) => {
     test.setTimeout(120_000);
     await withWideText(page);
+    if (row.before) await row.before(page);
     const path = row.path.includes("{player}") ? row.path.replace("{player}", await demoPlayerId(page)) : row.path;
     for (const side of ["expanded", "collapsed"] as const) {
       const configs = row.at.filter((c) => c.side === side);

@@ -328,11 +328,13 @@ export const holesInput = () => ({ holeRem: HOLE_REM, reasons: Object.keys(FILL_
 
 /**
  * Fit, don't fill (30 Nov 2026), as the Production check reports it: no card, panel or workspace window holds an empty band
- * over 3rem (readHoles). A warning for now, not a failure: real rosters and names vary, and the check's first deploys with it
- * show what production draws (docs/LIVE_VALIDATION.md). The detail is readHoles' own: test ids, classes and px only.
+ * over 3rem (readHoles). A failure since 1 Dec 2026: it began as a warning while real rosters and names showed what production
+ * draws, and every check since #359's deploy read 0 holes on every page it reads (46413834934, 46434164956, 46465802161,
+ * 46477660214, 46520538240), so a stretched card is now a regression the check stops (docs/LIVE_VALIDATION.md). The detail is
+ * readHoles' own: test ids, classes and px only.
  */
 export function holeVerdicts({ kind, holes }) {
-  return [{ name: `${kind}: fit, don't fill: no card, panel or window holds an empty band over ${HOLE_REM}rem`, status: holes.length ? "WARN" : "PASS", detail: holes.length ? { holes: holes.slice(0, 8) } : { holes: 0 } }];
+  return [{ name: `${kind}: fit, don't fill: no card, panel or window holds an empty band over ${HOLE_REM}rem`, status: holes.length ? "FAIL" : "PASS", detail: holes.length ? { holes: holes.slice(0, 8) } : { holes: 0 } }];
 }
 
 /** The input readOneScreen takes for a page. */
