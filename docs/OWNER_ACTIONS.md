@@ -4,7 +4,7 @@
 
 **Why these need you:** an engineering session's GitHub access cannot change repository settings, rulesets, Actions permissions or vulnerability reporting, and cannot delete branches. This was tried on 1 Dec 2026, when you asked for everything a session can safely do itself, and GitHub refused each change. Vercel, Supabase, Riot's portal, your email and your devices are outside its reach.
 
-**How to close it out, in four sittings:**
+**How to close it out, in four sittings** (plus section F's three decisions for 2027):
 1. **At a computer, about 30 minutes:** section A (items 2–8 and 19).
 2. **When you want builds and runes switched on, about 20 minutes:** section B, in order.
 3. **One reply** with section C's two numbers and section D's short answers (a ready-made reply is at D's top).
@@ -140,6 +140,20 @@ Built, tested and **switched off**. Nothing reads from Riot for it until the las
 23. **Edit histories (manual; GitHub offers no API for this).** On [issue #251](https://github.com/AscendMCMXCIX/UNIIVERSE/issues/251) (its description and first comment) and [PR #254](https://github.com/AscendMCMXCIX/UNIIVERSE/pull/254) (its description): click **edited** → each older revision → **Delete revision from history**. They hold match ids from before the 16 Nov clean-up. *Done:* tell a session.
 26. **The live privacy rows of 27 and 30 Nov: you are reviewing them** (1 Dec 2026). Open production's `/privacy` and read the rows dated 27 and 30 Nov. *Reply:* "26 fine", or give edits.
 27. **Ability ranges:** nothing to do unless one looks wrong in use; then name the champion and ability.
+
+## F. For an unattended 2027 (from the audit of 1 Dec 2026)
+
+29. **How the database stays under its 500 MB plan: decide once, now.** It holds about 187 MB, growing by about 1 MB a day: about 20 KB per stored game, and nothing deletes old games. The audit projects 80% (400 MB) around July 2027 and the limit around October 2027 (between August and December). At the limit Supabase can make the database read-only, which stops the syncs. Switching builds on brings this 2–8 weeks earlier. From this batch, `/api/health` and System Health warn at 80% by themselves, without GitHub. Choose one:
+    - **(a) Upgrade Supabase to Pro ($25 a month, 8 GB) when the 80% warning appears.** Nothing is deleted.
+    - **(b) Approve a retention rule (recommended, free).** Delete the stored timelines (the minute-by-minute data behind the game window's gold and objective graphs) of games older than the previous season. The games' scoreboards, builds, ranks and every statistic stay. 2026's timelines are about 60–70 MB by mid-2027. With it, also: job logs kept 30 days instead of 60 (about 5 MB), and the stored rank readings older than a season pruned to one a day (part of 10 MB). A session builds it with two independent reviews, after a restore-checked backup.
+    - **(c) Decide later:** a scheduled check on 28 Jul 2027 reads the size and reminds you.
+
+    *Reply:* "29 a", "29 b" or "29 c".
+30. **Keep GitHub's schedules alive.** GitHub turns off a public repository's scheduled workflows 60 days after the last commit to `main`. The app itself keeps running, because pg_cron and Vercel's daily cron call it, but every alert that runs on GitHub stops: the daily Production check, Data jobs' health check, the size issue and the Monday probe. Item 4's outside monitor is then the only alert left, so **do item 4 first**.
+    - The scheduled season checks (28 Apr and 28 Jul 2027) look for this.
+    - If `main` has had no commit for about 50 days, ask a session for any small merge.
+    - If GitHub has already switched them off: [Actions](https://github.com/AscendMCMXCIX/UNIIVERSE/actions) → Data jobs → **Enable workflow**, and the same for Production check.
+31. **Keep GitHub Pro**, or knowingly accept GitHub Free. Free's 500 MB of Actions storage holds four weekly backups only while each is under about 120 MB, and they are projected to pass that late in 2027.
 
 ## E. On your phone and in Admin Mode (about 15 minutes)
 
