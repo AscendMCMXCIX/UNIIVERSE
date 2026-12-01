@@ -67,6 +67,9 @@ compact "not collected yet" state, and nothing is read from Riot for this featur
 - Swiftplay (480) is left out of Summoner's Rift: its faster economy (boosted gold and experience) changes builds.
   URF, bots, customs and tutorials are out of every category, and so are the other ARAM queues (ARAM Clash 720, the
   Butcher's Bridge's 100, ARURF 900): ARAM is queue 450 alone (until 1 Dec 2026 it was out of every category too).
+- Clash (700) counts when a Clash game reaches the sample, but the collector reads only a player's "ranked" and "normal"
+  match lists, and Riot does not document whether Clash games appear in either (as for ARAM): Clash may in practice
+  never be counted. That is narrower than described, never wider; the first run's log shows the queues met.
 - A match is classified by its own record (`queueId`, `mapId`, `gameMode`), never by the list it came from. ARAM:
   Mayhem is played on the Howling Abyss too, so it is classified first, by its queue or its mode: a Mayhem game is never
   ARAM, and an ARAM game needs its queue, its map and its mode.
@@ -177,14 +180,17 @@ the page size, at a round number of pages is suspect: a capped ladder would unde
 
 ## The three counting options (option (a), kept on 1 Dec 2026; the owner may veto it)
 
-The job picks a random player on a ranked ladder and reads a couple of their recent games. What it then counts in each
-game:
+The job picks a random player on a ranked ladder and reads up to four of their games from the last day (two at random
+from their "ranked" match list and two from their "normal" one). What it then counts in each game:
 
 - **(a) Every player in the game, weighted (the code since the collector was built; kept).** It records what all ten
   players chose (up to sixteen in Arena). A game with several ranked players in it could have been found through any of
-  them, so it counts that many times as much. A Ranked Solo/Duo game (ten ranked players) counts in full; a normal or
-  Arena game where the drawn player queued with unranked friends counts much less, but those friends' choices are still
-  in the figures at that lower weight. The figures mean: choices made in ranked players' games, at every rank, each game
+  them, so it counts that many times as much **on average**: every seat of a game that is found gets the same weight (how
+  many of that server's games that day the found game stands for), which does not depend on the game's ranked players,
+  but a game with ten ranked players is found about ten times as often as one with a single ranked player. So a Ranked
+  Solo/Duo game (ten ranked players) counts in full; a normal or Arena game where the drawn player queued with unranked
+  friends is found, and so counts, much less often, but when it is, those friends' choices are in the figures at the
+  same weight as the drawn player's (the audit of 1 Dec 2026; worked examples in docs/OWNER_ACTIONS.md, item 10). The figures mean: choices made in ranked players' games, at every rank, each game
   weighted by how many ranked players were in it.
 - **(b) Only the drawn player.** Exactly "what ranked players choose", with nobody else mixed in, but about ten times
   fewer Rift choices per Riot request (one seat in ten; up to sixteen times fewer in Arena): about 30–45k Rift choices a
@@ -259,9 +265,9 @@ whole thing one player played, never a combination of separately popular parts):
   a VACUUM shrinks the files, so a cap on `pg_total_relation_size` would lock the writes out for good once crossed
   (review integrity-cap-latch). Admin and the state show the files' size beside it. The collector reads nothing from
   Riot when the state says the tables are at the cap.
-- The Master+ design's tables (`high_elo_*`, migration 0072) are left as they are (no destructive migration): nothing
-  reads or writes them; the Master+ source is superseded by this one and its page option, demo, job and Admin card are
-  removed.
+- The Master+ design's tables (`high_elo_*`, migration 0072), empty and read and written by nothing, were dropped by
+  migration `0074_retire_high_elo` (1 Dec 2026, with the owner's approval; docs/DATA_PIPELINES.md, "Dropped tables");
+  the Master+ source is superseded by this one and its page option, demo, job and Admin card are removed.
 
 ## The data path
 
@@ -294,8 +300,9 @@ GitHub Actions (global-builds.yml, daily)            Vercel (the app)           
    registration, not as registered.
 2. **In the repository:** the Actions variable `GLOBAL_BUILDS_COLLECTION=on` (exactly). Without it the workflow's job is
    skipped (no runner minutes).
-3. **Secrets:** `RIOT_API_KEY` as an Actions secret (new; the same key as production's), with the existing `APP_URL` and
-   `CRON_SECRET`.
+3. **Secrets:** `RIOT_API_KEY` as a secret of the Actions environment `global-builds`, limited to the branch `main`, never a
+   repository secret (new; the same key as production's), with the existing repository secrets `APP_URL` and `CRON_SECRET`.
+   The job runs only from `main` and inside that environment (`switch.test.ts`).
 - The collector checks all three on every run and exits at once ("off: …", counts only) without a client if any is
   missing. The ingestion route also refuses writes while the code switch is off. The route is on the proxy's public list
   (`src/proxy.ts`, as `/api/jobs`): the collector has no session, and the route checks its own Bearer `CRON_SECRET`.
@@ -570,7 +577,8 @@ What was built on the contract, and the choices made where the design was silent
   (`src/proxy.ts`; review security-1: the proxy answered the collector 401 before the route's own check).
 - **The workflow** (`.github/workflows/global-builds.yml`): daily at 15:43 UTC (02:43 in Sydney, when the members'
   accounts are quiet) and by hand (with an optional number of minutes); the job runs only when
-  `vars.GLOBAL_BUILDS_COLLECTION == 'on'` (otherwise skipped, no runner minutes); `permissions: {}`; one run at a time
+  `vars.GLOBAL_BUILDS_COLLECTION == 'on'` and from `main` (otherwise skipped, no runner minutes), inside the environment
+  `global-builds`, which holds `RIOT_API_KEY` and only `main` may use (since the audit of 1 Dec 2026); `permissions: {}`; one run at a time
   (`concurrency: global-builds`, a scheduled run waits for a manual one); `timeout-minutes: 120`; checkout without
   credentials, pnpm, Node 22, `pnpm install --frozen-lockfile`, `pnpm exec tsx scripts/global-builds/run.ts` with
   `GLOBAL_BUILDS_COLLECTION`, `RIOT_API_KEY`, `APP_URL` and `CRON_SECRET` (the last two Data jobs' existing secrets).
@@ -578,9 +586,9 @@ What was built on the contract, and the choices made where the design was silent
 - **Retired** (the Master+ design, docs/HIGH_ELO_EVIDENCE.md): the `high-elo-sample` job (out of the tick, kept among
   `RETIRED_JOB_KEYS` so its old status row is left out of every view), its slice, client, observation, ability ranks and
   Admin card, `/api/health`'s `highElo` flag (now `globalBuilds`), and the daily housekeeping's Master+ pruning (it runs
-  this design's retention instead). Migration 0072's tables (read and written by nothing; `tests/db/global-builds.test.ts`
-  holds their columns free of identifiers) and the reusable domain module `domain/high-elo/sample` stay; `counts`, the
-  page's Master+ option and its in-memory demo are removed.
+  this design's retention instead). The reusable domain module `domain/high-elo/sample` stays; `counts`, the page's
+  Master+ option and its in-memory demo are removed, and migration 0072's tables (read and written by nothing, empty)
+  were dropped by migration 0074 on 1 Dec 2026.
 - **Tests:** `src/domain/high-elo/sample.test.ts` (draw weights and their simulations: strata, a short last page, games
   with several ladder players; the first day), `observe.test.ts` (static data and its retries, classification, every
   kind of every category, ARAM's seats in one role with map 12's items, boots from three items, a member's game left out whole, unknown items, no identifier out),
@@ -603,7 +611,7 @@ What was built on the contract, and the choices made where the design was silent
   90 MB cap, the pooled kinds in SQL equal to `poolRows` with fractional weights and about one row's egress a shown key,
   the population and names, the members' and the key's digests; an ARAM window's rows and totals merged apart, an ARAM
   row with a Rift role and `mayhem` refused) with `tests/db/global-builds.test.ts` (no identifier
-  column in any `global_build*` or `high_elo*` table; ARAM's rows beside the Rift's stored and read back; the demo on
+  column in any `global_build*` table, and no `high_elo*` table left; ARAM's rows beside the Rift's stored and read back; the demo on
   three patches, ARAM's views with win rates and apart from the Rift's; the page's pooled read gives the same
   views as the full per-patch read, its kinds `poolRows`') and `tests/db/health-route.test.ts`.
 
@@ -641,9 +649,13 @@ word (`src/server/riot/registration-description.test.ts` keeps the copies the sa
    (support-developer.riotgames.com) whether a Personal product may sample non-members' public matches for anonymous
    aggregates shown to a small private group; if Riot says it needs a Production key, stop and decide.
 3. **Approve the privacy row** prepared in docs/PRIVACY.md ("Global builds").
-4. **Add `RIOT_API_KEY` as an Actions secret** (GitHub → Settings → Secrets and variables → Actions), the same key as
-   Vercel's. `APP_URL` and `CRON_SECRET` are already there (Data jobs uses them).
-5. **Accept CommunityDragon for Arena augment names** (names only, read by the collector once per patch).
+4. **The key, after step 6's enabling deploy (either order is safe): `RIOT_API_KEY` as a secret of the Actions environment
+   `global-builds`, limited to `main`** (GitHub → Settings → Environments → `global-builds` (open it if GitHub already lists it; otherwise New environment `global-builds` → Configure environment) → first Deployment branches and tags: Selected branches and tags → Add deployment branch or tag rule → Ref type **Branch**, name pattern `main` → Add rule; then Environment secrets → `RIOT_API_KEY`, the same key as Vercel's; docs/OWNER_ACTIONS.md, item 14). If `RIOT_API_KEY` is listed under Settings →
+   Secrets and variables → Actions → Repository secrets, delete it: a repository secret reaches a workflow edited on any
+   branch (the audit and its review, 1 Dec 2026). The job runs only from `main`, inside that environment
+   (`switch.test.ts` holds both). `APP_URL` and `CRON_SECRET` stay repository secrets (Data jobs uses them).
+5. **CommunityDragon for Arena augment names: accepted by the owner on 1 Dec 2026** (names only, read by the collector
+   once per patch; the stat shards' names were accepted too and are read by the static sync).
 6. **Say "go":** the enabling PR sets `GLOBAL_BUILDS_REGISTERED = true`, moves the ladder request from `PENDING` to
    `REGISTERED` in `endpoints.test.ts` and into "Endpoints used", adds the privacy row (with `PRIVACY_UPDATED` and
    `e2e/privacy.spec.ts`), and updates Admin → System Health's Riot-compliance panel

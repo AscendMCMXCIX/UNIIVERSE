@@ -86,6 +86,7 @@ interface Member {
   games: number;
   recs: Rec[];
   truth: number; // expected points ratio vs an average player in the same games
+  truthEv: number; // expected multikills ratio (each once, unweighted: the board's count since 1 Dec 2026) vs an average player in the same games
   truthConv: number; // conversion-only ratio (volume removed)
   propensity: number; // champion propensity within role: mean over games of E[pts | champ, role, reference context] / the role's average champion's
   ctxProp: number; // expected points per game at theta 1 in their own games / the population's (role, champion, queue and lobby together)
@@ -141,7 +142,7 @@ function makeMember(rng: Rng, world: World, sc: Scenario, idx: number, hidden: b
   const heavy = rng.rnd() < sc.swiftHeavy;
   const queueMix = sc.soloOnly ? [1, 0, 0, 0, 0, 0, 0] : heavy ? [0.1, 0.03, 0.01, 0.04, 0.05, 0.02, 0.75] : dirichlet(rng, BASE_QUEUE_MIX.map((x, i) => (i === 6 ? x * 0.5 : x)), 4);
   const games = hidden ? 150 + Math.floor(rng.rnd() * 300) : Math.round(Math.exp(Math.log(sc.gamesMin) + rng.rnd() * (Math.log(sc.gamesMax) - Math.log(sc.gamesMin))));
-  return { idx, theta, vol, conv, lobby, roleMix, pools, queueMix, games, recs: [], truth: 1, truthConv: 1, propensity: 1, ctxProp: 1, supportShare: 0, swiftShare: 0 };
+  return { idx, theta, vol, conv, lobby, roleMix, pools, queueMix, games, recs: [], truth: 1, truthEv: 1, truthConv: 1, propensity: 1, ctxProp: 1, supportShare: 0, swiftShare: 0 };
 }
 
 const OTHER_SD = 0.25;
@@ -200,12 +201,13 @@ function nbPmf(m: number, Kmax: number) {
 }
 
 const KMAX = 50;
-function expectedPtsCtx(world: World, rec: Rec, vol: number, conv: number, cache: Map<string, number[]>) {
+const events = (e: readonly number[]) => e[0]! + e[1]! + e[2]! + e[3]!;
+function expectedPtsCtx(world: World, rec: Rec, vol: number, conv: number, cache: Map<string, number[]>, weigh: (e: readonly number[]) => number = pts) {
   const cv = rec.champ.conv * rec.q.conv * conv;
-  const key = `${rec.role}|${cv.toFixed(5)}`;
+  const key = `${weigh === pts ? "p" : "e"}|${rec.role}|${cv.toFixed(5)}`;
   let tab = cache.get(key);
   if (!tab) {
-    tab = eventsGivenK(convVector(world.c[rec.role], cv), KMAX).map((e) => pts(e));
+    tab = eventsGivenK(convVector(world.c[rec.role], cv), KMAX).map((e) => weigh(e));
     cache.set(key, tab);
   }
   const pm = nbPmf(rec.muCtx! * vol, KMAX);
@@ -244,12 +246,17 @@ function computeTruth(world: World, m: Member, popPtsPerGame: number) {
   let num = 0;
   let den = 0;
   let conv = 0;
+  let numEv = 0;
+  let denEv = 0;
   for (const r of m.recs) {
     num += expectedPtsCtx(world, r, m.vol, m.conv, cache);
     den += expectedPtsCtx(world, r, 1, 1, cache);
     conv += expectedPtsCtx(world, r, 1, m.conv, cache);
+    numEv += expectedPtsCtx(world, r, m.vol, m.conv, cache, events);
+    denEv += expectedPtsCtx(world, r, 1, 1, cache, events);
   }
   m.truth = num / den;
+  m.truthEv = numEv / denEv;
   m.truthConv = conv / den;
   m.ctxProp = den / m.recs.length / popPtsPerGame;
   m.propensity = m.recs.reduce((a, r) => a + refPts(world, r.role, r.champ) / roleRef(world, r.role), 0) / m.recs.length;
@@ -476,7 +483,7 @@ function conversionFactor(agg: Agg, role: Role, champ: Champion) {
   return (rc.p + 50 * ratePerGame) / (rc.xk + 50 * ratePerGame);
 }
 
-type Scoring = "cushion" | "raw" | "eb" | "eb-events";
+type Scoring = "cushion" | "raw" | "eb" | "eb-events" | "events20";
 interface Model {
   key: string;
   label: string;
@@ -495,7 +502,28 @@ function lobbyFactor(agg: Agg, recs: Rec[], expected: (agg: Agg, r: Rec) => K4) 
   }
   return (P + LOBBY_CUSHION) / (X + LOBBY_CUSHION);
 }
+/*
+  The board's own count since 1 Dec 2026 (src/domain/multikill-score.ts): each multikill once,
+  unweighted, against an average over as many games, with +20 on both sides. R20 is the role average
+  (each role's multikills per game in the pool, as ROLE_RATE); CR20-K the same champions in the same
+  roles, each champion-role's rate pulled towards its role's by K pool games (the champion rates of
+  1 Dec 2026, CHAMPION_RATE_PULL), so a champion-role seen in few pool games stays near the role.
+*/
+function roleEvents(agg: Agg, role: Role): number {
+  const g = agg.role[role];
+  return g.games ? events(g.ev) / g.games : 0;
+}
+function championRoleEvents(agg: Agg, role: Role, champ: Champion, k: number): number {
+  const rc = agg.roleChamp.get(`${role}|${champ.id}`);
+  const base = roleEvents(agg, role);
+  return rc ? (events(rc.ev) + k * base) / (rc.games + k) : base;
+}
+const asEvents = (x: number): K4 => [x, 0, 0, 0];
+const CHAMPION_PULLS = (process.env.MULTIKILL_SIM_PULLS ?? "10,25,50,100").split(",").map(Number);
+
 const MODELS: Model[] = [
+  { key: "R20", label: "board since 1 Dec 2026: role average, each multikill once, +20", expected: (a, r) => asEvents(roleEvents(a, r.role)), scoring: "events20" },
+  ...CHAMPION_PULLS.map((k) => ({ key: `CR20-${k}`, label: `same champions and roles (pulled to the role by ${k} pool games), each multikill once, +20`, expected: (a: Agg, r: Rec) => asEvents(championRoleEvents(a, r.role, r.champ, k)), scoring: "events20" as const })),
   { key: "M0", label: "production: pooled kill-weighted, champion+role, +40", expected: (a, r) => toK4(expectedRates(a.baseline, r.role, r.champ.id).rates), scoring: "cushion" },
   { key: "Mflat", label: "no adjustment (every position), +40", expected: (a, _r) => toK4(expectedRates(a.baseline, null, null).rates), scoring: "cushion" },
   { key: "M2", label: "champion only (no role), +40", expected: (a, r) => champOnly(a, r.champ), scoring: "cushion" },
@@ -513,6 +541,10 @@ const MODELS: Model[] = [
   { key: "M5eb", label: "M4 x own-games factor, EB cushion", expected: (a, r) => a.eb.kindRate(r.role, r.champ), lobby: (a, r) => a.eb.kindRate(r.role, r.champ), scoring: "eb" },
 ];
 
+/** MULTIKILL_SIM_MODELS=R20,CR20-25 runs only these (and M0, the reference every paired difference is taken against). */
+const MODEL_FILTER = process.env.MULTIKILL_SIM_MODELS ? new Set(["M0", ...process.env.MULTIKILL_SIM_MODELS.split(",")]) : null;
+if (MODEL_FILTER) MODELS.splice(0, MODELS.length, ...MODELS.filter((m) => MODEL_FILTER.has(m.key)));
+
 interface Scored {
   P: number;
   X: number;
@@ -526,7 +558,10 @@ function scoreAll(agg: Agg, model: Model, sets: Rec[][]): Scored[] {
     const L = model.lobby ? lobbyFactor(agg, recs, model.lobby) : 1;
     for (const r of recs) {
       const x = model.expected(agg, r);
-      if (model.scoring === "eb-events") {
+      if (model.scoring === "events20") {
+        P += r.ev[0] + r.ev[1] + r.ev[2] + r.ev[3];
+        X += x[0] + x[1] + x[2] + x[3];
+      } else if (model.scoring === "eb-events") {
         P += r.ev[0] + r.ev[1] + r.ev[2] + r.ev[3];
         X += L * (x[0] + x[1] + x[2] + x[3]);
         V += L * agg.eb.odEv * (x[0] + x[1] + x[2] + x[3]);
@@ -539,6 +574,7 @@ function scoreAll(agg: Agg, model: Model, sets: Rec[][]): Scored[] {
     return { P, X, V };
   });
   if (model.scoring === "cushion") return parts.map((p) => ({ ...p, score: (100 * (p.P + 40)) / (p.X + 40) }));
+  if (model.scoring === "events20") return parts.map((p) => ({ ...p, score: (100 * (p.P + 20)) / (p.X + 20) }));
   if (model.scoring === "raw") return parts.map((p) => ({ ...p, score: (100 * p.P) / Math.max(1e-9, p.X) }));
   // empirical Bayes: rho_i = P/X with sampling variance V/X^2; tau^2 by moments over the ranked sets
   const rho = parts.map((p) => p.P / p.X);
@@ -589,6 +625,9 @@ const avg = (xs: number[]) => {
 interface Acc {
   top1: number[];
   rho: number[];
+  /** Against the multikills-only truth (each once, unweighted). */
+  top1Ev: number[];
+  rhoEv: number[];
   rhoConv: number[];
   resGames: number[];
   resProp: number[];
@@ -603,7 +642,7 @@ interface Acc {
   top3: number[];
   resCtx: number[];
 }
-const newAcc = (): Acc => ({ top1: [], rho: [], rhoConv: [], resGames: [], resProp: [], resSupport: [], resSwift: [], resLobby: [], splitHalf: [], firstShort: [], firstSupport: [], firstHighProp: [], meanAbsLog: [], top3: [], resCtx: [] });
+const newAcc = (): Acc => ({ top1: [], rho: [], top1Ev: [], rhoEv: [], rhoConv: [], resGames: [], resProp: [], resSupport: [], resSwift: [], resLobby: [], splitHalf: [], firstShort: [], firstSupport: [], firstHighProp: [], meanAbsLog: [], top3: [], resCtx: [] });
 
 /** Paired differences against M0 over the same boards, with their standard errors. */
 function paired(a: Acc, base: Acc) {
@@ -652,6 +691,8 @@ function runScenario(sc: Scenario, boards: number, seed: number) {
     const mlt = avg(lt);
     diag.tauT.push(Math.sqrt(avg(lt.map((x) => (x - mlt) ** 2))));
     const trueBest = T.indexOf(Math.max(...T));
+    const TE = ranked.map((m) => m.truthEv);
+    const trueBestEv = TE.indexOf(Math.max(...TE));
     const trueRank = ranks(T.map((x) => -x));
     const short = (m: Member) => m.recs.length <= 60;
     const highProp = (m: Member) => m.propensity >= 1.1;
@@ -667,7 +708,7 @@ function runScenario(sc: Scenario, boards: number, seed: number) {
     // sanity: M0 through the real scoreMember equals the generic implementation
     if (!checked) {
       const real = scoreMember("x", ranked[0]!.recs.map((r) => ({ role: r.role, championId: r.champ.id, counts: { double: r.ev[0], triple: r.ev[1], quadra: r.ev[2], penta: r.ev[3] } })), agg.baseline).score!;
-      const mine = scoreAll(agg, MODELS[0]!, [ranked[0]!.recs])[0]!.score;
+      const mine = scoreAll(agg, MODELS.find((m) => m.key === "M0")!, [ranked[0]!.recs])[0]!.score;
       if (Math.abs(real - mine) > 1e-6) throw new Error(`M0 mismatch ${real} vs ${mine}`);
       checked = true;
     }
@@ -678,6 +719,8 @@ function runScenario(sc: Scenario, boards: number, seed: number) {
       const order = ranked.map((_, i) => i).sort((i, j) => Math.round(s[j]!) - Math.round(s[i]!) || ranked[j]!.recs.length - ranked[i]!.recs.length);
       const first = order[0]!;
       a.top1.push(first === trueBest ? 1 : 0);
+      a.top1Ev.push(first === trueBestEv ? 1 : 0);
+      a.rhoEv.push(spearman(s, TE));
       a.top3.push(order.slice(0, 3).includes(trueBest) ? 1 : 0);
       a.rho.push(spearman(s, T));
       a.rhoConv.push(spearman(s, ranked.map((m) => m.truthConv)));
@@ -709,6 +752,8 @@ function runScenario(sc: Scenario, boards: number, seed: number) {
     const sh = avg(a.splitHalf);
     out[model.key] = {
       pTop1: avg(a.top1),
+      pTop1Ev: avg(a.top1Ev),
+      rhoTruthEv: avg(a.rhoEv),
       pTop3: avg(a.top3),
       resVsContext: avg(a.resCtx),
       rhoTruth: avg(a.rho),
@@ -753,6 +798,9 @@ writeFileSync(new URL(`./results-${boards}${only ? "-" + [...only].join("_") : "
 const f = (x: number | undefined, d = 2) => (x !== undefined && Number.isFinite(x) ? x.toFixed(d) : "-");
 for (const r of results) {
   console.log(`\n## ${r.scenario.key}: ${r.scenario.label} (${r.boards} boards; the truly best is a short record (<=60 games) ${f(r.truth.firstShort)} [share of ranked ${f(r.truth.shareShort)}], a support main ${f(r.truth.firstSupport)} [${f(r.truth.shareSupport)}], on high-propensity champions ${f(r.truth.firstHighProp)} [${f(r.truth.shareHighProp)}]; the truly best of all has <20 games ${f(r.truth.bestUnranked)})`);
+  console.log("| model | P(best 1st, multikills truth) | rho (multikills truth) |");
+  console.log("|---|---|---|");
+  for (const [k, m] of Object.entries(r.models)) console.log(`| ${k} | ${f(m.pTop1Ev)} | ${f(m.rhoTruthEv)} |`);
   console.log("| model | P(best 1st) | vs M0 (se) | P(best top 3) | rho truth | vs M0 (se) | rho conv-only | split-half (SB) | res~games | res~champ prop | res~support | res~swift | res~lobby | first short | first support | first hi-prop | mean abs log err |");
   console.log("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|");
   for (const [k, m] of Object.entries(r.models)) console.log(`| ${k} | ${f(m.pTop1)} | ${f(m.dTop1)} (${f(m.seTop1, 3)}) | ${f(m.pTop3)} | ${f(m.rhoTruth)} | ${f(m.dRho)} (${f(m.seRho, 3)}) | ${f(m.rhoConv)} | ${f(m.splitHalf)} (${f(m.splitHalfSB)}) | ${f(m.resVsGames)} | ${f(m.resVsPropensity)} | ${f(m.resVsSupport)} | ${f(m.resVsSwift)} | ${f(m.resVsLobby)} | ${f(m.firstShort)} | ${f(m.firstSupport)} | ${f(m.firstHighProp)} | ${f(m.meanAbsLogErr, 3)} |`);

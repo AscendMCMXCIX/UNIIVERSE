@@ -9,6 +9,7 @@ import { getTeamRoster } from "@/server/team/roster";
 import { invalidateLeaderboardCache, loadLeaderboardData, type LeaderboardData } from "@/server/leaderboards/service";
 import { buildFormView, buildRecordsView, type FormView, type RecordsView } from "@/server/leaderboards/recent-view";
 import { loadCountingReading } from "@/server/accounts/multikill-counting";
+import { invalidateMultikillRatesCache, loadMultikillRates, type MultikillRatesLoad } from "@/server/leaderboards/multikill-rates-store";
 import { invalidatePlayedTogetherCache, loadPlayedTogether, type PlayedTogether } from "@/server/matches/played-together";
 import { getMatchGroups, type MatchGroupsResult } from "@/server/matches/possible-groups";
 import { loadEncounterPage, loadGamesBySeason, loadMatchMeetings, type EncounterPage, type MatchMeeting } from "@/server/players/encounters";
@@ -315,11 +316,31 @@ export async function runPerfProbe(
           },
         }),
       );
-      // The multikill score holds each member to fixed role averages (1 Dec 2026): no statement of its own, only Riot's counting
-      // rule, read once for every page that shows multikills (its own cache, shared with the profiles).
+      // The multikill score: Riot's counting rule, read once for every page that shows multikills (its own cache, shared with the
+      // profiles), and the season's champion rates, one stored row (cold: read from the database; warm: this instance's copy). The
+      // daily refresh works them out (the integrity job); the probe only reads them, or works them out without storing them when none
+      // are stored (it changes nothing), so its time is then a page's first load after a deploy. Counts only: the pool's size, its
+      // champion-positions and the rates' age. Worked out at most once a run: with none stored, the warm run and the records step
+      // take the cold run's answer (a page would then read the row it stored) rather than run the statement over match_multikills again.
       const multikillCounting = await loadCountingReading(db);
+      invalidateMultikillRatesCache();
+      let ratesLoad: MultikillRatesLoad | null = null;
+      const loadRates = async () => {
+        if (ratesLoad?.table && ratesLoad.computed) return ratesLoad;
+        ratesLoad = await loadMultikillRates(db, data.currentSeason, multikillCounting.rule, { store: false });
+        return ratesLoad;
+      };
+      const ratesStep = await step("leaderboards.multikill-rates", loadRates, {
+        warm: true,
+        note: (r) => {
+          const x = r as MultikillRatesLoad;
+          return x.table ? `${x.computed ? "worked out now (none stored)" : "stored"} · ${x.table.poolGames} pool games · ${x.table.cells} champion-positions · K ${x.table.pull} · ${Math.round((Date.now() - new Date(x.table.computedAt).getTime()) / 360_000) / 10} h old` : "not read: the board would hold each game to its role's rate";
+        },
+      });
+      push(ratesStep);
+      const multikillRates = (ratesLoad ?? (await loadRates())).table;
       push(
-        await step("leaderboards.records", async () => buildRecordsView(data, {}, null, { multikillCounting }), {
+        await step("leaderboards.records", async () => buildRecordsView(data, {}, null, { multikillCounting, multikillRates }), {
           warm: true,
           note: (r) => {
             const v = r as RecordsView;

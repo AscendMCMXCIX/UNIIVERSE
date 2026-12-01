@@ -354,12 +354,22 @@ export function OverviewFilters({
  * seasons ("Ranked Flex: 14 games in Season 2025"), so an empty current season never reads as
  * "no Flex games stored". The other filters stay as they are.
  */
-export function ModeElsewhere({ basePath, filter, elsewhere, keep = {} }: { basePath: string; filter: StatsFilter; elsewhere: Array<{ season: number; games: number }>; keep?: Record<string, string> }) {
-  if (filter.mode === "all" || elsewhere.length === 0) return null;
-  const label = SEASON_MODES.find((m) => m.key === filter.mode)?.label ?? "This mode";
+export function ModeElsewhere({ basePath, filter, elsewhere, keep = {}, seasonEmpty = false }: {
+  basePath: string;
+  filter: StatsFilter;
+  elsewhere: Array<{ season: number; games: number }>;
+  keep?: Record<string, string>;
+  /**
+   * The chosen season holds no game at all (every account): a new season's first days, where the list would otherwise point
+   * nowhere (1 Dec 2026, the 2027 ranked year). Then the other seasons are named for every game mode too, not only a narrowed one.
+   */
+  seasonEmpty?: boolean;
+}) {
+  if ((filter.mode === "all" && !seasonEmpty) || elsewhere.length === 0) return null;
+  const label = filter.mode === "all" ? "Games" : `${SEASON_MODES.find((m) => m.key === filter.mode)?.label ?? "This mode"} games`;
   return (
     <span className="mt-2 block text-sm text-fg-muted" data-testid="mode-elsewhere">
-      {label} games stored in other seasons:{" "}
+      {label} stored in other seasons:{" "}
       {elsewhere.map((e, i) => (
         <React.Fragment key={e.season}>
           {i ? ", " : ""}

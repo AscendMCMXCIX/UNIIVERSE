@@ -573,12 +573,12 @@ test.describe("sidebar entries", () => {
     await page.goto(`${href}/matches`);
     const tabs = page.getByTestId("profile-tabs");
     // The sections, in their deliberate order (Matchups live in a champion's window).
-    await expect(tabs.getByRole("link")).toHaveText(["Overview", "All Champions", "Match History", "Riot Accounts"]);
+    await expect(tabs.getByRole("link")).toHaveText(["Overview", "Champion Stats", "Match History", "Riot Accounts"]);
     await expect(tabs.getByRole("link", { name: "Match History" })).toHaveAttribute("aria-current", "page");
     await expect(aside.getByRole("link", { name: "Match History" })).toHaveCount(0);
-    await tabs.getByRole("link", { name: "All Champions" }).click();
+    await tabs.getByRole("link", { name: "Champion Stats" }).click();
     await expect(page).toHaveURL(new RegExp(`${href}/champions`));
-    await expect(tabs.getByRole("link", { name: "All Champions" })).toHaveAttribute("aria-current", "page");
+    await expect(tabs.getByRole("link", { name: "Champion Stats" })).toHaveAttribute("aria-current", "page");
   });
 });
 

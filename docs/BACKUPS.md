@@ -4,6 +4,8 @@ A backup only counts once it has been restored and checked. This page says how t
 
 **Status (27 Nov 2026, Release 19):** backups run weekly in the private repository `AscendMCMXCIX/uniiverse-backups` since 6 Nov ("Where backups are kept", below); the last one, on 23 Nov (run 45163645224, scheduled), passed: 51 tables, migration 0067. Migration `0068` (24 Nov) then dropped the six retired tables, so the **23 Nov backup is the last one holding them**; it expires with the 28-day retention, about 21 Dec 2026, and whether to keep a copy offline is the owner's decision (docs/OWNER_ACTIONS.md). The next weekly run (Monday 30 Nov) is the first after `0068` and `0069`, and `retiredTableRows` should read `{}`. Its table count depends on whether Release 19 is deployed by then (production applies migrations when an instance starts): **50 tables, newest migration `0072_high_elo`** once it is (Release 19's migrations add five tables: `0070` `match_multikills`, `0071` `matchup_notes`, `0072` `high_elo_counts`, `high_elo_cursors` and `high_elo_population`, empty while their collection is off but counted all the same), or 45 tables and `0069_match_details_champions` if it is not. The 50 is counted, not added up: a fresh database migrated through 0072 has 50 tables in `public` as the script counts them (`pg_class`, kinds `r` and `p`), and the script itself, run on 27 Nov against such a database with a local restore server, dumped and restored 50 tables. `auth-audit`'s `migrationsApplied` and `db-usage`'s table list on the day say which applies. Once the global builds' release is deployed, migration `0073_global_builds` adds five more tables (`global_builds`, `global_build_totals`, `global_build_cursors`, `global_build_population` and `global_build_names`, docs/GLOBAL_BUILDS.md, empty while their collection is off): **55 tables, newest migration `0073_global_builds`**, counted on a fresh database migrated through 0073 the same way. From Release 19 the restore check counts **every table's rows** (step 2 below), so that run also proves `rank_snapshots`, `account_matches`, `match_timelines`, `privacy_erasures` and the rest.
 
+**Migration `0074_retire_high_elo` (1 Dec 2026)** drops the three `high_elo_*` tables again, empty and read by nothing since the Master+ design was retired, under the owner's decision of 1 Dec 2026 (docs/DATA_PIPELINES.md, "Dropped tables (the Master+ design)"); it drops each only if it is empty and nothing depends on it, and otherwise keeps it with a warning, without failing. The **30 Nov backup** (run 46417552919: 50 tables, newest migration `0072_high_elo`) restored all three with 0 rows each and is kept until 28 Dec. Once `0073` and `0074` are both deployed the next run should read **52 tables, newest migration `0074_retire_high_elo`**, and its `tableRows` should list no `high_elo_*` table (one more for each table `0074` kept, which `db-usage` would also report). The script needs no change (it counts the tables from the database itself): run on 1 Dec 2026 against a database migrated through 0073 with a local restore server, it dumped, restored and counted 55 tables, and after `0074` 52, both passing.
+
 **Status of 7 Nov 2026 (the published copies as of 18 Nov), kept as the record:**
 - **The first private backup** (run 42307672549, 6 Nov, 22:50 UTC) passed every check: the role is read-only (0 writable tables); all 49 tables were restored into a throw-away Postgres and their counts matched; the six retired tables still in the database restored with all their rows; the file is AES-256 with SHA-512 iterated key derivation and its checksum matches the manifest. Backup age (run 42307998044) passed.
 - **From now on** it runs every Monday at 02:43 UTC (the first scheduled run on 9 Nov, often delivered hours late) and Backup age daily; they report failures as issues in the private repository, labelled `database-backup` and `backup-age`.
@@ -79,7 +81,8 @@ Never restore over the live database in place.
 
 ### The players' multikill counters (`match_multikills`, migration 0070)
 
-Read by the `multikill-audit` check only since 1 Dec 2026 (the multikill score's comparison read it until then).
+Read once a day for the multikill score's champion rates (the `integrity` job) and by the `multikill-audit` check by hand (the
+multikill score's comparison read it on every page load until 1 Dec 2026).
 
 It is derived: the database copies it from `match_details` (trigger `match_multikills_rows`), and it is
 in every dump like any table (the backup role reads it). `pg_dump` restores the table's rows with the
@@ -88,7 +91,14 @@ restore leaves it empty or out of step (a `--disable-triggers` data restore, a r
 `match_details` alone), rebuild it from the records in the SQL Editor, once:
 `DELETE FROM match_multikills; UPDATE match_details SET participants = participants;`
 (the update fires the trigger for every record: it reads every record's players once, about 1–5 s,
-and rewrites nothing else). The comparison then answers as before at its next computation.
+and rewrites nothing else). Then clear the stored champion rates so they are worked out again from it
+(`UPDATE app_settings SET value = jsonb_set(value, '{seasons}', '{}') WHERE key = 'multikill-champion-rates';`,
+or wait for the next daily `integrity` run, which works the current season's out again).
+
+**The stored champion rates** (`app_settings` row `multikill-champion-rates`, 1 Dec 2026) are in every
+dump with the table: anonymous counts, worked out again from `match_multikills`. Re-applying the
+erasure records after a restore (`erasure-reconcile`) clears them whenever an erasure finds something
+to remove again, so a restored row never keeps an erased person's games.
 
 ## Backups and permanent removal
 
@@ -137,6 +147,8 @@ Each run:
 4. keeps it for 28 days as an artifact of the run in the private repository, so only people with access to it can download it: about four weekly copies. Each is encrypted (AES-256, gpg, the strongest key derivation OpenPGP allows) and can't be opened without `BACKUP_PASSPHRASE`, and `scripts/backup-db.sh` refuses a passphrase shorter than 32 characters. A manifest beside it lists sizes, row counts and checksums, with no data and no secrets.
 
 A failed run is a failed workflow, so GitHub's usual email reports it, and it opens a `database-backup` issue in the private repository.
+
+**Don't merge a migration that drops or locks tables while a run is going.** The schedule is `43 2 * * 1` (Mondays 02:43 UTC, `docs/backup-repository/.github/workflows/backup.yml`), but GitHub often delivers it hours late (the 30 Nov 2026 run started at 12:19 UTC), and it can be run by hand; the job stops after at most 20 minutes. Look at the private repository's Actions tab first: no "Database backup" run in progress. While one runs, its `pg_dump` holds a share lock on every table, so a drop waits for it (holding back every new server instance's migration), or, written like `0074`, keeps the tables it cannot lock until a later migration (docs/DATA_PIPELINES.md, "Dropped tables (the Master+ design)").
 
 ### One-time setup (the owner)
 

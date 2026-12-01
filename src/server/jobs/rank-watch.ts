@@ -125,7 +125,7 @@ defineJob({
   description: "Read the rank of the linked accounts (LEAGUE-V4, one request each, both queues): every run for those that played ranked in the last 30 days, about hourly for the others. An unchanged reading confirms the last one, a change is stored; together they prove each ranked game's LP. At most 40 accounts a run, half of each rate-limit window, no retries.",
   defaultIntervalMinutes: 5,
   run: async (ctx) => {
-    const client = createRiotClient({ maxRetries: 0, timeoutMs: 5_000, limitShare: RANK_WATCH_SHARE, noWait: true }) ?? browserTestRiotClient();
+    const client = createRiotClient({ maxRetries: 0, timeoutMs: 5_000, limitShare: RANK_WATCH_SHARE, noWait: true }) ?? browserTestRiotClient(ctx.db);
     if (!client) return { ok: true, degraded: true, error: "RIOT_API_KEY is not configured; ranks cannot be read.", summary: { skipped: true } };
     const run = await watchRanks(ctx.db, client, { deadline: ctx.startedAt + ctx.budgetMs, log: ctx.log });
     ctx.log(`rank-watch: ${run.read} of ${run.due} due read (${run.active} active), ${run.changed} changed${run.failed ? `, ${run.failed} failed` : ""}${run.stoppedBy ? `, stopped: ${run.stoppedBy}` : ""}`);

@@ -177,41 +177,57 @@ expected of a record.
 - **Multikills this season** (since 23 Nov 2026; a rarest-first tally of triple, quadra and
   pentakills before): a ranking by the multikill score (the most-of-each tiles went on 25 Nov 2026:
   the table's columns show the counts).
-  - **The score** (1 Dec 2026): 100 × (multikills + 20) ÷ (role average + 20), rounded. The
-    multikills count each once, at its largest (a pentakill is one multikill); the role average is,
-    over the games with counts, each game's stored position's multikills per game (`ROLE_RATE`:
-    Top 0.448, Jungle 0.673, Mid 0.646, Bottom 0.960, Support 0.145, every position 0.574 for a game
-    with none; measured by `multikill-audit` on 27 Nov 2026 from 21,799 games of the other players
-    in the members' games), added up and rounded to one decimal before the score. 100 is as many
-    multikills as an average player on the same roles over as many games. How Riot's counters count
-    is read from the stored games, nested assumed (the reading that never counts one twice) while
-    they cannot tell; the board shows each multikill once. Champions and queues are not adjusted for,
-    and the board says so.
+  - **The score** (1 Dec 2026): 100 × (multikills + 20) ÷ (average + 20), rounded. The
+    multikills count each once, at its largest (a pentakill is one multikill); the average is, over
+    the games with counts, each game's champion in its stored position: its multikills per game
+    among the other players in the members' games this season (allies and opponents, never a
+    member, never a removed or erased player), pulled towards that role's rate (`ROLE_RATE`: Top
+    0.448, Jungle 0.673, Mid 0.646, Bottom 0.960, Support 0.145, every position 0.574; measured by
+    `multikill-audit` on 27 Nov 2026 from 21,799 games) by 25 pool games: (M + 25 × role rate) ÷
+    (G + 25). A champion-position the pool has not seen is held to its role's rate; a game with no
+    position to its champion over every position. Added up and rounded to one decimal before the
+    score. 100 is as many multikills as an average player on the same champions and roles over as
+    many games. How Riot's counters count is read from the stored games, nested assumed (the reading
+    that never counts one twice) while they cannot tell; the board shows each multikill once.
+    Champions and roles are adjusted for (the owner's decision of 1 Dec 2026: "fair across champions
+    and roles, rather than simply rewarding total multikills"); queues are not, and the board says so.
+  - **The rates, stored:** worked out once a day by the `integrity` job (one SUM and COUNT per
+    position and champion over the players' counters) and kept as anonymous counts in one
+    `app_settings` row; a page reads that row and never the other players' games, except once for a
+    season with none stored; an erasure clears them. Where they cannot be read, each game is held to
+    its role's rate and the board says so in plain words.
   - **Reliability:** the +20 on both sides (as if every member had made twenty multikills at their
-    roles' average) pulls a short record toward 100: one more multikill moves a 20-game mid about 3
-    points, a 300-game mid about 0.5; with equal skill a 20-game member tops a board of four 20-game
-    and four 300-game members 64% of the time in the seeded simulation (no bias: 50%; held at 70% at
-    most by a test). Each breakdown says how far luck alone moves that score ("about ±11").
+    champions' and roles' average) pulls a short record toward 100: one more multikill moves a
+    20-game mid about 3 points, a 300-game mid about 0.5; with equal skill a 20-game member tops a
+    board of four 20-game and four 300-game members 64% of the time in the seeded simulation (no
+    bias: 50%; held at 70% at most by a test). Each breakdown says how far luck alone moves that
+    score ("about ±11").
   - **The trade-off:** a pentakill counts as one multikill, like a double, so the score rewards how
-    often a player makes multikills; the 5× column keeps pentakills recognised. The champion step
-    found the truly best member a little more often in the simulation (0.43 against role only's
-    0.38); the owner chose a score anyone can check (1 Dec 2026).
+    often a player makes multikills; the 2×–5× columns keep every kind recognised. Holding each game
+    to its champion finds the truly best member first 0.44 of the time against role only's 0.36 in
+    the seeded simulation (K 25: docs/TEAM_LEADERBOARDS.md, "Choosing K"), and cuts the rank's bias
+    towards high-multikill champions from −0.49 to −0.12; where the best multikillers really do pick
+    high-multikill champions, it takes some of that away (0.52 against 0.59).
   - **Places:** 20 games with counts for a place; 10–19 provisional and fewer are not listed (25 Nov
     2026), the thresholds kept; places among the active players shown; equal shown scores share one.
   - **The table** (1 Dec 2026): place, player with the most-played role's icon (over the score's
-    games), games, 5×, the multikills made, the role average and the Score; from a 40rem board 2×, 3×
-    and 4× too, and the headings "Multikills" and "Role avg"; on a phone one line under the name
-    ("280 games · 49 multikills · role avg 40.6 · 1 penta"). How to read a score at its foot ("100 =
-    role average · Scores within about 10 can swap on luck"). Never called a percentage.
+    games), games, 2×, 3×, 4×, 5× (on every desktop window and a tablet: the owner's decision of 1
+    Dec 2026), the multikills made, the average (its heading's tip: "the average for the same
+    champions and roles, over as many games") and the Score; on a phone one line under the name
+    ("280 games · 49 multikills · avg 42.3 · 1 penta"), the kinds in the breakdown and the Peek. How
+    to read a score at its foot ("100 = the average · Scores within about 10 can swap on luck").
+    Never called a percentage.
   - **One count everywhere:** the profiles show the same once-each counts as the board (round 3).
   - **The reason behind a score:** the Score is a button opening its four-line breakdown (the
-    multikills by kind, the role average per position, the arithmetic giving the score, luck;
-    docs/TEAM_LEADERBOARDS.md, "The Score breakdown"); the player Peek leads with its first three.
+    multikills by kind, the average for the same champions and roles with a line per position, the
+    arithmetic giving the score, luck; docs/TEAM_LEADERBOARDS.md, "The Score breakdown"); the player
+    Peek leads with its first three.
   - **Fairness:** reviewed on 25 Nov 2026 and reassessed on 27 Nov 2026 (twelve models in a seeded
     simulation and on the stored games: docs/TEAM_LEADERBOARDS.md, "Fairness evaluation, 27 Nov
-    2026"); on 1 Dec 2026 the owner chose the role average for its simplicity, with its cost stated.
-    The read-only `multikill-audit` job now measures the role averages again and flags a role that
-    drifts more than 5% or 2 standard errors; new constants are the owner's to agree.
+    2026"); on 1 Dec 2026 the owner chose a score anyone can check, then fairness across champions
+    and roles. The read-only `multikill-audit` job measures the role averages again, flags a role
+    that drifts more than 5% or 2 standard errors and reports the stored champion rates' pool and
+    age; new constants are the owner's to agree.
 - **Champion milestones**, under their own "Milestones" heading ("Lifetime and milestones" until 19 Nov 2026):
   - games on one champion this season (25, 50, 100);
   - Riot mastery points on a champion (100,000, 500,000, 1,000,000).

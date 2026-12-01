@@ -48,11 +48,18 @@ async function noOverflow(page: Page) {
 const rowHeights = (page: Page, testId: string) =>
   page.getByTestId(testId).evaluateAll((rows) => {
     const drawn = rows.map((r) => r.getBoundingClientRect().height);
-    const kept = rows.map((r) => (r as HTMLElement).style.flex);
+    const kept = rows.map((r) => [(r as HTMLElement).style.flex, (r as HTMLElement).style.minHeight] as const);
     for (const r of rows) (r as HTMLElement).style.flex = "none";
     const own = rows.map((r) => r.getBoundingClientRect().height);
-    rows.forEach((r, i) => ((r as HTMLElement).style.flex = kept[i]!));
-    return rows.map((_, i) => ({ drawn: drawn[i]!, own: own[i]! }));
+    // Its content alone, under the row's least height too: what the spare room's shares are added to (flex grows a row from its
+    // content, so a one-line row under the least height and a two-line row above it grow by the same share).
+    for (const r of rows) (r as HTMLElement).style.minHeight = "0";
+    const content = rows.map((r) => r.getBoundingClientRect().height);
+    rows.forEach((r, i) => {
+      (r as HTMLElement).style.flex = kept[i]![0];
+      (r as HTMLElement).style.minHeight = kept[i]![1];
+    });
+    return rows.map((_, i) => ({ drawn: drawn[i]!, own: own[i]!, content: content[i]! }));
   });
 
 /**
@@ -616,8 +623,9 @@ test("the season records: seven cells in one panel, each opening its game; the m
     else if (c.rem < 36) expect(c.rowRem, `${c.id}: a record in a ${c.rem.toFixed(1)}rem cell, three lines`).toBeLessThanOrEqual(c.ownLine ? (c.rem >= 20 ? 8 : 7) : 6);
   }
   // The multikill table: the active players with a place, ranked by the Score (as shown), places shared on equal scores, first in
-  // gold; each row's counts each multikill once (Riot's own counters ride along), its multikills made against its role average, and
-  // its score from those two alone (1 Dec 2026, the owner's request: a score that makes sense at a glance).
+  // gold; each row's counts each multikill once (Riot's own counters ride along), its multikills made against the average for the
+  // same champions and roles, and its score from those two alone (1 Dec 2026, the owner's request and decision: a score that makes
+  // sense at a glance, fair across champions and roles).
   const multis = await page.getByTestId("multikill-row").evaluateAll((els) =>
     els.map((e) => ({
       status: e.getAttribute("data-status"),
@@ -628,7 +636,8 @@ test("the season records: seven cells in one panel, each opening its game; the m
       counted: Number(e.getAttribute("data-counted")),
       made: Number(e.getAttribute("data-made")),
       average: Number(e.getAttribute("data-average")),
-      parts: (e.getAttribute("data-average-parts") ?? "").split(",").map((p) => /^([A-Z]+):(\d+)×([\d.]+)$/.exec(p)!.slice(1)),
+      // Each position's games and their rates added up, in thousandths (the champion rates: "MID:60:42060").
+      parts: (e.getAttribute("data-average-parts") ?? "").split(",").map((p) => /^([A-Z]+):(\d+):(\d+)$/.exec(p)!.slice(1)),
       cells: [...e.querySelectorAll<HTMLElement>("[data-testid=multikill-kind]")].map((k) => [k.dataset.kind, k.firstChild?.textContent]),
       madeCell: e.querySelector("[data-testid=multikill-made]")?.firstChild?.textContent ?? null,
       averageCell: e.querySelector("[data-testid=multikill-average]")?.lastChild?.textContent ?? null,
@@ -645,7 +654,8 @@ test("the season records: seven cells in one panel, each opening its game; the m
     expect([multis[i - 1]!.place, i + 1], "no place skipped").toContain(multis[i]!.place);
   }
   expect(multis[0]!.place).toBe(1);
-  const RATE: Record<string, number> = { TOP: 0.448, JUNGLE: 0.673, MID: 0.646, ADC: 0.96, SUPPORT: 0.145, ALL: 0.574 };
+  // The demo's stored games give the champion rates (the other players in the members' games): the board is on them, never the fallback.
+  await expect(page.getByTestId("multikill-score-legend")).toHaveAttribute("data-average-basis", "champion");
   for (const m of multis) {
     // Ranked only: 20 or more games with counts; the demo's provisional member (12) and the one with 5 are not listed.
     expect(m.status).toBe("ranked");
@@ -659,10 +669,11 @@ test("the season records: seven cells in one panel, each opening its game; the m
     // Made: the kinds added up, which under nested counting is Riot's doubles counter (the data-riot doubles).
     expect(m.made, "the multikills made: the kinds added up").toBe(m.counts.reduce((a, c) => a + c, 0));
     expect(m.made, "Riot's doubles under nested counting").toBe(d);
-    // Avg: each position's games × its role's multikills per game, over exactly the row's games with counts, one decimal.
-    expect(m.parts.reduce((a, [, g]) => a + Number(g), 0), "the role average over the row's games").toBe(m.counted);
-    for (const [role, , rate] of m.parts) expect(Number(rate), `${role}'s rate`).toBe(RATE[role!]);
-    expect(m.average, "games × rate").toBe(Math.round(m.parts.reduce((a, [role, g]) => a + Number(g) * Math.round(RATE[role!]! * 1000), 0) / 100) / 10);
+    // Avg: each position's games' rates (their champions in that position) added up, over exactly the row's games with counts, one decimal;
+    // each position's rates within a game's range (0 to 3 multikills a game).
+    expect(m.parts.reduce((a, [, g]) => a + Number(g), 0), "the average over the row's games").toBe(m.counted);
+    for (const [role, g, t] of m.parts) expect(Number(t), `${role}'s rates`).toBeLessThanOrEqual(Number(g) * 3000);
+    expect(m.average, "the positions' rates added up").toBe(Math.round(m.parts.reduce((a, [, , t]) => a + Number(t), 0) / 100) / 10);
     // The score from the row alone: 100 × (made + 20) ÷ (avg + 20).
     expect(m.score, "100 × (made + 20) ÷ (avg + 20)").toBe(Math.round((100 * (m.made + 20)) / (m.average + 20)));
     expect(m.cells, "the four kinds' cells, the row's own counts").toEqual(["double", "triple", "quadra", "penta"].map((k, i) => [k, String(m.counts[i])]));
@@ -670,9 +681,9 @@ test("the season records: seven cells in one panel, each opening its game; the m
     expect(m.madeCell).toBe(String(m.made));
     expect(m.averageCell).toBe(m.average.toFixed(1));
   }
-  await expect(page.getByTestId("multikill-basis")).toHaveText("Ranked by multikills against the average for the roles played.");
-  await expect(page.getByTestId("multikill-explain")).toHaveAccessibleDescription(/^Score = 100 × \(multikills \+ 20\) ÷ \(role average \+ 20\), so 100 means as many multikills as an average player on the same roles over as many games, and the \+20 on both sides keeps a short lucky run from topping the board\.\s*Each multikill counts once, at its largest\. Average per game: Top 0\.448, Jungle 0\.673, Mid 0\.646, Bottom 0\.960, Support 0\.145 \(other players in our games, 21,799 games in all, 27 Nov 2026\)\. Champions and queues aren't adjusted for\.$/);
-  await expect(page.getByTestId("multikill-score-legend")).toContainText("100 = role average");
+  await expect(page.getByTestId("multikill-basis")).toHaveText("Ranked against the average for the same champions and roles.");
+  await expect(page.getByTestId("multikill-explain")).toHaveAccessibleDescription(/^Score = 100 × \(multikills \+ 20\) ÷ \(average \+ 20\), so 100 means as many multikills as an average player on the same champions and roles over as many games, and the \+20 on both sides keeps a short lucky run from topping the board\.\s*Each multikill counts once, at its largest\. Each game's average is its champion's multikills per game in that role among the other players in our games this season \([\d,]+ games\), pulled towards the role's average \(Top 0\.448, Jungle 0\.673, Mid 0\.646, Bottom 0\.960, Support 0\.145\) by 25 games, so a champion seen in few games counts close to its role\. Champions and roles are adjusted for; queues aren't\.$/);
+  await expect(page.getByTestId("multikill-score-legend")).toContainText("100 = the average");
   await expect(page.getByTestId("multikill-score-legend")).toContainText("Scores within about 10 can swap on luck");
   await expect(page.getByTestId("multikill-score-legend")).toHaveAttribute("data-counting-rule", "nested");
   await expect(page.getByTestId("multikill-score-legend")).toHaveAttribute("data-cushion", "20");
@@ -689,11 +700,40 @@ test("the season records: seven cells in one panel, each opening its game; the m
   }
   if (tableRem >= 26) {
     await expect(page.getByTestId("multikill-heads")).toBeVisible();
-    const heads = await page.getByTestId("multikill-heads").evaluate((h) => [...h.children].filter((c) => c.getBoundingClientRect().width > 0).map((c) => (c as HTMLElement).innerText.replace(/\s+/g, " ").trim()));
-    expect(heads).toEqual(tableRem >= 40 ? ["#", "Player", "Games", "2×", "3×", "4×", "5×", "Multikills", "Role avg", "Score"] : ["#", "Player", "Games", "5×", "Made", "Avg", "Score"]);
-    // The doubles, triples and quadras: drawn (muted) from 40rem only.
-    for (const kind of ["double", "triple", "quadra"]) await expect(page.locator(`[data-testid=multikill-row] [data-testid=multikill-kind][data-kind=${kind}]`).first()).toBeVisible({ visible: tableRem >= 40 });
-    await expect(page.locator("[data-testid=multikill-row] [data-testid=multikill-kind][data-kind=penta]").first()).toBeVisible();
+    // The headings as drawn (the Avg heading's tip, read out by its own InfoTip, left out).
+    const heads = await page.getByTestId("multikill-heads").evaluate((h) =>
+      [...h.children]
+        .filter((c) => c.getBoundingClientRect().width > 0)
+        .map((c) => {
+          const copy = c.cloneNode(true) as HTMLElement;
+          copy.querySelectorAll(".sr-only").forEach((n) => n.remove());
+          return (copy.textContent ?? "").replace(/\s+/g, " ").trim();
+        }),
+    );
+    expect(heads).toEqual(["#", "Player", "Games", "2×", "3×", "4×", "5×", "Made", "Avg", "Score"]);
+    // The doubles, triples, quadras and pentas: drawn on every table (every desktop window, the owner's decision of 1 Dec 2026),
+    // each figure whole in its own column (no figure wider than its cell), adding up to Made.
+    for (const kind of ["double", "triple", "quadra", "penta"]) await expect(page.locator(`[data-testid=multikill-row] [data-testid=multikill-kind][data-kind=${kind}]`).first()).toBeVisible();
+    const fitted = await page.getByTestId("multikill-row").evaluateAll((rows) =>
+      rows
+        .filter((r) => r.checkVisibility())
+        .flatMap((r) =>
+          [...r.querySelectorAll<HTMLElement>("[data-testid=multikill-kind], [data-testid=multikill-made], [data-testid=multikill-average], [data-testid=multikill-games] [aria-hidden], [data-testid=multikill-score]")].map((c) => {
+            const node = c.dataset.testid === "multikill-average" ? c.lastChild : (c.firstChild ?? c);
+            const range = document.createRange();
+            range.selectNodeContents(node!);
+            const text = range.getBoundingClientRect();
+            const cell = c.getBoundingClientRect();
+            return { cell: c.dataset.testid + (c.dataset.kind ? `:${c.dataset.kind}` : ""), over: Math.round(text.width - cell.width) };
+          }),
+        ),
+    );
+    for (const f of fitted) expect(f.over, `${f.cell}: its figure whole in its cell`).toBeLessThanOrEqual(0);
+    // Each column's cells clear of the next column's: no figure runs into another.
+    const columns = await page.getByTestId("multikill-row").first().evaluate((r) => [...r.querySelectorAll<HTMLElement>("[data-testid=multikill-games], [data-testid=multikill-kind], [data-testid=multikill-made], [data-testid=multikill-average], [data-testid=multikill-score-cell]")].map((c) => c.getBoundingClientRect()).map((b) => [b.left, b.right]));
+    for (let i = 1; i < columns.length; i++) expect(columns[i]![0]!, `column ${i + 1} starts after column ${i} ends`).toBeGreaterThanOrEqual(columns[i - 1]![1]! - 0.5);
+    const sums = await page.getByTestId("multikill-row").evaluateAll((rows) => rows.filter((r) => r.checkVisibility()).map((r) => ({ kinds: [...r.querySelectorAll("[data-testid=multikill-kind]")].reduce((a, k) => a + Number(k.firstChild?.textContent ?? 0), 0), made: Number(r.querySelector("[data-testid=multikill-made]")?.firstChild?.textContent ?? -1) })));
+    for (const x of sums) expect(x.kinds, "2× + 3× + 4× + 5× = Made").toBe(x.made);
   } else await expect(page.getByTestId("multikill-heads")).toBeHidden();
   await expect(page.getByTestId("records-multikills").locator(".label-caps")).toHaveCount(0);
   // The role icon beside each name: the most played position over the score's games, named so, its ⓘ every position's share.
@@ -977,7 +1017,7 @@ test("on a phone: one column, the index of the sections below Recent form jumpin
   const [player, champion] = await Promise.all(["milestone-player", "milestone-champion"].map((id) => milestone.getByTestId(id).boundingBox()));
   expect(champion!.y, "the champion under the player").toBeGreaterThanOrEqual(player!.y + player!.height - 1);
   // The multikills on a phone: no column headings; each row the place, the name with its role and the Score at the row's end on
-  // the first line, one line of words under it: "280 games · 49 multikills · role avg 40.6 · 1 penta" (the penta only with one).
+  // the first line, one line of words under it: "280 games · 49 multikills · avg 42.3 · 1 penta" (the penta only with one).
   const multikills = page.getByTestId("records-multikills");
   await expect(multikills.getByTestId("multikill-heads")).toBeHidden();
   await expect(multikills.locator(".label-caps")).toHaveCount(0);
@@ -989,8 +1029,8 @@ test("on a phone: one column, the index of the sections below Recent form jumpin
     expect(score.height, "a 44px Score on a touch screen").toBeGreaterThanOrEqual(44);
     const [made, average, penta] = await Promise.all(["data-made", "data-average", "data-penta"].map((a) => row.getAttribute(a)));
     const games = await row.getAttribute("data-counted");
-    await expect(row.getByTestId("multikill-words")).toHaveText(new RegExp(`^${games} games\\s?·\\s?${made} multikills?\\s?·\\s?role avg ${average!.replace(".", "\\.")}${Number(penta) ? `\\s?·\\s?${penta} pentas?` : ""}$`));
-    // One line at a phone's width (the owner's line: games, multikills, role average, any penta).
+    await expect(row.getByTestId("multikill-words")).toHaveText(new RegExp(`^${games} games\\s?·\\s?${made} multikills?\\s?·\\s?avg ${average!.replace(".", "\\.")}${Number(penta) ? `\\s?·\\s?${penta} pentas?` : ""}$`));
+    // One line at a phone's width (the owner's line: games, multikills, the average, any penta).
     const lines = await row.getByTestId("multikill-words").evaluate((e) => new Set([...e.querySelectorAll("[data-word]")].map((w) => Math.round(w.getBoundingClientRect().top))).size);
     expect(lines, "the words on one line").toBe(1);
     // The line wraps between its items only (at a large text size), each whole, and no line starts with "·": each "·" ends the item
@@ -1007,7 +1047,7 @@ test("on a phone: one column, the index of the sections below Recent form jumpin
   }
   // The score legend's two parts, each whole, its "·" ending the first part (never starting a line); the games counted after them.
   const parts = await page.getByTestId("multikill-legend-part").evaluateAll((els) => els.map((e) => ({ text: (e.textContent ?? "").replace(/\s+/g, " ").trim(), top: e.getBoundingClientRect().top, left: e.getBoundingClientRect().left, right: e.getBoundingClientRect().right })));
-  expect(parts.map((p) => p.text)).toEqual(["100 = role average ·", "Scores within about 10 can swap on luck"]);
+  expect(parts.map((p) => p.text)).toEqual(["100 = the average ·", "Scores within about 10 can swap on luck"]);
   await noOverflow(page);
 });
 
@@ -1030,10 +1070,11 @@ test("tablet: one column, the season records two to a row, the streak a cell lik
   expect(f.multikills.top).toBeGreaterThanOrEqual(f.form.bottom);
   expect(f.records.top).toBeGreaterThanOrEqual(f.multikills.bottom);
   expect(f.milestones.top).toBeGreaterThanOrEqual(f.records.bottom);
-  // The multikill table at its widest (a 40rem board and more): the four kinds, then "Multikills" and "Role avg".
-  await expect(page.getByTestId("multikill-heads")).toContainText("Multikills");
-  await expect(page.getByTestId("multikill-heads")).toContainText("Role avg");
+  // The multikill table at its widest (a 36rem board and more): the four kinds at the table's own size, then Made and Avg.
+  await expect(page.getByTestId("multikill-heads")).toContainText("Made");
+  await expect(page.getByTestId("multikill-heads")).toContainText("Avg");
   await expect(page.locator("[data-testid=multikill-row] [data-testid=multikill-kind][data-kind=double]").first()).toBeVisible();
+  await expect(page.locator("[data-testid=multikill-row] [data-testid=multikill-kind][data-kind=double]").first()).toHaveCSS("font-size", "14px");
   await noOverflow(page);
 });
 
@@ -1085,7 +1126,7 @@ test("tablet and desktop: one Peek giving way to the other (a player, then a rec
   await expect(page).toHaveURL(/\/resources$/);
 });
 
-test("a multikill row opens the player Peek led by the player's Score in short: the breakdown's first three lines, the made, the role average and the score (tap or click, the same on every device)", async ({ page }) => {
+test("a multikill row opens the player Peek led by the player's Score in short: the breakdown's first three lines, the made, the average and the score (tap or click, the same on every device)", async ({ page }) => {
   await openRecords(page);
   const row = page.locator("[data-testid=multikill-row][data-status=ranked]").first();
   const [score, made, average] = await Promise.all(["data-score", "data-made", "data-average"].map((a) => row.getAttribute(a)));
@@ -1098,11 +1139,12 @@ test("a multikill row opens the player Peek led by the player's Score in short: 
   await expect(page).toHaveURL(/\/leaderboards\?player=/);
   const detail = page.getByTestId("peek-multikills");
   await expect(detail).toBeVisible();
-  // The first line: the row's multikills made in its games; the second: its role average; the third: the score from those two.
+  // The first line: the row's multikills made in its games; the second: its average for the same champions and roles; the third: the
+  // score from those two.
   await expect(detail.getByTestId("breakdown-made")).toHaveAttribute("data-made", made!);
   await expect(detail.getByTestId("breakdown-made")).toContainText(new RegExp(`^${made} multikills? in [\\d,]+ games?`));
   await expect(detail.getByTestId("breakdown-average")).toHaveAttribute("data-average", average!);
-  await expect(detail.getByTestId("breakdown-average")).toContainText(/^Role average: /);
+  await expect(detail.getByTestId("breakdown-average")).toContainText(/^Average for the same champions and roles: [\d,.]+/);
   const calc = detail.getByTestId("breakdown-calculation");
   await expect(calc).toContainText(`100 × (${made} + 20) ÷ (${average} + 20) = ${score}`);
   await expect(detail.getByTestId("breakdown-score")).toHaveText(score!);
@@ -1116,7 +1158,7 @@ test("a multikill row opens the player Peek led by the player's Score in short: 
   await expect(page).toHaveURL(/\/leaderboards$/);
 });
 
-test("the Score opens its breakdown, by mouse, keyboard and touch: its four lines, the made, the role average per position, the arithmetic giving the score shown, and luck; it closes on Escape and a press outside", async ({ page }, info) => {
+test("the Score opens its breakdown, by mouse, keyboard and touch: its four lines, the made, the average per position, the arithmetic giving the score shown, and luck; it closes on Escape and a press outside", async ({ page }, info) => {
   await openRecords(page);
   const rows = page.locator("[data-testid=multikill-row]");
   const row = rows.nth(1);
@@ -1135,15 +1177,18 @@ test("the Score opens its breakdown, by mouse, keyboard and touch: its four line
     await expect(breakdown.getByTestId("breakdown-made")).toContainText(new RegExp(`^${made} multikills? in ${Number(counted).toLocaleString("en")} games?`));
     const kinds = await breakdown.getByTestId("breakdown-kind").allTextContents();
     expect(kinds.reduce((a, k) => a + Number(/^(\d+)/.exec(k.trim())![1]), 0), "the kinds add up to the made").toBe(Number(made));
-    // 2. The role average: a line per position, games × rate, adding up to the total the score uses.
+    // 2. The average for the same champions and roles: a line per position ("280 Support games on these champions: 42.3, 0.151 a
+    // game"), adding up to the total the score uses.
     await expect(breakdown.getByTestId("breakdown-average")).toHaveAttribute("data-average", average!);
+    await expect(breakdown.getByTestId("breakdown-average")).toContainText(`Average for the same champions and roles: ${average}`);
     const lines = await breakdown.getByTestId("breakdown-average-line").allTextContents();
     expect(lines).toHaveLength(parts!.split(",").length);
     let thousandths = 0;
     for (const line of lines) {
-      const [, games, rate, figure] = /([\d,]+) .*?× ([\d.]+) = ([\d.]+)\s*$/.exec(line.replace(/\s+/g, " ").trim())!;
-      const digits = figure!.split(".")[1]!.length;
-      expect(Math.abs(Number(games!.replace(/,/g, "")) * Number(rate) - Number(figure)), `${line}: games × rate`).toBeLessThanOrEqual(0.5 * 10 ** -digits + 1e-9);
+      const [, games, figure, rate] = /^([\d,]+) .*? on these champions: ([\d.,]+), ([\d.]+) a game$/.exec(line.replace(/\s+/g, " ").trim())!;
+      const digits = (figure!.split(".")[1] ?? "").length;
+      // The rate a game is three decimals of the line's own sum: the figure is games × rate within the rounding of both.
+      expect(Math.abs(Number(games!.replace(/,/g, "")) * Number(rate) - Number(figure)), `${line}: games × rate`).toBeLessThanOrEqual(0.5 * 10 ** -digits + Number(games!.replace(/,/g, "")) * 0.0005 + 1e-9);
       thousandths += Math.round(Number(figure) * 1000);
     }
     expect(Math.round(thousandths / 100) / 10, "the lines add up to the total").toBe(Number(average));
@@ -1158,7 +1203,7 @@ test("the Score opens its breakdown, by mouse, keyboard and touch: its four line
     await expect(breakdown.getByTestId("breakdown-luck")).toContainText(/^Luck: about ±\d+ at this many games/);
     await expect(breakdown.getByTestId("breakdown-rule")).toContainText("Each multikill counts once, at its largest");
     // Nothing of the retired score.
-    await expect(breakdown).not.toContainText(/typical|points|champions and roles/i);
+    await expect(breakdown).not.toContainText(/typical|points/i);
     // No scrollbar inside it at this size: it opens whole (beside the Score, up to the window's height, or as a phone's sheet).
     const inner = await breakdown.evaluate((el) => [el, ...el.querySelectorAll<HTMLElement>("*")].filter((e) => /(auto|scroll)/.test(getComputedStyle(e).overflowY) && e.scrollHeight > e.clientHeight + 1).length);
     if (info.project.name === "desktop") expect(inner, "no scrollbar inside the breakdown").toBe(0);
@@ -1401,7 +1446,9 @@ test("the shorter board of each grid row spreads its spare room over its rows: n
     // The multikills, the shorter board here: every row taller than its own content by one share (within a pixel), none past 3.5rem on average.
     const rem = await page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).fontSize));
     const mk = await rowHeights(page, "multikill-row");
-    const shares = mk.map((h) => h.drawn - h.own);
+    // Each row's share over its content (a name and its role icon on two lines at 1366, the four kinds' columns beside it, grows by the
+    // same share as a one-line row).
+    const shares = mk.map((h) => h.drawn - h.content);
     expect(Math.min(...shares), `${width}: each multikill row has its share of the spare room`).toBeGreaterThan(1);
     expect(Math.max(...shares) - Math.min(...shares), `${width}: equal shares`).toBeLessThanOrEqual(1.5);
     expect(mk.reduce((sum, h) => sum + h.drawn, 0) / mk.length, `${width}: 3.5rem at most on average`).toBeLessThanOrEqual(FILL_ROW_MAX_REM * rem + 1);

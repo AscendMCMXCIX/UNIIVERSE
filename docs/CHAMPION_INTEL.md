@@ -27,11 +27,15 @@ in `src/lib/nav.ts`: the sidebar, a tablet's top bar, the phone's bottom bar, th
 sideways and the installed app's shortcuts, as "Champions": one name, shown whole until a bar has
 room for its icon alone, as Resources is; until 1 Dec 2026 "Champion Intel", or "Intel" where a bar
 had no room). The address did not change, so every link, bookmark and installed shortcut made for
-Champion Lookup or Champion Intel still opens it. A profile's **All Champions** is "Champions" on a
-phone's sections row too; there its links read out their whole names ("All Champions", "Match
-History", "Riot Accounts"), so no screen holds two links named "Champions" (`ProfileTabs`,
-`ChromeTabs`' `name`; docs/MOBILE.md, "The sections row"). It is not **Matchups**, a player's own games against a lane
-opponent, which live in a champion's window under All Champions ([MATCHUPS.md](MATCHUPS.md)).
+Champion Lookup or Champion Intel still opens it. A profile's **Champion Stats** (the owner's
+decision of 1 Dec 2026: "Rename the profile's Champions section to Champion Stats. Keep the main
+Champions page named Champions.") is a different thing: one player's own games per champion, at
+`/overview/champions` and `/players/[id]/champions`. It has that one name at every size, on a
+phone's sections row too (until then it was "All Champions", and "Champions" on that row, read out
+whole to tell it apart), so no screen holds two links named "Champions" (`PROFILE_SECTIONS`,
+`ProfileTabs`; docs/MOBILE.md, "Sections of a page"). It is not **Matchups**, a player's own games
+against a lane opponent, which live in a champion's window under Champion Stats
+([MATCHUPS.md](MATCHUPS.md)).
 
 ## The page
 
@@ -613,8 +617,8 @@ held by `lookup-view.tsx`), its words `src/domain/global-builds-words.ts`, the v
 The team builds (25–26 Nov 2026: one queue at a time, D5; "Highest win rate" from 30 games and 99%
 clear, D6; the builds audit and its sealed probe; the dormant Master+ source) were removed with this
 change, so nothing on the page is counted from the team's games and nothing falls back to them. The
-page's Master+ option went with them (its tables, migration 0072, are kept untouched; its collection
-was retired, GLOBAL_BUILDS.md).
+page's Master+ option went with them (its collection was retired, GLOBAL_BUILDS.md; its tables, migration 0072,
+never written, were dropped by migration 0074 on 1 Dec 2026).
 
 **Who sees them.** Every signed-in account: the counts are anonymous counts of a public sample and
 hold nothing about any member or player (the team builds needed "view-teammate-stats" because the

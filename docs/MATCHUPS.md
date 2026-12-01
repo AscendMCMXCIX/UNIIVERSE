@@ -1,6 +1,7 @@
 # All Champions' preview and Matchups
 
-Profile → **All Champions** lists one row per champion, and a champion opens its **preview**, in the
+Profile → **Champion Stats** (All Champions until the owner's decision of 1 Dec 2026; this document
+and the code keep the earlier name) lists one row per champion, and a champion opens its **preview**, in the
 list's scope (season, game mode, account, role played) and in one of the positions the player
 actually played it in (the owner's request of 25 Nov 2026; before it, PLAN S5 and the overhaul audit
 CM §4). It shows the player's own results, the same for every viewer who may see the profile; an

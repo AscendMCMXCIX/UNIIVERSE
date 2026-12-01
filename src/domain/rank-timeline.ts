@@ -1,5 +1,5 @@
 import { ladderScore, rankCode, rankLabel, TIERS, type RankSnapshot } from "./rank-progress";
-import { nextRankedYear, RANKED_YEAR_START, RANKED_YEARS, rankedYearAt, seasonOfYearAt, YEAR_RESET_LEAD_DAYS, type RankedSeason, type RankedYear } from "./ranked-year";
+import { nextRankedYear, RANKED_YEAR_START, RANKED_YEARS, rankedYearAt, seasonOfYearAt, visualReset, YEAR_RESET_LEAD_DAYS, type RankedSeason, type RankedYear } from "./ranked-year";
 import { isoDay, localPeriodStarts } from "@/lib/format";
 
 /*
@@ -58,7 +58,7 @@ export interface TimelineLink {
   kind: TimelineLinkKind;
   /** Riot's count of games between them, when both readings carry one. */
   games: number | null;
-  /** A year's visual reset that kept Riot's count (a reset link whose count did not go down): see visualReset. */
+  /** A year's visual reset that kept Riot's count (a reset link whose count did not go down): see domain/ranked-year visualReset. */
   visual?: boolean;
 }
 
@@ -111,23 +111,6 @@ const games = (r: { wins: number | null; losses: number | null }) => (r.wins ===
 const DAY = 86_400_000;
 const WEEK = 7 * DAY;
 const isApex = (tier: string | null) => tierIndex(tier) >= APEX_FROM;
-/** How long after a later year's (estimated) first day a fall into Iron still reads as its visual reset. */
-const VISUAL_RESET_DAYS = 30;
-
-/**
- * A year's visual reset that keeps Riot's count (30 Nov 2026). Riot's dev update of 16 Nov 2026 announced 2027's "Ranked Rush":
- * "In January everybody's visual rank will reset to Iron IV, but MMR will be the same", without saying whether the wins and
- * losses restart. Where they do not, the reset is no count falling, so it would open no year: the account would stay on
- * 2026's ladder with a 30-day change of a dozen divisions down. So a fall of a whole tier or more into Iron, between two
- * readings, the later one from YEAR_RESET_LEAD_DAYS before a later year's first day to VISUAL_RESET_DAYS after it, is that
- * year's reset as well. Nothing else drops a whole tier into Iron between two readings (a demotion is one division a game,
- * and the rank watch reads an active account every few minutes, an idle one within the hour).
- */
-function visualReset(a: TimelineReading, b: TimelineReading): boolean {
-  if (tierIndex(b.tier) !== 0 || a.score === null || b.score === null || divisionOrder(a) - divisionOrder(b) < 4) return false;
-  return RANKED_YEARS.slice(1).some((y) => b.from >= y.from - YEAR_RESET_LEAD_DAYS * DAY && b.from <= y.from + VISUAL_RESET_DAYS * DAY);
-}
-
 /** The readings of one queue, consecutive identical ones joined (first sight to last confirmation). */
 export function timelineReadings(snapshots: readonly RankSnapshot[]): TimelineReading[] {
   const sorted = [...snapshots].sort((a, b) => a.capturedAt - b.capturedAt);
@@ -211,7 +194,7 @@ function linksOf(all: readonly TimelineReading[]): { links: TimelineLink[]; mark
       markers.push({ kind: a.score === null && b.score !== null ? "placed" : "reset", at: b.from, since: a.to, from: a.label, to: b.label, exact: false });
       continue;
     }
-    if (visualReset(a, b)) {
+    if (visualReset(a, b, b.from)) {
       links.push({ kind: "reset", games: between, visual: true });
       markers.push({ kind: "reset", at: b.from, since: a.to, from: a.label, to: b.label, exact: false });
       continue;

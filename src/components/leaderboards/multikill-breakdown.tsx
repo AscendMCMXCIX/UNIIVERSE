@@ -10,9 +10,13 @@ import type { MultikillBreakdown, MultikillRole, MultikillsView } from "@/server
 
     1. made          "49 multikills in 280 games: 44 doubles · 4 triples · 1 quadra" (each once, at its
                      largest; a kind with none left out);
-    2. role average  "Role average: 280 Support games × 0.145 = 40.6", one line per position played and
-                     the total over them;
-    3. the score     "100 × (49 + 20) ÷ (40.6 + 20) = 114", whose terms reproduce the score shown;
+    2. the average   "Average for the same champions and roles: 42.3", then a line per position played,
+                     "280 Support games on these champions: 42.3, 0.151 a game", the lines adding up to
+                     the total (role rates alone, where the champion rates could not be read: "Role
+                     average: 280 Support games × 0.145 = 40.6"); on a board of a season other than
+                     the role averages' own, a line saying whose games they were measured on ("Role
+                     averages from our Season 2026 games.");
+    3. the score     "100 × (49 + 20) ÷ (42.3 + 20) = 111", whose terms reproduce the score shown;
     4. luck          "Luck: about ±11 at this many games", with the games left out (when some carry no
                      counts) and how Riot's counters are read.
 
@@ -44,18 +48,48 @@ export function MadeLine({ breakdown, className }: { breakdown: MultikillBreakdo
   );
 }
 
-/** Line 2: the role average, "280 Support games × 0.145 = 40.6"; with two or more positions, the total and a line for each. */
+/**
+ * Line 2: the average for the same champions and roles, "Average for the same champions and roles: 42.3", then a line per position
+ * played, "280 Support games on these champions: 42.3, 0.151 a game" (the lines add up to the total). On role rates alone (the champion
+ * rates could not be read) "Role average: 280 Support games × 0.145 = 40.6"; with two or more positions, the total and a line for each.
+ * Each line carries its games, its rate and its figure as data (the Production check adds them up).
+ */
 export function AverageLines({ breakdown, className }: { breakdown: MultikillBreakdown; className?: string }) {
-  const { lines, total } = breakdown.average;
-  const line = (l: MultikillBreakdown["average"]["lines"][number]) => (
+  const { lines, total, basis, source } = breakdown.average;
+  type Line = MultikillBreakdown["average"]["lines"][number];
+  const data = (l: Line) => ({ "data-testid": "breakdown-average-line", "data-games": l.count, "data-rate": l.rate, "data-average": l.average });
+  // Whose games the rates were measured on, on a board of a season other than the role averages' own (recent-view.ts): the role
+  // averages carried over into a new season say they are Season 2026's.
+  const from = source ? (
+    <p className="mt-0.5 text-xs text-fg-muted" data-testid="breakdown-average-source">
+      {source}
+    </p>
+  ) : null;
+  if (basis === "champion")
+    return (
+      <div className={cn("min-w-0 text-sm tabular-nums text-fg", className)} data-testid="breakdown-average" data-average={total} data-basis={basis}>
+        <p>
+          <span className="font-medium">Average for the same champions and roles: {total}</span>
+        </p>
+        <ul className="mt-0.5 flex flex-col gap-0.5 pl-3 text-fg-muted">
+          {lines.map((l) => (
+            <li key={l.role ?? "unknown"} {...data(l)}>
+              {l.games} on these champions: <span className="text-fg">{l.average}</span>, {l.rate} a game
+            </li>
+          ))}
+        </ul>
+        {from}
+      </div>
+    );
+  const line = (l: Line) => (
     <>
       {l.games} × {l.rate} = <span className="text-fg">{l.average}</span>
     </>
   );
   return (
-    <div className={cn("min-w-0 text-sm tabular-nums text-fg", className)} data-testid="breakdown-average" data-average={total}>
+    <div className={cn("min-w-0 text-sm tabular-nums text-fg", className)} data-testid="breakdown-average" data-average={total} data-basis={basis}>
       {lines.length === 1 ? (
-        <p data-testid="breakdown-average-line" data-average={lines[0]!.average}>
+        <p {...data(lines[0]!)}>
           <span className="font-medium">Role average:</span> <span className="text-fg-muted">{line(lines[0]!)}</span>
         </p>
       ) : (
@@ -65,13 +99,14 @@ export function AverageLines({ breakdown, className }: { breakdown: MultikillBre
           </p>
           <ul className="mt-0.5 flex flex-col gap-0.5 pl-3 text-fg-muted">
             {lines.map((l) => (
-              <li key={l.role ?? "unknown"} data-testid="breakdown-average-line" data-average={l.average}>
+              <li key={l.role ?? "unknown"} {...data(l)}>
                 {line(l)}
               </li>
             ))}
           </ul>
         </>
       )}
+      {from}
     </div>
   );
 }
@@ -135,7 +170,7 @@ export function MultikillBreakdownBody({ breakdown, board }: { breakdown: Multik
   );
 }
 
-/** The player Peek's short form: the breakdown's first three lines (the made, the role average, the score), its words the same. */
+/** The player Peek's short form: the breakdown's first three lines (the made, the average, the score), its words the same. */
 export function MultikillPeekBreakdown({ breakdown, seasonLabel }: { breakdown: MultikillBreakdown; seasonLabel: string }) {
   return (
     <section aria-labelledby="peek-multikills-title" className="mb-3 flex flex-col gap-1.5 border-b border-border/70 pb-3" data-testid="peek-multikills">

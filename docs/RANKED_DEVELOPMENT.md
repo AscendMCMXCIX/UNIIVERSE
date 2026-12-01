@@ -9,8 +9,8 @@ Match History with enemy ranks, champion statistics and mastery, and Riot accoun
 ## What was removed
 
 - **The section and its pages:** My Profile → Ranked Development with its Overview, Sessions and
-  Development areas. My Profile now has four sections: Overview, All Champions, Match History and
-  Riot Accounts, on your own profile and on every teammate's.
+  Development areas. My Profile now has four sections: Overview, All Champions (Champion Stats since
+  1 Dec 2026), Match History and Riot Accounts, on your own profile and on every teammate's.
 - **Everything in it:** objectives (the weakness library), If–Then plans, game reviews, session
   tracking and summaries, the evidence panel, and the older Solo Queue Blocks and journal screens.
 - **Match History's "Add to a Ranked Development session" button** and the lookups that marked

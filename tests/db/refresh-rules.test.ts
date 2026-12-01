@@ -1,9 +1,9 @@
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { eq } from "drizzle-orm";
 import { testDb } from "./helpers";
 import type { DbHandle } from "@/server/db/create";
 import type { Db } from "@/server/db/types";
-import { accountMatches, riotAccounts } from "@/server/db/schema";
+import { accountMatches, patches, riotAccounts } from "@/server/db/schema";
 import { FixtureStaticProvider } from "@/server/riot/static/fixture";
 import { syncStaticData } from "@/server/riot/static/sync";
 import { createPlayer, getOrCreateTeam } from "@/server/repositories/team";
@@ -14,6 +14,8 @@ import { RateLimiter } from "@/server/riot/api/rate-limiter";
 import { REFRESH_COOLDOWN_MS, accountSyncRetryIn, claimAccountSync, getMatchSyncStatus, refreshAvailable, refreshPlayerMatches } from "@/server/accounts/refresh";
 import { browserTestRiotClient } from "@/server/riot/browser-test";
 import { loadLeaderboardData, membersDataStatus } from "@/server/leaderboards/service";
+import { getMatchHistory } from "@/server/players/match-history";
+import { patchSortKey } from "@/domain/patch";
 import { REFRESH_COOLDOWN_SECONDS } from "@/domain/refresh";
 import fixture from "@/server/riot/fixtures/champions.fixture.json";
 
@@ -163,6 +165,37 @@ describe("Refresh rules", () => {
     expect(await pendingFiguresForPlayer(db, player.id)).toBe(0);
     // The same account straight away: the cooldown, not Riot.
     expect((await refreshPlayerMatches(db, standIn!, player.id)).status).toBe("recent");
+  });
+
+  it("keeps the stand-in's games in the server's current season after New Year, where CI's pinned patch is still 2026's", async () => {
+    // 5 Jan 2027, Data Dragon pinned to 16.22 (as CI is): the current season is still 2026's, so
+    // games stamped by the calendar (17.x) would be stored but listed nowhere (the audit of 1 Dec 2026).
+    process.env.UNIIVERSE_FAKE_RIOT_IDS = "1";
+    process.env.UNIIVERSE_DB_MODE = "memory";
+    delete process.env.VERCEL;
+    delete process.env.RIOT_API_KEY;
+    const own = await testDb();
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.UTC(2027, 0, 5, 12) });
+    try {
+      const db = own.db;
+      await syncStaticData(db, new FixtureStaticProvider(), { fingerprint: false });
+      await db.update(patches).set({ isCurrent: false });
+      await db.insert(patches).values({ id: "16.22", ddragonVersion: "16.22.1", isCurrent: true, sortKey: patchSortKey("16.22") }).onConflictDoUpdate({ target: patches.id, set: { isCurrent: true } });
+      const team = await getOrCreateTeam(db);
+      const player = await createPlayer(db, team.id, { displayName: "New Year", primaryRole: "MID", primaryPool: ["Ahri"] });
+      const account = await addAccount(db, { ownerType: "player", playerId: player.id, riotId: "newyear#OCE", platform: "oc1", label: "main" });
+      await db.update(riotAccounts).set({ puuid: "browser-test-newyear-oce" }).where(eq(riotAccounts.id, account.id));
+      expect(await refreshPlayerMatches(db, browserTestRiotClient(db)!, player.id)).toMatchObject({ status: "updated", newGames: 3 });
+      const stored = await db.select({ patch: accountMatches.patch }).from(accountMatches).where(eq(accountMatches.accountId, account.id));
+      expect(stored.map((r) => r.patch)).toEqual(["16.20", "16.20", "16.20"]);
+      const history = await getMatchHistory(db, player.id, {});
+      expect(history.currentSeason).toBe(16);
+      expect(history.total).toBe(3);
+      expect(history.rows).toHaveLength(3);
+    } finally {
+      vi.useRealTimers();
+      await own.close();
+    }
   });
 });
 

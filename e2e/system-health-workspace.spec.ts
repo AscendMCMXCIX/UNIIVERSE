@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "./test";
 import { FLOOR, cfg, fits, openAt, type Size } from "./workspace";
+import { rankedYearLine, type RankedYearHealth } from "../src/domain/ranked-year";
 
 /*
   System Health on a desktop window (docs/RESPONSIVE.md, "One-screen desktop pages": System Health): a
@@ -49,6 +50,12 @@ const SYSTEM = ["statuses", "speed", "build", "diagnostics", "environment", "com
 test("System Health: each section is one rail link away, in the address; Back walks them; #compliance opens Riot compliance, open", async ({ page }) => {
   await openAt(page, "/admin/system", [1366, 768], "expanded", { admin: true });
   await expectSection(page, "system-workspace", "statuses", SYSTEM);
+  // The ranked-year line under the statuses: /api/health's answer for the current patch, the pinned 2026 one here, no warning.
+  const health = (await (await page.request.get("/api/health")).json()) as { rankedYear: RankedYearHealth };
+  expect(health.rankedYear.state).toBe("ok");
+  await expect(page.getByTestId("system-ranked-year")).toHaveText(rankedYearLine(health.rankedYear).text);
+  await expect(page.getByTestId("system-ranked-year")).toHaveText(/^Ranked year: 20\d\d \(patch \d+\.\d+\)$/);
+  await expect(page.getByTestId("system-ranked-year")).not.toHaveAttribute("data-warn", "true");
   for (const id of SYSTEM.slice(1)) {
     await link(page, "system-workspace", id).click();
     await expect(page).toHaveURL(new RegExp(`/admin/system\\?section=${id}$`));

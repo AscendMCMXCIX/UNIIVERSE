@@ -30,10 +30,11 @@ const roleOf = (o: Partial<MultikillRole> = {}): MultikillRole => ({ kind: "role
 const breakdownOf = (o: Partial<MultikillBreakdown> = {}): MultikillBreakdown => ({
   made: { text: "28 multikills in 40 games", kinds: ["25 doubles", "2 triples", "1 penta"] },
   average: {
+    basis: "champion",
     lines: [
-      { role: "MID", games: "34 Mid games", rate: "0.646", average: "22.0" },
-      { role: "TOP", games: "4 Top games", rate: "0.448", average: "1.8" },
-      { role: null, games: "2 games with no position", rate: "0.574", average: "1.1" },
+      { role: "MID", games: "34 Mid games", count: 34, rate: "0.646", average: "22.0" },
+      { role: "TOP", games: "4 Top games", count: 4, rate: "0.448", average: "1.8" },
+      { role: null, games: "2 games with no position", count: 2, rate: "0.574", average: "1.1" },
     ],
     total: "24.9",
   },
@@ -42,7 +43,7 @@ const breakdownOf = (o: Partial<MultikillBreakdown> = {}): MultikillBreakdown =>
   coverage: null,
   ...o,
 });
-/** A row as the view sends it: Ash's 28 multikills against a role average of 24.9 → 100 × 48 ÷ 44.9 = 107. */
+/** A row as the view sends it: Ash's 28 multikills against an average of 24.9 for the same champions and roles → 100 × 48 ÷ 44.9 = 107. */
 const rowOf = (o: Partial<MultikillRow> & Pick<MultikillRow, "playerId" | "place" | "score">): MultikillRow => ({
   tied: false,
   status: "ranked",
@@ -55,8 +56,9 @@ const rowOf = (o: Partial<MultikillRow> & Pick<MultikillRow, "playerId" | "place
   made: 28,
   madeText: "28",
   average: "24.9",
-  averageParts: "MID:34×0.646,TOP:4×0.448,ALL:2×0.574",
-  words: ["40 games", "28 multikills", "role avg 24.9", "1 penta"],
+  averageParts: "MID:34:21964,TOP:4:1792,ALL:2:1148",
+  averageSpoken: "for the same champions and roles",
+  words: ["40 games", "28 multikills", "avg 24.9", "1 penta"],
   role: roleOf(),
   breakdown: breakdownOf(),
   you: false,
@@ -65,15 +67,17 @@ const rowOf = (o: Partial<MultikillRow> & Pick<MultikillRow, "playerId" | "place
 const MULTIKILLS: MultikillsView = {
   rows: [
     rowOf({ playerId: "ash", place: 1, score: "107" }),
-    rowOf({ playerId: "cy", place: 2, tied: true, score: "97", counts: { double: 4, triple: 0, quadra: 0, penta: 0 }, riot: { double: 4, triple: 0, quadra: 0, penta: 0 }, made: 4, madeText: "4", average: "4.9", averageParts: "ALL:21×0.574", words: ["21 games", "4 multikills", "role avg 4.9"], gamesText: "21", gamesSpoken: "21 of 25 games with multikill counts", counted: 21, games: 25, role: roleOf({ kind: "unknown", roles: [], label: "Role unknown: no position recorded in these games", rows: [{ role: null, label: "Unknown", share: "100%", games: "21 games", text: "Unknown — 100% (21 games)" }] }), breakdown: breakdownOf({ coverage: "4 of 25 season games have no multikill counts and are left out, never counted as zero." }) }),
+    rowOf({ playerId: "cy", place: 2, tied: true, score: "97", counts: { double: 4, triple: 0, quadra: 0, penta: 0 }, riot: { double: 4, triple: 0, quadra: 0, penta: 0 }, made: 4, madeText: "4", average: "4.9", averageParts: "ALL:21:12054", words: ["21 games", "4 multikills", "avg 4.9"], gamesText: "21", gamesSpoken: "21 of 25 games with multikill counts", counted: 21, games: 25, role: roleOf({ kind: "unknown", roles: [], label: "Role unknown: no position recorded in these games", rows: [{ role: null, label: "Unknown", share: "100%", games: "21 games", text: "Unknown — 100% (21 games)" }] }), breakdown: breakdownOf({ coverage: "4 of 25 season games have no multikill counts and are left out, never counted as zero." }) }),
     rowOf({ playerId: "bo", place: 2, tied: true, score: "97", counts: { double: 1, triple: 0, quadra: 0, penta: 0 }, riot: { double: 1, triple: 0, quadra: 0, penta: 0 }, role: roleOf({ kind: "split", roles: ["TOP", "MID"], label: "Split: Top and Mid, 45% each" }), you: true }),
   ],
-  basis: "Ranked by multikills against the average for the roles played.",
+  basis: "Ranked against the average for the same champions and roles.",
+  averageBasis: "champion",
+  averageTip: "The average for the same champions and roles, over as many games",
   explain: [
-    "Score = 100 × (multikills + 20) ÷ (role average + 20), so 100 means as many multikills as an average player on the same roles over as many games, and the +20 on both sides keeps a short lucky run from topping the board.",
-    "Each multikill counts once, at its largest. Average per game: Top 0.448, Jungle 0.673, Mid 0.646, Bottom 0.960, Support 0.145 (other players in our games, 21,799 games in all, 27 Nov 2026). Champions and queues aren't adjusted for.",
+    "Score = 100 × (multikills + 20) ÷ (average + 20), so 100 means as many multikills as an average player on the same champions and roles over as many games, and the +20 on both sides keeps a short lucky run from topping the board.",
+    "Each multikill counts once, at its largest. Each game's average is its champion's multikills per game in that role among the other players in our games this season (21,799 games), pulled towards the role's average (Top 0.448, Jungle 0.673, Mid 0.646, Bottom 0.960, Support 0.145) by 25 games, so a champion seen in few games counts close to its role. Champions and roles are adjusted for; queues aren't.",
   ],
-  legend: ["100 = role average", "Scores within about 10 can swap on luck"],
+  legend: ["100 = the average", "Scores within about 10 can swap on luck"],
   cushion: 20,
   rule: "nested",
   ruleShown: true,
@@ -254,9 +258,19 @@ describe("the season records", () => {
     for (const id of ["kills", "assists", "vision-per-minute", "win-streak"]) expect(cy[id], id).not.toContain("record-yours");
   });
 
-  it("says when nobody holds a record yet, with no figure", () => {
-    expect(shownOf(rows["cs-per-minute"]!, "record-none")).toBe("No game sets this record yet this season.");
+  it("says when nobody holds a record yet, with no figure: the sentence, or in a two-line cell \"No game yet\" with the sentence read out", () => {
+    const none = innerOf(rows["cs-per-minute"]!, "record-none")!;
+    // A narrow cell (a phone, a tablet's) draws the sentence; the desktop's two-line cell "No game yet" on the holder's line, so it
+    // keeps two lines as a held record's cell does (1 Dec 2026: the sentence took two lines there, and an empty season's records
+    // pushed Recent form into pages at 1366 × 768), the sentence read out in its place.
+    expect(none).toBe('<span class="record-two:hidden">No game sets this record yet this season.</span><span class="hidden record-two:inline" aria-hidden="true">No game yet</span><span class="sr-only hidden record-two:inline">No game sets this record yet this season.</span>');
     expect(rows["cs-per-minute"]).not.toContain("record-value");
+  });
+
+  it("with no game in the season (a new season's first days), says which season has none, under the title", () => {
+    const empty = render({ records: { games: 0, seasonLabel: "Season 2027", records: view(true).records.map((r) => ({ ...r, holder: null, yours: null })) } });
+    expect(shownOf(empty, "records-scope")).toBe("No games in Season 2027 yet");
+    expect(count(empty, /data-testid="record-none"/g)).toBe(7);
   });
 });
 
@@ -264,33 +278,37 @@ describe("multikills", () => {
   const html = render({ viewer: "bo" });
   const rowHtml = (h: string, id: string) => new RegExp(`<li [^>]*data-testid="multikill-row" data-player-id="${id}"[\\s\\S]*?</li>`).exec(h)![0];
 
-  it("are a table of the ranked players: the place, the player and role, the games, the pentas, the multikills made, the role average and the Score, under sentence-case headings", () => {
+  it("are a table of the ranked players: the place, the player and role, the games, the four kinds, the multikills made, the average and the Score, under sentence-case headings", () => {
     const rows = [...html.matchAll(/<li [^>]*data-testid="multikill-row" data-player-id="(\w+)"/g)].map((m) => m[1]);
     expect(rows).toEqual(["ash", "cy", "bo"]);
     const ash = rowHtml(html, "ash");
-    // The shown counts are each multikill once (the score's own); Riot's counters ride along for the record; the made and the role
-    // average with its parts for the Production check.
-    expect(ash).toContain('data-place="1" data-status="ranked" data-score="107" data-double="25" data-triple="2" data-quadra="0" data-penta="1" data-made="28" data-average="24.9" data-average-parts="MID:34×0.646,TOP:4×0.448,ALL:2×0.574" data-riot="28,3,1,1" data-counted="40" data-games="40"');
+    // The shown counts are each multikill once (the score's own); Riot's counters ride along for the record; the made and the
+    // average with its parts (each position's games and their rates added up, in thousandths) for the Production check.
+    expect(ash).toContain('data-place="1" data-status="ranked" data-score="107" data-double="25" data-triple="2" data-quadra="0" data-penta="1" data-made="28" data-average="24.9" data-average-parts="MID:34:21964,TOP:4:1792,ALL:2:1148" data-riot="28,3,1,1" data-counted="40" data-games="40"');
     expect(shownOf(ash, "multikill-score")).toBe("107");
     expect(shownOf(ash, "multikill-games")).toBe("40");
     expect(shownOf(ash, "multikill-made")).toBe("28");
     expect(shownOf(ash, "multikill-average")).toBe("24.9");
     expect(ash).toContain('<span class="sr-only">40 games with multikill counts</span>');
     expect(ash).toContain('<span class="sr-only"> multikills</span>');
-    expect(ash).toContain('<span class="sr-only">against a role average of </span>24.9');
+    expect(ash).toContain('<span class="sr-only">against an average for the same champions and roles of </span>24.9');
     expect([...ash.matchAll(/data-testid="multikill-kind" data-kind="(\w+)">([^<]*)</g)].map((m) => [m[1], m[2]])).toEqual([["double", "25"], ["triple", "2"], ["quadra", "0"], ["penta", "1"]]);
-    // The doubles, triples and quadras: muted columns of the wide table only (from 40rem); the pentas from 26rem, a count primary, none tertiary.
-    for (const k of ["double", "triple", "quadra"]) expect(ash).toMatch(new RegExp(`class="hidden @min-\\[40rem\\]/list:block [^"]*text-fg-subtle" data-testid="multikill-kind" data-kind="${k}"`));
+    // All four kinds from a 26rem board (every desktop window's: the owner's decision of 1 Dec 2026), each in its own column, small
+    // figures on the table and the table's own size from 36rem; muted, the pentas primary where there is one. They add up to Made.
+    for (const k of ["double", "triple", "quadra"]) expect(ash).toMatch(new RegExp(`class="hidden @min-\\[26rem\\]/list:block [^"]*text-xs leading-5 @min-\\[36rem\\]/list:text-sm [^"]*text-fg-subtle" data-testid="multikill-kind" data-kind="${k}"`));
     expect(ash).toMatch(/class="hidden @min-\[26rem\]\/list:block [^"]*text-fg" data-testid="multikill-kind" data-kind="penta"/);
+    expect(25 + 2 + 0 + 1).toBe(28);
     expect(rowHtml(html, "cy")).toMatch(/text-fg-subtle" data-testid="multikill-kind" data-kind="penta"/);
     expect(ash).toContain('<span class="sr-only"> pentakills</span>');
-    // The headings: aria-hidden, sentence case (label-text, never label-caps): "Made" and "Avg" on the table, "Multikills" and "Role avg"
-    // from a 40rem board, where 2×, 3× and 4× return.
+    // The headings: aria-hidden, sentence case (label-text, never label-caps), the same at every table width; the Avg heading's tip
+    // says what the average is.
     const heads = /<div aria-hidden="true" data-testid="multikill-heads" class="([^"]*)">([\s\S]*?)<\/div>/.exec(html)!;
     expect(heads[1]).toContain("label-text");
     expect(heads[1]).not.toContain("label-caps");
-    expect(decode(heads[2]!.replace(/<[^>]+>/g, "|")).split("|").filter(Boolean)).toEqual(["#", "Player", "Games", "2×", "3×", "4×", "5×", "Made", "Multikills", "Avg", "Role avg", "Score"]);
-    expect(heads[2]).toMatch(/<span class="min-w-0 whitespace-nowrap text-right hidden @min-\[40rem\]\/list:block">2×<\/span>/);
+    expect(decode(heads[2]!.replace(/<span id="[^"]+" class="sr-only">[^<]*<\/span>/g, "").replace(/<[^>]+>/g, "|")).split("|").filter(Boolean)).toEqual(["#", "Player", "Games", "2×", "3×", "4×", "5×", "Made", "Avg", "Score"]);
+    expect(heads[2]).toMatch(/<span class="min-w-0 whitespace-nowrap text-right">2×<\/span>/);
+    // The Avg heading's tip (an InfoTip on the word, out of the tab order: each Avg cell says the same to screen readers).
+    expect(heads[2]).toMatch(/<button type="button" [^>]*tabindex="-1" data-testid="multikill-average-head"[^>]*>Avg<\/button><span id="[^"]+" class="sr-only">The average for the same champions and roles, over as many games<\/span>/);
     expect(innerOf(html, "records-multikills")).not.toContain("label-caps");
   });
 
@@ -328,17 +346,17 @@ describe("multikills", () => {
     expect(cy).toContain('<span class="sr-only" data-testid="multikill-role" data-role-kind="unknown">Role unknown: no position recorded in these games</span>');
   });
 
-  it("say the games, the multikills, the role average and any penta in one line of words under the name on a phone (the table's columns from 26rem), read once", () => {
+  it("say the games, the multikills, the average and any penta in one line of words under the name on a phone (the table's columns from 26rem), read once", () => {
     const ash = rowHtml(html, "ash");
     // Each item whole (nowrap), its "·" at its own end (so a wrapped line ends with the dot and the next starts with a figure:
     // "· 2 pentas" started a line until the owner's review of 25 Nov 2026); the gap between items is the line's own.
-    expect(shownOf(ash, "multikill-words")).toBe("40 games ·28 multikills ·role avg 24.9 ·1 penta");
+    expect(shownOf(ash, "multikill-words")).toBe("40 games ·28 multikills ·avg 24.9 ·1 penta");
     const items = [...innerOf(ash, "multikill-words")!.matchAll(/<span class="whitespace-nowrap" data-word="">(.*?)<\/span><\/span>|<span class="whitespace-nowrap" data-word="">([^<]*)<\/span>/g)].map((m) => (m[1] ?? m[2]!).replace(/<[^>]+>/g, ""));
-    expect(items).toEqual(["40 games ·", "28 multikills ·", "role avg 24.9 ·", "1 penta"]);
+    expect(items).toEqual(["40 games ·", "28 multikills ·", "avg 24.9 ·", "1 penta"]);
     expect(ash).toMatch(/<span aria-hidden="true" class="[^"]*@min-\[26rem\]\/list:hidden" data-testid="multikill-words">/);
-    expect(ash).toContain('<span class="sr-only @min-[26rem]/list:hidden">40 games with multikill counts, 28 multikills against a role average of 24.9, 1 pentakill</span>');
+    expect(ash).toContain('<span class="sr-only @min-[26rem]/list:hidden">40 games with multikill counts, 28 multikills against an average for the same champions and roles of 24.9, 1 pentakill</span>');
     // No penta: none said.
-    expect(shownOf(rowHtml(html, "cy"), "multikill-words")).toBe("21 games ·4 multikills ·role avg 4.9");
+    expect(shownOf(rowHtml(html, "cy"), "multikill-words")).toBe("21 games ·4 multikills ·avg 4.9");
   });
 
   it("open the player's Peek or profile from the whole row; your own row marked", () => {
@@ -349,25 +367,25 @@ describe("multikills", () => {
     expect(bo).toContain("bg-accent/5");
   });
 
-  it("say what the score is ranked by under the heading, the formula and the role averages behind one ⓘ, and how to read a score at the foot", () => {
+  it("say what the score is ranked by under the heading, the formula and how the averages are made behind one ⓘ, and how to read a score at the foot", () => {
     expect(html).toContain('<h2 id="multikills-title"');
     expect(decode(innerOf(html, "multikills-title" as string) ?? "")).not.toContain("Season");
     expect(html).toMatch(/<h2 id="multikills-title"[^>]*>[\s\S]*?<span class="min-w-0 self-baseline">Multikills<\/span><\/h2>/);
-    expect(shownOf(html, "multikill-basis")).toBe("Ranked by multikills against the average for the roles played.");
+    expect(shownOf(html, "multikill-basis")).toBe("Ranked against the average for the same champions and roles.");
     expect(html).toContain('aria-label="How the multikill score works"');
     // Its two paragraphs: the formula in words, then what counts and the averages with their source.
-    expect(decode(html)).toContain('<span class="block">Score = 100 × (multikills + 20) ÷ (role average + 20), so 100 means as many multikills as an average player on the same roles over as many games');
-    expect(decode(html)).toContain('<span class="block mt-1.5">Each multikill counts once, at its largest. Average per game: Top 0.448, Jungle 0.673, Mid 0.646, Bottom 0.960, Support 0.145 (other players in our games, 21,799 games in all, 27 Nov 2026). Champions and queues aren\'t adjusted for.</span>');
-    expect(shownOf(html, "multikill-score-legend")).toBe("100 = role average ·Scores within about 10 can swap on luckFrom 31 of 32 games");
+    expect(decode(html)).toContain('<span class="block">Score = 100 × (multikills + 20) ÷ (average + 20), so 100 means as many multikills as an average player on the same champions and roles over as many games');
+    expect(decode(html)).toContain("Champions and roles are adjusted for; queues aren't.</span>");
+    expect(shownOf(html, "multikill-score-legend")).toBe("100 = the average ·Scores within about 10 can swap on luckFrom 31 of 32 games");
     // How many games the counts come from: in the legend's line from a 35rem board, on the title's row on a 26-35rem board (1366 and 1440:
     // beside the legend it took it a second line, Release 19), so the legend is one line there.
     expect(html).toMatch(/<div class="ml-auto min-w-0 max-sm:basis-full hidden @min-\[26rem\]\/list:@max-\[35rem\]\/list:flex"><span class="text-xs text-fg-muted" data-testid="multikill-short-title">From 31 of 32 games<\/span><\/div>/);
     expect(html).toContain('@min-[26rem]/list:@max-[35rem]/list:hidden @min-[35rem]/list:ml-auto @min-[35rem]/list:basis-auto" data-testid="multikill-short"');
     // The counting rule and the cushion, for the Production check (it reads no ⓘ).
-    expect(html).toMatch(/data-testid="multikill-score-legend" data-ws-legend="" data-counting-rule="nested" data-counting-shown="true" data-cushion="20"/);
-    // Never a raw percentage: no "30% more"; no word of the retired score (points, typical, champion adjustment).
+    expect(html).toMatch(/data-testid="multikill-score-legend" data-ws-legend="" data-counting-rule="nested" data-counting-shown="true" data-cushion="20" data-average-basis="champion"/);
+    // Never a raw percentage: no "30% more"; no word of the retired score (points, typical results).
     expect(html).not.toMatch(/% more/);
-    expect(decode(innerOf(html, "records-multikills")!)).not.toMatch(/typical|earn|points|champions and roles/i);
+    expect(decode(innerOf(html, "records-multikills")!)).not.toMatch(/typical|earn|points/i);
   });
 
   it("share the spare room of a shorter board over their rows, the legend right under the last (the review of 25 Nov 2026: one blank band above the legend)", () => {
@@ -400,7 +418,11 @@ describe("multikills", () => {
 
   it("say so when nobody active has a place yet", () => {
     const empty = render({ records: { multikills: { ...MULTIKILLS, rows: [] }, multikillNote: null, multikillShort: null } });
-    expect(shownOf(empty, "multikills-empty")).toBe("No active player has 20 games with multikill counts this season yet.");
+    // Its season named, as the records' title names an empty season's (the header's season is a choice when two are offered).
+    expect(shownOf(empty, "multikills-empty")).toBe("No active player has 20 games with multikill counts in Season 2026 yet.");
+    // The line takes the board's room, its words centred, the legend at the board's foot: no band under the legend (1 Dec 2026).
+    expect(empty).toMatch(/class="[^"]*flex-auto content-center[^"]*" data-testid="multikills-empty"/);
+    expect(empty.indexOf('data-testid="multikills-empty"')).toBeLessThan(empty.indexOf('data-testid="multikill-score-legend"'));
     expect(empty).not.toContain("multikill-row");
     expect(empty).not.toContain("multikill-heads");
   });

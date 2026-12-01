@@ -184,7 +184,7 @@ export async function syncPlayerAccountAction(playerId: string, accountId: strin
   try {
     await requireRiotAccountEditor(playerId);
     const db = await getAppDb();
-    const client = createRiotClient({ deadline: Date.now() + ACCOUNT_ACTION_BUDGET_MS }) ?? browserTestRiotClient();
+    const client = createRiotClient({ deadline: Date.now() + ACCOUNT_ACTION_BUDGET_MS }) ?? browserTestRiotClient(db);
     if (!client) return { ok: false, error: "RIOT_API_KEY is not configured on the server, so accounts cannot be synced yet." };
     const account = (await listAccountsForPlayer(db, playerId)).find((a) => a.id === accountId);
     if (!account) return { ok: false, error: "Account not found." };

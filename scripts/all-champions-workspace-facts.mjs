@@ -109,11 +109,11 @@ export function workspaceVerdicts({ size, read, list, opponents, games, steps })
   const out = [];
   const fact = (name, ok, detail) => out.push({ name: `${size}: ${name}`, status: ok ? "PASS" : "FAIL", detail });
   if (!read?.workspace) {
-    fact("All Champions is one workspace: the page does not scroll, its cards end above the page's padding, nothing in main scrolls", false, { workspace: false, why: "the workspace did not apply" });
+    fact("Champion Stats is one workspace: the page does not scroll, its cards end above the page's padding, nothing in main scrolls", false, { workspace: false, why: "the workspace did not apply" });
     return out;
   }
   const limit = read.window - read.pad + 0.5;
-  fact("All Champions is one workspace: the page does not scroll, its cards end above the page's padding, nothing in main scrolls", read.height <= read.window && read.cards.every((c) => c.bottom <= limit) && read.scrollers === 0, { window: read.window, height: read.height, bottoms: read.cards.map((c) => c.bottom), limit: Math.round(limit), scrollers: read.scrollers, short: !!read.short });
+  fact("Champion Stats is one workspace: the page does not scroll, its cards end above the page's padding, nothing in main scrolls", read.height <= read.window && read.cards.every((c) => c.bottom <= limit) && read.scrollers === 0, { window: read.window, height: read.height, bottoms: read.cards.map((c) => c.bottom), limit: Math.round(limit), scrollers: read.scrollers, short: !!read.short });
   const margins = read.cards.map((c) => c.margin).filter((m) => typeof m === "number");
   const least = margins.length ? Math.min(...margins) : null;
   if (least !== null) out.push({ name: `${size}: room to spare: each list ends at least ${WORKSPACE_MARGIN}px above its footer (pinned to the panes' foot) or its card above the window's limit`, status: least >= WORKSPACE_MARGIN ? "PASS" : least >= 0 ? "WARN" : "FAIL", detail: { margins, min: WORKSPACE_MARGIN } });

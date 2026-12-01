@@ -5,8 +5,9 @@
 # GLOBAL_BUILDS_COLLECTION is exactly "on" (otherwise it is skipped and bills no runner minute), and
 # the collector checks every switch again (the code switch GLOBAL_BUILDS_REGISTERED, the variable,
 # RIOT_API_KEY, APP_URL, CRON_SECRET) and exits at once, with no request made, while any is off.
-# Secrets: RIOT_API_KEY (new: the same key as Vercel's), and the existing APP_URL and CRON_SECRET
-# that Data jobs uses. No database credential: the app applies every guard. About 100 minutes a run
+# Secrets: RIOT_API_KEY (new: the same key as Vercel's, kept as a secret of the "global-builds"
+# environment, which the owner limits to main: docs/OWNER_ACTIONS.md, item 14), and the existing
+# APP_URL and CRON_SECRET that Data jobs uses. No database credential: the app applies every guard. About 100 minutes a run
 # at most (free for this public repository); its log is counts and servers only, never a player, a
 # Riot ID or a match id (the repository's Actions logs are public).
 name: Global builds
@@ -32,7 +33,12 @@ concurrency:
 
 jobs:
   collect:
-    if: ${{ vars.GLOBAL_BUILDS_COLLECTION == 'on' }}
+    # Only from main (a run started on another branch is skipped), and only with the variable exactly
+    # "on". The key is a secret of the "global-builds" environment, limited to main by the owner, so a
+    # workflow edited on any other branch can neither run this job nor read the key (the audit of 1 Dec
+    # 2026: an ordinary repository secret reaches every branch's workflows).
+    if: ${{ vars.GLOBAL_BUILDS_COLLECTION == 'on' && github.ref == 'refs/heads/main' }}
+    environment: global-builds
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:

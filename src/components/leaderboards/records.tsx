@@ -8,7 +8,7 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { InfoTip } from "@/components/ui/info-tip";
 import { LEADERBOARD_ACTIVE_DAYS } from "@/domain/leaderboards";
 import { KDA_RECORD_MIN_TAKEDOWNS, RECORD_MIN_GAME_S } from "@/domain/leaderboard-records";
-import type { MultikillKey } from "@/domain/multikill-score";
+import { MULTIKILL_KEYS, type MultikillKey } from "@/domain/multikill-score";
 import { ROLE_LABELS } from "@/domain/roles";
 import { cn } from "@/lib/cn";
 import { formatCount } from "@/lib/format";
@@ -58,6 +58,8 @@ const PLAYER_WORDS = { one: "player", many: "players" };
 const RECORD_CELLS = "grid grid-cols-[minmax(0,1fr)] border-t border-border/70 @min-[34rem]/list:grid-cols-2";
 const RECORD_CELL =
   "@container/list min-w-0 border-border/60 [&:not(:first-child)]:border-t @min-[34rem]/list:[&:nth-child(2)]:border-t-0 @min-[34rem]/list:[&:nth-child(odd):not(:last-child)]:border-r";
+/** A record nobody holds yet, in words (read out in a two-line cell, which draws "No game yet"). */
+const RECORD_NONE = "No game sets this record yet this season.";
 /** What the records count beyond their names, and whose they are: the records' ⓘ (the qualifiers stay on wider cells, and are read out). */
 const RECORDS_TIP = `Records among players active in the last ${LEADERBOARD_ACTIVE_DAYS} days. Per-minute records need ${RECORD_MIN_GAME_S / 60}+ minute games; the KDA record ${KDA_RECORD_MIN_TAKEDOWNS} takedowns.`;
 
@@ -100,7 +102,9 @@ export function SeasonRecords({ records, player, champ, viewer, className }: { r
           id="season-records-title"
           icon={<Trophy className="h-4 w-4 shrink-0 text-fg-subtle" aria-hidden />}
           aside={<InfoTip label="Whose records, and what counts" text={RECORDS_TIP} testId="records-tip" />}
-          note={`${formatCount(records.games)} games · ties: first to set it`}
+          // A season with no game yet (a new season's first days, 1 Dec 2026) says which: the header's season is a choice there, and
+          // the panel's seven empty cells should not leave the reader to work out whose season they are.
+          note={records.games === 0 ? `No games in ${records.seasonLabel} yet` : `${formatCount(records.games)} games · ties: first to set it`}
           noteTestId="records-scope"
         >
           Season records
@@ -256,8 +260,16 @@ export function RecordRow({ record, player, champ, viewer }: { record: RecordVie
             ) : null}
           </span>
         ) : (
+          // Nobody holds it yet. In a two-line cell (the desktop's board) "No game yet" on the holder's line, so the cell keeps its
+          // two lines, as a held record's does, and the sentence is read out: the sentence there took two lines of its own in an 18rem
+          // cell (three-line cells), so an empty season's records stood 64px taller and pushed Recent form into pages at 1366 × 768
+          // (1 Dec 2026, the new-season demo). The panel's title says which season has no game.
           <span className="col-[2/4] row-[2/3] text-sm text-fg-subtle @max-[16rem]/list:col-[1/-1] @max-[16rem]/list:row-[3/4] record-two:col-[2/3] record-two:text-xs record-two:self-start" data-testid="record-none">
-            No game sets this record yet this season.
+            <span className="record-two:hidden">{RECORD_NONE}</span>
+            <span className="hidden record-two:inline" aria-hidden>
+              No game yet
+            </span>
+            <span className="sr-only hidden record-two:inline">{RECORD_NONE}</span>
           </span>
         )}
       </DataRow>
@@ -292,39 +304,45 @@ function RecordPicture({ record, holder, champion }: { record: RecordView; holde
   The multikill table (docs/TEAM_LEADERBOARDS.md, "The multikill score"): one panel, a row per
   active player with a place (20 or more games with counts), nobody else (25 Nov 2026: no "not
   placed yet" group, no "most of each" tiles). Its title says what the score is ranked by
-  ("against the average for the roles played"), its ⓘ the formula, the role averages and their
-  source, and its foot how to read a score (100 = role average; scores within about 10 can swap on
-  luck). Each row carries its own check (1 Dec 2026, the owner's request: a score that makes sense at
-  a glance): the multikills made beside the role average they are held to, so "49 against 40.6 → 114"
-  reads off the row. By the board's own width:
-    table   (from 26rem: the desktop board's column at 1366 and 1440, a tablet) place · player and
-            the most-played role's icon · games with counts · pentas (5×) · Made · Avg · Score, its
-            fixed columns within 16.75rem (as the four kinds' were), 8px apart, the Score 3rem;
-    wide    (from 40rem) the doubles, triples and quadras return as muted columns before the pentas,
-            and the headings read "Multikills" and "Role avg";
+  ("against the average for the same champions and roles"), its ⓘ the formula, how the averages are
+  made and that queues are not adjusted for, and its foot how to read a score (100 = the average;
+  scores within about 10 can swap on luck). Each row carries its own check (1 Dec 2026, the owner's
+  request: a score that makes sense at a glance): the multikills made beside the average they are
+  held to, so "49 against 42.3 → 111" reads off the row. By the board's own width:
+    table   (from 26rem: every desktop window's board, 28.15rem at 1366 with the sidebar open, a
+            tablet's) place · player and the most-played role's icon · games with counts · the
+            doubles, triples, quadras and pentas (2× 3× 4× 5×, each multikill once at its largest,
+            so they add up to Made: the owner's decision of 1 Dec 2026, "always display doubles,
+            triples, quadras and pentas on desktop") · Made · Avg · Score. Fitted, not filled: the
+            kinds in small figures in their own narrow columns, 6px apart, so the name keeps about
+            6.5rem at 1366;
+    wide    (from 36rem: 1920's 38.7rem board, a tablet's) the same columns, roomier, the kinds at
+            the table's own size, 8px apart;
     narrow  (a phone) place · player and icon · Score on the first line; one line of words under it,
-            across the row from under the place ("280 games · 49 multikills · role avg 40.6 · 1 penta",
+            across the row from under the place ("280 games · 49 multikills · avg 42.3 · 1 penta",
             the penta only when there is one), wrapping between items only; under 15rem (a phone at a large text size) the place and the
-            Score on the first line, the name the row's whole width under them, then the words.
+            Score on the first line, the name the row's whole width under them, then the words. The
+            kinds stay in the Score's breakdown and the Peek.
   The Score is a button (the shared breakdown popover): the four lines that make it
-  (multikill-breakdown.tsx). The role icon's ⓘ (hover, focus, tap) gives every position's share of the
-  score's games. The row itself opens the player Peek; the name, the role and the Score keep their own
-  presses above it (ROW_CONTROL). Places are plain numbers, first in gold, a shared place "4=" with its
-  bracket, as on Recent form.
+  (multikill-breakdown.tsx). The Avg heading's tip and each cell's spoken words say what the average
+  is. The role icon's ⓘ (hover, focus, tap) gives every position's share of the score's games. The
+  row itself opens the player Peek; the name, the role and the Score keep their own presses above it
+  (ROW_CONTROL). Places are plain numbers, first in gold, a shared place "4=" with its bracket, as on
+  Recent form.
 */
 const MK_COLS =
   "flex h-full flex-col [--dl-cols:1.75rem_minmax(0,1fr)_auto] " +
-  "@min-[26rem]/list:[--dl-cols:1.75rem_minmax(0,1fr)_2.25rem_1.5rem_2.25rem_3rem_3rem] " +
-  "@min-[40rem]/list:[--dl-cols:2rem_minmax(0,1fr)_3rem_repeat(4,2rem)_4.25rem_3.75rem_3.5rem]";
+  "@min-[26rem]/list:[--dl-cols:1.75rem_minmax(0,1fr)_2.25rem_1.5rem_1.25rem_1rem_1rem_2.25rem_2.5rem_3rem] " +
+  "@min-[36rem]/list:[--dl-cols:2rem_minmax(0,1fr)_3rem_repeat(4,2rem)_3.25rem_3.25rem_3.5rem]";
 /**
- * The table's column gap: 8px from 26rem (the rows' and the headings' alike, over DataList's 10–12px), so a long one-word name keeps
- * its word whole in 1366's and 1440's 28–31rem column ("THUNDERSTRUC|K KAISER" broke there with wider columns and 10px gaps).
+ * The table's column gap: 6px on the table (the rows' and the headings' alike, over DataList's 10–12px), so the name keeps its room
+ * beside ten columns in 1366's 28.15rem board; 8px from 36rem.
  */
-const TABLE_GAP = "@min-[26rem]/list:gap-x-2!";
+const TABLE_GAP = "@min-[26rem]/list:gap-x-1.5! @min-[36rem]/list:gap-x-2!";
 /** A cell of the table's own columns (hidden on a narrow board, where the line of words says the same). */
 const TABLE_CELL = "hidden @min-[26rem]/list:block";
-/** A cell of the wide table only: the doubles, triples and quadras, muted (from 40rem). */
-const WIDE_CELL = "hidden @min-[40rem]/list:block";
+/** The kinds' figures: small on the table (each in its own narrow column), the table's own size from 36rem. */
+const KIND_TEXT = "text-xs leading-5 @min-[36rem]/list:text-sm";
 /** Each kind's heading and its words read out. */
 const KIND_HEAD: Record<MultikillKey, { short: string; spoken: [string, string] }> = {
   double: { short: "2×", spoken: ["double kill", "double kills"] },
@@ -332,40 +350,37 @@ const KIND_HEAD: Record<MultikillKey, { short: string; spoken: [string, string] 
   quadra: { short: "4×", spoken: ["quadra kill", "quadra kills"] },
   penta: { short: "5×", spoken: ["pentakill", "pentakills"] },
 };
-/** The doubles, triples and quadras: muted columns of the wide table (from 40rem). */
-const WIDE_KINDS = ["double", "triple", "quadra"] as const;
-/** Where each cell goes: [from 26rem, from 40rem] (the phone's three columns place only the Score). */
+/** Where each cell goes on the table (the phone's three columns place only the Score). */
 const COL = {
   games: "@min-[26rem]/list:col-[3/4]",
-  double: "@min-[40rem]/list:col-[4/5]",
-  triple: "@min-[40rem]/list:col-[5/6]",
-  quadra: "@min-[40rem]/list:col-[6/7]",
-  penta: "@min-[26rem]/list:col-[4/5] @min-[40rem]/list:col-[7/8]",
-  made: "@min-[26rem]/list:col-[5/6] @min-[40rem]/list:col-[8/9]",
-  average: "@min-[26rem]/list:col-[6/7] @min-[40rem]/list:col-[9/10]",
-  score: "col-[3/4] @min-[26rem]/list:col-[7/8] @min-[40rem]/list:col-[10/11]",
+  double: "@min-[26rem]/list:col-[4/5]",
+  triple: "@min-[26rem]/list:col-[5/6]",
+  quadra: "@min-[26rem]/list:col-[6/7]",
+  penta: "@min-[26rem]/list:col-[7/8]",
+  made: "@min-[26rem]/list:col-[8/9]",
+  average: "@min-[26rem]/list:col-[9/10]",
+  score: "col-[3/4] @min-[26rem]/list:col-[10/11]",
 } as const;
 
-const MK_HEADS = (
+const mkHeads = (averageTip: string) => (
   <>
     <DataHead align="end" className="pr-1">
       #
     </DataHead>
     <DataHead>Player</DataHead>
     <DataHead align="end">Games</DataHead>
-    {WIDE_KINDS.map((k) => (
-      <DataHead key={k} align="end" className="hidden @min-[40rem]/list:block">
+    {MULTIKILL_KEYS.map((k) => (
+      <DataHead key={k} align="end">
         {KIND_HEAD[k].short}
       </DataHead>
     ))}
-    <DataHead align="end">{KIND_HEAD.penta.short}</DataHead>
+    <DataHead align="end">Made</DataHead>
     <DataHead align="end">
-      <span className="@min-[40rem]/list:hidden">Made</span>
-      <span className="hidden @min-[40rem]/list:inline">Multikills</span>
-    </DataHead>
-    <DataHead align="end">
-      <span className="@min-[40rem]/list:hidden">Avg</span>
-      <span className="hidden @min-[40rem]/list:inline">Role avg</span>
+      {/* What the average is, on hover or a tap (the headings are aria-hidden: each Avg cell says it to screen readers; out of the tab
+          order, as the rows' own words already say it). */}
+      <InfoTip text={averageTip} tabIndex={-1} testId="multikill-average-head">
+        Avg
+      </InfoTip>
     </DataHead>
     <DataHead align="end" className="pr-1.5">
       Score
@@ -377,11 +392,11 @@ const MK_HEADS = (
 export function Multikills({ records, player, className, cap }: { records: RecordsView; player: (id: string) => BoardPlayer; className?: string; /** A browser test's cap on the workspace's rows a page (rowsPerPageCap). */ cap?: number | null }) {
   const board = records.multikills;
   const ties = tieRuns(board.rows.map((r) => r.place));
-  // How to read a score, always in view, right under the table: "100 = role average · Scores within about 10 can swap on luck", each
+  // How to read a score, always in view, right under the table: "100 = the average · Scores within about 10 can swap on luck", each
   // part whole where it fits and wrapping as a whole, its "·" ending the line of the part before it (never starting a line). The games
   // counted take the line's end from 35rem, or their own line on a phone's board.
   const legend = (
-    <p className={cn(FOOT_NEXT, "flex min-w-0 flex-wrap items-baseline gap-x-1.5 gap-y-0.5 py-1.5 text-xs text-fg-muted", ROW_PAD_X)} data-testid="multikill-score-legend" data-ws-legend="" data-counting-rule={board.rule} data-counting-shown={board.ruleShown} data-cushion={board.cushion}>
+    <p className={cn(FOOT_NEXT, "flex min-w-0 flex-wrap items-baseline gap-x-1.5 gap-y-0.5 py-1.5 text-xs text-fg-muted", ROW_PAD_X)} data-testid="multikill-score-legend" data-ws-legend="" data-counting-rule={board.rule} data-counting-shown={board.ruleShown} data-cushion={board.cushion} data-average-basis={board.averageBasis}>
       {board.legend.map((part, i) => (
         <span key={part} className="min-w-0 @min-[26rem]/list:whitespace-nowrap" data-testid="multikill-legend-part">
           {i === 0 ? <span className="font-medium text-fg">{part}</span> : part}
@@ -404,7 +419,7 @@ export function Multikills({ records, player, className, cap }: { records: Recor
         fill="equal-row"
         headsTestId="multikill-heads"
         headsClassName={cn("hidden @min-[26rem]/list:grid", TABLE_GAP)}
-        heads={board.rows.length ? MK_HEADS : undefined}
+        heads={board.rows.length ? mkHeads(board.averageTip) : undefined}
         title={
           <BoardTitle
             id="multikills-title"
@@ -444,7 +459,10 @@ export function Multikills({ records, player, className, cap }: { records: Recor
           </BoardTitle>
         }
       >
-        {board.rows.length === 0 ? <EmptyState variant="row" testId="multikills-empty" title={`No active player has ${board.rankedFrom} games with multikill counts this season yet.`} /> : null}
+        {/* No ranked player (a new season's first days): the line takes the board's room, its words centred in it, and the legend
+            stays at the board's foot, so the board stretched to Recent form's height (equal-row) leaves no band under its legend
+            (1 Dec 2026, the new-season demo: about 70px under it at 1366). It names the season, as the records' title does. */}
+        {board.rows.length === 0 ? <EmptyState variant="row" testId="multikills-empty" className="flex-auto content-center" title={<>No active player has {formatCount(board.rankedFrom)} games with multikill counts in <span className="whitespace-nowrap">{records.seasonLabel}</span> yet.</>} /> : null}
         {board.rows.length ? (
           // A shorter table's rows share its spare room, up to 3.5rem each on average; the legend stays right under the last, the rest goes below it (board-fill.ts).
           // In the one-screen workspace a page of them at a time (paged-ranking.tsx); elsewhere every row. The legend follows the rows.
@@ -500,11 +518,11 @@ function RoleTip({ role }: { role: MultikillRow["role"] }) {
 const spokenKind = (k: MultikillKey, n: number) => `${formatCount(n)} ${KIND_HEAD[k].spoken[n === 1 ? 0 : 1]}`;
 
 /**
- * One ranked player's row (MK_COLS): the place, the name with the role's icon, the games, the kinds
- * (each multikill once, at its largest: the pentas, and from 40rem the doubles, triples and quadras),
- * the multikills made, the role average and the Score button. The whole row opens the player's Peek;
- * screen readers hear the place, the name, the role, the games, the multikills against the role
- * average and the score.
+ * One ranked player's row (MK_COLS): the place, the name with the role's icon, the games, the four
+ * kinds (each multikill once, at its largest, adding up to Made), the multikills made, the average
+ * for the same champions and roles and the Score button. The whole row opens the player's Peek;
+ * screen readers hear the place, the name, the role, the games, the kinds, the multikills against
+ * the average and the score.
  */
 function MultikillRowItem({ r, p, tie, board }: { r: MultikillRow; p: BoardPlayer; tie: TiePosition | null; board: MultikillsView }) {
   const linked = !!p.profileHref;
@@ -541,22 +559,18 @@ function MultikillRowItem({ r, p, tie, board }: { r: MultikillRow; p: BoardPlaye
             <span aria-hidden>{r.gamesText}</span>
             <span className="sr-only">{r.gamesSpoken}</span>
           </span>
-          {WIDE_KINDS.map((k) => (
-            <span key={k} className={cn(WIDE_CELL, cell, COL[k], "text-fg-subtle")} data-testid="multikill-kind" data-kind={k}>
+          {MULTIKILL_KEYS.map((k) => (
+            <span key={k} className={cn(TABLE_CELL, cell, KIND_TEXT, COL[k], k === "penta" && r.counts.penta ? "text-fg" : "text-fg-subtle")} data-testid="multikill-kind" data-kind={k}>
               {formatCount(r.counts[k])}
               <span className="sr-only"> {KIND_HEAD[k].spoken[1]}</span>
             </span>
           ))}
-          <span className={cn(TABLE_CELL, cell, COL.penta, r.counts.penta ? "text-fg" : "text-fg-subtle")} data-testid="multikill-kind" data-kind="penta">
-            {formatCount(r.counts.penta)}
-            <span className="sr-only"> {KIND_HEAD.penta.spoken[1]}</span>
-          </span>
           <span className={cn(TABLE_CELL, cell, COL.made, "font-medium text-fg")} data-testid="multikill-made">
             {r.madeText}
             <span className="sr-only"> multikills</span>
           </span>
           <span className={cn(TABLE_CELL, cell, COL.average, "text-fg-muted")} data-testid="multikill-average">
-            <span className="sr-only">against a role average of </span>
+            <span className="sr-only">against an average {r.averageSpoken} of </span>
             {r.average}
           </span>
           <span className={cn("row-[1/2] flex justify-end self-center", COL.score)} data-testid="multikill-score-cell">
@@ -597,7 +611,7 @@ function MultikillRowItem({ r, p, tie, board }: { r: MultikillRow; p: BoardPlaye
           </span>
         ))}
       </span>
-      <span className="sr-only @min-[26rem]/list:hidden">{`${r.gamesSpoken}, ${r.madeText} multikills against a role average of ${r.average}${r.counts.penta ? `, ${spokenKind("penta", r.counts.penta)}` : ""}`}</span>
+      <span className="sr-only @min-[26rem]/list:hidden">{`${r.gamesSpoken}, ${r.madeText} multikills against an average ${r.averageSpoken} of ${r.average}${r.counts.penta ? `, ${spokenKind("penta", r.counts.penta)}` : ""}`}</span>
     </DataRow>
   );
 }

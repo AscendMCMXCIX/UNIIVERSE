@@ -38,20 +38,25 @@ export interface NavHub {
 export type NavEntry = NavLink | NavHub;
 
 /**
- * A profile's sections, in this deliberate order: Overview, All Champions, Match History, Riot
- * Accounts (Matchups live inside All Champions: a champion's window). The bar under the profile
+ * A profile's sections, in this deliberate order: Overview, Champion Stats, Match History, Riot
+ * Accounts (Matchups live inside Champion Stats: a champion's window). The bar under the profile
  * card reads this list, on your own profile and on every teammate's. `path` is relative to the
- * profile (/overview for your own, /players/[id] for a teammate's).
+ * profile (/overview for your own, /players/[id] for a teammate's). Champion Stats was "All
+ * Champions" (on a phone's sections row "Champions") until the owner's decision of 1 Dec 2026:
+ * "Rename the profile's Champions section to Champion Stats. Keep the main Champions page named
+ * Champions." It has one name at every size, with no short one: where the four names no longer fit
+ * a phone's row whole, the row folds into one "Section: …" button (ChromeTabs' `fold`), never a
+ * shorter name. Its key and address (/champions) stay.
  */
-export const PROFILE_SECTIONS: Array<{ key: string; path: string; label: string; /** The phone's name for it, in the top bar where four share a narrow screen. */ short: string; icon: LucideIcon }> = [
-  { key: "overview", path: "", label: "Overview", short: "Overview", icon: Gauge },
-  { key: "champions", path: "/champions", label: "All Champions", short: "Champions", icon: Library },
+export const PROFILE_SECTIONS: Array<{ key: string; path: string; label: string; /** The phone's name for it, in the top bar where four share a narrow screen, where it has one: the full name starts or ends with it, and the full name is read out. */ short?: string; icon: LucideIcon }> = [
+  { key: "overview", path: "", label: "Overview", icon: Gauge },
+  { key: "champions", path: "/champions", label: "Champion Stats", icon: Library },
   { key: "matches", path: "/matches", label: "Match History", short: "History", icon: ScrollText },
   { key: "accounts", path: "/accounts", label: "Riot Accounts", short: "Accounts", icon: Link2 },
 ];
 
 /**
- * Where an old Matchups address leads: All Champions with the champion's window open on Matchups,
+ * Where an old Matchups address leads: Champion Stats with the champion's window open on Matchups,
  * keeping the champion, the opponent, the season, the game mode and the account.
  */
 export function matchupsRedirect(profile: string, sp: Record<string, string | string[] | undefined>): string {
@@ -111,8 +116,8 @@ export const TEAM_SECTIONS: NavLink[] = [
  * /lookup?champion=<id>&haste=<n>: a quick lookup of abilities and builds only (the owner's request
  * of 1 Dec 2026). Matchup Intel's address, /resources/matchups with any of its parameters, leads
  * here (its page redirects, carrying the champions it names). Not the personal Matchups (a player's own games against an
- * opponent), which live in a champion's window, nor a profile's All Champions (its own section,
- * "Champions" on a phone's sections row, read out as "All Champions": ProfileTabs). No short name:
+ * opponent), which live in a champion's window, nor a profile's Champion Stats (its own section,
+ * "All Champions" until the owner's decision of 1 Dec 2026, PROFILE_SECTIONS). No short name:
  * "Champions" is about as wide as "Resources", which has none, so every bar shows it whole until the
  * icons alone (the label ladder, mobile-nav.tsx); the identifier keeps the old name.
  */

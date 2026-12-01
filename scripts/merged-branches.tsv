@@ -1,0 +1,363 @@
+# branch	commit	why it is safe to delete (checked 1 Dec 2026)
+a11y/label-in-name-scroll-regions	5ccd9d6ae8a19b52e91019d0fa68018418789389	PR #173 merged at this commit
+access/profile-visibility	db0d135270a7d6ab324e9d5518e05db80907acb5	PR #207 merged at this commit
+account-switch	8c83a7270cce556242daa39ec8c1c46581a741fd	PR #36 merged at this commit
+admin-activity	b536972fc9e3ad70aecb11df39d6d58b76908c08	PR #77 merged at this commit
+admin-mode	37eee935b7dab7e6dc46e70b47be7b6378e81121	PR #107 merged at this commit
+avatar-drag-editor	8df141c7f100682e371578858c901b4defc98a7a	PR #57 merged at this commit
+backup-verified	1af21ce48b37c962b6186032541774509d8d7211	PR #125 merged at this commit
+backup/r6-finisher-0700	68e0c360cb29efcfbf2c98216d7e7719a3727672	inside main
+backups-operational	b166480b1130ec1b8d0619a520d4f0dd445bc203	PR #88 merged at this commit
+brand-image-egress	a42dc39175f04836d290ee42301e7448ed1db7f4	PR #97 merged at this commit
+branding-backdrop	fb90762a523dc006e649b7c2855d0c03cd254f05	PR #50 merged at this commit
+ca-a	3d5bd3920d431a7d8867d49f5afecc31b50d13db	PR #32 merged at this commit
+card-identity	353617db9a053d21c4bec522e90cbbfba382599f	PR #130 merged at this commit
+card-studio-mobile	91dde31a46cf06861f7161e7a8e77462139104d4	PR #105 merged at this commit
+card-studio-touch	a022216cb2bd7efa8a3f6acaa1373485b7579e68	PR #101 merged at this commit
+champion-pools	fd51df7fe1bfab15eca3956c742ce62f18f97ea5	PR #40 merged at this commit
+ci-minutes	f481dadfd813e9cd1e8920cb99bc7a67608539f7	PR #7 merged at this commit
+ci-reliability	e4ffd0d82f5ca61c44bf0b33ef4885724711e0b8	PR #134 merged at this commit
+ci-usage-measurements	89d48de7b462575cb6782992f5411891e0f87ca7	PR #136 merged at this commit
+clash-lab	b1ae27696cc4dba7a510b9e5993633e27114a09a	PR #128 merged at this commit
+clash-lab-results	a9c7bffa4c5bab4992fb273858591211acb91188	PR #129 merged at this commit
+clash-scout	f951fb4966239ecefe43fb9ccc333906eec54c8b	PR #70 merged at this commit
+clash-scout-delete	58be67c91bb70f23fa8e65e2a9ac46e4c2328244	PR #121 merged at this commit
+clash-scout-drop	cd58ebc91c77a19245ca2aee61ddfa1375f45e4b	PR #138 merged at this commit
+clash-scout-nav	c358fe9623b96ae7037fa2eae186f490428d6392	PR #98 merged at this commit
+clash-scout-ready	695f55dfe027da0e375e1ad54b6b239b6893eefe	PR #115 merged at this commit
+clash-scout-recognition	84b1e477789da1a2032d896298e7b6c4ca7ce007	PR #103 merged at this commit
+clash-scout-refine	9869c622d35accebb8b80104156d5d9203ab6f7a	PR #108 merged at this commit
+claude/uniiverse-platform	6486d79169c8ce304e8274bdfe3de11b126735b5	PR #1 merged at this commit
+claude/zen-feynman-jcs1no	646e88b810f736b9389adcbfd6cb17379cb37a13	inside main
+corrective-release	ae056387a692db81ed942023b71fc9d656466fb3	PR #16 merged at this commit
+db-backup	86685d90930ddbe05642fae43bcaa23016e58db3	PR #79 merged at this commit
+dependabot-config	152539ffa37138b1173eb09914fcb711a4c6d50c	PR #80 merged at this commit
+deps/typescript-eslint-minimatch	b3ff59e4da0984b5946fa0e35794faaa20e4d737	inside main
+design-consistency	cda1fe1243439343a2d92a1d1114e4d8893cf7ba	PR #117 merged at this commit
+design-foundations	b4c09bb512db8cb356fe5d12d4b790c641dcd757	PR #111 merged at this commit
+design/sidebar-system	80bf77320746deee45d55bdbeba7ebbed8d68ce3	PR #218 merged at this commit
+display-names	68f3bc1176a3c68f41a8ed54499ef4ab3ea13188	PR #65 merged at this commit
+docs-backups	c72ea9b1c275a66fd4de12b18c49a0fbc6a93403	PR #71 merged at this commit
+docs-production-results	f68f1736b9069f57b6f60ead5f1fc16ce2dc42fc	PR #149 merged at this commit
+docs/actions-minutes-public	569c626d7417a42bfd90095d7bbae0d1c1949859	PR #221 merged at this commit
+docs/backup-storage-pro	3dca6077d8b06fd1f2cb1288526e43800d1c216e	PR #213 merged at this commit
+docs/backups-resumed	ffe07d1f94ef5d930194c460efc28a8e80189e31	PR #235 merged at this commit
+docs/compliance-review	640e7c1ab329178d154c981cf1541cb8eaa9416a	PR #168 merged at this commit
+docs/field-vitals-findings	bc7ea8658142f980a1ae4ffce8966e7d689d88a7	PR #189 merged at this commit
+docs/final-reconciliation	15948e9d9468a08455353a30643639c258f844e3	PR #243 merged at this commit
+docs/history-rescan-result	f244a42ca74fdf8cbf61bc6476c25a7bf600c0ae	PR #244 merged at this commit
+docs/maintenance-readiness	b2241c34393d0c16b8b55b064301b37bcc179aac	PR #264 merged at this commit
+docs/match-current-code	f95fc48be732fe52d695c79e5dd8042eaf6b5e60	PR #195 merged at this commit
+docs/played-together-reading	33cbcd81fd643be773faa64e316394a0322cb8a5	PR #215 merged at this commit
+docs/riot-key-evidence	48e9cea75deb7bd70e51362b2c72eb98778b3083	PR #181 merged at this commit
+docs/status-17nov	7829e1ed0087a1c6f64a050a3355fd6f26f9412f	inside main
+docs/status-18nov	b1fbd7234fe8a21a5900d21e02e1c2ba954bf3d4	inside main
+docs/status-191-live	a1004b1eabc083c5c43b0c3b7394e272ec950d03	PR #196 merged at this commit
+docs/status-197-live	15694472b548bfe1b8e934f2c593765fcdac1153	PR #200 merged at this commit
+docs/status-19nov	6c1f5c40ddba0d3c8c57ef541fdea3083e6ff308	inside main
+docs/status-212-second-reading	8975889559b5e41a5f74415431ffbe5556b52d41	PR #241 merged at this commit
+docs/status-21nov	1da1eae3197eeec67e2545e061ec4875fc3a7aef	inside main
+docs/status-6-nov-audit	ab1cb932c88a74fb3a41c827f5d96bb4c01f48a1	PR #214 merged at this commit
+docs/status-6-nov-merges	927001ba1279a503359281bb82865a00f72b692f	PR #230 merged at this commit
+docs/status-account-panel	ffd8f232f85fce2db62e9b2c1874573eae428006	PR #279 merged at this commit
+docs/status-account-screen	ac3be0cc9412fb67f1f6ac0fe1d244163adc69eb	PR #281 merged at this commit
+docs/status-cpu-incident	53bac8cb96ba9bca75f60f71731d2af8f6f0663a	PR #276 merged at this commit
+docs/status-lp-checkin	a06937717994b3fe96ad43fea934ee367fe76b24	PR #272 merged at this commit
+docs/status-lp-live	25c2243ff6d788df2c410d3150aa90584bdb17c2	PR #204 merged at this commit
+docs/status-master-session	f500ceb13503975e9eba17612d81034558ecabe8	PR #232 merged at this commit
+docs/status-mobile-redesign	f95ff233cd3b1233b890e113c619b9f528c05d7a	PR #209 merged at this commit
+docs/status-production-verified	4ae251ef4b5b971f25078ed11b113dbfbc13e462	PR #253 merged at this commit
+docs/status-queue-6-nov	b220b89497cc39ea112ffeb260cdabadae90fea6	PR #238 merged at this commit
+docs/status-queue-done	9257ade76d750f60fdea9227c490df302b259347	PR #239 merged at this commit
+docs/status-rank-schedule	9aaeebe0478779fcbc538717a3ee36713e561661	PR #248 merged at this commit
+docs/status-ranked-history	45a67ee2e7e8532c6aa6b5515d618688d016ac3a	PR #199 merged at this commit
+docs/status-record	f0506b01667cb6ebeb13c06a2389aa7c7aef9988	PR #192 merged at this commit
+docs/status-redesign-verified	babe9426c6b8b5001356fba8a68e986aa4db95f7	PR #210 merged at this commit
+docs/status-release-18nov	6fac34befe88f6087f1d368b7660fb10eaa423de	inside main
+docs/status-tick-found	e4c4142254811f29a6f69254ff99377234e65717	PR #249 merged at this commit
+docs/status-ux-pass	168c3f3015d2483aa70ab6773991bd68f51edf1e	PR #267 merged at this commit
+docs/team-ttfb-field-16nov	c72c20e5e31421b184bf01fd9204ac01b49f947b	inside main
+e2e/studio-window-settled	07b2760f6eb7d4f763a10df23019ccd38ab42fed	PR #237 merged at this commit
+egress-fix	dc2915fd085319944059885441163dd92766e9bd	PR #87 merged at this commit
+egress-player-data	8d14b953fbe2fb62eb44acedac2f7805add15044	PR #89 merged at this commit
+encounters-clarity	3bf0bedd9788851641cdfe5b9aca7e6fa81e04f1	PR #145 merged at this commit
+encounters-egress	b177bed27081c209a8151f63d2677aaa2999368f	PR #114 merged at this commit
+failure-alerts	c324c1aa5eb13dbb3c83d9db4ec7b098e7dc5cc3	PR #81 merged at this commit
+feature-polish	f694e583c9b799e480663cb325ef4f255d896807	PR #90 merged at this commit
+feature/matchup-intel	8e3493760df0deab67542f6f40df26275346e1f3	inside main
+field-metrics	98b5b2f91122998754637237119a0f5779e9467b	PR #116 merged at this commit
+fix/jobs-answer-redaction	dc3a4f3b4b31f033eb736fe24b311395ef3b4a47	PR #263 merged at this commit
+fix/mi-fit-recheck	57434bf1ccaa52600b5a537b9a5ab9c75c399ee0	inside main
+fix/phone-section-landing	e34cd4c589ed289056263e28e2ba25b7b6c40d8b	PR #262 merged at this commit
+fix/players-row-height	f512f23a4149dc069dc7c6ae37ffd5c77d09b8c7	inside main
+fix/r5-pc-facts	a78033e584703b7510191a61dcdd7550aefc9230	inside main
+fix/r6-od8c-hold	a0c586da1efe0dbb0a8a2936921ce8b9210510c0	inside main
+fix/rank-audit-confirmations	ab92ae147cd88f12c9ecb6e469e9e692f97768a1	PR #255 merged at this commit
+fix/role-icon-cors	d005f2347d74d7d7431129ef7641bc27e39068c9	inside main
+fix/schedule-monitoring	2fc0345fe42ada72fc3ae395fd5739aa8ec6c36d	PR #257 merged at this commit
+fix/thirty-day-ladder-window	f80e80e408aceb54bb1e1d8f7b6022c8a7f05bc7	PR #261 merged at this commit
+fix/verify-account-guards	993a2d56caca8c2fa3630a7cb3046eaf9664c0ad	inside main
+fix/vitals-skip-verification	c4379e995a01e7f32f47c9f69a9820f6247d00b2	PR #256 merged at this commit
+flex-refresh	c5f5949b0c4de8b1b5e0c9e5d3ad8f1fa7d419ea	PR #38 merged at this commit
+guest-a-foundation	5a4cb93ad58ab2045a5068287058e8a1940ff587	PR #58 merged at this commit
+infra-savings	b77d543d1ddace500faec80dc690dcbaf9bcdfac	PR #64 merged at this commit
+infra-usage	81254dc47e0b56769ed04b7b40252ee930b74d56	PR #63 merged at this commit
+intel/team-intelligence	b214b3dcb49137e29575098fa28c43c54e0acbdb	PR #193 merged at this commit
+lb/activate	fdf3d2b82728689070ea4350e99099774d68cf4c	PR #188 merged at this commit
+lb/recent-form	9a7fdbb87e99c1b7721e31e379b3573072d04aa4	PR #185 merged at this commit
+leaderboards-model	058616d23e453db4ab3fa38c9fd2543c79026686	PR #177 merged at this commit
+logo-still-phones	80440e4ee6f46e65767baeedd47d595013ee621c	PR #94 merged at this commit
+lt/leaderboards	6a793b88ccbbc9dbfacc849a5f4260891bcf2b12	inside main
+lt/lineup	760f9d21aad33baac79c7d5a4ea5d0b0f18a6c13	inside main
+lt/resources	79df2f1f3e5f99a88ddc9ab789ec673e31167048	inside main
+lt/roster-figures	b7735b83c83d916b2ff2dc9c882b8b6d625a7ea7	inside main
+maint/jobs-honest-messages	e81d92ad0e98bd4d9ceab069bdad6781d8a9acde	inside main
+match-enemy-ranks	e723dc48484a8fd90935d75b870c95724849fd92	PR #140 merged at this commit
+match-history-2	09b05dfaec33b3df0dbcf6e6d0863872ea7c721d	PR #153 merged at this commit
+match-history-accuracy	7e5d2f270f1b9d053eddf5ac928c35f9a70f50a6	PR #158 merged at this commit
+match-history-events	64aac819ad0f06e069d9a09fd57746f0b29717d5	PR #154 merged at this commit
+match-history-final-checks	0da9d8ef91ab8ac9165b6ff575dc22192ab4c617	PR #162 merged at this commit
+match-history-header	05079fe7336204d6855d9ea55118a0f9b453b00e	PR #56 merged at this commit
+match-history-meetings	4b3c630bde998b86cfed8fff00c3a5b2edacb353	PR #156 merged at this commit
+match-history-polish	87a05d14d5481238bf5643aacaa248837ad61456	PR #160 merged at this commit
+match-history-production-figure	f496a0e8e9400efe61c1ca421ac20580c7102c2d	PR #157 merged at this commit
+match-history-rank-readings	83e4ee23f3dcc2586276f1b2c76b80bce132e92f	PR #159 merged at this commit
+match-history-ranks	cf2d8fc5ed54b40e108f8f59171cf36ebd07e78d	PR #144 merged at this commit
+match-history-refine	3612d35ed132aecf9202317fbae603a49caf43b2	PR #155 merged at this commit
+match-opgg-links	93cd4651e2b934197d64ff75ccbdb569492c360f	PR #46 merged at this commit
+match-possible-groups	e7c8076823e46dff2e493cf52f7006637656d5d7	PR #47 merged at this commit
+matches-cleanup	f195b85a3cbd66df084dce1af64e1d380fa56e16	PR #62 merged at this commit
+matchups	38a206b0b478690953d99868de585e3968773732	PR #18 merged at this commit
+members-visible	777acddb01ca68b431837f5359174e45f7fcbb73	PR #33 merged at this commit
+meta-refine	b0bd8db611bc390fe9a65fff66097c13cf92861e	PR #41 merged at this commit
+mobile-foundations	f2c3977afd2e4236302fc2a14c8ebf37864940e2	PR #92 merged at this commit
+mobile-windows	5b6cbc79ccb8bcdead57209defabb8a9dcd180d4	PR #93 merged at this commit
+mobile/redesign	ddb8bcd4aff8710cd23cd6df6bb290f6c531c502	PR #203 merged at this commit
+modal-close-area	9c5c94fc5cbc4f128bb0a354a122a2ba84d6dad1	PR #143 merged at this commit
+modal-perf	2e2860feec847cc6594d4f25ca98f0549a86727a	PR #34 merged at this commit
+modernise	a3b92a9d964c9bb694230edda45ef69aa9486446	PR #110 merged at this commit
+multikills-coverage	53230be85f8ad433726cd97e9024c36eb8116a22	PR #95 merged at this commit
+opgg-seasons	0664362a2113553a7dfd77e91dae41d65e67b589	PR #68 merged at this commit
+opgg-short-tags	120dec6bc5232782ee77089318ff807cc76db0db	PR #150 merged at this commit
+opgg-tag-evidence	a1a3cae916010b04b77e2b8b45e9fb50e7ab8238	PR #148 merged at this commit
+ops/backup-age-own-alert	ab62e28bbde670e2836be6fde6d7f8cf6f66c94c	inside main
+ops/backup-passphrase-rotation	f07e4788b2680fddfcf89cda824faa5976011b81	PR #231 merged at this commit
+ops/backup-restore-required	06138027bc42bdc77bcbaa919aab257d298362c7	PR #259 merged at this commit
+ops/backup-retired-tables	f0de4ae72e4e5137d2145f3fe61c0512aa7cbb69	PR #179 merged at this commit
+ops/backups-private-cutover	0327af9b38ae99326f3840856ced622efcbbb807	PR #240 merged at this commit
+ops/batch-deploys-once	7ce8ae189688b948a5d08e50943965100cff5c3d	inside main
+ops/ci-shards	e870f9b6e413088258edd5ec787143fbfb2189ae	inside main
+ops/db-size-alert	867dd3d7714bcd603d5cafb6270c6f3d16144293	PR #184 merged at this commit
+ops/db-size-text	4b3f21fbd11fffdac41b315f7f0366bcdab1f3ad	PR #205 merged at this commit
+ops/key-recheck	49bbe4051d1900bde5da9796ecdbacc8784a287c	PR #208 merged at this commit
+ops/live-check	021a0a06dbaa485a78f4934eb5aedbf0114bc1bc	PR #180 merged at this commit
+ops/live-check-boundaries	f15a9dc5ec0240b59c8ce5f90a77d26e25863c10	PR #258 merged at this commit
+ops/live-check-phone	36ce0b5e38afcc368cd8adaca344363d31c11568	PR #252 merged at this commit
+ops/live-check-redact	b0dcc457c1e8e2a85ab9c7db0bed827ecf8ccad4	PR #246 merged at this commit
+ops/private-backups	6ac5d106ee54a80a684946e25063193c789d5c48	PR #236 merged at this commit
+ops/production-automation	0294d42454442090eef729d56be82f6c840c8190	PR #182 merged at this commit
+ops/public-exposure-audit	54782c95e696150b5b4005eca8c8562f86357431	PR #225 merged at this commit
+ops/public-repo-hardening	634cd44b0b89522e6115fa80620c09a7c7ec988a	PR #219 merged at this commit
+ops/rank-schedule	bf5af47df3c2a1c549cda539dfcf9c431783a956	PR #245 merged at this commit
+ops/rank-schedule-diagnostics	3c5de8cd136d519d08a9a9ce1d5a3097d68cc343	PR #247 merged at this commit
+ops/redact-match-ids	33dfa9364965077e7ea442139b6711bb1153adc3	PR #254 merged at this commit
+ops/retired-report	83783a5e950e1c58b618a8dae87827f715899659	PR #211 merged at this commit
+ops/riot-id-family-audit	ded73795ab34c6df6d39d9e44222dfff866fe926	PR #175 merged at this commit
+ops/verify-account	d70849754988174759d385e337ea91263643507c	PR #250 merged at this commit
+ops/webkit-timeout	6f79e3801f52070406c3ef7b138f842e33a07a58	inside main
+opt-auto-freshness	ff832457511adc6198355be0ee7f8dcfecdb1ff7	PR #146 merged at this commit
+opt-db-efficiency	3900a36ab038c81e442fa8c32c6f676b6d82905f	PR #147 merged at this commit
+overnight/engineering-report	1e0ac9e86531bad57f7dec67d0583a456e002200	PR #174 merged at this commit
+overview-multikills	8e2a28aeee99c25356b3d0c30ea42c0e57f26f09	PR #104 merged at this commit
+p12-draft-engine	b7671257ef5f9aa3d118156de58c5b4d60e313f6	PR #2 merged at this commit
+p12-role-indicators	9fcfa2731863862745ca186ad7d2aa4cc98ffaab	PR #3 merged at this commit
+p13-card-studio	8eb9fc2a4b47cde1c94f4289ca915b5c5ffaf6da	PR #4 merged at this commit
+p14-leaderboards	7ca0491d2acb5c21635fae6ad07e6d6288fc3930	PR #5 merged at this commit
+p15-team-refinement	87f525039118166f366889c8b0a875776fa6c8c1	PR #6 merged at this commit
+perf/pool-row-art	752f875ce627b4e37cea898a795fa71af4daf8a6	PR #227 merged at this commit
+perf/real-user-vitals	a7d487aaa58e10d45b3539ee934c5f2829f8f328	PR #186 merged at this commit
+perf/season-patch-memo	0949ba9b5e52e5218bafd54b821ad5eea3c0d529	PR #169 merged at this commit
+perf/start-page-function	3e575fdc214369e5005bf481bd2e77f263944f3a	PR #197 merged at this commit
+perf/team-first-load	2e25a5c63c30142f125995dd83905b6be56cf3e8	PR #191 merged at this commit
+perf/ttfb-parts	16534f323395bf1c2e98466719892e0e16ea7dcc	PR #226 merged at this commit
+perf/vercel-active-cpu	e2fd3e450b990cf51d8646c4334666eb9a563be8	PR #274 merged at this commit
+performance	e02db2b57cc5fc44a45f70ecca2fc1d13772ea03	PR #112 merged at this commit
+personalization/identity-everywhere	48559cb968c0eddcf9d43bb419156e992241f71d	PR #223 merged at this commit
+players-card-layout	946ee9ccbf34eccddf207165b58f30711b082bf8	PR #139 merged at this commit
+polish-leaderboards-sidebar	574b59a4dbb36e4f1fbcd1d484e33dbb22c1e5bd	PR #42 merged at this commit
+polish-match-compositions	f65f5999c9846c940eab4727fd5c19fa7d6316ae	PR #44 merged at this commit
+polish-team-profile	ca8e89546e6d6ec624e01cf146e6100253b7b828	PR #43 merged at this commit
+post-deploy-checks	8fd63fce7bdfb097d91ad13770b481e4d470addd	PR #113 merged at this commit
+premium-overview	7b2ac6787330756872baa89a86f859f125ffccfa	PR #165 merged at this commit
+privacy-notice	73127d4182cae20599b34634834350d92aa5b347	PR #85 merged at this commit
+privacy-overhaul	00ded6d546f0396487da75c4b293d47985877aac	PR #126 merged at this commit
+prod-verify	dea0f6039d91d9b702ef04e2d531824b3cc7603e	PR #78 merged at this commit
+product-a	2a5d9c31943341e434c97a030f2d43e4adbfda45	PR #19 merged at this commit
+product-b	9eca49e193ef6ab446c04395b18ced3666476fe5	PR #20 merged at this commit
+product-c	1d529465d0468f33bcf27282c31b997762b0bd27	PR #21 merged at this commit
+product-d	f5ae9b1b4c7713fafff98b1b56bb0cfd397b01ca	PR #22 merged at this commit
+profile-encounters	99d220c5a64e0d204d156eb1baa96c341b70f27e	PR #119 merged at this commit
+profile-refine-popover	3fb3709ac67b8ac41a0c843088dd4f46bdff6610	PR #61 merged at this commit
+public-home	f4765b1b059ca39d8eaa7a3b916746663b73006a	PR #100 merged at this commit
+public-page-restore	53037fa1e41ad758f3f1cf069edb489e630d0d3f	PR #102 merged at this commit
+public-riot-data	99d4ed640df2285d7495c3ccbc6fed202e0511de	PR #123 merged at this commit
+public-team	c2759529fda8cca9b31e743422fadb932ed9f722	PR #66 merged at this commit
+pwa	99f95efd733b53b2a94018739401bb9ebb62443a	PR #72 merged at this commit
+pwa-install	0e9b431eda0429d96298859fb3e83ef4352bbc0f	PR #96 merged at this commit
+pwa-windows-integration	e211d33b99fe62fff36d65bdcdccf7c9afbf251d	PR #171 merged at this commit
+rank-checks-pacing	07cd255630e3fd5fc2988e5bd9729b88761eca87	PR #161 merged at this commit
+ranked-development	985c65a7d141de1bb65fdac562147c013c86b18e	PR #151 merged at this commit
+ranked/compact-progress	36589fbb28d0d099a2957f8aacd46323fe8cc76c	PR #217 merged at this commit
+ranked/lp-reason-tip	0ea157adfcaef4b186a16216b4ee46cb7221eb5b	PR #206 merged at this commit
+ranked/lp-tracking	7806e3d3805fd4517bc877e9eed0888fb8e8f2bd	PR #198 merged at this commit
+ranked/progress-review-fixes	a770d23276a279d66866ce85d1963c1e8bce2b77	PR #228 merged at this commit
+ranked/rank-audit	e25fcaa10c82fb96524e4d76e22500300be3634c	PR #190 merged at this commit
+refresh-everywhere	381ea9bc6f2326c37879b1d93edc0b0a581dca67	PR #132 merged at this commit
+release-a-corrections	21a2b7a306d30ede4fb1cb518203b3c7d4c214a3	PR #51 merged at this commit
+release-b-visual	c4340d7aaf007f7bd1d1420cc89d3d6db1e2b7de	PR #52 merged at this commit
+release-c-patterns	d13142662d9a4d27ac94bf725fafe1d1a1fcab5e	PR #53 merged at this commit
+release-d-mobile	7aed81e39381e5de1656f71136a2c3c4bae94a39	PR #54 merged at this commit
+release/r10	ab27b40f332d5a0cb25f169d76f064bcb7b38fea	inside main
+release/r11	33d6a32385bbf7e74c29e34980862634a9bfa8e9	inside main
+release/r4	e4d2ea8cc0fb863f3e27bbeef136840a8b4fdb11	inside main
+release/r5	0fe1dd3080e21da57ebd18b09f17807e586b2e5c	inside main
+release/r6	bfc948672d2041ec88712fa90c0c634dfda71cb2	inside main
+release/r7	87462502d7235ae952ba9b2c3093e0c3b6b44674	inside main
+release/r8	fd65405ce3f7336d8ab6984b132bc2af8a67159c	inside main
+release/r9	29c9538eacefbef24f0eec24d2a9a23116ccf862	inside main
+reliability/data-integrity	09d0ed042d44c3d867a57a0a20cfab04e7155874	PR #202 merged at this commit
+reliability/fold-missing-presences	a9ef5e14c93bc9e8c8da6ea10347088552ad624c	PR #229 merged at this commit
+reliability/history-rescan	9d40bcc0cb5a0f65a2ae7d6e3317622a4f55d1e5	PR #242 merged at this commit
+reliability/hold-missing-presence-fold	3c89eb3e6688bdcbee4fd56da05c4d3a502ddb6e	PR #234 merged at this commit
+reliability/played-together-presences	b071a998321b0400dd87ca7b4bb8f9e648d0dc06	PR #220 merged at this commit
+reliability/ranked-shortfall-reasons	f0e1ca08b5f0f70515abf4eec8571a5e118a38d5	PR #224 merged at this commit
+reliability/sync-and-jobs	f128b92a7ba9973c438e0cb7712cc96cd238ea8c	PR #201 merged at this commit
+remove-clash-scout	1fa2f383ca5cac611476e531779c427d321fbc15	PR #137 merged at this commit
+remove-draft	fab03c50a408e26dc6f55b2e35bd0d0ccc16ad37	PR #59 merged at this commit
+remove-keep-improving	3329349d9bb067cd34c04971fb34fae709496b8f	PR #45 merged at this commit
+remove-meta-trends	f9a5518408d572b71c8f8c1c8a12a3f06b4e7151	PR #67 merged at this commit
+remove-opgg-history-button	3558294c651b66b059a23cd31fa234d1d1eefdcf	PR #135 merged at this commit
+remove-patterns-notes	11faec1b2e3e543fa3a98d039ad746b0ff7ef111	PR #55 merged at this commit
+remove-ranked-development-20261029	de6c6891c1f8e496a11510171a4d55c8bdd3beed	PR #152 merged at this commit
+resources	0fccd17944fe23586ee136f58e383b5f036c1efc	PR #109 merged at this commit
+resources-redesign	6265d29efdeea3fc97e21491f9697421947af550	PR #122 merged at this commit
+restore-ascend-owner	0f8c781fe1b0e3b1d5182ddf663e710bf4882d58	PR #120 merged at this commit
+retire-tables-draft	43ae114ca1a1da37402610d4eefc85a6e8213d21	PR #86 merged at this commit
+retired-tables-report	e04c1a1eb4e3081e44e199b84a063d2e2bb2a0ca	PR #91 merged at this commit
+riot-verification	51659382933e0474f11d3a9b50215e35148ed2f2	PR #124 merged at this commit
+rls-all-tables	23ec24c1884bd21f1d443a45cd1b5f9cdb55283a	PR #76 merged at this commit
+season-refresh	91e40097350822115f2f61970f05ae4fcac26320	PR #131 merged at this commit
+season-start	a8f920dfa7b32a107acadaaf69e7e6be34512c64	PR #74 merged at this commit
+security-headers	1a0e7ece955a6c3dda7fcf8d6790f435fb3144d1	PR #73 merged at this commit
+security/accounts-payload	7e03f575ff24b49fc76fc0eec3339965fd54b8c5	PR #194 merged at this commit
+security/hardening	887394b187e5007380c4d60d741431a5080c7231	PR #172 merged at this commit
+security/page-guards	d20389828ef133b1200f98df31dcc8e9d47d2da4	PR #170 merged at this commit
+security/riot-ids-checked	0e1d561e6c5d94b0c2391f33a5d6e588d44f9f7d	inside main
+security/verify-account-secret	312bb88165ccc02710cb585f25601d118b2715e6	inside main
+session-review	13a6fa527858df20e167d3f61a0a1f1b075e9f9a	PR #69 merged at this commit
+sidebar-logo-centre	64c64506a1976ae6069b9a5ccf93117d99eec56f	PR #142 merged at this commit
+signin-accounts	ee34e13a59900bddd53d36c910bb6da75757cce3	PR #118 merged at this commit
+signin-hardening	44cb24bce035d059a4154357ed23282c89f59741	PR #84 merged at this commit
+social-link-toggles	44941701b197df41ced5c11318a795f171bdb840	PR #166 merged at this commit
+supabase-explicit-grants	e88c653ba627059107347246c8638068ecd0ff72	PR #106 merged at this commit
+sync/panel-deadlines-watched-history	50dd64ee243888b448b45acaa1c1ee9fbf681921	PR #233 merged at this commit
+team-card-flip	fe429601e9e94397fcf70296f052f1290ef49297	PR #60 merged at this commit
+team-encounters	b6d58f31cc603a9864d1db18c3bb7586fc6b7e19	PR #49 merged at this commit
+team-header-align	19c55231ba6ffbef917d82652c3c154c079a5fab	PR #141 merged at this commit
+team-identity	02d7cb092f248e5dd40db9d2fe9e0f62a6eac227	PR #39 merged at this commit
+team-nav	95ec9faaeb6712a0ed09fef8bb66829758d7d3dc	PR #35 merged at this commit
+team-overview-centred	79cadc2444a8f2bc0f73450584cbe0759cf20b49	PR #48 merged at this commit
+team-overview-mobile	c8e99dc4a30ad6c601fd6f9f528392f2ba864874	PR #99 merged at this commit
+tests/account-screen-scroll-wait	27d8536c4f42d715331335efcf77c1c38589a1dc	inside main
+tests/no-2026-time-bombs	959c24a03be16e9a87bb41f70b6f0b5c71d5b9ec	inside main
+total-kills	0e30ee160880ad7743a3fd7892a7408b5615adea	PR #133 merged at this commit
+trends-nav	bdef1247e197ccf940e69ea26332f4940f1033f6	PR #37 merged at this commit
+ui-consistency	1fad57940062a0dc7457db75fbb008751b810aeb	PR #17 merged at this commit
+ui-polish	7eed103aaf07a4bf72b284b3afb76a5899523e8a	PR #127 merged at this commit
+ux-1	b920a16a601a6d590fd3a5da4765ad6b08200b82	PR #27 merged at this commit
+ux-2	69873965b8a7cae4b96eb90395f3eedcac5be535	PR #28 merged at this commit
+ux-3	b61caa50be631fa8d8666a1c540dbab2d726a9b3	PR #29 merged at this commit
+ux-4	a1a59bd95fab061517926e8aa49e74e435c4e18f	PR #30 merged at this commit
+ux-5	f9ee376bb1745501f6c03a6ead4f6e253a6cf103	PR #31 merged at this commit
+ux-consistency	6e940d3c3cdd0b78112abb086cc23784744a2de8	PR #167 merged at this commit
+ux-final-polish	352e385fac0f76e825ee3c8e14b2b7ee8ce9eb22	PR #15 merged at this commit
+ux-r1-r2-foundations	9ee12c6747dde378c1e73770bfc19c11f82df79c	PR #9 merged at this commit
+ux-r3-player-cards	49e64e054f4b5f183bcf9a54d7b750c47a2c6fff	PR #10 merged at this commit
+ux-r4-r5-matches-draft	46874a88d8924b31cb6aef2923926e501f758c77	PR #11 merged at this commit
+ux-r6-match-links	f37db4a3a81a130384c06ef608aa8a88fd95b17a	PR #12 merged at this commit
+ux-r7-r8-progress	76b1520ea8bd9687d9f50b6e3e721d01d7c8059a	PR #13 merged at this commit
+ux-r9-highlights	0f79c50ca7a315f947714c142eaefed58deebcde	PR #14 merged at this commit
+ux-readability	ccd085d755cc6f01d6a533c64e53c70bf5abdb90	PR #164 merged at this commit
+ux/account-panel	3b0da368a10ed337c028c78160080c2ac42effd1	PR #278 merged at this commit
+ux/account-screen	52c7b6ccdc25da2f5ca59685d7a81c742f834680	PR #280 merged at this commit
+ux/account-sheet	547931d1468846f1a295208804afd0b0627d1aee	PR #265 merged at this commit
+ux/account-sheet-early-taps	56e5abc7b2f2ec9049406e405f642a7b93c38e73	PR #270 merged at this commit
+ux/all-champions-rows	c19c8efaeafc6bb142ab0a58e3a4041e5195f446	PR #269 merged at this commit
+ux/all-champions-window	c24484666e0e9c0ce52daa870e00198fb6f85f87	inside main
+ux/consistency-pass	ae0288e4e3fa8ee93a0a465cb87f65f725b375ef	PR #187 merged at this commit
+ux/controls-in-reach	e7daf5e1a47353a617c8df8bd79f4489e2b72d80	inside main
+ux/encounters-navigation	62faa8922cdb31301449b6e8604804faeeb4ff00	PR #183 merged at this commit
+ux/frames-by-posture	969cb9747293ee1b2ea59ebf96df59b9c9543d80	inside main
+ux/large-text-final	da34ce1d8bb87ef20cd838ef37233ce78b0d321a	inside main
+ux/layout-consistency	7e9b6d82ba72dc7aca401c72e9f671c8e3aae7c4	PR #178 merged at this commit
+ux/leaderboards-dashboard	04a21a2776659e16e4071d2962822ea431f29d0f	inside main
+ux/leaderboards-recent-form	a1adb356de967dbaa0d56b0d2ead49bbec0afa42	inside main
+ux/leaderboards-records	8f1f55246670a9c086dc82a0354f9b029e11479b	inside main
+ux/leftovers-r9c	7e52be86aa1da528555f7120469695756e315df7	inside main
+ux/match-history-density	97d80c0ea6a0c09977c9ce0b8efc608a44dba50f	inside main
+ux/match-history-fixes	d9f26387a65adb2ee1eb2d7e66a7a9923fde5517	inside main
+ux/matchup-intel-dashboard	56d390ce1ac284ee89fe7e6f747311a53867800e	inside main
+ux/nav-refinements	0fdc9226ab0b81222e2b1950605e733a4cd7f92a	inside main
+ux/navigation-contract	cd0a1e468aa789a7724f27d7fde9dd0ab4718552	PR #266 merged at this commit
+ux/navigation-current-tab	da7007bb402a4e0b427301066b514cd0e04bb9e1	inside main
+ux/navigation-reach	132c9c5f91d0080f4c6d1e5ba3b37eea489ae933	PR #216 merged at this commit
+ux/players-roster	68c866b1e6b5bc4db0e8dc959369ed95e823c14a	inside main
+ux/popups-top-layer	cbd987caaee676cfdad40d307fbe390b99273306	inside main
+ux/profile-fixes	41ba18525d1dc5c6ab5e3a73299e9a971a82fe0b	inside main
+ux/r10a-filters-row	b670ade7314317e529a7946c24282af65464be32	inside main
+ux/r10b-windows-large-text	ff4e0942db8ee9cda520d7e58c50230f64bf692f	inside main
+ux/r10c-mi-admin-honesty	3ea31f24f99855e6ff83c1b33b47b053fe98cc43	inside main
+ux/r11a-mi-picker-spells	69f46b0d148e336996a82c4e4f67887ce16d3b58	inside main
+ux/r11b-mi-pipeline	33dc0e77fe1cd4f8713ed8647089fbf30261e621	inside main
+ux/r11c-cards-champions	e45449c5f36696ba53195ea94cefaafbb28133e3	inside main
+ux/r11d-tests-measures	b5dedfb7c69dd1cf0970e18b7fbedcd42d5dff18	inside main
+ux/r11e-admin-team	db7f1e485d8aee1179fdc84de208c794befc5e09	inside main
+ux/r11f-live-facts	324e5a94f91e8d6508d90e550f6962c27e3db586	inside main
+ux/r11g-mi-fit-fallbacks	7cc8cfd9a03a3ecf69dec6bb1498750ed9b0a3e2	inside main
+ux/r11h-design-pages	e7d4416c63324348963b429770527bfb96c1e655	inside main
+ux/r11i-design-signedout	8eea3f66c9dbd00285e1343ddfe106caa749d3ed	inside main
+ux/r11j-design-admin	efebc4616b70e138f345336b91a8e67d0d5dfb0e	inside main
+ux/resources-settings	94063eb79e6f89a3f55622223c572b6b453f058f	inside main
+ux/s1a-admin-safety	9100065a9de8347787ab3bfa5ba07cd52dabfc34	inside main
+ux/s1b-lane-opponent-capture	9ee2fa14593ddad486838a58b418a48fd607b536	inside main
+ux/s2a-navigation-parity	049165fbd46b9b273ca47e06d42564a706369f54	inside main
+ux/s2b-s3-phones	f03e382060982265d897735a8790dbb8b93835a3	inside main
+ux/s2c-desktop-frame	9074d3f20bc1b80aa0445e214a77863ec25fe3a6	inside main
+ux/s4-shared-kit	ff50829db123e87e41ef939003faf0cc27111c8d	inside main
+ux/s4a-fold	0acd704f876667c17a7fee22a1a3d5a12c68e0d4	inside main
+ux/s4a-kit-rest	e023f9f7a5aa1c2b5a0b905cfcec1f78b0a20178	inside main
+ux/s4a-s2a-rest	61f25c46d12e600b44104d7aa205eab865e9d7dc	inside main
+ux/s5-all-champions	1e04b9a09641089f770f8294a0866ce04a723f97	inside main
+ux/s6-post-game	a7618c4e691a77ad8401c720adbf8855a4a9e506	inside main
+ux/s6c-rest	fbdd444bcad233956ab5623038afba6fc1afb933	inside main
+ux/s7a-mi-roles	8e86ccaf32eaba110395bc8bad794b981f1b906b	inside main
+ux/s7b-mi-evidence	7b1879f7a90ed77009540d211e563b5afe53f12f	inside main
+ux/s8a-audit-pages	5da057c91eac39ee79894addacf0fa58f7e40e8e	inside main
+ux/s8a-pages	2077bc091b8f92dbf7fc9b3bf004c8389d20a96f	inside main
+ux/s8a-select	080c45dbca68c6ee243176ac278940b44fd5ad34	inside main
+ux/s8b-help-text	64ae0bea6acf36ff9f6a98accdd2f609504ccece	inside main
+ux/s9-admin	9fc660c7aea198c41cd06bc74b284f06af3d4e23	inside main
+ux/s9c-admin	57f783e1f52cb0d625b995bc972cdf00209d6f24	inside main
+ux/settings-visibility-text	bc4e8e3d8f0f37fbc559ec242dfacf6a87edee61	PR #268 merged at this commit
+ux/tabbar-large-text	f1e827338c15f0c49e3ea6db628c53b4d3cc4a6a	inside main
+ux/team-matches-container	d4e5e5c33474c345d690254137a890bed881771e	inside main
+ux/team-matches-rows	5758976de889be236c007dee5f4b2469b6fdacac	inside main
+ux/team-overview	35a79e64f2fa77c2a263e7ff695a4934be4b111e	inside main
+ux/team-overview-restore	e41dd8c5c3b3b23df34c4aae560c3aa1d2cba363	inside main
+ux/wide-screens	5a02e4ba40cfe29762396e267e04d3ddc71e581e	inside main
+vr-1	b0ec817f5c880e4fc660b80088367f87bf2b6890	PR #23 merged at this commit
+vr-2	9b71a2afbbd308a1c8525b22fee7f5ff2f033b64	PR #24 merged at this commit
+vr-3	037cb35c136f57faac4201b6cd2e54b59b11bca1	PR #25 merged at this commit
+vr-4	7ef1a97fe7cb554d2e4dca5a0049240884d374ea	PR #26 merged at this commit
+white-label	f221871bc997bb9eeb02b90a57572ee60dff4cd8	PR #75 merged at this commit
+workflow-guardrails	932dc19fd6aa3d78da9d77ffa003893ef72c953a	PR #8 merged at this commit

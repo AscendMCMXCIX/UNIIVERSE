@@ -280,10 +280,10 @@ test("a teammate's profile: its sections switch, and a champion's preview sheet 
   await page.goto("/players");
   const href = (await page.locator("main a[data-testid='player-card'][data-player-name='Demo Top']").getAttribute("href"))!;
   await page.goto(`${href}/champions`);
-  // On a phone the profile's sections ride in the top bar, with short names (docs/MOBILE.md).
+  // On a phone the profile's sections ride in the top bar, with short names where a section has one (docs/MOBILE.md).
   const tabs = page.getByTestId("profile-chrome-tabs");
-  await expect(tabs.getByRole("link", { name: "Champions" })).toHaveAttribute("aria-current", "page");
-  await fitsWidth(page, "All Champions");
+  await expect(tabs.getByRole("link", { name: "Champion Stats" })).toHaveAttribute("aria-current", "page");
+  await fitsWidth(page, "Champion Stats");
   const open = page.getByTestId("open-champion").first();
   await expect(async () => {
     if (!(await page.locator("dialog[open]").count())) await open.tap();

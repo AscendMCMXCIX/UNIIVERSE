@@ -44,3 +44,38 @@ export async function makeSeason2026Current(db: Db): Promise<void> {
   await db.update(patches).set({ isCurrent: false });
   await db.insert(patches).values({ id: "16.20", ddragonVersion: "16.20.1", isCurrent: true, sortKey: patchSortKey("16.20") }).onConflictDoUpdate({ target: patches.id, set: { isCurrent: true } });
 }
+
+/** The statements a call runs (raw SQL as text; a select by the tables it reads), its transactions' included. */
+export function recording(db: Db) {
+  const statements: string[] = [];
+  const dialect = (db as unknown as { dialect: { sqlToQuery(q: unknown): { sql: string } } }).dialect;
+  const wrap = <T extends object>(target: T): T =>
+    new Proxy(target, {
+      get(t, key, receiver) {
+        const value = Reflect.get(t, key, receiver);
+        if (key === "execute")
+          return (query: unknown) => {
+            statements.push(dialect.sqlToQuery(query).sql);
+            return (value as (q: unknown) => unknown).call(t, query);
+          };
+        if (key === "transaction") return (run: (tx: object) => unknown, ...rest: unknown[]) => (value as (r: (tx: object) => unknown, ...a: unknown[]) => unknown).call(t, (tx: object) => run(wrap(tx)), ...rest);
+        if (key === "select")
+          return (...args: unknown[]) => {
+            const builder = (value as (...a: unknown[]) => { toSQL?: () => { sql: string }; from: (...r: unknown[]) => unknown }).apply(t, args);
+            const from = builder.from.bind(builder);
+            builder.from = (...rest: unknown[]) => {
+              const query = from(...rest) as { toSQL?: () => { sql: string } };
+              try {
+                statements.push(query.toSQL?.().sql ?? "");
+              } catch {
+                // A builder still being put together: its table is enough.
+              }
+              return query;
+            };
+            return builder;
+          };
+        return typeof value === "function" ? value.bind(t) : value;
+      },
+    });
+  return { db: wrap(db), statements };
+}

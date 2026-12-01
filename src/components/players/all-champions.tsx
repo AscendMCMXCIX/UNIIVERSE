@@ -680,6 +680,8 @@ export function AllChampions({ data, basePath, championsById, playerId, isOwn, i
   // Kills come from each game's full record: a champion with games still without it is marked the same way.
   const killsIncomplete = rows.some((c) => c.performance.detailedGames < c.selected.games);
   const f = data.filter;
+  // The chosen season holds no game of any account (a new season's first days): the empty list says so and names the seasons with games.
+  const seasonEmpty = data.modes.counts.all === 0 && !f.accountId;
   // Every game in the filters, the whole the bar under each champion's games is a share of.
   const total = data.summary.record.games;
 
@@ -1179,8 +1181,8 @@ export function AllChampions({ data, basePath, championsById, playerId, isOwn, i
       {/* The profile's one heading layout (as Season performance and Match History). */}
       <SectionHeader
         id="all-champions"
-        title="All champions"
-        // On a phone (upright, or held sideways) the current tab says "Champions": the title is left to screen readers.
+        title="Champion Stats"
+        // On a phone (upright, or held sideways) the current tab says "Champion Stats": the title is left to screen readers.
         titleOnPhones="tab"
         description={
           <p className="text-sm text-fg-muted" data-testid="all-champions-scope">
@@ -1198,7 +1200,7 @@ export function AllChampions({ data, basePath, championsById, playerId, isOwn, i
         refresh={status && !(phone && toolsInRow) ? <RefreshButton status={status} refresh={refresh} className={toolsInRow ? "max-sm:hidden" : undefined} /> : null}
         controls={<OverviewFilters basePath={basePath} filter={f} seasons={data.seasons} currentSeason={data.currentSeason} champions={[]} accounts={data.accountOptions} showChampions={false} modeCounts={data.modes.counts} testId="all-champions-filters" toggleOnPhones={toggleOnPhones} keep={keep} />}
       />
-      <PageToolbar anchor={searchRef} label="All Champions controls" land="[data-testid=top-champion]">
+      <PageToolbar anchor={searchRef} label="Champion Stats controls" land="[data-testid=top-champion]">
         <SearchInput value={query} onChange={setQuery} placeholder="Find a champion…" label="Find a champion or a role" className={COMPACT_SEARCH} testId="toolbar-all-champions-search" />
         <FiltersControl />
       </PageToolbar>
@@ -1279,8 +1281,9 @@ export function AllChampions({ data, basePath, championsById, playerId, isOwn, i
         ) : null}
         {rows.length === 0 ? (
           <p className="px-4 py-8 text-center text-sm text-fg-muted" data-testid="all-champions-empty">
-            {q ? `No champion matches “${query}”.` : data.hasHistory ? "No games match these filters." : "No stored games yet: they appear after the first account sync."}
-            {q ? null : <ModeElsewhere basePath={basePath} filter={f} elsewhere={data.modes.elsewhere} />}
+            {/* A season with no game at all (a new season's first days) says so, not "these filters", and names the seasons with games. */}
+            {q ? `No champion matches “${query}”.` : !data.hasHistory ? "No stored games yet: they appear after the first account sync." : seasonEmpty ? `No games stored for ${seasonLabel(f.season)}.` : "No games match these filters."}
+            {q ? null : <ModeElsewhere basePath={basePath} filter={f} elsewhere={data.modes.elsewhere} seasonEmpty={seasonEmpty} />}
           </p>
         ) : (
           <>

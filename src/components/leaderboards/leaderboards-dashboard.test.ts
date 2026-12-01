@@ -33,7 +33,7 @@ const player = (id: string): BoardPlayer => ({ id, name: NAMES[id]!, profileHref
 const role: MultikillRole = { kind: "role", roles: ["MID"], label: "Most played: Mid, 90% of 41 games", rows: [{ role: "MID", label: "Mid", share: "90%", games: "37 games", text: "Mid — 90% (37 games)" }, { role: "TOP", label: "Top", share: "10%", games: "4 games", text: "Top — 10% (4 games)" }] };
 const breakdown: MultikillBreakdown = {
   made: { text: "12 multikills in 41 games", kinds: ["9 doubles", "2 triples", "1 quadra"] },
-  average: { lines: [{ role: "MID", games: "37 Mid games", rate: "0.646", average: "23.9" }, { role: "TOP", games: "4 Top games", rate: "0.448", average: "1.8" }], total: "25.7" },
+  average: { basis: "champion", lines: [{ role: "MID", games: "37 Mid games", count: 37, rate: "0.646", average: "23.9" }, { role: "TOP", games: "4 Top games", count: 4, rate: "0.448", average: "1.8" }], total: "25.7" },
   calculation: { made: "12", average: "25.7", cushion: "20", score: "70" },
   luck: "±11",
   coverage: null,
@@ -52,10 +52,12 @@ function view(o: Partial<LeaderboardsView> = {}): LeaderboardsView {
       games: 41,
       records: [{ id: "kills", label: "Most kills in a game", short: "Most kills", definition: "", qualifier: null, holder: { playerId: "ash", value: "18", unit: "kills", championId: "Zed", role: "MID", kda: "18/2/7", when: "2 Sep 2026", href: "/leaderboards?match=OC1_001", game: { matchId: "OC1_001", historyHref: "/players/ash/matches?match=OC1_001" } }, yours: null }],
       multikills: {
-        rows: [{ playerId: "ash", place: 1, tied: false, status: "ranked", score: "70", counts: { double: 9, triple: 2, quadra: 1, penta: 0 }, riot: { double: 12, triple: 3, quadra: 1, penta: 0 }, gamesText: "41", gamesSpoken: "41 games with multikill counts", counted: 41, games: 41, made: 12, madeText: "12", average: "25.7", averageParts: "MID:37×0.646,TOP:4×0.448", words: ["41 games", "12 multikills", "role avg 25.7"], role, breakdown, you: false }],
-        basis: "Ranked by multikills against the average for the roles played.",
-        explain: ["Score = 100 × (multikills + 20) ÷ (role average + 20).", "Each multikill counts once, at its largest."],
-        legend: ["100 = role average", "Scores within about 10 can swap on luck"],
+        rows: [{ playerId: "ash", place: 1, tied: false, status: "ranked", score: "70", counts: { double: 9, triple: 2, quadra: 1, penta: 0 }, riot: { double: 12, triple: 3, quadra: 1, penta: 0 }, gamesText: "41", gamesSpoken: "41 games with multikill counts", counted: 41, games: 41, made: 12, madeText: "12", average: "25.7", averageParts: "MID:37:23902,TOP:4:1792", averageSpoken: "for the same champions and roles", words: ["41 games", "12 multikills", "avg 25.7"], role, breakdown, you: false }],
+        basis: "Ranked against the average for the same champions and roles.",
+        averageBasis: "champion",
+        averageTip: "The average for the same champions and roles, over as many games",
+        explain: ["Score = 100 × (multikills + 20) ÷ (average + 20).", "Each multikill counts once, at its largest."],
+        legend: ["100 = the average", "Scores within about 10 can swap on luck"],
         cushion: 20,
         rule: "nested",
         ruleShown: true,

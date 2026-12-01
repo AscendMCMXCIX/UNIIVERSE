@@ -13,9 +13,9 @@ import { dataStatus } from "@/domain/data-status";
 import { AllChampions } from "@/components/players/all-champions";
 import { championMap, IdentitySync, refreshFor, type ProfileSearch } from "./profile-sections";
 
-/* The player profile's All Champions tab (components/players/profile-sections.tsx has the frame shared by every tab). */
+/* The player profile's Champion Stats tab ("All Champions" until 1 Dec 2026; components/players/profile-sections.tsx has the frame shared by every tab). */
 
-/** All Champions: every champion played in the filtered games, pools or not, to search and sort. */
+/** Champion Stats: every champion played in the filtered games, pools or not, to search and sort. */
 export async function ProfileChampionsTab(props: { db: Db; header: ProfileHeaderData; session: Session | null; basePath: string; search: ProfileSearch }) {
   return (
     <>

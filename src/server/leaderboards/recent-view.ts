@@ -5,6 +5,7 @@ import { buildMultikillBoard, buildRecords, CHAMPION_GAME_MILESTONES, KDA_RECORD
 import type { GameRole } from "@/domain/season-stats";
 import { ROLE_LABELS } from "@/domain/roles";
 import { MULTIKILL_CUSHION, MULTIKILL_KEYS, MULTIKILL_RANKED_GAMES, RATE_ROLES, ROLE_RATE, ROLE_RATE_SOURCE, mostPlayedRole, shownScore, type CountingReading, type CountingRule, type MultikillKey, type RankedScore, type RoleGames } from "@/domain/multikill-score";
+import type { ChampionRateTable } from "@/domain/multikill-champion-rates";
 import { formatCompactCount, formatCount, formatDate, formatDayMonth, formatNumber, percent } from "@/lib/format";
 import type { LeaderboardData, LeaderboardPlayer } from "./service";
 
@@ -26,8 +27,9 @@ import type { LeaderboardData, LeaderboardPlayer } from "./service";
   listed there (no "not enough games" groups, no provisional rows, no empty rows): Recent form lists
   full windows of 20 games, the multikills 20 or more games with counts. The records and milestones
   are the active players' own (a record held by an inactive player moves while they are away and
-  comes back with them). The multikill score holds each player to fixed role averages (ROLE_RATE,
-  1 Dec 2026), so who is shown changes nobody else's score.
+  comes back with them). The multikill score holds each player's games to the average for the same
+  champions and roles (1 Dec 2026), read from rates stored once a day for the whole season's pool
+  (multikill-rates-store.ts), so who is shown changes nobody else's score.
 */
 
 export interface BoardPlayer {
@@ -139,8 +141,16 @@ export interface MilestonesView {
 /** The multikill board (domain/multikill-score): the score's ranking of the active players with 20 or more games with counts. */
 export interface MultikillsView {
   rows: MultikillRow[];
-  /** What the score is, under the heading: "Ranked by multikills against the average for the roles played." */
+  /** What the score is, under the heading: "Ranked against the average for the same champions and roles." */
   basis: string;
+  /**
+   * What each game is held to: "champion" (the same champion in the same role, from the stored
+   * champion rates) or "role" (its role's ROLE_RATE alone, when the champion rates could not be read:
+   * the basis line, the ⓘ and the breakdown say so).
+   */
+  averageBasis: "champion" | "role";
+  /** The Avg column's heading tip: "The average for the same champions and roles, over as many games". */
+  averageTip: string;
   /** The board's one ⓘ, a paragraph each: the score's sentence, then what counts and the role averages with their source. */
   explain: string[];
   /** The foot's two parts: "100 = role average", "Scores within about 10 can swap on luck". */
@@ -188,11 +198,17 @@ export interface MultikillRow {
   /** M: the multikills made, each once ("49"). */
   made: number;
   madeText: string;
-  /** A: the role average for these games, one decimal ("40.6"). */
+  /** A: the average for these games (the same champions and roles), one decimal ("42.3"). */
   average: string;
-  /** The role average's parts, for the Production check: "games×rate" per position, the games with none as ALL. */
+  /**
+   * The average's parts, for the Production check, per position (the games with none as ALL): the
+   * champion rates' "ROLE:games:thousandths" (each position's games and their rates added up, in
+   * thousandths), or, on role rates alone, "ROLE:games×rate".
+   */
   averageParts: string;
-  /** A phone's line under the name: "280 games · 49 multikills · role avg 40.6 · 1 penta" (the penta only when there is one). */
+  /** What A is, read out after the average: "for the same champions and roles" (or "role average" words). */
+  averageSpoken: string;
+  /** A phone's line under the name: "280 games · 49 multikills · avg 42.3 · 1 penta" (the penta only when there is one). */
   words: string[];
   role: MultikillRole;
   /** The Score button's breakdown: every number from the score itself, formatted here. */
@@ -200,14 +216,16 @@ export interface MultikillRow {
   you: boolean;
 }
 
-/** One position's games in the role average: "280 Support games × 0.145 = 40.6". */
+/** One position's games in the average: "280 Support games on these champions: 42.3, 0.151 a game" (role rates: "280 Support games × 0.145 = 40.6"). */
 export interface AverageLine {
   role: GameRole | null;
   /** "280 Support games", "5 games with no position". */
   games: string;
-  /** "0.145": the role's multikills per game, three decimals. */
+  /** The games as a number (the Production check reads it). */
+  count: number;
+  /** "0.151": multikills per game in these games, three decimals (the role's own rate on role rates alone). */
   rate: string;
-  /** games × rate, with as many decimals (one, rarely two or three) as it takes for the lines to add up to the total shown. */
+  /** The games' rates added up, with as many decimals (one, rarely two or three) as it takes for the lines to add up to the total shown. */
   average: string;
 }
 
@@ -215,8 +233,12 @@ export interface AverageLine {
 export interface MultikillBreakdown {
   /** 1. "49 multikills in 280 games": the made, the counted games and each kind made ("44 doubles", none of a kind left out). */
   made: { text: string; kinds: string[] };
-  /** 2. The role average: one line per position played, and its total (the number the score uses). */
-  average: { lines: AverageLine[]; total: string };
+  /**
+   * 2. The average for the same champions and roles (or the role average): one line per position played, and its total (the number
+   * the score uses). `source`, only on a board of a season other than the role averages' own (ROLE_RATE_SOURCE.season): whose games
+   * the rates were measured on ("Role averages from our Season 2026 games."), the role averages carried over into a new season.
+   */
+  average: { basis: "champion" | "role"; lines: AverageLine[]; total: string; source?: string };
   /** 3. The calculation's terms, exactly as shown: 100 × (made + cushion) ÷ (average + cushion) = score. */
   calculation: { made: string; average: string; cushion: string; score: string };
   /** 4. "±11": how far the score moves by luck at these games. */
@@ -244,6 +266,12 @@ export interface RecentViewOptions {
   basePath?: string;
   /** How Riot's multikill counters count (server/accounts/multikill-counting, shared with the profiles); without it the members' own games are read for it. */
   multikillCounting?: CountingReading | null;
+  /**
+   * The records' season's champion rates (multikill-rates-store.ts, loadMultikillRates): each game
+   * held to its champion in its role. Without them (none given, or they could not be read) each game
+   * is held to its role's rate alone, and the board says so.
+   */
+  multikillRates?: ChampionRateTable | null;
   /** Links to profiles and games (members only). */
   profiles?: boolean;
   now?: Date;
@@ -334,6 +362,7 @@ const kdaText = (m: RecordMark) => (m.game && m.game.kills !== null && m.game.de
 /** What every part of the page shares: the members as the boards show them, each one's games, the viewer. */
 interface BoardContext {
   multikillCounting: CountingReading | null;
+  multikillRates: ChampionRateTable | null;
   names: Map<string, string>;
   /** Every member: without the shared counting reading, their games say how Riot counts, whoever is shown. */
   allIds: string[];
@@ -382,7 +411,7 @@ function boardContext(data: LeaderboardData, viewerPlayerId: string | null, opti
   const ids = activePlayerIds(data, now, byPlayer);
   const active = data.players.filter((p) => ids.includes(p.id));
   const players = Object.fromEntries(active.map((p) => [p.id, { id: p.id, name: p.name, profileHref: profiles ? `/players/${p.id}` : null, avatarUrl: p.avatarUrl, look: p.look }]));
-  return { multikillCounting: options.multikillCounting ?? null, names, allIds, ids, byPlayer, players, viewer: viewerPlayerId && ids.includes(viewerPlayerId) ? viewerPlayerId : null, basePath, profiles, now };
+  return { multikillCounting: options.multikillCounting ?? null, multikillRates: options.multikillRates ?? null, names, allIds, ids, byPlayer, players, viewer: viewerPlayerId && ids.includes(viewerPlayerId) ? viewerPlayerId : null, basePath, profiles, now };
 }
 
 /**
@@ -494,7 +523,8 @@ const rateText = (rate: number) => formatNumber(rate, 3);
 const averageText = (average: number) => formatNumber(average, 1);
 
 /**
- * The role average's lines, "280 Support games × 0.145 = 40.6": each position's games × its rate,
+ * The average's lines, one per position: "280 Support games on these champions: 42.3, 0.151 a game"
+ * (role rates alone: "280 Support games × 0.145 = 40.6"): each position's games' rates added up,
  * written with one decimal, or as many (two, then three: exact) as it takes for the lines, added up
  * and rounded to one decimal, to give the total shown, so a reader's own sum lands on it.
  */
@@ -511,6 +541,7 @@ export function averageLines(roles: readonly RoleGames[], total: number): Averag
   return roles.map((r, i) => ({
     role: r.role,
     games: r.role ? `${formatCount(r.games)} ${ROLE_LABELS[r.role]} ${r.games === 1 ? "game" : "games"}` : `${gamesWord(r.games)} with no position`,
+    count: r.games,
     rate: rateText(r.rate),
     average: formatNumber(at(thousandths[i]!, digits) / 10 ** digits, digits),
   }));
@@ -531,18 +562,48 @@ function roleView(r: RankedScore): MultikillRole {
 
 /** The role averages as the ⓘ lists them: "Top 0.448, Jungle 0.673, Mid 0.646, Bottom 0.960, Support 0.145". */
 const RATES_TEXT = RATE_ROLES.map((role) => `${ROLE_LABELS[role]} ${rateText(ROLE_RATE[role])}`).join(", ");
+/** Whose games the role averages were measured on: "our Season 2026 games" (ROLE_RATE_SOURCE's season). */
+const ROLE_RATES_GAMES = `our ${seasonLabel(ROLE_RATE_SOURCE.season)} games`;
+
+/** The board's words for what each game is held to: the same champions in the same roles, or (champion rates unread) the roles alone. */
+const MULTIKILL_WORDS = {
+  champion: {
+    basis: "Ranked against the average for the same champions and roles.",
+    legend: "100 = the average",
+    tip: "The average for the same champions and roles, over as many games",
+    spoken: "for the same champions and roles",
+    short: "avg",
+  },
+  role: {
+    basis: "Ranked against the role averages: the champion averages couldn't be read just now.",
+    legend: "100 = role average",
+    tip: "The average for the roles played, over as many games (the champion averages couldn't be read just now)",
+    spoken: "for the roles played",
+    short: "role avg",
+  },
+} as const;
 
 /**
  * The multikill board as the page shows it (docs/TEAM_LEADERBOARDS.md, "The multikill score"): the
  * active players with a place (20 or more games with counts), ranked among themselves, each with
- * their kinds (each multikill once, at its largest), their multikills against their role average,
- * their most-played role and the Score breakdown, all from scoreMember's own parts (the page works
- * nothing out again).
+ * their kinds (each multikill once, at its largest), their multikills against the average for the
+ * same champions and roles (the stored champion rates; without them, the role averages, and the
+ * board says so), their most-played role and the Score breakdown, all from scoreMember's own parts
+ * (the page works nothing out again).
  */
 function multikillsView(data: LeaderboardData, season: number, ctx: BoardContext): MultikillsView {
   const { names, allIds, ids, viewer } = ctx;
+  // The champion rates are the season's own; a table of another season (never handed in by the pages) is not used.
+  const seasonTable = ctx.multikillRates && ctx.multikillRates.season === season ? ctx.multikillRates : null;
   // Only the active players are scored, ranked and shown; without the shared reading every member's games say how Riot counts.
-  const board = buildMultikillBoard({ games: data.games, playerIds: allIds, visible: ids, season, counting: ctx.multikillCounting, nameOf: (id) => names.get(id) ?? "" });
+  const boardWith = (rates: ChampionRateTable | null) => buildMultikillBoard({ games: data.games, playerIds: allIds, visible: ids, season, counting: ctx.multikillCounting, rates: rates?.rate ?? null, nameOf: (id) => names.get(id) ?? "" });
+  let board = boardWith(seasonTable);
+  // …and counted under the board's own rule: rates counted under the other would score the members'
+  // multikills against a pool counted differently, so the board holds each game to its role's rate instead.
+  const table = seasonTable && seasonTable.rule === board.reading.rule ? seasonTable : null;
+  if (seasonTable && !table) board = boardWith(null);
+  const basis = table ? "champion" : "role";
+  const words = MULTIKILL_WORDS[basis];
   const { reading } = board;
   const ruleText = !reading.shown
     ? "Each multikill counts once, at its largest. Riot's counters are read as nested, the reading that can never count one twice."
@@ -550,6 +611,15 @@ function multikillsView(data: LeaderboardData, season: number, ctx: BoardContext
       ? "Each multikill counts once, at its largest: a pentakill is not also counted as a double, triple and quadra."
       : "Each multikill counts once, at its largest, as Riot's own counters already count them.";
   const ranked = board.rows.filter((r) => r.status === "ranked" && r.score !== null && r.place !== null);
+  /*
+    The role averages carried over (docs/TEAM_LEADERBOARDS.md, "At a new season"): ROLE_RATE was measured on one season's games
+    (ROLE_RATE_SOURCE.season, 16), and a board of any other season says so, in the ⓘ and in each breakdown, so a 2027 board never
+    passes Season 2026's averages off as its own. The champion rates are always the board's own season's (a table of another
+    season is not used, above); in a new season's first days their pool is empty, so each game is held to its role's average
+    exactly, and each champion moves towards its own rate as the season's games arrive (the pull of K pool games).
+  */
+  const carried = season !== ROLE_RATE_SOURCE.season;
+  const source = !carried ? undefined : table ? `Champion rates from our games this season (${formatCount(table.poolGames)} games), pulled towards the role averages of ${ROLE_RATES_GAMES}.` : `Role averages from ${ROLE_RATES_GAMES}.`;
   const rows: MultikillRow[] = ranked.map((r) => {
     const shown = shownScore(r.score!);
     const partial = r.counted !== r.games;
@@ -559,7 +629,7 @@ function multikillsView(data: LeaderboardData, season: number, ctx: BoardContext
     const kinds = MULTIKILL_KEYS.filter((k) => r.events[k] > 0).map((k) => kindWords(k, r.events[k]));
     const breakdown: MultikillBreakdown = {
       made: { text: `${made} ${r.made === 1 ? "multikill" : "multikills"} in ${gamesWord(r.counted)}`, kinds },
-      average: { lines: averageLines(r.roles, r.average), total: average },
+      average: { basis, lines: averageLines(r.roles, r.average), total: average, ...(source ? { source } : {}) },
       calculation: { made, average, cushion: formatCount(MULTIKILL_CUSHION), score: formatCount(shown) },
       luck: `±${formatCount(r.luck ?? 0)}`,
       coverage: partial ? `${formatCount(r.games - r.counted)} of ${formatCount(r.games)} season games have no multikill counts and are left out, never counted as zero.` : null,
@@ -579,21 +649,25 @@ function multikillsView(data: LeaderboardData, season: number, ctx: BoardContext
       made: r.made,
       madeText: made,
       average,
-      averageParts: r.roles.map((x) => `${x.role ?? "ALL"}:${x.games}×${x.rate}`).join(","),
-      words: [gamesWord(r.counted), `${made} ${r.made === 1 ? "multikill" : "multikills"}`, `role avg ${average}`, ...(r.events.penta > 0 ? [kindWords("penta", r.events.penta)] : [])],
+      averageParts: r.roles.map((x) => (table ? `${x.role ?? "ALL"}:${x.games}:${Math.round(x.average * 1000)}` : `${x.role ?? "ALL"}:${x.games}×${x.rate}`)).join(","),
+      averageSpoken: words.spoken,
+      words: [gamesWord(r.counted), `${made} ${r.made === 1 ? "multikill" : "multikills"}`, `${words.short} ${average}`, ...(r.events.penta > 0 ? [kindWords("penta", r.events.penta)] : [])],
       role,
       breakdown,
       you: r.playerId === viewer,
     };
   });
+  const scoreLine = `Score = 100 × (multikills + ${MULTIKILL_CUSHION}) ÷ (average + ${MULTIKILL_CUSHION}), so 100 means as many multikills as an average player on the same ${table ? "champions and roles" : "roles"} over as many games, and the +${MULTIKILL_CUSHION} on both sides keeps a short lucky run from topping the board.`;
+  const averageLine = table
+    ? `Each multikill counts once, at its largest. Each game's average is its champion's multikills per game in that role among the other players in our games this season (${formatCount(table.poolGames)} games), pulled towards the role's average${carried ? ` in ${ROLE_RATES_GAMES}` : ""} (${RATES_TEXT}) by ${formatCount(table.pull)} games, so a champion seen in few games counts close to its role. Champions and roles are adjusted for; queues aren't.`
+    : `Each multikill counts once, at its largest. Average per game: ${RATES_TEXT} (other players in ${carried ? ROLE_RATES_GAMES : "our games"}, ${formatCount(ROLE_RATE_SOURCE.playerGames)} games in all, ${ROLE_RATE_SOURCE.measured}). The champion averages couldn't be read just now, so champions aren't adjusted for this time; queues aren't either.`;
   return {
     rows,
-    basis: "Ranked by multikills against the average for the roles played.",
-    explain: [
-      `Score = 100 × (multikills + ${MULTIKILL_CUSHION}) ÷ (role average + ${MULTIKILL_CUSHION}), so 100 means as many multikills as an average player on the same roles over as many games, and the +${MULTIKILL_CUSHION} on both sides keeps a short lucky run from topping the board.`,
-      `Each multikill counts once, at its largest. Average per game: ${RATES_TEXT} (other players in our games, ${formatCount(ROLE_RATE_SOURCE.playerGames)} games in all, ${ROLE_RATE_SOURCE.measured}). Champions and queues aren't adjusted for.`,
-    ],
-    legend: ["100 = role average", "Scores within about 10 can swap on luck"],
+    basis: words.basis,
+    averageBasis: basis,
+    averageTip: words.tip,
+    explain: [scoreLine, averageLine],
+    legend: [words.legend, "Scores within about 10 can swap on luck"],
     cushion: MULTIKILL_CUSHION,
     rule: reading.rule,
     ruleShown: reading.shown,

@@ -1649,6 +1649,29 @@ is not a workspace and is unchanged. Pattern (c).
   28 Nov 2026 review's fixes: the footer counted twice, and the shorter board counting the taller's
   height), sidebar open; a resize gives the pages a fresh load gives (1366 × 700, 720, 740 and 768,
   1440 and 1648 × 900, 1920 × 1080 measured). With a full roster the rankings page at every size.
+- **A new season's first days** (1 Dec 2026). When Riot's first patch of a year lands (17.1 in January
+  2027) the records' season has no game, the season before offered beside it, while Recent form (the
+  last 60 days) and the milestones keep theirs. Found on the new-season demo (`UNIIVERSE_DEMO_NEW_SEASON=1`,
+  docs/RANKED_PROGRESS.md, "Season views") and fixed the same day: the seven empty record cells said "No
+  game sets this record yet this season." on two lines of their own (three-line cells, the panel 64px
+  taller), which put Recent form in pages at 1366 × 768 with 56px under its last row (the spare-room
+  check's bound is 24px); the empty multikill board left a band under its legend; and the empty records
+  named no season (the header's season is a choice there, `records-season`, not the `records-season-label`
+  of a single season). Now a two-line cell draws "No game yet" on the holder's line (the sentence read
+  out), so the cells stay 44px and Recent form shows its seven rows unpaged from 1366 × 768; the records'
+  title says "No games in Season 2027 yet"; the empty multikill line takes the board's room, its words
+  centred, the legend at the board's foot, and names the season ("No active player has 20 games with
+  multikill counts in Season 2027 yet."). At the floor the rankings page as on the default demo.
+  `e2e/leaderboards-new-season.spec.ts` (desktop, in the suite: it starts its own demo server with the
+  flag on the suite's port plus 23, as `leaderboards-full-roster.spec.ts` does, no workflow or job of
+  its own) holds the names, one screen at the eight and the floor (`fits()`), and the Production check's
+  one-screen facts (no blank band in a board, no hole) from 1366 × 768 to 1920 × 1080, the sidebar open
+  and folded, with CI's wider text. Any other spec against that demo, by hand: start a server with the
+  flag on the suite's port (the suite's own settings in `playwright.config.ts`' `webServer.env`, plus
+  `UNIIVERSE_DEMO_NEW_SEASON=1`: `pnpm start -p 3206`), then run the specs with `E2E_PORT=3206` (outside
+  CI the suite reuses a server already on its port), for example `pnpm exec playwright test
+  e2e/one-screen.spec.ts -g Leaderboards --project=desktop --trace off`. The tests that read the
+  default demo's season data (records held, multikill rows, a record's game) fail there by design.
 
 ### Team Overview (28 Nov 2026)
 
@@ -1748,6 +1771,11 @@ Pattern (b), a sectioned workspace inside one card, with (a)'s detail pane and p
   with the band on 1 Dec 2026; an old `section=matchup` now reads as Abilities.)
 
 ### All Champions' workspace (27 Nov 2026)
+
+The section is named **Champion Stats** on screen since the owner's decision of 1 Dec 2026 (its
+tab, heading and toolbar at every size; docs/MOBILE.md, "Sections of a page"); this heading, the
+code's identifiers (`all-champions`, `/champions`) and the notes below keep its earlier name,
+All Champions.
 
 The first one-screen page, approved as it is: the platform's gate, data contract, shared modules and
 tests above were lifted from it. It keeps its own section (the container named `section`), its own
@@ -2377,7 +2405,7 @@ Resources, where the section tabs' row takes the pages' width, and at 1440 × 60
 showing in the pinned row (Team Matches, a profile's Overview, Match History, Encounters).
 Panel layouts that live in variable-width columns use container queries (`@container`, `@xl:`) rather than viewport breakpoints.
 For example, Team Matches' cards take their four columns from their list's width (`@container/tm`, from 58rem), because the sidebar beside the list takes 4.5 or 16rem of the same window (`e2e/played-together.spec.ts`); inside a card the members go two to a row from a 34rem column of their own (`@container/members`: a tablet's stacked card, or the four columns beside the open sidebar at 1440), and from sm a member's CS and damage show where the member's row is 19rem (`@container/member`): beside the role and champion where both fit whole, on a line of their own under them otherwise, so a long role and champion ("Role unknown · Nunu & Willump", the longest the game can show) is never cut for them. On narrower cards the result, its game and the count of members are one line of words that wraps, the bookmark in the corner; on a phone's card the count is read out only.
-Leaderboards (one page since 19 Nov 2026, one dashboard since 25 Nov 2026: no views, nothing folded) places its four boards by the page's own width (`@container/dash`): one column under 59rem (phones upright and sideways, tablets, a desktop at 150% text or more; with the index of the sections below Recent form, `SectionIndex`), in the order Recent form, Multikills, Season records, Milestones, a short natural scroll; from 59rem one screen, a 2 × 2 grid (`minmax(36.25rem, 1.25fr) minmax(21.75rem, 1fr)`) whose rows the two boards in them share: Recent form beside the multikills, the season records beside the milestones, each pair one height, every board within the window at 1366 × 768, 1440 × 900 and 1920 × 1080 with the demo's seven active players. Each board's rows follow the board's own width (`@container/list`): Recent form's tiers (36rem, 58rem; large-text reflows under 17.5, 16.5 and 13.5rem); the multikills a table of eight columns from 26rem (the kinds' words from 40rem), a phone's two-line rows under it (the name the row's whole width under 15rem); each season record a cell of its own, two columns of cells from a 34rem panel (two lines from a 36rem cell and on a 59rem page, the `record-two` variant; three lines under it; one column under 16rem); the milestones' cells two columns from 26rem. The page is no wider than a 320px phone at 100%, 150% and 200% text (`e2e/phone-wraps.spec.ts`, `e2e/large-text-leaderboards.spec.ts`; the screen counts are in `docs/TEAM_LEADERBOARDS.md`). The `board-at-*` and `board-below-*` variants (globals.css) now serve the profile Overview's Recent form only.
+Leaderboards (one page since 19 Nov 2026, one dashboard since 25 Nov 2026: no views, nothing folded) places its four boards by the page's own width (`@container/dash`): one column under 59rem (phones upright and sideways, tablets, a desktop at 150% text or more; with the index of the sections below Recent form, `SectionIndex`), in the order Recent form, Multikills, Season records, Milestones, a short natural scroll; from 59rem one screen, a 2 × 2 grid (`minmax(36.25rem, 1.25fr) minmax(21.75rem, 1fr)`) whose rows the two boards in them share: Recent form beside the multikills, the season records beside the milestones, each pair one height, every board within the window at 1366 × 768, 1440 × 900 and 1920 × 1080 with the demo's seven active players. Each board's rows follow the board's own width (`@container/list`): Recent form's tiers (36rem, 58rem; large-text reflows under 17.5, 16.5 and 13.5rem); the multikills a table of ten columns from 26rem (2×, 3×, 4× and 5× among them on every desktop window, the owner's decision of 1 Dec 2026: the kinds small in narrow columns at 1366's 28.15rem, the table's own size from 36rem), a phone's two-line rows under it (the name the row's whole width under 15rem; the kinds in the breakdown); each season record a cell of its own, two columns of cells from a 34rem panel (two lines from a 36rem cell and on a 59rem page, the `record-two` variant; three lines under it; one column under 16rem); the milestones' cells two columns from 26rem. The page is no wider than a 320px phone at 100%, 150% and 200% text (`e2e/phone-wraps.spec.ts`, `e2e/large-text-leaderboards.spec.ts`; the screen counts are in `docs/TEAM_LEADERBOARDS.md`). The `board-at-*` and `board-below-*` variants (globals.css) now serve the profile Overview's Recent form only.
 
 ## Device matrix
 
