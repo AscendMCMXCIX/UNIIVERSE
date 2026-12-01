@@ -6,7 +6,7 @@ import { loadLookupPage } from "@/server/champion-lookup/view";
 import { loadGlobalBuilds } from "@/server/global-builds/load";
 import { listChampions } from "@/server/repositories/champions";
 import { behindPatch, type LookupChampion } from "@/domain/champion-lookup/view";
-import { buildFromAddress, hasteFromAddress, paramOf, roleFromAddress } from "@/components/champion-lookup/address";
+import { buildFromAddress, hasteFromAddress, paramOf, rankFromAddress, roleFromAddress } from "@/components/champion-lookup/address";
 import { ChampionBuilds, ChampionBuildsLoading } from "@/components/champion-lookup/champion-builds";
 import { LookupView } from "@/components/champion-lookup/lookup-view";
 import { WS_COLUMN } from "@/components/ui/workspace-classes";
@@ -26,7 +26,7 @@ type Search = Record<string, string | string[] | undefined>;
  * counts, cached, streamed in after the abilities so they never wait for it; every category's view
  * at once, one shown at a time), for every signed-in account. The champions, hastes, builds roles
  * and the builds' category come from the address
- * (?champion=<id or name>&haste=<n>&role=<role>&champion2=<id or name>&haste2=<n>&role2=<role>&build=<arena|aram|mayhem>);
+ * (?champion=<id or name>&haste=<n>&role=<role>&champion2=<id or name>&haste2=<n>&role2=<role>&build=<arena|aram|mayhem>&rank=<rank group>);
  * each champion is checked against the roster. Champions (Champion Intel until 1 Dec 2026) is a quick
  * lookup of abilities and builds and runes only (the owner's request of 1 Dec 2026): Matchup Intel's
  * early-lane band, its lane and queue were removed that day (docs/MATCHUP_INTEL.md), and an old
@@ -78,6 +78,7 @@ export default async function ChampionIntelPage({ searchParams }: { searchParams
         initialHaste2={second ? haste2 : 0}
         initialRoles={roles}
         initialBuild={buildFromAddress(sp.build)}
+        initialRank={rankFromAddress(sp.rank)}
         initialSection={paramOf(sp.section) ?? null}
         builds={{ first: buildsOf(lookup), second: buildsOf(second) }}
         dropped={page.dropped}

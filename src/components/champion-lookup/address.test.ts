@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import * as address from "./address";
-import { LOOKUP_PATH, hasteFromAddress, intelHref, legacyMatchupRedirect, lookupHref, paramOf, buildFromAddress, roleFromAddress, swappedHref, withoutHref } from "./address";
+import { LOOKUP_PATH, hasteFromAddress, intelHref, legacyMatchupRedirect, lookupHref, paramOf, buildFromAddress, rankFromAddress, roleFromAddress, swappedHref, withoutHref } from "./address";
 import { parseRecent, withRecent, RECENT_MAX } from "./recent";
 
 /* Champion Intel's address and Matchup Intel's old links (docs/CHAMPION_INTEL.md, "Address"), and the device's Recent list. */
@@ -61,6 +61,20 @@ describe("the address", () => {
     expect(roleFromAddress("UTILITY")).toBeNull();
     expect(roleFromAddress(undefined)).toBeNull();
     expect(lookupHref("Ahri")).toBe("/lookup?champion=Ahri");
+  });
+
+  // Added 1 Dec 2026 (Summoner's Rift's rank groups).
+  it("carries Summoner's Rift's rank group (All ranks left out), kept by Swap and ✕", () => {
+    expect(intelHref({ id: "Thresh", haste: 0 }, null, { rank: "gold-platinum" })).toBe("/lookup?champion=Thresh&rank=gold-platinum");
+    expect(intelHref({ id: "Thresh", haste: 0 }, null, { rank: null })).toBe("/lookup?champion=Thresh");
+    expect(intelHref({ id: "Thresh", haste: 0, role: "SUPPORT" }, null, { build: "arena", rank: "master-plus", section: "builds" })).toBe("/lookup?champion=Thresh&role=SUPPORT&build=arena&rank=master-plus&section=builds");
+    expect(swappedHref({ id: "Ahri", haste: 0 }, { id: "Zed", haste: 0 }, { rank: "iron-silver" })).toBe("/lookup?champion=Zed&champion2=Ahri&rank=iron-silver");
+    expect(withoutHref({ id: "Ahri", haste: 0 }, { id: "Zed", haste: 0 }, 0, { rank: "emerald-diamond" })).toBe("/lookup?champion=Zed&rank=emerald-diamond");
+    expect(intelHref(null, null, { rank: "gold-platinum" })).toBe("/lookup");
+    expect(rankFromAddress("gold-platinum")).toBe("gold-platinum");
+    expect(rankFromAddress("Gold-Platinum")).toBe("gold-platinum");
+    expect(rankFromAddress(["master-plus", "iron-silver"])).toBe("master-plus");
+    for (const v of [undefined, "", "all", "gold", "diamond", "x".repeat(80)]) expect(rankFromAddress(v), String(v)).toBeNull();
   });
 
   it("carries the builds' category (Summoner's Rift left out), kept by Swap and ✕; the retired source is ignored", () => {

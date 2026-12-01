@@ -5,6 +5,8 @@ import { ChevronRight } from "lucide-react";
 import type { BuildIcon } from "@/domain/build-icons";
 import {
   GLOBAL_CATEGORIES,
+  rankGroupFromParam,
+  riftViewFor,
   shownGlobalRole,
   type AramShownView,
   type ArenaShownView,
@@ -15,6 +17,7 @@ import {
   type GlobalOption,
   type GlobalPart,
   type ItemBuildParts,
+  type RankGroup,
   type RiftShownView,
   type RunePageValue,
   type SkillOrderValue,
@@ -36,12 +39,17 @@ import {
   MOST_COMMON,
   MOST_COMMON_TIP,
   NO_BOOTS,
+  NOT_SPLIT_BY_RANK,
   PART_LABELS,
+  RANK_OPTIONS,
+  rankChoiceLabel,
+  rankTip,
+  SHOW_ALL_RANKS,
   RUNE_PAGE_WORDS,
   SMALL_SAMPLE_TIP,
   SMALL_SAMPLE_WORDS,
+  sourceLead,
   sourceTip,
-  SOURCE_WORDS,
   UNAVAILABLE_WORDS,
   whereWords,
   categoryChoiceLabel,
@@ -74,6 +82,7 @@ import { ROLE_LABELS, type Role } from "@/domain/roles";
 import { IconImg, iconInitials } from "@/components/match-history/icon-img";
 import { RoleIcon } from "@/components/role-icon";
 import { InfoTip } from "@/components/ui/info-tip";
+import { Select } from "@/components/ui/select";
 import { segmentClass, segmentedGroupClass } from "@/components/ui/segmented";
 import { cn } from "@/lib/cn";
 import { useBuildsChoice } from "./builds-choice";
@@ -87,18 +96,22 @@ import { useBuildsChoice } from "./builds-choice";
   - The category: Summoner's Rift (the default), Arena, ARAM or ARAM: Mayhem, one at a time, a
     compact segmented choice in the heading (the page's, build= in the address, so both columns of Compare
     read the same category). Every category's view came with the page: a change reads nothing.
-  - Summoner's Rift: the champion's most common role by default, the others offered beside it with
-    their shares (role= in the address, each column's own; Matchup Intel's lane, the default until
-    1 Dec 2026, was removed with its band). The source line says what the sample is (games, all regions and
-    ranks, the patches counted: "last 3 patches") behind its ⓘ: a sample, not every game, the team's
-    own games no part. Each part (the rune page with its shards as one configuration, summoner
+  - Summoner's Rift (Ranked Solo/Duo games only): the champion's most common role by default, the
+    others offered beside it with their shares (role= in the address, each column's own; Matchup
+    Intel's lane, the default until 1 Dec 2026, was removed with its band). The source line says
+    what the sample is (its queue, games, all regions, the rank group, the patches counted: "last 3
+    patches") behind its ⓘ: a sample, not every game, the team's own games no part. Its rank control
+    sits in that line (All ranks by default, or one rank group: rank= in the address, the page's, so
+    both columns of Compare read the same group); a group's roles, shares and win rates are its own,
+    and a group with too few games says so with a way back to All ranks. Each part (the rune page with its shards as one configuration, summoner
     spells, skill order, starting items, boots, the first three items in purchase order, the
     completed build, the 4th, 5th and 6th items) shows its most common configuration and up to two
     more, smaller, each with its share and games, and its win rate (with its likely range behind an
     ⓘ) where the view gives one. "Most common" only where the first is clearly ahead; otherwise the
     part is marked "Close".
   - Arena: augments (names), completed items, boots and skill order: shares and games only, with one
-    line saying why there are no win rates (Riot's policy).
+    line saying why there are no win rates (Riot's policy). Arena and ARAM are not split by rank (a
+    line says why) and have no rank control.
   - ARAM (the Howling Abyss's queue 450, the owner's request of 1 Dec 2026): Summoner's Rift's parts
     with no role choice, win rates included, and one line saying it is that ARAM only, never ARAM:
     Mayhem (Compare's group choice as on the Rift).
@@ -491,34 +504,53 @@ function RoleChoice({ view, role, championName, onChange }: { view: RiftShownVie
   );
 }
 
-/** The source line: the sample (global, its games, all regions and ranks, the patches counted together), then the champion's own games and the small-sample mark. */
-function SourceLine({ view, games, observed, small, role, championName, extra, className }: { view: RiftShownView | ArenaShownView | AramShownView; games: number; observed: number; small: boolean; role: Role | null; championName: string; extra?: React.ReactNode; className?: string }) {
+/** Summoner's Rift's rank control (All ranks, or one rank group: the page's), with its ⓘ: who the group's games are of. */
+function RankChoice({ championName, value, onChange }: { championName: string; value: RankGroup | null; onChange: (r: RankGroup | null) => void }) {
+  return (
+    <span className="inline-flex items-center gap-x-1 align-middle" data-testid="lookup-build-rank" data-value={value ?? "all"}>
+      <Select aria-label={rankChoiceLabel(championName)} value={value ?? "all"} onValueChange={(v) => onChange(rankGroupFromParam(v))} options={RANK_OPTIONS} className="w-auto md:pointer-fine:h-7 md:pointer-fine:text-xs" data-testid="lookup-build-rank-select" />
+      <span className="inline-flex items-center pr-1 pointer-coarse:pr-3.5">
+        <InfoTip label="About this rank group" text={rankTip(value)} testId="lookup-build-rank-tip" />
+      </span>
+    </span>
+  );
+}
+
+/** The source line: the sample (its queue or Global, its games, all regions, Summoner's Rift's rank control or "all ranks", the patches counted together), then the champion's own games (in the rank group shown) and the small-sample mark. */
+function SourceLine({ view, games, observed, small, role, championName, rankControl, extra, className }: { view: RiftShownView | ArenaShownView | AramShownView; games: number; observed: number; small: boolean; role: Role | null; championName: string; rankControl?: React.ReactNode; extra?: React.ReactNode; className?: string }) {
   const s = view.sample;
   return (
     // Its items at the row's top: in Compare this row is a subgrid row as tall as the taller column's, and a column whose
     // games line did not wrap would otherwise centre its source line half a line lower than the other's.
     <div className={cn("flex min-w-0 flex-wrap items-start gap-x-3 gap-y-1 text-xs text-fg-muted", className)}>
-      <p className="min-w-0" data-testid="lookup-build-source" data-line={sourceWords(s)} data-games={s.categoryGames} data-current-patch={s.currentPatch} data-patches={s.patches.join(" ")}>
+      {/* A div, not a p: the rank control's list opens right after its button, inside it. */}
+      <div className="min-w-0" data-testid="lookup-build-source" data-line={sourceWords(s, view.category)} data-games={s.categoryGames} data-current-patch={s.currentPatch} data-patches={s.patches.join(" ")} data-rank={s.rank ?? "all"}>
         <span className="inline-flex items-center pr-1 pointer-coarse:pr-3.5">
-          <InfoTip text={sourceTip(s.platforms)} testId="lookup-build-source-tip">
-            {SOURCE_WORDS}
+          <InfoTip text={sourceTip(s.platforms, view.category)} testId="lookup-build-source-tip">
+            {sourceLead(view.category)}
           </InfoTip>
         </span>
         <Sep />
         {sampleGamesWords(s)}
         <Sep />
         <span data-testid="lookup-build-where" data-platforms={s.platforms.length}>
-          {whereWords(s.platforms)}
+          {whereWords(s.platforms, view.category)}
         </span>
+        {rankControl ? (
+          <>
+            <Sep />
+            {rankControl}
+          </>
+        ) : null}
         <Sep />
         <span data-testid="lookup-build-patch">
           {samplePatchWords(s)}
         </span>
-      </p>
+      </div>
       <p className="inline-flex min-w-0 flex-wrap items-center gap-x-2" data-testid="lookup-build-role-games" data-games={Math.round(games)} data-observed={observed} data-small={String(small)}>
         <span className="inline-flex items-center pr-1 pointer-coarse:pr-3.5">
-          <InfoTip text={roleGamesTip(championName, observed, games)} testId="lookup-build-games">
-            {roleGamesWords(role, games)}
+          <InfoTip text={roleGamesTip(championName, observed, games, view.category)} testId="lookup-build-games">
+            {roleGamesWords(role, games, view.category === "rift" ? view.rank : null)}
           </InfoTip>
         </span>
         {small ? (
@@ -571,11 +603,13 @@ function arenaPart(v: ArenaShownView, part: ArenaPartKey): GlobalPart<unknown> {
  */
 export function ChampionBuilds({ views }: { views: GlobalBuildsViews }) {
   const headingId = `${React.useId()}-builds`;
-  const { role: asked, setRole, category, setCategory, group = "runes", setGroup, compare = false } = useBuildsChoice();
-  const view: GlobalBuildsView = views.views[category];
+  const { role: asked, setRole, category, setCategory, rank = null, setRank, group = "runes", setGroup, compare = false } = useBuildsChoice();
+  // Summoner's Rift in the rank group chosen (only where All ranks has builds to show), every other category as it is.
+  const view: GlobalBuildsView = category === "rift" ? riftViewFor(views, rank) : views.views[category];
   const name = views.championName;
   const categoryChoice = <CategoryChoice championName={name} value={category} onChange={setCategory} />;
-  const sectionData = { "data-category": category, "data-status": view.status } as const;
+  const shownRank = view.status === "shown" && view.category === "rift" ? view.rank : view.status === "few" ? view.rank : null;
+  const sectionData = { "data-category": category, "data-status": view.status, "data-rank": category === "rift" ? (shownRank ?? "all") : undefined } as const;
   // Compare: twelve rows of the board (the heading, the source line, up to ten parts), as a subgrid.
   const shell = compare ? "@min-[22rem]/board:row-span-12 @min-[22rem]/board:grid @min-[22rem]/board:grid-rows-subgrid" : "@container/builds";
 
@@ -587,7 +621,9 @@ export function ChampionBuilds({ views }: { views: GlobalBuildsViews }) {
           ? { words: UNAVAILABLE_WORDS, tip: null }
           : view.status === "none"
             ? { words: noneWords(view.category), tip: noneTip(name, view.patches) }
-            : { words: fewWords(view.games, view.patches), tip: fewTip(name, view.games, view.role, view.patches) };
+            : { words: fewWords(view.games, view.patches, view.rank), tip: fewTip(name, view.games, view.role, view.patches, view.rank) };
+    // A rank group with too few games: a way back to All ranks (which has builds: riftViewFor).
+    const back = view.status === "few" && view.rank && setRank ? () => setRank(null) : null;
     return (
       <section aria-label={sectionName(name)} className={cn("min-w-0 space-y-2", shell)} data-testid="lookup-builds-view" {...sectionData}>
         <Heading id={headingId}>{categoryChoice}</Heading>
@@ -597,6 +633,14 @@ export function ChampionBuilds({ views }: { views: GlobalBuildsViews }) {
             <span className="inline-flex items-center pr-1 pointer-coarse:pr-3.5">
               <InfoTip label="About these builds" text={line.tip} testId="lookup-build-state-tip" />
             </span>
+          ) : null}
+          {back ? (
+            <>
+              <Sep />
+              <button type="button" onClick={back} className="-my-1 min-h-9 font-medium text-accent underline-offset-2 hover:underline pointer-coarse:min-h-11" data-testid="lookup-build-all-ranks">
+                {SHOW_ALL_RANKS}
+              </button>
+            </>
           ) : null}
         </p>
       </section>
@@ -625,7 +669,7 @@ export function ChampionBuilds({ views }: { views: GlobalBuildsViews }) {
     role = shownGlobalRole(view, asked);
     const b = view.builds[role]!;
     roleChoice = <RoleChoice view={view} role={role} championName={name} onChange={(r) => setRole(r === fallback ? null : r)} />;
-    source = <SourceLine view={view} games={b.games} observed={b.observed} small={b.small} role={role} championName={name} />;
+    source = <SourceLine view={view} games={b.games} observed={b.observed} small={b.small} role={role} championName={name} rankControl={setRank ? <RankChoice championName={name} value={view.rank} onChange={setRank} /> : null} />;
   } else if (view.category === "aram") {
     source = (
       <SourceLine
@@ -636,9 +680,14 @@ export function ChampionBuilds({ views }: { views: GlobalBuildsViews }) {
         role={null}
         championName={name}
         extra={
-          <p className="text-xs text-fg-subtle" data-testid="lookup-build-aram-only">
-            {ARAM_ONLY}
-          </p>
+          <>
+            <p className="text-xs text-fg-subtle" data-testid="lookup-build-aram-only">
+              {ARAM_ONLY}
+            </p>
+            <p className="text-xs text-fg-subtle" data-testid="lookup-build-not-split">
+              {NOT_SPLIT_BY_RANK}
+            </p>
+          </>
         }
       />
     );
@@ -652,9 +701,14 @@ export function ChampionBuilds({ views }: { views: GlobalBuildsViews }) {
         role={null}
         championName={name}
         extra={
-          <p className="text-xs text-fg-subtle" data-testid="lookup-build-no-win">
-            {ARENA_NO_WIN_RATES}
-          </p>
+          <>
+            <p className="text-xs text-fg-subtle" data-testid="lookup-build-no-win">
+              {ARENA_NO_WIN_RATES}
+            </p>
+            <p className="text-xs text-fg-subtle" data-testid="lookup-build-not-split">
+              {NOT_SPLIT_BY_RANK}
+            </p>
+          </>
         }
       />
     );

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { ARAM_GAME_MODE, ARAM_MAP_ID, ARAM_QUEUE, categoryOf, COLLECTED_CATEGORIES, FRAME_FLOOR, LADDER_STRATA, OPTIONS_PER_PART, RIFT_QUEUES, WINDOW_PATCHES, WIN_RATE_GAMES } from "@/domain/global-builds";
+import { ARAM_GAME_MODE, ARAM_MAP_ID, ARAM_QUEUE, categoryOf, COLLECTED_CATEGORIES, FRAME_FLOOR, LADDER_STRATA, MASTER_PLUS_BOOST, OPTIONS_PER_PART, RANK_GROUP_TIERS, RANK_GROUPS, RIFT_QUEUES, WINDOW_PATCHES, WIN_RATE_GAMES } from "@/domain/global-builds";
 import { LADDER_SHARE, LADDER_SHARE_OC1, REGION_SHARE } from "@/server/global-builds/collector/run";
 
 /*
@@ -20,7 +20,10 @@ import { LADDER_SHARE, LADDER_SHARE_OC1, REGION_SHARE } from "@/server/global-bu
   players and ranks": players of every rank, the ladders of every tier from Iron IV to Challenger, the
   current and two previous patches counted together) with ARAM added the same day (the owner's
   request: "Be sure to include ARAAM in the builds and runes not just mayhem": games of the standard
-  ARAM queue kept apart, with win rates) and the page's new name, quoted word for word:
+  ARAM queue kept apart, with win rates), the page's new name, and the same day's request for
+  statistics "as representative and accurate as reasonably possible across all regions and ranks"
+  that tell rank-specific from global ones (Summoner's Rift's Ranked Solo/Duo games only, counted per
+  rank group, Master and above drawn four times as often and weighted down), quoted word for word:
   docs/GLOBAL_BUILDS.md ("For the owner") repeats its builds sentences and docs/CHAMPION_INTEL.md ("For
   the owner") the whole Champions part, so the copies never drift apart and all keep saying what Riot
   needs to know.
@@ -100,8 +103,11 @@ describe("the registration's description", () => {
       "at most half of each server's ladder limit (a quarter on oc1)",
       "members' own accounts are left out",
       // ARAM (1 Dec 2026): the standard queue (450), kept apart as the code keeps it (COLLECTED_CATEGORIES, categoryOf below).
-      "Summoner's Rift games of the standard queues (Ranked Solo/Duo, Ranked Flex, Draft, Blind, Quickplay and Clash), games of the standard ARAM queue and Arena games, each kept apart",
-      "weighted by ladder size",
+      // Ranked Solo/Duo only on Summoner's Rift, per rank group (1 Dec 2026), as the code has it: RIFT_QUEUES, RANK_GROUPS and MASTER_PLUS_BOOST below.
+      "Summoner's Rift games of the Ranked Solo/Duo queue, games of the standard ARAM queue and Arena games, each kept apart",
+      "counts per patch, game mode, role, champion and, for Summoner's Rift, rank group (Iron–Silver, Gold–Platinum, Emerald–Diamond, Master and above, from the ladder tier of the player through whom the game was found)",
+      "weighted by ladder size (players of Master and above are drawn four times as often and weighted down to match)",
+      "for all ranks or one rank group",
       "No player identifier, name, Riot ID or match id is stored or sent to the app",
       "nothing is shown about any player",
       // The window of three patches (1 Dec 2026), as the code keeps and shows it: WINDOW_PATCHES below.
@@ -138,6 +144,9 @@ describe("the registration's description", () => {
       // Before ARAM (1 Dec 2026).
       "Quickplay and Clash) and Arena games",
       "win rates only on Summoner's Rift, from",
+      // Before Summoner's Rift became Ranked Solo/Duo only (1 Dec 2026).
+      "the standard queues (Ranked Solo/Duo, Ranked Flex, Draft, Blind, Quickplay and Clash)",
+      "role and champion of the rune pages",
     ])
       expect(proposed, gone).not.toContain(gone);
   });
@@ -153,8 +162,13 @@ describe("the registration's description", () => {
     expect(WINDOW_PATCHES).toBe(3);
     expect(REGION_SHARE).toEqual({ americas: 0.6, europe: 0.6, asia: 0.5, sea: 0.25 });
     expect([LADDER_SHARE, LADDER_SHARE_OC1]).toEqual([0.5, 0.25]);
-    // Draft 400, Ranked Solo/Duo 420, Blind 430, Ranked Flex 440, Quickplay 490, Clash 700.
-    expect(RIFT_QUEUES).toEqual([400, 420, 430, 440, 490, 700]);
+    // Ranked Solo/Duo 420 alone since 1 Dec 2026 (Draft 400, Blind 430, Ranked Flex 440, Quickplay 490 and Clash 700 until then).
+    expect(RIFT_QUEUES).toEqual([420]);
+    expect(categoryOf({ queueId: 440, mapId: 11, gameMode: "CLASSIC" })).toBeNull();
+    // The four rank groups the text names, and Master and above drawn four times as often.
+    expect(RANK_GROUPS.map((g) => RANK_GROUP_TIERS[g].join(","))).toEqual(["IRON,BRONZE,SILVER", "GOLD,PLATINUM", "EMERALD,DIAMOND", "MASTER,GRANDMASTER,CHALLENGER"]);
+    expect(MASTER_PLUS_BOOST).toBe(4);
+    expect(globalBuilds).toContain("drawn four times as often");
     expect([OPTIONS_PER_PART, WIN_RATE_GAMES]).toEqual([3, 100]);
     expect(globalBuilds).toContain("up to three per part");
     expect(globalBuilds).toContain("from 100 games");
@@ -168,11 +182,11 @@ describe("the registration's description", () => {
 
   // Added 1 Dec 2026: the length the docs give for the proposed text, so the owner knows it before the paste.
   it("is as long as RIOT_COMPLIANCE.md says", () => {
-    expect(proposed.length).toBe(2_976);
-    expect(read("docs/RIOT_COMPLIANCE.md")).toContain("Length: 2,976 characters");
+    expect(proposed.length).toBe(3_202);
+    expect(read("docs/RIOT_COMPLIANCE.md")).toContain("Length: 3,202 characters");
     // Without ARAM (RIOT_COMPLIANCE.md's edit "ARAM's builds not shipped"), the length that edit gives.
     const withoutAram = proposed.replace(", games of the standard ARAM queue and Arena games", " and Arena games").replace("win rates only on Summoner's Rift and ARAM,", "win rates only on Summoner's Rift,");
-    expect(withoutAram.length).toBe(2_933);
-    expect(read("docs/RIOT_COMPLIANCE.md")).toContain("`win rates only on Summoner's Rift,` (2,933 characters)");
+    expect(withoutAram.length).toBe(3_159);
+    expect(read("docs/RIOT_COMPLIANCE.md")).toContain("`win rates only on Summoner's Rift,` (3,159 characters)");
   });
 });

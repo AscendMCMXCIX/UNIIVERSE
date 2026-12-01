@@ -1,13 +1,15 @@
 import { clampHaste } from "@/domain/champion-lookup/haste";
-import { DEFAULT_GLOBAL_CATEGORY, globalCategoryFromParam, type GlobalCategory } from "@/domain/global-builds";
+import { DEFAULT_GLOBAL_CATEGORY, globalCategoryFromParam, rankGroupFromParam, type GlobalCategory, type RankGroup } from "@/domain/global-builds";
 import { isRole, type Role } from "@/domain/roles";
 
 /*
   CHAMPION INTEL's address (docs/CHAMPION_INTEL.md, "Address"):
-  /lookup?champion=<id>&haste=<n>&role=<role>&champion2=<id>&haste2=<n>&role2=<role>&build=<category>&section=<section>,
+  /lookup?champion=<id>&haste=<n>&role=<role>&champion2=<id>&haste2=<n>&role2=<role>&build=<category>&rank=<group>&section=<section>,
   so a reload, a bookmark and a shared link open the same champions at the same hastes, each builds
-  section on the role chosen there (left out for its default), and the builds' category
-  (build=arena|aram|mayhem, Summoner's Rift left out: both columns' builds read it). The old builds
+  section on the role chosen there (left out for its default), the builds' category
+  (build=arena|aram|mayhem, Summoner's Rift left out: both columns' builds read it) and Summoner's
+  Rift's rank group (rank=iron-silver|gold-platinum|emerald-diamond|master-plus, All ranks left out;
+  both columns' too). The old builds
   source (source=master, the retired Master+ option) is ignored, and so are Matchup Intel's lane and
   queue (lane=, queue=; removed 1 Dec 2026, the owner's request): the page reads neither and
   writes the address again without them. The path stayed /lookup when Champion Lookup was renamed
@@ -38,6 +40,8 @@ export interface AddressChampion {
 export interface AddressPage {
   /** The builds' category (both columns'). */
   build?: GlobalCategory | null;
+  /** Summoner's Rift's rank group (both columns'); null for All ranks. */
+  rank?: RankGroup | null;
   /** The one-screen workspace's section (intel-sections.tsx: "abilities", "builds"), null for the page's first. */
   section?: string | null;
 }
@@ -62,6 +66,7 @@ export function intelHref(first: AddressChampion | null, second?: AddressChampio
   }
   if (a?.id) {
     if (page.build && page.build !== DEFAULT_GLOBAL_CATEGORY) q.set("build", page.build);
+    if (page.rank) q.set("rank", page.rank);
     // The desktop workspace's section (none for the first): a link and a reload open on it; the flow stacks every section and ignores it.
     if (page.section) q.set("section", page.section);
   }
@@ -69,7 +74,7 @@ export function intelHref(first: AddressChampion | null, second?: AddressChampio
   return query ? `${LOOKUP_PATH}?${query}` : LOOKUP_PATH;
 }
 
-/** Two champions exchanged: the second becomes the first, each with its own haste (Compare's Swap); the builds' category and the section stay. */
+/** Two champions exchanged: the second becomes the first, each with its own haste (Compare's Swap); the builds' category and rank group and the section stay. */
 export function swappedHref(first: AddressChampion, second: AddressChampion, page: AddressPage = {}): string {
   return intelHref(second, first, page);
 }
@@ -80,7 +85,7 @@ export function swappedHref(first: AddressChampion, second: AddressChampion, pag
  * section stay.
  */
 export function withoutHref(first: AddressChampion, second: AddressChampion, removed: 0 | 1, page: AddressPage = {}): string {
-  return intelHref(removed === 0 ? second : first, null, { build: page.build, section: page.section });
+  return intelHref(removed === 0 ? second : first, null, { build: page.build, rank: page.rank, section: page.section });
 }
 
 /** One value of a parameter: the first of a repeated one, trimmed; "" for none. */
@@ -103,6 +108,11 @@ export function roleFromAddress(v: string | string[] | undefined): Role | null {
 /** The builds' category as the address gives it ("arena", "aram", "mayhem", in any case), or Summoner's Rift for none or anything else. */
 export function buildFromAddress(v: string | string[] | undefined): GlobalCategory {
   return globalCategoryFromParam(one(v).toLowerCase());
+}
+
+/** Summoner's Rift's rank group as the address gives it ("gold-platinum", in any case), or null (All ranks) for none or anything else. */
+export function rankFromAddress(v: string | string[] | undefined): RankGroup | null {
+  return rankGroupFromParam(one(v).toLowerCase());
 }
 
 /** A haste as the address gives it, for the page: whole and from 0 to HASTE_MAX, else 0 (an unreadable value names none). */
