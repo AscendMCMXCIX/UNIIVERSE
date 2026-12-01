@@ -910,7 +910,7 @@ test("accessibility: axe on the list, Ambessa and Darius; the pagers' labels, th
   await expect(page.getByRole("navigation", { name: "Champion pages" }).locator("[aria-current=page]")).toHaveText("1");
   await expect(page.getByTestId("all-champions-pager-live")).toHaveText("");
   await page.getByTestId("all-champions-next").click();
-  await expect(page.getByTestId("all-champions-pager-live")).toHaveText(/^Champions 10 to 18 of 30$/);
+  await expect(page.getByTestId("all-champions-pager-live")).toHaveText(/^Champions 11 to 20 of 30$/);
   await expect(page.getByRole("navigation", { name: "Champion pages" }).locator("[aria-current=page]")).toHaveText("2");
   await page.getByTestId("opponents-next").click();
   await expect(page.getByTestId("opponents-pager-live")).toHaveText(/^Lane opponents 19 to \d+ of 40$/);
