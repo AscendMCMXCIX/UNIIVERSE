@@ -6,7 +6,8 @@ import { loadRiotAssets } from "@/server/riot/static/assets";
 import { iconResolver } from "@/server/riot/static/build-icons";
 import { log } from "@/server/observability/log";
 import { cachedFor } from "@/server/observability/cache";
-import { publicPatchName, recentPatches } from "@/domain/patch";
+import { patchFromVersion, publicPatchName, recentPatches } from "@/domain/patch";
+import type { IconResolver } from "@/domain/build-icons";
 import { GLOBAL_BUILDS_FORMAT, globalBuildsViews, unavailableGlobalBuilds, WINDOW_PATCHES, type GlobalBuildsView, type GlobalBuildsViews, type GlobalCategory, type GlobalPatchWindow } from "@/domain/global-builds";
 import { readChampionGlobalBuilds, type ChampionGlobalBuilds } from "./store";
 
@@ -63,6 +64,16 @@ async function readCached(db: Db, champion: number, window: GlobalPatchWindow): 
 }
 
 /**
+ * The icons for the window's views: an item or rune the static data cannot name is left out of the
+ * choices (domain/global-builds, removed since an older patch of the window) only when that data is
+ * the current patch's own; an older copy (a new patch's files not stored yet) would hide the new
+ * patch's new items, so then everything counts as named (and draws as a stand-in, as before).
+ */
+export function windowIcons(icons: IconResolver, assetsVersion: string | null, currentPatch: string): IconResolver {
+  return assetsVersion && patchFromVersion(assetsVersion) === currentPatch ? icons : { ...icons, known: undefined };
+}
+
+/**
  * Every category's view of one champion, or null without the game's current patch from Data
  * Dragon. Never throws: a failure is the "unavailable" views.
  */
@@ -76,7 +87,7 @@ export async function loadGlobalBuilds(db: Db, champion: GlobalBuildsChampion): 
     const [known, assets] = await Promise.all([cachedFor("patch:known", 10 * 60_000, () => listPatchesDesc(db), db), loadRiotAssets(db)]);
     const window: GlobalPatchWindow = { current: current.patch, patches: recentPatches(current.patch, known, WINDOW_PATCHES) };
     const stored = await readCached(db, champion.key, window);
-    return globalBuildsViews({ championName: champion.name, window, ...stored, icons: iconResolver(assets) });
+    return globalBuildsViews({ championName: champion.name, window, ...stored, icons: windowIcons(iconResolver(assets), assets?.version ?? null, current.patch) });
   } catch (err) {
     log("error", "global-builds.failed", { error: err });
     return unavailableGlobalBuilds(champion.name, currentPatch ? publicPatchName(currentPatch) : null);

@@ -391,7 +391,9 @@ migration `0073_global_builds` (`src/server/db/schema/global-builds.ts`), the de
   exact ids (a reworked item with a new id is its own value; a champion rework with the same Q, W and E inside the window
   is blended, rare and accepted). A value with an item or rune the current static data cannot name (removed since an
   older patch of the window; `IconResolver.known`) is not shown and not taken as the leader's rival, though its seats stay
-  in the part's games, so the shares stay "of the part's games". Augment names come from the newest patch of the window
+  in the part's games, so the shares stay "of the part's games"; only when the stored static data is the current patch's
+  own (`windowIcons`: an older copy, a new patch's files not stored yet, would hide the new patch's new items, so then
+  nothing is left out and an unknown id draws as a stand-in, as before). Augment names come from the newest patch of the window
   that names them.
 - **Roles:** those with 100 effective games in the window, the largest share first (ties: more effective games, then
   Riot's position order); the default is the first, the champion's most common role (review statistics-2: ordered by

@@ -86,7 +86,8 @@ export function windowWords(windowPatches: readonly string[]): string {
  */
 export function samplePatchWords(s: Pick<GlobalSample, "patches" | "windowPatches" | "currentPatch">): string {
   const k = s.patches.length;
-  if (k === 0) return `patch ${s.currentPatch}`;
+  // No totals counted (never with the collection's own writes): the window itself, never a claim about one patch.
+  if (k === 0) return s.windowPatches.length > 1 ? `last ${formatCount(s.windowPatches.length)} patches` : `patch ${s.windowPatches[0] ?? s.currentPatch}`;
   if (k === 1) return `patch ${s.patches[0]}`;
   if (s.patches.every((p, i) => s.windowPatches[i] === p)) return `last ${formatCount(k)} patches`;
   const older = [...s.patches].reverse();

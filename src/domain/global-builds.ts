@@ -889,15 +889,15 @@ function decoders(icons: IconResolver, augmentName: (id: number) => { name: stri
 /** Public names of the window's patches, newest first. */
 const windowNames = (window: GlobalPatchWindow) => [...new Set([window.current, ...window.patches])].map(publicPatchName);
 
-/** The category's sample over the window: the totals of its patches added, the servers and tiers seen on any, and the patches with games (the totals', or this champion's rows' where a patch has no totals). */
-function sampleOf(totals: readonly GlobalBuildTotals[], category: CollectedCategory, window: GlobalPatchWindow, rowPatches: ReadonlySet<string>): GlobalSample {
+/** The category's sample over the window: the totals of its patches added, the servers and tiers seen on any, and the patches with games counted (by the totals, which the ingestion writes with every window's rows; never by this champion's rows, which the read may give pooled under the current patch's name). */
+function sampleOf(totals: readonly GlobalBuildTotals[], category: CollectedCategory, window: GlobalPatchWindow): GlobalSample {
   const inWindow = [...new Set([window.current, ...window.patches])];
   const of = totals.filter((x) => x.category === category && inWindow.includes(x.patch));
   const platforms = new Set(of.flatMap((t) => t.platforms));
   const tiers = new Set(of.flatMap((t) => t.tiers));
   return {
     currentPatch: publicPatchName(window.current),
-    patches: inWindow.filter((p) => of.some((t) => t.patch === p && t.n > 0) || rowPatches.has(p)).map(publicPatchName),
+    patches: inWindow.filter((p) => of.some((t) => t.patch === p && t.n > 0)).map(publicPatchName),
     windowPatches: inWindow.map(publicPatchName),
     categoryGames: of.reduce((n, t) => n + t.n, 0),
     platforms: GLOBAL_PLATFORMS.filter((p) => platforms.has(p)),
@@ -948,7 +948,7 @@ export function globalBuildsView(input: GlobalBuildsInput, category: GlobalCateg
   const { shown: rows, top } = shownOf(pooled, category);
   if (!rows.length) return { status: "few", category, games: top.games, role: roleOf(top.role), currentPatch, patches };
   const inWindow = new Set([input.window.current, ...input.window.patches]);
-  const sample = sampleOf(input.totals, category, input.window, new Set(input.rows.filter((r) => r.category === category && inWindow.has(r.patch)).map((r) => r.patch)));
+  const sample = sampleOf(input.totals, category, input.window);
   // Each augment's name from the newest patch of the window that names it (an augment kept across patches keeps its latest name).
   const names = new Map<number, GlobalBuildName>();
   for (const n of input.names.filter((x) => x.kind === "augment" && inWindow.has(x.patch)).sort((a, b) => comparePatches(a.patch, b.patch))) names.set(n.id, n);

@@ -474,7 +474,8 @@ describe("the window a view pools", () => {
   });
 
   it("shows a champion from 100 games over the window, none of them on the current patch included", () => {
-    const v = shownRift(rowsOf("16.21", thresh(SHOW_GAMES)));
+    const totals: GlobalBuildTotals[] = [{ patch: "16.21", category: "rift", n: 900, w: 9e5, platforms: ["kr"], tiers: ["GOLD"], firstWindow: null, lastWindow: null }];
+    const v = shownRift(rowsOf("16.21", thresh(SHOW_GAMES)), { totals });
     expect(v.builds.SUPPORT!.games).toBe(SHOW_GAMES);
     expect(v.sample).toMatchObject({ currentPatch: "26.22", patches: ["26.21"], windowPatches: NAMES });
   });
@@ -509,8 +510,11 @@ describe("the window a view pools", () => {
     ];
     const v = shownRift(rowsOf("16.22", thresh(200)), { totals });
     expect(v.sample).toEqual({ currentPatch: "26.22", patches: ["26.22", "26.21"], windowPatches: NAMES, categoryGames: 41_234 + 63_480, platforms: ["oc1", "euw1", "kr"], tiers: ["GOLD", "DIAMOND", "MASTER", "CHALLENGER"] });
-    // Without totals, the patches this champion's rows are on.
-    expect(shownRift([...rowsOf("16.22", thresh(200)), ...rowsOf("16.20", thresh(5))]).sample).toMatchObject({ categoryGames: 0, patches: ["26.22", "26.20"] });
+    // The patches are the totals' (written with every window's rows), never the champion's rows': pooled rows carry the current patch's name.
+    expect(shownRift([...rowsOf("16.22", thresh(200)), ...rowsOf("16.20", thresh(5))]).sample).toMatchObject({ categoryGames: 0, patches: [] });
+    const pooled = poolRows(rowsOf("16.20", thresh(200)), WINDOW);
+    expect(pooled[0]!.patch).toBe("16.22");
+    expect(shownRift(pooled, { totals: totals.slice(1, 3) }).sample.patches).toEqual(["26.21"]);
   });
 
   it("pools rows (poolRows): each value's counts added across patches, each kind trimmed to its total and 50 heaviest, the totals exact; pooled rows pass through", () => {
@@ -740,7 +744,8 @@ describe("Arena", () => {
 
   it("pools its window on its own, apart from Summoner's Rift's, with its own states", () => {
     const rows = [...rowsOf("16.22", seats(500, { spells: "4,14" }, { champion: 86, role: "TOP" })), ...rowsOf("16.21", games(80)), ...rowsOf("16.20", games(70))];
-    const views = globalBuildsViews(input(rows, { championName: "Garen" }));
+    const t = (patch: string, category: "rift" | "arena"): GlobalBuildTotals => ({ patch, category, n: 10, w: 10, platforms: [], tiers: [], firstWindow: null, lastWindow: null });
+    const views = globalBuildsViews(input(rows, { championName: "Garen", totals: [t("16.22", "rift"), t("16.21", "arena"), t("16.20", "arena")] }));
     expect(views.views.rift).toMatchObject({ status: "shown", sample: { patches: ["26.22"] } });
     expect(views.views.arena).toMatchObject({ status: "shown", games: 150, sample: { patches: ["26.21", "26.20"], windowPatches: NAMES } });
     expect(views.views.mayhem).toEqual({ status: "blocked", category: "mayhem" });

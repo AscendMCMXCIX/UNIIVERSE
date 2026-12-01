@@ -10,7 +10,7 @@ import { invalidateChampionCaches } from "@/server/repositories/champions";
 import { invalidateCache } from "@/server/observability/cache";
 import { patchSortKey } from "@/domain/patch";
 import { GLOBAL_BUILD_TABLES, globalBuildsBytes, putGlobalBuilds, readChampionGlobalBuilds } from "@/server/global-builds/store";
-import { loadGlobalBuilds, loadGlobalBuildsView } from "@/server/global-builds/load";
+import { loadGlobalBuilds, loadGlobalBuildsView, windowIcons } from "@/server/global-builds/load";
 import { globalBuildsHealth, globalBuildsState } from "@/server/global-builds/state";
 import { demoGlobalBuilds, seedDemoGlobalBuilds } from "@/server/demo/global-builds";
 import { countObservations, globalBuildsViews, poolRows, rowProblem, shownRowKeys, totalsProblem, validKindValue, type GlobalKind } from "@/domain/global-builds";
@@ -251,6 +251,15 @@ describe("the global builds' storage, read and demo (switched off)", () => {
     expect(JSON.stringify(state)).not.toMatch(/puuid|Thresh/i);
     expect(globalBuildsHealth({} as NodeJS.ProcessEnv)).toEqual({ collection: "off" });
     expect(globalBuildsHealth({ UNIIVERSE_DB_MODE: "memory" } as unknown as NodeJS.ProcessEnv)).toEqual({ collection: "off" });
+  });
+
+  // Added 1 Dec 2026 (the window of three patches): a value with an item removed since an older patch is left out of the choices, judged only by the current patch's own static data.
+  it("leaves out the ids the static data cannot name only when that data is the current patch's own", () => {
+    const icons = { ...testIcons, known: () => false };
+    expect(windowIcons(icons, "16.22.1", "16.22").known).toBeDefined();
+    expect(windowIcons(icons, "16.21.1", "16.22").known).toBeUndefined();
+    expect(windowIcons(icons, null, "16.22").known).toBeUndefined();
+    expect(windowIcons(icons, "16.21.1", "16.22").item(3190)).toEqual(testIcons.item(3190));
   });
 
   it("keeps the demo's rows inside a few KB per champion (the design's 15–52 MB for every champion on three patches)", () => {

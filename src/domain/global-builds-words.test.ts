@@ -66,7 +66,9 @@ describe("the global builds' words", () => {
     expect(samplePatchWords({ patches: ["26.21"], windowPatches: WINDOW, currentPatch: "26.22" })).toBe("patch 26.21");
     expect(samplePatchWords({ patches: ["26.22", "26.20"], windowPatches: WINDOW, currentPatch: "26.22" })).toBe("patches 26.20 and 26.22");
     expect(samplePatchWords({ patches: ["26.21", "26.20"], windowPatches: WINDOW, currentPatch: "26.22" })).toBe("patches 26.20 and 26.21");
-    expect(samplePatchWords({ patches: [], windowPatches: WINDOW, currentPatch: "26.22" })).toBe("patch 26.22");
+    // No totals at all (the collection writes them with every window): the window, never one patch claimed.
+    expect(samplePatchWords({ patches: [], windowPatches: WINDOW, currentPatch: "26.22" })).toBe("last 3 patches");
+    expect(samplePatchWords({ patches: [], windowPatches: ["27.1"], currentPatch: "27.1" })).toBe("patch 27.1");
     expect(sourceWords({ ...sample, categoryGames: 1, patches: ["26.21"] })).toBe("Global sample · 1 game · all regions, all ranks · patch 26.21");
   });
 
