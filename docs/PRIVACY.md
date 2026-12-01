@@ -182,6 +182,10 @@ with a lane (docs/MATCHUP_INTEL.md). Two uses, said in the notice (`PRIVACY_UPDA
   note (`src/server/privacy/erasure.ts`; the preview counts the notes), as the account's deletion does
   (the links are `ON DELETE SET NULL`). The curation queue in Admin shows champion names and counts only, never whose games.
 
+## Static game data from outside sources (1 Dec 2026)
+
+The server reads static game data, never anything about a person, from two outside sources: Riot's Data Dragon (champions, items, runes, summoner spells, their icons) and, since the owner's decision of 1 Dec 2026 (OD7), CommunityDragon, a community copy of the game client's data that is not Riot, for the stat shards' names (`perks.json`, once a patch; docs/DATA_PIPELINES.md, "Stat shards' names"). Each request is a plain GET with no key, cookie, account, Riot ID or other personal data in it, and only the shards' ids and names are stored. The pages never ask CommunityDragon for the names: they come from the database with the item and rune names. Rank crests and role icons load in the browser from CommunityDragon as before. Nothing here changes the public notice.
+
 ## Prepared, not active: global builds (30 Nov 2026)
 
 Champions' global builds (Champion Intel's until 1 Dec 2026) are built and **switched off** (migration `0073`, docs/GLOBAL_BUILDS.md, the owner's
