@@ -152,6 +152,37 @@ export function riftGame(matchId = "TEST_1001", overrides: Partial<Parameters<ty
   return { match, timeline: riotTimeline(matchId, seats), seats };
 }
 
+/** An ARAM build on the Howling Abyss (Jinx, 222): a B. F. Sword and a potion from the fountain, Berserker's Greaves, then five completed items (map 12's own). */
+export const ARAM_PURCHASES: Array<[number, number]> = [
+  [10_000, 1038],
+  [10_500, 2003],
+  [300_000, 1001],
+  [320_000, 1042],
+  [330_000, 3006],
+  [600_000, 6672],
+  [800_000, 3031],
+  [1_000_000, 3036],
+  [1_200_000, 3072],
+  [1_400_000, 3094],
+];
+
+/** An ARAM game (queue 450, map 12, mode ARAM): ten seats with no position (Riot gives none on the Howling Abyss), Flash and Mark, every timeline read. */
+export function aramGame(matchId = "TEST_3001", overrides: Partial<Parameters<typeof riotMatch>[0]> = {}): { match: RiotMatch; timeline: RiotMatchTimeline; seats: SeatScript[] } {
+  const seats: SeatScript[] = Array.from({ length: 10 }, (_, i) => ({
+    puuid: `gb-${matchId}-m${i}`,
+    championId: [222, 64, 103, 86, 412, 122, 254, 69, 51, 89][i]!,
+    win: i >= 5,
+    spells: [32, 4],
+    perks: i === 0 ? PTA_PAGE : AFTERSHOCK_PAGE,
+    purchases: i === 0 ? ARAM_PURCHASES : [[10_000, 1038], [600_000, 6672], [900_000, 3031], [1_200_000, 3072]],
+    skills: i % 2 ? SKILLS_WQE : SKILLS_QEW,
+  }));
+  // A seat that bought Doran's Blade (Summoner's Rift's, not map 12's): no item kinds, the rest kept.
+  seats[9] = { ...seats[9]!, purchases: [[10_000, 1055], [600_000, 6672], [900_000, 3031], [1_200_000, 3072]] };
+  const match = riotMatch({ matchId, queueId: 450, mapId: 12, gameMode: "ARAM", gameDuration: 1_150, seats, ...overrides });
+  return { match, timeline: riotTimeline(matchId, seats), seats };
+}
+
 /** An Arena game (queue 1700): sixteen seats in eight duos, augments, the items each finished with, a timeline. */
 export function arenaGame(matchId = "TEST_2001", overrides: Partial<Parameters<typeof riotMatch>[0]> = {}): { match: RiotMatch; timeline: RiotMatchTimeline; seats: SeatScript[] } {
   const seats: SeatScript[] = Array.from({ length: 16 }, (_, i) => {
@@ -184,7 +215,7 @@ const item = (name: string, total: number, tags: string[], maps: number[], more:
   maps: Object.fromEntries([11, 12, 30].map((m) => [String(m), maps.includes(m)])),
 });
 
-/** Data Dragon's item.json in miniature (the fields the rules read): Summoner's Rift's items and Arena's copies. */
+/** Data Dragon's item.json in miniature (the fields the rules read): Summoner's Rift's items (most of them ARAM's too, map 12; Doran's Blade and the ward not) and Arena's copies. */
 export const ITEM_JSON = {
   type: "item",
   version: "16.23.1",

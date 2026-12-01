@@ -13,7 +13,7 @@ import { ALL_ROLE, AUGMENT_NAME, AUGMENT_RARITIES, COLLECTED_CATEGORIES, FRAME_T
 
 /** A window's counts are untrimmed deltas: each kind may hold this many values (the route trims to MAX_VALUES_PER_KIND when it merges). */
 export const MAX_DELTA_VALUES = MAX_VALUES_PER_KIND * 5;
-/** Rows in one window's request (one platform's day: every champion in every role of both categories, with room). */
+/** Rows in one window's request (one platform's day: every champion in every role of every category, about 1,200 a patch, with room for a window across a patch day). */
 export const MAX_WINDOW_ROWS = 4_000;
 /** The request body's largest size, under Vercel's 4.5 MB limit. */
 export const MAX_BODY_BYTES = 4_000_000;
@@ -73,7 +73,8 @@ export const windowSchema = z
     start: instant,
     end: instant,
     rows: z.array(rowSchema).max(MAX_WINDOW_ROWS),
-    totals: z.array(totalsDeltaSchema).max(8),
+    // Each category's games on each patch the window holds (three categories, at most the three kept patches and a newer one).
+    totals: z.array(totalsDeltaSchema).max(12),
   })
   .strict();
 

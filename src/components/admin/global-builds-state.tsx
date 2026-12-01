@@ -27,7 +27,7 @@ const OFF_WORDS: Record<GlobalBuildsStateView["off"][number], string> = {
   "not-registered": "Riot registration: the ladder pages are not registered yet, so nothing is collected or written",
   demo: "In-memory demo: its counts are seeded at every start, never collected",
 };
-const CATEGORY_WORDS: Record<GlobalBuildTotals["category"], string> = { rift: "Summoner's Rift", arena: "Arena" };
+const CATEGORY_WORDS: Record<GlobalBuildTotals["category"], string> = { rift: "Summoner's Rift", arena: "Arena", aram: "ARAM" };
 
 const mb = (bytes: number) => `${formatNumber(bytes / (1024 * 1024), 1)} MB`;
 /** The collection runs once a day: with it on, no window counted for this long is a run that failed or did not run. */

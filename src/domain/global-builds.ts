@@ -12,8 +12,10 @@ import type { BuildIcon, IconResolver, SkillKey } from "@/domain/build-icons";
   games.
   This module is the contract between the collector, the storage, the ingestion route and the page:
 
-  - the categories (Summoner's Rift, Arena, ARAM: Mayhem) and how a match is classified, by its own
-    record (queueId, mapId, gameMode), never by the list it came from;
+  - the categories (Summoner's Rift, Arena, ARAM, ARAM: Mayhem) and how a match is classified, by
+    its own record (queueId, mapId, gameMode), never by the list it came from: each is counted apart,
+    never mixed with another (ARAM, the owner's request of 1 Dec 2026: "Be sure to include ARAAM in
+    the builds and runes not just mayhem");
   - the roles, the kinds counted and a strict validator per kind: a stored value can only ever be a
     configuration of ids (never a player, a match id or a Riot ID), so the ingestion route refuses
     anything else;
@@ -38,7 +40,7 @@ import type { BuildIcon, IconResolver, SkillKey } from "@/domain/build-icons";
   - Roles (Summoner's Rift): those with SHOW_GAMES effective games in the window, the largest share
     first (ties: more effective games, then Riot's position order); the default is the first, the
     champion's most common role. A role's share is its weighted share of the champion's games in
-    every role in the window. Arena has one role, "all".
+    every role in the window. Arena and ARAM have one role, "all".
   - Each part shows up to OPTIONS_PER_PART observed configurations (each one stored value: the whole
     rune page, the three core items in order, never a combination of separately popular pieces),
     each with OPTION_MIN_GAMES games (as shown, and of its own effective games) and
@@ -55,10 +57,13 @@ import type { BuildIcon, IconResolver, SkillKey } from "@/domain/build-icons";
     must lie wholly above one half (clearlyAhead). It needs the games the design's research table
     names (60% against 30%: 35; 40% against 30%: 265), where Newcombe's interval for independent
     samples would need about half as many.
-  - Win rates: Summoner's Rift only, for a configuration of WIN_RATE_GAMES games or more (shown, and
-    of its own effective games), with its 95% Wilson range on its own effective games. Never in Arena (Riot's policy forbids win rates for augments and Arena
-    items, so the category shows none at all). Popularity alone orders the configurations.
-  - ARAM: Mayhem is never collected (Riot keeps its matches private): always "blocked".
+  - Win rates: Summoner's Rift and ARAM (a win or a loss, five against five), for a configuration
+    of WIN_RATE_GAMES games or more (shown, and of its own effective games), with its 95% Wilson range
+    on its own effective games. Never in Arena (Riot's policy forbids win rates for augments and
+    Arena items, so the category shows none at all). Popularity alone orders the configurations.
+  - ARAM (queue 450 on the Howling Abyss) counts Summoner's Rift's kinds with no role; ARAM: Mayhem
+    (queue 2400) is never collected (Riot keeps its matches private): always "blocked", and never
+    counted as ARAM.
   Factual statistics only: no advice and no verdict.
 */
 
@@ -71,22 +76,27 @@ export const WINDOW_PATCHES = 3;
    Categories, and how a match is classified.
 --------------------------------------------------------------------------------------------- */
 
-export const GLOBAL_CATEGORIES = ["rift", "arena", "mayhem"] as const;
+/** The categories, in the order the page offers them: ARAM beside ARAM: Mayhem, so the two read as two modes. */
+export const GLOBAL_CATEGORIES = ["rift", "arena", "aram", "mayhem"] as const;
 export type GlobalCategory = (typeof GLOBAL_CATEGORIES)[number];
-/** The categories the collector counts: ARAM: Mayhem's matches are private (Riot answers 403). */
-export const COLLECTED_CATEGORIES = ["rift", "arena"] as const;
+/** The categories the collector counts (ARAM since 1 Dec 2026): ARAM: Mayhem's matches are private (Riot answers 403). */
+export const COLLECTED_CATEGORIES = ["rift", "arena", "aram"] as const;
 export type CollectedCategory = (typeof COLLECTED_CATEGORIES)[number];
 /** The page opens on Summoner's Rift (left out of the address). */
 export const DEFAULT_GLOBAL_CATEGORY: GlobalCategory = "rift";
 
-/** Summoner's Rift: map 11 in its CLASSIC mode, in these queues: Draft 400, Ranked Solo/Duo 420, Blind 430, Ranked Flex 440, Quickplay 490, Clash 700. Swiftplay (480, a faster economy), ARAM, URF, bots, customs and tutorials are out. */
+/** Summoner's Rift: map 11 in its CLASSIC mode, in these queues: Draft 400, Ranked Solo/Duo 420, Blind 430, Ranked Flex 440, Quickplay 490, Clash 700. Swiftplay (480, a faster economy), URF, bots, customs and tutorials are out (ARAM is its own category). */
 export const RIFT_MAP_ID = 11;
 export const RIFT_GAME_MODE = "CLASSIC";
 export const RIFT_QUEUES = [400, 420, 430, 440, 490, 700] as const;
 /** Arena: CHERRY on map 30, in any of its queues (1700, 1710, 1740, 1750 and later ones). */
 export const ARENA_MAP_ID = 30;
 export const ARENA_GAME_MODE = "CHERRY";
-/** ARAM: Mayhem: queue 2400 (and its variants), gameMode KIWI. Classified so it is never counted as anything else. */
+/** ARAM: the ordinary ARAM on the Howling Abyss, queue 450 on map 12 in its ARAM mode, and no other queue (ARAM Clash 720, the Butcher's Bridge's 100 and ARAM: Mayhem's 2400 are not it). */
+export const ARAM_QUEUE = 450;
+export const ARAM_MAP_ID = 12;
+export const ARAM_GAME_MODE = "ARAM";
+/** ARAM: Mayhem: queue 2400 (and its variants), gameMode KIWI, on the Howling Abyss too. Classified first, so it is never counted as anything else (ARAM among them). */
 export const MAYHEM_QUEUE = 2400;
 export const MAYHEM_GAME_MODE = "KIWI";
 
@@ -95,18 +105,19 @@ export function isGlobalCategory(value: unknown): value is GlobalCategory {
 }
 
 export function isCollectedCategory(value: unknown): value is CollectedCategory {
-  return value === "rift" || value === "arena";
+  return typeof value === "string" && (COLLECTED_CATEGORIES as readonly string[]).includes(value);
 }
 
-/** The address's `build` parameter: "arena" or "mayhem"; anything else (absent included) is Summoner's Rift. */
+/** The address's `build` parameter: "arena", "aram" or "mayhem"; anything else (absent included) is Summoner's Rift. */
 export function globalCategoryFromParam(value: string | null | undefined): GlobalCategory {
-  return value === "arena" || value === "mayhem" ? value : DEFAULT_GLOBAL_CATEGORY;
+  return value === "arena" || value === "aram" || value === "mayhem" ? value : DEFAULT_GLOBAL_CATEGORY;
 }
 
-/** A match's category from its own record, or null for a match no category counts. */
+/** A match's category from its own record, or null for a match no category counts. ARAM: Mayhem first (its queue or its mode, whatever its map), so a Mayhem game is never ARAM; ARAM needs all three of its queue, map and mode. */
 export function categoryOf(info: { queueId?: number | null; mapId?: number | null; gameMode?: string | null }): GlobalCategory | null {
   if (info.queueId === MAYHEM_QUEUE || info.gameMode === MAYHEM_GAME_MODE) return "mayhem";
   if (info.gameMode === ARENA_GAME_MODE && info.mapId === ARENA_MAP_ID) return "arena";
+  if (info.queueId === ARAM_QUEUE && info.mapId === ARAM_MAP_ID && info.gameMode === ARAM_GAME_MODE) return "aram";
   if (info.mapId === RIFT_MAP_ID && info.gameMode === RIFT_GAME_MODE && (RIFT_QUEUES as readonly number[]).includes(info.queueId ?? -1)) return "rift";
   return null;
 }
@@ -118,7 +129,7 @@ export function categoryOf(info: { queueId?: number | null; mapId?: number | nul
 /** Riot's `teamPosition` values: a Rift seat with none is not counted. */
 export const RIFT_POSITIONS = ["TOP", "JUNGLE", "MIDDLE", "BOTTOM", "UTILITY"] as const;
 export type RiftPosition = (typeof RIFT_POSITIONS)[number];
-/** The one role of a category without positions (Arena). */
+/** The one role of a category without positions (Arena, ARAM). */
 export const ALL_ROLE = "all";
 export type GlobalRole = RiftPosition | typeof ALL_ROLE;
 
@@ -126,7 +137,7 @@ export function isRiftPosition(value: unknown): value is RiftPosition {
   return typeof value === "string" && (RIFT_POSITIONS as readonly string[]).includes(value);
 }
 
-/** Whether `role` is one of `category`'s stored roles: a Rift position, or "all" for Arena. */
+/** Whether `role` is one of `category`'s stored roles: a Rift position, or "all" for Arena and ARAM. */
 export function validRole(category: CollectedCategory, role: unknown): role is GlobalRole {
   return category === "rift" ? isRiftPosition(role) : role === ALL_ROLE;
 }
@@ -137,11 +148,13 @@ export function validRole(category: CollectedCategory, role: unknown): role is G
 
 export const RIFT_KINDS = ["page", "spells", "skills", "start", "boots", "core", "build", "item4", "item5", "item6"] as const;
 export const ARENA_KINDS = ["augment", "aitem", "boots", "skills"] as const;
+/** ARAM counts Summoner's Rift's kinds (its items are the Howling Abyss's, map 12), in its own rows. */
+export const ARAM_KINDS = RIFT_KINDS;
 export type RiftKind = (typeof RIFT_KINDS)[number];
 export type ArenaKind = (typeof ARENA_KINDS)[number];
 export type GlobalKind = RiftKind | ArenaKind;
 export const GLOBAL_KINDS: readonly GlobalKind[] = [...new Set<GlobalKind>([...RIFT_KINDS, ...ARENA_KINDS])];
-export const KINDS_OF: Readonly<Record<CollectedCategory, readonly GlobalKind[]>> = { rift: RIFT_KINDS, arena: ARENA_KINDS };
+export const KINDS_OF: Readonly<Record<CollectedCategory, readonly GlobalKind[]>> = { rift: RIFT_KINDS, arena: ARENA_KINDS, aram: ARAM_KINDS };
 /** Kinds a seat holds several values of (each of its augments, each item it finished with), each counted once for the seat. */
 export const MULTI_KINDS: readonly GlobalKind[] = ["augment", "aitem"];
 /**
@@ -165,7 +178,7 @@ export const STORED_VALUES_PER_KIND = MAX_VALUES_PER_KIND + FRESH_VALUES_PER_KIN
 /** No value is this long or longer (the longest, a rune page with shards, is 54 characters). */
 export const MAX_VALUE_LENGTH = 60;
 
-const ITEM = "[1-9]\\d{0,5}"; // Summoner's Rift's items have four digits, Arena's copies six.
+const ITEM = "[1-9]\\d{0,5}"; // Summoner's Rift's and ARAM's items have four digits, Arena's copies six.
 const RUNE = "[1-9]\\d{3}"; // trees, runes and stat shards: four digits.
 const SPELL = "[1-9]\\d{0,3}";
 const AUGMENT = "[1-9]\\d{0,4}";
@@ -609,7 +622,7 @@ export const OPTION_MIN_GAMES = 10;
 export const OPTION_MIN_SHARE = 0.05;
 /** Up to this many configurations per part. */
 export const OPTIONS_PER_PART = 3;
-/** A Summoner's Rift configuration's win rate is shown from this many effective games (never in Arena). */
+/** A Summoner's Rift or ARAM configuration's win rate is shown from this many effective games (never in Arena). */
 export const WIN_RATE_GAMES = 100;
 
 /** The effective number of games, (Σw)² / Σw², never more than the seats observed: what the weighted seats are worth. */
@@ -647,7 +660,7 @@ export interface GlobalOption<V> {
   sampleGames: number;
   /** Its weighted share of the part's seats. */
   share: number;
-  /** Its weighted win rate: Summoner's Rift only, from WIN_RATE_GAMES effective games; null otherwise (always in Arena). */
+  /** Its weighted win rate: Summoner's Rift and ARAM, from WIN_RATE_GAMES effective games; null otherwise (always in Arena). */
   winRate: number | null;
   /** The win rate's 95% Wilson range, for its tip; null with no win rate. */
   winRange: { low: number; high: number } | null;
@@ -689,15 +702,8 @@ export interface AugmentValue {
   rarity: AugmentRarity | null;
 }
 
-/** One role's builds on Summoner's Rift. */
-export interface RiftRoleBuilds {
-  role: Role;
-  /** Effective games of the champion in this role in the window. */
-  games: number;
-  /** Seats observed (n ≥ games). */
-  observed: number;
-  /** Under SMALL_SAMPLE_GAMES: the "small sample" mark. */
-  small: boolean;
+/** The parts Summoner's Rift (each role's) and ARAM (no role) show: the same kinds, the same rules. */
+export interface ItemBuildParts {
   page: GlobalPart<RunePageValue>;
   spells: GlobalPart<BuildIcon[]>;
   skills: GlobalPart<SkillOrderValue>;
@@ -710,6 +716,17 @@ export interface RiftRoleBuilds {
   build: GlobalPart<BuildIcon[]>;
   /** The popular alternatives by item slot: the 4th, 5th and 6th completed item. */
   alternatives: { item4: GlobalPart<BuildIcon>; item5: GlobalPart<BuildIcon>; item6: GlobalPart<BuildIcon> };
+}
+
+/** One role's builds on Summoner's Rift. */
+export interface RiftRoleBuilds extends ItemBuildParts {
+  role: Role;
+  /** Effective games of the champion in this role in the window. */
+  games: number;
+  /** Seats observed (n ≥ games). */
+  observed: number;
+  /** Under SMALL_SAMPLE_GAMES: the "small sample" mark. */
+  small: boolean;
 }
 
 /** What the source line says: the category's sample over the window. */
@@ -753,10 +770,21 @@ export interface ArenaShownView {
   skills: GlobalPart<SkillOrderValue>;
 }
 
+/** ARAM (queue 450, the Howling Abyss): Summoner's Rift's parts with no role, win rates included (a win or a loss, five against five). */
+export interface AramShownView extends ItemBuildParts {
+  status: "shown";
+  category: "aram";
+  sample: GlobalSample;
+  games: number;
+  observed: number;
+  small: boolean;
+}
+
 export type GlobalBuildsView =
   | RiftShownView
   | ArenaShownView
-  /** Not enough games yet: `games`, the most effective games in one role (`role`; null in Arena) over the window (`patches`: its public names, newest first). */
+  | AramShownView
+  /** Not enough games yet: `games`, the most effective games in one role (`role`; null in Arena and ARAM) over the window (`patches`: its public names, newest first). */
   | { status: "few"; category: CollectedCategory; games: number; role: Role | null; currentPatch: string; patches: string[] }
   /** Not collected yet: nothing counted for the champion in this category on any patch of the window (`patches`; collection off, or never seen). */
   | { status: "none"; category: CollectedCategory; currentPatch: string; patches: string[] }
@@ -770,7 +798,7 @@ export interface GlobalBuildsViews {
   championName: string;
   /** Public name; null when the read failed before the patch was known. */
   currentPatch: string | null;
-  views: { rift: GlobalBuildsView; arena: GlobalBuildsView; mayhem: GlobalBuildsView };
+  views: Record<GlobalCategory, GlobalBuildsView>;
 }
 
 /** The patch window (internal names): the current patch and the ones before it in the window, newest first, as domain/patch recentPatches gives them (patches[0] is the current one). */
@@ -794,7 +822,7 @@ const MAYHEM: GlobalBuildsView = { status: "blocked", category: "mayhem" };
 
 /** The views when the read failed: unavailable, and ARAM: Mayhem's line, which needs no data. */
 export function unavailableGlobalBuilds(championName: string, currentPatch: string | null = null): GlobalBuildsViews {
-  return { championName, currentPatch, views: { rift: { status: "unavailable", category: "rift" }, arena: { status: "unavailable", category: "arena" }, mayhem: MAYHEM } };
+  return { championName, currentPatch, views: { rift: { status: "unavailable", category: "rift" }, arena: { status: "unavailable", category: "arena" }, aram: { status: "unavailable", category: "aram" }, mayhem: MAYHEM } };
 }
 
 /**
@@ -916,21 +944,21 @@ function pooledOf<R extends GlobalRowCounts>(rows: ReadonlyArray<R>, category: C
   return poolRows(of, window);
 }
 
-/** The rows a category shows (SHOW_GAMES effective games in the window; Arena's one row), or null; with the most games in one role for "few". */
+/** The rows a category shows (SHOW_GAMES effective games in the window; Arena's and ARAM's one row), or null; with the most games in one role for "few". */
 function shownOf(pooled: readonly GlobalBuildRow[], category: CollectedCategory): { shown: GlobalBuildRow[]; top: { games: number; role: GlobalRole | null } } {
   let top: { games: number; role: GlobalRole | null } = { games: 0, role: null };
   for (const r of pooled) {
     const games = effectiveGames(r);
     if (games > top.games) top = { games, role: r.role };
   }
-  const shown = pooled.filter((r) => (category === "arena" ? r.role === ALL_ROLE : true) && effectiveGames(r) >= SHOW_GAMES);
+  const shown = pooled.filter((r) => (category === "rift" ? true : r.role === ALL_ROLE) && effectiveGames(r) >= SHOW_GAMES);
   return { shown, top };
 }
 
 /**
  * The rows whose packed kinds a champion's views read, from its rows' counts alone (per patch or
- * pooled): Summoner's Rift's roles with SHOW_GAMES effective games in the window, and Arena's one
- * row with them; none for "few" or "none". The page reads the counts first, then only these keys'
+ * pooled): Summoner's Rift's roles with SHOW_GAMES effective games in the window, and Arena's and
+ * ARAM's one row with them; none for "few" or "none". The page reads the counts first, then only these keys'
  * kinds, pooled over the window in SQL (server/global-builds/store.ts), so a role it does not show
  * costs nothing.
  */
@@ -954,16 +982,26 @@ export function globalBuildsView(input: GlobalBuildsInput, category: GlobalCateg
   for (const n of input.names.filter((x) => x.kind === "augment" && inWindow.has(x.patch)).sort((a, b) => comparePatches(a.patch, b.patch))) names.set(n.id, n);
   const d = decoders(input.icons, (id) => names.get(id) ?? null);
   const icons = input.icons;
-  if (category === "arena") {
+  // Summoner's Rift's and ARAM's parts of one row, win rates included.
+  const itemParts = (r: GlobalBuildRow): ItemBuildParts => ({
+    page: partOf(r, "page", d.page, true, icons),
+    spells: partOf(r, "spells", d.spells, true, icons),
+    skills: partOf(r, "skills", d.skills, true, icons),
+    start: partOf(r, "start", d.start, true, icons),
+    boots: partOf(r, "boots", d.boots, true, icons),
+    core: partOf(r, "core", d.ordered, true, icons),
+    build: partOf(r, "build", d.ordered, true, icons),
+    alternatives: { item4: partOf(r, "item4", d.item, true, icons), item5: partOf(r, "item5", d.item, true, icons), item6: partOf(r, "item6", d.item, true, icons) },
+  });
+  if (category === "arena" || category === "aram") {
     const row = rows[0]!;
     const games = effectiveGames(row);
+    const counts = { sample, games, observed: row.n, small: games < SMALL_SAMPLE_GAMES };
+    if (category === "aram") return { status: "shown", category, ...counts, ...itemParts(row) };
     return {
       status: "shown",
       category,
-      sample,
-      games,
-      observed: row.n,
-      small: games < SMALL_SAMPLE_GAMES,
+      ...counts,
       augments: partOf(row, "augment", d.augment, false, icons),
       aitems: partOf(row, "aitem", d.item, false, icons),
       boots: partOf(row, "boots", d.boots, false, icons),
@@ -977,20 +1015,7 @@ export function globalBuildsView(input: GlobalBuildsInput, category: GlobalCateg
   const builds: Partial<Record<Role, RiftRoleBuilds>> = {};
   for (const { r, games } of shown) {
     const role = roleOf(r.role)!;
-    builds[role] = {
-      role,
-      games,
-      observed: r.n,
-      small: games < SMALL_SAMPLE_GAMES,
-      page: partOf(r, "page", d.page, true, icons),
-      spells: partOf(r, "spells", d.spells, true, icons),
-      skills: partOf(r, "skills", d.skills, true, icons),
-      start: partOf(r, "start", d.start, true, icons),
-      boots: partOf(r, "boots", d.boots, true, icons),
-      core: partOf(r, "core", d.ordered, true, icons),
-      build: partOf(r, "build", d.ordered, true, icons),
-      alternatives: { item4: partOf(r, "item4", d.item, true, icons), item5: partOf(r, "item5", d.item, true, icons), item6: partOf(r, "item6", d.item, true, icons) },
-    };
+    builds[role] = { role, games, observed: r.n, small: games < SMALL_SAMPLE_GAMES, ...itemParts(r) };
   }
   const roles = shown.map(({ r, games }) => ({ role: roleOf(r.role)!, games, share: everyRole > 0 ? r.w / everyRole : 0 }));
   return { status: "shown", category, sample, roles, defaultRole: roles[0]!.role, builds };
@@ -1001,7 +1026,7 @@ export function globalBuildsViews(input: GlobalBuildsInput): GlobalBuildsViews {
   return {
     championName: input.championName,
     currentPatch: publicPatchName(input.window.current),
-    views: { rift: globalBuildsView(input, "rift"), arena: globalBuildsView(input, "arena"), mayhem: globalBuildsView(input, "mayhem") },
+    views: { rift: globalBuildsView(input, "rift"), arena: globalBuildsView(input, "arena"), aram: globalBuildsView(input, "aram"), mayhem: globalBuildsView(input, "mayhem") },
   };
 }
 

@@ -6,6 +6,7 @@ import type { BuildIcon } from "@/domain/build-icons";
 import {
   GLOBAL_CATEGORIES,
   shownGlobalRole,
+  type AramShownView,
   type ArenaShownView,
   type AugmentValue,
   type GlobalBuildsView,
@@ -13,13 +14,14 @@ import {
   type GlobalCategory,
   type GlobalOption,
   type GlobalPart,
-  type RiftRoleBuilds,
+  type ItemBuildParts,
   type RiftShownView,
   type RunePageValue,
   type SkillOrderValue,
   type StartValue,
 } from "@/domain/global-builds";
 import {
+  ARAM_ONLY,
   ARENA_NO_WIN_RATES,
   BUILDS_TITLE,
   CATEGORY_LABELS,
@@ -82,8 +84,8 @@ import { useBuildsChoice } from "./builds-choice";
   global sample of public matches of the players on every region's ranked ladders, counted together
   over the last three patches (server/global-builds), never the team's own games.
 
-  - The category: Summoner's Rift (the default), Arena or ARAM: Mayhem, one at a time, a compact
-    segmented choice in the heading (the page's, build= in the address, so both columns of Compare
+  - The category: Summoner's Rift (the default), Arena, ARAM or ARAM: Mayhem, one at a time, a
+    compact segmented choice in the heading (the page's, build= in the address, so both columns of Compare
     read the same category). Every category's view came with the page: a change reads nothing.
   - Summoner's Rift: the champion's most common role by default, the others offered beside it with
     their shares (role= in the address, each column's own; Matchup Intel's lane is the default where
@@ -97,6 +99,9 @@ import { useBuildsChoice } from "./builds-choice";
     part is marked "Close".
   - Arena: augments (names), completed items, boots and skill order: shares and games only, with one
     line saying why there are no win rates (Riot's policy).
+  - ARAM (the Howling Abyss's queue 450, the owner's request of 1 Dec 2026): Summoner's Rift's parts
+    with no role choice, win rates included, and one line saying it is that ARAM only, never ARAM:
+    Mayhem (Compare's group choice as on the Rift).
   - ARAM: Mayhem, not collected yet, not enough games yet and unavailable: one compact line each.
   Factual statistics only: no advice, no verdict, popularity alone orders the choices.
 
@@ -320,7 +325,7 @@ function PartRow({ part, built, className }: { part: GlobalPartKey; built: Globa
  * give way (display: contents) so the label and each slot take a row of the board of their own, level
  * with the other champion's.
  */
-function LaterItems({ b, className, compare = false }: { b: RiftRoleBuilds; className?: string; compare?: boolean }) {
+function LaterItems({ b, className, compare = false }: { b: ItemBuildParts; className?: string; compare?: boolean }) {
   const id = `${React.useId()}-later`;
   const giveWay = compare ? COMPARE_SLOT_ROWS : undefined;
   return (
@@ -433,7 +438,7 @@ function Heading({ id, children, className }: { id: string; children?: React.Rea
 /** A segment never wider than its line: where one is alone on a line too short for it (a narrow phone at a large text size), its words wrap. */
 const SEGMENT_WRAPS = "max-w-full whitespace-normal";
 
-/** The category choice: Summoner's Rift, Arena, ARAM: Mayhem (the page's: both columns of Compare read it). */
+/** The category choice: Summoner's Rift, Arena, ARAM, ARAM: Mayhem (the page's: both columns of Compare read it). */
 function CategoryChoice({ championName, value, onChange }: { championName: string; value: GlobalCategory; onChange: (c: GlobalCategory) => void }) {
   return (
     <div role="radiogroup" aria-label={categoryChoiceLabel(championName)} className={segmentedGroupClass("-my-1")} data-testid="lookup-build-category">
@@ -487,7 +492,7 @@ function RoleChoice({ view, role, championName, onChange }: { view: RiftShownVie
 }
 
 /** The source line: the sample (global, its games, all regions and ranks, the patches counted together), then the champion's own games and the small-sample mark. */
-function SourceLine({ view, games, observed, small, role, championName, extra, className }: { view: RiftShownView | ArenaShownView; games: number; observed: number; small: boolean; role: Role | null; championName: string; extra?: React.ReactNode; className?: string }) {
+function SourceLine({ view, games, observed, small, role, championName, extra, className }: { view: RiftShownView | ArenaShownView | AramShownView; games: number; observed: number; small: boolean; role: Role | null; championName: string; extra?: React.ReactNode; className?: string }) {
   const s = view.sample;
   return (
     // Its items at the row's top: in Compare this row is a subgrid row as tall as the taller column's, and a column whose
@@ -539,7 +544,7 @@ const RIFT_COLUMNS: RiftRow[][] = [
   ["page", "spells", "skills", "start", "boots"],
   ["core", "build", "later"],
 ];
-/** Compare: a group at a time, the same in both columns. */
+/** Compare: a group at a time, the same in both columns (ARAM's too). */
 const RIFT_PARTS: Record<RiftGroup, RiftRow[]> = {
   runes: ["page", "spells", "skills"],
   early: ["start", "boots", "core"],
@@ -550,7 +555,8 @@ const ARENA_GROUPS: ArenaPartKey[][] = [
   ["boots", "skills"],
 ];
 
-function riftPart(b: RiftRoleBuilds, part: Exclude<RiftPartKey, "item4" | "item5" | "item6">): GlobalPart<unknown> {
+/** A part of Summoner's Rift's builds in a role, or of ARAM's (the same parts). */
+function riftPart(b: ItemBuildParts, part: Exclude<RiftPartKey, "item4" | "item5" | "item6">): GlobalPart<unknown> {
   return b[part] as GlobalPart<unknown>;
 }
 
@@ -598,16 +604,17 @@ export function ChampionBuilds({ views }: { views: GlobalBuildsViews }) {
   }
 
   const rowClass = compare ? "border-t border-border/60" : undefined;
-  const groups: React.ReactNode[][] =
-    view.category === "rift"
-      ? (() => {
-          const role = shownGlobalRole(view, asked, lane);
-          const b = view.builds[role]!;
-          const draw = (row: RiftRow) => (row === "later" ? <LaterItems key="later" b={b} className={rowClass} compare={compare} /> : <PartRow key={row} part={row} built={riftPart(b, row as Exclude<RiftPartKey, "item4" | "item5" | "item6">)} className={rowClass} />);
-          // One champion: every part, in two columns where wide. Compare: the group chosen, the same in both columns.
-          return (compare ? [RIFT_PARTS[group]] : RIFT_COLUMNS).map((rows) => rows.map(draw));
-        })()
-      : ARENA_GROUPS.map((g) => g.map((part) => <PartRow key={part} part={part} built={arenaPart(view, part)} className={rowClass} />));
+  // Summoner's Rift's parts (the role shown) and ARAM's (no role) are drawn alike.
+  const itemParts: ItemBuildParts | null = view.category === "rift" ? view.builds[shownGlobalRole(view, asked, lane)]! : view.category === "aram" ? view : null;
+  const groups: React.ReactNode[][] = itemParts
+    ? (() => {
+        const draw = (row: RiftRow) => (row === "later" ? <LaterItems key="later" b={itemParts} className={rowClass} compare={compare} /> : <PartRow key={row} part={row} built={riftPart(itemParts, row as Exclude<RiftPartKey, "item4" | "item5" | "item6">)} className={rowClass} />);
+        // One champion: every part, in two columns where wide. Compare: the group chosen, the same in both columns.
+        return (compare ? [RIFT_PARTS[group]] : RIFT_COLUMNS).map((rows) => rows.map(draw));
+      })()
+    : view.category === "arena"
+      ? ARENA_GROUPS.map((g) => g.map((part) => <PartRow key={part} part={part} built={arenaPart(view, part)} className={rowClass} />))
+      : [];
 
   let roleChoice: React.ReactNode = null;
   let source: React.ReactNode;
@@ -619,6 +626,22 @@ export function ChampionBuilds({ views }: { views: GlobalBuildsViews }) {
     const b = view.builds[role]!;
     roleChoice = <RoleChoice view={view} role={role} championName={name} onChange={(r) => setRole(r === fallback ? null : r)} />;
     source = <SourceLine view={view} games={b.games} observed={b.observed} small={b.small} role={role} championName={name} />;
+  } else if (view.category === "aram") {
+    source = (
+      <SourceLine
+        view={view}
+        games={view.games}
+        observed={view.observed}
+        small={view.small}
+        role={null}
+        championName={name}
+        extra={
+          <p className="text-xs text-fg-subtle" data-testid="lookup-build-aram-only">
+            {ARAM_ONLY}
+          </p>
+        }
+      />
+    );
   } else {
     source = (
       <SourceLine
@@ -645,14 +668,14 @@ export function ChampionBuilds({ views }: { views: GlobalBuildsViews }) {
       data-role={role ?? undefined}
       data-default-role={view.category === "rift" ? view.defaultRole : undefined}
       data-roles={view.category === "rift" ? view.roles.map((r) => `${r.role}:${Math.round(r.games)}:${r.share.toFixed(4)}`).join(",") : undefined}
-      data-group={compare && view.category === "rift" ? group : undefined}
+      data-group={compare && view.category !== "arena" ? group : undefined}
       {...sectionData}
     >
       <Heading id={headingId}>
         {categoryChoice}
         {roleChoice}
-        {/* Compare: which group of parts both columns show, at the heading's end (no row of its own: the board fits a desktop window). */}
-        {compare && view.category === "rift" && setGroup ? (
+        {/* Compare: which group of parts both columns show (Summoner's Rift's and ARAM's), at the heading's end (no row of its own: the board fits a desktop window). */}
+        {compare && view.category !== "arena" && setGroup ? (
           <div className="ml-auto min-w-0" data-testid="lookup-build-groups">
             <GroupChoice championName={name} value={group} onChange={setGroup} />
           </div>

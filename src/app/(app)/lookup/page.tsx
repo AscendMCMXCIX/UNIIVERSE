@@ -35,7 +35,7 @@ type Search = Record<string, string | string[] | undefined>;
  * counts, cached, streamed in after the abilities so they never wait for it; every category's view
  * at once, one shown at a time), for every signed-in account. The champions, hastes, builds roles,
  * the builds' category and Matchup Intel's queue come from the address
- * (?champion=<id or name>&haste=<n>&role=<role>&champion2=<id or name>&haste2=<n>&role2=<role>&build=<arena|mayhem>&queue=<solo|flex|draft|clash>);
+ * (?champion=<id or name>&haste=<n>&role=<role>&champion2=<id or name>&haste2=<n>&role2=<role>&build=<arena|aram|mayhem>&queue=<solo|flex|draft|clash>);
  * each champion is checked against the roster. With two champions and a lane (&lane=TOP…), MATCHUP
  * INTEL's early-lane band (docs/MATCHUP_INTEL.md) is streamed above the board the same way: Riot's
  * level-1 differences, the team's lane figures at 10:00 for accounts that may see teammates'

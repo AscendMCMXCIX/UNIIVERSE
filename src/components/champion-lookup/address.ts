@@ -10,7 +10,7 @@ import { isRole, parseRole, type Role } from "@/domain/roles";
   section on the role chosen there (left out for its default), in Compare Matchup Intel's lane
   (lane=TOP|JUNGLE|MID|BOTTOM|SUPPORT, written only with a second champion), Matchup Intel's queue
   (queue=solo|flex|draft|clash, Ranked Solo/Duo left out: its band's alone), and the builds'
-  category (build=arena|mayhem, Summoner's Rift left out: both columns' builds read it). The old
+  category (build=arena|aram|mayhem, Summoner's Rift left out: both columns' builds read it). The old
   builds source (source=master, the retired Master+ option) is ignored. The path stayed /lookup when
   Champion Lookup was renamed Champion Intel (24 Nov 2026), so every link made before still opens.
   Each part is left out when empty or the default (no champion; haste 0; Ranked Solo/Duo; Summoner's
@@ -117,7 +117,7 @@ export function queueFromAddress(v: string | string[] | undefined): LaneQueueKey
   return (LANE_QUEUE_KEYS as readonly string[]).includes(s) ? (s as LaneQueueKey) : DEFAULT_LANE_QUEUE;
 }
 
-/** The builds' category as the address gives it ("arena", "mayhem", in any case), or Summoner's Rift for none or anything else. */
+/** The builds' category as the address gives it ("arena", "aram", "mayhem", in any case), or Summoner's Rift for none or anything else. */
 export function buildFromAddress(v: string | string[] | undefined): GlobalCategory {
   return globalCategoryFromParam(one(v).toLowerCase());
 }

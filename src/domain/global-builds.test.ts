@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   ALL_ROLE,
+  ARAM_KINDS,
   ARENA_KINDS,
   augmentRarity,
   categoryOf,
@@ -11,6 +12,7 @@ import {
   FRAME_FLOOR,
   FRAME_TIERS,
   GLOBAL_PLATFORMS,
+  isCollectedCategory,
   isFrameStratum,
   isFrameTier,
   LADDER_STRATA,
@@ -52,6 +54,7 @@ import {
   type GlobalBuildTotals,
   type GlobalKind,
   type GlobalObservation,
+  type AramShownView,
   type RiftShownView,
 } from "./global-builds";
 import type { IconResolver } from "./build-icons";
@@ -100,7 +103,9 @@ describe("classifying a match by its own record", () => {
     for (const queueId of RIFT_QUEUES) expect(categoryOf({ queueId, mapId: 11, gameMode: "CLASSIC" })).toBe("rift");
     expect(RIFT_QUEUES).toEqual([400, 420, 430, 440, 490, 700]);
     expect(categoryOf({ queueId: 480, mapId: 11, gameMode: "CLASSIC" })).toBeNull(); // Swiftplay: a faster economy
-    expect(categoryOf({ queueId: 450, mapId: 12, gameMode: "ARAM" })).toBeNull();
+    // ARAM is its own category, never Summoner's Rift's.
+    expect(categoryOf({ queueId: 450, mapId: 12, gameMode: "ARAM" })).toBe("aram");
+    expect(categoryOf({ queueId: 450, mapId: 11, gameMode: "CLASSIC" })).toBeNull();
     expect(categoryOf({ queueId: 420, mapId: 12, gameMode: "CLASSIC" })).toBeNull();
     expect(categoryOf({ queueId: 420, mapId: 11, gameMode: "URF" })).toBeNull();
     expect(categoryOf({ queueId: 0, mapId: 11, gameMode: "CLASSIC" })).toBeNull(); // custom
@@ -114,17 +119,39 @@ describe("classifying a match by its own record", () => {
     expect(categoryOf({ queueId: 1700, mapId: 30, gameMode: "CLASSIC" })).toBeNull();
   });
 
+  // Added 1 Dec 2026 (the owner's request: "Be sure to include ARAAM in the builds and runes not just mayhem").
+  it("counts ARAM by its queue 450 on the Howling Abyss in its ARAM mode, apart from every other category, never ARAM: Mayhem", () => {
+    expect(categoryOf({ queueId: 450, mapId: 12, gameMode: "ARAM" })).toBe("aram");
+    // Each of the three must hold: another queue (ARAM Clash 720, the Butcher's Bridge's 100, ARURF 900), map or mode is not ARAM.
+    for (const queueId of [720, 100, 900, 0, 451]) expect(categoryOf({ queueId, mapId: 12, gameMode: "ARAM" }), String(queueId)).toBeNull();
+    expect(categoryOf({ queueId: 450, mapId: 14, gameMode: "ARAM" })).toBeNull();
+    expect(categoryOf({ queueId: 450, mapId: 12, gameMode: "URF" })).toBeNull();
+    expect(categoryOf({ queueId: 450, mapId: 12 })).toBeNull();
+    // ARAM: Mayhem is on the Howling Abyss too: by its queue or its mode it is Mayhem, never ARAM (never mixed).
+    expect(categoryOf({ queueId: 450, mapId: 12, gameMode: "KIWI" })).toBe("mayhem");
+    expect(categoryOf({ queueId: 2400, mapId: 12, gameMode: "ARAM" })).toBe("mayhem");
+    expect(isCollectedCategory("aram")).toBe(true);
+    expect(isCollectedCategory("mayhem")).toBe(false);
+    expect(COLLECTED_CATEGORIES).toEqual(["rift", "arena", "aram"]);
+    // ARAM counts Summoner's Rift's kinds in rows of its own, with one role.
+    expect(KINDS_OF.aram).toEqual(ARAM_KINDS);
+    expect(ARAM_KINDS).toEqual(RIFT_KINDS);
+    expect(validRole("aram", ALL_ROLE)).toBe(true);
+    expect(validRole("aram", "MIDDLE")).toBe(false);
+  });
+
   it("classifies ARAM: Mayhem by its queue or its mode, and never collects it", () => {
     expect(categoryOf({ queueId: 2400, mapId: 12, gameMode: "KIWI" })).toBe("mayhem");
     expect(categoryOf({ queueId: 2401, mapId: 12, gameMode: "KIWI" })).toBe("mayhem");
     expect(categoryOf({ queueId: 2400, mapId: 11, gameMode: "CLASSIC" })).toBe("mayhem");
-    expect(COLLECTED_CATEGORIES).toEqual(["rift", "arena"]);
+    expect(COLLECTED_CATEGORIES).not.toContain("mayhem");
   });
 
   it("reads the address's category, Summoner's Rift by default", () => {
     expect(globalCategoryFromParam(null)).toBe("rift");
     expect(globalCategoryFromParam("arena")).toBe("arena");
     expect(globalCategoryFromParam("mayhem")).toBe("mayhem");
+    expect(globalCategoryFromParam("aram")).toBe("aram");
     expect(globalCategoryFromParam("ARENA")).toBe("rift");
     expect(globalCategoryFromParam("solo")).toBe("rift");
   });
@@ -563,6 +590,9 @@ describe("the window a view pools", () => {
       { category: "arena", role: "all" },
     ]);
     expect(shownRowKeys(counts, { current: "16.22", patches: ["16.22"] })).toEqual([{ category: "rift", role: "BOTTOM" }]);
+    // ARAM's one row, with its 100 games over the window.
+    const aram = rowsOf("16.21", seats(130, { spells: "4,32" }, { category: "aram", role: "all" })).map(({ kinds: _k, ...r }) => r);
+    expect(shownRowKeys([...counts, ...aram], WINDOW)).toContainEqual({ category: "aram", role: "all" });
   });
 });
 
@@ -754,6 +784,60 @@ describe("Arena", () => {
   });
 });
 
+// Added 1 Dec 2026 (the owner's request: "Be sure to include ARAAM in the builds and runes not just mayhem").
+describe("ARAM", () => {
+  const aram = (rows: GlobalBuildRow[], over: Partial<GlobalBuildsInput> = {}) => globalBuildsView(input(rows, { championName: "Jinx", ...over }), "aram");
+  const shownAram = (rows: GlobalBuildRow[], over: Partial<GlobalBuildsInput> = {}): AramShownView => {
+    const v = aram(rows, over);
+    if (v.status !== "shown" || v.category !== "aram") throw new Error(`not shown: ${v.status}`);
+    return v;
+  };
+  const VALUES = { page: PAGE_A, spells: "4,32", skills: "QWE|QWE", start: "1055,2003,2003", boots: "3006", core: "6672>3031>3094", build: "6672>3031>3094>3036>3072", item4: "3036", item5: "3072", item6: "3026" };
+  const games = (n: number, values: GlobalObservation["values"] = VALUES, win = (i: number) => i % 5 < 3) => seats(n, values, { category: "aram", role: "all", champion: 222, win });
+
+  it("shows Summoner's Rift's parts with no role, from 100 games over the window, win rates from 100 games with their likely ranges", () => {
+    const rows = [...rowsOf("16.22", games(150)), ...rowsOf("16.21", games(90, { ...VALUES, page: PAGE_B, spells: "4,7" }))];
+    const v = shownAram(rows);
+    expect(v).toMatchObject({ status: "shown", category: "aram", games: 240, observed: 240, small: true });
+    expect("roles" in v).toBe(false);
+    expect(v.page.options.map((o) => o.key)).toEqual([PAGE_A, PAGE_B]);
+    expect(v.spells.options.map((o) => o.key)).toEqual(["4,32", "4,7"]);
+    expect(v.core.options[0]!.value.map((i) => i.name)).toEqual(["Item 6672", "Item 3031", "Item 3094"]);
+    expect(v.build.options[0]!.key).toBe("6672>3031>3094>3036>3072");
+    expect(v.alternatives.item6.options[0]!.key).toBe("3026");
+    // Win rates as on Summoner's Rift: from 100 games, with the range; under it none.
+    expect(v.page.options[0]).toMatchObject({ games: 150, winRate: 0.6 });
+    expect(v.page.options[0]!.winRange!.low).toBeLessThan(0.6);
+    expect(v.page.options[1]).toMatchObject({ games: 90, winRate: null, winRange: null });
+  });
+
+  it("is counted apart: a champion's ARAM rows never join its Summoner's Rift or Arena views, nor theirs ARAM's", () => {
+    const rift = rowsOf("16.22", seats(400, { spells: "4,14" }, { champion: 222, role: "BOTTOM" }));
+    const arena = rowsOf("16.22", seats(300, { augment: ["41"] }, { category: "arena", role: "all", champion: 222 }));
+    const views = globalBuildsViews(input([...rift, ...arena], { championName: "Jinx" }));
+    expect(views.views.aram).toEqual({ status: "none", category: "aram", currentPatch: "26.22", patches: NAMES });
+    const withAram = globalBuildsViews(input([...rift, ...arena, ...rowsOf("16.22", games(120))], { championName: "Jinx" }));
+    expect(withAram.views.aram).toMatchObject({ status: "shown", games: 120 });
+    // Summoner's Rift and Arena read as they did without ARAM's rows.
+    expect(withAram.views.rift).toEqual(views.views.rift);
+    expect(withAram.views.arena).toEqual(views.views.arena);
+    expect(views.views.mayhem).toEqual({ status: "blocked", category: "mayhem" });
+    // A row stored with a Rift position under ARAM is not ARAM's (one role, "all").
+    expect(rowProblem({ ...rowsOf("16.22", games(10))[0]!, role: "BOTTOM" })).toBe("role");
+  });
+
+  it("is 'few' with its games over the window and 'none' where nothing was counted, with no role", () => {
+    expect(aram(rowsOf("16.21", games(30)))).toEqual({ status: "few", category: "aram", games: 30, role: null, currentPatch: "26.22", patches: NAMES });
+    expect(aram([])).toEqual({ status: "none", category: "aram", currentPatch: "26.22", patches: NAMES });
+  });
+
+  it("says its own sample: ARAM's totals only", () => {
+    const t = (patch: string, category: "rift" | "arena" | "aram", n: number): GlobalBuildTotals => ({ patch, category, n, w: n, platforms: ["euw1"], tiers: ["GOLD"], firstWindow: null, lastWindow: null });
+    const v = shownAram(rowsOf("16.22", games(150)), { totals: [t("16.22", "rift", 5000), t("16.22", "arena", 900), t("16.22", "aram", 1200), t("16.21", "aram", 800)] });
+    expect(v.sample).toMatchObject({ categoryGames: 2000, patches: ["26.22", "26.21"], platforms: ["euw1"], tiers: ["GOLD"] });
+  });
+});
+
 describe("ARAM: Mayhem and failures", () => {
   it("is always blocked: Riot keeps its matches private", () => {
     const rows = rowsOf("16.22", seats(900, { spells: "4,14" }));
@@ -762,11 +846,12 @@ describe("ARAM: Mayhem and failures", () => {
   });
 
   it("says unavailable when the read failed, Mayhem's line apart", () => {
-    expect(unavailableGlobalBuilds("Thresh")).toEqual({ championName: "Thresh", currentPatch: null, views: { rift: { status: "unavailable", category: "rift" }, arena: { status: "unavailable", category: "arena" }, mayhem: { status: "blocked", category: "mayhem" } } });
+    expect(unavailableGlobalBuilds("Thresh")).toEqual({ championName: "Thresh", currentPatch: null, views: { rift: { status: "unavailable", category: "rift" }, arena: { status: "unavailable", category: "arena" }, aram: { status: "unavailable", category: "aram" }, mayhem: { status: "blocked", category: "mayhem" } } });
   });
 
   it("names every category's kinds", () => {
     expect(KINDS_OF.rift).toEqual(["page", "spells", "skills", "start", "boots", "core", "build", "item4", "item5", "item6"]);
     expect(KINDS_OF.arena).toEqual(["augment", "aitem", "boots", "skills"]);
+    expect(KINDS_OF.aram).toEqual(KINDS_OF.rift);
   });
 });

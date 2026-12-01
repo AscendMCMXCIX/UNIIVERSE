@@ -34,8 +34,10 @@ import { AppError } from "./app";
      whole day) gets the host's time in proportion to its players. A draw picks a stratum by its
      players, a page of it uniformly and a player of that page (the team's own left out), reads their
      ranked and normal match lists in the window, fetches two of each list's games with their
-     timelines, and observes every seat of each game a category counts (observe.ts); a game one of
-     the team's own accounts played in counts nowhere and its timeline is not read. Each draw adds
+     timelines, and observes every seat of each game a category counts (observe.ts: Summoner's Rift,
+     Arena and ARAM, each apart; ARAM's games come from the same normal list and the same match
+     fetches, and add only their timelines); a game one of the team's own accounts played in counts
+     nowhere and its timeline is not read. Each draw adds
      one over its chance of reaching the game through its drawn player, over the window's draws
      (drawWeight); a game reached twice adds both weights to one observation. A game can be reached
      through each of its players in the frame, so its expected weight is their number: every seat
@@ -64,7 +66,7 @@ export const RUN_MINUTES = 100;
 /** Players drawn from a ladder page, and games fetched from each of a player's lists. */
 export const PLAYERS_PER_DRAW = 1;
 export const GAMES_PER_LIST = 2;
-/** The match lists read for each player: ranked (Ranked Solo/Duo and Flex) and normal (Draft, Blind, Quickplay, Arena and the rest, each match then classified by its own record). */
+/** The match lists read for each player: ranked (Ranked Solo/Duo and Flex) and normal (Draft, Blind, Quickplay, Arena, ARAM and the rest, each match then classified by its own record). */
 export const MATCH_LISTS: readonly MatchListType[] = ["ranked", "normal"];
 const IDS_PER_LIST = 100;
 /** Time kept at the end of each platform's share, and of the run, for its POST. */
@@ -109,7 +111,7 @@ export interface CollectorSummary {
   patch?: string | null;
   population?: { platforms: number; strata: number };
   names?: number;
-  windows: Array<{ platform: string; outcome: string; draws: number; games: number; rift: number; arena: number }>;
+  windows: Array<{ platform: string; outcome: string; draws: number; games: number; rift: number; arena: number; aram: number }>;
   skipped: { platforms: number };
   keyRefused: boolean;
   requests?: Record<string, number>;
@@ -383,7 +385,7 @@ export async function runCollector(deps: CollectorDeps): Promise<CollectorSummar
       }
     }
     const games = [...reached.values()].filter((g): g is Reached => g !== null);
-    const report = { platform, outcome: "nothing drawn", draws, games: games.length, rift: games.filter((g) => g.category === "rift").length, arena: games.filter((g) => g.category === "arena").length };
+    const report = { platform, outcome: "nothing drawn", draws, games: games.length, rift: games.filter((g) => g.category === "rift").length, arena: games.filter((g) => g.category === "arena").length, aram: games.filter((g) => g.category === "aram").length };
     if (!draws || stop) {
       if (stop) report.outcome = "stopped";
       deps.log(`global-builds: ${platform}: ${draws} draws, ${games.length} games; not sent (${report.outcome})`);
@@ -392,7 +394,7 @@ export async function runCollector(deps: CollectorDeps): Promise<CollectorSummar
     const body = windowRequest({ platform, cursor: state.cursors[platform] ?? null, start: new Date(window.start).toISOString(), end: new Date(window.end).toISOString() }, games, draws);
     const res = await app.post(body).catch(() => ({ status: 0, outcome: null }));
     report.outcome = res.outcome ?? `answer ${res.status}`;
-    deps.log(`global-builds: ${platform}: ${Math.round((window.end - window.start) / 3_600_000)} h window, ${draws} draws, ${games.length} games (Summoner's Rift ${report.rift}, Arena ${report.arena}): ${report.outcome}`);
+    deps.log(`global-builds: ${platform}: ${Math.round((window.end - window.start) / 3_600_000)} h window, ${draws} draws, ${games.length} games (Summoner's Rift ${report.rift}, Arena ${report.arena}, ARAM ${report.aram}): ${report.outcome}`);
     return report;
   };
 
@@ -439,7 +441,7 @@ export async function runCollector(deps: CollectorDeps): Promise<CollectorSummar
   if (summary.keyRefused) deps.log("::warning::global-builds: Riot refused the key (401 or 403 on a ladder or a match list); every host stopped, the windows not sent are read again next run");
   const counted = summary.windows.filter((w) => w.outcome === "counted");
   deps.log(
-    `global-builds: done in ${summary.minutes} min; patch ${current}; ${counted.length} of ${summary.windows.length} windows counted, ${counted.reduce((s, w) => s + w.games, 0)} games (Summoner's Rift ${counted.reduce((s, w) => s + w.rift, 0)}, Arena ${counted.reduce((s, w) => s + w.arena, 0)}); ladder sizes measured on ${measuredPlatforms} platforms; ${skippedPlatforms.size} platforms skipped; requests ${Object.entries(summary.requests)
+    `global-builds: done in ${summary.minutes} min; patch ${current}; ${counted.length} of ${summary.windows.length} windows counted, ${counted.reduce((s, w) => s + w.games, 0)} games (Summoner's Rift ${counted.reduce((s, w) => s + w.rift, 0)}, Arena ${counted.reduce((s, w) => s + w.arena, 0)}, ARAM ${counted.reduce((s, w) => s + w.aram, 0)}); ladder sizes measured on ${measuredPlatforms} platforms; ${skippedPlatforms.size} platforms skipped; requests ${Object.entries(summary.requests)
       .map(([h, n]) => `${h} ${n}`)
       .join(", ")}`,
   );

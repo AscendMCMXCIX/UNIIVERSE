@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  ARAM_ONLY,
   ARENA_NO_WIN_RATES,
   CATEGORY_LABELS,
   CLOSE_TIP,
@@ -48,10 +49,14 @@ const WINDOW = ["26.22", "26.21", "26.20"];
 const sample = { categoryGames: 163_630, currentPatch: "26.22", patches: WINDOW, windowPatches: WINDOW, platforms: [...GLOBAL_PLATFORMS] };
 
 describe("the global builds' words", () => {
-  it("name the three categories, Summoner's Rift first", () => {
+  it("name the four categories, Summoner's Rift first, ARAM and ARAM: Mayhem as two modes", () => {
     // Riot's own name for the mode, as the registration and the compliance texts write it (changed 30 Nov 2026 from "ARAM Mayhem").
-    expect(Object.values(CATEGORY_LABELS)).toEqual(["Summoner's Rift", "Arena", "ARAM: Mayhem"]);
+    // ARAM added 1 Dec 2026 (the owner's request: "Be sure to include ARAAM in the builds and runes not just mayhem"), beside ARAM: Mayhem.
+    expect(Object.values(CATEGORY_LABELS)).toEqual(["Summoner's Rift", "Arena", "ARAM", "ARAM: Mayhem"]);
+    expect(CATEGORY_LABELS.aram).not.toMatch(/Mayhem/);
     expect(categoryChoiceLabel("Thresh")).toBe("Thresh's builds: game mode");
+    // ARAM's own line says which ARAM it counts, and that ARAM: Mayhem is not counted (private).
+    expect(ARAM_ONLY).toBe("Howling Abyss ARAM only: ARAM: Mayhem is not counted, as Riot keeps its matches private.");
   });
 
   // Changed 1 Dec 2026 (the owner's request: every rank, the last 3 patches together): the line named one patch, the previous one said so, and "Diamond+".
@@ -119,6 +124,7 @@ describe("the global builds' words", () => {
   it("put each state with nothing to show in one line, over the window", () => {
     expect(noneWords("rift")).toBe("Summoner's Rift builds are not collected yet");
     expect(noneWords("arena")).toBe("Arena builds are not collected yet");
+    expect(noneWords("aram")).toBe("ARAM builds are not collected yet");
     expect(noneTip("Nasus", WINDOW)).toBe("No games of Nasus have been counted in the global sample on patches 26.20 to 26.22.");
     expect(noneTip("Nasus", ["27.2", "27.1"])).toBe("No games of Nasus have been counted in the global sample on patches 27.1 and 27.2.");
     expect(noneTip("Nasus", ["27.1"])).toBe("No games of Nasus have been counted in the global sample on patch 27.1.");
@@ -126,7 +132,9 @@ describe("the global builds' words", () => {
     expect(fewWords(41.7, ["27.2", "27.1"])).toBe("Not enough games yet in the last 2 patches (42 of 100)");
     expect(fewWords(41.7, ["27.1"])).toBe("Not enough games yet on patch 27.1 (42 of 100)");
     expect(fewTip("Cassiopeia", 41.7, "MID", WINDOW)).toBe("Builds show from 100 weighted games in one role. Cassiopeia has 42 as Mid in the global sample over the last 3 patches.");
-    expect(fewTip("Garen", 12, null, ["27.1"])).toBe("Builds show from 100 weighted games in one role. Garen has 12 in the global sample on patch 27.1.");
+    // Arena and ARAM have no roles (changed 1 Dec 2026: their tip said "in one role").
+    expect(fewTip("Garen", 12, null, ["27.1"])).toBe("Builds show from 100 weighted games. Garen has 12 in the global sample on patch 27.1.");
+    expect(fewTip("Garen", 41.7, null, WINDOW)).toBe("Builds show from 100 weighted games. Garen has 42 in the global sample over the last 3 patches.");
     expect(MAYHEM_WORDS).toBe("ARAM: Mayhem builds aren't available, as Riot keeps these matches private.");
     expect(UNAVAILABLE_WORDS).toBe("Builds can't be loaded right now.");
     expect(ARENA_NO_WIN_RATES).toBe("No win rates: Riot does not allow them for Arena augments and items.");
@@ -150,7 +158,8 @@ describe("the global builds' words", () => {
       expect(words(t), t).toBeLessThanOrEqual(30);
       expect(t, t).not.toMatch(REFUSED);
     }
-    const lines = [sourceWords(sample), noneWords("rift"), fewWords(42, WINDOW), MAYHEM_WORDS, UNAVAILABLE_WORDS, ARENA_NO_WIN_RATES, ...Object.values(PART_LABELS), ...tips];
+    for (const t of [ARAM_ONLY, MAYHEM_WORDS]) expect(words(t), t).toBeLessThanOrEqual(30);
+    const lines = [sourceWords(sample), noneWords("rift"), noneWords("aram"), fewWords(42, WINDOW), MAYHEM_WORDS, UNAVAILABLE_WORDS, ARENA_NO_WIN_RATES, ARAM_ONLY, ...Object.values(PART_LABELS), ...tips];
     for (const t of lines) expect(t, t).not.toMatch(TEAM_SOURCE);
   });
 

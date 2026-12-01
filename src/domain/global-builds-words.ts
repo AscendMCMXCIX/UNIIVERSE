@@ -1,7 +1,7 @@
 import { formatCount, percent, percentRange } from "@/lib/format";
 import { ROLE_LABELS, type Role } from "@/domain/roles";
 import { getRiotPlatform } from "@/domain/riot-platforms";
-import { GLOBAL_PLATFORMS, SHOW_GAMES, SMALL_SAMPLE_GAMES, type GlobalCategory, type GlobalSample } from "@/domain/global-builds";
+import { GLOBAL_PLATFORMS, SHOW_GAMES, SMALL_SAMPLE_GAMES, type CollectedCategory, type GlobalCategory, type GlobalSample } from "@/domain/global-builds";
 
 /*
   Champion Intel's builds and runes in words (docs/CHAMPION_INTEL.md, "Builds and runes";
@@ -14,8 +14,8 @@ import { GLOBAL_PLATFORMS, SHOW_GAMES, SMALL_SAMPLE_GAMES, type GlobalCategory, 
 
 export const BUILDS_TITLE = "Builds and runes";
 
-/** The three categories, as the choice names them (Summoner's Rift first: the page's default). */
-export const CATEGORY_LABELS: Record<GlobalCategory, string> = { rift: "Summoner's Rift", arena: "Arena", mayhem: "ARAM: Mayhem" };
+/** The four categories, as the choice names them (Summoner's Rift first: the page's default; ARAM, the Howling Abyss's queue 450, beside ARAM: Mayhem and never it). */
+export const CATEGORY_LABELS: Record<GlobalCategory, string> = { rift: "Summoner's Rift", arena: "Arena", aram: "ARAM", mayhem: "ARAM: Mayhem" };
 
 /** Compare shows Summoner's Rift's parts a group at a time in both columns (so the board fits a desktop window); one champion shows them all. */
 export const RIFT_GROUPS = ["runes", "early", "build"] as const;
@@ -121,6 +121,8 @@ export const ROLE_SHARE_SAID = " of the champion's games";
 
 /** Arena: why no win rate shows (Riot's policy). */
 export const ARENA_NO_WIN_RATES = "No win rates: Riot does not allow them for Arena augments and items.";
+/** ARAM: which ARAM it counts, so it never reads as ARAM: Mayhem (which is not collected). */
+export const ARAM_ONLY = "Howling Abyss ARAM only: ARAM: Mayhem is not counted, as Riot keeps its matches private.";
 
 /* ---------------------------------------------------------------------------------------------
    The parts.
@@ -201,7 +203,7 @@ export function winTip(winRate: number, n: number, range: { low: number; high: n
   return `Won ${pct(winRate)} of ${games(n)}${likely}. A record of these games, not a forecast.`;
 }
 
-/** Arena boots part's choice where seats finished without boots, and the Rift's where three items were completed without them. */
+/** Arena boots part's choice where seats finished without boots, and the Rift's and ARAM's where three items were completed without them. */
 export const NO_BOOTS = "No boots";
 
 /** A part with nothing to name: too few games record it, or no choice is common enough. */
@@ -221,7 +223,7 @@ export const IN_ORDER_WORDS = "In purchase order:";
 --------------------------------------------------------------------------------------------- */
 
 /** Not collected yet: nothing counted for the champion in this category on any patch of the window. */
-export function noneWords(category: "rift" | "arena"): string {
+export function noneWords(category: CollectedCategory): string {
   return `${CATEGORY_LABELS[category]} builds are not collected yet`;
 }
 /** The window's patches named ("patches 26.20 to 26.22", "patches 27.1 and 27.2", "patch 27.1"), from its public names newest first. */
@@ -239,13 +241,14 @@ export function fewWords(games: number, windowPatches: readonly string[]): strin
   const where = windowPatches.length > 1 ? `in ${windowWords(windowPatches)}` : `on ${windowWords(windowPatches)}`;
   return `Not enough games yet ${where} (${formatCount(games)} of ${formatCount(SHOW_GAMES)})`;
 }
+/** Why a category shows no builds yet: from SHOW_GAMES weighted games in one role (Summoner's Rift), or in the mode (Arena and ARAM, which have no roles: `role` null). */
 export function fewTip(championName: string, games: number, role: Role | null, windowPatches: readonly string[]): string {
   const where = role ? ` as ${ROLE_LABELS[role]}` : "";
   const over = windowPatches.length > 1 ? `over ${windowWords(windowPatches)}` : `on ${windowWords(windowPatches)}`;
-  return `Builds show from ${formatCount(SHOW_GAMES)} weighted games in one role. ${championName} has ${formatCount(games)}${where} in the global sample ${over}.`;
+  return `Builds show from ${formatCount(SHOW_GAMES)} weighted games${role ? " in one role" : ""}. ${championName} has ${formatCount(games)}${where} in the global sample ${over}.`;
 }
 
-/** ARAM: Mayhem (Riot's name for the mode): Riot keeps its matches private. */
+/** ARAM: Mayhem (Riot's name for the mode, queue 2400): Riot keeps its matches private, so it is never collected, and never counted as ARAM. */
 export const MAYHEM_WORDS = "ARAM: Mayhem builds aren't available, as Riot keeps these matches private.";
 
 /** The read failed. */

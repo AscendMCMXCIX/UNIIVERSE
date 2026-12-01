@@ -212,10 +212,12 @@ describe("the collector, switched on (the test's switch)", () => {
       expect(x.rows.every((r) => r.w > 0 && r.n >= 1)).toBe(true);
     }
     const euw = sent.find((x) => x.platform === "euw1")!;
-    expect(euw.totals.map((t) => t.category).sort()).toEqual(["arena", "rift"]);
-    // ARAM games are fetched and counted nowhere; Summoner's Rift and Arena rows both come.
-    expect(new Set(euw.rows.map((r) => r.category))).toEqual(new Set(["rift", "arena"]));
-    expect(summary.windows.every((x) => x.outcome === "counted" && x.draws > 0)).toBe(true);
+    // Changed 1 Dec 2026 (the owner's request: ARAM in the builds): the normal list's ARAM games, fetched as before, are counted now in their own rows and totals, beside Summoner's Rift's and Arena's.
+    expect(euw.totals.map((t) => t.category).sort()).toEqual(["aram", "arena", "rift"]);
+    expect(new Set(euw.rows.map((r) => r.category))).toEqual(new Set(["rift", "arena", "aram"]));
+    expect(euw.rows.filter((r) => r.category === "aram").every((r) => (r as { role?: string }).role === "all")).toBe(true);
+    expect(summary.windows.every((x) => x.outcome === "counted" && x.draws > 0 && x.aram > 0 && x.aram <= x.games)).toBe(true);
+    expect(w.logs.some((l) => /^global-builds: euw1: 24 h window, \d+ draws, \d+ games \(Summoner's Rift \d+, Arena \d+, ARAM [1-9]\d*\): counted$/.test(l))).toBe(true);
     expect(summary).toMatchObject({ collection: "on", patch: "16.23", keyRefused: false, skipped: { platforms: 0 } });
     // Arena's names once a patch, before the windows.
     expect(w.posts[0]).toEqual({ kind: "names", patch: "16.23", names: [{ id: 1205, name: "ADAPt", rarity: "silver" }] });
@@ -248,9 +250,13 @@ describe("the collector, switched on (the test's switch)", () => {
     const rift = x!.totals.find((t) => t.category === "rift")!;
     expect(rift.w).toBeCloseTo(3, 6);
     const arena = x!.totals.find((t) => t.category === "arena")!;
-    // The normal list holds an Arena and an ARAM game, both fetched: the Arena game's weight is 1.
+    // The normal list holds an Arena and an ARAM game, both fetched: each game's weight is 1, each in its own category's totals.
     expect(arena).toMatchObject({ n: 1 });
     expect(arena.w).toBeCloseTo(1, 6);
+    const aram = x!.totals.find((t) => t.category === "aram")!;
+    expect(aram).toMatchObject({ n: 1 });
+    expect(aram.w).toBeCloseTo(1, 6);
+    expect(x!.rows.filter((r) => r.category === "aram")).toEqual([expect.objectContaining({ champion: 86, n: 1 })]);
   });
 
   // Changed 1 Dec 2026 (every rank): from 30 Nov the frame was Diamond IV to Challenger (7 strata).
@@ -374,7 +380,7 @@ describe("the collector, switched on (the test's switch)", () => {
     const s = state({ population: GLOBAL_PLATFORMS.flatMap((p) => strata(p, p === "euw1" ? { "DIAMOND II": 450 } : {})), names: 3 });
     const summary = await runCollector(deps(w, {}, s));
     const report = summary.windows.find((x) => x.platform === "euw1")!;
-    // The first draw is 10 requests (a ladder page, two lists, three Summoner's Rift and Arena games with their timelines, an ARAM game without); the second, at least 3, dies on the 13th: one complete draw.
+    // The first draw is 11 requests (a ladder page, two lists, two Summoner's Rift games, an Arena game and an ARAM game, each with its timeline); the second dies on the 13th: one complete draw.
     expect(report.draws).toBe(1);
     expect(windows(w)).toHaveLength(1);
   });

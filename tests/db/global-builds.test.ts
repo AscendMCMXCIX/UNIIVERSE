@@ -32,7 +32,8 @@ const testIcons: IconResolver = {
   Arena rows hold, pooled over the window's three patches (the kinds pooled in SQL as poolRows pools
   them); the in-memory demo's seed gives the states the browser tests read (shown with two roles over
   three patches, shown from the previous patch alone, few, none, Arena over two patches with names,
-  Mayhem blocked) and is the same on a second start; the loader says nothing without a current patch
+  ARAM over three patches with win rates and apart from the Rift, Mayhem blocked) and is the same on
+  a second start; the loader says nothing without a current patch
   and "unavailable" when the read fails; the state is counts and the switch's reasons only.
 */
 
@@ -96,6 +97,34 @@ describe("the global builds' storage, read and demo (switched off)", () => {
     await db.execute(sql`DELETE FROM global_builds WHERE champion = 1`);
   });
 
+  // Added 1 Dec 2026 (the owner's request: ARAM in the builds and runes, not just Mayhem): no migration, the category column is text.
+  it("stores ARAM's counts in rows of their own beside the same champion's Summoner's Rift row, and reads both back exactly", async () => {
+    const page = "8000:8021,9111,9104,8014|8300:8304,8345#5005,5008,5001";
+    const counted = countObservations(
+      [
+        { category: "rift", champion: 2, role: "BOTTOM", win: true, weight: 2, timeline: true, values: { page, spells: "4,7", core: "6672>3031>3094" } },
+        { category: "aram", champion: 2, role: "all", win: false, weight: 3, timeline: true, values: { page, spells: "4,32", start: "1038,2003", core: "6672>3094>3031", boots: "3006" } },
+        { category: "aram", champion: 2, role: "all", win: true, weight: 1.5, timeline: false, values: { page, spells: "4,32" } },
+      ],
+      "16.10",
+    );
+    expect(counted.map((r) => `${r.category} ${r.role} ${r.n}`)).toEqual(["rift BOTTOM 1", "aram all 2"]);
+    try {
+      await putGlobalBuilds(db, { rows: counted, totals: [{ patch: "16.10", category: "aram", n: 2, w: 4.5, platforms: ["euw1"], tiers: ["GOLD"], firstWindow: null, lastWindow: null }] });
+      const read = await readChampionGlobalBuilds(db, { champion: 2, patches: ["16.10"] });
+      const byCategory = (a: { category: string }, b: { category: string }) => a.category.localeCompare(b.category);
+      expect([...read.rows].sort(byCategory)).toEqual([...counted].sort(byCategory));
+      for (const r of read.rows) expect(rowProblem(r)).toBeNull();
+      expect(read.totals).toEqual([{ patch: "16.10", category: "aram", n: 2, w: 4.5, platforms: ["euw1"], tiers: ["GOLD"], firstWindow: null, lastWindow: null }]);
+      // The pooled read keeps them apart too: one pooled row per category.
+      const pooled = await readChampionGlobalBuilds(db, { champion: 2, patches: ["16.10"], window: { current: "16.10", patches: ["16.10"] } });
+      expect(pooled.rows.map((r) => `${r.category} ${r.role} ${r.n}`).sort()).toEqual(["aram all 2", "rift BOTTOM 1"]);
+    } finally {
+      await db.execute(sql`DELETE FROM global_builds WHERE champion = 2`);
+      await db.execute(sql`DELETE FROM global_build_totals WHERE patch = '16.10'`);
+    }
+  });
+
   it("seeds the in-memory demo's counts on the window's three patches, valid in every value, the same on a second start", async () => {
     await makeCurrent(db, "16.22", "16.21");
     await seedDemoGlobalBuilds(db);
@@ -104,13 +133,15 @@ describe("the global builds' storage, read and demo (switched off)", () => {
     // 16.20 is not in the known patches: the window's third comes from the numbers (domain/patch recentPatches).
     expect(new Set(first.map((r) => r.patch))).toEqual(new Set(["16.22", "16.21", "16.20"]));
     expect(new Set(first.map((r) => r.champion))).toEqual(new Set([KEYS.Thresh, KEYS.Leona, KEYS.Ahri, KEYS.Cassiopeia, KEYS.Garen, KEYS.Jinx]));
+    // ARAM: Jinx's and Garen's rows on all three patches, one role each.
+    expect(new Set(first.filter((r) => r.category === "aram").map((r) => `${r.champion} ${r.patch} ${r.role}`))).toEqual(new Set(["16.22", "16.21", "16.20"].flatMap((p) => [`${KEYS.Garen} ${p} all`, `${KEYS.Jinx} ${p} all`])));
     for (const r of first) {
       expect(rowProblem(r), JSON.stringify([r.champion, r.patch, r.role])).toBeNull();
       for (const [kind, entries] of Object.entries(r.kinds as Record<string, Array<[string]>>)) for (const [value] of entries) if (value !== "") expect(validKindValue(kind as GlobalKind, value)).toBe(true);
     }
     const totals = rowsOf<Record<string, unknown>>(await db.execute(sql`SELECT patch, category, n, w, platforms, tiers FROM global_build_totals ORDER BY patch, category`));
-    // Arena on the current and previous patches only.
-    expect(totals.map((t) => [t.patch, t.category])).toEqual([["16.20", "rift"], ["16.21", "arena"], ["16.21", "rift"], ["16.22", "arena"], ["16.22", "rift"]]);
+    // Arena on the current and previous patches only; ARAM and the Rift on all three.
+    expect(totals.map((t) => [t.patch, t.category])).toEqual([["16.20", "aram"], ["16.20", "rift"], ["16.21", "aram"], ["16.21", "arena"], ["16.21", "rift"], ["16.22", "aram"], ["16.22", "arena"], ["16.22", "rift"]]);
     for (const t of totals) expect(totalsProblem({ ...t, firstWindow: null, lastWindow: null })).toBeNull();
     await seedDemoGlobalBuilds(db);
     expect(await snapshot()).toEqual(first);
@@ -120,8 +151,8 @@ describe("the global builds' storage, read and demo (switched off)", () => {
 
   it("reads one champion's rows as a range of the key, with the totals and only its own augments' names", async () => {
     const garen = await readChampionGlobalBuilds(db, { champion: KEYS.Garen, patches: WINDOW.patches });
-    expect(new Set(garen.rows.map((r) => `${r.patch} ${r.category} ${r.role}`))).toEqual(new Set(["16.22 rift TOP", "16.21 rift TOP", "16.20 rift TOP", "16.22 arena all", "16.21 arena all"]));
-    expect(garen.totals).toHaveLength(5);
+    expect(new Set(garen.rows.map((r) => `${r.patch} ${r.category} ${r.role}`))).toEqual(new Set(["16.22 rift TOP", "16.21 rift TOP", "16.20 rift TOP", "16.22 arena all", "16.21 arena all", "16.22 aram all", "16.21 aram all", "16.20 aram all"]));
+    expect(garen.totals).toHaveLength(8);
     const held = new Set(garen.rows.filter((r) => r.category === "arena").flatMap((r) => (r.kinds.augment ?? []).map((e) => e[0]).filter((v) => v !== "")));
     expect(garen.names.length).toBeGreaterThan(0);
     expect(garen.names.every((n) => held.has(String(n.id)))).toBe(true);
@@ -168,7 +199,7 @@ describe("the global builds' storage, read and demo (switched off)", () => {
     expect(one.rows.map((r) => r.n).sort()).toEqual(current.map((r) => r.n).sort());
   });
 
-  it("gives the page the demo's states: two roles over three patches and a close part, shown from the previous patch alone, too few, none, Arena over two patches with names, Mayhem blocked", async () => {
+  it("gives the page the demo's states: two roles over three patches and a close part, shown from the previous patch alone, too few, none, Arena over two patches with names, ARAM apart with win rates, Mayhem blocked", async () => {
     const thresh = await loadGlobalBuilds(db, { key: KEYS.Thresh, name: "Thresh" });
     expect(thresh).toMatchObject({ championName: "Thresh", currentPatch: "26.22" });
     const rift = thresh!.views.rift;
@@ -193,6 +224,7 @@ describe("the global builds' storage, read and demo (switched off)", () => {
     expect(support.core.options[0]!.value.every((i) => i.name !== "")).toBe(true);
     expect(support.core.options.some((o) => o.winRate !== null && o.winRange !== null)).toBe(true);
     expect(thresh!.views.arena).toEqual({ status: "none", category: "arena", currentPatch: "26.22", patches: ["26.22", "26.21", "26.20"] });
+    expect(thresh!.views.aram).toEqual({ status: "none", category: "aram", currentPatch: "26.22", patches: ["26.22", "26.21", "26.20"] });
     expect(thresh!.views.mayhem).toEqual({ status: "blocked", category: "mayhem" });
 
     // Ahri: none on the current patch, 600 seats on the previous one: shown, the window pooled.
@@ -204,7 +236,7 @@ describe("the global builds' storage, read and demo (switched off)", () => {
     expect(cass?.status === "few" && cass.games).toBeLessThan(100);
     const nasus = await loadGlobalBuilds(db, { key: KEYS.Nasus, name: "Nasus" });
     const window = ["26.22", "26.21", "26.20"];
-    expect(nasus!.views).toEqual({ rift: { status: "none", category: "rift", currentPatch: "26.22", patches: window }, arena: { status: "none", category: "arena", currentPatch: "26.22", patches: window }, mayhem: { status: "blocked", category: "mayhem" } });
+    expect(nasus!.views).toEqual({ rift: { status: "none", category: "rift", currentPatch: "26.22", patches: window }, arena: { status: "none", category: "arena", currentPatch: "26.22", patches: window }, aram: { status: "none", category: "aram", currentPatch: "26.22", patches: window }, mayhem: { status: "blocked", category: "mayhem" } });
 
     for (const [name, key, role] of [["Garen", KEYS.Garen, "TOP"], ["Jinx", KEYS.Jinx, "ADC"]] as const) {
       const views = (await loadGlobalBuilds(db, { key, name }))!.views;
@@ -217,7 +249,24 @@ describe("the global builds' storage, read and demo (switched off)", () => {
       // Arena is counted on the current and previous patches: the last 2 patches, 12 of 15 regions.
       expect(arena.sample).toMatchObject({ categoryGames: 6_120 + 9_870, patches: ["26.22", "26.21"] });
       expect(arena.sample.platforms).toHaveLength(12);
+      // ARAM: Summoner's Rift's parts with no role, win rates where 100 games, its own sample (all three patches, every region).
+      const aram = views.aram;
+      if (aram.status !== "shown" || aram.category !== "aram") throw new Error(aram.status);
+      expect(aram.sample).toMatchObject({ categoryGames: 18_420 + 27_960 + 25_270, patches: ["26.22", "26.21", "26.20"] });
+      expect(aram.sample.platforms).toHaveLength(15);
+      expect(aram.observed).toBe(name === "Jinx" ? 2_400 : 400);
+      expect(aram.small).toBe(name === "Garen");
+      for (const part of [aram.page, aram.spells, aram.skills, aram.start, aram.boots, aram.core]) expect(part.status).toBe("shown");
+      expect(aram.page.options[0]!.winRate).not.toBeNull();
+      expect(aram.page.options[0]!.winRange).not.toBeNull();
+      expect(aram.spells.options[0]!.key).toBe("4,32");
     }
+    // Jinx's ARAM and Summoner's Rift counts are apart: her ARAM rune page leads with Fleet Footwork, her Rift one with Press the Attack.
+    const jinx = (await loadGlobalBuilds(db, { key: KEYS.Jinx, name: "Jinx" }))!.views;
+    if (jinx.aram.status !== "shown" || jinx.aram.category !== "aram" || jinx.rift.status !== "shown" || jinx.rift.category !== "rift") throw new Error("Jinx not shown");
+    expect(jinx.aram.page.options[0]!.key).toMatch(/^8000:8021,/);
+    expect(jinx.rift.builds.ADC!.page.options[0]!.key).toMatch(/^8000:8008,/);
+    expect(jinx.rift.builds.ADC!.spells.options.map((o) => o.key)).not.toContain("4,32");
   });
 
   it("says nothing without the game's current patch from Data Dragon, and 'unavailable' when the read fails, logging no identifier", async () => {
@@ -231,7 +280,7 @@ describe("the global builds' storage, read and demo (switched off)", () => {
     try {
       await db.execute(sql`ALTER TABLE global_builds RENAME TO global_builds_away`);
       const failed = await loadGlobalBuilds(db, { key: KEYS.Thresh, name: "Thresh" });
-      expect(failed).toEqual({ championName: "Thresh", currentPatch: "26.22", views: { rift: { status: "unavailable", category: "rift" }, arena: { status: "unavailable", category: "arena" }, mayhem: { status: "blocked", category: "mayhem" } } });
+      expect(failed).toEqual({ championName: "Thresh", currentPatch: "26.22", views: { rift: { status: "unavailable", category: "rift" }, arena: { status: "unavailable", category: "arena" }, aram: { status: "unavailable", category: "aram" }, mayhem: { status: "blocked", category: "mayhem" } } });
       const logged = errors.mock.calls.map((c) => String(c[0])).join("\n");
       expect(logged).toContain("global-builds.failed");
       expect(logged).not.toContain("Thresh");
@@ -247,7 +296,7 @@ describe("the global builds' storage, read and demo (switched off)", () => {
     expect(state.rows).toBeGreaterThan(10);
     expect(state.bytes).toBeGreaterThan(0);
     expect(state.bytes).toBeLessThan(state.maxBytes);
-    expect(state.samples.map((s) => `${s.patch} ${s.category}`)).toEqual(["16.22 arena", "16.22 rift", "16.21 arena", "16.21 rift", "16.20 rift"]);
+    expect(state.samples.map((s) => `${s.patch} ${s.category}`)).toEqual(["16.22 aram", "16.22 arena", "16.22 rift", "16.21 aram", "16.21 arena", "16.21 rift", "16.20 aram", "16.20 rift"]);
     expect(JSON.stringify(state)).not.toMatch(/puuid|Thresh/i);
     expect(globalBuildsHealth({} as NodeJS.ProcessEnv)).toEqual({ collection: "off" });
     expect(globalBuildsHealth({ UNIIVERSE_DB_MODE: "memory" } as unknown as NodeJS.ProcessEnv)).toEqual({ collection: "off" });

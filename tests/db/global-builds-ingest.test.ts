@@ -142,6 +142,38 @@ describe("the global builds' ingestion", () => {
     expect((await stored(db))[0]!.n).toBe(8);
   });
 
+  // Added 1 Dec 2026 (the owner's request: ARAM in the builds and runes, not just Mayhem).
+  it("counts a window's ARAM games in rows and totals of their own, beside the same champion's Summoner's Rift rows, merged apart across windows", async () => {
+    const aram = (n: number, weight: number) =>
+      countObservations(
+        Array.from({ length: n }, (_, i): GlobalObservation => ({ category: "aram", champion: 222, role: "all", win: i % 2 === 0, weight, timeline: true, values: { page: PAGE, spells: "4,32", start: "1038,2003", core: "6672>3094>3031", boots: "3006" } })),
+        "16.23",
+      );
+    const first = windowBody({ end: iso(NOW - 25 * H), start: iso(NOW - 49 * H), rows: [...rows(), ...aram(3, 5)], totals: [{ patch: "16.23", category: "rift", n: 1, w: 2, tiers: ["GOLD"] }, { patch: "16.23", category: "aram", n: 1, w: 5, tiers: ["SILVER"] }] });
+    expect(await ingestWindow(db, parsed(first), ON)).toMatchObject({ ok: true, outcome: "counted", rows: 2 });
+    const next = windowBody({ cursor: first.end, start: first.end, rows: aram(2, 4), totals: [{ patch: "16.23", category: "aram", n: 1, w: 4, tiers: ["IRON"] }] });
+    expect(await ingestWindow(db, parsed(next), ON)).toMatchObject({ ok: true, outcome: "counted", rows: 1 });
+    const all = await stored(db);
+    const rift = all.find((r) => r.category === "rift")!;
+    const aramRow = all.find((r) => r.category === "aram")!;
+    // The Rift row is the first window's alone; ARAM's holds both windows' ARAM seats, merged as mergeRows merges them.
+    expect(rift).toEqual(rows()[0]);
+    expect(aramRow).toEqual(mergeRows(aram(3, 5)[0]!, aram(2, 4)[0]!));
+    expect(aramRow).toMatchObject({ role: "all", n: 5, w: 23 });
+    expect(rowProblem(aramRow)).toBeNull();
+    const totals = rowsOf<Record<string, unknown>>(await db.execute(sql`SELECT category, n, w, tiers FROM global_build_totals WHERE patch = '16.23' ORDER BY category`));
+    expect(totals).toEqual([
+      { category: "aram", n: 2, w: 9, tiers: ["SILVER", "IRON"] },
+      { category: "rift", n: 1, w: 2, tiers: ["GOLD"] },
+    ]);
+    // An ARAM row with a Summoner's Rift position, or a Rift row with ARAM's one role, is refused (ARAM has no roles), and ARAM: Mayhem is no category at all.
+    for (const bad of [{ ...aram(1, 1)[0]!, role: "BOTTOM" }, { ...rows()[0]!, role: "all" }, { ...aram(1, 1)[0]!, category: "mayhem" }]) expect(windowSchema.safeParse(windowBody({ rows: [bad as GlobalBuildRow] })).success).toBe(false);
+    expect(windowSchema.safeParse(windowBody({ totals: [{ patch: "16.23", category: "mayhem", n: 1, w: 1, tiers: [] }] })).success).toBe(false);
+    // Each category's totals on each of a window's patches fit in one request.
+    const many = ["16.21", "16.22", "16.23", "16.24"].flatMap((patch) => ["rift", "arena", "aram"].map((category) => ({ patch, category, n: 1, w: 1, tiers: ["GOLD"] })));
+    expect(windowSchema.safeParse(windowBody({ totals: many })).success).toBe(true);
+  });
+
   it("lands two windows at once without a lost update, and counts the same window sent twice at once once", async () => {
     const [a, b] = await Promise.all([ingestWindow(db, parsed(windowBody({ platform: "euw1" })), ON), ingestWindow(db, parsed(windowBody({ platform: "kr" })), ON)]);
     expect([a.outcome, b.outcome]).toEqual(["counted", "counted"]);
