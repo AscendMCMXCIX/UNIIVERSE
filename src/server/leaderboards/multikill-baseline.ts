@@ -1,5 +1,5 @@
 import { unstable_cache, revalidateTag } from "next/cache";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { sql, type SQL } from "drizzle-orm";
 import type { Db } from "@/server/db/types";
 import { getDbHandle } from "@/server/db/client";
@@ -41,8 +41,19 @@ import type { LeaderboardData } from "./service";
 
 /** The shared entries' tag: an erasure drops every one (forgetMultikillBaseline). */
 export const MULTIKILL_CACHE_TAG = "multikill-baseline";
-/** Bumped when the statement's rows change shape, so an entry of an earlier shape is never read. */
+/**
+ * Bumped whenever the statement's rows change shape OR meaning (what baselineStatement counts), so an entry of an earlier
+ * kind is never read: data-cache entries outlive a deploy, and Next's own key does not change with the statement's text.
+ */
 const BASELINE_FORMAT = 1;
+
+/** A shared entry: the rows and when they were computed, so no entry is used past MAX_AGE_MS, whatever the data cache keeps. */
+interface SharedRows {
+  at: number;
+  rows: BaselineRow[];
+  /** Which call computed it (a random token): a call that gets back its own token ran the statement. */
+  by: string;
+}
 
 const MAX_AGE_MS = 30 * 60_000;
 const REFRESH_AFTER_MS = 10 * 60_000;
@@ -91,7 +102,8 @@ async function sharedCacheFor(db: Db): Promise<boolean> {
 
 /**
  * The shared entry's key: the team, the season, the rows' format, and a digest of the exact games and members the statement
- * reads (so a game added, or a member who joins or leaves, is a new entry). No match id or PUUID is in the key itself.
+ * reads (so a game added, a game's record arriving, or a member who joins or leaves, is a new entry: the caller passes each
+ * game as its match id and whether its record is stored). No match id or PUUID is in the key itself.
  */
 export function baselineCacheKey(teamId: string, season: number, matchIds: readonly string[], memberPuuids: readonly string[]): string[] {
   const digest = createHash("sha256").update([...matchIds].sort().join(",")).update("|").update([...new Set(memberPuuids)].sort().join(",")).digest("hex").slice(0, 32);
@@ -129,18 +141,37 @@ export async function loadMultikillBaseline(db: Db, teamId: string, data: Pick<L
   if (timing) timing.countingMs = msSince(counting);
   const statement = performance.now();
   const members = data.memberPuuids ?? [];
-  let ran = false;
-  const read = () => {
-    ran = true;
-    return readBaseline(db, matchIds, members);
-  };
-  const rows = !matchIds.length ? [] : (await sharedCacheFor(db)) ? await unstable_cache(read, baselineCacheKey(teamId, season, matchIds, members), { revalidate: MAX_AGE_MS / 1000, tags: [MULTIKILL_CACHE_TAG] })() : await read();
+  let rows: BaselineRow[] = [];
+  // When the rows were computed: the instance's own cache counts its 30 minutes from there, so a shared entry is never kept
+  // here past MAX_AGE_MS from its computation either.
+  let at = now;
+  let source: BaselineTiming["source"] = "statement";
+  if (matchIds.length && (await sharedCacheFor(db))) {
+    // Each game as its id and whether its record is stored: a record arriving is a new entry (its players then count).
+    const recorded = [...new Set(seasonGames(data.games, season).map((g) => `${g.matchId}:${g.kills === null ? 0 : 1}`))];
+    const token = randomUUID();
+    const entry = await unstable_cache(async (): Promise<SharedRows> => ({ at: now, rows: await readBaseline(db, matchIds, members), by: token }), baselineCacheKey(teamId, season, recorded, members), {
+      revalidate: MAX_AGE_MS / 1000,
+      tags: [MULTIKILL_CACHE_TAG],
+    })();
+    if (now - entry.at > MAX_AGE_MS) {
+      // Older than PRIVACY.md lets a cache keep what an erasure removed (the data cache can serve a stale entry while it
+      // refreshes, and a tag drop that failed outside a request would leave one): read the statement now instead.
+      rows = await readBaseline(db, matchIds, members);
+    } else {
+      rows = entry.rows;
+      at = entry.at;
+      if (entry.by !== token) source = "shared cache";
+    }
+  } else if (matchIds.length) {
+    rows = await readBaseline(db, matchIds, members);
+  }
   if (timing) {
     timing.statementMs = msSince(statement);
-    timing.source = ran || !matchIds.length ? "statement" : "shared cache";
+    if (matchIds.length) timing.source = source;
   }
   const baseline = buildMultikillBaseline(rows, reading.evidence);
-  cache.set(id, { key, at: now, baseline });
+  cache.set(id, { key, at, baseline });
   return baseline;
 }
 

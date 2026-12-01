@@ -16,20 +16,22 @@ import { syncStaticData } from "@/server/riot/static/sync";
   production database, and the code runs as inside the Next server (NEXT_RUNTIME).
 */
 
-const shared = vi.hoisted(() => ({ entries: new Map<string, unknown>(), tags: new Map<string, string[]>(), dropped: [] as string[], handle: null as unknown }));
+const shared = vi.hoisted(() => ({ entries: new Map<string, string>(), tags: new Map<string, string[]>(), dropped: [] as Array<[string, unknown]>, handle: null as unknown, failDrop: false }));
 vi.mock("next/cache", () => ({
   unstable_cache:
     <T,>(fn: () => Promise<T>, key: string[], options: { tags?: string[] }) =>
     async (): Promise<T> => {
       const k = JSON.stringify(key);
+      // Stored as JSON, as Next's data cache stores it: what comes back is a copy that went through serialization.
       if (!shared.entries.has(k)) {
-        shared.entries.set(k, await fn());
+        shared.entries.set(k, JSON.stringify(await fn()));
         shared.tags.set(k, options.tags ?? []);
       }
-      return shared.entries.get(k) as T;
+      return JSON.parse(shared.entries.get(k)!) as T;
     },
-  revalidateTag: (tag: string) => {
-    shared.dropped.push(tag);
+  revalidateTag: (tag: string, profile: unknown) => {
+    if (shared.failDrop) throw new Error("Invariant: static generation store missing");
+    shared.dropped.push([tag, profile]);
     for (const [k, tags] of shared.tags) if (tags.includes(tag)) shared.entries.delete(k);
   },
 }));
@@ -97,15 +99,36 @@ describe("the multikill comparison in the data cache every instance shares", () 
     const data = await loadLeaderboardData(handle.db, teamId);
     expect(shared.entries.size).toBeGreaterThan(0);
     clearCachesAfterErasure();
-    expect(shared.dropped).toContain(MULTIKILL_CACHE_TAG);
+    // Expired at once ({ expire: 0 }): never served once more while it refreshes.
+    expect(shared.dropped).toContainEqual([MULTIKILL_CACHE_TAG, { expire: 0 }]);
     expect(shared.entries.size).toBe(0);
     invalidateMultikillBaselineCache();
     const after: BaselineTiming = {};
     await loadMultikillBaseline(handle.db, teamId, data, season, NOW, after);
     expect(after.source).toBe("statement");
-    // forgetMultikillBaseline alone does the same (and never throws outside a request).
+    // forgetMultikillBaseline alone does the same, and never throws where the drop cannot run (outside a request).
     forgetMultikillBaseline();
     expect(shared.entries.size).toBe(0);
+    shared.failDrop = true;
+    expect(() => forgetMultikillBaseline()).not.toThrow();
+    shared.failDrop = false;
+  });
+
+  it("never uses a shared entry more than 30 minutes after it was computed, even where no erasure dropped it (the review of 1 Dec 2026)", async () => {
+    const data = await loadLeaderboardData(handle.db, teamId);
+    shared.entries.clear();
+    invalidateMultikillBaselineCache();
+    await loadMultikillBaseline(handle.db, teamId, data, season, NOW);
+    expect(shared.entries.size).toBe(1);
+    // 29 minutes on, a fresh instance reads the entry; 31 minutes on, it runs the statement although the entry is still there.
+    invalidateMultikillBaselineCache();
+    const within: BaselineTiming = {};
+    await loadMultikillBaseline(handle.db, teamId, data, season, NOW + 29 * 60_000, within);
+    expect(within.source).toBe("shared cache");
+    invalidateMultikillBaselineCache();
+    const past: BaselineTiming = {};
+    await loadMultikillBaseline(handle.db, teamId, data, season, NOW + 31 * 60_000, past);
+    expect(past.source).toBe("statement");
   });
 
   it("keys an entry by a digest of the exact games and members: no match id or PUUID in the key, the order irrelevant, any change a new entry", () => {
