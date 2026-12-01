@@ -24,7 +24,9 @@ defineJob({
     const target = targetOf(url);
     if (!target) return { ok: false, error: "DATABASE_URL is not a postgres:// address.", summary: { state: "unreadable-url" } };
     const mode = sslOption(url);
-    const current = mode === undefined ? "from-url-or-none" : String(mode);
+    // How the connection is set up now: "require" (encrypted, unverified), "verified" (stage 2's
+    // trust), false, or "from-url-or-none" when the URL's own sslmode decides (or a local host).
+    const current = mode === undefined ? "from-url-or-none" : typeof mode === "object" ? "verified" : String(mode);
     const result = await probeTls(target, { timeoutMs: Math.min(10_000, ctx.budgetMs) });
     if ("ok" in result) {
       ctx.log(`TLS handshake failed: ${result.error}`);
