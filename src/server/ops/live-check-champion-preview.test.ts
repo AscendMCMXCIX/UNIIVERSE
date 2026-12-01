@@ -32,10 +32,9 @@ const DEMO: ChampionPreviewRead = {
     { games: 1, says: true, rate: true, small: true },
   ],
   folded: 0,
-  lookup: 1,
-  lookupPage: true,
-  lookupChampion: true,
-  lookupLane: true,
+  // Since 1 Dec 2026 an opened opponent's detail holds its games and no link to Champion Intel.
+  lookup: 0,
+  opened: true,
   address: { champion: true, role: true },
 };
 const STEP = { next: true, address: true, replaced: true };
@@ -77,13 +76,15 @@ describe("All Champions' preview facts", () => {
     expect(failed({ ...DEMO, winRate: "40%" })).toEqual(["desktop: the preview shows the win rate, the wins over the games"]);
     expect(failed({ ...DEMO, winRate: "—" })).toHaveLength(1);
   });
-  it("fail a missing identity, an opponent row without its games and more than one Champion Intel link", () => {
+  it("fail a missing identity, an opponent row without its games, any link to Champion Intel, and an opponent that never opened", () => {
     expect(failed({ ...DEMO, portrait: false })).toHaveLength(1);
     expect(failed({ ...DEMO, opponents: [{ games: 7, says: false, rate: true, small: false }] })).toHaveLength(1);
+    // The link to Matchup Intel was removed on 1 Dec 2026 (the owner's request): its return fails.
+    expect(failed({ ...DEMO, lookup: 1 })).toEqual(["desktop: an opened opponent shows its games and no link to Champion Intel"]);
     expect(failed({ ...DEMO, lookup: 2 })).toHaveLength(1);
-    expect(failed({ ...DEMO, lookupChampion: false })).toHaveLength(1);
-    // The link carries the position as Matchup Intel's lane (since 27 Nov 2026).
-    expect(failed({ ...DEMO, lookupLane: false })).toHaveLength(1);
+    // An opponent that never opened is not "no link": the fact needs the opened detail.
+    expect(failed({ ...DEMO, opened: false })).toHaveLength(1);
+    expect(failed({ ...DEMO, opened: undefined })).toHaveLength(1);
   });
   it("fail a preview that is not a pane beside the list: a window, past the screen's edge, or laid over the list or the row's name", () => {
     const where = "desktop: the preview opens in a pane beside the list (no window), within the screen, the list and the row's name clear of it";
@@ -114,7 +115,7 @@ describe("All Champions' preview facts", () => {
   });
   it("fail, not warn, a preview whose answer could not be loaded", () => {
     expect(failed({ ...DEMO, opponents: [], lookup: 0, answered: false })).toEqual(["desktop: the opponents loaded"]);
-    expect(failed({ ...DEMO, opponents: [], lookup: 0 })).toHaveLength(2);
+    expect(failed({ ...DEMO, opponents: [], opened: false })).toHaveLength(2);
   });
   it("choose a row with 3+ games below the first screen when there is one", () => {
     const rows = [{ games: 9, open: false, top: 300, screen: 900 }, { games: 2, open: false, top: 1000, screen: 900 }, { games: 4, open: false, top: 1100, screen: 900 }];

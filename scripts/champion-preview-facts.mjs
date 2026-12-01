@@ -71,9 +71,8 @@ export function readChampionPreview(rowIndex) {
   const card = document.querySelector("[data-testid=all-champions-table]")?.getBoundingClientRect() ?? null;
   const name = row?.querySelector("[data-open-champion]")?.getBoundingClientRect() ?? null;
   const opponents = [...content.querySelectorAll("[data-testid=champion-preview-opponent]")];
+  // The link to Matchup Intel an opened opponent held from 27 Nov to 1 Dec 2026 (removed: the owner's request), counted so its return fails.
   const lookup = [...content.querySelectorAll("[data-testid=champion-preview-lookup]")];
-  const href = lookup[0]?.getAttribute("href") ?? "";
-  const q = new URL(href || "/", location.origin).searchParams;
   // The opened opponent: its pressed row (the flow, the table beside it), else its games' own section (the workspace, in the grid's place).
   const opened = opponents.find((o) => o.querySelector("button[aria-pressed=true]"))?.getAttribute("data-champion") ?? content.querySelector("[data-testid=champion-preview-pairing]")?.getAttribute("data-champion") ?? null;
   return {
@@ -105,11 +104,8 @@ export function readChampionPreview(rowIndex) {
     // One table: no fold of opponents behind a toggle (the "more opponents" folds until 25 Nov 2026).
     folded: content.querySelectorAll("[data-testid=champion-preview-more], [data-testid=champion-preview-more-listed]").length,
     lookup: lookup.length,
-    // The link opens Champion Intel with the preview's champion and the opened opponent side by side.
-    lookupPage: new URL(href || "/", location.origin).pathname === "/lookup",
-    lookupChampion: !!opened && q.get("champion") === content.getAttribute("data-champion") && q.get("champion2") === opened,
-    // Matchup Intel (since 27 Nov 2026): the preview's position as the lane (the bot lane's carry written BOTTOM).
-    lookupLane: !!opened && q.get("lane") === ({ TOP: "TOP", JUNGLE: "JUNGLE", MID: "MID", ADC: "BOTTOM", SUPPORT: "SUPPORT" }[role] ?? "?"),
+    // An opponent was opened (its pressed row, or its games' own section in the workspace).
+    opened: opened !== null,
     address: { champion: new URLSearchParams(location.search).get("champion") === content.getAttribute("data-champion"), role: new URLSearchParams(location.search).get("crole") === role },
   };
 }
@@ -160,12 +156,13 @@ export function championPreviewVerdicts({ kind, at, step, escaped, kept }) {
   const rate = /^(\d{1,3})%(?:\s|$)/.exec(at.winRate ?? "");
   fact("the preview shows the win rate, the wins over the games", !!rate && !!m && games > 0 && Math.abs(Number(rate[1]) - (100 * wins) / games) <= 0.5 + 1e-9, { winRate: at.winRate, record: at.record });
   if (at.loading || at.answered === false) fact("the opponents loaded", false, { loading: at.loading, answered: at.answered });
-  else if (at.noOpponents) out.push({ name: `${kind}: skipped: no lane opponent is known for this champion yet (its rows, the link to Champion Intel)`, status: "WARN", detail: { opponents: 0 } });
+  else if (at.noOpponents) out.push({ name: `${kind}: skipped: no lane opponent is known for this champion yet (its rows, an opened opponent)`, status: "WARN", detail: { opponents: 0 } });
   else {
     const list = at.opponents ?? [];
     fact('every opponent row carries its "N games" and its win rate, and there is at least one', list.length > 0 && list.every((o) => o.games > 0 && o.says && o.rate), { rows: list.length, without: list.filter((o) => !(o.games > 0 && o.says && o.rate)).length });
     fact("the lane opponents shown are most games first, the small samples (1–2 games) marked, none folded away (every opponent through the pages: the workspace's facts)", (at.folded ?? 0) === 0 && list.every((o, i) => i === 0 || list[i - 1].games >= o.games) && list.every((o) => o.small === o.games < 3), { rows: list.length, folded: at.folded ?? 0, small: list.filter((o) => o.small).length });
-    fact("an opened opponent shows one link to Matchup Intel: both champions side by side and the position as its lane (champion=, champion2=, lane=)", at.lookup === 1 && at.lookupPage && at.lookupChampion && at.lookupLane === true, { links: at.lookup, page: at.lookupPage, champions: at.lookupChampion, lane: at.lookupLane });
+    // Changed on 1 Dec 2026 (the owner's request): the opened opponent's detail no longer links to Matchup Intel in Champion Intel.
+    fact("an opened opponent shows its games and no link to Champion Intel", at.lookup === 0 && at.opened === true, { links: at.lookup, opened: at.opened });
   }
   if (step === null) out.push({ name: `${kind}: skipped: ↓ has no next row (the list has one champion)`, status: "WARN", detail: null });
   else fact("↓ moves the preview to the next row, replacing the address (no new history entry)", step.next && step.address && step.replaced, step);
