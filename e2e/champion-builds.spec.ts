@@ -61,12 +61,12 @@ test("Summoner's Rift by default: the champion's most common role, the others of
   await expect(roles).toHaveAccessibleName("Thresh's builds by role");
   await expect(roles.getByRole("radio")).toHaveText([/^Support\s*89%/, /^Bottom\s*11%/]);
   await expect(roles.getByRole("radio", { name: /^Support 89%/ })).toHaveAttribute("aria-checked", "true");
-  // The source line: a global sample, its games, all regions and ranks, the patch.
+  // The source line: a global sample, its games, all regions at Diamond and above (the high-elo frame of 30 Nov 2026), the patch.
   const source = view.getByTestId("lookup-build-source");
-  await expect(source).toHaveAttribute("data-line", "Global sample · 41,250 games · all regions and ranks · patch 26.22");
-  expect(await seen(source)).toBe("Global sample · 41,250 games · all regions and ranks · patch 26.22");
+  await expect(source).toHaveAttribute("data-line", "Global sample · 41,250 games · all regions, Diamond+ · patch 26.22");
+  expect(await seen(source)).toBe("Global sample · 41,250 games · all regions, Diamond+ · patch 26.22");
   await expect(source).toHaveAttribute("data-previous", "false");
-  await expect(view.getByTestId("lookup-build-source-tip")).toHaveAccessibleDescription(/ranked ladders of every region and tier, weighted by ladder size\. A sample, not every game; the team's own games play no part\./);
+  await expect(view.getByTestId("lookup-build-source-tip")).toHaveAccessibleDescription("Public matches of players at Diamond and above on every region's ranked ladders, weighted by ladder size. A sample, not every game; the team's own games play no part.");
   expect(await seen(view.getByTestId("lookup-build-role-games"))).toBe("1,224 games as Support");
   await expect(view.getByTestId("lookup-build-role-games")).toHaveAttribute("data-small", "false");
   // Every part, in two groups side by side on the desktop.
@@ -120,7 +120,7 @@ test("each ⓘ says one thing in plain words, every win rate with its likely ran
   const win = part(page, "page").getByTestId("lookup-build-win").first();
   await expect(win).toHaveText("48% won");
   await expect(win).toHaveAccessibleDescription(/^Won 48% of 705 games, likely \d{1,2}–\d{1,2}%\. A record of these games, not a forecast\.$/);
-  await expect(builds(page).getByTestId("lookup-build-games")).toHaveAccessibleDescription(/^1,600 of Thresh's games were seen\. Weighted by ladder size and each match's ranked players, they count as 1,224 games/);
+  await expect(builds(page).getByTestId("lookup-build-games")).toHaveAccessibleDescription(/^1,600 of Thresh's games were seen\. Weighted by ladder size and each match's players at Diamond and above, they count as 1,224 games/);
   await expect(part(page, "boots").getByTestId("lookup-build-close")).toHaveAccessibleDescription("The top choices are played about as often: the sample cannot tell which is more common.");
   // Each choice in words for a screen reader: its share of the part's games, and its games.
   await expect(part(page, "page").getByTestId("lookup-build-option").first()).toContainText(/58% of [\d,]+ games with a rune page played this rune page and stat shards \(705 games, weighted\)\./);
@@ -174,9 +174,9 @@ test("the category is chosen here, with no request, in the address as build= (ne
   await expect(page).toHaveURL(/\/lookup\?champion=Garen&build=arena$/);
   expect(param(page, "queue")).toBeNull();
   // The demo's Arena sample holds 12 of the 15 regions: the line says so, and its ⓘ (changed 30 Nov 2026, review ops-4: it said all regions).
-  await expect(view.getByTestId("lookup-build-source")).toHaveAttribute("data-line", "Global sample · 6,120 games · 12 of 15 regions, all ranks · patch 26.22");
-  expect(await seen(view.getByTestId("lookup-build-source"))).toBe("Global sample · 6,120 games · 12 of 15 regions, all ranks · patch 26.22");
-  await expect(view.getByTestId("lookup-build-source-tip")).toHaveAccessibleDescription("Public matches from the ranked ladders of 12 of 15 regions, every tier, weighted by ladder size. A sample, not every game; the team's own games play no part.");
+  await expect(view.getByTestId("lookup-build-source")).toHaveAttribute("data-line", "Global sample · 6,120 games · 12 of 15 regions, Diamond+ · patch 26.22");
+  expect(await seen(view.getByTestId("lookup-build-source"))).toBe("Global sample · 6,120 games · 12 of 15 regions, Diamond+ · patch 26.22");
+  await expect(view.getByTestId("lookup-build-source-tip")).toHaveAccessibleDescription("Public matches of players at Diamond and above in 12 of 15 regions, weighted by ladder size. A sample, not every game; the team's own games play no part.");
   expect(await seen(view.getByTestId("lookup-build-role-games"))).toMatch(/^323 games\s*small sample$/);
   await expect(view.getByTestId("lookup-build-no-win")).toHaveText("No win rates: Riot does not allow them for Arena augments and items.");
   // No role in Arena, no win rate anywhere, no range.
@@ -215,8 +215,8 @@ test("the states with nothing to show: the previous patch said in the line, not 
   await page.goto("/lookup?champion=Ahri");
   await ready(page);
   const source = builds(page).getByTestId("lookup-build-source");
-  await expect(source).toHaveAttribute("data-line", "Global sample · 63,480 games · all regions and ranks · patch 26.21 · not enough games on 26.22 yet");
-  expect(await seen(source)).toBe("Global sample · 63,480 games · all regions and ranks · patch 26.21 · not enough games on 26.22 yet");
+  await expect(source).toHaveAttribute("data-line", "Global sample · 63,480 games · all regions, Diamond+ · patch 26.21 · not enough games on 26.22 yet");
+  expect(await seen(source)).toBe("Global sample · 63,480 games · all regions, Diamond+ · patch 26.21 · not enough games on 26.22 yet");
   await expect(source).toHaveAttribute("data-previous", "true");
   await expect(builds(page).getByTestId("lookup-build-patch")).toHaveClass(/text-warn/);
   await expect(builds(page)).toHaveAttribute("data-role", "MID");

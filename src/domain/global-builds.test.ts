@@ -8,7 +8,12 @@ import {
   COLLECTED_CATEGORIES,
   countObservations,
   effectiveGames,
+  FRAME_FLOOR,
+  FRAME_TIERS,
   GLOBAL_PLATFORMS,
+  isFrameStratum,
+  isFrameTier,
+  LADDER_STRATA,
   globalBuildsView,
   globalBuildsViews,
   globalCategoryFromParam,
@@ -133,10 +138,18 @@ describe("classifying a match by its own record", () => {
     expect(riftPositionOf("MID")).toBe("MIDDLE");
   });
 
-  it("samples the fifteen live platforms and the ten tiers", () => {
+  // Changed 30 Nov 2026 (the owner's request: "Global Champion Intel should represent high-elo games across all supported regions"): the frame was every tier, Iron IV to Challenger (31 strata).
+  it("samples the fifteen live platforms at Diamond and above: Diamond IV to Challenger, 7 strata, the apex tiers with division I", () => {
     expect(GLOBAL_PLATFORMS).toHaveLength(15);
     expect(GLOBAL_PLATFORMS).not.toContain("ph2");
     expect(GLOBAL_PLATFORMS).not.toContain("th2");
+    expect(FRAME_FLOOR).toBe("DIAMOND");
+    expect(FRAME_TIERS).toEqual(["DIAMOND", "MASTER", "GRANDMASTER", "CHALLENGER"]);
+    expect(LADDER_STRATA.map((x) => `${x.tier} ${x.division}`)).toEqual(["DIAMOND IV", "DIAMOND III", "DIAMOND II", "DIAMOND I", "MASTER I", "GRANDMASTER I", "CHALLENGER I"]);
+    for (const tier of ["IRON", "BRONZE", "SILVER", "GOLD", "PLATINUM", "EMERALD", "diamond", "", null]) expect(isFrameTier(tier), String(tier)).toBe(false);
+    expect(isFrameStratum({ tier: "DIAMOND", division: "IV" })).toBe(true);
+    expect(isFrameStratum({ tier: "MASTER", division: "II" })).toBe(false);
+    expect(isFrameStratum({ tier: "GOLD", division: "I" })).toBe(false);
   });
 });
 
@@ -385,11 +398,15 @@ describe("the stored rows", () => {
   });
 
   it("refuses totals with anything but counts, servers and tiers", () => {
-    const t: GlobalBuildTotals = { patch: "16.22", category: "rift", n: 10, w: 20, platforms: ["euw1", "kr"], tiers: ["GOLD"], firstWindow: "2026-11-20T00:00:00.000Z", lastWindow: null };
+    const t: GlobalBuildTotals = { patch: "16.22", category: "rift", n: 10, w: 20, platforms: ["euw1", "kr"], tiers: ["DIAMOND", "MASTER"], firstWindow: "2026-11-20T00:00:00.000Z", lastWindow: null };
     expect(totalsProblem(t)).toBeNull();
     expect(totalsProblem({ ...t, platforms: ["euw1", "ph2"] })).toBe("platforms");
     expect(totalsProblem({ ...t, platforms: ["euw1", "euw1"] })).toBe("platforms");
-    expect(totalsProblem({ ...t, tiers: ["GOLD IV"] })).toBe("tiers");
+    expect(totalsProblem({ ...t, tiers: ["DIAMOND IV"] })).toBe("tiers");
+    expect(totalsProblem({ ...t, tiers: ["DIAMOND", "DIAMOND"] })).toBe("tiers");
+    // Added 30 Nov 2026 (the high-elo frame): a tier below the floor is not one of the sample's.
+    expect(totalsProblem({ ...t, tiers: ["DIAMOND", "GOLD"] })).toBe("tiers");
+    expect(totalsProblem({ ...t, tiers: ["EMERALD"] })).toBe("tiers");
     expect(totalsProblem({ ...t, category: "mayhem" })).toBe("category");
     expect(totalsProblem({ ...t, firstWindow: "yesterday" })).toBe("firstWindow");
     expect(totalsProblem({ ...t, n: -1 })).toBe("counts");
@@ -470,11 +487,11 @@ describe("the patch a view shows", () => {
 
   it("says the category's sample: its games, the servers and the tiers seen", () => {
     const totals: GlobalBuildTotals[] = [
-      { patch: "16.22", category: "rift", n: 41_234, w: 9e6, platforms: ["kr", "euw1", "oc1", "unknown"], tiers: ["GOLD", "IRON", "CHALLENGER"], firstWindow: null, lastWindow: null },
+      { patch: "16.22", category: "rift", n: 41_234, w: 9e6, platforms: ["kr", "euw1", "oc1", "unknown"], tiers: ["MASTER", "DIAMOND", "CHALLENGER", "GOLD"], firstWindow: null, lastWindow: null },
       { patch: "16.22", category: "arena", n: 7, w: 1, platforms: [], tiers: [], firstWindow: null, lastWindow: null },
     ];
     const v = shownRift(rowsOf("16.22", thresh(200)), { totals });
-    expect(v.sample).toEqual({ patch: "26.22", currentPatch: "26.22", previousPatch: false, categoryGames: 41_234, platforms: ["oc1", "euw1", "kr"], tiers: ["IRON", "GOLD", "CHALLENGER"] });
+    expect(v.sample).toEqual({ patch: "26.22", currentPatch: "26.22", previousPatch: false, categoryGames: 41_234, platforms: ["oc1", "euw1", "kr"], tiers: ["DIAMOND", "MASTER", "CHALLENGER"] });
     expect(shownRift(rowsOf("16.22", thresh(200))).sample.categoryGames).toBe(0);
   });
 });

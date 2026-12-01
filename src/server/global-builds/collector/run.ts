@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { GLOBAL_PLATFORMS, LADDER_STRATA, countObservations, trimKinds, type CollectedCategory, type GlobalBuildRow, type GlobalObservation, type LadderDivision, type LadderTier } from "@/domain/global-builds";
+import { GLOBAL_PLATFORMS, isFrameStratum, LADDER_STRATA, countObservations, trimKinds, type CollectedCategory, type GlobalBuildRow, type GlobalObservation, type LadderDivision, type LadderTier } from "@/domain/global-builds";
 import { drawWeight, GLOBAL_WINDOW_FIRST_MS, hash32, sampleBySeed, windowFor } from "@/domain/high-elo/sample";
 import { comparePatches } from "@/domain/patch";
 import { regionFor, RIOT_REGIONS, type RiotRegion } from "@/domain/riot-platforms";
@@ -25,8 +25,10 @@ import { AppError } from "./app";
      cap, the team's accounts as digests and the app's Riot key as a digest. Nothing is read from
      Riot when the state cannot be read, when the tables are at their cap, or when the runner's key
      is not the app's (members' PUUIDs, encrypted per Riot application, could not be matched).
-  3. Once a patch, each platform's ladder sizes stratum by stratum (Iron IV to Challenger: the last
-     page found by doubling, then halving), posted to the app; Arena's augment names, once a patch.
+  3. Once a patch, each platform's ladder sizes stratum by stratum of the frame (Diamond IV to
+     Challenger, LADDER_STRATA: the last page found by doubling, then halving), posted to the app;
+     a stored stratum outside the frame is never used, so nothing below the floor is drawn. Arena's
+     augment names, once a patch.
   4. Per regional host a worker with its share of the key's limits and the run's time limit. Each of
      the host's platforms with a window to read ([cursor, an hour ago), a day at most; the first a
      whole day) gets the host's time in proportion to its players. A draw picks a stratum by its
@@ -36,8 +38,9 @@ import { AppError } from "./app";
      the team's own accounts played in counts nowhere and its timeline is not read. Each draw adds
      one over its chance of reaching the game through its drawn player, over the window's draws
      (drawWeight); a game reached twice adds both weights to one observation. A game can be reached
-     through each of its players on the ladder, so its expected weight is their number: every seat
-     counted, the counts weigh each game by its ranked players (docs/GLOBAL_BUILDS.md, "Weights").
+     through each of its players in the frame, so its expected weight is their number: every seat
+     counted, the counts weigh each game by its players at Diamond and above (docs/GLOBAL_BUILDS.md,
+     "What the weights estimate").
   5. One POST per platform window: its counts (rows merged by key, untrimmed up to the route's
      bound) and its cursor's compare-and-set, so a window is counted exactly once; a window with no
      completed draw is left for the next run.
@@ -246,9 +249,14 @@ export async function runCollector(deps: CollectorDeps): Promise<CollectorSummar
   }
 
   // Each platform's ladder sizes on the current patch: stored, or measured now (all platforms at once: each has its own host).
+  // Only the frame's strata (LADDER_STRATA, Diamond IV to Challenger): a stored stratum below the floor (or any other) is
+  // never drawn, and the platform counts as measured only once it holds every one of the frame's. measure() already
+  // looks up stored sizes by LADDER_STRATA alone, so the isFrameStratum filter below is defence in depth: a stratum
+  // outside the frame never enters storedPop even if measure() or the draw ever came to read storedPop another way.
   type Stratum = { tier: LadderTier; division: LadderDivision; players: number; pages: number };
   const storedPop = new Map<string, Stratum[]>();
   for (const p of state.population) {
+    if (!isFrameStratum(p)) continue;
     const list = storedPop.get(p.platform) ?? [];
     list.push({ tier: p.tier as LadderTier, division: p.division as LadderDivision, players: p.players, pages: p.pages });
     storedPop.set(p.platform, list);
@@ -258,17 +266,14 @@ export async function runCollector(deps: CollectorDeps): Promise<CollectorSummar
   const skippedPlatforms = new Set<string>();
   const measure = async (platform: string): Promise<Stratum[] | null> => {
     const have = storedPop.get(platform) ?? [];
-    if (have.length >= LADDER_STRATA.length) return have;
+    // The frame's strata in order, each as stored or undefined: complete, the stored sizes are used as they are.
+    const stored = LADDER_STRATA.map(({ tier, division }) => have.find((h) => h.tier === tier && h.division === division));
+    if (stored.every((s) => s !== undefined)) return stored as Stratum[];
     const out: Stratum[] = [];
     try {
-      for (const { tier, division } of LADDER_STRATA) {
+      for (const [i, { tier, division }] of LADDER_STRATA.entries()) {
         if (stop) return null;
-        const known = have.find((h) => h.tier === tier && h.division === division);
-        if (known) {
-          out.push(known);
-          continue;
-        }
-        out.push({ tier, division, ...(await ladderSize(riot, platform, tier, division)) });
+        out.push(stored[i] ?? { tier, division, ...(await ladderSize(riot, platform, tier, division)) });
       }
     } catch (err) {
       if (refusal(err)) {
@@ -292,7 +297,7 @@ export async function runCollector(deps: CollectorDeps): Promise<CollectorSummar
     }
     const res = await app.post({ kind: "population", patch: current, strata: out.map((s) => ({ platform, ...s })) }).catch(() => ({ status: 0, outcome: null }));
     measuredPlatforms += 1;
-    measuredStrata += out.length - have.length;
+    measuredStrata += out.length - stored.filter((s) => s !== undefined).length;
     deps.log(`global-builds: ${platform}: ladder sizes on patch ${current} measured (${out.reduce((s, x) => s + x.players, 0)} players in ${out.filter((s) => s.players > 0).length} strata): ${res.outcome ?? `answer ${res.status}`}`);
     return out;
   };

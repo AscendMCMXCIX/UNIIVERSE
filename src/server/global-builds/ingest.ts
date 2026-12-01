@@ -1,7 +1,7 @@
 import { and, eq, sql } from "drizzle-orm";
 import type { Db } from "@/server/db/types";
 import { globalBuildCursors, globalBuildNames, globalBuildPopulation, globalBuildTotals, riotAccounts } from "@/server/db/schema";
-import { FRESH_VALUES_PER_KIND, GLOBAL_PLATFORMS, MAX_VALUES_PER_KIND, mergeRows, rowProblem, type GlobalBuildRow } from "@/domain/global-builds";
+import { FRESH_VALUES_PER_KIND, GLOBAL_PLATFORMS, isFrameStratum, MAX_VALUES_PER_KIND, mergeRows, rowProblem, type GlobalBuildRow } from "@/domain/global-builds";
 import { WINDOW_LAG_MS, WINDOW_MAX_MS } from "@/domain/high-elo/sample";
 import { excludeToken, riotKeyToken } from "./exclude";
 import { deleteOldGlobalBuilds, globalBuildsBytes, globalBuildsDiskBytes, GLOBAL_BUILDS_MAX_BYTES, keptGlobalPatches, type KeptPatches } from "./store";
@@ -244,7 +244,7 @@ export interface CollectorState {
   previousPatch: string | null;
   /** Each platform's cursor (the end of its last counted window), ISO. */
   cursors: Record<string, string>;
-  /** The current patch's ladder sizes, stratum by stratum, with when each was read. */
+  /** The current patch's ladder sizes, stratum by stratum of the frame (Diamond IV to Challenger: a stored stratum outside it is left out), with when each was read. */
   population: Array<{ platform: string; tier: string; division: string; players: number; pages: number; readAt: string }>;
   /** Arena augment names stored for the current patch (a count). */
   names: number;
@@ -274,7 +274,7 @@ export async function collectorState(db: Db, secret: string, options: Pick<Inges
     currentPatch: kept?.current ?? null,
     previousPatch: kept?.previous ?? null,
     cursors: Object.fromEntries(cursors.filter((c) => GLOBAL_PLATFORMS.includes(c.platform)).map((c) => [c.platform, c.windowEnd.toISOString()])),
-    population: population.map((p) => ({ platform: p.platform, tier: p.tier, division: p.division, players: p.players, pages: p.pages, readAt: p.readAt.toISOString() })),
+    population: population.filter((p) => GLOBAL_PLATFORMS.includes(p.platform) && isFrameStratum(p)).map((p) => ({ platform: p.platform, tier: p.tier, division: p.division, players: p.players, pages: p.pages, readAt: p.readAt.toISOString() })),
     names: Number(names?.count ?? 0),
     storage: { bytes, maxBytes: GLOBAL_BUILDS_MAX_BYTES, diskBytes },
     exclude: [...new Set(accounts.flatMap((a) => (a.puuid ? [excludeToken(secret, a.puuid)] : [])))],

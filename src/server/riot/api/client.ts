@@ -3,7 +3,7 @@ import { DEFAULT_RATE_LIMITS, parseRateLimits, processRiotLimiters, RateLimiterP
 import { accountSchema, activeRegionSchema, championMasterySchema, ladderEntriesSchema, leagueEntriesSchema, matchIdsSchema, matchSchema, matchTimelineSchema, platformStatusSchema, type ChampionMastery, type LadderEntry, type LeagueEntry, type RiotAccount, type RiotMatch, type RiotMatchTimeline } from "./schemas";
 import { accountRegionFor, DEFAULT_RIOT_PLATFORM, parsePlatforms as parsePlatformList, regionFor as regionForPlatform, type RiotRegion } from "@/domain/riot-platforms";
 import { GLOBAL_BUILDS_REGISTERED } from "@/server/global-builds/switch";
-import { APEX_TIERS, LADDER_DIVISIONS, LADDER_TIERS, type LadderDivision, type LadderTier } from "@/domain/global-builds";
+import { APEX_TIERS, isFrameTier, LADDER_DIVISIONS, type LadderDivision, type LadderTier } from "@/domain/global-builds";
 
 export type Region = RiotRegion;
 
@@ -337,11 +337,13 @@ export class RiotApiClient {
    * the last): the sampling frame of Champion Intel's global builds (docs/GLOBAL_BUILDS.md). PENDING
    * REGISTRATION: while GLOBAL_BUILDS_REGISTERED is false it refuses before sending or counting any
    * request (src/server/riot/api/endpoints.test.ts lists it as pending, not registered). The tier,
-   * division and page are checked against the ladder's own values, so nothing else can reach the path.
+   * division and page are checked against the ladder's own values, so nothing else can reach the path,
+   * and the tier against the frame's (FRAME_TIERS): the registration says "from Diamond IV to
+   * Challenger", so a tier below the floor is refused before any request too.
    */
   ladderEntries(platform: string, tier: LadderTier, division: LadderDivision, page: number): Promise<LadderEntry[]> {
     if (!GLOBAL_BUILDS_REGISTERED) return Promise.reject(new RiotNotRegisteredError("LEAGUE-EXP-V4 entries"));
-    if (!(LADDER_TIERS as readonly string[]).includes(tier) || !(LADDER_DIVISIONS as readonly string[]).includes(division) || ((APEX_TIERS as readonly string[]).includes(tier) && division !== "I")) return Promise.reject(new RiotApiError("Not a ladder tier and division", 0, false));
+    if (!isFrameTier(tier) || !(LADDER_DIVISIONS as readonly string[]).includes(division) || ((APEX_TIERS as readonly string[]).includes(tier) && division !== "I")) return Promise.reject(new RiotApiError("Not a ladder tier and division of the frame", 0, false));
     if (!Number.isInteger(page) || page < 1 || page > 100_000) return Promise.reject(new RiotApiError("Not a ladder page", 0, false));
     return this.get(platform, `/lol/league-exp/v4/entries/RANKED_SOLO_5x5/${tier}/${division}?page=${page}`, ladderEntriesSchema);
   }
