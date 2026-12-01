@@ -11,8 +11,10 @@ import { patchFromVersion } from "@/domain/patch";
   but no names, and runesReforged.json has no shards, so the names come from CommunityDragon's
   perks.json: a community copy of the game client's data, not Riot's. version-check reads it once a
   patch, after the item and rune names: the patch's own file (`<patch>/…/perks.json`, "16.23"), or
-  `latest` (the path the augments' reader uses, server/global-builds/static.ts) while CommunityDragon
-  has no folder for the patch yet. Each request is given up after a few seconds and tried once more.
+  `latest` (the path the augments' reader uses, server/global-builds/static.ts) when the patch's own
+  file is missing (CommunityDragon has no folder for a new patch for a while), cannot be read or names
+  no shard. Each request is given up after a few seconds and tried once more, and its body is read
+  only up to 1 MB.
   Only the stat shards' ids (SHARD_ICONS) are kept, each with a plain-text name; nothing else in the
   file is stored. The record (app_settings "riot_shard_names") says which patch and which path named
   each id. A failed read keeps every name already stored and is tried again after a day; an id never
@@ -43,10 +45,15 @@ export const SHARD_ICONS: Readonly<Record<number, string>> = {
   5013: "StatModsTenacityIcon.png",
 };
 
-/** A stored shard name: a letter first, then letters, digits, spaces and a little punctuation, up to 40 characters ("Tenacity and Slow Resist" is 24). No "<", "@", "{" or "#": never markup, a placeholder or a Riot ID. */
-export const SHARD_NAME = /^\p{L}[\p{L}\p{N} '’,.&-]{0,39}$/u;
+/**
+ * A stored shard name: a letter first, then letters, digits, spaces and a little punctuation, up to
+ * 40 characters ("Tenacity and Slow Resist" is 24). No "<", "@", "{" or "#": never markup, a
+ * placeholder or a Riot ID. Nor the four Hangul fillers (U+115F, U+1160, U+3164, U+FFA0): Unicode
+ * counts them as letters, but they draw nothing, so a name of them would be a blank one.
+ */
+export const SHARD_NAME = /^(?![\s\S]*[\u115F\u1160\u3164\uFFA0])\p{L}[\p{L}\p{N} '’,.&-]{0,39}$/u;
 
-/** The largest perks.json kept (it is about 100 KB at 16.23): a larger answer is not read. */
+/** The largest perks.json kept, in bytes as decoded (it is about 100 KB at 16.23): reading stops, and nothing is kept, once an answer passes it. */
 export const SHARD_FILE_MAX_BYTES = 1_000_000;
 
 /** How long a request waits for CommunityDragon before it is given up (and tried once more). */
@@ -106,14 +113,46 @@ export function perksUrl(folder: string): string {
 /** A read that should not be tried again at the same address: the folder is not there (404), or the file is too large or not JSON. */
 class FinalError extends Error {}
 
-/** One GET of a file, given up after `timeoutMs`; a body over SHARD_FILE_MAX_BYTES, or not JSON, is not read. */
+/**
+ * A body's bytes, up to SHARD_FILE_MAX_BYTES: read as they arrive, and the read cancelled as soon as
+ * they pass it, so an oversized answer is never held whole. CommunityDragon sends perks.json
+ * compressed and without a Content-Length, so the header alone cannot tell; fetch decompresses, so
+ * the count is of the bytes as decoded.
+ */
+async function readCapped(res: Response): Promise<Uint8Array> {
+  if (!res.body) return new Uint8Array(0);
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > SHARD_FILE_MAX_BYTES) {
+      await reader.cancel().catch(() => {});
+      throw new FinalError("CommunityDragon's perks.json is larger than expected");
+    }
+    chunks.push(value);
+  }
+  const out = new Uint8Array(size);
+  let at = 0;
+  for (const c of chunks) {
+    out.set(c, at);
+    at += c.byteLength;
+  }
+  return out;
+}
+
+/** One GET of a file, given up after `timeoutMs`; a body over SHARD_FILE_MAX_BYTES (reading stops there), or not JSON, is not kept. */
 async function getJson(url: string, fetchImpl: typeof fetch, timeoutMs: number): Promise<unknown> {
   const res = await fetchImpl(url, { signal: AbortSignal.timeout(timeoutMs), headers: { accept: "application/json" } });
   if (res.status === 404) throw new FinalError("CommunityDragon has no such file (404)");
   if (!res.ok) throw new Error(`CommunityDragon answered ${res.status}`);
-  if (Number(res.headers.get("content-length") ?? 0) > SHARD_FILE_MAX_BYTES) throw new FinalError("CommunityDragon's perks.json is larger than expected");
-  const text = await res.text();
-  if (text.length > SHARD_FILE_MAX_BYTES) throw new FinalError("CommunityDragon's perks.json is larger than expected");
+  if (Number(res.headers.get("content-length") ?? 0) > SHARD_FILE_MAX_BYTES) {
+    await res.body?.cancel().catch(() => {});
+    throw new FinalError("CommunityDragon's perks.json is larger than expected");
+  }
+  const text = new TextDecoder().decode(await readCapped(res));
   try {
     return JSON.parse(text);
   } catch {
@@ -123,9 +162,9 @@ async function getJson(url: string, fetchImpl: typeof fetch, timeoutMs: number):
 
 /**
  * The shards' names for a patch from CommunityDragon: the patch's own perks.json, or `latest` when
- * the patch's folder is missing or names no shard. Each address is tried twice at most (a timeout,
- * a network error or a 5xx is tried once more; a 404 or a file that cannot be read is not). Null when
- * neither names a shard.
+ * the patch's file is missing, cannot be read or names no shard. Each address is tried twice at most
+ * (a timeout, a network error or a 5xx is tried once more; a 404, a file over the cap or one that is
+ * not JSON is not). Null when neither names a shard.
  */
 export async function fetchShardNames(patch: string, options: { fetchImpl?: typeof fetch; timeoutMs?: number } = {}): Promise<{ source: "patch" | "latest"; names: Record<string, string> } | null> {
   const fetchImpl = options.fetchImpl ?? fetch;

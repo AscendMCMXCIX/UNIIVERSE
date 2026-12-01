@@ -49,7 +49,8 @@ describe("Admin's static-data diff", () => {
     // 02:00 UTC is the same day in the installation's time zone (Sydney by default) and in UTC.
     const read = { patch: "16.23", source: "patch" as const, at: "2026-12-01T02:00:00Z" };
     expect(shardNamesLines({ named: 9, total: 9, read, failed: null })).toEqual([{ text: "Stat shards' names: 9 of 9, from CommunityDragon's 26.23 file, read 1 Dec 2026.", warn: false }]);
-    expect(shardNamesLines({ named: 9, total: 9, read: { ...read, source: "latest" }, failed: null })[0]!.text).toBe("Stat shards' names: 9 of 9, from CommunityDragon's latest file (none for 26.23 yet), read 1 Dec 2026.");
+    // latest answers when the patch's file is missing, but also when it timed out or answered 5xx twice, was not JSON or named no shard: the line does not say which.
+    expect(shardNamesLines({ named: 9, total: 9, read: { ...read, source: "latest" }, failed: null })[0]!.text).toBe("Stat shards' names: 9 of 9, from CommunityDragon's latest file (its 26.23 file was missing or could not be read), read 1 Dec 2026.");
     expect(shardNamesLines({ named: 9, total: 9, read: { ...read, source: "fixture" }, failed: null })[0]!.text).toBe("Stat shards' names: 9 of 9, from the demo's copy of CommunityDragon's 26.23 names, read 1 Dec 2026.");
     expect(shardNamesLines({ named: 0, total: 9, read: null, failed: null })).toEqual([{ text: "Stat shards' names: none stored yet, so each shard is named by its row.", warn: false }]);
     expect(shardNamesLines({ named: 9, total: 9, read, failed: { patch: "16.24", at: "2026-12-10T02:00:00Z" } })).toEqual([

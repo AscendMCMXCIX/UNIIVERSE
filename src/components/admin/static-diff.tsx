@@ -86,7 +86,7 @@ export function shardNamesLines(s: ShardNamesSummary): { text: string; warn: boo
   if (!r || s.named === 0) out.push({ text: "Stat shards' names: none stored yet, so each shard is named by its row.", warn: false });
   else {
     const at = publicPatchName(r.patch);
-    const from = r.source === "patch" ? `CommunityDragon's ${at} file` : r.source === "latest" ? `CommunityDragon's latest file (none for ${at} yet)` : `the demo's copy of CommunityDragon's ${at} names`;
+    const from = r.source === "patch" ? `CommunityDragon's ${at} file` : r.source === "latest" ? `CommunityDragon's latest file (its ${at} file was missing or could not be read)` : `the demo's copy of CommunityDragon's ${at} names`;
     out.push({ text: `Stat shards' names: ${formatCount(s.named)} of ${formatCount(s.total)}, from ${from}, read ${formatDate(r.at)}.`, warn: false });
   }
   if (s.failed) out.push({ text: `The attempt to read them for ${publicPatchName(s.failed.patch)} on ${formatDate(s.failed.at)} failed; the stored names stay, and it is tried again after a day.`, warn: true });

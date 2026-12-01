@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { fetchShardNames, parseShardNames, perksUrl, SHARD_FILE_MAX_BYTES, SHARD_ICONS, SHARD_NAMES_FIXTURE, shardNamesDue, shardNamesOf, shardNamesOffline, shardNamesSummary, SHARD_RETRY_MS, storedShardNames, type ShardNamesRecord } from "./shard-names";
+import { fetchShardNames, parseShardNames, perksUrl, SHARD_FILE_MAX_BYTES, SHARD_ICONS, SHARD_NAME, SHARD_NAMES_FIXTURE, shardNamesDue, shardNamesOf, shardNamesOffline, shardNamesSummary, SHARD_RETRY_MS, storedShardNames, type ShardNamesRecord } from "./shard-names";
 import { iconResolver, shardIcon } from "./build-icons";
 import type { RiotAssets } from "./assets";
 
@@ -53,6 +53,11 @@ describe("parseShardNames", () => {
   it("markup, placeholders and anything that is not plain words is left out", () => {
     const names = ["<b>Armor</b>", "Armor<script>", "+6 Armor", "@f1@ Health", "{{ Item_Melee_Ranged_Split }}", "Health#EUW", "Move\nSpeed", "Armor\u0000", "javascript:alert(1)", "https://example.com"];
     expect(parseShardNames(names.map((name) => ({ id: 5002, name })))).toEqual({});
+    // The Hangul fillers are letters to Unicode but draw nothing: alone or among real letters, a name with one would be blank or hide a gap.
+    const blank = ["\u3164\u3164\u3164", "\u115F", "\u1160\u1160", "\uFFA0", "Armor\u3164", "Adaptive\uFFA0Force"];
+    for (const name of blank) expect(SHARD_NAME.test(name)).toBe(false);
+    expect(parseShardNames(blank.map((name) => ({ id: 5008, name })))).toEqual({});
+    expect(storedShardNames({ format: 1, names: { "5008": { name: "\u3164\u3164\u3164", patch: "16.23", source: "patch" } }, read: null, last: { patch: "16.23", at: "2026-12-01T00:00:00Z", ok: true } })?.names).toEqual({});
     // Letters of any script and a little punctuation are plain words.
     expect(parseShardNames([{ id: 5013, name: "Ténacité et résistance" }, { id: 5011, name: "Health’s" }])).toEqual({ "5011": "Health’s", "5013": "Ténacité et résistance" });
   });
@@ -116,6 +121,44 @@ describe("fetchShardNames", () => {
     const { fetchImpl, asked } = cdragon({ [PATCH_URL]: [big], [LATEST_URL]: [huge] });
     expect(await fetchShardNames("16.23", { fetchImpl })).toBeNull();
     expect(asked).toEqual([PATCH_URL, LATEST_URL]);
+  });
+
+  it("a large body with no Content-Length (CommunityDragon sends perks.json so) is read only up to the cap, then cancelled", async () => {
+    // 5 MB in 64 KB pieces, made only as they are read: the reader stops soon after the cap, never at the end.
+    const piece = new TextEncoder().encode(" ".repeat(64 * 1024));
+    const streamed = () => {
+      const tally = { bytes: 0, cancelled: false };
+      const body = new ReadableStream<Uint8Array>({
+        pull(controller) {
+          if (tally.bytes >= 5 * SHARD_FILE_MAX_BYTES) return controller.close();
+          tally.bytes += piece.byteLength;
+          controller.enqueue(piece);
+        },
+        cancel() {
+          tally.cancelled = true;
+        },
+      });
+      return { tally, answer: () => new Response(body, { status: 200 }) };
+    };
+    const patch = streamed();
+    const latest = streamed();
+    const { fetchImpl, asked } = cdragon({ [PATCH_URL]: [patch.answer], [LATEST_URL]: [latest.answer] });
+    expect(await fetchShardNames("16.23", { fetchImpl })).toBeNull();
+    // Over the cap is final: neither address is asked twice.
+    expect(asked).toEqual([PATCH_URL, LATEST_URL]);
+    for (const { tally } of [patch, latest]) {
+      expect(tally.cancelled).toBe(true);
+      expect(tally.bytes).toBeGreaterThan(SHARD_FILE_MAX_BYTES);
+      expect(tally.bytes).toBeLessThan(SHARD_FILE_MAX_BYTES + 4 * piece.byteLength);
+    }
+  });
+
+  it("the cap counts bytes, not characters: a file just under it in characters but over it in bytes is not kept", async () => {
+    // "é" is two bytes in UTF-8: about 600,000 characters of it are 1.2 MB.
+    const body = JSON.stringify([...PERKS, { id: 1, name: "é".repeat(600_000) }]);
+    expect(body.length).toBeLessThan(SHARD_FILE_MAX_BYTES);
+    const { fetchImpl } = cdragon({ [PATCH_URL]: [() => new Response(body, { status: 200 })], [LATEST_URL]: [ok(PERKS)] });
+    expect(await fetchShardNames("16.23", { fetchImpl })).toEqual({ source: "latest", names: NINE });
   });
 
   it("a file that is not JSON, or names no shard, moves on to latest without asking again", async () => {
