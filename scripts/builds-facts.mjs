@@ -47,7 +47,7 @@ export const MAYHEM_LINE = "ARAM: Mayhem builds aren't available, as Riot keeps 
 /** Arena's line: no win rates. */
 export const ARENA_NO_WIN = "No win rates: Riot does not allow them for Arena augments and items.";
 /** ARAM's line: the Howling Abyss's ARAM only, never ARAM: Mayhem (src/domain/global-builds-words.ts ARAM_ONLY; the unit test holds them equal). */
-export const ARAM_ONLY_LINE = "Howling Abyss ARAM only: ARAM: Mayhem is not counted, as Riot keeps its matches private.";
+export const ARAM_ONLY_LINE = "Howling Abyss ARAM only; ARAM: Mayhem is private and not counted.";
 /** The team builds' words (retired on 30 Nov 2026): never anywhere in the section. */
 export const TEAM_WORDS = /in the team's matches|team's (?:stored )?(?:matches|games\b(?! play no part))|\bteammates?\b|Master\+|Ranked Solo\/Duo|Ranked Flex|Normal Draft|Highest win rate/i;
 /** Champions the whole player base plays a lot, tried in this order (never a member's choice, so naming them names no one). */

@@ -122,7 +122,7 @@ export const ROLE_SHARE_SAID = " of the champion's games";
 /** Arena: why no win rate shows (Riot's policy). */
 export const ARENA_NO_WIN_RATES = "No win rates: Riot does not allow them for Arena augments and items.";
 /** ARAM: which ARAM it counts, so it never reads as ARAM: Mayhem (which is not collected). */
-export const ARAM_ONLY = "Howling Abyss ARAM only: ARAM: Mayhem is not counted, as Riot keeps its matches private.";
+export const ARAM_ONLY = "Howling Abyss ARAM only; ARAM: Mayhem is private and not counted.";
 
 /* ---------------------------------------------------------------------------------------------
    The parts.

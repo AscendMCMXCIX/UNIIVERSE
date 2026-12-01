@@ -183,14 +183,15 @@ with a lane (docs/MATCHUP_INTEL.md). Two uses, said in the notice (`PRIVACY_UPDA
 Champion Intel's global builds are built and **switched off** (migration `0073`, docs/GLOBAL_BUILDS.md, the owner's
 request of 30 Nov 2026; a sample of the games of players of every rank on every region's ranked ladders, counted over
 the last three patches, since the owner's request of 1 Dec 2026, which reversed the high-elo sample, Diamond and above,
-asked for on 30 Nov). Nothing is collected: the Riot client refuses the ladder request while
+asked for on 30 Nov; ARAM games counted beside Summoner's Rift's and Arena's since the owner's second request that day).
+Nothing is collected: the Riot client refuses the ladder request while
 `GLOBAL_BUILDS_REGISTERED` is false, the workflow's job is skipped without the repository's variable
 `GLOBAL_BUILDS_COLLECTION=on`, and the app's ingestion route writes nothing while the code switch is off; the in-memory
 demo's counts are seeded, never collected. The notice must not describe them as collected until the collection is
 switched on. When it is, the notice gains this row (the owner approves it: docs/GLOBAL_BUILDS.md, "For the owner",
 step 3), and `PRIVACY_UPDATED` changes with it:
 
-> **What:** Anonymous counts of what is played in players' public games: from a sample of public Summoner's Rift and Arena games of players on the ranked ladders of every region and tier who are not members, counts per patch, champion and Summoner's Rift role or Arena of the rune pages, summoner spells, skill orders, starting items, boots and completed items chosen, of Arena's augments, and of the games won. While a sample is taken, once a day on GitHub's servers, those players' Riot identifiers are used only in memory: no name, Riot ID, PUUID or match identifier is stored, sent to UNIIVERSE or shown. To leave members and their games out, UNIIVERSE gives that job one-way codes of members' linked Riot accounts, made with the app's secret key, used in memory for the run and never stored there. **Why:** Champion Intel's builds and runes, from players' games in every region and rank rather than the team's own. **Who sees it:** Members who can open Champion Intel, as counts only. **Kept:** The current patch and the two before it, shown together; older counts are deleted automatically. They name no one, so there is nothing to remove for a person.
+> **What:** Anonymous counts of what is played in players' public games: from a sample of public Summoner's Rift, ARAM and Arena games of players on the ranked ladders of every region and tier who are not members, counts per patch, champion and Summoner's Rift role, ARAM or Arena of the rune pages, summoner spells, skill orders, starting items, boots and completed items chosen, of Arena's augments, and of the games won. While a sample is taken, once a day on GitHub's servers, those players' Riot identifiers are used only in memory: no name, Riot ID, PUUID or match identifier is stored, sent to UNIIVERSE or shown. To leave members and their games out, UNIIVERSE gives that job one-way codes of members' linked Riot accounts, made with the app's secret key, used in memory for the run and never stored there. **Why:** Champion Intel's builds and runes, from players' games in every region and rank rather than the team's own. **Who sees it:** Members who can open Champion Intel, as counts only. **Kept:** The current patch and the two before it, shown together; older counts are deleted automatically. They name no one, so there is nothing to remove for a person.
 
 And the notice's services list (`src/app/privacy/page.tsx`, section "services") gains GitHub's runners: "Champion
 Intel's daily sample of ranked players' public games is taken on GitHub's servers (GitHub Actions); the sampled
@@ -206,6 +207,12 @@ What makes the row true in the code (before anything is collected):
   or the ladder sizes and takes at most every platform's 31 strata (`tests/db/global-builds-ingest.test.ts`), and the
   collector never draws a stored stratum outside the frame (`run.test.ts`). Unranked and Flex-only players are on no
   ladder Riot lists: they are in the counts only as other players of a sampled game, never drawn.
+- **"Summoner's Rift, ARAM and Arena games" … "Summoner's Rift role, ARAM or Arena":** a game's category comes from its
+  own record (`categoryOf` in `src/domain/global-builds.ts`): Summoner's Rift's six queues on map 11, ARAM's queue 450 on
+  map 12 in its ARAM mode, Arena on map 30, each counted in rows of its own and never mixed, and ARAM: Mayhem (queue 2400)
+  never collected nor counted as ARAM (`global-builds.test.ts`, `observe.test.ts`; the ingestion route refuses any other
+  category, `tests/db/global-builds-ingest.test.ts`). ARAM's games come from the same match lists and match requests as
+  the others: no other kind of identifier is read for them.
 - **"players who are not members"** and **"one-way codes of members' linked Riot accounts":** the app's state answer gives
   the collector the team's linked accounts only as keyed digests (HMAC under `CRON_SECRET`,
   `src/server/global-builds/exclude.ts`), and only while collection is open; the collector leaves those players out of

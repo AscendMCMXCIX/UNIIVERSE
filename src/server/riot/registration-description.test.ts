@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { FRAME_FLOOR, LADDER_STRATA, OPTIONS_PER_PART, RIFT_QUEUES, WINDOW_PATCHES, WIN_RATE_GAMES } from "@/domain/global-builds";
+import { ARAM_GAME_MODE, ARAM_MAP_ID, ARAM_QUEUE, categoryOf, COLLECTED_CATEGORIES, FRAME_FLOOR, LADDER_STRATA, OPTIONS_PER_PART, RIFT_QUEUES, WINDOW_PATCHES, WIN_RATE_GAMES } from "@/domain/global-builds";
 import { LADDER_SHARE, LADDER_SHARE_OC1, REGION_SHARE } from "@/server/global-builds/collector/run";
 
 /*
@@ -16,8 +16,9 @@ import { LADDER_SHARE, LADDER_SHARE_OC1, REGION_SHARE } from "@/server/global-bu
   collection and Compare's early-lane band (which the owner does not want, 1 Dec 2026) are no longer
   in it. The proposed text is the one of 1 Dec 2026 (the owner's request: "average out across the
   last 3 patches with all Riot players and ranks": players of every rank, the ladders of every tier
-  from Iron IV to Challenger, the current and two previous patches counted together), quoted word for
-  word: docs/GLOBAL_BUILDS.md ("For the owner") repeats its builds sentences and docs/CHAMPION_INTEL.md
+  from Iron IV to Challenger, the current and two previous patches counted together) with ARAM added
+  the same day (the owner's request: "Be sure to include ARAAM in the builds and runes not just
+  mayhem": games of the standard ARAM queue kept apart, with win rates), quoted word for word: docs/GLOBAL_BUILDS.md ("For the owner") repeats its builds sentences and docs/CHAMPION_INTEL.md
   ("For the owner") the whole Champion Intel part, so the copies never drift apart and all keep saying
   what Riot needs to know.
 */
@@ -92,7 +93,8 @@ describe("the registration's description", () => {
       "on americas and europe, 50% on asia and 25% on sea",
       "at most half of each server's ladder limit (a quarter on oc1)",
       "members' own accounts are left out",
-      "Summoner's Rift games of the standard queues (Ranked Solo/Duo, Ranked Flex, Draft, Blind, Quickplay and Clash) and Arena games, each kept apart",
+      // ARAM (1 Dec 2026): the standard queue (450), kept apart as the code keeps it (COLLECTED_CATEGORIES, categoryOf below).
+      "Summoner's Rift games of the standard queues (Ranked Solo/Duo, Ranked Flex, Draft, Blind, Quickplay and Clash), games of the standard ARAM queue and Arena games, each kept apart",
       "weighted by ladder size",
       "No player identifier, name, Riot ID or match id is stored or sent to the app",
       "nothing is shown about any player",
@@ -102,7 +104,7 @@ describe("the registration's description", () => {
       "up to three per part, with pick rates and numbers of games",
       "labelled as a sample and not every game",
       "gives no advice",
-      "win rates only on Summoner's Rift, from 100 games",
+      "win rates only on Summoner's Rift and ARAM, from 100 games",
       "none for Arena augments or items",
       "ARAM: Mayhem is not collected",
       "Arena augment names come from CommunityDragon",
@@ -123,6 +125,9 @@ describe("the registration's description", () => {
       "In Compare, for a lane chosen by hand",
       "early-lane",
       "reviewed notes",
+      // Before ARAM (1 Dec 2026).
+      "Quickplay and Clash) and Arena games",
+      "win rates only on Summoner's Rift, from",
     ])
       expect(proposed, gone).not.toContain(gone);
   });
@@ -143,5 +148,17 @@ describe("the registration's description", () => {
     expect([OPTIONS_PER_PART, WIN_RATE_GAMES]).toEqual([3, 100]);
     expect(globalBuilds).toContain("up to three per part");
     expect(globalBuilds).toContain("from 100 games");
+    // "the standard ARAM queue", kept apart, and ARAM: Mayhem not collected: the code's categories.
+    expect([ARAM_QUEUE, ARAM_MAP_ID, ARAM_GAME_MODE]).toEqual([450, 12, "ARAM"]);
+    expect(COLLECTED_CATEGORIES).toEqual(["rift", "arena", "aram"]);
+    expect(categoryOf({ queueId: 450, mapId: 12, gameMode: "ARAM" })).toBe("aram");
+    expect(categoryOf({ queueId: 2400, mapId: 12, gameMode: "KIWI" })).toBe("mayhem");
+    expect(globalBuilds).toContain("ARAM: Mayhem is not collected, as its matches are private.");
+  });
+
+  // Added 1 Dec 2026: the length the docs give for the proposed text, so the owner knows it before the paste.
+  it("is as long as RIOT_COMPLIANCE.md says", () => {
+    expect(proposed.length).toBe(2_963);
+    expect(read("docs/RIOT_COMPLIANCE.md")).toContain("Length: 2,963 characters");
   });
 });

@@ -56,7 +56,7 @@ describe("the global builds' words", () => {
     expect(CATEGORY_LABELS.aram).not.toMatch(/Mayhem/);
     expect(categoryChoiceLabel("Thresh")).toBe("Thresh's builds: game mode");
     // ARAM's own line says which ARAM it counts, and that ARAM: Mayhem is not counted (private).
-    expect(ARAM_ONLY).toBe("Howling Abyss ARAM only: ARAM: Mayhem is not counted, as Riot keeps its matches private.");
+    expect(ARAM_ONLY).toBe("Howling Abyss ARAM only; ARAM: Mayhem is private and not counted.");
   });
 
   // Changed 1 Dec 2026 (the owner's request: every rank, the last 3 patches together): the line named one patch, the previous one said so, and "Diamond+".
