@@ -5,7 +5,7 @@ import { buildMultikillBoard, buildRecords, CHAMPION_GAME_MILESTONES, KDA_RECORD
 import type { GameRole } from "@/domain/season-stats";
 import { ROLE_LABELS } from "@/domain/roles";
 import { MULTIKILL_CUSHION, MULTIKILL_KEYS, MULTIKILL_RANKED_GAMES, RATE_ROLES, ROLE_RATE, ROLE_RATE_SOURCE, mostPlayedRole, shownScore, type CountingReading, type CountingRule, type MultikillKey, type RankedScore, type RoleGames } from "@/domain/multikill-score";
-import { formatCompactCount, formatCount, formatDate, formatDayMonth, formatNumber, formatOrdinal, percent } from "@/lib/format";
+import { formatCompactCount, formatCount, formatDate, formatDayMonth, formatNumber, percent } from "@/lib/format";
 import type { LeaderboardData, LeaderboardPlayer } from "./service";
 
 /*

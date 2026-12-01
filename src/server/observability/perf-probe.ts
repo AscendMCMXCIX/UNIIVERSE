@@ -7,7 +7,7 @@ import { elapsed } from "./log";
 import { processEgress } from "@/server/db/egress";
 import { getTeamRoster } from "@/server/team/roster";
 import { invalidateLeaderboardCache, loadLeaderboardData, type LeaderboardData } from "@/server/leaderboards/service";
-import { buildFormView, buildRecordsView, recordsSeason, type FormView, type RecordsView } from "@/server/leaderboards/recent-view";
+import { buildFormView, buildRecordsView, type FormView, type RecordsView } from "@/server/leaderboards/recent-view";
 import { loadCountingReading } from "@/server/accounts/multikill-counting";
 import { invalidatePlayedTogetherCache, loadPlayedTogether, type PlayedTogether } from "@/server/matches/played-together";
 import { getMatchGroups, type MatchGroupsResult } from "@/server/matches/possible-groups";
