@@ -14,6 +14,19 @@
 - **In progress:** a session or an open PR is on it.
 - **Retired:** removed on purpose. Do not bring it back.
 
+## Self-sustaining through 2027 (audit of 1 Dec 2026)
+
+**The owner's aim:** the site runs unattended through 2027, with no new features or redesigns. A read-only audit listed what would break or go unnoticed; branch `fix/sustain-2027` does the engineering part. The owner's own steps go into docs/OWNER_ACTIONS.md from the coordinating session.
+
+| Finding | What was done |
+|---|---|
+| **The database's size was checked only on GitHub's schedule** (the Production check's "Backups and database size", with its 80% `database-size` issue), and GitHub stops a public repository's schedules after 60 days without a commit. | The daily `integrity` job, which the database's tick and Vercel's cron run, records `pg_database_size` (`src/server/ops/db-size.ts`). `/api/health` lists `db-size` in `failingJobs` from 80% of the plan, with the Production check's 500 MB, arithmetic and words (`src/domain/db-size.ts`), and says how large in `databaseSize` (a size in MB, a share and a time only). An outside uptime monitor watching `failingJobs` (owner checklist item 4) then catches it. Admin → System Health shows the size in one line under the statuses; the scheduled Data jobs run's health line adds the size. Unit tests (`src/domain/db-size.test.ts`, the workflow's jq in `scheduled-alert.test.ts`) and DB tests for both states (`tests/db/db-size-alert.test.ts`), on Postgres and PGlite. docs/MONITORING.md. |
+| **Node:** production runs Node 24, CI tested on 22, and `engines` `>=20.9` would let Vercel move to an untested Node 26. | `node-version: 24` in every workflow that sets one (ci, production-check, global-builds, webkit; data-jobs, probe, smoke and the backup repository's workflow set none). `engines` `"24.x"`, `@types/node` `^24.19.4` (lockfile updated with pnpm; the overrides kept). Dependabot leaves majors out, so `@types/node` stays on 24. The session's machine has Node 22 only: `pnpm verify` passed there with the Node 24 types; CI on 24 is the proof. Workflows changed: the Workflow lint check runs actionlint on the pull request. This settles the tracked "Node.js 22 end of life" item. |
+| **A Production check false alarm from 12 Feb 2027:** an empty Champion Stats list for the lineup's first player was a warning only in a year's first 42 days. | A warning whenever the list's line says the player has stored games but none in the season shown ("No games stored for Season …"), on any date; no stored games, games counted but none listed, or any other line still fail (`emptyChampionList`, `scripts/all-champions-workspace-facts.mjs`; tests in `src/server/ops/live-check-workspace.test.ts`). |
+| **The backup size limit** (100 MB): the copies were about 51 MB and grow 5–8 MB a month, so the weekly backup would have failed around mid-2027. | 200 MB in `scripts/backup-db.sh` and in `docs/backup-repository/.github/workflows/backup.yml` (`max_mb`'s default and both `MAX_MB` lines); the warning stays at 80% of the limit, now 160 MB. A unit test holds both copies to 200. docs/BACKUPS.md. **The private `uniiverse-backups` repository's own copy of the workflow must be updated too** (the coordinating session does it): until then its scheduled runs pass 100 explicitly. |
+| **Dependabot** asked for a `dependencies` label that does not exist. | The `labels:` lines removed from `.github/dependabot.yml`. |
+| **2027's later seasons:** 2027 has Season 1 only; in 2026 Riot opened Season 2 at 26.9 (29 Apr) and Season 3 at 26.15 (29 Jul). | docs/RANKED_PROGRESS.md, "2027's later seasons": each needs a one-line entry in `src/domain/ranked-year.ts` from Riot's notes; until then nothing fails and the games are labelled Season 1. No entry added in advance (Riot's patch and date). The coordinating session schedules checks in late April and late July 2027. |
+
 ## The owner's decisions of 1 Dec 2026 (second set)
 
 **The decisions** (the owner's message of 1 Dec 2026), each with what was done (docs/OWNER_ACTIONS.md has the table and the one checklist):
@@ -188,7 +201,7 @@ None of these is worth a design change.
 - **Tailwind 4.3.5:** on Safari 26 the filter sheet ends 10px past the screen's foot in the installed app. Look at it before the next Tailwind update.
 - **Phones' first byte:** the worker's start in the field beacon (needs the privacy wording).
 - **The multikill comparison's cold read:** gone with the new score (no comparison statement); #367 closed as superseded.
-- **Node.js 22 end of life (30 Apr 2027):** move the workflows and the build to Node 24 before about March 2027.
+- **Node.js 22 end of life (30 Apr 2027):** done on 1 Dec 2026 ("Self-sustaining through 2027", above): the workflows and `engines` are on Node 24.
 - **2028's ranked year:** before about December 2027. System Health raises a notice when a patch has none.
 - **The perf probe's global builds step:** comes with the enabling PR.
 - **All Champions, a pre-existing local flake:** an Escape within about 5 ms of the preview's handover from its window to the pane is ignored, and the game's window stays open. It fails 2 in 5 on a loaded machine, on `main` too, and has passed first time in CI. No person can press that fast.
