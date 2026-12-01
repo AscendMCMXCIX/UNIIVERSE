@@ -5,6 +5,8 @@
 # - Security fixes (Dependabot alerts, turned on under Settings → Code security) are separate and
 #   arrive when published.
 # Nothing merges or deploys on its own: each pull request waits for review and green CI.
+# No `labels:` (1 Dec 2026): a label listed there must already exist, and "dependencies" did not;
+# without the line Dependabot uses its defaults.
 version: 2
 updates:
   - package-ecosystem: npm
@@ -22,7 +24,6 @@ updates:
         update-types: [version-update:semver-major]
     commit-message:
       prefix: deps
-    labels: [dependencies]
 
   - package-ecosystem: github-actions
     directory: /
@@ -36,4 +37,3 @@ updates:
         patterns: ["*"]
     commit-message:
       prefix: ci
-    labels: [dependencies]
