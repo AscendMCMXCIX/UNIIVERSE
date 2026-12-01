@@ -268,8 +268,8 @@ its two-minute session polling, with the faster account refresh a running sessio
 death times kept from match timelines for its laning statistic; its server actions, repositories,
 domain rules and journal metric definitions. Its addresses (`/overview/development`,
 `/overview/blocks`, `/blocks`, `/ranked` and everything below them) redirect to `/overview`
-(`next.config.ts`). My Profile has four sections: Overview, All Champions, Match History and Riot
-Accounts. Shared pieces are unchanged: ranked statistics (Solo/Duo and Flex), rank and LP
+(`next.config.ts`). My Profile has four sections: Overview, Champion Stats (All Champions until 1 Dec
+2026), Match History and Riot Accounts. Shared pieces are unchanged: ranked statistics (Solo/Duo and Flex), rank and LP
 progression (`rank_snapshots`), Match History with enemy ranks, champion statistics and mastery,
 Riot account sync, Played Together and possible groups (which read `account_matches`).
 

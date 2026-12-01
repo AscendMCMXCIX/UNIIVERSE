@@ -1749,6 +1749,11 @@ Pattern (b), a sectioned workspace inside one card, with (a)'s detail pane and p
 
 ### All Champions' workspace (27 Nov 2026)
 
+The section is named **Champion Stats** on screen since the owner's decision of 1 Dec 2026 (its
+tab, heading and toolbar at every size; docs/MOBILE.md, "Sections of a page"); this heading, the
+code's identifiers (`all-champions`, `/champions`) and the notes below keep its earlier name,
+All Champions.
+
 The first one-screen page, approved as it is: the platform's gate, data contract, shared modules and
 tests above were lifted from it. It keeps its own section (the container named `section`), its own
 list and grid wiring and its own spec (`e2e/all-champions-workspace.spec.ts`); moving it onto the
