@@ -15,6 +15,7 @@ export type JobKey =
   | "access-audit"
   | "perf-probe"
   | "riot-check"
+  | "db-tls"
   | "data-audit"
   | "skin-audit"
   | "proficiency-audit"

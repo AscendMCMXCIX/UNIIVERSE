@@ -17,6 +17,7 @@ import "./rank-audit";
 import "./leaderboard-audit";
 import "./perf-probe";
 import "./riot-check";
+import "./db-tls";
 import "./privacy";
 import "./history-rescan";
 import "./rank-schedule";

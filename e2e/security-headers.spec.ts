@@ -18,11 +18,51 @@ test("pages and API routes send the security headers", async ({ request }) => {
     expect(h["x-content-type-options"], path).toBe("nosniff");
     expect(h["referrer-policy"], path).toBe("strict-origin-when-cross-origin");
     expect(h["permissions-policy"], path).toContain("camera=()");
-    if (path.startsWith("/api/")) expect(h["content-security-policy"], path).toBeUndefined();
-    else {
+    if (path.startsWith("/api/")) {
+      expect(h["content-security-policy"], path).toBeUndefined();
+      expect(h["content-security-policy-report-only"], path).toBeUndefined();
+    } else {
       expect(h["content-security-policy"], path).toContain("frame-ancestors 'self'");
       expect(h["content-security-policy"], path).toContain("object-src 'none'");
+      // Data jobs' "web" check reads frame-ancestors before form-action (.github/workflows/data-jobs.yml).
+      expect(h["content-security-policy"], path).toMatch(/frame-ancestors 'self'.*form-action 'self'/);
+      // The enforced policy stays as it was in stage 1: no script or source rules.
+      expect(h["content-security-policy"], path).not.toContain("script-src");
+      expect(h["content-security-policy"], path).not.toContain("default-src");
     }
+  }
+});
+
+/*
+  Stage 1 of docs/OWNER_ACTIONS.md item 21: the full page policy, sent report-only (next.config.ts).
+  Every browser test fails on a violation of it (e2e/test.ts), so these directives are the ones the
+  suite proves before stage 2 enforces them.
+*/
+test("pages send the full policy report-only, with only UNIIVERSE and Riot's image hosts as sources", async ({ request }) => {
+  for (const path of ["/", "/login", "/team", "/offline.html", "/sw.js"]) {
+    const res = await request.get(path, { maxRedirects: 0 });
+    const policy = res.headers()["content-security-policy-report-only"] ?? "";
+    expect(policy, path).toBeTruthy();
+    const directives = Object.fromEntries(policy.split(";").map((d) => d.trim().split(/\s+/)).map(([name, ...values]) => [name, values.join(" ")]));
+    expect(directives, path).toEqual({
+      "default-src": "'self'",
+      "script-src": "'self' 'unsafe-inline'",
+      "style-src": "'self' 'unsafe-inline'",
+      "img-src": "'self' data: blob: https://ddragon.leagueoflegends.com https://raw.communitydragon.org",
+      "font-src": "'self'",
+      "connect-src": "'self'",
+      "media-src": "'self'",
+      "worker-src": "'self'",
+      "manifest-src": "'self'",
+      "frame-src": "'self'",
+      "frame-ancestors": "'self'",
+      "base-uri": "'self'",
+      "form-action": "'self'",
+      "object-src": "'none'",
+    });
+    // No report-uri or report-to: nothing collects reports; browsers ignore upgrade-insecure-requests
+    // in a report-only policy (Chrome logs an error for it), so it waits for stage 2.
+    expect(policy, path).not.toMatch(/report-uri|report-to|upgrade-insecure-requests/);
   }
 });
 

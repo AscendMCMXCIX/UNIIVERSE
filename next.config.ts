@@ -24,6 +24,45 @@ const SECURITY_HEADERS = [
 // their own stricter policy (SVG logos are sandboxed).
 const PAGE_CSP = "frame-ancestors 'self'; base-uri 'self'; form-action 'self'; object-src 'none'";
 
+/*
+  The full policy pages are to enforce in stage 2 of docs/OWNER_ACTIONS.md item 21, sent report-only
+  for now: browsers enforce nothing from it and only say what it would have blocked, which the
+  browser tests fail on (e2e/test.ts) and the Production check reports (scripts/live-check.mjs).
+  Everything comes from UNIIVERSE itself except the images of Riot's Data Dragon (champion, item,
+  rune and spell icons; DDRAGON_BASE_URL when another is set, beside the default some modules name
+  directly) and CommunityDragon (role icons, rank crests). Inline scripts and styles stay allowed:
+  Next's own inline scripts and the layout's early script need them until a nonce-based policy.
+  No report-uri: nothing collects reports.
+*/
+const DATA_DRAGON = "https://ddragon.leagueoflegends.com";
+const imageOrigins = [...new Set([DATA_DRAGON, originOf(process.env.DDRAGON_BASE_URL), "https://raw.communitydragon.org"].filter((o): o is string => !!o))];
+const PAGE_CSP_REPORT_ONLY = [
+  "default-src 'self'",
+  "script-src 'self' 'unsafe-inline'",
+  "style-src 'self' 'unsafe-inline'",
+  `img-src 'self' data: blob: ${imageOrigins.join(" ")}`,
+  "font-src 'self'",
+  "connect-src 'self'",
+  "media-src 'self'",
+  "worker-src 'self'",
+  "manifest-src 'self'",
+  "frame-src 'self'",
+  "frame-ancestors 'self'",
+  "base-uri 'self'",
+  "form-action 'self'",
+  "object-src 'none'",
+  // upgrade-insecure-requests joins this list when stage 2 enforces it: browsers ignore it in a
+  // report-only policy, and Chrome says so as a console error on every page.
+].join("; ");
+
+function originOf(url: string | undefined): string | null {
+  try {
+    return url ? new URL(url).origin : null;
+  } catch {
+    return null;
+  }
+}
+
 // Ranked Development (formerly Solo Queue Blocks and the Ranked Improvement journal) is retired:
 // its addresses, with anything below them, lead to My Profile's Overview instead of a missing page.
 // Temporary redirects, so the addresses stay free for other use. Its stored records are kept
@@ -40,7 +79,13 @@ const nextConfig: NextConfig = {
   async headers() {
     return [
       { source: "/:path*", headers: SECURITY_HEADERS },
-      { source: "/((?!api/).*)", headers: [{ key: "Content-Security-Policy", value: PAGE_CSP }] },
+      {
+        source: "/((?!api/).*)",
+        headers: [
+          { key: "Content-Security-Policy", value: PAGE_CSP },
+          { key: "Content-Security-Policy-Report-Only", value: PAGE_CSP_REPORT_ONLY },
+        ],
+      },
       // The service worker is checked for a new version on every visit, never kept from a cache.
       { source: "/sw.js", headers: [{ key: "Cache-Control", value: "no-cache" }] },
     ];
