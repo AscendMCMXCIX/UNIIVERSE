@@ -6,6 +6,7 @@ import { applyFullRosterFixture, applyScreenshotFixture, applyWideChampionFixtur
 import { applyDemoEncounters } from "@/server/demo/encounters-fixture";
 import { seedDemoGlobalBuilds } from "@/server/demo/global-builds";
 import { seedChampionAbilitiesFromFixture } from "@/server/riot/static/abilities";
+import { seedShardNamesFromFixture } from "@/server/riot/static/shard-names";
 
 declare global {
   var __uniiverseBootstrapped: Promise<void> | undefined;
@@ -60,6 +61,9 @@ async function bootstrap(handle: DbHandle): Promise<void> {
     // fixture, or Data Dragon's files could not be read) gets the committed offline copy, labelled
     // as such. Never over abilities read from Data Dragon.
     await seedChampionAbilitiesFromFixture(db).catch((err) => console.error("[bootstrap] champion abilities not stored:", err));
+    // The stat shards' names: the committed copy of CommunityDragon's (shard-names.ts), where none is
+    // stored, so the demo names its shards without asking CommunityDragon. Never over names read from it.
+    await seedShardNamesFromFixture(db).catch((err) => console.error("[bootstrap] stat shard names not stored:", err));
     await seedDemoRoster(db);
     // Layout checks of a full roster: the substitutes' games all carry their counts and the two members in setup play too, so
     // nine are active (in-memory demo only: demoFullRoster).

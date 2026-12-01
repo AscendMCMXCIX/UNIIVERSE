@@ -1,8 +1,9 @@
-import { eq } from "drizzle-orm";
+import { eq, inArray } from "drizzle-orm";
 import type { Db } from "@/server/db/types";
 import { appSettings } from "@/server/db/schema";
 import { cachedFor, invalidateCache } from "@/server/observability/cache";
 import { itemKindsOf, type ItemKinds } from "@/domain/build-path";
+import { SHARD_NAMES_KEY, shardNamesOf } from "./shard-names";
 
 /*
   Names and icons for what a match record refers to by number: items, summoner spells, runes.
@@ -34,6 +35,12 @@ export interface RiotAssets {
    * trinkets and wards), about 1 KB; absent on maps stored before format 4 (re-read on the next run).
    */
   itemKinds?: ItemKinds;
+  /**
+   * The stat shards' names by id (CommunityDragon's perks.json, kept under "riot_shard_names" by
+   * shard-names.ts and attached by loadRiotAssets); absent when none is stored. Never stored under
+   * this key.
+   */
+  shardNames?: Record<string, string>;
 }
 
 /** The build data of one game version: what Matchup Intel's retired build evidence rested on (BUILD_KEY above). */
@@ -257,10 +264,14 @@ export async function syncRiotAssets(db: Db, version: string, fetchImpl: typeof 
   return true;
 }
 
+/** The names and icons every match view reads, with the stat shards' names attached (one statement for both rows; RiotAssets.shardNames). */
 export async function loadRiotAssets(db: Db): Promise<RiotAssets | null> {
   return cachedFor(KEY, 10 * 60_000, async () => {
-    const [row] = await db.select({ value: appSettings.value }).from(appSettings).where(eq(appSettings.key, KEY));
-    return (row?.value as RiotAssets | undefined) ?? null;
+    const rows = await db.select({ key: appSettings.key, value: appSettings.value }).from(appSettings).where(inArray(appSettings.key, [KEY, SHARD_NAMES_KEY]));
+    const assets = rows.find((r) => r.key === KEY)?.value as RiotAssets | undefined;
+    if (!assets) return null;
+    const shardNames = shardNamesOf(rows.find((r) => r.key === SHARD_NAMES_KEY)?.value);
+    return shardNames ? { ...assets, shardNames } : assets;
   }, db);
 }
 
