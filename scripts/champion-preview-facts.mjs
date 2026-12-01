@@ -161,8 +161,8 @@ export function championPreviewVerdicts({ kind, at, step, escaped, kept }) {
     const list = at.opponents ?? [];
     fact('every opponent row carries its "N games" and its win rate, and there is at least one', list.length > 0 && list.every((o) => o.games > 0 && o.says && o.rate), { rows: list.length, without: list.filter((o) => !(o.games > 0 && o.says && o.rate)).length });
     fact("the lane opponents shown are most games first, the small samples (1–2 games) marked, none folded away (every opponent through the pages: the workspace's facts)", (at.folded ?? 0) === 0 && list.every((o, i) => i === 0 || list[i - 1].games >= o.games) && list.every((o) => o.small === o.games < 3), { rows: list.length, folded: at.folded ?? 0, small: list.filter((o) => o.small).length });
-    // Changed on 1 Dec 2026 (the owner's request): the opened opponent's detail no longer links to Matchup Intel in Champion Intel.
-    fact("an opened opponent shows its games and no link to Champion Intel", at.lookup === 0 && at.opened === true, { links: at.lookup, opened: at.opened });
+    // Changed on 1 Dec 2026 (the owner's request): the opened opponent's detail no longer links to Matchup Intel in Champion Intel (Champions since that day, /lookup).
+    fact("an opened opponent shows its games and no link to Champions", at.lookup === 0 && at.opened === true, { links: at.lookup, opened: at.opened });
   }
   if (step === null) out.push({ name: `${kind}: skipped: ↓ has no next row (the list has one champion)`, status: "WARN", detail: null });
   else fact("↓ moves the preview to the next row, replacing the address (no new history entry)", step.next && step.address && step.replaced, step);

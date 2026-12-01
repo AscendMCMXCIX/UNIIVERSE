@@ -55,7 +55,7 @@ const STORED: Array<{ what: string; why: string; who: string; kept: string }> = 
   },
   {
     what: "Matchup notes administrators wrote until 1 December 2026 about two champions' kits, with their sources: the reviewing administrator's account is stored with each note",
-    why: "None now: Champion Intel no longer shows them and Admin no longer edits them; they are kept as stored",
+    why: "None now: the Champions page no longer shows them and Admin no longer edits them; they are kept as stored",
     who: "No page reads them; the database backups include them",
     kept: "No end date. Permanent removal of the administrator's personal information, or the deletion of their account, removes the link to their account; the note, which names no player, stays",
   },

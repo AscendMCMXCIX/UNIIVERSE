@@ -517,6 +517,8 @@ test("the opponents: one table of every lane opponent, a search, three orders wi
   // opponent no longer links to Matchup Intel; its games stay. From 27 Nov 2026 it linked to Compare with the position as the lane.
   await expect(content.getByTestId("champion-preview-lookup")).toHaveCount(0);
   await expect(content.getByTestId("champion-preview-pairing").getByRole("link", { name: /Matchup Intel|Champion Intel/ })).toHaveCount(0);
+  // Whatever the page is called (Champions since 1 Dec 2026), the opened opponent never leads to it.
+  await expect(content.getByTestId("champion-preview-pairing").locator('a[href^="/lookup"]')).toHaveCount(0);
   if (info.project.name === "desktop") {
     // Beside the table: the table stays, and "Clear" (or the row again) puts the opponent back.
     await expect(content.getByTestId("champion-preview-opponent-table")).toBeVisible();

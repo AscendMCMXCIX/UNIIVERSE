@@ -538,7 +538,7 @@ test("choosing an opponent never changes the page's height: its games in place, 
 
 // Added 1 Dec 2026 (the owner's request: Champion Intel is a quick lookup of abilities and builds and runes): an opponent's
 // detail holds its games, their KDA and the lane at 10:00, and no link to Matchup Intel; the region's foot keeps the games' pager.
-test("an opened opponent shows its games and their KDA with no link to Champion Intel; the foot holds the games' pager alone", async ({ page }) => {
+test("an opened opponent shows its games and their KDA with no link to Champions (Champion Intel until 1 Dec 2026); the foot holds the games' pager alone", async ({ page }) => {
   await open(page, `${top}?champion=Ambessa&crole=TOP`, [1440, 900]);
   await openOpponent(page, "Darius");
   const detail = pane(page).getByTestId("champion-preview-pairing");
@@ -546,6 +546,8 @@ test("an opened opponent shows its games and their KDA with no link to Champion 
   await expect(detail.getByTestId("champion-preview-pairing-kda")).toBeVisible();
   await expect(pane(page).getByTestId("champion-preview-lookup")).toHaveCount(0);
   await expect(pane(page).getByRole("link", { name: /Matchup Intel|Champion Intel/ })).toHaveCount(0);
+  // Whatever the page is called (Champions since 1 Dec 2026), nothing in the pane leads to it.
+  await expect(pane(page).locator('a[href^="/lookup"]')).toHaveCount(0);
   const foot = pane(page).getByTestId("champion-preview-opponents-foot");
   await expect(foot.getByTestId("games-pager")).toBeVisible();
   await expect(foot.getByRole("link")).toHaveCount(0);

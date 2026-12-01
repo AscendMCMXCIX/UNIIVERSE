@@ -32,7 +32,7 @@ import { focusCounterpart, markFocus, type FocusMark } from "./preview-focus";
 
   Two layouts (docs/MATCHUPS.md, "Where it opens"):
   - the flow (phones, tablets, short or narrow windows, large text; the sheet everywhere): ONE table,
-    and an opponent's detail (its games, their KDA and the lane at 10:00; no link to Champion Intel
+    and an opponent's detail (its games, their KDA and the lane at 10:00; no link to Champions, /lookup,
     since 1 Dec 2026, the owner's request) beside it where the preview has room (a 38rem preview), or one step in place of the table in a narrower one, with "All opponents" to go back;
   - the workspace (All Champions' one-screen desktop, the owner's request of 27 Nov 2026): one
     toolbar line (the heading, the search, the orders), the opponents in two columns read down the

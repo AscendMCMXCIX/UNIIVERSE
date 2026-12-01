@@ -57,8 +57,8 @@ import { cn } from "@/lib/cn";
   word. Two neutral references: no colour or word says which value is better, no difference is
   computed.
 
-  Champion Intel is a quick lookup of abilities and builds and runes (the owner's request of
-  1 Dec 2026): Matchup Intel's Lane control, its early-lane band and its queue were removed that day
+  Champions (Champion Intel until the owner's request of 1 Dec 2026) is a quick lookup of abilities
+  and builds and runes (the owner's request of 1 Dec 2026): Matchup Intel's Lane control, its early-lane band and its queue were removed that day
   (docs/MATCHUP_INTEL.md). An old address's lane= and queue= are ignored, and the address is written
   again without them.
 */
@@ -453,7 +453,8 @@ export function LookupView({
     <div className={WS_SECTION} data-testid="lookup-view" data-ready={ready ? "true" : undefined} data-champions={both ? "2" : one.shown ? "1" : "0"} data-section={marks.workspace && wsSection ? wsSection : undefined} {...marks.attrs}>
       <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
         <div className="flex min-w-0 flex-wrap items-baseline gap-x-4 gap-y-1">
-          <h1 className={PAGE_TITLE}>Champion Intel</h1>
+          {/* "Champions" since the owner's request of 1 Dec 2026 (Champion Intel before): nav.ts, CHAMPION_INTEL. */}
+          <h1 className={PAGE_TITLE}>Champions</h1>
           <p className="text-sm text-fg-muted" data-testid="lookup-source">
             {source}
           </p>

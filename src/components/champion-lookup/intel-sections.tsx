@@ -81,7 +81,7 @@ export function IntelSectionBar({ ids, current, hrefOf, onChoose, trailing, clas
   return (
     <div ref={barRef} className={cn("hidden min-w-0 items-center justify-between gap-x-4 gap-y-1 border-b border-border px-3 py-1 ws:flex ws:flex-wrap sm:px-4", className)} data-testid="lookup-sections-bar">
       {ids.length > 1 ? (
-        <nav aria-label="Champion Intel sections" className={segmentedGroupClass("-ml-2.5")} data-testid="lookup-sections" data-current={current}>
+        <nav aria-label="Champions sections" className={segmentedGroupClass("-ml-2.5")} data-testid="lookup-sections" data-current={current}>
           {ids.map((id) => (
             <a key={id} href={hrefOf(id)} onClick={(e) => onChoose(e, id)} aria-current={id === current ? "page" : undefined} className={segmentClass(id === current, { size: "md" })} data-testid="lookup-section" data-target={id}>
               {INTEL_SECTION_TITLES[id]}

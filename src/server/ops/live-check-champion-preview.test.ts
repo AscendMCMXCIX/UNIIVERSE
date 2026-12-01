@@ -32,7 +32,7 @@ const DEMO: ChampionPreviewRead = {
     { games: 1, says: true, rate: true, small: true },
   ],
   folded: 0,
-  // Since 1 Dec 2026 an opened opponent's detail holds its games and no link to Champion Intel.
+  // Since 1 Dec 2026 an opened opponent's detail holds its games and no link to Champions (/lookup).
   lookup: 0,
   opened: true,
   address: { champion: true, role: true },
@@ -76,11 +76,11 @@ describe("All Champions' preview facts", () => {
     expect(failed({ ...DEMO, winRate: "40%" })).toEqual(["desktop: the preview shows the win rate, the wins over the games"]);
     expect(failed({ ...DEMO, winRate: "—" })).toHaveLength(1);
   });
-  it("fail a missing identity, an opponent row without its games, any link to Champion Intel, and an opponent that never opened", () => {
+  it("fail a missing identity, an opponent row without its games, any link to Champions, and an opponent that never opened", () => {
     expect(failed({ ...DEMO, portrait: false })).toHaveLength(1);
     expect(failed({ ...DEMO, opponents: [{ games: 7, says: false, rate: true, small: false }] })).toHaveLength(1);
     // The link to Matchup Intel was removed on 1 Dec 2026 (the owner's request): its return fails.
-    expect(failed({ ...DEMO, lookup: 1 })).toEqual(["desktop: an opened opponent shows its games and no link to Champion Intel"]);
+    expect(failed({ ...DEMO, lookup: 1 })).toEqual(["desktop: an opened opponent shows its games and no link to Champions"]);
     expect(failed({ ...DEMO, lookup: 2 })).toHaveLength(1);
     // An opponent that never opened is not "no link": the fact needs the opened detail.
     expect(failed({ ...DEMO, opened: false })).toHaveLength(1);

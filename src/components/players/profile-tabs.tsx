@@ -49,7 +49,9 @@ export function ProfileTabs({ basePath, variant = "page" }: { basePath: string; 
     if (top === null || chosen.from <= top) return;
     return settleSectionTop("page");
   }, [current.key, variant]);
-  if (variant === "chrome") return <ProfileChromeTabs items={sections.map((s) => ({ key: s.key, href: hrefOf(s), label: s.short, testId: `profile-chrome-tab-${s.key}`, prefetch: prefetchOf(s.href) }))} current={current.key} />;
+  // A phone shows the short names (Champions, History, Accounts) and reads out the whole ones, so a
+  // profile's "Champions" (All Champions) is never a second link named as the bars' Champions (/lookup).
+  if (variant === "chrome") return <ProfileChromeTabs items={sections.map((s) => ({ key: s.key, href: hrefOf(s), label: s.short, name: s.label, testId: `profile-chrome-tab-${s.key}`, prefetch: prefetchOf(s.href) }))} current={current.key} />;
   // Tucked right under the profile card (the frame's own gap taken back), and pinned at the top of
   // the page once the card has scrolled away, so the sections stay in reach (TabBar's sticky).
   return (

@@ -228,7 +228,8 @@ export function championLookupVerdicts({ kind, champion, at, wide, hastedRead, a
   const out = [];
   const fact = (name, ok, detail) => out.push({ name: `${kind}: ${name}`, status: ok ? "PASS" : "FAIL", detail });
   const warn = (name, detail) => out.push({ name: `${kind}: ${name}`, status: "WARN", detail });
-  fact(`Champion Intel opens ${champion} under its own heading`, at.heading === "Champion Intel" && at.champion === champion && at.name.length > 0, { heading: at.heading, champion: at.champion });
+  // The page's heading is "Champions" since the owner's request of 1 Dec 2026 (Champion Intel before).
+  fact(`Champions opens ${champion} under its own heading`, at.heading === "Champions" && at.champion === champion && at.name.length > 0, { heading: at.heading, champion: at.champion });
   const sourceOk = /^Riot Data Dragon \d+\.\d+\.\d+ · patch \d+\.\d+/.test(at.source);
   fact("the source line names Riot Data Dragon's version and its patch", sourceOk, { source: at.source });
   if (healthPatch !== undefined) {
@@ -309,8 +310,8 @@ export function championLookupVerdicts({ kind, champion, at, wide, hastedRead, a
   }
   fact("the builds name no player: no Riot ID or account id in them, one champion or two", !at.buildsIdentity && !(dual?.buildsIdentity ?? false), { at: at.buildsIdentity, dual: dual?.buildsIdentity ?? null });
   if (dual !== undefined && dual.buildsLevel !== null) fact("Compare: each champion's builds on one row after R, level in both columns", dual.buildsLevel === true, { level: dual.buildsLevel });
-  // Changed on 1 Dec 2026 (Champion Intel holds abilities and builds only): both champions, the old lane dropped (27 Nov to 1 Dec it was carried).
-  fact("Matchup Intel's old address lands on Champion Intel's Compare with both champions and no lane (champion, vs; role dropped)", legacy.url === "/lookup?champion=Riven&champion2=Mordekaiser" && legacy.champion === "Riven" && legacy.secondChampion === "Mordekaiser" && legacy.heading === "Champion Intel", { url: legacy.url, champion: legacy.champion, second: legacy.secondChampion, heading: legacy.heading });
+  // Changed on 1 Dec 2026 (Champions, then Champion Intel, holds abilities and builds only): both champions, the old lane dropped (27 Nov to 1 Dec it was carried).
+  fact("Matchup Intel's old address lands on Champions' Compare with both champions and no lane (champion, vs; role dropped)", legacy.url === "/lookup?champion=Riven&champion2=Mordekaiser" && legacy.champion === "Riven" && legacy.secondChampion === "Mordekaiser" && legacy.heading === "Champions", { url: legacy.url, champion: legacy.champion, second: legacy.secondChampion, heading: legacy.heading });
   fact("no timer, countdown, ready time or \"verified\" anywhere on the page", !at.timerWords && !hastedRead.timerWords, null);
   return out;
 }

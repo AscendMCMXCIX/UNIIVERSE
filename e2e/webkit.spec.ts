@@ -729,7 +729,7 @@ test("Admin Mode: the account screen's switch moves between Admin Mode and Playe
   await expect(sheet).toBeVisible();
   await sheet.getByTestId("mode-switch").tap();
   await expect(page).toHaveURL(/\/team$/);
-  await expect(tabs).toHaveText(["My Profile", "Team", "Champion Intel", "Resources"]);
+  await expect(tabs).toHaveText(["My Profile", "Team", "Champions", "Resources"]);
   await expect(page.getByTestId("team-chrome-tabs").getByRole("link")).toHaveText(["Overview", "Players", "Leaderboards", "Matches"]);
   // Back (Safari's swipe from the edge) closes the account screen and the page stays.
   await page.getByTestId("account-sheet-button").tap();

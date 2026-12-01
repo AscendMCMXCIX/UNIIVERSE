@@ -149,7 +149,7 @@ const statsLevelAndInside = (page: Page) =>
 
 test("with nothing chosen: the heading, where the data comes from, the search, All champions and the invitation", async ({ page }) => {
   await page.goto("/lookup");
-  await expect(page.getByRole("heading", { level: 1, name: "Champion Intel" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Champions", exact: true })).toBeVisible();
   await expect(page.getByTestId("lookup-source")).toHaveText("Abilities and cooldowns from Riot's Data Dragon · patch 26.22");
   await expect(page.getByTestId("lookup-search-input")).toBeVisible();
   await expect(page.getByTestId("lookup-browse")).toBeVisible();
@@ -920,7 +920,7 @@ test("Matchup Intel's old links land on Champion Intel's Compare, carrying both 
   ] as const) {
     await page.goto(old);
     await expect(page, old).toHaveURL(new RegExp(`${want.replace(/[?]/g, "\\?")}$`));
-    await expect(page.getByRole("heading", { level: 1, name: "Champion Intel" })).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1, name: "Champions", exact: true })).toBeVisible();
   }
   // Compare with the two champions, and nothing of Matchup Intel's band.
   await page.goto("/resources/matchups?role=top&champion=Riven&vs=Mordekaiser");

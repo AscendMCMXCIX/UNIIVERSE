@@ -510,12 +510,12 @@ test.describe("retired Ranked Development", () => {
 test.describe("sidebar entries", () => {
   test.beforeEach(({}, info) => test.skip(info.project.name !== "desktop", "runs once"));
 
-  test("Player Mode is four single entries, My Profile, Team, Champion Intel and Resources, with no groups to fold", async ({ page }) => {
+  test("Player Mode is four single entries, My Profile, Team, Champions and Resources, with no groups to fold", async ({ page }) => {
     await page.goto("/team");
     const aside = page.locator("aside");
     const order = await aside.locator("nav[aria-label='Main'] a").evaluateAll((els) => els.map((e) => e.getAttribute("data-testid")));
     expect(order).toEqual(["nav-overview", "nav-team", "nav-lookup", "nav-resources"]);
-    await expect(aside.locator("nav[aria-label='Main'] a")).toHaveText(["My Profile", "Team", "Champion Intel", "Resources"]);
+    await expect(aside.locator("nav[aria-label='Main'] a")).toHaveText(["My Profile", "Team", "Champions", "Resources"]);
     await expect(aside.getByTestId("nav-team")).toHaveAttribute("aria-current", "page");
   });
 

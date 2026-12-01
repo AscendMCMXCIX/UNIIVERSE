@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ADMIN_ENTRIES, ADMIN_HOME, ADMIN_LINKS, MANIFEST_SHORTCUTS, CHAMPION_INTEL, NAV_ENTRIES, NAV_LINKS, PAGE_WIDTH, ROW_WIDTH, RESOURCES, SECTION_HUBS, TEAM_SECTIONS, activeHref, backSteps, canOpen, currentDestination, destinations, encountersRedirect, entryLinks, isActivePath, isNavHub, pageName, pageWidthOf, phoneParent, prefetchOf, profileBase, sectionHubOf, shortcutIcon, withSectionMemory } from "./nav";
+import { ADMIN_ENTRIES, ADMIN_HOME, ADMIN_LINKS, MANIFEST_SHORTCUTS, CHAMPION_INTEL, NAV_ENTRIES, NAV_LINKS, PAGE_WIDTH, PROFILE_SECTIONS, ROW_WIDTH, RESOURCES, SECTION_HUBS, TEAM_SECTIONS, activeHref, backSteps, canOpen, currentDestination, destinations, encountersRedirect, entryLinks, isActivePath, isNavHub, pageName, pageWidthOf, phoneParent, prefetchOf, profileBase, sectionHubOf, shortcutIcon, withSectionMemory } from "./nav";
 import { LOOKUP_PATH } from "@/components/champion-lookup/address";
 import { BookMarked, ScanSearch } from "lucide-react";
 import type { Session } from "@/server/auth/permissions";
@@ -7,9 +7,9 @@ import type { Session } from "@/server/auth/permissions";
 const entryId = (e: (typeof NAV_ENTRIES)[number]) => ("key" in e ? e.key : e.href);
 
 describe("navigation entries", () => {
-  it("Player Mode has single entries only: My Profile, Team, Champion Intel, then Resources", () => {
+  it("Player Mode has single entries only: My Profile, Team, Champions, then Resources", () => {
     expect(NAV_ENTRIES.map(entryId)).toEqual(["/overview", "team", "/lookup", "/resources"]);
-    expect(NAV_ENTRIES.map((e) => e.label)).toEqual(["My Profile", "Team", "Champion Intel", "Resources"]);
+    expect(NAV_ENTRIES.map((e) => e.label)).toEqual(["My Profile", "Team", "Champions", "Resources"]);
   });
 
   it("Resources is for every signed-in account, and is managed in Admin Mode's Platform Settings", () => {
@@ -59,7 +59,6 @@ describe("navigation entries", () => {
     const named = [...NAV_ENTRIES, ...ADMIN_ENTRIES].filter((e) => e.short);
     expect(named.map((e) => [e.label, e.short])).toEqual([
       ["My Profile", "Profile"],
-      ["Champion Intel", "Intel"],
       ["Users & Permissions", "Users"],
       ["Platform Settings", "Platform"],
     ]);
@@ -85,9 +84,10 @@ describe("navigation entries", () => {
     expect(SECTION_HUBS.map((h) => h.key)).toEqual(["team", "admin-users", "admin-settings", "admin-system"]);
   });
 
-  it("Champion Intel and Resources are entries of their own, one page each, with no tabs, which every account may open", () => {
+  it("Champions (Champion Intel until 1 Dec 2026) and Resources are entries of their own, one page each, with no tabs, which every account may open", () => {
     // Champion Intel with its magnifier, at its own address (Matchup Intel's old one redirects to it).
-    expect(CHAMPION_INTEL).toEqual({ href: "/lookup", label: "Champion Intel", short: "Intel", icon: ScanSearch });
+    // The owner's request of 1 Dec 2026: "Rename "Champion Intel" to "Champions"", at the same address, with no short name.
+    expect(CHAMPION_INTEL).toEqual({ href: "/lookup", label: "Champions", icon: ScanSearch });
     expect(CHAMPION_INTEL.href).toBe(LOOKUP_PATH);
     expect(RESOURCES).toEqual({ href: "/resources", label: "Resources", icon: BookMarked });
     for (const link of [CHAMPION_INTEL, RESOURCES]) {
@@ -103,7 +103,17 @@ describe("navigation entries", () => {
     expect(NAV_LINKS.filter((l) => /matchup/i.test(`${l.href} ${l.label}`))).toEqual([]);
   });
 
-  it("Champion Intel is marked on its page, whatever champion it shows, and Resources on the Library alone", () => {
+  it("no profile section is named as a destination: a phone's \"Champions\" (All Champions) is read out whole, apart from the bars' Champions", () => {
+    // The owner's request of 1 Dec 2026 named the destination "Champions", which is also the phone's
+    // short name for a profile's All Champions. The phone's sections row reads the whole names out
+    // (ProfileTabs, ChromeTab's `name`), so the two links on one screen keep distinct names.
+    const named = [...NAV_ENTRIES, ...ADMIN_ENTRIES].map((e) => e.label);
+    for (const s of PROFILE_SECTIONS) expect(named, s.label).not.toContain(s.label);
+    expect(PROFILE_SECTIONS.find((s) => s.short === CHAMPION_INTEL.label)).toMatchObject({ key: "champions", label: "All Champions" });
+    for (const s of PROFILE_SECTIONS) expect(s.label === s.short || s.label.endsWith(` ${s.short}`) || s.label.startsWith(`${s.short} `), s.label).toBe(true);
+  });
+
+  it("Champions is marked on its page, whatever champion it shows, and Resources on the Library alone", () => {
     const hrefs = NAV_LINKS.map((l) => l.href);
     expect(activeHref("/lookup", hrefs)).toBe("/lookup");
     expect(activeHref("/resources", hrefs)).toBe("/resources");
@@ -142,12 +152,12 @@ describe("the destinations every bar shows", () => {
   const adminAll = ADMIN_LINKS.map((l) => l.href);
   const view = (list: ReturnType<typeof destinations>) => list.map((d) => [d.key, d.href, d.label, d.short ?? null]);
 
-  it("Player Mode: My Profile, Team, Champion Intel and Resources, the sidebar's entries with their names, short names and icons, each to its first page", () => {
+  it("Player Mode: My Profile, Team, Champions and Resources, the sidebar's entries with their names, short names and icons, each to its first page", () => {
     const list = destinations(all, false);
     expect(view(list)).toEqual([
       ["/overview", "/overview", "My Profile", "Profile"],
       ["team", "/team", "Team", null],
-      ["/lookup", "/lookup", "Champion Intel", "Intel"],
+      ["/lookup", "/lookup", "Champions", null],
       ["/resources", "/resources", "Resources", null],
     ]);
     expect(list.map((d) => d.icon)).toEqual(NAV_ENTRIES.map((e) => e.icon));
@@ -181,7 +191,7 @@ describe("the destinations every bar shows", () => {
     expect(destinations(["/overview", "/players", "/resources"], false).map((d) => d.href)).toEqual(["/overview", "/players", "/resources"]);
   });
 
-  it("marks the destination a page belongs to, as the sidebar does: a teammate's profile is Team's, your own profile's sections My Profile's, Champion Intel its own; none for Settings", () => {
+  it("marks the destination a page belongs to, as the sidebar does: a teammate's profile is Team's, your own profile's sections My Profile's, Champions its own; none for Settings", () => {
     const list = destinations(all, false);
     const at = (path: string) => currentDestination(path, list)?.key ?? null;
     expect(at("/team")).toBe("team");
@@ -259,11 +269,11 @@ describe("phone top bar", () => {
     // An account outside the team: home is its first page, by its destination's name.
     const personal = destinations(["/overview", "/resources", "/lookup", "/settings"], false);
     expect(phoneParent("/lookup", personal, "/lookup")).toBeNull();
-    expect(phoneParent("/settings", personal, "/lookup")).toEqual({ href: "/lookup", label: "Champion Intel" });
+    expect(phoneParent("/settings", personal, "/lookup")).toEqual({ href: "/lookup", label: "Champions" });
   });
 
   it("names a page for Back when its heading was never read: a section by its tab, a set's first by its destination", () => {
-    expect(pageName("/lookup", member)).toBe("Champion Intel");
+    expect(pageName("/lookup", member)).toBe("Champions");
     expect(pageName("/resources", member)).toBe("Resources");
     expect(pageName("/settings", member)).toBe("Settings");
     expect(pageName("/players", member)).toBe("Players");

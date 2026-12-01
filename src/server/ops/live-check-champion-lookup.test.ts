@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { championLookupVerdicts, hasted, rangeProblems, type AbilityRangeRead, type ChampionLookupRead, type ChampionWindowRead } from "../../../scripts/champion-lookup-facts.mjs";
 
-/* The Production check's Champion Intel facts (scripts/champion-lookup-facts.mjs), on states handed in. */
+/* The Production check's Champions facts (Champion Intel until 1 Dec 2026) (scripts/champion-lookup-facts.mjs), on states handed in. */
 
 /** Ahri's rows as the reviewed table shows them at 16.23.1: Q and E Riot's numbers, W cast on herself, R none. */
 const RANGES: AbilityRangeRead[] = [
@@ -23,7 +23,7 @@ const AT: ChampionLookupRead = {
   size: "1440x900",
   innerHeight: 900,
   scrollHeight: 900,
-  heading: "Champion Intel",
+  heading: "Champions",
   champion: "Ahri",
   name: "Ahri",
   source: "Riot Data Dragon 16.23.1 · patch 26.23",
@@ -76,11 +76,11 @@ const REMOVED: ChampionLookupRead = { ...AT, haste: 20, url: "/lookup?champion=A
 const ALL: ChampionWindowRead = { open: true, shown: 173, counted: 173, first: "Aatrox", found: "" };
 const SEARCH: ChampionWindowRead = { open: true, shown: 1, counted: 173, first: "Ahri", found: "1 champion found" };
 // Matchup Intel's old address since 1 Dec 2026: Compare with both champions and no lane (27 Nov to 1 Dec it carried the lane).
-const LEGACY = { url: "/lookup?champion=Riven&champion2=Mordekaiser", champion: "Riven", secondChampion: "Mordekaiser", heading: "Champion Intel" };
+const LEGACY = { url: "/lookup?champion=Riven&champion2=Mordekaiser", champion: "Riven", secondChampion: "Mordekaiser", heading: "Champions" };
 const run = (over: Partial<Parameters<typeof championLookupVerdicts>[0]> = {}) => championLookupVerdicts({ kind: "desktop", champion: "Ahri", at: AT, wide: WIDE, hastedRead: HASTED, all: ALL, search: SEARCH, dual: DUAL, swapped: SWAPPED, removed: REMOVED, legacy: LEGACY, healthPatch: "16.23", healthGlobalBuilds: "off", ...over });
 const failed = (over: Partial<Parameters<typeof championLookupVerdicts>[0]> = {}) => run(over).filter((v) => v.status === "FAIL").map((v) => v.name);
 
-describe("Champion Intel's Production check facts", () => {
+describe("Champions' Production check facts", () => {
   it("pass the page as it should be, every fact", () => {
     const v = run();
     expect(v.filter((x) => x.status !== "PASS")).toEqual([]);
