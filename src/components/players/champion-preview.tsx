@@ -17,7 +17,7 @@ import { Matchups } from "./champion-matchups";
 import { SampleNote } from "./sample-note";
 import type { PreviewData } from "./preview-data";
 
-export { PREVIEW_KEYS, previewFrom, selectionFor, usePreviewAddress, usePreviewData, cacheFor, answerFrom, type AnswerCache, type ListScope, type PreviewSelection, type PreviewData } from "./preview-data";
+export { PREVIEW_KEYS, previewFrom, selectionFor, usePreviewAddress, usePreviewData, cacheFor, answerFrom, settledAnswer, listSignature, type AnswerCache, type ListScope, type LoadResult, type PreviewSelection, type PreviewData } from "./preview-data";
 
 /*
   All Champions' preview (the owner's request of 25 Nov 2026; docs/MATCHUPS.md): one champion,

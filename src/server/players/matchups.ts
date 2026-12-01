@@ -206,11 +206,11 @@ async function laneExtracts(db: Db, games: ReadonlyArray<{ matchId: string; enem
 }
 
 export async function getPlayerMatchups(db: Db, playerId: string, filter: MatchupFilter): Promise<MatchupsData> {
-  const all = await listAccountsForPlayer(db, playerId);
+  // The accounts and the current season together: one round trip to the database fewer for each preview's answer (1 Dec 2026).
+  const [all, seasonNow] = await Promise.all([listAccountsForPlayer(db, playerId), currentSeason(db)]);
   const accounts = all.map((a) => ({ id: a.id, riotId: a.riotId, main: a.label === "main" }));
   const main = all.find((a) => a.label === "main") ?? all[0] ?? null;
   const account: string | "all" | null = !main ? null : filter.account === "all" && all.length > 1 ? "all" : all.find((a) => a.id === filter.account)?.id ?? main.id;
-  const seasonNow = await currentSeason(db);
   const requested = filter.season ?? seasonNow;
   const role = filter.role ?? null;
   const empty: MatchupsData = { accounts, account, season: requested === "all" ? "all" : chooseSeason(requested, [seasonNow], seasonNow), seasons: [seasonNow], currentSeason: seasonNow, mode: filter.mode, games: 0, gamesWithOpponent: 0, championGames: 0, champions: [], champion: filter.exact ? filter.champion : null, opponents: [], vs: null, role, detail: null, lane: null };

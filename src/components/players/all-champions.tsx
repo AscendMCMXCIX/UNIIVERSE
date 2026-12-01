@@ -26,7 +26,7 @@ import { PreviewWindow, SiblingSteps, type PreviewSiblings } from "@/components/
 import { pageLockGap, type CloseRequest } from "@/components/ui/detail-modal";
 import { LABELLED_CLOSE } from "@/components/ui/window-control";
 import { PreviewContent, selectionFor, usePreviewAddress, usePreviewData, type ListScope } from "./champion-preview";
-import { useAnswer } from "./preview-data";
+import { listSignature, useAnswer } from "./preview-data";
 import { RoleIcons, roleFigures, roleMarkAt } from "./champion-roles";
 import { focusCounterpart, markFocus, sameControl, type FocusMark } from "./preview-focus";
 import { MatchDetailModal } from "@/components/match-history/match-detail";
@@ -681,9 +681,10 @@ export function AllChampions({ data, basePath, championsById, playerId, isOwn, i
   // The preview: its state lives in the URL; its data comes from two light actions, kept per page.
   const address = usePreviewAddress();
   const scope = React.useMemo<ListScope>(() => ({ season: data.season, mode: data.mode, account: f.accountId ?? "all" }), [data.season, data.mode, f.accountId]);
-  // The list's data as the server rendered it names the answers' generation: a refresh with new
-  // games brings new data, and the preview asks again rather than keep answers the figures outgrew.
-  const previewData = usePreviewData(playerId, scope, React.useMemo(() => ({ preview: initialPreview ?? null, pairing: initialPairing ?? null }), [initialPreview, initialPairing]), data);
+  // What the list's data says of the answers names their generation (listSignature): a refresh with new games asks
+  // again rather than keep answers the figures outgrew; one that changed none of them keeps the answers in hand.
+  const generation = React.useMemo(() => listSignature(scope, data.topChampions), [scope, data.topChampions]);
+  const previewData = usePreviewData(playerId, scope, React.useMemo(() => ({ preview: initialPreview ?? null, pairing: initialPairing ?? null }), [initialPreview, initialPairing]), generation);
   // The open champion and the position it shows (the address's, where it was played in it, else its most played).
   const picked = address.sel ? selectionFor(data.topChampions, address.sel) : null;
   const selected = picked?.row ?? null;
@@ -1129,11 +1130,12 @@ export function AllChampions({ data, basePath, championsById, playerId, isOwn, i
   const pairingVs = match ? (address.sel?.vs ?? null) : null;
   const pairingKey = selected && selRole && pairingVs ? `${previewData.scopeKey}|${selected.championId}|${selRole}|${pairingVs}` : null;
   const pairingSeed = previewData.initial.pairing;
-  const pairingAnswer = useAnswer<PairingGamesData>(
+  const { result: pairingAnswer } = useAnswer<PairingGamesData>(
     pairingKey,
     previewData.generation,
     selected && selRole && pairingVs ? () => previewData.pairing(selected.championId, selRole, pairingVs) : null,
     pairingSeed && selected && pairingSeed.champion === selected.championId && pairingSeed.role === selRole && pairingSeed.vs === pairingVs ? pairingSeed : null,
+    selected && selRole && pairingVs ? () => previewData.pairingNow(selected.championId, selRole, pairingVs) : null,
   );
   const gameIds = React.useMemo(() => (pairingAnswer?.status === "ok" ? pairingAnswer.data.games.map((g) => g.matchId) : []), [pairingAnswer]);
   const gameAt = match ? gameIds.indexOf(match) : -1;

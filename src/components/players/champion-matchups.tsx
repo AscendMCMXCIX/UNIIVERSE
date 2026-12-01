@@ -2,17 +2,18 @@
 
 import * as React from "react";
 import Link from "next/link";
-import { ChevronLeft, ScanSearch } from "lucide-react";
+import { ChevronLeft, LoaderCircle, ScanSearch } from "lucide-react";
 import type { Role } from "@/domain/roles";
 import { ROLE_LABELS } from "@/domain/roles";
 import { OPPONENT_MIN_GAMES, OPPONENT_SEARCH_FROM, OPPONENT_SORTS, OPPONENT_TONED_GAMES, aboutOpponents, arrangeOpponents, opponentCoverage, opponentFootLine, opponentSentence, pairingKda, searchOpponents, smallSample, type ArrangedOpponents, type OpponentSort, type OpponentTally } from "@/domain/champion-preview";
 import type { ChampionPreviewData, PairingGamesData } from "@/server/players/champion-preview";
-import type { PreviewResult } from "@/server/actions/champion-preview";
 import { WIN_RATE_TONE_CLASS, winRateTone } from "@/domain/stats/win-rate";
 import { ChampionPortrait, type PortraitChampion } from "@/components/champion-portrait";
 import { normalise } from "@/components/champions/types";
 import { intelHref } from "@/components/champion-lookup/address";
 import { SearchInput } from "@/components/ui/search-input";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Button } from "@/components/ui/button";
 import { InfoTip } from "@/components/ui/info-tip";
 import { segmentClass, segmentedGroupClass } from "@/components/ui/segmented";
 import { Pager } from "@/components/ui/pager";
@@ -22,7 +23,7 @@ import { columnRows, pageCount, pageRange, slotPageOf, slotPages, useFollowed, u
 import { rootPx } from "@/components/ui/posture";
 import { formatCount, formatDayMonth, percent } from "@/lib/format";
 import { cn } from "@/lib/cn";
-import { useAnswer, type PreviewData } from "./preview-data";
+import { useAnswer, type LoadResult, type PreviewData } from "./preview-data";
 import { focusCounterpart, markFocus, type FocusMark } from "./preview-focus";
 
 /*
@@ -106,7 +107,7 @@ export function Matchups({ playerId, isOwn, me, role, vs, champ, data, onVs, onM
   const key = role ? `${data.scopeKey}|${me.id}|${role}` : null;
   const init = data.initial.preview;
   const seed = init && role && init.champion === me.id && init.role === role ? init : null;
-  const answer = useAnswer(key, data.generation, role ? () => data.preview(me.id, role) : null, seed);
+  const { result: answer, retry } = useAnswer(key, data.generation, role ? () => data.preview(me.id, role) : null, seed, role ? () => data.previewNow(me.id, role) : null);
   const preview = answer?.status === "ok" ? answer.data : null;
   // The order is a reading preference, kept across positions; the search belongs to the position it
   // was typed in (another position's table starts whole: a word left behind never hides an opponent).
@@ -123,16 +124,16 @@ export function Matchups({ playerId, isOwn, me, role, vs, champ, data, onVs, onM
   const open = vs ? (all.find((o) => o.championId === vs) ?? null) : null;
   const detailId = `opponent-${playerId.slice(0, 8)}-detail`;
   // What the region holds, for the Production check (scripts/champion-preview-facts.mjs).
-  const state = !role ? "no-position" : !preview ? (answer?.status === "not-found" ? "not-found" : "loading") : !all.length ? "none" : "answered";
+  const state = !role ? "no-position" : !preview ? (answer?.status === "not-found" || answer?.status === "failed" ? answer.status : "loading") : !all.length ? "none" : "answered";
   const carried = useFocusAcrossLayouts(layout);
   if (layout === "workspace")
     return (
       <WorkspaceMatchups
-        {...{ playerId, isOwn, me, role, vs, champ, data, onVs, onMatch, titleId, searchable, sort, setSort, query, setQuery, all, arranged, open, detailId, state, answer, paged, perColumnCap, carried }}
+        {...{ playerId, isOwn, me, role, vs, champ, data, onVs, onMatch, titleId, searchable, sort, setSort, query, setQuery, all, arranged, open, detailId, state, answer, retry, paged, perColumnCap, carried }}
         preview={preview}
       />
     );
-  return <FlowMatchups {...{ playerId, isOwn, me, role, vs, champ, data, onVs, onMatch, titleId, searchable, sort, setSort, query, setQuery, all, arranged, open, detailId, state, answer }} preview={preview} />;
+  return <FlowMatchups {...{ playerId, isOwn, me, role, vs, champ, data, onVs, onMatch, titleId, searchable, sort, setSort, query, setQuery, all, arranged, open, detailId, state, answer, retry }} preview={preview} />;
 }
 
 const OPPONENTS_IN_PANE = "[data-preview-pane] [data-testid=champion-preview-opponents]";
@@ -192,12 +193,14 @@ interface SharedProps {
   open: OpponentTally | null;
   detailId: string;
   state: string;
-  answer: PreviewResult<ChampionPreviewData> | null;
+  answer: LoadResult<ChampionPreviewData> | null;
+  /** After a failed load: asks again (useAnswer). */
+  retry: () => void;
   preview: ChampionPreviewData | null;
 }
 
 /** The flow's opponents: one table, the detail beside it (or a step in its place), exactly as before 27 Nov 2026. */
-function FlowMatchups({ isOwn, me, role, vs, champ, data, onVs, onMatch, titleId, searchable, sort, setSort, query, setQuery, all, arranged, open, detailId, state, answer, preview }: SharedProps) {
+function FlowMatchups({ isOwn, me, role, vs, champ, data, onVs, onMatch, titleId, searchable, sort, setSort, query, setQuery, all, arranged, open, detailId, state, answer, retry, preview }: SharedProps) {
   // In a narrow preview the detail takes the table's place: the focus follows it there and back.
   const tableRef = React.useRef<HTMLDivElement>(null);
   const backRef = React.useRef<HTMLButtonElement>(null);
@@ -236,7 +239,7 @@ function FlowMatchups({ isOwn, me, role, vs, champ, data, onVs, onMatch, titleId
 
   const heading = (
     <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-      <h3 id={`${titleId}-opponents`} className="text-base font-semibold text-fg">
+      <h3 id={`${titleId}-opponents`} tabIndex={-1} className={HEADING}>
         Lane opponents
       </h3>
       {preview && all.length ? (
@@ -244,6 +247,8 @@ function FlowMatchups({ isOwn, me, role, vs, champ, data, onVs, onMatch, titleId
           {formatCount(all.length)}
           {role ? <span className="sr-only"> as {ROLE_LABELS[role]}</span> : null}
         </span>
+      ) : state === "loading" ? (
+        <LoadingLine className="self-center">Loading…</LoadingLine>
       ) : null}
       {preview && all.some(smallSample) ? <InfoTip text={SMALL_SAMPLE_TIP} label="About small samples" className="self-center" /> : null}
     </div>
@@ -253,7 +258,7 @@ function FlowMatchups({ isOwn, me, role, vs, champ, data, onVs, onMatch, titleId
   if (!role) {
     body = <NoPosition />;
   } else if (!preview) {
-    body = <Waiting answer={answer} />;
+    body = <Waiting answer={answer} retry={retry} />;
   } else if (!all.length) {
     body = <NoOpponents />;
   } else {
@@ -284,7 +289,7 @@ function FlowMatchups({ isOwn, me, role, vs, champ, data, onVs, onMatch, titleId
                 {arranged.rows.map((o, i) => (
                   <React.Fragment key={o.championId}>
                     {arranged.divider === i ? <SmallDivider /> : null}
-                    <OpponentRow o={o} them={champ(o.championId)} selected={vs === o.championId} controls={detailId} onPick={() => pick(o.championId)} />
+                    <OpponentRow o={o} them={champ(o.championId)} selected={vs === o.championId} controls={detailId} onPick={() => pick(o.championId)} onAhead={() => void data.pairing(me.id, role, o.championId)} />
                   </React.Fragment>
                 ))}
               </ul>
@@ -306,7 +311,7 @@ function FlowMatchups({ isOwn, me, role, vs, champ, data, onVs, onMatch, titleId
     );
   }
   return (
-    <section aria-labelledby={`${titleId}-opponents`} className="flex flex-col gap-2.5" data-testid="champion-preview-opponents" data-state={state}>
+    <section aria-labelledby={`${titleId}-opponents`} aria-busy={state === "loading" || undefined} className="flex flex-col gap-2.5" data-testid="champion-preview-opponents" data-state={state}>
       {heading}
       {body}
       {preview && role ? (
@@ -326,13 +331,89 @@ function NoPosition() {
   );
 }
 
-function Waiting({ answer }: { answer: { status: string; message?: string } | null }) {
-  return answer?.status === "not-found" ? (
-    <p className="text-sm text-fg-muted">{answer.message}</p>
-  ) : (
+/** A region heading the focus can be put on (after Try again, whose button goes while the answer loads). */
+const HEADING = "text-base font-semibold text-fg outline-none focus-visible:outline-2 focus-visible:outline-accent";
+
+/*
+  Loading (the owner's report of 1 Dec 2026: a pick "gets stuck with no indication that it's actually loading"). Until
+  then the wait was three bars at 1.03–1.07:1 against the card, hidden from screen readers, still under reduced motion, and
+  below the fold of a phone's sheet, while the header and figures above had already switched: a slow answer looked like
+  nothing was happening. Now the line that waits says so where its answer will go (the opponents' count, an opponent's KDA
+  line): a spinner and words, the spinner still under reduced motion and the words saying it then; the region is aria-busy
+  until the answer is in, and the rows' placeholders are the shared Skeleton, shaped as the rows they stand for.
+*/
+
+/** "Loading…": a spinner and the words, quiet, in the place of what it waits for (as champion-panel.tsx and save-status.tsx). */
+function LoadingLine({ children, className }: { children: React.ReactNode; className?: string }) {
+  return (
+    <span className={cn("inline-flex items-center gap-1.5 text-sm text-fg-subtle", className)} data-testid="champion-preview-loading-line">
+      <LoaderCircle className="h-3.5 w-3.5 shrink-0 motion-safe:animate-spin" aria-hidden />
+      {children}
+    </span>
+  );
+}
+
+/**
+ * A load that failed in this browser (useAnswer: the request failed, or took longer than ANSWER_TIMEOUT_MS): what happened,
+ * and Try again (or Reload, for a page from an earlier build). Try again puts the focus on the region's heading, its button
+ * gone while the answer loads.
+ */
+function LoadFailed({ answer, retry }: { answer: { message: string; reload?: boolean }; retry: () => void }) {
+  const ref = React.useRef<HTMLDivElement>(null);
+  const again = () => {
+    const heading = ref.current?.closest("section")?.querySelector<HTMLElement>("h3[tabindex], h4[tabindex]");
+    retry();
+    heading?.focus({ preventScroll: true });
+  };
+  return (
+    <div ref={ref} className="flex flex-wrap items-center gap-x-3 gap-y-2" role="alert" data-testid="champion-preview-load-failed">
+      <p className="text-sm text-fg-muted">{answer.message}</p>
+      {answer.reload ? (
+        <Button size="sm" onClick={() => window.location.reload()} data-testid="champion-preview-reload">
+          Reload
+        </Button>
+      ) : (
+        <Button size="sm" onClick={again} data-testid="champion-preview-retry">
+          Try again
+        </Button>
+      )}
+    </div>
+  );
+}
+
+/** The opponents' wait: the refusal's words, a failure with Try again, or placeholders shaped as the opponents' rows. */
+function Waiting({ answer, retry, workspace = false }: { answer: LoadResult<unknown> | null; retry: () => void; workspace?: boolean }) {
+  if (answer?.status === "not-found") return <p className="text-sm text-fg-muted">{answer.message}</p>;
+  if (answer?.status === "failed") return <LoadFailed answer={answer} retry={retry} />;
+  return (
     <div className="flex flex-col gap-1" aria-hidden data-testid="champion-preview-loading">
       {[0, 1, 2].map((i) => (
-        <div key={i} className="h-8 animate-pulse rounded-md bg-surface-2/70" />
+        <div key={i} className={cn(ROWS, "h-8 px-2", workspace && OPP_CELL)}>
+          <span className="flex min-w-0 items-center gap-2">
+            <Skeleton className="h-6 w-6 shrink-0 rounded" />
+            <Skeleton className="h-3.5 w-24 max-w-full" />
+          </span>
+          <Skeleton className="ml-auto h-3.5 w-5" />
+          <Skeleton className={cn("ml-auto h-3 w-10", workspace && "ws:hidden")} />
+          <Skeleton className="ml-auto h-3.5 w-8" />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** An opponent's games' wait: placeholders shaped as its game rows (GameRow), as tall as three of them. */
+function GamesWaiting() {
+  return (
+    <div className="flex flex-col" aria-hidden data-testid="champion-preview-games-loading">
+      {[0, 1, 2].map((i) => (
+        <div key={i} className={cn(GAMES, "h-8 px-1")}>
+          <Skeleton className="h-3.5 w-3" />
+          <Skeleton className="h-3.5 w-16 max-w-full" />
+          <Skeleton className="ml-auto h-3.5 w-6" />
+          <Skeleton className="ml-auto h-3.5 w-10" />
+          <Skeleton className="ml-auto h-3 w-8" />
+        </div>
       ))}
     </div>
   );
@@ -397,7 +478,7 @@ const rangeWords = (noun: string, from: number, to: number, total: number) => `$
  * columns and its pages, or an opponent's detail in its place; the region's footer at the card's foot
  * (the coverage and the pager, or the link to Matchup Intel and the games' pager).
  */
-function WorkspaceMatchups({ isOwn, me, role, vs, champ, data, onVs, onMatch, titleId, searchable, sort, setSort, query, setQuery, all, arranged, open, detailId, state, answer, preview, paged = false, perColumnCap = null, carried }: SharedProps & { paged?: boolean; perColumnCap?: number | null; carried?: React.RefObject<FocusMark | null> }) {
+function WorkspaceMatchups({ isOwn, me, role, vs, champ, data, onVs, onMatch, titleId, searchable, sort, setSort, query, setQuery, all, arranged, open, detailId, state, answer, retry, preview, paged = false, perColumnCap = null, carried }: SharedProps & { paged?: boolean; perColumnCap?: number | null; carried?: React.RefObject<FocusMark | null> }) {
   const regionRef = React.useRef<HTMLElement>(null);
   const toolbarRef = React.useRef<HTMLDivElement>(null);
   const headsRef = React.useRef<HTMLDivElement>(null);
@@ -523,7 +604,7 @@ function WorkspaceMatchups({ isOwn, me, role, vs, champ, data, onVs, onMatch, ti
   const toolbar = (
     <div ref={toolbarRef} className="flex flex-wrap items-center gap-x-3 gap-y-2" data-fit-fixed="">
       <div className="mr-auto flex items-baseline gap-x-2">
-        <h3 id={`${titleId}-opponents`} className="text-base font-semibold text-fg">
+        <h3 id={`${titleId}-opponents`} tabIndex={-1} className={HEADING}>
           Lane opponents
         </h3>
         {preview && all.length ? (
@@ -531,6 +612,8 @@ function WorkspaceMatchups({ isOwn, me, role, vs, champ, data, onVs, onMatch, ti
             {formatCount(all.length)}
             {role ? <span className="sr-only"> as {ROLE_LABELS[role]}</span> : null}
           </span>
+        ) : state === "loading" ? (
+          <LoadingLine className="self-center">Loading…</LoadingLine>
         ) : null}
         <InfoTip text={aboutOpponents(isOwn)} label="About lane opponents" className="self-center" />
       </div>
@@ -557,7 +640,7 @@ function WorkspaceMatchups({ isOwn, me, role, vs, champ, data, onVs, onMatch, ti
 
   let body: React.ReactNode;
   if (!role) body = <div className="ws:mt-2"><NoPosition /></div>;
-  else if (!preview) body = <div className="ws:mt-2"><Waiting answer={answer} /></div>;
+  else if (!preview) body = <div className="ws:mt-2"><Waiting answer={answer} retry={retry} workspace /></div>;
   else if (!all.length) body = <div className="ws:mt-2"><NoOpponents /></div>;
   else if (open)
     body = (
@@ -624,7 +707,7 @@ function WorkspaceMatchups({ isOwn, me, role, vs, champ, data, onVs, onMatch, ti
               x.kind === "divider" ? (
                 <SmallDivider key={`divider-${n}`} workspace id={`${dividerId}-${n}`} />
               ) : (
-                <OpponentRow key={x.item.championId} o={x.item} them={champ(x.item.championId)} selected={vs === x.item.championId} controls={detailId} onPick={() => pick(x.item.championId)} workspace strongGames={sort === "games"} place={{ at: x.index + 1, of: total }} describedBy={all[n - 1]?.kind === "divider" ? `${dividerId}-${n - 1}` : undefined} />
+                <OpponentRow key={x.item.championId} o={x.item} them={champ(x.item.championId)} selected={vs === x.item.championId} controls={detailId} onPick={() => pick(x.item.championId)} onAhead={() => void data.pairing(me.id, role, x.item.championId)} workspace strongGames={sort === "games"} place={{ at: x.index + 1, of: total }} describedBy={all[n - 1]?.kind === "divider" ? `${dividerId}-${n - 1}` : undefined} />
               ),
             )}
           </ul>
@@ -642,6 +725,7 @@ function WorkspaceMatchups({ isOwn, me, role, vs, champ, data, onVs, onMatch, ti
     <section
       ref={regionRef}
       aria-labelledby={`${titleId}-opponents`}
+      aria-busy={state === "loading" || undefined}
       // The short form (docs/RESPONSIVE.md): 8px either side of the rule, in grid and detail mode alike (opening an opponent moves nothing above it).
       className="@container/opp flex flex-col gap-2.5 ws:-mx-5 ws:mt-3 ws:flex-auto ws:gap-0 ws:border-t ws:border-border/70 ws:px-5 ws:pt-3 ws-short:mt-2 ws-short:pt-2"
       data-testid="champion-preview-opponents"
@@ -701,7 +785,7 @@ function WorkspaceMatchups({ isOwn, me, role, vs, champ, data, onVs, onMatch, ti
   );
 }
 
-function OpponentRow({ o, them, selected, controls, onPick, workspace = false, strongGames = false, place, describedBy }: { o: OpponentTally; them: PortraitChampion; selected: boolean; controls: string; onPick: () => void; workspace?: boolean; strongGames?: boolean; /** Its place on the whole list (the workspace's pages draw one page). */ place?: { at: number; of: number }; /** The small-sample divider before it (the workspace's). */ describedBy?: string }) {
+function OpponentRow({ o, them, selected, controls, onPick, onAhead, workspace = false, strongGames = false, place, describedBy }: { o: OpponentTally; them: PortraitChampion; selected: boolean; controls: string; onPick: () => void; /** Pressed with a mouse: its games asked for ahead of the click (as a champion's row does). */ onAhead?: () => void; workspace?: boolean; strongGames?: boolean; /** Its place on the whole list (the workspace's pages draw one page). */ place?: { at: number; of: number }; /** The small-sample divider before it (the workspace's). */ describedBy?: string }) {
   const rate = o.wins / o.games;
   const small = smallSample(o);
   return (
@@ -712,6 +796,7 @@ function OpponentRow({ o, them, selected, controls, onPick, workspace = false, s
         aria-controls={selected ? controls : undefined}
         aria-describedby={describedBy}
         onClick={onPick}
+        onPointerDown={(e) => e.pointerType === "mouse" && onAhead?.()}
         className={cn(
           ROWS,
           "relative min-h-9 w-full scroll-mt-(--preview-head) rounded-md px-2 py-1 text-left transition-colors duration-150 hover:bg-surface-2/60 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent pointer-coarse:min-h-11",
@@ -754,11 +839,13 @@ function usePairing(me: PortraitChampion, them: PortraitChampion, role: Role, is
   const key = `${data.scopeKey}|${me.id}|${role}|${them.id}`;
   const init = data.initial.pairing;
   const seed = init && init.champion === me.id && init.role === role && init.vs === them.id ? init : null;
-  const answer = useAnswer<PairingGamesData>(key, data.generation, () => data.pairing(me.id, role, them.id), seed);
+  const { result: answer, retry } = useAnswer<PairingGamesData>(key, data.generation, () => data.pairing(me.id, role, them.id), seed, () => data.pairingNow(me.id, role, them.id));
   const pairing = answer?.status === "ok" ? answer.data : null;
   const sentence = pairing ? opponentSentence(pairing.ten, { isOwn, champion: me.name, opponent: them.name }) : null;
   const kda = pairing ? pairingKda(pairing.games) : null;
-  return { answer, pairing, sentence, kda };
+  // Waiting for its answer: "Loading games…" on the KDA line, the region aria-busy.
+  const loading = !answer;
+  return { answer, retry, loading, pairing, sentence, kda };
 }
 
 /** One game's row: the result, K/D/A, CS, the gold at 10:00 and the date; it opens the game's window. */
@@ -796,11 +883,11 @@ function GamesHead({ className }: { className?: string }) {
 
 /** One opponent's games against the champion in this position: their KDA, the lane at 10:00, each game, and Champion Intel. */
 function PairingDetail({ id, me, them, o, role, isOwn, data, onMatch, onBack, backRef, onClose }: { id: string; me: PortraitChampion; them: PortraitChampion; o: OpponentTally; role: Role; isOwn: boolean; data: PreviewData; onMatch: (matchId: string) => void; onBack: () => void; backRef: React.Ref<HTMLButtonElement>; onClose: () => void }) {
-  const { answer, pairing, sentence, kda } = usePairing(me, them, role, isOwn, data);
+  const { answer, retry, loading, pairing, sentence, kda } = usePairing(me, them, role, isOwn, data);
   const rate = o.wins / o.games;
   const small = smallSample(o);
   return (
-    <section id={id} aria-labelledby={`${id}-title`} className="flex flex-col gap-3" data-testid="champion-preview-pairing" data-champion={them.id}>
+    <section id={id} aria-labelledby={`${id}-title`} aria-busy={loading || undefined} className="flex flex-col gap-3" data-testid="champion-preview-pairing" data-champion={them.id}>
       {/* A narrow preview: this step replaces the table, and goes back to it. */}
       <button ref={backRef} type="button" onClick={onBack} className="-ml-1 inline-flex min-h-9 scroll-mt-(--preview-head) items-center gap-1 self-start rounded-md px-1 text-sm font-medium text-fg-muted hover:text-fg focus-visible:outline-2 focus-visible:outline-accent pointer-coarse:min-h-11 @min-[38rem]/detail:hidden" data-testid="champion-preview-opponents-back">
         <ChevronLeft className="h-4 w-4" aria-hidden />
@@ -828,6 +915,10 @@ function PairingDetail({ id, me, them, o, role, isOwn, data, onMatch, onBack, ba
           <span className="font-semibold text-fg">{kda.perfect ? "Perfect KDA" : `KDA ${kda.ratio.toFixed(2)}`}</span> · {kda.kills.toFixed(1)} / {kda.deaths.toFixed(1)} / {kda.assists.toFixed(1)}{" "}
           <span className="text-fg-subtle">{kda.games === pairing.games.length ? (kda.games === 1 ? "in this game" : `over these ${formatCount(kda.games)} games`) : `over the ${plural(kda.games, "game")} with a full record`}</span>
         </p>
+      ) : loading ? (
+        <p className="text-sm" data-testid="champion-preview-pairing-kda">
+          <LoadingLine>Loading games…</LoadingLine>
+        </p>
       ) : null}
       {sentence ? (
         <p className="text-sm text-fg-muted" data-testid="champion-preview-sentence">
@@ -837,8 +928,10 @@ function PairingDetail({ id, me, them, o, role, isOwn, data, onMatch, onBack, ba
       {!pairing ? (
         answer?.status === "not-found" ? (
           <p className="text-sm text-fg-muted">{answer.message}</p>
+        ) : answer?.status === "failed" ? (
+          <LoadFailed answer={answer} retry={retry} />
         ) : (
-          <div className="h-24 animate-pulse rounded-md bg-surface-2/70" aria-hidden />
+          <GamesWaiting />
         )
       ) : pairing.games.length ? (
         <div>
@@ -874,7 +967,7 @@ function PairingDetail({ id, me, them, o, role, isOwn, data, onMatch, onBack, ba
  * the mouse's 32px (touch keeps 44: the variant asks a fine pointer), and its parts are 4px apart.
  */
 function WorkspacePairing({ id, me, them, o, role, isOwn, data, onMatch, onBack, steps, paged, perColumnCap, regionRef, cardRef }: { id: string; me: PortraitChampion; them: PortraitChampion; o: OpponentTally; role: Role; isOwn: boolean; data: PreviewData; onMatch: (matchId: string) => void; onBack: () => void; steps: { prev: (() => void) | null; next: (() => void) | null; label: string; prevTestId: string; nextTestId: string; at: number | null; of: number }; paged: boolean; perColumnCap: number | null; regionRef: React.RefObject<HTMLElement | null>; cardRef: React.RefObject<HTMLElement | null> }) {
-  const { answer, pairing, sentence, kda } = usePairing(me, them, role, isOwn, data);
+  const { answer, retry, loading, pairing, sentence, kda } = usePairing(me, them, role, isOwn, data);
   const headerRef = React.useRef<HTMLElement>(null);
   const paragraphRef = React.useRef<HTMLParagraphElement>(null);
   const headsRef = React.useRef<HTMLDivElement>(null);
@@ -930,7 +1023,7 @@ function WorkspacePairing({ id, me, them, o, role, isOwn, data, onMatch, onBack,
   const small = smallSample(o);
   return (
     <>
-      <section id={id} aria-labelledby={`${id}-title`} className="flex flex-col gap-2 ws-short:gap-1" data-testid="champion-preview-pairing" data-champion={them.id}>
+      <section id={id} aria-labelledby={`${id}-title`} aria-busy={loading || undefined} className="flex flex-col gap-2 ws-short:gap-1" data-testid="champion-preview-pairing" data-champion={them.id}>
         <header ref={headerRef} className="flex items-center gap-x-3">
           <button type="button" onClick={onBack} className="-ml-1 inline-flex min-h-9 shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-1 text-sm font-medium text-fg-muted hover:text-fg focus-visible:outline-2 focus-visible:outline-accent pointer-coarse:min-h-11 ws-short:min-h-8" data-testid="champion-preview-opponents-back">
             <ChevronLeft className="h-4 w-4" aria-hidden />
@@ -970,6 +1063,8 @@ function WorkspacePairing({ id, me, them, o, role, isOwn, data, onMatch, onBack,
               {/* One paragraph in the workspace: the KDA's words end where the sentence begins. */}
               {sentence ? "." : null}
             </>
+          ) : loading ? (
+            <LoadingLine>Loading games…</LoadingLine>
           ) : null}
           {sentence ? (
             <>
@@ -983,8 +1078,10 @@ function WorkspacePairing({ id, me, them, o, role, isOwn, data, onMatch, onBack,
         {!pairing ? (
           answer?.status === "not-found" ? (
             <p className="text-sm text-fg-muted">{answer.message}</p>
+          ) : answer?.status === "failed" ? (
+            <LoadFailed answer={answer} retry={retry} />
           ) : (
-            <div className="h-24 animate-pulse rounded-md bg-surface-2/70" aria-hidden />
+            <GamesWaiting />
           )
         ) : games.length ? (
           <div>
