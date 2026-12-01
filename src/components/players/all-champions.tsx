@@ -132,7 +132,7 @@ const SPLIT_OPEN = "grid items-start gap-4 grid-cols-[minmax(22.5rem,min(32%,24r
   - a shorter page (the last, or a list of fewer than ten) keeps a full page's rows (the page's rows are CHAMPIONS_PER_PAGE,
     `--ws-per`, however many are drawn), and the card ends at its last row, the pager right under it: no filler.
   The portrait and the type step up with the rows (globals.css, ws-rows-md and ws-rows-lg: rows of 2.75rem and 3.25rem):
-  the portrait 1.5rem → 2rem → 2.5rem, the name and the figures text-sm → text-md → text-base, the record text-2xs → text-xs.
+  the portrait 1.25rem (rows under 2rem and the divider: the short form's) → 1.5rem → 2rem → 2.5rem, the name and the figures text-sm → text-md → text-base, the record text-2xs → text-xs.
   Beside the pane the list keeps its type (its one line holds five positions and In pool in 22.5rem); its portrait steps up.
 */
 /** What the card draws besides its rows, with the guard, in rem (and 4px of borders): see above; posture.test.ts recomputes it. */
@@ -140,11 +140,11 @@ export const WS_ROWS_CHROME_REM = 9.375;
 /** The rows' room: the list's layout as a size container in the workspace (its height is the frame's remainder). */
 const WS_ROWS_ROOM = "ws:@container-size/ws-rows";
 /** The rows' height (the list's custom properties, read by each row: a row's 100cqh is its ws-rows container's height). */
-const WS_ROW_SIZE = "ws:[--ws-row-min:calc(2rem_+_1px)] ws-short:[--ws-row-min:calc(1.5rem_+_1px)] ws:[--ws-row:clamp(var(--ws-row-min),calc((100cqh_-_9.375rem_-_4px)_/_var(--ws-per)),3.5rem)]";
+export const WS_ROW_SIZE = "ws:[--ws-row-min:calc(2rem_+_1px)] ws-short:[--ws-row-min:calc(1.5rem_+_1px)] ws:[--ws-row:clamp(var(--ws-row-min),calc((100cqh_-_9.375rem_-_4px)_/_var(--ws-per)),3.5rem)]";
 /** The wide table's type as its rows grow (not beside the pane). */
 const ROW_TYPE = "ws-rows-md:text-md! ws-rows-lg:text-base!";
 /** The portrait as the rows grow (the list and beside the pane). */
-const ROW_PORTRAIT = "ws-rows-md:h-8! ws-rows-md:w-8! ws-rows-lg:h-10! ws-rows-lg:w-10! ws-rows-lg:rounded-lg";
+const ROW_PORTRAIT = "ws-rows-xs:h-5! ws-rows-xs:w-5! ws-rows-md:h-8! ws-rows-md:w-8! ws-rows-lg:h-10! ws-rows-lg:w-10! ws-rows-lg:rounded-lg";
 /** A sortable number, or null when the figure is missing (missing rows always sort last). */
 function sortValue(c: ChampionRow, key: SortKey): number | null {
   switch (key) {
@@ -1069,7 +1069,7 @@ export function AllChampions({ data, basePath, championsById, playerId, isOwn, i
                 <span className="hidden w-5 shrink-0 text-right text-xs tabular-nums text-fg-subtle @4xl/section:block ws:hidden!" aria-hidden>
                   {i + 1}
                 </span>
-                <ChampionPortrait champion={ch} size="sm" className={`h-10 w-10 rounded-lg ring-1 ring-border-strong/60 transition-[box-shadow] duration-150 group-hover/row:ring-fg-subtle/60 @min-[44rem]:h-8 @min-[44rem]:w-8 @min-[44rem]:rounded-md md:group-data-[split]/list:h-8 md:group-data-[split]/list:w-8 md:group-data-[split]/list:rounded-md ws:h-6! ws:w-6! ws-short:h-5! ws-short:w-5! ${ROW_PORTRAIT}`} />
+                <ChampionPortrait champion={ch} size="sm" className={`h-10 w-10 rounded-lg ring-1 ring-border-strong/60 transition-[box-shadow] duration-150 group-hover/row:ring-fg-subtle/60 @min-[44rem]:h-8 @min-[44rem]:w-8 @min-[44rem]:rounded-md md:group-data-[split]/list:h-8 md:group-data-[split]/list:w-8 md:group-data-[split]/list:rounded-md ws:h-6! ws:w-6! ${ROW_PORTRAIT}`} />
                 {/* In the workspace the name and its positions share one line (ten rows a page: CHAMPIONS_PER_PAGE). */}
                 <span className="min-w-0 ws:flex ws:flex-wrap ws:items-center ws:gap-x-2">
                   {/* The whole row opens the champion (the button covers it), in its most played position. */}

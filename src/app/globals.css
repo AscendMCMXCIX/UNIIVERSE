@@ -428,11 +428,19 @@ p a.text-accent {
   where the chrome is the card's toolbar (3.25rem and its border), heading row (2.375rem and its border),
   footer (2.75rem) and two borders, plus the 1rem guard: 9.375rem + 4px (WS_ROWS_CHROME in
   all-champions.tsx). The portrait and the type step up as the rows grow, by these two bands of the
-  container's height (rows of 2.75rem and of 3.25rem, ten of them and the chrome: CHAMPIONS_PER_PAGE;
-  posture.test.ts recomputes them): ws-rows-md from 36.875rem + 4px, ws-rows-lg from 41.875rem + 4px.
+  container's height (ten rows and the chrome: CHAMPIONS_PER_PAGE; posture.test.ts recomputes them):
+  ws-rows-xs under rows of 2rem and the divider (under 29.375rem + 14px: only the short form's rows are
+  that short), ws-rows-md from rows of 2.75rem (36.875rem + 4px), ws-rows-lg from 3.25rem (41.875rem + 4px).
   The bands do not overlap, and :is() gives their classes the workspace's attribute's weight, so they
   beat the ws: ones (:where(), no weight) whatever the stylesheet's order.
 */
+@custom-variant ws-rows-xs {
+  @container ws-rows (height < calc(29.375rem + 14px)) {
+    &:is([data-workspace] *) {
+      @slot;
+    }
+  }
+}
 @custom-variant ws-rows-md {
   @container ws-rows (min-height: calc(36.875rem + 4px)) and (height < calc(41.875rem + 4px)) {
     &:is([data-workspace] *) {
