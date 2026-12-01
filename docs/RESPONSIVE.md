@@ -2015,7 +2015,8 @@ workspace every row is one line, its text sizes unchanged (no size outside the t
   beside the pane needs the width for five positions and In pool on the name's line, while no name may
   move as the pane opens, so the wide table drops it too); the wide table's
   games with their quiet bar before the count (the count keeps 3ch, so every bar has one scale) and the
-  win rate with its record after it on its baseline ("58% 57W 41L"); beside the pane the games count
+  win rate with its record after it on its baseline ("58% 57W 41L", in a column 6–7.5rem wide in the
+  workspace, 4.75–6rem elsewhere, so a long record never meets the games); beside the pane the games count
   alone under the heading row's "Games" (its word read out, `sr-only`) and the win rate. The phone's
   and the flow's rows are unchanged.
 - **The card is as tall as its rows** (fit, don't fill): the list's card no longer carries
