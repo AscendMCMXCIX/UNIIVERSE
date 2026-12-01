@@ -161,7 +161,8 @@ describe("the global builds' storage, read and demo (switched off)", () => {
     expect(rift.defaultRole).toBe("SUPPORT");
     expect(rift.sample).toMatchObject({ patch: "26.22", previousPatch: false, categoryGames: 41_250 });
     expect(rift.sample.platforms).toHaveLength(15);
-    expect(rift.sample.tiers).toHaveLength(10);
+    // The frame's tiers, Diamond to Challenger (the high-elo frame of 30 Nov 2026; every tier before).
+    expect(rift.sample.tiers).toEqual(["DIAMOND", "MASTER", "GRANDMASTER", "CHALLENGER"]);
     const support = rift.builds.SUPPORT!;
     expect(support.games).toBeLessThan(support.observed); // weighted: fewer effective games than seats
     expect(support.small).toBe(false);

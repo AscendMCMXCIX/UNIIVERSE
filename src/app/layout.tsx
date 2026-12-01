@@ -8,6 +8,7 @@ import { getAppDb } from "@/server/bootstrap";
 import { getBranding } from "@/server/repositories/branding";
 import { ServiceWorker } from "@/components/service-worker";
 import { LegacyStorageCleanup } from "@/components/legacy-storage";
+import { NewVersionReload } from "@/components/new-version";
 import { CAPTURE_INSTALL_SCRIPT } from "@/components/install/capture-script";
 import { CAPTURE_IMAGE_ERRORS_SCRIPT } from "@/components/ui/image-errors";
 import { EARLY_TAPS_SCRIPT } from "@/components/early-taps";
@@ -86,6 +87,8 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
         <Toaster />
         <ServiceWorker />
         <LegacyStorageCleanup />
+        {/* A page open across a deploy reloads itself when the server no longer knows its actions. */}
+        <NewVersionReload />
       </body>
     </html>
   );

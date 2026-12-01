@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { GLOBAL_PLATFORMS, LADDER_STRATA, type LadderDivision, type LadderTier } from "@/domain/global-builds";
+import { APEX_TIERS, FRAME_TIERS, GLOBAL_PLATFORMS, LADDER_STRATA, LADDER_TIERS, type LadderDivision, type LadderTier } from "@/domain/global-builds";
 import { RiotApiError, RiotDeadlineError } from "@/server/riot/api/client";
 import type { RiotMatch, RiotMatchTimeline } from "@/server/riot/api/schemas";
 import { excludeToken, riotKeyToken } from "../exclude";
@@ -27,9 +27,20 @@ const START = Date.UTC(2026, 11, 2, 3, 17);
 const MEMBER = "gb-member-0001";
 const PAGE_SIZE = 200;
 
-/** Every stratum of a platform with `players` in GOLD II and EMERALD I (as stored) and none elsewhere. */
+/** Every stratum of a platform's frame (Diamond IV to Challenger) with `players` in those named ("DIAMOND II", "MASTER I") and none elsewhere, as stored. */
 function strata(platform: string, players: Partial<Record<string, number>>) {
-  return LADDER_STRATA.map(({ tier, division }) => {
+  return stratumRows(platform, LADDER_STRATA, players);
+}
+/** Every stratum of a platform's whole ladder, Iron IV to Challenger (31: what the frame was before 30 Nov 2026), as stored. */
+function allTierStrata(platform: string, players: Partial<Record<string, number>>) {
+  return stratumRows(
+    platform,
+    LADDER_TIERS.flatMap((tier) => (APEX_TIERS.includes(tier) ? [{ tier, division: "I" as const }] : (["IV", "III", "II", "I"] as const).map((division) => ({ tier, division })))),
+    players,
+  );
+}
+function stratumRows(platform: string, list: ReadonlyArray<{ tier: LadderTier; division: LadderDivision }>, players: Partial<Record<string, number>>) {
+  return list.map(({ tier, division }) => {
     const n = players[`${tier} ${division}`] ?? 0;
     return { platform, tier, division, players: n, pages: Math.ceil(n / PAGE_SIZE), readAt: new Date(START - 86_400_000).toISOString() };
   });
@@ -49,16 +60,16 @@ interface World {
 
 function world(over: Partial<World> = {}): World {
   const ladders = new Map<string, number>([
-    ["euw1 GOLD II", 450],
-    ["euw1 EMERALD I", 120],
-    ["kr GOLD II", 300],
+    ["euw1 DIAMOND II", 450],
+    ["euw1 MASTER I", 120],
+    ["kr DIAMOND II", 300],
     ["na1 DIAMOND I", 90],
-    ["oc1 SILVER IV", 40],
+    ["oc1 DIAMOND IV", 40],
   ]);
   return { clock: { t: START }, ladders, calls: [], posts: [], logs: [], ...over };
 }
 
-/** A player's games: three ranked Summoner's Rift games and an Arena game and an ARAM game in the normal list; the member plays as Rakan (497) in the first ranked game of each Gold II player, with Smolder (901) in that game only. */
+/** A player's games: three ranked Summoner's Rift games and an Arena game and an ARAM game in the normal list; the member plays as Rakan (497) in the first ranked game of each Diamond II player, with Smolder (901) in that game only. */
 function gamesOf(puuid: string, type: string): string[] {
   const tag = puuid.replace(/[^a-z0-9]/gi, "").slice(-12);
   return type === "ranked" ? [1, 2, 3].map((i) => `TEST_R${tag}${i}`) : [`TEST_A${tag}`, `TEST_M${tag}`];
@@ -77,7 +88,7 @@ function buildMatch(id: string): { match: RiotMatch; timeline: RiotMatchTimeline
     return { match: riotMatch({ matchId: id, queueId: 1700, mapId: 30, gameMode: "CHERRY", gameDuration: 1_200, seats }), timeline: riotTimeline(id, seats) };
   }
   const positions = ["TOP", "JUNGLE", "MIDDLE", "BOTTOM", "UTILITY"];
-  const member = id.includes("GOLDII") && id.endsWith("1");
+  const member = id.includes("DIAMONDII") && !id.includes("DIAMONDIII") && id.endsWith("1");
   const seats: SeatScript[] = Array.from({ length: 10 }, (_, i) => ({
     puuid: i === 9 ? (member ? MEMBER : `gb-${id}-${i}`) : `gb-${id}-${i}`,
     championId: i === 9 ? (member ? 497 : 223) : [member ? 901 : 86, 64, 103, 222, 412, 122, 254, 69, 51][i]!,
@@ -105,8 +116,8 @@ function fakeRiot(w: World): CollectorRiot {
       const n = w.ladders.get(`${platform} ${tier} ${division}`) ?? 0;
       const from = (page - 1) * PAGE_SIZE;
       const players = Array.from({ length: Math.max(0, Math.min(PAGE_SIZE, n - from)) }, (_, i) => ({ puuid: `gb-${platform}-${tier}-${division}-${from + i}` }));
-      // The member is on euw1's Gold II ladder, first page.
-      if (platform === "euw1" && tier === "GOLD" && division === "II" && page === 1) players[0] = { puuid: MEMBER };
+      // The member is on euw1's Diamond II ladder, first page.
+      if (platform === "euw1" && tier === "DIAMOND" && division === "II" && page === 1) players[0] = { puuid: MEMBER };
       return players;
     },
     async matchIds(platform, puuid, o) {
@@ -134,7 +145,7 @@ function state(over: Partial<CollectorState> = {}): CollectorState {
     currentPatch: "16.23",
     previousPatch: "16.22",
     cursors: {},
-    population: [...strata("euw1", { "GOLD II": 450, "EMERALD I": 120 }), ...strata("kr", { "GOLD II": 300 }), ...strata("na1", { "DIAMOND I": 90 }), ...strata("oc1", { "SILVER IV": 40 }), ...GLOBAL_PLATFORMS.filter((p) => !["euw1", "kr", "na1", "oc1"].includes(p)).flatMap((p) => strata(p, {}))],
+    population: [...strata("euw1", { "DIAMOND II": 450, "MASTER I": 120 }), ...strata("kr", { "DIAMOND II": 300 }), ...strata("na1", { "DIAMOND I": 90 }), ...strata("oc1", { "DIAMOND IV": 40 }), ...GLOBAL_PLATFORMS.filter((p) => !["euw1", "kr", "na1", "oc1"].includes(p)).flatMap((p) => strata(p, {}))],
     names: 0,
     storage: { bytes: 1_000, maxBytes: 60 * 1024 * 1024, diskBytes: 8_192 },
     exclude: [excludeToken(SECRET, MEMBER)],
@@ -165,7 +176,7 @@ function deps(w: World, over: Partial<CollectorDeps> = {}, s: CollectorState = s
   return { env: ENV, registered: true, riot: () => fakeRiot(w), app: () => fakeApp(w, s), statics, log: (l) => w.logs.push(l), now: () => w.clock.t, seed: "test-seed", runMs: 10 * 60_000, ...over };
 }
 
-const windows = (w: World) => w.posts.filter((p) => (p as { kind: string }).kind === "window") as Array<{ platform: string; cursor: string | null; start: string; end: string; rows: Array<{ champion: number; category: string; n: number; w: number; kinds: Record<string, unknown[]> }>; totals: Array<{ category: string; n: number; w: number }> }>;
+const windows = (w: World) => w.posts.filter((p) => (p as { kind: string }).kind === "window") as Array<{ platform: string; cursor: string | null; start: string; end: string; rows: Array<{ champion: number; category: string; n: number; w: number; kinds: Record<string, unknown[]> }>; totals: Array<{ category: string; n: number; w: number; tiers: string[] }> }>;
 const noIdentifiers = (w: World) => {
   const text = JSON.stringify([w.posts, w.logs]);
   expect(text).not.toMatch(/gb-|TEST_|Name\d|#TEST|RGAPI|collector-test-secret/);
@@ -234,8 +245,8 @@ describe("the collector, switched on (the test's switch)", () => {
   });
 
   it("weighs each game by its draw: a game reached by two draws is one observation with both weights", async () => {
-    const w = world({ ladders: new Map([["oc1 SILVER IV", 1]]) });
-    const s = state({ population: GLOBAL_PLATFORMS.flatMap((p) => strata(p, p === "oc1" ? { "SILVER IV": 1 } : {})) });
+    const w = world({ ladders: new Map([["oc1 DIAMOND IV", 1]]) });
+    const s = state({ population: GLOBAL_PLATFORMS.flatMap((p) => strata(p, p === "oc1" ? { "DIAMOND IV": 1 } : {})) });
     await runCollector(deps(w, {}, s));
     const [x] = windows(w);
     // One player, three ranked games of which two are fetched each draw: at most three distinct games' seats.
@@ -251,25 +262,55 @@ describe("the collector, switched on (the test's switch)", () => {
     expect(arena.w).toBeCloseTo(1, 6);
   });
 
-  it("measures a platform's ladder sizes once a patch, by doubling then halving, and posts them", async () => {
+  it("measures a platform's ladder sizes once a patch, by doubling then halving, and posts them: the frame's 7 strata, Diamond IV to Challenger", async () => {
     const w = world();
     const s = state({ population: state().population.filter((p) => p.platform !== "euw1") });
     await runCollector(deps(w, {}, s));
     const pop = w.posts.find((p) => (p as { kind: string }).kind === "population") as { patch: string; strata: Array<{ platform: string; tier: string; division: string; players: number; pages: number }> };
     expect(pop.patch).toBe("16.23");
-    expect(pop.strata).toHaveLength(31);
-    expect(pop.strata.find((x) => x.tier === "GOLD" && x.division === "II")).toEqual({ platform: "euw1", tier: "GOLD", division: "II", players: 450, pages: 3 });
-    expect(pop.strata.find((x) => x.tier === "EMERALD" && x.division === "I")).toMatchObject({ players: 120, pages: 1 });
-    expect(pop.strata.filter((x) => x.players === 0)).toHaveLength(29);
+    expect(pop.strata.map((x) => `${x.tier} ${x.division}`)).toEqual(["DIAMOND IV", "DIAMOND III", "DIAMOND II", "DIAMOND I", "MASTER I", "GRANDMASTER I", "CHALLENGER I"]);
+    expect(pop.strata.find((x) => x.tier === "DIAMOND" && x.division === "II")).toEqual({ platform: "euw1", tier: "DIAMOND", division: "II", players: 450, pages: 3 });
+    expect(pop.strata.find((x) => x.tier === "MASTER" && x.division === "I")).toMatchObject({ players: 120, pages: 1 });
+    expect(pop.strata.filter((x) => x.players === 0)).toHaveLength(5);
+    // No ladder below the floor was asked for.
+    expect(w.calls.filter((c) => c.startsWith("ladder ")).every((c) => FRAME_TIERS.includes(c.split(" ")[2] as LadderTier))).toBe(true);
     // The measured platform is sampled too.
     expect(windows(w).map((x) => x.platform)).toContain("euw1");
+  });
+
+  // Added 30 Nov 2026 (the high-elo frame): a stored population of the whole ladder (the frame before 30 Nov) held at least as
+  // many strata as the frame's 7, so it counted as measured and its strata below the floor could be drawn.
+  it("never draws a stored stratum below the floor (Diamond), and measures the frame where only such strata are stored", async () => {
+    // euw1: the whole ladder stored, with most players below the floor; the frame's strata all stored too.
+    const w = world({ ladders: new Map([["euw1 GOLD II", 4_000], ["euw1 SILVER I", 4_000], ["euw1 DIAMOND II", 450], ["kr GOLD II", 4_000], ["kr DIAMOND II", 300]]) });
+    const s = state({
+      population: [
+        ...allTierStrata("euw1", { "GOLD II": 4_000, "SILVER I": 4_000, "DIAMOND II": 450 }),
+        // kr: only strata below the floor stored (24 of them, more than the frame's 7): none counts, so kr's frame is measured.
+        ...allTierStrata("kr", { "GOLD II": 4_000 }).filter((x) => !FRAME_TIERS.includes(x.tier)),
+        ...GLOBAL_PLATFORMS.filter((p) => !["euw1", "kr"].includes(p)).flatMap((p) => strata(p, {})),
+      ],
+    });
+    await runCollector(deps(w, {}, s));
+    const ladderCalls = w.calls.filter((c) => c.startsWith("ladder "));
+    expect(ladderCalls.length).toBeGreaterThan(0);
+    expect(ladderCalls.filter((c) => !FRAME_TIERS.includes(c.split(" ")[2] as LadderTier))).toEqual([]);
+    // euw1's frame was complete as stored: not measured again. kr's was measured: its 7 strata, posted.
+    const pops = w.posts.filter((p) => (p as { kind: string }).kind === "population") as Array<{ strata: Array<{ platform: string; tier: string; division: string; players: number }> }>;
+    expect(pops.flatMap((p) => p.strata.map((x) => x.platform))).not.toContain("euw1");
+    expect(pops.flatMap((p) => p.strata.filter((x) => x.platform === "kr").map((x) => `${x.tier} ${x.division}`))).toEqual(LADDER_STRATA.map((x) => `${x.tier} ${x.division}`));
+    // Both platforms were sampled, and every window's totals name only the frame's tiers.
+    const sent = windows(w);
+    expect(sent.map((x) => x.platform).sort()).toEqual(["euw1", "kr"]);
+    expect(sent.flatMap((x) => x.totals.flatMap((t) => t.tiers))).toEqual(expect.arrayContaining(["DIAMOND"]));
+    expect(sent.flatMap((x) => x.totals.flatMap((t) => t.tiers)).every((t) => FRAME_TIERS.includes(t as LadderTier))).toBe(true);
   });
 
   it("finds a ladder's size in a few requests whatever its length", async () => {
     for (const n of [0, 1, 199, 200, 201, 4_000, 123_457]) {
       let requests = 0;
       const riot = { ladderEntries: async (_p: string, _t: LadderTier, _d: LadderDivision, page: number) => (requests++, Array.from({ length: Math.max(0, Math.min(PAGE_SIZE, n - (page - 1) * PAGE_SIZE)) }, () => ({ puuid: "x" }))) };
-      expect(await ladderSize(riot, "euw1", "GOLD", "II")).toEqual({ players: n, pages: Math.ceil(n / PAGE_SIZE) });
+      expect(await ladderSize(riot, "euw1", "DIAMOND", "II")).toEqual({ players: n, pages: Math.ceil(n / PAGE_SIZE) });
       expect(requests).toBeLessThanOrEqual(2 * Math.ceil(Math.log2(Math.max(2, n / PAGE_SIZE))) + 3);
     }
   });
@@ -287,7 +328,7 @@ describe("the collector, switched on (the test's switch)", () => {
   });
 
   it("stops every host on a refused key, sending no window, and says so", async () => {
-    const w = world({ ladderError: new Map([["euw1", new RiotApiError("Riot API 403 on /lol/league-exp/v4/entries/RANKED_SOLO_5x5/GOLD/II", 403, false)]]) });
+    const w = world({ ladderError: new Map([["euw1", new RiotApiError("Riot API 403 on /lol/league-exp/v4/entries/RANKED_SOLO_5x5/DIAMOND/II", 403, false)]]) });
     const summary = await runCollector(deps(w));
     expect(summary.keyRefused).toBe(true);
     expect(windows(w).filter((x) => x.platform === "euw1")).toEqual([]);
@@ -310,7 +351,7 @@ describe("the collector, switched on (the test's switch)", () => {
 
   it("keeps only complete draws when time runs out mid-draw", async () => {
     const w = world({ failAfter: { n: 12, error: new RiotDeadlineError("europe", "waiting for Riot's rate limits") } });
-    const s = state({ population: GLOBAL_PLATFORMS.flatMap((p) => strata(p, p === "euw1" ? { "GOLD II": 450 } : {})), names: 3 });
+    const s = state({ population: GLOBAL_PLATFORMS.flatMap((p) => strata(p, p === "euw1" ? { "DIAMOND II": 450 } : {})), names: 3 });
     const summary = await runCollector(deps(w, {}, s));
     const report = summary.windows.find((x) => x.platform === "euw1")!;
     // The first draw is 10 requests (a ladder page, two lists, three Summoner's Rift and Arena games with their timelines, an ARAM game without); the second, at least 3, dies on the 13th: one complete draw.
@@ -379,7 +420,7 @@ describe("the collector, switched on (the test's switch)", () => {
   });
 
   it("exits 1 from main on an unexpected error, naming no identifier", async () => {
-    const w = world({ failAfter: { n: 3, error: new Error(`boom for gb-euw1-GOLD-II-0000000000000000000000000000000000000000000 in EUW1_7234567890`) } });
+    const w = world({ failAfter: { n: 3, error: new Error(`boom for gb-euw1-DIAMOND-II-0000000000000000000000000000000000000000000 in EUW1_7234567890`) } });
     const lines: string[] = [];
     expect(await main(ENV, (l) => lines.push(l), deps(w))).toBe(1);
     expect(lines.at(-1)).toMatch(/^::error::global-builds: failed unexpectedly: Error: boom for/);
@@ -390,10 +431,10 @@ describe("the collector, switched on (the test's switch)", () => {
 describe("a window's rows", () => {
   it("trim each kind to the bound given, keeping its total", () => {
     const observations = Array.from({ length: 300 }, (_, i) => ({ category: "rift" as const, champion: 222, role: "BOTTOM" as const, win: i % 2 === 0, weight: 1, timeline: true, values: { start: String(1000 + i) } }));
-    const { rows, totals } = windowRows([{ category: "rift", patch: "16.23", observations, base: 4, tiers: new Set<LadderTier>(["GOLD"]) }], 2, 50);
+    const { rows, totals } = windowRows([{ category: "rift", patch: "16.23", observations, base: 4, tiers: new Set<LadderTier>(["DIAMOND"]) }], 2, 50);
     expect(rows[0]!.kinds.start).toHaveLength(51);
     expect(rows[0]!.kinds.start![0]).toEqual(["", 300, 600, 1200, 300]);
-    expect(totals).toEqual([{ patch: "16.23", category: "rift", n: 1, w: 2, tiers: ["GOLD"] }]);
+    expect(totals).toEqual([{ patch: "16.23", category: "rift", n: 1, w: 2, tiers: ["DIAMOND"] }]);
   });
 });
 

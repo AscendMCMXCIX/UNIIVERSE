@@ -69,6 +69,8 @@ export async function rankScheduleStatus(db: Db, env: Record<string, string | un
   out.cron = settings;
   out.jobs = rowsOf(await db.execute(sql`select jobid::int as id, jobname as name, schedule, active, database, username from cron.job order by jobid`));
   out.runsLastHourByJob = rowsOf(await db.execute(sql`select jobid::int as id, status, count(*)::int as n, max(start_time) as last from cron.job_run_details where start_time > now() - interval '1 hour' group by 1, 2 order by 1`)).map((r) => ({ ...r, last: r.last ? new Date(String(r.last)).toISOString() : null }));
+  // The rank schedule's latest failed run. The integrity job keeps a week of pg_cron's run log
+  // (server/ops/cron-history.ts, CRON_RUN_KEEP_DAYS), so an older failure is no longer kept.
   const failure = rowsOf(await db.execute(sql`select left(regexp_replace(coalesce(return_message, ''), 'Bearer [^ ''"]+', 'Bearer [secret]', 'g'), 200) as message from cron.job_run_details d join cron.job j on j.jobid = d.jobid where j.jobname = ${RANK_SCHEDULE_JOB} and d.status <> 'succeeded' order by d.start_time desc limit 1`))[0];
   if (failure) out.lastFailure = failure.message;
   if (ext.includes("pg_net")) {

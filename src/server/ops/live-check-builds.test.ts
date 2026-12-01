@@ -57,7 +57,7 @@ const column = (n: number, over: Partial<BuildsColumnRead> = {}): BuildsColumnRe
     { role: "SUPPORT", games: 1450, share: 0.82 },
     { role: "ADC", games: 160, share: 0.09 },
   ],
-  line: "Global sample · 41,250 games · all regions and ranks · patch 26.23",
+  line: "Global sample · 41,250 games · all regions, Diamond+ · patch 26.23",
   sourceTip: SOURCE_TIP,
   sampleGames: 41_250,
   roleGames: 1450,
@@ -107,6 +107,9 @@ describe("the Production check's builds facts", () => {
     // Added 30 Nov 2026 (review ops-4): with a region not counted the line says how many are, and its ⓘ still says what the sample is.
     expect(SOURCE_LINE.test(sourceWords({ categoryGames: 41_250, patch: "26.23", currentPatch: "26.23", previousPatch: false, platforms: all.slice(2) }))).toBe(true);
     expect(SOURCE_LINE.test("Global sample · 41,250 games · all regions · patch 26.23")).toBe(false);
+    // Added 30 Nov 2026 (the high-elo frame): the sample is of players at Diamond and above, never every rank.
+    expect(SOURCE_LINE.test("Global sample · 41,250 games · all regions and ranks · patch 26.23")).toBe(false);
+    expect(SOURCE_LINE.test("Global sample · 41,250 games · 13 of 15 regions, all ranks · patch 26.23")).toBe(false);
     expect(sectionProblems(column(1, { line: sourceWords({ categoryGames: 41_250, patch: "26.23", currentPatch: "26.23", previousPatch: false, platforms: all.slice(1) }), sourceTip: sourceTip(all.slice(1)) }), "26.23")).toEqual([]);
     expect(lineProblems(none(1))).toEqual([]);
     expect(lineProblems(column(1, { status: "few", stateLine: fewWords(42, "26.23"), parts: [] }))).toEqual([]);
@@ -155,9 +158,12 @@ describe("the Production check's builds facts", () => {
   });
 
   it("on: the source line is the global sample's on /api/health's patch, or the previous one said so", () => {
-    const source = "a popular champion's Summoner's Rift builds: the source line (a global sample, its games, all regions and ranks, /api/health's patch or the previous one said so) and its ⓘ (not every game, the team's own games no part)";
-    expect(failed({ ...ON, at: read([column(1, { line: "Global sample · 41,250 games · all regions and ranks · patch 26.22 · not enough games on 26.23 yet" })]) })).toEqual([]);
-    expect(failed({ ...ON, at: read([column(1, { line: "Global sample · 41,250 games · all regions and ranks · patch 26.22" })]) })).toEqual([source]);
+    const source = "a popular champion's Summoner's Rift builds: the source line (a global sample, its games, all regions at Diamond and above, /api/health's patch or the previous one said so) and its ⓘ (players at Diamond and above, not every game, the team's own games no part)";
+    expect(failed({ ...ON, at: read([column(1, { line: "Global sample · 41,250 games · all regions, Diamond+ · patch 26.22 · not enough games on 26.23 yet" })]) })).toEqual([]);
+    expect(failed({ ...ON, at: read([column(1, { line: "Global sample · 41,250 games · all regions, Diamond+ · patch 26.22" })]) })).toEqual([source]);
+    // The frame before 30 Nov 2026 (every tier) is not the sample's.
+    expect(failed({ ...ON, at: read([column(1, { line: "Global sample · 41,250 games · all regions and ranks · patch 26.23" })]) })).toEqual([source]);
+    expect(failed({ ...ON, at: read([column(1, { sourceTip: "Public matches of players on the ranked ladders of every region and tier, weighted by ladder size. A sample, not every game; the team's own games play no part." })]) })).toEqual([source]);
     expect(failed({ ...ON, at: read([column(1, { line: "From 143 games in the team's matches · patch 26.23 · all ranks" })]) })).toEqual([source]);
     expect(failed({ ...ON, at: read([column(1, { sourceTip: "Public matches." })]) })).toEqual([source]);
   });

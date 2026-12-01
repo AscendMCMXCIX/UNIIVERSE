@@ -1,14 +1,18 @@
 # Champion Intel: Master+ builds (high-elo aggregates, D2)
 
 > **SUPERSEDED on 30 Nov 2026 by [GLOBAL_BUILDS.md](GLOBAL_BUILDS.md)** (the owner's request of 30 Nov 2026: builds and
-> runes from the global player base, every region and every rank, Summoner's Rift and Arena). Its collection never ran
-> and is retired: the `high-elo-sample` job, its slice, its Riot client, its Admin card and `/api/health`'s `highElo`
+> runes from the global player base, every region and every rank, Summoner's Rift and Arena). **The high-elo frame
+> returns as the global collector's floor** (the owner's second request that day: "Global Champion Intel should represent
+> high-elo games across all supported regions"): its sample is of players ranked Diamond and above, Diamond IV to
+> Challenger on all 15 platforms, not Master+ as here (GLOBAL_BUILDS.md, "The floor", weighs Emerald+, Diamond+ and
+> Master+ at the global collector's volume, and the owner may still choose another floor: one constant, `FRAME_FLOOR`).
+> This design's collection never ran and is retired: the `high-elo-sample` job, its slice, its Riot client, its Admin card and `/api/health`'s `highElo`
 > flag are gone (the job's key is among `RETIRED_JOB_KEYS`; the health flag is now `globalBuilds`). Migration 0072's
 > tables stay as they are, empty in production (no destructive migration), and its reusable parts live on: the
 > Horvitz–Thompson weights of `src/domain/high-elo/sample.ts` (generalised to the global builds' strata, `drawWeight`).
 > The counts of `src/domain/high-elo/counts.ts`, the page's Master+ option and its in-memory demo are removed with the
-> page's move to the global builds (nothing reads or writes the `high_elo_*` tables now). The owner's steps below are no longer to be taken: GLOBAL_BUILDS.md, "For the
-> owner", has the current ones, and RIOT_COMPLIANCE.md's proposed description no longer describes this collection. The
+> page's move to the global builds (nothing reads or writes the `high_elo_*` tables now). The owner's steps below are
+> no longer to be taken: GLOBAL_BUILDS.md, "For the owner", has the current ones, and RIOT_COMPLIANCE.md's proposed description no longer describes this collection. The
 > rest of this file is the record of the design as it was.
 
 Anonymous statistics of what Master, Grandmaster and Challenger players choose in Ranked Solo/Duo

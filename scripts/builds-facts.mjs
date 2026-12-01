@@ -9,8 +9,9 @@
     collected yet" line in Summoner's Rift and in Arena, ARAM: Mayhem's one line, the three
     categories offered, and no word of the team's games;
   - "on": popular champions opened two at a time (at most two page loads) until one shows Summoner's
-    Rift builds; then its source line (a global sample, its games, all regions and ranks or how many
-    regions are counted, the patch /api/health names or the previous one said so), its default role
+    Rift builds; then its source line (a global sample, its games, all regions at Diamond and above
+    or how many regions are counted, the patch /api/health names or the previous one said so) and
+    its ⓘ (players at Diamond and above, not every game, the team's own games no part), its default role
     (the largest share), the roles' shares, largest first, each part's shape (up to three choices,
     each from 10 games and 5% of its part, most common first, shares that add up, a win rate only from
     100 games, as shown and of the choice's own, with its likely range in its ⓘ, "Most
@@ -30,8 +31,8 @@
 export const BUILD_RULES = { show: 100, small: 500, part: 50, optionGames: 10, optionShare: 0.05, options: 3, winGames: 100 };
 /** The categories as the page names them (src/domain/global-builds-words.ts CATEGORY_LABELS; the unit test holds them equal). */
 export const CATEGORY_NAMES = { rift: "Summoner's Rift", arena: "Arena", mayhem: "ARAM: Mayhem" };
-/** The source line: a global sample, its games, all regions and ranks (or how many of the 15 regions are counted), the patch (the previous one said so). */
-export const SOURCE_LINE = /^Global sample · \d[\d,]* games? · (?:all regions and ranks|\d{1,2} of 15 regions, all ranks) · patch (\d+\.\d+)(?: · not enough games on (\d+\.\d+) yet)?$/;
+/** The source line: a global sample, its games, all regions at Diamond and above (or how many of the 15 regions are counted), the patch (the previous one said so). */
+export const SOURCE_LINE = /^Global sample · \d[\d,]* games? · (?:all regions, Diamond\+|\d{1,2} of 15 regions, Diamond\+) · patch (\d+\.\d+)(?: · not enough games on (\d+\.\d+) yet)?$/;
 /** Not collected yet (collection off, or the champion never counted). */
 export const NONE_LINE = /^(?:Summoner's Rift|Arena) builds are not collected yet$/;
 /** Not enough games yet, with the count: the current patch's, or the previous patch's said so. */
@@ -215,7 +216,7 @@ export function sectionProblems(col, game, rules = BUILD_RULES) {
   const m = SOURCE_LINE.exec(col.line);
   if (!m) out.push("source line");
   else if (game && !(m[1] === game || m[2] === game)) out.push("source patch");
-  if (!/not every game/.test(col.sourceTip) || !/the team's own games play no part/.test(col.sourceTip)) out.push("source tip");
+  if (!/players at Diamond and above/.test(col.sourceTip) || !/not every game/.test(col.sourceTip) || !/the team's own games play no part/.test(col.sourceTip)) out.push("source tip");
   if (!(col.roleGames >= rules.show - 0.5)) out.push("games");
   if (col.small !== col.roleGames < rules.small) out.push("small sample");
   if (col.category === "rift") {
@@ -287,7 +288,7 @@ export function buildsVerdicts({ kind, collection, at, groups = [], arena, mayhe
       fact("each champion without builds says so in one line (not collected yet, or not enough games yet with the count)", all.every((c) => c.status === "shown" || lineProblems(c).length === 0), { lines: all.map((c) => c.stateLine) });
     } else {
       const problems = sectionProblems(shown, game);
-      fact("a popular champion's Summoner's Rift builds: the source line (a global sample, its games, all regions and ranks, /api/health's patch or the previous one said so) and its ⓘ (not every game, the team's own games no part)", !problems.some((p) => /^source/.test(p)), { line: shown.line, game, problems: problems.filter((p) => /^source/.test(p)) });
+      fact("a popular champion's Summoner's Rift builds: the source line (a global sample, its games, all regions at Diamond and above, /api/health's patch or the previous one said so) and its ⓘ (players at Diamond and above, not every game, the team's own games no part)", !problems.some((p) => /^source/.test(p)), { line: shown.line, game, problems: problems.filter((p) => /^source/.test(p)) });
       fact("they open on the champion's most common role (the largest share), the address naming no role; each role offered has 100 games or more, its share of the champion's games, the largest first, the shares adding up to no more than 100%", at.roleInAddress === null && shown.role === shown.defaultRole && !problems.some((p) => /^(roles|role shares|role order|default role|games)$/.test(p)), { role: shown.role, defaultRole: shown.defaultRole, roles: shown.roles, problems: problems.filter((p) => /role|games/.test(p)) });
       fact("every part of the Summoner's Rift builds: up to three choices, each from 10 games and 5% of its part, the most common first, shares adding up, a win rate only from 100 games (as shown and of its own) with its likely range, \"Most common\" only where it is clear", !problems.some((p) => /:/.test(p) || p === "parts" || p === "small sample"), { problems: problems.filter((p) => /:/.test(p) || p === "parts" || p === "small sample") });
       for (const c of all.filter((x) => x.status !== "shown")) if (lineProblems(c).length) fact("a champion without builds says so in one line", false, { status: c.status, line: c.stateLine });

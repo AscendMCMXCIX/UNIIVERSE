@@ -219,7 +219,7 @@ The day-to-day rules are in `CLAUDE.md`. In short:
 
 ## 3 Nov 2026: the Production check and the workflow lint
 
-- **Production check** (`production-check.yml`): about 3 billed minutes a run (install with the pnpm and Playwright caches, then the live check at three widths). It runs after each successful production deployment (a docs-only merge is not deployed, so it does not run) and once a day: with about one deployment a day, about 180 minutes a month. Mondays add the perf probe (under a minute). It does not start CI.
+- **Production check** (`production-check.yml`): about 3 billed minutes a run (install with the pnpm and Playwright caches, then the live check at three widths). It runs after each successful production deployment (a docs-only merge is not deployed, so it does not run) and once a day: with about one deployment a day, about 180 minutes a month. Mondays add the perf probe (under a minute). It does not start CI. Since 30 Nov 2026 the daily run also runs the patch-day format check (`scripts/patch-check.ts`, Data Dragon's public files only; docs/PATCH_MAINTENANCE.md): a few seconds, after the install the run already does.
 - **Workflow lint** (`workflow-lint.yml`): about 15 seconds, only on pull requests that change a workflow. It does not start CI.
 - **Database backup:** the size summary and the manifest artifact add a few seconds a week. Since 6 Nov 2026 it runs in the private repository `uniiverse-backups`, where its minutes count against GitHub Pro's private allowance: about 3 a week, plus about 1 a day for its Backup age check.
 
@@ -268,6 +268,19 @@ At the owner's request to speed up delivery (one browser job had grown to 40–5
 - **The browser suite runs in four parallel shards** (`Browser tests (shard N of 4)`). Each builds the app and runs a quarter of the spec files with `--shard=N/4` against its own in-memory demo, so no shard sees another's data. The job `Build and browser tests (Playwright)` keeps its name: it passes only when all four shards passed, and it leaves the tree's marker, so the reuse after a merge works as before.
 - **Safari's engine runs in CI on every pull request** (`Safari's engine (WebKit) on the priority pages`, the same steps and name as `webkit.yml`), in parallel with the shards. `webkit.yml` stays for a branch with no pull request. It does not run on the push to `main`, since the pull request's run covered the same tree.
 - **Expected wall-clock time:** the slowest of the shards and WebKit, about 15–25 minutes, against 40–54 before. Runner minutes go up (four builds instead of one), but standard runners are not billed for this public repository.
+
+## 30 Nov 2026: the WebKit job's image follows Playwright
+
+CI's WebKit job runs in Playwright's own image (`mcr.microsoft.com/playwright:v<version>-noble`, since #319), whose tag
+was written by hand, so every Playwright update broke the job until someone edited it (#361, then #364). Now the first
+job, `Typecheck, lint, unit tests`, outputs the installed `@playwright/test` version (`playwright`, read from the
+installed package's `package.json`, the lockfile's exact version, digits and dots only) and the WebKit job's
+`container.image` takes its tag from `needs.check.outputs.playwright`. No new job: the version is one more step of the
+job every run already has. The WebKit job's guard stays: it fails when the installed version is not the image's tag, or
+when the image holds no WebKit at the location that version installs it (`playwright install --dry-run webkit`), with
+its reason. An image Microsoft has not published yet fails earlier, at its pull (the job's "Initialize containers"). A
+Playwright update then needs no edit here. `src/app/ci-webkit-image.test.ts` runs both steps' own scripts. `webkit.yml` (by hand)
+installs WebKit on the runner and has no image to follow.
 
 ## 28 Nov 2026: CI is the full-suite gate
 
