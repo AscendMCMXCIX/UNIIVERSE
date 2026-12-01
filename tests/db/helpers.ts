@@ -10,12 +10,11 @@ import { patchSortKey } from "@/domain/patch";
  * Default: in-memory PGlite (fast, no setup). With `TEST_DATABASE_URL` pointing at a real
  * Postgres server (a superuser or a role allowed to CREATE DATABASE), every call creates its own
  * throw-away database so the same suite exercises the production driver, the transaction-scoped
- * migration lock and real Postgres SQL. The database is dropped on close. `migrate: false` opens it
- * empty, for a test that applies the migrations itself (an upgrade replayed up to a given tag).
+ * migration lock and real Postgres SQL. The database is dropped on close.
  */
-export async function testDb(options: { migrate?: boolean } = {}): Promise<DbHandle> {
+export async function testDb(): Promise<DbHandle> {
   const adminUrl = process.env.TEST_DATABASE_URL;
-  if (!adminUrl) return createDb({ mode: "pglite-memory", migrate: options.migrate });
+  if (!adminUrl) return createDb({ mode: "pglite-memory" });
 
   const { default: postgres } = await import("postgres");
   const name = `uniiverse_test_${randomBytes(6).toString("hex")}`;
@@ -23,7 +22,7 @@ export async function testDb(options: { migrate?: boolean } = {}): Promise<DbHan
   await admin.unsafe(`CREATE DATABASE "${name}"`);
   const url = new URL(adminUrl);
   url.pathname = `/${name}`;
-  const handle = await createDb({ mode: "postgres", databaseUrl: url.toString(), migrate: options.migrate });
+  const handle = await createDb({ mode: "postgres", databaseUrl: url.toString() });
   return {
     ...handle,
     description: `${handle.description} (throw-away test database ${name})`,

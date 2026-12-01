@@ -9,7 +9,8 @@
 > This design's collection never ran and is retired: the `high-elo-sample` job, its slice, its Riot client, its Admin card and `/api/health`'s `highElo`
 > flag are gone (the job's key is among `RETIRED_JOB_KEYS`; the health flag is now `globalBuilds`). Migration 0072's
 > tables, empty in production, were dropped by migration `0074_retire_high_elo` (1 Dec 2026, the owner's approval of
-> dormant empty tables: a guard refuses the drop if any holds a row; docs/DATA_PIPELINES.md, "Dropped tables"), and the
+> dormant empty tables: it drops each only if empty and free of dependents, and keeps it with a warning otherwise;
+> docs/DATA_PIPELINES.md, "Dropped tables"), and the
 > design's reusable parts live on: the
 > Horvitz–Thompson weights of `src/domain/high-elo/sample.ts` (generalised to the global builds' strata, `drawWeight`).
 > The counts of `src/domain/high-elo/counts.ts`, the page's Master+ option and its in-memory demo are removed with the
