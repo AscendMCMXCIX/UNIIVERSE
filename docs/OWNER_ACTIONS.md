@@ -4,11 +4,11 @@
 
 **Why these need you:** an engineering session's GitHub access cannot change repository settings, rulesets, Actions permissions or vulnerability reporting, and cannot delete branches. This was tried on 1 Dec 2026, when you asked for everything a session can safely do itself, and GitHub refused each change. Vercel, Supabase, Riot's portal, your email and your devices are outside its reach.
 
-**How to close it out, in four sittings** (plus section F's three decisions for 2027):
+**How to close it out, in four sittings** (plus section E's three decisions for 2027):
 1. **At a computer, about 30 minutes:** section A (items 2–8 and 19).
 2. **When you want builds and runes switched on, about 20 minutes:** section B, in order.
 3. **One reply** with section C's two numbers and section D's short answers (a ready-made reply is at D's top).
-4. **On your phone, about 15 minutes:** section E.
+4. **On your phone, about 15 minutes:** section F.
 
 ## Your decisions of 1 Dec 2026: what was done
 
@@ -141,7 +141,7 @@ Built, tested and **switched off**. Nothing reads from Riot for it until the las
 26. **The live privacy rows of 27 and 30 Nov: you are reviewing them** (1 Dec 2026). Open production's `/privacy` and read the rows dated 27 and 30 Nov. *Reply:* "26 fine", or give edits.
 27. **Ability ranges:** nothing to do unless one looks wrong in use; then name the champion and ability.
 
-## F. For an unattended 2027 (from the audit of 1 Dec 2026)
+## E. For an unattended 2027 (from the audit of 1 Dec 2026)
 
 29. **How the database stays under its 500 MB plan: decide once, now.** It holds about 187 MB, growing by about 1 MB a day: about 20 KB per stored game, and nothing deletes old games. The audit projects 80% (400 MB) around July 2027 and the limit around October 2027 (between August and December). At the limit Supabase can make the database read-only, which stops the syncs. Switching builds on brings this 2–8 weeks earlier. From this batch, `/api/health` and System Health warn at 80% by themselves, without GitHub. Choose one:
     - **(a) Upgrade Supabase to Pro ($25 a month, 8 GB) when the 80% warning appears.** Nothing is deleted.
@@ -155,7 +155,7 @@ Built, tested and **switched off**. Nothing reads from Riot for it until the las
     - If GitHub has already switched them off: [Actions](https://github.com/AscendMCMXCIX/UNIIVERSE/actions) → Data jobs → **Enable workflow**, and the same for Production check.
 31. **Keep GitHub Pro**, or knowingly accept GitHub Free. Free's 500 MB of Actions storage holds four weekly backups only while each is under about 120 MB, and they are projected to pass that late in 2027.
 
-## E. On your phone and in Admin Mode (about 15 minutes)
+## F. On your phone and in Admin Mode (about 15 minutes)
 
 28. **The device check**, once after this batch's Production check has passed (Actions → Production check is green). Tick each line. A line that is not as described is not "good": say which line, on which page, and attach a screenshot if you can. No engineering session can check a real device or open Admin Mode on production. The lines are kept in [docs/OWNER_CHECKLIST.md](https://github.com/AscendMCMXCIX/UNIIVERSE/blob/main/docs/OWNER_CHECKLIST.md) and copied here:
 
