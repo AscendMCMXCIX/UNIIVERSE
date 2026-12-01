@@ -509,7 +509,7 @@ function RankChoice({ championName, value, onChange }: { championName: string; v
   return (
     // Never wider than its line: at a large text size on a narrow phone the control shrinks and its label ends in an ellipsis.
     <span className="inline-flex min-w-0 max-w-full items-center gap-x-1 align-middle" data-testid="lookup-build-rank" data-value={value ?? "all"}>
-      <Select aria-label={rankChoiceLabel(championName)} value={value ?? "all"} onValueChange={(v) => onChange(rankGroupFromParam(v))} options={RANK_OPTIONS} className="w-auto max-w-full md:pointer-fine:h-7 md:pointer-fine:text-xs" data-testid="lookup-build-rank-select" />
+      <Select aria-label={rankChoiceLabel(championName)} value={value ?? "all"} onValueChange={(v) => onChange(rankGroupFromParam(v))} options={RANK_OPTIONS} className="w-auto max-w-full md:pointer-fine:h-5 md:pointer-fine:py-0 md:pointer-fine:text-xs" data-testid="lookup-build-rank-select" />
       <span className="inline-flex items-center pr-1 pointer-coarse:pr-3.5">
         <InfoTip label="About this rank group" text={rankTip(value)} testId="lookup-build-rank-tip" />
       </span>
@@ -521,11 +521,12 @@ function RankChoice({ championName, value, onChange }: { championName: string; v
 function SourceLine({ view, games, observed, small, role, championName, rankControl, extra, className }: { view: RiftShownView | ArenaShownView | AramShownView; games: number; observed: number; small: boolean; role: Role | null; championName: string; rankControl?: React.ReactNode; extra?: React.ReactNode; className?: string }) {
   const s = view.sample;
   return (
-    // Its items at the row's top: in Compare this row is a subgrid row as tall as the taller column's, and a column whose
-    // games line did not wrap would otherwise centre its source line half a line lower than the other's.
-    <div className={cn("flex min-w-0 flex-wrap items-start gap-x-3 gap-y-1 text-xs text-fg-muted", className)}>
+    // One flow of text from the row's top (in Compare this row is a subgrid row as tall as the taller column's): the source,
+    // the champion's games and the mode's lines follow one another and wrap as words do, so a long source line (Summoner's
+    // Rift's, with its rank control) leaves room on its last line for the games rather than taking a row of its own.
+    <div className={cn("min-w-0 text-xs text-fg-muted", className)}>
       {/* A div, not a p: the rank control's list opens right after its button, inside it. */}
-      <div className="min-w-0" data-testid="lookup-build-source" data-line={sourceWords(s, view.category)} data-games={s.categoryGames} data-current-patch={s.currentPatch} data-patches={s.patches.join(" ")} data-rank={s.rank ?? "all"}>
+      <div className="mr-3 inline min-w-0" data-testid="lookup-build-source" data-line={sourceWords(s, view.category)} data-games={s.categoryGames} data-current-patch={s.currentPatch} data-patches={s.patches.join(" ")} data-rank={s.rank ?? "all"}>
         <span className="inline-flex items-center pr-1 pointer-coarse:pr-3.5">
           <InfoTip text={sourceTip(s.platforms, view.category)} testId="lookup-build-source-tip">
             {sourceLead(view.category)}
@@ -548,7 +549,7 @@ function SourceLine({ view, games, observed, small, role, championName, rankCont
           {samplePatchWords(s)}
         </span>
       </div>
-      <p className="inline-flex min-w-0 flex-wrap items-center gap-x-2" data-testid="lookup-build-role-games" data-games={Math.round(games)} data-observed={observed} data-small={String(small)}>
+      <p className="mr-3 inline-flex min-w-0 max-w-full flex-wrap items-center gap-x-2 align-top" data-testid="lookup-build-role-games" data-games={Math.round(games)} data-observed={observed} data-small={String(small)}>
         <span className="inline-flex items-center pr-1 pointer-coarse:pr-3.5">
           <InfoTip text={roleGamesTip(championName, observed, games, view.category)} testId="lookup-build-games">
             {roleGamesWords(role, games, view.category === "rift" ? view.rank : null)}
@@ -636,12 +637,13 @@ export function ChampionBuilds({ views }: { views: GlobalBuildsViews }) {
             </span>
           ) : null}
           {back ? (
-            <>
+            // The separator and its button wrap together, so no "·" is left at a line's end.
+            <span className="inline-flex items-center gap-x-1.5">
               <Sep />
               <button type="button" onClick={back} className="-my-1 min-h-9 font-medium text-accent underline-offset-2 hover:underline pointer-coarse:min-h-11" data-testid="lookup-build-all-ranks">
                 {SHOW_ALL_RANKS}
               </button>
-            </>
+            </span>
           ) : null}
         </p>
       </section>
@@ -682,10 +684,10 @@ export function ChampionBuilds({ views }: { views: GlobalBuildsViews }) {
         championName={name}
         extra={
           <>
-            <p className="text-xs text-fg-subtle" data-testid="lookup-build-aram-only">
+            <p className="mr-3 inline text-xs text-fg-subtle" data-testid="lookup-build-aram-only">
               {ARAM_ONLY}
             </p>
-            <p className="text-xs text-fg-subtle" data-testid="lookup-build-not-split">
+            <p className="inline text-xs text-fg-subtle" data-testid="lookup-build-not-split">
               {NOT_SPLIT_BY_RANK}
             </p>
           </>
@@ -703,10 +705,10 @@ export function ChampionBuilds({ views }: { views: GlobalBuildsViews }) {
         championName={name}
         extra={
           <>
-            <p className="text-xs text-fg-subtle" data-testid="lookup-build-no-win">
+            <p className="mr-3 inline text-xs text-fg-subtle" data-testid="lookup-build-no-win">
               {ARENA_NO_WIN_RATES}
             </p>
-            <p className="text-xs text-fg-subtle" data-testid="lookup-build-not-split">
+            <p className="inline text-xs text-fg-subtle" data-testid="lookup-build-not-split">
               {NOT_SPLIT_BY_RANK}
             </p>
           </>
