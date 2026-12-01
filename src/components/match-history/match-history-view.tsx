@@ -1064,8 +1064,8 @@ export function MatchHistoryView({ data, championsById, basePath, playerId, play
           <div ref={listRef} className={cn("transition-opacity", pending && "opacity-60")} aria-describedby={paged && data.pages > 1 ? "match-pages-range" : undefined}>
             {data.total === 0 ? (
               <p className="rounded-panel border border-dashed border-border px-4 py-6 text-center text-sm text-fg-muted" data-testid="match-empty">
-                {encounter ? "No recorded game with this player matches these filters." : data.accountsLinked === 0 ? "No Riot account is linked yet: games appear here once one is linked and synced." : narrowed ? "No stored game matches these filters." : data.syncing ? "No games stored for this season yet; the first sync is collecting them and this page fills in by itself." : "No games stored for this season."}
-                <ModeElsewhere basePath={basePath} filter={f} elsewhere={data.modes.elsewhere} keep={keep} />
+                {encounter ? "No recorded game with this player matches these filters." : data.accountsLinked === 0 ? "No Riot account is linked yet: games appear here once one is linked and synced." : narrowed ? "No stored game matches these filters." : data.syncing ? "No games stored for this season yet; the sync is collecting them and this page fills in by itself." : "No games stored for this season."}
+                <ModeElsewhere basePath={basePath} filter={f} elsewhere={data.modes.elsewhere} keep={keep} seasonEmpty={data.modes.counts.all === 0 && !f.accountId} />
               </p>
             ) : sessionGroups ? (
               <ol className="@container/mh space-y-4" aria-label={`Playing sessions, page ${data.page} of ${data.pages}`} data-testid="match-sessions">

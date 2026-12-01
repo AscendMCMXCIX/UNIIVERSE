@@ -1,4 +1,5 @@
 import { rankLabel, TIERS } from "./rank-progress";
+import { visualReset } from "./ranked-year";
 
 /*
   LP GAINED OR LOST IN ONE RANKED GAME, where UNIIVERSE's own rank readings prove it, and nowhere else.
@@ -39,8 +40,10 @@ import { rankLabel, TIERS } from "./rank-progress";
      a few minutes. Decay (Diamond and above, after weeks without a game) is a change like a dodge:
      a reading during the game shows it apart from the game; one in the last minutes of the game,
      after its last reading there, would be counted with it, and no reading can tell them apart.
-  3. One ladder. Both readings ranked, in the same ranked season (the count never goes down), and
-     the wins or the losses up by one as the game's result says.
+  3. One ladder. Both readings ranked, in the same ranked season (the count never goes down, and no
+     year's visual reset to Iron lies between them: domain/ranked-year `visualReset`, the reset
+     announced for January 2027 that may keep the count), and the wins or the losses up by one as
+     the game's result says.
 
   Then the LP change is the LP difference within one division, or anywhere at Master and above
   (one LP ladder). A change of division is shown as the promotion or demotion it is, with no LP
@@ -173,8 +176,10 @@ export function lpOutcome(before: RankReadingRow, after: RankReadingRow, win: bo
 /**
  * The LP record of every game of one account in one queue, from the account's readings in that
  * queue. The caller passes the ranked years' games (domain/ranked-year) and the readings: Riot's
- * reset between two years is a reset in the readings, which ends one segment and starts the next,
- * so no figure crosses it (a game between the two years' readings records "season-reset").
+ * reset between two years is a reset in the readings (the count going down, or a visual reset to
+ * Iron that keeps it: domain/ranked-year `visualReset`, as the rank timeline reads it), which ends
+ * one segment and starts the next, so no figure crosses it (a game between the two years'
+ * readings records "season-reset").
  */
 export function attributeLp(readingRows: readonly RankReadingRow[], games: readonly QueueGame[]): Map<string, LpRecord> {
   const out = new Map<string, LpRecord>();
@@ -189,8 +194,10 @@ export function attributeLp(readingRows: readonly RankReadingRow[], games: reado
   const trackingSince = readings[0]!.capturedAt;
   for (const g of list) if (endEarliest(g) < trackingSince) out.set(g.matchId, { kind: "none", reason: "before-tracking", trackingSince });
 
-  // Segments: runs of ranked readings whose wins and losses never go down. Between two segments
-  // lies a reset (or unranked readings: placements); the games there cannot be attributed.
+  // Segments: runs of ranked readings whose wins and losses never go down, with no year's visual
+  // reset between them (a fall into Iron that keeps the count). Between two segments lies a reset
+  // (or unranked readings: placements); the games there cannot be attributed.
+  const sameLadder = (a: RankReadingRow, b: RankReadingRow) => ranked(b) && b.wins! >= a.wins! && b.losses! >= a.losses! && !visualReset(a, b, b.capturedAt);
   const segments: Array<{ from: number; to: number }> = [];
   for (let k = 0; k < readings.length; ) {
     if (!ranked(readings[k]!)) {
@@ -198,7 +205,7 @@ export function attributeLp(readingRows: readonly RankReadingRow[], games: reado
       continue;
     }
     let j = k;
-    while (j + 1 < readings.length && ranked(readings[j + 1]!) && readings[j + 1]!.wins! >= readings[j]!.wins! && readings[j + 1]!.losses! >= readings[j]!.losses!) j += 1;
+    while (j + 1 < readings.length && sameLadder(readings[j]!, readings[j + 1]!)) j += 1;
     segments.push({ from: k, to: j });
     k = j + 1;
   }

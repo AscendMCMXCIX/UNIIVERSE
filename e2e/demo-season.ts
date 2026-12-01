@@ -4,11 +4,12 @@ import { FIRST_SEASON, seasonForDate, seasonLabel, seasonOfPatch } from "../src/
 /*
   The season the demo's games are in ("Season 2026"), so that an expectation follows it rather than
   naming a year. The demo is seeded in the current season (server/demo/seed.ts), which currentSeason
-  (server/accounts/sync.ts) takes from the current patch: Data Dragon's latest when the server
-  reached it, else the offline fixture's, which has no season, so the server's calendar year. Both
+  (server/accounts/sync.ts) takes from the current patch: Data Dragon's (its latest, or the pinned
+  DDRAGON_VERSION) when the server reached it, else the offline fixture's, which has no season, so the server's calendar year. Both
   facts come from /api/health (its patch and its clock), and the earliest season offered is the
-  floor, as on every page. In CI the patch is Data Dragon's, so Season 2026 lasts until Riot's first
-  patch of 2027; with the fixture it lasts until 1 January. The server syncs the patch and seeds the
+  floor, as on every page. In CI the patch is Data Dragon's at the pinned version (16.22.1,
+  e2e/ddragon-version.ts), so Season 2026 lasts until the pin moves to a 2027 version, whatever the
+  date; with the fixture it lasts until 1 January. The server syncs the patch and seeds the
   demo on the first page it renders (server/bootstrap.ts), so a page is opened first: a test run on
   its own against a fresh server may ask before any page has.
 */

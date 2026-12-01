@@ -1,4 +1,5 @@
 import { canonicalPatch, publicPatchName } from "./patch";
+import { TIERS } from "./rank-progress";
 
 /*
   THE RANKED YEARS (Season 2026 = game version 16, Season 2027 = game version 17).
@@ -91,6 +92,36 @@ export const RANKED_YEAR_START = RANKED_YEARS[0]!.from;
  */
 export const YEAR_RESET_LEAD_DAYS = 21;
 
+/** How long after a later year's (estimated) first day a fall into Iron still reads as its visual reset. */
+export const VISUAL_RESET_DAYS = 30;
+
+const DAY_MS = 86_400_000;
+const APEX_FROM = TIERS.indexOf("MASTER");
+const DIVISIONS = ["IV", "III", "II", "I"] as const;
+const tierIndex = (tier: string | null) => (tier ? TIERS.indexOf(tier.toUpperCase() as (typeof TIERS)[number]) : -1);
+/** A rank's place among divisions (Master and above share one place per tier). */
+const divisionOrder = (r: { tier: string | null; division: string | null }) => {
+  const t = tierIndex(r.tier);
+  return t * 4 + (t >= APEX_FROM ? 3 : Math.max(0, DIVISIONS.indexOf((r.division ?? "IV").toUpperCase() as (typeof DIVISIONS)[number])));
+};
+
+/**
+ * A year's visual reset that keeps Riot's count (30 Nov 2026), between two ranked readings of one queue, the later first
+ * seen at `laterAt` (ms). Riot's dev update of 16 Nov 2026 announced 2027's "Ranked Rush": "In January everybody's visual
+ * rank will reset to Iron IV, but MMR will be the same", without saying whether the wins and losses restart. Where they do
+ * not, the reset is no count falling, so neither the rank timeline (domain/rank-timeline `ladderOf`) nor the LP marks
+ * (domain/lp-attribution `attributeLp`) would see it: the account would stay on 2026's ladder with a 30-day change of a
+ * dozen divisions down, and the game before the reset would read "Demoted" (or, a win, "inconsistent"). So a fall of a whole
+ * tier or more into Iron, between two readings, the later one from YEAR_RESET_LEAD_DAYS before a later year's first day to
+ * VISUAL_RESET_DAYS after it, is that year's reset as well, for both. Nothing else drops a whole tier into Iron between two
+ * readings (a demotion is one division a game, and the rank watch reads an active account every few minutes, an idle one
+ * within the hour). An unranked reading on either side is no visual reset: it is a reset (or placements) of its own.
+ */
+export function visualReset(earlier: { tier: string | null; division: string | null }, later: { tier: string | null; division: string | null }, laterAt: number): boolean {
+  if (tierIndex(earlier.tier) < 0 || tierIndex(later.tier) !== 0 || divisionOrder(earlier) - divisionOrder(later) < 4) return false;
+  return RANKED_YEARS.slice(1).some((y) => laterAt >= y.from - YEAR_RESET_LEAD_DAYS * DAY_MS && laterAt <= y.from + VISUAL_RESET_DAYS * DAY_MS);
+}
+
 const parsePatch = (patch: string): { major: number; minor: number } | null => {
   const m = /^(\d+)\.(\d+)$/.exec(canonicalPatch(patch));
   return m ? { major: Number(m[1]), minor: Number(m[2]) } : null;
@@ -171,6 +202,17 @@ export function rankedYearHealth(currentPatch: string | null | undefined): Ranke
     year: null,
     message: `Patch ${patch} (game version ${p.major}) has no ranked year: add ${missing}'s entry (major ${p.major}) to RANKED_YEARS in src/domain/ranked-year.ts (docs/RANKED_PROGRESS.md).`,
   };
+}
+
+/**
+ * Admin → System Health's ranked-year line, from rankedYearHealth (the same answer /api/health lists as "ranked-year"): the
+ * current patch's ranked year, or, while a patch has none, a warning naming the entry to add.
+ */
+export function rankedYearLine(h: RankedYearHealth): { text: string; warn: boolean } {
+  if (h.state === "missing") return { text: `Ranked year missing. ${h.message ?? ""}`.trim(), warn: true };
+  if (!h.patch) return { text: "Ranked year: not known until a patch is synced.", warn: false };
+  if (h.year === null) return { text: `Ranked year: none for patch ${h.patch}, which is before ${RANKED_YEARS[0]!.year}.`, warn: false };
+  return { text: `Ranked year: ${h.year} (patch ${h.patch})`, warn: false };
 }
 
 /** "2026 Season 3" */

@@ -76,11 +76,24 @@ losses restart. Where they do not, the reset reading's count does not fall, so b
 would open nothing: the account would stay on 2026's ladder, its 30-day change a dozen divisions
 down. So a fall of a whole tier or more into Iron between two readings, the later one from 21 days
 before a later year's first day to 30 days after it, is that year's reset too (`visualReset`,
-`src/domain/rank-timeline.ts`; tests: "opens 2027 at a visual reset to Iron IV that keeps Riot's
-count" and "takes no fall into Iron as a reset away from a year's first days"). Nothing else drops a
-whole tier into Iron between two readings: a demotion is one division at a time, and the rank watch
-reads an active account every few minutes. An Iron player's reset (less than a tier) still needs
-the count to fall, as before; the 5 Jan 2027 check reads `rank-audit`'s `yearStarts` on production.
+`src/domain/ranked-year.ts` since 1 Dec 2026, shared by the rank timeline, the LP marks and
+`rank-audit`'s gaps; tests: "opens 2027 at a visual reset to Iron IV that keeps Riot's count" and
+"takes no fall into Iron as a reset away from a year's first days"). Nothing else drops a whole tier
+into Iron between two readings: a demotion is one division at a time, and the rank watch reads an
+active account every few minutes. An Iron player's reset (less than a tier) still needs the count to
+fall, as before; the scheduled checks below read `rank-audit`'s `yearStarts` on production.
+
+**The scheduled checks of the 2027 transition** (STATUS.md, "Scheduled checks"):
+
+1. **5 Jan 2027:** that 1 Jan passed cleanly: CI's browser tests still list the stand-in's games
+   (they are stamped with the server's current season, which CI's pinned 16.22 keeps at 2026: the
+   time bomb fixed on 1 Dec 2026), the scheduled Data jobs and the Production check pass, and the
+   January readings before any reset stay on 2026's ladder.
+2. **About two days after Riot's first 2027 patch (12 Jan 2027 if no date is published):** the
+   transition itself on production: version-check stored 17.1, the season views moved to Season
+   2027, each account read since its reset starts its 2027 ladder at its own reset reading
+   (`rank-audit`'s `yearStarts`), no 2027 game carries 2026's LP, and System Health's ranked-year line
+   says 2027. Set `RANKED_2027_FROM` once Riot publishes the date.
 
 **Checked again on 30 Nov 2026:** Riot has still published no 2027 start date, first patch or split
 count (the /dev update of 16 Nov above is the latest word); the 7 January estimate stands.
@@ -96,8 +109,10 @@ named by date, and `rank-audit`'s listing. When Riot publishes the date (27.1's 
 names. If Riot says nothing by 28 Dec 2026, the estimate stays: it moves labels only.
 
 **LP across the reset.** `match-lp` keeps 17.x games (it dropped them before Release 19), and
-`attributeLp` ends a segment at the reset: a game between the last 2026 reading and the reset
-reading records "season reset", and a 2027 game takes its figure from the 2027 readings. "Massive LP
+`attributeLp` ends a segment at the reset, the count falling or a visual reset that keeps it (1 Dec
+2026: before, Gold II then Iron IV around a lost game read "Demoted", a won one "inconsistent"): a
+game between the last 2026 reading and the reset reading records "season reset", and a 2027 game
+takes its figure from the 2027 readings. "Massive LP
 increases" mean many early 2027 games move a whole division: those say "Promoted", never an LP
 figure, which is honest (the LP before and after are in different divisions), not missing data.
 
@@ -107,6 +122,22 @@ offers Season 2026 beside it (`tests/db/season-rollover.test.ts`). The Productio
 Champions fact is a warning, not a failure, in a year's first 42 days for a player with games but
 none in the new season.
 
+The pages of those first days can be seen on the in-memory demo with `UNIIVERSE_DEMO_NEW_SEASON=1`
+(1 Dec 2026; `applyNewSeasonFixture`, `src/server/demo/seed.ts`; bootstrap applies it on the
+in-memory demo only, `tests/db/demo-new-season.test.ts`): once the demo is seeded, 17.1 becomes the
+current patch with only 16.x games. Run against it on 1 Dec 2026, All Champions, Match History
+(games, sessions, Encounters) and Leaderboards fit one screen at the eight configurations and the
+floor with empty lists. All Champions said "No games match these filters." with the default
+filters, and no season list pointed to Season 2026 unless a game mode was narrowed: an empty season
+now says "No games stored for Season 2027." and links "Games stored in other seasons: Season 2026
+(N)" (`ModeElsewhere`'s `seasonEmpty`), and the live check's warning reads either sentence. The
+Production check's multikill reader warns on the empty board ("skipped: no active player has 20
+games with multikill counts this season"), never fails. Left open (the Leaderboards files were
+another lane's that day): beside the empty multikill board, `e2e/leaderboards-recent.spec.ts`'s
+spare-room check finds 56px under Recent form's last row at 1366 wide (its 24px bound), the empty
+board itself leaves a band under its legend, and the records panel draws no season label
+(`records-season-label`) while it holds no game.
+
 **After 2027: the guard** (30 Nov 2026). `RANKED_YEARS` ends with 2027, so a patch of game version 18 (Riot's
 28.1, January 2028) would place none of its games in a year or season, and no page would say why. From the hour
 version-check stores such a patch, `/api/health` lists `ranked-year` in `failingJobs` and its `rankedYear` says
@@ -114,7 +145,10 @@ version-check stores such a patch, `/api/health` lists `ranked-year` in `failing
 `src/domain/ranked-year.ts`). The next scheduled Data jobs run fails with that sentence, which is the alert: add
 2028's entry to `RANKED_YEARS` (its `major` 18, its first day and its first season, as 2027's). An older patch
 (the offline fixture's) or none is never listed. `src/domain/ranked-year.test.ts`, `tests/db/health-route.test.ts`
-and `src/app/api/health/scheduled-alert.test.ts` hold it.
+and `src/app/api/health/scheduled-alert.test.ts` hold it. Since 1 Dec 2026 Admin → System Health says it too, under
+the statuses, from the same answer (`rankedYearLine`): "Ranked year: 2026 (patch 26.22)" while the patch has its
+year, and "Ranked year missing." with the same message, in the warning colour, while it has none
+(`e2e/system-health-workspace.spec.ts` checks the line against `/api/health`).
 
 **`rank-audit`** reports every ranked year begun, each account's ladder (`ladder.year`, opened by its
 "reset" reading, by "date", or the "first" year), Riot's count at the first reading of a later

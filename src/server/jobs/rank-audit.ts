@@ -4,7 +4,7 @@ import { accountMatches, jobRuns, rankSnapshots } from "@/server/db/schema";
 import { listPlayers, getOrCreateTeam } from "@/server/repositories/team";
 import { listAccountsForPlayers } from "@/server/accounts/repository";
 import { attributeLp, isCountedGame, mergeReadings, storedCountAt, type LpRecord, type QueueGame, type RankReadingRow } from "@/domain/lp-attribution";
-import { RANKED_YEAR_START, RANKED_YEARS, rankedSeasonName, rankedSeasonOfPatch, rankedYearOfPatch, YEAR_RESET_LEAD_DAYS } from "@/domain/ranked-year";
+import { RANKED_YEAR_START, RANKED_YEARS, rankedSeasonName, rankedSeasonOfPatch, rankedYearOfPatch, visualReset, YEAR_RESET_LEAD_DAYS } from "@/domain/ranked-year";
 import { rankLabel, type RankQueue } from "@/domain/rank-progress";
 import { rankTimeline } from "@/domain/rank-timeline";
 import { seasonLabel } from "@/domain/season";
@@ -134,7 +134,8 @@ defineJob({
             minutes.push(Math.round((r.capturedAt - p.capturedAt) / 60_000));
             if (p.wins === null || r.wins === null || p.losses === null || r.losses === null) continue;
             const d = r.wins + r.losses - (p.wins + p.losses);
-            const key = d < 0 ? "reset" : d === 0 ? "0 games" : d === 1 ? "1 game" : d === 2 ? "2 games" : d <= 5 ? "3-5 games" : "6+ games";
+            // A year's visual reset to Iron that keeps the count is a reset too, as the LP marks read it (domain/ranked-year visualReset).
+            const key = d < 0 || visualReset(p, r, r.capturedAt) ? "reset" : d === 0 ? "0 games" : d === 1 ? "1 game" : d === 2 ? "2 games" : d <= 5 ? "3-5 games" : "6+ games";
             gaps[key]! += 1;
           }
           const bySeason: Record<string, number> = {};

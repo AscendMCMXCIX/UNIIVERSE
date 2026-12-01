@@ -439,7 +439,7 @@ export function EncountersView({ data, basePath, status, refresh }: { data: Enco
       {page.games === 0 ? (
         <p className="rounded-panel border border-dashed border-border px-4 py-6 text-center text-sm text-fg-muted" data-testid="encounters-empty">
           {data.accountsLinked === 0 ? "No Riot account is linked yet: encounters appear once one is linked and synced." : narrowed ? "No stored game matches these filters." : `No games stored for ${seasonLabel(f.season)}.`}
-          <ModeElsewhere basePath={basePath} filter={f} elsewhere={data.modes.elsewhere} keep={keep} />
+          <ModeElsewhere basePath={basePath} filter={f} elsewhere={data.modes.elsewhere} keep={keep} seasonEmpty={data.modes.counts.all === 0 && !f.accountId} />
         </p>
       ) : (
         <div className={cn("space-y-3 transition-opacity duration-150 ws:flex ws:flex-1 ws:flex-col ws:gap-3 ws:space-y-0", pending && "opacity-60")} aria-busy={pending}>

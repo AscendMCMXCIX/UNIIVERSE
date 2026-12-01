@@ -1,6 +1,6 @@
 import { and, asc, eq, inArray, isNotNull, ne, sql } from "drizzle-orm";
 import type { Db } from "@/server/db/types";
-import { accountChampionHistory, accountMastery, accountMatches, brandAssets, matchDetails, matchTimelines, type MatchEvents, type MatchFrames, type MatchObjectiveEvent, type MatchParticipantDetail, champions, playerChampionPools, players, rankSnapshots, riotAccounts, users } from "@/server/db/schema";
+import { accountChampionHistory, accountMastery, accountMatches, brandAssets, matchDetails, matchTimelines, type MatchEvents, type MatchFrames, type MatchObjectiveEvent, type MatchParticipantDetail, champions, patches, playerChampionPools, players, rankSnapshots, riotAccounts, users } from "@/server/db/schema";
 import { listPlayers } from "@/server/repositories/team";
 import { invalidateProficiencyCache } from "@/server/proficiency/service";
 import { ROLES } from "@/domain/roles";
@@ -14,6 +14,8 @@ import { invalidateCache } from "@/server/observability/cache";
 import { currentSeason } from "@/server/accounts/sync";
 import { summariseMatches } from "@/server/accounts/match-summary";
 import type { Role } from "@/domain/roles";
+import { seasonOfPatch } from "@/domain/season";
+import { patchSortKey } from "@/domain/patch";
 
 /**
  * Demo roster: clearly labelled sample players so Team Setup, lineup and statistics can be
@@ -905,6 +907,31 @@ async function seedDemoGames(db: Db, accountId: string, puuid: string, name: str
   await db.insert(matchDetails).values(details).onConflictDoNothing();
   if (timelines.length) await db.insert(matchTimelines).values(timelines).onConflictDoNothing();
   return gone;
+}
+
+/**
+ * A new season's first days, for layout and wording checks only (UNIIVERSE_DEMO_NEW_SEASON=1, in-memory demo; 1 Dec 2026, the
+ * 2027 ranked year): once the demo's games are seeded in the current season, the next game version's first patch (17.1 after
+ * 16.22) becomes the current one, as version-check stores it on Riot's first patch of a year. Every season view then opens on a
+ * season with no game yet and offers the one before beside it, which is what production shows in January 2027
+ * (tests/db/season-rollover.test.ts holds the reads; the browser specs, run against this demo, the pages). Its Data Dragon assets
+ * stay the version already stored (Data Dragon has no such version yet; the layout is what is checked). Nothing happens on the
+ * offline fixture's patch, which has no season. Never on a Postgres database or a deployment: bootstrap decides it
+ * (demoNewSeason), for the in-memory demo alone.
+ */
+export async function applyNewSeasonFixture(db: Db): Promise<{ patch: string } | null> {
+  if (isProductionDeployment()) return null;
+  const [current] = await db.select({ id: patches.id, ddragonVersion: patches.ddragonVersion }).from(patches).where(eq(patches.isCurrent, true)).limit(1);
+  const season = current ? seasonOfPatch(current.id) : null;
+  if (!current || season === null) return null;
+  const next = `${season + 1}.1`;
+  await db.update(patches).set({ isCurrent: false });
+  await db
+    .insert(patches)
+    .values({ id: next, ddragonVersion: current.ddragonVersion, isCurrent: true, sortKey: patchSortKey(next) })
+    .onConflictDoUpdate({ target: patches.id, set: { isCurrent: true } });
+  invalidateCache("patch");
+  return { patch: next };
 }
 
 /**

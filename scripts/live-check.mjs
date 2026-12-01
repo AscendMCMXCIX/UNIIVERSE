@@ -1577,9 +1577,10 @@ async function allChampions(page, log, kind, playerId) {
       heights: rows.slice(0, 8).map((r) => Math.round(r.getBoundingClientRect().height)),
       cut: headers.filter((b) => b.textContent.trim() !== "Champion" && b.scrollWidth > b.clientWidth + 1).map((b) => b.textContent.trim().slice(0, 16)),
       sortedBy: document.querySelector("[data-testid=all-champions-header] [data-sort]")?.textContent?.trim().slice(0, 16) ?? null,
-      // "No games match these filters." when the player has stored games but none in the default
-      // season; "No stored games yet…" when they have none at all.
-      emptyNoMatch: /^No games match/.test(document.querySelector("[data-testid=all-champions-empty]")?.textContent?.trim() ?? ""),
+      // "No games stored for Season 2027." (since 1 Dec 2026; "No games match these filters." before)
+      // when the player has stored games but none in the default season; "No stored games yet…" when
+      // they have none at all.
+      emptyNoMatch: /^No games (match|stored for)/.test(document.querySelector("[data-testid=all-champions-empty]")?.textContent?.trim() ?? ""),
     };
   });
   // A new ranked year: the season follows the current patch's major version (17.x from early
