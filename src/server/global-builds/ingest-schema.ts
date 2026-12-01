@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { ALL_ROLE, AUGMENT_NAME, AUGMENT_RARITIES, COLLECTED_CATEGORIES, FRAME_TIERS, GLOBAL_KINDS, GLOBAL_PLATFORMS, isFrameStratum, LADDER_DIVISIONS, LADDER_STRATA, MAX_VALUE_LENGTH, MAX_VALUES_PER_KIND, PATCH_FORMAT, RIFT_POSITIONS, rowProblem, totalsProblem } from "@/domain/global-builds";
+import { ALL_RANKS, ALL_ROLE, AUGMENT_NAME, AUGMENT_RARITIES, COLLECTED_CATEGORIES, FRAME_TIERS, GLOBAL_KINDS, GLOBAL_PLATFORMS, isFrameStratum, LADDER_DIVISIONS, LADDER_STRATA, MAX_VALUE_LENGTH, MAX_VALUES_PER_KIND, PATCH_FORMAT, RANK_GROUPS, RIFT_POSITIONS, rowProblem, totalsProblem } from "@/domain/global-builds";
 
 /*
   What the global builds' ingestion route accepts (docs/GLOBAL_BUILDS.md, "The data path"): strict
@@ -13,8 +13,10 @@ import { ALL_ROLE, AUGMENT_NAME, AUGMENT_RARITIES, COLLECTED_CATEGORIES, FRAME_T
 
 /** A window's counts are untrimmed deltas: each kind may hold this many values (the route trims to MAX_VALUES_PER_KIND when it merges). */
 export const MAX_DELTA_VALUES = MAX_VALUES_PER_KIND * 5;
-/** Rows in one window's request (one platform's day: every champion in every role of every category, about 1,200 a patch, with room for a window across a patch day). */
-export const MAX_WINDOW_ROWS = 4_000;
+/** Rows in one window's request (one platform's day: every champion in every role of every category, Summoner's Rift's in each of its four rank groups, about 3,800 a patch at most, with room for a window across a patch day). */
+export const MAX_WINDOW_ROWS = 8_000;
+/** The stored groups a row or a total may name: Summoner's Rift's rank groups, and ALL_RANKS (ARAM, Arena). */
+const GROUPS = [...RANK_GROUPS, ALL_RANKS] as const;
 /** The request body's largest size, under Vercel's 4.5 MB limit. */
 export const MAX_BODY_BYTES = 4_000_000;
 
@@ -34,6 +36,7 @@ export const rowSchema = z
     category: z.enum(COLLECTED_CATEGORIES),
     champion: z.number().int().min(1).max(99_999),
     role: z.enum([...RIFT_POSITIONS, ALL_ROLE]),
+    group: z.enum(GROUPS),
     n: z.number().int().min(1).max(1e9),
     w: weight,
     w2: weight,
@@ -47,11 +50,12 @@ export const rowSchema = z
     if (problem) ctx.addIssue({ code: "custom", message: `row: ${problem}` });
   });
 
-/** A window's games per patch and category: n matches, their Σ weight, the frame's tiers their drawn players came from. */
+/** A window's games per patch, category and rank group: n matches, their Σ weight, the frame's tiers their drawn players came from (a rank group's own). */
 export const totalsDeltaSchema = z
   .object({
     patch,
     category: z.enum(COLLECTED_CATEGORIES),
+    group: z.enum(GROUPS),
     n: whole(1e9),
     w: weight,
     tiers: z.array(z.enum(FRAME_TIERS)).max(FRAME_TIERS.length),
@@ -73,8 +77,8 @@ export const windowSchema = z
     start: instant,
     end: instant,
     rows: z.array(rowSchema).max(MAX_WINDOW_ROWS),
-    // Each category's games on each patch the window holds (three categories, at most the three kept patches and a newer one).
-    totals: z.array(totalsDeltaSchema).max(12),
+    // Each category's games on each patch the window holds (Summoner's Rift's four rank groups, ARAM and Arena: six, on at most the three kept patches and a newer one).
+    totals: z.array(totalsDeltaSchema).max(24),
   })
   .strict();
 
@@ -115,7 +119,7 @@ export type PopulationBody = z.infer<typeof populationSchema>;
 export type NamesBody = z.infer<typeof namesSchema>;
 
 /** The schemas' own field names and the kinds': the only words of a path an answer repeats. */
-const KNOWN_NAMES = new Set(["kind", "platform", "cursor", "start", "end", "rows", "totals", "patch", "category", "champion", "role", "n", "w", "w2", "ww", "tl", "kinds", "tiers", "strata", "tier", "division", "players", "pages", "names", "id", "name", "rarity", ...GLOBAL_KINDS]);
+const KNOWN_NAMES = new Set(["kind", "platform", "cursor", "start", "end", "rows", "totals", "patch", "category", "champion", "role", "group", "n", "w", "w2", "ww", "tl", "kinds", "tiers", "strata", "tier", "division", "players", "pages", "names", "id", "name", "rarity", ...GLOBAL_KINDS]);
 
 /** The first problem with a body, as the field's path and the rule (zod's words), never the value sent: a key the schemas do not name (a record's) is shown as "?". */
 export function bodyProblem(error: z.ZodError): string {

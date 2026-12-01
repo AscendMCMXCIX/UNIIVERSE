@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { globalBuildsLines } from "./global-builds-state";
+import type { StoredRankGroup } from "@/domain/global-builds";
 
 /* Admin's card for the global builds' collection: every reason it is off in words, the last ingest, the games per category and patch, and the storage against the cap; counts only. */
 
-const totals = (patch: string, category: "rift" | "arena" | "aram", n: number) => ({ patch, category, n, w: n * 3, platforms: ["euw1"], tiers: ["GOLD"], firstWindow: null, lastWindow: null });
+const totals = (patch: string, category: "rift" | "arena" | "aram", n: number, group: StoredRankGroup = category === "rift" ? "gold-platinum" : "all") => ({ patch, category, group, n, w: n * 3, platforms: ["euw1"], tiers: category === "rift" && group !== "gold-platinum" ? [] : ["GOLD"], firstWindow: null, lastWindow: null });
 
 describe("the global builds' card", () => {
   it("says every reason collection is off, and what is stored", () => {
@@ -24,7 +25,8 @@ describe("the global builds' card", () => {
         bytes: 12.4 * 1024 * 1024,
         maxBytes: 60 * 1024 * 1024,
         diskBytes: 19.2 * 1024 * 1024,
-        samples: [totals("16.23", "aram", 4_310), totals("16.23", "arena", 1_204), totals("16.23", "rift", 18_311), totals("16.22", "rift", 51_002)],
+        // Summoner's Rift's rank groups (1 Dec 2026) added up per patch.
+        samples: [totals("16.23", "aram", 4_310), totals("16.23", "arena", 1_204), totals("16.23", "rift", 18_000), totals("16.23", "rift", 311, "master-plus"), totals("16.22", "rift", 51_002)],
         cursors: { platforms: 15, latest: "2026-12-02T14:43:00.000Z", lastIngestAt: "2026-12-02T16:20:00.000Z" },
       },
       Date.parse("2026-12-03T09:00:00.000Z"),

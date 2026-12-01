@@ -15,7 +15,12 @@ import type { BuildIcon, IconResolver, SkillKey } from "@/domain/build-icons";
   - the categories (Summoner's Rift, Arena, ARAM, ARAM: Mayhem) and how a match is classified, by
     its own record (queueId, mapId, gameMode), never by the list it came from: each is counted apart,
     never mixed with another (ARAM, the owner's request of 1 Dec 2026: "Be sure to include ARAAM in
-    the builds and runes not just mayhem");
+    the builds and runes not just mayhem"); Summoner's Rift is Ranked Solo/Duo only (RIFT_QUEUES);
+  - Summoner's Rift's rank groups (RANK_GROUPS: Iron–Silver, Gold–Platinum, Emerald–Diamond, Master
+    and above; the owner's request of 1 Dec 2026 to tell rank-specific from global statistics): rows
+    and totals are stored per group, All ranks is their sum when the page reads, and each group's
+    view has its own roles, shares and win rates from its own effective games; ARAM and Arena are not
+    split (ALL_RANKS);
   - the roles, the kinds counted and a strict validator per kind: a stored value can only ever be a
     configuration of ids (never a player, a match id or a Riot ID), so the ingestion route refuses
     anything else;
@@ -68,8 +73,8 @@ import type { BuildIcon, IconResolver, SkillKey } from "@/domain/build-icons";
   Factual statistics only: no advice and no verdict.
 */
 
-/** The contract's revision: part of the page's cache key, so a change of rules reads the rows again (2, 30 Nov 2026: the cached read holds only the shown rows' kinds, chosen by these rules; 3, 1 Dec 2026: the read is the window's rows pooled; 4, the same day: ARAM's rows read and shown, which a read cached before left out). */
-export const GLOBAL_BUILDS_FORMAT = 4;
+/** The contract's revision: part of the page's cache key, so a change of rules reads the rows again (2, 30 Nov 2026: the cached read holds only the shown rows' kinds, chosen by these rules; 3, 1 Dec 2026: the read is the window's rows pooled; 4, the same day: ARAM's rows read and shown, which a read cached before left out; 5, the same day: Summoner's Rift is Ranked Solo/Duo only and read per rank group). */
+export const GLOBAL_BUILDS_FORMAT = 5;
 /** The window the page counts together: the current patch and the two before it (the owner's request of 1 Dec 2026), and what the retention keeps. */
 export const WINDOW_PATCHES = 3;
 
@@ -86,10 +91,19 @@ export type CollectedCategory = (typeof COLLECTED_CATEGORIES)[number];
 /** The page opens on Summoner's Rift (left out of the address). */
 export const DEFAULT_GLOBAL_CATEGORY: GlobalCategory = "rift";
 
-/** Summoner's Rift: map 11 in its CLASSIC mode, in these queues: Draft 400, Ranked Solo/Duo 420, Blind 430, Ranked Flex 440, Quickplay 490, Clash 700. Swiftplay (480, a faster economy), URF, bots, customs and tutorials are out (ARAM is its own category). */
+/**
+ * Summoner's Rift: map 11 in its CLASSIC mode, in Ranked Solo/Duo (queue 420) only, since 1 Dec 2026
+ * (the owner's request for statistics "as representative and accurate as reasonably possible across
+ * all regions and ranks"): there all ten players are on the ladders the sample is drawn from, so each
+ * game weighs the same and the rank groups are exact (docs/GLOBAL_BUILDS.md, "The counting method").
+ * Draft 400, Blind 430, Ranked Flex 440, Quickplay 490 and Clash 700 were counted until then; they
+ * weigh each game by its ranked players and cannot be split by rank honestly. Swiftplay, URF, bots,
+ * customs and tutorials stay out (ARAM is its own category).
+ */
 export const RIFT_MAP_ID = 11;
 export const RIFT_GAME_MODE = "CLASSIC";
-export const RIFT_QUEUES = [400, 420, 430, 440, 490, 700] as const;
+export const RANKED_SOLO_QUEUE = 420;
+export const RIFT_QUEUES = [RANKED_SOLO_QUEUE] as const;
 /** Arena: CHERRY on map 30, in any of its queues (1700, 1710, 1740, 1750 and later ones). */
 export const ARENA_MAP_ID = 30;
 export const ARENA_GAME_MODE = "CHERRY";
@@ -310,15 +324,17 @@ export interface WeightedCounts {
 }
 
 /**
- * One stored row (global_builds): a champion (Riot's numeric key) in one role of one category on one
- * patch (internal "16.23"). n, w, w2, ww: every seat of the champion in that role; tl: of them, the
- * seats whose timeline was read (a count); kinds: each kind's values, packed.
+ * One stored row (global_builds): a champion (Riot's numeric key) in one role of one category and
+ * one rank group on one patch (internal "16.23"). n, w, w2, ww: every seat of the champion in that
+ * role; tl: of them, the seats whose timeline was read (a count); kinds: each kind's values, packed.
  */
 export interface GlobalBuildRow extends WeightedCounts {
   patch: string;
   category: CollectedCategory;
   champion: number;
   role: GlobalRole;
+  /** A rank group on Summoner's Rift (the drawn player's), ALL_RANKS in ARAM and Arena. */
+  group: StoredRankGroup;
   tl: number;
   kinds: GlobalKinds;
 }
@@ -327,6 +343,8 @@ export interface GlobalBuildRow extends WeightedCounts {
 export interface GlobalBuildTotals {
   patch: string;
   category: CollectedCategory;
+  /** A rank group on Summoner's Rift, ALL_RANKS in ARAM and Arena. */
+  group: StoredRankGroup;
   /** Games (matches) observed in the category on the patch, every champion. */
   n: number;
   /** Their Σ weight. */
@@ -388,6 +406,69 @@ export const isFrameStratum = (s: { tier: unknown; division: unknown }): boolean
 /** The live platforms sampled: every supported one but ph2 and th2, which Riot merged into sg2. */
 export const GLOBAL_PLATFORMS: readonly string[] = RIOT_PLATFORMS.map((p) => p.id).filter((id) => id !== "ph2" && id !== "th2");
 
+/* ---------------------------------------------------------------------------------------------
+   Rank groups (Summoner's Rift only; the owner's request of 1 Dec 2026: "Ensure players can
+   distinguish between rank-specific and global statistics").
+--------------------------------------------------------------------------------------------- */
+
+/**
+ * Summoner's Rift's rank groups, lowest first: a game counts toward the group of the drawn player it
+ * was found through (their ladder tier, used in memory and kept only as this group). Two draws that
+ * reach the same game each add their weight to their own group. "All ranks" is the groups added up,
+ * when the page reads. ARAM and Arena are not split (their matchmaking does not follow ranked tiers):
+ * their rows and totals have the group ALL_RANKS only.
+ */
+export const RANK_GROUPS = ["iron-silver", "gold-platinum", "emerald-diamond", "master-plus"] as const;
+export type RankGroup = (typeof RANK_GROUPS)[number];
+/** The stored group of ARAM's and Arena's rows and totals, and the page's "All ranks" (no rank chosen). */
+export const ALL_RANKS = "all";
+export type StoredRankGroup = RankGroup | typeof ALL_RANKS;
+/** Each group's ladder tiers. */
+export const RANK_GROUP_TIERS: Readonly<Record<RankGroup, readonly LadderTier[]>> = {
+  "iron-silver": ["IRON", "BRONZE", "SILVER"],
+  "gold-platinum": ["GOLD", "PLATINUM"],
+  "emerald-diamond": ["EMERALD", "DIAMOND"],
+  "master-plus": ["MASTER", "GRANDMASTER", "CHALLENGER"],
+};
+
+export function isRankGroup(value: unknown): value is RankGroup {
+  return typeof value === "string" && (RANK_GROUPS as readonly string[]).includes(value);
+}
+
+/** The group of a ladder tier. */
+export function rankGroupOf(tier: LadderTier): RankGroup {
+  return RANK_GROUPS.find((g) => RANK_GROUP_TIERS[g].includes(tier))!;
+}
+
+/** Whether `group` is one of `category`'s stored groups: a rank group on Summoner's Rift, ALL_RANKS in ARAM and Arena. */
+export function validGroup(category: CollectedCategory, group: unknown): group is StoredRankGroup {
+  return category === "rift" ? isRankGroup(group) : group === ALL_RANKS;
+}
+
+/** The address's `rank` parameter: a rank group, or null for All ranks (absent, "all" or anything else). */
+export function rankGroupFromParam(value: string | null | undefined): RankGroup | null {
+  return isRankGroup(value) ? value : null;
+}
+
+/**
+ * Players of Master and above are drawn this many times as often as their ladder share (four), so
+ * the top group has games enough to show; each draw's weight divides by its true chance (stratumShares
+ * into drawWeight's stratumShare), so the weights stay exact (sample.test.ts).
+ */
+export const MASTER_PLUS_BOOST = 4;
+
+/** A stratum's draw boost: MASTER_PLUS_BOOST for Master, Grandmaster and Challenger, 1 below. */
+export function stratumBoost(tier: LadderTier): number {
+  return APEX_TIERS.includes(tier) ? MASTER_PLUS_BOOST : 1;
+}
+
+/** Each stratum's chance of being drawn: its players times its boost, over the platform's sum (0 for all with no players). */
+export function stratumShares(strata: ReadonlyArray<{ tier: LadderTier; players: number }>): number[] {
+  const scaled = strata.map((s) => Math.max(0, s.players) * stratumBoost(s.tier));
+  const total = scaled.reduce((a, b) => a + b, 0);
+  return scaled.map((x) => (total > 0 ? x / total : 0));
+}
+
 /** Internal patch names ("16.23"). */
 export const PATCH_FORMAT = /^\d{1,2}\.\d{1,2}$/;
 
@@ -406,8 +487,8 @@ export function validCounts(c: unknown): c is WeightedCounts {
 
 const countsOf = (e: CountedValue): WeightedCounts => ({ n: e[1], w: e[2], w2: e[3], ww: e[4] });
 /** A row's and the totals' only fields: anything else (an identifier among them) is refused. */
-const ROW_FIELDS = new Set(["patch", "category", "champion", "role", "n", "w", "w2", "ww", "tl", "kinds"]);
-const TOTALS_FIELDS = new Set(["patch", "category", "n", "w", "platforms", "tiers", "firstWindow", "lastWindow"]);
+const ROW_FIELDS = new Set(["patch", "category", "champion", "role", "group", "n", "w", "w2", "ww", "tl", "kinds"]);
+const TOTALS_FIELDS = new Set(["patch", "category", "group", "n", "w", "platforms", "tiers", "firstWindow", "lastWindow"]);
 
 /**
  * The first problem with a row, in words that never repeat a value (so a refusal cannot echo
@@ -423,6 +504,7 @@ export function rowProblem(row: unknown, maxValues = STORED_VALUES_PER_KIND): st
   if (!isCollectedCategory(r.category)) return "category";
   if (!finite(r.champion) || !Number.isInteger(r.champion) || r.champion < 1 || r.champion > 99_999) return "champion";
   if (!validRole(r.category, r.role)) return "role";
+  if (!validGroup(r.category, r.group)) return "group";
   if (!validCounts(r)) return "counts";
   const n = r.n as number;
   if (!finite(r.tl) || !Number.isInteger(r.tl) || r.tl < 0 || r.tl > n) return "timeline count";
@@ -456,16 +538,18 @@ export function rowProblem(row: unknown, maxValues = STORED_VALUES_PER_KIND): st
   return null;
 }
 
-/** A category's totals' first problem (counts, servers and tiers only: the frame's tiers, FRAME_TIERS), or null. */
+/** A category's totals' first problem (counts, servers and tiers only: the frame's tiers, FRAME_TIERS, and a rank group's own tiers), or null. */
 export function totalsProblem(t: unknown): string | null {
   if (!t || typeof t !== "object" || Array.isArray(t)) return "not totals";
   const r = t as Record<string, unknown>;
   if (Object.keys(r).some((k) => !TOTALS_FIELDS.has(k))) return "unknown field";
   if (typeof r.patch !== "string" || !PATCH_FORMAT.test(r.patch)) return "patch";
   if (!isCollectedCategory(r.category)) return "category";
+  if (!validGroup(r.category, r.group)) return "group";
   if (!finite(r.n) || !Number.isInteger(r.n) || r.n < 0 || !finite(r.w) || r.w < 0) return "counts";
   if (!Array.isArray(r.platforms) || r.platforms.some((p) => !GLOBAL_PLATFORMS.includes(p as string)) || new Set(r.platforms).size !== r.platforms.length) return "platforms";
   if (!Array.isArray(r.tiers) || r.tiers.some((x) => !isFrameTier(x)) || new Set(r.tiers).size !== r.tiers.length) return "tiers";
+  if (isRankGroup(r.group) && r.tiers.some((x) => !RANK_GROUP_TIERS[r.group as RankGroup].includes(x as LadderTier))) return "tiers";
   for (const k of ["firstWindow", "lastWindow"]) if (r[k] !== null && (typeof r[k] !== "string" || Number.isNaN(Date.parse(r[k] as string)))) return k;
   return null;
 }
@@ -476,6 +560,8 @@ export interface GlobalObservation {
   /** Riot's numeric champion key. */
   champion: number;
   role: GlobalRole;
+  /** The rank group of the drawn player the game was found through (Summoner's Rift), ALL_RANKS in ARAM and Arena. */
+  group: StoredRankGroup;
   win: boolean;
   /** One over the game's probability of being drawn (domain/high-elo/sample observationWeight). */
   weight: number;
@@ -485,7 +571,7 @@ export interface GlobalObservation {
   values: Partial<Record<GlobalKind, string | readonly string[]>>;
 }
 
-const rowKey = (r: Pick<GlobalBuildRow, "patch" | "category" | "champion" | "role">) => `${r.patch}|${r.category}|${r.champion}|${r.role}`;
+const rowKey = (r: Pick<GlobalBuildRow, "patch" | "category" | "champion" | "role" | "group">) => `${r.patch}|${r.category}|${r.champion}|${r.role}|${r.group}`;
 
 function addTo(entries: CountedValue[], value: string, weight: number, won: boolean): void {
   let e = entries.find((x) => x[0] === value);
@@ -505,11 +591,11 @@ function addTo(entries: CountedValue[], value: string, weight: number, won: bool
 export function countObservations(observations: readonly GlobalObservation[], patch: string): GlobalBuildRow[] {
   const out = new Map<string, GlobalBuildRow>();
   for (const o of observations) {
-    if (!(o.weight > 0) || !Number.isFinite(o.weight) || !isCollectedCategory(o.category) || !validRole(o.category, o.role)) continue;
+    if (!(o.weight > 0) || !Number.isFinite(o.weight) || !isCollectedCategory(o.category) || !validRole(o.category, o.role) || !validGroup(o.category, o.group)) continue;
     if (!Number.isInteger(o.champion) || o.champion < 1) continue;
-    const key = rowKey({ patch, category: o.category, champion: o.champion, role: o.role });
+    const key = rowKey({ patch, category: o.category, champion: o.champion, role: o.role, group: o.group });
     let row = out.get(key);
-    if (!row) out.set(key, (row = { patch, category: o.category, champion: o.champion, role: o.role, n: 0, w: 0, w2: 0, ww: 0, tl: 0, kinds: {} }));
+    if (!row) out.set(key, (row = { patch, category: o.category, champion: o.champion, role: o.role, group: o.group, n: 0, w: 0, w2: 0, ww: 0, tl: 0, kinds: {} }));
     row.n += 1;
     row.w += o.weight;
     row.w2 += o.weight * o.weight;
@@ -571,7 +657,8 @@ export function mergeRows(a: GlobalBuildRow, b: GlobalBuildRow, max = MAX_VALUES
 
 /**
  * The window's rows pooled (the module's header): rows of patches outside the window are left out,
- * the rest grouped by category, champion and role, their counts and tl added, and each kind's entries
+ * the rest grouped by category, champion, role and rank group (so All ranks is the groups relabelled
+ * ALL_RANKS first: poolAllRanks), their counts and tl added, and each kind's entries
  * added by value (its total entry included), then trimmed to its total and its `max` heaviest
  * values (STORED_VALUES_PER_KIND), ordered as trimKinds orders them. One row per key, its patch the
  * window's current one (so rows pooled already pass through as they are). A value one patch's row
@@ -584,7 +671,7 @@ export function poolRows(rows: readonly GlobalBuildRow[], window: GlobalPatchWin
   const out = new Map<string, { row: GlobalBuildRow; kinds: Map<GlobalKind, Map<string, CountedValue>> }>();
   for (const r of rows) {
     if (!patches.has(r.patch)) continue;
-    const key = `${r.category}|${r.champion}|${r.role}`;
+    const key = `${r.category}|${r.champion}|${r.role}|${r.group}`;
     let was = out.get(key);
     if (!was) out.set(key, (was = { row: { ...r, patch: window.current, n: 0, w: 0, w2: 0, ww: 0, tl: 0, kinds: {} }, kinds: new Map() }));
     const p = was.row;
@@ -730,8 +817,10 @@ export interface RiftRoleBuilds extends ItemBuildParts {
   small: boolean;
 }
 
-/** What the source line says: the category's sample over the window. */
+/** What the source line says: the category's sample over the window (on Summoner's Rift, of the rank group shown, or of every group added up). */
 export interface GlobalSample {
+  /** The rank group the sample is of; null for All ranks (and always in ARAM and Arena). */
+  rank: RankGroup | null;
   /** The current patch, public name ("26.22"). */
   currentPatch: string;
   /** The window's patches with games counted in the category, public names, newest first ("26.22", "26.21", "26.20"). */
@@ -749,6 +838,8 @@ export interface GlobalSample {
 export interface RiftShownView {
   status: "shown";
   category: "rift";
+  /** The rank group shown (its own roles, shares and win rates, from its own effective games); null for All ranks. */
+  rank: RankGroup | null;
   sample: GlobalSample;
   /** The roles shown (SHOW_GAMES or more in the window), the largest share first, each with its effective games and its share of the champion's games in every role. */
   roles: Array<{ role: Role; games: number; share: number }>;
@@ -785,8 +876,8 @@ export type GlobalBuildsView =
   | RiftShownView
   | ArenaShownView
   | AramShownView
-  /** Not enough games yet: `games`, the most effective games in one role (`role`; null in Arena and ARAM) over the window (`patches`: its public names, newest first). */
-  | { status: "few"; category: CollectedCategory; games: number; role: Role | null; currentPatch: string; patches: string[] }
+  /** Not enough games yet: `games`, the most effective games in one role (`role`; null in Arena and ARAM, and for a rank group with none) over the window (`patches`: its public names, newest first); `rank`, the Summoner's Rift rank group shown (null: All ranks). */
+  | { status: "few"; category: CollectedCategory; games: number; role: Role | null; currentPatch: string; patches: string[]; rank: RankGroup | null }
   /** Not collected yet: nothing counted for the champion in this category on any patch of the window (`patches`; collection off, or never seen). */
   | { status: "none"; category: CollectedCategory; currentPatch: string; patches: string[] }
   /** ARAM: Mayhem: Riot keeps its matches private. */
@@ -794,12 +885,14 @@ export type GlobalBuildsView =
   /** The read failed. */
   | { status: "unavailable"; category: CollectedCategory };
 
-/** One champion's global builds, every category. */
+/** One champion's global builds, every category (Summoner's Rift for All ranks), and Summoner's Rift's view of each rank group. */
 export interface GlobalBuildsViews {
   championName: string;
   /** Public name; null when the read failed before the patch was known. */
   currentPatch: string | null;
   views: Record<GlobalCategory, GlobalBuildsView>;
+  /** Summoner's Rift in each rank group ("shown", "few" or "unavailable"; views.rift is All ranks). */
+  riftRanks: Record<RankGroup, GlobalBuildsView>;
 }
 
 /** The patch window (internal names): the current patch and the ones before it in the window, newest first, as domain/patch recentPatches gives them (patches[0] is the current one). */
@@ -808,7 +901,12 @@ export interface GlobalPatchWindow {
   patches: readonly string[];
 }
 
-/** What the builder reads: one champion's stored rows on the window's patches (every category; per patch, or pooled already), the totals, the augment names, and the icons. */
+/**
+ * What the builder reads: one champion's stored rows on the window's patches (every category and
+ * rank group; per patch, or pooled already), the totals, the augment names, and the icons. Summoner's
+ * Rift's All ranks is its groups' rows added up, or, where the rows hold Summoner's Rift rows of the
+ * group ALL_RANKS (the page's read pools them in the database: allRanksRows), those.
+ */
 export interface GlobalBuildsInput {
   championName: string;
   window: GlobalPatchWindow;
@@ -823,7 +921,8 @@ const MAYHEM: GlobalBuildsView = { status: "blocked", category: "mayhem" };
 
 /** The views when the read failed: unavailable, and ARAM: Mayhem's line, which needs no data. */
 export function unavailableGlobalBuilds(championName: string, currentPatch: string | null = null): GlobalBuildsViews {
-  return { championName, currentPatch, views: { rift: { status: "unavailable", category: "rift" }, arena: { status: "unavailable", category: "arena" }, aram: { status: "unavailable", category: "aram" }, mayhem: MAYHEM } };
+  const rift: GlobalBuildsView = { status: "unavailable", category: "rift" };
+  return { championName, currentPatch, views: { rift, arena: { status: "unavailable", category: "arena" }, aram: { status: "unavailable", category: "aram" }, mayhem: MAYHEM }, riftRanks: Object.fromEntries(RANK_GROUPS.map((g) => [g, rift])) as Record<RankGroup, GlobalBuildsView> };
 }
 
 /**
@@ -920,13 +1019,15 @@ function decoders(icons: IconResolver, augmentName: (id: number) => { name: stri
 /** Public names of the window's patches, newest first. */
 const windowNames = (window: GlobalPatchWindow) => [...new Set([window.current, ...window.patches])].map(publicPatchName);
 
-/** The category's sample over the window: the totals of its patches added, the servers and tiers seen on any, and the patches with games counted (by the totals, which the ingestion writes with every window's rows; never by this champion's rows, which the read may give pooled under the current patch's name). */
-function sampleOf(totals: readonly GlobalBuildTotals[], category: CollectedCategory, window: GlobalPatchWindow): GlobalSample {
+/** The category's sample over the window: the totals of its patches added (on Summoner's Rift, the rank group's, or every group's for All ranks), the servers and tiers seen on any, and the patches with games counted (by the totals, which the ingestion writes with every window's rows; never by this champion's rows, which the read may give pooled under the current patch's name). */
+function sampleOf(totals: readonly GlobalBuildTotals[], category: CollectedCategory, window: GlobalPatchWindow, rank: RankGroup | null): GlobalSample {
   const inWindow = [...new Set([window.current, ...window.patches])];
-  const of = totals.filter((x) => x.category === category && inWindow.includes(x.patch));
+  const ofGroup = (g: unknown) => (category !== "rift" ? g === ALL_RANKS : rank ? g === rank : isRankGroup(g));
+  const of = totals.filter((x) => x.category === category && inWindow.includes(x.patch) && ofGroup(x.group));
   const platforms = new Set(of.flatMap((t) => t.platforms));
   const tiers = new Set(of.flatMap((t) => t.tiers));
   return {
+    rank: category === "rift" ? rank : null,
     currentPatch: publicPatchName(window.current),
     patches: inWindow.filter((p) => of.some((t) => t.patch === p && t.n > 0)).map(publicPatchName),
     windowPatches: inWindow.map(publicPatchName),
@@ -941,10 +1042,23 @@ const roleOf = (role: GlobalRole | null): Role | null => (role && isRiftPosition
 /** A stored row without its packed kinds: what the roles are chosen from. */
 export type GlobalRowCounts = Omit<GlobalBuildRow, "kinds">;
 
-/** A category's valid rows of the window, pooled (counts only where the rows carry no kinds). */
-function pooledOf<R extends GlobalRowCounts>(rows: ReadonlyArray<R>, category: CollectedCategory, window: GlobalPatchWindow): GlobalBuildRow[] {
+/** Summoner's Rift's rank-group rows relabelled ALL_RANKS, so poolRows adds the groups up (All ranks); every other row left out. */
+export function allRanksRows<R extends GlobalRowCounts>(rows: ReadonlyArray<R>): R[] {
+  return rows.filter((r) => r.category === "rift" && isRankGroup(r.group)).map((r) => ({ ...r, group: ALL_RANKS }));
+}
+
+/**
+ * A category's valid rows of the window, pooled (counts only where the rows carry no kinds): on
+ * Summoner's Rift, the rank group's (`rank`), or for All ranks (null) its rows of the group
+ * ALL_RANKS where the read pooled them already, else every group's added up; in ARAM and Arena,
+ * their rows of ALL_RANKS.
+ */
+function pooledOf<R extends GlobalRowCounts>(rows: ReadonlyArray<R>, category: CollectedCategory, window: GlobalPatchWindow, rank: RankGroup | null = null): GlobalBuildRow[] {
   const of = rows.filter((r) => r.category === category && validRole(category, r.role) && validCounts(r)).map((r) => ({ kinds: {}, ...r }) as GlobalBuildRow);
-  return poolRows(of, window);
+  if (category !== "rift") return poolRows(of.filter((r) => r.group === ALL_RANKS), window);
+  if (rank) return poolRows(of.filter((r) => r.group === rank), window);
+  const pooledAlready = of.filter((r) => r.group === ALL_RANKS);
+  return poolRows(pooledAlready.length ? pooledAlready : allRanksRows(of), window);
 }
 
 /** The rows a category shows (SHOW_GAMES effective games in the window; Arena's and ARAM's one row), or null; with the most games in one role for "few". */
@@ -960,26 +1074,34 @@ function shownOf(pooled: readonly GlobalBuildRow[], category: CollectedCategory)
 
 /**
  * The rows whose packed kinds a champion's views read, from its rows' counts alone (per patch or
- * pooled): Summoner's Rift's roles with SHOW_GAMES effective games in the window, and Arena's and
- * ARAM's one row with them; none for "few" or "none". The page reads the counts first, then only these keys'
+ * pooled): Summoner's Rift's roles with SHOW_GAMES effective games in the window, for All ranks
+ * (group ALL_RANKS: every group's rows added) and in each rank group, and Arena's and ARAM's one row
+ * with them; none for "few" or "none". The page reads the counts first, then only these keys'
  * kinds, pooled over the window in SQL (server/global-builds/store.ts), so a role it does not show
  * costs nothing.
  */
-export function shownRowKeys(rows: ReadonlyArray<GlobalRowCounts>, window: GlobalPatchWindow): Array<{ category: CollectedCategory; role: GlobalRole }> {
-  return COLLECTED_CATEGORIES.flatMap((category) => shownOf(pooledOf(rows, category, window), category).shown.map((r) => ({ category, role: r.role })));
+export function shownRowKeys(rows: ReadonlyArray<GlobalRowCounts>, window: GlobalPatchWindow): Array<{ category: CollectedCategory; role: GlobalRole; group: StoredRankGroup }> {
+  return COLLECTED_CATEGORIES.flatMap((category) =>
+    (category === "rift" ? [null, ...RANK_GROUPS] : [null]).flatMap((rank) => shownOf(pooledOf(rows, category, window, rank), category).shown.map((r) => ({ category, role: r.role, group: rank ?? ALL_RANKS }))),
+  );
 }
 
-/** One category's view of one champion from its stored rows (the module's header). */
-export function globalBuildsView(input: GlobalBuildsInput, category: GlobalCategory): GlobalBuildsView {
+/**
+ * One category's view of one champion from its stored rows (the module's header); on Summoner's Rift
+ * for a rank group (`rank`: its own roles, shares and win rates, each from its own effective games;
+ * a group with nothing counted is "few" with 0) or All ranks (null). ARAM and Arena ignore `rank`.
+ */
+export function globalBuildsView(input: GlobalBuildsInput, category: GlobalCategory, rank: RankGroup | null = null): GlobalBuildsView {
   if (category === "mayhem") return MAYHEM;
+  const group = category === "rift" ? rank : null;
   const currentPatch = publicPatchName(input.window.current);
   const patches = windowNames(input.window);
-  const pooled = pooledOf(input.rows, category, input.window);
-  if (!pooled.length) return { status: "none", category, currentPatch, patches };
+  const pooled = pooledOf(input.rows, category, input.window, group);
+  if (!pooled.length) return group ? { status: "few", category, games: 0, role: null, currentPatch, patches, rank: group } : { status: "none", category, currentPatch, patches };
   const { shown: rows, top } = shownOf(pooled, category);
-  if (!rows.length) return { status: "few", category, games: top.games, role: roleOf(top.role), currentPatch, patches };
+  if (!rows.length) return { status: "few", category, games: top.games, role: roleOf(top.role), currentPatch, patches, rank: group };
   const inWindow = new Set([input.window.current, ...input.window.patches]);
-  const sample = sampleOf(input.totals, category, input.window);
+  const sample = sampleOf(input.totals, category, input.window, group);
   // Each augment's name from the newest patch of the window that names it (an augment kept across patches keeps its latest name).
   const names = new Map<number, GlobalBuildName>();
   for (const n of input.names.filter((x) => x.kind === "augment" && inWindow.has(x.patch)).sort((a, b) => comparePatches(a.patch, b.patch))) names.set(n.id, n);
@@ -1021,16 +1143,27 @@ export function globalBuildsView(input: GlobalBuildsInput, category: GlobalCateg
     builds[role] = { role, games, observed: r.n, small: games < SMALL_SAMPLE_GAMES, ...itemParts(r) };
   }
   const roles = shown.map(({ r, games }) => ({ role: roleOf(r.role)!, games, share: everyRole > 0 ? r.w / everyRole : 0 }));
-  return { status: "shown", category, sample, roles, defaultRole: roles[0]!.role, builds };
+  return { status: "shown", category, rank: group, sample, roles, defaultRole: roles[0]!.role, builds };
 }
 
-/** Every category's view of one champion. */
+/** Every category's view of one champion, and Summoner's Rift's in each rank group. */
 export function globalBuildsViews(input: GlobalBuildsInput): GlobalBuildsViews {
   return {
     championName: input.championName,
     currentPatch: publicPatchName(input.window.current),
     views: { rift: globalBuildsView(input, "rift"), arena: globalBuildsView(input, "arena"), aram: globalBuildsView(input, "aram"), mayhem: globalBuildsView(input, "mayhem") },
+    riftRanks: Object.fromEntries(RANK_GROUPS.map((g) => [g, globalBuildsView(input, "rift", g)])) as Record<RankGroup, GlobalBuildsView>,
   };
+}
+
+/**
+ * The Summoner's Rift view a page shows for the rank asked for (the address's `rank`): the group's
+ * view where one is asked for and All ranks is shown (a group never shows where All ranks has
+ * nothing to show: its line would point back to a view without builds); All ranks otherwise.
+ */
+export function riftViewFor(views: GlobalBuildsViews, rank: RankGroup | null): GlobalBuildsView {
+  const all = views.views.rift;
+  return rank && all.status === "shown" ? views.riftRanks[rank] : all;
 }
 
 /**

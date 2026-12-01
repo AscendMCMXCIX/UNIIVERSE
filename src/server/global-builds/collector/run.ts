@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { GLOBAL_PLATFORMS, isFrameStratum, LADDER_STRATA, countObservations, trimKinds, type CollectedCategory, type GlobalBuildRow, type GlobalObservation, type LadderDivision, type LadderTier } from "@/domain/global-builds";
+import { ALL_RANKS, GLOBAL_PLATFORMS, isFrameStratum, LADDER_STRATA, RANKED_SOLO_QUEUE, countObservations, rankGroupOf, stratumShares, trimKinds, type CollectedCategory, type GlobalBuildRow, type GlobalObservation, type LadderDivision, type LadderTier, type StoredRankGroup } from "@/domain/global-builds";
 import { drawWeight, GLOBAL_WINDOW_FIRST_MS, hash32, sampleBySeed, windowFor } from "@/domain/high-elo/sample";
 import { comparePatches } from "@/domain/patch";
 import { regionFor, RIOT_REGIONS, type RiotRegion } from "@/domain/riot-platforms";
@@ -28,21 +28,25 @@ import { AppError } from "./app";
   3. Once a patch, each platform's ladder sizes stratum by stratum of the frame (every tier, Iron IV
      to Challenger: LADDER_STRATA's 31, the last page found by doubling, then halving), posted to
      the app once all 31 are read; a stored stratum outside the frame (Master II) is never used.
+     On every later run of the patch, each stored stratum's last page and the page after it are read
+     again (about 62 requests a platform, within the ladders' share), and only the strata whose
+     page count changed (a new season's ladders grow for days) are measured again and posted.
      Arena's augment names, once a patch.
   4. Per regional host a worker with its share of the key's limits and the run's time limit. Each of
      the host's platforms with a window to read ([cursor, an hour ago), a day at most; the first a
      whole day) gets the host's time in proportion to its players. A draw picks a stratum by its
-     players, a page of it uniformly and a player of that page (the team's own left out), reads their
-     ranked and normal match lists in the window, fetches two of each list's games with their
-     timelines, and observes every seat of each game a category counts (observe.ts: Summoner's Rift,
-     Arena and ARAM, each apart; ARAM's games come from the same normal list and the same match
-     fetches, and add only their timelines); a game one of the team's own accounts played in counts
-     nowhere and its timeline is not read. Each draw adds
-     one over its chance of reaching the game through its drawn player, over the window's draws
-     (drawWeight); a game reached twice adds both weights to one observation. A game can be reached
-     through each of its players in the frame, so its expected weight is their number: every seat
-     counted, the counts weigh each game by its ranked players (docs/GLOBAL_BUILDS.md, "What the
-     weights estimate").
+     players times its boost (Master and above four times: stratumShares), a page of it uniformly and
+     a player of that page (the team's own left out), reads their Ranked Solo/Duo match list (queue
+     420) and their normal one in the window, fetches two of each list's games, and observes every seat
+     of each game a category counts (observe.ts: Summoner's Rift from Ranked Solo/Duo only, Arena and
+     ARAM from the normal list, each apart), with its timeline; a normal list's Summoner's Rift game
+     counts nowhere and its timeline is not read, and neither is a game one of the team's own accounts
+     played in. Each draw adds one over its true chance of reaching the game through its drawn player,
+     over the window's draws (drawWeight); on Summoner's Rift, to the rank group of its drawn player
+     (rankGroupOf), so a game reached through players of two groups counts in each, each at its own
+     draws' weights; in ARAM and Arena a game reached twice adds both weights to one observation. A
+     Ranked Solo/Duo game's ten players are all in the frame, so each such game weighs alike; ARAM's
+     and Arena's games weigh by their ranked players (docs/GLOBAL_BUILDS.md, "The counting method").
   5. One POST per platform window: its counts (rows merged by key, untrimmed up to the route's
      bound) and its cursor's compare-and-set, so a window is counted exactly once; a window with no
      completed draw is left for the next run.
@@ -66,8 +70,15 @@ export const RUN_MINUTES = 100;
 /** Players drawn from a ladder page, and games fetched from each of a player's lists. */
 export const PLAYERS_PER_DRAW = 1;
 export const GAMES_PER_LIST = 2;
-/** The match lists read for each player: ranked (Ranked Solo/Duo and Flex) and normal (Draft, Blind, Quickplay, Arena, ARAM and the rest, each match then classified by its own record). */
-export const MATCH_LISTS: readonly MatchListType[] = ["ranked", "normal"];
+/**
+ * The match lists read for each player: ranked, of Ranked Solo/Duo alone (queue 420: Summoner's
+ * Rift's games), and normal with no queue (Arena, ARAM and the rest; each match then classified by its
+ * own record, so a normal Summoner's Rift game is fetched and counts nowhere).
+ */
+export const MATCH_LISTS: ReadonlyArray<{ type: MatchListType; queue: number | null }> = [
+  { type: "ranked", queue: RANKED_SOLO_QUEUE },
+  { type: "normal", queue: null },
+];
 const IDS_PER_LIST = 100;
 /** Time kept at the end of each platform's share, and of the run, for its POST. */
 const POST_MARGIN_MS = 2 * 60_000;
@@ -77,7 +88,7 @@ const MAX_FAILED_DRAWS = 5;
 /** What the collector asks Riot (the RiotApiClient's methods, through riot.ts's shares). */
 export interface CollectorRiot {
   ladderEntries(platform: string, tier: LadderTier, division: LadderDivision, page: number): Promise<Array<{ puuid: string }>>;
-  matchIds(platform: string, puuid: string, options: { startTime: number; endTime: number; type: MatchListType; count: number }): Promise<string[]>;
+  matchIds(platform: string, puuid: string, options: { startTime: number; endTime: number; type: MatchListType; queue: number | null; count: number }): Promise<string[]>;
   match(platform: string, matchId: string): Promise<RiotMatch>;
   timeline(platform: string, matchId: string): Promise<RiotMatchTimeline>;
   /** Requests sent per host (counts only, for the summary). */
@@ -109,7 +120,7 @@ export interface CollectorSummary {
   collection: "on" | "off";
   off?: GlobalBuildsOff[];
   patch?: string | null;
-  population?: { platforms: number; strata: number };
+  population?: { platforms: number; strata: number; checked?: number };
   names?: number;
   windows: Array<{ platform: string; outcome: string; draws: number; games: number; rift: number; arena: number; aram: number }>;
   skipped: { platforms: number };
@@ -147,27 +158,40 @@ class KeyRefused extends Error {}
 /** A Riot error in words for the public log: its status only (its message names the route, a match's id among them). */
 const riotWords = (err: unknown) => (err instanceof RiotApiError ? `Riot ${err.status || "unreachable"}` : "an error");
 
-/** A game reached in a window: its observations at weight 1, the sum of the draws' weights that reached it, and the tiers they came from. */
-interface Reached {
+/** A fetched game a category counts: its category, patch and observations at weight 1 (no identifier). */
+interface Game {
   category: CollectedCategory;
   patch: string;
+  observations: GlobalObservation[];
+}
+
+/**
+ * A game reached in a window, in one rank group: its observations at weight 1, the sum of the
+ * weights of the draws that reached it in that group, and the tiers they came from. A Summoner's
+ * Rift game reached through players of two groups is two of these, one a group; ARAM's and Arena's
+ * group is ALL_RANKS.
+ */
+export interface Reached {
+  category: CollectedCategory;
+  patch: string;
+  group: StoredRankGroup;
   observations: GlobalObservation[];
   base: number;
   tiers: Set<LadderTier>;
 }
 
-/** The weighted rows of a window's reached games (each observation at its game's weight over the draws), merged by key and trimmed to the route's bound per kind. */
-export function windowRows(reached: Iterable<Reached>, draws: number, maxValues = MAX_DELTA_VALUES): { rows: GlobalBuildRow[]; totals: Array<{ patch: string; category: CollectedCategory; n: number; w: number; tiers: LadderTier[] }> } {
+/** The weighted rows of a window's reached games (each observation at its game's weight over the draws, in its group), merged by key and trimmed to the route's bound per kind; the totals per patch, category and group. */
+export function windowRows(reached: Iterable<Reached>, draws: number, maxValues = MAX_DELTA_VALUES): { rows: GlobalBuildRow[]; totals: Array<{ patch: string; category: CollectedCategory; group: StoredRankGroup; n: number; w: number; tiers: LadderTier[] }> } {
   const byPatch = new Map<string, GlobalObservation[]>();
-  const totals = new Map<string, { patch: string; category: CollectedCategory; n: number; w: number; tiers: Set<LadderTier> }>();
+  const totals = new Map<string, { patch: string; category: CollectedCategory; group: StoredRankGroup; n: number; w: number; tiers: Set<LadderTier> }>();
   for (const g of reached) {
     const weight = g.base / draws;
     if (!(weight > 0) || !Number.isFinite(weight)) continue;
     const list = byPatch.get(g.patch) ?? [];
-    for (const o of g.observations) list.push({ ...o, weight });
+    for (const o of g.observations) list.push({ ...o, group: g.group, weight });
     byPatch.set(g.patch, list);
-    const key = `${g.patch}|${g.category}`;
-    const t = totals.get(key) ?? { patch: g.patch, category: g.category, n: 0, w: 0, tiers: new Set<LadderTier>() };
+    const key = `${g.patch}|${g.category}|${g.group}`;
+    const t = totals.get(key) ?? { patch: g.patch, category: g.category, group: g.group, n: 0, w: 0, tiers: new Set<LadderTier>() };
     t.n += 1;
     t.w += weight;
     for (const tier of g.tiers) t.tiers.add(tier);
@@ -267,17 +291,24 @@ export async function runCollector(deps: CollectorDeps): Promise<CollectorSummar
   }
   let measuredPlatforms = 0;
   let measuredStrata = 0;
+  let checkedPlatforms = 0;
   const skippedPlatforms = new Set<string>();
   const measure = async (platform: string): Promise<Stratum[] | null> => {
     const have = storedPop.get(platform) ?? [];
-    // The frame's strata in order, each as stored or undefined: complete, the stored sizes are used as they are.
+    // The frame's strata in order, each as stored or undefined. Complete: each stratum's stored last page and the
+    // page after it are read again (ladderRecheck), and only a stratum whose page count changed is measured again
+    // (a new season's ladders grow for days after the reset); the stored sizes stand where the check cannot finish.
     const stored = LADDER_STRATA.map(({ tier, division }) => have.find((h) => h.tier === tier && h.division === division));
-    if (stored.every((s) => s !== undefined)) return stored as Stratum[];
+    const complete = stored.every((s) => s !== undefined);
     const out: Stratum[] = [];
+    let fresh = 0;
     try {
       for (const [i, { tier, division }] of LADDER_STRATA.entries()) {
-        if (stop) return null;
-        out.push(stored[i] ?? { tier, division, ...(await ladderSize(riot, platform, tier, division)) });
+        if (stop) return complete ? (stored as Stratum[]) : null;
+        const was = stored[i];
+        const size = !was ? await ladderSize(riot, platform, tier, division) : complete ? await ladderRecheck(riot, platform, tier, division, was) : null;
+        if (size) fresh += 1;
+        out.push(size ? { tier, division, ...size } : was!);
       }
     } catch (err) {
       if (refusal(err)) {
@@ -285,8 +316,12 @@ export async function runCollector(deps: CollectorDeps): Promise<CollectorSummar
         summary.keyRefused = true;
         return null;
       }
-      if (outOfTime(err)) return null;
+      if (outOfTime(err)) return complete ? (stored as Stratum[]) : null;
       if (err instanceof RiotNotRegisteredError) throw err;
+      if (complete && err instanceof RiotApiError) {
+        deps.log(`global-builds: ${platform}: ladder check ${riotWords(err)}; the stored sizes kept this run`);
+        return stored as Stratum[];
+      }
       if (err instanceof RiotApiError && err.status >= 400 && err.status < 500) {
         skippedPlatforms.add(platform);
         deps.log(`global-builds: ${platform}: ladder answered ${riotWords(err)}; platform skipped this run`);
@@ -299,10 +334,14 @@ export async function runCollector(deps: CollectorDeps): Promise<CollectorSummar
       }
       throw err;
     }
+    if (complete) {
+      checkedPlatforms += 1;
+      if (!fresh) return out;
+    }
     const res = await app.post({ kind: "population", patch: current, strata: out.map((s) => ({ platform, ...s })) }).catch(() => ({ status: 0, outcome: null }));
     measuredPlatforms += 1;
-    measuredStrata += out.length - stored.filter((s) => s !== undefined).length;
-    deps.log(`global-builds: ${platform}: ladder sizes on patch ${current} measured (${out.reduce((s, x) => s + x.players, 0)} players in ${out.filter((s) => s.players > 0).length} strata): ${res.outcome ?? `answer ${res.status}`}`);
+    measuredStrata += fresh;
+    deps.log(`global-builds: ${platform}: ladder sizes on patch ${current} ${complete ? `checked, ${fresh} strata measured again` : "measured"} (${out.reduce((s, x) => s + x.players, 0)} players in ${out.filter((s) => s.players > 0).length} strata): ${res.outcome ?? `answer ${res.status}`}`);
     return out;
   };
   const population = new Map(GLOBAL_PLATFORMS.map((p) => [p, measure(p)] as const));
@@ -329,31 +368,36 @@ export async function runCollector(deps: CollectorDeps): Promise<CollectorSummar
   };
 
   const sampleWindow = async (platform: string, window: { start: number; end: number; coverage: number }, strata: Stratum[], until: number) => {
-    const totalPlayers = strata.reduce((s, x) => s + x.players, 0);
-    const reached = new Map<string, Reached | null>();
+    // Each stratum's chance of being drawn: its players times its boost (Master and above four times), passed into the weights.
+    const shares = stratumShares(strata);
+    // Each game fetched (null: counted nowhere), and the weights of the draws that reached it, by rank group.
+    const fetched = new Map<string, Game | null>();
+    const weights = new Map<string, Map<StoredRankGroup, { base: number; tiers: Set<LadderTier> }>>();
     let draws = 0;
     let failedInARow = 0;
     for (let d = 0; !stop && now() < until && failedInARow < MAX_FAILED_DRAWS; d += 1) {
-      // A stratum by its players, a page of it uniformly, a player of that page.
+      // A stratum by its share, a page of it uniformly, a player of that page.
       const u = hash32(`${seed}|${platform}|${d}|stratum`) / 2 ** 32;
-      let acc = u * totalPlayers;
-      const stratum = strata.find((s) => (acc -= s.players) < 0) ?? strata[strata.length - 1]!;
+      let acc = u;
+      const at = shares.findIndex((x) => (acc -= x) < 0);
+      const index = at === -1 ? strata.length - 1 : at;
+      const stratum = strata[index]!;
       if (!(stratum.pages > 0)) continue;
       const page = 1 + Math.floor((hash32(`${seed}|${platform}|${d}|page`) / 2 ** 32) * stratum.pages);
-      const staged: Array<{ id: string; base: number; game: Reached | null }> = [];
+      const staged: Array<{ id: string; base: number; game: Game | null }> = [];
       try {
         const entries = (await riot.ladderEntries(platform, stratum.tier, stratum.division, page)).filter((e) => !excluded(e.puuid));
         const drawn = sampleBySeed(entries, PLAYERS_PER_DRAW, `${seed}|${platform}|${d}|players`, (e) => e.puuid);
         for (const player of drawn) {
-          for (const type of MATCH_LISTS) {
+          for (const list of MATCH_LISTS) {
             if (now() >= until) throw new OutOfTime();
-            const ids = await riot.matchIds(platform, player.puuid, { startTime: Math.floor(window.start / 1000), endTime: Math.floor(window.end / 1000), type, count: IDS_PER_LIST });
-            const chosen = sampleBySeed(ids, GAMES_PER_LIST, `${seed}|${platform}|${d}|${type}`, (id) => id);
-            // One over this draw's chance of reaching each chosen game (the window's draws divide it later).
-            const base = drawWeight({ stratumShare: stratum.players / totalPlayers, pages: stratum.pages, pagePlayers: entries.length, sampled: drawn.length, draws: 1, found: ids.length, fetched: chosen.length, coverage: window.coverage });
+            const ids = await riot.matchIds(platform, player.puuid, { startTime: Math.floor(window.start / 1000), endTime: Math.floor(window.end / 1000), type: list.type, queue: list.queue, count: IDS_PER_LIST });
+            const chosen = sampleBySeed(ids, GAMES_PER_LIST, `${seed}|${platform}|${d}|${list.type}`, (id) => id);
+            // One over this draw's true chance of reaching each chosen game (the window's draws divide it later).
+            const base = drawWeight({ stratumShare: shares[index]!, pages: stratum.pages, pagePlayers: entries.length, sampled: drawn.length, draws: 1, found: ids.length, fetched: chosen.length, coverage: window.coverage });
             for (const id of chosen) {
               // A game already fetched (by an earlier draw, or this one) is not fetched again.
-              const known = reached.has(id) ? reached.get(id)! : staged.find((s) => s.id === id)?.game;
+              const known = fetched.has(id) ? fetched.get(id)! : staged.find((s) => s.id === id)?.game;
               staged.push({ id, base, game: known !== undefined ? known : await fetchGame(platform, id) });
             }
           }
@@ -372,34 +416,41 @@ export async function runCollector(deps: CollectorDeps): Promise<CollectorSummar
         }
         throw err;
       }
-      // The draw is complete: its games join the window.
+      // The draw is complete: its games join the window, its weight in its drawn player's rank group (Summoner's Rift's).
       failedInARow = 0;
       draws += 1;
       for (const s of staged) {
-        const was = reached.get(s.id);
-        if (was === undefined) reached.set(s.id, s.game ? { ...s.game, base: s.base, tiers: new Set([stratum.tier]) } : null);
-        else if (was) {
-          was.base += s.base;
-          was.tiers.add(stratum.tier);
-        }
+        if (!fetched.has(s.id)) fetched.set(s.id, s.game);
+        if (!s.game) continue;
+        const group: StoredRankGroup = s.game.category === "rift" ? rankGroupOf(stratum.tier) : ALL_RANKS;
+        const byGroup = weights.get(s.id) ?? new Map<StoredRankGroup, { base: number; tiers: Set<LadderTier> }>();
+        const w = byGroup.get(group) ?? { base: 0, tiers: new Set<LadderTier>() };
+        w.base += s.base;
+        w.tiers.add(stratum.tier);
+        byGroup.set(group, w);
+        weights.set(s.id, byGroup);
       }
     }
-    const games = [...reached.values()].filter((g): g is Reached => g !== null);
+    const games = [...fetched.values()].filter((g): g is Game => g !== null);
+    const reached: Reached[] = [...weights.entries()].flatMap(([id, byGroup]) => {
+      const game = fetched.get(id)!;
+      return [...byGroup.entries()].map(([group, w]) => ({ ...game, group, base: w.base, tiers: w.tiers }));
+    });
     const report = { platform, outcome: "nothing drawn", draws, games: games.length, rift: games.filter((g) => g.category === "rift").length, arena: games.filter((g) => g.category === "arena").length, aram: games.filter((g) => g.category === "aram").length };
     if (!draws || stop) {
       if (stop) report.outcome = "stopped";
       deps.log(`global-builds: ${platform}: ${draws} draws, ${games.length} games; not sent (${report.outcome})`);
       return report;
     }
-    const body = windowRequest({ platform, cursor: state.cursors[platform] ?? null, start: new Date(window.start).toISOString(), end: new Date(window.end).toISOString() }, games, draws);
+    const body = windowRequest({ platform, cursor: state.cursors[platform] ?? null, start: new Date(window.start).toISOString(), end: new Date(window.end).toISOString() }, reached, draws);
     const res = await app.post(body).catch(() => ({ status: 0, outcome: null }));
     report.outcome = res.outcome ?? `answer ${res.status}`;
     deps.log(`global-builds: ${platform}: ${Math.round((window.end - window.start) / 3_600_000)} h window, ${draws} draws, ${games.length} games (Summoner's Rift ${report.rift}, Arena ${report.arena}, ARAM ${report.aram}): ${report.outcome}`);
     return report;
   };
 
-  /** A game's observations at weight 1, or null for one no category counts (or Riot would not give: a private match answers 403). */
-  const fetchGame = async (platform: string, id: string): Promise<Reached | null> => {
+  /** A game's observations at weight 1, or null for one no category counts (a normal Summoner's Rift game among them) or Riot would not give (a private match answers 403). */
+  const fetchGame = async (platform: string, id: string): Promise<Game | null> => {
     let match: RiotMatch;
     try {
       match = await riot.match(platform, id);
@@ -409,7 +460,8 @@ export async function runCollector(deps: CollectorDeps): Promise<CollectorSummar
       throw err;
     }
     const counted = countedMatch(match);
-    // A game one of the team's own accounts played in counts nowhere: dropped before its timeline is asked for.
+    // A game no category counts (a normal list's Summoner's Rift game: Ranked Solo/Duo only), or one of the team's
+    // own accounts played in, counts nowhere: dropped before its timeline is asked for.
     if (!counted || !kept(counted.patch) || playedByMember(match, excluded)) return null;
     const timeline = await riot.timeline(platform, id).catch((err: unknown) => {
       if (outOfTime(err) || (err instanceof RiotApiError && err.status === 401)) throw err;
@@ -422,7 +474,7 @@ export async function runCollector(deps: CollectorDeps): Promise<CollectorSummar
       ranksOf: (patch, champion) => (patch === counted.patch ? (data.ranks?.get(champion) ?? null) : null),
       excluded,
     });
-    return seen ? { category: seen.category, patch: seen.patch, observations: seen.observations, base: 0, tiers: new Set() } : null;
+    return seen ? { category: seen.category, patch: seen.patch, observations: seen.observations } : null;
   };
 
   // Every worker and every measurement settles before the summary; an unexpected error stops every
@@ -434,7 +486,7 @@ export async function runCollector(deps: CollectorDeps): Promise<CollectorSummar
   const settled = await Promise.allSettled([...RIOT_REGIONS.map((r) => worker(r).catch(halt)), ...[...population.values()].map((p) => p.catch(halt))]);
   const unexpected = settled.find((r): r is PromiseRejectedResult => r.status === "rejected" && !(r.reason instanceof KeyRefused));
   if (unexpected) throw unexpected.reason;
-  summary.population = { platforms: measuredPlatforms, strata: measuredStrata };
+  summary.population = { platforms: measuredPlatforms, strata: measuredStrata, checked: checkedPlatforms };
   summary.skipped = { platforms: skippedPlatforms.size };
   summary.requests = riot.requestsByHost();
   summary.minutes = Math.round((now() - started) / 60_000);
@@ -446,6 +498,22 @@ export async function runCollector(deps: CollectorDeps): Promise<CollectorSummar
       .join(", ")}`,
   );
   return summary;
+}
+
+/**
+ * A stored stratum checked again (each run after its patch's first): its stored last page and the
+ * page after it read (one page for a stratum stored empty), and its size measured again (ladderSize)
+ * only when its page count changed: the last page empty, or the next one not. A one-page stratum
+ * takes the players read on its page. A change within the last page of a longer stratum (under one
+ * page of its players) is left as measured. Null: unchanged.
+ */
+export async function ladderRecheck(riot: Pick<CollectorRiot, "ladderEntries">, platform: string, tier: LadderTier, division: LadderDivision, was: { players: number; pages: number }): Promise<{ players: number; pages: number } | null> {
+  const size = async (page: number) => (await riot.ladderEntries(platform, tier, division, page)).length;
+  if (!(was.pages > 0)) return (await size(1)) > 0 ? ladderSize(riot, platform, tier, division) : null;
+  const last = await size(was.pages);
+  const next = last > 0 ? await size(was.pages + 1) : 0;
+  if (last > 0 && next === 0) return was.pages === 1 && last !== was.players ? { players: last, pages: 1 } : null;
+  return ladderSize(riot, platform, tier, division);
 }
 
 /** A stratum's ladder size: its last non-empty page found by doubling, then halving, and the players on it (every page before it is full). */
