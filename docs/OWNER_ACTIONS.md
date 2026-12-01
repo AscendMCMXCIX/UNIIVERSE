@@ -25,8 +25,8 @@
 
 **What you asked to confirm:**
 - **The 2027 ranked year:** ⟦ROLLOVER⟧
-- **Builds and runes cover every region, not just OCE:** ⟦REGIONS⟧
-- **Collection stays off** until Riot compliance, your privacy approval and the API key are all done: ⟦OFF⟧
+- **Builds and runes cover every region, not just OCE:** Yes. The collector samples all 15 public Riot servers (OCE, EUW, EUNE, NA, KR, BR, LAN, LAS, JP, TR, RU, ME, SEA, TW, VN) and every tier from Iron IV to Challenger, and each server counts in proportion to how much its ranked players actually play. Nothing limits it to OCE: OCE only gets a smaller share of the Riot request budget, to protect the team's own traffic, which makes its figures a little less precise, not less weighty (audit of 1 Dec 2026).
+- **Collection stays off** until Riot compliance, your privacy approval and the API key are all done: Yes, and tightened. Three switches must all be on before any Riot request is made for it: the code switch (false until the enabling pull request after your "go"), the repository variable, and the key. The app also refuses to hand out its state or store counts until the code switch is on, and no app job, Admin page, demo or probe can start collection. The audit found one gap: once the key exists as an ordinary repository secret, a workflow edited on any branch could make Riot requests with it. Since 1 Dec the job runs only from `main` and only inside an environment that only `main` may use, and the key goes there, after the enabling deploy (item 14). A new test also stops the code switch from going on unless your approved privacy row goes live in the same change.
 
 ## A. At a computer, once (about 30 minutes)
 
@@ -90,10 +90,19 @@ Built, tested and **switched off**. Nothing reads from Riot for it until the las
 
 10. **Confirm the counting method, option (a)** (accepted provisionally on 1 Dec 2026). Exactly how it works, from the code:
 
-⟦OPTION_A⟧
+    - **Who is drawn.** Once a day, on each of the 15 servers, the job picks ranked Solo/Duo players at random. It picks a tier and division in proportion to how many players it has, then a page of that ladder, then one player on the page (members are removed first). Unranked and Flex-only players are on no ladder, so they are never drawn.
+    - **Which games.** Up to four of that player's games from the last day: two at random from their "ranked" match list and two from their "normal" one. Each game is classified by its own record: Summoner's Rift (Draft, Ranked Solo/Duo, Blind, Ranked Flex, Quickplay, Clash), ARAM (queue 450) or Arena. Everything else is dropped, including ARAM: Mayhem (private), remakes under 5 minutes and any game a member played in.
+    - **What is counted.** What all ten players chose (up to sixteen in Arena), each seat once: rune page and shards, summoner spells, skill order, starting items, boots, completed items, and augments in Arena, plus whether the seat won.
+    - **How much a seat weighs.** Every seat of a found game carries the same weight: how many of that server's games that day the found game stands for, given the chances of drawing that player and fetching that game. The weight does not change with the number of ranked players in the game. But a game with ten ranked players can be found through any of them, so it turns up about ten times as often as a game with one. On average, a ranked game therefore counts about ten times as much as a normal game with one ranked player in it.
+      - *Example, Ranked Solo/Duo.* On a server with 1,000,000 ladder players and 500 draws that day, a Gold II player is drawn; their ranked list has 4 games that day and 2 are fetched. Each of the 10 seats gets a weight of 1,000,000 × 4/2 ÷ 500 = 4,000.
+      - *Example, ARAM with unranked friends.* Same server and day: a Silver I player with 6 games in their normal list (2 fetched) played ARAM with 4 unranked friends. All 10 seats, the friends included, get 1,000,000 × 6/2 ÷ 500 = 6,000. That game has only 2 ladder players, so it is found about a fifth as often as a ranked game.
+    - **Every server counts by its real play.** Each server's weights add up to an estimate of its own ladder players' games that day, however many draws it got, so the servers combine in proportion to how much their ranked players play. OCE gets a smaller share of the Riot request budget, to protect the team's own traffic. That makes OCE's figures a little less precise, not less weighty.
+    - **What is stored.** Only anonymous counts per patch, game mode, champion, role and choice: games, weight and wins. No name, Riot ID, PUUID or match id is stored, sent to the app or shown.
+    - **What the page shows.** The current and the two previous patches added together. A champion and role appears from 100 effective games. A choice shows its share of games, up to three per part. A win rate (Summoner's Rift and ARAM only, never Arena) appears only when that choice alone has 100 games, with its likely range.
+    - **Two caveats.** Riot does not document whether its "normal" match list includes ARAM games, or Clash games. The first run's log shows both, and the page stays "not collected yet" for anything that never arrives.
 
     *Done:* reply "option (a) confirmed", or name (b) or (c) (docs/GLOBAL_BUILDS.md, "The three counting options": (b) counts only the drawn player, about ten times fewer choices; (c) counts each game once, at about three times the Riot requests).
-11. **Approve the privacy amendment.** Read [docs/PRIVACY.md, "Prepared, not active: global builds"](https://github.com/AscendMCMXCIX/UNIIVERSE/blob/main/docs/PRIVACY.md) and its services sentence: anonymous counts from public Summoner's Rift, ARAM and Arena games of players of every rank on every region's ladders; members and their games left out; nothing identifying stored, sent or shown; kept for the last three patches. *Done:* reply "approved", or give edits. The row goes live with the enabling pull request, not before.
+11. **Approve the privacy amendment.** Read [docs/PRIVACY.md, "Prepared, not active: global builds"](https://github.com/AscendMCMXCIX/UNIIVERSE/blob/main/docs/PRIVACY.md) and its services sentence: anonymous counts of what every player chose in public Summoner's Rift, ARAM and Arena games found through players of every rank on every region's ladders; members' games left out; nothing identifying stored, sent or shown; kept for the last three patches. Reworded on 1 Dec 2026 so it matches option (a) exactly: the counts include everyone in a sampled game, unranked friends of a drawn player too. *Done:* reply "approved", or give edits. The row goes live with the enabling pull request, not before.
 13. **Riot Developer Portal: paste the description once.** At [developer.riotgames.com](https://developer.riotgames.com), signed in with the account that owns production's key → **Apps** → **UNIIVERSE**:
     1. Check that the type reads **Personal** and the status **Approved**.
     2. Replace the description with the blockquote in [docs/RIOT_COMPLIANCE.md, "Proposed description for the registration"](https://github.com/AscendMCMXCIX/UNIIVERSE/blob/main/docs/RIOT_COMPLIANCE.md) (the exact text to paste; the same section lists which clauses to drop first if the field refuses its length) → **Save**.
@@ -101,11 +110,15 @@ Built, tested and **switched off**. Nothing reads from Riot for it until the las
 
     Never create another application and never move production to another key: Riot encrypts player ids per application, so every stored id would change. *Done:* tell a session the date, that the type is Personal, and Riot's answer when it comes.
 14. **Switch on (last).** Only after items 10, 11 and 13, and Riot's answer if you asked:
-    1. [Settings → Secrets and variables → Actions](https://github.com/AscendMCMXCIX/UNIIVERSE/settings/secrets/actions) → **New repository secret**: name `RIOT_API_KEY`, value the **same** key as Vercel's production `RIOT_API_KEY`. The job checks that it is the app's own key.
-    2. Tell a session **"go"**. That approves the enabling pull request and the job's daily run. The session builds, validates, merges and deploys the code switch, the live privacy row, System Health's panel and a perf-probe step.
-    3. After that deploy, on the same page → **Variables** → **New repository variable**: `GLOBAL_BUILDS_COLLECTION` = `on`.
+    1. Tell a session **"go"**. That approves the enabling pull request and the job's daily run. The session builds, validates, merges and deploys the code switch, the live privacy row (your approved wording), System Health's panel and a perf-probe step.
+    2. After that deploy, put the key where only `main` can use it. Open [Settings → Environments](https://github.com/AscendMCMXCIX/UNIIVERSE/settings/environments) → **New environment** → name `global-builds` → **Configure environment**:
+       - **Deployment branches and tags** → **Selected branches and tags** → **Add deployment branch or tag rule** → `main`;
+       - **Environment secrets** → **Add environment secret**: name `RIOT_API_KEY`, value the **same** key as Vercel's production `RIOT_API_KEY`. The job checks that it is the app's own key.
 
-    *Unlocks:* Champions' builds and runes from games of every rank in every region over the last three patches, with ARAM. ARAM: Mayhem cannot be collected, because Riot keeps its matches private; the page already says so. The first run's log line "ARAM N" confirms that Riot's match lists include ARAM games, which Riot does not document.
+       Do not add it as an ordinary repository secret: those reach a workflow edited on any branch (the audit of 1 Dec 2026). The job runs only from `main`, inside this environment, and a test holds both.
+    3. [Settings → Secrets and variables → Actions → Variables](https://github.com/AscendMCMXCIX/UNIIVERSE/settings/variables/actions) → **New repository variable**: `GLOBAL_BUILDS_COLLECTION` = `on`.
+
+    *Unlocks:* Champions' builds and runes from games of every rank in every region over the last three patches, with ARAM. ARAM: Mayhem cannot be collected, because Riot keeps its matches private; the page already says so.
 
 ## C. One reading (two numbers)
 
