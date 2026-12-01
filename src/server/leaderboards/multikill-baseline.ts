@@ -1,5 +1,8 @@
+import { unstable_cache, revalidateTag } from "next/cache";
+import { createHash } from "node:crypto";
 import { sql, type SQL } from "drizzle-orm";
 import type { Db } from "@/server/db/types";
+import { getDbHandle } from "@/server/db/client";
 import { registerLocalCache } from "@/server/observability/cache";
 import { seasonGames } from "@/domain/leaderboard-records";
 import { buildMultikillBaseline, type BaselineRow, type MultikillBaseline } from "@/domain/multikill-score";
@@ -24,7 +27,22 @@ import type { LeaderboardData } from "./service";
   moves little with a few more, so it is cached per team and season for up to 30 minutes, the most
   PRIVACY.md lets another instance keep what an erasure removed, and recomputed after 10 minutes
   when the team's stored history has changed (the games cache's fingerprint).
+
+  Shared by every instance (1 Dec 2026): on production the statement's rows also go through Next's
+  data cache for the same 30 minutes, keyed by a digest of the exact games and members (no match id
+  or PUUID in the key) and tagged MULTIKILL_CACHE_TAG, which an erasure drops at once
+  (forgetMultikillBaseline, server/privacy/after-erasure.ts). The probe of 1 Dec 2026 showed why: the
+  statement's first run on a connection took 665 ms on average on the server over 56 runs (slowest
+  2.8 s) with every page already in Postgres's cache and none read from disk, against 39 ms when run
+  again, so the time is neither the storage nor the trip; and on a quiet site nearly every visit
+  lands on a fresh instance, whose own cache is empty. Now one computation serves every instance.
+  Only the production database is cached so: the in-memory demo and the tests compute each time.
 */
+
+/** The shared entries' tag: an erasure drops every one (forgetMultikillBaseline). */
+export const MULTIKILL_CACHE_TAG = "multikill-baseline";
+/** Bumped when the statement's rows change shape, so an entry of an earlier shape is never read. */
+const BASELINE_FORMAT = 1;
 
 const MAX_AGE_MS = 30 * 60_000;
 const REFRESH_AFTER_MS = 10 * 60_000;
@@ -56,6 +74,40 @@ type Row = [string | null, string | null, number, number, number, number, number
 export interface BaselineTiming {
   countingMs?: number;
   statementMs?: number;
+  /** Where the statement's rows came from when computed: the statement itself, or the data cache every instance shares. */
+  source?: "statement" | "shared cache";
+}
+
+/** Whether the rows go through Next's data cache: inside the Next server, on the production database only (lane-evidence.ts's rule). */
+async function sharedCacheFor(db: Db): Promise<boolean> {
+  if (!process.env.NEXT_RUNTIME) return false;
+  try {
+    const handle = await getDbHandle();
+    return handle.db === db && handle.mode === "postgres";
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The shared entry's key: the team, the season, the rows' format, and a digest of the exact games and members the statement
+ * reads (so a game added, or a member who joins or leaves, is a new entry). No match id or PUUID is in the key itself.
+ */
+export function baselineCacheKey(teamId: string, season: number, matchIds: readonly string[], memberPuuids: readonly string[]): string[] {
+  const digest = createHash("sha256").update([...matchIds].sort().join(",")).update("|").update([...new Set(memberPuuids)].sort().join(",")).digest("hex").slice(0, 32);
+  return ["multikill-baseline", String(BASELINE_FORMAT), teamId, String(season), digest];
+}
+
+/**
+ * Drops every shared comparison (an erasure: the erased person's multikills must leave the figures now). Only inside a request
+ * of the Next server; elsewhere there is no data cache to drop.
+ */
+export function forgetMultikillBaseline(): void {
+  try {
+    revalidateTag(MULTIKILL_CACHE_TAG, { expire: 0 });
+  } catch {
+    // Outside a request of the Next server: nothing cached here.
+  }
 }
 
 const msSince = (start: number) => Math.round((performance.now() - start) * 10) / 10;
@@ -76,8 +128,17 @@ export async function loadMultikillBaseline(db: Db, teamId: string, data: Pick<L
   const reading = await loadCountingReading(db);
   if (timing) timing.countingMs = msSince(counting);
   const statement = performance.now();
-  const rows = matchIds.length ? await readBaseline(db, matchIds, data.memberPuuids ?? []) : [];
-  if (timing) timing.statementMs = msSince(statement);
+  const members = data.memberPuuids ?? [];
+  let ran = false;
+  const read = () => {
+    ran = true;
+    return readBaseline(db, matchIds, members);
+  };
+  const rows = !matchIds.length ? [] : (await sharedCacheFor(db)) ? await unstable_cache(read, baselineCacheKey(teamId, season, matchIds, members), { revalidate: MAX_AGE_MS / 1000, tags: [MULTIKILL_CACHE_TAG] })() : await read();
+  if (timing) {
+    timing.statementMs = msSince(statement);
+    timing.source = ran || !matchIds.length ? "statement" : "shared cache";
+  }
   const baseline = buildMultikillBaseline(rows, reading.evidence);
   cache.set(id, { key, at: now, baseline });
   return baseline;

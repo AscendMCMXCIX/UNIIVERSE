@@ -597,11 +597,36 @@ statement out of the visit altogether: a stored result (aggregates only, as now)
 background when the team's history changes and deleted by an erasure. That needs a migration and a
 privacy review, so it is not built unless the next probe shows it is needed.
 
+**What Postgres itself says, and the shared cache (1 Dec 2026).** The probe of 1 Dec (Production
+check 46546047093, on d85539a) read the statement's own figures from `pg_stat_statements`: **56 runs,
+665 ms on average on the server, the slowest 2.8 s, 0 pages read from disk and 130,570 from
+Postgres's cache**, while the same statement explained straight after the cold run took 39 ms with
+1,227 pages from the cache. The app measured that cold run at 853 ms (the counting rule 37 ms).
+- **So it was never the disk.** Even the runs under the earlier index plan read nothing from disk,
+  and reading in sequence (30 Nov) left the cold time where it was. The ~0.6 s is the server's own
+  work on a connection's first run of this statement. Its exact cause is not read from here (JIT, a
+  new backend's caches and the pooler are candidates), but it does not matter for the fix.
+- **The fix: computed once for every instance.** On a quiet site nearly every visit lands on a fresh
+  function instance, whose own cache (30 minutes) is empty, so nearly every first Leaderboards load
+  paid that cold run. The statement's rows now also go through Next's data cache, shared by every
+  instance, for the same 30 minutes (the bound PRIVACY.md sets for what an erasure removed), keyed by
+  a digest of the exact games and members (no match id or PUUID in the key), tagged and dropped at
+  once by an erasure (`clearCachesAfterErasure`). A fresh instance then reads a few KB from the data
+  cache instead of running the statement; the statement runs at most once per 30 minutes, or when
+  the team's games or members change. No migration, no new service: the data cache already holds
+  Matchup Intel's lane games, its queue and Champion Intel's builds.
+- **How to read it:** the probe's `leaderboards.multikill-baseline` note says "comparison from the
+  shared cache" when a fresh instance found the entry, and "statement" when it ran it;
+  `leaderboards.multikill-statement` and `leaderboards.multikill-statistics` still measure the
+  statement itself. `tests/db/multikill-baseline-shared.test.ts` holds that a fresh instance reads the
+  shared entry, the same comparison, without the statement, and that an erasure drops it.
+
 - **Rejected:** an index on an expression of the players (Postgres recomputed it from the heap and
   TOAST: no faster); a generated column with a compact summary in `match_details` (rewrites the
   table under an exclusive lock and grows every other reader's heap); a longer or shared cache on
   its own (every recompute would still read every record from TOAST, and the first view after a
-  miss, an erasure or a member change would still wait 3 s); pre-warming from the background tick
+  miss, an erasure or a member change would still wait 3 s; built on 1 Dec 2026 once the statement
+  read `match_multikills` instead, above); pre-warming from the background tick
   (the tick runs in another instance, whose cache the page does not share).
 - **Cache:** kept per instance, keyed by team, season and the stored history's fingerprint, now
   30 minutes at most (PRIVACY.md's promise for other instances' caches; it was 6 hours) and

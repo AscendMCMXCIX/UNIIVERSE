@@ -775,3 +775,14 @@ Read-only `data-audit` and `db-usage` runs on 2 Nov 2026 (after the deploy of 8b
 ## 27 Nov 2026 (Release 19): the Production check's audits
 
 The Production check now calls two protected check jobs before it opens the pages (docs/LIVE_VALIDATION.md, "What it checks"): `leaderboard-audit` (one statement of under 1 KB, one Leaderboards data load, which its games cache answers while the stored history is unchanged and otherwise reads about 0.3 MB, then about 20 views at shifted times in memory: about 1 to 2 CPU-seconds) and the builds lane's `builds-audit` (retired 30 Nov 2026 with the team's build totals: the Production check no longer calls it). On a deploy day of up to 6 deploys and the daily run, that is at most about 15 to 25 CPU-seconds and 3 MB a day at worst, against about 480 CPU-seconds and 120 MB. A run's other new facts read pages it already loads, plus four GET requests on the desktop (a teammate's Riot Accounts, My Profile twice, and the jobs endpoint refused at once). Watch the first deploy day's reading in `db-usage` and the Vercel Usage readings (docs/OWNER_ACTIONS.md, item 6).
+
+## 1 Dec 2026: the multikill comparison in the data cache
+
+Leaderboards' multikill comparison (a few KB of aggregate counts) now goes through Next's data cache,
+shared by every instance, for 30 minutes (docs/PERFORMANCE.md, "What Postgres itself says, and the
+shared cache"). Database: the statement (about 1,200 pages from Postgres's cache, a few KB out) runs at
+most once per 30 minutes, or when the team's games or members change, instead of once per fresh
+instance. Vercel: one small data-cache read per fresh instance's Leaderboards load, and one write per
+30 minutes; Active CPU falls, since a cold function no longer waits ~0.85 s on the statement. Nothing
+new to watch: the data cache already holds Matchup Intel's lane games and queue and Champion Intel's
+builds.

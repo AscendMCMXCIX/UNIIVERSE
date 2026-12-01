@@ -179,7 +179,7 @@ describe("team leaderboards data", () => {
     const comparison = steps.find((s) => s.name === "leaderboards.multikill-baseline")!;
     expect(comparison.error).toBeUndefined();
     // Its cold time in two parts, the counting rule's reading and the statement (30 Nov 2026), both computed, so both figures.
-    expect(comparison.note).toMatch(/^\d+ comparison games · \d+ roles · \d+ role and champion groups · counting (nested|separate|assumed nested) · cold: counting rule [\d.]+ ms, statement [\d.]+ ms$/);
+    expect(comparison.note).toMatch(/^\d+ comparison games · \d+ roles · \d+ role and champion groups · counting (nested|separate|assumed nested) · cold: counting rule [\d.]+ ms, (statement|comparison from the shared cache) [\d.]+ ms$/);
     // Its statement explained (27 Nov 2026): pages and the one table it reads, the players' counters, never the records.
     const statement = steps.find((s) => s.name === "leaderboards.multikill-statement")!;
     expect(statement.error).toBeUndefined();

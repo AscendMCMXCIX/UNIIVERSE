@@ -328,7 +328,7 @@ export async function runPerfProbe(
         warm: true,
         note: (r) => {
           const b = r as MultikillBaseline;
-          return `${b.all.games} comparison games · ${Object.keys(b.roles).length} roles · ${Object.keys(b.champions).length} role and champion groups · counting ${b.reading.shown ? b.reading.rule : "assumed nested"} · cold: counting rule ${parts.countingMs ?? "cached"} ms, statement ${parts.statementMs ?? "cached"} ms`;
+          return `${b.all.games} comparison games · ${Object.keys(b.roles).length} roles · ${Object.keys(b.champions).length} role and champion groups · counting ${b.reading.shown ? b.reading.rule : "assumed nested"} · cold: counting rule ${parts.countingMs ?? "cached"} ms, ${parts.source === "shared cache" ? "comparison from the shared cache" : "statement"} ${parts.statementMs ?? "cached"} ms`;
         },
       });
       push(comparison);
