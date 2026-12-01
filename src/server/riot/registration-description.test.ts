@@ -1,8 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { FRESH_PATCHES, SHOWN_PATCHES } from "@/domain/matchup/notes";
-import { FRAME_FLOOR, LADDER_STRATA, OPTIONS_PER_PART, RIFT_QUEUES, WIN_RATE_GAMES } from "@/domain/global-builds";
+import { FRAME_FLOOR, LADDER_STRATA, OPTIONS_PER_PART, RIFT_QUEUES, WINDOW_PATCHES, WIN_RATE_GAMES } from "@/domain/global-builds";
 import { LADDER_SHARE, LADDER_SHARE_OC1, REGION_SHARE } from "@/server/global-builds/collector/run";
 
 /*
@@ -11,16 +10,16 @@ import { LADDER_SHARE, LADDER_SHARE_OC1, REGION_SHARE } from "@/server/global-bu
   (docs/RIOT_COMPLIANCE.md, items 4 and 9). The owner pastes the description from
   RIOT_COMPLIANCE.md. The registered one ("Description for the registration") still names Matchup
   Intel, retired on 23 Nov 2026; the proposed one (the owner's D1 of 26 Nov 2026, rewritten for the
-  owner's request of 30 Nov 2026) names Champion Intel (Champion Lookup until 24 Nov 2026) in its
-  place, with its ranges, Compare's early-lane band and its builds and runes from the global builds'
-  collector (switched off until it is reviewed, docs/GLOBAL_BUILDS.md); the team's own build totals
-  and the Master+ collection are no longer in it. The proposed text is the one of 30 Nov 2026,
-  rewritten that day for the high-elo frame (the owner's request: "Global Champion Intel should
-  represent high-elo games across all supported regions": players ranked Diamond and above, the
-  ladders from Diamond IV to Challenger), quoted word for word: docs/GLOBAL_BUILDS.md ("For the
-  owner") repeats its builds sentences, docs/CHAMPION_INTEL.md ("For the owner") the whole Champion
-  Intel part and docs/MATCHUP_INTEL.md the band's, so the copies never drift apart and all keep
-  saying what Riot needs to know.
+  owner's requests of 30 Nov and 1 Dec 2026) names Champion Intel (Champion Lookup until 24 Nov 2026)
+  in its place, with its ranges and its builds and runes from the global builds' collector (switched
+  off until it is reviewed, docs/GLOBAL_BUILDS.md); the team's own build totals, the Master+
+  collection and Compare's early-lane band (which the owner does not want, 1 Dec 2026) are no longer
+  in it. The proposed text is the one of 1 Dec 2026 (the owner's request: "average out across the
+  last 3 patches with all Riot players and ranks": players of every rank, the ladders of every tier
+  from Iron IV to Challenger, the current and two previous patches counted together), quoted word for
+  word: docs/GLOBAL_BUILDS.md ("For the owner") repeats its builds sentences and docs/CHAMPION_INTEL.md
+  ("For the owner") the whole Champion Intel part, so the copies never drift apart and all keep saying
+  what Riot needs to know.
 */
 
 const ROOT = path.resolve(__dirname, "../../..");
@@ -77,17 +76,16 @@ describe("the registration's description", () => {
     for (const words of ["static reference", "one or two champions chosen by hand", "base cooldowns per rank from Data Dragon", "description", "cost", "base statistics from Data Dragon", "with Riot's sentence for each", "ability haste", "no Riot API request", "no timers or tracking"]) {
       expect(proposedChampionIntel, words).toContain(words);
     }
-    // Its builds and runes (the owner's request of 30 Nov 2026; the text the owner was given that
-    // day): where they come from, the endpoints, where the job runs, its share of the limits, what
-    // is kept and shown; and nothing of the team's own build totals or the Master+ collection they
-    // replace.
+    // Its builds and runes (the owner's requests of 30 Nov and 1 Dec 2026; the text of 1 Dec): where
+    // they come from, the endpoints, where the job runs, its share of the limits, what is kept and
+    // shown; and nothing of the team's own build totals or the Master+ collection they replace.
     for (const words of [
       "anonymous sample of public matches",
       "once a day a scheduled job on GitHub Actions",
-      // The high-elo frame (changed 30 Nov 2026: "of every tier and division"), as the code has it: FRAME_FLOOR and LADDER_STRATA below.
-      "builds and runes commonly chosen on each champion in high-elo play",
-      "players ranked Diamond and above",
-      "Ranked Solo/Duo ladders from Diamond IV to Challenger on each server (LEAGUE-EXP-V4)",
+      // Every rank (changed 1 Dec 2026; from 30 Nov the high-elo frame, Diamond IV to Challenger), as the code has it: FRAME_FLOOR and LADDER_STRATA below.
+      "the builds and runes players commonly choose on each champion",
+      "players of every rank",
+      "Ranked Solo/Duo ladders of every tier and division, from Iron IV to Challenger, on each server (LEAGUE-EXP-V4)",
       "the match ids of a few randomly chosen players on those pages for one day (MATCH-V5)",
       "some of those matches and timelines",
       "at most 60% of the key's rate limits",
@@ -98,7 +96,9 @@ describe("the registration's description", () => {
       "weighted by ladder size",
       "No player identifier, name, Riot ID or match id is stored or sent to the app",
       "nothing is shown about any player",
-      "counts older than the previous patch are deleted",
+      // The window of three patches (1 Dec 2026), as the code keeps and shows it: WINDOW_PATCHES below.
+      "counts older than the two patches before the current one are deleted",
+      "of the current and two previous patches counted together",
       "up to three per part, with pick rates and numbers of games",
       "labelled as a sample and not every game",
       "gives no advice",
@@ -109,15 +109,33 @@ describe("the registration's description", () => {
     ]) {
       expect(globalBuilds, words).toContain(words);
     }
-    for (const gone of ["the team's stored completed games, one queue", "not a global sample", "anonymous high-elo games", "Challenger, Grandmaster and Master", "only from 30 games", "of every tier and division"]) expect(proposed, gone).not.toContain(gone);
+    for (const gone of [
+      "the team's stored completed games, one queue",
+      "not a global sample",
+      "anonymous high-elo games",
+      "Challenger, Grandmaster and Master",
+      "only from 30 games",
+      // The high-elo frame and one patch (30 Nov 2026), and Compare's early-lane band (removed at the owner's request of 1 Dec 2026).
+      "players ranked Diamond and above",
+      "from Diamond IV to Challenger",
+      "in high-elo play",
+      "counts older than the previous patch",
+      "In Compare, for a lane chosen by hand",
+      "early-lane",
+      "reviewed notes",
+    ])
+      expect(proposed, gone).not.toContain(gone);
   });
 
   // Added 30 Nov 2026: the figures the builds' sentences give are the code's.
-  it("gives the collector's shares of the limits, the queues, the frame and the page's thresholds as the code has them", () => {
-    // The frame the text names, "from Diamond IV to Challenger" (added 30 Nov 2026, the high-elo frame): the code's floor and strata.
-    expect(FRAME_FLOOR).toBe("DIAMOND");
-    expect([LADDER_STRATA[0], LADDER_STRATA.at(-1)]).toEqual([{ tier: "DIAMOND", division: "IV" }, { tier: "CHALLENGER", division: "I" }]);
-    expect(globalBuilds).toContain("from Diamond IV to Challenger");
+  it("gives the collector's shares of the limits, the queues, the frame, the window and the page's thresholds as the code has them", () => {
+    // The frame the text names, "from Iron IV to Challenger" (1 Dec 2026; Diamond IV to Challenger from 30 Nov): the code's floor and strata.
+    expect(FRAME_FLOOR).toBe("IRON");
+    expect(LADDER_STRATA).toHaveLength(31);
+    expect([LADDER_STRATA[0], LADDER_STRATA.at(-1)]).toEqual([{ tier: "IRON", division: "IV" }, { tier: "CHALLENGER", division: "I" }]);
+    expect(globalBuilds).toContain("from Iron IV to Challenger");
+    // "the current and two previous patches": the window the page pools and the retention keeps.
+    expect(WINDOW_PATCHES).toBe(3);
     expect(REGION_SHARE).toEqual({ americas: 0.6, europe: 0.6, asia: 0.5, sea: 0.25 });
     expect([LADDER_SHARE, LADDER_SHARE_OC1]).toEqual([0.5, 0.25]);
     // Draft 400, Ranked Solo/Duo 420, Blind 430, Ranked Flex 440, Quickplay 490, Clash 700.
@@ -125,19 +143,5 @@ describe("the registration's description", () => {
     expect([OPTIONS_PER_PART, WIN_RATE_GAMES]).toEqual([3, 100]);
     expect(globalBuilds).toContain("up to three per part");
     expect(globalBuilds).toContain("from 100 games");
-  });
-
-  // 27 Nov 2026: the text said notes are reviewed "each patch"; the code shows one up to three patches after its review, labelled.
-  it("says how long a reviewed note shows, as the code decides it (domain/matchup/notes noteFreshness), in every copy", () => {
-    expect([FRESH_PATCHES, SHOWN_PATCHES]).toEqual([1, 3]);
-    const clause = "short notes the team's administrators write and review, labelled as reviewed notes with the patch each was reviewed on, marked as not re-checked from the second patch after that review and hidden from the fourth, or at once when Riot's data for either champion changes.";
-    expect(proposedChampionIntel).toContain(clause);
-    expect(championIntel).toContain(clause);
-    expect(proposed).not.toMatch(/review each patch/);
-    // docs/MATCHUP_INTEL.md quotes the band's sentences, wrapped.
-    const matchupDoc = read("docs/MATCHUP_INTEL.md");
-    const quoted = matchupDoc.slice(matchupDoc.indexOf("> In Compare, for a lane chosen by hand")).split("\n").filter((l, i, all) => all.slice(0, i + 1).every((x) => x.startsWith(">"))).map((l) => l.slice(2)).join(" ");
-    expect(quoted).toContain(clause);
-    expect(proposedChampionIntel).toContain(quoted);
   });
 });
