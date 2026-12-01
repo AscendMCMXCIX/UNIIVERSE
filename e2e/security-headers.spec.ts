@@ -4,7 +4,7 @@ import { png } from "./png";
 /*
   Every response carries the site-wide security headers (next.config.ts): pages can be framed
   only by UNIIVERSE itself, content types are not sniffed, and the browser's camera, microphone
-  and location stay off. The page policy is not sent on API routes, so the routes serving stored
+  and location stay off. The page policy (enforced, below) is not sent on API routes, so the routes serving stored
   images keep their own stricter one (Next would otherwise keep the site-wide header over theirs).
 */
 
@@ -26,23 +26,24 @@ test("pages and API routes send the security headers", async ({ request }) => {
       expect(h["content-security-policy"], path).toContain("object-src 'none'");
       // Data jobs' "web" check reads frame-ancestors before form-action (.github/workflows/data-jobs.yml).
       expect(h["content-security-policy"], path).toMatch(/frame-ancestors 'self'.*form-action 'self'/);
-      // The enforced policy stays as it was in stage 1: no script or source rules.
-      expect(h["content-security-policy"], path).not.toContain("script-src");
-      expect(h["content-security-policy"], path).not.toContain("default-src");
+      // Since stage 2 the full policy is enforced, and no report-only copy is sent beside it.
+      expect(h["content-security-policy-report-only"], path).toBeUndefined();
     }
   }
 });
 
 /*
-  Stage 1 of docs/OWNER_ACTIONS.md item 21: the full page policy, sent report-only (next.config.ts).
-  Every browser test fails on a violation of it (e2e/test.ts), so these directives are the ones the
-  suite proves before stage 2 enforces them.
+  Stage 2 of docs/OWNER_ACTIONS.md item 21: the full page policy is enforced (next.config.ts), after
+  stage 1 sent it report-only with no violation in CI or on production. Every browser test fails on a
+  violation of it (e2e/test.ts), so these directives are the ones the whole suite proves.
 */
-test("pages send the full policy report-only, with only UNIIVERSE and Riot's image hosts as sources", async ({ request }) => {
+test("pages enforce the full policy, with only UNIIVERSE and Riot's image hosts as sources", async ({ request }) => {
   for (const path of ["/", "/login", "/team", "/offline.html", "/sw.js"]) {
     const res = await request.get(path, { maxRedirects: 0 });
-    const policy = res.headers()["content-security-policy-report-only"] ?? "";
+    const h = res.headers();
+    const policy = h["content-security-policy"] ?? "";
     expect(policy, path).toBeTruthy();
+    expect(h["content-security-policy-report-only"], path).toBeUndefined();
     const directives = Object.fromEntries(policy.split(";").map((d) => d.trim().split(/\s+/)).map(([name, ...values]) => [name, values.join(" ")]));
     expect(directives, path).toEqual({
       "default-src": "'self'",
@@ -59,10 +60,10 @@ test("pages send the full policy report-only, with only UNIIVERSE and Riot's ima
       "base-uri": "'self'",
       "form-action": "'self'",
       "object-src": "'none'",
+      "upgrade-insecure-requests": "",
     });
-    // No report-uri or report-to: nothing collects reports; browsers ignore upgrade-insecure-requests
-    // in a report-only policy (Chrome logs an error for it), so it waits for stage 2.
-    expect(policy, path).not.toMatch(/report-uri|report-to|upgrade-insecure-requests/);
+    // No report-uri or report-to: nothing collects reports. No eval: nothing the app runs needs it.
+    expect(policy, path).not.toMatch(/report-uri|report-to|unsafe-eval/);
   }
 });
 

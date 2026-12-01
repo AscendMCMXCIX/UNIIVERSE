@@ -181,8 +181,8 @@
     sheet (Escape closes either again; no filter is touched).
   - every page at every width: it loads signed in, no sideways scroll, no page error, no app console
     error, no failed request to the app, no broken image from the app, and a screenshot to review.
-    What the report-only page policy would refuse (next.config.ts; Chrome's console says so) is a
-    warning, not a failure, until stage 2 of docs/OWNER_ACTIONS.md item 21 enforces it.
+    Anything the page policy refuses (next.config.ts, enforced since stage 2 of docs/OWNER_ACTIONS.md
+    item 21; Chrome's console says so as an error) counts as an app console error.
 */
 import { chromium } from "@playwright/test";
 import { AxeBuilder } from "@axe-core/playwright";
@@ -469,15 +469,13 @@ async function checkContext(options) {
 }
 
 function instrument(page) {
-  const log = { console: [], pageErrors: [], failed: [], reportOnly: [] };
+  const log = { console: [], pageErrors: [], failed: [] };
   page.on("console", (m) => {
     const text = m.text();
-    // What the report-only page policy would refuse (next.config.ts, stage 1 of docs/OWNER_ACTIONS.md
-    // item 21): a finding to fix before stage 2 enforces it, not a page error. The browser tests
-    // fail on it (e2e/test.ts); production can still meet a source the demo never loads. Chrome 158
-    // logs it as information ("… The policy is report-only, …"), older versions as an error
-    // ("[Report Only] Refused to …"); either is counted here, and never as an app console error.
-    if (/^\[Report Only\]|The policy is report-only/.test(text)) return void log.reportOnly.push(text.slice(0, 240));
+    // A load the enforced page policy refuses (next.config.ts, stage 2 of docs/OWNER_ACTIONS.md item
+    // 21) is logged as an error ("Refused to load … because it violates the following Content
+    // Security Policy directive …") and counts below as an app console error: production can meet a
+    // source the demo, which the browser tests check (e2e/test.ts), never loads.
     if (m.type() !== "error") return;
     if (/ERR_TUNNEL_CONNECTION_FAILED|ERR_PROXY_CONNECTION_FAILED|ERR_CERT_/.test(text)) report.blockedByEnvironment++;
     else log.console.push(text.slice(0, 240));
@@ -501,7 +499,7 @@ const shot = (page, file, fullPage = false) => page.screenshot({ path: `${out}/$
 
 /** Opens a page and checks what every page must meet; returns false when it did not load. `shownPath`: the path written in its place (an address naming the builds audit's champions). */
 async function visit(page, log, kind, name, path, { fullPage = true, publicPage = false, shownPath } = {}) {
-  const from = { c: log.console.length, e: log.pageErrors.length, f: log.failed.length, r: log.reportOnly.length };
+  const from = { c: log.console.length, e: log.pageErrors.length, f: log.failed.length };
   const res = await page.goto(`${base}${path}`, { waitUntil: "domcontentloaded", timeout: 45_000 });
   await settle(page);
   // A notFound() or an error after the page began streaming still answers 200: wait for the page's
@@ -515,16 +513,15 @@ async function visit(page, log, kind, name, path, { fullPage = true, publicPage 
     brokenImages: [...document.images].filter((i) => i.complete && i.naturalWidth === 0 && i.currentSrc.startsWith(location.origin)).map((i) => i.currentSrc.slice(location.origin.length, location.origin.length + 80)),
   }));
   await shot(page, `${kind}-${name}`, fullPage);
-  const consoleErrors = log.console.slice(from.c), pageErrors = log.pageErrors.slice(from.e), failed = log.failed.slice(from.f), reportOnly = log.reportOnly.slice(from.r);
+  const consoleErrors = log.console.slice(from.c), pageErrors = log.pageErrors.slice(from.e), failed = log.failed.slice(from.f);
   const status = res?.status() ?? 0;
   const said = shownPath ?? path;
-  report.pages.push({ kind, name, path: said, status, ...facts, ...(shownPath ? { at: shownPath } : {}), consoleErrors, pageErrors, failed, reportOnly });
+  report.pages.push({ kind, name, path: said, status, ...facts, ...(shownPath ? { at: shownPath } : {}), consoleErrors, pageErrors, failed });
   const loaded = status > 0 && status < 400 && (publicPage || (!facts.at.startsWith("/login") && !facts.at.startsWith("/no-access") && !facts.screen));
   pass(kind, `${name}: loads${publicPage ? "" : " signed in"} (${said})`, loaded, { status, at: shownPath ?? facts.at, ...(facts.screen ? { screen: facts.screen } : {}) });
   if (!loaded) return false;
   pass(kind, `${name}: no sideways scroll`, facts.scrollX <= 1, facts.scrollX);
   pass(kind, `${name}: no page error or app console error`, pageErrors.length + consoleErrors.length === 0, [...pageErrors, ...consoleErrors].slice(0, 3));
-  if (reportOnly.length) warn(kind, `${name}: the report-only page policy would refuse ${reportOnly.length} load${reportOnly.length === 1 ? "" : "s"} (fix before item 21's stage 2 enforces it)`, reportOnly.slice(0, 3));
   pass(kind, `${name}: no failed request to the app`, failed.length === 0, failed.slice(0, 3));
   pass(kind, `${name}: no broken image from the app`, facts.brokenImages.length === 0, facts.brokenImages.slice(0, 3));
   return true;
