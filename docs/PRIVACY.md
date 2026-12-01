@@ -249,5 +249,6 @@ a player linked on purpose, and its Champions sentence) to describe the global s
 concern identifiers, and none is kept.
 
 The Master+ design's prepared row (docs/HIGH_ELO_EVIDENCE.md, D2 of 26 Nov 2026) is superseded by this one: its
-collection was retired before it ever ran, and its tables (`high_elo_*`, migration 0072) stay empty in production.
+collection was retired before it ever ran, and its tables (`high_elo_*`, migration 0072), never written in production,
+were dropped by migration 0074 on 1 Dec 2026.
 

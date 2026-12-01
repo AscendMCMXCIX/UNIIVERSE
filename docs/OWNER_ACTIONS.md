@@ -19,7 +19,7 @@
 | Counting method: option (a), provisionally | Kept as built. The exact workings are in item 10, for your confirmation before switching on. |
 | CommunityDragon accepted for augment names and the seven stat shards' names | ⟦SHARDS⟧ |
 | Supabase's Data API stays disabled | Recorded. The app never uses it. Item 19 shows how to confirm the switch is off. |
-| Dormant empty tables: remove them, if a verified backup exists and nothing depends on them | ⟦DROP⟧ `account_match_prep` is not empty (3,015 rows), so it was left alone: item 22 asks about it separately. |
+| Dormant empty tables: remove them, if a verified backup exists and nothing depends on them | Migration 0074 drops the three empty `high_elo_*` tables of the retired Master+ design. The verified 30 Nov backup holds them, each with 0 rows, and nothing depends on them; two independent reviews passed it. It can never take the site down: a table that holds a row, or that anything depends on, is kept and reported, never dropped. `account_match_prep` is not empty (3,015 rows), so it was left alone: item 22 asks about it separately. |
 | Old branches: clean up safely merged ones only | Checked: 362 of the 396 branches are safely merged (93 inside `main`, 269 whose pull request merged at exactly their current commit). The other 33 have no pull request, or one closed unmerged, and stay. A session cannot delete branches, so item 8 is one command for you. |
 | The November backup: let it expire, if a newer verified backup exists | It does: the weekly backup of 30 Nov 2026 was restored into a throw-away server and every table's rows were counted (uniiverse-backups run 46417552919; kept until 28 Dec). Weekly backups continue every Monday. The 23 Nov backup expires about 21 Dec with nothing to do. |
 
@@ -138,7 +138,7 @@ Built, tested and **switched off**. Nothing reads from Riot for it until the las
 
    *Reply:* "20 checked" (and which case).
 21. **Three accepted security trade-offs** (STATUS.md, "Needs the owner" 6): scrypt's cost at 2^14, no nonce-based Content-Security-Policy, and the database's TLS without certificate verification. **Recommended: accept all three**; each is revisited when its code is next touched. Optionally untick **Wikis** in [Settings → General → Features](https://github.com/AscendMCMXCIX/UNIIVERSE/settings) (unused). *Reply:* "21 accepted".
-22. **`account_match_prep` (new; not covered by "empty tables").** It holds 3,015 rows of per-game preparation figures for members' games, from a retired design. No page or job reads or writes it, and a member's erasure removes their rows. **Recommended: drop it** (data minimisation), in a later batch after the weekly backup of 7 Dec holds it. *Reply:* "22 approved after the 7 Dec backup" or "22 keep".
+22. **`account_match_prep` (new; not covered by "empty tables").** It holds 3,015 rows: the retired Matchup Intel's per-game figures from members' games (rune page, spells, starting items, skill order). Nothing has read or written it since 23 Nov, and a member's erasure removes their rows. **Recommended: drop it** (data minimisation), in a later batch after the weekly backup of 7 Dec holds it. *Reply:* "22 approved after the 7 Dec backup" or "22 keep".
 23. **Edit histories (manual; GitHub offers no API for this).** On [issue #251](https://github.com/AscendMCMXCIX/UNIIVERSE/issues/251) (its description and first comment) and [PR #254](https://github.com/AscendMCMXCIX/UNIIVERSE/pull/254) (its description): click **edited** → each older revision → **Delete revision from history**. They hold match ids from before the 16 Nov clean-up. *Done:* tell a session.
 24. **Three one-screen layout choices (veto only):** Profile Overview's 2×2 from 1280px wide (what makes it fit at 1366×768), Champion Stats' preview order leading to the band, and Previews' scaled device mock-up. **Recommended: accept all three.** *Reply:* "24 accept", or name the one to revert.
 26. **The live privacy rows of 27 and 30 Nov.** Open production's `/privacy` once and read the rows dated 27 and 30 Nov. **Recommended: "fine"** unless something reads wrong to you. *Reply:* "26 fine", or give edits.
@@ -155,7 +155,7 @@ Built, tested and **switched off**. Nothing reads from Riot for it until the las
 - **1, the 23 Nov backup:** let it expire (your decision of 1 Dec). A newer verified backup exists: 30 Nov, restored and every table counted.
 - **9, the frame:** every rank, on all 15 servers (your request of 1 Dec).
 - **12, CommunityDragon:** accepted for augment names and the seven stat shards' names (your decision of 1 Dec). ⟦SHARDS_SHORT⟧
-- **22, the empty tables:** ⟦DROP_SHORT⟧
+- **The three empty tables** (your decision of 1 Dec): dropped by migration 0074 with this batch. `account_match_prep` is item 22.
 - **25, Matchup Intel's reviewed notes:** removed on 1 Dec at your request; the stored notes stay, read by no page.
 - **The multikill board's columns and the profile section's name** (your decisions of 1 Dec): built (above).
 - **Dependabot's `cross-spawn` alert (13, critical, development only):** fixed by engineering on 1 Dec (7.1.2 through an override; Dependabot's own update had failed).

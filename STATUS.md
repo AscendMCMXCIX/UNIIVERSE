@@ -225,7 +225,7 @@ None of these is worth a design change.
 - **Data jobs 46435371861 (`auth-audit db-usage`) on 6a1e8b3:**
   - `auth-audit` ok, migrations through `0073_global_builds`, `tablesWithoutRowLevelSecurity` empty;
   - `db-usage` lists the five `global_build*` tables.
-- **Weekly backup (30 Nov, 12:19 UTC, before #360's deploy):** 50 tables, newest migration `0072_high_elo`, every table's rows restored and counted, as docs/BACKUPS.md expected. The next run should read 55 tables and `0073_global_builds`.
+- **Weekly backup (30 Nov, 12:19 UTC, before #360's deploy):** 50 tables, newest migration `0072_high_elo`, every table's rows restored and counted, as docs/BACKUPS.md expected. The next run should read 55 tables and `0073_global_builds`, or 52 tables and `0074_retire_high_elo` once migration 0074 (the three empty `high_elo_*` tables dropped, the owner's decision of 1 Dec 2026) is deployed, as docs/BACKUPS.md says.
 
 ### Monday's probe and the weekly backup (30 Nov 2026)
 - **The run:** GitHub had not started Monday's scheduled Production check by 16:46 UTC (on the six days before it started between 14:27 and 16:24 UTC), so one run by hand with the perf probe, Production check 46465802161 on 6a1e8b3:
