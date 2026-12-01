@@ -27,6 +27,44 @@
 | **Dependabot** asked for a `dependencies` label that does not exist. | The `labels:` lines removed from `.github/dependabot.yml`. |
 | **2027's later seasons:** 2027 has Season 1 only; in 2026 Riot opened Season 2 at 26.9 (29 Apr) and Season 3 at 26.15 (29 Jul). | docs/RANKED_PROGRESS.md, "2027's later seasons": each needs a one-line entry in `src/domain/ranked-year.ts` from Riot's notes; until then nothing fails and the games are labelled Season 1. No entry added in advance (Riot's patch and date). The coordinating session schedules checks in late April and late July 2027. |
 
+## The owner's answers of 1–2 Dec 2026, and a responsive fix
+
+**Answers recorded** (docs/OWNER_ACTIONS.md):
+- 16 keep; 17 leave dormant; 24 accept.
+- 21: investigated before accepting (security stage 1, below).
+- 22: `account_match_prep` approved, once the 7 Dec backup is restore-checked and no dependencies remain. A scheduled check on 8 Dec does it.
+- 26: with the owner.
+- Riot's written confirmation is required before builds are switched on.
+
+**Builds and runes: more representative, rank groups** (collection still off).
+- An analysis, with a simulation, found that option (a)'s only bias was the queue mix. Normal games weighed unranked friends' choices by their ranked players, which moved popular champions' build shares by about 2.5–4 points (win rates 0.1–0.6). It also made rank groups unsound.
+- Built instead: Summoner's Rift counts Ranked Solo/Duo games only, so every game counts once.
+- Four rank groups beside "All ranks", with exact All-ranks game counts.
+- Master+ is drawn ×4 with the weights kept exact.
+- Ladder sizes are re-checked every run, for the season start.
+- Migration 0075 adds `rank_group` to the two empty tables.
+- One independent review: ship after fixes, applied.
+- The registration text and the privacy row are rewritten for it.
+
+**Security stage 1** (item 21; no behaviour change).
+- A `db-tls` Data job checks the database certificate chain against Supabase's 2021 and 2025 root CAs (byte-for-byte from Supabase's official sources) and Node's roots.
+- The full source-restricting CSP is sent as report-only. The e2e fixture fails on any violation.
+- One independent review: ship.
+- Stage 2 (verification on, the CSP enforced) follows once `db-tls` reads authorized on production.
+
+**Self-sustaining through 2027** (the audit's section below).
+
+**Champion Stats' rows** (the owner's report of 2 Dec 2026: the ten rows left large empty space on tall windows).
+- The ten rows now share the room the page gives them: from the compact row up to 3.5rem, with the portrait and type stepping up through the tokens. Pure CSS, using container query units.
+- Measured:
+  - 2000×990: empty space under the card 186 → 18 px;
+  - 2560×1313: 388 → 87 px, at the 3.5rem cap;
+  - the 1366×657 floor: 40 → 16 px;
+  - no page scroll at any size, and the pager directly under the table.
+- Other pages that share the components size their rows from the window and do not have this cause.
+
+**Backups:** the private repository's limit was raised to 200 MB (uniiverse-backups #3, merged on 1 Dec).
+
 ## The owner's decisions of 1 Dec 2026 (second set)
 
 **The decisions** (the owner's message of 1 Dec 2026), each with what was done (docs/OWNER_ACTIONS.md has the table and the one checklist):
