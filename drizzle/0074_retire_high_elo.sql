@@ -4,8 +4,10 @@
 -- nothing reads them. The owner's decision of 1 Dec 2026: "Dormant empty tables: approved for
 -- removal, provided a verified backup exists and there are no active dependencies." The weekly
 -- backup of 30 Nov 2026 (uniiverse-backups run 46417552919, kept until 28 Dec) restored all three,
--- each with 0 rows. Nothing depends on them: no foreign key, view, function, trigger, policy or
--- publication; only their own keys, defaults and row types, which go with them.
+-- each with 0 rows. Nothing depends on them: no code reads or writes them, and on a database migrated
+-- through 0073 no foreign key, view, function, trigger, policy or publication refers to them; only
+-- their own keys, defaults and row types, which go with them (Data jobs db-usage lists them among its
+-- retired tables, with any dependent it finds on production).
 -- The guard: production applies migrations when an instance starts, every pending one in a single
 -- transaction (src/server/db/migrator.ts). The block below locks the three tables first, so no row
 -- can arrive between the check and the drop, and raises an exception if any of them holds a row:
