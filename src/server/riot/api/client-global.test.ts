@@ -6,12 +6,16 @@ import { describe, expect, it, vi } from "vitest";
   is off in this build, and endpoints.test.ts holds the client to refusing then): the ladder page's
   address, its tier, division and page checked against the ladder's own values (the frame is every
   tier, Iron IV to Challenger, as the registration says); the match lists by type with no queue
-  filter, and the old default (Ranked Solo/Duo) unchanged for every other caller.
+  filter, and the old default (Ranked Solo/Duo) unchanged for every other caller; and the
+  collector's adapter passing each list's queue through (the ranked list of Ranked Solo/Duo alone,
+  queue 420, since 1 Dec 2026; the normal list with none).
 */
 
 vi.mock("@/server/global-builds/switch", async (orig) => ({ ...(await orig<object>()), GLOBAL_BUILDS_REGISTERED: true }));
 
 import { RiotApiClient } from "./client";
+import { collectorRiot } from "@/server/global-builds/collector/riot";
+import { MATCH_LISTS } from "@/server/global-builds/collector/run";
 import { RateLimiter } from "./rate-limiter";
 
 function clientFor(body: unknown) {
@@ -73,5 +77,20 @@ describe("the global builds' requests (switch on)", () => {
       "https://europe.api.riotgames.com/lol/match/v5/matches/by-puuid/p/ids?count=100",
     ]);
     await expect(client.matchIdsByPuuid("euw1", "p", { type: "x" as never })).rejects.toThrow("Not a match-list type");
+  });
+
+  // Added 1 Dec 2026: collector/riot.ts forced every list's queue to none; Summoner's Rift is Ranked Solo/Duo only now.
+  it("passes each of the collector's lists' queue through: the ranked list asks for queue 420, the normal one for none", async () => {
+    const urls: string[] = [];
+    const fetchImpl = vi.fn(async (url: string) => {
+      urls.push(url);
+      return new Response(JSON.stringify(["EUW1_1"]), { status: 200 });
+    });
+    const riot = collectorRiot("RGAPI-test", Date.now() + 60_000, { fetchImpl: fetchImpl as unknown as typeof fetch });
+    for (const list of MATCH_LISTS) await riot.matchIds("euw1", "p", { startTime: 1000, endTime: 2000, type: list.type, queue: list.queue, count: 100 });
+    expect(urls).toEqual([
+      "https://europe.api.riotgames.com/lol/match/v5/matches/by-puuid/p/ids?startTime=1000&endTime=2000&queue=420&type=ranked&count=100",
+      "https://europe.api.riotgames.com/lol/match/v5/matches/by-puuid/p/ids?startTime=1000&endTime=2000&type=normal&count=100",
+    ]);
   });
 });

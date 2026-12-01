@@ -1,4 +1,4 @@
-import { test as base, expect } from "@playwright/test";
+import { test as base, expect, type BrowserContext } from "@playwright/test";
 
 export * from "@playwright/test";
 
@@ -16,10 +16,36 @@ export const test = base.extend<{ pageErrors: "fail" | "allow" }>({
     const errors: string[] = [];
     const counts = (e: Error) => !(browserName === "webkit" && ownLoadCutShort(e, baseURL));
     if (pageErrors === "fail") context.on("page", (page) => page.on("pageerror", (e) => counts(e) && errors.push(`${page.url()}: ${e.message}`)));
+    const violations = await watchPolicyViolations(context);
     await run(context);
     expect(errors, "uncaught errors in the page").toEqual([]);
+    expect(violations, "Content-Security-Policy violations (next.config.ts)").toEqual([]);
   },
 });
+
+/*
+  Every browser test also fails on anything the pages' Content-Security-Policy refuses or, for the
+  report-only policy (next.config.ts, PAGE_CSP_REPORT_ONLY), would refuse: an image, script, style,
+  font, fetch, frame or form target from an address the policy does not list. The report-only
+  policy enforces nothing in the browser, so this is what proves it before stage 2 of
+  docs/OWNER_ACTIONS.md item 21 enforces it, on every page the suite opens, at every size and in
+  WebKit. A new source the app really uses is added to the policy, not allowed here. Frames are
+  watched too (the admin preview studio, the card studio). Pages of contexts a test opens itself
+  (browser.newContext) are not watched.
+*/
+async function watchPolicyViolations(context: BrowserContext): Promise<string[]> {
+  const violations: string[] = [];
+  await context.exposeBinding("__cspViolation", ({ frame }, v: { disposition: string; directive: string; blocked: string; source: string }) => {
+    violations.push(`${v.disposition === "report" ? "report-only" : "enforced"} ${v.directive} refused ${v.blocked || "(inline)"} on ${frame.url()}${v.source ? ` (${v.source})` : ""}`);
+  });
+  await context.addInitScript(() => {
+    document.addEventListener("securitypolicyviolation", (e) => {
+      const report = (window as unknown as { __cspViolation?: (v: unknown) => void }).__cspViolation;
+      report?.({ disposition: e.disposition, directive: e.effectiveDirective, blocked: e.blockedURI, source: e.sourceFile ? `${e.sourceFile}:${e.lineNumber}` : "" });
+    });
+  });
+  return violations;
+}
 
 /*
   Playwright's WebKit reports every error WebKit writes to the console as a page error, not only

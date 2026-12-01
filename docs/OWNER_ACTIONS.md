@@ -4,11 +4,11 @@
 
 **Why these need you:** an engineering session's GitHub access cannot change repository settings, rulesets, Actions permissions or vulnerability reporting, and cannot delete branches. This was tried on 1 Dec 2026, when you asked for everything a session can safely do itself, and GitHub refused each change. Vercel, Supabase, Riot's portal, your email and your devices are outside its reach.
 
-**How to close it out, in four sittings:**
+**How to close it out, in four sittings** (plus section E's three decisions for 2027):
 1. **At a computer, about 30 minutes:** section A (items 2–8 and 19).
 2. **When you want builds and runes switched on, about 20 minutes:** section B, in order.
 3. **One reply** with section C's two numbers and section D's short answers (a ready-made reply is at D's top).
-4. **On your phone, about 15 minutes:** section E.
+4. **On your phone, about 15 minutes:** section F.
 
 ## Your decisions of 1 Dec 2026: what was done
 
@@ -16,7 +16,7 @@
 |---|---|
 | Always show doubles, triples, quadras and pentas on desktop; mobile compact; ranking fair across champions and roles | Built. On desktop, every window shows 2×, 3×, 4× and 5× beside Games, Made (their sum), Avg and Score. Phones keep two compact lines a player, with the kinds in the Score's breakdown. Fair across champions and roles: the Avg column is what an average player makes on **the same champions in the same roles** over as many games, from the other players in members' games. A champion with few games is pulled towards its role's average. The score stays 100 × (Made + 20) ÷ (Avg + 20), so a row can still be checked by hand. In the simulation the champion-and-role average found the truly best player first 44% of the time, against 36% for roles alone, and removed most of the bias towards high-multikill champions. The figures are stored and refreshed daily, so Leaderboards stays fast, and an erasure clears them. Expect some places to change. |
 | Rename the profile's Champions section to Champion Stats; the main page stays Champions | Built. The profile section is **Champion Stats** at every size (tabs, headings, titles), and the main page stays **Champions**. On the narrowest phones (320 px wide, like the first iPhone SE) the four sections fold into one "Section: Champion Stats" button that opens the list, so no name is ever cut. |
-| Counting method: option (a), provisionally | Kept as built. The exact workings are in item 10, for your confirmation before switching on. |
+| Counting method: option (a), provisionally; then (2 Dec) "as representative and accurate as reasonably possible", rank-specific statistics distinguished | Replaced by a more accurate method: Summoner's Rift from Ranked Solo/Duo games only, with rank groups beside "All ranks". Item 10 explains it, for your confirmation before switching on. |
 | CommunityDragon accepted for augment names and the seven stat shards' names | Recorded, and the shard names are built. The seven stat shards are now named from CommunityDragon once a patch ("Adaptive Force", "Health" and so on) on the post-game rune line and the builds pages. If CommunityDragon cannot be read, the last names stay, or the row names ("Offense shard") if none was ever read. Admin → Data & Integrations shows where the names came from. The page itself never contacts CommunityDragon. Augment names were already built and are read when collection runs. |
 | Supabase's Data API stays disabled | Recorded. The app never uses it. Item 19 shows how to confirm the switch is off. |
 | Dormant empty tables: remove them, if a verified backup exists and nothing depends on them | Migration 0074 drops the three empty `high_elo_*` tables of the retired Master+ design. The verified 30 Nov backup holds them, each with 0 rows, and nothing depends on them; two independent reviews passed it. It can never take the site down: a table that holds a row, or that anything depends on, is kept and reported, never dropped. `account_match_prep` is not empty (3,015 rows), so it was left alone: item 22 asks about it separately. |
@@ -88,28 +88,34 @@
 
 Built, tested and **switched off**. Nothing reads from Riot for it until the last step. The frame covers **public games of players of every rank on all 15 servers** (Iron IV to Challenger, weighted by ladder size). The page counts **the last three patches together**, and **ARAM** is its own category beside Summoner's Rift and Arena (docs/GLOBAL_BUILDS.md). Item 9 (every rank) and item 12 (CommunityDragon) are settled.
 
-10. **Confirm the counting method, option (a)** (accepted provisionally on 1 Dec 2026). Exactly how it works, from the code:
+10. **Confirm the counting method: Ranked Solo/Duo for Summoner's Rift, with rank groups** (built on 1–2 Dec 2026 after your question; it replaces option (a) as first built). How it works, from the code:
 
-    - **Who is drawn.** Once a day, on each of the 15 servers, the job picks ranked Solo/Duo players at random. It picks a tier and division in proportion to how many players it has, then a page of that ladder, then one player on the page (members are removed first). Unranked and Flex-only players are on no ladder, so they are never drawn.
-    - **Which games.** Up to four of that player's games from the last day: two at random from their "ranked" match list and two from their "normal" one. Each game is classified by its own record: Summoner's Rift (Draft, Ranked Solo/Duo, Blind, Ranked Flex, Quickplay, Clash), ARAM (queue 450) or Arena. Everything else is dropped, including ARAM: Mayhem (private), remakes under 5 minutes and any game a member played in.
-    - **What is counted.** What all ten players chose (up to sixteen in Arena), each seat once: rune page and shards, summoner spells, skill order, starting items, boots, completed items, and augments in Arena, plus whether the seat won.
-    - **How much a seat weighs.** Every seat of a found game carries the same weight: how many of that server's games that day the found game stands for, given the chances of drawing that player and fetching that game. The weight does not change with the number of ranked players in the game. But a game with ten ranked players can be found through any of them, so it turns up about ten times as often as a game with one. On average, a ranked game therefore counts about ten times as much as a normal game with one ranked player in it.
-      - *Example, Ranked Solo/Duo.* On a server with 1,000,000 ladder players and 500 draws that day, a Gold II player is drawn; their ranked list has 4 games that day and 2 are fetched. Each of the 10 seats gets a weight of 1,000,000 × 4/2 ÷ 500 = 4,000.
-      - *Example, ARAM with unranked friends.* Same server and day: a Silver I player with 6 games in their normal list (2 fetched) played ARAM with 4 unranked friends. All 10 seats, the friends included, get 1,000,000 × 6/2 ÷ 500 = 6,000. That game has only 2 ladder players, so it is found about a fifth as often as a ranked game.
-    - **Every server counts by its real play.** Each server's weights add up to an estimate of its own ladder players' games that day, however many draws it got, so the servers combine in proportion to how much their ranked players play. OCE gets a smaller share of the Riot request budget, to protect the team's own traffic. That makes OCE's figures a little less precise, not less weighty.
-    - **What is stored.** Only anonymous counts per patch, game mode, champion, role and choice: games, weight and wins. No name, Riot ID, PUUID or match id is stored, sent to the app or shown.
-    - **What the page shows.** The current and the two previous patches added together. A champion and role appears from 100 effective games. A choice shows its share of games, up to three per part. A win rate (Summoner's Rift and ARAM only, never Arena) appears only when that choice alone has 100 games, with its likely range.
-    - **Two caveats.** Riot does not document whether its "normal" match list includes ARAM games, or Clash games. The first run's log shows both, and the page stays "not collected yet" for anything that never arrives.
+    - **Who is drawn.** Once a day, on each of the 15 servers, the job picks ranked Solo/Duo players at random: a tier and division in proportion to how many players it has, then a page of that ladder, then one player on the page. Members are removed first. Master, Grandmaster and Challenger are drawn four times as often, and each of their games is weighted a quarter as much, so the totals stay unbiased and the Master+ group has enough games to show.
+    - **Which games.**
+      - **Summoner's Rift:** only Ranked Solo/Duo games (queue 420), where all ten players are on the ladder.
+      - **ARAM and Arena:** taken from the player's other games, as before.
+      - Remakes, ARAM: Mayhem (private) and any game a member played in are dropped.
+    - **What is counted.** What every player in the game chose: rune page and shards, summoner spells, skill order, starting items, boots, completed items, Arena's augments, and whether they won. Each seat is counted once, weighted by how many of that server's games the found game stands for. In Ranked Solo/Duo every game then counts exactly once, so the figures are the plain average over the games played, in proportion to each server's and each rank's real play.
+    - **Rank groups (Summoner's Rift only):** Iron–Silver, Gold–Platinum, Emerald–Diamond and Master+. A game counts toward the group of the player it was found through. Ranked matchmaking puts players of about the same rank together, so 9–23% of a group's seats come from the neighbouring group, which moved a build share by 1 point or less in the simulation. "All ranks" adds the groups together and counts each game once.
+    - **Why this, not option (a) as first built.** Option (a) mixed in normal games, where unranked friends' choices counted at a ranked game's weight. In a simulation that moved popular champions' build shares by about 2.5–4 points, more than the sampling error, though win rates by only 0.1–0.6 points. It also made rank groups unsound (36–74% of a group's seats from other groups). The cost of the change is about 45% fewer Rift games for the same Riot requests. "All ranks" still shows nearly every champion's main role, and each of the three large groups shows about 31–40 champions per role.
+    - **What the page shows:**
+      - "All ranks" by default, with a rank picker for Summoner's Rift.
+      - The games behind each figure ("1,234 Gold–Platinum games as Support"), marked "small sample" under 500.
+      - Below 100 games: "Not enough Gold–Platinum games yet in the last 3 patches (42 of 100) · Show all ranks".
+      - Win rates only from 100 games of that choice, with their likely range (Summoner's Rift and ARAM; never Arena).
+      - ARAM and Arena say "Not split by rank".
+      - The current and the two previous patches, counted together.
+    - **Storage, a choice before switching on:** the counts are estimated at 35–110 MB, against a 90 MB cap (`GLOBAL_BUILDS_MAX_BYTES`). At the cap new days simply wait until the oldest patch ages out; nothing breaks. The cap can be raised within the 500 MB database (item 29), or each group can keep fewer values. A session reads the real size a week after switching on and proposes one.
 
-    *Done:* reply "option (a) confirmed", or name (b) or (c) (docs/GLOBAL_BUILDS.md, "The three counting options": (b) counts only the drawn player, about ten times fewer choices; (c) counts each game once, at about three times the Riot requests).
-11. **Approve the privacy amendment.** Read [docs/PRIVACY.md, "Prepared, not active: global builds"](https://github.com/AscendMCMXCIX/UNIIVERSE/blob/main/docs/PRIVACY.md) and its services sentence: anonymous counts of what every player chose in public Summoner's Rift, ARAM and Arena games found through players of every rank on every region's ladders; members' games left out; nothing identifying stored, sent or shown; kept for the last three patches. Reworded on 1 Dec 2026 so it matches option (a) exactly: the counts include everyone in a sampled game, unranked friends of a drawn player too. *Done:* reply "approved", or give edits. The row goes live with the enabling pull request, not before.
+    *Done:* reply "counting method confirmed", or ask for changes (docs/GLOBAL_BUILDS.md, "The counting method" and "Rank groups").
+11. **Approve the privacy amendment.** Read [docs/PRIVACY.md, "Prepared, not active: global builds"](https://github.com/AscendMCMXCIX/UNIIVERSE/blob/main/docs/PRIVACY.md) and its services sentence: anonymous counts of what every player chose in public Summoner's Rift Ranked Solo/Duo, ARAM and Arena games found through players of every rank on every region's ladders (Summoner's Rift's per rank group, since 1 Dec 2026); members' games left out; nothing identifying stored, sent or shown; kept for the last three patches. Reworded on 1 Dec 2026 so it matches option (a) exactly: the counts include everyone in a sampled game, unranked friends of a drawn player too. *Done:* reply "approved", or give edits. The row goes live with the enabling pull request, not before.
 13. **Riot Developer Portal: paste the description once.** At [developer.riotgames.com](https://developer.riotgames.com), signed in with the account that owns production's key → **Apps** → **UNIIVERSE**:
     1. Check that the type reads **Personal** and the status **Approved**.
     2. Replace the description with the blockquote in [docs/RIOT_COMPLIANCE.md, "Proposed description for the registration"](https://github.com/AscendMCMXCIX/UNIIVERSE/blob/main/docs/RIOT_COMPLIANCE.md) (the exact text to paste; the same section lists which clauses to drop first if the field refuses its length) → **Save**.
-    3. Optional, recommended: at [support-developer.riotgames.com](https://support-developer.riotgames.com) ask: *"Our Personal product UNIIVERSE (a private tool for one amateur team) would sample public matches of ranked players of every rank, once a day, and keep only anonymous aggregate counts of builds and runes per champion, shown to the team's signed-in members. No player identifier, name or match id is stored or shown. Is this permitted under a Personal key, or does it need a Production key?"* Wait for the answer before item 14.
+    3. **Required (your decision of 1 Dec 2026):** at [support-developer.riotgames.com](https://support-developer.riotgames.com) ask: *"Our Personal product UNIIVERSE (a private tool for one amateur team) would sample public matches of ranked players of every rank, once a day, and keep only anonymous aggregate counts of builds and runes per champion, shown to the team's signed-in members. No player identifier, name or match id is stored or shown. Is this permitted under a Personal key, or does it need a Production key?"* Collection is not switched on without Riot's written confirmation that a Personal key covers it.
 
     Never create another application and never move production to another key: Riot encrypts player ids per application, so every stored id would change. *Done:* tell a session the date, that the type is Personal, and Riot's answer when it comes.
-14. **Switch on (last).** Only after items 10, 11 and 13, and Riot's answer if you asked:
+14. **Switch on (last).** Only after items 10, 11 and 13 (with Riot's written confirmation):
     1. Tell a session **"go"**. That approves the enabling pull request and the job's daily run. The session builds, validates, merges and deploys the code switch, the live privacy row (your approved wording), System Health's panel and a perf-probe step.
     2. After that deploy, put the key where only `main` can use it. Open [Settings → Environments](https://github.com/AscendMCMXCIX/UNIIVERSE/settings/environments). If `global-builds` is already listed (GitHub creates it, empty, the first time the job is referenced), open it; otherwise **New environment** → name `global-builds` → **Configure environment**. Then, in this order:
        - **Deployment branches and tags** → **Selected branches and tags** → **Add deployment branch or tag rule** → Ref type **Branch**, name pattern `main` → **Add rule**;
@@ -126,10 +132,8 @@ Built, tested and **switched off**. Nothing reads from Riot for it until the las
 
 ## D. Short answers (the recommendation stands if you don't reply)
 
-**A ready-made reply** (copy it, changing any answer you disagree with): *"16 keep · 17 leave dormant · 21 accepted · 22 approved after the 7 Dec backup · 24 accept · 26 fine"*. Items 18 and 20 need a one-minute look each before you answer them.
+**Still open in this section:** items 18 and 20 need a one-minute look each; 23 is manual; 26 is with you.
 
-16. **Team Overview's band above the header at 1920 and 2560 wide (OD13).** **Recommended: keep** the approved design. The alternative caps the space above the header at 3rem; it was previewed on 20 Nov. *Reply:* "16 keep" or "16 cap".
-17. **The iOS Simulator workflow (OD11).** **Recommended: leave it dormant** on its two `ios-sim/` branches (the branch cleanup keeps them). WebKit in CI already checks Safari's engine on every pull request; the Simulator would add a workflow to maintain for little extra. *Reply:* "17 leave dormant" or "17 add it".
 18. **18 Nov's `rank-schedule-off` (OD2).** Open Admin Mode → **Audit Logs** → **Data & jobs**, 18 Nov about 09:00 UTC, and see whose entry it is. *Reply:* "18 mine" or "18 not mine". If not yours, reset that account's password at once (Admin → Accounts).
 20. **The setup key's length.**
     1. Open Admin Mode → **System Health** → **Environment**.
@@ -137,14 +141,40 @@ Built, tested and **switched off**. Nothing reads from Riot for it until the las
     3. **If it shows as not set:** change neither. The setup key then also keys the erasure records, so a session must prepare that change with you.
 
    *Reply:* "20 checked" (and which case).
-21. **Three accepted security trade-offs** (STATUS.md, "Needs the owner" 6): scrypt's cost at 2^14, no nonce-based Content-Security-Policy, and the database's TLS without certificate verification. **Recommended: accept all three**; each is revisited when its code is next touched. Optionally untick **Wikis** in [Settings → General → Features](https://github.com/AscendMCMXCIX/UNIIVERSE/settings) (unused). *Reply:* "21 accepted".
-22. **`account_match_prep` (new; not covered by "empty tables").** It holds 3,015 rows: the retired Matchup Intel's per-game figures from members' games (rune page, spells, starting items, skill order). Nothing has read or written it since 23 Nov, and a member's erasure removes their rows. **Recommended: drop it** (data minimisation), in a later batch after the weekly backup of 7 Dec holds it. *Reply:* "22 approved after the 7 Dec backup" or "22 keep".
+21. **Three security trade-offs: under investigation (your answer of 1 Dec 2026: "Before accepting, investigate whether database TLS certificate verification and a stronger CSP can be implemented without additional costs or meaningful performance impacts").** scrypt's cost at 2^14, no nonce-based Content-Security-Policy, the database's TLS without certificate verification. Optionally untick **Wikis** in [Settings → General → Features](https://github.com/AscendMCMXCIX/UNIIVERSE/settings) (unused).
+
+    **Your question: can database certificate verification and a stronger Content-Security-Policy be had without cost or a noticeable slowdown? Yes, both, in two stages.** Neither needs a paid plan or a setting from you.
+
+    - **Stage 1 (1 Dec 2026, this batch): nothing changes how production behaves.**
+      - A read-only Data job, `db-tls`, opens a TLS handshake with the database (no sign-in, no query) and reports whether its certificate would pass verification: with Supabase's CA, with the usual public roots, or both, and the certificate's expiry. It prints no address or credential. Supabase's CA certificate ("Supabase Root 2021 CA", the file Dashboard → Database Settings → SSL Configuration offers, and its 2025 issue) is now in the repository (`src/server/db/supabase-ca.ts`, with where each came from).
+      - Pages send the full policy as `Content-Security-Policy-Report-Only`: everything from UNIIVERSE, plus Riot's image hosts (Data Dragon, CommunityDragon). Browsers enforce nothing from it; every browser test in CI fails if a page would break it, on phone, tablet, desktop and Safari's engine, and the Production check lists anything it would refuse on production as a warning.
+      - After it deploys, one Data jobs run with `job: "db-tls"` tells stage 2 whether verification passes (expected: `authorized: true`, `trust: "supabase"`).
+    - **Stage 2 (a later batch, once `db-tls` says `authorized: true` and CI and the Production check have shown no violation):**
+      - The database connection verifies the certificate (Supabase's CA and the public roots, with the host checked). Cost: one certificate check per new connection, about a millisecond, and about 5 ms once per server instance to load the CAs. Escape hatch: setting `DATABASE_SSL=require` in Vercel goes back to today's encryption without verification, with no code change.
+      - The policy is enforced (with `upgrade-insecure-requests`, which browsers ignore report-only). No cost: it is a header.
+    - **Later, optional:** a nonce-based strict policy (no inline scripts without the page's nonce). It no longer costs per-request rendering, which every page already does, but it touches Next's and the layout's inline scripts, so it is a change of its own.
+
+    *Reply:* "21 accepted" still stands for scrypt's cost; for the other two, "21 stage 2 when ready" or "21 keep as is".
+22. **`account_match_prep`: approved on 1 Dec 2026, on conditions** ("after the 7 December backup has been successfully restored and verified, provided there are no remaining dependencies"). A scheduled check on 8 Dec reads the 7 Dec backup's restore check and row counts, re-checks the table's dependencies, and only then a session drops it with the same never-fail migration as 0074 (two independent reviews). Nothing for you to do; this item closes when it is done.
 23. **Edit histories (manual; GitHub offers no API for this).** On [issue #251](https://github.com/AscendMCMXCIX/UNIIVERSE/issues/251) (its description and first comment) and [PR #254](https://github.com/AscendMCMXCIX/UNIIVERSE/pull/254) (its description): click **edited** → each older revision → **Delete revision from history**. They hold match ids from before the 16 Nov clean-up. *Done:* tell a session.
-24. **Three one-screen layout choices (veto only):** Profile Overview's 2×2 from 1280px wide (what makes it fit at 1366×768), Champion Stats' preview order leading to the band, and Previews' scaled device mock-up. **Recommended: accept all three.** *Reply:* "24 accept", or name the one to revert.
-26. **The live privacy rows of 27 and 30 Nov.** Open production's `/privacy` once and read the rows dated 27 and 30 Nov. **Recommended: "fine"** unless something reads wrong to you. *Reply:* "26 fine", or give edits.
+26. **The live privacy rows of 27 and 30 Nov: you are reviewing them** (1 Dec 2026). Open production's `/privacy` and read the rows dated 27 and 30 Nov. *Reply:* "26 fine", or give edits.
 27. **Ability ranges:** nothing to do unless one looks wrong in use; then name the champion and ability.
 
-## E. On your phone and in Admin Mode (about 15 minutes)
+## E. For an unattended 2027 (from the audit of 1 Dec 2026)
+
+29. **How the database stays under its 500 MB plan: decide once, now.** It holds about 187 MB, growing by about 1 MB a day: about 20 KB per stored game, and nothing deletes old games. The audit projects 80% (400 MB) around July 2027 and the limit around October 2027 (between August and December). At the limit Supabase can make the database read-only, which stops the syncs. Switching builds on brings this 2–8 weeks earlier. From this batch, `/api/health` and System Health warn at 80% by themselves, without GitHub. Choose one:
+    - **(a) Upgrade Supabase to Pro ($25 a month, 8 GB) when the 80% warning appears.** Nothing is deleted.
+    - **(b) Approve a retention rule (recommended, free).** Delete the stored timelines (the minute-by-minute data behind the game window's gold and objective graphs) of games older than the previous season. The games' scoreboards, builds, ranks and every statistic stay. 2026's timelines are about 60–70 MB by mid-2027. With it, also: job logs kept 30 days instead of 60 (about 5 MB), and the stored rank readings older than a season pruned to one a day (part of 10 MB). A session builds it with two independent reviews, after a restore-checked backup.
+    - **(c) Decide later:** a scheduled check on 28 Jul 2027 reads the size and reminds you.
+
+    *Reply:* "29 a", "29 b" or "29 c".
+30. **Keep GitHub's schedules alive.** GitHub turns off a public repository's scheduled workflows 60 days after the last commit to `main`. The app itself keeps running, because pg_cron and Vercel's daily cron call it, but every alert that runs on GitHub stops: the daily Production check, Data jobs' health check, the size issue and the Monday probe. Item 4's outside monitor is then the only alert left, so **do item 4 first**.
+    - The scheduled season checks (28 Apr and 28 Jul 2027) look for this.
+    - If `main` has had no commit for about 50 days, ask a session for any small merge.
+    - If GitHub has already switched them off: [Actions](https://github.com/AscendMCMXCIX/UNIIVERSE/actions) → Data jobs → **Enable workflow**, and the same for Production check.
+31. **Keep GitHub Pro**, or knowingly accept GitHub Free. Free's 500 MB of Actions storage holds four weekly backups only while each is under about 120 MB, and they are projected to pass that late in 2027.
+
+## F. On your phone and in Admin Mode (about 15 minutes)
 
 28. **The device check**, once after this batch's Production check has passed (Actions → Production check is green). Tick each line. A line that is not as described is not "good": say which line, on which page, and attach a screenshot if you can. No engineering session can check a real device or open Admin Mode on production. The lines are kept in [docs/OWNER_CHECKLIST.md](https://github.com/AscendMCMXCIX/UNIIVERSE/blob/main/docs/OWNER_CHECKLIST.md) and copied here:
 
@@ -171,6 +201,7 @@ Built, tested and **switched off**. Nothing reads from Riot for it until the las
 
 ## Settled (nothing to do; listed so nobody asks again)
 
+- **16 (Team Overview's band): keep**, **17 (the iOS Simulator workflow): leave dormant**, **24 (the three one-screen layout choices): accept** (your answers of 1 Dec 2026).
 - **1, the 23 Nov backup:** let it expire (your decision of 1 Dec). A newer verified backup exists: 30 Nov, restored and every table counted.
 - **9, the frame:** every rank, on all 15 servers (your request of 1 Dec).
 - **12, CommunityDragon:** accepted for augment names and the seven stat shards' names (your decision of 1 Dec). The stat shard names are built (above).

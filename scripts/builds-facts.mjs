@@ -34,22 +34,27 @@
 export const BUILD_RULES = { show: 100, small: 500, part: 50, optionGames: 10, optionShare: 0.05, options: 3, winGames: 100 };
 /** The categories as the page names them (src/domain/global-builds-words.ts CATEGORY_LABELS; the unit test holds them equal). */
 export const CATEGORY_NAMES = { rift: "Summoner's Rift", arena: "Arena", aram: "ARAM", mayhem: "ARAM: Mayhem" };
-/** The source line: a global sample, its games, all regions and ranks (or how many of the 15 regions are counted), the patches counted together ("last 3 patches", or 2 early in a season; one or two named where those are what has games). */
-export const SOURCE_LINE = /^Global sample · \d[\d,]* games? · (?:all regions|\d{1,2} of 15 regions), all ranks · (?:last [23] patches|patch(?:es)? \d+\.\d+(?: and \d+\.\d+)?)$/;
+/**
+ * The source line: Summoner's Rift's (since 1 Dec 2026) "Ranked Solo/Duo sample", its games, all regions (or how many of
+ * the 15 are counted), the rank group shown (All ranks by default); ARAM's and Arena's "Global sample", its games, all
+ * regions and ranks (or how many regions); then the patches counted together ("last 3 patches", or 2 early in a season;
+ * one or two named where those are what has games).
+ */
+export const SOURCE_LINE = /^(?:Ranked Solo\/Duo sample · \d[\d,]* games? · (?:all regions|\d{1,2} of 15 regions) · (?:All ranks|Iron–Silver|Gold–Platinum|Emerald–Diamond|Master\+)|Global sample · \d[\d,]* games? · (?:all regions|\d{1,2} of 15 regions), all ranks) · (?:last [23] patches|patch(?:es)? \d+\.\d+(?: and \d+\.\d+)?)$/;
 /** Not collected yet (collection off, or the champion never counted). */
 export const NONE_LINE = /^(?:Summoner's Rift|Arena|ARAM) builds are not collected yet$/;
 /** Not enough games yet, with the count, over the window (the last 3 patches; one patch on a season's first). */
-export const FEW_LINE = /^Not enough games yet (?:in the last [23] patches|on patch \d+\.\d+) \(\d[\d,]* of 100\)$/;
+export const FEW_LINE = /^Not enough (?:(?:Iron–Silver|Gold–Platinum|Emerald–Diamond|Master\+) )?games yet (?:in the last [23] patches|on patch \d+\.\d+) \(\d[\d,]* of 100\)(?: · Show all ranks)?$/;
 /** The source's ⓘ: the ranked ladders of every tier (every region, or the regions counted). */
-const SOURCE_TIP_FRAME = /ranked ladders of (?:every region and tier|every tier|\d{1,2} of 15 regions, every tier)/;
+const SOURCE_TIP_FRAME = /(?:ranked )?ladders of (?:every region and tier|every tier|\d{1,2} of 15 regions, every tier)|players (?:on every region's ladders|on the ladders, none yet from|on \d{1,2} of 15 regions' ladders)/;
 /** ARAM: Mayhem's line (Riot keeps its matches private). */
 export const MAYHEM_LINE = "ARAM: Mayhem builds aren't available, as Riot keeps these matches private.";
 /** Arena's line: no win rates. */
 export const ARENA_NO_WIN = "No win rates: Riot does not allow them for Arena augments and items.";
 /** ARAM's line: the Howling Abyss's ARAM only, never ARAM: Mayhem (src/domain/global-builds-words.ts ARAM_ONLY; the unit test holds them equal). */
 export const ARAM_ONLY_LINE = "Howling Abyss ARAM only; ARAM: Mayhem is private and not counted.";
-/** The team builds' words (retired on 30 Nov 2026): never anywhere in the section. */
-export const TEAM_WORDS = /in the team's matches|team's (?:stored )?(?:matches|games\b(?! play no part))|\bteammates?\b|Master\+|Ranked Solo\/Duo|Ranked Flex|Normal Draft|Highest win rate/i;
+/** The team builds' words (retired on 30 Nov 2026): never anywhere in the section ("Ranked Solo/Duo" and "Master+" are the global sample's own since 1 Dec 2026: Summoner's Rift's queue and a rank group). */
+export const TEAM_WORDS = /in the team's matches|team's (?:stored )?(?:matches|games\b(?! play no part))|\bteammates?\b|Ranked Flex|Normal Draft|Highest win rate/i;
 /** Champions the whole player base plays a lot, tried in this order (never a member's choice, so naming them names no one). */
 export const POPULAR_CHAMPIONS = ["Ezreal", "Kaisa", "Jhin", "LeeSin"];
 /** The local demo's champions with Summoner's Rift, Arena and ARAM builds (src/server/demo/global-builds.ts). */

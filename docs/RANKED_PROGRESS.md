@@ -102,6 +102,18 @@ count (the /dev update of 16 Nov above is the latest word); the 7 January estima
 `18.x` game gets no ranked year (no LP mark) and ladders cannot leave 2027 until one is added
 (docs/PATCH_MAINTENANCE.md, the ranked year; STATUS.md's tracked list).
 
+**2027's later seasons** (1 Dec 2026, the audit for running unattended through 2027). 2027 has one
+season in `RANKED_YEARS` (Season 1 from 17.1). In 2026 Riot opened Season 2 at 26.9 (29 April) and
+Season 3 at 26.15 (29 July). If Riot opens a 2027 Season 2 or 3, each needs a one-line entry in
+2027's `seasons` in `src/domain/ranked-year.ts`, as 2026's: `{ key: "s2", label: "Season 2", from:
+Date.UTC(2027, <month>, <day>), firstPatch: "17.<minor>", year: 2027 }`, from Riot's patch notes.
+Until it is added nothing fails and nothing is lost: the year, the ladder and LP are unchanged (they
+follow the year and the readings), but that patch's games and its
+season views are still labelled "2027 Season 1". No entry is added in advance: the patch and the
+date are Riot's, and a guessed one would split the season in the wrong place. The coordinating
+session schedules checks in late April and late July 2027 (STATUS.md, "Self-sustaining through
+2027").
+
 **The estimate.** 2027's first day is an **estimate**, 7 January 2027 (`RANKED_2027_FROM`,
 `confirmed: false`), used only where no reading decides: an account with no reading, the season
 named by date, and `rank-audit`'s listing. When Riot publishes the date (27.1's patch notes, or a
@@ -118,9 +130,10 @@ figure, which is honest (the LP before and after are in different divisions), no
 
 **Season views.** When version-check stores 17.1, every season view (profiles, Match History, All
 Champions, Leaderboards' records, Team Matches) moves to Season 2027 with no game in it yet, and
-offers Season 2026 beside it (`tests/db/season-rollover.test.ts`). The Production check's All
-Champions fact is a warning, not a failure, in a year's first 42 days for a player with games but
-none in the new season.
+offers Season 2026 beside it (`tests/db/season-rollover.test.ts`). The Production check's Champion
+Stats fact is a warning, not a failure, for a player with stored games in other seasons but none in
+the current one, on any date (since 1 Dec 2026; until then only in a year's first 42 days, which
+would have failed the check from 12 Feb 2027 for a player still without a 2027 game).
 
 The pages of those first days can be seen on the in-memory demo with `UNIIVERSE_DEMO_NEW_SEASON=1`
 (1 Dec 2026; `applyNewSeasonFixture`, `src/server/demo/seed.ts`; bootstrap applies it on the

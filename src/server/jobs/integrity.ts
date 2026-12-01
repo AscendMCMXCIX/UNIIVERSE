@@ -11,6 +11,7 @@ import { invalidateProficiencyCache } from "@/server/proficiency/service";
 import { pruneGlobalBuilds } from "@/server/global-builds/store";
 import { pruneCronRunHistory } from "@/server/ops/cron-history";
 import { refreshMultikillRates } from "@/server/leaderboards/multikill-rates-store";
+import { recordDatabaseSize } from "@/server/ops/db-size";
 
 /** Whether the daily housekeeping folds missing presences, or only counts them (see below). */
 export const FOLD_MISSING_PRESENCES = false;
@@ -18,7 +19,7 @@ export const FOLD_MISSING_PRESENCES = false;
 defineJob({
   key: "integrity",
   kind: "refresh",
-  description: "Housekeeping: unstick job states left running by an interrupted process (each counts as a failed run) and close the runs left open; delete run records older than 60 days, sign-in sessions that ended over a week ago, failed sign-ins past the throttling window and Champions' global build counts of patches older than the two before the current one (whether or not that collection runs) and pg_cron's own run log of runs that ended over a week ago (skipped where there is no pg_cron); fold into each account's history the stored records that name it but that its own collection never stored (no Riot request); keep personal-data erasures in force on what was stored lately; work out the multikill score's champion rates again for the current season (anonymous counts of the other players in the members' games).",
+  description: "Housekeeping: unstick job states left running by an interrupted process (each counts as a failed run) and close the runs left open; delete run records older than 60 days, sign-in sessions that ended over a week ago, failed sign-ins past the throttling window and Champions' global build counts of patches older than the two before the current one (whether or not that collection runs) and pg_cron's own run log of runs that ended over a week ago (skipped where there is no pg_cron); fold into each account's history the stored records that name it but that its own collection never stored (no Riot request); keep personal-data erasures in force on what was stored lately; work out the multikill score's champion rates again for the current season (anonymous counts of the other players in the members' games); record the database's size, which /api/health lists as db-size from 80% of the plan.",
   defaultIntervalMinutes: 24 * 60,
   run: async (ctx) => {
     // A job still "running" after half an hour died with its process. It counts as one more
@@ -79,12 +80,20 @@ defineJob({
       ctx.log(`Multikill champion rates not refreshed: ${(err as Error)?.name ?? "error"}`);
       return null;
     });
+    // The database's size (pg_database_size, no table read), which /api/health compares with the
+    // plan and lists as "db-size" from 80% of it (server/ops/db-size.ts): recorded here because this
+    // job runs from the database's own tick and Vercel's cron, not only from GitHub's schedules,
+    // which GitHub stops after 60 days without a commit. Its failure never fails the job.
+    const databaseMb = await recordDatabaseSize(ctx.db, now).catch((err: unknown) => {
+      ctx.log(`Database size not recorded: ${(err as Error)?.name ?? "error"}`);
+      return null;
+    });
     const unusable = erasures.unusable ? `${erasures.unusable} erasure record(s) were made under another UNIIVERSE_AUTH_SECRET and cannot be applied (docs/BACKUPS.md).` : undefined;
     return {
       ok: true,
       degraded: !!unusable,
       error: unusable,
-      summary: { unstuck: unstuck.map((u) => u.key), interruptedRunsClosed, endedSessionsDeleted, oldFailedSignInsDeleted, oldJobRunsDeleted, oldGlobalBuildRowsDeleted, cronRunLogs, multikillRates, missingPresences, erasures: { records: erasures.records, unusable: erasures.unusable, people: erasures.people, traces: erasures.traces } },
+      summary: { unstuck: unstuck.map((u) => u.key), interruptedRunsClosed, endedSessionsDeleted, oldFailedSignInsDeleted, oldJobRunsDeleted, oldGlobalBuildRowsDeleted, cronRunLogs, multikillRates, databaseMb, missingPresences, erasures: { records: erasures.records, unusable: erasures.unusable, people: erasures.people, traces: erasures.traces } },
     };
   },
 });

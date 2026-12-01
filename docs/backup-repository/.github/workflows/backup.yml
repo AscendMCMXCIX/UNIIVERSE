@@ -24,9 +24,9 @@ on:
   workflow_dispatch:
     inputs:
       max_mb:
-        description: "Fail when the encrypted backup is larger than this many MB (100 keeps four weekly copies well inside GitHub Pro's 1 GB of artifact storage)"
+        description: "Fail when the encrypted backup is larger than this many MB (200 keeps four weekly copies inside GitHub Pro's 1 GB of artifact storage)"
         type: number
-        default: 100
+        default: 200
 
 permissions:
   contents: read
@@ -78,9 +78,9 @@ jobs:
           BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
           RESTORE_SERVER_URL: postgres://postgres:restore-check@127.0.0.1:5433
           OUT_DIR: backup
-          # Scheduled runs: 100. A run by hand may allow more once, e.g. the last backup before the
-          # retired tables are dropped (docs/BACKUPS.md).
-          MAX_MB: ${{ inputs.max_mb || 100 }}
+          # Scheduled runs: 200 (100 until 1 Dec 2026: the backups, 51 MB then and 5-8 MB more a month,
+          # would have reached it in 2027). A run by hand may allow more once (docs/BACKUPS.md).
+          MAX_MB: ${{ inputs.max_mb || 200 }}
         run: |
           # A backup that silently skips is worse than a failed run, so missing secrets fail it.
           if [ -z "$BACKUP_DATABASE_URL" ] || [ -z "$BACKUP_PASSPHRASE" ]; then
@@ -98,7 +98,7 @@ jobs:
       - name: Size and growth
         id: size
         env:
-          MAX_MB: ${{ inputs.max_mb || 100 }}
+          MAX_MB: ${{ inputs.max_mb || 200 }}
         run: |
           manifest="$(ls backup/*.json | head -n 1)"
           mb=$(( $(jq -r '.encryptedBytes' "$manifest") / 1048576 ))

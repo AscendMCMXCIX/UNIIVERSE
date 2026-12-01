@@ -419,6 +419,43 @@ p a.text-accent {
   }
 }
 /*
+  Champion Stats' rows share the room the workspace gives the list (1 Dec 2026, the owner's report: ten
+  rows of 33px left a third of a 2560 × 1440 screen empty under the card; docs/RESPONSIVE.md, "All
+  Champions' workspace", the rows' height). The list's layout is a size container named ws-rows in the
+  workspace (the flex remainder of the frame, so everything above it, a two-season header included, is
+  already off its height); a row is
+    clamp(the form's least row, (100cqh − the card's chrome) / ten, 3.5rem)
+  where the chrome is the card's toolbar (3.25rem and its border), heading row (2.375rem and its border),
+  footer (2.75rem) and two borders, plus the 1rem guard: 9.375rem + 4px (WS_ROWS_CHROME in
+  all-champions.tsx). The portrait and the type step up as the rows grow, by these two bands of the
+  container's height (ten rows and the chrome: CHAMPIONS_PER_PAGE; posture.test.ts recomputes them):
+  ws-rows-xs under rows of 2rem and the divider (under 29.375rem + 14px: only the short form's rows are
+  that short), ws-rows-md from rows of 2.75rem (36.875rem + 4px), ws-rows-lg from 3.25rem (41.875rem + 4px).
+  The bands do not overlap, and :is() gives their classes the workspace's attribute's weight, so they
+  beat the ws: ones (:where(), no weight) whatever the stylesheet's order.
+*/
+@custom-variant ws-rows-xs {
+  @container ws-rows (height < calc(29.375rem + 14px)) {
+    &:is([data-workspace] *) {
+      @slot;
+    }
+  }
+}
+@custom-variant ws-rows-md {
+  @container ws-rows (min-height: calc(36.875rem + 4px)) and (height < calc(41.875rem + 4px)) {
+    &:is([data-workspace] *) {
+      @slot;
+    }
+  }
+}
+@custom-variant ws-rows-lg {
+  @container ws-rows (min-height: calc(41.875rem + 4px)) {
+    &:is([data-workspace] *) {
+      @slot;
+    }
+  }
+}
+/*
   A season record's two-line cell (leaderboards/records.tsx, BOOK_COLS): a cell of 36rem or more, or
   any cell on a Leaderboards page of 59rem or more (the desktop's one-screen board, whose records'
   column is 21–38.5rem). Either container query alone; the narrow cell's layout is the classes

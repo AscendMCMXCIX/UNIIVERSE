@@ -33,5 +33,5 @@ What happens when Riot ships a game version, what runs by itself, and the few st
 ## Once a year
 
 - **The ranked year** (early January): Riot resets ranks; each account's ladder ends at its own reset reading. When Riot publishes the date, set `RANKED_2027_FROM` and `confirmed: true` in `src/domain/ranked-year.ts` (docs/RANKED_PROGRESS.md, "The 2027 ranked year"). A year after 2027 needs its entry in `RANKED_YEARS` before its first day: from the first patch of a game version with none (18.1, Riot's 28.1), `/api/health` lists `ranked-year` as failing and the scheduled Data jobs run fails, naming the entry to add (docs/RANKED_PROGRESS.md, "After 2027: the guard").
-- **The Production check's first weeks of a season:** All Champions' empty list is a warning, not a failure, in a calendar year's first 42 days (`scripts/live-check.mjs`).
+- **The Production check's first weeks of a season:** Champion Stats' empty list for the lineup's first player is a warning, not a failure, whenever the player has stored games in other seasons but none in the current one ("No games stored for Season …"), on any date since 1 Dec 2026 (`emptyChampionList`, `scripts/all-champions-workspace-facts.mjs`); any other empty list fails.
 - **The 60-day schedule rule:** GitHub stops a repository's schedules 60 days after its last commit (docs/DEPLOYMENT.md §4 b).

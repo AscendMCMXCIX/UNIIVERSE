@@ -40,8 +40,12 @@ export function globalBuildsLines(s: GlobalBuildsStateView, now = Date.now()): s
   lines.push(`${s.cursors.lastIngestAt ? `Last ingest: ${formatDateTime(s.cursors.lastIngestAt)}, ${formatCount(s.cursors.platforms)} platforms` : "Last ingest: none"}${stale ? ` (stale: no window counted for ${STALE_HOURS} hours; see the Global builds workflow's runs)` : ""}`);
   const patches = [...new Set(s.samples.map((t) => t.patch))];
   for (const patch of patches) {
-    const of = s.samples.filter((t) => t.patch === patch);
-    lines.push(`Patch ${publicPatchName(patch)}: ${of.map((t) => `${CATEGORY_WORDS[t.category]} ${formatCount(t.n)} games`).join(", ")}`);
+    // Summoner's Rift's distinct games (its total of the group "all"), or, before it was kept, its rank groups added up.
+    const of = s.samples.filter((x) => x.patch === patch);
+    const exact = of.some((t) => t.category === "rift" && t.group === "all");
+    const games = new Map<GlobalBuildTotals["category"], number>();
+    for (const t of of.filter((x) => x.category !== "rift" || (exact ? x.group === "all" : x.group !== "all"))) games.set(t.category, (games.get(t.category) ?? 0) + t.n);
+    lines.push(`Patch ${publicPatchName(patch)}: ${[...games].map(([category, n]) => `${CATEGORY_WORDS[category]} ${formatCount(n)} games`).join(", ")}`);
   }
   if (!patches.length) lines.push("Games counted: none");
   lines.push(`Stored: ${formatCount(s.rows)} rows (${mb(s.bytes)} of ${mb(s.maxBytes)}, ${mb(s.diskBytes)} on disk)${s.bytes >= s.maxBytes ? ": over the cap, nothing more is written until the retention deletes a patch" : ""}`);

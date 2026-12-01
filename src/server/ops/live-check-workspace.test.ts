@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { WORKSPACE_MARGIN, walkSummary, workspaceVerdicts, type WorkspacePage, type WorkspaceRead } from "../../../scripts/all-champions-workspace-facts.mjs";
+import { WORKSPACE_MARGIN, emptyChampionList, walkSummary, workspaceVerdicts, type WorkspacePage, type WorkspaceRead } from "../../../scripts/all-champions-workspace-facts.mjs";
 
 /*
   The Production check's All Champions workspace facts (scripts/all-champions-workspace-facts.mjs; the
@@ -128,5 +128,37 @@ describe("All Champions' workspace facts", () => {
     const alone = run({ opponents: { ...walkSummary([]), total: 0, count: 0 }, games: null });
     expect(alone.filter((v) => v.status === "FAIL")).toEqual([]);
     expect(alone.filter((v) => v.status === "WARN")).toHaveLength(1);
+  });
+});
+
+/*
+  An empty Champion Stats list for the lineup's first player (scripts/live-check.mjs, allChampions):
+  a warning whenever the player has stored games in other seasons but none in the current one, on
+  any date. Until 1 Dec 2026 it was a warning only in a year's first 42 days, so from 12 Feb 2027 a
+  player still without a 2027 game would have failed the Production check.
+*/
+describe("an empty Champion Stats list", () => {
+  it("is the season case (a warning) when the player has stored games but none in the season shown, whatever the season or date", () => {
+    expect(emptyChampionList("No games stored for Season 2027.")).toBe("season");
+    expect(emptyChampionList("  No games stored for 2027 Season 2.  ")).toBe("season");
+    expect(emptyChampionList("No games stored for Season 2031.")).toBe("season");
+  });
+
+  it("is anything else (a failure) when no game is stored, games are counted but none listed, or the line is not the list's", () => {
+    expect(emptyChampionList("No stored games yet: they appear after the first account sync.")).toBe("none");
+    expect(emptyChampionList("No games match these filters.")).toBe("filters");
+    expect(emptyChampionList("No champion matches “Ahri”.")).toBeNull();
+    expect(emptyChampionList("")).toBeNull();
+    expect(emptyChampionList(null)).toBeNull();
+    expect(emptyChampionList(undefined)).toBeNull();
+  });
+
+  it("no longer reads the calendar: the live check decides from the list's line alone", async () => {
+    const { readFileSync } = await import("node:fs");
+    const source = readFileSync(new URL("../../../scripts/live-check.mjs", import.meta.url), "utf8");
+    const at = source.indexOf("async function allChampions(");
+    const body = source.slice(at, source.indexOf("\n}\n", at));
+    expect(body).toContain('emptyChampionList(facts.emptyLine) === "season"');
+    expect(body).not.toMatch(/getUTCFullYear|42 \* 86_400_000|newRankedYear/);
   });
 });

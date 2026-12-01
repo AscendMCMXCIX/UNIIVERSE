@@ -181,6 +181,8 @@
     sheet (Escape closes either again; no filter is touched).
   - every page at every width: it loads signed in, no sideways scroll, no page error, no app console
     error, no failed request to the app, no broken image from the app, and a screenshot to review.
+    What the report-only page policy would refuse (next.config.ts; Chrome's console says so) is a
+    warning, not a failure, until stage 2 of docs/OWNER_ACTIONS.md item 21 enforces it.
 */
 import { chromium } from "@playwright/test";
 import { AxeBuilder } from "@axe-core/playwright";
@@ -197,7 +199,7 @@ import { championPreviewVerdicts, firstWithGames, readChampionPreview, readChamp
 import { breakdownKeyboardVerdicts, breakdownVerdicts, MULTIKILL_ROLE_LABEL, multikillVerdicts, readBreakdownFocus, readMultikillBoard, readMultikillBreakdown } from "./multikill-facts.mjs";
 import { cardScoreVerdicts, firstScored, readCardScores, readOpenedScore, readTogetherScores, togetherScoreVerdicts } from "./card-score-facts.mjs";
 import { holeVerdicts, holesInput, oneScreenInput, oneScreenVerdicts, readHoles, readOneScreen, workspaceRegionVerdicts } from "./one-screen-facts.mjs";
-import { readPage, readWorkspace, walkSummary, workspaceVerdicts } from "./all-champions-workspace-facts.mjs";
+import { emptyChampionList, readPage, readWorkspace, walkSummary, workspaceVerdicts } from "./all-champions-workspace-facts.mjs";
 import { TABLE_FIGURES, readTableFigures, readTypeFacts, tableFigureVerdicts, typeVerdicts } from "./type-facts.mjs";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -467,10 +469,16 @@ async function checkContext(options) {
 }
 
 function instrument(page) {
-  const log = { console: [], pageErrors: [], failed: [] };
+  const log = { console: [], pageErrors: [], failed: [], reportOnly: [] };
   page.on("console", (m) => {
-    if (m.type() !== "error") return;
     const text = m.text();
+    // What the report-only page policy would refuse (next.config.ts, stage 1 of docs/OWNER_ACTIONS.md
+    // item 21): a finding to fix before stage 2 enforces it, not a page error. The browser tests
+    // fail on it (e2e/test.ts); production can still meet a source the demo never loads. Chrome 158
+    // logs it as information ("… The policy is report-only, …"), older versions as an error
+    // ("[Report Only] Refused to …"); either is counted here, and never as an app console error.
+    if (/^\[Report Only\]|The policy is report-only/.test(text)) return void log.reportOnly.push(text.slice(0, 240));
+    if (m.type() !== "error") return;
     if (/ERR_TUNNEL_CONNECTION_FAILED|ERR_PROXY_CONNECTION_FAILED|ERR_CERT_/.test(text)) report.blockedByEnvironment++;
     else log.console.push(text.slice(0, 240));
   });
@@ -493,7 +501,7 @@ const shot = (page, file, fullPage = false) => page.screenshot({ path: `${out}/$
 
 /** Opens a page and checks what every page must meet; returns false when it did not load. `shownPath`: the path written in its place (an address naming the builds audit's champions). */
 async function visit(page, log, kind, name, path, { fullPage = true, publicPage = false, shownPath } = {}) {
-  const from = { c: log.console.length, e: log.pageErrors.length, f: log.failed.length };
+  const from = { c: log.console.length, e: log.pageErrors.length, f: log.failed.length, r: log.reportOnly.length };
   const res = await page.goto(`${base}${path}`, { waitUntil: "domcontentloaded", timeout: 45_000 });
   await settle(page);
   // A notFound() or an error after the page began streaming still answers 200: wait for the page's
@@ -507,15 +515,16 @@ async function visit(page, log, kind, name, path, { fullPage = true, publicPage 
     brokenImages: [...document.images].filter((i) => i.complete && i.naturalWidth === 0 && i.currentSrc.startsWith(location.origin)).map((i) => i.currentSrc.slice(location.origin.length, location.origin.length + 80)),
   }));
   await shot(page, `${kind}-${name}`, fullPage);
-  const consoleErrors = log.console.slice(from.c), pageErrors = log.pageErrors.slice(from.e), failed = log.failed.slice(from.f);
+  const consoleErrors = log.console.slice(from.c), pageErrors = log.pageErrors.slice(from.e), failed = log.failed.slice(from.f), reportOnly = log.reportOnly.slice(from.r);
   const status = res?.status() ?? 0;
   const said = shownPath ?? path;
-  report.pages.push({ kind, name, path: said, status, ...facts, ...(shownPath ? { at: shownPath } : {}), consoleErrors, pageErrors, failed });
+  report.pages.push({ kind, name, path: said, status, ...facts, ...(shownPath ? { at: shownPath } : {}), consoleErrors, pageErrors, failed, reportOnly });
   const loaded = status > 0 && status < 400 && (publicPage || (!facts.at.startsWith("/login") && !facts.at.startsWith("/no-access") && !facts.screen));
   pass(kind, `${name}: loads${publicPage ? "" : " signed in"} (${said})`, loaded, { status, at: shownPath ?? facts.at, ...(facts.screen ? { screen: facts.screen } : {}) });
   if (!loaded) return false;
   pass(kind, `${name}: no sideways scroll`, facts.scrollX <= 1, facts.scrollX);
   pass(kind, `${name}: no page error or app console error`, pageErrors.length + consoleErrors.length === 0, [...pageErrors, ...consoleErrors].slice(0, 3));
+  if (reportOnly.length) warn(kind, `${name}: the report-only page policy would refuse ${reportOnly.length} load${reportOnly.length === 1 ? "" : "s"} (fix before item 21's stage 2 enforces it)`, reportOnly.slice(0, 3));
   pass(kind, `${name}: no failed request to the app`, failed.length === 0, failed.slice(0, 3));
   pass(kind, `${name}: no broken image from the app`, facts.brokenImages.length === 0, facts.brokenImages.slice(0, 3));
   return true;
@@ -1577,19 +1586,17 @@ async function allChampions(page, log, kind, playerId) {
       heights: rows.slice(0, 8).map((r) => Math.round(r.getBoundingClientRect().height)),
       cut: headers.filter((b) => b.textContent.trim() !== "Champion" && b.scrollWidth > b.clientWidth + 1).map((b) => b.textContent.trim().slice(0, 16)),
       sortedBy: document.querySelector("[data-testid=all-champions-header] [data-sort]")?.textContent?.trim().slice(0, 16) ?? null,
-      // "No games stored for Season 2027." (since 1 Dec 2026; "No games match these filters." before)
-      // when the player has stored games but none in the default season; "No stored games yet…" when
-      // they have none at all.
-      emptyNoMatch: /^No games (match|stored for)/.test(document.querySelector("[data-testid=all-champions-empty]")?.textContent?.trim() ?? ""),
+      // The empty list's one line (fixed words): emptyChampionList says what it means.
+      emptyLine: document.querySelector("[data-testid=all-champions-empty]")?.textContent?.trim().slice(0, 80) ?? null,
     };
   });
-  // A new ranked year: the season follows the current patch's major version (17.x from early
-  // January), so the lineup's first player can have games, but none in the new season, for their
-  // first days. Only then, and only in the year's first six weeks, is an empty list a warning;
-  // otherwise it fails, as a list the player's games should fill.
-  const yearStart = Date.UTC(new Date().getUTCFullYear(), 0, 1);
-  const newRankedYear = Date.now() - yearStart < 42 * 86_400_000;
-  if (facts.rows === 0 && facts.emptyNoMatch && newRankedYear) warn("all-champions", `${kind}: Champion Stats lists no champions in the current season`, "the player has stored games but none this season: a new ranked year's first weeks");
+  // The season follows the current patch's major version (17.x from early January), so the lineup's
+  // first player can have stored games in earlier seasons and none in the current one: a new ranked
+  // year, or a player who has not played this season yet. That is a warning whatever the date (it
+  // was tied to the year's first six weeks until 1 Dec 2026, which would have failed the check from
+  // 12 Feb 2027 for a player still without a 2027 game). Any other empty list fails, as a list the
+  // player's games should fill (scripts/all-champions-workspace-facts.mjs, emptyChampionList).
+  if (facts.rows === 0 && emptyChampionList(facts.emptyLine) === "season") warn("all-champions", `${kind}: Champion Stats lists no champions in the current season`, "the player has stored games in other seasons but none in the current one");
   else {
     pass("all-champions", `${kind}: lists champions`, facts.rows > 0, facts.rows);
     if (kind !== "phone") pass("all-champions", `${kind}: rows are compact (at most 56 px)`, facts.heights.length > 0 && Math.max(...facts.heights) <= 56, facts.heights);

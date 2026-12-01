@@ -109,6 +109,9 @@ const ROWS: OneScreenRow[] = [
   // The builds from the global sample (docs/GLOBAL_BUILDS.md): Summoner's Rift's two groups side by side, the bot lane's, and Arena's.
   { name: "Champion Intel, builds and runes", path: "/lookup?champion=Thresh&section=builds", at: EIGHT_AND_FLOOR, workspace: true },
   { name: "Champion Intel, builds and runes in another role", path: "/lookup?champion=Thresh&role=ADC&section=builds", at: EIGHT_AND_FLOOR, workspace: true },
+  // Summoner's Rift's rank groups (1 Dec 2026): a group shown, and a group with too few games and its way back.
+  { name: "Champion Intel, builds and runes in a rank group", path: "/lookup?champion=Thresh&rank=gold-platinum&section=builds", at: EIGHT_AND_FLOOR, workspace: true },
+  { name: "Champion Intel, builds and runes, a rank group with too few games", path: "/lookup?champion=Ahri&rank=gold-platinum&section=builds", at: EIGHT_AND_FLOOR, workspace: true },
   { name: "Champion Intel, builds and runes in Arena", path: "/lookup?champion=Garen&build=arena&section=builds", at: EIGHT_AND_FLOOR, workspace: true },
   // ARAM (1 Dec 2026): Summoner's Rift's parts with no role choice and the line that it is not ARAM: Mayhem.
   { name: "Champion Intel, builds and runes in ARAM", path: "/lookup?champion=Jinx&build=aram&section=builds", at: EIGHT_AND_FLOOR, workspace: true },
@@ -130,6 +133,7 @@ const ROWS: OneScreenRow[] = [
   { name: "Champion Intel, Compare's builds, the full build", path: "/lookup?champion=Thresh&champion2=Leona&section=builds", at: EIGHT_AND_FLOOR, workspace: true, then: (page) => page.locator('[data-panel="1"] [data-testid="lookup-build-group-choice"] [data-value="build"]').click() },
   { name: "Champion Intel, Compare's builds in Arena", path: "/lookup?champion=Garen&champion2=Jinx&build=arena&section=builds", at: EIGHT_AND_FLOOR, workspace: true },
   { name: "Champion Intel, Compare's builds in ARAM", path: "/lookup?champion=Jinx&champion2=Garen&build=aram&section=builds", at: EIGHT_AND_FLOOR, workspace: true },
+  { name: "Champion Intel, Compare's builds in a rank group", path: "/lookup?champion=Thresh&champion2=Leona&rank=gold-platinum&section=builds", at: EIGHT_AND_FLOOR, workspace: true },
   {
     name: "Champion Intel, the window of every champion",
     path: "/lookup?champion=Ahri",

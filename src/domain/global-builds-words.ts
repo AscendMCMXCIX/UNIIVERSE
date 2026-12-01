@@ -1,7 +1,7 @@
 import { formatCount, percent, percentRange } from "@/lib/format";
 import { ROLE_LABELS, type Role } from "@/domain/roles";
 import { getRiotPlatform } from "@/domain/riot-platforms";
-import { GLOBAL_PLATFORMS, SHOW_GAMES, SMALL_SAMPLE_GAMES, type CollectedCategory, type GlobalCategory, type GlobalSample } from "@/domain/global-builds";
+import { GLOBAL_PLATFORMS, RANK_GROUPS, SHOW_GAMES, SMALL_SAMPLE_GAMES, type CollectedCategory, type GlobalCategory, type GlobalSample, type RankGroup } from "@/domain/global-builds";
 
 /*
   Champion Intel's builds and runes in words (docs/CHAMPION_INTEL.md, "Builds and runes";
@@ -32,6 +32,33 @@ export function categoryChoiceLabel(championName: string): string {
   return `${championName}'s builds: game mode`;
 }
 
+/** Summoner's Rift's rank groups as the rank control names them, and All ranks (the default: the groups added up). */
+export const ALL_RANKS_LABEL = "All ranks";
+export const RANK_LABELS: Record<RankGroup, string> = { "iron-silver": "Iron–Silver", "gold-platinum": "Gold–Platinum", "emerald-diamond": "Emerald–Diamond", "master-plus": "Master+" };
+/** The rank control's options, All ranks first. */
+export const RANK_OPTIONS: ReadonlyArray<{ value: RankGroup | "all"; label: string }> = [{ value: "all", label: ALL_RANKS_LABEL }, ...RANK_GROUPS.map((g) => ({ value: g, label: RANK_LABELS[g] }))];
+
+/** The rank control's accessible name. */
+export function rankChoiceLabel(championName: string): string {
+  return `${championName}'s builds: rank`;
+}
+
+/** Each group's tiers in words. */
+const RANK_TIER_WORDS: Record<RankGroup, string> = { "iron-silver": "Iron, Bronze and Silver", "gold-platinum": "Gold and Platinum", "emerald-diamond": "Emerald and Diamond", "master-plus": "Master, Grandmaster and Challenger" };
+
+/** The rank control's ⓘ: who the group's games are of, and that a game counts toward the group of the player it was found through (All ranks: the groups added up). */
+export function rankTip(rank: RankGroup | null): string {
+  if (!rank) return "Games of players of every rank in every region: the four rank groups added up.";
+  return `Games of ${RANK_TIER_WORDS[rank]} players in every region. A game counts toward the rank group of the player it was found through, so games near a group's edge are shared with the next.`;
+}
+
+/** Arena and ARAM: why they have no rank control (in Compare, where two columns share a desktop window, its first words with the rest behind an ⓘ). */
+export const NOT_SPLIT_WORDS = "Not split by rank";
+export const NOT_SPLIT_TIP = "Their matchmaking does not follow ranked tiers.";
+export const NOT_SPLIT_BY_RANK = `${NOT_SPLIT_WORDS}: their matchmaking does not follow ranked tiers.`;
+/** The link from a rank group with too few games back to All ranks. */
+export const SHOW_ALL_RANKS = "Show all ranks";
+
 /** The role choice's accessible name. */
 export function roleSwitchLabel(championName: string): string {
   return `${championName}'s builds by role`;
@@ -44,10 +71,18 @@ const pct = (x: number) => percent(x, 0);
    The source line.
 --------------------------------------------------------------------------------------------- */
 
-/** The source line's first words, behind its ⓘ. */
+/** The source line's first words, behind its ⓘ (Arena and ARAM). */
 export const SOURCE_WORDS = "Global sample";
+/** Summoner's Rift's: Ranked Solo/Duo alone (the owner's request of 1 Dec 2026, docs/GLOBAL_BUILDS.md, "The counting method"). */
+export const RIFT_SOURCE_WORDS = "Ranked Solo/Duo sample";
+/** The source line's first words for a category. */
+export function sourceLead(category: CollectedCategory): string {
+  return category === "rift" ? RIFT_SOURCE_WORDS : SOURCE_WORDS;
+}
 /** What the sample is: players of every rank on every region's ranked ladders (the frame, FRAME_FLOOR: Iron), never every game, never the team's (with every supported region counted in the window). */
 export const SOURCE_TIP = "Public matches of players on the ranked ladders of every region and tier, weighted by ladder size. A sample, not every game; the team's own games play no part.";
+/** Summoner's Rift's: its Ranked Solo/Duo games only. */
+export const RIFT_SOURCE_TIP = "Ranked Solo/Duo games of players on the ranked ladders of every region and tier, weighted by ladder size. A sample, not every game; the team's own games play no part.";
 /** The frame's tiers in the source line: every one (FRAME_FLOOR: Iron). */
 const FRAME_WORDS = "all ranks";
 /** Where the sample's games come from, with every supported region counted in the window. */
@@ -55,18 +90,31 @@ export const WHERE_WORDS = `all regions, ${FRAME_WORDS}`;
 
 const countedOf = (platforms: readonly string[]) => GLOBAL_PLATFORMS.filter((p) => platforms.includes(p));
 
-/** Where the sample's games come from: "all regions, all ranks" only when every supported region has games counted in the window, else "13 of 15 regions, all ranks". */
-export function whereWords(platforms: readonly string[]): string {
+/**
+ * Where the sample's games come from: "all regions, all ranks" only when every supported region has
+ * games counted in the window, else "13 of 15 regions, all ranks"; on Summoner's Rift the regions
+ * alone ("all regions"), its rank control following them.
+ */
+export function whereWords(platforms: readonly string[], category: CollectedCategory = "arena"): string {
   const counted = countedOf(platforms).length;
-  return counted === GLOBAL_PLATFORMS.length ? WHERE_WORDS : `${formatCount(counted)} of ${formatCount(GLOBAL_PLATFORMS.length)} regions, ${FRAME_WORDS}`;
+  const regions = counted === GLOBAL_PLATFORMS.length ? "all regions" : `${formatCount(counted)} of ${formatCount(GLOBAL_PLATFORMS.length)} regions`;
+  return category === "rift" ? regions : `${regions}, ${FRAME_WORDS}`;
 }
 
-/** The source's ⓘ: SOURCE_TIP with every region counted; else the regions not counted yet (up to two named, more as a count). */
-export function sourceTip(platforms: readonly string[]): string {
+/**
+ * The source's ⓘ: SOURCE_TIP (Summoner's Rift: RIFT_SOURCE_TIP) with every region counted; else the
+ * regions not counted yet (up to two named, more as a count). For a Summoner's Rift rank group, whose
+ * players: "Ranked Solo/Duo games of Gold and Platinum players on every region's ladders, …".
+ */
+export function sourceTip(platforms: readonly string[], category: CollectedCategory = "arena", rank: RankGroup | null = null): string {
   const missing = GLOBAL_PLATFORMS.filter((p) => !platforms.includes(p));
-  if (!missing.length) return SOURCE_TIP;
+  if (category === "rift" && rank) {
+    const where = !missing.length ? "on every region's ladders" : missing.length <= 2 ? `on the ladders, none yet from ${missing.map((p) => getRiotPlatform(p)?.label ?? p.toUpperCase()).join(", ")}` : `on ${formatCount(countedOf(platforms).length)} of ${formatCount(GLOBAL_PLATFORMS.length)} regions' ladders`;
+    return `Ranked Solo/Duo games of ${RANK_TIER_WORDS[rank]} players ${where}, weighted by ladder size. A sample, not every game; the team's own games play no part.`;
+  }
+  if (!missing.length) return category === "rift" ? RIFT_SOURCE_TIP : SOURCE_TIP;
   const where = missing.length <= 2 ? `of every tier, none yet from ${missing.map((p) => getRiotPlatform(p)?.label ?? p.toUpperCase()).join(", ")}` : `of ${formatCount(countedOf(platforms).length)} of ${formatCount(GLOBAL_PLATFORMS.length)} regions, every tier`;
-  return `Public matches from the ranked ladders ${where}, weighted by ladder size. A sample, not every game; the team's own games play no part.`;
+  return `${category === "rift" ? "Ranked Solo/Duo games from the ladders" : "Public matches from the ranked ladders"} ${where}, weighted by ladder size. A sample, not every game; the team's own games play no part.`;
 }
 
 /** "163,630 games": the category's games observed over the window, every champion. */
@@ -94,23 +142,37 @@ export function samplePatchWords(s: Pick<GlobalSample, "patches" | "windowPatche
   return `patches ${older.slice(0, -1).join(", ")} and ${older[older.length - 1]}`;
 }
 
-/** The whole source line ("Global sample · 163,630 games · all regions, all ranks · last 3 patches"; "13 of 15 regions, all ranks" while some region has none counted). */
-export function sourceWords(s: Pick<GlobalSample, "categoryGames" | "patches" | "windowPatches" | "currentPatch" | "platforms">): string {
-  return `${SOURCE_WORDS} · ${sampleGamesWords(s)} · ${whereWords(s.platforms)} · ${samplePatchWords(s)}`;
+/**
+ * The whole source line ("Global sample · 71,650 games · all regions, all ranks · last 3 patches"
+ * in ARAM and Arena; "13 of 15 regions, all ranks" while some region has none counted). Summoner's
+ * Rift's names its queue and the rank group shown, where the page draws its rank control: "Ranked
+ * Solo/Duo sample · 163,630 games · all regions · All ranks · last 3 patches".
+ */
+export function sourceWords(s: Pick<GlobalSample, "categoryGames" | "patches" | "windowPatches" | "currentPatch" | "platforms"> & { rank?: RankGroup | null }, category: CollectedCategory = "arena"): string {
+  const rank = category === "rift" ? ` · ${s.rank ? RANK_LABELS[s.rank] : ALL_RANKS_LABEL}` : "";
+  return `${sourceLead(category)} · ${sampleGamesWords(s)} · ${whereWords(s.platforms, category)}${rank} · ${samplePatchWords(s)}`;
 }
 
 /** The "small sample" mark beside a champion's games. */
 export const SMALL_SAMPLE_WORDS = "small sample";
 export const SMALL_SAMPLE_TIP = `Fewer than ${formatCount(SMALL_SAMPLE_GAMES)} games once weighted: shares can still move a fair way as more games are counted.`;
 
-/** "1,234 games as Support": the champion's own games in the role shown (effective, once weighted). */
-export function roleGamesWords(role: Role | null, n: number): string {
-  return role ? `${games(n)} as ${ROLE_LABELS[role]}` : games(n);
+/** Games of a rank group ("1,234 Gold–Platinum games"), or of All ranks ("1,234 games"). */
+const rankGames = (n: number, rank: RankGroup | null | undefined) => (rank ? `${formatCount(n)} ${RANK_LABELS[rank]} game${Math.round(n) === 1 ? "" : "s"}` : games(n));
+
+/** "1,234 games as Support", "1,234 Gold–Platinum games as Support": the champion's own games in the role shown (effective, once weighted), in the rank group shown. */
+export function roleGamesWords(role: Role | null, n: number, rank: RankGroup | null = null): string {
+  return role ? `${rankGames(n, rank)} as ${ROLE_LABELS[role]}` : rankGames(n, rank);
 }
 
-/** The champion's games, weighted: how many were seen, and what they are worth as a sample (a match weighs more for each of its ranked players: docs/GLOBAL_BUILDS.md, "What the weights estimate"). */
-export function roleGamesTip(name: string, observed: number, effective: number): string {
-  return `${formatCount(observed)} of ${name}'s games were seen. Weighted by ladder size and each match's ranked players, they count as ${games(effective)}: every share and threshold uses that.`;
+/**
+ * The champion's games, weighted: how many were seen, and what they are worth as a sample. In ARAM
+ * and Arena a match weighs more for each of its ranked players (docs/GLOBAL_BUILDS.md, "The counting
+ * method"); on Summoner's Rift (Ranked Solo/Duo, where every player is ranked) by ladder size alone.
+ */
+export function roleGamesTip(name: string, observed: number, effective: number, category: CollectedCategory = "arena"): string {
+  const by = category === "rift" ? "ladder size" : "ladder size and each match's ranked players";
+  return `${formatCount(observed)} of ${name}'s games were seen. Weighted by ${by}, they count as ${games(effective)}: every share and threshold uses that.`;
 }
 
 /** A role's share of the champion's games ("82%"), and the words a screen reader hears after it ("Support 82% of the champion's games"). */
@@ -236,16 +298,17 @@ export function noneTip(championName: string, windowPatches: readonly string[]):
   return `No games of ${championName} have been counted in the global sample on ${patchSpan(windowPatches)}.`;
 }
 
-/** Not enough games yet, with the count, over the window ("in the last 3 patches"; "on patch 27.1" when the window is one patch). */
-export function fewWords(games: number, windowPatches: readonly string[]): string {
+/** Not enough games yet, with the count, over the window ("in the last 3 patches"; "on patch 27.1" when the window is one patch), of a rank group ("Not enough Gold–Platinum games yet …") or of all. */
+export function fewWords(games: number, windowPatches: readonly string[], rank: RankGroup | null = null): string {
   const where = windowPatches.length > 1 ? `in ${windowWords(windowPatches)}` : `on ${windowWords(windowPatches)}`;
-  return `Not enough games yet ${where} (${formatCount(games)} of ${formatCount(SHOW_GAMES)})`;
+  return `Not enough ${rank ? `${RANK_LABELS[rank]} ` : ""}games yet ${where} (${formatCount(games)} of ${formatCount(SHOW_GAMES)})`;
 }
-/** Why a category shows no builds yet: from SHOW_GAMES weighted games in one role (Summoner's Rift), or in the mode (Arena and ARAM, which have no roles: `role` null). */
-export function fewTip(championName: string, games: number, role: Role | null, windowPatches: readonly string[]): string {
+/** Why a category shows no builds yet: from SHOW_GAMES weighted games in one role (Summoner's Rift), or in the mode (Arena and ARAM, which have no roles: `role` null); in a rank group, its games. */
+export function fewTip(championName: string, games: number, role: Role | null, windowPatches: readonly string[], rank: RankGroup | null = null): string {
   const where = role ? ` as ${ROLE_LABELS[role]}` : "";
   const over = windowPatches.length > 1 ? `over ${windowWords(windowPatches)}` : `on ${windowWords(windowPatches)}`;
-  return `Builds show from ${formatCount(SHOW_GAMES)} weighted games${role ? " in one role" : ""}. ${championName} has ${formatCount(games)}${where} in the global sample ${over}.`;
+  const of = rank ? `in ${RANK_LABELS[rank]} games` : "in the global sample";
+  return `Builds show from ${formatCount(SHOW_GAMES)} weighted games${role || rank ? " in one role" : ""}. ${championName} has ${formatCount(games)}${where} ${of} ${over}.`;
 }
 
 /** ARAM: Mayhem (Riot's name for the mode, queue 2400): Riot keeps its matches private, so it is never collected, and never counted as ARAM. */

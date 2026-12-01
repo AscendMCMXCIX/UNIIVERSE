@@ -26,6 +26,8 @@ import type { NamesBody, PopulationBody, WindowBody } from "./ingest-schema";
     its end and answers "already counted", another window that moved it first answers "taken". All
     writes take one transaction-level lock, so two windows merging the same rows wait for each other
     (about 16 requests a day: no contention worth more).
+  - Rows and totals are keyed by their rank group too (Summoner's Rift's four; ARAM's and Arena's
+    "all"), so a window's group rows merge into their own group's rows only.
   - Merge and trim, inside the database: each row is added to the stored one and each kind trimmed
     to its total, its 40 heaviest values and the window's own 10 heaviest (domain/global-builds
     mergeRows, which mergeStatement does in SQL: tests/db compares the two), in one statement per 200
@@ -73,8 +75,9 @@ async function preflight(db: Db, options: IngestOptions): Promise<{ kept: KeptPa
   return { kept };
 }
 
-const keyOf = (r: Pick<GlobalBuildRow, "patch" | "category" | "champion" | "role">) => `${r.champion}|${r.patch}|${r.category}|${r.role}`;
-const byKey = (a: GlobalBuildRow, b: GlobalBuildRow) => a.champion - b.champion || (a.patch < b.patch ? -1 : a.patch > b.patch ? 1 : 0) || (a.category < b.category ? -1 : a.category > b.category ? 1 : 0) || (a.role < b.role ? -1 : a.role > b.role ? 1 : 0);
+const keyOf = (r: Pick<GlobalBuildRow, "patch" | "category" | "champion" | "role" | "group">) => `${r.champion}|${r.patch}|${r.category}|${r.role}|${r.group}`;
+const order = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+const byKey = (a: GlobalBuildRow, b: GlobalBuildRow) => a.champion - b.champion || order(a.patch, b.patch) || order(a.category, b.category) || order(a.role, b.role) || order(a.group, b.group);
 
 /**
  * domain/global-builds mergeRows in SQL, for up to 200 window rows given as one JSON array: each
@@ -85,13 +88,13 @@ const byKey = (a: GlobalBuildRow, b: GlobalBuildRow) => a.champion - b.champion 
  * Nothing is returned: the stored counts stay in the database.
  */
 function mergeStatement(rows: readonly GlobalBuildRow[], at: Date) {
-  const json = JSON.stringify(rows.map((r) => ({ patch: r.patch, category: r.category, champion: r.champion, role: r.role, n: r.n, w: r.w, w2: r.w2, ww: r.ww, tl: r.tl, kinds: r.kinds })));
+  const json = JSON.stringify(rows.map((r) => ({ patch: r.patch, category: r.category, champion: r.champion, role: r.role, rank_group: r.group, n: r.n, w: r.w, w2: r.w2, ww: r.ww, tl: r.tl, kinds: r.kinds })));
   return sql`
     WITH d AS (
-      SELECT * FROM jsonb_to_recordset(${json}::jsonb) AS d(patch text, category text, champion integer, role text, n integer, w double precision, w2 double precision, ww double precision, tl integer, kinds jsonb)
+      SELECT * FROM jsonb_to_recordset(${json}::jsonb) AS d(patch text, category text, champion integer, role text, rank_group text, n integer, w double precision, w2 double precision, ww double precision, tl integer, kinds jsonb)
     )
-    INSERT INTO global_builds (patch, category, champion, role, n, w, w2, ww, tl, kinds, updated_at)
-    SELECT d.patch, d.category, d.champion, d.role,
+    INSERT INTO global_builds (patch, category, champion, role, rank_group, n, w, w2, ww, tl, kinds, updated_at)
+    SELECT d.patch, d.category, d.champion, d.role, d.rank_group,
       coalesce(g.n, 0) + d.n, coalesce(g.w, 0) + d.w, coalesce(g.w2, 0) + d.w2, coalesce(g.ww, 0) + d.ww, coalesce(g.tl, 0) + d.tl,
       (SELECT coalesce(jsonb_object_agg(k.kind, k.entries), '{}'::jsonb) FROM (
         SELECT v.kind, jsonb_agg(jsonb_build_array(v.value, v.n, v.w, v.w2, v.ww) ORDER BY v.value <> '', v.w DESC, v.n DESC, v.value COLLATE "C") AS entries
@@ -110,8 +113,8 @@ function mergeStatement(rows: readonly GlobalBuildRow[], at: Date) {
         GROUP BY v.kind
       ) k),
       ${at.toISOString()}::timestamptz
-    FROM d LEFT JOIN global_builds g ON g.champion = d.champion AND g.patch = d.patch AND g.category = d.category AND g.role = d.role
-    ON CONFLICT (champion, patch, category, role) DO UPDATE SET n = excluded.n, w = excluded.w, w2 = excluded.w2, ww = excluded.ww, tl = excluded.tl, kinds = excluded.kinds, updated_at = excluded.updated_at`;
+    FROM d LEFT JOIN global_builds g ON g.champion = d.champion AND g.patch = d.patch AND g.category = d.category AND g.role = d.role AND g.rank_group = d.rank_group
+    ON CONFLICT (champion, patch, category, role, rank_group) DO UPDATE SET n = excluded.n, w = excluded.w, w2 = excluded.w2, ww = excluded.ww, tl = excluded.tl, kinds = excluded.kinds, updated_at = excluded.updated_at`;
 }
 
 /** The window's own rules besides the schema: it ends before the app's now less the lag (give or take a few minutes of clock), lasts at most a day, and starts at or after the cursor read. */
@@ -172,14 +175,15 @@ export async function ingestWindow(db: Db, body: WindowBody, options: IngestOpti
     // go to JSON as their shortest exact text whatever the session's setting, so no digit is lost.
     await tx.execute(sql`SET LOCAL extra_float_digits = 1`);
     for (let i = 0; i < ordered.length; i += 200) await tx.execute(mergeStatement(ordered.slice(i, i + 200), new Date(now)));
-    // Each category's sample on each patch: games, weights, the servers and tiers seen, the first and last window.
+    // Each category's sample on each patch, per rank group: games, weights, the servers and tiers seen, the first and last window.
     for (const t of totals) {
-      const [was] = await tx.select().from(globalBuildTotals).where(and(eq(globalBuildTotals.patch, t.patch), eq(globalBuildTotals.category, t.category)));
+      const [was] = await tx.select().from(globalBuildTotals).where(and(eq(globalBuildTotals.patch, t.patch), eq(globalBuildTotals.category, t.category), eq(globalBuildTotals.rankGroup, t.group)));
       const platforms = GLOBAL_PLATFORMS.filter((p) => p === body.platform || (Array.isArray(was?.platforms) && was.platforms.includes(p)));
       const tierSet = new Set([...(Array.isArray(was?.tiers) ? was.tiers : []), ...t.tiers]);
       const values = {
         patch: t.patch,
         category: t.category,
+        rankGroup: t.group,
         n: (was?.n ?? 0) + t.n,
         w: (was?.w ?? 0) + t.w,
         platforms,
@@ -188,7 +192,7 @@ export async function ingestWindow(db: Db, body: WindowBody, options: IngestOpti
         lastWindow: was?.lastWindow && was.lastWindow > end ? was.lastWindow : end,
         updatedAt: new Date(now),
       };
-      await tx.insert(globalBuildTotals).values(values).onConflictDoUpdate({ target: [globalBuildTotals.patch, globalBuildTotals.category], set: { n: values.n, w: values.w, platforms: values.platforms, tiers: values.tiers, firstWindow: values.firstWindow, lastWindow: values.lastWindow, updatedAt: values.updatedAt } });
+      await tx.insert(globalBuildTotals).values(values).onConflictDoUpdate({ target: [globalBuildTotals.patch, globalBuildTotals.category, globalBuildTotals.rankGroup], set: { n: values.n, w: values.w, platforms: values.platforms, tiers: values.tiers, firstWindow: values.firstWindow, lastWindow: values.lastWindow, updatedAt: values.updatedAt } });
     }
     return { ok: true, outcome: "counted" as const, status: 200, rows: ordered.length, dropped };
   });

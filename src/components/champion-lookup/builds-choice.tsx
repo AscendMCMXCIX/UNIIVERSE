@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { DEFAULT_GLOBAL_CATEGORY, type GlobalCategory } from "@/domain/global-builds";
+import { DEFAULT_GLOBAL_CATEGORY, type GlobalCategory, type RankGroup } from "@/domain/global-builds";
 import type { RiftGroup } from "@/domain/global-builds-words";
 import type { Role } from "@/domain/roles";
 
@@ -13,6 +13,8 @@ import type { Role } from "@/domain/roles";
   - the category (Summoner's Rift, Arena, ARAM, ARAM: Mayhem), the page's (build=): both columns of
     Compare read the same category, so changing either column's choice changes both, and Swap, ✕
     and a new champion keep it (an old link's queue=, Matchup Intel's until 1 Dec 2026, is ignored);
+  - Summoner's Rift's rank group (All ranks, Iron–Silver, Gold–Platinum, Emerald–Diamond, Master
+    and above), the page's like the category (rank=): both columns of Compare read the same group;
   - in Compare, which group of Summoner's Rift's parts both columns show (Runes and spells, Early
     items, Full build: so the board fits a desktop window), the page's, not in the address;
   - whether it sits in a column of Compare (its rows then take the board's own, so the two
@@ -28,6 +30,9 @@ export interface BuildsChoice {
   /** The category shown (Summoner's Rift by default). */
   category: GlobalCategory;
   setCategory: (category: GlobalCategory) => void;
+  /** Summoner's Rift's rank group shown; null for All ranks (the default). */
+  rank?: RankGroup | null;
+  setRank?: (rank: RankGroup | null) => void;
   /** Compare: the group of Summoner's Rift's parts both columns show. */
   group?: RiftGroup;
   setGroup?: (group: RiftGroup) => void;
@@ -47,5 +52,6 @@ export function useBuildsChoice(): BuildsChoice {
   const [role, setRole] = React.useState<Role | null>(null);
   const [category, setCategory] = React.useState<GlobalCategory>(DEFAULT_GLOBAL_CATEGORY);
   const [group, setGroup] = React.useState<RiftGroup>("runes");
-  return held ?? { role, setRole, category, setCategory, group, setGroup };
+  const [rank, setRank] = React.useState<RankGroup | null>(null);
+  return held ?? { role, setRole, category, setCategory, rank, setRank, group, setGroup };
 }

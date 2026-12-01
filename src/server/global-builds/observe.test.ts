@@ -114,8 +114,10 @@ describe("a match's category, by its own record", () => {
   const seats: SeatScript[] = [{ puuid: "gb-x", championId: 86, teamPosition: "TOP", win: true }];
   const of = (queueId: number, mapId: number, gameMode: string, more: { gameDuration?: number; endOfGameResult?: string; gameVersion?: string } = {}) => countedMatch(riotMatch({ matchId: "TEST_C", queueId, mapId, gameMode, seats, ...more }));
 
-  it("counts Summoner's Rift's six queues, Arena's every queue and ARAM's queue 450, on the game's patch", () => {
-    for (const q of [400, 420, 430, 440, 490, 700]) expect(of(q, 11, "CLASSIC")).toEqual({ category: "rift", patch: "16.23" });
+  // Changed 1 Dec 2026: Summoner's Rift is Ranked Solo/Duo (420) only; Draft, Blind, Ranked Flex, Quickplay and Clash were counted until then.
+  it("counts Summoner's Rift's Ranked Solo/Duo, Arena's every queue and ARAM's queue 450, on the game's patch", () => {
+    expect(of(420, 11, "CLASSIC")).toEqual({ category: "rift", patch: "16.23" });
+    for (const q of [400, 430, 440, 490, 700]) expect(of(q, 11, "CLASSIC"), String(q)).toBeNull();
     for (const q of [1700, 1710, 1750, 1790]) expect(of(q, 30, "CHERRY")).toEqual({ category: "arena", patch: "16.23" });
     // Added 1 Dec 2026 (the owner's request: ARAM in the builds and runes, not just Mayhem).
     expect(of(450, 12, "ARAM")).toEqual({ category: "aram", patch: "16.23" });
@@ -228,9 +230,13 @@ describe("a Summoner's Rift game's seats", () => {
     expect(v.observations[0]!.values.core).toBe("6672>3072>3036");
   });
 
-  it("makes rows the store accepts, with nothing that names a player or the match", () => {
-    const rows = countObservations(seen.observations, seen.patch);
-    expect(rows.every((r) => rowProblem(r) === null)).toBe(true);
+  it("makes rows the store accepts once the collector gives the game its rank group, with nothing that names a player or the match", () => {
+    // Every seat comes as ALL_RANKS: the collector sets a Summoner's Rift game's group per draw (one game can be reached through two groups), and a Rift row of "all" is never made.
+    expect(seen.observations.every((o) => o.group === "all")).toBe(true);
+    expect(countObservations(seen.observations, seen.patch)).toEqual([]);
+    const rows = countObservations(seen.observations.map((o) => ({ ...o, group: "emerald-diamond" as const })), seen.patch);
+    expect(rows).toHaveLength(seen.observations.length);
+    expect(rows.every((r) => rowProblem(r) === null && r.group === "emerald-diamond")).toBe(true);
     const text = JSON.stringify([seen, rows]);
     expect(text).not.toMatch(/gb-|TEST_|Name\d|"puuid"/);
   });
@@ -279,7 +285,7 @@ describe("an ARAM game's seats", () => {
 
   it("makes rows the store accepts, apart from Summoner's Rift's, with nothing that names a player or the match", () => {
     const rift = observeMatch(riftGame().match, riftGame().timeline, 1, ctx())!;
-    const rows = countObservations([...seen.observations, ...rift.observations], "16.23");
+    const rows = countObservations([...seen.observations, ...rift.observations.map((o) => ({ ...o, group: "gold-platinum" as const }))], "16.23");
     expect(rows.every((r) => rowProblem(r) === null)).toBe(true);
     expect(rows.filter((r) => r.category === "aram").map((r) => r.role)).toEqual(Array(10).fill("all"));
     // Jinx: one ARAM row and one Summoner's Rift row, each with its own seat.

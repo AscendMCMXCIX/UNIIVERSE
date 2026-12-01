@@ -14,6 +14,57 @@
 - **In progress:** a session or an open PR is on it.
 - **Retired:** removed on purpose. Do not bring it back.
 
+## Self-sustaining through 2027 (audit of 1 Dec 2026)
+
+**The owner's aim:** the site runs unattended through 2027, with no new features or redesigns. A read-only audit listed what would break or go unnoticed; branch `fix/sustain-2027` does the engineering part. The owner's own steps go into docs/OWNER_ACTIONS.md from the coordinating session.
+
+| Finding | What was done |
+|---|---|
+| **The database's size was checked only on GitHub's schedule** (the Production check's "Backups and database size", with its 80% `database-size` issue), and GitHub stops a public repository's schedules after 60 days without a commit. | The daily `integrity` job, which the database's tick and Vercel's cron run, records `pg_database_size` (`src/server/ops/db-size.ts`). `/api/health` lists `db-size` in `failingJobs` from 80% of the plan, with the Production check's 500 MB, arithmetic and words (`src/domain/db-size.ts`), and says how large in `databaseSize` (a size in MB, a share and a time only). An outside uptime monitor watching `failingJobs` (owner checklist item 4) then catches it. Admin → System Health shows the size in one line under the statuses; the scheduled Data jobs run's health line adds the size. Unit tests (`src/domain/db-size.test.ts`, the workflow's jq in `scheduled-alert.test.ts`) and DB tests for both states (`tests/db/db-size-alert.test.ts`), on Postgres and PGlite. docs/MONITORING.md. |
+| **Node:** production runs Node 24, CI tested on 22, and `engines` `>=20.9` would let Vercel move to an untested Node 26. | `node-version: 24` in every workflow that sets one (ci, production-check, global-builds, webkit; data-jobs, probe, smoke and the backup repository's workflow set none). `engines` `"24.x"`, `@types/node` `^24.19.4` (lockfile updated with pnpm; the overrides kept). Dependabot leaves majors out, so `@types/node` stays on 24. The session's machine has Node 22 only: `pnpm verify` passed there with the Node 24 types; CI on 24 is the proof. Workflows changed: the Workflow lint check runs actionlint on the pull request. This settles the tracked "Node.js 22 end of life" item. |
+| **A Production check false alarm from 12 Feb 2027:** an empty Champion Stats list for the lineup's first player was a warning only in a year's first 42 days. | A warning whenever the list's line says the player has stored games but none in the season shown ("No games stored for Season …"), on any date; no stored games, games counted but none listed, or any other line still fail (`emptyChampionList`, `scripts/all-champions-workspace-facts.mjs`; tests in `src/server/ops/live-check-workspace.test.ts`). |
+| **The backup size limit** (100 MB): the copies were about 51 MB and grow 5–8 MB a month, so the weekly backup would have failed around mid-2027. | 200 MB in `scripts/backup-db.sh` and in `docs/backup-repository/.github/workflows/backup.yml` (`max_mb`'s default and both `MAX_MB` lines); the warning stays at 80% of the limit, now 160 MB. A unit test holds both copies to 200. docs/BACKUPS.md. **The private `uniiverse-backups` repository's own copy of the workflow must be updated too** (the coordinating session does it): until then its scheduled runs pass 100 explicitly. |
+| **Dependabot** asked for a `dependencies` label that does not exist. | The `labels:` lines removed from `.github/dependabot.yml`. |
+| **2027's later seasons:** 2027 has Season 1 only; in 2026 Riot opened Season 2 at 26.9 (29 Apr) and Season 3 at 26.15 (29 Jul). | docs/RANKED_PROGRESS.md, "2027's later seasons": each needs a one-line entry in `src/domain/ranked-year.ts` from Riot's notes; until then nothing fails and the games are labelled Season 1. No entry added in advance (Riot's patch and date). The coordinating session schedules checks in late April and late July 2027. |
+
+## The owner's answers of 1–2 Dec 2026, and a responsive fix
+
+**Answers recorded** (docs/OWNER_ACTIONS.md):
+- 16 keep; 17 leave dormant; 24 accept.
+- 21: investigated before accepting (security stage 1, below).
+- 22: `account_match_prep` approved, once the 7 Dec backup is restore-checked and no dependencies remain. A scheduled check on 8 Dec does it.
+- 26: with the owner.
+- Riot's written confirmation is required before builds are switched on.
+
+**Builds and runes: more representative, rank groups** (collection still off).
+- An analysis, with a simulation, found that option (a)'s only bias was the queue mix. Normal games weighed unranked friends' choices by their ranked players, which moved popular champions' build shares by about 2.5–4 points (win rates 0.1–0.6). It also made rank groups unsound.
+- Built instead: Summoner's Rift counts Ranked Solo/Duo games only, so every game counts once.
+- Four rank groups beside "All ranks", with exact All-ranks game counts.
+- Master+ is drawn ×4 with the weights kept exact.
+- Ladder sizes are re-checked every run, for the season start.
+- Migration 0075 adds `rank_group` to the two empty tables.
+- One independent review: ship after fixes, applied.
+- The registration text and the privacy row are rewritten for it.
+
+**Security stage 1** (item 21; no behaviour change).
+- A `db-tls` Data job checks the database certificate chain against Supabase's 2021 and 2025 root CAs (byte-for-byte from Supabase's official sources) and Node's roots.
+- The full source-restricting CSP is sent as report-only. The e2e fixture fails on any violation.
+- One independent review: ship.
+- Stage 2 (verification on, the CSP enforced) follows once `db-tls` reads authorized on production.
+
+**Self-sustaining through 2027** (the audit's section below).
+
+**Champion Stats' rows** (the owner's report of 2 Dec 2026: the ten rows left large empty space on tall windows).
+- The ten rows now share the room the page gives them: from the compact row up to 3.5rem, with the portrait and type stepping up through the tokens. Pure CSS, using container query units.
+- Measured:
+  - 2000×990: empty space under the card 186 → 18 px;
+  - 2560×1313: 388 → 87 px, at the 3.5rem cap;
+  - the 1366×657 floor: 40 → 16 px;
+  - no page scroll at any size, and the pager directly under the table.
+- Other pages that share the components size their rows from the window and do not have this cause.
+
+**Backups:** the private repository's limit was raised to 200 MB (uniiverse-backups #3, merged on 1 Dec).
+
 ## The owner's decisions of 1 Dec 2026 (second set)
 
 **The decisions** (the owner's message of 1 Dec 2026), each with what was done (docs/OWNER_ACTIONS.md has the table and the one checklist):
@@ -188,7 +239,7 @@ None of these is worth a design change.
 - **Tailwind 4.3.5:** on Safari 26 the filter sheet ends 10px past the screen's foot in the installed app. Look at it before the next Tailwind update.
 - **Phones' first byte:** the worker's start in the field beacon (needs the privacy wording).
 - **The multikill comparison's cold read:** gone with the new score (no comparison statement); #367 closed as superseded.
-- **Node.js 22 end of life (30 Apr 2027):** move the workflows and the build to Node 24 before about March 2027.
+- **Node.js 22 end of life (30 Apr 2027):** done on 1 Dec 2026 ("Self-sustaining through 2027", above): the workflows and `engines` are on Node 24.
 - **2028's ranked year:** before about December 2027. System Health raises a notice when a patch has none.
 - **The perf probe's global builds step:** comes with the enabling PR.
 - **All Champions, a pre-existing local flake:** an Escape within about 5 ms of the preview's handover from its window to the pane is ignored, and the game's window stays open. It fails 2 in 5 on a loaded machine, on `main` too, and has passed first time in CI. No person can press that fast.
@@ -905,6 +956,8 @@ Between them: the Production check after every deploy and daily at 05:37 UTC (de
    **The setup key** (`UNIIVERSE_ACCESS_PASSWORD`, for setup and owner recovery) is a permanent Owner credential, so it should be long and random. Before changing it, check in Vercel (Production) whether `UNIIVERSE_AUTH_SECRET` is set: when it is not, the setup key also keys the erasure records (`src/server/auth/mode.ts`, `src/server/privacy/tokens.ts`), and replacing whichever one is in use makes the earlier records unusable (the daily integrity job then says so; docs/BACKUPS.md). **Recommended:** if `UNIIVERSE_AUTH_SECRET` is set, make the setup key 32+ random characters from your password manager, then redeploy; if not, leave both until a session prepares the change with you.
 
    **Trade-offs the 2–3 Nov review left to you** (OVERNIGHT_ENGINEERING_REPORT.md, "Not changed, for you to decide"): scrypt's cost 2^14, below OWASP's 2^17 (`src/server/auth/password.ts`; raising it needs a rehash at sign-in); no nonce-based Content-Security-Policy (the page policy sets framing, base, form and object rules only, `next.config.ts`; a nonce would make every page render per request); the database connection's TLS without certificate verification (`require`, `src/server/db/create.ts`; verifying needs Supabase's CA certificate in the deployment). **Recommended: accept all three for now** and change each when that code is next touched.
+
+   *1 Dec 2026 update (docs/OWNER_ACTIONS.md item 21):* the CPU argument against a nonce is outdated: every one of the 50 pages already renders per request (`pnpm build` marks them all `ƒ`; only the not-found page and the icons are static), so a nonce would add a header and a few bytes per page, not per-request rendering. Both of the other two now come in stages at no cost: stage 1 (this batch) changes nothing production does: a `db-tls` Data job reports whether the database's certificate would pass verification with Supabase's CA (now in the repository, `src/server/db/supabase-ca.ts`), and pages send the full policy report-only while every browser test fails on a violation of it. Stage 2 switches verification on and enforces the policy.
 7. **Riot's Developer Portal** (about 10 minutes at developer.riotgames.com, signed in with the account that owns the key): check that production's key belongs to a Personal product for UNIIVERSE and that its description matches the one in docs/RIOT_COMPLIANCE.md (an older one may still describe Clash Scout, or leave out match timelines and the rank checks). Don't create another application or move production to another application's key: that would change every stored player id (docs/RIOT_COMPLIANCE.md, "Registering the product (Personal key)"). **Recommended: do it once.** Afterwards, when Riot forwards a deletion request about a player who is not a member, apply it with the erasure tool (docs/RIOT_COMPLIANCE.md, row 6). **17 Nov (Sydney):** you reported the description updated to the one in #292's docs/RIOT_COMPLIANCE.md, which adds Matchup Intel (its step 1; item 19); whether production's key belongs to a Personal product for UNIIVERSE was not reported.
 8. **Dependabot's `minimatch` alert (10): fixed on 18 Nov, nothing to do.** #302 moved `@typescript-eslint` to 8.73.0, which takes `minimatch` 11, and Dependabot marked the alert fixed at 12:32 UTC (the advisory covers 7.0.0 to before 11.0.1; ESLint 9's own 3.1.5 is outside it). It was development-only throughout. The second alert (11), for `next`, was fixed the same day (item 18); no alert is open.
 9. **Merged branches**: on 7 Nov, 267 of the 276 branches besides `main` were fully merged into it; deleting them loses nothing (a merged PR's branch can be restored from its PR page). **Recommended: delete them** (yours to do: on 16 Nov this session's proxy refused its branch deletions, and on 18 Nov its permission check refused one; the branches of 18 Nov that never became pull requests can go too, Branches above, and the two `ios-sim/` branches of 10 Nov, unless you want the iOS Simulator workflow kept); that takes item 1's match id out of four branches' current files but not out of the repository, since each of those tips is in `main`'s history, where 28 commits' copy of the file holds it (item 1). Keep `research/draft-intelligence` and `clash-live` (archives), #212's branch and those of the work in progress (In progress; the PRs of release batches 1 and 2, #259, #260 and Dependabot's #293 have merged since); the three superseded ones (Branches, above) can go too, since their work is on `main` another way.

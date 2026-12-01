@@ -1,5 +1,15 @@
 import { describe, expect, it } from "vitest";
 import {
+  ALL_RANKS_LABEL,
+  NOT_SPLIT_BY_RANK,
+  NOT_SPLIT_TIP,
+  NOT_SPLIT_WORDS,
+  RANK_LABELS,
+  RANK_OPTIONS,
+  RIFT_SOURCE_TIP,
+  SHOW_ALL_RANKS,
+  rankChoiceLabel,
+  rankTip,
   ARAM_ONLY,
   ARENA_NO_WIN_RATES,
   CATEGORY_LABELS,
@@ -42,8 +52,8 @@ import { GLOBAL_PLATFORMS } from "./global-builds";
 /** Words as tip-length.test.ts counts them: whitespace-separated, each with a letter or a digit. */
 const words = (t: string) => t.split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w)).length;
 const REFUSED = /\b(timer|countdown|verified|tracked|tracking|best|should|recommend\w*|optimal|every game played|all games)\b/i;
-/** The team builds' wording, retired on 30 Nov 2026: never in the global builds' words. */
-const TEAM_SOURCE = /in the team's matches|team's (stored )?matches|Master\+|Ranked Solo\/Duo|Highest win rate/i;
+/** The team builds' wording, retired on 30 Nov 2026: never in the global builds' words ("Master+" and "Ranked Solo/Duo" are the global sample's own since 1 Dec 2026: a rank group and Summoner's Rift's queue). */
+const TEAM_SOURCE = /in the team's matches|team's (stored )?matches|Highest win rate/i;
 const PARTS = Object.keys(PART_LABELS) as GlobalPartKey[];
 const WINDOW = ["26.22", "26.21", "26.20"];
 const sample = { categoryGames: 163_630, currentPatch: "26.22", patches: WINDOW, windowPatches: WINDOW, platforms: [...GLOBAL_PLATFORMS] };
@@ -140,6 +150,55 @@ describe("the global builds' words", () => {
     expect(ARENA_NO_WIN_RATES).toBe("No win rates: Riot does not allow them for Arena augments and items.");
   });
 
+  // Added 1 Dec 2026 (the owner's request: "Ensure players can distinguish between rank-specific and global statistics, with appropriate sample sizes and clear indications when there is insufficient data").
+  it("write Summoner's Rift's line with its queue and the rank group shown, and say what a rank group is", () => {
+    expect(sourceWords({ ...sample, rank: null }, "rift")).toBe("Ranked Solo/Duo sample · 163,630 games · all regions · All ranks · last 3 patches");
+    expect(sourceWords({ ...sample, categoryGames: 62_179, rank: "gold-platinum" }, "rift")).toBe("Ranked Solo/Duo sample · 62,179 games · all regions · Gold–Platinum · last 3 patches");
+    expect(whereWords(GLOBAL_PLATFORMS, "rift")).toBe("all regions");
+    expect(whereWords(GLOBAL_PLATFORMS.slice(2), "rift")).toBe("13 of 15 regions");
+    expect(sourceTip(GLOBAL_PLATFORMS, "rift")).toBe(RIFT_SOURCE_TIP);
+    expect(RIFT_SOURCE_TIP).toBe("Ranked Solo/Duo games of players on the ranked ladders of every region and tier, weighted by ladder size. A sample, not every game; the team's own games play no part.");
+    // A rank group's ⓘ says whose games (fix round of 1 Dec 2026: it said "every region and tier" for a group too).
+    expect(sourceTip(GLOBAL_PLATFORMS, "rift", "gold-platinum")).toBe("Ranked Solo/Duo games of Gold and Platinum players on every region's ladders, weighted by ladder size. A sample, not every game; the team's own games play no part.");
+    expect(sourceTip(GLOBAL_PLATFORMS.filter((p) => p !== "oc1"), "rift", "master-plus")).toBe("Ranked Solo/Duo games of Master, Grandmaster and Challenger players on the ladders, none yet from OCE, weighted by ladder size. A sample, not every game; the team's own games play no part.");
+    expect(sourceTip(GLOBAL_PLATFORMS.slice(3), "rift", "iron-silver")).toBe("Ranked Solo/Duo games of Iron, Bronze and Silver players on 12 of 15 regions' ladders, weighted by ladder size. A sample, not every game; the team's own games play no part.");
+    expect(sourceTip(GLOBAL_PLATFORMS, "rift", null)).toBe(RIFT_SOURCE_TIP);
+    for (const g of ["iron-silver", "gold-platinum", "emerald-diamond", "master-plus"] as const)
+      for (const p of [GLOBAL_PLATFORMS, GLOBAL_PLATFORMS.slice(2), GLOBAL_PLATFORMS.slice(4)]) {
+        const t = sourceTip(p, "rift", g);
+        expect(t).not.toMatch(/every region and tier|every tier/);
+        expect(words(t), t).toBeLessThanOrEqual(36);
+      }
+    expect(sourceTip(GLOBAL_PLATFORMS.filter((p) => p !== "oc1"), "rift")).toBe("Ranked Solo/Duo games from the ladders of every tier, none yet from OCE, weighted by ladder size. A sample, not every game; the team's own games play no part.");
+    // The control: All ranks first, then the four groups, lowest first.
+    expect(RANK_OPTIONS.map((o) => o.label)).toEqual([ALL_RANKS_LABEL, "Iron–Silver", "Gold–Platinum", "Emerald–Diamond", "Master+"]);
+    expect(RANK_OPTIONS.map((o) => o.value)).toEqual(["all", "iron-silver", "gold-platinum", "emerald-diamond", "master-plus"]);
+    expect(rankChoiceLabel("Thresh")).toBe("Thresh's builds: rank");
+    expect(rankTip("gold-platinum")).toBe("Games of Gold and Platinum players in every region. A game counts toward the rank group of the player it was found through, so games near a group's edge are shared with the next.");
+    expect(rankTip("master-plus")).toMatch(/^Games of Master, Grandmaster and Challenger players in every region\./);
+    expect(rankTip(null)).toBe("Games of players of every rank in every region: the four rank groups added up.");
+    // The champion's games in the group shown; the group's not-enough line with its way back.
+    expect(roleGamesWords("SUPPORT", 1234.4, "gold-platinum")).toBe("1,234 Gold–Platinum games as Support");
+    expect(roleGamesWords("SUPPORT", 1, "master-plus")).toBe("1 Master+ game as Support");
+    expect(roleGamesWords("SUPPORT", 1234.4, null)).toBe("1,234 games as Support");
+    expect(fewWords(41.7, WINDOW, "gold-platinum")).toBe("Not enough Gold–Platinum games yet in the last 3 patches (42 of 100)");
+    expect(fewTip("Ahri", 41.7, "MID", WINDOW, "gold-platinum")).toBe("Builds show from 100 weighted games in one role. Ahri has 42 as Mid in Gold–Platinum games over the last 3 patches.");
+    expect(SHOW_ALL_RANKS).toBe("Show all ranks");
+    // ARAM and Arena: not split, and why.
+    expect(NOT_SPLIT_BY_RANK).toBe("Not split by rank: their matchmaking does not follow ranked tiers.");
+    // Compare: its first words, the rest behind an ⓘ.
+    expect(`${NOT_SPLIT_WORDS}: ${NOT_SPLIT_TIP[0]!.toLowerCase()}${NOT_SPLIT_TIP.slice(1)}`).toBe(NOT_SPLIT_BY_RANK);
+    // Summoner's Rift's games weigh by ladder size alone (Ranked Solo/Duo: every player is ranked); ARAM's and Arena's by their ranked players too.
+    expect(roleGamesTip("Thresh", 3700, 2851, "rift")).toBe("3,700 of Thresh's games were seen. Weighted by ladder size, they count as 2,851 games: every share and threshold uses that.");
+    expect(roleGamesTip("Jinx", 3700, 2851, "aram")).toMatch(/Weighted by ladder size and each match's ranked players/);
+    for (const label of Object.values(RANK_LABELS)) expect(label).not.toMatch(/\s/);
+    // The group tips are the longest ⓘ of the section (the owner's wording), within the hard limit.
+    for (const g of ["iron-silver", "gold-platinum", "emerald-diamond", "master-plus"] as const) {
+      expect(words(rankTip(g)), g).toBeLessThanOrEqual(36);
+      expect(rankTip(g)).not.toMatch(REFUSED);
+    }
+  });
+
   it("keep every ⓘ short and factual, with no advice and no team-source wording", () => {
     const tips = [
       SOURCE_TIP,
@@ -152,13 +211,18 @@ describe("the global builds' words", () => {
       fewTip("Nunu & Willump", 99.4, "JUNGLE", WINDOW),
       fewTip("Nunu & Willump", 99.4, "JUNGLE", ["27.1"]),
       sourceTip(GLOBAL_PLATFORMS.slice(2)),
+      sourceTip(GLOBAL_PLATFORMS.slice(2), "rift"),
+      RIFT_SOURCE_TIP,
+      rankTip(null),
+      roleGamesTip("Kog'Maw", 123_456, 98_765, "rift"),
+      fewTip("Nunu & Willump", 99.4, "JUNGLE", WINDOW, "emerald-diamond"),
       ...PARTS.map((p) => optionTip(p, { share: 0.333, games: 12_345 }, 23_456)),
     ];
     for (const t of tips) {
       expect(words(t), t).toBeLessThanOrEqual(30);
       expect(t, t).not.toMatch(REFUSED);
     }
-    for (const t of [ARAM_ONLY, MAYHEM_WORDS]) expect(words(t), t).toBeLessThanOrEqual(30);
+    for (const t of [ARAM_ONLY, MAYHEM_WORDS, NOT_SPLIT_BY_RANK]) expect(words(t), t).toBeLessThanOrEqual(30);
     const lines = [sourceWords(sample), noneWords("rift"), noneWords("aram"), fewWords(42, WINDOW), MAYHEM_WORDS, UNAVAILABLE_WORDS, ARENA_NO_WIN_RATES, ARAM_ONLY, ...Object.values(PART_LABELS), ...tips];
     for (const t of lines) expect(t, t).not.toMatch(TEAM_SOURCE);
   });

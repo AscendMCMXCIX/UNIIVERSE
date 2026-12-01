@@ -288,6 +288,36 @@ const pane = (page: Page) => page.locator("aside[data-preview-pane][data-testid=
 const wsWindow = (page: Page) => page.locator("dialog[open][data-testid=champion-preview][data-size=workspace]");
 const wsBody = (page: Page) => wsWindow(page).locator("[data-preview-pane]");
 const listCard = (page: Page) => page.getByTestId("all-champions-table");
+/**
+ * The champions' rows as drawn and as the CSS sizes them (docs/RESPONSIVE.md, "All Champions' workspace", the rows' height):
+ * `expected` is clamp(the form's least row, (the layout's height − 9.375rem − 4px) / 10, 3.5rem), from the layout's own box
+ * (its ws-rows container) and the root; `gap` the footer's top below the last row, `under` the card's foot below the footer's,
+ * `margin` the card's foot above #content's padding, `portrait` the first row's portrait and `name` its name's font size (px).
+ */
+const rowSizing = (page: Page) =>
+  page.evaluate(() => {
+    const card = document.querySelector<HTMLElement>("[data-testid=all-champions-table]")!;
+    const rows = [...card.querySelectorAll<HTMLElement>("[data-testid=top-champion]")].filter((r) => r.getBoundingClientRect().height > 0);
+    const foot = card.querySelector<HTMLElement>("[data-ws-foot]")!;
+    const root = parseFloat(getComputedStyle(document.documentElement).fontSize);
+    const room = document.querySelector<HTMLElement>("[data-testid=all-champions-layout]")!.getBoundingClientRect().height;
+    const short = !!document.querySelector("[data-ws-short]") || getComputedStyle(card.querySelector("ul")!).getPropertyValue("--ws-row-min").includes("1.5rem");
+    const least = (short ? 1.5 : 2) * root + 1;
+    const c = card.getBoundingClientRect();
+    const pad = parseFloat(getComputedStyle(document.getElementById("content")!).paddingBottom);
+    return {
+      heights: rows.map((r) => r.getBoundingClientRect().height),
+      expected: Math.round(Math.min(3.5 * root, Math.max(least, (room - 9.375 * root - 4) / 10)) * 10) / 10,
+      gap: foot.getBoundingClientRect().top - rows.at(-1)!.getBoundingClientRect().bottom,
+      under: c.bottom - foot.getBoundingClientRect().bottom,
+      margin: innerHeight - pad - c.bottom,
+      held: card.querySelector("ul")!.dataset.wsHeld ?? null,
+      portrait: rows[0]!.querySelector("img")!.getBoundingClientRect().width,
+      name: parseFloat(getComputedStyle(rows[0]!.querySelector("[data-testid=open-champion]")!).fontSize),
+      root,
+      scroll: document.documentElement.scrollHeight - innerHeight,
+    };
+  });
 const rowsOnPage = (page: Page) => listCard(page).locator("[data-testid=top-champion]:visible");
 const cells = (page: Page) => pane(page).locator("[data-testid=champion-preview-opponent]:visible");
 const detailTitle = (page: Page) => pane(page).locator("[data-testid=champion-preview-pairing] h4");
@@ -666,23 +696,11 @@ test("ten champions a page at the owner's eight sizes and the floor, the list an
       expect(list.per, `${at} ${state}: ten a page`).toBe(10);
       expect(list.pages, `${at} ${state}: 30 champions in three pages`).toBe(3);
       await expect(rowsOnPage(page), `${at} ${state}: ten rows drawn`).toHaveCount(10);
-      const m = await listCard(page).evaluate((card) => {
-        const rows = [...card.querySelectorAll<HTMLElement>("[data-testid=top-champion]")].filter((r) => r.getBoundingClientRect().height > 0);
-        const foot = card.querySelector<HTMLElement>("[data-ws-foot]")!;
-        const ul = card.querySelector("ul")!;
-        const c = card.getBoundingClientRect();
-        return {
-          heights: rows.map((r) => r.getBoundingClientRect().height),
-          // Between the last row and the footer, and between the footer and the card's foot: no band (fit, don't fill).
-          gap: foot.getBoundingClientRect().top - rows.at(-1)!.getBoundingClientRect().bottom,
-          under: c.bottom - foot.getBoundingClientRect().bottom,
-          held: ul.dataset.wsHeld ?? null,
-          root: parseFloat(getComputedStyle(document.documentElement).fontSize),
-        };
-      });
-      // One line each: 2rem and the divider (1.5rem in the short form), the first row without a divider.
+      const m = await rowSizing(page);
+      // One line each, every row one height, sized from the room (rowSizing's `expected`), at most 3.5rem.
       const tall = Math.max(...m.heights);
-      expect(tall, `${at} ${state}: one-line rows (${tall}px)`).toBeLessThanOrEqual(2 * m.root + 1.5);
+      expect(tall, `${at} ${state}: one-line rows (${tall}px)`).toBeLessThanOrEqual(3.5 * m.root + 0.5);
+      expect(Math.abs(tall - m.expected), `${at} ${state}: rows of ${tall}px, the room's share ${m.expected}px`).toBeLessThanOrEqual(1);
       for (const [i, h] of m.heights.entries()) expect(Math.abs(h - tall), `${at} ${state}: row ${i + 1} as tall as the others`).toBeLessThanOrEqual(1.01);
       expect(Math.abs(m.gap), `${at} ${state}: the footer right under the rows`).toBeLessThanOrEqual(1);
       expect(Math.abs(m.under), `${at} ${state}: the card ends at its footer`).toBeLessThanOrEqual(2);
@@ -693,10 +711,74 @@ test("ten champions a page at the owner's eight sizes and the floor, the list an
   await shot(page, "ten-1280x656-folded-ambessa");
 });
 
-test("the last page holds fewer champions and keeps the pager where it was; the short form's rows are 1.5rem and its page fits the floor", async ({ page }) => {
+test("the rows share the room within limits at the owner's resolutions, the sidebar open and folded: no page scroll, no blank band, the pager under the rows, the table as wide as the profile's header and centred (the owner's report of 1 Dec 2026)", async ({ page }) => {
+  test.setTimeout(300_000);
+  // Browser windows, not screens: 1366 × 768 (the floor, 657 inside the browser), 1920 × 1080 (953; at 125% zoom 1536 × 730),
+  // the owner's 2560 × 1440 at 128% (about 2000 × 990), 2560 × 1440 and 3440 × 1440 (1313 inside), an installed app's 1920 × 1040.
+  const sizes: Array<[number, number]> = [[1366, 657], [1536, 730], [1440, 900], [1920, 953], [2000, 990], [1920, 1040], [2560, 1313], [3440, 1313]];
+  let last = 0;
+  for (const size of sizes) {
+    for (const side of SIDES) {
+      const at = cfg(size, side);
+      await open(page, top, size, side);
+      await expect(rowsOnPage(page), `${at}: ten rows`).toHaveCount(10);
+      const m = await rowSizing(page);
+      const tall = Math.max(...m.heights);
+      for (const [i, h] of m.heights.entries()) expect(Math.abs(h - tall), `${at}: row ${i + 1} as tall as the others`).toBeLessThanOrEqual(1.01);
+      expect(Math.abs(tall - m.expected), `${at}: rows of ${tall}px, the room's share ${m.expected}px`).toBeLessThanOrEqual(1);
+      expect(tall, `${at}: at least the short form's row`).toBeGreaterThanOrEqual(1.5 * m.root + 0.5);
+      expect(tall, `${at}: at most 3.5rem`).toBeLessThanOrEqual(3.5 * m.root + 0.5);
+      expect(m.scroll, `${at}: the page does not scroll`).toBeLessThanOrEqual(0);
+      expect(Math.abs(m.gap), `${at}: the pager right under the rows`).toBeLessThanOrEqual(1);
+      expect(Math.abs(m.under), `${at}: the card ends at its footer`).toBeLessThanOrEqual(2);
+      expect(m.margin, `${at}: the card ends at least 12px above the page's padding`).toBeGreaterThanOrEqual(MARGIN);
+      // No blank band: until the rows reach 3.5rem the card ends the 1rem guard above the padding (until 1 Dec 2026 ten rows of
+      // 2rem left 187px at 1440 × 900 and about 300px at the owner's 2000 × 990).
+      if (tall < 3.5 * m.root - 0.5) expect(m.margin, `${at}: no band under the card (${Math.round(m.margin)}px)`).toBeLessThanOrEqual(m.root + 2);
+      // The portrait and the name step up with the rows (globals.css, ws-rows-md and ws-rows-lg).
+      const rem = tall / m.root;
+      const portrait = rem >= 3.25 ? 2.5 : rem >= 2.75 ? 2 : tall >= 2 * m.root + 0.95 ? 1.5 : 1.25;
+      expect(Math.abs(m.portrait - portrait * m.root), `${at}: a ${portrait}rem portrait in rows of ${rem.toFixed(2)}rem`).toBeLessThanOrEqual(0.5);
+      const name = rem >= 3.25 ? 1 : rem >= 2.75 ? 0.9375 : 0.875;
+      expect(Math.abs(m.name - name * m.root), `${at}: the name at ${name}rem`).toBeLessThanOrEqual(0.1);
+      // Taller windows, taller rows (until the cap): the same side's rows never shrink along the list of sizes, which grow.
+      if (side === "expanded" && size[1] >= 900) expect(tall, `${at}: rows no shorter than a shorter window's`).toBeGreaterThanOrEqual(last - 0.5);
+      if (side === "expanded" && size[1] >= 900) last = tall;
+      // As wide as the profile's header, and centred in the page's column whether the sidebar is open or folded.
+      const x = await page.evaluate(() => {
+        const box = (s: string) => document.querySelector(s)!.getBoundingClientRect();
+        const card = box("[data-testid=all-champions-table]");
+        const head = box("[data-testid=profile-header]");
+        const main = document.getElementById("content")!;
+        const ms = getComputedStyle(main);
+        const mr = main.getBoundingClientRect();
+        return { left: card.left - head.left, right: head.right - card.right, centre: card.left - (mr.left + parseFloat(ms.paddingLeft)) - (mr.right - parseFloat(ms.paddingRight) - card.right) };
+      });
+      expect(Math.abs(x.left) + Math.abs(x.right), `${at}: the table spans the profile's header`).toBeLessThanOrEqual(1);
+      expect(Math.abs(x.centre), `${at}: centred in the page's column`).toBeLessThanOrEqual(1);
+      await fits(page, `${at}, the rows grown`);
+    }
+  }
+  await shot(page, "rows-3440x1313-folded");
+  // A player of fewer than ten champions (Demo Sub's four): the rows a full page would have, the card ending at the last, no filler.
+  await open(page, top, [1920, 1080], "expanded");
+  const full = Math.max(...(await rowSizing(page)).heights);
+  await open(page, sub, [1920, 1080], "expanded");
+  const few = await rowSizing(page);
+  expect(few.heights.length, "Demo Sub: fewer than ten champions").toBeLessThan(10);
+  for (const [i, h] of few.heights.entries()) expect(Math.abs(h - full), `Demo Sub's row ${i + 1} as tall as a full page's`).toBeLessThanOrEqual(1.01);
+  expect(Math.abs(few.gap), "Demo Sub: the pager right under the last row").toBeLessThanOrEqual(1);
+  expect(Math.abs(few.under), "Demo Sub: the card ends at its footer").toBeLessThanOrEqual(2);
+  expect(await listCard(page).locator("li:not([data-testid=top-champion])").count(), "no filler rows").toBe(0);
+  await fits(page, "1920x1080 open, Demo Sub's four champions");
+});
+
+test("the last page holds fewer champions at a full page's row height, the card ending at its last row and the pager right under it (no filler); the short form's rows are at least 1.5rem and its page fits the floor", async ({ page }) => {
   await open(page, top, [1366, 657], "expanded");
   const rowPx = await rowsOnPage(page).nth(1).evaluate((r) => r.getBoundingClientRect().height);
-  expect(rowPx, "the short form's rows: 1.5rem and the divider").toBeCloseTo(25, 0);
+  // 1.5rem and the divider at least (25px), the room's share at the floor (27.3px: 427px of room less the card's 154px, by ten).
+  expect(rowPx, "the short form's rows: at least 1.5rem and the divider").toBeGreaterThanOrEqual(24.5);
+  expect(rowPx, "the short form's rows: the floor's share of the room").toBeLessThan(2 * 16 + 1);
   // A search with a last page of fewer than ten (whatever the fixture's names give, more than ten matches and not a multiple of ten).
   const search = page.getByTestId("all-champions-search");
   let n = 0;
@@ -715,9 +797,16 @@ test("the last page holds fewer champions and keeps the pager where it was; the 
     await page.getByTestId("all-champions-next").click();
     await expect.poll(async () => (await region(page, "list")).page).toBe(p);
   }
-  await expect(rowsOnPage(page), "the last page: the rest").toHaveCount(n - 10 * (pages - 1));
-  expect(Math.abs((await pagerTop()) - first), "the last page's pager where every other page has it").toBeLessThanOrEqual(1);
-  expect(await listCard(page).locator("ul").getAttribute("data-ws-held"), "the last page held to a full one's height").not.toBeNull();
+  const rest = n - 10 * (pages - 1);
+  await expect(rowsOnPage(page), "the last page: the rest").toHaveCount(rest);
+  // The owner's report of 1 Dec 2026: no filler under a shorter page. Its rows keep a full page's height, the card ends at
+  // its last row, and the pager follows them up by the rows the page lacks (until then the list was held to a full page).
+  const m = await rowSizing(page);
+  for (const [i, h] of m.heights.entries()) expect(Math.abs(h - rowPx), `the last page's row ${i + 1} as tall as a full page's`).toBeLessThanOrEqual(1.01);
+  expect(m.held, "the last page holds no height").toBeNull();
+  expect(Math.abs(m.gap), "the footer right under the last row").toBeLessThanOrEqual(1);
+  expect(Math.abs(m.under), "the card ends at its footer").toBeLessThanOrEqual(2);
+  expect(Math.abs(first - (await pagerTop()) - (10 - rest) * rowPx), "the pager up by the rows the page lacks").toBeLessThanOrEqual(2);
   await fits(page, "1366x657 open, the last page");
 });
 
@@ -1154,7 +1243,9 @@ test("a linked preview's first paint: no opponent, game or champion row moves wh
     const at = `${cfg(size, side)} ${path.split("?")[1]}`;
     const { first, hydrated } = await firstPaintThenHydrated(page, path, size, side, () => clickables(page));
     expect(first.height, `${at}: the first paint is no taller than the window`).toBeLessThanOrEqual(first.window);
-    for (const [key, box] of Object.entries(first.boxes)) if (key.startsWith("champion:")) expect(box.h, `${at}: ${key}'s row at its table height`).toBeLessThanOrEqual(56);
+    // A row's most height since 1 Dec 2026: 3.5rem (the rows share the room, WS_ROW_SIZE), at the window's root (html's clamp).
+    const most = 3.5 * Math.min(22, Math.max(16, 16 + (size[0] - 1536) * 0.0045)) + 0.5;
+    for (const [key, box] of Object.entries(first.boxes)) if (key.startsWith("champion:")) expect(box.h, `${at}: ${key}'s row at its table height`).toBeLessThanOrEqual(most);
     const moved = Object.entries(first.boxes)
       .filter(([key]) => hydrated.boxes[key])
       .filter(([key, b]) => Math.abs(hydrated.boxes[key]!.x - b.x) > 1 || Math.abs(hydrated.boxes[key]!.y - b.y) > 1)

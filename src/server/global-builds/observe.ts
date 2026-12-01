@@ -1,7 +1,7 @@
 import { patchFromVersion } from "@/domain/patch";
 import { completedInOrder } from "@/domain/champion-builds-observe";
 import { skillMaxOrder, startingSet, type ItemClasses, type SkillRanks } from "@/domain/champion-builds";
-import { ALL_ROLE, categoryOf, isCollectedCategory, isRiftPosition, orderedValue, pageValue, skillsValue, spellsValue, startValue, type CollectedCategory, type GlobalKind, type GlobalObservation } from "@/domain/global-builds";
+import { ALL_RANKS, ALL_ROLE, categoryOf, isCollectedCategory, isRiftPosition, orderedValue, pageValue, skillsValue, spellsValue, startValue, type CollectedCategory, type GlobalKind, type GlobalObservation } from "@/domain/global-builds";
 import { timelineParticipants } from "@/server/accounts/timeline-participants";
 import type { RiotMatch, RiotMatchTimeline, RiotParticipant } from "@/server/riot/api/schemas";
 
@@ -161,7 +161,9 @@ export function playedByMember(match: RiotMatch, excluded: ObserveContext["exclu
  * drawWeight, the sum over the draws that reached it); null for a match no category counts, and
  * for a match one of the team's own accounts played in. A Summoner's Rift seat with no
  * teamPosition or a seat with no champion is left out. `timeline`: the match's timeline, or null
- * when it was not read (then no timeline kinds).
+ * when it was not read (then no timeline kinds). Every seat's group is ALL_RANKS: the collector sets
+ * a Summoner's Rift game's rank group per draw that reached it (collector/run.ts), since one game can
+ * be reached through players of two groups.
  */
 export function observeMatch(match: RiotMatch, timeline: RiotMatchTimeline | null, weight: number, ctx: ObserveContext): { category: CollectedCategory; patch: string; observations: GlobalObservation[] } | null {
   const counted = countedMatch(match);
@@ -179,7 +181,7 @@ export function observeMatch(match: RiotMatch, timeline: RiotMatchTimeline | nul
     const ranks = ctx.ranksOf(patch, p.championId);
     // Summoner's Rift and ARAM by the same rules (ARAM's items its own map's); Arena by its own.
     const values = category === "arena" ? arenaValues(p, tl, items, ranks) : riftValues(p, tl, items, ranks);
-    observations.push({ category, champion: p.championId, role: role as GlobalObservation["role"], win: p.win === true, weight, timeline: tl !== null, values });
+    observations.push({ category, champion: p.championId, role: role as GlobalObservation["role"], group: ALL_RANKS, win: p.win === true, weight, timeline: tl !== null, values });
   }
   return { category, patch, observations };
 }

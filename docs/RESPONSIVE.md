@@ -707,7 +707,8 @@ window, at normal zoom, every page a member or an admin works in is one screen.
 - **No independent scroll.** No list or panel scrolls on its own.
 - **Height-aware pages of complete rows.** A shorter window shows fewer rows, never smaller text.
   One exception, the owner's (1 Dec 2026): All Champions' champions are ten a page at every
-  workspace size, their rows sized so that ten fit ("All Champions' workspace", ten a page).
+  workspace size, their rows sharing the room within limits ("All Champions' workspace", ten a page
+  and the rows' height).
 - **Details open in place.** A detail opens in a pane, in place of what it details, or in a window
   that never grows the page.
 - **Phones, tablets, touch and large text keep the flow.** Their scrolling presentation is unchanged.
@@ -1895,7 +1896,8 @@ What the short form changes, and only there (the same cells, words and font size
   header in a section under about 71rem, 36 → 50px) at 15px or more.
 Measured at the floor (1366 × 656, the sidebar open): Sion vs Nasus with every line keeps 2 games a
 page and 29px of margin, Aatrox vs Darius 4 games, Ambessa vs Darius 6, Sion Jungle vs Lee Sin 4,
-Ambessa 8 opponents; the list 10 rows (5 until 1 Dec 2026), its card's foot 40px above the limit. At 46rem
+Ambessa 8 opponents; the list 10 rows (5 until 1 Dec 2026) of 27.3px (the room's share, "the rows' height"), its card's
+foot 16px above the limit (the 1rem guard; 40px under rows of 25px until the owner's report of 1 Dec 2026). At 46rem
 and up (48 in a narrow section) nothing changes but the detail's header, below.
 
 **The detail's header**, at every workspace height: ‹ n of N › never takes a line of its own. The
@@ -2006,8 +2008,10 @@ shared) folds by the widest line its page count draws and reserves that line's w
 (the arrows at its two ends, the pages centred between them) and its range's widest text, so it never
 changes width and no arrow moves from under the pointer as its pages turn.
 
-**Margins.** The champions' card ends at least 12px above `#content`'s padding (since 1 Dec 2026: 40px
-at the floor, 55 at 1366 × 768, about 187 at 1440 × 900, measured with the sidebar open). Each of the
+**Margins.** The champions' card ends at least 12px above `#content`'s padding: the 1rem guard (16px at
+16px, 18 at 1920 wide) wherever its rows are under 3.5rem, more only once they reach it (87px at 2560 × 1313;
+until the owner's report of 1 Dec 2026, rows of 2rem left 40px at the floor, 55 at 1366 × 768 and about 187 at
+1440 × 900, measured with the sidebar open). Each of the
 preview's lists ends at least 12px above its footer (16px or more measured at the owner's
 sizes, with CI's wider text too; in the short form 17px or more in the states measured at the
 floor and the band edges, and at least 12px in every state the tests hold, the wider text included),
@@ -2021,12 +2025,44 @@ test's cap can lower it), no longer the rows that fit the window (7, 9, 9 and 11
 sizes, 5 at the floor, until then). The one-screen rules hold with the rows sized for it, not the
 type: at 1366 × 768 the approved two-line rows (51px) leave room for 7, at the floor for 5, so in the
 workspace every row is one line, its text sizes unchanged (no size outside the tokens):
-- **The tall form** (46 of the page's own rem and up, 48 in a narrow section): rows of 2rem and the
-  1px divider (33px at 16px; 36.4 at 1920 × 1080's 17.7px root): a 1.5rem portrait, 0.25rem above and
-  below. Ten fit at 46rem with 22px or more to spare (folded 1366 × 736, the least).
-- **The short form** (under 46rem, 48 in a narrow section): rows of 1.5rem and the divider (25px): a
-  1.25rem portrait, 0.125rem above and below. Ten fit the gate's least window, 41rem, with 38px or
-  more, and with a two-season header too.
+- **The rows' height** (the owner's report of 1 Dec 2026, verbatim in part: "the Champion Stats page no
+  longer occupies a reasonable proportion of the available screen space or adjusts appropriately to
+  different display sizes. Retain the maximum of 10 champions per page, but correct the responsive
+  presentation"). Until then every row was 2rem and its divider (33px at 16px) in the tall form and 1.5rem
+  (25px) in the short form at every window, so ten rows left the rest of the frame empty under the card:
+  187px at 1440 × 900, about 300px in the owner's 2000 × 990 window (a 2560 × 1440 screen at 128%), 424px at
+  2560 × 1313. The root cause was the rows' fixed size against a fixed count: the measured pages
+  (`useRowBudget`) had filled a taller window with more rows, ten a page did not. Now the ten rows share the
+  room the frame gives the list, in CSS alone (the server's HTML is drawn at its final size, and nothing
+  moves at hydration):
+  - the list's layout (`all-champions-layout`) is a size container named `ws-rows` in the workspace: the flex
+    remainder of the window-tall frame, so everything above it (the profile's band, its tabs, a section
+    header of one or two lines) is already off its height;
+  - a row is `clamp(the form's least row, (100cqh − 9.375rem − 4px) / 10, 3.5rem)` (`WS_ROW_SIZE`, as each
+    row's `min-height`): the least is the old row (2rem and the divider, 1.5rem in the short form), so ten
+    still fit the gate's least window; the most is 3.5rem, Leaderboards' comfortable row (`FILL_ROW_MAX_REM`);
+    the 9.375rem + 4px are the card's chrome as drawn (the toolbar 3.25rem and its border, the heading row
+    2.375rem and its border, the footer 2.75rem, the card's two borders: `WS_ROWS_CHROME_REM`) and the 1rem
+    guard, so until the rows reach 3.5rem the card ends exactly the guard above `#content`'s padding;
+  - the portrait and the type step up with the rows, by bands of the container's height (globals.css,
+    `ws-rows-xs`, `ws-rows-md`, `ws-rows-lg`, at ten rows of 2rem, 2.75rem and 3.25rem plus the chrome): the
+    portrait 1.25rem (rows under 2rem, the short form's) → 1.5rem → 2rem → 2.5rem; the name and the figures
+    text-sm → text-md → text-base; the record text-2xs → text-xs (beside the pane only the portrait steps
+    up: its one line holds five positions and In pool in 22.5rem);
+  - a page of fewer rows (the last, or a player of fewer than ten champions) keeps a full page's rows (the
+    list's `--ws-per` is the page's size, however many rows are drawn), and the card ends at its last row,
+    the pager right under it: no filler, no held band (until 1 Dec 2026 the last page was held to a full
+    page's height, `useHeldPage`, a band of nothing under its rows);
+  - the columns keep their template (GRID's fixed column widths and the champion's 1fr), so every page of
+    results aligns, and the table spans the profile's column (`--content-max`, 80rem at the window's root:
+    1760px from 2869px wide), as the profile's header does, centred with the sidebar open or folded.
+
+  Measured (the wide-champion demo, sidebar open and folded alike): 27.3px rows at 1366 × 657 (short), 34.6
+  at 1536 × 730 (1920 × 1080 at 125%, short), 36.8 at 1366 × 768, 50 at 1440 × 900, 51 at 1920 × 953, 53.9 at
+  2000 × 990, 57.5 at 1920 × 1040 (an installed app's window), 61.5 at 1920 × 1080, 72.1 (3.5rem) at
+  2560 × 1313 and 76.1 at 3440 × 1313; no page scroll and no scroller anywhere. `posture.test.ts` recomputes
+  the rule and its bands; `all-champions-workspace.spec.ts` holds it at those windows ("the rows share the
+  room"), a shorter last page and Demo Sub's four champions at a full page's row height.
 - **What a row shows on its line:** the portrait, the name, its positions (the mouse's 24px buttons) and
   In pool (no rank in the workspace: the footer's range gives the page's place, and the narrow list
   beside the pane needs the width for five positions and In pool on the name's line, while no name may
@@ -2040,9 +2076,8 @@ workspace every row is one line, its text sizes unchanged (no size outside the t
   and the flow's rows are unchanged.
 - **The card is as tall as its rows** (fit, don't fill): the list's card no longer carries
   `data-ws-fill="panes"` and is read for holes; its footer follows its rows (not pinned: no
-  `data-ws-pinned`); beside the pane it stands at the top of its column (`ws:self-start`). The last,
-  shorter page is held to a full page's height (`useHeldPage`, `data-ws-held` on the list), so the
-  footer and the pager never move as the pages turn.
+  `data-ws-pinned`); beside the pane it stands at the top of its column (`ws:self-start`). A shorter
+  page ends at its last row, the pager right under it (the rows' height, above).
 - **No scroll inside the card**, at any size: no ruleset allows one, and none is needed.
 - **Phones, tablets and the flow** keep their page as it was: the first twenty and Show all, the page
   the one thing that scrolls. That is how the app's other paged lists treat those devices: the
@@ -2052,9 +2087,10 @@ workspace every row is one line, its text sizes unchanged (no size outside the t
   workspace).
 - `posture.test.ts` recomputes the room per band (ten rows fit the gate's least window in the short
   form and 46rem in the tall form, in every band of widths, at the band's widest root, with the 12px
-  margin); `all-champions-workspace.spec.ts` holds ten a page at the eight sizes and the floor (the
+  margin, and the grown rows keep it with no band wider than the guard until they reach 3.5rem); `all-champions-workspace.spec.ts` holds ten a page at the eight sizes and the floor (the
   list and beside the pane, one line each, every row one height, the footer right under the rows and
-  the card ending at it, one screen) and the last page's pager in place; the one-screen row (the
+  the card ending at it, one screen) and the last page's rows at a full page's height, its card ending at its
+  last row and the pager under it; the one-screen row (the
   default demo's eight champions, one page) reads the list's card for holes.
 
 `e2e/all-champions-workspace.spec.ts` (its own demo server with `UNIIVERSE_DEMO_WIDE_CHAMPION=1`:

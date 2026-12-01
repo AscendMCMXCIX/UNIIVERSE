@@ -10,7 +10,7 @@ import { syncStaticData } from "@/server/riot/static/sync";
 import { invalidateChampionCaches } from "@/server/repositories/champions";
 import { invalidateCache } from "@/server/observability/cache";
 import { patchSortKey } from "@/domain/patch";
-import { countObservations, mergeRows, poolRows, rowProblem, STORED_VALUES_PER_KIND, trimKinds, type GlobalBuildRow, type GlobalObservation } from "@/domain/global-builds";
+import { allRanksRows, countObservations, globalBuildsViews, mergeRows, poolRows, rowProblem, STORED_VALUES_PER_KIND, trimKinds, type GlobalBuildRow, type GlobalObservation, type RankGroup } from "@/domain/global-builds";
 import { processEgress } from "@/server/db/egress";
 import { createPlayer, getOrCreateTeam } from "@/server/repositories/team";
 
@@ -60,7 +60,7 @@ async function makeCurrent(db: Db, current: string, previous: string) {
   invalidateCache("patch");
 }
 
-const seat = (champion: number, role: GlobalObservation["role"], weight: number, win: boolean, values: GlobalObservation["values"] = {}): GlobalObservation => ({ category: "rift", champion, role, win, weight, timeline: true, values: { page: PAGE, spells: "4,14", ...values } });
+const seat = (champion: number, role: GlobalObservation["role"], weight: number, win: boolean, values: GlobalObservation["values"] = {}): GlobalObservation => ({ category: "rift", champion, role, group: "emerald-diamond", win, weight, timeline: true, values: { page: PAGE, spells: "4,14", ...values } });
 function rows(patch = "16.23", weight = 2, seats = 4): GlobalBuildRow[] {
   return countObservations(
     Array.from({ length: seats }, (_, i) => seat(222, "BOTTOM", weight, i % 2 === 0, { core: i % 2 ? "6672>3031>3036" : "3031>6672>3036" })),
@@ -69,7 +69,7 @@ function rows(patch = "16.23", weight = 2, seats = 4): GlobalBuildRow[] {
 }
 function windowBody(over: Partial<{ platform: string; cursor: string | null; start: string; end: string; rows: GlobalBuildRow[]; totals: unknown[] }> = {}) {
   const end = NOW - H;
-  return { kind: "window" as const, platform: "euw1", cursor: null, start: iso(end - 24 * H), end: iso(end), rows: rows(), totals: [{ patch: "16.23", category: "rift", n: 1, w: 2, tiers: ["DIAMOND"] }], ...over };
+  return { kind: "window" as const, platform: "euw1", cursor: null, start: iso(end - 24 * H), end: iso(end), rows: rows(), totals: [{ patch: "16.23", category: "rift", group: "emerald-diamond", n: 1, w: 2, tiers: ["DIAMOND"] }], ...over };
 }
 const parsed = (body: unknown) => windowSchema.parse(body);
 const ON = { registered: true, env: {} as NodeJS.ProcessEnv, now: NOW };
@@ -126,14 +126,14 @@ describe("the global builds' ingestion", () => {
   it("merges the next window from the cursor, and refuses a window from a cursor that moved ('taken')", async () => {
     const first = windowBody({ end: iso(NOW - 25 * H), start: iso(NOW - 49 * H) });
     await ingestWindow(db, parsed(first), ON);
-    const next = windowBody({ cursor: first.end, start: first.end, totals: [{ patch: "16.23", category: "rift", n: 2, w: 4, tiers: ["CHALLENGER", "DIAMOND"] }] });
+    const next = windowBody({ cursor: first.end, start: first.end, totals: [{ patch: "16.23", category: "rift", group: "emerald-diamond", n: 2, w: 4, tiers: ["EMERALD", "DIAMOND"] }] });
     expect(await ingestWindow(db, parsed(next), ON)).toMatchObject({ outcome: "counted" });
     const [row] = await stored(db);
     expect(row).toMatchObject({ n: 8, w: 16, w2: 32, ww: 8 });
     expect(rowProblem(row)).toBeNull();
     expect(await cursorOf(db, "euw1")).toMatchObject({ end: next.end, windows: 2, games: 3 });
     const [t] = rowsOf<Record<string, unknown>>(await db.execute(sql`SELECT n, tiers FROM global_build_totals WHERE patch = '16.23' AND category = 'rift'`));
-    expect(t).toMatchObject({ n: 3, tiers: ["DIAMOND", "CHALLENGER"] });
+    expect(t).toMatchObject({ n: 3, tiers: ["DIAMOND", "EMERALD"] });
     // A collector that read the old cursor: the window is not counted again.
     const stale = windowBody({ cursor: first.end, start: first.end, end: iso(NOW - 2 * H) });
     expect(await ingestWindow(db, parsed(stale), ON)).toMatchObject({ ok: false, outcome: "taken", status: 409 });
@@ -146,12 +146,12 @@ describe("the global builds' ingestion", () => {
   it("counts a window's ARAM games in rows and totals of their own, beside the same champion's Summoner's Rift rows, merged apart across windows", async () => {
     const aram = (n: number, weight: number) =>
       countObservations(
-        Array.from({ length: n }, (_, i): GlobalObservation => ({ category: "aram", champion: 222, role: "all", win: i % 2 === 0, weight, timeline: true, values: { page: PAGE, spells: "4,32", start: "1038,2003", core: "6672>3094>3031", boots: "3006" } })),
+        Array.from({ length: n }, (_, i): GlobalObservation => ({ category: "aram", champion: 222, role: "all", group: "all", win: i % 2 === 0, weight, timeline: true, values: { page: PAGE, spells: "4,32", start: "1038,2003", core: "6672>3094>3031", boots: "3006" } })),
         "16.23",
       );
-    const first = windowBody({ end: iso(NOW - 25 * H), start: iso(NOW - 49 * H), rows: [...rows(), ...aram(3, 5)], totals: [{ patch: "16.23", category: "rift", n: 1, w: 2, tiers: ["GOLD"] }, { patch: "16.23", category: "aram", n: 1, w: 5, tiers: ["SILVER"] }] });
+    const first = windowBody({ end: iso(NOW - 25 * H), start: iso(NOW - 49 * H), rows: [...rows(), ...aram(3, 5)], totals: [{ patch: "16.23", category: "rift", group: "gold-platinum", n: 1, w: 2, tiers: ["GOLD"] }, { patch: "16.23", category: "aram", group: "all", n: 1, w: 5, tiers: ["SILVER"] }] });
     expect(await ingestWindow(db, parsed(first), ON)).toMatchObject({ ok: true, outcome: "counted", rows: 2 });
-    const next = windowBody({ cursor: first.end, start: first.end, rows: aram(2, 4), totals: [{ patch: "16.23", category: "aram", n: 1, w: 4, tiers: ["IRON"] }] });
+    const next = windowBody({ cursor: first.end, start: first.end, rows: aram(2, 4), totals: [{ patch: "16.23", category: "aram", group: "all", n: 1, w: 4, tiers: ["IRON"] }] });
     expect(await ingestWindow(db, parsed(next), ON)).toMatchObject({ ok: true, outcome: "counted", rows: 1 });
     const all = await stored(db);
     const rift = all.find((r) => r.category === "rift")!;
@@ -167,11 +167,38 @@ describe("the global builds' ingestion", () => {
       { category: "rift", n: 1, w: 2, tiers: ["GOLD"] },
     ]);
     // An ARAM row with a Summoner's Rift position, or a Rift row with ARAM's one role, is refused (ARAM has no roles), and ARAM: Mayhem is no category at all.
-    for (const bad of [{ ...aram(1, 1)[0]!, role: "BOTTOM" }, { ...rows()[0]!, role: "all" }, { ...aram(1, 1)[0]!, category: "mayhem" }]) expect(windowSchema.safeParse(windowBody({ rows: [bad as GlobalBuildRow] })).success).toBe(false);
-    expect(windowSchema.safeParse(windowBody({ totals: [{ patch: "16.23", category: "mayhem", n: 1, w: 1, tiers: [] }] })).success).toBe(false);
-    // Each category's totals on each of a window's patches fit in one request.
-    const many = ["16.21", "16.22", "16.23", "16.24"].flatMap((patch) => ["rift", "arena", "aram"].map((category) => ({ patch, category, n: 1, w: 1, tiers: ["GOLD"] })));
+    // And (1 Dec 2026) a Summoner's Rift row of "all" (its totals of "all" are its distinct games: taken), an ARAM or Arena row or total of a rank group: Summoner's Rift's are a rank group's, ARAM's and Arena's "all".
+    for (const bad of [{ ...aram(1, 1)[0]!, role: "BOTTOM" }, { ...rows()[0]!, role: "all" }, { ...aram(1, 1)[0]!, category: "mayhem" }, { ...rows()[0]!, group: "all" }, { ...aram(1, 1)[0]!, group: "gold-platinum" }, { ...rows()[0]!, group: "diamond" }]) expect(windowSchema.safeParse(windowBody({ rows: [bad as GlobalBuildRow] })).success).toBe(false);
+    for (const bad of [{ patch: "16.23", category: "mayhem", group: "all", n: 1, w: 1, tiers: [] }, { patch: "16.23", category: "arena", group: "gold-platinum", n: 1, w: 1, tiers: [] }, { patch: "16.23", category: "rift", group: "gold-platinum", n: 1, w: 1, tiers: ["DIAMOND"] }, { patch: "16.23", category: "rift", n: 1, w: 1, tiers: [] }])
+      expect(windowSchema.safeParse(windowBody({ totals: [bad] })).success, JSON.stringify(bad)).toBe(false);
+    // Each category's totals (Summoner's Rift's per rank group) on each of a window's patches fit in one request.
+    // And Summoner's Rift's distinct games, "all" (fix round of 1 Dec 2026): seven a patch, 28 in all.
+    const groups: Array<[string, string, string[]]> = [["rift", "iron-silver", ["SILVER"]], ["rift", "gold-platinum", ["GOLD"]], ["rift", "emerald-diamond", ["DIAMOND"]], ["rift", "master-plus", ["MASTER"]], ["rift", "all", ["SILVER", "MASTER"]], ["arena", "all", ["GOLD"]], ["aram", "all", ["GOLD"]]];
+    const many = ["16.21", "16.22", "16.23", "16.24"].flatMap((patch) => groups.map(([category, group, tiers]) => ({ patch, category, group, n: 1, w: 1, tiers })));
+    expect(many).toHaveLength(28);
     expect(windowSchema.safeParse(windowBody({ totals: many })).success).toBe(true);
+    expect(windowSchema.safeParse(windowBody({ totals: [...many, many[0]] })).success).toBe(false);
+  });
+
+  // Added in the fix round of 1 Dec 2026: the source line's All ranks game count is exact, a game reached through players of two groups once.
+  it("counts a game reached through two rank groups once in All ranks' total, and once in each group's", async () => {
+    const goldSeats = (n: number) => countObservations(Array.from({ length: n }, (_, i) => ({ ...seat(222, "BOTTOM", 2, i % 2 === 0), group: "gold-platinum" as const })), "16.23");
+    const masterSeats = (n: number) => countObservations(Array.from({ length: n }, (_, i) => ({ ...seat(222, "BOTTOM", 1, i % 2 === 0), group: "master-plus" as const })), "16.23");
+    // One window: three Summoner's Rift games, one of them reached through a Gold player and a Master player.
+    const totals = [
+      { patch: "16.23", category: "rift", group: "gold-platinum", n: 2, w: 4, tiers: ["GOLD"] },
+      { patch: "16.23", category: "rift", group: "master-plus", n: 2, w: 2, tiers: ["MASTER"] },
+      { patch: "16.23", category: "rift", group: "all", n: 3, w: 6, tiers: ["GOLD", "MASTER"] },
+    ];
+    expect(await ingestWindow(db, parsed(windowBody({ rows: [...goldSeats(120), ...masterSeats(30)], totals })), ON)).toMatchObject({ outcome: "counted", rows: 2 });
+    const read = await readChampionGlobalBuilds(db, { champion: 222, patches: ["16.23", "16.22", "16.21"], window: { current: "16.23", patches: ["16.23", "16.22", "16.21"] } });
+    expect(read.totals.map((t) => `${t.group} ${t.n}`).sort()).toEqual(["all 3", "gold-platinum 2", "master-plus 2"]);
+    const views = globalBuildsViews({ championName: "Jinx", window: { current: "16.23", patches: ["16.23", "16.22", "16.21"] }, ...read, icons: { item: (id) => ({ url: "", name: String(id) }), rune: (id) => ({ url: "", name: String(id) }), spell: (k) => ({ url: "", name: String(k) }), shard: (id) => ({ url: "", name: String(id) }) } });
+    // All ranks: 3 games (not the groups' 4); Gold–Platinum its own 2.
+    expect(views.views.rift).toMatchObject({ status: "shown", sample: { rank: null, categoryGames: 3 } });
+    expect(views.riftRanks["gold-platinum"]).toMatchObject({ status: "shown", sample: { rank: "gold-platinum", categoryGames: 2 } });
+    // A row of Summoner's Rift's "all" is still refused: rows are a rank group's.
+    expect(windowSchema.safeParse(windowBody({ rows: [{ ...goldSeats(1)[0]!, group: "all" } as GlobalBuildRow] })).success).toBe(false);
   });
 
   it("lands two windows at once without a lost update, and counts the same window sent twice at once once", async () => {
@@ -206,7 +233,7 @@ describe("the global builds' ingestion", () => {
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
   /** A window's rows: `champions` × five roles, `seats` each, every kind with many values and fractional weights (as the collector's). */
-  function busyRows(random: () => number, patch: string, champions: number[], seats: number, spread = 60): GlobalBuildRow[] {
+  function busyRows(random: () => number, patch: string, champions: number[], seats: number, spread = 60, groups: readonly RankGroup[] = ["emerald-diamond"]): GlobalBuildRow[] {
     const roles = ["TOP", "JUNGLE", "MIDDLE", "BOTTOM", "UTILITY"] as const;
     const id = (base: number) => `${base + Math.floor(random() ** 2 * spread)}`;
     const obs: GlobalObservation[] = [];
@@ -215,7 +242,7 @@ describe("the global builds' ingestion", () => {
         for (let i = 0; i < seats; i += 1) {
           const items = [id(3000), id(3100), id(3200), id(3300), id(3400), id(3500)];
           if (new Set(items).size < 6) continue;
-          obs.push({ category: "rift", champion, role, win: random() < 0.5, weight: 50 + random() * 4_000, timeline: true, values: { page: PAGE, spells: "4,14", start: id(1000), core: items.slice(0, 3).join(">"), build: items.slice(0, 5).join(">"), item4: items[3]!, item5: items[4]!, item6: items[5]!, boots: random() < 0.1 ? "none" : "3006" } });
+          obs.push({ category: "rift", champion, role, group: groups[i % groups.length]!, win: random() < 0.5, weight: 50 + random() * 4_000, timeline: true, values: { page: PAGE, spells: "4,14", start: id(1000), core: items.slice(0, 3).join(">"), build: items.slice(0, 5).join(">"), item4: items[3]!, item5: items[4]!, item6: items[5]!, boots: random() < 0.1 ? "none" : "3006" } });
         }
     return countObservations(obs, patch);
   }
@@ -236,19 +263,20 @@ describe("the global builds' ingestion", () => {
   });
 
   // Added 30 Nov 2026 (review integrity-ingest-egress, integrity-trim-lockout): the database's merge is domain/global-builds mergeRows, window after window.
-  it("merges as mergeRows does: the same counts, the same values kept in the same order, the window's freshest values included", async () => {
+  // Rows of two rank groups (1 Dec 2026): each merges into its own group's row only.
+  it("merges as mergeRows does: the same counts, the same values kept in the same order, the window's freshest values included, each rank group apart", async () => {
     const random = rng(29);
     const champions = [222, 103];
     let expected = new Map<string, GlobalBuildRow>();
     for (let i = 0; i < 6; i += 1) {
       // The spread grows: later windows bring values the first never saw.
-      const delta = busyRows(random, "16.23", champions, 40, 30 + i * 25);
+      const delta = busyRows(random, "16.23", champions, 40, 30 + i * 25, ["gold-platinum", "master-plus"]);
       const end = NOW - (30 - i * 2) * H;
       const cursor = i === 0 ? null : iso(end - 2 * H);
       expect(await ingestWindow(db, parsed(windowBody({ cursor, start: iso(end - 2 * H), end: iso(end), rows: delta })), ON)).toMatchObject({ outcome: "counted" });
       const next = new Map(expected);
       for (const d of delta) {
-        const key = `${d.champion}|${d.role}`;
+        const key = `${d.champion}|${d.role}|${d.group}`;
         const was = next.get(key);
         next.set(key, was ? mergeRows(was, d) : { ...d, kinds: trimKinds(d.kinds) });
       }
@@ -257,7 +285,7 @@ describe("the global builds' ingestion", () => {
     const got = [...(await stored(db, 222)), ...(await stored(db, 103))];
     expect(got).toHaveLength(expected.size);
     for (const row of got) {
-      const want = expected.get(`${row.champion}|${row.role}`)!;
+      const want = expected.get(`${row.champion}|${row.role}|${row.group}`)!;
       expect(rowProblem(row)).toBeNull();
       expect(row.n).toBe(want.n);
       expect(row.tl).toBe(want.tl);
@@ -274,28 +302,32 @@ describe("the global builds' ingestion", () => {
     }
     // Some kind holds more than its 40 heaviest: a window's freshest values stayed.
     expect(got.some((r) => Object.values(r.kinds).some((e) => e!.length > 41))).toBe(true);
+    expect(new Set(got.map((r) => r.group))).toEqual(new Set(["gold-platinum", "master-plus"]));
   });
 
   // Added 1 Dec 2026 (the window of three patches): the page's read pools the window's kinds inside the database, as poolRows does, and reads about one stored row's kinds per shown key.
-  it("pools the window's kinds inside the database as poolRows does, and reads about one row's kinds per key the page shows", async () => {
+  // Changed 1 Dec 2026 (rank groups): two groups' rows, pooled per group and, for All ranks, the groups added up.
+  it("pools the window's kinds inside the database as poolRows does, per rank group and for All ranks, and reads about one row's kinds per key the page shows", async () => {
     const random = rng(41);
     const champion = 222;
     const window = { current: "16.23", patches: ["16.23", "16.22", "16.21"] };
-    // Each patch's rows at their stored bound (50 values a kind), with fractional weights; a fourth patch outside the window.
-    const perPatch = ["16.23", "16.22", "16.21", "16.20"].flatMap((patch, i) => busyRows(random, patch, [champion], 60 + i * 10, 60 + i * 15).map((r) => ({ ...r, kinds: trimKinds(r.kinds, STORED_VALUES_PER_KIND) })));
+    // Each patch's rows at their stored bound (50 values a kind), with fractional weights, in two rank groups; a fourth patch outside the window.
+    const perPatch = ["16.23", "16.22", "16.21", "16.20"].flatMap((patch, i) => busyRows(random, patch, [champion], 120 + i * 10, 60 + i * 15, ["gold-platinum", "master-plus"]).map((r) => ({ ...r, kinds: trimKinds(r.kinds, STORED_VALUES_PER_KIND) })));
     await putGlobalBuilds(db, { rows: perPatch });
     let before = processEgress().bytes;
     const full = await readChampionGlobalBuilds(db, { champion, patches: window.patches });
     const fullBytes = processEgress().bytes - before;
     expect(new Set(full.rows.map((r) => r.patch))).toEqual(new Set(window.patches));
-    const want = poolRows(full.rows, window);
+    const want = [...poolRows(full.rows, window), ...poolRows(allRanksRows(full.rows), window)];
     before = processEgress().bytes;
     const pooled = await readChampionGlobalBuilds(db, { champion, patches: window.patches, window });
     const pooledBytes = processEgress().bytes - before;
     const shown = pooled.rows.filter((r) => Object.keys(r.kinds).length);
-    expect(shown).toHaveLength(5);
+    // Five roles for All ranks and in each of the two groups.
+    expect(shown).toHaveLength(15);
+    expect(new Set(shown.map((r) => r.group))).toEqual(new Set(["all", "gold-platinum", "master-plus"]));
     for (const row of pooled.rows) {
-      const w = want.find((x) => x.role === row.role)!;
+      const w = want.find((x) => x.role === row.role && x.group === row.group)!;
       expect(row.n).toBe(w.n);
       expect(row.tl).toBe(w.tl);
       for (const k of ["w", "w2", "ww"] as const) expect(row[k] / w[k]).toBeCloseTo(1, 12);
@@ -311,9 +343,9 @@ describe("the global builds' ingestion", () => {
     }
     // Some kind was trimmed: more values over the three patches than the stored bound.
     expect(shown.some((r) => Object.values(r.kinds).some((e) => e!.length === STORED_VALUES_PER_KIND + 1))).toBe(true);
-    // About one row's kinds per shown key (a full row is about 12 KB), well under the three patches' rows.
+    // About one row's kinds per shown key (a full row is about 12 KB), well under the three patches' rows of both groups (All ranks' keys pool both groups: 15 keys against 30 stored rows).
     expect(pooledBytes / shown.length).toBeLessThan(30_000);
-    expect(pooledBytes).toBeLessThan(fullBytes * 0.6);
+    expect(pooledBytes).toBeLessThan(fullBytes * 0.7);
   });
 
   // Added 30 Nov 2026 (review integrity-cap-latch, ops-5): the cap counted the files' size, which the retention's deletions and autovacuum never shrink, so once over it every write was refused for good.
@@ -333,7 +365,7 @@ describe("the global builds' ingestion", () => {
     await makeCurrent(db, "16.24", "16.23");
     try {
       const end = NOW - 4 * H;
-      expect(await ingestWindow(db, parsed(windowBody({ cursor: iso(NOW - 14 * H), start: iso(NOW - 14 * H), end: iso(end), rows: busyRows(random, "16.24", champions, 4), totals: [{ patch: "16.24", category: "rift", n: 1, w: 2, tiers: ["DIAMOND"] }] })), { ...ON, maxBytes: cap })).toMatchObject({ outcome: "counted" });
+      expect(await ingestWindow(db, parsed(windowBody({ cursor: iso(NOW - 14 * H), start: iso(NOW - 14 * H), end: iso(end), rows: busyRows(random, "16.24", champions, 4), totals: [{ patch: "16.24", category: "rift", group: "emerald-diamond", n: 1, w: 2, tiers: ["DIAMOND"] }] })), { ...ON, maxBytes: cap })).toMatchObject({ outcome: "counted" });
       expect(await globalBuildsBytes(db)).toBeLessThan(cap);
     } finally {
       await makeCurrent(db, "16.23", "16.22");
@@ -344,9 +376,9 @@ describe("the global builds' ingestion", () => {
   it("deletes patches older than the two before the current one before every write, drops their counts, and keeps a patch newer than the current one", async () => {
     // The known patches are 16.23 and 16.22: the window's third, 16.21, comes from the numbers.
     expect(await keptGlobalPatches(db)).toMatchObject({ current: "16.23", previous: "16.22", window: ["16.23", "16.22", "16.21"], oldest: "16.21" });
-    await db.execute(sql`INSERT INTO global_build_totals (patch, category, n, w) VALUES ('16.20', 'rift', 5, 5), ('16.21', 'rift', 5, 5), ('16.22', 'rift', 5, 5)`);
+    await db.execute(sql`INSERT INTO global_build_totals (patch, category, rank_group, n, w) VALUES ('16.20', 'rift', 'gold-platinum', 5, 5), ('16.21', 'rift', 'gold-platinum', 5, 5), ('16.22', 'rift', 'gold-platinum', 5, 5)`);
     await db.execute(sql`INSERT INTO global_build_names (patch, kind, id, name) VALUES ('16.19', 'augment', 1, 'Old')`);
-    const body = windowBody({ rows: [...rows("16.23"), ...rows("16.21"), ...rows("16.20"), ...rows("16.24")], totals: [{ patch: "16.20", category: "rift", n: 1, w: 2, tiers: [] }, { patch: "16.21", category: "rift", n: 1, w: 2, tiers: [] }, { patch: "16.24", category: "rift", n: 1, w: 2, tiers: [] }] });
+    const body = windowBody({ rows: [...rows("16.23"), ...rows("16.21"), ...rows("16.20"), ...rows("16.24")], totals: [{ patch: "16.20", category: "rift", group: "gold-platinum", n: 1, w: 2, tiers: [] }, { patch: "16.21", category: "rift", group: "gold-platinum", n: 1, w: 2, tiers: [] }, { patch: "16.24", category: "rift", group: "gold-platinum", n: 1, w: 2, tiers: [] }] });
     expect(await ingestWindow(db, parsed(body), ON)).toMatchObject({ outcome: "counted", rows: 3, dropped: 1 });
     expect((await stored(db)).map((r) => r.patch).sort()).toEqual(["16.21", "16.23", "16.24"]);
     const left = rowsOf<{ patch: string }>(await db.execute(sql`SELECT patch FROM global_build_totals UNION SELECT patch FROM global_build_names ORDER BY 1`)).map((r) => r.patch);
@@ -437,8 +469,9 @@ describe("the global builds' ingestion", () => {
       { ...base, rows: [{ ...row, category: "mayhem" }] },
       { ...base, platform: "EUW1_7234567890" },
       { ...base, platform: "ph2" },
-      { ...base, totals: [{ patch: "16.23", category: "rift", n: 1, w: 1, tiers: ["WOOD"] }] },
-      { ...base, totals: [{ patch: "16.23", category: "rift", n: 1, w: 1, tiers: [], platforms: ["euw1"] }] },
+      { ...base, totals: [{ patch: "16.23", category: "rift", group: "gold-platinum", n: 1, w: 1, tiers: ["WOOD"] }] },
+      { ...base, totals: [{ patch: "16.23", category: "rift", group: "gold-platinum", n: 1, w: 1, tiers: [], platforms: ["euw1"] }] },
+      { ...base, rows: [{ ...row, group: "EUW1_7234567890" }] },
       { ...base, cursor: "yesterday" },
       { kind: "names", patch: "16.23", names: [{ id: 1, name: "Someone#EUW", rarity: null }] },
       { kind: "names", patch: "16.23", names: [{ id: 1, name: "x".repeat(70), rarity: null }] },
@@ -466,8 +499,10 @@ describe("the global builds' ingestion", () => {
     const base = windowBody();
     const stratum = { platform: "euw1", tier: "GOLD", division: "IV", players: 41_000, pages: 200 };
     const cases: Array<[unknown, RegExp]> = [
-      [{ ...base, totals: [{ patch: "16.23", category: "rift", n: 1, w: 2, tiers: ["GOLD", "DIAMOND IV"] }] }, /^totals\.\[0\]\.tiers\.\[1\]: /],
-      [{ ...base, totals: [{ patch: "16.23", category: "rift", n: 1, w: 2, tiers: ["gold"] }] }, /^totals\.\[0\]\.tiers\.\[0\]: /],
+      [{ ...base, totals: [{ patch: "16.23", category: "rift", group: "gold-platinum", n: 1, w: 2, tiers: ["GOLD", "DIAMOND IV"] }] }, /^totals\.\[0\]\.tiers\.\[1\]: /],
+      [{ ...base, totals: [{ patch: "16.23", category: "rift", group: "gold-platinum", n: 1, w: 2, tiers: ["gold"] }] }, /^totals\.\[0\]\.tiers\.\[0\]: /],
+      // A rank group's totals hold its own tiers only (1 Dec 2026).
+      [{ ...base, totals: [{ patch: "16.23", category: "rift", group: "gold-platinum", n: 1, w: 2, tiers: ["GOLD", "DIAMOND"] }] }, /^totals\.\[0\]: totals: tiers$/],
       [{ kind: "population", patch: "16.23", strata: [stratum, { ...stratum, tier: "WOOD", division: "II" }] }, /^strata\.\[1\]\.tier: /],
       // An apex tier has one division, I: Master II is no stratum of the frame.
       [{ kind: "population", patch: "16.23", strata: [{ ...stratum, tier: "MASTER", division: "II" }] }, /^strata\.\[0\]\.division: not a stratum of the frame$/],
@@ -490,8 +525,8 @@ describe("the global builds' ingestion", () => {
     expect(strata).toHaveLength(31);
     const all = { kind: "population", patch: "16.23", strata: ["oc1", "euw1", "eun1", "na1", "kr", "br1", "la1", "la2", "jp1", "tr1", "ru", "me1", "sg2", "tw2", "vn2"].flatMap((platform) => strata.map((s) => ({ platform, tier: s.split(" ")[0], division: s.split(" ")[1], players: 400, pages: 2 }))) };
     expect((await post(all)).body).toMatchObject({ ok: true, outcome: "counted", rows: 465 });
-    // A window's totals of the lower tiers are taken too.
-    expect((await post({ ...base, totals: [{ patch: "16.23", category: "rift", n: 1, w: 2, tiers: ["IRON", "GOLD", "CHALLENGER"] }] })).body).toMatchObject({ ok: true, outcome: "counted" });
+    // A window's totals of the lower tiers are taken too: a rank group's own, and ARAM's of any.
+    expect((await post({ ...base, totals: [{ patch: "16.23", category: "rift", group: "iron-silver", n: 1, w: 2, tiers: ["IRON", "SILVER"] }, { patch: "16.23", category: "aram", group: "all", n: 1, w: 2, tiers: ["IRON", "GOLD", "CHALLENGER"] }] })).body).toMatchObject({ ok: true, outcome: "counted" });
   });
 
   // Changed 1 Dec 2026 (every rank): from 30 Nov this left out the strata below Diamond.

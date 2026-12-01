@@ -50,7 +50,7 @@
 | UI components | In-house (`src/components/ui/*`); no component library |
 | Tests | **Vitest 4** (unit + database), **Playwright 1.63** + `@axe-core/playwright` (browser, accessibility) |
 | Build / tooling | pnpm 10.28, ESLint 9 (`eslint-config-next`), `tsx` for scripts, `drizzle-kit` for generating migrations |
-| Runtime | Node ≥ 20.9 (production reports Node 24.21) |
+| Runtime | Node 24 (`engines` "24.x" since 1 Dec 2026, so Vercel stays on 24 and CI tests on 24; production reports Node 24.21) |
 
 ### A2. Repository structure (the paths prompts most often need)
 
@@ -282,6 +282,8 @@ Key single files:
 - **Security headers** (`next.config.ts`, `e2e/security-headers.spec.ts`):
   - Every response: `X-Frame-Options: SAMEORIGIN`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, and a `Permissions-Policy` turning off camera, microphone, location, payment and USB.
   - Pages also get a Content Security Policy: framed only by UNIIVERSE itself (the admin preview studio frames its own pages), forms post only back to it, no plugins, and `<base>` only to itself. It has no `script-src`, so Next's inline scripts keep working.
+  - **Report-only, the full policy** (since 1 Dec 2026, stage 1 of docs/OWNER_ACTIONS.md item 21): pages also send `Content-Security-Policy-Report-Only` with `default-src 'self'`, scripts and styles from UNIIVERSE and inline, images also from `data:`, `blob:`, Data Dragon (`DDRAGON_BASE_URL`'s origin too when set) and CommunityDragon (role icons, rank crests), and fonts, fetches, media, workers, the manifest and frames from UNIIVERSE only; no `report-uri`. Browsers enforce nothing from it. Every browser test fails on a violation of either policy (`e2e/test.ts`, a `securitypolicyviolation` listener in every page and frame), so CI's full suite, WebKit included, proves it; the Production check reports what it would refuse as a warning (`scripts/live-check.mjs`). `upgrade-insecure-requests` is left for the enforced policy: browsers ignore it report-only, and Chrome logs an error for it on every page. A new source the app really loads is added to `PAGE_CSP_REPORT_ONLY`, never allowed in the test.
+  - Stage 2 (not yet): the same policy, with `upgrade-insecure-requests`, enforced. A nonce-based strict policy (no `'unsafe-inline'` scripts) is a later option.
   - API routes don't get that policy: Next keeps a header set in its config over the same header set by a route, and the routes serving stored images send their own stricter one (`default-src 'none'`, SVG logos sandboxed).
   - HSTS comes from Vercel.
 
@@ -480,7 +482,7 @@ Riot ID typed (account creation, or an Alt added on the profile)
   | figures-backfill | 60 min |
   | integrity | 24 h |
 
-  - `static-sync` (forced) and the diagnostic jobs run on demand only. Diagnostic jobs: `auth-audit`, `data-audit`, `perf-probe`, `riot-check`, `skin-audit`, `proficiency-audit`, `multikill-audit` (the multikill score's role averages measured again, their drift and the order with them, since 1 Dec 2026; the fairness check of 27 Nov 2026 before: docs/TEAM_LEADERBOARDS.md, "The role averages"). `builds-audit` (the team builds' check) was retired on 30 Nov 2026 with the team builds. `high-elo-sample` (the Master+ sampling, docs/HIGH_ELO_EVIDENCE.md) was retired on 30 Nov 2026 without ever running: Champions' global builds collect on GitHub's runner instead (`.github/workflows/global-builds.yml`, switched off: docs/GLOBAL_BUILDS.md), posting counts to `/api/global-builds`; no tick job is involved. One-off repairs, also on demand only: `history-rescan`, `erasure-reconcile` and `lane-opponent-recompute` (docs/DATA_PIPELINES.md).
+  - `static-sync` (forced) and the diagnostic jobs run on demand only. Diagnostic jobs: `auth-audit`, `data-audit`, `perf-probe`, `riot-check`, `db-tls` (whether the database's TLS certificate would pass verification, since 1 Dec 2026: docs/DEPLOYMENT.md, "TLS to the database"), `skin-audit`, `proficiency-audit`, `multikill-audit` (the multikill score's role averages measured again, their drift and the order with them, since 1 Dec 2026; the fairness check of 27 Nov 2026 before: docs/TEAM_LEADERBOARDS.md, "The role averages"). `builds-audit` (the team builds' check) was retired on 30 Nov 2026 with the team builds. `high-elo-sample` (the Master+ sampling, docs/HIGH_ELO_EVIDENCE.md) was retired on 30 Nov 2026 without ever running: Champions' global builds collect on GitHub's runner instead (`.github/workflows/global-builds.yml`, switched off: docs/GLOBAL_BUILDS.md), posting counts to `/api/global-builds`; no tick job is involved. One-off repairs, also on demand only: `history-rescan`, `erasure-reconcile` and `lane-opponent-recompute` (docs/DATA_PIPELINES.md).
 - **Triggers:** GitHub hourly (best-effort; often skipped), Vercel daily 04:00 UTC, visits (every 30 min while people use the site), and since 7 Nov 2026 `pg_cron`: the tick every 10 minutes and the rank watch every 5.
 - **Retry / back-off:**
   - Accounts: 5 min after the first failure, doubling up to 6 h.
