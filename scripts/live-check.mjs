@@ -181,8 +181,8 @@
     sheet (Escape closes either again; no filter is touched).
   - every page at every width: it loads signed in, no sideways scroll, no page error, no app console
     error, no failed request to the app, no broken image from the app, and a screenshot to review.
-    What the report-only page policy would refuse (next.config.ts; Chrome's "[Report Only]" console
-    errors) is a warning, not a failure, until stage 2 of docs/OWNER_ACTIONS.md item 21 enforces it.
+    What the report-only page policy would refuse (next.config.ts; Chrome's console says so) is a
+    warning, not a failure, until stage 2 of docs/OWNER_ACTIONS.md item 21 enforces it.
 */
 import { chromium } from "@playwright/test";
 import { AxeBuilder } from "@axe-core/playwright";
@@ -471,13 +471,15 @@ async function checkContext(options) {
 function instrument(page) {
   const log = { console: [], pageErrors: [], failed: [], reportOnly: [] };
   page.on("console", (m) => {
-    if (m.type() !== "error") return;
     const text = m.text();
     // What the report-only page policy would refuse (next.config.ts, stage 1 of docs/OWNER_ACTIONS.md
     // item 21): a finding to fix before stage 2 enforces it, not a page error. The browser tests
-    // fail on it (e2e/test.ts); production can still meet a source the demo never loads.
-    if (/^\[Report Only\]/.test(text)) log.reportOnly.push(text.slice(0, 240));
-    else if (/ERR_TUNNEL_CONNECTION_FAILED|ERR_PROXY_CONNECTION_FAILED|ERR_CERT_/.test(text)) report.blockedByEnvironment++;
+    // fail on it (e2e/test.ts); production can still meet a source the demo never loads. Chrome 158
+    // logs it as information ("… The policy is report-only, …"), older versions as an error
+    // ("[Report Only] Refused to …"); either is counted here, and never as an app console error.
+    if (/^\[Report Only\]|The policy is report-only/.test(text)) return void log.reportOnly.push(text.slice(0, 240));
+    if (m.type() !== "error") return;
+    if (/ERR_TUNNEL_CONNECTION_FAILED|ERR_PROXY_CONNECTION_FAILED|ERR_CERT_/.test(text)) report.blockedByEnvironment++;
     else log.console.push(text.slice(0, 240));
   });
   page.on("pageerror", (e) => log.pageErrors.push(String(e).slice(0, 240)));
