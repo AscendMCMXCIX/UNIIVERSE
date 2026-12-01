@@ -46,7 +46,7 @@ No new features or redesigns. Plus the owner's report the same evening: a game o
   - Team Overview: the Data Dragon preconnect is in the shell's `<head>`, and the proxy skips `/`, the public files and the icons. This also fixes visitors' favicon redirect to /login.
   - The holes fact is a failure on production.
   - Stale lines in CLAUDE.md corrected.
-- **{PR_BUILD}:**
+- **#366:**
   - The high-elo frame: Diamond IV to Challenger on all 15 servers, enforced in the client, the collector and the route, with the registration text and privacy row rewritten. Collection is off.
   - Self-maintenance: the pg_cron run-history prune, the 2028 health notice, the WebKit image read from package.json, the offline page's cache name tied to its content, and the patch-day check in the scheduled Production check.
   - Server Actions across a deploy.
@@ -186,7 +186,7 @@ None of these is worth a design change.
 
 ### Part 2: global builds (#360, merged 30 Nov 2026 at 13:58:24 UTC as 6a1e8b30)
 - **Source:**
-  - A daily job on GitHub Actions samples public matches through the Riot API: LEAGUE-EXP-V4 ladder pages of every tier on all 15 platforms, then MATCH-V5 games with timelines. Since {PR_BUILD} the frame is Diamond IV to Challenger on all 15 platforms, enforced in the client, the collector and the route; collection is still off.
+  - A daily job on GitHub Actions samples public matches through the Riot API: LEAGUE-EXP-V4 ladder pages of every tier on all 15 platforms, then MATCH-V5 games with timelines. Since #366 the frame is Diamond IV to Challenger on all 15 platforms, enforced in the client, the collector and the route; collection is still off.
   - It weights each game by the inverse of its draw's probability and sends only counts to the app.
   - No PUUID, Riot ID or match id is stored, sent or logged.
   - Members' games are left out whole.
@@ -234,7 +234,7 @@ None of these is worth a design change.
 - **The weekly backup:** Part 2 above, 50 tables and `0072_high_elo`, as expected before #360's deploy.
 
 ### Needs the owner (global builds)
-1. **Riot registration:** paste docs/RIOT_COMPLIANCE.md's proposed description (the high-elo text of 30 Nov 2026, as merged in {PR_BUILD}; it replaces the earlier text of the same day) into the Developer Portal. Riot decides whether a Personal key covers it or a Production key is needed.
+1. **Riot registration:** paste docs/RIOT_COMPLIANCE.md's proposed description (the high-elo text of 30 Nov 2026, as merged in #366; it replaces the earlier text of the same day) into the Developer Portal. Riot decides whether a Personal key covers it or a Production key is needed.
 2. **Privacy:** approve the prepared row in docs/PRIVACY.md (members' one-way codes for the run).
 3. **The key:** add the application's Riot key as the Actions secret `RIOT_API_KEY`. It must be the app's own key, because PUUIDs are encrypted per application; the job checks this.
 4. **CommunityDragon:** accept it as the source of Arena augment names, read once a patch.
