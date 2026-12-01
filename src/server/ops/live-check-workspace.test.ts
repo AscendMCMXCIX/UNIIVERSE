@@ -58,7 +58,7 @@ describe("All Champions' workspace facts", () => {
   });
 
   it("fail where the workspace did not apply, the page scrolls, a card ends past the page's padding or something in main scrolls", () => {
-    const one = "All Champions is one workspace: the page does not scroll, its cards end above the page's padding, nothing in main scrolls";
+    const one = "Champion Stats is one workspace: the page does not scroll, its cards end above the page's padding, nothing in main scrolls";
     expect(run({ read: { ...READ, workspace: false } })).toEqual([{ name: `1440 × 900: ${one}`, status: "FAIL", detail: { workspace: false, why: "the workspace did not apply" } }]);
     expect(failed({ read: { ...READ, height: 912 } })).toEqual([one]);
     expect(failed({ read: { ...READ, cards: [{ card: "list", bottom: 873, margin: 65 }] } })).toEqual([one]);

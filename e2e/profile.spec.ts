@@ -74,7 +74,7 @@ test("All Champions on a phone: the tab names it, the scope's one line right und
   // The title is drawn as screen-reader text (sr-only: still the section's heading, never display:
   // none); the current tab, in the top bar, says where you are.
   const title = page.locator("#all-champions");
-  await expect(page.getByRole("heading", { level: 2, name: "All champions" })).toHaveCount(1);
+  await expect(page.getByRole("heading", { level: 2, name: "Champion Stats" })).toHaveCount(1);
   expect(await title.evaluate((h) => h.getBoundingClientRect().width), "the title drawn as screen-reader text").toBeLessThanOrEqual(1);
   await expect(page.getByTestId("profile-chrome-tab-champions")).toHaveAttribute("aria-current", "page");
   // "6 champions · Season 2026 · All supported games": every champion in the filters (all of them listed once Show all is pressed).
@@ -191,7 +191,7 @@ test("All Champions on a phone: the tab names it, the scope's one line right und
   // Held sideways (a short window), the section's tabs are right above it: the title is read out only there too.
   await page.setViewportSize({ width: 852, height: 393 });
   expect(await title.evaluate((h) => h.getBoundingClientRect().width), "held sideways: the title read out only").toBeLessThanOrEqual(1);
-  await expect(page.getByRole("heading", { level: 2, name: "All champions" })).toHaveCount(1);
+  await expect(page.getByRole("heading", { level: 2, name: "Champion Stats" })).toHaveCount(1);
   await page.setViewportSize({ width: 393, height: 852 });
   // Sorted by a figure other than games or win rate, that figure follows the role on each row (in
   // place of "In pool"); sorted by games, none.

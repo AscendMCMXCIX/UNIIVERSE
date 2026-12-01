@@ -92,10 +92,10 @@ test("phone: a section chosen far down a profile starts at its top, just under t
   await settled("History → Overview");
 
   await page.evaluate(() => window.scrollTo(0, 1200));
-  await tapInPlace(page, tabs.getByRole("link", { name: "Champions" }));
+  await tapInPlace(page, tabs.getByRole("link", { name: "Champion Stats" }));
   await expect(page).toHaveURL(new RegExp(`${profile}/champions$`));
   await expect(page.getByTestId("all-champions")).toBeVisible();
-  await settled("Overview → Champions");
+  await settled("Overview → Champion Stats");
 
   // Chosen with the card still in view, the page stays where it is.
   await page.evaluate(() => window.scrollTo(0, 0));
@@ -378,7 +378,7 @@ test("tablet and desktop: a profile's sections stay in reach, and All Champions'
   await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(400);
   const barBottom = isTablet(page) ? (await rect(page.getByTestId("mobile-topbar"))).bottom : 0;
   expect((await rect(tabs)).top).toBe(barBottom);
-  await tapInPlace(page, tabs.getByRole("link", { name: "All Champions" }));
+  await tapInPlace(page, tabs.getByRole("link", { name: "Champion Stats" }));
   await expect(page).toHaveURL(new RegExp(`${profile}/champions$`));
   // The column headings pin under the tabs (their own offset is the tabs' height, plus the tablet's
   // bar); a short window, so the table scrolls as far as its eight champions allow.

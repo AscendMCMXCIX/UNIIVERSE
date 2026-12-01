@@ -121,7 +121,7 @@ export function readTableFigures(ids) {
 
 /** What the check asserts about All Champions' table (not applicable where it shows narrow rows). */
 export function tableFigureVerdicts({ kind, facts }) {
-  const name = `${kind}: All Champions: every figure in the table primary (a dash or zero tertiary), semibold only in the sorted column, under the one semibold heading`;
+  const name = `${kind}: Champion Stats: every figure in the table primary (a dash or zero tertiary), semibold only in the sorted column, under the one semibold heading`;
   if (!facts.table) return [{ name, status: "PASS", detail: "not applicable: narrow rows at this width" }];
   if (facts.cells === 0) return [{ name, status: "PASS", detail: "not applicable: no figure column shown (no champion listed)" }];
   const ok = facts.notPrimary === 0 && facts.emptyNotTertiary === 0 && facts.weightOff === 0 && facts.headingOff === 0;

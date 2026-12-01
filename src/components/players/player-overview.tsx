@@ -213,7 +213,7 @@ function KillsBand({ m, byChampionHref }: { m: MultikillSummary; byChampionHref:
           ))}
         </dl>
         {/* A small link; on touch screens a 44px target (as wide as a finger, the area above and below the line). */}
-        <Link href={byChampionHref} className="touch-target ms-auto inline-flex min-h-6 items-center justify-end gap-0.5 whitespace-nowrap rounded-md text-xs font-medium text-fg-muted transition-colors hover:text-accent focus-visible:outline-2 focus-visible:outline-accent pointer-coarse:min-w-11" aria-label="Multikills by champion, in All Champions" data-testid="multikills-by-champion">
+        <Link href={byChampionHref} className="touch-target ms-auto inline-flex min-h-6 items-center justify-end gap-0.5 whitespace-nowrap rounded-md text-xs font-medium text-fg-muted transition-colors hover:text-accent focus-visible:outline-2 focus-visible:outline-accent pointer-coarse:min-w-11" aria-label="Multikills by champion, in Champion Stats" data-testid="multikills-by-champion">
           {/* The words from 34rem of card; on a phone the chevron alone, leaving the counts the line. */}
           <span className="@max-[34rem]/perf:sr-only">By champion</span> <ChevronRight className="h-3.5 w-3.5" aria-hidden />
         </Link>
@@ -272,7 +272,7 @@ function PerformanceCard({ data, basePath }: { data: PlayerOverviewData; basePat
         <Supporting label="Damage/min" value={fmt.int(perf.damagePerMinute)} sub={rec.games ? "to champions" : undefined} muted={perf.damagePerMinute === null} testId="stat-damage" className={BAND_SECOND} />
         <Supporting label="Vision score" value={fmt.int(perf.visionPerGame)} sub={rec.games ? "per game" : undefined} info="Riot's vision score per game: points for placing and clearing wards and spotting enemies." muted={perf.visionPerGame === null} testId="stat-vision" className={BAND_THIRD} />
       </div>
-      {/* The kills over the same games; per champion in All Champions (same filters, sorted by multikills). */}
+      {/* The kills over the same games; per champion in Champion Stats (same filters, sorted by multikills). */}
       {rec.games > 0 ? <KillsBand m={data.summary.multikills} byChampionHref={`${basePath}/champions?${statsQuery({ season: data.filter.season, mode: data.filter.mode, role: data.filter.role, accountId: data.filter.accountId }, { sort: "multikills" })}`} /> : null}
       {rec.games === 0 && data.filter.mode !== "all" && data.modes.elsewhere.length ? (
         <div className="border-t border-border/70 px-3 pb-3 @min-[34rem]/perf:px-5">
