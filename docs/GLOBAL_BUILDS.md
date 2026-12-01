@@ -67,6 +67,9 @@ compact "not collected yet" state, and nothing is read from Riot for this featur
 - Swiftplay (480) is left out of Summoner's Rift: its faster economy (boosted gold and experience) changes builds.
   URF, bots, customs and tutorials are out of every category, and so are the other ARAM queues (ARAM Clash 720, the
   Butcher's Bridge's 100, ARURF 900): ARAM is queue 450 alone (until 1 Dec 2026 it was out of every category too).
+- Clash (700) counts when a Clash game reaches the sample, but the collector reads only a player's "ranked" and "normal"
+  match lists, and Riot does not document whether Clash games appear in either (as for ARAM): Clash may in practice
+  never be counted. That is narrower than described, never wider; the first run's log shows the queues met.
 - A match is classified by its own record (`queueId`, `mapId`, `gameMode`), never by the list it came from. ARAM:
   Mayhem is played on the Howling Abyss too, so it is classified first, by its queue or its mode: a Mayhem game is never
   ARAM, and an ARAM game needs its queue, its map and its mode.
@@ -177,14 +180,17 @@ the page size, at a round number of pages is suspect: a capped ladder would unde
 
 ## The three counting options (option (a), kept on 1 Dec 2026; the owner may veto it)
 
-The job picks a random player on a ranked ladder and reads a couple of their recent games. What it then counts in each
-game:
+The job picks a random player on a ranked ladder and reads up to four of their games from the last day (two at random
+from their "ranked" match list and two from their "normal" one). What it then counts in each game:
 
 - **(a) Every player in the game, weighted (the code since the collector was built; kept).** It records what all ten
   players chose (up to sixteen in Arena). A game with several ranked players in it could have been found through any of
-  them, so it counts that many times as much. A Ranked Solo/Duo game (ten ranked players) counts in full; a normal or
-  Arena game where the drawn player queued with unranked friends counts much less, but those friends' choices are still
-  in the figures at that lower weight. The figures mean: choices made in ranked players' games, at every rank, each game
+  them, so it counts that many times as much **on average**: every seat of a game that is found gets the same weight (how
+  many of that server's games that day the found game stands for), which does not depend on the game's ranked players,
+  but a game with ten ranked players is found about ten times as often as one with a single ranked player. So a Ranked
+  Solo/Duo game (ten ranked players) counts in full; a normal or Arena game where the drawn player queued with unranked
+  friends is found, and so counts, much less often, but when it is, those friends' choices are in the figures at the
+  same weight as the drawn player's (the audit of 1 Dec 2026; worked examples in docs/OWNER_ACTIONS.md, item 10). The figures mean: choices made in ranked players' games, at every rank, each game
   weighted by how many ranked players were in it.
 - **(b) Only the drawn player.** Exactly "what ranked players choose", with nobody else mixed in, but about ten times
   fewer Rift choices per Riot request (one seat in ten; up to sixteen times fewer in Arena): about 30–45k Rift choices a
@@ -641,9 +647,14 @@ word (`src/server/riot/registration-description.test.ts` keeps the copies the sa
    (support-developer.riotgames.com) whether a Personal product may sample non-members' public matches for anonymous
    aggregates shown to a small private group; if Riot says it needs a Production key, stop and decide.
 3. **Approve the privacy row** prepared in docs/PRIVACY.md ("Global builds").
-4. **Add `RIOT_API_KEY` as an Actions secret** (GitHub → Settings → Secrets and variables → Actions), the same key as
-   Vercel's. `APP_URL` and `CRON_SECRET` are already there (Data jobs uses them).
-5. **Accept CommunityDragon for Arena augment names** (names only, read by the collector once per patch).
+4. **Add `RIOT_API_KEY` as a secret of the Actions environment `global-builds`, limited to `main`** (GitHub → Settings →
+   Environments → New environment `global-builds` → Deployment branches and tags: Selected → add `main` → Environment
+   secrets → `RIOT_API_KEY`, the same key as Vercel's), after the enabling deploy (docs/OWNER_ACTIONS.md, item 14). Not
+   an ordinary repository secret: those reach a workflow edited on any branch (the audit of 1 Dec 2026), and the job
+   runs only from `main`, inside that environment (`switch.test.ts` holds both). `APP_URL` and `CRON_SECRET` are
+   already repository secrets (Data jobs uses them).
+5. **CommunityDragon for Arena augment names: accepted by the owner on 1 Dec 2026** (names only, read by the collector
+   once per patch; the stat shards' names were accepted too and are read by the static sync).
 6. **Say "go":** the enabling PR sets `GLOBAL_BUILDS_REGISTERED = true`, moves the ladder request from `PENDING` to
    `REGISTERED` in `endpoints.test.ts` and into "Endpoints used", adds the privacy row (with `PRIVACY_UPDATED` and
    `e2e/privacy.spec.ts`), and updates Admin → System Health's Riot-compliance panel

@@ -8,7 +8,9 @@
      ingestion route writes nothing. It becomes true only in the enabling pull request.
   2. In the repository: the Actions variable GLOBAL_BUILDS_COLLECTION=on (exactly). Without it the
      workflow's job is skipped; the collector reads it from its environment.
-  3. Secrets: RIOT_API_KEY as an Actions secret, with the existing APP_URL and CRON_SECRET.
+  3. Secrets: RIOT_API_KEY as a secret of the Actions environment "global-builds", which only main
+     may use (the workflow's job runs only from main, inside that environment), with the existing
+     APP_URL and CRON_SECRET.
   The collector (on GitHub's runner) checks all three on every run and exits at once without a
   client if any is missing (collectorGate). The app can see only the first: the ingestion route
   writes only while it is on, never on the in-memory demo (ingestionGate), and /api/health says

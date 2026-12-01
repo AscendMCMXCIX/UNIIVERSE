@@ -40,4 +40,20 @@ describe("the global builds' switches", () => {
     expect(doc).toContain("GLOBAL_BUILDS_REGISTERED = false");
     expect(doc).toContain("GLOBAL_BUILDS_COLLECTION=on");
   });
+
+  it("can go on only in the same change that puts the privacy row live, and the key stays with main", () => {
+    // The owner's condition of 1 Dec 2026: collection stays off until Riot compliance, the privacy approval
+    // and the key are all done. The code switch and the notice's services sentence (docs/PRIVACY.md,
+    // "Prepared, not active: global builds") must change together, so the switch cannot go on while the
+    // notice still says nothing is collected, nor the sentence go live while nothing is.
+    const root = path.join(__dirname, "../../..");
+    const notice = readFileSync(path.join(root, "src/app/privacy/page.tsx"), "utf8");
+    expect(notice.includes("Champions page's daily sample")).toBe(GLOBAL_BUILDS_REGISTERED);
+    // The audit of 1 Dec 2026: an ordinary repository secret reaches workflows on every branch. The job runs
+    // only from main and inside the "global-builds" environment, which holds the key and only main may use.
+    const workflow = readFileSync(path.join(root, ".github/workflows/global-builds.yml"), "utf8");
+    expect(workflow).toContain("if: ${{ vars.GLOBAL_BUILDS_COLLECTION == 'on' && github.ref == 'refs/heads/main' }}");
+    expect(workflow).toMatch(/^    environment: global-builds$/m);
+    expect(workflow).toContain("RIOT_API_KEY: ${{ secrets.RIOT_API_KEY }}");
+  });
 });

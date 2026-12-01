@@ -195,13 +195,18 @@ demo's counts are seeded, never collected. The notice must not describe them as 
 switched on. When it is, the notice gains this row (the owner approves it: docs/GLOBAL_BUILDS.md, "For the owner",
 step 3), and `PRIVACY_UPDATED` changes with it:
 
-> **What:** Anonymous counts of what is played in players' public games: from a sample of public Summoner's Rift, ARAM and Arena games of players on the ranked ladders of every region and tier who are not members, counts per patch, champion and Summoner's Rift role, ARAM or Arena of the rune pages, summoner spells, skill orders, starting items, boots and completed items chosen, of Arena's augments, and of the games won. While a sample is taken, once a day on GitHub's servers, those players' Riot identifiers are used only in memory: no name, Riot ID, PUUID or match identifier is stored, sent to UNIIVERSE or shown. To leave members and their games out, UNIIVERSE gives that job one-way codes of members' linked Riot accounts, made with the app's secret key, used in memory for the run and never stored there. **Why:** The Champions page's builds and runes, from players' games in every region and rank rather than the team's own. **Who sees it:** Members who can open Champions, as counts only. **Kept:** The current patch and the two before it, shown together; older counts are deleted automatically. They name no one, so there is nothing to remove for a person.
+> **What:** Anonymous counts of what is played in players' public games: from a sample of public Summoner's Rift, ARAM and Arena games found through players on the ranked ladders of every region and tier (games with a member in them are left out), counts per patch, champion and Summoner's Rift role, ARAM or Arena of what every player in those games chose (the rune pages, summoner spells, skill orders, starting items, boots and completed items, and Arena's augments), and of the games won. While a sample is taken, once a day on GitHub's servers, the Riot identifiers of the players in those games are used only in memory: no name, Riot ID, PUUID or match identifier is stored, sent to UNIIVERSE or shown. To leave members and their games out, UNIIVERSE gives that job one-way codes of members' linked Riot accounts, made with the app's secret key, used in memory for the run and never stored there. **Why:** The Champions page's builds and runes, from players' games in every region and rank rather than the team's own. **Who sees it:** Members who can open Champions, as counts only. **Kept:** The current patch and the two before it, shown together; older counts are deleted automatically. They name no one, so there is nothing to remove for a person.
 
 And the notice's services list (`src/app/privacy/page.tsx`, section "services") gains GitHub's runners: "The
-Champions page's daily sample of ranked players' public games is taken on GitHub's servers (GitHub Actions); the sampled
-players' Riot identifiers are used there in memory for the run, never written down, and only the counts are sent to the
+Champions page's daily sample of ranked players' public games is taken on GitHub's servers (GitHub Actions); the Riot
+identifiers of the players in the sampled games are used there in memory for the run, never written down, and only the counts are sent to the
 app; to leave members out, the app gives that job one-way codes of members' linked Riot accounts, made with the app's
 secret key, used in memory for the run and never stored there".
+
+Worded on 1 Dec 2026 after the audit of option (a): the counts hold every player of a sampled game, unranked players
+queued with a drawn player among them (never drawn themselves), so the row says "games found through players on the
+ranked ladders" and "what every player in those games chose", and the identifiers used in memory are those of every
+player in the sampled games, not only the drawn one's.
 
 What makes the row true in the code (before anything is collected):
 - **"players on the ranked ladders of every region and tier":** the sampling frame is Iron IV to Challenger on the 15
