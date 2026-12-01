@@ -1071,7 +1071,8 @@ text, RIOT_COMPLIANCE.md).
 **Builds** (30 Nov 2026): the team builds, their queues (D5), their "Highest win rate" rule (D6),
 their builds audit and the page's Master+ source are retired; the builds come from the global sample
 alone (above, and docs/GLOBAL_BUILDS.md for the data, the switches and the owner's steps). Summoner's
-Rift pools Draft, Ranked Solo/Duo, Blind, Ranked Flex, Quickplay and Clash (Swiftplay is left out for
+Rift is Ranked Solo/Duo alone since 1 Dec 2026, for all ranks or one rank group (it pooled Draft,
+Ranked Solo/Duo, Blind, Ranked Flex, Quickplay and Clash until then; Swiftplay was always left out for
 its faster economy); the thresholds (100 games for a role, 500 for no small-sample mark, 50 for a
 part, 10 games and 5% for a choice, up to three, "Most common" only where the lead is clear) are the
 contract's, `src/domain/global-builds.ts`.

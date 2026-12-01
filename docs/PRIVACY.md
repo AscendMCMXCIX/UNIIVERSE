@@ -223,8 +223,10 @@ What makes the row true in the code (before anything is collected):
   or the ladder sizes and takes at most every platform's 31 strata (`tests/db/global-builds-ingest.test.ts`), and the
   collector never draws a stored stratum outside the frame (`run.test.ts`). Unranked and Flex-only players are on no
   ladder Riot lists: they are in the counts only as other players of a sampled game, never drawn.
-- **"Summoner's Rift, ARAM and Arena games" … "Summoner's Rift role, ARAM or Arena":** a game's category comes from its
-  own record (`categoryOf` in `src/domain/global-builds.ts`): Summoner's Rift's six queues on map 11, ARAM's queue 450 on
+- **"Summoner's Rift Ranked Solo/Duo, ARAM and Arena games" … "Summoner's Rift role and rank group, ARAM or Arena":** a
+  game's category comes from its own record (`categoryOf` in `src/domain/global-builds.ts`): Summoner's Rift's Ranked
+  Solo/Duo queue (420) on map 11 (since 1 Dec 2026; its six queues until then), its rank group the drawn player's ladder
+  tier's (`rankGroupOf`, applied in memory on the runner; only the group's name is sent and stored, `rank_group`), ARAM's queue 450 on
   map 12 in its ARAM mode, Arena on map 30, each counted in rows of its own and never mixed, and ARAM: Mayhem (queue 2400)
   never collected nor counted as ARAM (`global-builds.test.ts`, `observe.test.ts`; the ingestion route refuses any other
   category, `tests/db/global-builds-ingest.test.ts`). ARAM's games come from the same match lists and match requests as
