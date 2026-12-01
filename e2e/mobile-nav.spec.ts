@@ -263,6 +263,49 @@ test("a profile's sections stay under the top bar, and the bar shows the player'
   await expect(page).toHaveURL(/\/players$/);
 });
 
+test("a profile's sections row at 320, 360 and 390px, at 100% to 200% text: the four names whole where they fit, else one sections button whose \"Champion Stats\" is never cut short", async ({ browser, baseURL }) => {
+  // The owner's decision of 1 Dec 2026: the section is "Champion Stats" at every size, never a
+  // shorter name. Its four names need 19.6rem, so the row folds below 20rem of row (ChromeTabs'
+  // FOLD): a 320px phone at 100% text, any of these at 125% or more (docs/MOBILE.md).
+  const probe = await browser.newPage();
+  await probe.goto(`${baseURL}/players`);
+  const href = (await probe.locator("main a[data-testid='player-card'][data-player-name='Demo Top']").first().getAttribute("href"))!;
+  await probe.close();
+  for (const width of [320, 360, 390]) {
+    for (const text of [100, 125, 150, 200]) {
+      const where = `${width}px at ${text}%`;
+      const context = await browser.newContext({ viewport: { width, height: 740 }, isMobile: true, hasTouch: true });
+      await context.addCookies([{ name: "uniiverse_view", value: "player", url: baseURL! }]);
+      const page = await context.newPage();
+      const cdp = await context.newCDPSession(page);
+      await cdp.send("Page.setFontSizes", { fontSizes: { standard: Math.round((16 * text) / 100), fixed: Math.round((13 * text) / 100) } });
+      await page.goto(`${baseURL}${href}/champions`);
+      const sections = page.getByTestId("profile-chrome-tabs");
+      await expect(sections, where).toBeVisible();
+      await page.evaluate(() => document.fonts.ready);
+      const fold = page.getByTestId("profile-chrome-tabs-fold");
+      const whole = text === 100 && width >= 360;
+      await expect(fold, where).toBeVisible({ visible: !whole });
+      if (whole) {
+        await expect(sections.getByRole("link"), where).toHaveText(["Overview", "Champion Stats", "History", "Accounts"]);
+        // The row holds them without scrolling, and no name is cut.
+        const row = await sections.locator("ul").evaluate((ul) => ({ over: ul.scrollWidth - ul.clientWidth, cut: [...ul.querySelectorAll("a")].filter((a) => a.scrollWidth > a.clientWidth + 0.5).length }));
+        expect(row, where).toEqual({ over: 0, cut: 0 });
+      } else {
+        await expect(fold, where).toHaveAccessibleName("Section: Champion Stats");
+        const name = await fold.evaluate((b) => {
+          const label = b.querySelectorAll("span")[1]!;
+          const [box, at] = [b.getBoundingClientRect(), label.getBoundingClientRect()];
+          return { text: label.textContent, cut: label.scrollWidth > label.clientWidth + 0.5 || at.right > box.right + 0.5, inside: box.right <= innerWidth + 0.5 };
+        });
+        expect(name, where).toEqual({ text: "Champion Stats", cut: false, inside: true });
+      }
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), `${where}: nothing wider than the phone`).toBeLessThanOrEqual(0);
+      await context.close();
+    }
+  }
+});
+
 test("the avatar opens the account screen: the account's own items only (Settings, Install App, the switch between the modes), the team's mark and the notes; no page is offered twice", async ({ page }) => {
   await page.goto("/team");
   // No menu drawer anywhere (a tablet's destinations are in its top bar).
