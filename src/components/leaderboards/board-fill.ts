@@ -27,9 +27,13 @@ export const FILL_ROW_MAX_REM = 3.5;
 /**
  * A board's list (an ol of DataRows) growing into its board's spare room, up to `--fill-rows` × 3.5rem; its rows take FILL_ROW.
  * Not while it is drawn in pages (data-ws-paged: the one-screen workspace's rankings, paged-ranking.tsx): a page's rows keep
- * their own height, which the page's count is measured by, and the spare room stays under them, above the footer.
+ * their own height, which the page's count is measured by, and the spare room stays under them, above the footer. Nor for the
+ * count's read where every row is drawn (data-ws-unspread, set and cleared in one task, never painted): the rows are counted at
+ * their own height, never at one that follows the other board's. The list never transitions (transition-none): with reduced
+ * motion the app's rule (globals.css) gives every element a 0.01ms transition of whatever changes, so its flex, and the rows'
+ * height with it, would change only a frame later, after the read that set it.
  */
-export const FILL_LIST = "flex flex-auto flex-col min-h-min max-h-[calc(var(--fill-rows)*3.5rem)] data-[ws-paged]:flex-none";
+export const FILL_LIST = "flex flex-auto flex-col min-h-min max-h-[calc(var(--fill-rows)*3.5rem)] transition-none data-[ws-paged]:flex-none data-[ws-unspread]:flex-none";
 /** A row of FILL_LIST: its equal share of the list's spare room (its content centred: DataRow's `content-center`). */
 export const FILL_ROW = "flex-auto";
 /** A board's grid of cells growing into its board's spare room: its rows stretch, up to `--fill-rows` × 3.5rem, or `--fill-rows-wide` × 3.5rem where the cells stand two to a row (the board's own classes say from which width). */

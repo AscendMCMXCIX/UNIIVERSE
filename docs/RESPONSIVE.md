@@ -1601,13 +1601,18 @@ is not a workspace and is unchanged. Pattern (c).
   multikills' legend, the footer, the board's foot and the season records' and milestones' row (marked
   `data-ws-after`), never the board's own box, which grows with its rows. The footer is drawn only where
   there are pages. A paged board's rows keep their own height (`board-fill.ts`: no spreading of spare
-  room while paged); where every row fits, the shorter board's rows share its spare room as before.
+  room while paged); where every row fits, the shorter board's rows share its spare room as before, and
+  are counted at their own height all the same (usePagedRows' `unspread`: for the measure's read the list
+  is drawn as in pages), so the count never follows the other board's height (1 Dec 2026: counted on the
+  spread rows, which follow the other board as it settles, the multikills kept 6 a page after a
+  1920 × 1080 → 1366 × 768 resize with reduced motion where a fresh load gave 5).
   The footer is counted once, as part of what is under the list: the hook's own footer is an element
   never drawn, and the footer has a ref of its own (as both, it came off twice, and once it left the page
   the boards stopped paging until the next navigation: the 28 Nov 2026 review). Whether the rows are in
   pages and the footer drawn is part of what they are measured for, and where the rows come to need
   pages, or the window or the rows change size while they have them (once the page has settled: with
-  reduced motion Chromium can lay a resized page out at the old root size for a frame or more), they are
+  reduced motion a resized page is laid out at the old root size for a frame or more, as the reduced-motion
+  rule in `globals.css` gives every element a 0.01ms transition of whatever changes), they are
   measured once without the footer (a render never painted, once per window size and row height): where
   every row then fits there is no footer, so a
   resize gives the count a fresh load at that size gives. The two boards share a row, so the shorter is

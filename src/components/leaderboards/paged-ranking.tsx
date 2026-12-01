@@ -17,7 +17,10 @@ import { usePeekOpenPlayer } from "./leaderboards-peek";
   room is measured to the window's foot less everything under the list (`below`: the legend, the footer, the board's
   foot and the achievements' row), never the board's own box, which grows with its rows. While a board has pages its rows
   keep their own height (board-fill.ts, FILL_LIST); where every row fits, the shorter board's rows share its spare room
-  as ever, and a measure taken on such rows still finds every row room, so the count holds.
+  as ever, but they are counted at their own height all the same (`unspread`: for the measure's read the list is drawn as
+  in pages, data-ws-unspread), so the count never follows the other board's height. Counted on the spread rows, it did:
+  the other board can settle after this one is measured (its own trial, a frame later after a resize with reduced motion),
+  and the multikills kept 6 a page where a fresh load gives 5 (1 Dec 2026).
 
   The footer is inside `below`, so the hook's own footer is an element never drawn (0px) and the footer has a ref of its
   own: were it the hook's footer too, its height came off twice (a row lost at the floor), and once it left the page (every
@@ -96,6 +99,7 @@ export function PagedRanking({ rows, keys, label, pagerLabel, testId, className,
     region,
     below: () => [listRef.current?.parentElement?.querySelector(LEGEND), ...document.querySelectorAll(AFTER)],
     belowSlack: () => boardSlack(listRef.current, footRef.current),
+    unspread: () => unspread(listRef.current),
     measureKey: [drawn.pages, drawn.footer],
     selected,
   });
@@ -104,14 +108,19 @@ export function PagedRanking({ rows, keys, label, pagerLabel, testId, className,
   if (drawn.pages !== pages || drawn.footer !== footer) setDrawn({ pages, footer });
   // The trial's measure has run (the hook's layout effects come first): the footer is drawn again where the rows still need
   // pages. The rows come to need pages, or the window or the rows change size while they have them: measured once without
-  // the footer, once per window size and row height (`tried`), so a resize back and forth never keeps a footer a fresh load
-  // would not draw. The row height is part of it: after a resize Chromium can lay the page out at the old root size for a
-  // frame or more (reduced motion), so a trial measured on that layout is tried again once the rows take their new height
-  // (a trial changes how many rows a page holds, never their height, so it comes to rest).
+  // the footer, once per window size, row height and place of the list (`tried`), so a resize back and forth never keeps a
+  // footer a fresh load would not draw. The row height and the list's place are part of it: after a resize with reduced motion
+  // the page is laid out at the old sizes for a frame or more (globals.css' reduced-motion rule gives every element a 0.01ms
+  // transition of whatever changes, its rem sizes too), and a frame can have the rows at their new height while what stands
+  // above them is not yet where it will be, so a trial measured on that layout is tried again once the rows take their new
+  // height and the list its new place (1 Dec 2026: without the place, Recent form kept 6 a page where 7 fit). A trial changes
+  // how many rows a page holds, never their height or where the list starts, so it comes to rest.
   const tried = React.useRef("");
   const tryWithout = React.useCallback(() => {
-    const rows = [...(listRef.current?.querySelectorAll<HTMLElement>("[data-ws-row]") ?? [])].map((r) => r.getBoundingClientRect().height);
-    const at = `${window.innerWidth}x${window.innerHeight}:${Math.round(Math.max(0, ...rows) * 2) / 2}`;
+    const el = listRef.current;
+    const rows = [...(el?.querySelectorAll<HTMLElement>("[data-ws-row]") ?? [])].map((r) => r.getBoundingClientRect().height);
+    const top = el ? el.getBoundingClientRect().top + window.scrollY : 0;
+    const at = `${window.innerWidth}x${window.innerHeight}:${half(Math.max(0, ...rows))}:${half(top)}`;
     if (tried.current === at) return;
     tried.current = at;
     setTrial(true);
@@ -158,6 +167,21 @@ export function PagedRanking({ rows, keys, label, pagerLabel, testId, className,
 }
 
 const rowKey = (r: { k: string }) => r.k;
+
+/** A length to the half pixel. */
+const half = (px: number) => Math.round(px * 2) / 2;
+
+/**
+ * For the count's read (usePagedRows' `unspread`): a list drawing every row, its rows sharing the board's spare room
+ * (FILL_LIST), drawn at their own height as in pages (data-ws-unspread), and what puts it back. A list in pages is as drawn.
+ */
+function unspread(list: HTMLElement | null): (() => void) | undefined {
+  if (!list || list.dataset.wsPaged !== undefined || list.dataset.wsUnspread !== undefined) return undefined;
+  list.dataset.wsUnspread = "";
+  return () => {
+    delete list.dataset.wsUnspread;
+  };
+}
 
 /**
  * The room free in a ranking's board under its content: between the last thing above its footer (the legend or the rows) and
