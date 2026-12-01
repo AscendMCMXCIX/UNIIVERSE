@@ -12,7 +12,10 @@ from a global sample of public matches of players ranked Diamond and above in ev
 owner's requests of 30 Nov 2026, below; [GLOBAL_BUILDS.md](GLOBAL_BUILDS.md) is the data's design),
 never the team's own games. Nothing is guessed. A second-monitor reference during play. Champion Lookup (23 Nov 2026) replaced Matchup Intel
 ([MATCHUP_INTEL.md](MATCHUP_INTEL.md) says what was retired); `docs/CHAMPION_LOOKUP.md` is a pointer
-here.
+here. Since 1 Dec 2026 it is a quick lookup of abilities and builds and runes only (the owner's
+request: "I only want matchup intel to be a quick lookup for champs abilities and runes"): Matchup
+Intel's early-lane band in Compare, its Lane control and its Matchup section were removed, and All
+Champions no longer links here.
 
 It is a destination of its own, for every signed-in account, still at `/lookup` (`CHAMPION_INTEL`
 in `src/lib/nav.ts`: the sidebar, a tablet's top bar, the phone's bottom bar, the phone's bar held
@@ -78,15 +81,15 @@ Phones, tablets, touch screens, short or narrow windows and a larger text size k
 as it always was: every part stacked, the rows folding open in place.
 
 - **The board's sections** (`intel-sections.tsx`). Under the champions' headers (portrait, name,
-  facts, haste, ✕; Swap, the lane and Compare stay in the title row) one switch in the board's
-  heading, a segmented control of links: **Matchup** (Compare with a lane: Matchup Intel's band, which
-  led the page before, so it is first and the default there), **Abilities**, and **Builds and runes**
-  (wherever the game's current patch is known: every champion has a builds section, with its builds or
-  the one line that says why there are none). One section at a time fills what the headers leave. The section
-  is in the address (`section=builds`; the first has none), each switch an entry of its own, so Back
-  returns to the section before and Forward again; a link and a reload open it. A lane chosen shows
-  its Matchup; "No lane" drops the section and keeps another. Without builds and a lane there is
-  nothing to switch, and no switch.
+  facts, haste, ✕; Swap and Compare stay in the title row) one switch in the board's heading, a
+  segmented control of links: **Abilities** and **Builds and runes** (wherever the game's current
+  patch is known: every champion has a builds section, with its builds or the one line that says why
+  there are none). One section at a time fills what the headers leave. The section is in the address
+  (`section=builds`; the first has none), each switch an entry of its own, so Back returns to the
+  section before and Forward again; a link and a reload open it. Without builds there is nothing to
+  switch, and no switch. Matchup Intel's **Matchup** section (Compare with a lane, 27 Nov 2026) was
+  removed on 1 Dec 2026 (the owner's request; [MATCHUP_INTEL.md](MATCHUP_INTEL.md)): an old link's
+  `section=matchup` reads as Abilities and the address drops it.
 - **Abilities.** Each row is a button (the same summary: key, icon, name, chips, range, the rank grid
   and the cost). One champion: the row's details (why a cooldown has no number, Riot's whole
   description with the chips' words marked, where the range comes from, what changed) show in the
@@ -108,10 +111,6 @@ as it always was: every part stacked, the rows folding open in place.
 - **Builds and runes**: one champion's section under the switch, its parts in two columns; Compare's
   two side by side, level part by part (the board's twelve rows), Summoner's Rift's parts a group at a
   time (Runes, Early items, Full build: the switch at the heading's end), so both fit the window.
-- **Matchup**: the band is the board's section (no box inside the board's box), its three blocks side
-  by side to the frame's foot; the reviewed notes' points are paged by height (no clamp, no "N more"
-  fold), the sources and a hidden note's line always shown under them, the pager at the notes' foot
-  (docs/MATCHUP_INTEL.md).
 - **The window of every champion** is wide and of a fixed height (DetailModal `wide`), its grid in
   pages of the complete rows of portraits that fit under the search and the Recent row (as many
   columns as its width draws), the range and the pager in its footer: its body never scrolls. The
@@ -123,8 +122,9 @@ as it always was: every part stacked, the rows folding open in place.
 - **Measured** (28 Nov 2026, the demo build; `e2e/one-screen.spec.ts` holds each at the eight
   configurations and 1366 × 657 with CI's wider text): one champion, Udyr at 40 haste, Thresh's builds
   (support, the bot lane, Garen's Arena), Compare (Ahri and Jinx; Teemo and Jayce at 40 haste),
-  Compare's builds (Thresh and Leona in each of the three groups, Garen and Jinx in Arena), Matchup
-  (Ahri and Zed in Mid, with the longest notes a note may hold) and the window fit everywhere. The
+  Compare's builds (Thresh and Leona in each of the three groups, Garen and Jinx in Arena) and the
+  window fit everywhere (Matchup's row, Ahri and Zed in Mid with the longest notes, went with the
+  section on 1 Dec 2026). The
   longest description in the game, Aurelion Sol's R (617 characters, with its two-abilities line),
   ends 49px above the frame's foot in the pane and 37px in Compare's band at 1366 × 657 with the
   sidebar open (it ran 87 and 54px past before the pane widened to 24rem and the band's text took its
@@ -565,18 +565,11 @@ name then focused. No compare is forced, and it is no destination of its own.
   typed, or a builds role chosen, while the page's own change is on its way stays when it arrives:
   the page tells its own address from one opened elsewhere (a link, Back), which brings its own.
 - **Neutral.** Two references, never a verdict: no colour or word says which value is better,
-  nothing is "faster" (RIOT_COMPLIANCE.md item 9; the browser spec checks the words). Without a lane
-  no difference is computed; only with a lane chosen does Matchup Intel's band state differences of
-  the same quantity in neutral words ("22 more for Darius", "the same"), never better, worse, faster,
-  favoured or a verdict (27 Nov 2026).
-- **Matchup Intel** (27 Nov 2026, the owner's request of 26 Nov 2026, item 4; [MATCHUP_INTEL.md](MATCHUP_INTEL.md)):
-  the **Lane** control beside Swap (icons, the chosen lane named; "No lane" first, Compare as it
-  was) puts the early-lane band between the title and the board: Reviewed notes, In the team's
-  matches (accounts that may see teammates' statistics) and From Riot's data, each named in words.
-  The first column reads "Playing", the second "Against"; each ability row's rank-1 cell is tinted.
-  A lane is chosen like a champion (the server builds the band; Swap and ✕ wait meanwhile); Swap
-  keeps it and shows the other side of the same games; ✕ drops it; each column's builds open on the
-  lane's role where the champion has builds in it.
+  nothing is "faster" (RIOT_COMPLIANCE.md item 9; the browser spec checks the words), and no
+  difference is computed. Matchup Intel's band (27 Nov to 1 Dec 2026), which stated differences in
+  neutral words for a lane chosen beside Swap, was removed with its Lane control on 1 Dec 2026 (the
+  owner's request: Champion Intel is a quick lookup of abilities and builds and runes;
+  [MATCHUP_INTEL.md](MATCHUP_INTEL.md)). Swap stands alone in the header.
 - **Every width.** From a board of 22rem (a 390px phone at 100% text) up both champions sit side by
   side in every row (a phone's columns use the line form, values wrapping between ranks, the
   abilities' names and cooldowns a size smaller; the portrait above the name, the name a size
@@ -617,15 +610,15 @@ champion's stored abilities.
 **The category** (a segmented choice in the section's heading, "Summoner's Rift", "Arena", "ARAM:
 Mayhem", Riot's name for the mode; its name "Thresh's builds: game mode"): Summoner's Rift by default. The page's, so both
 columns of Compare read the same category; in the address as `build=arena` or `build=mayhem`
-(Summoner's Rift left out), never `queue=`, which only Matchup Intel's band reads. Every category's
+(Summoner's Rift left out; an old link's `queue=`, Matchup Intel's band's until 1 Dec 2026, is ignored). Every category's
 view comes with the page: a change reads nothing, and Swap, ✕ and a new champion keep it.
 
 **The role** (Summoner's Rift): the champion's most common role on the patch shown (the largest
 share of its weighted games), its others offered beside it as segments with their shares of the
 champion's games, largest first ("Support 89%", "Bottom 11%"; a screen reader hears "of the champion's games"); a champion with one role shown names it with
 its share. Each column's own, in the address as `role=` / `role2=` (the most common left out; a role
-the champion has no builds in opens the most common). With Matchup Intel's lane the lane's role is
-the default where the champion has builds in it.
+the champion has no builds in opens the most common). An old link's `lane=` (Matchup Intel's, until
+1 Dec 2026) no longer picks it.
 
 **The source line**: "Global sample · 41,250 games · all regions, Diamond+ · patch 26.22", its first
 words behind an ⓘ: "Public matches of players at Diamond and above on every region's ranked ladders,
@@ -720,38 +713,35 @@ seeded counts show: the Production check's local run reads it as "demo".
 
 ## Address
 
-`/lookup?champion=<id>&haste=<n>&role=<role>&champion2=<id>&haste2=<n>&role2=<role>&lane=<lane>&queue=<queue>&build=<category>&section=<section>`
-(`address.ts`, `intelHref`; `section` is the desktop window's board section, `builds` or `abilities`
-with a lane, the first left out, each switch an entry of its own: "One screen on a desktop"; the flow
-stacks every section and ignores it), so a reload, a bookmark and a shared link open the same champions at the
-same hastes, each builds section on its chosen role (left out for its default; a role is `TOP`,
-`JUNGLE`, `MID`, `ADC` or `SUPPORT` in any case, anything else ignored), in Compare Matchup Intel's
-lane (`lane=TOP|JUNGLE|MID|BOTTOM|SUPPORT`, only with two champions), Matchup Intel's queue (`solo`,
-the default, left out; `flex`, `draft`, `clash`; anything else reads as Solo/Duo: `queueFromAddress`,
-its band's alone), and the builds' category (`arena` or `mayhem`; Summoner's Rift, the default, left
-out; anything else reads as Summoner's Rift: `buildFromAddress`). The two are separate parameters
-since 30 Nov 2026 (the builds left the team's queues): `…&lane=MID&queue=flex&build=arena` keeps the
-band on Ranked Flex and the builds on Arena, through a reload, Swap and ✕. The retired builds source
-(`source=master`) is ignored and dropped. A champion may be its Data
+`/lookup?champion=<id>&haste=<n>&role=<role>&champion2=<id>&haste2=<n>&role2=<role>&build=<category>&section=<section>`
+(`address.ts`, `intelHref`; `section` is the desktop window's board section, `builds`, the first
+left out, each switch an entry of its own: "One screen on a desktop"; the flow stacks every section
+and ignores it), so a reload, a bookmark and a shared link open the same champions at the same
+hastes, each builds section on its chosen role (left out for its default; a role is `TOP`, `JUNGLE`,
+`MID`, `ADC` or `SUPPORT` in any case, anything else ignored), and the builds' category (`arena` or
+`mayhem`; Summoner's Rift, the default, left out; anything else reads as Summoner's Rift:
+`buildFromAddress`), through a reload, Swap and ✕. The retired builds source (`source=master`) is
+ignored and dropped, and so are Matchup Intel's lane and queue (`lane=`, `queue=`; removed on
+1 Dec 2026, the owner's request): the server reads neither, and the page writes its address again
+without them (an old `section=matchup` reads as the first section and is dropped too). A champion may be its Data
 Dragon id or its name in any case, accents and punctuation ignored ("wukong" opens MonkeyKing); the
 page writes each champion's own id back. One the roster lacks is left out with a line saying so,
 never repeated back. A second champion with no first (or a first the roster lacks) becomes the first,
 its haste with it. Each haste is a whole number from 0 to 300, held to 300 above it, 0 otherwise and
 left out. All of it is the page's state, like a filter: a change replaces the address and adds no
 history entry, so Back leaves the page in one step. A champion is built on the server
-(`router.replace`); a haste, a builds role or category, or the queue changes the page at once and
-only rewrites the address (`history.replaceState`), with no request. A champion changed drops its
-column's role and keeps the page's queue and category. Compare's group of Summoner's Rift parts is
+(`router.replace`); a haste, or a builds role or category, changes the page at once and only
+rewrites the address (`history.replaceState`), with no request. A champion changed drops its
+column's role and keeps the page's category. Compare's group of Summoner's Rift parts is
 page state only, not in the address.
 
 **Old links.** Matchup Intel's old address, `/resources/matchups` with any of its parameters,
-redirects here (HTTP 308, `src/proxy.ts`, `legacyMatchupRedirect`): since 27 Nov 2026 your champion
-(`champion`) and the enemy (`vs`) as the two champions and the old lane (`role`) as the lane, so
-`/resources/matchups?role=top&champion=Riven&vs=Mordekaiser` lands on
-`/lookup?champion=Riven&champion2=Mordekaiser&lane=TOP`; one of the two alone is carried alone (no
-lane); with neither, the bot lane's other enemy, else your duo partner. All Champions' preview links an
-opened lane opponent here: "Riven vs Renekton in Matchup Intel" (both champions, the position as the
-lane).
+redirects here (HTTP 308, `src/proxy.ts`, `legacyMatchupRedirect`): your champion (`champion`) and
+the enemy (`vs`) as the two champions in Compare, the old lane (`role`) dropped since 1 Dec 2026 (from
+27 Nov it was carried as the lane), so `/resources/matchups?role=top&champion=Riven&vs=Mordekaiser`
+lands on `/lookup?champion=Riven&champion2=Mordekaiser`; one of the two alone is carried alone; with
+neither, the bot lane's other enemy, else your duo partner. All Champions' preview no longer links
+here (removed on 1 Dec 2026, the owner's request: an opened opponent shows its games only).
 
 ## Fit and measurements
 
@@ -767,15 +757,6 @@ holds each; screenshots before and after in the lane's notes, never in the repos
   of the aligned board run a little past the screen, about 800px). One champion at 1440 × 900: the
   last row ends near 600px; at 1366 × 768, near 620px. Two at 1440 × 900: Aurelion Sol and Nunu at 20
   end near 690px, Teemo and Jayce near 840px.
-- **Matchup Intel's band** (27 Nov 2026, Compare with a lane; `e2e/champion-matchup.spec.ts` holds
-  each with 12px to spare, and was checked with every letter 1% wider, as CI's Chromium sets text):
-  at 1440 × 900 with the sidebar open the band ends near 300px (its three blocks side by side) and
-  both champions' five rows near 860px for a typical pair (Ahri and Zed, with the demo's figures and
-  a note: 875px with wider text); Teemo and Jayce's longest rows put R past 900px but P to E end near
-  785px (the documented exception: the band and P–E on screen for every pair, all five rows for the
-  typical ones). At 1366 × 768 the band is on screen (it ends near 300px), at 1920 × 1080 the band
-  and all five rows (near 880px; Teemo and Jayce near 905px). On phones and tablets the blocks stack
-  above the board and the page scrolls; nothing is wider than the screen at 320 to 430px and 200% text.
 - **Names**: the champion's name whole and on one line at 1366, 1440 and 1920, the sidebar open and
   folded, one champion and two ("Nunu & Willump", "Aurelion Sol", "Renata Glasc", "Twisted Fate",
   "Heimerdinger", "Fiddlesticks"); no ability name broken inside a word; on phones of 320, 375, 390
@@ -832,11 +813,16 @@ holds each; screenshots before and after in the lane's notes, never in the repos
   `src/server/champion-lookup/view.ts`), and each champion's global build counts (one read each,
   cached an hour; above, and GLOBAL_BUILDS.md): only anonymous counts, no player, no Riot request.
 - **What is stored and not shown.** Kept as they are, with no destructive migration, though no page
-  reads them since Matchup Intel was retired:
+  reads them since Matchup Intel was retired (23 Nov 2026, and its band on 1 Dec 2026):
   - each champion's Riot tips (`allytips`, `enemytips`), inside the stored abilities;
   - `account_match_prep` (Matchup Intel's evidence from the team's own games): nothing writes or
     reads it any more; a row still goes with
     its game, and an erasure still deletes the rows of the games it de-identifies;
+  - `matchup_notes` (migration 0071; the reviewed notes administrators wrote from 27 Nov to 1 Dec
+    2026): nothing reads or writes it; an erasure, and an account's deletion, still remove the links
+    to the administrator's account, and the notes stay ([MATCHUP_INTEL.md](MATCHUP_INTEL.md));
+  - `match_details_champions_idx` (migration 0069), the champions' index the lane statement read:
+    no reader since 1 Dec 2026, kept (dropping it needs a migration, the owner's decision);
   - `static_digests`, recorded once per patch, read by Admin's Data & Integrations and `/api/health`
     (counts only).
 
@@ -857,10 +843,9 @@ The app-wide checklist is [RIOT_COMPLIANCE.md](RIOT_COMPLIANCE.md), where Champi
   same before any game and on a second screen during one. Nothing comes from a game in progress or
   from champion select, nothing names a player, and two champions compared are two references, never
   a verdict on a matchup: aligned side by side, with no better/worse colouring and no "faster" or
-  winner wording. Only with a lane chosen (Matchup Intel, [MATCHUP_INTEL.md](MATCHUP_INTEL.md)) does
-  the band state differences of the same quantity in neutral words, beside totals of the team's
-  completed games from 10 games with their 95% ranges and notes the team's administrators review:
-  one pair at a time, chosen by hand, no ranking, counter list or pick suggestion.
+  winner wording, and no difference computed. Matchup Intel's band (a lane chosen by hand: neutral
+  differences, the team's lane totals and reviewed notes) was removed on 1 Dec 2026
+  ([MATCHUP_INTEL.md](MATCHUP_INTEL.md)).
 - **No timers.** Base values per rank and their value at a chosen haste only: no timer, countdown,
   "used" or "ready at", and nothing records when an ability was used (`words.test.ts` and the browser
   spec check the words). No advice, ranking or matchup verdict.
@@ -904,10 +889,11 @@ The app-wide checklist is [RIOT_COMPLIANCE.md](RIOT_COMPLIANCE.md), where Champi
   the rule: 269 reaches, 11 Global; Ahri's Q, E and R);
   `range-review.test.ts` (the version-check's counts); `src/components/admin/static-diff.test.ts`
   (Admin's ranges line).
-- Matchup Intel (Compare with a lane): its own tests, listed in [MATCHUP_INTEL.md](MATCHUP_INTEL.md),
-  "Tests" (`src/domain/matchup/*.test.ts`, `tests/db/lane-matchups.test.ts`,
-  `tests/db/matchup-notes.test.ts`, `tests/db/matchup-queue.test.ts`, `e2e/champion-matchup.spec.ts`,
-  `e2e/admin-matchup-notes.spec.ts`).
+- Matchup Intel's removal (1 Dec 2026): `src/components/champion-lookup/intel-sections.test.ts`
+  (Abilities and Builds and runes only; `section=matchup` reads as the first),
+  `src/components/champion-lookup/address.test.ts` (no lane or queue read or written; the old links
+  without the lane), `src/proxy.test.ts`, and `tests/db/matchup-notes.test.ts` (the kept table's
+  checks; an erasure unlinks the accounts and keeps the notes).
 - Database: `tests/db/champion-abilities.test.ts` (the sync, the per-champion reads, the patch marks;
   rules format 5: ranges stored as given, a format-4 record read again, a range change marked and
   hidden, the counts once per version and table, never on an unchanged run, counts only in the log);
@@ -920,7 +906,7 @@ The app-wide checklist is [RIOT_COMPLIANCE.md](RIOT_COMPLIANCE.md), where Champi
   `tests/fixtures/ddragon-16.22.1-item-builds.json` built by
   `scripts/static/build-item-builds-fixture.mjs`; the starting set; the skill order with six-rank
   abilities and Udyr), `src/domain/statistics.test.ts` (Wilson's and Newcombe's published values),
-  `src/components/champion-lookup/address.test.ts` (build= apart from queue=, the retired source
+  `src/components/champion-lookup/address.test.ts` (build=, an old queue= and the retired source
   ignored).
 - Browser: `e2e/champion-lookup.spec.ts` (the page, its facts, slot keys, chips and costs per rank,
   the ranges (Ahri's Q, E and R, "Global", per rank, none on the passive, a two-ability slot, a number
@@ -935,12 +921,12 @@ The app-wide checklist is [RIOT_COMPLIANCE.md](RIOT_COMPLIANCE.md), where Champi
   and dual, the rank columns, phones at 320–430px and 200% text with names whole, axe), with the shared specs
   (navigation, journeys, page budgets, quality, design parity, shared controls, WebKit).
 - Browser, the desktop window's workspace (28 Nov 2026): `e2e/champion-intel-workspace.spec.ts` (the
-  sections in the address with Back, Forward and a reload; Matchup and the lane; the pane, its keys,
-  Escape and the focus; Compare's band, its slots and base statistics level, the focus back; the rows
-  paged with every ability once and PageUp/PageDown; the notes paged with every point once and none
-  clamped; the window paged with every champion once, the arrows across pages, Home and the search;
-  the flow unchanged outside the gate) and `e2e/one-screen.spec.ts` (ten Champion Intel rows at the
-  eight configurations and 1366 × 657). The specs above hold the flow: on the desktop project they
+  sections in the address with Back, Forward and a reload; an old Matchup link (lane=, queue=,
+  section=matchup) opening Abilities with the address settled; the pane, its keys, Escape and the
+  focus; Compare's band, its slots and base statistics level, the focus back; the rows paged with
+  every ability once and PageUp/PageDown; the window paged with every champion once, the arrows
+  across pages, Home and the search; the flow unchanged outside the gate) and
+  `e2e/one-screen.spec.ts` (Champion Intel's rows at the eight configurations and 1366 × 657). The specs above hold the flow: on the desktop project they
   open at 1440 × 640, under the gate's height, unless a test sets its own size.
 - Browser, builds: `e2e/champion-builds.spec.ts` on the demo's seed (Summoner's Rift by default with
   the most common role and the others' shares, the source line and its ⓘ, every part with up to three
@@ -948,11 +934,10 @@ The app-wide checklist is [RIOT_COMPLIANCE.md](RIOT_COMPLIANCE.md), where Champi
   the role chosen with no request and kept in the address, a small sample; the category chosen with
   no request as build= (never queue=), Arena with no win rate and its line, ARAM: Mayhem's line, a
   reload; the previous patch, too few games, not collected yet; Compare's groups level part by part,
-  each column its role, the category the page's, Swap and ✕; the lane's role; phones and tablets at
+  each column its role, the category the page's, Swap and ✕; an old lane= and queue= no longer moving the role; phones and tablets at
   100% and 200%; the desktop one screen; axe), `e2e/champion-intel-workspace.spec.ts` (the category in
   the builds section), `e2e/one-screen.spec.ts` (the builds rows), `e2e/webkit.spec.ts` (the category
-  and role segments 44px on an iPhone, no page load), `e2e/champion-matchup.spec.ts` (queue= drives
-  the band alone).
+  and role segments 44px on an iPhone, no page load).
 - Production check: `scripts/champion-lookup-facts.mjs` (Ahri: the builds section for every account,
   the three categories, no word of the team's games, held to `/api/health`'s globalBuilds.collection)
   and `scripts/builds-facts.mjs` (popular champions' builds, or the not-collected line while the
@@ -982,10 +967,9 @@ and the Production check holds the page to `/api/health`'s `globalBuilds.collect
 owner's steps are done and the collector runs, a champion-role shows from 100 weighted games on the
 current patch (or the previous one, said so); popular champions first, rarer ones as the days add up.
 
-**Matchup Intel** (27 Nov 2026, Compare with a lane) adds to what the description must say: its
-proposed sentence and the owner's actions (writing and re-reviewing notes in Admin → Matchup notes,
-the registration paste, the privacy rows) are in [MATCHUP_INTEL.md](MATCHUP_INTEL.md), "For the owner";
-the D1 description (Release 19) carries the sentence into the text above.
+**Matchup Intel** (27 Nov 2026, Compare with a lane) was removed on 1 Dec 2026 (the owner's request;
+[MATCHUP_INTEL.md](MATCHUP_INTEL.md)): there are no notes to write or re-review, and Admin → Matchup
+notes leads to the Dashboard.
 
 **Decisions left to the owner**: whether damage values, scaling and durations should come from a
 source beyond Data Dragon (CommunityDragon's game files hold them; RIOT_COMPLIANCE.md permits that

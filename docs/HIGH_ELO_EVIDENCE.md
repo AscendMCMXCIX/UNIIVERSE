@@ -130,8 +130,8 @@ Supabase's Data API roles, and `SELECT` for the backup role (docs/DATABASE_PERMI
 | `high_elo_cursors` | Per server: the end of the last window read, visits and games |
 
 - **Kinds:** the builds' own (games, timeline, runes, shards, spells, skills, start, boots, core,
-  fourth, fifth), with the same values. `lane.*` is reserved for Compare's early-lane band (its own
-  observer, its own pull request); none is written now.
+  fourth, fifth), with the same values. `lane.*` was reserved for Compare's early-lane band (its own
+  observer, its own pull request), which was removed on 1 Dec 2026 (docs/MATCHUP_INTEL.md); none is written.
 - **Regions:** the build kinds for all regions together (`"all"`); the games per region as well, so
   the sample's spread can be said. Weighted sums add, so "all" is exactly the regions' sum. Per region
   for every kind would take about three times the storage (OB3).

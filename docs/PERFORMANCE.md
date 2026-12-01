@@ -612,12 +612,14 @@ privacy review, so it is not built unless the next probe shows it is needed.
   250 ms locally for the season (530 KB answer on the synthetic data, about 0.5 MB expected in
   production), never the records.
 
-## Stored game records: the champions' index (26 Nov 2026)
+## Stored game records: the champions' index (26 Nov 2026; no reader since 1 Dec 2026)
 
 Made for Champion Intel's team build totals (retired 30 Nov 2026, replaced by the global builds:
-docs/GLOBAL_BUILDS.md), which counted, per champion, the stored records it appears in; today its user
-is Matchup Intel's lane figures in Compare (`src/server/matchup/lane-query.ts`), which open only the
-records holding both champions of a pair. Without an index that is the scan of every record the
+docs/GLOBAL_BUILDS.md), which counted, per champion, the stored records it appears in; from 27 Nov to
+1 Dec 2026 its user was Matchup Intel's lane figures in Compare (`src/server/matchup/lane-query.ts`,
+removed with Matchup Intel on 1 Dec 2026: docs/MATCHUP_INTEL.md), which opened only the records
+holding both champions of a pair. Since then nothing reads it. It is kept (dropping it needs a
+migration, the owner's decision) and costs a little on every `match_details` write. Without an index that is the scan of every record the
 players' index (below) was made to avoid: production unpacks each from TOAST storage (0.9–2.4 s for
 comparable scans).
 
@@ -628,8 +630,8 @@ comparable scans).
   retired builds' statement bound one champion, `?| ARRAY[$1]::text[]`).
 - **Size**: the champions repeat across records (about 170 distinct values against the players'
   thousands), so it is expected under the players' 8 MB; `db-usage` gives the figure once deployed.
-- `tests/db/lane-matchups.test.ts` checks that the condition uses the index (table scans off) and
-  that `lane-query.ts` still writes it, so the statement and the index cannot drift apart unnoticed
+- `tests/db/lane-matchups.test.ts` checked that the condition used the index (table scans off) and
+  that `lane-query.ts` still wrote it, until both were removed on 1 Dec 2026
   (`tests/db/champion-builds.test.ts` did this for the retired builds' statement).
 
 ## Stored game records: the players' index (26 Oct 2026)

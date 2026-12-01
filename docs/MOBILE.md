@@ -608,6 +608,8 @@ allowed), and touch targets under 44px on the first screen.
   Champion Intel's global builds on Matchup Intel's Compare (`matchup`, 3.03 → 3.88 screens at i15
   and 12.11 → 13.84 at se1 150%): the game mode and parts-shown choices, three 44px targets each
   stacked in a phone's column, over the demo's global builds where the team's own had one line.
+  The `matchup` and `a-matchup-notes` pages and their ceilings were removed on 1 Dec 2026 with
+  Matchup Intel's band and Admin's Matchup notes (docs/MATCHUP_INTEL.md).
 
 The setups are the mobile audit's (Chromium with touch and an iPhone's safe areas through CDP; the
 text size is the browser's own, `Page.setFontSizes`, so the breakpoints move as with a real setting).
