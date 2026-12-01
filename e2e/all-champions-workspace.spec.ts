@@ -2091,8 +2091,11 @@ test("the section's parts are spaced by a gap, not margins: an open match window
       const pad = parseFloat(getComputedStyle(document.getElementById("content")!).paddingBottom);
       const el = document.querySelector<HTMLElement>("[data-testid=all-champions-layout]")!;
       const cards = [...document.querySelectorAll<HTMLElement>("[data-testid=all-champions-table], aside[data-preview-pane]")].filter((c) => c.getBoundingClientRect().height > 0);
-      return { margin: parseFloat(getComputedStyle(el).marginBottom), bottoms: cards.map((c) => Math.round(c.getBoundingClientRect().bottom)), limit: Math.round(innerHeight - pad), height: document.documentElement.scrollHeight, window: innerHeight };
+      const aside = cards.find((c) => c.matches("aside"));
+      return { margin: parseFloat(getComputedStyle(el).marginBottom), bottoms: cards.map((c) => Math.round(c.getBoundingClientRect().bottom)), frame: Math.round(el.getBoundingClientRect().bottom), pane: aside ? Math.round(aside.getBoundingClientRect().bottom) : null, limit: Math.round(innerHeight - pad), height: document.documentElement.scrollHeight, window: innerHeight };
     });
+  // The frame (the layout) reaches the window's foot less #content's padding; the pane reaches it beside the list, whose card is as
+  // tall as its ten rows since 1 Dec 2026 (until then every card reached it).
   // A game's window over the pane.
   await open(page, `${top}?champion=Ambessa&crole=TOP&vs=Mordekaiser`, [1920, 1080], "expanded");
   const before = await layout();
@@ -2100,14 +2103,16 @@ test("the section's parts are spaced by a gap, not margins: an open match window
   await expect(page.locator("dialog[open]")).toHaveCount(1);
   const behind = await layout();
   expect(behind.margin).toBe(0);
-  expect(behind.bottoms, "the cards keep the frame's foot behind the match window").toEqual(before.bottoms);
-  for (const b of behind.bottoms) expect(b).toBe(behind.limit);
+  expect(behind.bottoms, "the cards keep their feet behind the match window").toEqual(before.bottoms);
+  expect(behind.frame, "the frame keeps its full height behind the match window").toBe(behind.limit);
+  expect(behind.pane, "the pane at the frame's foot").toBe(behind.limit);
   // The workspace window over the paged list (1280 × 800, the sidebar open).
   await open(page, `${top}?champion=Ambessa&crole=TOP`, [1280, 800], "expanded");
   await expect(wsBody(page)).toBeVisible();
   const windowed = await layout();
   expect(windowed.margin).toBe(0);
-  expect(windowed.bottoms, "the list reaches the frame's foot under the workspace window").toEqual([windowed.limit]);
+  expect(windowed.frame, "the frame keeps its full height under the workspace window").toBe(windowed.limit);
+  for (const b of windowed.bottoms) expect(b, "the list's card above the frame's foot").toBeLessThanOrEqual(windowed.limit);
   // The first paint with the flow's legend after the layout (a champion with multikills from some games only).
   const { first } = await firstPaintThenHydrated(page, `${sub}?champion=Sion&crole=TOP&vs=Nasus`, [1366, 736], "expanded", layout);
   expect(first.margin).toBe(0);
