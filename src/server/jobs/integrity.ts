@@ -17,7 +17,7 @@ export const FOLD_MISSING_PRESENCES = false;
 defineJob({
   key: "integrity",
   kind: "refresh",
-  description: "Housekeeping: unstick job states left running by an interrupted process (each counts as a failed run) and close the runs left open; delete run records older than 60 days, sign-in sessions that ended over a week ago, failed sign-ins past the throttling window and Champion Intel's global build counts of patches older than the two before the current one (whether or not that collection runs) and pg_cron's own run log of runs that ended over a week ago (skipped where there is no pg_cron); fold into each account's history the stored records that name it but that its own collection never stored (no Riot request); keep personal-data erasures in force on what was stored lately.",
+  description: "Housekeeping: unstick job states left running by an interrupted process (each counts as a failed run) and close the runs left open; delete run records older than 60 days, sign-in sessions that ended over a week ago, failed sign-ins past the throttling window and Champions' global build counts of patches older than the two before the current one (whether or not that collection runs) and pg_cron's own run log of runs that ended over a week ago (skipped where there is no pg_cron); fold into each account's history the stored records that name it but that its own collection never stored (no Riot request); keep personal-data erasures in force on what was stored lately.",
   defaultIntervalMinutes: 24 * 60,
   run: async (ctx) => {
     // A job still "running" after half an hour died with its process. It counts as one more

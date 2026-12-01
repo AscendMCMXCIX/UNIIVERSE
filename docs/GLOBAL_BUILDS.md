@@ -648,7 +648,7 @@ word (`src/server/riot/registration-description.test.ts` keeps the copies the sa
    `REGISTERED` in `endpoints.test.ts` and into "Endpoints used", adds the privacy row (with `PRIVACY_UPDATED` and
    `e2e/privacy.spec.ts`), and updates Admin → System Health's Riot-compliance panel
    (`src/app/(admin)/admin/system/page.tsx`, its "game data is read only for accounts a player linked on purpose"
-   sentence and its Champion Intel sentence) to describe the global sample (players on every server's ranked ladders,
+   sentence and its Champions sentence) to describe the global sample (players on every server's ranked ladders,
    every tier), with a check of its words. The frame is every tier, Iron IV to Challenger, by the owner's request of
    1 Dec 2026 ("The frame"); one choice stands unless the owner vetoes it: what the weights estimate, option (a), every
    seat weighted by the match's ranked players ("The three counting options"; option (c) would need a new described use

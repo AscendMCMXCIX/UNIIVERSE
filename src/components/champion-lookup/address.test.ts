@@ -76,7 +76,7 @@ describe("the address", () => {
     expect(buildFromAddress(back.get("build") ?? undefined)).toBe("arena");
     expect(buildFromAddress("ARENA")).toBe("arena");
     expect(buildFromAddress(["mayhem", "arena"])).toBe("mayhem");
-    // ARAM (1 Dec 2026): its own category, never ARAM: Mayhem's; the band's queue never reads it.
+    // ARAM (1 Dec 2026): its own category, never ARAM: Mayhem's (nor an old link's queue=, which nothing reads since 1 Dec 2026).
     expect(buildFromAddress("aram")).toBe("aram");
     expect(buildFromAddress("ARAM")).toBe("aram");
     expect(intelHref({ id: "Jinx", haste: 0 }, null, { build: "aram" })).toBe("/lookup?champion=Jinx&build=aram");

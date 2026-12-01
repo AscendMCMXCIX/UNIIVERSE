@@ -88,8 +88,8 @@ import { useBuildsChoice } from "./builds-choice";
     compact segmented choice in the heading (the page's, build= in the address, so both columns of Compare
     read the same category). Every category's view came with the page: a change reads nothing.
   - Summoner's Rift: the champion's most common role by default, the others offered beside it with
-    their shares (role= in the address, each column's own; Matchup Intel's lane is the default where
-    the champion has builds in it). The source line says what the sample is (games, all regions and
+    their shares (role= in the address, each column's own; Matchup Intel's lane, the default until
+    1 Dec 2026, was removed with its band). The source line says what the sample is (games, all regions and
     ranks, the patches counted: "last 3 patches") behind its ⓘ: a sample, not every game, the team's
     own games no part. Each part (the rune page with its shards as one configuration, summoner
     spells, skill order, starting items, boots, the first three items in purchase order, the
@@ -571,7 +571,7 @@ function arenaPart(v: ArenaShownView, part: ArenaPartKey): GlobalPart<unknown> {
  */
 export function ChampionBuilds({ views }: { views: GlobalBuildsViews }) {
   const headingId = `${React.useId()}-builds`;
-  const { role: asked, setRole, category, setCategory, group = "runes", setGroup, compare = false, lane = null } = useBuildsChoice();
+  const { role: asked, setRole, category, setCategory, group = "runes", setGroup, compare = false } = useBuildsChoice();
   const view: GlobalBuildsView = views.views[category];
   const name = views.championName;
   const categoryChoice = <CategoryChoice championName={name} value={category} onChange={setCategory} />;
@@ -605,7 +605,7 @@ export function ChampionBuilds({ views }: { views: GlobalBuildsViews }) {
 
   const rowClass = compare ? "border-t border-border/60" : undefined;
   // Summoner's Rift's parts (the role shown) and ARAM's (no role) are drawn alike.
-  const itemParts: ItemBuildParts | null = view.category === "rift" ? view.builds[shownGlobalRole(view, asked, lane)]! : view.category === "aram" ? view : null;
+  const itemParts: ItemBuildParts | null = view.category === "rift" ? view.builds[shownGlobalRole(view, asked)]! : view.category === "aram" ? view : null;
   const groups: React.ReactNode[][] = itemParts
     ? (() => {
         const draw = (row: RiftRow) => (row === "later" ? <LaterItems key="later" b={itemParts} className={rowClass} compare={compare} /> : <PartRow key={row} part={row} built={riftPart(itemParts, row as Exclude<RiftPartKey, "item4" | "item5" | "item6">)} className={rowClass} />);
@@ -620,9 +620,9 @@ export function ChampionBuilds({ views }: { views: GlobalBuildsViews }) {
   let source: React.ReactNode;
   let role: Role | null = null;
   if (view.category === "rift") {
-    // With Matchup Intel's lane, the lane's role is the default where the champion has builds in it, also where the role chosen has none: a role chosen wins only where it has builds.
-    const fallback = shownGlobalRole(view, null, lane);
-    role = shownGlobalRole(view, asked, lane);
+    // The champion's most common role is the default, also where the role chosen has none: a role chosen wins only where it has builds.
+    const fallback = shownGlobalRole(view, null);
+    role = shownGlobalRole(view, asked);
     const b = view.builds[role]!;
     roleChoice = <RoleChoice view={view} role={role} championName={name} onChange={(r) => setRole(r === fallback ? null : r)} />;
     source = <SourceLine view={view} games={b.games} observed={b.observed} small={b.small} role={role} championName={name} />;

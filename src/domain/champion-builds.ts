@@ -9,8 +9,7 @@ import type { SkillKey } from "@/domain/build-icons";
   Until 30 Nov 2026 this module also held the team builds (the builds counted in the team's own
   matches, one queue at a time, with a "Highest win rate" choice). The owner's request of that day
   replaced them with the global sample's popularity (src/domain/global-builds.ts), and everything
-  that was the team's (its queues, thresholds, views and choices) was removed. Matchup Intel's
-  queues are its own (src/domain/matchup/queues.ts).
+  that was the team's (its queues, thresholds, views and choices) was removed.
 */
 
 /** What is bought in the first minute, less what is sold in it, is the starting set. */

@@ -628,8 +628,8 @@ describe("Summoner's Rift's roles", () => {
     expect(v.builds.TOP).toBeUndefined();
     expect(shownGlobalRole(v, "ADC")).toBe("ADC");
     expect(shownGlobalRole(v, "TOP")).toBe("SUPPORT");
-    expect(shownGlobalRole(v, null, "MID")).toBe("MID");
-    expect(shownGlobalRole(v, "JUNGLE", "TOP")).toBe("SUPPORT");
+    expect(shownGlobalRole(v, null)).toBe("SUPPORT");
+    expect(shownGlobalRole(v, "MID")).toBe("MID");
   });
 
   // Changed 30 Nov 2026 (review statistics-2): the roles were ordered by effective games (a measure of precision), so a 33% role opened before a 67% one.

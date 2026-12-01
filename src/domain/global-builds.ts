@@ -1035,11 +1035,11 @@ export function globalBuildsViews(input: GlobalBuildsInput): GlobalBuildsViews {
 
 /**
  * The role a Summoner's Rift view opens on: the one asked for (the address's `role`) when it is
- * shown; else Matchup Intel's lane (`lane`) when it is shown; else the champion's most common.
+ * shown; else the champion's most common (Matchup Intel's lane came between until its removal on
+ * 1 Dec 2026).
  */
-export function shownGlobalRole(view: RiftShownView, asked: Role | null | undefined, lane: Role | null = null): Role {
-  if (asked && view.builds[asked]) return asked;
-  return lane && view.builds[lane] ? lane : view.defaultRole;
+export function shownGlobalRole(view: RiftShownView, asked: Role | null | undefined): Role {
+  return asked && view.builds[asked] ? asked : view.defaultRole;
 }
 
 /** Riot's position for a page role (the stored rows' role), e.g. SUPPORT → UTILITY. */

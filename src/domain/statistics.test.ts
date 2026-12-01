@@ -3,8 +3,8 @@ import { differenceInterval, wilsonInterval } from "./statistics";
 
 /*
   The intervals Champion Intel's global builds (a win rate's likely range, "Most common" only when
-  clear) and Matchup Intel's lane figures read: Wilson's score interval and Newcombe's interval of a
-  difference of two rates, held to their published values.
+  clear) and Matchup Intel's lane figures read (until their removal on 1 Dec 2026): Wilson's score
+  interval and Newcombe's interval of a difference of two rates, held to their published values.
 */
 
 describe("the Wilson bound and the difference interval", () => {
