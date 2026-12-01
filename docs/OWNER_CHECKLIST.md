@@ -1,5 +1,7 @@
 # The owner's manual check
 
+**The same 17 lines are item 28 of docs/OWNER_ACTIONS.md, the one checklist** (1 Dec 2026); keep the two copies the same.
+
 Only what no automated check can see: real touch and Safari on a real iPhone, the installed app, and Admin Mode, which no automated account may open. Everything else (every page at three widths, the layouts, the security boundaries, the Admin refusals for members, the iPhone sizes in WebKit and Chromium, Leaderboards' 30-day rule, the builds' thresholds) is checked by the Production check after each deploy (docs/LIVE_VALIDATION.md, "What it checks").
 
 **When:** once after a release's Production check has passed (its run in Actions → Production check is green). About 15 minutes. Tick each line; a line that is not as described is not "good": say which line, on which page, and attach a screenshot if you can.
@@ -7,10 +9,10 @@ Only what no automated check can see: real touch and Safari on a real iPhone, th
 ## iPhone, Safari (signed in as yourself)
 
 1. ☐ **Team:** swipe the lineup cards both ways, past Support and past Top. Good: one card at a time, the dots follow, nothing jumps, and an upward swipe still scrolls the page.
-2. ☐ **Leaderboards:** tap a multikill **Score**, then tap outside it. Good: the breakdown opens whole beside the row; the outside tap closes it and opens nothing else.
+2. ☐ **Leaderboards:** tap a multikill **Score**, then tap outside it. Good: the breakdown opens whole, with the line "Average for the same champions and roles"; the outside tap closes it and opens nothing else.
 3. ☐ **Champions:** tap the haste field and type 20, then tap the ⓘ beside it. Good: no page zoom; the keyboard covers neither the field nor the cooldowns; the bubble opens inside the screen and a second tap closes it. (Until the global builds are collected, the builds show one "not collected yet" line, with no win rate to tap.)
 4. ☐ **A profile → Champion Stats:** tap a champion, then pull its sheet's header down. Good: the sheet opens with every opponent row reachable by scrolling; the pull closes it, and the list is where you left it.
-5. ☐ **Match History:** open a game, scroll within it, then swipe back from the screen's left edge. Good: the page behind does not move, and the swipe closes the game, not the whole page.
+5. ☐ **Match History:** open a game, scroll within it, then swipe back from the screen's left edge. Good: the page behind does not move, the swipe closes the game, not the whole page, and the game's runes name their stat shards ("Adaptive Force" and so on).
 6. ☐ **Turn the phone sideways** on Team and on a profile. Good: one compact bar at the top, no bottom bar, and nothing under the notch or the home indicator.
 7. ☐ **Safari's aA → 150% text** on Team, Leaderboards and Match History. Good: names whole, nothing cut off, no sideways scrolling.
 
@@ -26,8 +28,8 @@ Only what no automated check can see: real touch and Safari on a real iPhone, th
 
 13. ☐ **Switch to Admin Mode,** then open the Dashboard, People, Audit Logs, System Health, Data & Integrations, Branding, Previews, Resources, Settings and Platform Settings (Matchup notes was removed on 1 Dec 2026). Good: each opens with no error screen and with your team's real figures.
 14. ☐ **People.** Good: you are the only Owner, and `verify` is under "Kept automatically" with only Deactivate and Delete.
-15. ☐ **System Health and Data & Integrations.** Good: no job failing, recent successful runs of the account sync and the tick, the rank schedule in the state you chose, the Global builds card shown as off ("Global builds · Off"), and "Ability ranges at <patch>" with no warning line.
+15. ☐ **System Health and Data & Integrations.** Good: no job failing, recent successful runs of the account sync and the tick, the rank schedule in the state you chose, the Global builds card shown as off ("Global builds · Off"), "Ranked year: 2026", "Ability ranges at <patch>" with no warning line, and "Stat shards' names: 9 of 9" from CommunityDragon.
 16. ☐ **Audit Logs.** Good: today's entries are there, including your mode switch; nothing you did not do.
-17. ☐ **Switch back to Player Mode.** Good: Team shows, with no admin controls left on screen.
+17. ☐ **Switch back to Player Mode → Team → Leaderboards.** Good: Team shows with no admin controls left on screen, and the multikill board shows 2×, 3×, 4× and 5× columns, each row's Made equal to their sum.
 
 This list replaces "A real iPhone" in docs/RESPONSIVE.md and the device lines in docs/MOBILE.md, which point here. The other actions only you can take (settings, decisions, readings) are in docs/OWNER_ACTIONS.md.

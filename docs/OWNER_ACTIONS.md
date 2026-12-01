@@ -14,17 +14,17 @@
 
 | You decided | Done |
 |---|---|
-| Always show doubles, triples, quadras and pentas on desktop; mobile compact; ranking fair across champions and roles | ⟦MK⟧ |
-| Rename the profile's Champions section to Champion Stats; the main page stays Champions | ⟦RENAME⟧ |
+| Always show doubles, triples, quadras and pentas on desktop; mobile compact; ranking fair across champions and roles | Built. On desktop, every window shows 2×, 3×, 4× and 5× beside Games, Made (their sum), Avg and Score. Phones keep two compact lines a player, with the kinds in the Score's breakdown. Fair across champions and roles: the Avg column is what an average player makes on **the same champions in the same roles** over as many games, from the other players in members' games. A champion with few games is pulled towards its role's average. The score stays 100 × (Made + 20) ÷ (Avg + 20), so a row can still be checked by hand. In the simulation the champion-and-role average found the truly best player first 44% of the time, against 36% for roles alone, and removed most of the bias towards high-multikill champions. The figures are stored and refreshed daily, so Leaderboards stays fast, and an erasure clears them. Expect some places to change. |
+| Rename the profile's Champions section to Champion Stats; the main page stays Champions | Built. The profile section is **Champion Stats** at every size (tabs, headings, titles), and the main page stays **Champions**. On the narrowest phones (320 px wide, like the first iPhone SE) the four sections fold into one "Section: Champion Stats" button that opens the list, so no name is ever cut. |
 | Counting method: option (a), provisionally | Kept as built. The exact workings are in item 10, for your confirmation before switching on. |
-| CommunityDragon accepted for augment names and the seven stat shards' names | ⟦SHARDS⟧ |
+| CommunityDragon accepted for augment names and the seven stat shards' names | Recorded, and the shard names are built. The seven stat shards are now named from CommunityDragon once a patch ("Adaptive Force", "Health" and so on) on the post-game rune line and the builds pages. If CommunityDragon cannot be read, the last names stay, or the row names ("Offense shard") if none was ever read. Admin → Data & Integrations shows where the names came from. The page itself never contacts CommunityDragon. Augment names were already built and are read when collection runs. |
 | Supabase's Data API stays disabled | Recorded. The app never uses it. Item 19 shows how to confirm the switch is off. |
 | Dormant empty tables: remove them, if a verified backup exists and nothing depends on them | Migration 0074 drops the three empty `high_elo_*` tables of the retired Master+ design. The verified 30 Nov backup holds them, each with 0 rows, and nothing depends on them; two independent reviews passed it. It can never take the site down: a table that holds a row, or that anything depends on, is kept and reported, never dropped. `account_match_prep` is not empty (3,015 rows), so it was left alone: item 22 asks about it separately. |
 | Old branches: clean up safely merged ones only | Checked: 362 of the 396 branches are safely merged (93 inside `main`, 269 whose pull request merged at exactly their current commit). The other 33 have no pull request, or one closed unmerged, and stay. A session cannot delete branches, so item 8 is one command for you. |
 | The November backup: let it expire, if a newer verified backup exists | It does: the weekly backup of 30 Nov 2026 was restored into a throw-away server and every table's rows were counted (uniiverse-backups run 46417552919; kept until 28 Dec). Weekly backups continue every Monday. The 23 Nov backup expires about 21 Dec with nothing to do. |
 
 **What you asked to confirm:**
-- **The 2027 ranked year:** ⟦ROLLOVER⟧
+- **The 2027 ranked year:** Prepared, with this batch's fixes. The code for the new year is built and tested: Season 2027 pages that still offer Season 2026, the Iron IV reset, LP across it, and an alert for 2028. The audit of 1 Dec found four gaps, all fixed here: a test helper that would have turned every CI run red from 1 Jan and blocked all merges; one LP label at the reset; a System Health line the docs promised; and Leaderboards layout gaps on an empty new season, which the Production check would have failed. Riot has not published the start date (estimated 7 Jan); setting it is a one-line change. Two scheduled checks follow it: 5 Jan (New Year passed cleanly) and 12 Jan (the reset on production).
 - **Builds and runes cover every region, not just OCE:** Yes. The collector samples all 15 public Riot servers (OCE, EUW, EUNE, NA, KR, BR, LAN, LAS, JP, TR, RU, ME, SEA, TW, VN) and every tier from Iron IV to Challenger, and each server counts in proportion to how much its ranked players actually play. Nothing limits it to OCE: OCE only gets a smaller share of the Riot request budget, to protect the team's own traffic, which makes its figures a little less precise, not less weighty (audit of 1 Dec 2026).
 - **Collection stays off** until Riot compliance, your privacy approval and the API key are all done: Yes, and tightened. Three switches must all be on before any Riot request is made for it: the code switch (false until the enabling pull request after your "go"), the repository variable, and the key. The app also refuses to hand out its state or store counts until the code switch is on, and no app job, Admin page, demo or probe can start collection. The audit found one gap: once the key exists as an ordinary repository secret, a workflow edited on any branch could make Riot requests with it. Since 1 Dec the job runs only from `main` and only inside an environment that only `main` may use, and the key goes there, after the enabling deploy (item 14). A new test also stops the code switch from going on unless your approved privacy row goes live in the same change.
 
@@ -148,13 +148,32 @@ Built, tested and **switched off**. Nothing reads from Riot for it until the las
 
 28. **The device check**, once after this batch's Production check has passed (Actions → Production check is green). Tick each line. A line that is not as described is not "good": say which line, on which page, and attach a screenshot if you can. No engineering session can check a real device or open Admin Mode on production. The lines are kept in [docs/OWNER_CHECKLIST.md](https://github.com/AscendMCMXCIX/UNIIVERSE/blob/main/docs/OWNER_CHECKLIST.md) and copied here:
 
-⟦DEVICE⟧
+    - **iPhone, Safari** (signed in as yourself):
+      1. ☐ **Team:** swipe the lineup cards both ways, past Support and past Top. Good: one card at a time, the dots follow, nothing jumps, and an upward swipe still scrolls the page.
+      2. ☐ **Leaderboards:** tap a multikill **Score**, then tap outside it. Good: the breakdown opens whole, with the line "Average for the same champions and roles"; the outside tap closes it and opens nothing else.
+      3. ☐ **Champions:** tap the haste field and type 20, then tap the ⓘ beside it. Good: no page zoom; the keyboard covers neither the field nor the cooldowns; the bubble opens inside the screen and a second tap closes it. Until builds are collected, the builds show one "not collected yet" line.
+      4. ☐ **A profile → Champion Stats:** tap a champion, then pull its sheet's header down. Good: the sheet opens with every opponent row reachable by scrolling; the pull closes it, and the list is where you left it.
+      5. ☐ **Match History:** open a game, scroll within it, then swipe back from the screen's left edge. Good: the page behind does not move, the swipe closes the game, not the whole page, and the game's runes name their stat shards ("Adaptive Force" and so on).
+      6. ☐ **Turn the phone sideways** on Team and on a profile. Good: one compact bar at the top, no bottom bar, and nothing under the notch or the home indicator.
+      7. ☐ **Safari's aA → 150% text** on Team, Leaderboards and Match History. Good: names whole, nothing cut off, no sideways scrolling.
+    - **The installed app** (Safari → Share → Add to Home Screen):
+      8. ☐ **Home Screen.** Good: the icon and name are your Branding's, and it opens full screen, clear of the notch and the home indicator.
+      9. ☐ **Sign in inside the app,** close it from the app switcher, reopen it. Good: still signed in.
+      10. ☐ **After a deploy,** open the app → Admin → System Health → Diagnostics. Good: "build" shows the commit the latest Production check names.
+      11. ☐ **Airplane mode on,** then open the app or pull to reload. Good: UNIIVERSE's offline notice, not Safari's error. Back online, the page loads.
+      12. ☐ **Tap your avatar.** Good: the account screen fills the screen under the status bar; every row and Sign out answer a tap; × closes it with the page unmoved.
+    - **On a computer, in Admin Mode** (signed in as the Owner):
+      13. ☐ **Switch to Admin Mode,** then open the Dashboard, People, Audit Logs, System Health, Data & Integrations, Branding, Previews, Resources, Settings and Platform Settings. Good: each opens with no error screen and with your team's real figures.
+      14. ☐ **People.** Good: you are the only Owner, and `verify` is under "Kept automatically" with only Deactivate and Delete.
+      15. ☐ **System Health and Data & Integrations.** Good: no job failing; recent successful runs of the account sync and the tick; the rank schedule in the state you chose; "Global builds · Off"; "Ranked year: 2026"; "Ability ranges at <patch>" with no warning line; and "Stat shards' names: 9 of 9" from CommunityDragon.
+      16. ☐ **Audit Logs.** Good: today's entries are there, including your mode switch; nothing you did not do.
+      17. ☐ **Switch back to Player Mode → Team → Leaderboards.** Good: Team shows with no admin controls left on screen, and the multikill board shows 2×, 3×, 4× and 5× columns, each row's Made equal to their sum.
 
 ## Settled (nothing to do; listed so nobody asks again)
 
 - **1, the 23 Nov backup:** let it expire (your decision of 1 Dec). A newer verified backup exists: 30 Nov, restored and every table counted.
 - **9, the frame:** every rank, on all 15 servers (your request of 1 Dec).
-- **12, CommunityDragon:** accepted for augment names and the seven stat shards' names (your decision of 1 Dec). ⟦SHARDS_SHORT⟧
+- **12, CommunityDragon:** accepted for augment names and the seven stat shards' names (your decision of 1 Dec). The stat shard names are built (above).
 - **The three empty tables** (your decision of 1 Dec): dropped by migration 0074 with this batch. `account_match_prep` is item 22.
 - **25, Matchup Intel's reviewed notes:** removed on 1 Dec at your request; the stored notes stay, read by no page.
 - **The multikill board's columns and the profile section's name** (your decisions of 1 Dec): built (above).
@@ -171,9 +190,10 @@ Built, tested and **switched off**. Nothing reads from Riot for it until the las
 ## Not yours (recorded so nobody waits on you)
 
 - **Scheduled checks of the coordinating session:**
-  - 7 Dec 2026: the Monday perf probe (Leaderboards, All Champions' preview timings), Team's field figures;
-  - 28 Dec 2026: the multikill audit run that measures the role averages again;
-  - 5 Jan 2027: the ranked-year transition on production.
+  - 7 Dec 2026: the Monday perf probe (Leaderboards and its stored multikill rates, Champion Stats' preview timings), Team's field figures, and that week's backup;
+  - 28 Dec 2026: the multikill audit before the 2027 ranked year (role averages and the stored champion rates);
+  - 5 Jan 2027: New Year's Day passed cleanly (CI green, Season 2026 still the default until Riot's first 2027 patch);
+  - 12 Jan 2027: the 2027 reset on production, about two days after Riot's first 2027 patch (moved if Riot publishes another date).
 - **Engineering's dated work:**
   - setting 2027's ranked start date when Riot publishes it (a one-line change);
   - adding 2028's ranked year before about December 2027 (System Health raises a notice when a patch has none);
