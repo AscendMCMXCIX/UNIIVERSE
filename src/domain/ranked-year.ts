@@ -1,4 +1,4 @@
-import { canonicalPatch } from "./patch";
+import { canonicalPatch, publicPatchName } from "./patch";
 
 /*
   THE RANKED YEARS (Season 2026 = game version 16, Season 2027 = game version 17).
@@ -137,6 +137,40 @@ export function rankedSeasonAt(at: number): RankedSeason | null {
 /** The ranked year after one, if UNIIVERSE knows it. */
 export function nextRankedYear(year: RankedYear): RankedYear | null {
   return RANKED_YEARS[RANKED_YEARS.indexOf(year) + 1] ?? null;
+}
+
+/**
+ * Whether the game's current patch has its ranked year (/api/health's `rankedYear`, docs/RANKED_PROGRESS.md).
+ * A patch of a game version after the last year in RANKED_YEARS (18.1, Riot's "28.1", in January 2028)
+ * would place none of its games in a year or season, so /api/health lists "ranked-year" as failing,
+ * which fails the scheduled Data jobs run on that patch day, and says what to add. A patch of an
+ * earlier version (an old offline fixture) or no patch at all is never listed: nothing is missing.
+ */
+export interface RankedYearHealth {
+  /** "missing": the current patch's game version has no RANKED_YEARS entry. */
+  state: "ok" | "missing";
+  /** The current patch's public name ("26.23", "28.1"); null when none is known. */
+  patch: string | null;
+  /** The ranked year it belongs to (2026); null when it has none. */
+  year: number | null;
+  /** What to change, while missing; null otherwise. Fixed words and the patch only (public). */
+  message: string | null;
+}
+
+export function rankedYearHealth(currentPatch: string | null | undefined): RankedYearHealth {
+  const p = currentPatch ? parsePatch(currentPatch) : null;
+  if (!p) return { state: "ok", patch: null, year: null, message: null };
+  const patch = publicPatchName(`${p.major}.${p.minor}`);
+  const year = rankedYearOfPatch(currentPatch);
+  const last = RANKED_YEARS[RANKED_YEARS.length - 1]!;
+  if (year || p.major < last.major) return { state: "ok", patch, year: year?.year ?? null, message: null };
+  const missing = last.year + (p.major - last.major);
+  return {
+    state: "missing",
+    patch,
+    year: null,
+    message: `Patch ${patch} (game version ${p.major}) has no ranked year: add ${missing}'s entry (major ${p.major}) to RANKED_YEARS in src/domain/ranked-year.ts (docs/RANKED_PROGRESS.md).`,
+  };
 }
 
 /** "2026 Season 3" */

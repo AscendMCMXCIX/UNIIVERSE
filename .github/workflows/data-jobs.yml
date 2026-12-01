@@ -18,7 +18,7 @@
 # headers, the installable app's files (manifest, icons, service worker, offline page) and where
 # signing out with no session sends the browser. It fails the run when one of them is missing.
 # A scheduled run also reads /api/health and fails when production is unwell (the app or database
-# down, a job failing three times in a row, or no account sync for 12 hours), or when yesterday's
+# down, a job failing three times in a row, a patch with no ranked year, or no account sync for 12 hours), or when yesterday's
 # database egress went over its daily budget (the "egress" job), so GitHub's failed-workflow email
 # is the alert (docs/MONITORING.md). When health lists "riot-key" (Riot refused a request under the
 # API key), the run first asks again with one riot-check call: "accepted" (Riot accepts the key and
@@ -160,9 +160,12 @@ jobs:
                 echo "::warning::Riot had refused a request under the API key and accepts the key and the account sync's requests now (re-checked with riot-check)."
               fi
             fi
+            # "ranked-year" (a patch of a game version src/domain/ranked-year.ts has no year for: 18.1 in
+            # January 2028) adds the app's own sentence naming the entry to add.
             problem="$(printf '%s' "$health" | jq -r --argjson hours "$SYNC_STALE_HOURS" '
               if .ok != true then "the app or its database is not answering"
               elif (.failingJobs | length) > 0 then "failing jobs: " + (.failingJobs | join(", "))
+                + (if any(.failingJobs[]; . == "ranked-year") and (.rankedYear.message | type) == "string" then " (" + .rankedYear.message + ")" else "" end)
               else (.data.accounts) as $at
                 | if $at != null and (now - ($at | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601)) > $hours * 3600
                   then "no linked account read from Riot in full for over \($hours) hours" else empty end

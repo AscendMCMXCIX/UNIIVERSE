@@ -356,3 +356,38 @@ describe("/api/health notices", () => {
     }
   });
 });
+
+/*
+  The 2028 guard (30 Nov 2026): RANKED_YEARS (domain/ranked-year.ts) ends with 2027, so on the first
+  patch of game version 18 (Riot's 28.1, January 2028) no game would be placed in a year or season,
+  quietly. /api/health lists "ranked-year" as failing from that patch on, which fails the scheduled
+  Data jobs run that day, and says which entry to add.
+*/
+describe("/api/health and the current patch's ranked year", () => {
+  type Body = { ok: boolean; patch: string | null; failingJobs: string[]; rankedYear: { state: string; patch: string | null; year: number | null; message: string | null } };
+  const makeCurrent = async (id: string) => {
+    await handle.db.update(patches).set({ isCurrent: false });
+    await handle.db.insert(patches).values({ id, ddragonVersion: `${id}.1`, isCurrent: true, sortKey: patchSortKey(id) }).onConflictDoUpdate({ target: patches.id, set: { isCurrent: true } });
+  };
+
+  it("lists a patch of a game version with no ranked year as failing, and names the entry to add; a known year's patch is not listed", async () => {
+    const before = await handle.db.select({ id: patches.id }).from(patches).where(eq(patches.isCurrent, true));
+    try {
+      await makeCurrent("18.1");
+      const missing = (await (await GET()).json()) as Body;
+      expect(missing.ok).toBe(true);
+      expect(missing.patch).toBe("18.1");
+      expect(missing.failingJobs).toContain("ranked-year");
+      expect(missing.rankedYear).toMatchObject({ state: "missing", patch: "28.1", year: null });
+      expect(missing.rankedYear.message).toContain("add 2028's entry (major 18) to RANKED_YEARS in src/domain/ranked-year.ts");
+
+      await makeCurrent("17.5");
+      const known = (await (await GET()).json()) as Body;
+      expect(known.failingJobs).not.toContain("ranked-year");
+      expect(known.rankedYear).toEqual({ state: "ok", patch: "27.5", year: 2027, message: null });
+    } finally {
+      await handle.db.delete(patches).where(inArray(patches.id, ["18.1", "17.5"]));
+      for (const { id } of before) await handle.db.update(patches).set({ isCurrent: true }).where(eq(patches.id, id));
+    }
+  });
+});

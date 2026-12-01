@@ -88,6 +88,15 @@ offers Season 2026 beside it (`tests/db/season-rollover.test.ts`). The Productio
 Champions fact is a warning, not a failure, in a year's first 42 days for a player with games but
 none in the new season.
 
+**After 2027: the guard** (30 Nov 2026). `RANKED_YEARS` ends with 2027, so a patch of game version 18 (Riot's
+28.1, January 2028) would place none of its games in a year or season, and no page would say why. From the hour
+version-check stores such a patch, `/api/health` lists `ranked-year` in `failingJobs` and its `rankedYear` says
+`{ state: "missing", patch: "28.1", year: null, message }`, the message naming the entry to add (`rankedYearHealth`,
+`src/domain/ranked-year.ts`). The next scheduled Data jobs run fails with that sentence, which is the alert: add
+2028's entry to `RANKED_YEARS` (its `major` 18, its first day and its first season, as 2027's). An older patch
+(the offline fixture's) or none is never listed. `src/domain/ranked-year.test.ts`, `tests/db/health-route.test.ts`
+and `src/app/api/health/scheduled-alert.test.ts` hold it.
+
 **`rank-audit`** reports every ranked year begun, each account's ladder (`ladder.year`, opened by its
 "reset" reading, by "date", or the "first" year), Riot's count at the first reading of a later
 year's ladder against that year's stored games, `yearStarts` (how many account queues the reset has

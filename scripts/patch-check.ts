@@ -2,7 +2,11 @@
  * The patch-day check (Release 19; docs/PATCH_MAINTENANCE.md): runs the app's own Champion Intel
  * rules over a game version's Data Dragon files and prints counts beside the committed offline
  * fixture's (the version the rules were last checked on). Read only: it downloads Data Dragon's
- * public files into memory and writes nothing. Run by hand on patch day, never by a workflow.
+ * public files into memory and writes nothing. Run by hand on patch day, and since 30 Nov 2026 also
+ * by the Production check's daily scheduled run (.github/workflows/production-check.yml): run by hand
+ * only, a format change Riot made would degrade Champion Intel quietly (no chip, no cost, "not in
+ * Riot's data") until someone thought to run it. It needs no secret and touches no database, so it
+ * is safe on GitHub's runner; its output is champion ids, item ids and counts (public static data).
  *
  *   pnpm exec tsx scripts/patch-check.ts                     (Data Dragon's latest version)
  *   pnpm exec tsx scripts/patch-check.ts --version 16.23.1
@@ -14,6 +18,11 @@
  * chips per champion) drops by more than --max-drop: a format change Riot made, which
  * docs/CHAMPION_INTEL.md "Data" says how to handle. Costs and cooldowns are held apart because
  * nearly every spell's cost resolves, so a cooldown break alone barely moves the combined share.
+ * Also exits 1 for a file Data Dragon no longer serves (a 4xx) or an answer that is not JSON. Exits 2
+ * when Data Dragon did not answer (the network, a timeout, a 5xx or 429): an outage, not a format
+ * change, which the workflow reports as a warning. An exception whose Riot text or array changed is
+ * listed for review and never fails the run. On GitHub (GITHUB_ACTIONS=true) each stale exception is
+ * also a ::warning:: and each problem an ::error:: annotation (patchCheckAnnotations).
  */
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
@@ -21,16 +30,27 @@ import { compactChampionAbilities } from "@/server/riot/static/abilities";
 import { abilityFixture } from "@/server/riot/static/ability-fixture";
 import { itemHaste, isRiftItem } from "@/server/riot/static/assets";
 import { itemKindsOf } from "@/domain/build-path";
-import { patchCounts, patchDiff, patchProblems } from "@/server/riot/static/patch-check";
+import { DataDragonUnavailable, downloadStatusError, patchCheckAnnotations, patchCheckExit, patchCounts, patchDiff, patchProblems } from "@/server/riot/static/patch-check";
 import type { DdragonChampionAbilities } from "@/domain/champion-lookup/types";
 
 const VERSION = /^\d{1,4}(?:\.\d{1,4}){1,3}$/;
 const DDRAGON = "https://ddragon.leagueoflegends.com";
+const GITHUB = process.env.GITHUB_ACTIONS === "true";
 
 async function json(url: string): Promise<unknown> {
-  const res = await fetch(url, { signal: AbortSignal.timeout(60_000), headers: { accept: "application/json" } });
-  if (!res.ok) throw new Error(`Data Dragon answered ${res.status} for ${url}`);
-  return res.json();
+  let res: Response;
+  let text: string;
+  try {
+    res = await fetch(url, { signal: AbortSignal.timeout(60_000), headers: { accept: "application/json" } });
+    text = res.ok ? await res.text() : "";
+  } catch (err) {
+    // No answer, or the answer cut off: the network or the timeout (exit 2).
+    throw new DataDragonUnavailable(`Data Dragon did not answer for ${url} (${(err as Error)?.name ?? "error"})`);
+  }
+  // A 5xx or 429 is an outage (exit 2); any other status, a file no longer served (exit 1).
+  if (!res.ok) throw downloadStatusError(res.status, url);
+  // Not JSON: a change in what Data Dragon serves (exit 1).
+  return JSON.parse(text);
 }
 
 async function main(argv: string[]) {
@@ -102,15 +122,16 @@ async function main(argv: string[]) {
   }
 
   console.log("");
+  if (GITHUB) for (const annotation of patchCheckAnnotations({ ...diff, problems })) console.log(annotation);
   if (problems.length) {
     for (const p of problems) console.error(`PROBLEM: ${p}`);
     console.error("See docs/PATCH_MAINTENANCE.md: a format change needs the rules updated (docs/CHAMPION_INTEL.md, \"Data\").");
-    process.exit(1);
+    process.exit(patchCheckExit({ problems }));
   }
   console.log("No problem: the rules read every champion, and no resolved figure (costs, cooldowns, either, mechanics chips) dropped beyond the limit.");
 }
 
 main(process.argv.slice(2)).catch((err) => {
   console.error(err instanceof Error ? err.message : err);
-  process.exit(1);
+  process.exit(patchCheckExit({ error: err }));
 });

@@ -7,7 +7,8 @@ import { mechanicsOf, NOT_THE_MECHANIC } from "@/domain/champion-lookup/mechanic
   THE PATCH CHECK (Release 19, R19-P; docs/PATCH_MAINTENANCE.md): what the app's own Champion Intel
   rules make of a new game version's Data Dragon files, in counts, beside the committed offline
   fixture (the version the rules were last checked on), so a patch day starts from numbers rather
-  than a page-by-page look. Read only: run by hand (scripts/patch-check.ts), never by a workflow.
+  than a page-by-page look. Read only: run by hand (scripts/patch-check.ts) on patch day, and by the
+  Production check's daily scheduled run since 30 Nov 2026 (below).
   The production sync applies the same rules to the same files hourly (version-check), and an
   unmatched pattern degrades honestly there (no chip, no cost, "not in Riot's data"); this says
   how many, before anyone opens a page.
@@ -120,4 +121,50 @@ export function patchProblems(input: { unreadable: readonly string[]; baseline: 
   const chips = (c: PatchCounts) => (c.champions ? c.mechanicChips / c.champions : 0);
   if (chips(input.baseline) > 0 && (chips(input.baseline) - chips(input.next)) / chips(input.baseline) * 100 > input.maxDropPct) problems.push(`mechanics chips per champion fell from ${chips(input.baseline).toFixed(2)} to ${chips(input.next).toFixed(2)} (more than ${input.maxDropPct}%)`);
   return problems;
+}
+
+/*
+  How a run ends (scripts/patch-check.ts; since 30 Nov 2026 also the Production check's daily run,
+  .github/workflows/production-check.yml): 0 when the rules read the files with no problem; 1 for a
+  format change (a problem above, a file Data Dragon no longer serves, an answer that is not JSON, or
+  any other error), which fails that run into its production-check issue; 2 when Data Dragon did not
+  answer (the network, a timeout, a 5xx or 429), a warning there: an outage is not a format change,
+  and the static refresh's own health check names a day without Data Dragon. An exception whose
+  Riot text or array changed is never a failure: a warning to review (docs/PATCH_MAINTENANCE.md).
+*/
+
+/** Data Dragon did not answer: the network, a timeout, a 5xx or a 429. Not a format change. */
+export class DataDragonUnavailable extends Error {
+  override name = "DataDragonUnavailable";
+}
+
+/** The error for a download Data Dragon answered with `status`: unavailable for a 5xx or 429, a change for any other (a file it no longer serves). */
+export function downloadStatusError(status: number, url: string): Error {
+  const message = `Data Dragon answered ${status} for ${url}`;
+  return status >= 500 || status === 429 ? new DataDragonUnavailable(message) : new Error(message);
+}
+
+/** The exit code that marks Data Dragon unavailable (a warning in the workflow, never a failure). */
+export const PATCH_CHECK_UNAVAILABLE = 2;
+
+/** The run's exit code: 0 no problem, 1 a format change (or any error but an outage), 2 Data Dragon unavailable. */
+export function patchCheckExit(outcome: { problems: readonly string[] } | { error: unknown }): 0 | 1 | 2 {
+  if ("error" in outcome) return outcome.error instanceof DataDragonUnavailable ? PATCH_CHECK_UNAVAILABLE : 1;
+  return outcome.problems.length ? 1 : 0;
+}
+
+/** GitHub's workflow commands keep to one line: `%`, carriage returns and line breaks escaped as GitHub reads them. */
+const command = (kind: "warning" | "error", text: string) => `::${kind}::${text.replace(/%/g, "%25").replace(/\r/g, "%0D").replace(/\n/g, "%0A")}`;
+
+/**
+ * The run's annotations on GitHub (printed only there, GITHUB_ACTIONS=true): a warning for each
+ * exception whose Riot text or array changed (to review), an error for each problem. Champion and
+ * ability ids and counts only (public static data).
+ */
+export function patchCheckAnnotations(input: Pick<PatchDiff, "staleMechanicExceptions" | "staleCooldownExceptions"> & { problems: readonly string[] }): string[] {
+  return [
+    ...input.staleMechanicExceptions.map((key) => command("warning", `Patch check: the mechanics exception ${key} is pinned to Riot's old text; review it (docs/PATCH_MAINTENANCE.md, step 4).`)),
+    ...input.staleCooldownExceptions.map((key) => command("warning", `Patch check: the cooldown exception ${key} is pinned to Riot's old array; review it (docs/PATCH_MAINTENANCE.md, step 4).`)),
+    ...input.problems.map((p) => command("error", `Patch check: ${p} (docs/PATCH_MAINTENANCE.md, step 5).`)),
+  ];
 }

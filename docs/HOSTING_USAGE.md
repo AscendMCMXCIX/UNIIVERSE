@@ -7,6 +7,23 @@ UNIIVERSE runs on the free plans of Supabase (the Postgres database) and Vercel 
 
 This page records what caused that, what was changed, how it was measured, and how to check it again. The second pass, after egress reached 7.14 GB on 20 Oct, is the next section.
 
+## 30 Nov 2026: pg_cron's run log, pruned daily
+
+**pg_cron never deletes its own run log** (`cron.job_run_details`): a row for every run of each database schedule (the
+five-minute rank watch and the ten-minute tick, about 430 rows a day). It held 6.5 MB on 30 Nov 2026 and grew by about
+0.2 MB a day: 70–85 MB a year on the 500 MB plan. In the app only `rank-schedule-status` reads it: the last hour's runs,
+and the rank schedule's latest failed run, which after the prune is kept for a week only (an older one is no longer listed).
+
+- **What changed:** the daily `integrity` job deletes the rows of runs that ended over a week ago, or started over a week
+  ago with no end recorded (`server/ops/cron-history.ts`, `CRON_RUN_KEEP_DAYS`), in batches of 5,000 and at most 50,000
+  rows a run, so the first run over the backlog stays small. pg_cron's run logs only: never a schedule (`cron.job`) or the app's data.
+- **What it costs:** one small check (`to_regclass`) and a few deletes a day, inside a job that already runs. The run log
+  then stays at about a week of rows (well under 1 MB); the space the deleted rows held is reused by new rows (Postgres's
+  autovacuum), not handed back, so the database's size stops growing from it rather than falling at once.
+- **Where to read it:** the integrity run's summary, `cronRunLogs`: `{ deleted: n }` (counts only), `{ skipped: true }`
+  where there is no pg_cron (local, PGlite, CI), or `null` when the delete failed (the run's log names the error's kind;
+  the rest of the job still runs). `tests/db/integrity-cron-history.test.ts` holds all three.
+
 ## 30 Nov 2026: Champion Intel's global builds (built, switched off: they cost nothing yet)
 
 **What changed** (docs/GLOBAL_BUILDS.md): Champion Intel's builds and runes move from the team's own games to counts of a
@@ -318,7 +335,7 @@ The owner asked on 19 Nov for faster delivery and for the three-a-day limit to b
 - Exceeding any Hobby allowance pauses the deployment, as Active CPU did on 8 Nov.
 - No API on Hobby reads either figure: the owner reads Usage → Provisioned Memory beside Fluid Active CPU in the dashboard. A job that waits on Riot for long (a sampler held to Riot's rate limits, mi-evidence §4) costs memory-time far more than CPU, so any such job is sized against both.
 
-**The database is 173 MB, 34% of its 500 MB plan** (Production check 44324710345, 18 Nov 2026), not the 361–380 MB of 2 Nov below: #86 and #138 dropped about 206 MB of retired tables on 4 Nov. It grows by about 2 MB a day.
+**The database is 173 MB, 34% of its 500 MB plan** (Production check 44324710345, 18 Nov 2026), not the 361–380 MB of 2 Nov below: #86 and #138 dropped about 206 MB of retired tables on 4 Nov. It grows by about 2 MB a day (about 0.2 MB of it pg_cron's run log, pruned to a week by the daily `integrity` job since 30 Nov 2026: above).
 
 **Forward capture (20 Nov 2026) adds to every game stored from then on** (docs/DATA_PIPELINES.md, "What a stored game keeps from 20 Nov 2026 on"), measured on games shaped like Riot's (`tests/db/forward-capture.test.ts`, against the same games as compaction kept them before):
 

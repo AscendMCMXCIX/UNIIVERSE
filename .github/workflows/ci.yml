@@ -89,6 +89,8 @@ jobs:
       actions: read
     outputs:
       tested: ${{ steps.tested.outputs.tested }}
+      # The installed Playwright's version, which names the WebKit job's image (below).
+      playwright: ${{ steps.playwright.outputs.version }}
     steps:
       # Push to main: did this exact source tree already pass the database and browser jobs (as a
       # pull request's merge result)? Any doubt (API error, missing or expired marker) runs CI.
@@ -125,6 +127,17 @@ jobs:
           cache: pnpm
       - if: steps.tested.outputs.tested != 'true'
         run: pnpm install --frozen-lockfile
+      # The WebKit job runs in Playwright's own image of the installed version
+      # (mcr.microsoft.com/playwright:v<version>-noble), so a Playwright update moves its image with
+      # it: until 30 Nov 2026 the tag was written by hand, and every update broke that job until it
+      # was edited (#361, then #364). Read from the installed package's package.json (the lockfile's
+      # exact version), digits and dots only, as it goes into the image's name.
+      - id: playwright
+        if: steps.tested.outputs.tested != 'true'
+        run: |
+          version="$(node -p "require('@playwright/test/package.json').version")"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::@playwright/test's version is not a plain release ($version), so it names no Playwright image."; exit 1; }
+          echo "version=$version" >> "$GITHUB_OUTPUT"
       - if: steps.tested.outputs.tested != 'true'
         run: pnpm typecheck
       - if: steps.tested.outputs.tested != 'true'
@@ -279,10 +292,11 @@ jobs:
     # Ubuntu 24.04, not ubuntu-latest (26.04): Playwright 1.58.2, whose WebKit 26.0 the Safari 26
     # step needs, has no WebKit for 26.04. The job runs in Playwright's own image of the same
     # version on Ubuntu 24.04, which ships WebKit and its system libraries: on 19 Nov 2026 installing
-    # those libraries from the runner's Ubuntu mirror took 42 of the job's 45 minutes (#319).
+    # those libraries from the runner's Ubuntu mirror took 42 of the job's 45 minutes (#319). The
+    # image's tag is the installed Playwright's version, from the first job (its `playwright` output).
     runs-on: ubuntu-24.04
     container:
-      image: mcr.microsoft.com/playwright:v1.65.1-noble
+      image: mcr.microsoft.com/playwright:v${{ needs.check.outputs.playwright }}-noble
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
@@ -294,10 +308,17 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      # The image's WebKit must be the one this Playwright drives (its version is in the image's tag).
-      - run: |
+      # The image's WebKit must be the one this Playwright drives: the version installed here is the
+      # image's tag, and the image holds the WebKit build that version installs (its dry run names it).
+      - env:
+          IMAGE_PLAYWRIGHT: ${{ needs.check.outputs.playwright }}
+        run: |
           want="$(node -p "require('@playwright/test/package.json').version")"
-          [ "$want" = "1.65.1" ] || { echo "::error::Playwright is $want; update the WebKit job's image tag (v1.65.1-noble)."; exit 1; }
+          [ "$want" = "$IMAGE_PLAYWRIGHT" ] || { echo "::error::Playwright is $want here, but this job's image is v${IMAGE_PLAYWRIGHT:-?}-noble (the first job's playwright output)."; exit 1; }
+          dry="$(pnpm exec playwright install --dry-run webkit)"
+          webkit="$(printf '%s\n' "$dry" | sed -n 's/^ *Install location: *//p' | sed -n 1p)"
+          [ -n "$webkit" ] && [ -d "$webkit" ] || { echo "::error::The image v$IMAGE_PLAYWRIGHT-noble has no WebKit at ${webkit:-?}, the build Playwright $want drives."; exit 1; }
+          echo "Playwright $want, image v$IMAGE_PLAYWRIGHT-noble, WebKit at $webkit."
       - id: build
         run: pnpm build
         env:
