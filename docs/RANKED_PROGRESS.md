@@ -122,6 +122,22 @@ offers Season 2026 beside it (`tests/db/season-rollover.test.ts`). The Productio
 Champions fact is a warning, not a failure, in a year's first 42 days for a player with games but
 none in the new season.
 
+The pages of those first days can be seen on the in-memory demo with `UNIIVERSE_DEMO_NEW_SEASON=1`
+(1 Dec 2026; `applyNewSeasonFixture`, `src/server/demo/seed.ts`; bootstrap applies it on the
+in-memory demo only, `tests/db/demo-new-season.test.ts`): once the demo is seeded, 17.1 becomes the
+current patch with only 16.x games. Run against it on 1 Dec 2026, All Champions, Match History
+(games, sessions, Encounters) and Leaderboards fit one screen at the eight configurations and the
+floor with empty lists. All Champions said "No games match these filters." with the default
+filters, and no season list pointed to Season 2026 unless a game mode was narrowed: an empty season
+now says "No games stored for Season 2027." and links "Games stored in other seasons: Season 2026
+(N)" (`ModeElsewhere`'s `seasonEmpty`), and the live check's warning reads either sentence. The
+Production check's multikill reader warns on the empty board ("skipped: no active player has 20
+games with multikill counts this season"), never fails. Left open (the Leaderboards files were
+another lane's that day): beside the empty multikill board, `e2e/leaderboards-recent.spec.ts`'s
+spare-room check finds 56px under Recent form's last row at 1366 wide (its 24px bound), the empty
+board itself leaves a band under its legend, and the records panel draws no season label
+(`records-season-label`) while it holds no game.
+
 **After 2027: the guard** (30 Nov 2026). `RANKED_YEARS` ends with 2027, so a patch of game version 18 (Riot's
 28.1, January 2028) would place none of its games in a year or season, and no page would say why. From the hour
 version-check stores such a patch, `/api/health` lists `ranked-year` in `failingJobs` and its `rankedYear` says
