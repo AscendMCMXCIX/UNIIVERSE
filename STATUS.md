@@ -246,8 +246,8 @@ None of these is worth a design change.
 ### Needs the owner (global builds)
 1. **Riot registration:** paste docs/RIOT_COMPLIANCE.md's proposed description (the text of 1 Dec 2026, merged in #368: every rank, the last three patches, ARAM, the page named Champions, no band or notes; it replaces both texts of 30 Nov) into the Developer Portal. Riot decides whether a Personal key covers it or a Production key is needed.
 2. **Privacy:** approve the prepared row in docs/PRIVACY.md (members' one-way codes for the run).
-3. **The key:** add the application's Riot key as the Actions secret `RIOT_API_KEY`. It must be the app's own key, because PUUIDs are encrypted per application; the job checks this.
-4. **CommunityDragon:** accept it as the source of Arena augment names, read once a patch.
+3. **The key:** add the application's Riot key as `RIOT_API_KEY`, a secret of the Actions environment `global-builds` limited to `main`, never a repository secret (the audit of 1 Dec 2026: a repository secret reaches a workflow edited on any branch), after the enabling deploy (docs/OWNER_ACTIONS.md, item 14). It must be the app's own key, because PUUIDs are encrypted per application; the job checks this.
+4. **CommunityDragon:** accepted by the owner on 1 Dec 2026 for Arena augment names and the seven stat shards' names.
 5. **The estimand** (docs/GLOBAL_BUILDS.md, "The three counting options"): (a), kept on 1 Dec 2026 with every rank (the owner's request); the owner may veto it.
    - (a) every seat of a reached game, weighted by its ranked players (the code; kept);
    - (b) the drawn player's seat only (about ten times fewer choices per request);

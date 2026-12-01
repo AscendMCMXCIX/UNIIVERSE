@@ -300,8 +300,9 @@ GitHub Actions (global-builds.yml, daily)            Vercel (the app)           
    registration, not as registered.
 2. **In the repository:** the Actions variable `GLOBAL_BUILDS_COLLECTION=on` (exactly). Without it the workflow's job is
    skipped (no runner minutes).
-3. **Secrets:** `RIOT_API_KEY` as an Actions secret (new; the same key as production's), with the existing `APP_URL` and
-   `CRON_SECRET`.
+3. **Secrets:** `RIOT_API_KEY` as a secret of the Actions environment `global-builds`, limited to the branch `main`, never a
+   repository secret (new; the same key as production's), with the existing repository secrets `APP_URL` and `CRON_SECRET`.
+   The job runs only from `main` and inside that environment (`switch.test.ts`).
 - The collector checks all three on every run and exits at once ("off: …", counts only) without a client if any is
   missing. The ingestion route also refuses writes while the code switch is off. The route is on the proxy's public list
   (`src/proxy.ts`, as `/api/jobs`): the collector has no session, and the route checks its own Bearer `CRON_SECRET`.
@@ -576,7 +577,8 @@ What was built on the contract, and the choices made where the design was silent
   (`src/proxy.ts`; review security-1: the proxy answered the collector 401 before the route's own check).
 - **The workflow** (`.github/workflows/global-builds.yml`): daily at 15:43 UTC (02:43 in Sydney, when the members'
   accounts are quiet) and by hand (with an optional number of minutes); the job runs only when
-  `vars.GLOBAL_BUILDS_COLLECTION == 'on'` (otherwise skipped, no runner minutes); `permissions: {}`; one run at a time
+  `vars.GLOBAL_BUILDS_COLLECTION == 'on'` and from `main` (otherwise skipped, no runner minutes), inside the environment
+  `global-builds`, which holds `RIOT_API_KEY` and only `main` may use (since the audit of 1 Dec 2026); `permissions: {}`; one run at a time
   (`concurrency: global-builds`, a scheduled run waits for a manual one); `timeout-minutes: 120`; checkout without
   credentials, pnpm, Node 22, `pnpm install --frozen-lockfile`, `pnpm exec tsx scripts/global-builds/run.ts` with
   `GLOBAL_BUILDS_COLLECTION`, `RIOT_API_KEY`, `APP_URL` and `CRON_SECRET` (the last two Data jobs' existing secrets).
@@ -647,12 +649,11 @@ word (`src/server/riot/registration-description.test.ts` keeps the copies the sa
    (support-developer.riotgames.com) whether a Personal product may sample non-members' public matches for anonymous
    aggregates shown to a small private group; if Riot says it needs a Production key, stop and decide.
 3. **Approve the privacy row** prepared in docs/PRIVACY.md ("Global builds").
-4. **Add `RIOT_API_KEY` as a secret of the Actions environment `global-builds`, limited to `main`** (GitHub → Settings →
-   Environments → New environment `global-builds` → Deployment branches and tags: Selected → add `main` → Environment
-   secrets → `RIOT_API_KEY`, the same key as Vercel's), after the enabling deploy (docs/OWNER_ACTIONS.md, item 14). Not
-   an ordinary repository secret: those reach a workflow edited on any branch (the audit of 1 Dec 2026), and the job
-   runs only from `main`, inside that environment (`switch.test.ts` holds both). `APP_URL` and `CRON_SECRET` are
-   already repository secrets (Data jobs uses them).
+4. **The key, after step 6's enabling deploy (either order is safe): `RIOT_API_KEY` as a secret of the Actions environment
+   `global-builds`, limited to `main`** (GitHub → Settings → Environments → `global-builds` (open it if GitHub already lists it; otherwise New environment `global-builds` → Configure environment) → first Deployment branches and tags: Selected branches and tags → Add deployment branch or tag rule → Ref type **Branch**, name pattern `main` → Add rule; then Environment secrets → `RIOT_API_KEY`, the same key as Vercel's; docs/OWNER_ACTIONS.md, item 14). If `RIOT_API_KEY` is listed under Settings →
+   Secrets and variables → Actions → Repository secrets, delete it: a repository secret reaches a workflow edited on any
+   branch (the audit and its review, 1 Dec 2026). The job runs only from `main`, inside that environment
+   (`switch.test.ts` holds both). `APP_URL` and `CRON_SECRET` stay repository secrets (Data jobs uses them).
 5. **CommunityDragon for Arena augment names: accepted by the owner on 1 Dec 2026** (names only, read by the collector
    once per patch; the stat shards' names were accepted too and are read by the static sync).
 6. **Say "go":** the enabling PR sets `GLOBAL_BUILDS_REGISTERED = true`, moves the ladder request from `PENDING` to

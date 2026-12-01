@@ -111,11 +111,11 @@ Built, tested and **switched off**. Nothing reads from Riot for it until the las
     Never create another application and never move production to another key: Riot encrypts player ids per application, so every stored id would change. *Done:* tell a session the date, that the type is Personal, and Riot's answer when it comes.
 14. **Switch on (last).** Only after items 10, 11 and 13, and Riot's answer if you asked:
     1. Tell a session **"go"**. That approves the enabling pull request and the job's daily run. The session builds, validates, merges and deploys the code switch, the live privacy row (your approved wording), System Health's panel and a perf-probe step.
-    2. After that deploy, put the key where only `main` can use it. Open [Settings → Environments](https://github.com/AscendMCMXCIX/UNIIVERSE/settings/environments) → **New environment** → name `global-builds` → **Configure environment**:
-       - **Deployment branches and tags** → **Selected branches and tags** → **Add deployment branch or tag rule** → `main`;
+    2. After that deploy, put the key where only `main` can use it. Open [Settings → Environments](https://github.com/AscendMCMXCIX/UNIIVERSE/settings/environments). If `global-builds` is already listed (GitHub creates it, empty, the first time the job is referenced), open it; otherwise **New environment** → name `global-builds` → **Configure environment**. Then, in this order:
+       - **Deployment branches and tags** → **Selected branches and tags** → **Add deployment branch or tag rule** → Ref type **Branch**, name pattern `main` → **Add rule**;
        - **Environment secrets** → **Add environment secret**: name `RIOT_API_KEY`, value the **same** key as Vercel's production `RIOT_API_KEY`. The job checks that it is the app's own key.
 
-       Do not add it as an ordinary repository secret: those reach a workflow edited on any branch (the audit of 1 Dec 2026). The job runs only from `main`, inside this environment, and a test holds both.
+       Never add it as a repository secret, and if [Settings → Secrets and variables → Actions](https://github.com/AscendMCMXCIX/UNIIVERSE/settings/secrets/actions) lists `RIOT_API_KEY` under **Repository secrets**, delete it there: a repository secret reaches a workflow edited on any branch (the audit of 1 Dec 2026). The job runs only from `main`, inside this environment, and a test holds both.
     3. [Settings → Secrets and variables → Actions → Variables](https://github.com/AscendMCMXCIX/UNIIVERSE/settings/variables/actions) → **New repository variable**: `GLOBAL_BUILDS_COLLECTION` = `on`.
 
     *Unlocks:* Champions' builds and runes from games of every rank in every region over the last three patches, with ARAM. ARAM: Mayhem cannot be collected, because Riot keeps its matches private; the page already says so.

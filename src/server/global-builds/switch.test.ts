@@ -48,7 +48,8 @@ describe("the global builds' switches", () => {
     // notice still says nothing is collected, nor the sentence go live while nothing is.
     const root = path.join(__dirname, "../../..");
     const notice = readFileSync(path.join(root, "src/app/privacy/page.tsx"), "utf8");
-    expect(notice.includes("Champions page's daily sample")).toBe(GLOBAL_BUILDS_REGISTERED);
+    // No apostrophe in the needle: the page writes them as &apos; (react/no-unescaped-entities).
+    expect(notice.includes("daily sample of ranked players")).toBe(GLOBAL_BUILDS_REGISTERED);
     // The audit of 1 Dec 2026: an ordinary repository secret reaches workflows on every branch. The job runs
     // only from main and inside the "global-builds" environment, which holds the key and only main may use.
     const workflow = readFileSync(path.join(root, ".github/workflows/global-builds.yml"), "utf8");
