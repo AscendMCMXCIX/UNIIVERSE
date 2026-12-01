@@ -161,11 +161,13 @@ jobs:
               fi
             fi
             # "ranked-year" (a patch of a game version src/domain/ranked-year.ts has no year for: 18.1 in
-            # January 2028) adds the app's own sentence naming the entry to add.
+            # January 2028) adds the app's own sentence naming the entry to add; "db-size" (the database at
+            # 80% of its plan, as the daily integrity job recorded it) adds the app's size sentence.
             problem="$(printf '%s' "$health" | jq -r --argjson hours "$SYNC_STALE_HOURS" '
               if .ok != true then "the app or its database is not answering"
               elif (.failingJobs | length) > 0 then "failing jobs: " + (.failingJobs | join(", "))
                 + (if any(.failingJobs[]; . == "ranked-year") and (.rankedYear.message | type) == "string" then " (" + .rankedYear.message + ")" else "" end)
+                + (if any(.failingJobs[]; . == "db-size") and (.databaseSize.message | type) == "string" then " (" + .databaseSize.message + ")" else "" end)
               else (.data.accounts) as $at
                 | if $at != null and (now - ($at | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601)) > $hours * 3600
                   then "no linked account read from Riot in full for over \($hours) hours" else empty end

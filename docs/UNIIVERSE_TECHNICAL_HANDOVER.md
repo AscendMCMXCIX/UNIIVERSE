@@ -50,7 +50,7 @@
 | UI components | In-house (`src/components/ui/*`); no component library |
 | Tests | **Vitest 4** (unit + database), **Playwright 1.63** + `@axe-core/playwright` (browser, accessibility) |
 | Build / tooling | pnpm 10.28, ESLint 9 (`eslint-config-next`), `tsx` for scripts, `drizzle-kit` for generating migrations |
-| Runtime | Node ≥ 20.9 (production reports Node 24.21) |
+| Runtime | Node 24 (`engines` "24.x" since 1 Dec 2026, so Vercel stays on 24 and CI tests on 24; production reports Node 24.21) |
 
 ### A2. Repository structure (the paths prompts most often need)
 

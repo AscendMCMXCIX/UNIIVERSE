@@ -41,7 +41,7 @@ Every figure is a count of the linked players' own stored games; proficiency shr
 
 ## Running it locally (no accounts needed)
 
-Requirements: Node.js 20.9+ and pnpm 10 (`corepack enable` installs pnpm automatically).
+Requirements: Node.js 24 (`engines` "24.x": production and CI run 24) and pnpm 10 (`corepack enable` installs pnpm automatically).
 
 ```bash
 pnpm install

@@ -88,3 +88,23 @@ describe("the backup script's restore check covers every table (Release 19)", ()
     for (const key of ["branding", "tick_lease_note", "ability_range_review", "champion_abilities", "tick-schedule:last-call"]) expect(leases.test(key), key).toBe(false);
   });
 });
+
+/*
+  The backup's size limit (STATUS.md, "Self-sustaining through 2027"): 200 MB since 1 Dec 2026, from
+  100, which the backups (about 51 MB then, 5-8 MB more a month) would have reached in 2027. The
+  script's default and the backup repository's workflow (both of its MAX_MB and the run-by-hand
+  default) agree, and the workflow warns from 80% of whatever limit applies.
+*/
+describe("the backup's size limit", () => {
+  const workflow = readFileSync(path.resolve(__dirname, "../../../docs/backup-repository/.github/workflows/backup.yml"), "utf8");
+  it("is 200 MB in the script and in every place the backup workflow sets it", () => {
+    expect(readFileSync(script, "utf8")).toContain('MAX_MB="${MAX_MB:-200}"');
+    expect(workflow.match(/MAX_MB: \$\{\{ inputs\.max_mb \|\| (\d+) \}\}/g)).toEqual(["MAX_MB: ${{ inputs.max_mb || 200 }}", "MAX_MB: ${{ inputs.max_mb || 200 }}"]);
+    expect(workflow).toMatch(/max_mb:[\s\S]*?default: 200\n/);
+  });
+
+  it("warns from 80% of the limit in force, not from a fixed size", () => {
+    expect(workflow).toContain("pct=$(( mb * 100 / MAX_MB ))");
+    expect(workflow).toContain('if [ "$pct" -ge 80 ]; then');
+  });
+});

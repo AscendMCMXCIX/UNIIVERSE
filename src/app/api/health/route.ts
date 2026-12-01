@@ -16,6 +16,8 @@ import { staticDataHealth } from "@/server/ops/static-health";
 import { STATIC_ATTEMPT_KEY, type StaticAttempt } from "@/server/riot/static/assets";
 import { globalBuildsHealth } from "@/server/global-builds/state";
 import { rankedYearHealth } from "@/domain/ranked-year";
+import { DB_SIZE_KEY } from "@/server/ops/db-size";
+import { dbSizeHealth, type StoredDbSize } from "@/domain/db-size";
 
 export const dynamic = "force-dynamic";
 
@@ -42,7 +44,10 @@ const RANK_SCHEDULE_SILENT_MS = 20 * 60_000;
  * counts went with its notes on 1 Dec 2026). `rankedYear` says whether
  * the current patch's game version has its ranked year (domain/ranked-year.ts `rankedYearHealth`):
  * listed in `failingJobs` as "ranked-year" from the first patch of a year RANKED_YEARS does not know
- * (18.1 in January 2028), with what to add; nothing is read for it (the patch above).
+ * (18.1 in January 2028), with what to add; nothing is read for it (the patch above). `databaseSize` is the size the
+ * daily integrity job last recorded against the plan (domain/db-size.ts: `{ state: "ok" | "near-limit" | "unknown",
+ * mb, pct, planMb, measuredAt, message }`, a size in MB and a share only), listed in `failingJobs` as "db-size" from 80% of
+ * the plan; read with the static refresh's rows (one query).
  */
 export async function GET() {
   const started = performance.now();
@@ -89,9 +94,15 @@ export async function GET() {
     // the 33 KB maps never leave it) and the last attempt that kept nothing. Listed as "static-data"
     // when the newest files failed validation, or it has gone stale by the documented rule.
     const settings = await handle.db
-      .select({ key: appSettings.key, version: sql<string | null>`${appSettings.value}->>'version'`, format: sql<number | null>`(${appSettings.value}->>'format')::int`, attempt: sql<StaticAttempt | null>`CASE WHEN ${appSettings.key} = ${STATIC_ATTEMPT_KEY} THEN ${appSettings.value} END` })
+      .select({
+        key: appSettings.key,
+        version: sql<string | null>`${appSettings.value}->>'version'`,
+        format: sql<number | null>`(${appSettings.value}->>'format')::int`,
+        attempt: sql<StaticAttempt | null>`CASE WHEN ${appSettings.key} = ${STATIC_ATTEMPT_KEY} THEN ${appSettings.value} END`,
+        dbSize: sql<StoredDbSize | null>`CASE WHEN ${appSettings.key} = ${DB_SIZE_KEY} THEN ${appSettings.value} END`,
+      })
       .from(appSettings)
-      .where(inArray(appSettings.key, ["riot_assets", STATIC_ATTEMPT_KEY]));
+      .where(inArray(appSettings.key, ["riot_assets", STATIC_ATTEMPT_KEY, DB_SIZE_KEY]));
     const lastStatic = Math.max(successAt("version-check"), successAt("static-sync"));
     const staticData = staticDataHealth({
       currentVersion: patch?.ddragonVersion ?? null,
@@ -109,6 +120,11 @@ export async function GET() {
     // patch's first hour, so the scheduled Data jobs run fails that day and prints what to add.
     const rankedYear = rankedYearHealth(patch?.id ?? null);
     if (rankedYear.state !== "ok") failing.push("ranked-year");
+    // The database's size (domain/db-size.ts), as the daily integrity job last recorded it, which pg_cron's tick and
+    // Vercel's cron run: listed from 80% of the plan, so a monitor watching failingJobs sees it even after GitHub has
+    // stopped the Production check's schedule (60 days without a commit in a public repository).
+    const databaseSize = dbSizeHealth(settings.find((r) => r.key === DB_SIZE_KEY)?.dbSize ?? null);
+    if (databaseSize.state === "near-limit") failing.push("db-size");
     // While Riot rejects the key (expired or revoked), every linked account waits, backing off
     // for hours, and the account sync finds nothing due and reports success. So the key itself
     // is listed as failing, which fails the scheduled Data jobs run (the owner's email).
@@ -140,6 +156,7 @@ export async function GET() {
       digests,
       staticData,
       rankedYear,
+      databaseSize,
       riot: { credential: credential.state },
       // Champion Intel's global builds (docs/GLOBAL_BUILDS.md): whether collection is on, only (no counts, no reasons).
       globalBuilds: globalBuildsHealth(),

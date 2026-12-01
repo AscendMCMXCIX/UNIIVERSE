@@ -580,7 +580,7 @@ What was built on the contract, and the choices made where the design was silent
   `vars.GLOBAL_BUILDS_COLLECTION == 'on'` and from `main` (otherwise skipped, no runner minutes), inside the environment
   `global-builds`, which holds `RIOT_API_KEY` and only `main` may use (since the audit of 1 Dec 2026); `permissions: {}`; one run at a time
   (`concurrency: global-builds`, a scheduled run waits for a manual one); `timeout-minutes: 120`; checkout without
-  credentials, pnpm, Node 22, `pnpm install --frozen-lockfile`, `pnpm exec tsx scripts/global-builds/run.ts` with
+  credentials, pnpm, Node 24, `pnpm install --frozen-lockfile`, `pnpm exec tsx scripts/global-builds/run.ts` with
   `GLOBAL_BUILDS_COLLECTION`, `RIOT_API_KEY`, `APP_URL` and `CRON_SECRET` (the last two Data jobs' existing secrets).
   `actionlint` 1.7.7 passes; CI's Workflow lint runs it on the pull request.
 - **Retired** (the Master+ design, docs/HIGH_ELO_EVIDENCE.md): the `high-elo-sample` job (out of the tick, kept among

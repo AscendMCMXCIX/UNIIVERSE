@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "./test";
 import { FLOOR, cfg, fits, openAt, type Size } from "./workspace";
 import { rankedYearLine, type RankedYearHealth } from "../src/domain/ranked-year";
+import { dbSizeLine, type DbSizeHealth } from "../src/domain/db-size";
 
 /*
   System Health on a desktop window (docs/RESPONSIVE.md, "One-screen desktop pages": System Health): a
@@ -51,11 +52,17 @@ test("System Health: each section is one rail link away, in the address; Back wa
   await openAt(page, "/admin/system", [1366, 768], "expanded", { admin: true });
   await expectSection(page, "system-workspace", "statuses", SYSTEM);
   // The ranked-year line under the statuses: /api/health's answer for the current patch, the pinned 2026 one here, no warning.
-  const health = (await (await page.request.get("/api/health")).json()) as { rankedYear: RankedYearHealth };
+  const health = (await (await page.request.get("/api/health")).json()) as { rankedYear: RankedYearHealth; databaseSize: DbSizeHealth; failingJobs: string[] };
   expect(health.rankedYear.state).toBe("ok");
   await expect(page.getByTestId("system-ranked-year")).toHaveText(rankedYearLine(health.rankedYear).text);
   await expect(page.getByTestId("system-ranked-year")).toHaveText(/^Ranked year: 20\d\d \(patch \d+\.\d+\)$/);
   await expect(page.getByTestId("system-ranked-year")).not.toHaveAttribute("data-warn", "true");
+  // The database size line under it: /api/health's databaseSize (what the integrity job last recorded), one line, no warning
+  // on the small test database, and "db-size" not listed.
+  await expect(page.getByTestId("system-db-size")).toHaveText(dbSizeLine(health.databaseSize).text);
+  await expect(page.getByTestId("system-db-size")).toHaveText(/^(The database is \d+ MB, \d+% of its 500 MB plan( \(measured \d+ \w+ \d{4}\))?\.|Database size: not measured yet \(the daily integrity job records it\)\.)$/);
+  await expect(page.getByTestId("system-db-size")).not.toHaveAttribute("data-warn", "true");
+  expect(health.failingJobs).not.toContain("db-size");
   for (const id of SYSTEM.slice(1)) {
     await link(page, "system-workspace", id).click();
     await expect(page).toHaveURL(new RegExp(`/admin/system\\?section=${id}$`));
