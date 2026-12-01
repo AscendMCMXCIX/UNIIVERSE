@@ -494,6 +494,27 @@ inertness and focus containment). `content-visibility` on the list barely helped
 modal is kept for its accessibility; opening a match window on that page still shows one long frame
 (367 ms on the phone profile at 4×, 200 ms on a 1440×900 desktop with the CPU slowed 2×; medians of 3).
 
+## The multikill score without a comparison (1 Dec 2026)
+
+The owner's request of 1 Dec 2026 replaced the multikill score's comparison with fixed role averages
+(docs/TEAM_LEADERBOARDS.md, "The multikill score"), and with it the page's slowest read:
+- **Gone from the page:** the statement over `match_multikills` (`multikill-baseline.ts`, its
+  per-team cache of up to 30 minutes and its erasure invalidation). On production it took **967 ms
+  cold on 27 Nov and 644.7 ms on 30 Nov 2026** (below), most of it the statement's first read of the
+  table from disk; that is about 0.9 s off a cold Leaderboards load (members' and public page alike),
+  and nothing replaces it: the board is worked out in memory from the members' own games, which the
+  page loads anyway, and the shared counting reading (one aggregate over `account_matches`, cached 6
+  hours, as before). `tests/db/leaderboards-multikill-score.test.ts` holds that the page runs no
+  statement over `match_multikills`.
+- **Gone from the perf probe:** `leaderboards.multikill-baseline`, `leaderboards.multikill-statement`
+  and `leaderboards.multikill-statistics`; `leaderboards.records` stays ("… ranked on the multikill
+  board …").
+- **Kept:** `match_multikills` and its trigger (about 12 MB on production; a stored record's write
+  pays for its rows as before), read only by the `multikill-audit` job by hand: one SUM and COUNT
+  per position over the season's comparison players, a few KB from the database.
+
+*History: the comparison as it was from 27 Nov to 1 Dec 2026.*
+
 ## The multikill comparison: the players' counters in their own table (27 Nov 2026)
 
 Team Leaderboards' multikill score compares each member with the other players in the season's
@@ -612,12 +633,50 @@ privacy review, so it is not built unless the next probe shows it is needed.
   250 ms locally for the season (530 KB answer on the synthetic data, about 0.5 MB expected in
   production), never the records.
 
-## Stored game records: the champions' index (26 Nov 2026)
+## All Champions' preview answers (1 Dec 2026)
+
+The owner reported that changing champions or opponents in All Champions "sometimes … gets stuck with no indication that
+it's actually loading". Measured (code audit and a held-refresh reproduction):
+
+- **A pick made during a page refresh froze.** Each pick writes the address through the History API, which Next turns
+  into a restore of its router; while a `router.refresh()` page request was in flight (FreshnessWatcher, the Refresh
+  button), React held the restore with the refresh, so the old row and pane stayed until the whole profile render arrived
+  (the address changed at +378 ms, the row drew at +5,130 ms with the refresh held 5 s). Fixed in the client:
+  `usePreviewAddress` holds each pick's query in `React.useOptimistic` (src/components/players/preview-data.ts).
+- **A cold answer takes 1–3 s on production**: the function's start, then 4–6 database round trips in a row; the queries
+  themselves take tens of milliseconds. The wait showed only near-invisible bars. It now says "Loading…" where the answer
+  goes (docs/MATCHUPS.md, "Data path").
+
+**What an answer costs.** The `perf-probe` job's `preview.champion` and `preview.pairing` steps time the two actions'
+service calls (`getChampionPreview`, `getPairingGames`) for the lineup's busiest champion in its player's lineup position,
+every account and season, and its most played opponent: cold (the instance's stored rows and lanes forgotten first) and
+warm. **An action takes about the step's time plus 3 round trips** (2 for the session, 1 for `mayOpenProfile`) **plus any
+cold start** of the function. Notes are counts only. Egress: about 0.1–0.4 MB more per probe run, inside its ~6 MB.
+
+**What changed to wait less:**
+- `getPlayerMatchups` reads the player's accounts and the current season together: one round trip fewer per answer.
+- The answers kept in the page survive a refresh that changes none of the list's counts (`listSignature`: the scope and
+  each champion's games, wins, games with a full record and games per position); most refreshes change none, as
+  FreshnessWatcher refreshes on any change to the player's data. A change it cannot see (a timeline arriving, which moves
+  the gold at 10:00) waits for the next new game or a reload.
+- An answer already in the page is drawn in the render that asks for it (no frame of loading on a revisit).
+- An opponent's games are asked for on a mouse press, before the click, as a champion's row already did.
+- A request not back in 15 s fails with Try again, which first unblocks Next's queue of Server Actions (they run one at a
+  time, so a request that never came back held every later one).
+
+**Not changed (tracked):** Server Actions stay one at a time (Next's `experimental.concurrentRouterQueue` would change
+every action in the app; a route handler of its own would add an auth surface and run as a separate cold function); a
+restore after a refresh sends a second full profile page request; the database pool's 20 s idle timeout adds a reconnect
+after a pause.
+
+## Stored game records: the champions' index (26 Nov 2026; no reader since 1 Dec 2026)
 
 Made for Champion Intel's team build totals (retired 30 Nov 2026, replaced by the global builds:
-docs/GLOBAL_BUILDS.md), which counted, per champion, the stored records it appears in; today its user
-is Matchup Intel's lane figures in Compare (`src/server/matchup/lane-query.ts`), which open only the
-records holding both champions of a pair. Without an index that is the scan of every record the
+docs/GLOBAL_BUILDS.md), which counted, per champion, the stored records it appears in; from 27 Nov to
+1 Dec 2026 its user was Matchup Intel's lane figures in Compare (`src/server/matchup/lane-query.ts`,
+removed with Matchup Intel on 1 Dec 2026: docs/MATCHUP_INTEL.md), which opened only the records
+holding both champions of a pair. Since then nothing reads it. It is kept (dropping it needs a
+migration, the owner's decision) and costs a little on every `match_details` write. Without an index that is the scan of every record the
 players' index (below) was made to avoid: production unpacks each from TOAST storage (0.9–2.4 s for
 comparable scans).
 
@@ -628,8 +687,8 @@ comparable scans).
   retired builds' statement bound one champion, `?| ARRAY[$1]::text[]`).
 - **Size**: the champions repeat across records (about 170 distinct values against the players'
   thousands), so it is expected under the players' 8 MB; `db-usage` gives the figure once deployed.
-- `tests/db/lane-matchups.test.ts` checks that the condition uses the index (table scans off) and
-  that `lane-query.ts` still writes it, so the statement and the index cannot drift apart unnoticed
+- `tests/db/lane-matchups.test.ts` checked that the condition used the index (table scans off) and
+  that `lane-query.ts` still wrote it, until both were removed on 1 Dec 2026
   (`tests/db/champion-builds.test.ts` did this for the retired builds' statement).
 
 ## Stored game records: the players' index (26 Oct 2026)

@@ -1,11 +1,11 @@
 # Champion Intel: Master+ builds (high-elo aggregates, D2)
 
 > **SUPERSEDED on 30 Nov 2026 by [GLOBAL_BUILDS.md](GLOBAL_BUILDS.md)** (the owner's request of 30 Nov 2026: builds and
-> runes from the global player base, every region and every rank, Summoner's Rift and Arena). **The high-elo frame
-> returns as the global collector's floor** (the owner's second request that day: "Global Champion Intel should represent
-> high-elo games across all supported regions"): its sample is of players ranked Diamond and above, Diamond IV to
-> Challenger on all 15 platforms, not Master+ as here (GLOBAL_BUILDS.md, "The floor", weighs Emerald+, Diamond+ and
-> Master+ at the global collector's volume, and the owner may still choose another floor: one constant, `FRAME_FLOOR`).
+> runes from the global player base, every region and every rank, Summoner's Rift and Arena). The high-elo frame came
+> back that day as the global collector's floor (Diamond IV to Challenger, the owner's second request), and went again
+> on 1 Dec 2026 (the owner's request: "all Riot players and ranks", the last three patches counted together): the global
+> collector's sample is of players of every rank, Iron IV to Challenger on all 15 platforms (GLOBAL_BUILDS.md, "The
+> frame"; a floor is one constant, `FRAME_FLOOR`, should the owner want one again).
 > This design's collection never ran and is retired: the `high-elo-sample` job, its slice, its Riot client, its Admin card and `/api/health`'s `highElo`
 > flag are gone (the job's key is among `RETIRED_JOB_KEYS`; the health flag is now `globalBuilds`). Migration 0072's
 > tables stay as they are, empty in production (no destructive migration), and its reusable parts live on: the
@@ -130,8 +130,8 @@ Supabase's Data API roles, and `SELECT` for the backup role (docs/DATABASE_PERMI
 | `high_elo_cursors` | Per server: the end of the last window read, visits and games |
 
 - **Kinds:** the builds' own (games, timeline, runes, shards, spells, skills, start, boots, core,
-  fourth, fifth), with the same values. `lane.*` is reserved for Compare's early-lane band (its own
-  observer, its own pull request); none is written now.
+  fourth, fifth), with the same values. `lane.*` was reserved for Compare's early-lane band (its own
+  observer, its own pull request), which was removed on 1 Dec 2026 (docs/MATCHUP_INTEL.md); none is written.
 - **Regions:** the build kinds for all regions together (`"all"`); the games per region as well, so
   the sample's spread can be said. Weighted sums add, so "all" is exactly the regions' sum. Per region
   for every kind would take about three times the storage (OB3).

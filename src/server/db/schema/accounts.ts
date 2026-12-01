@@ -237,15 +237,16 @@ export const matchDetails = pgTable("match_details", {
 ]);
 
 /**
- * Each counted player of a stored record, for the multikill score's comparison
- * (server/leaderboards/multikill-baseline) and its by-hand fairness check (jobs/multikill-audit):
+ * Each counted player of a stored record, for the by-hand check of the multikill score's role averages
+ * (jobs/multikill-audit; the score's comparison read it from 27 Nov to 1 Dec 2026, when fixed role
+ * averages replaced it):
  * Riot's position, champion, side, kills and four multikill counters, with the game's queue, length
  * and each side's champion kills. Copied by the database itself from `match_details` (trigger
  * `match_multikills_rows`, migration 0070) whenever a record is stored or its players, teams, queue
  * or length are rewritten (the figures backfill, an erasure's redaction), and deleted with the
  * record, so it never disagrees with it. A removed player, and a player whose record has no Riot
- * counters, has no row. The comparison reads these ~150 bytes a player instead of opening every
- * record from TOAST storage (docs/PERFORMANCE.md, 27 Nov 2026). Server-side only, like the records.
+ * counters, has no row. The check reads these ~150 bytes a player instead of opening every record
+ * from TOAST storage (docs/PERFORMANCE.md, 27 Nov 2026). Server-side only, like the records.
  */
 export const matchMultikills = pgTable("match_multikills", {
   matchId: text("match_id").notNull().references(() => matchDetails.matchId, { onDelete: "cascade" }),

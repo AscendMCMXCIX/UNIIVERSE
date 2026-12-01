@@ -292,7 +292,7 @@ part's own width in rem (a container query) with a threshold under anything the 
 gives on a 320px phone, or lets a line wrap where it no longer fits, so at 100% nothing moves.
 
 **The audit.** A large-text audit (a script outside the repository, like the responsive pass's)
-loads every member page (Team; Players; Matches; Leaderboards and Records; Resources, Champion Intel
+loads every member page (Team; Players; Matches; Leaderboards and Records; Resources, Champions
 and one pair; Settings; a profile's Overview, Champions, Match History and Encounters) and every
 Admin Mode page on 320 and 375px phones at 150%, 175% and 200% text, and reports for each page and
 size: sideways overflow (the page wider than the phone), text cut by the nearest box that clips it
@@ -555,11 +555,11 @@ the account screen over the dashboard at 200% on a 320px phone as well.
     Back closes it); on a profile its sections ride under the bar, on a Team page Team's sections
     (Overview, Players, Leaderboards, Matches), on an admin page its entry's tabs;
   - phones held upright: a bottom tab bar with the sidebar's four destinations (navigation N1, 19 Nov
-    2026: My Profile, Team, Champion Intel and Resources; in Admin Mode Dashboard, Users & Permissions,
+    2026: My Profile, Team, Champions and Resources; in Admin Mode Dashboard, Users & Permissions,
     Platform Settings and System; `destinations()` in `src/lib/nav.ts`, those the account may open).
     A teammate's profile is under Team. The current tab's icon sits in an accent pill and its name is
     bright, so it does not rely on colour alone. By the label ladder (`TAB_FIT`): the whole names,
-    then the short ones ("Profile", "Intel"; Admin Mode's phone bars always "Users" and "Platform"),
+    then the short ones ("Profile", Champions whole as it has one name; Admin Mode's phone bars always "Users" and "Platform"),
     then the icons alone, only at 200% text or at 150% on a 320px phone. The Team tab reopens the
     Team section last used;
   - phones held sideways (a window 480px tall or less, below `lg`, whatever its width): one compact
@@ -581,7 +581,8 @@ the account screen over the dashboard at 200% on a 320px phone as well.
     with the name, 35.9rem without, 30.4rem short, so they give way below 42.5rem, 36.25rem and
     30.75rem: on a 768px tablet the whole names stay at 125% text, the name gone; Admin Mode keeps its
     name, which says the mode, with the short names down to 39.75rem; beside the installed app's Back
-    each step comes sooner). The menu's Sign out
+    each step comes sooner; the thresholds now in `mobile-nav.tsx` are later measures, Player Mode's
+    short names down to 33.85rem since Champions, 1 Dec 2026, docs/MOBILE.md). The menu's Sign out
     tells the browser's other tabs, as the account screen's does. In the installed app, which has no
     browser Back, the bar also shows Back on a page reached from another (a teammate's profile),
     named as on phones.
@@ -642,7 +643,7 @@ the account screen over the dashboard at 200% on a 320px phone as well.
   section's own, else 80rem): Players and a teammate's profile share `players/loading.tsx`, which reads
   the address it stands in for, and Team Matches' own `matches/loading.tsx` stands as its page does
   (Team's width from 1600px, its filter row and cards across it).
-- **Champion Intel on one screen** (Champion Lookup, 23 Nov 2026, renamed and extended on 24 Nov
+- **Champions on one screen** (formerly Champion Intel; Champion Lookup, 23 Nov 2026, renamed and extended on 24 Nov
   2026, one aligned board since 25 Nov 2026; docs/CHAMPION_INTEL.md, "The page", "Abilities",
   "Compare" and "Fit and measurements"): one champion takes `--content-max`, two `--content-wide`.
   The board measures itself (`@container/board`): two champions are two columns of one grid, each a
@@ -705,6 +706,8 @@ window, at normal zoom, every page a member or an admin works in is one screen.
   name a reader needs, no text below the 12px floor.
 - **No independent scroll.** No list or panel scrolls on its own.
 - **Height-aware pages of complete rows.** A shorter window shows fewer rows, never smaller text.
+  One exception, the owner's (1 Dec 2026): All Champions' champions are ten a page at every
+  workspace size, their rows sized so that ten fit ("All Champions' workspace", ten a page).
 - **Details open in place.** A detail opens in a pane, in place of what it details, or in a window
   that never grows the page.
 - **Phones, tablets, touch and large text keep the flow.** Their scrolling presentation is unchanged.
@@ -1028,12 +1031,13 @@ footer with it: such a parent takes `ws-host:space-y-0` (Accounts' page).
   nothing written onto the other page's address. `choose(id, { replace })` replaces instead of
   pushing (an old `#hash` naming a section). The address's first (the one with no parameter) is the
   first of `ids` when the page arrived, for as long as it is open and offered (`addressOrder`): a page
-  whose own first moves (Matchup notes' default view, worked out again on every refresh) keeps what
-  its parameter-less entries name, so Back lands on the view it left. Used for a list's filter (Admin
-  Resources' `?section=`), a queue's view (Admin Matchup notes' `?view=`) and a page that lays out its
-  own rail (Admin Branding, with `SectionRail`'s markup and look).
+  whose own first moves (as the retired Matchup notes' default view did, worked out again on every
+  refresh) keeps what its parameter-less entries name, so Back lands on the view it left. Used for a
+  list's filter (Admin Resources' `?section=`) and a page that lays out its own rail (Admin Branding,
+  with `SectionRail`'s markup and look); a queue's view in another parameter (Admin Matchup notes'
+  `?view=`) used it until Matchup notes were retired on 1 Dec 2026, and the option is kept.
 - **`detail-modal.tsx`:** a workspace window's width, `workspaceWidth` (`pane`, All Champions'
-  56.25rem, the default; `game`, 76rem: the game window and Matchup notes' editor), with
+  56.25rem, the default; `game`, 76rem: the game window, and Matchup notes' editor until 1 Dec 2026), with
   `data-width` on the dialog; a sheet's `sheetWidth="table"` (60rem: `WorkspaceWindow`'s tables).
 - **`reader-idle.ts`, `lib/list-per.ts`, `section-header.tsx`:** a server-paged list's own address
   write waits for the reader (`useReaderBusy`, `whenReaderIdle`); its cookie keeps the last budget
@@ -1097,8 +1101,8 @@ body".
   the panel passes `fit` (the player Peeks); content that is not, a game, opens in a window that fits
   instead (Leaderboards' record game in Match History's game window: "Leaderboards", below).
 - **A workspace window is as tall as its content** (`DetailModal size="workspace"`, 30 Nov 2026: the
-  game window, All Champions' pane window, the Matchup notes editor and Champion Intel's window of
-  every champion): `h-fit`, at most the screen less 1rem above and below
+  game window, All Champions' pane window and Champions' window of every champion; the Matchup
+  notes editor too until 1 Dec 2026): `h-fit`, at most the screen less 1rem above and below
   (`WORKSPACE_WINDOW_INSET_REM`), centred. Its measured pages are counted against that most height,
   never against its own box, which follows them: `rowBudgetEdge`'s window branch (`cardEdge` in
   `fit-rows.tsx`) and PostGame's `fitRoom` work from the window's top plus its most height, less what
@@ -1164,10 +1168,10 @@ Containers size to their content; the window's height is a limit, never a target
   measured on one page (Players, 30 Nov 2026: below).
 - **Intentional fills are marked** `data-ws-fill="<reason>"`, the reasons in one registry
   (`FILL_REASONS` in `scripts/one-screen-facts.mjs`, a sentence each): `equal-row` (Team Overview's
-  lineup cards, Leaderboards' boards of a grid row, the matchup band's divided blocks), `centred`
+  lineup cards, Leaderboards' boards of a grid row; the matchup band's divided blocks until 1 Dec 2026), `centred`
   (Team Overview's lineup frame), `canvas` (Admin Previews' fitted canvas), `docked-panel` (the
-  Peek's panel), `panes` (All Champions' list and pane, the owner's one-window design of 27 Nov 2026,
-  docs/STANDARDS.md). A new exception is added to the registry with its reason before it passes.
+  Peek's panel), `panes` (All Champions' pane beside its list, the owner's one-window design of 27 Nov
+  2026, docs/STANDARDS.md; the list's card is as tall as its ten rows since 1 Dec 2026). A new exception is added to the registry with its reason before it passes.
 - **The hole check** (`readHoles` in `scripts/one-screen-facts.mjs`): every drawn card (`data-ws-card`,
   `.rounded-card`, `.rounded-panel` in `#content`) and every open workspace window is read for empty
   vertical bands over 3rem (leading, between two marks, trailing), where a mark is what a reader
@@ -1233,7 +1237,7 @@ personal data. No query's cost changes: the server already slices a list it hold
 
   | Where | Pages |
   |---|---|
-  | The eight and the floor | Champion Intel (empty, and with a champion), My Profile without a profile of one's own, a profile's Accounts, All Champions' list, Admin Data & Integrations, Admin Audit Logs (its log empty, below) |
+  | The eight and the floor | Champions (empty, and with a champion), My Profile without a profile of one's own, a profile's Accounts, All Champions' list, Admin Data & Integrations, Admin Audit Logs (its log empty, below) |
   | The eight, not the floor | Team Overview (33px over with the sidebar open, 6 folded), Leaderboards (87px), Admin Accounts (36px), Admin Access levels (10px with the sidebar open; it fits folded), Players (below) |
   | From 1440 × 900 only | a profile's Overview and a member's own My Profile (376–390px over at 1366 × 768) |
 
@@ -1372,8 +1376,9 @@ eyebrow gives its line back (the sidebar and the section tabs above name it).
 
 ### Platform Settings' pages (28 Nov 2026)
 
-Admin Mode's Platform Settings: Branding (with the old `/admin/public-access`), Previews, Resources
-and Matchup notes. The admin layout's column and each page's root carry `WS_COLUMN`; each page's
+Admin Mode's Platform Settings: Branding (with the old `/admin/public-access`), Previews and
+Resources (Matchup notes, the fourth page from 27 Nov 2026, was retired on 1 Dec 2026: its address
+redirects to Admin, and its four rows left `e2e/one-screen.spec.ts`). The admin layout's column and each page's root carry `WS_COLUMN`; each page's
 `PageHeader` stays above its section, unchanged. Outside the gate every page is as it was (their
 phone and tablet specs are unchanged and pass). Fit measured on the demo with CI's wider text: every
 state below fits at the owner's eight configurations and at 1366 × 657, sidebar open and folded
@@ -1401,27 +1406,10 @@ state below fits at the owner's eight configurations and at 1366 × 657, sidebar
   (Dialog, `picker`) that fits at every size with nothing scrolling; Removed defaults are the
   filter's last choice, with Restore all. In the flow the form opens in place and Removed defaults
   are listed at the end, as before.
-- **Matchup notes: one view at a time, paged (pattern a).** The queue's groups are one view switch
-  in the address (`?view=`): Needs re-review, Not written yet, Drafts, Published, All notes, each
-  with its count; the default is the first with something to do (Needs re-review, else Not written
-  yet). The role filter stays beside it, New note at the line's end; the counts and the current
-  patch move to the card's foot beside the pager. One list a view, in the queue's order (opponents,
-  then pairings), one line a row (`min-h-12`: the counts leave out "this season", which the list's
-  note above it says once; a long pairing or state takes two), paged to what fits by `usePagedRows`'
-  cumulative mode (the pages cut once over the view's rows by their own heights, measured again for
-  another view, role or refresh): 7–8 rows at 1366 × 768, 12 at 1920 × 1080 (203 lanes
-  are 17–34 pages). No fold grows the page. A changed role starts at page 1; a saved change keeps
-  the page (its row may leave the view).
-  - **The note editor** is a workspace window at the game's width (DetailModal `size="workspace"`,
-    `workspaceWidth="game"`: the window less 1rem above and below, 76rem wide), its parts in tabs
-    (Scope and points, Sources, Preview): the scope on one line, the points two by two, the sources
-    two by two, a point's text as tall as its words (`field-sizing-content`). Four points of 35 words,
-    or six sources, fit at the owner's eight configurations with nothing scrolling inside. **At the
-    floor (1366 × 657)** a full editor keeps one scrolling body (decision 5: its fields cannot fit
-    even in columns there); the default editor (one point, one source) fits. A tab holding a problem
-    is marked, and a refused save opens the first such tab; the problem lines of a refused full
-    editor can make its body scroll until they are fixed.
-  - **The re-review window** fits as it is.
+- **Matchup notes** (27 Nov to 1 Dec 2026): one view at a time over a paged queue, a note editor in a
+  workspace window and a re-review window; retired on 1 Dec 2026 with Matchup Intel (the owner's
+  request; docs/MATCHUP_INTEL.md). Its full description is in this file's history
+  (`git show d85539ab:docs/RESPONSIVE.md`).
 - **Branding: a sectioned workspace (pattern b).** A 12rem rail of the sections (Name, Images,
   Background, Colours, Public page) with the Save bar at its foot, and one section beside it, in the
   address (`?section=`; the old `#brand-…` anchors name their section; `/admin/public-access`
@@ -1613,13 +1601,18 @@ is not a workspace and is unchanged. Pattern (c).
   multikills' legend, the footer, the board's foot and the season records' and milestones' row (marked
   `data-ws-after`), never the board's own box, which grows with its rows. The footer is drawn only where
   there are pages. A paged board's rows keep their own height (`board-fill.ts`: no spreading of spare
-  room while paged); where every row fits, the shorter board's rows share its spare room as before.
+  room while paged); where every row fits, the shorter board's rows share its spare room as before, and
+  are counted at their own height all the same (usePagedRows' `unspread`: for the measure's read the list
+  is drawn as in pages), so the count never follows the other board's height (1 Dec 2026: counted on the
+  spread rows, which follow the other board as it settles, the multikills kept 6 a page after a
+  1920 × 1080 → 1366 × 768 resize with reduced motion where a fresh load gave 5).
   The footer is counted once, as part of what is under the list: the hook's own footer is an element
   never drawn, and the footer has a ref of its own (as both, it came off twice, and once it left the page
   the boards stopped paging until the next navigation: the 28 Nov 2026 review). Whether the rows are in
   pages and the footer drawn is part of what they are measured for, and where the rows come to need
   pages, or the window or the rows change size while they have them (once the page has settled: with
-  reduced motion Chromium can lay a resized page out at the old root size for a frame or more), they are
+  reduced motion a resized page is laid out at the old root size for a frame or more, as the reduced-motion
+  rule in `globals.css` gives every element a 0.01ms transition of whatever changes), they are
   measured once without the footer (a render never painted, once per window size and row height): where
   every row then fits there is no footer, so a
   resize gives the count a fresh load at that size gives. The two boards share a row, so the shorter is
@@ -1632,9 +1625,9 @@ is not a workspace and is unchanged. Pattern (c).
   a run's middle row first on a page starts it, last on a page ends it, and a row alone on its page of
   its run draws none (its "=" still says the tie; `data-list.tsx`, `BRACKET`). A whole list is unchanged.
 - **The achievements' row** (season records, milestones) is unchanged, under the rankings.
-- **The Score breakdown** (a multikill score's popover): in a short desktop window (a fine pointer, from
-  80rem wide, under 46rem tall) its notes stand side by side on a wide body, so it opens whole at
-  1366 × 657 (it scrolled 34px).
+- **The Score breakdown** (a multikill score's popover): four short lines since 1 Dec 2026 (the
+  multikills, the role average, the arithmetic, luck), so it opens whole in a short desktop window
+  (1366 × 657; its earlier, longer form scrolled 34px there until its notes stood side by side).
 - **The Peek** on a member's row: the shared Peek (below), the member's multikills and the season and
   pool taking the panel in turn.
 - **A record's game** (`record-game.tsx`, `/leaderboards?match=`): in the workspace Match History's game
@@ -1725,22 +1718,21 @@ and the row is focused once that page is drawn (`usePeek`'s layout effect on the
 One linked account (the demo) fits everywhere. Four or more linked accounts would run past 1366 × 657
 (about 120px, estimated): not paged yet, tracked (the demo has one account per player).
 
-### Champion Intel (28 Nov 2026, lane E)
+### Champions (Champion Intel until 1 Dec 2026; 28 Nov 2026, lane E)
 
 Pattern (b), a sectioned workspace inside one card, with (a)'s detail pane and paged lists
 (docs/CHAMPION_INTEL.md, "One screen on a desktop").
 
 - **Sections.** One segmented switch of links in the board's heading (`intel-sections.tsx`, not the
-  rail of `SectionedWorkspace`: one switch, no secondary navigation): Matchup (with a lane, first),
-  Abilities, Builds and runes. `?section=` uses `sectionHref`/`sectionFromSearch`; each switch is
+  rail of `SectionedWorkspace`: one switch, no secondary navigation): Abilities, Builds and runes
+  (Matchup, first with a lane, was removed on 1 Dec 2026 with Matchup Intel's band). `?section=` uses `sectionHref`/`sectionFromSearch`; each switch is
   pushed, so Back and Forward step through them. The champions' headers stay above the switch.
 - **Details.** One champion: a pane beside the rows (24rem; 20rem below a 64rem panel). Compare: a
   band in the rows' place, both champions side by side, its controls at the switch's end; Compare's
   base statistics open in it from a Base stats way at the switch's end (their fold row is the flow's).
   Neither grows the page; Escape closes either.
 - **Paged.** The ability rows (cumulative, the first column measured, both columns drawn on the same
-  page; the pager at the switch's end, only where there is more than one page), the reviewed notes'
-  points (the notes block's own footer, its sources held above the pager) and the window of every
+  page; the pager at the switch's end, only where there is more than one page) and the window of every
   champion (a workspace window of a game's width, as tall as its page of portraits up to the screen
   less 1rem above and below, since 30 Nov 2026; rows of as many portraits as its width draws, cut by their own
   heights and drawn from `shown`; the region in champions, `data-starts` the rows' starts times the
@@ -1748,13 +1740,12 @@ Pattern (b), a sectioned workspace inside one card, with (a)'s detail pane and p
 - **The frame.** The page's column (`/lookup`'s server page) takes `WS_COLUMN` from
   `ui/workspace-classes.ts`: a server component reads a `"use client"` module's exports as
   references, not strings (from `ui/workspace.tsx` the column stayed a block, 0px wide).
-- **Measured** at the eight and 1366 × 657, sidebar open and folded: every state fits (ten rows in
-  `e2e/one-screen.spec.ts`). The tightest: Aurelion Sol's R, the longest description, 37px under the
+- **Measured** at the eight and 1366 × 657, sidebar open and folded: every state fits (Champion
+  Intel's rows in `e2e/one-screen.spec.ts`, fourteen since Matchup's row left on 1 Dec 2026). The tightest: Aurelion Sol's R, the longest description, 37px under the
   frame's foot in Compare's band and 49px in the pane at 1366 × 657 with the sidebar open; Compare's
   rows page at the floor (three or four of five on the first page).
-- **Exceptions.** None. Before hydration the band sits above the board (the flow's place) and moves
-  into the board once the posture is known; a deep link to `section=matchup` on a desktop window shows
-  that move once.
+- **Exceptions.** None. (The `section=matchup` deep link's one move of the band into the board went
+  with the band on 1 Dec 2026; an old `section=matchup` now reads as Abilities.)
 
 ### All Champions' workspace (27 Nov 2026)
 
@@ -1793,9 +1784,12 @@ not by trimming padding but by its layout. It has two postures (docs/MATCHUPS.md
 
 **The frame.** In the workspace the section is the flex remainder of the shell's `min-h-dvh` column:
 the window less the profile's band, its tabs, the one-line section header and `#content`'s padding
-(522 / 654 / ~646 / 786px at 1366 × 768, 1440 × 900, 1648 × 900 and 1920 × 1080). The list's card and
-the preview's card sit side by side, both stretched to the frame's foot, their footers on one
-baseline; with no champion open the list's wide table fills the frame. The section spaces its parts
+(522 / 654 / ~646 / 786px at 1366 × 768, 1440 × 900, 1648 × 900 and 1920 × 1080). The list's card is
+as tall as its ten rows (since 1 Dec 2026, ten a page, below; fit, don't fill), its footer right under
+them and the page's background under it; beside it the preview's card reaches the frame's foot, its
+lists paged to the window (`data-ws-fill="panes"`, its footer pinned). Until 1 Dec 2026 both cards
+reached the foot, their footers on one baseline, and with no champion open the list's wide table
+filled the frame. The section spaces its parts
 with a gap in the workspace (`ws:gap-3`, not `space-y-3`: a margin would also go to the layout before
 the workspace window's or a game's dialog, or the flow's hidden legend, and shorten the frame by 12px). The flex
 items keep `min-height: auto`, so the frame never hides content: what would not fit would grow the
@@ -1873,7 +1867,7 @@ What the short form changes, and only there (the same cells, words and font size
   header in a section under about 71rem, 36 → 50px) at 15px or more.
 Measured at the floor (1366 × 656, the sidebar open): Sion vs Nasus with every line keeps 2 games a
 page and 29px of margin, Aatrox vs Darius 4 games, Ambessa vs Darius 6, Sion Jungle vs Lee Sin 4,
-Ambessa 8 opponents; the list 5 rows. At 46rem
+Ambessa 8 opponents; the list 10 rows (5 until 1 Dec 2026), its card's foot 40px above the limit. At 46rem
 and up (48 in a narrow section) nothing changes but the detail's header, below.
 
 **The detail's header**, at every workspace height: ‹ n of N › never takes a line of its own. The
@@ -1956,7 +1950,8 @@ hands the focus to the same control in the pane. The pane drops the flow's `stic
 `overflow-clip` (a flex item that clips gets no least height and would cut silently), and the flow's
 pane placement and pinned headings are idle.
 
-**The rows.** Each list (the champions, the lane opponents, one opponent's games) shows the complete
+**The rows.** The champions are ten a page (below, "Ten a page"). The lane opponents and one
+opponent's games each show the complete
 rows that fit between its first row and its card's footer, less the 1rem guard: `useRowBudget`
 (`ui/fit-rows.tsx`) reads the window (never the frame's box, which grows with its content), the
 footer's height and the first row's top and height (`rowBudget` in `ui/row-budget.ts`), in a layout
@@ -1964,9 +1959,9 @@ effect, on resize (a zoom fires one), once the fonts load, and when #content, th
 above the rows changes size; it never observes the rows, keys its measure on primitives only, and a
 measure that would flip back settles on the smaller count, so it always comes to rest. Every row is
 one height (the champions' role line holds the "In pool" chip's height with or without it). The
-server cannot measure, so its HTML draws the first rows by the window's height in the Leaderboards'
-tiers, one fewer than fit (`WS_TIER_ROWS`: 3, 7 at `board-at-mid`, 9 at `board-at-tall`; the
-unit test recomputes them per band), and hydration only adds rows below them. A linked preview's
+server's HTML draws the champions' first page, its ten rows (`wsTierClass`; until 1 Dec 2026 the first
+rows by the window's height in the Leaderboards' tiers, one fewer than fit, `WS_TIER_ROWS`), as
+hydration keeps them. A linked preview's
 first paint draws the first opponents, and an opponent's first games, in the first column only (1
 under `board-at-mid`, 4 opponents and 3 games from it: what fits at the tier's smallest window for any
 champion), so the measured page only adds cells below them and the second column: no cell moves at
@@ -1983,11 +1978,56 @@ shared) folds by the widest line its page count draws and reserves that line's w
 (the arrows at its two ends, the pages centred between them) and its range's widest text, so it never
 changes width and no arrow moves from under the pointer as its pages turn.
 
-**Margins.** Each list ends at least 12px above its footer (16px or more measured at the owner's
+**Margins.** The champions' card ends at least 12px above `#content`'s padding (since 1 Dec 2026: 40px
+at the floor, 55 at 1366 × 768, about 187 at 1440 × 900, measured with the sidebar open). Each of the
+preview's lists ends at least 12px above its footer (16px or more measured at the owner's
 sizes, with CI's wider text too; in the short form 17px or more in the states measured at the
 floor and the band edges, and at least 12px in every state the tests hold, the wider text included),
 in the pane and in the workspace window alike: the fixed workspace's form of "A layout held to a measure
 keeps a margin" (docs/STANDARDS.md).
+
+**Ten a page** (1 Dec 2026). The owner's request, verbatim: "All Champions should only display 10 per
+page, adjust sizing accordingly to previous rulesets we've created". In the workspace the champions are
+ten a page at every size, fewer only on the last (`CHAMPIONS_PER_PAGE` in all-champions.tsx; a browser
+test's cap can lower it), no longer the rows that fit the window (7, 9, 9 and 11 at the owner's four
+sizes, 5 at the floor, until then). The one-screen rules hold with the rows sized for it, not the
+type: at 1366 × 768 the approved two-line rows (51px) leave room for 7, at the floor for 5, so in the
+workspace every row is one line, its text sizes unchanged (no size outside the tokens):
+- **The tall form** (46 of the page's own rem and up, 48 in a narrow section): rows of 2rem and the
+  1px divider (33px at 16px; 36.4 at 1920 × 1080's 17.7px root): a 1.5rem portrait, 0.25rem above and
+  below. Ten fit at 46rem with 22px or more to spare (folded 1366 × 736, the least).
+- **The short form** (under 46rem, 48 in a narrow section): rows of 1.5rem and the divider (25px): a
+  1.25rem portrait, 0.125rem above and below. Ten fit the gate's least window, 41rem, with 38px or
+  more, and with a two-season header too.
+- **What a row shows on its line:** the portrait, the name, its positions (the mouse's 24px buttons) and
+  In pool (no rank in the workspace: the footer's range gives the page's place, and the narrow list
+  beside the pane needs the width for five positions and In pool on the name's line, while no name may
+  move as the pane opens, so the wide table drops it too); the wide table's
+  games with their quiet bar before the count (the count keeps 3ch, so every bar has one scale) and the
+  win rate with its record after it on its baseline ("58% 57W 41L", in a column 6–7.5rem wide in the
+  workspace, 6–6.5rem from a 76rem list, 4.75–6rem elsewhere, so a long record never meets the games;
+  from 76rem Double's and Mastery's columns 0.75rem wider than elsewhere, so the space before each
+  group's first heading stays clearly larger than Win rate's); beside the pane the games count
+  alone under the heading row's "Games" (its word read out, `sr-only`) and the win rate. The phone's
+  and the flow's rows are unchanged.
+- **The card is as tall as its rows** (fit, don't fill): the list's card no longer carries
+  `data-ws-fill="panes"` and is read for holes; its footer follows its rows (not pinned: no
+  `data-ws-pinned`); beside the pane it stands at the top of its column (`ws:self-start`). The last,
+  shorter page is held to a full page's height (`useHeldPage`, `data-ws-held` on the list), so the
+  footer and the pager never move as the pages turn.
+- **No scroll inside the card**, at any size: no ruleset allows one, and none is needed.
+- **Phones, tablets and the flow** keep their page as it was: the first twenty and Show all, the page
+  the one thing that scrolls. That is how the app's other paged lists treat those devices: the
+  one-screen rules keep phones, tablets, touch and larger text in the flow, and every list paged in
+  the workspace keeps its flow's own presentation there (Encounters' first 25 and Show more, Team
+  Matches' first 20 and Show more; Match History's ten a page is its server's paging, older than the
+  workspace).
+- `posture.test.ts` recomputes the room per band (ten rows fit the gate's least window in the short
+  form and 46rem in the tall form, in every band of widths, at the band's widest root, with the 12px
+  margin); `all-champions-workspace.spec.ts` holds ten a page at the eight sizes and the floor (the
+  list and beside the pane, one line each, every row one height, the footer right under the rows and
+  the card ending at it, one screen) and the last page's pager in place; the one-screen row (the
+  default demo's eight champions, one page) reads the list's card for holes.
 
 `e2e/all-champions-workspace.spec.ts` (its own demo server with `UNIIVERSE_DEMO_WIDE_CHAMPION=1`:
 Demo Top's Ambessa with 40 lane opponents and 30 champions) holds it at 1366 × 768, 1440 × 900,
@@ -2332,7 +2372,7 @@ the responsive pass report.
 (phone landscape), 568×320 (a 320pt iPhone held sideways, the compact bar's narrowest) and 1366×600
 (short laptop) and fails on any horizontal overflow or a missing heading; admin pages at six sizes
 (568×320 among them). The same file runs axe (WCAG 2.1 A/AA) on every page and fails
-on critical or serious violations, and again at 1920 on Team's four sections, Champion Intel and
+on critical or serious violations, and again at 1920 on Team's four sections, Champions and
 Resources, where the section tabs' row takes the pages' width, and at 1440 × 600 with a page's compact controls
 showing in the pinned row (Team Matches, a profile's Overview, Match History, Encounters).
 Panel layouts that live in variable-width columns use container queries (`@container`, `@xl:`) rather than viewport breakpoints.
@@ -2489,7 +2529,7 @@ Three levels, each saying what it proves:
   8. On an iPad, add to Home Screen and open it: Players shows the whole roster on one screen, two
      up, and a row opens its profile with one tap; Matches scrolls under the pinned Team
      tabs, a tab from there switches the section; a teammate's profile shows "‹ Players" in the top
-     bar (the installed app has no browser Back) and it leads back; My Profile, Team, Champion Intel
+     bar (the installed app has no browser Back) and it leads back; My Profile, Team, Champions
      and Resources are each one tap in the top bar; the avatar's menu holds Settings, the mode switch, Sign out,
      the patch and Riot's notice (Install App too, outside the installed app).
   9. In the installed app and in Safari, tap your avatar on Team, on Resources scrolled to its end,

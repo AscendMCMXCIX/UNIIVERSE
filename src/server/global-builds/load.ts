@@ -6,14 +6,17 @@ import { loadRiotAssets } from "@/server/riot/static/assets";
 import { iconResolver } from "@/server/riot/static/build-icons";
 import { log } from "@/server/observability/log";
 import { cachedFor } from "@/server/observability/cache";
-import { previousPatch, publicPatchName } from "@/domain/patch";
-import { GLOBAL_BUILDS_FORMAT, globalBuildsViews, unavailableGlobalBuilds, type GlobalBuildsView, type GlobalBuildsViews, type GlobalCategory, type GlobalPatchWindow } from "@/domain/global-builds";
+import { patchFromVersion, publicPatchName, recentPatches } from "@/domain/patch";
+import type { IconResolver } from "@/domain/build-icons";
+import { GLOBAL_BUILDS_FORMAT, globalBuildsViews, unavailableGlobalBuilds, WINDOW_PATCHES, type GlobalBuildsView, type GlobalBuildsViews, type GlobalCategory, type GlobalPatchWindow } from "@/domain/global-builds";
 import { readChampionGlobalBuilds, type ChampionGlobalBuilds } from "./store";
 
 /*
   Champion Intel's global builds for one champion (docs/GLOBAL_BUILDS.md, "What the page shows"),
-  built on the server: the patch window, the stored counts (one read per champion, store.ts), and
-  each category's view with every id made an icon with its name (domain/global-builds).
+  built on the server: the patch window (the current patch and the two before it, never across a
+  season: domain/patch recentPatches), the stored counts pooled over it (one read per champion,
+  store.ts), and each category's view with every id made an icon with its name
+  (domain/global-builds).
 
   - No permission gate here: the counts hold nothing about any member or any player (anonymous
     weighted counts of a public sample); the page decides who sees the page.
@@ -51,14 +54,23 @@ async function sharedCacheFor(db: Db): Promise<boolean> {
 
 /** The read's cache key: the champion, the window's patches and the contract's revision. */
 export function globalBuildsCacheKey(champion: number, window: GlobalPatchWindow): string[] {
-  return ["global-builds", String(GLOBAL_BUILDS_FORMAT), String(champion), [window.current, window.previous ?? "-"].join("+")];
+  return ["global-builds", String(GLOBAL_BUILDS_FORMAT), String(champion), window.patches.join("+")];
 }
 
 async function readCached(db: Db, champion: number, window: GlobalPatchWindow): Promise<ChampionGlobalBuilds> {
-  const patches = window.previous ? [window.current, window.previous] : [window.current];
-  // The counts, then the kinds of only the rows the views show (store.ts).
-  const read = () => readChampionGlobalBuilds(db, { champion, patches, window });
+  // The counts pooled over the window, then the pooled kinds of only the keys the views show (store.ts).
+  const read = () => readChampionGlobalBuilds(db, { champion, patches: window.patches, window });
   return (await sharedCacheFor(db)) ? unstable_cache(read, globalBuildsCacheKey(champion, window), { revalidate: CACHE_SECONDS, tags: [GLOBAL_BUILDS_CACHE_TAG] })() : read();
+}
+
+/**
+ * The icons for the window's views: an item or rune the static data cannot name is left out of the
+ * choices (domain/global-builds, removed since an older patch of the window) only when that data is
+ * the current patch's own; an older copy (a new patch's files not stored yet) would hide the new
+ * patch's new items, so then everything counts as named (and draws as a stand-in, as before).
+ */
+export function windowIcons(icons: IconResolver, assetsVersion: string | null, currentPatch: string): IconResolver {
+  return assetsVersion && patchFromVersion(assetsVersion) === currentPatch ? icons : { ...icons, known: undefined };
 }
 
 /**
@@ -73,9 +85,9 @@ export async function loadGlobalBuilds(db: Db, champion: GlobalBuildsChampion): 
     currentPatch = current.patch;
     // The known patches (cached with the current patch's cache name, so a new patch drops it too) and the names and icons every match view already reads.
     const [known, assets] = await Promise.all([cachedFor("patch:known", 10 * 60_000, () => listPatchesDesc(db), db), loadRiotAssets(db)]);
-    const window: GlobalPatchWindow = { current: current.patch, previous: previousPatch(current.patch, known) };
+    const window: GlobalPatchWindow = { current: current.patch, patches: recentPatches(current.patch, known, WINDOW_PATCHES) };
     const stored = await readCached(db, champion.key, window);
-    return globalBuildsViews({ championName: champion.name, window, ...stored, icons: iconResolver(assets) });
+    return globalBuildsViews({ championName: champion.name, window, ...stored, icons: windowIcons(iconResolver(assets), assets?.version ?? null, current.patch) });
   } catch (err) {
     log("error", "global-builds.failed", { error: err });
     return unavailableGlobalBuilds(champion.name, currentPatch ? publicPatchName(currentPatch) : null);

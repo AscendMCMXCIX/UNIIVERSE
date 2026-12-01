@@ -1,22 +1,29 @@
 import { sql } from "drizzle-orm";
 import { check, index, jsonb, pgTable, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
-import type { NoteLevels, NoteSource } from "@/domain/matchup/notes";
 import { users } from "./auth";
 
+/** A note point's levels, as the retired notes stored them ("Levels 1–3", "Level 6", or none). */
+type NoteLevels = "1-3" | "6" | null;
+/** A note's source, as the retired notes stored it: its kind, title, https address ("" for none) and the patch it was read on. */
+interface NoteSource {
+  kind: string;
+  title: string;
+  url: string;
+  patch: string;
+}
+
 /**
- * MATCHUP INTEL's reviewed notes (docs/MATCHUP_INTEL.md, "Reviewed notes"; migration 0071): short
- * observations about two champions' kits in one lane that a team administrator writes and reviews
- * in Admin → Platform Settings → Matchup notes, shown in Champion Intel's Compare with that lane.
+ * The retired MATCHUP INTEL's reviewed notes (migration 0071; docs/MATCHUP_INTEL.md): short
+ * observations about two champions' kits in one lane that team administrators wrote and reviewed
+ * from 27 Nov 2026, shown in Champion Intel's Compare with that lane. Retired on 1 Dec 2026 (the
+ * owner's request: Champion Intel is a quick lookup of abilities and builds and runes): nothing
+ * reads or writes the table since, and it is kept as stored with its rows (no destructive
+ * migration). Removing this definition would make the next `pnpm db:generate` drop the table, so it
+ * stays, its columns exactly as migration 0071 made them.
  *
- * - `scope` "opponent": role + opponent, shown for every pair whose lane opponent it is; "pair":
- *   role + champion played + opponent, for that pairing in that direction.
- * - Each published note records its review: who (the administrator's account; members see "an
- *   administrator"), when, the patch and Data Dragon version, and each scope champion's kit hash
- *   (server/matchup/kit-hash.ts), so its freshness is computed from Riot's data at every read
- *   (domain/matchup/notes noteFreshness): nothing is rewritten when a patch arrives.
- * - The text never names a player (save validation); the three account links are set to NULL by an
+ * - The three account links (reviewed_by, created_by, updated_by) are still set to NULL by an
  *   erasure (server/privacy/erasure.ts) and by the account's deletion.
- * - History is in Audit Logs (audit_events, action matchup-note.*), never in a table of its own.
+ * - History is in Audit Logs (audit_events, action matchup-note.*), whose earlier entries still read.
  * Static and editorial content only: nothing about any player's games.
  */
 export const matchupNotes = pgTable(
@@ -56,7 +63,7 @@ export const matchupNotes = pgTable(
     check("matchup_notes_review_check", sql`${t.status} <> 'published' OR (${t.reviewedAt} IS NOT NULL AND ${t.reviewedPatch} IS NOT NULL AND ${t.kitHashes} IS NOT NULL)`),
     // One live note (a draft or a published one) per scope: retiring one frees its place.
     uniqueIndex("matchup_notes_live_idx").on(t.scope, t.role, t.opponentId, sql`coalesce(${t.championId}, '')`).where(sql`${t.status} <> 'retired'`),
-    // The band's read: a role's published notes about one opponent.
+    // The retired band's read: a role's published notes about one opponent (kept with the table).
     index("matchup_notes_read_idx").on(t.role, t.opponentId).where(sql`${t.status} = 'published'`),
   ],
 );

@@ -31,7 +31,7 @@ const REGISTERED: Record<string, string> = {
  * compliance page's "Endpoints used" and to the registration's description.
  */
 const PENDING: Record<string, string> = {
-  "/lol/league-exp/v4/entries/RANKED_SOLO_5x5/{}/{}": "league-exp-v4: a page of a Ranked Solo/Duo ladder from Diamond IV to Challenger, the sampling frame of Champion Intel's global builds (docs/GLOBAL_BUILDS.md; refused while GLOBAL_BUILDS_REGISTERED is false)",
+  "/lol/league-exp/v4/entries/RANKED_SOLO_5x5/{}/{}": "league-exp-v4: a page of a Ranked Solo/Duo ladder, every tier from Iron IV to Challenger, the sampling frame of Champion Intel's global builds (docs/GLOBAL_BUILDS.md; refused while GLOBAL_BUILDS_REGISTERED is false)",
 };
 
 const ROOT = path.resolve(__dirname, "../../../..");

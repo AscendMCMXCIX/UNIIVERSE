@@ -61,7 +61,7 @@ describe("job registry", () => {
     expect(listJobs().filter((j) => j.defaultIntervalMinutes !== null && j.kind !== "refresh").map((j) => j.key)).toEqual([]);
   });
 
-  it("registers the multikill fairness check as a read-only check, run by hand only", () => {
+  it("registers the multikill role averages check as a read-only check, run by hand only", () => {
     const job = listJobs().find((j) => j.key === "multikill-audit");
     expect(job).toMatchObject({ kind: "check", defaultIntervalMinutes: null, allowConcurrent: true });
     expect(job?.description).toMatch(/Changes nothing/);

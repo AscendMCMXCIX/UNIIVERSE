@@ -1,7 +1,8 @@
 /*
   Shared interval statistics (moved here from domain/champion-builds on 30 Nov 2026, so Champion
-  Intel's global builds, the team's builds and Matchup Intel's lane evidence read one copy; the
-  builds module re-exports them). Pure.
+  Intel's global builds, the team's builds and Matchup Intel's lane evidence read one copy). Pure.
+  Since 1 Dec 2026 only the global builds read them (wilsonInterval); differenceInterval's reader,
+  Matchup Intel's lane figures, was removed with its band.
 */
 
 /** The two-sided 95% normal quantile. */

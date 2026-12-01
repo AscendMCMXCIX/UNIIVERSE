@@ -95,7 +95,7 @@ describe("navigation parity: one set of destinations on every screen", () => {
     ["Player Mode, an account outside the team", ["/overview", "/lookup", "/resources", "/settings"], false, "/resources"],
     ["Player Mode, without Leaderboards (Restricted Player)", PLAYER.filter((h) => h !== "/leaderboards"), false, "/players"],
     ["Admin Mode, every permission", ADMIN, true, "/admin"],
-    ["Admin Mode, branding only", ["/admin", "/admin/branding", "/admin/previews", "/admin/resources", "/admin/matchup-notes", "/admin/audit"], true, "/admin/audit"],
+    ["Admin Mode, branding only", ["/admin", "/admin/branding", "/admin/previews", "/admin/resources", "/admin/audit"], true, "/admin/audit"],
   ] as const)("%s: the sidebar, a tablet's bar, a phone's bar and its sideways bar hold the same entries, names, icons and order", (_, allowed, admin, path) => {
     const bars = render(path, [...allowed], admin);
     expect(bars.sidebar, "the sidebar").toEqual(expected(allowed, admin, { shorts: false }));
@@ -107,11 +107,11 @@ describe("navigation parity: one set of destinations on every screen", () => {
     for (const bar of Object.values(bars)) expect(bar.map((l) => l.name)).not.toContain("Settings");
   });
 
-  it("Player Mode is My Profile, Team, Champion Intel and Resources; Admin Mode Dashboard, Users & Permissions, Platform Settings and System", () => {
+  it("Player Mode is My Profile, Team, Champions and Resources; Admin Mode Dashboard, Users & Permissions, Platform Settings and System", () => {
     expect(render("/team", PLAYER, false).phone.map((l) => [l.name, l.short, l.icon])).toEqual([
       ["My Profile", "Profile", "circle-user-round"],
       ["Team", null, "users"],
-      ["Champion Intel", "Intel", "scan-search"],
+      ["Champions", null, "scan-search"],
       ["Resources", null, "book-bookmark"],
     ]);
     expect(render("/admin", ADMIN, true).phone.map((l) => [l.name, l.short, l.icon])).toEqual([

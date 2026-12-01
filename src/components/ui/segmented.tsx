@@ -83,7 +83,7 @@ export function chipClass(active: boolean, className?: string): string {
   );
 }
 
-/** Below which breakpoint inactive role segments show their icon only ("always": at every width, the chosen one keeping its name: Champion Intel's lane control, in a title row it shares). */
+/** Below which breakpoint inactive role segments show their icon only ("always": at every width, the chosen one keeping its name; made for Champion Intel's lane control, removed on 1 Dec 2026, and unused since). */
 export type CompactBelow = "md" | "xl" | "always";
 const COMPACT: Record<CompactBelow, string> = { md: "max-md:sr-only", xl: "max-xl:sr-only", always: "sr-only" };
 // The chosen role's name, with "xl": hidden too in the inline bar of a touch tablet (md to xl), where
@@ -115,7 +115,7 @@ export function RoleSegmentContent({ role, active, compactLabel = true, compactB
 /**
  * A role selector made of buttons (client state). Links in the URL use the class helpers above with
  * <Link> instead. `roles` is the order shown; `allowAll` adds the choice of none first, "All roles"
- * unless `noneLabel` names it otherwise (Champion Intel's lane control: "No lane"). `compactBelow`:
+ * unless `noneLabel` names it otherwise (as Champion Intel's lane control, removed on 1 Dec 2026, did: "No lane"). `compactBelow`:
  * see RoleSegmentContent; with "xl", a role's segment keeps its name for screen readers and in its
  * title, and is a finger's width on touch screens (from md, where the bar is inline). `disabled`
  * (aria-disabled, so a keyboard keeps its focus) while a change of the page is on its way.

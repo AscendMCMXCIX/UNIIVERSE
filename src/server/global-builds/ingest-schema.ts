@@ -4,7 +4,7 @@ import { ALL_ROLE, AUGMENT_NAME, AUGMENT_RARITIES, COLLECTED_CATEGORIES, FRAME_T
 /*
   What the global builds' ingestion route accepts (docs/GLOBAL_BUILDS.md, "The data path"): strict
   schemas, so a request can only ever carry counts of the kinds' formats, servers, the frame's tiers
-  (Diamond to Challenger, FRAME_TIERS: a tier below the floor is refused) and augment names. Every
+  (Iron to Challenger, FRAME_TIERS: anything that is not a ladder tier is refused) and augment names. Every
   object is strict (a field it does not have, a player's or a match's identifier among them, is
   refused, not ignored); every number is finite and non-negative, every count a whole
   number, every list bounded; the rows' and totals' deep rules are the contract's (domain/global-builds
@@ -13,7 +13,7 @@ import { ALL_ROLE, AUGMENT_NAME, AUGMENT_RARITIES, COLLECTED_CATEGORIES, FRAME_T
 
 /** A window's counts are untrimmed deltas: each kind may hold this many values (the route trims to MAX_VALUES_PER_KIND when it merges). */
 export const MAX_DELTA_VALUES = MAX_VALUES_PER_KIND * 5;
-/** Rows in one window's request (one platform's day: every champion in every role of both categories, with room). */
+/** Rows in one window's request (one platform's day: every champion in every role of every category, about 1,200 a patch, with room for a window across a patch day). */
 export const MAX_WINDOW_ROWS = 4_000;
 /** The request body's largest size, under Vercel's 4.5 MB limit. */
 export const MAX_BODY_BYTES = 4_000_000;
@@ -73,11 +73,12 @@ export const windowSchema = z
     start: instant,
     end: instant,
     rows: z.array(rowSchema).max(MAX_WINDOW_ROWS),
-    totals: z.array(totalsDeltaSchema).max(8),
+    // Each category's games on each patch the window holds (three categories, at most the three kept patches and a newer one).
+    totals: z.array(totalsDeltaSchema).max(12),
   })
   .strict();
 
-/** A patch's ladder sizes, stratum by stratum of the frame (players and pages, counted once a patch): at most every platform's LADDER_STRATA. */
+/** A patch's ladder sizes, stratum by stratum of the frame (players and pages, counted once a patch): at most every platform's LADDER_STRATA (15 × 31), each a ladder tier with one of its own divisions (Master II refused). */
 export const populationSchema = z
   .object({
     kind: z.literal("population"),

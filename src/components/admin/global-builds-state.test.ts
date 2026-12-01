@@ -3,7 +3,7 @@ import { globalBuildsLines } from "./global-builds-state";
 
 /* Admin's card for the global builds' collection: every reason it is off in words, the last ingest, the games per category and patch, and the storage against the cap; counts only. */
 
-const totals = (patch: string, category: "rift" | "arena", n: number) => ({ patch, category, n, w: n * 3, platforms: ["euw1"], tiers: ["GOLD"], firstWindow: null, lastWindow: null });
+const totals = (patch: string, category: "rift" | "arena" | "aram", n: number) => ({ patch, category, n, w: n * 3, platforms: ["euw1"], tiers: ["GOLD"], firstWindow: null, lastWindow: null });
 
 describe("the global builds' card", () => {
   it("says every reason collection is off, and what is stored", () => {
@@ -24,13 +24,14 @@ describe("the global builds' card", () => {
         bytes: 12.4 * 1024 * 1024,
         maxBytes: 60 * 1024 * 1024,
         diskBytes: 19.2 * 1024 * 1024,
-        samples: [totals("16.23", "arena", 1_204), totals("16.23", "rift", 18_311), totals("16.22", "rift", 51_002)],
+        samples: [totals("16.23", "aram", 4_310), totals("16.23", "arena", 1_204), totals("16.23", "rift", 18_311), totals("16.22", "rift", 51_002)],
         cursors: { platforms: 15, latest: "2026-12-02T14:43:00.000Z", lastIngestAt: "2026-12-02T16:20:00.000Z" },
       },
       Date.parse("2026-12-03T09:00:00.000Z"),
     );
     expect(lines[0]).toMatch(/^Last ingest: .+, 15 platforms$/);
-    expect(lines.slice(1)).toEqual(["Patch 26.23: Arena 1,204 games, Summoner's Rift 18,311 games", "Patch 26.22: Summoner's Rift 51,002 games", "Stored: 2,811 rows (12.4 MB of 60.0 MB, 19.2 MB on disk)"]);
+    // ARAM (1 Dec 2026) named as the page names it, never "ARAM: Mayhem".
+    expect(lines.slice(1)).toEqual(["Patch 26.23: ARAM 4,310 games, Arena 1,204 games, Summoner's Rift 18,311 games", "Patch 26.22: Summoner's Rift 51,002 games", "Stored: 2,811 rows (12.4 MB of 60.0 MB, 19.2 MB on disk)"]);
   });
 
   // Added 30 Nov 2026 (review ops-2): with the collection on, a run that failed or never ran left the card saying On with an old ingest.

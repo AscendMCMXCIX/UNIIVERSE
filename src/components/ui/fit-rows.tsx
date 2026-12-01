@@ -483,6 +483,13 @@ export function useRowBudget(
     /** A browser test's cap on the measured count (server/demo/test-hooks.ts). */
     cap?: number | null;
     /**
+     * For the read only (the same task, never painted): undoes what spreads spare room among the rows and returns what puts it
+     * back, so they are counted at their own height, as a page draws them. A board whose rows share the room a taller neighbour
+     * leaves it (Leaderboards' rankings, board-fill.ts) would otherwise be counted at a height that follows the neighbour's,
+     * which can settle after this list was measured.
+     */
+    unspread?: () => (() => void) | void;
+    /**
      * "uniform" (the default, All Champions' lists): rows of one height, counted at the tallest drawn row.
      * "cumulative": rows of several heights, the drawn rows counted by their own heights in order, then more
      * at the tallest drawn row's pitch where they all fit (cumulativeRows). The count is the page size of
@@ -517,19 +524,26 @@ export function useRowBudget(
     // until it is drawn (its footer then resizes). Measured, it came out as every row fitting from the window's top.
     if (!list.getClientRects().length) return;
     const root = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
-    // Read with nothing held (the list held to its tallest page, the window that only grows): the rows' own room.
-    let next = readNatural([list, card.closest("dialog[open]")], () => {
-      const drawn = [...list.querySelectorAll<HTMLElement>(rowSelector)].filter((r) => r.getBoundingClientRect().height > 0);
-      const limit = listLimit(list, { foot, card, below: opts.current.below, belowSlack: opts.current.belowSlack, rows: drawn });
-      const first = drawn[0] ?? list;
-      const top = first.getBoundingClientRect().top + window.scrollY;
-      // The tallest drawn row (they are one height), a divided list's last row counted with its border.
-      const rowPx = drawn.length ? Math.max(...drawn.map((r) => r.getBoundingClientRect().height + (r.nextElementSibling ? 0 : lastLess))) : probeRem * root;
-      // The cumulative mode reads the drawn rows of the first column (a two-column grid's second column starts again from
-      // the top: counted on, it would double the column); with none drawn yet, both count at the probe's height.
-      const column = mode === "cumulative" ? drawn.slice(0, firstColumnRun(drawn.map((r) => r.getBoundingClientRect()))) : drawn;
-      return mode === "cumulative" && column.length ? cumulativeRows({ room: limit - top, rows: drawnRows(column, top), gap: rowGap(list, column), lastLess, min: 1, max: opts.current.cap ?? Infinity }) : rowBudget({ room: limit - top, rowPx, lastLess, min: 1, max: opts.current.cap ?? Infinity });
-    });
+    // Read with nothing held (the list held to its tallest page, the window that only grows) and nothing spread (`unspread`):
+    // the rows' own room, at their own height.
+    const spread = opts.current.unspread?.();
+    let next: number;
+    try {
+      next = readNatural([list, card.closest("dialog[open]")], () => {
+        const drawn = [...list.querySelectorAll<HTMLElement>(rowSelector)].filter((r) => r.getBoundingClientRect().height > 0);
+        const limit = listLimit(list, { foot, card, below: opts.current.below, belowSlack: opts.current.belowSlack, rows: drawn });
+        const first = drawn[0] ?? list;
+        const top = first.getBoundingClientRect().top + window.scrollY;
+        // The tallest drawn row (they are one height), a divided list's last row counted with its border.
+        const rowPx = drawn.length ? Math.max(...drawn.map((r) => r.getBoundingClientRect().height + (r.nextElementSibling ? 0 : lastLess))) : probeRem * root;
+        // The cumulative mode reads the drawn rows of the first column (a two-column grid's second column starts again from
+        // the top: counted on, it would double the column); with none drawn yet, both count at the probe's height.
+        const column = mode === "cumulative" ? drawn.slice(0, firstColumnRun(drawn.map((r) => r.getBoundingClientRect()))) : drawn;
+        return mode === "cumulative" && column.length ? cumulativeRows({ room: limit - top, rows: drawnRows(column, top), gap: rowGap(list, column), lastLess, min: 1, max: opts.current.cap ?? Infinity }) : rowBudget({ room: limit - top, rowPx, lastLess, min: 1, max: opts.current.cap ?? Infinity });
+      });
+    } finally {
+      spread?.();
+    }
     const was = current.current;
     if (next === was) return;
     const t = taken.current;

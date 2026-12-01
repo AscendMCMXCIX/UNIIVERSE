@@ -1,8 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { FRESH_PATCHES, SHOWN_PATCHES } from "@/domain/matchup/notes";
-import { FRAME_FLOOR, LADDER_STRATA, OPTIONS_PER_PART, RIFT_QUEUES, WIN_RATE_GAMES } from "@/domain/global-builds";
+import { ARAM_GAME_MODE, ARAM_MAP_ID, ARAM_QUEUE, categoryOf, COLLECTED_CATEGORIES, FRAME_FLOOR, LADDER_STRATA, OPTIONS_PER_PART, RIFT_QUEUES, WINDOW_PATCHES, WIN_RATE_GAMES } from "@/domain/global-builds";
 import { LADDER_SHARE, LADDER_SHARE_OC1, REGION_SHARE } from "@/server/global-builds/collector/run";
 
 /*
@@ -11,16 +10,20 @@ import { LADDER_SHARE, LADDER_SHARE_OC1, REGION_SHARE } from "@/server/global-bu
   (docs/RIOT_COMPLIANCE.md, items 4 and 9). The owner pastes the description from
   RIOT_COMPLIANCE.md. The registered one ("Description for the registration") still names Matchup
   Intel, retired on 23 Nov 2026; the proposed one (the owner's D1 of 26 Nov 2026, rewritten for the
-  owner's request of 30 Nov 2026) names Champion Intel (Champion Lookup until 24 Nov 2026) in its
-  place, with its ranges, Compare's early-lane band and its builds and runes from the global builds'
-  collector (switched off until it is reviewed, docs/GLOBAL_BUILDS.md); the team's own build totals
-  and the Master+ collection are no longer in it. The proposed text is the one of 30 Nov 2026,
-  rewritten that day for the high-elo frame (the owner's request: "Global Champion Intel should
-  represent high-elo games across all supported regions": players ranked Diamond and above, the
-  ladders from Diamond IV to Challenger), quoted word for word: docs/GLOBAL_BUILDS.md ("For the
-  owner") repeats its builds sentences, docs/CHAMPION_INTEL.md ("For the owner") the whole Champion
-  Intel part and docs/MATCHUP_INTEL.md the band's, so the copies never drift apart and all keep
-  saying what Riot needs to know.
+  owner's requests of 30 Nov and 1 Dec 2026) names Champions (Champion Lookup until 24 Nov 2026, then
+  Champion Intel until the owner's request of 1 Dec 2026: "Rename "Champion Intel" to "Champions"") in
+  its place, with its ranges and its builds and runes from the global builds' collector (switched off
+  until it is reviewed, docs/GLOBAL_BUILDS.md); the team's own build totals, the Master+ collection
+  and Compare's early-lane band with its lane figures and the administrators' notes (removed from the
+  app at the owner's request of 1 Dec 2026, docs/MATCHUP_INTEL.md) are not in it. The proposed text is
+  the one of 1 Dec 2026 (the owner's request: "average out across the last 3 patches with all Riot
+  players and ranks": players of every rank, the ladders of every tier from Iron IV to Challenger, the
+  current and two previous patches counted together) with ARAM added the same day (the owner's
+  request: "Be sure to include ARAAM in the builds and runes not just mayhem": games of the standard
+  ARAM queue kept apart, with win rates) and the page's new name, quoted word for word:
+  docs/GLOBAL_BUILDS.md ("For the owner") repeats its builds sentences and docs/CHAMPION_INTEL.md ("For
+  the owner") the whole Champions part, so the copies never drift apart and all keep saying what Riot
+  needs to know.
 */
 
 const ROOT = path.resolve(__dirname, "../../..");
@@ -39,9 +42,9 @@ function quoteAfter(doc: string, marker: string): string {
 
 const registration = quoteAfter(read("docs/RIOT_COMPLIANCE.md"), "**Description for the registration**");
 const proposed = quoteAfter(read("docs/RIOT_COMPLIANCE.md"), "**Proposed description for the registration**");
-const championIntel = quoteAfter(read("docs/CHAMPION_INTEL.md"), "## For the owner");
-/** The proposed description's Champion Intel part: from its name to the end of its own sentence about timers. */
-const proposedChampionIntel = /Champion Intel, for signed-in accounts[\s\S]*?no timers or tracking\./.exec(proposed)?.[0] ?? "";
+const championsDoc = quoteAfter(read("docs/CHAMPION_INTEL.md"), "## For the owner");
+/** The proposed description's Champions part: from its name to the end of its own sentence about timers. */
+const proposedChampions = /Champions \(the champion lookup\), for signed-in accounts[\s\S]*?no timers or tracking\./.exec(proposed)?.[0] ?? "";
 /** Its global builds' sentences: from "It also shows the builds and runes" to the sentence about CommunityDragon. */
 const globalBuilds = /It also shows the builds and runes[\s\S]*?Arena augment names come from CommunityDragon\./.exec(proposed)?.[0] ?? "";
 const globalBuildsDoc = quoteAfter(read("docs/GLOBAL_BUILDS.md"), "## For the owner");
@@ -55,13 +58,16 @@ describe("the registration's description", () => {
     expect(registration).toContain("No live-game or champion-select features, no client integration");
   });
 
-  it("the proposed one names Champion Intel in Matchup Intel's place, and the rest is the registered one's", () => {
+  it("the proposed one names Champions in Matchup Intel's place, and the rest is the registered one's", () => {
     expect(proposed).toMatch(/^Private team tool/);
-    expect(proposedChampionIntel).toMatch(/^Champion Intel, /);
+    expect(proposedChampions).toMatch(/^Champions \(the champion lookup\), /);
+    // The page's name since 1 Dec 2026 (the owner's request: "Rename "Champion Intel" to "Champions"").
+    expect(proposed).not.toContain("Champion Intel");
+    expect(proposedChampions).toMatch(/The Champions page makes no Riot API request and has no timers or tracking\.$/);
     expect(proposed).not.toContain("Matchup Intel");
     expect(proposed).not.toContain("Champion Lookup");
     // The rest of the product's description is the registered one's.
-    expect(proposed.replace(proposedChampionIntel, "")).toBe(registration.replace(matchupIntel, ""));
+    expect(proposed.replace(proposedChampions, "")).toBe(registration.replace(matchupIntel, ""));
   });
 
   it("GLOBAL_BUILDS.md repeats the collector's sentences word for word", () => {
@@ -69,55 +75,82 @@ describe("the registration's description", () => {
     expect(globalBuildsDoc).toBe(globalBuilds);
   });
 
-  it("CHAMPION_INTEL.md repeats the Champion Intel part word for word", () => {
-    expect(championIntel).toBe(proposedChampionIntel);
+  it("CHAMPION_INTEL.md repeats the Champions part word for word", () => {
+    expect(championsDoc).toBe(proposedChampions);
   });
 
-  it("says what Riot needs to know about Champion Intel", () => {
+  it("says what Riot needs to know about Champions", () => {
     for (const words of ["static reference", "one or two champions chosen by hand", "base cooldowns per rank from Data Dragon", "description", "cost", "base statistics from Data Dragon", "with Riot's sentence for each", "ability haste", "no Riot API request", "no timers or tracking"]) {
-      expect(proposedChampionIntel, words).toContain(words);
+      expect(proposedChampions, words).toContain(words);
     }
-    // Its builds and runes (the owner's request of 30 Nov 2026; the text the owner was given that
-    // day): where they come from, the endpoints, where the job runs, its share of the limits, what
-    // is kept and shown; and nothing of the team's own build totals or the Master+ collection they
-    // replace.
+    // Its builds and runes (the owner's requests of 30 Nov and 1 Dec 2026; the text of 1 Dec): where
+    // they come from, the endpoints, where the job runs, its share of the limits, what is kept and
+    // shown; and nothing of the team's own build totals or the Master+ collection they replace.
     for (const words of [
       "anonymous sample of public matches",
       "once a day a scheduled job on GitHub Actions",
-      // The high-elo frame (changed 30 Nov 2026: "of every tier and division"), as the code has it: FRAME_FLOOR and LADDER_STRATA below.
-      "builds and runes commonly chosen on each champion in high-elo play",
-      "players ranked Diamond and above",
-      "Ranked Solo/Duo ladders from Diamond IV to Challenger on each server (LEAGUE-EXP-V4)",
+      // Every rank (changed 1 Dec 2026; from 30 Nov the high-elo frame, Diamond IV to Challenger), as the code has it: FRAME_FLOOR and LADDER_STRATA below.
+      "the builds and runes players commonly choose on each champion",
+      "players of every rank",
+      "Ranked Solo/Duo ladders of every tier and division, from Iron IV to Challenger, on each server (LEAGUE-EXP-V4)",
       "the match ids of a few randomly chosen players on those pages for one day (MATCH-V5)",
       "some of those matches and timelines",
       "at most 60% of the key's rate limits",
       "on americas and europe, 50% on asia and 25% on sea",
       "at most half of each server's ladder limit (a quarter on oc1)",
       "members' own accounts are left out",
-      "Summoner's Rift games of the standard queues (Ranked Solo/Duo, Ranked Flex, Draft, Blind, Quickplay and Clash) and Arena games, each kept apart",
+      // ARAM (1 Dec 2026): the standard queue (450), kept apart as the code keeps it (COLLECTED_CATEGORIES, categoryOf below).
+      "Summoner's Rift games of the standard queues (Ranked Solo/Duo, Ranked Flex, Draft, Blind, Quickplay and Clash), games of the standard ARAM queue and Arena games, each kept apart",
       "weighted by ladder size",
       "No player identifier, name, Riot ID or match id is stored or sent to the app",
       "nothing is shown about any player",
-      "counts older than the previous patch are deleted",
+      // The window of three patches (1 Dec 2026), as the code keeps and shows it: WINDOW_PATCHES below.
+      "counts older than the two patches before the current one are deleted",
+      "of the current and two previous patches counted together",
       "up to three per part, with pick rates and numbers of games",
       "labelled as a sample and not every game",
       "gives no advice",
-      "win rates only on Summoner's Rift, from 100 games",
+      "win rates only on Summoner's Rift and ARAM, from 100 games",
       "none for Arena augments or items",
       "ARAM: Mayhem is not collected",
       "Arena augment names come from CommunityDragon",
     ]) {
       expect(globalBuilds, words).toContain(words);
     }
-    for (const gone of ["the team's stored completed games, one queue", "not a global sample", "anonymous high-elo games", "Challenger, Grandmaster and Master", "only from 30 games", "of every tier and division"]) expect(proposed, gone).not.toContain(gone);
+    for (const gone of [
+      "the team's stored completed games, one queue",
+      "not a global sample",
+      "anonymous high-elo games",
+      "Challenger, Grandmaster and Master",
+      "only from 30 games",
+      // The high-elo frame and one patch (30 Nov 2026), and Compare's early-lane band (removed at the owner's request of 1 Dec 2026).
+      "players ranked Diamond and above",
+      "from Diamond IV to Challenger",
+      "in high-elo play",
+      "counts older than the previous patch",
+      "In Compare, for a lane chosen by hand",
+      "early-lane",
+      "reviewed notes",
+      // Nor its lane figures or the administrators' notes (removed with the band, 1 Dec 2026).
+      "totals of the lane at 10 minutes",
+      "notes",
+      "administrators",
+      // Before ARAM (1 Dec 2026).
+      "Quickplay and Clash) and Arena games",
+      "win rates only on Summoner's Rift, from",
+    ])
+      expect(proposed, gone).not.toContain(gone);
   });
 
   // Added 30 Nov 2026: the figures the builds' sentences give are the code's.
-  it("gives the collector's shares of the limits, the queues, the frame and the page's thresholds as the code has them", () => {
-    // The frame the text names, "from Diamond IV to Challenger" (added 30 Nov 2026, the high-elo frame): the code's floor and strata.
-    expect(FRAME_FLOOR).toBe("DIAMOND");
-    expect([LADDER_STRATA[0], LADDER_STRATA.at(-1)]).toEqual([{ tier: "DIAMOND", division: "IV" }, { tier: "CHALLENGER", division: "I" }]);
-    expect(globalBuilds).toContain("from Diamond IV to Challenger");
+  it("gives the collector's shares of the limits, the queues, the frame, the window and the page's thresholds as the code has them", () => {
+    // The frame the text names, "from Iron IV to Challenger" (1 Dec 2026; Diamond IV to Challenger from 30 Nov): the code's floor and strata.
+    expect(FRAME_FLOOR).toBe("IRON");
+    expect(LADDER_STRATA).toHaveLength(31);
+    expect([LADDER_STRATA[0], LADDER_STRATA.at(-1)]).toEqual([{ tier: "IRON", division: "IV" }, { tier: "CHALLENGER", division: "I" }]);
+    expect(globalBuilds).toContain("from Iron IV to Challenger");
+    // "the current and two previous patches": the window the page pools and the retention keeps.
+    expect(WINDOW_PATCHES).toBe(3);
     expect(REGION_SHARE).toEqual({ americas: 0.6, europe: 0.6, asia: 0.5, sea: 0.25 });
     expect([LADDER_SHARE, LADDER_SHARE_OC1]).toEqual([0.5, 0.25]);
     // Draft 400, Ranked Solo/Duo 420, Blind 430, Ranked Flex 440, Quickplay 490, Clash 700.
@@ -125,19 +158,21 @@ describe("the registration's description", () => {
     expect([OPTIONS_PER_PART, WIN_RATE_GAMES]).toEqual([3, 100]);
     expect(globalBuilds).toContain("up to three per part");
     expect(globalBuilds).toContain("from 100 games");
+    // "the standard ARAM queue", kept apart, and ARAM: Mayhem not collected: the code's categories.
+    expect([ARAM_QUEUE, ARAM_MAP_ID, ARAM_GAME_MODE]).toEqual([450, 12, "ARAM"]);
+    expect(COLLECTED_CATEGORIES).toEqual(["rift", "arena", "aram"]);
+    expect(categoryOf({ queueId: 450, mapId: 12, gameMode: "ARAM" })).toBe("aram");
+    expect(categoryOf({ queueId: 2400, mapId: 12, gameMode: "KIWI" })).toBe("mayhem");
+    expect(globalBuilds).toContain("ARAM: Mayhem is not collected, as its matches are private.");
   });
 
-  // 27 Nov 2026: the text said notes are reviewed "each patch"; the code shows one up to three patches after its review, labelled.
-  it("says how long a reviewed note shows, as the code decides it (domain/matchup/notes noteFreshness), in every copy", () => {
-    expect([FRESH_PATCHES, SHOWN_PATCHES]).toEqual([1, 3]);
-    const clause = "short notes the team's administrators write and review, labelled as reviewed notes with the patch each was reviewed on, marked as not re-checked from the second patch after that review and hidden from the fourth, or at once when Riot's data for either champion changes.";
-    expect(proposedChampionIntel).toContain(clause);
-    expect(championIntel).toContain(clause);
-    expect(proposed).not.toMatch(/review each patch/);
-    // docs/MATCHUP_INTEL.md quotes the band's sentences, wrapped.
-    const matchupDoc = read("docs/MATCHUP_INTEL.md");
-    const quoted = matchupDoc.slice(matchupDoc.indexOf("> In Compare, for a lane chosen by hand")).split("\n").filter((l, i, all) => all.slice(0, i + 1).every((x) => x.startsWith(">"))).map((l) => l.slice(2)).join(" ");
-    expect(quoted).toContain(clause);
-    expect(proposedChampionIntel).toContain(quoted);
+  // Added 1 Dec 2026: the length the docs give for the proposed text, so the owner knows it before the paste.
+  it("is as long as RIOT_COMPLIANCE.md says", () => {
+    expect(proposed.length).toBe(2_976);
+    expect(read("docs/RIOT_COMPLIANCE.md")).toContain("Length: 2,976 characters");
+    // Without ARAM (RIOT_COMPLIANCE.md's edit "ARAM's builds not shipped"), the length that edit gives.
+    const withoutAram = proposed.replace(", games of the standard ARAM queue and Arena games", " and Arena games").replace("win rates only on Summoner's Rift and ARAM,", "win rates only on Summoner's Rift,");
+    expect(withoutAram.length).toBe(2_933);
+    expect(read("docs/RIOT_COMPLIANCE.md")).toContain("`win rates only on Summoner's Rift,` (2,933 characters)");
   });
 });

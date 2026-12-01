@@ -6,8 +6,8 @@ import { syncStaticData } from "@/server/riot/static/sync";
 import { applyFullRosterFixture, seedDemoAccounts, seedDemoRoster } from "@/server/demo/seed";
 import { getOrCreateTeam } from "@/server/repositories/team";
 import { invalidateLeaderboardCache, loadLeaderboardData } from "@/server/leaderboards/service";
-import { buildLeaderboardsView, parseLeaderboardsQuery, recordsSeason } from "@/server/leaderboards/recent-view";
-import { loadMultikillBaseline } from "@/server/leaderboards/multikill-baseline";
+import { buildLeaderboardsView, parseLeaderboardsQuery } from "@/server/leaderboards/recent-view";
+import { loadCountingReading } from "@/server/accounts/multikill-counting";
 import { demoFullRoster } from "@/server/bootstrap";
 
 /*
@@ -45,8 +45,8 @@ async function boards(handle: DbHandle): Promise<[number, number, number]> {
   // As the page builds it (src/app/(app)/leaderboards/page.tsx).
   const data = await loadLeaderboardData(handle.db, team.id);
   const query = parseLeaderboardsQuery({});
-  const multikillBaseline = await loadMultikillBaseline(handle.db, team.id, data, recordsSeason(data, query));
-  const view = buildLeaderboardsView(data, query, null, { multikillBaseline });
+  const multikillCounting = await loadCountingReading(handle.db);
+  const view = buildLeaderboardsView(data, query, null, { multikillCounting });
   return [view.playerCount, view.form.rows.length, view.records.multikills.rows.length];
 }
 

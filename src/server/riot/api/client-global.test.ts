@@ -4,9 +4,9 @@ import { describe, expect, it, vi } from "vitest";
   The Riot client's requests for Champion Intel's global builds (docs/GLOBAL_BUILDS.md), as they
   would be sent once the owner's enabling pull request turns the code switch on (mocked on here; it
   is off in this build, and endpoints.test.ts holds the client to refusing then): the ladder page's
-  address, its tier, division and page checked against the ladder's own values and its tier against
-  the frame's (Diamond IV to Challenger, as the registration says); the match lists by type with no
-  queue filter, and the old default (Ranked Solo/Duo) unchanged for every other caller.
+  address, its tier, division and page checked against the ladder's own values (the frame is every
+  tier, Iron IV to Challenger, as the registration says); the match lists by type with no queue
+  filter, and the old default (Ranked Solo/Duo) unchanged for every other caller.
 */
 
 vi.mock("@/server/global-builds/switch", async (orig) => ({ ...(await orig<object>()), GLOBAL_BUILDS_REGISTERED: true }));
@@ -48,11 +48,14 @@ describe("the global builds' requests (switch on)", () => {
     expect(urls).toEqual([]);
   });
 
-  // Added 30 Nov 2026 (the high-elo frame): the registration says "from Diamond IV to Challenger", so the client refuses the ladder below the floor itself.
-  it("refuses a tier below the frame's floor (Diamond), before any request", async () => {
+  // Changed 1 Dec 2026 (every rank): from 30 Nov the client refused the tiers below Diamond.
+  it("reads every tier of the ladder, Iron IV to Challenger, and still refuses an apex tier's lower divisions", async () => {
     const { client, urls } = clientFor([]);
-    for (const tier of ["IRON", "BRONZE", "SILVER", "GOLD", "PLATINUM", "EMERALD"] as const) await expect(client.ladderEntries("euw1", tier, "I", 1), tier).rejects.toThrow("Not a ladder tier and division of the frame");
-    expect(urls).toEqual([]);
+    for (const tier of ["IRON", "BRONZE", "SILVER", "GOLD", "PLATINUM", "EMERALD", "DIAMOND"] as const) expect(await client.ladderEntries("euw1", tier, "IV", 1), tier).toEqual([]);
+    expect(urls).toHaveLength(7);
+    expect(urls[0]).toBe("https://euw1.api.riotgames.com/lol/league-exp/v4/entries/RANKED_SOLO_5x5/IRON/IV?page=1");
+    for (const tier of ["MASTER", "GRANDMASTER", "CHALLENGER"] as const) await expect(client.ladderEntries("euw1", tier, "II", 1), tier).rejects.toThrow("Not a ladder tier and division of the frame");
+    expect(urls).toHaveLength(7);
   });
 
   it("lists match ids by type with no queue filter, and keeps Ranked Solo/Duo as the default for every other caller", async () => {

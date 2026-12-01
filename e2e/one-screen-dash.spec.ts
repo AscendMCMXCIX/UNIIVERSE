@@ -205,10 +205,15 @@ async function rankingsFull(page: Page, at: string) {
 test("Leaderboards: each ranking's footer counts once; a resize gives the pages a fresh load gives, and paging comes back after a window where every row fits", async ({ page }) => {
   // The 28 Nov 2026 review: the footer's height came off twice (a row lost at the floor), a resize kept the floor's pages in a
   // taller window, and once every row fitted (the footer gone) the rankings drew every row in any window until the next navigation.
-  await openAt(page, "/leaderboards", [1366, 768], "expanded");
-  const tall = await rankings(page);
-  await openAt(page, "/leaderboards", FLOOR, "expanded");
-  const floor = await rankings(page);
+  // A fresh load's pages at each size (both rankings marked: a load can settle before the page has measured them).
+  const fresh = async (size: Size) => {
+    await openAt(page, "/leaderboards", size, "expanded");
+    await expect.poll(async () => Object.keys(await rankings(page)).sort(), { message: `${size.join("x")}: both rankings measured` }).toEqual(["form", "multikills"]);
+    return rankings(page);
+  };
+  const wide = await fresh([1920, 1080]);
+  const tall = await fresh([1366, 768]);
+  const floor = await fresh(FLOOR);
   await fits(page, "1366x657, a fresh load: Leaderboards", { workspace: true, pager: "form-pager" });
   await rankingsFull(page, "1366x657, a fresh load");
   await resizeTo(page, [1366, 768]);
@@ -218,15 +223,19 @@ test("Leaderboards: each ranking's footer counts once; a resize gives the pages 
   expect(await rankings(page), "1366x768 → 1366x657: a fresh load's pages").toEqual(floor);
   await resizeTo(page, [1920, 1080]);
   for (const r of Object.values(await rankings(page))) expect(r.pages, "1920x1080: every row on one page").toBe(1);
+  expect(await rankings(page), "1366x657 → 1920x1080: a fresh load's pages").toEqual(wide);
   await expect(page.locator("[data-testid=form-foot], [data-testid=multikills-foot]")).toHaveCount(0);
   await resizeTo(page, FLOOR);
   expect(await rankings(page), "1920x1080 → 1366x657: in pages again, a fresh load's").toEqual(floor);
   await fits(page, "1920x1080 → 1366x657: Leaderboards", { workspace: true, pager: "form-pager" });
   await rankingsFull(page, "1920x1080 → 1366x657");
-  // With reduced motion Chromium lays the page out at the old root size for a frame or more after a resize: the measure taken
-  // in between is measured again once the page settles, so 1920 × 1080 → 1366 × 768 still gives a fresh load's pages.
+  // With reduced motion the page is laid out at the old root size for a frame or more after a resize (globals.css' reduced-motion
+  // rule makes every change a 0.01ms transition): the measure taken in between is measured again once the page settles, and the
+  // rows are counted at their own height, never the spare room they share (1 Dec 2026: the multikills kept 6 where a fresh load
+  // gave 5), so 1920 × 1080 → 1366 × 768 still gives a fresh load's pages.
   await page.emulateMedia({ reducedMotion: "reduce" });
   await resizeTo(page, [1920, 1080]);
+  await expect.poll(() => rankings(page), { message: "reduced motion, 1366x657 → 1920x1080: a fresh load's pages" }).toEqual(wide);
   await resizeTo(page, [1366, 768]);
   await expect.poll(() => rankings(page), { message: "reduced motion, 1920x1080 → 1366x768: a fresh load's pages" }).toEqual(tall);
 });

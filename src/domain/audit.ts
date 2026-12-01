@@ -51,6 +51,7 @@ export const AUDIT_ACTIONS = {
   "resources.edit": "Changed a resource",
   "resources.remove": "Removed a resource",
   "resources.restore": "Restored removed default resources",
+  // Earlier entries only: Matchup notes retired 1 Dec 2026.
   "matchup-note.create": "Wrote a matchup note draft",
   "matchup-note.update": "Changed a matchup note draft",
   "matchup-note.publish": "Published a matchup note",

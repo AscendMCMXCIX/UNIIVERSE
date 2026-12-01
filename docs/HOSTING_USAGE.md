@@ -38,15 +38,19 @@ and a few seconds of database time a day for the statement, about 1.5 MB and 10 
 | | Once switched on (estimates; the first runs measure them) |
 |---|---|
 | GitHub Actions | about 100 minutes a run, once a day (the job's timeout 120): free for this public repository. About a minute more for the checkout and install |
-| Riot key | at most 60% of americas' and europe's regional limits, 50% of asia's, 25% of sea's (the members' match traffic), and half of each platform host's for the ladders (a quarter of oc1's, the members' rank traffic): the runner's own limiter, apart from Vercel's, so the shares leave the rest of every window to the app. Once a patch it also measures the frame's ladders (Diamond IV to Challenger, 7 strata a platform since the high-elo frame of 30 Nov 2026): about 80–90 requests per platform host at most, 3–5 minutes at its half share (every tier, 31 strata, was 300–450 and 15–20 minutes) |
-| Vercel Active CPU | about 15 window requests, one state request a day, and once a patch 15 ladder-size requests and one names request: each a strict parse, the merge done inside Postgres (no stored row read into the function), well under a CPU-second, so a few CPU-seconds a day at most, against about 480 |
+| Riot key | at most 60% of americas' and europe's regional limits, 50% of asia's, 25% of sea's (the members' match traffic), and half of each platform host's for the ladders (a quarter of oc1's, the members' rank traffic): the runner's own limiter, apart from Vercel's, so the shares leave the rest of every window to the app. Once a patch it also measures the frame's ladders (every tier, Iron IV to Challenger, 31 strata a platform since 1 Dec 2026): about 560 requests on EUW and KR, 536 on VN, 486 on NA, BR and EUNE, 424 on TR, 314 on OCE, 266 on ME, about 6,500 in all, each on its platform's own host: 10–22 minutes at the half share, about 25 on oc1 at its quarter, so the first run of a patch loses about 20–25 of its 100 minutes to it (the high-elo frame of 30 Nov, 7 strata, was 80–90 requests and 3–5 minutes). Games a day: about 2,500–4,000 on Summoner's Rift and in Arena (regional capacity about 9,500 requests a day; across every rank more draws find no game that day). ARAM (1 Dec 2026) adds no match or list request: its games are expected among those already fetched from the normal list (Riot does not document it; the first run's ARAM counts confirm it, and ARAM 0 in every window means the list leaves ARAM out and this line's ARAM costs do not apply), and each one kept adds its timeline, so a draw costs about 5–10% more where its games hold 0.5–1 ARAM game, the Rift and Arena about 5–10% fewer (about 2,300–3,800 a day), ARAM's games besides (docs/GLOBAL_BUILDS.md, "Budgets"; the runs' summaries count ARAM apart) |
+| Vercel Active CPU | about 15 window requests, one state request a day (its answer about 50 KB once a patch's 465 ladder sizes are stored), and once a patch 15 ladder-size requests (31 strata each) and one names request: each a strict parse, the merge done inside Postgres (no stored row read into the function), well under a CPU-second, so a few CPU-seconds a day at most, against about 480 |
 | Vercel Provisioned Memory | the same requests at 2 GB × their wall time (a second or two each): about 0.01–0.02 GB-h a day, against about 12 |
-| Supabase storage | about 10–35 MB for two patches (one packed row per patch, category, champion and role, at most 40 values per kind and a window's 10 heaviest besides: a full Rift row about 12 KB stored), capped at 60 MB of live data (the rows' own sizes, so the retention's deletions make room again; the files' size, dead row versions included, is shown beside it); the route refuses to write at the cap; older patches deleted before every write and daily |
-| Supabase egress | the ingestion: a few KB a window (its answers and the totals' rows; the merge runs inside Postgres and reads nothing back; `tests/db/global-builds-ingest.test.ts` holds a window over a full patch under 20 KB, where the first design's read-back measured 3.65 MB, about 150–300 MB a day at 15 windows), so well under a MB a day; the state call a few KB. The page's read without the cache: every row's counts (a few hundred bytes each) and the packed kinds of only the rows it shows, about 20–25 KB each at full rows, so about 25–125 KB a champion, cached an hour: about 2–6 MB a day at 50 champions opened |
+| Supabase storage | about 15–52 MB for the three patches kept since 1 Dec 2026, and 2–6 MB more for ARAM (one row per champion and patch), so 17–58 MB (one packed row per patch, category, champion and role, at most 40 values per kind and a window's 10 heaviest besides: a full Rift row about 12 KB stored; every rank's more varied values keep rows near that size; 10–35 MB for two patches before), capped at 90 MB of live data (60 MB until 1 Dec: the retention's 1.5; the cap counts live bytes, while the 80% alert reads `db-usage`'s database size, files with their dead row versions and TOAST bloat included, which the daily jsonb upserts can grow well past 90 MB: the database held 173 MB on 18 Nov and grows about 2 MB a day, so about 200 at the switch-on and about 110 MB left for bloat and growth under the alert's 400; check it a week after switching on; at the cap writes and cursors stop until a patch ages out, up to two weeks of failed runs, each emailed) (the rows' own sizes, so the retention's deletions make room again; the files' size, dead row versions included, is shown beside it); the route refuses to write at the cap; older patches deleted before every write and daily |
+| Supabase egress | the ingestion: a few KB a window (its answers and the totals' rows; the merge runs inside Postgres and reads nothing back; `tests/db/global-builds-ingest.test.ts` holds a window over a full patch under 20 KB, where the first design's read-back measured 3.65 MB, about 150–300 MB a day at 15 windows), so well under a MB a day; the state call a few KB. The page's read without the cache (since 1 Dec 2026 the window's three patches pooled): every row's counts on the three patches (a few hundred bytes each) and the shown keys' kinds pooled over the three inside the database, about one stored row's each, 20–25 KB at full rows (the tests hold it under 30 KB a key, 0.4 of reading the three patches' rows), so still about 25–125 KB a champion, cached an hour: about 2–6 MB a day at 50 champions opened, about 2.5–7.5 MB with ARAM's one shown row a champion (1 Dec 2026) (pooling in the app would read about three times that) |
 | Vercel request body | at most 4 MB a window (under Vercel's 4.5 MB): a window's kinds keep up to 200 values each, fewer if a large one would not fit |
 
-- **What to watch after switching on:** the first run's log (counts per platform window, the ladder sizes measured, the
-  requests per host), Admin → Data & Integrations' Global builds card (games per category and patch, storage against
+- **1 Dec 2026 (the owner's request: every rank, the last three patches together):** the frame widened from Diamond+ to
+  every tier and the retention from two patches to three; the rows above say what moved (the Riot key's ladder
+  measurement, the games a day, storage and its cap). Egress stays about where it was because the page pools the
+  window's kinds inside the database. Still switched off: nothing of this costs anything yet.
+- **What to watch after switching on:** the first run's log (counts per platform window, the ladder sizes measured, 31
+  strata per platform with totals that look like whole ladders, the requests per host), Admin → Data & Integrations' Global builds card (games per category and patch, storage against
   the cap), and `db-usage` for the five `global_build*` tables after a week.
 
 ## 27 Nov 2026: the multikill comparison's own table (migration 0070) and the fairness check
@@ -123,7 +127,14 @@ of the costs below applies any more. Kept as history.
   item data and the abilities' ranks only), at most about 1.7 MB a day hourly. The owner's go-ahead thresholds (Vercel and
   Supabase readings) are in its "For the owner".
 
-## 27 Nov 2026: Matchup Intel's lane figures (one statement per pair, cached six hours)
+## 27 Nov 2026: Matchup Intel's lane figures (one statement per pair, cached six hours; retired 1 Dec 2026)
+
+**1 Dec 2026:** Matchup Intel was removed (the owner's request; docs/MATCHUP_INTEL.md). The lane
+statement, its cache, the notes' read, Admin's queue aggregate, the perf probe's
+`matchup.lane-evidence` step (about 40 KB a probe) and the Production check's Matchup Intel page load
+(about one CPU-second a run) are gone. The champions' index of migration 0069 now has no reader; it
+stays (dropping it needs a migration, the owner's decision) and costs a little on every
+`match_details` write. Kept below as history.
 
 **What it reads.** Matchup Intel (docs/MATCHUP_INTEL.md), Champion Intel's Compare with a lane, counts
 how the two players of one lane compared at 10:00 in the team's stored draft games of that pairing:
@@ -150,8 +161,8 @@ names the statement `with match_details <hash>`, its sample opening "WITH lane_r
 ## 26 Nov 2026: Champion Intel's builds and runes (one counting statement per champion, cached six hours; retired 30 Nov 2026)
 
 Retired on 30 Nov 2026 with the team's own build totals (above): `src/server/champion-builds/query.ts`, its tests and its
-cache are gone, and the statement costs nothing any more. The index of migration 0069 stays, used by Matchup Intel's lane
-figures (docs/PERFORMANCE.md). Kept as history.
+cache are gone, and the statement costs nothing any more. The index of migration 0069 stays; Matchup Intel's lane
+figures used it until 1 Dec 2026, and nothing reads it since (docs/PERFORMANCE.md). Kept as history.
 
 **What it reads.** Champion Intel's builds (docs/CHAMPION_INTEL.md, "Builds and runes") count what
 players chose on a champion in the team's stored draft games: one statement per champion and patch

@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq, inArray, isNull } from "drizzle-orm";
 import { testDb } from "./helpers";
 import type { DbHandle } from "@/server/db/create";
 import { accountMatches, accountMastery, matchDetails, players, riotAccounts, type MatchParticipantDetail } from "@/server/db/schema";
@@ -8,6 +8,7 @@ import { archivePlayer, createPlayer, getOrCreateTeam, setLineupSlot, setTeamMem
 import { createUser } from "@/server/repositories/users";
 import { invalidateLeaderboardCache, loadLeaderboardData } from "@/server/leaderboards/service";
 import { buildLeaderboardsView } from "@/server/leaderboards/recent-view";
+import { forgetAccountRows } from "@/server/accounts/account-rows";
 import { FixtureStaticProvider } from "@/server/riot/static/fixture";
 import { syncStaticData } from "@/server/riot/static/sync";
 
@@ -162,11 +163,35 @@ describe("team leaderboards data", () => {
   });
 
   it("the production probe times the leaderboard and reports counts only", async () => {
+    const db = handle.db;
+    // A full lineup, so the probe reaches the champion window and All Champions' preview (1 Dec 2026): two members with no
+    // games yet in mid and bot, and lane opponents on six of Ace's games (undone at the end).
+    const cal = (await createPlayer(db, teamId, { displayName: "Cal", primaryRole: "MID", primaryPool: ["Ahri"] })).id;
+    const dee = (await createPlayer(db, teamId, { displayName: "Dee", primaryRole: "ADC", primaryPool: ["Jinx"] })).id;
+    const filled = [["JUNGLE", bea], ["MID", cal], ["ADC", dee], ["SUPPORT", pending]] as const;
+    for (const [role, id] of filled) await setLineupSlot(db, teamId, role, id);
+    const laned = Array.from({ length: 6 }, (_, i) => `ACE_${i}`);
+    await db.update(accountMatches).set({ enemyChampionId: "Darius" }).where(inArray(accountMatches.matchId, laned));
+    forgetAccountRows(db);
+    invalidateLeaderboardCache();
+    try {
+      await probeReportsCountsOnly();
+    } finally {
+      for (const [role] of filled) await setLineupSlot(db, teamId, role, null);
+      await setTeamMember(db, teamId, cal, false);
+      await setTeamMember(db, teamId, dee, false);
+      await db.update(accountMatches).set({ enemyChampionId: null }).where(inArray(accountMatches.matchId, laned));
+      forgetAccountRows(db);
+      invalidateLeaderboardCache();
+    }
+  }, 60_000);
+
+  async function probeReportsCountsOnly() {
     const { runPerfProbe } = await import("@/server/observability/perf-probe");
     const { steps } = await runPerfProbe(handle.db);
     const data = steps.find((s) => s.name === "leaderboards.data")!;
     expect(data.error).toBeUndefined();
-    expect(data.note).toMatch(/^3 players · 25 games \(26 stored rows\) · 2 with match details · 1 with extra figures$/);
+    expect(data.note).toMatch(/^5 players · 25 games \(26 stored rows\) · 2 with match details · 1 with extra figures$/);
     expect(data.note).not.toMatch(/Ace|Bea/);
     // The two views: how full they are, counts only.
     const form = steps.find((s) => s.name === "leaderboards.recent-form")!;
@@ -175,21 +200,10 @@ describe("team leaderboards data", () => {
     const records = steps.find((s) => s.name === "leaderboards.records")!;
     expect(records.error).toBeUndefined();
     expect(records.note).toMatch(/^\d+ games this season · \d+ of 7 records held · \d+ ranked on the multikill board · \d+ milestones$/);
-    // The multikill score's comparison (the other players in the same stored records): counts only.
-    const comparison = steps.find((s) => s.name === "leaderboards.multikill-baseline")!;
-    expect(comparison.error).toBeUndefined();
-    // Its cold time in two parts, the counting rule's reading and the statement (30 Nov 2026), both computed, so both figures.
-    expect(comparison.note).toMatch(/^\d+ comparison games · \d+ roles · \d+ role and champion groups · counting (nested|separate|assumed nested) · cold: counting rule [\d.]+ ms, statement [\d.]+ ms$/);
-    // Its statement explained (27 Nov 2026): pages and the one table it reads, the players' counters, never the records.
-    const statement = steps.find((s) => s.name === "leaderboards.multikill-statement")!;
-    expect(statement.error).toBeUndefined();
-    // …read in sequence, never through an index (30 Nov 2026: the index read cost 650 ms cold on production).
-    expect(statement.note).toMatch(/^[\d.]+ ms in the database · \d+ pages from its cache · \d+ read · \d+ temporary · reads match_multikills · (Parallel )?Seq Scan on match_multikills$/);
-    // Postgres's own figures for the statement (pg_stat_statements where installed): numbers, or that they are unavailable.
-    const statistics = steps.find((s) => s.name === "leaderboards.multikill-statistics")!;
-    expect(statistics.error).toBeUndefined();
-    expect(statistics.note).toMatch(/^(\d+ runs · mean [\d.]+ ms · slowest [\d.]+ ms on the server · \d+ pages read from disk, \d+ from its cache|statement statistics unavailable)$/);
-    expect(`${form.note} ${records.note} ${comparison.note} ${statement.note} ${statistics.note}`).not.toMatch(/Ace|Bea/);
+    // The multikill score holds each member to fixed role averages (1 Dec 2026): the comparison's three steps (its load, its statement
+    // explained, its statistics) are retired with it.
+    expect(steps.filter((s) => /^leaderboards\.multikill-/.test(s.name))).toEqual([]);
+    expect(`${form.note} ${records.note}`).not.toMatch(/Ace|Bea/);
     // Match History's member counts for the busiest player: counts only, never a name.
     const members = steps.find((s) => s.name === "profile.historyMembers")!;
     expect(members.error).toBeUndefined();
@@ -199,7 +213,22 @@ describe("team leaderboards data", () => {
     const met = steps.find((s) => s.name === "profile.matchMeetings")!;
     expect(met.error).toBeUndefined();
     expect(met.note).toMatch(/^(\d+ players of the newest game met in other games this season · \d+ games with them|the newest game is not in the current season)$/);
-  }, 60_000);
+    // All Champions' preview (1 Dec 2026): the two actions' service calls for the lineup's busiest champion in its player's
+    // position, cold (the stored rows forgotten first) and warm. Counts only, never a champion or a name.
+    const window = steps.find((s) => s.name === "matchups.window")!;
+    expect(window.error).toBeUndefined();
+    const preview = steps.find((s) => s.name === "preview.champion");
+    const pairing = steps.find((s) => s.name === "preview.pairing");
+    for (const step of [preview, pairing]) {
+      expect(step, "the probe times the preview's two actions").toBeDefined();
+      expect(step!.error).toBeUndefined();
+      expect(step!.warmMs).toEqual(expect.any(Number));
+      expect(step!.note).not.toMatch(/Riven|Darius|Ace|Bea|Cal|Dee/);
+    }
+    // Riven in top: 12 games (ACE_0 once), six of them with Darius as the lane opponent.
+    expect(preview!.note).toBe("12 games in the position · 6 with a lane opponent · 1 opponents");
+    expect(pairing!.note).toBe("6 games against the most played opponent · 0 with the gold at 10:00");
+  }
 
   it("dates the boards by the newest successful read of a member account, never by a failed attempt", async () => {
     const db = handle.db;

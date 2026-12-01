@@ -107,7 +107,7 @@
 - **The weekly backup:** Part 2 above, 50 tables and `0072_high_elo`, as expected before #360's deploy.
 
 ### Needs the owner (global builds)
-1. **Riot registration:** paste docs/RIOT_COMPLIANCE.md's proposed description (the text given on 30 Nov 2026) into the Developer Portal. Riot decides whether a Personal key covers it or a Production key is needed.
+1. **Riot registration:** paste docs/RIOT_COMPLIANCE.md's proposed description (the text of 1 Dec 2026: every rank, three patches, ARAM, the page named Champions, no band) into the Developer Portal. Riot decides whether a Personal key covers it or a Production key is needed.
 2. **Privacy:** approve the prepared row in docs/PRIVACY.md (members' one-way codes for the run).
 3. **The key:** add the application's Riot key as the Actions secret `RIOT_API_KEY`. It must be the app's own key, because PUUIDs are encrypted per application; the job checks this.
 4. **CommunityDragon:** accept it as the source of Arena augment names, read once a patch.

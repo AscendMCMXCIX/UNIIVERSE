@@ -6,14 +6,16 @@ import { expectNoSeriousAxe } from "./axe";
   CHAMPION INTEL's builds and runes from the global sample (docs/CHAMPION_INTEL.md, "Builds and
   runes"; docs/GLOBAL_BUILDS.md, "What the page shows"), on the in-memory demo's seeded counts
   (server/demo/global-builds.ts; Data Dragon pinned at 16.22.1, so the current patch is 26.22 and the
-  previous 26.21): Thresh on Summoner's Rift in support (his most common role) and the bot lane (a
-  small sample), his rune page clearly the most common and his boots close; Leona in support; Ahri
-  on the previous patch only; Cassiopeia with too few games; Garen and Jinx with Arena too; every
-  other champion (Nasus) not collected yet; ARAM: Mayhem never. The category (build=, never the
-  queue= Matchup Intel's band reads), the role (role=, the most common left out), the source line
+  window 26.20 to 26.22, its three patches counted together): Thresh on Summoner's Rift in support
+  (his most common role) and the bot lane (a small sample), his rune page clearly the most common
+  and his boots close; Leona in support; Ahri on the previous patch only (shown, pooled); Cassiopeia
+  with too few games; Garen and Jinx with Arena too (counted on two patches) and ARAM (counted on
+  three, since 1 Dec 2026: Jinx's plenty, Garen's a small sample); every other champion (Nasus) not
+  collected yet; ARAM: Mayhem never, and never ARAM's. The category (build=; an old link's lane=
+  and queue= are ignored since 1 Dec 2026), the role (role=, the most common left out), the source line
   and its ⓘ, the parts with up to three choices and their figures (win rates on Summoner's Rift
-  only), Compare's group switch and level rows, phones and tablets with nothing wider than the
-  screen, the desktop on one screen, and axe.
+  and ARAM), Compare's group switch and level rows (ARAM's too), phones and tablets with nothing
+  wider than the screen, the desktop on one screen, and axe.
 */
 
 /** The desktop project at the flow's board (outside the one-screen workspace's least height), as the page is outside the workspace. A test that sets its own size keeps it. */
@@ -33,6 +35,8 @@ const scrollers = (page: Page) => page.evaluate(() => [...document.querySelector
 const RIFT = ["page", "spells", "skills", "start", "boots", "core", "build", "item4", "item5", "item6"];
 /** Compare's three groups. */
 const GROUPS = { runes: ["page", "spells", "skills"], early: ["start", "boots", "core"], build: ["build", "item4", "item5", "item6"] };
+/** ARAM's line: the Howling Abyss's ARAM only, never ARAM: Mayhem (src/domain/global-builds-words.ts ARAM_ONLY). */
+const ARAM_ONLY = "Howling Abyss ARAM only; ARAM: Mayhem is private and not counted.";
 /** The team builds' words (retired 30 Nov 2026), anywhere in a section. */
 const TEAM_WORDS = /in the team's matches|team's (?:stored )?(?:matches|games)|Master\+|Ranked Solo\/Duo|Ranked Flex|Highest win rate/i;
 /** A layout measure keeps this much room, so text a little wider (CI's browser) never flips it. */
@@ -48,10 +52,11 @@ test("Summoner's Rift by default: the champion's most common role, the others of
   await expect(view).toHaveAttribute("data-status", "shown");
   await expect(view).toHaveAttribute("data-category", "rift");
   await expect(view.getByRole("heading", { name: "Builds and runes" })).toBeVisible();
-  // The three categories, Summoner's Rift chosen; the address names none.
+  // The four categories (ARAM since 1 Dec 2026, beside ARAM: Mayhem), Summoner's Rift chosen; the address names none.
   const choice = view.getByTestId("lookup-build-category");
   await expect(choice).toHaveAccessibleName("Thresh's builds: game mode");
-  await expect(choice.getByRole("radio")).toHaveText(["Summoner's Rift", "Arena", "ARAM: Mayhem"]);
+  await expect(choice.getByRole("radio")).toHaveText(["Summoner's Rift", "Arena", "ARAM", "ARAM: Mayhem"]);
+  await expect(view.getByTestId("lookup-build-aram-only")).toHaveCount(0);
   await expect(category(page, "rift")).toHaveAttribute("aria-checked", "true");
   expect(param(page, "build")).toBeNull();
   // The most common role (support), the bot lane offered beside it with its share.
@@ -59,15 +64,16 @@ test("Summoner's Rift by default: the champion's most common role, the others of
   await expect(view).toHaveAttribute("data-default-role", "SUPPORT");
   const roles = view.getByTestId("lookup-build-role");
   await expect(roles).toHaveAccessibleName("Thresh's builds by role");
-  await expect(roles.getByRole("radio")).toHaveText([/^Support\s*89%/, /^Bottom\s*11%/]);
-  await expect(roles.getByRole("radio", { name: /^Support 89%/ })).toHaveAttribute("aria-checked", "true");
-  // The source line: a global sample, its games, all regions at Diamond and above (the high-elo frame of 30 Nov 2026), the patch.
+  await expect(roles.getByRole("radio")).toHaveText([/^Support\s*95%/, /^Bottom\s*5%/]);
+  await expect(roles.getByRole("radio", { name: /^Support 95%/ })).toHaveAttribute("aria-checked", "true");
+  // The source line: a global sample, its games over the window, all regions and ranks, the last 3 patches counted together (the owner's request of 1 Dec 2026).
   const source = view.getByTestId("lookup-build-source");
-  await expect(source).toHaveAttribute("data-line", "Global sample · 41,250 games · all regions, Diamond+ · patch 26.22");
-  expect(await seen(source)).toBe("Global sample · 41,250 games · all regions, Diamond+ · patch 26.22");
-  await expect(source).toHaveAttribute("data-previous", "false");
-  await expect(view.getByTestId("lookup-build-source-tip")).toHaveAccessibleDescription("Public matches of players at Diamond and above on every region's ranked ladders, weighted by ladder size. A sample, not every game; the team's own games play no part.");
-  expect(await seen(view.getByTestId("lookup-build-role-games"))).toBe("1,224 games as Support");
+  await expect(source).toHaveAttribute("data-line", "Global sample · 163,630 games · all regions, all ranks · last 3 patches");
+  expect(await seen(source)).toBe("Global sample · 163,630 games · all regions, all ranks · last 3 patches");
+  await expect(source).toHaveAttribute("data-current-patch", "26.22");
+  await expect(source).toHaveAttribute("data-patches", "26.22 26.21 26.20");
+  await expect(view.getByTestId("lookup-build-source-tip")).toHaveAccessibleDescription("Public matches of players on the ranked ladders of every region and tier, weighted by ladder size. A sample, not every game; the team's own games play no part.");
+  expect(await seen(view.getByTestId("lookup-build-role-games"))).toBe("2,821 games as Support");
   await expect(view.getByTestId("lookup-build-role-games")).toHaveAttribute("data-small", "false");
   // Every part, in two groups side by side on the desktop.
   await expect(view.getByTestId("lookup-build-part")).toHaveCount(RIFT.length);
@@ -92,7 +98,7 @@ test("Summoner's Rift by default: the champion's most common role, the others of
   await expect(runes.getByTestId("lookup-build-clear")).toHaveText("Most common");
   await expect(runes.getByTestId("lookup-build-close")).toHaveCount(0);
   await expect(runes.getByTestId("lookup-build-option")).toHaveCount(3);
-  await expect(runes.getByTestId("lookup-build-share")).toHaveText(["58%", "29%", "14%"]);
+  await expect(runes.getByTestId("lookup-build-share")).toHaveText(["56%", "30%", "13%"]);
   await expect(runes.getByTestId("lookup-build-option").first().locator("[data-tree]")).toHaveCount(3);
   await expect(runes.getByTestId("lookup-build-option").first().locator('[data-tree="shards"] img, [data-tree="shards"] [role=img]')).toHaveCount(3);
   await expect(runes.getByTestId("lookup-build-win")).toHaveCount(3);
@@ -101,10 +107,9 @@ test("Summoner's Rift by default: the champion's most common role, the others of
   await expect(boots).toHaveAttribute("data-clear", "false");
   await expect(boots.getByTestId("lookup-build-close")).toHaveText("Close");
   await expect(boots.getByTestId("lookup-build-clear")).toHaveCount(0);
-  await expect(boots.getByTestId("lookup-build-share")).toHaveText(["49%", "45%", "5%"]);
-  // A choice under 100 games has no win rate (the third boots: 66 games).
-  await expect(boots.getByTestId("lookup-build-option").nth(2)).not.toHaveAttribute("data-win", /.+/);
-  await expect(boots.getByTestId("lookup-build-option").nth(2).getByTestId("lookup-build-win")).toHaveCount(0);
+  await expect(boots.getByTestId("lookup-build-share")).toHaveText(["48%", "46%", "6%"]);
+  // From 100 games a choice has its win rate (the third boots: 153 games over the three patches).
+  await expect(boots.getByTestId("lookup-build-option").nth(2)).toHaveAttribute("data-win", /.+/);
   // The core items and the completed build in purchase order.
   await expect(part(page, "core").getByTestId("lookup-build-option").first().locator("img, [role=img]")).toHaveCount(3);
   await expect(part(page, "build").getByTestId("lookup-build-option").first().locator("img, [role=img]")).toHaveCount(5);
@@ -118,12 +123,13 @@ test("each ⓘ says one thing in plain words, every win rate with its likely ran
   await page.goto("/lookup?champion=Thresh");
   await ready(page);
   const win = part(page, "page").getByTestId("lookup-build-win").first();
-  await expect(win).toHaveText("48% won");
-  await expect(win).toHaveAccessibleDescription(/^Won 48% of 705 games, likely \d{1,2}–\d{1,2}%\. A record of these games, not a forecast\.$/);
-  await expect(builds(page).getByTestId("lookup-build-games")).toHaveAccessibleDescription(/^1,600 of Thresh's games were seen\. Weighted by ladder size and each match's players at Diamond and above, they count as 1,224 games/);
+  await expect(win).toHaveText("50% won");
+  await expect(win).toHaveAccessibleDescription(/^Won 50% of 1,583 games, likely \d{1,2}–\d{1,2}%\. A record of these games, not a forecast\.$/);
+  // Every patch's seats pooled: 1,600 + 1,200 + 900.
+  await expect(builds(page).getByTestId("lookup-build-games")).toHaveAccessibleDescription(/^3,700 of Thresh's games were seen\. Weighted by ladder size and each match's ranked players, they count as 2,821 games/);
   await expect(part(page, "boots").getByTestId("lookup-build-close")).toHaveAccessibleDescription("The top choices are played about as often: the sample cannot tell which is more common.");
   // Each choice in words for a screen reader: its share of the part's games, and its games.
-  await expect(part(page, "page").getByTestId("lookup-build-option").first()).toContainText(/58% of [\d,]+ games with a rune page played this rune page and stat shards \(705 games, weighted\)\./);
+  await expect(part(page, "page").getByTestId("lookup-build-option").first()).toContainText(/56% of 2,821 games with a rune page played this rune page and stat shards \(1,583 games, weighted\)\./);
   if (info.project.name === "desktop") {
     await win.focus();
     await expect(page.getByTestId("lookup-build-win-bubble")).toBeVisible();
@@ -144,11 +150,14 @@ test("the role is chosen here, with no request: the bot lane's own builds (a sma
   await expect(builds(page)).toHaveAttribute("data-role", "ADC");
   await expect(page).toHaveURL(/\/lookup\?champion=Thresh&role=ADC$/);
   await expect(builds(page).getByTestId("lookup-build-role-games")).toHaveAttribute("data-small", "true");
-  expect(await seen(builds(page).getByTestId("lookup-build-role-games"))).toMatch(/^139 games as Bottom\s*small sample$/);
+  expect(await seen(builds(page).getByTestId("lookup-build-role-games"))).toMatch(/^153 games as Bottom\s*small sample$/);
   await expect(builds(page).getByTestId("lookup-build-small")).toHaveAccessibleDescription(/^Fewer than 500 games once weighted/);
-  // Its own parts: the sixth item too few (35 games), said in words.
+  // Its own parts: the sixth item too few (41 games), said in words.
   await expect(part(page, "item6")).toHaveAttribute("data-status", "few");
-  await expect(part(page, "item6")).toContainText("Too few games yet (35 games)");
+  await expect(part(page, "item6")).toContainText("Too few games yet (41 games)");
+  // A choice under 100 games has no win rate (its most common core items: 69 games).
+  await expect(part(page, "core").getByTestId("lookup-build-option").first()).not.toHaveAttribute("data-win", /.+/);
+  await expect(part(page, "core").getByTestId("lookup-build-win")).toHaveCount(0);
   await roles.locator('[data-value="SUPPORT"]').click();
   await expect(builds(page)).toHaveAttribute("data-role", "SUPPORT");
   await expect(page).toHaveURL(/\/lookup\?champion=Thresh$/);
@@ -173,11 +182,12 @@ test("the category is chosen here, with no request, in the address as build= (ne
   await expect(view).toHaveAttribute("data-status", "shown");
   await expect(page).toHaveURL(/\/lookup\?champion=Garen&build=arena$/);
   expect(param(page, "queue")).toBeNull();
-  // The demo's Arena sample holds 12 of the 15 regions: the line says so, and its ⓘ (changed 30 Nov 2026, review ops-4: it said all regions).
-  await expect(view.getByTestId("lookup-build-source")).toHaveAttribute("data-line", "Global sample · 6,120 games · 12 of 15 regions, Diamond+ · patch 26.22");
-  expect(await seen(view.getByTestId("lookup-build-source"))).toBe("Global sample · 6,120 games · 12 of 15 regions, Diamond+ · patch 26.22");
-  await expect(view.getByTestId("lookup-build-source-tip")).toHaveAccessibleDescription("Public matches of players at Diamond and above in 12 of 15 regions, weighted by ladder size. A sample, not every game; the team's own games play no part.");
-  expect(await seen(view.getByTestId("lookup-build-role-games"))).toMatch(/^323 games\s*small sample$/);
+  // The demo's Arena sample holds 12 of the 15 regions on two patches: the line says so, and its ⓘ (changed 30 Nov 2026, review ops-4: it said all regions).
+  await expect(view.getByTestId("lookup-build-source")).toHaveAttribute("data-line", "Global sample · 15,990 games · 12 of 15 regions, all ranks · last 2 patches");
+  expect(await seen(view.getByTestId("lookup-build-source"))).toBe("Global sample · 15,990 games · 12 of 15 regions, all ranks · last 2 patches");
+  await expect(view.getByTestId("lookup-build-source")).toHaveAttribute("data-patches", "26.22 26.21");
+  await expect(view.getByTestId("lookup-build-source-tip")).toHaveAccessibleDescription("Public matches from the ranked ladders of 12 of 15 regions, every tier, weighted by ladder size. A sample, not every game; the team's own games play no part.");
+  expect(await seen(view.getByTestId("lookup-build-role-games"))).toBe("619 games");
   await expect(view.getByTestId("lookup-build-no-win")).toHaveText("No win rates: Riot does not allow them for Arena augments and items.");
   // No role in Arena, no win rate anywhere, no range.
   await expect(view.getByTestId("lookup-build-role")).toHaveCount(0);
@@ -195,6 +205,8 @@ test("the category is chosen here, with no request, in the address as build= (ne
   await expect(view.getByTestId("lookup-build-state")).toHaveText("ARAM: Mayhem builds aren't available, as Riot keeps these matches private.");
   await expect(page).toHaveURL(/\/lookup\?champion=Garen&build=mayhem$/);
   await expect(view.getByTestId("lookup-build-part")).toHaveCount(0);
+  // Never ARAM's view, nor its line.
+  await expect(view.getByTestId("lookup-build-aram-only")).toHaveCount(0);
   expect(requests).toBe(0);
   // A reload keeps the category; Summoner's Rift again leaves the address.
   await page.reload();
@@ -211,31 +223,141 @@ test("the category is chosen here, with no request, in the address as build= (ne
   await expect(page).toHaveURL(/\/lookup\?champion=Thresh&build=arena$/);
 });
 
-test("the states with nothing to show: the previous patch said in the line, not enough games with the count, not collected yet; each one compact line", async ({ page }) => {
+// Added 1 Dec 2026 (the owner's request: "Be sure to include ARAAM in the builds and runes not just mayhem").
+test("ARAM is its own choice, with no request, in the address as build=aram: Summoner's Rift's parts with no role, win rates, its own sample and the line that it is not ARAM: Mayhem", async ({ page }) => {
+  await page.goto("/lookup?champion=Garen");
+  await ready(page);
+  let requests = 0;
+  page.on("request", (r) => r.url().includes("/lookup") && r.resourceType() !== "image" && (requests += 1));
+  const view = builds(page);
+  await category(page, "aram").click();
+  await expect(view).toHaveAttribute("data-category", "aram");
+  await expect(view).toHaveAttribute("data-status", "shown");
+  await expect(page).toHaveURL(/\/lookup\?champion=Garen&build=aram$/);
+  expect(param(page, "queue")).toBeNull();
+  await expect(category(page, "aram")).toHaveAttribute("aria-checked", "true");
+  await expect(category(page, "mayhem")).toHaveAttribute("aria-checked", "false");
+  // ARAM's own sample: every region, the last 3 patches (71,650 games), never Summoner's Rift's (163,630) nor Arena's.
+  const source = view.getByTestId("lookup-build-source");
+  await expect(source).toHaveAttribute("data-line", "Global sample · 71,650 games · all regions, all ranks · last 3 patches");
+  expect(await seen(source)).toBe("Global sample · 71,650 games · all regions, all ranks · last 3 patches");
+  await expect(source).toHaveAttribute("data-patches", "26.22 26.21 26.20");
+  // Garen's ARAM games: a small sample, no role.
+  expect(await seen(view.getByTestId("lookup-build-role-games"))).toMatch(/^304 games\s*small sample$/);
+  await expect(view.getByTestId("lookup-build-games")).toHaveAccessibleDescription(/^400 of Garen's games were seen\./);
+  await expect(view.getByTestId("lookup-build-role")).toHaveCount(0);
+  await expect(view.getByTestId("lookup-build-one-role")).toHaveCount(0);
+  await expect(view).not.toHaveAttribute("data-role", /.+/);
+  // The line that says which ARAM: the Howling Abyss's, ARAM: Mayhem not counted. No Arena line.
+  await expect(view.getByTestId("lookup-build-aram-only")).toHaveText(ARAM_ONLY);
+  await expect(view.getByTestId("lookup-build-no-win")).toHaveCount(0);
+  // Summoner's Rift's parts, each with up to three choices, most common first.
+  expect(await view.getByTestId("lookup-build-part").evaluateAll((els) => els.map((e) => e.getAttribute("data-part")))).toEqual(RIFT);
+  for (const name of RIFT) {
+    const options = part(page, name).getByTestId("lookup-build-option");
+    const shares = await options.evaluateAll((els) => els.map((e) => Number(e.getAttribute("data-share"))));
+    expect(shares.length, name).toBeGreaterThanOrEqual(1);
+    expect(shares.length, name).toBeLessThanOrEqual(3);
+    expect(shares, name).toEqual([...shares].sort((a, b) => b - a));
+  }
+  // ARAM's rune page and spells (Flash and Mark), apart from his Summoner's Rift ones; a win rate from 100 games with its range, none under.
+  const runes = part(page, "page");
+  await expect(runes.getByTestId("lookup-build-share")).toHaveText(["75%", "25%"]);
+  await expect(runes.getByTestId("lookup-build-win")).toHaveCount(1);
+  await expect(runes.getByTestId("lookup-build-win")).toHaveText("58% won");
+  await expect(runes.getByTestId("lookup-build-win")).toHaveAccessibleDescription(/^Won 58% of 226 games, likely \d{1,2}–\d{1,2}%\. A record of these games, not a forecast\.$/);
+  await expect(runes.getByTestId("lookup-build-option").nth(1)).not.toHaveAttribute("data-win", /.+/);
+  await expect(part(page, "spells").getByTestId("lookup-build-option").first()).toHaveAttribute("data-key", "4,32");
+  await expect(part(page, "item6")).toHaveAttribute("data-status", "shown");
+  expect(await view.textContent()).not.toMatch(TEAM_WORDS);
+  expect(requests).toBe(0);
+  // ARAM: Mayhem is the other choice: its one line, never ARAM's builds.
+  await category(page, "mayhem").click();
+  await expect(view).toHaveAttribute("data-status", "blocked");
+  await expect(view.getByTestId("lookup-build-state")).toHaveText("ARAM: Mayhem builds aren't available, as Riot keeps these matches private.");
+  await expect(view.getByTestId("lookup-build-part")).toHaveCount(0);
+  // A reload keeps ARAM.
+  await category(page, "aram").click();
+  await page.reload();
+  await ready(page);
+  await expect(builds(page)).toHaveAttribute("data-category", "aram");
+  await expect(builds(page)).toHaveAttribute("data-status", "shown");
+  // A champion with no ARAM games counted: not collected yet, in one line.
+  await page.goto("/lookup?champion=Thresh&build=aram");
+  await ready(page);
+  await expect(builds(page)).toHaveAttribute("data-status", "none");
+  expect(await seen(builds(page).getByTestId("lookup-build-state"))).toBe("ARAM builds are not collected yet");
+  await expect(builds(page).getByTestId("lookup-build-state-tip")).toHaveAccessibleDescription("No games of Thresh have been counted in the global sample on patches 26.20 to 26.22.");
+});
+
+test("Compare in ARAM: both columns' ARAM builds, the group switch shows the same parts in both, level part by part", async ({ page }, info) => {
+  if (info.project.name === "phone") await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/lookup?champion=Jinx&champion2=Garen&build=aram");
+  await ready(page);
+  for (const n of [1, 2] as const) {
+    await expect(builds(page, n)).toHaveAttribute("data-category", "aram");
+    await expect(builds(page, n)).toHaveAttribute("data-status", "shown");
+    await expect(builds(page, n).getByTestId("lookup-build-aram-only")).toHaveText(ARAM_ONLY);
+  }
+  // Jinx's ARAM rune page leads with Fleet Footwork (8021); her Summoner's Rift one with Press the Attack (8008): two samples, never mixed.
+  await expect(part(page, "page", 1).getByTestId("lookup-build-option").first()).toHaveAttribute("data-key", /^8000:8021,/);
+  expect(await seen(builds(page, 1).getByTestId("lookup-build-role-games"))).toBe("1,839 games");
+  const tops = () =>
+    page.evaluate(() =>
+      [1, 2].map((n) => {
+        const view = document.querySelector(`[data-testid="lookup-panel"][data-panel="${n}"] [data-testid="lookup-builds-view"]`)!;
+        const top = (el: Element | null) => (el ? Math.round(el.getBoundingClientRect().top) : null);
+        return { parts: Object.fromEntries([...view.querySelectorAll('[data-testid="lookup-build-part"]')].map((r) => [r.getAttribute("data-part"), top(r)])), source: top(view.querySelector('[data-testid="lookup-build-source"]')) };
+      }),
+    );
+  for (const [group, parts] of Object.entries(GROUPS)) {
+    if (group !== "runes") await builds(page, 1).locator(`[data-testid="lookup-build-group-choice"] [data-value="${group}"]`).click();
+    for (const n of [1, 2] as const) {
+      await expect(builds(page, n)).toHaveAttribute("data-group", group);
+      expect(await builds(page, n).getByTestId("lookup-build-part").evaluateAll((els) => els.map((e) => e.getAttribute("data-part")))).toEqual(parts);
+    }
+    const [one, two] = await tops();
+    for (const p of parts) expect(Math.abs(one!.parts[p]! - two!.parts[p]!), `${group}: ${p} level in both columns`).toBeLessThanOrEqual(1);
+    expect(Math.abs(one!.source! - two!.source!), "the source lines level").toBeLessThanOrEqual(1);
+  }
+  // Summoner's Rift again: both columns, Jinx's own role.
+  await category(page, "rift", 2).click();
+  await expect(builds(page, 1)).toHaveAttribute("data-role", "ADC");
+  await expect(page).toHaveURL(/champion=Jinx&champion2=Garen$/);
+  expect(await overflow(page)).toBeLessThanOrEqual(1);
+});
+
+// Changed 1 Dec 2026 (the last 3 patches counted together): Ahri was shown on the previous patch, said so in the line in the warning colour.
+test("the window pooled: a champion with no games on the current patch shown from the patches before it; not enough games with the count; not collected yet; each one compact line", async ({ page }, info) => {
   await page.goto("/lookup?champion=Ahri");
   await ready(page);
   const source = builds(page).getByTestId("lookup-build-source");
-  await expect(source).toHaveAttribute("data-line", "Global sample · 63,480 games · all regions, Diamond+ · patch 26.21 · not enough games on 26.22 yet");
-  expect(await seen(source)).toBe("Global sample · 63,480 games · all regions, Diamond+ · patch 26.21 · not enough games on 26.22 yet");
-  await expect(source).toHaveAttribute("data-previous", "true");
-  await expect(builds(page).getByTestId("lookup-build-patch")).toHaveClass(/text-warn/);
+  await expect(builds(page)).toHaveAttribute("data-status", "shown");
+  await expect(source).toHaveAttribute("data-line", "Global sample · 163,630 games · all regions, all ranks · last 3 patches");
+  await expect(builds(page).getByTestId("lookup-build-patch")).not.toHaveClass(/text-warn/);
   await expect(builds(page)).toHaveAttribute("data-role", "MID");
   await expect(builds(page).getByTestId("lookup-build-one-role")).toHaveText(/^Mid\s*100%/);
+  // Her 600 games are all of the previous patch: counted with the window's others.
+  expect(await seen(builds(page).getByTestId("lookup-build-role-games"))).toMatch(/^458 games as Mid\s*small sample$/);
+  await expect(builds(page).getByTestId("lookup-build-games")).toHaveAccessibleDescription(/^600 of Ahri's games were seen\./);
   await page.goto("/lookup?champion=Cassiopeia");
   await ready(page);
   await expect(builds(page)).toHaveAttribute("data-status", "few");
-  expect(await seen(builds(page).getByTestId("lookup-build-state"))).toMatch(/^Not enough games yet on patch 26\.22 \((\d+) of 100\)$/);
-  await expect(builds(page).getByTestId("lookup-build-state-tip")).toHaveAccessibleDescription(/^Builds show from 100 weighted games in one role\. Cassiopeia has \d+ as Mid in the global sample so far\.$/);
+  expect(await seen(builds(page).getByTestId("lookup-build-state"))).toBe("Not enough games yet in the last 3 patches (53 of 100)");
+  await expect(builds(page).getByTestId("lookup-build-state-tip")).toHaveAccessibleDescription("Builds show from 100 weighted games in one role. Cassiopeia has 53 as Mid in the global sample over the last 3 patches.");
   await expect(builds(page).getByTestId("lookup-build-part")).toHaveCount(0);
   await page.goto("/lookup?champion=Nasus");
   await ready(page);
   await expect(builds(page)).toHaveAttribute("data-status", "none");
   expect(await seen(builds(page).getByTestId("lookup-build-state"))).toBe("Summoner's Rift builds are not collected yet");
-  await expect(builds(page).getByTestId("lookup-build-state-tip")).toHaveAccessibleDescription("No games of Nasus have been counted in the global sample on patch 26.22 or the one before.");
-  // Compact: the heading and one line, nothing stretched.
+  await expect(builds(page).getByTestId("lookup-build-state-tip")).toHaveAccessibleDescription("No games of Nasus have been counted in the global sample on patches 26.20 to 26.22.");
+  // Compact: the heading and one line, nothing stretched. On a 375px phone the four modes (ARAM since 1 Dec 2026) take two
+  // rows of 44px targets (the shared segmented group wraps, never scrolls): the section is that row taller, no more.
   const box = (await builds(page).boundingBox())!;
-  expect(box.height).toBeLessThanOrEqual(120);
-  await expect(builds(page).getByTestId("lookup-build-category").getByRole("radio")).toHaveCount(3);
+  const choiceRows = await builds(page).getByTestId("lookup-build-category").evaluate((e) => new Set([...e.querySelectorAll("[role=radio]")].map((b) => Math.round(b.getBoundingClientRect().top))).size);
+  expect(choiceRows).toBeLessThanOrEqual(info.project.name === "phone" ? 2 : 1);
+  expect(box.height).toBeLessThanOrEqual(120 + (choiceRows - 1) * 44);
+  await expect(builds(page).getByTestId("lookup-build-category").getByRole("radio")).toHaveCount(4);
 });
 
 test("Compare: both columns share the category, each its own role; the group switch shows the same parts in both, level part by part; Swap and ✕ keep the category", async ({ page }, info) => {
@@ -300,28 +422,32 @@ test("Compare: both columns share the category, each its own role; the group swi
   expect(await overflow(page)).toBeLessThanOrEqual(1);
 });
 
-test("Compare in a lane: each champion's builds open on the lane's role where it has builds there; the band's queue= and the builds' build= are two parameters", async ({ page }, info) => {
-  test.skip(info.project.name === "phone", "the band's queue choice is the desktop's and tablet's");
+// Changed on 1 Dec 2026 (the owner's request: Champion Intel is a quick lookup of abilities and builds and runes): Matchup
+// Intel's lane no longer picks the builds' role. From 27 Nov 2026 an old link's lane=BOTTOM opened both columns on ADC.
+test("an old link's lane= and queue= no longer move the builds: each column opens on the role it opens on without them, and the address drops both", async ({ page }) => {
+  await page.goto("/lookup?champion=Thresh&champion2=Jinx");
+  await ready(page);
+  const plain = [await builds(page, 1).getAttribute("data-role"), await builds(page, 2).getAttribute("data-role")];
+  expect(plain[0], "Thresh's builds open on a role").toBeTruthy();
   await page.goto("/lookup?champion=Thresh&champion2=Jinx&lane=BOTTOM&queue=flex");
   await ready(page);
-  await expect(builds(page, 1)).toHaveAttribute("data-role", "ADC");
-  await expect(builds(page, 2)).toHaveAttribute("data-role", "ADC");
-  // The band read queue=flex; the builds still open on Summoner's Rift.
-  await expect(page.getByTestId("matchup-team")).toHaveAttribute("data-queue", "flex");
+  await expect(page).toHaveURL(/\/lookup\?champion=Thresh&champion2=Jinx$/);
+  await expect(builds(page, 1)).toHaveAttribute("data-role", plain[0]!);
+  await expect(builds(page, 2)).toHaveAttribute("data-role", plain[1]!);
   await expect(builds(page, 1)).toHaveAttribute("data-category", "rift");
+  await expect(page.getByTestId("matchup-band")).toHaveCount(0);
   await category(page, "arena").click();
-  await expect(page).toHaveURL(/lane=BOTTOM&queue=flex&build=arena$/);
-  await expect(page.getByTestId("matchup-team")).toHaveAttribute("data-queue", "flex");
+  await expect(page).toHaveURL(/\/lookup\?champion=Thresh&champion2=Jinx&build=arena$/);
 });
 
 test("phones and tablets, at 100% and 200% text: nothing wider than the screen, nothing scrolls inside, the category and role choices 44px targets", async ({ page }, info) => {
   test.skip(info.project.name === "desktop", "phones and tablets");
-  test.setTimeout(180_000);
+  test.setTimeout(240_000);
   const sizes = info.project.name === "phone" ? ([[320, 568], [390, 844]] as const) : ([[768, 1024], [820, 1180]] as const);
   for (const [width, height] of sizes) {
     await page.setViewportSize({ width, height });
     for (const root of [100, 200]) {
-      for (const path of ["/lookup?champion=Thresh", "/lookup?champion=Garen&build=arena", "/lookup?champion=Thresh&champion2=Leona", "/lookup?champion=Nasus&build=mayhem"]) {
+      for (const path of ["/lookup?champion=Thresh", "/lookup?champion=Garen&build=arena", "/lookup?champion=Jinx&champion2=Garen&build=aram", "/lookup?champion=Thresh&champion2=Leona", "/lookup?champion=Nasus&build=mayhem"]) {
         await page.goto(path);
         await ready(page);
         await page.addStyleTag({ content: `html { font-size: ${root}% !important; }` });
@@ -344,7 +470,7 @@ test("phones and tablets, at 100% and 200% text: nothing wider than the screen, 
 
 test("the desktop: one champion's builds and Compare's fit one screen with room to spare, the sidebar open and folded, and with CI's wider text", async ({ page, context, baseURL }, info) => {
   test.skip(info.project.name !== "desktop", "the desktop");
-  test.setTimeout(240_000);
+  test.setTimeout(330_000);
   for (const pass of ["open", "folded", "wide-open"] as const) {
     if (pass === "wide-open") await widenText(page);
     await context.clearCookies({ name: "uniiverse_sidebar" });
@@ -352,7 +478,7 @@ test("the desktop: one champion's builds and Compare's fit one screen with room 
     const sizes = pass === "wide-open" ? ([[1366, 768]] as const) : ([[1366, 768], [1440, 900], [1920, 1080], [2560, 1440]] as const);
     for (const [width, height] of sizes) {
       await page.setViewportSize({ width, height });
-      for (const path of ["/lookup?champion=Thresh&section=builds", "/lookup?champion=Thresh&role=ADC&section=builds", "/lookup?champion=Garen&build=arena&section=builds", "/lookup?champion=Thresh&champion2=Leona&section=builds"]) {
+      for (const path of ["/lookup?champion=Thresh&section=builds", "/lookup?champion=Thresh&role=ADC&section=builds", "/lookup?champion=Garen&build=arena&section=builds", "/lookup?champion=Jinx&build=aram&section=builds", "/lookup?champion=Thresh&champion2=Leona&section=builds", "/lookup?champion=Jinx&champion2=Garen&build=aram&section=builds"]) {
         await page.goto(path);
         await expect(builds(page)).toHaveAttribute("data-status", "shown");
         await expect(builds(page)).toBeVisible();
@@ -366,7 +492,7 @@ test("the desktop: one champion's builds and Compare's fit one screen with room 
   }
 });
 
-test("axe: the builds single and compared, Arena, ARAM: Mayhem, too few games, not collected yet", async ({ page }) => {
+test("axe: the builds single and compared, Arena, ARAM, ARAM: Mayhem, too few games, not collected yet", async ({ page }) => {
   await page.goto("/lookup?champion=Thresh&champion2=Leona");
   await ready(page);
   await expectNoSeriousAxe(page, "builds compared", ["[data-testid=lookup-builds]"]);
@@ -376,6 +502,9 @@ test("axe: the builds single and compared, Arena, ARAM: Mayhem, too few games, n
   await page.goto("/lookup?champion=Garen&champion2=Jinx&build=arena");
   await ready(page);
   await expectNoSeriousAxe(page, "builds compared, Arena", ["[data-testid=lookup-builds]"]);
+  await page.goto("/lookup?champion=Jinx&champion2=Garen&build=aram");
+  await ready(page);
+  await expectNoSeriousAxe(page, "builds compared, ARAM", ["[data-testid=lookup-builds]"]);
   for (const [path, label] of [["/lookup?champion=Thresh&build=mayhem", "ARAM: Mayhem"], ["/lookup?champion=Cassiopeia", "too few games"], ["/lookup?champion=Nasus", "not collected yet"]]) {
     await page.goto(path!);
     await ready(page);

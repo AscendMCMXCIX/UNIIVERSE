@@ -2,14 +2,14 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { WS_MIN_HEIGHT_REM, WS_NARROW_SECTION_REM, WS_QUERY, WS_SHORT_NARROW_QUERY, WS_SHORT_NARROW_REM, WS_SHORT_QUERY, WS_SHORT_REM, workspaceNow, workspaceShortNarrowNow, workspaceShortNow } from "./posture";
-import { WS_PANE_SECTION_REM, WS_TIER_ROWS } from "@/components/players/all-champions";
+import { CHAMPIONS_PER_PAGE, WS_PANE_SECTION_REM } from "@/components/players/all-champions";
 
 /*
   All Champions' one-screen workspace (docs/RESPONSIVE.md, "All Champions' workspace"): the CSS gate
   (globals.css, the `ws` and `ws-host` variants) and the page's own check (posture.ts, WS_QUERY) are
-  the same string, so the server's first paint and the hydrated page agree; and the first paint's
-  rows (WS_TIER_ROWS, drawn before the page can measure) are fewer than fit at the smallest window of
-  each tier in every band of widths, so hydration only adds rows below them.
+  the same string, so the server's first paint and the hydrated page agree; and the champions' ten
+  rows a page (CHAMPIONS_PER_PAGE, the owner's request of 1 Dec 2026) fit the workspace's least window
+  in every band of widths, in the short form and in the tall form.
 */
 
 const css = readFileSync(join(process.cwd(), "src", "app", "globals.css"), "utf8");
@@ -67,38 +67,53 @@ describe("the workspace's gate", () => {
 });
 
 /*
-  The champion list's arithmetic (docs/RESPONSIVE.md, "All Champions' workspace"; map3 §6), with the
-  page's own sizes: #content's padding 1.75rem top and bottom; the profile band 5.25rem and its border
-  (min(6.5rem, 120px) in windows 1000px tall or more); the tabs 2.75rem with 0.375rem above and below;
-  the section's one-line header 2.25rem and its 0.75rem gap; the card's two borders; its toolbar
-  (57px at 16px), heading row (39), footer (44) and the guard (16), each scaling with the root; rows
-  of 51px, the last a pixel shorter (no divider).
+  The champion list's arithmetic (docs/RESPONSIVE.md, "All Champions' workspace", the rows), with the
+  page's own sizes: #content's padding 1.75rem above, and below 1.75rem in the tall form and 0.75rem in
+  the short form (ws-short-host:pb-3); the profile band 5.25rem and its border (min(6.5rem, 120px) in
+  windows 1000px tall or more); the tabs 2.75rem with 0.375rem above and below; the section's one-line
+  header 2.25rem (a two-season header's second line 14px more, at 16px) and its 0.75rem gap; the card's
+  two borders, its toolbar (53px at 16px), heading row (40) and footer (44), each scaling with the root;
+  ten rows (CHAMPIONS_PER_PAGE) of one line: 2rem and a 1px divider in the tall form (a 1.5rem portrait,
+  0.25rem above and below), 1.5rem and the divider in the short form (1.25rem, 0.125rem), the first
+  without a divider. The card is as tall as its rows (fit, don't fill): it must end at least 12px
+  (MARGIN) above #content's padding.
 */
-function rowsThatFit(w: number, h: number): number {
+function spareUnderTen(w: number, h: number, o: { short: boolean; twoSeasons?: boolean }): number {
   const r = Math.min(22, Math.max(16, 16 + (w - 1536) * 0.0045));
   const s = r / 16;
   const band = (h >= 1000 ? Math.min(6.5 * r, 120) : 5.25 * r) + 2;
-  const top = 1.75 * r + band + 0.375 * r + 2.75 * r + 0.375 * r + 2.25 * r + 0.75 * r;
-  const frame = h - 1.75 * r - top;
-  const room = frame - 2 - (57 + 39 + 44 + 16) * s;
-  return Math.floor((room + 1) / (51 * s));
+  const top = 1.75 * r + band + 0.375 * r + 2.75 * r + 0.375 * r + 2.25 * r + (o.twoSeasons ? 14 * s : 0) + 0.75 * r;
+  const pad = (o.short ? 0.75 : 1.75) * r;
+  const row = (o.short ? 1.5 : 2) * r + 1;
+  const card = 2 + (53 + 40 + 44) * s + CHAMPIONS_PER_PAGE * row - 1;
+  return h - pad - top - card;
 }
 
-describe("the workspace's first paint (WS_TIER_ROWS)", () => {
-  // Each tier's smallest window in every band of widths (globals.css: the ws gate, board-at-mid, board-at-tall).
-  const tiers: Array<[keyof typeof WS_TIER_ROWS, Array<[number, number]>]> = [
-    ["gate", [[1280, 656], [1536, 656], [1536, 668], [1600, 680], [1664, 691], [1728, 703], [1792, 715], [1856, 727], [1920, 786], [2240, 845], [2560, 902]]],
-    ["mid", [[1535, 856], [1800, 920], [1920, 929], [2560, 1080], [2561, 1153]]],
-    ["tall", [[1535, 975], [1800, 1047], [1920, 1072], [2560, 1246], [2561, 1331]]],
-  ];
-  it("draws one row fewer than fit at each tier's smallest window, in every band", () => {
-    for (const [tier, windows] of tiers) for (const [w, h] of windows) expect(WS_TIER_ROWS[tier], `${tier} at ${w} × ${h}`).toBeLessThan(rowsThatFit(w, h));
+describe("the champions' ten rows a page (CHAMPIONS_PER_PAGE)", () => {
+  // The gate's least window in every band of widths, at the band's widest root (globals.css: the ws gate): the short form.
+  const gate: Array<[number, number]> = [[1280, 656], [1366, 657], [1536, 656], [1600, 668], [1664, 680], [1728, 691], [1792, 703], [1856, 715], [1920, 727], [2240, 786], [2560, 845], [2900, 902]];
+  // The tall form's least window: just past the short form's bound, 46 of the band's widest root (WS_SHORT_QUERY), at that root.
+  const tall: Array<[number, number]> = [[1536, 736], [1600, 750], [1664, 763], [1728, 776], [1792, 789], [1856, 803], [1920, 816], [1984, 829], [2240, 882], [2560, 948], [2816, 1001], [2900, 1012]];
+  it("is ten", () => {
+    expect(CHAMPIONS_PER_PAGE).toBe(10);
   });
-  it("matches the measured counts at the owner's sizes (map3 §6: 7, 9, 9 and 10 rows)", () => {
-    expect(rowsThatFit(1366, 768)).toBe(7);
-    expect(rowsThatFit(1440, 900)).toBe(9);
-    expect(rowsThatFit(1648, 900)).toBe(9);
-    expect(rowsThatFit(1920, 1080)).toBe(10);
+  it("fits the short form's least window in every band, a two-season header included, with the 12px margin", () => {
+    for (const [w, h] of gate) {
+      expect(spareUnderTen(w, h, { short: true }), `${w} × ${h}`).toBeGreaterThanOrEqual(12);
+      expect(spareUnderTen(w, h, { short: true, twoSeasons: true }), `${w} × ${h}, two seasons`).toBeGreaterThanOrEqual(12);
+    }
+  });
+  it("fits the tall form's least window in every band (46rem; a narrow section's 48rem with a two-season header), with the 12px margin", () => {
+    for (const [w, h] of tall) expect(spareUnderTen(w, h, { short: false }), `${w} × ${h}`).toBeGreaterThanOrEqual(12);
+    expect(spareUnderTen(1366, 768, { short: false, twoSeasons: true }), "1366 × 768, a narrow section, two seasons").toBeGreaterThanOrEqual(12);
+    expect(spareUnderTen(1463, 768, { short: false, twoSeasons: true }), "1463 × 768, a narrow section, two seasons").toBeGreaterThanOrEqual(12);
+  });
+  it("matches the measured room at the floor and the owner's sizes (1 Dec 2026, the sidebar open)", () => {
+    // Measured (the wide-champion demo): the card's foot 40px above the limit at 1366 × 657 (short), 55 at 1366 × 768, 187 at
+    // 1440 × 900; the arithmetic gives a pixel less (the drawn toolbar and heading round down).
+    expect(Math.round(spareUnderTen(1366, 657, { short: true }))).toBe(39);
+    expect(Math.round(spareUnderTen(1366, 768, { short: false }))).toBe(54);
+    expect(Math.round(spareUnderTen(1440, 900, { short: false }))).toBe(186);
   });
 });
 

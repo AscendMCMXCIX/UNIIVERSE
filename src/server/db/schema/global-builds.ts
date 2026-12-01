@@ -3,13 +3,15 @@ import type { GlobalKinds } from "@/domain/global-builds";
 
 /*
   Champion Intel's global builds (docs/GLOBAL_BUILDS.md, "Storage"; migration 0073): anonymous
-  weighted counts of what the ranked ladders' players at Diamond and above (the frame's floor,
-  domain/global-builds FRAME_FLOOR) in every region play, from a sample of public matches, PREPARED
-  AND SWITCHED OFF (server/global-builds/switch.ts): nothing writes here until the owner's steps
-  are done. Tiers are text: the frame's tiers are held by the ingestion route's schemas, not here. Counts only: no column can hold a player, a match id or a
-  Riot ID, every value has its kind's strict format (domain/global-builds validKindValue), and
-  tests/db/global-builds.test.ts refuses any identifier column in a `global_build*` table. Only the
-  current and previous patch are kept.
+  weighted counts of what the ranked ladders' players of every tier (the frame, Iron IV to
+  Challenger: domain/global-builds FRAME_FLOOR) in every region play, from a sample of public
+  matches, PREPARED AND SWITCHED OFF (server/global-builds/switch.ts): nothing writes here until the
+  owner's steps are done. Tiers are text: the frame's tiers are held by the ingestion route's
+  schemas, not here. Counts only: no column can hold a player, a match id or a Riot ID, every value
+  has its kind's strict format (domain/global-builds validKindValue), and
+  tests/db/global-builds.test.ts refuses any identifier column in a `global_build*` table. Stored per
+  patch; only the current patch and the two before it are kept, and the page reads the three
+  together (server/global-builds/store.ts).
 */
 
 /**
@@ -17,7 +19,7 @@ import type { GlobalKinds } from "@/domain/global-builds";
  * sums (Σw, Σw², Σw of the seats that won), tl the seats whose timeline was read, and kinds every
  * counted kind's values packed ({ kind: [[value, n, w, w2, ww], …] }, each kind's total entry first,
  * its 40 heaviest values after it). The key leads with the champion, so the page's read (one
- * champion, two patches, every category) is a range of it.
+ * champion, the three patches kept, every category) is a range of it.
  */
 export const globalBuilds = pgTable(
   "global_builds",
@@ -51,7 +53,7 @@ export const globalBuildTotals = pgTable(
     w: doublePrecision("w").notNull().default(0),
     /** Platform routing values ("euw1"): servers, not people. */
     platforms: jsonb("platforms").$type<string[]>().notNull().default([]),
-    /** The frame's ladder tiers seen ("DIAMOND"). */
+    /** The frame's ladder tiers seen ("GOLD"). */
     tiers: jsonb("tiers").$type<string[]>().notNull().default([]),
     firstWindow: timestamp("first_window", { withTimezone: true }),
     lastWindow: timestamp("last_window", { withTimezone: true }),
@@ -70,13 +72,13 @@ export const globalBuildCursors = pgTable("global_build_cursors", {
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
-/** Each stratum of the frame's player count on a patch (Diamond IV to Challenger; its last page found once a patch): the weights' population. Counts only: the ladders are never stored. */
+/** Each stratum of the frame's player count on a patch (Iron IV to Challenger, 31 per platform; its last page found once a patch): the weights' population. Counts only: the ladders are never stored. */
 export const globalBuildPopulation = pgTable(
   "global_build_population",
   {
     patch: text("patch").notNull(),
     platform: text("platform").notNull(),
-    /** DIAMOND … CHALLENGER (the frame's tiers; text, so a later floor needs no migration). */
+    /** IRON … CHALLENGER (the frame's tiers; text, so a change of the frame needs no migration). */
     tier: text("tier").notNull(),
     /** I … IV ("I" for Master and above). */
     division: text("division").notNull(),

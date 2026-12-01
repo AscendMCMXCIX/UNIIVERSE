@@ -322,7 +322,7 @@ for (const layout of LAYOUTS) {
     await blockFavicons(page);
     await page.setViewportSize(layout.size);
     await page.goto("/admin/resources");
-    await expect(page.getByTestId("admin-settings-tabs").getByRole("link")).toHaveText(["Branding", "Previews", "Resources", "Matchup notes"]);
+    await expect(page.getByTestId("admin-settings-tabs").getByRole("link")).toHaveText(["Branding", "Previews", "Resources"]);
     const manager = page.getByTestId("resources-manager");
     // The workspace once hydrated (its card's list), or the flow (no [data-workspace]).
     if (layout.workspace) await expect(page.getByTestId("resources-list")).toBeVisible();

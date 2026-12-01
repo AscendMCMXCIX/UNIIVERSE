@@ -177,11 +177,11 @@ export const ROOM_MIN = 12;
  */
 export const FILL_REASONS = {
   "equal-row":
-    "Cards side by side in one row share the row's height on purpose: Team Overview's lineup cards (the owner's equal-height player cards), Leaderboards' boards of a grid row (25 Nov 2026: no blank band, the shorter board's rows share the room), the matchup band's divided blocks and Admin Branding's two image slots (their buttons on one baseline).",
+    "Cards side by side in one row share the row's height on purpose: Team Overview's lineup cards (the owner's equal-height player cards), Leaderboards' boards of a grid row (25 Nov 2026: no blank band, the shorter board's rows share the room) and Admin Branding's two image slots (their buttons on one baseline).",
   centred: "A frame that centres what it holds in the room it is given: Team Overview's lineup, centred in the window under the page's header.",
   canvas: "A canvas fitted to the window: Admin Previews' scaled device, as large as the room allows.",
   "docked-panel": "A drawer docked to the window's edge, as tall as the window: the Peek's panel beside a page.",
-  panes: "All Champions' one window (the owner's design of 27 Nov 2026, docs/STANDARDS.md): the list and the open champion's pane side by side, their footers on one baseline at the frame's foot.",
+  panes: "All Champions' one window (the owner's design of 27 Nov 2026, docs/STANDARDS.md): the open champion's pane beside the list, at the frame's foot, its lists paged to the window (the list's card is as tall as its ten rows since 1 Dec 2026).",
 };
 
 /** The empty band a card may hold before it is a hole, in rem (48px at a 16px root): a part's gap is at most 1.5rem, a row at least 2.5rem. */

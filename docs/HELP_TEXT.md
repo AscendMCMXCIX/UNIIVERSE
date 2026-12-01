@@ -117,7 +117,10 @@ The overhaul's stage-0 inventory (`docs/overhaul/tooltips.json` on the `overhaul
 
 The kept items (86) are unchanged, except D09's words "Primary role" → "Main role" on the pool's role icon.
 
-## 27 Nov 2026: Matchup Intel's band (Release 19)
+## 27 Nov 2026: Matchup Intel's band (Release 19; retired 1 Dec 2026)
+
+Retired on 1 Dec 2026 with the band (docs/MATCHUP_INTEL.md): `src/domain/matchup/words.ts` and its
+test were removed. Kept as history.
 
 Every ⓘ and fixed sentence of the band is in `src/domain/matchup/words.ts`, each ⓘ one or two
 sentences of at most 25 words, none with a refused word or "you" (`src/domain/matchup/words.test.ts`

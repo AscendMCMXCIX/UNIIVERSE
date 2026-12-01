@@ -5,7 +5,7 @@ import { isRiftItem } from "@/server/riot/static/assets";
 /*
   The static data the global builds' collector reads on GitHub's runner (docs/GLOBAL_BUILDS.md,
   "The data source"): Data Dragon's versions, each counted patch's item.json (Summoner's Rift's
-  items, map 11, and Arena's, map 30) and championFull.json (the abilities' ranks, for the skill
+  items, map 11, ARAM's, map 12, and Arena's, map 30) and championFull.json (the abilities' ranks, for the skill
   order), and CommunityDragon's cherry-augments.json (Arena's augment names and rarity, once a patch:
   names only, no icons). Riot's static files, never the Riot API: no key is sent. Each file is read
   once a run once it has been read; one that failed is read again on a later game, at most once
@@ -29,6 +29,15 @@ function itemInfo(v: Json): BuildItemInfo {
 /** Whether Data Dragon's item is one of Arena's (map 30, its own copies of six digits included). */
 export function isArenaItem(id: string, v: { maps?: Record<string, boolean> } | undefined): boolean {
   return /^\d{1,6}$/.test(id) && v?.maps?.["30"] === true;
+}
+
+/**
+ * Whether Data Dragon's item is sold on ARAM's Howling Abyss (map 12): the standard items of up to
+ * four digits, as Summoner's Rift's (never Arena's six-digit copies, whatever their maps say). A
+ * seat that bought an item outside these gives no item kinds, never a wrong one.
+ */
+export function isAramItem(id: string, v: { maps?: Record<string, boolean> } | undefined): boolean {
+  return /^\d{1,4}$/.test(id) && v?.maps?.["12"] === true;
 }
 
 /**
@@ -62,18 +71,20 @@ export function arenaItemClasses(items: Readonly<Record<string, BuildItemInfo>>)
   return { completed, boots, known: ids };
 }
 
-/** A patch's item classes for each counted map, from its item.json: Summoner's Rift's by the builds' own rule (domain/champion-builds itemClasses), Arena's by arenaItemClasses. */
-export function itemClassesByMap(itemJson: unknown): { rift: ItemClasses; arena: ItemClasses } {
+/** A patch's item classes for each counted map, from its item.json: Summoner's Rift's (map 11) and ARAM's (map 12, its own items only: one sold on the Rift alone is not ARAM's) by the builds' own rule (domain/champion-builds itemClasses), Arena's by arenaItemClasses. */
+export function itemClassesByMap(itemJson: unknown): { rift: ItemClasses; arena: ItemClasses; aram: ItemClasses } {
   const data = ((itemJson as Json | null)?.data ?? {}) as Record<string, Json>;
   const rift: Record<string, BuildItemInfo> = {};
   const arena: Record<string, BuildItemInfo> = {};
+  const aram: Record<string, BuildItemInfo> = {};
   for (const [id, v] of Object.entries(data)) {
     if (!v || typeof v !== "object") continue;
     const maps = v as { maps?: Record<string, boolean> };
     if (isRiftItem(id, maps)) rift[id] = itemInfo(v);
     if (isArenaItem(id, maps)) arena[id] = itemInfo(v);
+    if (isAramItem(id, maps)) aram[id] = itemInfo(v);
   }
-  return { rift: itemClasses(rift), arena: arenaItemClasses(arena) };
+  return { rift: itemClasses(rift), arena: arenaItemClasses(arena), aram: itemClasses(aram) };
 }
 
 /** Each champion's Q, W, E and R ranks (Data Dragon's maxrank) by Riot's numeric key, from championFull.json; a champion missing one is left out. */
@@ -107,9 +118,9 @@ export function augmentNames(cherryAugments: unknown): Array<{ id: number; name:
   return [...out.values()].sort((a, b) => a.id - b.id);
 }
 
-/** What the collector reads of a patch: its item classes on both maps and the abilities' ranks; null parts where Data Dragon had nothing. */
+/** What the collector reads of a patch: its item classes on each counted map and the abilities' ranks; null parts where Data Dragon had nothing. */
 export interface PatchStatic {
-  items: { rift: ItemClasses; arena: ItemClasses } | null;
+  items: { rift: ItemClasses; arena: ItemClasses; aram: ItemClasses } | null;
   ranks: Map<number, SkillRanks> | null;
 }
 

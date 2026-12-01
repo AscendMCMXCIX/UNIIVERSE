@@ -1,4 +1,4 @@
-import { expect, test, type Locator, type Page } from "./test";
+import { expect, test, type Locator, type Page, type Route } from "./test";
 import { NARROW_MOUSE_WINDOWS, expectInReach } from "./reach";
 import { rosterEntry } from "./member-account";
 
@@ -342,7 +342,10 @@ test("the list read on while the preview is open stays where the reader is when 
 
 test("desktop: a pane taller than the window has no scroll of its own: the page scrolls it, its header stays on screen, its end comes into view, and opened from the list's end its top is under the tabs", async ({ page }, info) => {
   test.skip(info.project.name !== "desktop", "the pane: a computer's window");
-  await page.setViewportSize({ width: 1366, height: 540 });
+  // 526px tall since 1 Dec 2026: the opened opponent's detail lost its Champion Intel link (a line of about 48px), and at 540
+  // the pane with Demo Mid's opponent's games came to 534px, no longer taller than the window this test needs. (At 520 and
+  // less the pinned tab row's Filters runs past a 1366px page with the pane open: not this test's subject, tracked.)
+  await page.setViewportSize({ width: 1366, height: 526 });
   const profile = await demoMember(page, "Demo Mid");
   await page.goto(`${profile}/champions`);
   const rows = page.getByTestId("top-champion");
@@ -359,7 +362,7 @@ test("desktop: a pane taller than the window has no scroll of its own: the page 
   // An opponent's games beside its table make it taller than the window: still no scroll box, nothing in main scrolls.
   await pane(page).getByTestId("champion-preview-opponent").first().getByRole("button").click();
   await expect(pane(page).getByTestId("champion-preview-game").first()).toBeVisible();
-  await expect.poll(async () => (await pane(page).boundingBox())!.height, "taller than the window").toBeGreaterThan(540);
+  await expect.poll(async () => (await pane(page).boundingBox())!.height, "taller than the window").toBeGreaterThan(526);
   await expect.poll(() => beside(page, last)).toEqual(BESIDE);
   // The page's own wheel reads it to its end: its last line comes into view while its header stays pinned on screen.
   await page.mouse.move(1000, 300);
@@ -502,18 +505,20 @@ test("the opponents: one table of every lane opponent, a search, three orders wi
     await search.fill("");
     await expect(opponents).toHaveCount(all.length);
   } else await expect(search).toHaveCount(0);
-  // An opponent: its games and the link to Champion Intel with both champions side by side, the address replaced.
+  // An opponent: its games, their KDA and the lane at 10:00, the address replaced.
   const firstId = all[0]!.id;
-  const champion = (await row.getAttribute("data-champion"))!;
   const entries = await page.evaluate(() => history.length);
   await opponents.first().getByRole("button").click();
   await expect(page).toHaveURL(new RegExp(`vs=${firstId}`));
   expect(await page.evaluate(() => history.length)).toBe(entries);
   await expect(content.getByTestId("champion-preview-game").first()).toBeVisible();
-  // Matchup Intel (since 27 Nov 2026): the two champions in Compare, with the preview's position as the lane.
-  const lane = ({ TOP: "TOP", JUNGLE: "JUNGLE", MID: "MID", ADC: "BOTTOM", SUPPORT: "SUPPORT" } as Record<string, string>)[(await content.getAttribute("data-role"))!]!;
-  await expect(content.getByTestId("champion-preview-lookup")).toHaveAttribute("href", `/lookup?champion=${champion}&champion2=${firstId}&lane=${lane}`);
-  await expect(content.getByTestId("champion-preview-lookup")).toHaveText(/ vs .+ in Matchup Intel$/);
+  await expect(content.getByTestId("champion-preview-pairing-kda")).toBeVisible();
+  // Changed on 1 Dec 2026 (the owner's request: Champion Intel is a quick lookup of abilities and builds and runes): the opened
+  // opponent no longer links to Matchup Intel; its games stay. From 27 Nov 2026 it linked to Compare with the position as the lane.
+  await expect(content.getByTestId("champion-preview-lookup")).toHaveCount(0);
+  await expect(content.getByTestId("champion-preview-pairing").getByRole("link", { name: /Matchup Intel|Champion Intel/ })).toHaveCount(0);
+  // Whatever the page is called (Champions since 1 Dec 2026), the opened opponent never leads to it.
+  await expect(content.getByTestId("champion-preview-pairing").locator('a[href^="/lookup"]')).toHaveCount(0);
   if (info.project.name === "desktop") {
     // Beside the table: the table stays, and "Clear" (or the row again) puts the opponent back.
     await expect(content.getByTestId("champion-preview-opponent-table")).toBeVisible();
@@ -931,14 +936,15 @@ test("tablets: upright, no room for both: the sheet, its targets 44px; held side
   await page.getByTestId("champion-preview-foot").waitFor();
   // Measured at rest: while the sheet opens its 44px ✕ can measure 43.999px.
   await expect.poll(() => sheet.evaluate((d) => d.getAnimations({ subtree: true }).length)).toBe(0);
-  // Its ✕, the positions, an opponent's row, an opened opponent's link and its games: 44px targets on a touch screen.
+  // Its ✕, the positions, an opponent's row, an opened opponent's way back and its games: 44px targets on a touch screen.
   const close = (await sheet.getByTestId("champion-preview-close").boundingBox())!;
   expect(Math.min(close.width, close.height)).toBeGreaterThanOrEqual(44);
   for (const h of await page.getByTestId("champion-preview-role").evaluateAll((els) => els.map((e) => e.getBoundingClientRect().height))) expect(h).toBeGreaterThanOrEqual(44);
   expect((await page.getByTestId("champion-preview-opponent").first().getByRole("button").boundingBox())!.height).toBeGreaterThanOrEqual(44);
   await page.getByTestId("champion-preview-opponent").first().getByRole("button").click();
-  await expect(page.getByTestId("champion-preview-lookup")).toBeVisible();
-  for (const id of ["champion-preview-lookup", "champion-preview-opponents-back", "champion-preview-game"]) expect((await page.getByTestId(id).first().boundingBox())!.height, `${id}: a 44px target on touch`).toBeGreaterThanOrEqual(44);
+  await expect(page.getByTestId("champion-preview-pairing")).toBeVisible();
+  await expect(page.getByTestId("champion-preview-lookup")).toHaveCount(0);
+  for (const id of ["champion-preview-opponents-back", "champion-preview-game"]) expect((await page.getByTestId(id).first().boundingBox())!.height, `${id}: a 44px target on touch`).toBeGreaterThanOrEqual(44);
   await page.goBack();
   await expect(page.getByTestId("champion-preview")).toHaveCount(0);
   await expect(page).not.toHaveURL(/champion=/);
@@ -1201,4 +1207,334 @@ test("after Show all: a row reached through it opens its preview, closes, and co
   await expect(page).not.toHaveURL(/champion=/);
   await expect(rows, "the whole list still shown").toHaveCount(total);
   await expect.poll(async () => Math.abs((await at()).y - before.y), { message: "the row where it was" }).toBeLessThanOrEqual(3);
+});
+
+/*
+  A pick that looked stuck (the owner's report of 1 Dec 2026: "Sometimes when trying to change champions or opponents in All
+  Champions it gets stuck with no indication that it's actually loading, feels like it's a performance issue"; preview-data.ts,
+  champion-matchups.tsx; docs/MATCHUPS.md, "Data path"):
+  - a pick made while the page refreshes (FreshnessWatcher on a changed version, the Refresh button) shows at once: until then
+    the row and the pane waited for the whole profile render;
+  - a slow answer says it is loading where the answer goes, the region aria-busy until it is in (in view in a phone's sheet);
+  - an answer that never comes back, or fails, says so with Try again (Reload for a page from an earlier build), and Try again
+    goes at once, past the request that hung (Server Actions run one at a time);
+  - an answer in hand is drawn at once on a revisit, also after a refresh that changed nothing.
+  Screenshots of the loading line: test-results/champion-preview-loading/.
+*/
+const LOADING_SHOTS = "test-results/champion-preview-loading";
+const isAction = (route: Route) => route.request().method() === "POST" && !!route.request().headers()["next-action"];
+
+/** The preview's Server Action requests (or those whose body `which` picks) held `ms` before they go on: a slow production answer. */
+async function slowActions(page: Page, ms: number, which: (body: string) => boolean = () => true) {
+  await page.route("**/*", async (route) => {
+    if (!isAction(route) || !which(route.request().postData() ?? "")) return route.fallback();
+    await new Promise((done) => setTimeout(done, ms));
+    await route.fallback().catch(() => undefined);
+  });
+}
+
+/**
+ * The page's next refresh held `ms` on its way: /api/freshness answers a changed version once (FreshnessWatcher then calls
+ * router.refresh(); a profile asks as it mounts), and the refresh's request for the page (a GET of its RSC payload, not a
+ * prefetch) waits. `started` resolves once that request is on its way.
+ */
+async function heldRefresh(page: Page, path: string, ms: number) {
+  let start!: () => void;
+  const started = new Promise<void>((done) => (start = done));
+  let changed = false;
+  let held = false;
+  let released = false;
+  await page.route(
+    (url) => url.pathname === "/api/freshness",
+    (route) => {
+      if (changed) return route.fallback();
+      changed = true;
+      return route.fulfill({ contentType: "application/json", body: JSON.stringify({ v: `changed-${Date.now()}`, pace: "idle" }) });
+    },
+  );
+  await page.route(
+    (url) => url.pathname === path,
+    async (route) => {
+      const req = route.request();
+      if (held || req.method() !== "GET" || req.headers()["rsc"] !== "1" || req.headers()["next-router-prefetch"]) return route.fallback();
+      held = true;
+      start();
+      await new Promise((done) => setTimeout(done, ms));
+      released = true;
+      await route.fallback().catch(() => undefined);
+    },
+  );
+  return { started, released: () => released };
+}
+
+test("a pick made while the page refreshes shows at once: the row, the preview and its loading line within a second, a champion and then an opponent (the owner's report of 1 Dec 2026)", async ({ page }, info) => {
+  test.skip(info.project.name === "tablet", "the pane (desktop) and the sheet (phone)");
+  const profile = await demoMember(page);
+  const path = `${profile}/champions`;
+  const content = page.getByTestId("champion-preview-content");
+  // The answers slow (a cold production answer: 1–3 s), so their loading line is there to see.
+  await slowActions(page, 1_500);
+  // A champion: the refresh the profile asks for as it mounts (a changed version) held 4 s on its way, the pick 300 ms in.
+  const refresh = await heldRefresh(page, path, 4_000);
+  await page.goto(path);
+  const mounted = Date.now();
+  const row = page.getByTestId("top-champion").nth(1);
+  await refresh.started;
+  await page.waitForTimeout(300);
+  const id = (await row.getAttribute("data-champion"))!;
+  await row.getByTestId("open-champion").click();
+  // Until 1 Dec 2026 about 4.7 s: Next held the address with the refresh, and with it the row and the pane.
+  await expect(row, "the row selected at once").toHaveAttribute("data-selected", "true", { timeout: 1_000 });
+  await expect(content, "the preview shows the champion at once").toHaveAttribute("data-champion", id, { timeout: 1_000 });
+  await expect(content.getByTestId("champion-preview-opponents").getByTestId("champion-preview-loading-line"), "and says it is loading").toBeVisible({ timeout: 1_000 });
+  expect(refresh.released(), "all while the refresh is on its way").toBe(false);
+  // Then the answer.
+  await expect(content.getByTestId("champion-preview-opponents")).toHaveAttribute("data-state", "answered");
+  await expect(page).toHaveURL(new RegExp(`champion=${id}`));
+
+  // An opponent: another refresh held 4 s, asked for as the tab is focused again (five seconds after the last ask at least).
+  const opponent = content.locator("[data-opponent-row]:visible").first();
+  await expect(opponent).toBeVisible();
+  const again = await heldRefresh(page, path, 4_000);
+  const wait = mounted + 5_500 - Date.now();
+  if (wait > 0) await page.waitForTimeout(wait);
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await again.started;
+  await page.waitForTimeout(300);
+  const vs = (await opponent.getAttribute("data-opponent-row"))!;
+  await opponent.click();
+  const pairing = content.getByTestId("champion-preview-pairing");
+  await expect(pairing, "the opponent's games open at once").toHaveAttribute("data-champion", vs, { timeout: 1_000 });
+  await expect(pairing.getByTestId("champion-preview-loading-line"), "and say they are loading").toHaveText("Loading games…", { timeout: 1_000 });
+  expect(again.released(), "all while the refresh is on its way").toBe(false);
+  await expect(pairing.getByTestId("champion-preview-games")).toBeVisible();
+  await expect(page).toHaveURL(new RegExp(`vs=${vs}`));
+});
+
+for (const motion of ["no-preference", "reduce"] as const) {
+  test(`a slow answer says it is loading where the answer goes, aria-busy until it is in: the opponents, then an opponent's games, in view in a phone's sheet (motion: ${motion})`, async ({ page }, info) => {
+    await page.emulateMedia({ reducedMotion: motion });
+    const profile = await demoMember(page);
+    await page.goto(`${profile}/champions`);
+    const rows = page.getByTestId("top-champion");
+    await expect(rows.nth(1)).toBeVisible();
+    await page.waitForLoadState("networkidle");
+    // A cold production answer takes 1–3 s.
+    await slowActions(page, 1_500);
+    const content = page.getByTestId("champion-preview-content");
+    await openRow(page, rows.nth(0));
+    const region = content.getByTestId("champion-preview-opponents");
+    const line = region.getByTestId("champion-preview-loading-line");
+    await expect(line).toHaveText("Loading…");
+    await expect(region).toHaveAttribute("aria-busy", "true");
+    await expect(region).toHaveAttribute("data-state", "loading");
+    // The rows' placeholders are still there for the Production check (scripts/champion-preview-facts.mjs).
+    await expect(region.getByTestId("champion-preview-loading")).toBeVisible();
+    // In view where it opens: beside the list, or in the phone's sheet without scrolling it.
+    await expect(line).toBeInViewport({ ratio: 1 });
+    // The spinner turns, except under reduced motion, where the words say it.
+    expect(await line.locator("svg").evaluate((svg) => getComputedStyle(svg).animationName)).toBe(motion === "reduce" ? "none" : "spin");
+    if (motion === "no-preference") await page.screenshot({ path: `${LOADING_SHOTS}/${info.project.name}-${page.viewportSize()!.width}x${page.viewportSize()!.height}-opponents.png` });
+    await expect(region).toHaveAttribute("data-state", "answered");
+    await expect(region).not.toHaveAttribute("aria-busy", /.*/);
+    await expect(line).toHaveCount(0);
+    // An opponent's games: "Loading games…" on its KDA line.
+    await content.locator("[data-opponent-row]:visible").first().click();
+    const pairing = content.getByTestId("champion-preview-pairing");
+    const games = pairing.getByTestId("champion-preview-loading-line");
+    await expect(games).toHaveText("Loading games…");
+    await expect(pairing).toHaveAttribute("aria-busy", "true");
+    await expect(games).toBeInViewport({ ratio: 1 });
+    if (motion === "no-preference") await page.screenshot({ path: `${LOADING_SHOTS}/${info.project.name}-${page.viewportSize()!.width}x${page.viewportSize()!.height}-games.png` });
+    await expect(pairing.getByTestId("champion-preview-games")).toBeVisible();
+    await expect(pairing).not.toHaveAttribute("aria-busy", /.*/);
+    await expect(games).toHaveCount(0);
+  });
+}
+
+test("desktop: an answer that never comes back fails after 15 s with Try again, which goes at once past the request that hung (Server Actions run one at a time)", async ({ page }, info) => {
+  test.skip(info.project.name !== "desktop", "the same rule on every width");
+  await page.clock.install();
+  const profile = await demoMember(page);
+  await page.goto(`${profile}/champions`);
+  const rows = page.getByTestId("top-champion");
+  await expect(rows.nth(1)).toBeVisible();
+  await page.waitForLoadState("networkidle");
+  let hung: Route | null = null;
+  await page.route("**/*", (route) => {
+    if (hung || !isAction(route)) return route.fallback();
+    // Never answered.
+    hung = route;
+  });
+  const content = page.getByTestId("champion-preview-content");
+  // Opened from the keyboard: a mouse's press would ask ahead of the click, and the click's own history call would then take
+  // the head of the queue from that request, so the request would not be holding the queue as a hung request does.
+  await rows.nth(0).getByTestId("open-champion").focus();
+  await page.keyboard.press("Enter");
+  await expect(content).toHaveAttribute("data-champion", (await rows.nth(0).getAttribute("data-champion"))!);
+  const region = content.getByTestId("champion-preview-opponents");
+  await expect(region.getByTestId("champion-preview-loading-line")).toBeVisible();
+  await expect.poll(() => hung !== null, { message: "the request on its way" }).toBe(true);
+  await page.clock.fastForward(14_000);
+  await expect(region).toHaveAttribute("data-state", "loading");
+  await page.clock.fastForward(1_500);
+  await expect(region).toHaveAttribute("data-state", "failed");
+  await expect(region.getByTestId("champion-preview-load-failed")).toContainText("The games are taking too long to load.");
+  await expect(region).not.toHaveAttribute("aria-busy", /.*/);
+  await region.getByTestId("champion-preview-retry").click();
+  // The focus on the region's heading (the button gone while it loads), and the answer while the first request still hangs:
+  // without Try again's restore of the address, the new request would wait behind it for good.
+  await expect(region.getByRole("heading", { name: "Lane opponents" })).toBeFocused();
+  await expect(region).toHaveAttribute("data-state", "answered");
+  await (hung as Route | null)?.abort().catch(() => undefined);
+});
+
+test("desktop: a failed answer (a 504) says so with Try again, for the opponents and for an opponent's games, and Try again loads it", async ({ page }, info) => {
+  test.skip(info.project.name !== "desktop", "the same rule on every width");
+  const profile = await demoMember(page);
+  await page.goto(`${profile}/champions`);
+  const rows = page.getByTestId("top-champion");
+  await expect(rows.nth(1)).toBeVisible();
+  await page.waitForLoadState("networkidle");
+  let refuse = 1;
+  await page.route("**/*", (route) => {
+    if (!refuse || !isAction(route)) return route.fallback();
+    refuse--;
+    return route.fulfill({ status: 504, contentType: "text/plain", body: "Gateway Timeout" });
+  });
+  const content = page.getByTestId("champion-preview-content");
+  await openRow(page, rows.nth(0));
+  const region = content.getByTestId("champion-preview-opponents");
+  await expect(region).toHaveAttribute("data-state", "failed");
+  await expect(region.getByTestId("champion-preview-load-failed")).toContainText("The games could not be loaded.");
+  await expect(region.getByTestId("champion-preview-reload")).toHaveCount(0);
+  await region.getByTestId("champion-preview-retry").click();
+  await expect(region).toHaveAttribute("data-state", "answered");
+  // An opponent's games, the same.
+  refuse = 1;
+  await content.locator("[data-opponent-row]:visible").first().click();
+  const pairing = content.getByTestId("champion-preview-pairing");
+  await expect(pairing.getByTestId("champion-preview-load-failed")).toContainText("The games could not be loaded.");
+  await pairing.getByTestId("champion-preview-retry").click();
+  await expect(pairing.getByRole("heading", { level: 4 })).toBeFocused();
+  await expect(pairing.getByTestId("champion-preview-games")).toBeVisible();
+  await expect(pairing.getByTestId("champion-preview-load-failed")).toHaveCount(0);
+});
+
+test("desktop: a page from an earlier build that could not reload itself says the app was updated, with Reload (not Try again), which reloads it", async ({ page }, info) => {
+  test.skip(info.project.name !== "desktop", "the same rule on every width");
+  const profile = await demoMember(page);
+  await page.goto(`${profile}/champions`);
+  const rows = page.getByTestId("top-champion");
+  await expect(rows.nth(1)).toBeVisible();
+  await page.waitForLoadState("networkidle");
+  // The page reloaded itself for a new version a moment ago (new-version.tsx): a second reload within the minute is refused.
+  await page.evaluate(() => sessionStorage.setItem("uniiverse.new-version-reload", String(Date.now())));
+  const unknown = (route: Route) => (isAction(route) ? route.fulfill({ status: 404, headers: { "x-nextjs-action-not-found": "1", "content-type": "text/plain" }, body: "Server action not found." }) : route.fallback());
+  await page.route("**/*", unknown);
+  const content = page.getByTestId("champion-preview-content");
+  await openRow(page, rows.nth(0));
+  const region = content.getByTestId("champion-preview-opponents");
+  await expect(region).toHaveAttribute("data-state", "failed");
+  await expect(region.getByTestId("champion-preview-load-failed")).toContainText("The app was updated while this page was open.");
+  await expect(region.getByTestId("champion-preview-retry")).toHaveCount(0);
+  await page.unroute("**/*", unknown);
+  await page.evaluate(() => ((window as unknown as { drawnBefore?: boolean }).drawnBefore = true));
+  const loaded = page.waitForEvent("load");
+  await region.getByTestId("champion-preview-reload").click();
+  await loaded;
+  expect(await page.evaluate(() => (window as unknown as { drawnBefore?: boolean }).drawnBefore === true), "a new document").toBe(false);
+  // The champion kept in the address, its answer in the reloaded page.
+  await expect(page.getByTestId("champion-preview-opponents")).toHaveAttribute("data-state", "answered");
+});
+
+test("desktop: champions A, B, then A again, B's answer arriving last: the preview stays on A, its own opponents", async ({ page }, info) => {
+  test.skip(info.project.name !== "desktop", "the same rule on every width");
+  const profile = await demoMember(page);
+  await page.goto(`${profile}/champions`);
+  const rows = page.getByTestId("top-champion");
+  await expect(rows.nth(1)).toBeVisible();
+  await page.waitForLoadState("networkidle");
+  const [a, b] = [(await rows.nth(0).getAttribute("data-champion"))!, (await rows.nth(1).getAttribute("data-champion"))!];
+  const content = page.getByTestId("champion-preview-content");
+  const region = content.getByTestId("champion-preview-opponents");
+  const opponents = () => region.locator("[data-testid=champion-preview-opponent]:visible").evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.champion));
+  await openRow(page, rows.nth(0));
+  await expect(region).toHaveAttribute("data-state", "answered");
+  const mine = await opponents();
+  expect(mine.length).toBeGreaterThan(0);
+  // B's answer held until A is drawn again.
+  let release!: () => void;
+  const held = new Promise<void>((done) => (release = done));
+  await page.route("**/*", async (route) => {
+    if (!isAction(route) || !(route.request().postData() ?? "").includes(`"champion":"${b}"`)) return route.fallback();
+    await held;
+    await route.fallback().catch(() => undefined);
+  });
+  await rows.nth(1).getByTestId("open-champion").click();
+  await expect(content).toHaveAttribute("data-champion", b);
+  await expect(region).toHaveAttribute("data-state", "loading");
+  await rows.nth(0).getByTestId("open-champion").click();
+  await expect(content).toHaveAttribute("data-champion", a);
+  await expect(region).toHaveAttribute("data-state", "answered");
+  const answered = page.waitForResponse((r) => r.request().method() === "POST" && (r.request().postData() ?? "").includes(`"champion":"${b}"`));
+  release();
+  await (await answered).finished();
+  await page.waitForTimeout(300);
+  await expect(content).toHaveAttribute("data-champion", a);
+  await expect(page).toHaveURL(new RegExp(`champion=${a}`));
+  await expect(region).toHaveAttribute("data-state", "answered");
+  expect(await opponents(), "A's own opponents").toEqual(mine);
+});
+
+test("desktop: a champion opened again is drawn at once, never a frame of loading and no request, also after a refresh that changed none of the list's figures", async ({ page }, info) => {
+  test.skip(info.project.name !== "desktop", "the same rule on every width");
+  const profile = await demoMember(page);
+  const path = `${profile}/champions`;
+  await page.goto(path);
+  const mounted = Date.now();
+  const rows = page.getByTestId("top-champion");
+  await expect(rows.nth(1)).toBeVisible();
+  await page.waitForLoadState("networkidle");
+  const content = page.getByTestId("champion-preview-content");
+  const region = content.getByTestId("champion-preview-opponents");
+  for (const i of [0, 1]) {
+    await openRow(page, rows.nth(i));
+    await expect(region).toHaveAttribute("data-state", "answered");
+  }
+  let asked = 0;
+  page.on("request", (r) => {
+    if (r.method() === "POST" && r.headers()["next-action"]) asked++;
+  });
+  // Any frame with the loading line or the placeholders, from here on.
+  await page.evaluate(() => {
+    const w = window as unknown as { sawLoading: number };
+    w.sawLoading = 0;
+    const sel = "[data-testid=champion-preview-loading-line], [data-testid=champion-preview-loading]";
+    new MutationObserver((records) => {
+      for (const r of records) for (const n of r.addedNodes) if (n instanceof Element && (n.matches(sel) || n.querySelector(sel))) w.sawLoading++;
+    }).observe(document.body, { subtree: true, childList: true });
+  });
+  const sawLoading = () => page.evaluate(() => (window as unknown as { sawLoading: number }).sawLoading);
+  await rows.nth(0).getByTestId("open-champion").click();
+  await expect(content).toHaveAttribute("data-champion", (await rows.nth(0).getAttribute("data-champion"))!);
+  await expect(region).toHaveAttribute("data-state", "answered");
+  expect(await sawLoading(), "no frame of loading").toBe(0);
+  expect(asked, "nothing asked again").toBe(0);
+  // A refresh that changes none of the list's figures (FreshnessWatcher refreshes for any change in the player's data):
+  // shown again after five seconds, the page asks for its version, which has "changed".
+  const freshness = (url: URL) => url.pathname === "/api/freshness";
+  await page.route(freshness, (route) => route.fulfill({ contentType: "application/json", body: JSON.stringify({ v: `changed-${Date.now()}`, pace: "idle" }) }));
+  const refreshed = page.waitForResponse((r) => new URL(r.url()).pathname === path && r.request().headers()["rsc"] === "1" && !r.request().headers()["next-router-prefetch"]);
+  const wait = mounted + 5_500 - Date.now();
+  if (wait > 0) await page.waitForTimeout(wait);
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await (await refreshed).finished();
+  await page.unroute(freshness);
+  await page.waitForTimeout(300);
+  await rows.nth(1).getByTestId("open-champion").click();
+  await expect(content).toHaveAttribute("data-champion", (await rows.nth(1).getAttribute("data-champion"))!);
+  await expect(region).toHaveAttribute("data-state", "answered");
+  expect(await sawLoading(), "no frame of loading after the refresh").toBe(0);
+  expect(asked, "nothing asked again after the refresh").toBe(0);
 });

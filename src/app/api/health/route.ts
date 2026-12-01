@@ -15,7 +15,6 @@ import { digestHealth } from "@/server/riot/static/digests";
 import { staticDataHealth } from "@/server/ops/static-health";
 import { STATIC_ATTEMPT_KEY, type StaticAttempt } from "@/server/riot/static/assets";
 import { globalBuildsHealth } from "@/server/global-builds/state";
-import { notesCounts } from "@/server/matchup/notes-store";
 import { rankedYearHealth } from "@/domain/ranked-year";
 
 export const dynamic = "force-dynamic";
@@ -39,8 +38,8 @@ const RANK_SCHEDULE_SILENT_MS = 20 * 60_000;
  * (server/ops/health-notices.ts): the five-minute schedule turned off after it was on, and jobs set
  * to 0 in Admin; they warn in the Production check and never fail a scheduled run. `globalBuilds`
  * says whether Champion Intel's global builds' collection is on or off (server/global-builds/switch.ts:
- * the code switch, and never on the in-memory demo), nothing more. `matchupNotes`
- * counts Matchup Intel's published notes by their state now (numbers only). `rankedYear` says whether
+ * the code switch, and never on the in-memory demo), nothing more (Matchup Intel's `matchupNotes`
+ * counts went with its notes on 1 Dec 2026). `rankedYear` says whether
  * the current patch's game version has its ranked year (domain/ranked-year.ts `rankedYearHealth`):
  * listed in `failingJobs` as "ranked-year" from the first patch of a year RANKED_YEARS does not know
  * (18.1 in January 2028), with what to add; nothing is read for it (the patch above).
@@ -129,15 +128,6 @@ export async function GET() {
       log("warn", "health.digests_failed", { error });
       return null;
     });
-    // Matchup Intel's reviewed notes (server/matchup/notes-store.ts): how many are published and how
-    // many of those show as fresh, not re-checked, or hidden now. Numbers only, cached ten minutes
-    // per instance; a failure lists none rather than failing the check.
-    const matchupNotes = await notesCounts(handle.db)
-      .then(({ published, fresh, stale, hidden }) => ({ published, fresh, stale, hidden }))
-      .catch((error: unknown) => {
-        log("warn", "health.matchup_notes_failed", { error });
-        return null;
-      });
     const accountsReadAt = read?.cursor ? new Date(Number(read.cursor) * 1000) : null;
     return NextResponse.json({
       ...base,
@@ -148,7 +138,6 @@ export async function GET() {
       failingJobs: failing,
       notices,
       digests,
-      matchupNotes,
       staticData,
       rankedYear,
       riot: { credential: credential.state },

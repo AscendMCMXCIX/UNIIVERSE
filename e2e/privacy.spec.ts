@@ -22,12 +22,14 @@ test("is public, linked from sign-in, and lists what is stored, who sees it and 
   await expect(guest).toHaveURL(/\/privacy$/);
   await expect(guest.getByRole("heading", { name: "Privacy", level: 1 })).toBeVisible();
   const stored = guest.getByTestId("privacy-stored").locator(":scope > li");
-  // 14 since 27 Nov 2026: Matchup Intel's reviewed notes, the reviewing administrator's account stored with each.
+  // 14 since 27 Nov 2026: Matchup Intel's reviewed notes, the reviewing administrator's account stored with each. Retired on
+  // 1 Dec 2026 (no page reads or edits them), the notes are still stored, so the row stays and says so.
   await expect(stored).toHaveCount(14);
-  await expect(stored.filter({ hasText: "Matchup notes administrators write" })).toContainText('the reviewer shown as "an administrator"');
-  // Retiring a note keeps it on record with its reviewer (Admin's All notes): the notice says so, never that retiring ends the link.
-  await expect(stored.filter({ hasText: "Matchup notes administrators write" })).toContainText("a published note, retired notes included, stays on record with its review and its account");
-  await expect(stored.filter({ hasText: "Match records" })).toContainText("how the two players of that lane compared at 10 minutes");
+  const notes = stored.filter({ hasText: "Matchup notes administrators wrote until 1 December 2026" });
+  await expect(notes).toContainText("kept as stored");
+  await expect(notes).toContainText("removes the link to their account");
+  // Champion Intel no longer compares a lane's two players at 10 minutes (removed 1 Dec 2026): the notice no longer claims that use.
+  await expect(stored.filter({ hasText: "Match records" })).not.toContainText("how the two players of that lane compared at 10 minutes");
   await expect(stored.filter({ hasText: "Page speed counts" })).toContainText("Nothing identifies you");
   // Clash Scout's saved scouts were deleted with its tables (migration 0064): nothing about them is stored.
   await expect(stored.filter({ hasText: "Clash" })).toHaveCount(0);

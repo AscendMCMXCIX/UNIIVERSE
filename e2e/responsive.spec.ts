@@ -54,7 +54,7 @@ test("navigation is usable", async ({ page }) => {
     // Bottom tab bar on phones: the sidebar's four destinations, the current one lit, Team's sections
     // under the top bar (docs/MOBILE.md; e2e/mobile-nav.spec.ts checks the rest of the phone frame).
     const tabs = page.getByTestId("phone-tabbar").locator("a");
-    await expect(tabs).toHaveText(["My Profile", "Team", "Champion Intel", "Resources"]);
+    await expect(tabs).toHaveText(["My Profile", "Team", "Champions", "Resources"]);
     await expect(page.getByTestId("phone-tabbar").getByTestId("tab-team")).toHaveAttribute("aria-current", "page");
     await page.getByTestId("team-chrome-tab-matches").click();
     await expect(page).toHaveURL(/\/matches$/);
@@ -75,12 +75,12 @@ test("navigation is usable", async ({ page }) => {
     // Team's sections are the pinned tabs in the page.
     const nav = page.getByRole("navigation", { name: "Primary" });
     await expect(nav).toHaveCount(1);
-    await expect(nav.getByRole("link")).toHaveText(["My Profile", "Team", "Champion Intel", "Resources"]);
+    await expect(nav.getByRole("link")).toHaveText(["My Profile", "Team", "Champions", "Resources"]);
     await expect(nav.getByRole("link", { name: "Team" })).toHaveAttribute("aria-current", "page");
     await expect(page.getByTestId("menu-button")).toHaveCount(0);
-    await nav.getByRole("link", { name: "Champion Intel" }).click();
+    await nav.getByRole("link", { name: "Champions", exact: true }).click();
     await expect(page).toHaveURL(/\/lookup$/);
-    await expect(nav.getByRole("link", { name: "Champion Intel" })).toHaveAttribute("aria-current", "page");
+    await expect(nav.getByRole("link", { name: "Champions", exact: true })).toHaveAttribute("aria-current", "page");
     await nav.getByRole("link", { name: "Resources" }).click();
     await expect(page).toHaveURL(/\/resources$/);
     await expect(nav.getByRole("link", { name: "Resources" })).toHaveAttribute("aria-current", "page");
