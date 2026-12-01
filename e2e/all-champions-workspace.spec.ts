@@ -919,10 +919,11 @@ test("accessibility: axe on the list, Ambessa and Darius; the pagers' labels, th
   await page.setViewportSize({ width: 1366, height: 768 });
   await settled(page);
   await expect(page.getByTestId("opponents-pager-live")).toHaveText(live!);
-  // Each row's place on the whole list (the resize went back to the open champion's page).
-  await page.getByTestId("all-champions-next").click();
+  // Each row's place on the whole list. The list keeps its page across the resize: ten a page at every size since 1 Dec 2026
+  // (until then the resize changed the count and went back to the open champion's page, and Next came back to page 2).
   const list = await region(page, "list");
-  expect(list.page).toBe(2);
+  expect(list.page, "the resize kept the list's page").toBe(2);
+  expect(list.per).toBe(10);
   const first = rowsOnPage(page).first();
   await expect(first).toHaveAttribute("aria-setsize", "30");
   await expect(first).toHaveAttribute("aria-posinset", String(list.per + 1));
