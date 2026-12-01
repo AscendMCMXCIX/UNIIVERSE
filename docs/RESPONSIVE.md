@@ -1649,6 +1649,29 @@ is not a workspace and is unchanged. Pattern (c).
   28 Nov 2026 review's fixes: the footer counted twice, and the shorter board counting the taller's
   height), sidebar open; a resize gives the pages a fresh load gives (1366 × 700, 720, 740 and 768,
   1440 and 1648 × 900, 1920 × 1080 measured). With a full roster the rankings page at every size.
+- **A new season's first days** (1 Dec 2026). When Riot's first patch of a year lands (17.1 in January
+  2027) the records' season has no game, the season before offered beside it, while Recent form (the
+  last 60 days) and the milestones keep theirs. Found on the new-season demo (`UNIIVERSE_DEMO_NEW_SEASON=1`,
+  docs/RANKED_PROGRESS.md, "Season views") and fixed the same day: the seven empty record cells said "No
+  game sets this record yet this season." on two lines of their own (three-line cells, the panel 64px
+  taller), which put Recent form in pages at 1366 × 768 with 56px under its last row (the spare-room
+  check's bound is 24px); the empty multikill board left a band under its legend; and the empty records
+  named no season (the header's season is a choice there, `records-season`, not the `records-season-label`
+  of a single season). Now a two-line cell draws "No game yet" on the holder's line (the sentence read
+  out), so the cells stay 44px and Recent form shows its seven rows unpaged from 1366 × 768; the records'
+  title says "No games in Season 2027 yet"; the empty multikill line takes the board's room, its words
+  centred, the legend at the board's foot, and names the season ("No active player has 20 games with
+  multikill counts in Season 2027 yet."). At the floor the rankings page as on the default demo.
+  `e2e/leaderboards-new-season.spec.ts` (desktop, in the suite: it starts its own demo server with the
+  flag on the suite's port plus 23, as `leaderboards-full-roster.spec.ts` does, no workflow or job of
+  its own) holds the names, one screen at the eight and the floor (`fits()`), and the Production check's
+  one-screen facts (no blank band in a board, no hole) from 1366 × 768 to 1920 × 1080, the sidebar open
+  and folded, with CI's wider text. Any other spec against that demo, by hand: start a server with the
+  flag on the suite's port (the suite's own settings in `playwright.config.ts`' `webServer.env`, plus
+  `UNIIVERSE_DEMO_NEW_SEASON=1`: `pnpm start -p 3206`), then run the specs with `E2E_PORT=3206` (outside
+  CI the suite reuses a server already on its port), for example `pnpm exec playwright test
+  e2e/one-screen.spec.ts -g Leaderboards --project=desktop --trace off`. The tests that read the
+  default demo's season data (records held, multikill rows, a record's game) fail there by design.
 
 ### Team Overview (28 Nov 2026)
 
