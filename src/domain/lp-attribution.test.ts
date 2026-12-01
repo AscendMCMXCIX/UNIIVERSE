@@ -192,6 +192,38 @@ describe("attributeLp across the 2027 ranked year's reset (Iron IV, Riot's count
   });
 });
 
+/*
+  2027's visual reset that keeps Riot's count (the "Ranked Rush" of Riot's 16 Nov 2026 update, which did not say whether wins
+  and losses restart): the count never goes down, so only the fall into Iron tells the two ladders apart, as in the rank
+  timeline (domain/ranked-year visualReset). The game between the last 2026 reading and the first Iron IV one is the reset's,
+  never a demotion or a mismatch.
+*/
+describe("attributeLp across a 2027 reset to Iron IV that keeps Riot's count", () => {
+  const JAN = Date.UTC(2027, 0, 8, 8, 0);
+  const j = (min: number) => JAN + min * 60_000;
+  const jGame = (matchId: string, createdMin: number, durationMin: number, win: boolean): QueueGame => ({ matchId, createdAt: j(createdMin), durationS: durationMin * 60, win });
+  const jRead = (tier: string, division: string, lp: number, wins: number, losses: number, atMin: number, confirmedMin?: number): RankReadingRow => ({ tier, division, leaguePoints: lp, wins, losses, capturedAt: j(atMin), confirmedAt: confirmedMin === undefined ? null : j(confirmedMin) });
+
+  it("records a loss between Gold II and Iron IV as the season reset, not a demotion", () => {
+    // Gold II (150-140) last read two minutes before a lost game; Iron IV (150-141) just after it.
+    const out = attributeLp([jRead("GOLD", "II", 46, 150, 140, 0, 18), jRead("IRON", "IV", 0, 150, 141, 52)], [jGame("m", 20, 28, false)]);
+    expect(out.get("m")).toMatchObject({ kind: "none", reason: "season-reset" });
+  });
+
+  it("records a win between Gold II and Iron IV as the season reset, not a mismatch, and the next game from the new ladder", () => {
+    // n: the next game, between two Iron IV readings that enclose only it.
+    const games = [jGame("m", 20, 28, true), jGame("n", 70, 25, true)];
+    const out = attributeLp([jRead("GOLD", "II", 46, 150, 140, 0, 18), jRead("IRON", "IV", 0, 151, 140, 66, 72), jRead("IRON", "IV", 45, 152, 140, 100)], games);
+    expect(out.get("m")).toMatchObject({ kind: "none", reason: "season-reset" });
+    expect(out.get("n")).toMatchObject({ kind: "lp", delta: 45 });
+  });
+
+  it("keeps a one-division demotion into Iron in January a demotion", () => {
+    const out = attributeLp([jRead("BRONZE", "IV", 0, 150, 140, 0, 18), jRead("IRON", "I", 75, 150, 141, 52)], [jGame("m", 20, 28, false)]);
+    expect(out.get("m")).toMatchObject({ kind: "demoted", before: { label: "Bronze IV" }, after: { label: "Iron I" } });
+  });
+});
+
 describe("mergeReadings", () => {
   it("joins consecutive identical rows (overlapping runs) into one reading seen from the first to the last", () => {
     const merged = mergeReadings([read("GOLD", "II", 46, 10, 10, 10), read("GOLD", "II", 46, 10, 10, 0, 5), read("GOLD", "II", 50, 11, 10, 40)]);
