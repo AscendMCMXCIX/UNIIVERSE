@@ -106,10 +106,10 @@ Built, tested and **switched off**. Nothing reads from Riot for it until the las
 13. **Riot Developer Portal: paste the description once.** At [developer.riotgames.com](https://developer.riotgames.com), signed in with the account that owns production's key → **Apps** → **UNIIVERSE**:
     1. Check that the type reads **Personal** and the status **Approved**.
     2. Replace the description with the blockquote in [docs/RIOT_COMPLIANCE.md, "Proposed description for the registration"](https://github.com/AscendMCMXCIX/UNIIVERSE/blob/main/docs/RIOT_COMPLIANCE.md) (the exact text to paste; the same section lists which clauses to drop first if the field refuses its length) → **Save**.
-    3. Optional, recommended: at [support-developer.riotgames.com](https://support-developer.riotgames.com) ask: *"Our Personal product UNIIVERSE (a private tool for one amateur team) would sample public matches of ranked players of every rank, once a day, and keep only anonymous aggregate counts of builds and runes per champion, shown to the team's signed-in members. No player identifier, name or match id is stored or shown. Is this permitted under a Personal key, or does it need a Production key?"* Wait for the answer before item 14.
+    3. **Required (your decision of 1 Dec 2026):** at [support-developer.riotgames.com](https://support-developer.riotgames.com) ask: *"Our Personal product UNIIVERSE (a private tool for one amateur team) would sample public matches of ranked players of every rank, once a day, and keep only anonymous aggregate counts of builds and runes per champion, shown to the team's signed-in members. No player identifier, name or match id is stored or shown. Is this permitted under a Personal key, or does it need a Production key?"* Collection is not switched on without Riot's written confirmation that a Personal key covers it.
 
     Never create another application and never move production to another key: Riot encrypts player ids per application, so every stored id would change. *Done:* tell a session the date, that the type is Personal, and Riot's answer when it comes.
-14. **Switch on (last).** Only after items 10, 11 and 13, and Riot's answer if you asked:
+14. **Switch on (last).** Only after items 10, 11 and 13, including Riot's written confirmation:
     1. Tell a session **"go"**. That approves the enabling pull request and the job's daily run. The session builds, validates, merges and deploys the code switch, the live privacy row (your approved wording), System Health's panel and a perf-probe step.
     2. After that deploy, put the key where only `main` can use it. Open [Settings → Environments](https://github.com/AscendMCMXCIX/UNIIVERSE/settings/environments). If `global-builds` is already listed (GitHub creates it, empty, the first time the job is referenced), open it; otherwise **New environment** → name `global-builds` → **Configure environment**. Then, in this order:
        - **Deployment branches and tags** → **Selected branches and tags** → **Add deployment branch or tag rule** → Ref type **Branch**, name pattern `main` → **Add rule**;
@@ -126,10 +126,8 @@ Built, tested and **switched off**. Nothing reads from Riot for it until the las
 
 ## D. Short answers (the recommendation stands if you don't reply)
 
-**A ready-made reply** (copy it, changing any answer you disagree with): *"16 keep · 17 leave dormant · 21 accepted · 22 approved after the 7 Dec backup · 24 accept · 26 fine"*. Items 18 and 20 need a one-minute look each before you answer them.
+**Still open in this section:** items 18 and 20 need a one-minute look each; 23 is manual; 26 is with you.
 
-16. **Team Overview's band above the header at 1920 and 2560 wide (OD13).** **Recommended: keep** the approved design. The alternative caps the space above the header at 3rem; it was previewed on 20 Nov. *Reply:* "16 keep" or "16 cap".
-17. **The iOS Simulator workflow (OD11).** **Recommended: leave it dormant** on its two `ios-sim/` branches (the branch cleanup keeps them). WebKit in CI already checks Safari's engine on every pull request; the Simulator would add a workflow to maintain for little extra. *Reply:* "17 leave dormant" or "17 add it".
 18. **18 Nov's `rank-schedule-off` (OD2).** Open Admin Mode → **Audit Logs** → **Data & jobs**, 18 Nov about 09:00 UTC, and see whose entry it is. *Reply:* "18 mine" or "18 not mine". If not yours, reset that account's password at once (Admin → Accounts).
 20. **The setup key's length.**
     1. Open Admin Mode → **System Health** → **Environment**.
@@ -137,11 +135,10 @@ Built, tested and **switched off**. Nothing reads from Riot for it until the las
     3. **If it shows as not set:** change neither. The setup key then also keys the erasure records, so a session must prepare that change with you.
 
    *Reply:* "20 checked" (and which case).
-21. **Three accepted security trade-offs** (STATUS.md, "Needs the owner" 6): scrypt's cost at 2^14, no nonce-based Content-Security-Policy, and the database's TLS without certificate verification. **Recommended: accept all three**; each is revisited when its code is next touched. Optionally untick **Wikis** in [Settings → General → Features](https://github.com/AscendMCMXCIX/UNIIVERSE/settings) (unused). *Reply:* "21 accepted".
-22. **`account_match_prep` (new; not covered by "empty tables").** It holds 3,015 rows: the retired Matchup Intel's per-game figures from members' games (rune page, spells, starting items, skill order). Nothing has read or written it since 23 Nov, and a member's erasure removes their rows. **Recommended: drop it** (data minimisation), in a later batch after the weekly backup of 7 Dec holds it. *Reply:* "22 approved after the 7 Dec backup" or "22 keep".
+21. **Three security trade-offs: under investigation (your answer of 1 Dec 2026: "Before accepting, investigate whether database TLS certificate verification and a stronger CSP can be implemented without additional costs or meaningful performance impacts").** scrypt's cost at 2^14, no nonce-based Content-Security-Policy, the database's TLS without certificate verification. A session reports what each would cost before you accept or it builds one. Optionally untick **Wikis** in [Settings → General → Features](https://github.com/AscendMCMXCIX/UNIIVERSE/settings) (unused).
+22. **`account_match_prep`: approved on 1 Dec 2026, on conditions** ("after the 7 December backup has been successfully restored and verified, provided there are no remaining dependencies"). A scheduled check on 8 Dec reads the 7 Dec backup's restore check and row counts, re-checks the table's dependencies, and only then a session drops it with the same never-fail migration as 0074 (two independent reviews). Nothing for you to do; this item closes when it is done.
 23. **Edit histories (manual; GitHub offers no API for this).** On [issue #251](https://github.com/AscendMCMXCIX/UNIIVERSE/issues/251) (its description and first comment) and [PR #254](https://github.com/AscendMCMXCIX/UNIIVERSE/pull/254) (its description): click **edited** → each older revision → **Delete revision from history**. They hold match ids from before the 16 Nov clean-up. *Done:* tell a session.
-24. **Three one-screen layout choices (veto only):** Profile Overview's 2×2 from 1280px wide (what makes it fit at 1366×768), Champion Stats' preview order leading to the band, and Previews' scaled device mock-up. **Recommended: accept all three.** *Reply:* "24 accept", or name the one to revert.
-26. **The live privacy rows of 27 and 30 Nov.** Open production's `/privacy` once and read the rows dated 27 and 30 Nov. **Recommended: "fine"** unless something reads wrong to you. *Reply:* "26 fine", or give edits.
+26. **The live privacy rows of 27 and 30 Nov: you are reviewing them** (1 Dec 2026). Open production's `/privacy` and read the rows dated 27 and 30 Nov. *Reply:* "26 fine", or give edits.
 27. **Ability ranges:** nothing to do unless one looks wrong in use; then name the champion and ability.
 
 ## E. On your phone and in Admin Mode (about 15 minutes)
@@ -171,6 +168,7 @@ Built, tested and **switched off**. Nothing reads from Riot for it until the las
 
 ## Settled (nothing to do; listed so nobody asks again)
 
+- **16 (Team Overview's band): keep**, **17 (the iOS Simulator workflow): leave dormant**, **24 (the three one-screen layout choices): accept** (your answers of 1 Dec 2026).
 - **1, the 23 Nov backup:** let it expire (your decision of 1 Dec). A newer verified backup exists: 30 Nov, restored and every table counted.
 - **9, the frame:** every rank, on all 15 servers (your request of 1 Dec).
 - **12, CommunityDragon:** accepted for augment names and the seven stat shards' names (your decision of 1 Dec). The stat shard names are built (above).
