@@ -588,11 +588,16 @@ const MULTIKILL_WORDS = {
 function multikillsView(data: LeaderboardData, season: number, ctx: BoardContext): MultikillsView {
   const { names, allIds, ids, viewer } = ctx;
   // The champion rates are the season's own; a table of another season (never handed in by the pages) is not used.
-  const table = ctx.multikillRates && ctx.multikillRates.season === season ? ctx.multikillRates : null;
+  const seasonTable = ctx.multikillRates && ctx.multikillRates.season === season ? ctx.multikillRates : null;
+  // Only the active players are scored, ranked and shown; without the shared reading every member's games say how Riot counts.
+  const boardWith = (rates: ChampionRateTable | null) => buildMultikillBoard({ games: data.games, playerIds: allIds, visible: ids, season, counting: ctx.multikillCounting, rates: rates?.rate ?? null, nameOf: (id) => names.get(id) ?? "" });
+  let board = boardWith(seasonTable);
+  // …and counted under the board's own rule: rates counted under the other would score the members'
+  // multikills against a pool counted differently, so the board holds each game to its role's rate instead.
+  const table = seasonTable && seasonTable.rule === board.reading.rule ? seasonTable : null;
+  if (seasonTable && !table) board = boardWith(null);
   const basis = table ? "champion" : "role";
   const words = MULTIKILL_WORDS[basis];
-  // Only the active players are scored, ranked and shown; without the shared reading every member's games say how Riot counts.
-  const board = buildMultikillBoard({ games: data.games, playerIds: allIds, visible: ids, season, counting: ctx.multikillCounting, rates: table?.rate ?? null, nameOf: (id) => names.get(id) ?? "" });
   const { reading } = board;
   const ruleText = !reading.shown
     ? "Each multikill counts once, at its largest. Riot's counters are read as nested, the reading that can never count one twice."

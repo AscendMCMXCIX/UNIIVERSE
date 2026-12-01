@@ -273,7 +273,7 @@ describe("the multikill board on the fixed team", () => {
     ÷ (75 + 25) = 0.772 a game; the pool has no Zed in mid, so that game keeps Mid's 0.646. Ash's
     average: 25 × 0.772 + 0.646 = 19.946 → 19.9 → 100 × 48 ÷ 39.9 = 120.3 → 120, luck ±11.
   */
-  const ratesTable = (season = 16) =>
+  const ratesTable = (season = 16, rule: "nested" | "separate" = "nested") =>
     championRateTable(
       buildChampionRates(
         [
@@ -281,7 +281,7 @@ describe("the multikill board on the fixed team", () => {
           { position: "UTILITY", championId: "Thresh", games: 40, nested: 4, separate: 4 },
           { position: null, championId: "Riven", games: 5, nested: 0, separate: 0 },
         ],
-        { season, rule: "nested", now: NOW, current: true },
+        { season, rule, now: NOW, current: true },
       ),
     );
   const championRecords = (viewer: string | null = null) => buildLeaderboardsView(fixture(), {}, viewer, { now: NOW, multikillRates: ratesTable() }).records.multikills;
@@ -325,6 +325,22 @@ describe("the multikill board on the fixed team", () => {
     const m = buildLeaderboardsView(fixture(), {}, null, { now: NOW, multikillRates: ratesTable(15) }).records.multikills;
     expect(m.averageBasis).toBe("role");
     expect(m.rows[0]!.score).toBe("151");
+  });
+
+  it("uses champion rates only when counted under the board's own rule: a table counted under the other leaves the role averages, said so", () => {
+    // The board reads Riot's counters as nested (the fixture's games, or the shared reading); a table whose pool was
+    // counted as separate would hold the members' multikills to multikills counted another way.
+    expect(championRecords().rule).toBe("nested");
+    const m = buildLeaderboardsView(fixture(), {}, null, { now: NOW, multikillRates: ratesTable(16, "separate") }).records.multikills;
+    expect(m.averageBasis).toBe("role");
+    expect(m.rows[0]!.score).toBe("151");
+    expect(m.rows[0]!.breakdown.average.basis).toBe("role");
+    expect(m.explain[1]).toMatch(/couldn't be read just now/);
+    // The shared reading decides as well: told the counters are separate, the separate table is the board's own.
+    const separate = readCountingRule({ withTriple: 900, outOfOrder: 900 });
+    expect(separate.rule).toBe("separate");
+    expect(buildLeaderboardsView(fixture(), {}, null, { now: NOW, multikillCounting: separate, multikillRates: ratesTable(16, "separate") }).records.multikills.averageBasis).toBe("champion");
+    expect(buildLeaderboardsView(fixture(), {}, null, { now: NOW, multikillCounting: separate, multikillRates: ratesTable(16, "nested") }).records.multikills.averageBasis).toBe("role");
   });
 
   it("takes the counting rule every page shares when given: shown by the stored games, and read the same way", () => {

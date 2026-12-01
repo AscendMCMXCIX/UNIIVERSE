@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { sql } from "drizzle-orm";
-import { makeSeason2026Current, testDb } from "./helpers";
+import { makeSeason2026Current, recording, testDb } from "./helpers";
 import type { DbHandle } from "@/server/db/create";
 import { accountMatches, matchDetails, riotAccounts, type MatchParticipantDetail } from "@/server/db/schema";
 import { currentSeason } from "@/server/accounts/sync";
@@ -10,7 +10,8 @@ import { invalidateMultikillCountingCache, loadCountingReading } from "@/server/
 import { getPlayerOverview } from "@/server/players/overview";
 import { getPlayer } from "@/server/repositories/team";
 import { buildLeaderboardsView } from "@/server/leaderboards/recent-view";
-import { computeSeasonRates, invalidateMultikillRatesCache, loadMultikillRates, MULTIKILL_RATES_KEY, prefetchMultikillRates, readStoredMultikillRates, refreshMultikillRates, storeSeasonRates } from "@/server/leaderboards/multikill-rates-store";
+import { clearMultikillRates, computeSeasonRates, FAILURE_PAUSE_MS, invalidateMultikillRatesCache, loadMultikillRates, MULTIKILL_RATES_KEY, prefetchMultikillRates, readClearMark, readStoredMultikillRates, refreshMultikillRates, storeSeasonRates } from "@/server/leaderboards/multikill-rates-store";
+import type { StoredChampionRates } from "@/domain/multikill-champion-rates";
 import { eraseSubject, formerMemberSubject } from "@/server/privacy/erasure";
 import { runJob } from "@/server/jobs";
 import type { Db } from "@/server/db/types";
@@ -88,41 +89,6 @@ beforeAll(async () => {
 afterAll(async () => {
   await handle.close();
 });
-
-/** The statements a call runs (raw SQL as text; a select by the tables it reads), its transactions' included. */
-function recording(db: Db) {
-  const statements: string[] = [];
-  const dialect = (db as unknown as { dialect: { sqlToQuery(q: unknown): { sql: string } } }).dialect;
-  const wrap = <T extends object>(target: T): T =>
-    new Proxy(target, {
-      get(t, key, receiver) {
-        const value = Reflect.get(t, key, receiver);
-        if (key === "execute")
-          return (query: unknown) => {
-            statements.push(dialect.sqlToQuery(query).sql);
-            return (value as (q: unknown) => unknown).call(t, query);
-          };
-        if (key === "transaction") return (run: (tx: object) => unknown, ...rest: unknown[]) => (value as (r: (tx: object) => unknown, ...a: unknown[]) => unknown).call(t, (tx: object) => run(wrap(tx)), ...rest);
-        if (key === "select")
-          return (...args: unknown[]) => {
-            const builder = (value as (...a: unknown[]) => { toSQL?: () => { sql: string }; from: (...r: unknown[]) => unknown }).apply(t, args);
-            const from = builder.from.bind(builder);
-            builder.from = (...rest: unknown[]) => {
-              const query = from(...rest) as { toSQL?: () => { sql: string } };
-              try {
-                statements.push(query.toSQL?.().sql ?? "");
-              } catch {
-                // A builder still being put together: its table is enough.
-              }
-              return query;
-            };
-            return builder;
-          };
-        return typeof value === "function" ? value.bind(t) : value;
-      },
-    });
-  return { db: wrap(db), statements };
-}
 
 const rowsOf = (r: unknown) => ((r as { rows?: Array<Record<string, unknown>> }).rows ?? (r as Array<Record<string, unknown>>));
 const count = async (q: ReturnType<typeof sql>) => Number(rowsOf(await handle.db.execute(q))[0]!.n);
@@ -255,17 +221,19 @@ describe("the multikill score on stored records", () => {
     invalidateMultikillRatesCache();
     const before = (await loadMultikillRates(handle.db, season, "nested")).stored!;
     expect(before.rows.find((r) => r[0] === "MID" && r[1] === "Katarina")![2]).toBe(140);
-    // A computation that began before the erasure…
-    const startedAt = new Date(Date.now() - 1000);
-    const early = await computeSeasonRates(handle.db, season, { rule: "nested", now: startedAt });
+    // A computation that began before the erasure: the row's clear mark read before any game…
+    const mark = await readClearMark(handle.db);
+    const early = await computeSeasonRates(handle.db, season, { rule: "nested" });
     // The Katarina of the newest game, a former player (never a member), erased.
     const subject = await formerMemberSubject(handle.db, { puuid: "other-0-7", riotId: "other-0-7#X" });
     await eraseSubject(handle.db, null, subject, { record: false });
     const row = await readStoredMultikillRates(handle.db);
     expect(row!.seasons).toEqual({});
     expect(row!.clearedAt).toBeTruthy();
-    // …is not stored over the cleared row.
-    expect(await storeSeasonRates(handle.db, early, startedAt)).toBe(false);
+    expect(row!.generation).toBe(1);
+    // …is not stored over the cleared row: the erasure left another mark.
+    expect(await readClearMark(handle.db)).not.toBe(mark);
+    expect(await storeSeasonRates(handle.db, early, mark)).toBe(false);
     expect((await readStoredMultikillRates(handle.db))!.seasons).toEqual({});
     // The next load works them out from what is left: 139 Katarina games in mid.
     invalidateMultikillRatesCache();
@@ -275,5 +243,119 @@ describe("the multikill score on stored records", () => {
     expect(after.stored!.poolGames).toBe(before.poolGames - 1);
     // The daily refresh does the same.
     expect((await refreshMultikillRates(handle.db)).seasons).toEqual([season]);
+  });
+
+  const katarinaInMid = (rates: StoredChampionRates | null | undefined) => rates?.rows.find((r) => r[0] === "MID" && r[1] === "Katarina")?.[2] ?? null;
+  const failed = { table: null, stored: null, reason: "failed" };
+
+  /**
+   * An erasure held open: the rates cleared, then (as its later steps do) one game's Katarina removed
+   * from the players' counters, and the transaction left open until released.
+   */
+  function openErasure(game: number) {
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => (release = resolve));
+    let ready!: () => void;
+    const cleared = new Promise<void>((resolve) => (ready = resolve));
+    const done = handle.db.transaction(async (tx) => {
+      await clearMultikillRates(tx);
+      await tx.execute(sql`DELETE FROM match_multikills WHERE match_id = ${`MK_${game}`} AND puuid = ${`other-${game}-7`}`);
+      ready();
+      await released;
+    });
+    return { cleared, release, done };
+  }
+
+  /** True once a statement in this database waits on a lock (a store, on the open erasure's). */
+  async function waitingOnLock() {
+    for (let i = 0; i < 100; i++) {
+      if ((await count(sql`SELECT count(*) AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`)) > 0) return true;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    return false;
+  }
+
+  // Two connections: on PostgreSQL only (CI's database suite), PGlite runs one statement at a time.
+  it.runIf(!!process.env.TEST_DATABASE_URL).each([
+    ["the row is there (an earlier erasure cleared it)", 1],
+    ["no row yet (the first load after a deploy)", 3],
+  ] as const)("a computation that reads the games while an erasure is still open is never stored over its clear: %s", async (_, game) => {
+    if (game === 1) await clearMultikillRates(handle.db);
+    else await handle.db.execute(sql`DELETE FROM app_settings WHERE key = ${MULTIKILL_RATES_KEY}`);
+    invalidateMultikillRatesCache();
+    const markBefore = await readClearMark(handle.db);
+    const before = katarinaInMid(await computeSeasonRates(handle.db, season, { rule: "nested" }))!;
+    // The erasure clears the rates and goes on, still open.
+    const erasure = openErasure(game);
+    let storing: Promise<boolean> | null = null;
+    try {
+      await erasure.cleared;
+      // A computation that starts after the clear (by any clock) reads the mark and the games as committed: before the erasure.
+      const mark = await readClearMark(handle.db);
+      expect(mark).toBe(markBefore);
+      const early = await computeSeasonRates(handle.db, season, { rule: "nested" });
+      expect(katarinaInMid(early)).toBe(before);
+      // Its store waits on the erasure's lock, then finds the erasure's mark and stores nothing.
+      storing = storeSeasonRates(handle.db, early, mark);
+      expect(await waitingOnLock()).toBe(true);
+    } finally {
+      erasure.release();
+      await erasure.done;
+    }
+    expect(await storing).toBe(false);
+    expect((await readStoredMultikillRates(handle.db))!.seasons).toEqual({});
+    expect(await readClearMark(handle.db)).not.toBe(markBefore);
+
+    // A page load in the same window: its first try is refused the same way; its second reads the mark and the games again.
+    const second = openErasure(game + 1);
+    let loading: ReturnType<typeof loadMultikillRates> | null = null;
+    try {
+      await second.cleared;
+      loading = loadMultikillRates(handle.db, season, "nested");
+      expect(await waitingOnLock()).toBe(true);
+    } finally {
+      second.release();
+      await second.done;
+    }
+    const loaded = await loading!;
+    expect(loaded).toMatchObject({ computed: true });
+    expect(katarinaInMid(loaded.stored)).toBe(before - 2);
+    expect(katarinaInMid((await readStoredMultikillRates(handle.db))!.seasons[String(season)])).toBe(before - 2);
+  });
+
+  it.runIf(!!process.env.TEST_DATABASE_URL)("two first stores of different seasons at once both keep theirs: the row is made before it is locked", async () => {
+    await handle.db.execute(sql`DELETE FROM app_settings WHERE key = ${MULTIKILL_RATES_KEY}`);
+    const mark = await readClearMark(handle.db);
+    const rates = await computeSeasonRates(handle.db, season, { rule: "nested" });
+    const past: StoredChampionRates = { ...rates, season: season - 1, current: false };
+    expect(await Promise.all([storeSeasonRates(handle.db, rates, mark), storeSeasonRates(handle.db, past, mark)])).toEqual([true, true]);
+    expect(Object.keys((await readStoredMultikillRates(handle.db))!.seasons).sort()).toEqual([String(season - 1), String(season)]);
+  });
+
+  it("two loads under different counting rules at once each score with rates counted under their own rule", async () => {
+    await handle.db.execute(sql`DELETE FROM app_settings WHERE key = ${MULTIKILL_RATES_KEY}`);
+    invalidateMultikillRatesCache();
+    const [nested, separate] = await Promise.all([loadMultikillRates(handle.db, season, "nested"), loadMultikillRates(handle.db, season, "separate")]);
+    expect([nested.table?.rule, nested.stored?.rule]).toEqual(["nested", "nested"]);
+    expect([separate.table?.rule, separate.stored?.rule]).toEqual(["separate", "separate"]);
+  });
+
+  it("after working the rates out on a page load fails, this instance holds the board to the role averages for 5 minutes without trying again, then tries again", async () => {
+    await handle.db.execute(sql`DELETE FROM app_settings WHERE key = ${MULTIKILL_RATES_KEY}`);
+    invalidateMultikillRatesCache();
+    let t = NOW;
+    const now = () => new Date(t);
+    // The stored row reads; the statement over the players' counters fails (a statement timeout, say).
+    const timesOut = new Proxy(handle.db, { get: (target, key, receiver) => (key === "transaction" ? () => Promise.reject(new Error("canceling statement due to statement timeout")) : Reflect.get(target, key, receiver)) }) as Db;
+    expect(await loadMultikillRates(timesOut, season, "nested", { now })).toEqual(failed);
+    // Every load in the next 5 minutes, anonymous ones included, answers the same without a statement over match_multikills.
+    t += FAILURE_PAUSE_MS - 1000;
+    const paused = recording(handle.db);
+    expect(await loadMultikillRates(paused.db, season, "nested", { now })).toEqual(failed);
+    expect(paused.statements.filter((q) => q.includes("match_multikills"))).toEqual([]);
+    // Then a load tries again, and stores them.
+    t += 2000;
+    expect(await loadMultikillRates(handle.db, season, "nested", { now })).toMatchObject({ computed: true });
+    expect(katarinaInMid((await readStoredMultikillRates(handle.db))!.seasons[String(season)])).toBeGreaterThan(0);
   });
 });

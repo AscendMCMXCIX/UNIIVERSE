@@ -320,10 +320,17 @@ export async function runPerfProbe(
       // profiles), and the season's champion rates, one stored row (cold: read from the database; warm: this instance's copy). The
       // daily refresh works them out (the integrity job); the probe only reads them, or works them out without storing them when none
       // are stored (it changes nothing), so its time is then a page's first load after a deploy. Counts only: the pool's size, its
-      // champion-positions and the rates' age.
+      // champion-positions and the rates' age. Worked out at most once a run: with none stored, the warm run and the records step
+      // take the cold run's answer (a page would then read the row it stored) rather than run the statement over match_multikills again.
       const multikillCounting = await loadCountingReading(db);
       invalidateMultikillRatesCache();
-      const ratesStep = await step("leaderboards.multikill-rates", () => loadMultikillRates(db, data.currentSeason, multikillCounting.rule, { store: false }), {
+      let ratesLoad: MultikillRatesLoad | null = null;
+      const loadRates = async () => {
+        if (ratesLoad?.table && ratesLoad.computed) return ratesLoad;
+        ratesLoad = await loadMultikillRates(db, data.currentSeason, multikillCounting.rule, { store: false });
+        return ratesLoad;
+      };
+      const ratesStep = await step("leaderboards.multikill-rates", loadRates, {
         warm: true,
         note: (r) => {
           const x = r as MultikillRatesLoad;
@@ -331,7 +338,7 @@ export async function runPerfProbe(
         },
       });
       push(ratesStep);
-      const multikillRates = (await loadMultikillRates(db, data.currentSeason, multikillCounting.rule, { store: false })).table;
+      const multikillRates = (ratesLoad ?? (await loadRates())).table;
       push(
         await step("leaderboards.records", async () => buildRecordsView(data, {}, null, { multikillCounting, multikillRates }), {
           warm: true,

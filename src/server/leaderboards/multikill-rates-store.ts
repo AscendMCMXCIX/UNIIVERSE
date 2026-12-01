@@ -8,7 +8,7 @@ import { seasonGames } from "@/domain/leaderboard-records";
 import type { CountingRule } from "@/domain/multikill-score";
 import { CHAMPION_RATES_FORMAT, buildChampionRates, championRateTable, storedRatesUsable, type ChampionRateTable, type PoolTotals, type StoredChampionRates } from "@/domain/multikill-champion-rates";
 import { readLeaderboardSnapshot } from "./service";
-import { MULTIKILL_RATES_KEY, type StoredMultikillRates } from "./multikill-rates-row";
+import { MULTIKILL_RATES_KEY, clearMarkOf, type StoredMultikillRates } from "./multikill-rates-row";
 
 export { MULTIKILL_RATES_KEY, clearMultikillRates, type StoredMultikillRates } from "./multikill-rates-row";
 
@@ -23,14 +23,18 @@ export { MULTIKILL_RATES_KEY, clearMultikillRates, type StoredMultikillRates } f
                         current season's again (refreshMultikillRates), and a past season's one last
                         time once it has ended; past seasons are then kept as they are;
     a page load         reads the stored row (loadMultikillRates; cached here for up to 10 minutes) and
-                        never the players' counters, except once for a season with none stored (the
-                        first load after a deploy, a new season, or after an erasure cleared them): it
-                        works them out, stores them and scores with them, so a score is never shown on
-                        another basis; if that fails the board holds each game to its role's rate and
-                        says so on the page;
+                        never the players' counters, except once for a season with none stored under
+                        the board's counting rule (the first load after a deploy, a new season, or
+                        after an erasure cleared them): it works them out, stores them and scores with
+                        them, so a score is never shown on another basis; if that fails the board
+                        holds each game to its role's rate and says so on the page, and this instance
+                        does not try again for 5 minutes (FAILURE_PAUSE_MS), so no stream of loads,
+                        anonymous ones included, can drive the statement while it keeps failing;
     an erasure          clears every stored season in its own transaction (clearMultikillRates, from
-                        the erasure's applyPlan), so no stored rate holds the erased person's games; a
-                        computation that began before it is not stored over it (`clearedAt`).
+                        the erasure's applyPlan), so no stored rate holds the erased person's games;
+                        a computation stores only while the row still has the clear mark it read
+                        before reading any game (multikill-rates-row.ts), so one that read the games
+                        before the erasure committed is never stored over the clear.
 
   The statement: one SUM and COUNT per stored position and champion over match_multikills (migration
   0070), the season's games of the members as one text parameter and their accounts' PUUIDs as
@@ -42,13 +46,20 @@ export { MULTIKILL_RATES_KEY, clearMultikillRates, type StoredMultikillRates } f
 
 /** How long an instance keeps the stored row in memory: within PRIVACY.md's 30 minutes for another instance after an erasure. */
 const CACHE_MS = 10 * 60_000;
+/** How long an instance waits, after working a season's rates out on a page load failed, before a page load tries again (the role basis meanwhile). */
+export const FAILURE_PAUSE_MS = 5 * 60_000;
 
 let cached: { at: number; value: StoredMultikillRates | null } | null = null;
-const inFlight = new Map<number, Promise<StoredChampionRates>>();
+/** One computation per season and counting rule at a time on this instance (a load under the other rule never awaits it). */
+const inFlight = new Map<string, Promise<StoredChampionRates>>();
+/** When working a season out on a page load last failed here, per season and counting rule. */
+const failedAt = new Map<string, number>();
+const loadKey = (season: number, rule: CountingRule) => `${season}|${rule}`;
 
-/** Forget the stored rates this instance holds in memory (tests, an erasure: clearCachesAfterErasure). */
+/** Forget the stored rates this instance holds in memory, and any failure it is waiting out (tests, an erasure: clearCachesAfterErasure). */
 export function invalidateMultikillRatesCache() {
   cached = null;
+  failedAt.clear();
 }
 registerLocalCache(invalidateMultikillRatesCache);
 
@@ -86,11 +97,23 @@ export async function readPoolTotals(db: Db, matchIds: readonly string[], member
   }));
 }
 
-/** The stored row as it is now (null when none). */
-export async function readStoredMultikillRates(db: Db): Promise<StoredMultikillRates | null> {
+/** The row's value as stored, of any format (null when there is no row). */
+async function readRow(db: Db): Promise<Partial<StoredMultikillRates> | null> {
   const [row] = await db.select({ value: appSettings.value }).from(appSettings).where(eq(appSettings.key, MULTIKILL_RATES_KEY));
-  const value = row ? parse<StoredMultikillRates | null>(row.value) : null;
-  return value && value.format === CHAMPION_RATES_FORMAT && value.seasons && typeof value.seasons === "object" ? value : null;
+  return row ? parse<Partial<StoredMultikillRates> | null>(row.value) : null;
+}
+
+const usable = (value: Partial<StoredMultikillRates> | null): StoredMultikillRates | null =>
+  value && value.format === CHAMPION_RATES_FORMAT && value.seasons && typeof value.seasons === "object" ? (value as StoredMultikillRates) : null;
+
+/** The stored row as it is now (null when none, or of another format). */
+export async function readStoredMultikillRates(db: Db): Promise<StoredMultikillRates | null> {
+  return usable(await readRow(db));
+}
+
+/** The mark the last erasure left on the row (multikill-rates-row.ts): read before any game, handed to storeSeasonRates. */
+export async function readClearMark(db: Db): Promise<string> {
+  return clearMarkOf(await readRow(db));
 }
 
 async function storedRow(db: Db, now: number): Promise<StoredMultikillRates | null> {
@@ -124,34 +147,50 @@ export async function computeSeasonRates(db: Db, season: number, options: { rule
 }
 
 /**
- * Stores one season's rates beside the others, unless an erasure cleared the stored rates after the
- * computation began (`startedAt`): then nothing is stored and false is returned.
+ * Stores one season's rates beside the others, unless the row's clear mark is no longer `mark`, the
+ * one read before the computation read any game (readClearMark): an erasure cleared the rates since,
+ * so the games read may hold what it removed. Then nothing is stored and false is returned. The mark
+ * is checked under the row's lock: a store that meets an erasure still open waits for it, and finds
+ * its mark.
  */
-export async function storeSeasonRates(db: Db, rates: StoredChampionRates, startedAt: Date): Promise<boolean> {
+export async function storeSeasonRates(db: Db, rates: StoredChampionRates, mark: string): Promise<boolean> {
   const stored = await db.transaction(async (tx) => {
+    // The row exists before it is locked, so the lock always has a row to wait on: an erasure that is
+    // creating it makes this insert wait for its commit (then it does nothing), and two first stores of
+    // different seasons merge one after the other instead of the second replacing the first.
+    const empty: StoredMultikillRates = { format: CHAMPION_RATES_FORMAT, seasons: {} };
+    await tx.insert(appSettings).values({ key: MULTIKILL_RATES_KEY, value: empty, updatedAt: new Date() }).onConflictDoNothing({ target: appSettings.key });
     const [row] = rowsOf<{ value: unknown }>(await tx.execute(sql`SELECT value FROM app_settings WHERE key = ${MULTIKILL_RATES_KEY} FOR UPDATE`));
-    const current = row ? parse<StoredMultikillRates | null>(row.value) : null;
-    if (current?.clearedAt && new Date(current.clearedAt).getTime() >= startedAt.getTime()) return false;
-    const seasons = current && current.format === CHAMPION_RATES_FORMAT && current.seasons ? { ...current.seasons } : {};
+    const current = row ? parse<Partial<StoredMultikillRates> | null>(row.value) : null;
+    if (clearMarkOf(current) !== mark) return false;
+    const seasons = { ...(usable(current)?.seasons ?? {}) };
     seasons[String(rates.season)] = rates;
-    const value: StoredMultikillRates = { format: CHAMPION_RATES_FORMAT, seasons, ...(current?.clearedAt ? { clearedAt: current.clearedAt } : {}) };
-    await tx
-      .insert(appSettings)
-      .values({ key: MULTIKILL_RATES_KEY, value, updatedAt: new Date() })
-      .onConflictDoUpdate({ target: appSettings.key, set: { value, updatedAt: new Date() } });
+    // The mark stays as it is: only an erasure changes it.
+    const value: StoredMultikillRates = {
+      format: CHAMPION_RATES_FORMAT,
+      seasons,
+      ...(current?.clearedAt !== undefined ? { clearedAt: current.clearedAt } : {}),
+      ...(current?.generation !== undefined ? { generation: current.generation } : {}),
+    };
+    await tx.update(appSettings).set({ value, updatedAt: new Date() }).where(eq(appSettings.key, MULTIKILL_RATES_KEY));
     return true;
   });
   cached = null;
   return stored;
 }
 
-/** Works a season out and stores it; an erasure that lands meanwhile makes it start again once (never storing what it removed). */
-async function computeAndStore(db: Db, season: number, rule: CountingRule | undefined, now: () => Date, snap?: Snapshot): Promise<StoredChampionRates> {
+/**
+ * Works a season out and stores it; an erasure that lands meanwhile makes it start again once (never
+ * storing what it removed). `prepared` is games already read, with the clear mark read before them.
+ */
+async function computeAndStore(db: Db, season: number, rule: CountingRule | undefined, now: () => Date, prepared?: { snap: Snapshot; mark: string }): Promise<StoredChampionRates> {
   for (let attempt = 0; ; attempt++) {
-    const startedAt = now();
-    // The second try reads the games again: the erasure that cleared the rates may have removed some.
-    const rates = await computeSeasonRates(db, season, { rule, now: startedAt, snap: attempt === 0 ? snap : undefined });
-    if ((await storeSeasonRates(db, rates, startedAt)) || attempt >= 1) return rates;
+    const first = attempt === 0 ? prepared : undefined;
+    // The mark before any game: an erasure that commits after this read leaves another one, and the
+    // store refuses whatever the games read were. The second try reads both again.
+    const mark = first ? first.mark : await readClearMark(db);
+    const rates = await computeSeasonRates(db, season, { rule, now: now(), snap: first?.snap });
+    if ((await storeSeasonRates(db, rates, mark)) || attempt >= 1) return rates;
   }
 }
 
@@ -161,11 +200,13 @@ export type MultikillRatesLoad = { table: ChampionRateTable; stored: StoredChamp
 /**
  * The season's champion rates for a page: the stored ones when they are this season's, of this
  * format and K and counted under the board's rule; otherwise worked out once here and stored (one
- * computation per season at a time on this instance). Never throws: a failure answers no table, and
- * the board says it fell back to the role averages.
+ * computation per season and rule at a time on this instance). Never throws: a failure answers no
+ * table, and the board says it fell back to the role averages; after a failed computation this
+ * instance answers so for FAILURE_PAUSE_MS without trying again.
  */
 export async function loadMultikillRates(db: Db, season: number, rule: CountingRule, options: { now?: () => Date; /** False: work missing rates out without storing them (a read-only check). */ store?: boolean } = {}): Promise<MultikillRatesLoad> {
   const now = options.now ?? (() => new Date());
+  const failed = { table: null, stored: null, reason: "failed" } as const;
   try {
     const row = await storedRow(db, now().getTime());
     const stored = row?.seasons[String(season)];
@@ -174,15 +215,29 @@ export async function loadMultikillRates(db: Db, season: number, rule: CountingR
       const rates = await computeSeasonRates(db, season, { rule, now: now() });
       return { table: championRateTable(rates), stored: rates, computed: true };
     }
-    let pending = inFlight.get(season);
+    const key = loadKey(season, rule);
+    const lastFailed = failedAt.get(key);
+    if (lastFailed !== undefined && now().getTime() - lastFailed < FAILURE_PAUSE_MS) return failed;
+    let pending = inFlight.get(key);
     if (!pending) {
-      pending = computeAndStore(db, season, rule, now).finally(() => inFlight.delete(season));
-      inFlight.set(season, pending);
+      pending = computeAndStore(db, season, rule, now)
+        .then(
+          (rates) => {
+            failedAt.delete(key);
+            return rates;
+          },
+          (err: unknown) => {
+            failedAt.set(key, now().getTime());
+            throw err;
+          },
+        )
+        .finally(() => inFlight.delete(key));
+      inFlight.set(key, pending);
     }
     const rates = await pending;
     return { table: championRateTable(rates), stored: rates, computed: true };
   } catch {
-    return { table: null, stored: null, reason: "failed" };
+    return failed;
   }
 }
 
@@ -203,12 +258,15 @@ export interface MultikillRatesRefresh {
 export async function refreshMultikillRates(db: Db, options: { now?: () => Date } = {}): Promise<MultikillRatesRefresh> {
   const now = options.now ?? (() => new Date());
   const started = performance.now();
-  const [snap, reading, row] = await Promise.all([snapshot(db), loadCountingReading(db), readStoredMultikillRates(db)]);
-  const seasons = [snap.currentSeason, ...Object.values(row?.seasons ?? {}).flatMap((s) => (s.current && s.season !== snap.currentSeason ? [s.season] : []))];
+  // The row, and with it the clear mark, before any game is read (storeSeasonRates).
+  const raw = await readRow(db);
+  const mark = clearMarkOf(raw);
+  const [snap, reading] = await Promise.all([snapshot(db), loadCountingReading(db)]);
+  const seasons = [snap.currentSeason, ...Object.values(usable(raw)?.seasons ?? {}).flatMap((s) => (s.current && s.season !== snap.currentSeason ? [s.season] : []))];
   let current: StoredChampionRates | null = null;
   for (const season of seasons) {
     // The games read above serve every season (an erasure meanwhile makes computeAndStore read them again).
-    const rates = await computeAndStore(db, season, reading.rule, now, snap);
+    const rates = await computeAndStore(db, season, reading.rule, now, { snap, mark });
     if (season === snap.currentSeason) current = rates;
   }
   return { seasons, poolGames: current?.poolGames ?? null, cells: current ? current.rows.filter((r) => r[0] !== "ALL").length : null, ms: Math.round(performance.now() - started) };
