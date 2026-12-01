@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { WS_MIN_HEIGHT_REM, WS_NARROW_SECTION_REM, WS_QUERY, WS_SHORT_NARROW_QUERY, WS_SHORT_NARROW_REM, WS_SHORT_QUERY, WS_SHORT_REM, workspaceNow, workspaceShortNarrowNow, workspaceShortNow } from "./posture";
-import { CHAMPIONS_PER_PAGE, WS_PANE_SECTION_REM } from "@/components/players/all-champions";
+import { CHAMPIONS_PER_PAGE, WS_PANE_SECTION_REM, WS_ROW_SIZE, WS_ROWS_CHROME_REM } from "@/components/players/all-champions";
 
 /*
   All Champions' one-screen workspace (docs/RESPONSIVE.md, "All Champions' workspace"): the CSS gate
@@ -114,6 +114,58 @@ describe("the champions' ten rows a page (CHAMPIONS_PER_PAGE)", () => {
     expect(Math.round(spareUnderTen(1366, 657, { short: true }))).toBe(39);
     expect(Math.round(spareUnderTen(1366, 768, { short: false }))).toBe(54);
     expect(Math.round(spareUnderTen(1440, 900, { short: false }))).toBe(186);
+  });
+});
+
+/*
+  The rows' height (the owner's report of 1 Dec 2026; docs/RESPONSIVE.md, "All Champions' workspace", the rows' height): the
+  list's layout is a size container (ws-rows) whose height is the frame's remainder, and a row is
+  clamp(the form's least row, (100cqh − 9.375rem − 4px) / ten, 3.5rem): WS_ROW_SIZE, with the step-ups' bands in globals.css
+  (ws-rows-xs, -md, -lg) at ten rows of 2rem and its divider, 2.75rem and 3.25rem, plus that chrome. The arithmetic below is
+  the same page as spareUnderTen's, the card's chrome as drawn (the toolbar 3.25rem and its border, the heading row 2.375rem
+  and its border, the footer 2.75rem, two borders: 8.375rem + 4px) and the 1rem guard.
+*/
+function rowsAt(w: number, h: number, o: { short: boolean; twoSeasons?: boolean }) {
+  const r = Math.min(22, Math.max(16, 16 + (w - 1536) * 0.0045));
+  const s = r / 16;
+  const band = (h >= 1000 ? Math.min(6.5 * r, 120) : 5.25 * r) + 2;
+  const top = 1.75 * r + band + 0.375 * r + 2.75 * r + 0.375 * r + 2.25 * r + (o.twoSeasons ? 14 * s : 0) + 0.75 * r;
+  const room = h - (o.short ? 0.75 : 1.75) * r - top;
+  const row = Math.min(3.5 * r, Math.max((o.short ? 1.5 : 2) * r + 1, (room - WS_ROWS_CHROME_REM * r - 4) / CHAMPIONS_PER_PAGE));
+  return { r, row, margin: room - (8.375 * r + 4) - CHAMPIONS_PER_PAGE * row };
+}
+
+describe("the champions' rows share the room (WS_ROW_SIZE)", () => {
+  it("writes the rule and the step-ups' bands from the one chrome and ten rows", () => {
+    expect(WS_ROW_SIZE).toContain(`calc((100cqh_-_${WS_ROWS_CHROME_REM}rem_-_4px)_/_var(--ws-per))`);
+    expect(WS_ROW_SIZE).toContain("3.5rem)");
+    expect(WS_ROW_SIZE).toContain("ws:[--ws-row-min:calc(2rem_+_1px)]");
+    expect(WS_ROW_SIZE).toContain("ws-short:[--ws-row-min:calc(1.5rem_+_1px)]");
+    const band = (rem: number, px: number) => `calc(${CHAMPIONS_PER_PAGE * rem + WS_ROWS_CHROME_REM}rem + ${px}px)`;
+    expect(css).toContain(`@container ws-rows (height < ${band(2, CHAMPIONS_PER_PAGE + 4)})`);
+    expect(css).toContain(`@container ws-rows (min-height: ${band(2.75, 4)}) and (height < ${band(3.25, 4)})`);
+    expect(css).toContain(`@container ws-rows (min-height: ${band(3.25, 4)})`);
+  });
+  it("matches the measured rows (1 Dec 2026, the wide-champion demo, the sidebar open or folded)", () => {
+    // Measured: 27.3px at 1366 × 657 (short), 34.6 at 1536 × 730 (short), 36.8 at 1366 × 768, 50 at 1440 × 900, 51 at 1920 × 953,
+    // 53.9 at 2000 × 990, 61.5 at 1920 × 1080, 72.1 at 2560 × 1313 (3.5rem) and 76.1 at 3440 × 1313 (3.45rem).
+    const cases: Array<[number, number, boolean, number]> = [[1366, 657, true, 27.3], [1536, 730, true, 34.6], [1366, 768, false, 36.8], [1440, 900, false, 50], [1920, 953, false, 51], [2000, 990, false, 53.9], [1920, 1080, false, 61.5], [2560, 1313, false, 72.1], [3440, 1313, false, 76.1]];
+    for (const [w, h, short, px] of cases) expect(Math.abs(rowsAt(w, h, { short }).row - px), `${w} × ${h}`).toBeLessThanOrEqual(1);
+  });
+  it("keeps the 12px margin under the grown rows in every band, and leaves no band wider than the 1rem guard until the rows reach 3.5rem", () => {
+    for (let w = 1280; w <= 3440; w += 64)
+      for (let h = 656; h <= 1600; h += 7) {
+        // The CSS's bands: 41 (the gate) and 46 (the short form's bound) times the band's widest root, 64px bands from 1536px (a width on an edge takes the next band, which holds there too).
+        const widest = Math.min(22, Math.max(16, 16 + ((w < 1536 ? 1536 : 1536 + 64 * (Math.floor((w - 1536) / 64) + 1)) - 1536) * 0.0045));
+        const r = Math.min(22, Math.max(16, 16 + (w - 1536) * 0.0045));
+        if (h < Math.ceil(41 * widest)) continue;
+        const short = h < Math.ceil(46 * widest);
+        for (const twoSeasons of [false, true]) {
+          const { row, margin } = rowsAt(w, h, { short, twoSeasons });
+          expect(margin, `${w} × ${h}${twoSeasons ? ", two seasons" : ""}`).toBeGreaterThanOrEqual(12);
+          if (row < 3.5 * r) expect(margin, `${w} × ${h}: no band`).toBeLessThanOrEqual(r + 0.001);
+        }
+      }
   });
 });
 
