@@ -109,7 +109,8 @@ describe("the champions' ten rows a page (CHAMPIONS_PER_PAGE)", () => {
     expect(spareUnderTen(1463, 768, { short: false, twoSeasons: true }), "1463 × 768, a narrow section, two seasons").toBeGreaterThanOrEqual(12);
   });
   it("matches the measured room at the floor and the owner's sizes (1 Dec 2026, the sidebar open)", () => {
-    // Measured: the card's foot 37px above the limit at 1366 × 657 (short), 52 at 1366 × 768, 184 at 1440 × 900.
+    // Measured (the wide-champion demo): the card's foot 40px above the limit at 1366 × 657 (short), 55 at 1366 × 768, 187 at
+    // 1440 × 900; the arithmetic gives a pixel less (the drawn toolbar and heading round down).
     expect(Math.round(spareUnderTen(1366, 657, { short: true }))).toBe(39);
     expect(Math.round(spareUnderTen(1366, 768, { short: false }))).toBe(54);
     expect(Math.round(spareUnderTen(1440, 900, { short: false }))).toBe(186);

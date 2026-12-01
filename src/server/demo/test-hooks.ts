@@ -22,12 +22,12 @@ export function championsFirstForTest(cookie: string | null | undefined): number
 }
 
 /*
-  BROWSER TESTS ONLY: All Champions' one-screen workspace pages its champions, its lane opponents and
-  an opponent's games by the rows that fit the window (useRowBudget), and the default demo's lists are
-  shorter than a page (8 champions, 4 opponents, 13 games). A test caps the measured count ("3"
-  champions a page, "1" opponent or game a column) so CI's usual server exercises the page jumps, the
-  keys across pages and the pagers on the demo's data. A cap only lowers the measured count: it never
-  draws a row that does not fit. Read only on the in-memory demo.
+  BROWSER TESTS ONLY: All Champions' one-screen workspace pages its champions ten a page (since 1 Dec
+  2026, the owner's request), and its lane opponents and an opponent's games by the rows that fit the
+  window (useRowBudget); the default demo's lists are shorter than a page (8 champions, 4 opponents, 13
+  games). A test caps the count ("3" champions a page, "1" opponent or game a column) so CI's usual
+  server exercises the page jumps, the keys across pages and the pagers on the demo's data. A cap only
+  lowers the count: it never draws a row that does not fit. Read only on the in-memory demo.
 */
 
 export const CHAMPIONS_PER_PAGE_TEST_COOKIE = "uniiverse-test-champions-per-page";

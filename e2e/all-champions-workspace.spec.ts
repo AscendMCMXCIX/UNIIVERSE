@@ -678,7 +678,7 @@ test("the last page holds fewer champions and keeps the pager where it was; the 
   const rowPx = await rowsOnPage(page).nth(1).evaluate((r) => r.getBoundingClientRect().height);
   expect(rowPx, "the short form's rows: 1.5rem and the divider").toBeCloseTo(25, 0);
   // A search with a last page of fewer than ten (whatever the fixture's names give, more than ten matches and not a multiple of ten).
-  const search = page.getByTestId("all-champions-search").locator("input");
+  const search = page.getByTestId("all-champions-search");
   let n = 0;
   for (const q of ["a", "e", "n", "r", "i", "o", "s", "l"]) {
     await search.fill(q);
