@@ -54,6 +54,7 @@ const WITH_TARGET: Record<string, string> = {
   "resources.add": "added the resource {t}",
   "resources.edit": "changed the resource {t}",
   "resources.remove": "removed the resource {t}",
+  // Earlier entries only: Matchup notes retired 1 Dec 2026.
   "matchup-note.create": "wrote a matchup note draft for {t}",
   "matchup-note.update": "changed the matchup note draft for {t}",
   "matchup-note.publish": "published the matchup note for {t}",

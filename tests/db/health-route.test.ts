@@ -62,6 +62,10 @@ describe("/api/health", () => {
     expect(body).not.toHaveProperty("highElo");
   });
 
+  it("no longer counts Matchup Intel's notes (retired 1 Dec 2026)", async () => {
+    expect(await (await GET()).json()).not.toHaveProperty("matchupNotes");
+  });
+
   it("never shows a visitor the database driver's message: it can name the host, region and user", async () => {
     const driverMessage = 'password authentication failed for user "postgres.abcdefghijklmnopqrst" (aws-0-ap-southeast-2.pooler.supabase.com:6543)';
     const failing = { mode: "postgres", db: { execute: async () => { throw new Error(driverMessage); } }, close: async () => {} };
