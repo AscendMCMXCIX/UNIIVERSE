@@ -60,7 +60,7 @@ export function GlobalBuildsStateCard({ state }: { state: GlobalBuildsStateView 
           {line}
         </div>
       ))}
-      <div className="text-xs text-fg-subtle">Anonymous counts of what players at Diamond and above on every region&apos;s ranked ladders play, for Champion Intel; switched on only by the owner (docs/GLOBAL_BUILDS.md).</div>
+      <div className="text-xs text-fg-subtle">Anonymous counts of what players at Diamond and above on every region&apos;s ranked ladders play, for the Champions page; switched on only by the owner (docs/GLOBAL_BUILDS.md).</div>
     </div>
   );
 }

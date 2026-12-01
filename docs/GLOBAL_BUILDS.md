@@ -1,6 +1,6 @@
-# Champion Intel: global builds and runes
+# Champions: global builds and runes
 
-Champion Intel's **Builds and runes** show what high-elo League of Legends players play on each champion, from a sample
+Champions' (formerly Champion Intel's) **Builds and runes** show what high-elo League of Legends players play on each champion, from a sample
 of public matches of players ranked Diamond and above in every supported region, independent of UNIIVERSE's own
 accounts, pools and match history. This file is the design: the data source, what is counted, how it is stored and
 shown, the guards that keep collection switched off until the owner's steps are done, the budgets, and those steps.
@@ -240,7 +240,7 @@ GitHub Actions (global-builds.yml, daily)            Vercel (the app)           
    observe → weighted deltas in memory          ──▶    gate, strict schemas (zod), retention, cap,      ──▶  global_* tables
    (identifiers in memory only, logs counts only)       cursor CAS, then merge + trim inside Postgres
                                                        (one upsert per 200 rows), one locked transaction
-                                                       Champion Intel page: the counts, then the shown
+                                                       Champions page: the counts, then the shown
                                                        rows' kinds, cached 1 h
 ```
 

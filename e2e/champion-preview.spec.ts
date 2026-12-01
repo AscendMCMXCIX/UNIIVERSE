@@ -342,7 +342,10 @@ test("the list read on while the preview is open stays where the reader is when 
 
 test("desktop: a pane taller than the window has no scroll of its own: the page scrolls it, its header stays on screen, its end comes into view, and opened from the list's end its top is under the tabs", async ({ page }, info) => {
   test.skip(info.project.name !== "desktop", "the pane: a computer's window");
-  await page.setViewportSize({ width: 1366, height: 540 });
+  // 526px tall since 1 Dec 2026: the opened opponent's detail lost its Champion Intel link (a line of about 48px), and at 540
+  // the pane with Demo Mid's opponent's games came to 534px, no longer taller than the window this test needs. (At 520 and
+  // less the pinned tab row's Filters runs past a 1366px page with the pane open: not this test's subject, tracked.)
+  await page.setViewportSize({ width: 1366, height: 526 });
   const profile = await demoMember(page, "Demo Mid");
   await page.goto(`${profile}/champions`);
   const rows = page.getByTestId("top-champion");
@@ -359,7 +362,7 @@ test("desktop: a pane taller than the window has no scroll of its own: the page 
   // An opponent's games beside its table make it taller than the window: still no scroll box, nothing in main scrolls.
   await pane(page).getByTestId("champion-preview-opponent").first().getByRole("button").click();
   await expect(pane(page).getByTestId("champion-preview-game").first()).toBeVisible();
-  await expect.poll(async () => (await pane(page).boundingBox())!.height, "taller than the window").toBeGreaterThan(540);
+  await expect.poll(async () => (await pane(page).boundingBox())!.height, "taller than the window").toBeGreaterThan(526);
   await expect.poll(() => beside(page, last)).toEqual(BESIDE);
   // The page's own wheel reads it to its end: its last line comes into view while its header stays pinned on screen.
   await page.mouse.move(1000, 300);
@@ -502,18 +505,20 @@ test("the opponents: one table of every lane opponent, a search, three orders wi
     await search.fill("");
     await expect(opponents).toHaveCount(all.length);
   } else await expect(search).toHaveCount(0);
-  // An opponent: its games and the link to Champion Intel with both champions side by side, the address replaced.
+  // An opponent: its games, their KDA and the lane at 10:00, the address replaced.
   const firstId = all[0]!.id;
-  const champion = (await row.getAttribute("data-champion"))!;
   const entries = await page.evaluate(() => history.length);
   await opponents.first().getByRole("button").click();
   await expect(page).toHaveURL(new RegExp(`vs=${firstId}`));
   expect(await page.evaluate(() => history.length)).toBe(entries);
   await expect(content.getByTestId("champion-preview-game").first()).toBeVisible();
-  // Matchup Intel (since 27 Nov 2026): the two champions in Compare, with the preview's position as the lane.
-  const lane = ({ TOP: "TOP", JUNGLE: "JUNGLE", MID: "MID", ADC: "BOTTOM", SUPPORT: "SUPPORT" } as Record<string, string>)[(await content.getAttribute("data-role"))!]!;
-  await expect(content.getByTestId("champion-preview-lookup")).toHaveAttribute("href", `/lookup?champion=${champion}&champion2=${firstId}&lane=${lane}`);
-  await expect(content.getByTestId("champion-preview-lookup")).toHaveText(/ vs .+ in Matchup Intel$/);
+  await expect(content.getByTestId("champion-preview-pairing-kda")).toBeVisible();
+  // Changed on 1 Dec 2026 (the owner's request: Champion Intel is a quick lookup of abilities and builds and runes): the opened
+  // opponent no longer links to Matchup Intel; its games stay. From 27 Nov 2026 it linked to Compare with the position as the lane.
+  await expect(content.getByTestId("champion-preview-lookup")).toHaveCount(0);
+  await expect(content.getByTestId("champion-preview-pairing").getByRole("link", { name: /Matchup Intel|Champion Intel/ })).toHaveCount(0);
+  // Whatever the page is called (Champions since 1 Dec 2026), the opened opponent never leads to it.
+  await expect(content.getByTestId("champion-preview-pairing").locator('a[href^="/lookup"]')).toHaveCount(0);
   if (info.project.name === "desktop") {
     // Beside the table: the table stays, and "Clear" (or the row again) puts the opponent back.
     await expect(content.getByTestId("champion-preview-opponent-table")).toBeVisible();
@@ -931,14 +936,15 @@ test("tablets: upright, no room for both: the sheet, its targets 44px; held side
   await page.getByTestId("champion-preview-foot").waitFor();
   // Measured at rest: while the sheet opens its 44px ✕ can measure 43.999px.
   await expect.poll(() => sheet.evaluate((d) => d.getAnimations({ subtree: true }).length)).toBe(0);
-  // Its ✕, the positions, an opponent's row, an opened opponent's link and its games: 44px targets on a touch screen.
+  // Its ✕, the positions, an opponent's row, an opened opponent's way back and its games: 44px targets on a touch screen.
   const close = (await sheet.getByTestId("champion-preview-close").boundingBox())!;
   expect(Math.min(close.width, close.height)).toBeGreaterThanOrEqual(44);
   for (const h of await page.getByTestId("champion-preview-role").evaluateAll((els) => els.map((e) => e.getBoundingClientRect().height))) expect(h).toBeGreaterThanOrEqual(44);
   expect((await page.getByTestId("champion-preview-opponent").first().getByRole("button").boundingBox())!.height).toBeGreaterThanOrEqual(44);
   await page.getByTestId("champion-preview-opponent").first().getByRole("button").click();
-  await expect(page.getByTestId("champion-preview-lookup")).toBeVisible();
-  for (const id of ["champion-preview-lookup", "champion-preview-opponents-back", "champion-preview-game"]) expect((await page.getByTestId(id).first().boundingBox())!.height, `${id}: a 44px target on touch`).toBeGreaterThanOrEqual(44);
+  await expect(page.getByTestId("champion-preview-pairing")).toBeVisible();
+  await expect(page.getByTestId("champion-preview-lookup")).toHaveCount(0);
+  for (const id of ["champion-preview-opponents-back", "champion-preview-game"]) expect((await page.getByTestId(id).first().boundingBox())!.height, `${id}: a 44px target on touch`).toBeGreaterThanOrEqual(44);
   await page.goBack();
   await expect(page.getByTestId("champion-preview")).toHaveCount(0);
   await expect(page).not.toHaveURL(/champion=/);

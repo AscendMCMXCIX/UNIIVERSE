@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { AUDIT_BATCH_TEST_COOKIE, ROWS_PER_PAGE_TEST_COOKIE, auditBatchCap, auditBatchForTest, championsFirstForTest, championsPerPageForTest, kitChangedForTest, longestNotesForTest, noteAgeForTest, opponentSearchFromForTest, opponentsPerColumnForTest, rowsPerPageCap, rowsPerPageForTest } from "./test-hooks";
+import { AUDIT_BATCH_TEST_COOKIE, ROWS_PER_PAGE_TEST_COOKIE, auditBatchCap, auditBatchForTest, championsFirstForTest, championsPerPageForTest, opponentSearchFromForTest, opponentsPerColumnForTest, rowsPerPageCap, rowsPerPageForTest } from "./test-hooks";
 
 describe("All Champions' Show all test hook", () => {
   afterEach(() => vi.unstubAllEnvs());
@@ -56,29 +56,6 @@ describe("the preview's opponent search test hook", () => {
     vi.stubEnv("VERCEL", "");
     vi.stubEnv("DATABASE_URL", "postgres://x");
     expect(opponentSearchFromForTest("2")).toBeNull();
-  });
-});
-
-describe("Matchup Intel's notes test hooks", () => {
-  afterEach(() => vi.unstubAllEnvs());
-  it("are read on the in-memory demo only: a note's age in patches (0–9) and a changed kit", () => {
-    vi.stubEnv("UNIIVERSE_DB_MODE", "memory");
-    vi.stubEnv("VERCEL", "");
-    vi.stubEnv("DATABASE_URL", "");
-    expect(noteAgeForTest("2")).toBe(2);
-    expect(noteAgeForTest("4")).toBe(4);
-    for (const bad of ["10", "-1", "x", "", null, undefined]) expect(noteAgeForTest(bad)).toBeNull();
-    expect(kitChangedForTest("1")).toBe(true);
-    expect(kitChangedForTest("0")).toBe(false);
-    expect(longestNotesForTest("1")).toBe(true);
-    expect(longestNotesForTest("yes")).toBe(false);
-    vi.stubEnv("VERCEL", "1");
-    expect(noteAgeForTest("2")).toBeNull();
-    expect(kitChangedForTest("1")).toBe(false);
-    expect(longestNotesForTest("1")).toBe(false);
-    vi.stubEnv("VERCEL", "");
-    vi.stubEnv("DATABASE_URL", "postgres://example.invalid/db");
-    expect(longestNotesForTest("1")).toBe(false);
   });
 });
 

@@ -55,14 +55,14 @@ export interface MobileNavProps {
   but not displayed (one `nav[aria-label=Primary]` is exposed at a time).
 
   ONE SET OF DESTINATIONS EVERYWHERE (navigation N1, 19 Nov 2026): the sidebar's four, in its order,
-  with its icons and names (nav.ts, destinations): Player Mode's My Profile, Team, Champion Intel and
+  with its icons and names (nav.ts, destinations): Player Mode's My Profile, Team, Champions and
   Resources; Admin Mode's Dashboard, Users & Permissions, Platform Settings and System. A
   destination that stands for a set of pages (Team; Users & Permissions, Platform Settings and
   System) shows them as tabs: on phones the top bar's second row (ChromeTabs), on tablets the tabs
   pinned in the page (SectionTabs). Every bar names its destinations by one label ladder, by its own
-  width in rem (so the reader's text size counts): the whole names, then the short ones ("Profile",
-  "Intel"; "Users", "Platform"; the whole names still read out), then the icons alone (the names
-  read out only).
+  width in rem (so the reader's text size counts): the whole names, then the short ones ("Profile";
+  "Users", "Platform"; the whole names still read out; Team, Champions and Resources have none),
+  then the icons alone (the names read out only).
 
   PHONES HELD UPRIGHT (below md, taller than 480px): one frame, the same on every page:
     - the top bar says where you are: the team's mark on a destination's own pages, or Back on a page
@@ -450,7 +450,7 @@ export function MobileNav({ logoSrc, logoStill, shortName, tagline, home, user, 
               sits in an accent pill and its name turns bright, so it reads at a glance without colour
               alone. By the label ladder (TAB_FIT), measured in the bar's own width in rem, so the
               user's text size counts (a 320px phone has 20rem at 100% and 10rem at 200%): the whole
-              names, then the short ones ("Profile", "Intel"; the whole names still read out), then
+              names, then the short ones ("Profile"; the whole names still read out), then
               the icons alone, each pill sharing the width, the names left to screen readers. Wider
               than the phone, the bar made the browser widen the area every fixed element is placed
               in. Held sideways there is no bottom bar: the destinations ride in the top bar. */}
@@ -577,9 +577,11 @@ function onSignOut() {
  * ones (the rest of each read out only) down to `label`'s width, and below it each destination's icon
  * alone, each pill sharing the width, the names read out only (docs/MOBILE.md, the tab bar).
  * Measured on 19 Nov 2026 with the bundled Inter at 100% text, each tab at its own width, and again
- * (Champion Intel's names since 24 Nov 2026 are narrower than these: "Champion Intel" 4.93rem against
- * "Champion Lookup"'s 5.97rem, "Intel" 1.41rem against "Lookup"'s 2.44rem, so every step below holds
- * with about 1rem to spare)
+ * (Champion Intel's names, 24 Nov 2026, were narrower than these: "Champion Intel" 4.93rem against
+ * "Champion Lookup"'s 5.97rem, "Intel" 1.41rem against "Lookup"'s 2.44rem. Champions, 1 Dec 2026, has
+ * one name, 3.72rem, shown whole on both steps: each tab is its name or the 3rem pill, whichever is
+ * wider, and 0.5rem, so the whole names need 15.51rem and the short ones (Profile, Champions)
+ * 15.18rem, under the 15.85rem where the icons take over)
  * for Champion Lookup's names on 23 Nov 2026 (1.49rem wider whole than "Matchup Intel", 1.04rem
  * short than "Intel"): Player Mode's four need 17.77rem with their whole names (My Profile, Team,
  * Champion Lookup, Resources) and 15.50rem short (Profile, Lookup); Admin Mode's four 14.63rem short
@@ -617,8 +619,11 @@ const TAB_FIT = {
  * the row's shown parts at their own widths and the gaps between them:
  *   Player Mode  the team's name and the whole names 43.89rem, the whole names alone 37.77rem, the
  *                short ones alone 31.70rem (Champion Lookup's names, 23 Nov 2026: 1.89rem wider whole
- *                and 1.32rem short than Matchup Intel's): the name gives way first (below 44.4rem),
- *                then the whole names (below 38.25rem), then the short ones (below 32.1rem);
+ *                and 1.32rem short than Matchup Intel's). Champions (1 Dec 2026) has no short name,
+ *                4.79rem against "Champion Lookup"'s 7.67rem and "Lookup"'s 3.14rem: the name and the
+ *                whole names 41.01rem, the whole names alone 34.89rem, the short ones (Profile,
+ *                Champions) alone 33.35rem. The name gives way first (below 44.4rem), then the whole
+ *                names (below 38.25rem), then the short ones (below 33.85rem, 32.1rem until then);
  *   Admin Mode   the name (two lines, "Admin mode" under the team's) and the whole names 49.28rem,
  *                the name and the short names 39.35rem, the short names alone 32.81rem: the name
  *                says the mode, so it stays with the short names and gives way only below 39.75rem;
@@ -638,9 +643,9 @@ const BAR_FIT = {
   member: {
     brand: "md:@max-[44.4rem]/topbar:hidden",
     rest: "md:@max-[38.25rem]/topbar:sr-only",
-    label: "md:@max-[32.1rem]/topbar:sr-only",
-    besideBack: { rest: "md:@max-[42.9rem]/topbar:sr-only", label: "md:@max-[36.8rem]/topbar:sr-only" },
-    besideBackInstalled: { rest: "md:standalone:@max-[42.9rem]/topbar:sr-only", label: "md:standalone:@max-[36.8rem]/topbar:sr-only" },
+    label: "md:@max-[33.85rem]/topbar:sr-only",
+    besideBack: { rest: "md:@max-[42.9rem]/topbar:sr-only", label: "md:@max-[38.55rem]/topbar:sr-only" },
+    besideBackInstalled: { rest: "md:standalone:@max-[42.9rem]/topbar:sr-only", label: "md:standalone:@max-[38.55rem]/topbar:sr-only" },
   },
   admin: {
     brand: "md:@max-[39.75rem]/topbar:hidden",
@@ -659,7 +664,10 @@ const BAR_FIT = {
  * Filters too (3rem more), which a page offers there once its own have scrolled away: Player Mode's
  * four need 31.37rem with their whole names (34.37rem with Filters), 26.60rem short (29.60rem), the
  * current one alone 18.94rem (21.94rem; Champion Lookup's, 19.98rem, on a page with no Filters)
- * (Champion Lookup's names, 23 Nov 2026: 1.49rem wider whole and 1.04rem short than Matchup Intel's); Admin Mode, short names only as upright, 33.54rem (36.54rem
+ * (Champion Lookup's names, 23 Nov 2026: 1.49rem wider whole and 1.04rem short than Matchup Intel's;
+ * Champions, 1 Dec 2026, one name of 3.72rem against "Champion Lookup"'s 5.97rem and "Lookup"'s 2.44rem:
+ * 29.12rem whole (32.12rem with Filters), 27.88rem short (30.88rem), its own page's name alone 21.26rem
+ * with no Filters there, so the short ones now hold down to 31.5rem instead of 30rem); Admin Mode, short names only as upright, 33.54rem (36.54rem
  * with Filters), the current one alone 26.79rem (29.79rem) with the mode's words beside the mark and
  * 20.75rem (23.75rem) without them. A 568 × 320 phone's row is 34.5rem at 100% text, so Player Mode
  * names all four there by their short names; an iPhone 15 held sideways, installed (852 × 393, 734px
@@ -669,7 +677,7 @@ const BAR_FIT = {
 const SIDEWAYS_FIT = {
   member: {
     rest: "@max-[34.75rem]/topbar:sr-only",
-    others: "@max-[30rem]/topbar:sr-only",
+    others: "@max-[31.5rem]/topbar:sr-only",
     current: "@max-[23rem]/topbar:sr-only",
     mode: "",
   },

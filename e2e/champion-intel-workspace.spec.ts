@@ -6,10 +6,10 @@ import { readChampionLookup } from "../scripts/champion-lookup-facts.mjs";
 /*
   CHAMPION INTEL in the one-screen workspace (docs/CHAMPION_INTEL.md, "One screen on a desktop";
   docs/RESPONSIVE.md, "One-screen desktop pages"): on a desktop window the board shows one section at
-  a time under its champions' headers (Matchup with a lane, Abilities, Builds and runes), in the
-  address so Back returns to the section before; an ability opens in one champion's pane or in
-  Compare's band, never growing the page; the rows, the reviewed notes' points and the window of
-  every champion are paged by height, every record on exactly one page. Outside the workspace the
+  a time under its champions' headers (Abilities, and Builds and runes; Matchup Intel's Matchup section
+  was removed on 1 Dec 2026, the owner's request), in the address so Back returns to the section
+  before; an ability opens in one champion's pane or in Compare's detail, never growing the page; the
+  rows and the window of every champion are paged by height, every record on exactly one page. Outside the workspace the
   page is the flow it always was (e2e/champion-lookup.spec.ts and its siblings hold it). The page's
   fit at the owner's eight configurations and the floor is e2e/one-screen.spec.ts's.
 
@@ -71,28 +71,19 @@ test("the board's sections: one at a time, in the address, Back and Forward step
   await expectNoSeriousAxe(page, "Champion Intel, the builds section");
 });
 
-test("Matchup: with a lane the band is the board's first section; a lane chosen shows it, none drops it", async ({ page }) => {
-  await open(page, "/lookup?champion=Ahri&champion2=Zed&lane=MID");
-  await expect(page.getByTestId("lookup-sections").getByTestId("lookup-section")).toHaveText(["Matchup", "Abilities", "Builds and runes"]);
-  await expect(section(page, "matchup")).toHaveAttribute("aria-current", "page");
-  // The band is inside the board, its section; the rows are hidden meanwhile.
-  await expect(page.getByTestId("lookup-board").getByTestId("matchup-band")).toBeVisible();
-  await expect(panel(page).getByTestId("lookup-abilities")).toBeHidden();
-  await section(page, "abilities").click();
-  await expect(page).toHaveURL(/lane=MID&section=abilities$/);
-  await expect(page.getByTestId("matchup-band")).toBeHidden();
-  await expect(panel(page).getByTestId("lookup-abilities")).toBeVisible();
-  // No lane: the Matchup section goes, the section asked for stays the abilities (the first, so the address names none).
-  await page.getByTestId("lookup-lane-ALL").click();
-  await expect(page).not.toHaveURL(/lane=/);
-  await expect(page).not.toHaveURL(/section=/);
+// Changed on 1 Dec 2026 (the owner's request: Champion Intel is a quick lookup of abilities and builds and runes): an old link to
+// Matchup Intel's section, with its lane and queue, lands on the Abilities section of Compare, the address settling without them.
+test("an old Matchup link (lane=, queue=, section=matchup) opens Compare on Abilities, with only Abilities and Builds and runes, and the address drops them", async ({ page }) => {
+  await open(page, "/lookup?champion=Ahri&champion2=Zed&lane=MID&queue=flex&section=matchup");
+  await expect(page).toHaveURL(/\/lookup\?champion=Ahri&champion2=Zed$/);
   await expect(page.getByTestId("lookup-sections").getByTestId("lookup-section")).toHaveText(["Abilities", "Builds and runes"]);
   await expect(section(page, "abilities")).toHaveAttribute("aria-current", "page");
-  // A lane chosen again: its Matchup is shown.
-  await page.getByTestId("lookup-lane-TOP").click();
-  await expect(page).toHaveURL(/lane=TOP$/);
-  await expect(section(page, "matchup")).toHaveAttribute("aria-current", "page");
-  await expect(page.getByTestId("lookup-board").getByTestId("matchup-band")).toBeVisible();
+  await expect(section(page, "matchup")).toHaveCount(0);
+  await expect(panel(page).getByTestId("lookup-abilities")).toBeVisible();
+  for (const id of ["lookup-lane", "matchup-band", "matchup-slot", "lookup-side"]) await expect(page.getByTestId(id), id).toHaveCount(0);
+  await expect(page.getByTestId("lookup-board")).not.toHaveAttribute("data-lane", /.*/);
+  // The header holds Swap alone.
+  await expect(page.getByTestId("lookup-swap")).toBeVisible();
 });
 
 test("one champion's pane: a row shows its details beside the rows, the base stats back on close or Escape, the page never grows", async ({ page }) => {
@@ -198,22 +189,6 @@ test("the rows in pages where the five do not fit: every ability on one page, Pa
   await resizeTo(page, [1440, 900]);
   await expect(page.getByTestId("lookup-abilities-pager")).toHaveCount(0);
   expect(await panel(page, 1).locator('[data-testid="lookup-ability"]:visible').count()).toBe(5);
-});
-
-test("the reviewed notes in pages of what fits the band: every point once, the sources and the pager at the notes' foot", async ({ page, context, baseURL }) => {
-  await context.addCookies([{ name: "uniiverse-test-longest-notes", value: "1", url: baseURL! }]);
-  await open(page, "/lookup?champion=Ahri&champion2=Zed&lane=MID", FLOOR);
-  const notes = page.getByTestId("matchup-notes");
-  await expect(notes.getByTestId("matchup-sources")).toBeVisible();
-  await expect(notes.getByTestId("matchup-notes-more")).toHaveCount(0);
-  const r = await region(page, "notes");
-  expect(r!.total).toBeGreaterThan(r!.per);
-  await fits(page, "1366x657 expanded: the longest notes", { workspace: true });
-  // No point is clamped: each shows whole.
-  expect(await notes.getByTestId("matchup-point").evaluateAll((els) => els.filter((e) => e.scrollHeight > e.clientHeight + 1 || getComputedStyle(e.parentElement!).webkitLineClamp !== "none").length)).toBe(0);
-  const walk = await walkPages(page, "notes", "matchup-points-next", () => notes.getByTestId("matchup-point").evaluateAll((els) => els.map((e) => e.textContent!.slice(0, 48))));
-  expectEveryRecord(walk, r!.total, "1366x657: the notes' points");
-  await context.clearCookies({ name: "uniiverse-test-longest-notes" });
 });
 
 test("the window of every champion: pages of the rows that fit, every champion on one page, the arrows across pages, a search on its first page, nothing scrolling inside", async ({ page }) => {

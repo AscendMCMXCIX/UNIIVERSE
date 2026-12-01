@@ -1,23 +1,14 @@
 import { Suspense } from "react";
-import { cookies } from "next/headers";
 import { getAppDb } from "@/server/bootstrap";
 import { requirePageAccess } from "@/server/auth/page-access";
-import { hasPermission, type Session } from "@/server/auth/permissions";
 import type { Db } from "@/server/db/types";
 import { loadLookupPage } from "@/server/champion-lookup/view";
 import { loadGlobalBuilds } from "@/server/global-builds/load";
 import { listChampions } from "@/server/repositories/champions";
 import { behindPatch, type LookupChampion } from "@/domain/champion-lookup/view";
-import { loadLaneEvidence } from "@/server/matchup/lane-evidence";
-import { notesForPair } from "@/server/matchup/notes-store";
-import { KIT_CHANGED_TEST_COOKIE, LONGEST_NOTES_TEST_COOKIE, NOTE_AGE_TEST_COOKIE, kitChangedForTest, longestNotesForTest, noteAgeForTest } from "@/server/demo/test-hooks";
-import { earlyKitLines, kitChange } from "@/domain/matchup/early-kit";
-import type { Role } from "@/domain/roles";
-import { buildFromAddress, hasteFromAddress, laneFromAddress, paramOf, queueFromAddress, roleFromAddress } from "@/components/champion-lookup/address";
+import { buildFromAddress, hasteFromAddress, paramOf, roleFromAddress } from "@/components/champion-lookup/address";
 import { ChampionBuilds, ChampionBuildsLoading } from "@/components/champion-lookup/champion-builds";
 import { LookupView } from "@/components/champion-lookup/lookup-view";
-import { MatchupBand } from "@/components/champion-lookup/matchup-band";
-import { MatchupBandLoading } from "@/components/champion-lookup/matchup-band-loading";
 import { WS_COLUMN } from "@/components/ui/workspace-classes";
 import { cn } from "@/lib/cn";
 
@@ -33,16 +24,15 @@ type Search = Record<string, string | string[] | undefined>;
  * its facts and base statistics, and each champion's builds and runes from the global sample of
  * public matches (docs/GLOBAL_BUILDS.md; LookupView's `builds`, server/global-builds: anonymous
  * counts, cached, streamed in after the abilities so they never wait for it; every category's view
- * at once, one shown at a time), for every signed-in account. The champions, hastes, builds roles,
- * the builds' category and Matchup Intel's queue come from the address
- * (?champion=<id or name>&haste=<n>&role=<role>&champion2=<id or name>&haste2=<n>&role2=<role>&build=<arena|mayhem>&queue=<solo|flex|draft|clash>);
- * each champion is checked against the roster. With two champions and a lane (&lane=TOP…), MATCHUP
- * INTEL's early-lane band (docs/MATCHUP_INTEL.md) is streamed above the board the same way: Riot's
- * level-1 differences, the team's lane figures at 10:00 for accounts that may see teammates'
- * statistics, and the reviewed notes; the queue chooses whose figures the band shows (the band's
- * alone: the builds have categories of their own). The page reads the session, the cached roster
- * and current patch, the stored abilities of the champions chosen, their global build counts and
- * the pair's lane totals and notes: no Riot request, no one player's data.
+ * at once, one shown at a time), for every signed-in account. The champions, hastes, builds roles
+ * and the builds' category come from the address
+ * (?champion=<id or name>&haste=<n>&role=<role>&champion2=<id or name>&haste2=<n>&role2=<role>&build=<arena|mayhem>);
+ * each champion is checked against the roster. Champion Intel is a quick lookup of abilities and
+ * builds and runes only (the owner's request of 1 Dec 2026): Matchup Intel's early-lane band, its
+ * lane and queue were removed that day (docs/MATCHUP_INTEL.md), and an old address's `lane=` and
+ * `queue=` are ignored and dropped. The page reads the session, the cached roster and current patch,
+ * the stored abilities of the champions chosen and their global build counts: no Riot request, no
+ * one player's data.
  */
 /** One champion's builds, read while the rest of the page is already shown. */
 async function Builds({ db, champion }: { db: Db; champion: LookupChampion }) {
@@ -52,18 +42,8 @@ async function Builds({ db, champion }: { db: Db; champion: LookupChampion }) {
   return views ? <ChampionBuilds views={views} /> : null;
 }
 
-/** Matchup Intel's band for the two champions in a lane, read while the rest of the page is already shown. */
-async function Matchup({ db, session, a, b, role, test }: { db: Db; session: Session; a: LookupChampion; b: LookupChampion; role: Role; test: { ageDistance: number | null; kitChanged: boolean; longest: boolean } }) {
-  const [evidence, notes] = await Promise.all([
-    loadLaneEvidence(db, session, { a: { id: a.champion.id, name: a.champion.name }, b: { id: b.champion.id, name: b.champion.name }, role }),
-    notesForPair(db, { role, championId: a.champion.id, opponentId: b.champion.id }, test),
-  ]);
-  const changes = [kitChange(a), kitChange(b)].filter((c): c is NonNullable<typeof c> => !!c);
-  return <MatchupBand data={{ role, a: { id: a.champion.id, name: a.champion.name }, b: { id: b.champion.id, name: b.champion.name }, patch: a.patch, kit: { lines: earlyKitLines(a, b), changes }, evidence, notes }} />;
-}
-
 export default async function ChampionIntelPage({ searchParams }: { searchParams: Promise<Search> }) {
-  const session = await requirePageAccess();
+  await requirePageAccess();
   const [sp, db] = await Promise.all([searchParams, getAppDb()]);
   const page = await loadLookupPage(db, { champion: paramOf(sp.champion), champion2: paramOf(sp.champion2) });
   const { lookup, second, currentPatch } = page;
@@ -81,19 +61,6 @@ export default async function ChampionIntelPage({ searchParams }: { searchParams
       </Suspense>
     ) : undefined;
   const roles: [ReturnType<typeof roleFromAddress>, ReturnType<typeof roleFromAddress>] = [roleFromAddress(page.firstFrom === "champion2" ? sp.role2 : sp.role), second ? roleFromAddress(sp.role2) : null];
-  // Matchup Intel: a lane only with two champions; its queue is the band's (Ranked Solo/Duo by default).
-  const lane = lookup && second ? laneFromAddress(sp.lane) : null;
-  const queue = queueFromAddress(sp.queue);
-  let matchup: React.ReactNode = undefined;
-  if (lookup && second && lane) {
-    const jar = await cookies();
-    const test = { ageDistance: noteAgeForTest(jar.get(NOTE_AGE_TEST_COOKIE)?.value), kitChanged: kitChangedForTest(jar.get(KIT_CHANGED_TEST_COOKIE)?.value), longest: longestNotesForTest(jar.get(LONGEST_NOTES_TEST_COOKIE)?.value) };
-    matchup = (
-      <Suspense fallback={<MatchupBandLoading blocks={hasPermission(session, "view-teammate-stats") ? 3 : 2} />}>
-        <Matchup db={db} session={session} a={lookup} b={second} role={lane} test={test} />
-      </Suspense>
-    );
-  }
   const shown = lookup;
   const source = shown?.version ? `Riot Data Dragon ${shown.version}${shown.patch ? ` · patch ${shown.patch}` : ""}${shown.offline ? " · offline copy" : ""}` : null;
   const behind = shown ? behindPatch(shown.patch, currentPatch) : false;
@@ -110,10 +77,7 @@ export default async function ChampionIntelPage({ searchParams }: { searchParams
         initialHaste={haste}
         initialHaste2={second ? haste2 : 0}
         initialRoles={roles}
-        initialLane={lane}
-        initialQueue={queue}
         initialBuild={buildFromAddress(sp.build)}
-        matchup={matchup}
         initialSection={paramOf(sp.section) ?? null}
         builds={{ first: buildsOf(lookup), second: buildsOf(second) }}
         dropped={page.dropped}

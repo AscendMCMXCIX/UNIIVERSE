@@ -190,7 +190,7 @@ const measure = (page: Page) =>
       const s = getComputedStyle(el);
       return (/(hidden|clip)/.test(s.overflowX) && el.scrollWidth > el.clientWidth + 1) || (/(hidden|clip)/.test(s.overflowY) && el.scrollHeight > el.clientHeight + 1);
     });
-    const cut = [...document.querySelectorAll<HTMLElement>("[data-testid=champion-preview-opponent] .truncate, [data-testid=top-champion] .truncate, [data-testid=champion-preview-game] .truncate, [data-testid=champion-preview-lookup] .truncate")].filter((el) => shown(el) && el.scrollWidth > el.clientWidth + 0.5);
+    const cut = [...document.querySelectorAll<HTMLElement>("[data-testid=champion-preview-opponent] .truncate, [data-testid=top-champion] .truncate, [data-testid=champion-preview-game] .truncate")].filter((el) => shown(el) && el.scrollWidth > el.clientWidth + 0.5);
     const kda = [...document.querySelectorAll<HTMLElement>("[data-testid=champion-preview-game-kda]")].filter((el) => shown(el) && el.scrollWidth > el.clientWidth + 0.5);
     const outside = cards.flatMap((card) => {
       const c = card.getBoundingClientRect();
@@ -540,6 +540,26 @@ test("choosing an opponent never changes the page's height: its games in place, 
     await expect(pane(page)).toHaveCount(0);
     await expect(listCard(page).locator('[data-champion="Ambessa"] [data-open-champion]')).toBeFocused();
   }
+});
+
+// Added 1 Dec 2026 (the owner's request: Champion Intel is a quick lookup of abilities and builds and runes): an opponent's
+// detail holds its games, their KDA and the lane at 10:00, and no link to Matchup Intel; the region's foot keeps the games' pager.
+test("an opened opponent shows its games and their KDA with no link to Champions (Champion Intel until 1 Dec 2026); the foot holds the games' pager alone", async ({ page }) => {
+  await open(page, `${top}?champion=Ambessa&crole=TOP`, [1440, 900]);
+  await openOpponent(page, "Darius");
+  const detail = pane(page).getByTestId("champion-preview-pairing");
+  await expect(detail.getByTestId("champion-preview-game").first()).toBeVisible();
+  await expect(detail.getByTestId("champion-preview-pairing-kda")).toBeVisible();
+  await expect(pane(page).getByTestId("champion-preview-lookup")).toHaveCount(0);
+  await expect(pane(page).getByRole("link", { name: /Matchup Intel|Champion Intel/ })).toHaveCount(0);
+  // Whatever the page is called (Champions since 1 Dec 2026), nothing in the pane leads to it.
+  await expect(pane(page).locator('a[href^="/lookup"]')).toHaveCount(0);
+  const foot = pane(page).getByTestId("champion-preview-opponents-foot");
+  await expect(foot.getByTestId("games-pager")).toBeVisible();
+  await expect(foot.getByRole("link")).toHaveCount(0);
+  // The pager sits at the foot's end, as before.
+  const [footBox, pagerBox] = [(await foot.boundingBox())!, (await foot.getByTestId("games-pager").boundingBox())!];
+  expect(Math.abs(footBox.x + footBox.width - (pagerBox.x + pagerBox.width))).toBeLessThanOrEqual(1);
 });
 
 /** Walks a region's pages by its Next button until it is disabled, collecting each page's rows. */

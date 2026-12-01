@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { FRESH_PATCHES, SHOWN_PATCHES } from "@/domain/matchup/notes";
 import { FRAME_FLOOR, LADDER_STRATA, OPTIONS_PER_PART, RIFT_QUEUES, WIN_RATE_GAMES } from "@/domain/global-builds";
 import { LADDER_SHARE, LADDER_SHARE_OC1, REGION_SHARE } from "@/server/global-builds/collector/run";
 
@@ -18,9 +17,8 @@ import { LADDER_SHARE, LADDER_SHARE_OC1, REGION_SHARE } from "@/server/global-bu
   rewritten that day for the high-elo frame (the owner's request: "Global Champion Intel should
   represent high-elo games across all supported regions": players ranked Diamond and above, the
   ladders from Diamond IV to Challenger), quoted word for word: docs/GLOBAL_BUILDS.md ("For the
-  owner") repeats its builds sentences, docs/CHAMPION_INTEL.md ("For the owner") the whole Champion
-  Intel part and docs/MATCHUP_INTEL.md the band's, so the copies never drift apart and all keep
-  saying what Riot needs to know.
+  owner") repeats its builds sentences and docs/CHAMPION_INTEL.md ("For the owner") the whole
+  Champion Intel part, so the copies never drift apart and all keep saying what Riot needs to know.
 */
 
 const ROOT = path.resolve(__dirname, "../../..");
@@ -125,19 +123,5 @@ describe("the registration's description", () => {
     expect([OPTIONS_PER_PART, WIN_RATE_GAMES]).toEqual([3, 100]);
     expect(globalBuilds).toContain("up to three per part");
     expect(globalBuilds).toContain("from 100 games");
-  });
-
-  // 27 Nov 2026: the text said notes are reviewed "each patch"; the code shows one up to three patches after its review, labelled.
-  it("says how long a reviewed note shows, as the code decides it (domain/matchup/notes noteFreshness), in every copy", () => {
-    expect([FRESH_PATCHES, SHOWN_PATCHES]).toEqual([1, 3]);
-    const clause = "short notes the team's administrators write and review, labelled as reviewed notes with the patch each was reviewed on, marked as not re-checked from the second patch after that review and hidden from the fourth, or at once when Riot's data for either champion changes.";
-    expect(proposedChampionIntel).toContain(clause);
-    expect(championIntel).toContain(clause);
-    expect(proposed).not.toMatch(/review each patch/);
-    // docs/MATCHUP_INTEL.md quotes the band's sentences, wrapped.
-    const matchupDoc = read("docs/MATCHUP_INTEL.md");
-    const quoted = matchupDoc.slice(matchupDoc.indexOf("> In Compare, for a lane chosen by hand")).split("\n").filter((l, i, all) => all.slice(0, i + 1).every((x) => x.startsWith(">"))).map((l) => l.slice(2)).join(" ");
-    expect(quoted).toContain(clause);
-    expect(proposedChampionIntel).toContain(quoted);
   });
 });

@@ -1,8 +1,7 @@
 "use client";
 
 import * as React from "react";
-import Link from "next/link";
-import { ChevronLeft, LoaderCircle, ScanSearch } from "lucide-react";
+import { ChevronLeft, LoaderCircle } from "lucide-react";
 import type { Role } from "@/domain/roles";
 import { ROLE_LABELS } from "@/domain/roles";
 import { OPPONENT_MIN_GAMES, OPPONENT_SEARCH_FROM, OPPONENT_SORTS, OPPONENT_TONED_GAMES, aboutOpponents, arrangeOpponents, opponentCoverage, opponentFootLine, opponentSentence, pairingKda, searchOpponents, smallSample, type ArrangedOpponents, type OpponentSort, type OpponentTally } from "@/domain/champion-preview";
@@ -10,7 +9,6 @@ import type { ChampionPreviewData, PairingGamesData } from "@/server/players/cha
 import { WIN_RATE_TONE_CLASS, winRateTone } from "@/domain/stats/win-rate";
 import { ChampionPortrait, type PortraitChampion } from "@/components/champion-portrait";
 import { normalise } from "@/components/champions/types";
-import { intelHref } from "@/components/champion-lookup/address";
 import { SearchInput } from "@/components/ui/search-input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Button } from "@/components/ui/button";
@@ -35,9 +33,8 @@ import { focusCounterpart, markFocus, type FocusMark } from "./preview-focus";
 
   Two layouts (docs/MATCHUPS.md, "Where it opens"):
   - the flow (phones, tablets, short or narrow windows, large text; the sheet everywhere): ONE table,
-    and an opponent's detail (its games, their KDA, the lane at 10:00, the link to Matchup Intel in
-    Champion Intel's Compare, with the position as its lane) beside it where the preview has room (a
-    38rem preview), or one step in place of the table in a narrower one, with "All opponents" to go back;
+    and an opponent's detail (its games, their KDA and the lane at 10:00; no link to Champions, /lookup,
+    since 1 Dec 2026, the owner's request) beside it where the preview has room (a 38rem preview), or one step in place of the table in a narrower one, with "All opponents" to go back;
   - the workspace (All Champions' one-screen desktop, the owner's request of 27 Nov 2026): one
     toolbar line (the heading, the search, the orders), the opponents in two columns read down the
     first then the second, in pages of the rows that fit above the card's footer (useRowBudget), and an
@@ -476,7 +473,7 @@ const rangeWords = (noun: string, from: number, to: number, total: number) => `$
 /**
  * The workspace's opponents (docs/MATCHUPS.md, "The workspace"): the toolbar line, the grid in two
  * columns and its pages, or an opponent's detail in its place; the region's footer at the card's foot
- * (the coverage and the pager, or the link to Matchup Intel and the games' pager).
+ * (the coverage and the pager, or the games' pager).
  */
 function WorkspaceMatchups({ isOwn, me, role, vs, champ, data, onVs, onMatch, titleId, searchable, sort, setSort, query, setQuery, all, arranged, open, detailId, state, answer, retry, preview, paged = false, perColumnCap = null, carried }: SharedProps & { paged?: boolean; perColumnCap?: number | null; carried?: React.RefObject<FocusMark | null> }) {
   const regionRef = React.useRef<HTMLElement>(null);
@@ -881,7 +878,7 @@ function GamesHead({ className }: { className?: string }) {
   );
 }
 
-/** One opponent's games against the champion in this position: their KDA, the lane at 10:00, each game, and Champion Intel. */
+/** One opponent's games against the champion in this position: their KDA, the lane at 10:00 and each game. */
 function PairingDetail({ id, me, them, o, role, isOwn, data, onMatch, onBack, backRef, onClose }: { id: string; me: PortraitChampion; them: PortraitChampion; o: OpponentTally; role: Role; isOwn: boolean; data: PreviewData; onMatch: (matchId: string) => void; onBack: () => void; backRef: React.Ref<HTMLButtonElement>; onClose: () => void }) {
   const { answer, retry, loading, pairing, sentence, kda } = usePairing(me, them, role, isOwn, data);
   const rate = o.wins / o.games;
@@ -945,11 +942,6 @@ function PairingDetail({ id, me, them, o, role, isOwn, data, onMatch, onBack, ba
       ) : (
         <p className="text-sm text-fg-muted">These games could not be read yet.</p>
       )}
-      {/* Matchup Intel is Compare with a lane (docs/MATCHUP_INTEL.md): the two champions and this position as its lane. */}
-      <Link href={intelHref({ id: me.id, haste: 0 }, { id: them.id, haste: 0 }, { lane: role })} prefetch={false} className="inline-flex min-h-9 items-center gap-1.5 self-start text-sm font-medium text-accent hover:underline pointer-coarse:min-h-11" data-testid="champion-preview-lookup">
-        <ScanSearch className="h-4 w-4 shrink-0" aria-hidden />
-        {me.name} vs {them.name} in Matchup Intel
-      </Link>
     </section>
   );
 }
@@ -958,7 +950,7 @@ function PairingDetail({ id, me, them, o, role, isOwn, data, onMatch, onBack, ba
  * The workspace's detail, in the grid's place (docs/MATCHUPS.md, "An opponent, in place"): one header
  * line ("‹ All opponents", the opponent, its record, ‹ n of N › to the next in the grid's order), the
  * KDA and the lane at 10:00 in one paragraph, and its games in two columns, paged by the rows that
- * fit; the region's footer holds the link to Matchup Intel and the games' pager. Not remounted per
+ * fit; the region's footer holds the games' pager. Not remounted per
  * opponent: ‹ › keeps the focus on itself, and the games start again at their first page.
  *
  * The header never wraps (at every workspace height): ‹ n of N › never takes a line of its own; where
@@ -1116,16 +1108,6 @@ function WorkspacePairing({ id, me, them, o, role, isOwn, data, onMatch, onBack,
         )}
       </section>
       <div ref={footRef} className="mt-auto hidden min-h-11 items-center gap-3 border-t border-border/70 ws:flex" data-ws-foot="" data-ws-pinned="" data-testid="champion-preview-opponents-foot">
-        {/* Matchup Intel is Compare with a lane (docs/MATCHUP_INTEL.md): the two champions and this position as its lane. */}
-        <Link href={intelHref({ id: me.id, haste: 0 }, { id: them.id, haste: 0 }, { lane: role })} prefetch={false} className="inline-flex min-h-9 min-w-0 flex-[0_1_auto] items-center gap-1.5 text-sm font-medium text-accent hover:underline" data-testid="champion-preview-lookup">
-          <ScanSearch className="h-4 w-4 shrink-0" aria-hidden />
-          <span className="truncate">
-            <span className="sr-only">
-              {me.name} vs {them.name} in{" "}
-            </span>
-            Matchup Intel
-          </span>
-        </Link>
         {games.length ? (
           <Pager
             layout="inline"

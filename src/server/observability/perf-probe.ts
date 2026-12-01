@@ -20,7 +20,6 @@ import { getPlayerOverview } from "@/server/players/overview";
 import { forgetMatchupLanes, getPlayerMatchups, type MatchupsData } from "@/server/players/matchups";
 import { getChampionPreview, getPairingGames, type ChampionPreviewData, type PairingGamesData } from "@/server/players/champion-preview";
 import { forgetAccountRows } from "@/server/accounts/account-rows";
-import { readLaneGames } from "@/server/matchup/lane-query";
 import { ROLES } from "@/domain/roles";
 
 export interface ProbeStep {
@@ -393,15 +392,6 @@ export async function runPerfProbe(
         }
       }
     }
-    // Matchup Intel's lane figures (docs/MATCHUP_INTEL.md): the one statement for a common pair, cold
-    // (the database's own time: the band caches it for six hours in Next's data cache, which this job
-    // does not read) and warm. Counts only: how many games the pair has.
-    push(
-      await step("matchup.lane-evidence", async () => readLaneGames(db, { lo: "Ahri", hi: "Zed", role: "MID", season: offeredCurrentSeason(await currentSeason(db)) }), {
-        warm: true,
-        note: (r) => `${(r as unknown[]).length} games of the pair (every draft queue) · ${(r as Array<{ t: unknown }>).filter((g) => g.t).length} with a timeline`,
-      }),
-    );
     // Played together (counts only).
     invalidatePlayedTogetherCache();
     push(

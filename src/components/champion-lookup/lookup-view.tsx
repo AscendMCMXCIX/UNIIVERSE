@@ -8,18 +8,15 @@ import type { LookupAbility, LookupChampion } from "@/domain/champion-lookup/vie
 import { columnStats, rankColumns } from "@/domain/champion-lookup/board";
 import { clampHaste } from "@/domain/champion-lookup/haste";
 import { SLOTS, type Slot } from "@/domain/champion-lookup/types";
-import { DEFAULT_LANE_QUEUE, type LaneQueueKey } from "@/domain/matchup/queues";
 import { DEFAULT_GLOBAL_CATEGORY, type GlobalCategory } from "@/domain/global-builds";
 import type { RiftGroup } from "@/domain/global-builds-words";
-import { ROLES, type Role } from "@/domain/roles";
-import { AGAINST_LABEL, NO_LANE, PLAYING_LABEL, laneControlLabel } from "@/domain/matchup/words";
+import type { Role } from "@/domain/roles";
 import { ChampionPortrait } from "@/components/champion-portrait";
 import { toolbarButtonClass } from "@/components/ui/filter-bar";
 import { PAGE_TITLE } from "@/components/ui/page-header";
 import { usePagedRows } from "@/components/ui/paged-list";
 import { Pager } from "@/components/ui/pager";
 import { isTyping } from "@/components/ui/posture";
-import { RoleSegmented } from "@/components/ui/segmented";
 import { WS_SECTION, WorkspaceMarksProvider, useWorkspaceMarks } from "@/components/ui/workspace";
 import { intelHref, swappedHref, withoutHref } from "./address";
 import { AbilityPane, SlotKey } from "./ability-list";
@@ -30,8 +27,6 @@ import { CompareDetail, CompareDetailControls, type CompareShown } from "./compa
 import { IntelSectionBar, intelSections, sectionParam, useIntelSection, type IntelSection } from "./intel-sections";
 import { ChampionPickerWindow } from "./champion-picker";
 import { ChampionSearch } from "./champion-search";
-import { MatchupBandLoading } from "./matchup-band-loading";
-import { PageQueueProvider } from "./page-queue";
 import { useRecentLookups } from "./recent";
 import { cn } from "@/lib/cn";
 
@@ -62,17 +57,10 @@ import { cn } from "@/lib/cn";
   word. Two neutral references: no colour or word says which value is better, no difference is
   computed.
 
-  Matchup Intel (the owner's request of 26 Nov 2026, item 4; docs/MATCHUP_INTEL.md) is Compare with a
-  lane: the Lane control beside Swap (lane=TOP… in the address, written only with two champions)
-  puts the early-lane band (`matchup`, rendered by the page) between the title and the board, the
-  first column the champion played ("Playing") and the second its lane opponent ("Against"). A lane
-  needs the server (its evidence and notes), so it is chosen like a champion: Swap and ✕ wait while
-  it is on its way, and the band's skeleton shows at once. Swap keeps the lane and shows the other
-  side; ✕ drops it; a champion changed keeps it. Only there does the page state differences, in
-  neutral words, and the rank-1 cell of every ability row is tinted (the levels of a lane's start).
-  Matchup Intel's queue (queue=flex…, Ranked Solo/Duo left out) is client state like a haste: every
-  queue's figures came with the page. It is the band's alone; the builds' category (build=) is
-  another parameter.
+  Champions (Champion Intel until the owner's request of 1 Dec 2026) is a quick lookup of abilities
+  and builds and runes (the owner's request of 1 Dec 2026): Matchup Intel's Lane control, its early-lane band and its queue were removed that day
+  (docs/MATCHUP_INTEL.md). An old address's lane= and queue= are ignored, and the address is written
+  again without them.
 */
 
 type Which = 0 | 1;
@@ -91,7 +79,7 @@ function columnKeys(a: string | null, b: string | null): [string, string] {
   return [first, second === first ? `${second}~2` : second];
 }
 
-/** Compare's narrow first column: each ability row's slot key, level with both champions' rows (drawn; each row's heading names its slot). In the workspace only the page's rows are drawn, the section's parts only, and none while the band is open. */
+/** Compare's narrow first column: each ability row's slot key, level with both champions' rows (drawn; each row's heading names its slot). In the workspace only the page's rows are drawn, the section's parts only, and none while the detail is open. */
 function KeyColumn({ builds, section = null, shown = null, detailOpen = false, footRef }: { builds: boolean; section?: IntelSection | null; shown?: ReadonlySet<string> | null; detailOpen?: boolean; footRef?: React.Ref<HTMLSpanElement> }) {
   const hideA = cn(wsHideUnless(section, "abilities"), detailOpen && "hidden!");
   const slots = shown ? SLOTS.filter((s) => shown.has(s)) : SLOTS;
@@ -118,13 +106,10 @@ export function LookupView({
   initialHaste,
   initialHaste2,
   initialRoles,
-  initialQueue = DEFAULT_LANE_QUEUE,
   initialBuild = DEFAULT_GLOBAL_CATEGORY,
   source,
   dropped,
   builds,
-  initialLane = null,
-  matchup,
   initialSection = null,
 }: {
   champions: ChampionChoice[];
@@ -134,8 +119,6 @@ export function LookupView({
   initialHaste2: number;
   /** The role each champion's builds section shows, from the address (role, role2); null for its default. */
   initialRoles?: [Role | null, Role | null];
-  /** Matchup Intel's queue from the address (queue=), its band's; Ranked Solo/Duo by default. */
-  initialQueue?: LaneQueueKey;
   /** The builds' category from the address (build=), both columns'; Summoner's Rift by default. */
   initialBuild?: GlobalCategory;
   /** The source line beside the title (Riot Data Dragon's version, its patch, the game's patch). */
@@ -148,10 +131,6 @@ export function LookupView({
    * Compare); nothing is drawn where none is given.
    */
   builds?: { first?: React.ReactNode; second?: React.ReactNode };
-  /** Matchup Intel's lane from the address (lane=), with two champions only; null for none. */
-  initialLane?: Role | null;
-  /** Matchup Intel's band for the two champions and the lane, rendered by the page; nothing without a lane. */
-  matchup?: React.ReactNode;
   /** The one-screen workspace's section from the address (section=), or null for the first (intel-sections.tsx). */
   initialSection?: string | null;
 }) {
@@ -165,19 +144,16 @@ export function LookupView({
   // Each builds section's role (the page's state, like the hastes).
   const [roleA, roleB] = initialRoles ?? [null, null];
   const [roles, setRoles] = React.useState<[Role | null, Role | null]>([roleA, roleB]);
-  // Matchup Intel's queue (its band's), the builds' category (both columns alike: Compare reads one
-  // category) and Matchup Intel's lane (Compare only): the page's state, like the hastes.
-  const [queue, setQueue] = React.useState<LaneQueueKey>(initialQueue);
+  // The builds' category (both columns alike: Compare reads one category): the page's state, like the hastes.
   const [buildCategory, setBuildCategory] = React.useState<GlobalCategory>(initialBuild);
   // Compare: the group of Summoner's Rift's parts both columns show (the page's state, not in the address).
   const [buildGroup, setBuildGroup] = React.useState<RiftGroup>("runes");
-  const [lane, setLane] = React.useState<Role | null>(second ? initialLane : null);
-  const page = { lane, queue, build: buildCategory };
+  const page = { build: buildCategory };
   // The page as the server sent it: champions, hastes and roles. When it changes, an address opened
   // from elsewhere (a link, the browser's own navigation) brings its own hastes and roles; the
   // address this page itself sent (`sent`: Swap, ✕, a champion chosen) keeps what was typed or chosen
   // here while it was on its way (a haste typed during a swap is not undone when the swap arrives).
-  const arrived = `${lookup?.champion.id ?? ""}|${second?.champion.id ?? ""}|${initialHaste}|${initialHaste2}|${roleA ?? ""}|${roleB ?? ""}|${second ? (initialLane ?? "") : ""}|${initialQueue}|${initialBuild}`;
+  const arrived = `${lookup?.champion.id ?? ""}|${second?.champion.id ?? ""}|${initialHaste}|${initialHaste2}|${roleA ?? ""}|${roleB ?? ""}|${initialBuild}`;
   const [seen, setSeen] = React.useState(arrived);
   const [sent, setSent] = React.useState<string | null>(null);
   if (seen !== arrived) {
@@ -185,14 +161,12 @@ export function LookupView({
     if (sent !== arrived) {
       setHastes([clampHaste(initialHaste), clampHaste(initialHaste2)]);
       setRoles([roleA, roleB]);
-      setLane(second ? initialLane : null);
-      setQueue(initialQueue);
       setBuildCategory(initialBuild);
     }
     setSent(null);
   }
   /** The page this page's own change will arrive as (the key `arrived` will have). */
-  const sentKey = (a: string | null, b: string | null, h: readonly [number, number], r: readonly [Role | null, Role | null], l: Role | null = lane, q: LaneQueueKey = queue) => `${a ?? ""}|${b ?? ""}|${h[0]}|${b ? h[1] : 0}|${r[0] ?? ""}|${b ? (r[1] ?? "") : ""}|${b ? (l ?? "") : ""}|${q}|${buildCategory}`;
+  const sentKey = (a: string | null, b: string | null, h: readonly [number, number], r: readonly [Role | null, Role | null]) => `${a ?? ""}|${b ?? ""}|${h[0]}|${b ? h[1] : 0}|${r[0] ?? ""}|${b ? (r[1] ?? "") : ""}|${buildCategory}`;
   const [picking, setPicking] = React.useState<Which | null>(null);
   // Compare's two statistics folds, open or closed together.
   const [statsOpen, setStatsOpen] = React.useState(false);
@@ -232,13 +206,12 @@ export function LookupView({
   }, [pending, picking]);
 
   // The one-screen workspace (docs/CHAMPION_INTEL.md, "One screen on a desktop"): the board's sections,
-  // one at a time on a desktop window (the address's section=), Matchup with a lane, Builds and runes
-  // where a champion shown has builds.
+  // one at a time on a desktop window (the address's section=): Abilities, and Builds and runes where
+  // a champion shown has builds.
   const marks = useWorkspaceMarks({ enabled: !!(loadingOf(0) ?? order[0]!.look) });
   const paneMode = marks.ws === true;
-  const shownId = (w: Which) => loadingOf(w)?.id ?? order[w]!.look?.champion.id ?? null;
-  const sectionIds = intelSections({ lane: !!shownId(0) && !!shownId(1) && lane !== null, builds: !!(order[0]!.builds || order[1]!.builds) });
-  const { current: section, choose: chooseSection, reset: resetSection } = useIntelSection(sectionIds, initialSection);
+  const sectionIds = intelSections({ builds: !!(order[0]!.builds || order[1]!.builds) });
+  const { current: section, choose: chooseSection } = useIntelSection(sectionIds, initialSection);
   /** The section the switch shows (null with nothing to switch: every part is the page's). */
   const wsSection = sectionIds.length > 1 ? section : null;
   const sectionNow = sectionParam(section, sectionIds);
@@ -261,10 +234,8 @@ export function LookupView({
     setRoles(nextRoles);
     const a = which === 0 ? id : meant[0];
     const b = which === 1 ? id : meant[1];
-    // A champion changed keeps the lane (Matchup Intel stays on that lane); a first Compare has none yet.
-    const nextLane = b ? lane : null;
-    setSent(sentKey(a, b, nextHastes, nextRoles, nextLane));
-    startTransition(() => router.replace(intelHref({ id: a, haste: nextHastes[0], role: nextRoles[0] }, b ? { id: b, haste: nextHastes[1], role: nextRoles[1] } : null, { ...page, lane: nextLane, section: sectionNow }), { scroll: false }));
+    setSent(sentKey(a, b, nextHastes, nextRoles));
+    startTransition(() => router.replace(intelHref({ id: a, haste: nextHastes[0], role: nextRoles[0] }, b ? { id: b, haste: nextHastes[1], role: nextRoles[1] } : null, { ...page, section: sectionNow }), { scroll: false }));
     return true;
   };
 
@@ -280,9 +251,7 @@ export function LookupView({
     setTargets({});
     setHastes([stays, 0]);
     setRoles(nextRoles);
-    // The lane goes with Compare.
-    setLane(null);
-    setSent(sentKey(which === 0 ? secondId : first, null, [stays, 0], nextRoles, null));
+    setSent(sentKey(which === 0 ? secondId : first, null, [stays, 0], nextRoles));
     // The focus goes to the champion that stays, once the address has caught up.
     focusAfter.current = 0;
     startTransition(() => router.replace(href, { scroll: false }));
@@ -301,27 +270,14 @@ export function LookupView({
     startTransition(() => router.replace(href, { scroll: false }));
   };
 
-  /** Matchup Intel's lane chosen (or none): the band is built on the server, so it goes as a champion does. Waits while a change is on its way. */
-  const chooseLane = (next: Role | null) => {
-    if (pending || !first || !secondId || next === lane) return;
-    setLane(next);
-    setSwapped(null);
-    setRemoved(null);
-    setTargets({});
-    setSent(sentKey(first, secondId, hastes, roles, next));
-    // A lane chosen shows its Matchup (the section asked for); none drops the Matchup section and keeps another.
-    if (next) resetSection();
-    const nextSection = next ? null : section === "matchup" ? null : sectionNow;
-    startTransition(() => router.replace(intelHref({ id: first, haste: hastes[0], role: roles[0] }, { id: secondId, haste: hastes[1], role: roles[1] }, { ...page, lane: next, section: nextSection }), { scroll: false }));
-  };
-
   // The address follows the page once it has arrived: each champion's own id (a name or another
-  // spelling reads as its id), the hastes and builds roles chosen here, the lane, the queue and the builds' category, nothing for a champion the roster lacks.
+  // spelling reads as its id), the hastes and builds roles chosen here, the builds' category and the
+  // section, nothing for a champion the roster lacks (nor an old link's lane= or queue=, which the page ignores).
   React.useEffect(() => {
     if (pending) return;
-    const want = intelHref({ id: first, haste: hastes[0], role: roles[0] }, secondId ? { id: secondId, haste: hastes[1], role: roles[1] } : null, { lane: secondId ? lane : null, queue, build: buildCategory, section: sectionNow });
+    const want = intelHref({ id: first, haste: hastes[0], role: roles[0] }, secondId ? { id: secondId, haste: hastes[1], role: roles[1] } : null, { build: buildCategory, section: sectionNow });
     if (`${window.location.pathname}${window.location.search}` !== want) window.history.replaceState(window.history.state, "", want);
-  }, [pending, first, secondId, hastes, roles, lane, queue, buildCategory, sectionNow]);
+  }, [pending, first, secondId, hastes, roles, buildCategory, sectionNow]);
 
   // Each champion shown joins the window's Recent row.
   React.useEffect(() => {
@@ -359,9 +315,9 @@ export function LookupView({
   const columnFor = (which: Which): { look: LookupChampion | null; shown: ChampionChoice | null; loading: boolean; builds: React.ReactNode } => {
     const own = order[which]!;
     const target = loadingOf(which);
-    // Each column's builds read and set that column's role and the page's category, know whether they sit on Compare's rows, and Matchup Intel's lane.
+    // Each column's builds read and set that column's role and the page's category, and know whether they sit on Compare's rows.
     const builds = own.builds ? (
-      <BuildsChoiceProvider value={{ role: roles[which], setRole: (r) => setRoles((now) => (which === 0 ? [r, now[1]] : [now[0], r])), category: buildCategory, setCategory: setBuildCategory, group: buildGroup, setGroup: setBuildGroup, compare: !!order[1 - which]!.look || !!loadingOf((1 - which) as Which), lane }}>{own.builds}</BuildsChoiceProvider>
+      <BuildsChoiceProvider value={{ role: roles[which], setRole: (r) => setRoles((now) => (which === 0 ? [r, now[1]] : [now[0], r])), category: buildCategory, setCategory: setBuildCategory, group: buildGroup, setGroup: setBuildGroup, compare: !!order[1 - which]!.look || !!loadingOf((1 - which) as Which) }}>{own.builds}</BuildsChoiceProvider>
     ) : null;
     return { look: own.look, shown: target ?? own.look?.champion ?? null, loading: !!target, builds };
   };
@@ -376,12 +332,8 @@ export function LookupView({
   // Compare: the other column's "Changed since" mark, whose room a column without one keeps.
   const changedTwins: [string | null, string | null] = both ? [statLines[1].length ? (two.look?.facts?.statsChangedSincePatch ?? null) : null, statLines[0].length ? (one.look?.facts?.statsChangedSincePatch ?? null) : null] : [null, null];
   const mode = both ? "compare" : "single";
-  // The band: the page's own for the lane it was built for; its skeleton while a lane chosen here is on its way.
-  const laneShown = both ? lane : null;
-  const bandArrived = !!matchup && laneShown !== null && laneShown === initialLane && !swapping;
-  const band = laneShown === null ? null : bandArrived ? matchup : pending ? <MatchupBandLoading /> : matchup ?? null;
 
-  // The workspace's details (one champion's pane beside the rows; Compare's band in their place): the
+  // The workspace's details (one champion's pane beside the rows; Compare's detail in their place): the
   // ability (or Compare's base statistics) shown, kept for the champions it was chosen for.
   const uid = React.useId();
   const paneId = `${uid}-pane`;
@@ -398,7 +350,7 @@ export function LookupView({
   });
   const rowButton = (slot: string) => `[data-panel="1"] [data-testid="lookup-ability"][data-slot="${slot}"] [data-pane-row]`;
   const showDetail = (next: CompareShown) => {
-    // One champion: the row shown again closes the pane (the row is its toggle). Compare: the band opens in the rows' place, the focus with it.
+    // One champion: the row shown again closes the pane (the row is its toggle). Compare: the detail opens in the rows' place, the focus with it.
     if (!both && chosen === next) return closeDetail();
     setChosenState({ key: boardKey, shown: next });
     if (both) focusAfterDetail.current = '[data-testid="lookup-detail-choice"][aria-pressed="true"]';
@@ -449,8 +401,8 @@ export function LookupView({
   const pagerShown = rowsPaged.pages > 1;
   const bySlot = new Map(firstAbilities.map((a) => [a.slot, a]));
   const pane = paneMode ? { chosen: chosen === "stats" ? null : chosen, onChoose: (slot: Slot) => showDetail(slot), controls: both ? `${uid}-detail` : paneId } : null;
-  const hrefFor = (id: IntelSection) => intelHref({ id: first, haste: hastes[0], role: roles[0] }, secondId ? { id: secondId, haste: hastes[1], role: roles[1] } : null, { lane: secondId ? lane : null, queue, build: buildCategory, section: sectionParam(id, sectionIds) });
-  // Compare's base statistics, in the workspace: a way at the section switch's end (their fold's row is the flow's), opening both tables in the band.
+  const hrefFor = (id: IntelSection) => intelHref({ id: first, haste: hastes[0], role: roles[0] }, secondId ? { id: secondId, haste: hastes[1], role: roles[1] } : null, { build: buildCategory, section: sectionParam(id, sectionIds) });
+  // Compare's base statistics, in the workspace: a way at the section switch's end (their fold's row is the flow's), opening both tables in the detail.
   const abilitiesShown = wsSection === null || wsSection === "abilities";
   const statsOpener =
     paneMode && both && abilitiesShown && !detailOpen && (statLines[0].length > 0 || statLines[1].length > 0) ? (
@@ -495,32 +447,14 @@ export function LookupView({
   };
   const singleChosen = !both && chosen && chosen !== "stats" ? (bySlot.get(chosen) ?? null) : null;
   const statsChanged: [string | null, string | null] = [one.look?.facts?.statsChangedSincePatch ?? null, two.look?.facts?.statsChangedSincePatch ?? null];
-  // Matchup Intel's band: above the board in the flow; in the workspace inside it, as its Matchup section.
-  const bandInBoard = paneMode && !!band;
-  const bandSlot = (inBoard: boolean) =>
-    band ? (
-      <PageQueueProvider value={{ queue, setQueue }}>
-        <div
-          className={cn(
-            "transition-opacity",
-            pending && "opacity-60",
-            // In the board the band is its section, not a card of its own (no box inside the board's box), as tall as its blocks.
-            inBoard ? cn("flex flex-col [&>section]:rounded-none [&>section]:border-0 [&>section]:bg-none [&>section]:shadow-none", wsHideUnless(wsSection, "matchup")) : wsHideUnless(wsSection, "matchup"),
-          )}
-          aria-busy={pending || undefined}
-          data-testid="matchup-slot"
-        >
-          {band}
-        </div>
-      </PageQueueProvider>
-    ) : null;
 
   return (
     <WorkspaceMarksProvider marks={marks}>
     <div className={WS_SECTION} data-testid="lookup-view" data-ready={ready ? "true" : undefined} data-champions={both ? "2" : one.shown ? "1" : "0"} data-section={marks.workspace && wsSection ? wsSection : undefined} {...marks.attrs}>
       <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
         <div className="flex min-w-0 flex-wrap items-baseline gap-x-4 gap-y-1">
-          <h1 className={PAGE_TITLE}>Champion Intel</h1>
+          {/* "Champions" since the owner's request of 1 Dec 2026 (Champion Intel before): nav.ts, CHAMPION_INTEL. */}
+          <h1 className={PAGE_TITLE}>Champions</h1>
           <p className="text-sm text-fg-muted" data-testid="lookup-source">
             {source}
           </p>
@@ -531,15 +465,11 @@ export function LookupView({
             Compare
           </button>
         ) : both ? (
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-            {/* Matchup Intel's lane: icons with the chosen one named; "No lane" is Compare as it was. */}
-            <RoleSegmented label={laneControlLabel(one.shown!.name, two.shown!.name)} roles={ROLES} value={lane} onChange={chooseLane} allowAll noneLabel={NO_LANE} compactBelow="always" disabled={pending} testId="lookup-lane" />
-            {/* aria-disabled while a change is on its way, never `disabled`: a disabled button would drop the focus of the keyboard that pressed it. */}
-            <button type="button" onClick={swap} aria-disabled={pending || undefined} aria-label={`Swap ${one.shown!.name} and ${two.shown!.name}`} className={toolbarButtonClass(false, "aria-disabled:cursor-not-allowed aria-disabled:text-fg-disabled aria-disabled:hover:border-border-control aria-disabled:hover:text-fg-disabled")} data-testid="lookup-swap">
-              <ArrowLeftRight className="h-4 w-4" aria-hidden />
-              Swap
-            </button>
-          </div>
+          // aria-disabled while a change is on its way, never `disabled`: a disabled button would drop the focus of the keyboard that pressed it.
+          <button type="button" onClick={swap} aria-disabled={pending || undefined} aria-label={`Swap ${one.shown!.name} and ${two.shown!.name}`} className={toolbarButtonClass(false, "aria-disabled:cursor-not-allowed aria-disabled:text-fg-disabled aria-disabled:hover:border-border-control aria-disabled:hover:text-fg-disabled")} data-testid="lookup-swap">
+            <ArrowLeftRight className="h-4 w-4" aria-hidden />
+            Swap
+          </button>
         ) : null}
       </header>
       {dropped ? (
@@ -550,15 +480,12 @@ export function LookupView({
       <p className="sr-only" role="status" aria-live="polite" data-testid="lookup-status">
         {loadingWords}
       </p>
-      {bandInBoard ? null : bandSlot(false)}
       {one.shown ? (
         <div
           ref={boardRef}
-          // With Matchup Intel's lane, each ability row's rank-1 cell is tinted: the ranks of a lane's first levels.
-          className={cn("@container/board panel-depth relative overflow-hidden rounded-panel border border-border bg-surface ws:flex ws:flex-col", laneShown && "[&_[data-rank='1']]:rounded-sm [&_[data-rank='1']]:bg-surface-2 [&_[data-rank='1']]:px-0.5")}
+          className="@container/board panel-depth relative overflow-hidden rounded-panel border border-border bg-surface ws:flex ws:flex-col"
           data-testid="lookup-board"
           data-layout={both ? "compare" : "single"}
-          data-lane={laneShown ?? undefined}
           data-ws-card={marks.workspace ? "" : undefined}
           {...rowsPaged.regionProps}
         >
@@ -584,7 +511,6 @@ export function LookupView({
                 builds={one.builds}
                 statsOpen={both ? statsOpen : undefined}
                 onStatsToggle={both ? setStatsOpen : undefined}
-                side={laneShown ? PLAYING_LABEL : null}
                 workspace={{ ...columnShared, rowProps: firstRowProps, listRef: abilitiesRef, bar: both ? undefined : bar(), paneContent: singleChosen ? <AbilityPane ability={singleChosen} id={`${paneId}-ability`} champion={one.shown!.name} onClose={closeDetail} /> : undefined }}
               />
             {both ? (
@@ -606,7 +532,6 @@ export function LookupView({
                 builds={two.builds}
                 statsOpen={statsOpen}
                 onStatsToggle={setStatsOpen}
-                side={laneShown ? AGAINST_LABEL : null}
                 workspace={columnShared}
               />
             ) : null}
@@ -623,7 +548,6 @@ export function LookupView({
               ]}
             />
           ) : null}
-          {bandInBoard ? bandSlot(true) : null}
         </div>
       ) : (
         <section aria-labelledby="lookup-choose" className="space-y-3 pt-1" data-testid="lookup-empty">

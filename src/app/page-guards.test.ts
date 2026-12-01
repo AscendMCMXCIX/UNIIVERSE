@@ -26,6 +26,7 @@ const EXEMPT: Record<string, { reason: string; redirectOnly: boolean }> = {
   "(app)/players/[id]/matchups/page.tsx": { reason: "only redirects (Matchups moved into All Champions)", redirectOnly: true },
   "(app)/players/[id]/stats/page.tsx": { reason: "only redirects (statistics moved onto the profile)", redirectOnly: true },
   "(app)/settings/riot/page.tsx": { reason: "only redirects", redirectOnly: true },
+  "(admin)/admin/matchup-notes/page.tsx": { reason: "only redirects (Matchup notes retired 1 Dec 2026)", redirectOnly: true },
   "(admin)/admin/players/page.tsx": { reason: "only redirects", redirectOnly: true },
   "(admin)/admin/public-access/page.tsx": { reason: "only redirects", redirectOnly: true },
   "(admin)/admin/users/page.tsx": { reason: "only redirects", redirectOnly: true },

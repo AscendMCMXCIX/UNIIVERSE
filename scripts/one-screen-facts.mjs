@@ -177,7 +177,7 @@ export const ROOM_MIN = 12;
  */
 export const FILL_REASONS = {
   "equal-row":
-    "Cards side by side in one row share the row's height on purpose: Team Overview's lineup cards (the owner's equal-height player cards), Leaderboards' boards of a grid row (25 Nov 2026: no blank band, the shorter board's rows share the room), the matchup band's divided blocks and Admin Branding's two image slots (their buttons on one baseline).",
+    "Cards side by side in one row share the row's height on purpose: Team Overview's lineup cards (the owner's equal-height player cards), Leaderboards' boards of a grid row (25 Nov 2026: no blank band, the shorter board's rows share the room) and Admin Branding's two image slots (their buttons on one baseline).",
   centred: "A frame that centres what it holds in the room it is given: Team Overview's lineup, centred in the window under the page's header.",
   canvas: "A canvas fitted to the window: Admin Previews' scaled device, as large as the room allows.",
   "docked-panel": "A drawer docked to the window's edge, as tall as the window: the Peek's panel beside a page.",

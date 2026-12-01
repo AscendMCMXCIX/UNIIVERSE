@@ -7,7 +7,7 @@
 export default function Loading() {
   const block = "animate-pulse bg-surface-2";
   return (
-    <div className="mx-auto max-w-[var(--content-max)] space-y-3" role="status" aria-live="polite" aria-label="Loading Champion Intel" data-testid="lookup-loading">
+    <div className="mx-auto max-w-[var(--content-max)] space-y-3" role="status" aria-live="polite" aria-label="Loading Champions" data-testid="lookup-loading">
       <div aria-hidden className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
         <div className={`${block} h-8 w-52 max-w-full rounded-md`} />
         <div className={`${block} h-9 w-28 max-w-full rounded-md`} />

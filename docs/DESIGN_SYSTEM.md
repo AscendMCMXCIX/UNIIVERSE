@@ -42,8 +42,9 @@ decorative chrome.
   - a compact first screen of opaque panels in a clear order of importance;
   - a single `panel-featured` lead card;
   - quiet labels and strong figures.
-- **Champion Intel** (Champion Lookup, the owner's request of 23 Nov 2026 in Matchup Intel's place,
-  renamed and extended on 24 Nov 2026, one aligned board since 25 Nov 2026) is the reference read in
+- **Champions** (formerly Champion Intel; Champion Lookup, the owner's request of 23 Nov 2026 in
+  Matchup Intel's place, renamed and extended on 24 Nov 2026, one aligned board since 25 Nov 2026,
+  named Champions on 1 Dec 2026) is the reference read in
   a glance on a second monitor: one surface, no box inside it. The header: the portrait, the name in
   the primary colour (whole, never cut or broken; it opens the window of every champion), Riot's title
   in the secondary, the champion's facts as sentence-case label and value pairs, and "Ability haste"
@@ -484,7 +485,7 @@ of one family, so they never compete:
   and an outline in one class list) or boxed selection (an accent ring, `bg-accent/15`) outside
   `src/components/ui`, with an allow-list of reasons (pictures chosen from a grid, dragged items,
   the phone's bottom tab bar, badges); `e2e/shared-controls.spec.ts` checks the groups of Profile,
-  Match History, Encounters, Players, All Champions, Leaderboards, Champion Intel, Settings and
+  Match History, Encounters, Players, All Champions, Leaderboards, Champions, Settings and
   Admin Previews are flat and their chosen items underlined, at the three projects' widths.
 
 **Disabled controls, one look** (25 Nov 2026): every control that is `disabled` or `aria-disabled`
@@ -547,7 +548,7 @@ One set of containers, chosen by what the content is, never by page. Each is one
 | **Paged list** | a list in a one-screen workspace that would grow past the window (All Champions' champions, 27 Nov 2026; every workspace page from 28 Nov 2026): the complete rows that fit, a pager reaching the rest | `paged-list.tsx`: `usePagedRows` (the measure, the page, the rows shown, the keys, the focus, the region's and rows' attributes) and `PagedFooter` (`WorkspaceFoot` with a leading slot and the inline `Pager`); underneath, `fit-rows.tsx`: `useRowBudget` (rows of one height) and `useRowBreaks` (`usePagedRows`' `mode: "cumulative"`: rows of several heights, in groups or not, the pages cut once over the whole list, its region's `data-starts`), both taking `below` (bands between the rows and the footer) and `belowSlack` (room free in a stretched card under its content), with `across` for a grid filled line by line (the cumulative mode reads a grid's rows side by side as one line, as tall as its tallest: Players' roster, whose lines are of several heights); `row-budget.ts`: `rowBudget`, `cumulativeRows`, `pageStarts`, `rowLines`, `lineStartsToRows`, `slotPages`, `usePagedList`, `useFollowed` (the item just closed, so a list comes back on its page) | the footer's inline pager, the list's keys (PageUp/PageDown, Home/End; ↑/↓ across a page's edge where it asks) | — | never: a page is the list's own state |
 | **Paged grid** | cells in one column, or two from a width, filled column-major and paged the same way (All Champions' lane opponents and an opponent's games; Team Matches, admin resources, previews) | `paged-grid.tsx`: `usePagedGrid` (a column's cells by `useRowBudget`, an optional divider slot, the open item followed), with `PagedFooter` | the footer's pager; ↑/↓ the reading order across pages, ←/→ the other column, PageUp/PageDown, Home/End | — | never |
 | **Workspace section** | a one-screen page's content in the workspace: the section that fills the frame, its cards to the frame's foot, a card's footer | `workspace.tsx`: `WorkspaceSection` (`@container/ws`), `WorkspaceCard` (`data-ws-card`), `WorkspaceFoot` (`data-ws-foot`), `useWorkspaceMarks`, `WS_COLUMN` for every wrapper above it, `wsTierClass` for the first paint's tiers | — | — | none |
-| **Sectioned workspace** | a long page of sections (a form's panels, an admin page's parts) as one screen: a rail of the sections, one at a time filling the frame; stacked as before outside the workspace | `sectioned-workspace.tsx`: `SectionedWorkspace` (markers for unsaved changes, an error, a count, and `useSectionMarker` for a field's; a slot for the page's actions; every section mounted, so drafts survive a switch; `beforeLeave`; a page's own layout with `SectionRail` and `SectionPanels`: Settings' account card is its rail); the rail text-led, as a section's views (§5). Admin Branding draws the same rail itself (one form whose Save bar spans its sections) with `address-section.ts`'s `useAddressSection`, which also keeps a list's filter or a queue's view in the address (Resources, Matchup notes) | a rail link (a plain link to its address) | — | `?section=` (the first section has none), each switch an entry of its own, as a section tab's: Back steps back |
+| **Sectioned workspace** | a long page of sections (a form's panels, an admin page's parts) as one screen: a rail of the sections, one at a time filling the frame; stacked as before outside the workspace | `sectioned-workspace.tsx`: `SectionedWorkspace` (markers for unsaved changes, an error, a count, and `useSectionMarker` for a field's; a slot for the page's actions; every section mounted, so drafts survive a switch; `beforeLeave`; a page's own layout with `SectionRail` and `SectionPanels`: Settings' account card is its rail); the rail text-led, as a section's views (§5). Admin Branding draws the same rail itself (one form whose Save bar spans its sections) with `address-section.ts`'s `useAddressSection`, which also keeps a list's filter in the address (Resources; a queue's view, Matchup notes', until they were retired on 1 Dec 2026) | a rail link (a plain link to its address) | — | `?section=` (the first section has none), each switch an entry of its own, as a section tab's: Back steps back |
 | **Details window** | what a fold opens in the flow, in a one-screen workspace, where opening it in place would grow the page (System Health's page speed by device and by page, its recent errors and job runs) | `workspace-window.tsx`: `WorkspaceWindow` (the flow's own markup outside the workspace; a row, then a window that fits with no inner scroll, one view at a time), `WorkspaceOpenFold`, `WorkspaceFlowFold`, `WorkspacePlaced` (a part drawn in another place in the workspace, in the markup where it is drawn) | the row | ✕, Escape, a click on the dimmed page | none |
 | **Phone window shell** | the window an item opens in on a touch phone or in a short window (a Peek's, a game's) | `preview-window.tsx`: `PreviewWindow` on `DetailModal` | the item | ✕, Escape, Back, a pull down on its header (or its bar) | the item's own (`?player=`, `?match=`) |
 | **Workspace window** | All Champions' pane where the workspace's section is too narrow for it (1280–1355px with the sidebar open, 28 Nov 2026): the pane's own content, paged, in a window of a fixed height | `PreviewWindow size="workspace" headless` on `DetailModal` (the content's heading names it; `useRowBudget` ends its lists at the window's foot) | a row of the list | the content's labelled Close, Escape (an opponent's games back to the grid first), a click beside it, Back; the focus then on the row of the champion shown | the pane's (`?champion=&crole=[&vs=]`) |
@@ -568,7 +569,7 @@ UM.X2, X4; 20 Nov 2026):
   in place; at the top it opens again. Where the window scrolls as one (a small phone, FLOW_SHARE),
   the header scrolls away under the bar. It collapses only when the content would still scroll with
   it collapsed, so it never takes away the scroll that collapsed it. A plain title bar (Admin's
-  person window, Champion Intel's All champions; Matchup Intel's picker and details until 23 Nov
+  person window, Champions' All champions; Matchup Intel's picker and details until 23 Nov
   2026) collapses too (Release 10, 20 Nov 2026): its
   title on one line, cut short with an ellipsis where it would wrap (the whole title stays the
   window's name), its description for screen readers only, tighter padding; held sideways (a short
@@ -914,8 +915,8 @@ navigation contract").
      beside it;
    - the collapse control under it. It is quieter than the pages: `fg-subtle`, normal weight, and
      its Ctrl \ hint appears over the row's end only while the row is pointed at or focused.
-2. **Pages:** My Profile, Team, Champion Intel and Resources in Player Mode (Team stands for its
-   sections, the tabs at the top of its pages; Champion Intel, with the magnifier (Matchup Intel's
+2. **Pages:** My Profile, Team, Champions and Resources in Player Mode (Team stands for its
+   sections, the tabs at the top of its pages; Champions, formerly Champion Intel, with the magnifier (Matchup Intel's
    place since 23 Nov 2026), and Resources, the Library, are one page each, with no tabs); Admin Mode's six sections. Folded
    to the rail, the four icons sit one 2.625rem step apart on its centre line, each named by its
    tooltip.
@@ -967,9 +968,9 @@ Below `lg` the frame follows how the screen is held (MOBILE.md, "Frames by postu
 decision of 8 Nov 2026, PR 2d), and exactly one `nav[aria-label=Primary]` is shown at a time. Every
 posture shows the same destinations as the sidebar, in its order, with its names and icons
 (navigation N1, 19 Nov 2026: `destinations()` in `src/lib/nav.ts`; `nav-parity.test.ts` holds the
-bars to it): My Profile, Team, Champion Intel and Resources; in Admin Mode Dashboard, Users &
+bars to it): My Profile, Team, Champions and Resources; in Admin Mode Dashboard, Users &
 Permissions, Platform Settings and System. Each bar names them by one label ladder, by its own width
-in rem: the whole names, then the short ones ("Profile", "Intel"; "Users", "Platform"; the rest of
+in rem: the whole names, then the short ones ("Profile"; "Users", "Platform"; Champions, with one name, whole on both steps; the rest of
 each name read out only, `data-name="rest"`), then the icons alone with the names read out.
 
 - **A phone held upright** (below `md`, taller than 480px): the top bar (a destination's tabs or a
@@ -1084,7 +1085,7 @@ With #216 (the navigation session; the full wording is in RESPONSIVE.md → Shel
     Since Release 11 (20 Nov 2026) a second test compares the components S5–S9 created, each opened
     as a member opens it: All Champions' preview (its pane, figures, an opponent, the foot line), the
     post-game view (an item and the loadout's name, a scoreboard K/D/A
-    and name), Champion Intel (the champion's name, an ability's name, its Q's base cooldown and its
+    and name), Champions (the champion's name, an ability's name, its Q's base cooldown and its
     cooldown at the haste; Matchup Intel's slots and tiles until 23 Nov 2026) and Admin's person view (the window, a section
     heading, the Riot accounts panel and a row). Its listed differences, each with its reason in the
     spec: the preview's surface, corners and edge (the Peek's docked panel on a desktop, beside
@@ -1183,7 +1184,7 @@ test):
   the tab's page. The current section tab (Team's on tablets and desktops,
   Platform Settings' and a profile's everywhere, the phone's in the top bar included)
   and the frame's entry for the page shown (the sidebar's, a tablet's top bar's, the phone's account
-  screen's row: Champion Intel's keeps its champion and haste) do the same, and keep the page as it is: its view and
+  screen's row: Champions' keeps its champion and haste) do the same, and keep the page as it is: its view and
   filters stay (the link's own address leaves the query out, and following it used to bring back
   the defaults, Leaderboards' season back to the current one). A click with a modifier key or another button still opens a new tab or window, and leaves
   this page alone (`src/lib/back-to-top.ts`; `e2e/navigation-landings.spec.ts`).
@@ -1193,7 +1194,7 @@ test):
   does every filter (Team Matches', Leaderboards' season, Players' Archived, Ranked progress's queue
   and account, and a mode's other seasons included), so Back leaves the page instead of stepping back
   through each choice. A page's views (`SubTabs`: Match History's Games and Encounters) stay
-  entries of their own, as each is a link with its own address. Champion Intel's champion and
+  entries of their own, as each is a link with its own address. Champions' champion and
   haste are the page's state, like a filter: a change replaces the entry, so Back leaves the page in
   one step (docs/CHAMPION_INTEL.md, "Address"; Matchup Intel's pairs were entries of their own where
   the browser has the Navigation API, which the top bar's Back went past: `backSteps`). An

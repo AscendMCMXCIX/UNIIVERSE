@@ -123,7 +123,14 @@ of the costs below applies any more. Kept as history.
   item data and the abilities' ranks only), at most about 1.7 MB a day hourly. The owner's go-ahead thresholds (Vercel and
   Supabase readings) are in its "For the owner".
 
-## 27 Nov 2026: Matchup Intel's lane figures (one statement per pair, cached six hours)
+## 27 Nov 2026: Matchup Intel's lane figures (one statement per pair, cached six hours; retired 1 Dec 2026)
+
+**1 Dec 2026:** Matchup Intel was removed (the owner's request; docs/MATCHUP_INTEL.md). The lane
+statement, its cache, the notes' read, Admin's queue aggregate, the perf probe's
+`matchup.lane-evidence` step (about 40 KB a probe) and the Production check's Matchup Intel page load
+(about one CPU-second a run) are gone. The champions' index of migration 0069 now has no reader; it
+stays (dropping it needs a migration, the owner's decision) and costs a little on every
+`match_details` write. Kept below as history.
 
 **What it reads.** Matchup Intel (docs/MATCHUP_INTEL.md), Champion Intel's Compare with a lane, counts
 how the two players of one lane compared at 10:00 in the team's stored draft games of that pairing:
@@ -150,8 +157,8 @@ names the statement `with match_details <hash>`, its sample opening "WITH lane_r
 ## 26 Nov 2026: Champion Intel's builds and runes (one counting statement per champion, cached six hours; retired 30 Nov 2026)
 
 Retired on 30 Nov 2026 with the team's own build totals (above): `src/server/champion-builds/query.ts`, its tests and its
-cache are gone, and the statement costs nothing any more. The index of migration 0069 stays, used by Matchup Intel's lane
-figures (docs/PERFORMANCE.md). Kept as history.
+cache are gone, and the statement costs nothing any more. The index of migration 0069 stays; Matchup Intel's lane
+figures used it until 1 Dec 2026, and nothing reads it since (docs/PERFORMANCE.md). Kept as history.
 
 **What it reads.** Champion Intel's builds (docs/CHAMPION_INTEL.md, "Builds and runes") count what
 players chose on a champion in the team's stored draft games: one statement per champion and patch

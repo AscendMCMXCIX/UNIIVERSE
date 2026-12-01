@@ -112,7 +112,7 @@ async function journeys(member: Page, owner: Page, start: "landing" | "profile")
   });
   await run("J6 Champion Intel", member, "/team", async (c) => {
     await tap(c, bar(member).getByTestId("tab-lookup"));
-    await expect(member.getByRole("heading", { level: 1, name: "Champion Intel" })).toBeVisible();
+    await expect(member.getByRole("heading", { level: 1, name: "Champions", exact: true })).toBeVisible();
   });
   await run("J7 a Resources site", member, "/team", async (c) => {
     await tap(c, bar(member).getByTestId("tab-resources"));
@@ -198,7 +198,7 @@ test("the ten most common journeys: at most 20 taps from the landing, Champion I
 });
 
 test("the same four destinations in every posture, in both modes: the phone upright and sideways, a tablet, the desktop's sidebar", async ({ page, baseURL }) => {
-  const PLAYER_NAMES = ["My Profile", "Team", "Champion Intel", "Resources"];
+  const PLAYER_NAMES = ["My Profile", "Team", "Champions", "Resources"];
   const ADMIN_NAMES = ["Dashboard", "Users & Permissions", "Platform Settings", "System"];
   const postures = [
     { name: "phone upright", viewport: { width: 393, height: 852 }, nav: "phone-tabbar" },

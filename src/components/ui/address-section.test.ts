@@ -5,8 +5,9 @@ import { addressOrder, offeredHref, useAddressSection } from "./address-section"
 import { addressTarget, sectionFromSearch, sectionHref } from "./sectioned-workspace";
 
 /*
-  A page's choice kept in its address (ui/address-section.ts: Admin Resources' filter, Admin Matchup
-  notes' view, Admin Branding's section), by the sectioned workspace's address rules. What a browser
+  A page's choice kept in its address (ui/address-section.ts: Admin Resources' filter, Admin Branding's
+  section; another parameter's view, as Admin Matchup notes' was until 1 Dec 2026, its addresses kept
+  here as fixtures), by the sectioned workspace's address rules. What a browser
   does with it (Back, Forward, a soft navigation, a Back that leaves the page) is e2e/admin-branding's;
   here, the decisions it makes, and the first paint.
 */

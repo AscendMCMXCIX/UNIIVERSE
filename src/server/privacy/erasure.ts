@@ -78,7 +78,7 @@ export interface ErasureCounts {
   evidenceRows: number;
   /** Notes other people wrote that named them (the names are replaced, the rest of the note kept). */
   notes: number;
-  /** Matchup Intel's reviewed notes their account wrote, changed or reviewed: the notes stay (they never name a player), the links to the account are removed. */
+  /** The retired Matchup Intel's reviewed notes their account wrote, changed or reviewed (no page reads them since 1 Dec 2026; kept as stored): the notes stay (they never name a player), the links to the account are removed. */
   matchupNotes: number;
   auditEntries: number;
   jobLogs: number;
@@ -648,7 +648,7 @@ async function applyPlan(tx: Db, plan: Plan): Promise<void> {
     await tx.update(invites).set({ createdByUserId: null }).where(eq(invites.createdByUserId, s.userId));
     await tx.update(invites).set({ usedByUserId: null }).where(eq(invites.usedByUserId, s.userId));
     await tx.delete(invites).where(eq(invites.userId, s.userId));
-    // Matchup Intel's reviewed notes stay (their text never names a player); the links to the account go (the foreign keys would set them NULL with the account too).
+    // The retired Matchup Intel's reviewed notes stay as stored (retired 1 Dec 2026; their text never names a player); the links to the account go (the foreign keys would set them NULL with the account too).
     await tx.update(matchupNotes).set({ reviewedBy: null }).where(eq(matchupNotes.reviewedBy, s.userId));
     await tx.update(matchupNotes).set({ createdBy: null }).where(eq(matchupNotes.createdBy, s.userId));
     await tx.update(matchupNotes).set({ updatedBy: null }).where(eq(matchupNotes.updatedBy, s.userId));

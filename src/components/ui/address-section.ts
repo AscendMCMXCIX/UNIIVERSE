@@ -8,8 +8,8 @@ import { addressTarget, initialSection, sectionFromSearch, sectionHref } from ".
 /*
   A page's choice of a few kept in its address, as a sectioned workspace's section is
   (ui/sectioned-workspace.tsx, whose address rules it reuses, addressTarget among them): a paged
-  list's filter (Admin Resources' ?section=), a queue's view (Admin Matchup notes' ?view=), the
-  section of a page that lays out its own rail (Admin Branding). docs/RESPONSIVE.md, "One-screen
+  list's filter (Admin Resources' ?section=), a queue's view (another parameter: Admin Matchup
+  notes' ?view= until they were retired on 1 Dec 2026; the option is kept, unused), the section of a page that lays out its own rail (Admin Branding). docs/RESPONSIVE.md, "One-screen
   desktop pages".
 
   The choice shown follows the address whatever changes it: the reader's choice, Back and Forward,
@@ -37,7 +37,7 @@ export function offeredHref(at: { pathname: string; rendered: string; href: stri
 /**
  * `ids` in the order the address reads them (pure: for its unit test): the page's first choice when it arrived (`home`,
  * the one whose address has no parameter) first while it is offered, then the others as given. A page whose first choice
- * moves while it is open (Matchup notes: the first view with something to do, worked out again on every refresh) keeps
+ * moves while it is open (as the retired Matchup notes' did: the first view with something to do, worked out again on every refresh) keeps
  * the address's meaning for as long as it is open: an entry of its history without the parameter still names the choice
  * it named, so Back lands on that choice and not on the one that is first now.
  */

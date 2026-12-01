@@ -102,7 +102,7 @@ export function championLookupVerdicts(input: {
   removed?: ChampionLookupRead;
   /** The step of Compare, Swap and ✕ that did not finish; undefined: all finished. */
   stopped?: "compare" | "swap" | "remove";
-  /** Matchup Intel's old address, landed: Compare with both champions and the lane (since 27 Nov 2026). */
+  /** Matchup Intel's old address, landed: Compare with both champions and no lane (since 1 Dec 2026). */
   legacy: Pick<ChampionLookupRead, "url" | "champion" | "secondChampion" | "heading">;
   healthPatch?: string | null;
   /** /api/health's globalBuilds.collection ("on" or "off"; "demo" for a local run, whose demo counts show while it says off); undefined or null: not said. */
