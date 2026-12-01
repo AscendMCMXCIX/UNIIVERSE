@@ -21,7 +21,6 @@ import { useAddressItem } from "@/components/ui/address-item";
 import { WS_QUERY, isTyping, keepsEscape, modalOpen, onRootSize, rootPx, useWindowPosture, useWorkspace, useWorkspaceShort, useWorkspaceShortNarrow } from "@/components/ui/posture";
 import { Pager } from "@/components/ui/pager";
 import { pageCount, pageOf, pageRange, usePagedList } from "@/components/ui/row-budget";
-import { useHeldPage } from "@/components/ui/paged-list";
 import { PreviewWindow, SiblingSteps, type PreviewSiblings } from "@/components/ui/preview-window";
 import { pageLockGap, type CloseRequest } from "@/components/ui/detail-modal";
 import { LABELLED_CLOSE } from "@/components/ui/window-control";
@@ -117,6 +116,35 @@ const SHEET_FIRST_PAINT_GRID = "ws:@max-[64.75rem]/section:@min-[44rem]:grid-col
  */
 const SPLIT_FIRST_PAINT = "grid items-start gap-4 md:[@media(min-height:30.0625rem)]:@min-[47.5rem]:grid-cols-[minmax(22.5rem,min(32%,24rem))_minmax(0,1fr)] ws:flex-1 ws:grid-cols-1! ws:items-stretch ws:@min-[64.75rem]/section:grid-cols-[minmax(22.5rem,min(32%,24rem))_minmax(0,1fr)]!";
 const SPLIT_OPEN = "grid items-start gap-4 grid-cols-[minmax(22.5rem,min(32%,24rem))_minmax(0,1fr)] ws:flex-1 ws:items-stretch";
+/*
+  The rows' height in the workspace (1 Dec 2026, the owner's report: "the Champion Stats page no longer occupies a reasonable
+  proportion of the available screen space"; docs/RESPONSIVE.md, "All Champions' workspace", the rows' height). Ten rows a page
+  share the room the frame gives the list, within limits, in CSS alone (so the server's HTML is drawn at its final size):
+  - the list's layout is a size container (ws-rows): the flex remainder of the window-tall frame, whatever lies above it (the
+    profile's band, its tabs, a section header of one or two lines);
+  - a row is clamp(the form's least row, (100cqh − WS_ROWS_CHROME) / the page's rows, 3.5rem): at least today's one-line
+    row (2rem and its divider, 1.5rem in the short form, so ten fit the gate's least window as before), at most 3.5rem
+    (FILL_ROW_MAX_REM, Leaderboards' rows), so on a tall window the card ends at its rows and the page shows under it
+    (fit, don't fill), never a stretched table;
+  - the chrome is what the card draws besides its rows, and the guard under it: the toolbar (3.25rem and its border), the
+    heading row (2.375rem and its border), the footer (2.75rem), the card's two borders, and the 1rem guard (FIT_GUARD_REM),
+    so the card ends at least 1rem above #content's padding;
+  - a shorter page (the last, or a list of fewer than ten) keeps a full page's rows (the page's rows are CHAMPIONS_PER_PAGE,
+    `--ws-per`, however many are drawn), and the card ends at its last row, the pager right under it: no filler.
+  The portrait and the type step up with the rows (globals.css, ws-rows-md and ws-rows-lg: rows of 2.75rem and 3.25rem):
+  the portrait 1.5rem → 2rem → 2.5rem, the name and the figures text-sm → text-md → text-base, the record text-2xs → text-xs.
+  Beside the pane the list keeps its type (its one line holds five positions and In pool in 22.5rem); its portrait steps up.
+*/
+/** What the card draws besides its rows, with the guard, in rem (and 4px of borders): see above; posture.test.ts recomputes it. */
+export const WS_ROWS_CHROME_REM = 9.375;
+/** The rows' room: the list's layout as a size container in the workspace (its height is the frame's remainder). */
+const WS_ROWS_ROOM = "ws:@container-size/ws-rows";
+/** The rows' height (the list's custom properties, read by each row: a row's 100cqh is its ws-rows container's height). */
+const WS_ROW_SIZE = "ws:[--ws-row-min:calc(2rem_+_1px)] ws-short:[--ws-row-min:calc(1.5rem_+_1px)] ws:[--ws-row:clamp(var(--ws-row-min),calc((100cqh_-_9.375rem_-_4px)_/_var(--ws-per)),3.5rem)]";
+/** The wide table's type as its rows grow (not beside the pane). */
+const ROW_TYPE = "ws-rows-md:text-md! ws-rows-lg:text-base!";
+/** The portrait as the rows grow (the list and beside the pane). */
+const ROW_PORTRAIT = "ws-rows-md:h-8! ws-rows-md:w-8! ws-rows-lg:h-10! ws-rows-lg:w-10! ws-rows-lg:rounded-lg";
 /** A sortable number, or null when the figure is missing (missing rows always sort last). */
 function sortValue(c: ChampionRow, key: SortKey): number | null {
   switch (key) {
@@ -748,9 +776,9 @@ export function AllChampions({ data, basePath, championsById, playerId, isOwn, i
   const { page, go } = usePagedList({ perPage, total: rows.length, selected: selectedKey, selectedIndex, search: q, order: sort, data: filterKey });
   const pages = perPage === null ? 1 : pageCount(rows.length, perPage);
   const range = perPage === null ? null : pageRange(page, perPage, rows.length);
-  // The card is as tall as its rows (fit, don't fill): the last, shorter page is held to a full page's height, so the footer
-  // and the pager stay where every other page has them (useHeldPage: data-ws-held, read as content by the hole check).
-  useHeldPage(listRef, { active: range !== null && pages > 1, per: perPage, lastLess: 1, rowSelector: "[data-testid=top-champion]" });
+  // The card is as tall as its rows (fit, don't fill), the last page's too: its rows keep a full page's height (WS_ROW_SIZE),
+  // and the card ends at its last row, the pager right under it (until 1 Dec 2026 the list was held to a full page's height,
+  // a band of nothing under the last rows).
   // The rows drawn: a page of them in the workspace once hydrated; else the first twenty, then all (Show all), as always; in
   // the workspace before hydration, the first twenty with the first page's ten shown (wsTierClass).
   const offset = range && range.from > 0 ? range.from - 1 : 0;
@@ -1028,7 +1056,7 @@ export function AllChampions({ data, basePath, championsById, playerId, isOwn, i
           const strong = (key: SortKey) => sortsAs(key, sorted);
           const kda = kdaText(p);
           const cs = csText(p);
-          const figure = (key: SortKey, value: string) => cn("hidden text-right text-sm tabular-nums @min-[44rem]:block", value === "—" ? "text-fg-subtle" : cn("text-fg", strong(key) && "font-semibold"));
+          const figure = (key: SortKey, value: string) => cn("hidden text-right text-sm tabular-nums @min-[44rem]:block", ROW_TYPE, value === "—" ? "text-fg-subtle" : cn("text-fg", strong(key) && "font-semibold"));
           const share = gamesShare(r.games, total);
           // Narrow rows: sorted by a figure other than games or win rate, that figure replaces "In pool".
           // Not beside the pane: there a row keeps the table's line (its positions and "In pool"), so no
@@ -1036,12 +1064,12 @@ export function AllChampions({ data, basePath, championsById, playerId, isOwn, i
           const narrowFigure = split || sorted === "champion" || sorted === "games" || sorted === "win" ? null : (summaryPairs(c, sorted).find((pair) => pair.sorted) ?? null);
           return (
             // A row lights up while pointed at or focused (a quiet tint; the whole row opens the champion's window).
-            <li key={c.championId} data-role={c.role ?? ""} aria-setsize={rows.length} aria-posinset={i + 1} className={cn("group/row relative grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1.5 px-3 py-2 ws:py-1! ws-short:py-0.5! @max-[17rem]:grid-cols-[minmax(0,1fr)] transition-colors duration-150 hover:bg-surface-2/50 has-[[data-open-champion]:focus-visible]:bg-surface-2/50 has-[[data-open-champion]:focus-visible]:outline has-[[data-open-champion]:focus-visible]:outline-2 has-[[data-open-champion]:focus-visible]:-outline-offset-2 has-[[data-open-champion]:focus-visible]:outline-accent @min-[44rem]:py-1.5 md:group-data-[split]/list:py-1.5 data-[selected=true]:bg-surface-3 data-[selected=true]:hover:bg-surface-3 data-[selected=true]:has-[[data-open-champion]:focus-visible]:bg-surface-3 data-[selected=true]:before:absolute data-[selected=true]:before:inset-y-0 data-[selected=true]:before:left-0 data-[selected=true]:before:w-0.5 data-[selected=true]:before:bg-accent", split ? (hydrated ? undefined : SHEET_FIRST_PAINT_GRID) : GRID, !range && wsTierClass(i))} data-selected={selectedKey === c.championId || undefined} data-testid="top-champion" data-champion={c.championId} data-games={r.games} data-roles={c.roles.map((x) => x.role).join(",")} data-no-role={c.noRole || undefined} data-kills={p.totalKills ?? ""} data-mastery={c.mastery?.points ?? ""} data-multikills={c.multikills?.counted ? MULTIKILL_KINDS.map((k) => c.multikills![k.key]).join(",") : ""} data-multikill-coverage={c.multikills ? multikillCoverage(c.multikills).state : ""}>
+            <li key={c.championId} data-role={c.role ?? ""} aria-setsize={rows.length} aria-posinset={i + 1} className={cn("group/row relative grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1.5 px-3 py-2 ws:py-1! ws-short:py-0.5! ws:min-h-[var(--ws-row)] @max-[17rem]:grid-cols-[minmax(0,1fr)] transition-colors duration-150 hover:bg-surface-2/50 has-[[data-open-champion]:focus-visible]:bg-surface-2/50 has-[[data-open-champion]:focus-visible]:outline has-[[data-open-champion]:focus-visible]:outline-2 has-[[data-open-champion]:focus-visible]:-outline-offset-2 has-[[data-open-champion]:focus-visible]:outline-accent @min-[44rem]:py-1.5 md:group-data-[split]/list:py-1.5 data-[selected=true]:bg-surface-3 data-[selected=true]:hover:bg-surface-3 data-[selected=true]:has-[[data-open-champion]:focus-visible]:bg-surface-3 data-[selected=true]:before:absolute data-[selected=true]:before:inset-y-0 data-[selected=true]:before:left-0 data-[selected=true]:before:w-0.5 data-[selected=true]:before:bg-accent", split ? (hydrated ? undefined : SHEET_FIRST_PAINT_GRID) : GRID, !range && wsTierClass(i))} data-selected={selectedKey === c.championId || undefined} data-testid="top-champion" data-champion={c.championId} data-games={r.games} data-roles={c.roles.map((x) => x.role).join(",")} data-no-role={c.noRole || undefined} data-kills={p.totalKills ?? ""} data-mastery={c.mastery?.points ?? ""} data-multikills={c.multikills?.counted ? MULTIKILL_KINDS.map((k) => c.multikills![k.key]).join(",") : ""} data-multikill-coverage={c.multikills ? multikillCoverage(c.multikills).state : ""}>
               <span className="flex min-w-0 items-center gap-3 ws:gap-2">
                 <span className="hidden w-5 shrink-0 text-right text-xs tabular-nums text-fg-subtle @4xl/section:block ws:hidden!" aria-hidden>
                   {i + 1}
                 </span>
-                <ChampionPortrait champion={ch} size="sm" className="h-10 w-10 rounded-lg ring-1 ring-border-strong/60 transition-[box-shadow] duration-150 group-hover/row:ring-fg-subtle/60 @min-[44rem]:h-8 @min-[44rem]:w-8 @min-[44rem]:rounded-md md:group-data-[split]/list:h-8 md:group-data-[split]/list:w-8 md:group-data-[split]/list:rounded-md ws:h-6! ws:w-6! ws-short:h-5! ws-short:w-5!" />
+                <ChampionPortrait champion={ch} size="sm" className={`h-10 w-10 rounded-lg ring-1 ring-border-strong/60 transition-[box-shadow] duration-150 group-hover/row:ring-fg-subtle/60 @min-[44rem]:h-8 @min-[44rem]:w-8 @min-[44rem]:rounded-md md:group-data-[split]/list:h-8 md:group-data-[split]/list:w-8 md:group-data-[split]/list:rounded-md ws:h-6! ws:w-6! ws-short:h-5! ws-short:w-5! ${ROW_PORTRAIT}`} />
                 {/* In the workspace the name and its positions share one line (ten rows a page: CHAMPIONS_PER_PAGE). */}
                 <span className="min-w-0 ws:flex ws:flex-wrap ws:items-center ws:gap-x-2">
                   {/* The whole row opens the champion (the button covers it), in its most played position. */}
@@ -1051,7 +1079,7 @@ export function AllChampions({ data, basePath, championsById, playerId, isOwn, i
                     const tapped = e.detail > 0 ? roleMarkAt(e.currentTarget.closest("li"), e.clientX, e.clientY) : null;
                     if (tapped) chooseRoleRef.current(c, tapped, false);
                     else chooseRef.current(c, e.detail === 0);
-                  }} onPointerDown={(e) => e.pointerType === "mouse" && c.role && void previewData.preview(c.championId, c.role)} aria-controls={selectedKey === c.championId ? "champion-preview" : undefined} aria-expanded={selectedKey === c.championId} aria-current={selectedKey === c.championId || undefined} className="block max-w-full cursor-pointer truncate text-left ws:shrink-0 text-md font-semibold leading-tight text-fg outline-none @max-[17rem]:whitespace-normal @max-[17rem]:break-words after:absolute after:inset-0 after:content-[''] focus-visible:underline group-hover/row:underline group-hover/row:decoration-fg-subtle group-hover/row:underline-offset-2 @min-[44rem]:text-sm md:group-data-[split]/list:text-sm" aria-label={`${ch.name}${c.role ? `, ${ROLE_LABELS[c.role]}` : ""}: preview its games and lane opponents`} data-open-champion data-testid="open-champion">
+                  }} onPointerDown={(e) => e.pointerType === "mouse" && c.role && void previewData.preview(c.championId, c.role)} aria-controls={selectedKey === c.championId ? "champion-preview" : undefined} aria-expanded={selectedKey === c.championId} aria-current={selectedKey === c.championId || undefined} className={cn("block max-w-full cursor-pointer truncate text-left ws:shrink-0 text-md font-semibold leading-tight text-fg outline-none @max-[17rem]:whitespace-normal @max-[17rem]:break-words after:absolute after:inset-0 after:content-[''] focus-visible:underline group-hover/row:underline group-hover/row:decoration-fg-subtle group-hover/row:underline-offset-2 @min-[44rem]:text-sm md:group-data-[split]/list:text-sm", !split && ROW_TYPE)} aria-label={`${ch.name}${c.role ? `, ${ROLE_LABELS[c.role]}` : ""}: preview its games and lane opponents`} data-open-champion data-testid="open-champion">
                     {ch.name}
                   </button>
                   {/* The positions it was played in, most games first (each opens the champion in it: a
@@ -1106,12 +1134,12 @@ export function AllChampions({ data, basePath, championsById, playerId, isOwn, i
               </span>
               {/* In the workspace's one-line rows the record follows the win rate on its baseline. */}
               <span className="hidden min-w-0 text-right @min-[44rem]:block ws:@min-[44rem]:flex! ws:items-baseline ws:justify-end ws:gap-1 ws:whitespace-nowrap">
-                <span className={cn("block text-sm font-semibold tabular-nums leading-tight", WIN_RATE_TONE_CLASS[winRateTone(r.winRate, r.games, WIN_RATE_MIN_GAMES.champion)])}>
+                <span className={cn("block text-sm font-semibold tabular-nums leading-tight", ROW_TYPE, WIN_RATE_TONE_CLASS[winRateTone(r.winRate, r.games, WIN_RATE_MIN_GAMES.champion)])}>
                   {r.winRate === null ? "—" : percent(r.winRate, 0)}
                   <SampleNote note={winRateSampleNote(r.winRate, r.games, WIN_RATE_MIN_GAMES.champion)} />
                 </span>
                 {r.games > 0 ? (
-                  <span className="block text-2xs tabular-nums text-fg-muted">
+                  <span className="block text-2xs tabular-nums text-fg-muted ws-rows-lg:text-xs!">
                     {r.wins}W {r.games - r.wins}L
                   </span>
                 ) : null}
@@ -1215,7 +1243,7 @@ export function AllChampions({ data, basePath, championsById, playerId, isOwn, i
           workspace's grid and column classes are marked important: the flow's (an arbitrary media variant) come later in the
           stylesheet, and the workspace's must win wherever it applies. */}
       {/* Once hydrated the grid is split wherever the page opened the pane (useRoomForPane decided it); the bounds' queries draw the first paint only. */}
-      <div className={cn(split ? (hydrated ? SPLIT_OPEN : SPLIT_FIRST_PAINT) : "ws:flex ws:flex-1 ws:flex-col")} data-testid="all-champions-layout" data-split={split || undefined}>
+      <div className={cn(split ? (hydrated ? SPLIT_OPEN : SPLIT_FIRST_PAINT) : "ws:flex ws:flex-1 ws:flex-col", WS_ROWS_ROOM)} data-testid="all-champions-layout" data-split={split || undefined}>
       <div ref={cardRef} className={cn("group/list relative min-w-0 rounded-card border border-border bg-surface panel-depth ws:flex ws:flex-col", split && "@container ws:self-start")} data-split={split || undefined} data-testid="all-champions-table" data-ws-card={workspace ? "" : undefined} data-ws-region={range ? "list" : undefined} data-per={perPage ?? undefined} data-page={range ? page : undefined} data-pages={range ? pages : undefined} data-total={range ? rows.length : undefined}>
         {data.topChampions.length ? (
           // Below 76rem the toolbar has the rows' padding, so the search lines up with the champions.
@@ -1321,7 +1349,7 @@ export function AllChampions({ data, basePath, championsById, playerId, isOwn, i
                 {COLUMNS.map((c) => heading(c))}
               </div>
             )}
-            <ul ref={listRef} className="divide-y divide-border/60" onKeyDown={(e) => listKeyRef.current(e)} aria-label="Champions" aria-describedby={workspace ? "all-champions-range" : undefined}>
+            <ul ref={listRef} className={cn("divide-y divide-border/60", WS_ROW_SIZE)} style={{ "--ws-per": perPage ?? CHAMPIONS_PER_PAGE } as React.CSSProperties} onKeyDown={(e) => listKeyRef.current(e)} aria-label="Champions" aria-describedby={workspace ? "all-champions-range" : undefined}>
               {rowItems}
             </ul>
             {/* Show all is the flow's (the workspace pages instead, and hides it until it knows). */}
