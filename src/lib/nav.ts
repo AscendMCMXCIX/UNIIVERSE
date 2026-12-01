@@ -113,7 +113,7 @@ export const TEAM_SECTIONS: NavLink[] = [
  * here (its page redirects, carrying the champions it names). Not the personal Matchups (a player's own games against an
  * opponent), which live in a champion's window, nor a profile's All Champions (its own section,
  * "Champions" on a phone's sections row, read out as "All Champions": ProfileTabs). No short name:
- * "Champions" is as narrow as "Resources", which has none, so every bar shows it whole until the
+ * "Champions" is about as wide as "Resources", which has none, so every bar shows it whole until the
  * icons alone (the label ladder, mobile-nav.tsx); the identifier keeps the old name.
  */
 export const CHAMPION_INTEL: NavLink = { href: "/lookup", label: "Champions", icon: ScanSearch };
