@@ -72,11 +72,11 @@ describe("the global builds' storage, read and demo (switched off)", () => {
     for (const c of columns) expect(c.column_name, `${c.table_name}.${c.column_name}`).not.toMatch(/puuid|match|riot|game_?name|tag_?line|summoner|account|player_id|user|email/i);
   });
 
-  // Added 30 Nov 2026 (review integrity-stale-master-docs): tests/db/high-elo.test.ts held this for migration 0072's tables until it was removed with the Master+ code.
-  it("keeps the Master+ design's tables (kept, read by nothing) free of any column that could hold a player, a match or a Riot ID", async () => {
-    const columns = rowsOf<{ table_name: string; column_name: string }>(await db.execute(sql`SELECT table_name, column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name LIKE 'high_elo%' ORDER BY table_name, ordinal_position`));
-    expect(new Set(columns.map((c) => c.table_name))).toEqual(new Set(["high_elo_counts", "high_elo_cursors", "high_elo_population"]));
-    for (const c of columns) expect(c.column_name, `${c.table_name}.${c.column_name}`).not.toMatch(/puuid|match|riot|game_?name|tag_?line|summoner|account|player_id|user|email/i);
+  // Added 30 Nov 2026 (review integrity-stale-master-docs): this held migration 0072's Master+ tables free of identifiers while they were kept;
+  // changed 1 Dec 2026: migration 0074 dropped them (empty, with the owner's approval; tests/db/retire-high-elo.test.ts).
+  it("has none of the Master+ design's tables left (migration 0074)", async () => {
+    const left = rowsOf<{ relname: string }>(await db.execute(sql`SELECT relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND relname LIKE 'high_elo%'`));
+    expect(left).toEqual([]);
   });
 
   it("stores a row and reads it back exactly, every number and every packed value", async () => {

@@ -40,9 +40,9 @@ describe("db-usage", () => {
     };
     const read = async () => ((await runJob(handle.db, "db-usage", "cli")).summary as { retired: Retired }).retired;
     const retired = await read();
-    expect(retired.tables).toHaveLength(34);
+    expect(retired.tables).toHaveLength(37);
     // The Meta & Trends, Draft and Clash Scout tables are gone (0062 to 0064, and 0068 for the rest of
-    // Meta & Trends with its enum type). What the retired Ranked Development kept stays until its own
+    // Meta & Trends with its enum type), and the Master+ design's three (0074). What the retired Ranked Development kept stays until its own
     // drop (its keys point only at each other, players and Riot accounts).
     const kept = ["ranked_profiles", "ranked_blocks", "ranked_games", "development_objectives", "development_plans"];
     expect(retired.tables.filter((t) => !t.gone).map((t) => t.name).sort()).toEqual([...kept].sort());

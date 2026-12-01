@@ -14,7 +14,8 @@ const num = (v: unknown) => (v === null || v === undefined ? null : Number(v));
   the scouts Clash Scout saved (migration 0064; docs/CLASH_SCOUT.md) and what the retired Ranked
   Development kept (docs/RANKED_DEVELOPMENT.md; no drop migration is prepared for these yet). The
   rest of Meta & Trends (the ladder players, the collection's per-region state, the aggregation's
-  period tables with their enum type and the rework change points) went in migration 0068. The
+  period tables with their enum type and the rework change points) went in migration 0068, and the
+  retired Master+ design's three empty tables (docs/HIGH_ELO_EVIDENCE.md) in migration 0074. The
   report checks each against production before it goes, and confirms afterwards that it went (a
   dropped one is reported as gone). Until their drop, permanent erasure and its reconciliation still
   read and write the Ranked Development records (server/privacy).
@@ -24,6 +25,7 @@ const RETIRED_TABLES = [
   ...["tracked_summoners", "region_status", "stat_periods", "stat_region_periods", "stat_rank_periods", "champion_change_points"],
   ...["drafts", "draft_actions", "draft_role_swaps", "draft_presence", "draft_enemy_scouting", "matches", "series", "opponent_teams", "opponent_players"],
   ...["clash_scouts", "clash_scout_accounts"],
+  ...["high_elo_counts", "high_elo_cursors", "high_elo_population"],
   ...["ranked_profiles", "ranked_blocks", "ranked_games", "development_objectives", "development_plans"],
 ];
 const RETIRED_COLUMNS: Array<[table: string, column: string]> = [
