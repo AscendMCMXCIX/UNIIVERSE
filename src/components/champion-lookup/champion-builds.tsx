@@ -507,8 +507,9 @@ function RoleChoice({ view, role, championName, onChange }: { view: RiftShownVie
 /** Summoner's Rift's rank control (All ranks, or one rank group: the page's), with its ⓘ: who the group's games are of. */
 function RankChoice({ championName, value, onChange }: { championName: string; value: RankGroup | null; onChange: (r: RankGroup | null) => void }) {
   return (
-    <span className="inline-flex items-center gap-x-1 align-middle" data-testid="lookup-build-rank" data-value={value ?? "all"}>
-      <Select aria-label={rankChoiceLabel(championName)} value={value ?? "all"} onValueChange={(v) => onChange(rankGroupFromParam(v))} options={RANK_OPTIONS} className="w-auto md:pointer-fine:h-7 md:pointer-fine:text-xs" data-testid="lookup-build-rank-select" />
+    // Never wider than its line: at a large text size on a narrow phone the control shrinks and its label ends in an ellipsis.
+    <span className="inline-flex min-w-0 max-w-full items-center gap-x-1 align-middle" data-testid="lookup-build-rank" data-value={value ?? "all"}>
+      <Select aria-label={rankChoiceLabel(championName)} value={value ?? "all"} onValueChange={(v) => onChange(rankGroupFromParam(v))} options={RANK_OPTIONS} className="w-auto max-w-full md:pointer-fine:h-7 md:pointer-fine:text-xs" data-testid="lookup-build-rank-select" />
       <span className="inline-flex items-center pr-1 pointer-coarse:pr-3.5">
         <InfoTip label="About this rank group" text={rankTip(value)} testId="lookup-build-rank-tip" />
       </span>

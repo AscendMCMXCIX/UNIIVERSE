@@ -2,8 +2,8 @@
 
 Champions' (formerly Champion Intel's) **Builds and runes** show what League of Legends players of every rank play on each
 champion, from a sample of public matches of the players on the ranked ladders of every supported region, counted together
-over the last three patches, on Summoner's Rift, in ARAM and in Arena, each apart, independent of UNIIVERSE's own accounts,
-pools and match history. This file is the design: the data source, what is counted, how it is stored and
+over the last three patches, on Summoner's Rift (Ranked Solo/Duo games, for all ranks or one of four rank groups), in ARAM
+and in Arena, each apart, independent of UNIIVERSE's own accounts, pools and match history. This file is the design: the data source, what is counted, how it is stored and
 shown, the guards that keep collection switched off until the owner's steps are done, the budgets, and those steps.
 
 **The owner's request (30 Nov 2026).** Replace the builds derived from the team's own matches, which give too few games
@@ -21,8 +21,8 @@ next day by the third request).
 the last 3 patches with all Riot players and ranks for better data averages." The sampling frame is therefore the
 Ranked Solo/Duo ladders of **every tier, Iron IV to Challenger**, on all 15 platforms ("The frame"), and the page counts
 **the current patch and the two before it together** ("The window"), the counts kept that long ("Storage"). What is
-counted in a reached game (every seat, weighted) and the six Summoner's Rift queues stay as they were ("The three
-counting options"). "All Riot players" cannot be met to the letter: no Riot endpoint lists unranked or Flex-only players,
+counted in a reached game (every seat, weighted) and the six Summoner's Rift queues stayed as they were ("The counting
+method"; since the fifth request below, Summoner's Rift is Ranked Solo/Duo alone). "All Riot players" cannot be met to the letter: no Riot endpoint lists unranked or Flex-only players,
 so the frame is every ranked Solo/Duo player, and other players appear only as players in a sampled game (counted at the
 game's weight); the page's words say "the ranked ladders of every region and tier", never "all players". Collection
 stays off: nothing is switched on by this change.
@@ -35,6 +35,16 @@ offers ARAM with win rates from 100 games, as on Summoner's Rift ("What the page
 stays not collected, as its matches are private, and stays its own choice with its own line, never counted as ARAM. It
 costs no new endpoint and no new kind of identifier: ARAM's games come from the same match lists and match requests, and
 each one kept adds its timeline ("Budgets"). No migration: the category column is text. Collection stays off.
+
+**The owner's fifth request (1 Dec 2026):** "I want the statistics to be as representative and accurate as reasonably
+possible across all regions and ranks… Ensure players can distinguish between rank-specific and global statistics, with
+appropriate sample sizes and clear indications when there is insufficient data." Summoner's Rift therefore counts
+**Ranked Solo/Duo games only** (queue 420: "The counting method"), split into four **rank groups** that the page shows
+one at a time or added up as All ranks, each with its own sample size and its own "not enough games" line ("Rank
+groups"); players of Master and above are drawn four times as often and weighted down to match, and each stored ladder
+size is checked on every run so a new season's growing ladders are not under-weighted ("How games are chosen"). ARAM and
+Arena are not split (their matchmaking does not follow ranked tiers) and keep their counting as it was. Migration
+`0075_global_builds_rank_groups` adds the group to the counts' keys. Nothing beyond this was added; collection stays off.
 
 **State:** built, tested and SWITCHED OFF (see "Switches"). Until the owner's steps are done, every champion shows the
 compact "not collected yet" state, and nothing is read from Riot for this feature.
@@ -59,17 +69,19 @@ compact "not collected yet" state, and nothing is read from Riot for this featur
 
 | Category | Matches | Roles | Parts shown |
 |---|---|---|---|
-| `rift` Summoner's Rift | `mapId 11`, `gameMode CLASSIC`, queues 400 Draft, 420 Ranked Solo/Duo, 430 Blind, 440 Ranked Flex, 490 Quickplay, 700 Clash | Riot's `teamPosition` (TOP, JUNGLE, MIDDLE, BOTTOM, UTILITY); a seat with none is not counted | rune page with shards, summoner spells, skill order, starting items, boots, first three core items in purchase order, completed build, popular alternatives by item slot; pick shares, games, win rates where reliable |
+| `rift` Summoner's Rift | `mapId 11`, `gameMode CLASSIC`, queue 420 Ranked Solo/Duo only (since 1 Dec 2026; Draft 400, Blind 430, Ranked Flex 440, Quickplay 490 and Clash 700 until then: "The counting method"); stored per rank group ("Rank groups") | Riot's `teamPosition` (TOP, JUNGLE, MIDDLE, BOTTOM, UTILITY); a seat with none is not counted | rune page with shards, summoner spells, skill order, starting items, boots, first three core items in purchase order, completed build, popular alternatives by item slot; pick shares, games, win rates where reliable |
 | `arena` Arena | `gameMode CHERRY` and `mapId 30` (any Arena queue: 1700, 1710, 1740, 1750 and later ones) | none | augments, completed items, boots, skill order; **pick shares and games only**: Riot's policy forbids showing win rates for augments or Arena items, so the Arena category shows no win rate or placement at all |
 | `aram` ARAM (since 1 Dec 2026) | queue 450, `mapId 12` (the Howling Abyss), `gameMode ARAM`: all three | none | Summoner's Rift's parts: rune page with shards, summoner spells, skill order, starting items, boots, the first three core items in purchase order, completed build, alternatives by item slot (items: map 12's); pick shares, games, win rates where reliable (a win or a loss, five against five) |
 | `mayhem` ARAM: Mayhem | queue 2400 (`gameMode KIWI`) | none | nothing: Riot keeps ARAM: Mayhem matches private (match fetches return 403; Riot's developer-relations issue 1109 was closed "Expected behavior. Mayhem matches are private."). The page says so in one line. |
 
-- Swiftplay (480) is left out of Summoner's Rift: its faster economy (boosted gold and experience) changes builds.
-  URF, bots, customs and tutorials are out of every category, and so are the other ARAM queues (ARAM Clash 720, the
-  Butcher's Bridge's 100, ARURF 900): ARAM is queue 450 alone (until 1 Dec 2026 it was out of every category too).
-- Clash (700) counts when a Clash game reaches the sample, but the collector reads only a player's "ranked" and "normal"
-  match lists, and Riot does not document whether Clash games appear in either (as for ARAM): Clash may in practice
-  never be counted. That is narrower than described, never wider; the first run's log shows the queues met.
+- Every Summoner's Rift queue but Ranked Solo/Duo is out since 1 Dec 2026 (Swiftplay 480 was out before: its faster
+  economy changes builds). URF, bots, customs and tutorials are out of every category, and so are the other ARAM queues
+  (ARAM Clash 720, the Butcher's Bridge's 100, ARURF 900): ARAM is queue 450 alone (until 1 Dec 2026 it was out of every
+  category too).
+- A normal Summoner's Rift game (Draft, Blind, Quickplay) still reaches the sample through the "normal" match list, which
+  Arena's and ARAM's games need: it is fetched (a match is classified by its own record, so it must be read) and counted
+  nowhere, and its timeline is never asked for. The "ranked" list is asked for Ranked Solo/Duo alone (`queue=420`), so a
+  Ranked Flex game is never fetched.
 - A match is classified by its own record (`queueId`, `mapId`, `gameMode`), never by the list it came from. ARAM:
   Mayhem is played on the Howling Abyss too, so it is classified first, by its queue or its mode: a Mayhem game is never
   ARAM, and an ARAM game needs its queue, its map and its mode.
@@ -90,19 +102,27 @@ compact "not collected yet" state, and nothing is read from Riot for this featur
   tier".
 - **Platforms:** the 15 live platforms of `src/domain/riot-platforms.ts` (ph2 and th2 are merged into sg2 and are
   skipped). A platform answering 4xx for the ladder is skipped for the run and reported as a count.
-- **Population:** each (platform, tier, division) stratum of the frame's players and pages, measured once per patch by
-  finding its last page (doubling from page 1 until a page is empty, then halving: about 2·log₂ of its pages in
-  requests; every page but the last holds as many as page 1), posted to the app and stored. The weights use it, so a
+- **Population:** each (platform, tier, division) stratum of the frame's players and pages, measured on a patch's first
+  run by finding its last page (doubling from page 1 until a page is empty, then halving: about 2·log₂ of its pages in
+  requests; every page but the last holds as many as page 1), posted to the app and stored. **Checked on every later run
+  (since 1 Dec 2026):** each stored stratum's last page and the page after it are read again (one page for a stratum stored
+  empty: about 62 requests a platform, within the ladders' share), and only a stratum whose page count changed (the last
+  page empty, or the next one not) is measured again; a one-page stratum takes the players read on its page. The ladders
+  grow for days after January's reset, and sizes measured once a patch would under-weight the strata that filled later;
+  a change within the last page of a longer stratum (under one page of its players) is left as measured
+  (`ladderRecheck`, `collector/run.ts`). The weights use it, so a
   region or tier is neither over- nor under-represented by how many players the sample happened to draw from it. A
   platform counts as measured only when all 31 strata of the frame are stored for the patch (nothing is posted for a
-  platform until its 31 are read); a stored stratum outside the frame is never used. A ladder that changes during the patch leaves its stored size as it was measured; a page drawn
-  past the ladder's end is an empty draw.
+  platform until its 31 are read); a stored stratum outside the frame is never used. A page drawn past the ladder's end
+  (a ladder that shrank since its last check) is an empty draw.
 - **One draw** (per platform window, as many as its share of the run's time allows): a stratum with probability its
-  players over the platform's, one of its pages uniformly, one player of that page uniformly (the team's own left out
-  first); that player's match ids in the window from two lists, MATCH-V5 `by-puuid/{puuid}/ids` with `startTime`,
-  `endTime`, `count=100` and `type=ranked`, then `type=normal` (no queue filter); two of each list's ids chosen uniformly;
-  each chosen match fetched, classified by its own record, and its timeline fetched only when a category counts it on a
-  kept patch (a timeline is needed for the skill order, starting items, boots and purchase order). Arena's games come
+  players times its boost over the platform's sum (the boost is 4 for Master, Grandmaster and Challenger and 1 below:
+  `stratumShares`, `MASTER_PLUS_BOOST`; 1 Dec 2026), one of its pages uniformly, one player of that page uniformly (the
+  team's own left out first); that player's match ids in the window from two lists, MATCH-V5 `by-puuid/{puuid}/ids` with
+  `startTime`, `endTime`, `count=100` and `type=ranked` with `queue=420` (Ranked Solo/Duo alone, since 1 Dec 2026), then
+  `type=normal` (no queue filter); two of each list's ids chosen uniformly; each chosen match fetched, classified by its
+  own record, and its timeline fetched only when a category counts it on a kept patch (a timeline is needed for the skill
+  order, starting items, boots and purchase order). Arena's games come
   from the normal list (Riot lists Arena as normal) and are classified by their record, so no list of Arena's queue ids is
   kept and a new Arena queue is counted as soon as it is played; ARAM's games (queue 450) are expected in the normal
   list too and are counted in their own category since 1 Dec 2026 (before, fetched and dropped). Riot does not document
@@ -113,10 +133,15 @@ compact "not collected yet" state, and nothing is read from Riot for this featur
   window early. A match Riot will not give (a private ARAM: Mayhem game answers 403) counts nowhere.
 - **Weights (`drawWeight`, `src/domain/high-elo/sample.ts`, generalised from the Master+ design's Horvitz–Thompson
   weights):** each draw that reaches a game adds one over its chance of reaching it through its drawn player — the
-  stratum's share × 1/pages × the drawn players over the page's (`inclusionProbability`) × the list's games fetched over
-  found × the window's coverage — divided by the window's draws (the Hansen–Hurwitz estimator across draws: each draw is
-  unbiased for the games in the window of every player in the frame, so their mean is too). A game reached by two draws
-  is one observation with both weights added (its seats are counted once). Every seat of a counted game (10 on the Rift
+  stratum's true draw chance (its share with the boost: the boost raises the chance and so lowers the weight, which keeps
+  the weights exact; `sample.test.ts` simulates it) × 1/pages × the drawn players over the page's
+  (`inclusionProbability`) × the list's games fetched over found × the window's coverage — divided by the window's draws
+  (the Hansen–Hurwitz estimator across draws: each draw is unbiased for the games in the window of every player in the
+  frame, so their mean is too, and the draws landing in a rank group's strata are unbiased for that group's players'
+  games). On Summoner's Rift a draw's weight goes to its drawn player's rank group: a game reached by two draws of one
+  group is one observation of that group with both weights added, and a game reached through players of two groups is an
+  observation in each, each at its own draws' weights ("Rank groups"). In ARAM and Arena a game reached by two draws is
+  one observation with both weights added (its seats are counted once). Every seat of a counted game (10 on the Rift
   and in ARAM, up to 16 in Arena) carries the game's weight. Counts keep `n` (observations), `w` (Σ weight), `w2` (Σ weight²) and
   `ww` (Σ weight of wins); shares and win rates are weighted, and the sample size shown is the effective size (Σw)²/Σw²
   (never more than n). `src/domain/high-elo/sample.test.ts` simulates strata that play differently and a short last
@@ -131,7 +156,10 @@ compact "not collected yet" state, and nothing is read from Riot for this featur
   ranked players, not the games. `sample.test.ts` holds this (games of ten and of two players in the frame: the weights
   sum to them, the shares are weighted by them) and shows that dividing each game's weight by *m* would give every game
   once. The page says so in the weighted games' tip ("weighted by ladder size and each match's ranked players"). **Kept
-  on 1 Dec 2026 (the owner may veto it):** this estimand, option (a) of "The three counting options".
+  on 1 Dec 2026 (the owner may veto it):** this estimand, option (a) of "The counting method", **for ARAM and Arena**.
+  **On Summoner's Rift since 1 Dec 2026** every counted game is a Ranked Solo/Duo game, all ten of whose players are in
+  the frame, so *m* is 10 for every game: the weights count each game alike (ten times, a constant that cancels in every
+  share and win rate), and the Rift's tip says "weighted by ladder size" alone.
 - **Effective size and clustering (statistics-5):** the effective size treats every seat as independent. A drawn
   player's own seat in their up to four fetched games often repeats a champion, a rune page and a build (one-trick
   players), and premade partners repeat too, so for niche champions the build shares' precision ("Most common", the
@@ -178,10 +206,63 @@ large servers (that LEAGUE-EXP-V4 serves the apex tiers is documented by a commu
 Riot's reference), and no sign of a page cap (a large Silver or Gold stratum whose players are an exact multiple of 205,
 the page size, at a round number of pages is suspect: a capped ladder would under-weight that stratum).
 
-## The three counting options (option (a), kept on 1 Dec 2026; the owner may veto it)
+## Rank groups (Summoner's Rift; the owner's request of 1 Dec 2026)
+
+- **The groups:** `iron-silver` (Iron, Bronze, Silver), `gold-platinum` (Gold, Platinum), `emerald-diamond` (Emerald,
+  Diamond) and `master-plus` (Master, Grandmaster, Challenger): `RANK_GROUPS` and `RANK_GROUP_TIERS` in
+  `src/domain/global-builds.ts`, shown as Iron–Silver, Gold–Platinum, Emerald–Diamond and Master+.
+- **Which group a game counts toward:** the group of the drawn player it was found through (their ladder tier, used in
+  memory for the run and kept only as the group: no tier, division or player is stored with a game). Where two draws
+  reach the same game, each draw's weight goes to its own group, so the game is an observation in each. Ranked Solo/Duo's
+  matchmaking keeps a lobby close in rank (about a tenth of the seats of a group's games, a quarter for Master and
+  above, belong to players of the next group: the analysis below), so a group's figures are its players' games with
+  some of the next group's near its edges; the page's tip says so ("games near a group's edge are shared with the next").
+  ARAM and Arena are not split: their lobbies spread over two to three tiers (most of a group's seats would be other
+  groups' players), so their rows and totals have the group `all` only, and the page says "Not split by rank: their
+  matchmaking does not follow ranked tiers."
+- **Stored per group, added up when read:** each Summoner's Rift row and total is a group's (`rank_group`, migration
+  0075, in both tables' keys; `all` for ARAM and Arena, a Summoner's Rift row or total of `all` refused by the ingestion
+  route). "All ranks" is the four groups added up when the page reads, as the three patches already are: its counts in
+  the app (`allRanksRows`, `poolRows`), its shown keys' kinds inside the database (`pooledKindsStatement` takes every
+  group's rows for an All ranks key). All ranks' totals are the groups' added: a game reached through players of two
+  groups (rare: about one game in a few hundred at the runner's volume) counts once in each, so All ranks' game count can
+  be a little over the games, while its weights stay exact.
+- **What each group shows:** its own roles (those with 100 effective games in the group), their shares of the group's
+  games, the default role (the group's most common), every part's choices and win rates from the group's own effective
+  games, and its own sample in the source line (the group's games over the window). A group under 100 effective games in
+  every role says "Not enough Gold–Platinum games yet in the last 3 patches (42 of 100) · Show all ranks"; "small sample"
+  marks a group's role under 500, as for All ranks.
+- **The boost:** Master and above are about 2–3% of ranked players, too few for their own group at the runner's volume
+  (about 3–8 champions a role with 100 games over the window, by the analysis's model); drawn four times as often, about
+  18–23. The weights take the true draw chance, so every group and All ranks stay unbiased; All ranks loses about 5% of
+  its precision (the weights are less equal).
+- **Page:** a rank control in the Summoner's Rift source line ("Ranked Solo/Duo sample · N games · all regions · [All ranks
+  ▾] · last 3 patches"), All ranks by default, in the address as `rank=` (`gold-platinum`; left out for All ranks), the
+  page's, so both columns of Compare read the same group, kept by Swap and ✕ ("What the page shows").
+
+## The counting method (Ranked Solo/Duo for Summoner's Rift since 1 Dec 2026; option (a) for ARAM and Arena)
+
+**The decision of 1 Dec 2026 (the owner's fifth request):** Summoner's Rift counts Ranked Solo/Duo games only, every seat
+still counted; ARAM and Arena keep option (a) below, from the normal list. **Why:** a simulation of the sampler over a
+synthetic population of 60,000 ladder players and their games (Ranked Solo/Duo, Ranked Flex, normals, ARAM and Arena, by
+the ladder's tier shares; the session's analysis of 1 Dec 2026) found that option (a)'s only bias came from mixing queues:
+a Ranked Solo/Duo game (ten ranked players) weighs ten, a normal game with two ranked players two, so the pooled figures
+are about 57% Ranked Solo/Duo by weight where the games are 37.5%, and a build's share came out 38.8% against 35.1% of the
+games (42.5% in Ranked Solo/Duo alone). Within one queue whose players are all in the frame the weighting is a constant,
+and the sampler recovered Ranked Solo/Duo's own figures within about 0.4 points (standard deviation 1.2 at 6,000 draws).
+Normals, ARAM and Flex weigh games by their ranked players and **cannot be split by rank honestly**: their lobbies spread
+0.46 (Flex), 0.57 (normals) and 0.65 (ARAM) tiers against Ranked Solo/Duo's 0.26 (about one division), so 23–55%, 36–71%
+and 44–74% of the seats a group would be credited with are other groups' players, against 9–23% in Ranked Solo/Duo; there
+a build share credited through the drawn players stays within 0.2–0.4 points of the group's own seats (1.0 for Master and
+above). **The cost:** about 40 effective Summoner's Rift games per 1,000 regional requests against 75 with every queue
+(0.53; more Ranked Solo/Duo games a draw do not change it), so about 47–52 champions a role reach 100 games for All ranks
+over the window against 54–59, and 31–40 a role in each of the three lower groups. Option (c) below would weigh every game
+once in every queue at about three times the requests and a new described use; option (b) keeps a tenth of the seats.
+
+The options as weighed on 1 Dec 2026 before this decision (option (a) kept then for every category, now for ARAM and Arena):
 
 The job picks a random player on a ranked ladder and reads up to four of their games from the last day (two at random
-from their "ranked" match list and two from their "normal" one). What it then counts in each game:
+from their Ranked Solo/Duo match list and two from their "normal" one; until 1 Dec 2026 the "ranked" list with Flex). What it then counts in each game:
 
 - **(a) Every player in the game, weighted (the code since the collector was built; kept).** It records what all ten
   players chose (up to sixteen in Arena). A game with several ranked players in it could have been found through any of
@@ -202,12 +283,12 @@ from their "ranked" match list and two from their "normal" one). What it then co
   already registered, for the players of members' games (`endpoints.test.ts`), so this needs a new use described in the
   registration text, not a new endpoint; it would cut the games a day about three times.
 
-**Why (a):** it keeps about ten times more observations per Riot request than (b), which is the difference between most
-champions and Arena being shown and most of them saying "not enough games yet" within a Personal key's limits. Under
-every rank its lean is towards Ranked Solo/Duo games (ten ranked players), at every rank, rather than towards high elo
-as under the 30 Nov frame: normal and Arena games with unranked players weigh less. (c) would weigh every game the same
-at about three times the cost and a new described use. (a) is also the code as built. The queues stay the six Summoner's
-Rift queues (Arena has its own matchmaking: its rows mean Arena games of ranked players).
+**Why (a), for ARAM and Arena:** it keeps about ten times more observations per Riot request than (b), which is the
+difference between most champions and Arena being shown and most of them saying "not enough games yet" within a Personal
+key's limits. Its lean is towards games with more ranked players: ARAM and Arena games with unranked players weigh less.
+(c) would weigh every game the same at about three times the cost and a new described use. (Arena has its own
+matchmaking: its rows mean Arena games of ranked players.) On Summoner's Rift, Ranked Solo/Duo alone removes the lean
+(above).
 
 ## What is counted
 
@@ -237,16 +318,19 @@ whole thing one player played, never a combination of separately popular parts):
 
 ## Storage (migration 0073, additive, with the grants block)
 
-- `global_builds` (patch, category, champion, role) primary key, ordered (champion, patch, category, role) so the page's
-  read of one champion is a range of it; category is `rift`, `arena` or `aram` (text: ARAM, added on 1 Dec 2026, needed
-  no migration; the ingestion route's schemas allow only those three); champion is Riot's numeric champion key, role is
-  a Rift position or `all` (Arena and ARAM);
+- `global_builds` (patch, category, champion, role, rank_group) primary key, ordered (champion, patch, category, role,
+  rank_group) so the page's read of one champion is a range of it; category is `rift`, `arena` or `aram` (text: ARAM,
+  added on 1 Dec 2026, needed no migration; the ingestion route's schemas allow only those three); champion is Riot's
+  numeric champion key, role is a Rift position or `all` (Arena and ARAM); rank_group (migration
+  `0075_global_builds_rank_groups`, 1 Dec 2026: `text NOT NULL DEFAULT 'all'`, the key rebuilt with it, the tables empty
+  while the collection is off; no new table, so 0073's grants stand) is a Summoner's Rift rank group or `all` (ARAM,
+  Arena);
   `n`, `w`, `w2`, `ww`, `tl`; `kinds jsonb` = `{ kind: [[value, n, w, w2, ww], …] }`, each kind's total entry (value
   `""`, see "The contract") first, then its 40 values with the largest `w` and, at each merge, the window's own 10
   heaviest besides (so a value common from mid-patch is stored and counted from then on): at most 50 values a kind;
   `updated_at`.
-- `global_build_totals` (patch, category): games observed (`n`, `w`), platforms and tiers seen, first and last window,
-  updated_at: the page's source line.
+- `global_build_totals` (patch, category, rank_group): games observed (`n`, `w`), platforms and tiers seen (a rank
+  group's own tiers only), first and last window, updated_at: the page's source line.
 - `global_build_cursors` (platform): the window cursor.
 - `global_build_population` (patch, platform, tier, division): players, pages, read_at.
 - `global_build_names` (patch, kind, id): Arena augment names (and rarity) from CommunityDragon.
@@ -320,6 +404,16 @@ GitHub Actions (global-builds.yml, daily)            Vercel (the app)           
   americas and europe, 50% of asia and 25% of sea (the members' match traffic is on sea, their league traffic on oc1),
   and at most 50% of each platform host for the ladders (25% on oc1). It honours `Retry-After`, stops every host on a
   401 or 403 from a ladder or a match list, and stops at its time limit.
+- **Since 1 Dec 2026 (Ranked Solo/Duo for the Rift, rank groups):** no new endpoint and no new kind of request. The
+  ranked list asks for `queue=420`, so it lists only Ranked Solo/Duo games; the normal list's Summoner's Rift games are
+  fetched and counted nowhere, with no timeline (one regional request each instead of two). Summoner's Rift keeps about
+  half its effective games for the same requests ("The counting method"): about **1,500–2,500** Ranked Solo/Duo games a
+  day at the volume below, ten seats each, split over the four groups (Master and above about a tenth with the boost).
+  The ladder check of every run after a patch's first adds about 62 requests a platform host (31 strata, the last page
+  and the next; one for an empty stratum), at the ladders' share (25 a minute; 12.5 on oc1): about 2.5 minutes before a
+  platform's draws (5 on oc1), every platform on its own host at once, so each regional worker starts about 2.5–5
+  minutes later (about 3–5% of the run). A stratum whose page count changed is measured again (about 2·log₂ of its pages
+  more): many in the days after January's reset, few later.
 - **Runner:** at most 100 minutes a day (`RUN_MINUTES`; the job's timeout 120; `GLOBAL_BUILDS_MINUTES` or the manual
   run's input shortens it). Regional capacity is about 9,500 requests a day (30 + 30 + 25 + 12.5 a minute on americas,
   europe, asia and sea for about 98 minutes). A draw costs one ladder page (a platform host) and about 2 + 2 × 2 × 2 = 10
@@ -341,11 +435,20 @@ GitHub Actions (global-builds.yml, daily)            Vercel (the app)           
   each patch loses about 20–25 of its 100 minutes (about 1.5–2% of a patch's games); it still fits `RUN_MINUTES` and the
   job's timeout. The install and checkout add about a minute.
 - **Vercel:** about 15 ingestion calls a day (one per platform window), one state call (its answer about 50 KB once a
-  patch's 465 ladder sizes are stored), and once a patch 15 population calls (31 strata each) and one names call; each validates its body and hands the merge to Postgres (no stored row is read into the
+  patch's 465 ladder sizes are stored), and once a patch 15 population calls (31 strata each; since 1 Dec 2026 also one
+  for a platform whose ladder check found a stratum changed, most days after a season's reset) and one names call; each validates its body and hands the merge to Postgres (no stored row is read into the
   function), well under a CPU-second. A window's request is at most 4 MB (`MAX_BODY_BYTES`, under Vercel's 4.5 MB limit):
   its kinds carry up to 200 values each before the merge trims to 40 and the window's 10 heaviest, fewer when a large
-  window would not fit. Page reads are cached.
-- **Supabase:** about **15–52 MB** for the window's three patches (one packed row per champion, category, role and
+  window would not fit; up to 8,000 rows (4,000 until the rank groups) and 24 totals (Summoner's Rift's four groups, ARAM
+  and Arena on up to four patches). Page reads are cached.
+- **Supabase, with the rank groups (1 Dec 2026):** Summoner's Rift's rows are stored per group (and All ranks is added
+  up when read, so no All ranks row is stored): about **2.4 times** the Rift's rows of before (the analysis's storage
+  model: 2.35–2.47 times, with half the seats from Ranked Solo/Duo alone and four smaller rows in place of one), so
+  about **35–110 MB** for the window's three patches with Arena and ARAM, against the **90 MB** cap. At the high end the
+  cap can be reached before the oldest patch ages out: the writes then stop (the cursor too), Admin says so and each
+  run fails until a patch is deleted; the cap itself is unchanged (the owner may raise it: the database had about 200 MB
+  of its 400 MB alert at the switch-on). Tracked: watch Admin's live data against the cap in the first two weeks.
+- **Supabase (before the rank groups):** about **15–52 MB** for the window's three patches (one packed row per champion, category, role and
   patch; a full Rift row is about 12 KB stored and 20–25 KB as text, with up to 50 values a kind; every rank shows more
   varied values, so rows sit nearer the full size), and ARAM about 2–6 MB more (one row per champion and patch, about
   170 × 3 rows of at most about 12 KB), so **17–58 MB**; cap **90 MB** of live data (60 MB until 1 Dec 2026: the retention's
@@ -365,7 +468,11 @@ GitHub Actions (global-builds.yml, daily)            Vercel (the app)           
   25–125 KB for a champion with full rows, cached an hour: about 2–6 MB a day at 50 champions, the same as reading one
   patch. ARAM adds one shown key a champion where it has 100 games (its one row, read with the page's other categories),
   so about 45–150 KB a champion and **2.5–7.5 MB a day** at 50 champions. Pooling in the app instead would read the shown
-  keys' rows on all three patches, about three times that.
+  keys' rows on all three patches, about three times that. **With the rank groups (1 Dec 2026)** the page reads every
+  group at once (the rank control changes nothing on the server): All ranks' shown keys (each pooled over the window and
+  the four groups inside the database, still about one row's kinds) and each group's shown keys (smaller rows, fewer
+  roles reaching 100 games), so about 2.5–4 times as much, about **7–30 MB a day** at 50 champions, cached an hour, of the
+  120 MB a day (`tests/db/global-builds-ingest.test.ts` holds a pooled key under 30 KB).
 
 ## What the page shows
 
@@ -374,6 +481,17 @@ GitHub Actions (global-builds.yml, daily)            Vercel (the app)           
   two modes. The role: the champion's most common role by default (the largest share of
   the champion's weighted games in the window), the others offered unobtrusively with their shares, largest first; in
   the address as `role=` (the page's existing parameter). Compare shares the category, each column its own role.
+- **The rank group (Summoner's Rift, 1 Dec 2026):** a compact rank control in the source line, All ranks by default, then
+  Iron–Silver, Gold–Platinum, Emerald–Diamond and Master+; in the address as `rank=` (`rank=gold-platinum`; left out for
+  All ranks); the page's, so both columns of Compare read the same group, kept by Swap, ✕ and a reload, and by a change of
+  category (ARAM and Arena show no control; going back to Summoner's Rift keeps the group). Its tip: "Games of Gold and
+  Platinum players in every region. A game counts toward the rank group of the player it was found through, so games near
+  a group's edge are shared with the next." (All ranks': "Games of players of every rank in every region: the four rank
+  groups added up.") A group's view has its own roles, shares and win rates, each from its own effective games; the
+  champion's games say the group ("1,234 Gold–Platinum games as Support", "small sample" under 500). A group under 100
+  effective games in every role: "Not enough Gold–Platinum games yet in the last 3 patches (42 of 100) · Show all ranks",
+  the last words a button back to All ranks. A group asked for where All ranks itself has nothing to show (not
+  collected, too few) shows All ranks' line. Every group's view comes with the page: a change reads nothing.
 - **The window:** the current patch and the two before it, counted together (pooled): each role's and each value's
   counts summed over the three patches, so every share is Σw over Σw and every win rate Σww over Σw of the three. Each
   patch weighs as much as the play its sample estimates over the days it was collected, not a third each: the current
@@ -381,15 +499,20 @@ GitHub Actions (global-builds.yml, daily)            Vercel (the app)           
   blend three patches' balance. The window never crosses a season (`recentPatches`): on a season's first patch (27.1,
   early January 2027) it is that patch alone, on its second two patches, from the third three (a new season changes
   items and runes).
-- **The source line:** "Global sample · {games} games · all regions, all ranks · last 3 patches", the games the
-  category's totals over the window; with a tip: "Public matches of players on the ranked ladders of every region and
-  tier, weighted by ladder size. A sample, not every game; the team's own games play no part." While some of the 15
+- **The source line:** Summoner's Rift's (since 1 Dec 2026) "Ranked Solo/Duo sample · {games} games · all regions ·
+  [All ranks ▾] · last 3 patches", the games the totals of the group shown (or every group's added) over the window, with
+  a tip: "Ranked Solo/Duo games of players on the ranked ladders of every region and tier, weighted by ladder size. A
+  sample, not every game; the team's own games play no part."; Arena's and ARAM's "Global sample · {games} games · all
+  regions, all ranks · last 3 patches", the games the category's totals over the window; with a tip: "Public matches of
+  players on the ranked ladders of every region and tier, weighted by ladder size. A sample, not every game; the team's
+  own games play no part." While some of the 15
   regions has no game counted in the window, the line says "13 of 15 regions, all ranks" and the tip names up to two
   missing ones ("Public matches from the ranked ladders of every tier, none yet from OCE, VN, …"), more as a count ("…
   of 12 of 15 regions, every tier, …"). The patches are those with games: "last 3 patches", "last 2 patches" (a season's
   second patch, or the window's oldest with none), "patch 27.1" (one), or both named, older first, where the games are
   not the newest patches' ("patches 26.20 and 26.22"). The champion's games' tip says they are "weighted by ladder size
-  and each match's ranked players" ("How games are chosen", "What the weights estimate").
+  and each match's ranked players" in ARAM and Arena, "weighted by ladder size" on Summoner's Rift (every player of a
+  Ranked Solo/Duo game is ranked: "How games are chosen", "What the weights estimate").
 - **Thresholds** (effective games, over the window): a champion-role is shown from **100** games, otherwise "Not enough
   games yet in the last 3 patches (42 of 100)" ("on patch 27.1" when the window is one patch); under **500** it carries a
   "small sample" mark. In a part, each shown configuration has at least 10 games and 5% of the part; the first is called
@@ -400,11 +523,13 @@ GitHub Actions (global-builds.yml, daily)            Vercel (the app)           
   choice (ARAM has none) and its own source line (ARAM's games over the window: "Global sample · 71,650 games · all
   regions, all ranks · last 3 patches" on the demo), the champion's ARAM games ("304 games", "small sample" under 500),
   and one line beside it: "Howling Abyss ARAM only; ARAM: Mayhem is private and not counted."
+- **ARAM and Arena, not split by rank** (1 Dec 2026): no rank control, and one line beside the source: "Not split by
+  rank: their matchmaking does not follow ranked tiers."
 - **Win rates:** on Summoner's Rift and ARAM, for a configuration with at least 100 games (as shown, and of its own
   effective games), with its likely range in the tip. Never in Arena (Riot's policy). Popularity decides what is shown;
   there is no "highest win rate" mode.
 - **States:** shown; not enough games (with the count; "Builds show from 100 weighted games." in Arena and ARAM, "in one
-  role" on the Rift); not collected yet (collection off, or the champion never seen in the window: "ARAM builds are not
+  role" on the Rift; a rank group's with its name and the way back to All ranks); not collected yet (collection off, or the champion never seen in the window: "ARAM builds are not
   collected yet", "No games of Nasus have been counted in the global sample on patches 26.20 to 26.22."); ARAM: Mayhem not
   available (Riot keeps it private); unavailable (the read failed). Every state is one compact line.
 
@@ -417,7 +542,8 @@ migration `0073_global_builds` (`src/server/db/schema/global-builds.ts`), the de
 
 - **Classification** (`categoryOf`): ARAM: Mayhem by queue 2400 or mode `KIWI` first (so it is never counted as anything
   else, ARAM included), then Arena by `CHERRY` on map 30, then ARAM by queue 450, map 12 and mode `ARAM` together, then
-  Summoner's Rift by map 11, `CLASSIC` and the six queues. `COLLECTED_CATEGORIES` is `rift`, `arena`, `aram`; the
+  Summoner's Rift by map 11, `CLASSIC` and Ranked Solo/Duo (queue 420, `RIFT_QUEUES`, since 1 Dec 2026; six queues until
+  then). `COLLECTED_CATEGORIES` is `rift`, `arena`, `aram`; the
   ingestion route's schemas and `rowProblem`/`totalsProblem` refuse any other category (`mayhem` included).
 - **Strict values** (`validKindValue`): ids in their places only, Rift items up to four digits and Arena's copies up to
   six, runes, trees and shards four digits, spells up to four, augments up to five; spells lower id first and different;
@@ -476,8 +602,13 @@ migration `0073_global_builds` (`src/server/db/schema/global-builds.ts`), the de
 - **Arena:** augments (names and rarity from `global_build_names`, only those the champion's rows hold are read; one with
   no stored name is "Augment {id}"), finished items, boots and skill order. Riot's win flag (placements 1 to 3) is counted
   in `ww` like any category's and never shown: every Arena option has no win rate and no range.
-- **Totals:** `n` counts games (matches) observed in the category on the patch, every champion; the source line's games
-  are their sum over the window, its platforms and tiers the union, its patches those with games (newest first). Platforms
+- **Rank groups** (1 Dec 2026): every row and total carries `group`, a rank group on Summoner's Rift and `all` in ARAM
+  and Arena (`validGroup`; `rowProblem` and `totalsProblem` refuse any other, and a rank group's totals with a tier of
+  another group). The views: `views.rift` is All ranks (the groups added, or the read's rows of `all` where it pooled
+  them), `riftRanks` each group's view (its own roles, shares, win rates and sample; "few" with 0 for a group with
+  nothing), `riftViewFor` the one a page shows (a group only where All ranks is shown).
+- **Totals:** `n` counts games (matches) observed in the category on the patch, every champion (per rank group on
+  Summoner's Rift); the source line's games are their sum over the window (and, for All ranks, the groups), its platforms and tiers the union, its patches those with games (newest first). Platforms
   and tiers are kept as lists of routing values and tier names (the frame's tiers only: `totalsProblem` refuses any
   other) and shown in the supported list's and the ladder's order.
 - **The loader** (`loadGlobalBuilds`): no permission gate (nothing in the counts concerns a member or any player; the page
@@ -485,9 +616,11 @@ migration `0073_global_builds` (`src/server/db/schema/global-builds.ts`), the de
   from `recentPatches` over the known patches; one read per champion in two steps (`readChampionGlobalBuilds` with the
   window: every row's counts on the window's patches, every category, with the totals, pooled; then, for the keys the
   views show only, `shownRowKeys`, their kinds pooled over the window inside the database, `pooledKindsStatement`, the
-  same sums, trim and order as `poolRows`, and the augment names the Arena rows hold), one row per key back (ARAM's one row among them), cached an
-  hour in Next's shared cache on the production database (tag `global-builds`, key with `GLOBAL_BUILDS_FORMAT`, 4 since ARAM was added
-  on 1 Dec 2026, 3 from the pooled read the same day, and the window's patches); never throws: a failure is logged as
+  same sums, trim and order as `poolRows`, and the augment names the Arena rows hold), one row per key back (ARAM's one row among them;
+  per rank group and for All ranks on Summoner's Rift, every group read at once), cached an
+  hour in Next's shared cache on the production database (tag `global-builds`, key with `GLOBAL_BUILDS_FORMAT`, 5 since the
+  rank groups, 4 since ARAM was added on 1 Dec 2026, 3 from the pooled read the same day, the window's patches and the rank
+  groups read); never throws: a failure is logged as
   `global-builds.failed` with the error only and the collected categories say "unavailable". ARAM: Mayhem is always
   "blocked", data or not.
 - **Switch stub** (`src/server/global-builds/switch.ts`): `GLOBAL_BUILDS_REGISTERED = false`; `collectorGate` names every
@@ -502,7 +635,10 @@ migration `0073_global_builds` (`src/server/db/schema/global-builds.ts`), the de
   on two patches only ("12 of 15 regions, all ranks · last 2 patches"), the Rift on three (163,630 games); ARAM (1 Dec
   2026) on three in every region (71,650 games): Jinx with 2,400 seats (her ARAM rune page leads with Fleet Footwork, her
   Rift one with Press the Attack, so the two samples are seen apart) and Garen with 400 (a small sample), from a
-  generator of their own so the Rift's and Arena's counts stayed as they were; every other champion (Nasus among them,
+  generator of their own so the Rift's and Arena's counts stayed as they were; Summoner's Rift's seats each in a rank
+  group drawn by a generator of their own (1 Dec 2026: about a third Iron–Silver, more than a third Gold–Platinum, a fifth
+  Emerald–Diamond, the rest Master+; Ahri mostly Emerald and above, so too few Gold–Platinum games; each patch's games split
+  into the groups' totals), so All ranks shows what it did; every other champion (Nasus among them,
   Thresh in ARAM) nothing ("not collected yet"). The team builds' demo and modules are removed (the page
   reads this source only).
 - **Shared helpers** live in neutral modules: `src/domain/statistics.ts` (Wilson, Newcombe), `src/domain/build-icons.ts`
@@ -543,9 +679,9 @@ What was built on the contract, and the choices made where the design was silent
 - **The run** (`src/server/global-builds/collector/run.ts`, entry `scripts/global-builds/run.ts` through
   `collector/main.ts`; Riot through `collector/riot.ts`, the app through `collector/app.ts`): the gate; the app's state
   (with `oldestPatch`, the window's oldest: a game of it or later counts; from an app on an older commit that sends none,
-  the previous patch); names; ladder sizes (31 strata a platform, posted once all 31 are read); one worker per regional
-  host; one POST per platform window (its rows of every category, and up to 12 totals: three categories over the patches
-  a window holds); the summary and each window's log line count Summoner's Rift's, Arena's and ARAM's games apart. A window's rows are merged by key and
+  the previous patch); names; ladder sizes (31 strata a platform, posted once all 31 are read; checked on every later
+  run, `ladderRecheck`); one worker per regional host; one POST per platform window (its rows of every category and rank
+  group, and up to 24 totals: Summoner's Rift's four groups, ARAM and Arena over the patches a window holds); the summary and each window's log line count Summoner's Rift's, Arena's and ARAM's games apart. A window's rows are merged by key and
   their kinds trimmed to 200 values each (`MAX_DELTA_VALUES`), fewer while the request is over 4 MB. Before any Riot
   request it reads nothing when the app's state cannot be read (logged with the app's answer, e.g. `answer 401`), when
   the tables are at the cap, or when the runner's Riot key is not the app's (the state's key digest). Exit code 0 when
@@ -589,6 +725,18 @@ What was built on the contract, and the choices made where the design was silent
   this design's retention instead). The reusable domain module `domain/high-elo/sample` stays; `counts`, the page's
   Master+ option and its in-memory demo are removed, and migration 0072's tables (read and written by nothing, empty)
   were dropped by migration 0074 on 1 Dec 2026.
+- **Tests (rank groups, 1 Dec 2026):** `sample.test.ts` (Master and above drawn four times as often: the weights stay
+  unbiased with the true share, about four times over with the plain one); `global-builds.test.ts` (Ranked Solo/Duo
+  alone; the groups, their tiers and the address's rank; the boost's shares; a game in two groups' rows; groups adding up
+  to All ranks, the pooled All ranks rows giving the same view; a group's own roles, shares and win rates; "few" with its
+  games or 0; `riftViewFor`; each group's sample); `global-builds-words.test.ts`; `observe.test.ts` (seats come as `all`,
+  the collector gives the group); `run.test.ts` (the queue asked for; a normal list's Summoner's Rift game counted
+  nowhere, no timeline; draws' weights by group and the boost; the ladder check and its requests); `client-global.test.ts`
+  (the queue passed through); `tests/db/global-builds-ingest.test.ts` (rows and totals by group, the SQL merge equal to
+  `mergeRows` with two groups, the pooled kinds per group and for All ranks equal to `poolRows`, groups refused where they
+  do not belong, 24 totals); `tests/db/global-builds.test.ts` (the demo's groups, their totals adding up, the groups' seats
+  adding up to All ranks, a group's own view, Ahri's too few); `e2e/champion-builds.spec.ts` (the rank control, the
+  address, Compare, the way back, ARAM and Arena without it, phones, one screen, axe).
 - **Tests:** `src/domain/high-elo/sample.test.ts` (draw weights and their simulations: strata, a short last page, games
   with several ladder players; the first day), `observe.test.ts` (static data and its retries, classification, every
   kind of every category, ARAM's seats in one role with map 12's items, boots from three items, a member's game left out whole, unknown items, no identifier out),
@@ -626,15 +774,17 @@ What was built on the contract, and the choices made where the design was silent
   never stored or printed there; and a keyed code of the app's Riot key, compared with the runner's own.
 - The privacy notice gets one row when collection is switched on (owner step 3; prepared in docs/PRIVACY.md, not shown in
   the app before), naming GitHub's runners as the place the sampled players' identifiers and the members' one-way codes
-  are used in memory, every rank's ladders as the frame, Summoner's Rift, ARAM and Arena games as what is counted, and
-  the last three patches as what is kept.
+  are used in memory, every rank's ladders as the frame, Summoner's Rift Ranked Solo/Duo, ARAM and Arena games as what is
+  counted (Summoner's Rift's per rank group: the ladder tier of the player through whom a game was found, used in memory
+  and kept only as that group), and the last three patches as what is kept.
 - Riot's deletion requests concern identifiers; none is kept, so there is nothing to delete.
 
 ## For the owner
 
 The builds' sentences in the proposed registration description (RIOT_COMPLIANCE.md, "Proposed description for the
 registration": the text of 1 Dec 2026, rewritten for the owner's requests that day, players of every rank, the last
-three patches counted together and games of the standard ARAM queue kept apart with win rates; if a 30 Nov text was
+three patches counted together, games of the standard ARAM queue kept apart with win rates, and Summoner's Rift's
+Ranked Solo/Duo games only, per rank group, Master and above drawn four times as often; if a 30 Nov text was
 already pasted, the owner pastes this one in its place), word for
 word (`src/server/riot/registration-description.test.ts` keeps the copies the same):
 
@@ -662,9 +812,10 @@ word (`src/server/riot/registration-description.test.ts` keeps the copies the sa
    (`src/app/(admin)/admin/system/page.tsx`, its "game data is read only for accounts a player linked on purpose"
    sentence and its Champions sentence) to describe the global sample (players on every server's ranked ladders,
    every tier), with a check of its words. The frame is every tier, Iron IV to Challenger, by the owner's request of
-   1 Dec 2026 ("The frame"); one choice stands unless the owner vetoes it: what the weights estimate, option (a), every
-   seat weighted by the match's ranked players ("The three counting options"; option (c) would need a new described use
-   of the registered LEAGUE-V4 `entries/by-puuid`, not a new endpoint). After it merges and deploys, set the Actions
+   1 Dec 2026 ("The frame"); Summoner's Rift is Ranked Solo/Duo alone, per rank group, by the owner's request of the same
+   day ("The counting method", "Rank groups"); one choice stands unless the owner vetoes it: what the weights estimate in
+   ARAM and Arena, option (a), every seat weighted by the match's ranked players ("The counting method"; option (c) would
+   need a new described use of the registered LEAGUE-V4 `entries/by-puuid`, not a new endpoint). After it merges and deploys, set the Actions
    variable `GLOBAL_BUILDS_COLLECTION=on` (GitHub → Settings → Secrets and variables → Actions → Variables). Then run
    the workflow once by hand with 60 minutes, or with the minutes left empty for the full 100 (Actions → Global builds →
    Run workflow; a shorter run would end while the big servers' ladders are still being measured, and nothing is posted
