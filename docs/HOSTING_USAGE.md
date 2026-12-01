@@ -775,3 +775,14 @@ Read-only `data-audit` and `db-usage` runs on 2 Nov 2026 (after the deploy of 8b
 ## 27 Nov 2026 (Release 19): the Production check's audits
 
 The Production check now calls two protected check jobs before it opens the pages (docs/LIVE_VALIDATION.md, "What it checks"): `leaderboard-audit` (one statement of under 1 KB, one Leaderboards data load, which its games cache answers while the stored history is unchanged and otherwise reads about 0.3 MB, then about 20 views at shifted times in memory: about 1 to 2 CPU-seconds) and the builds lane's `builds-audit` (retired 30 Nov 2026 with the team's build totals: the Production check no longer calls it). On a deploy day of up to 6 deploys and the daily run, that is at most about 15 to 25 CPU-seconds and 3 MB a day at worst, against about 480 CPU-seconds and 120 MB. A run's other new facts read pages it already loads, plus four GET requests on the desktop (a teammate's Riot Accounts, My Profile twice, and the jobs endpoint refused at once). Watch the first deploy day's reading in `db-usage` and the Vercel Usage readings (docs/OWNER_ACTIONS.md, item 6).
+
+## 1 Dec 2026: PostgreSQL 19's compression default (#364)
+
+PGlite 0.6, the in-memory database of the unit tests and the demo, is PostgreSQL 19, whose
+`default_toast_compression` is `lz4`. Production's PostgreSQL compresses large values with `pglz`. On
+games shaped like Riot's, a record's forward capture stored about 50% larger under `lz4` (1,812 bytes
+against 1,202), so `tests/db/forward-capture.test.ts` measures in a column declared `COMPRESSION pglz`:
+the size it asserts is production's, not the test engine's. Nothing changed on production. **If
+production ever moves to PostgreSQL 19,** set `default_toast_compression = pglz` (or measure first):
+otherwise the stored size of large jsonb values (records, timelines) grows by about half, against the
+database's size budget above.
