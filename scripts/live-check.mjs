@@ -81,20 +81,23 @@
     starts at one x: the visual review of 25 Nov 2026), and on Team Matches every member row shows its score and badge (or
     the dash), each place once in a game, MVP only on a won game and ACE only on a lost one. States,
     scores, places, colours compared in the page and positions only.
-  - multikills (25 Nov 2026, scripts/multikill-facts.mjs): at every width, the multikill table says what
-    its score is ranked by, explains it behind its ⓘ and shows how to read a score (below 100, 100,
-    above 100); nothing on Leaderboards folds (no Show all) and nothing scrolls inside the page; its
-    columns (place, player, games, the four kinds, Score) where drawn; ranked players only, in score
-    order, a place shared exactly on equal scores and none skipped, first in gold with no crown; each
-    row's Score a button that opens its breakdown; each row's counts each multikill once (its Riot
-    counters read by the rule the board states as data) and its cells and games its own counts; each
-    role icon named by the most-played position (or split, or unknown); no row taller than 72px. On
-    the desktop and the tablet the first Score is opened: its breakdown's final line, 100 × (earned +
-    40) ÷ (typical + 40), gives the score shown, its points per kind add up, it names the role, the
-    comparison and its levels, it opens whole with no scrollbar of its own, and on the team-wide
-    fallback none of its words speak of champions and roles; opened by Enter, Tab past its end closes
-    it and goes on after the Score, Shift+Tab closes it back on the Score. Counts, scores and fixed
-    words only.
+  - multikills (25 Nov 2026; the score of 1 Dec 2026, scripts/multikill-facts.mjs): at every width, the
+    multikill table says what its score is ranked by (the role average), explains it behind its ⓘ and
+    shows how to read a score (100 = role average; scores within about 10 can swap on luck); nothing on
+    Leaderboards folds (no Show all) and nothing scrolls inside the page; its columns (place, player,
+    games, the pentas, Made, Avg, Score; the four kinds, Multikills and Role avg from 40rem) where
+    drawn; ranked players only, in score order, a place shared exactly on equal scores and none
+    skipped, first in gold with no crown; each row's Score a button that opens its breakdown; each
+    row's counts each multikill once (its Riot counters read by the rule the board states as data), its
+    multikills made the kinds added up (Riot's doubles under nested counting), its role average its
+    games on each position × that role's rate, and its score 100 × (made + 20) ÷ (avg + 20) from those
+    two (the cushion the board states); its cells its own; each role icon named by the most-played
+    position (or split, or unknown); no row taller than 72px. On the desktop and the tablet the first
+    Score is opened: its third line is the row's and gives the score shown, its first line's kinds add
+    up to the made, its role average's lines are games × rate and add up to the total, it says luck
+    and the counting rule, opens whole with no scrollbar of its own and says nothing of the retired
+    score; opened by Enter, Tab past its end closes it and goes on after the Score, Shift+Tab closes
+    it back on the Score. Counts, scores, rates and fixed words only.
   - records (25 Nov 2026: one dashboard, a 2 × 2 grid): on /leaderboards, at 1440, the multikills beside
     Recent form (tops within 1px, one height), the season records under Recent form with the milestones
     beside them (one height), and every record cell, at its own height (not the taller neighbour's its
@@ -1106,19 +1109,21 @@ async function recordsFacts(page, kind) {
  * the board's fixed words only (no name leaves the page): what the score is ranked by and how to read
  * it, nothing folded or scrolling inside the page, the columns, the ranking of the active players
  * with a place (none skipped, first in gold), each row's counts and its role icon's name, compact
- * rows. On the desktop and the tablet (the beside form; a phone's sheet may scroll, as a sheet does)
- * the first Score is opened and its breakdown read: the final line gives the score shown, the points
- * add up, it opens whole, it claims no champion and role adjustment on the team-wide fallback; then
- * closed with Escape, and opened by Enter to check the keyboard's way out (Tab past its end goes on
- * after the Score, Shift+Tab back to it). A team with no ranked player is a warning, and so is a score
- * compared with the team's own games (too few other players' games).
+ * rows, and each row's arithmetic redone from what it shows (made, role average, score). On the
+ * desktop and the tablet (the beside form; a phone's sheet may scroll, as a sheet does) the first Score
+ * is opened and its breakdown read: its four lines (the made, the role average per position, the
+ * score's arithmetic, luck) agree with the row and with themselves, it opens whole; then closed with
+ * Escape, and opened by Enter to check the keyboard's way out (Tab past its end goes on after the
+ * Score, Shift+Tab back to it). A team with no ranked player is a warning.
  */
 async function multikillFacts(page, kind) {
   const read = await page.evaluate(readMultikillBoard, MULTIKILL_ROLE_LABEL);
   for (const v of multikillVerdicts({ kind, read })) check("leaderboards", v.name, v.status, v.detail);
   if (kind === "phone") return;
   const first = page.locator("[data-testid=multikill-row] [data-testid=multikill-score-open]").first();
-  const rowScore = read?.rows?.[0]?.score ?? null;
+  const top = read?.rows?.[0] ?? null;
+  const row = top ? { score: top.score, made: top.made, average: top.average } : null;
+  const rowScore = row?.score ?? null;
   let breakdown = { present: false };
   let forward = null;
   let back = null;
@@ -1151,7 +1156,7 @@ async function multikillFacts(page, kind) {
     if (await page.locator(panel).count()) await page.keyboard.press("Escape");
     await page.evaluate(() => window.scrollTo(0, 0));
   }
-  for (const v of breakdownVerdicts({ kind, read: breakdown, rowScore })) check("leaderboards", v.name, v.status, v.detail);
+  for (const v of breakdownVerdicts({ kind, read: breakdown, row })) check("leaderboards", v.name, v.status, v.detail);
   if (breakdown.present) for (const v of breakdownKeyboardVerdicts({ kind, forward, back })) check("leaderboards", v.name, v.status, v.detail);
 }
 

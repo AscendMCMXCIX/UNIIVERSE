@@ -200,21 +200,10 @@ describe("team leaderboards data", () => {
     const records = steps.find((s) => s.name === "leaderboards.records")!;
     expect(records.error).toBeUndefined();
     expect(records.note).toMatch(/^\d+ games this season · \d+ of 7 records held · \d+ ranked on the multikill board · \d+ milestones$/);
-    // The multikill score's comparison (the other players in the same stored records): counts only.
-    const comparison = steps.find((s) => s.name === "leaderboards.multikill-baseline")!;
-    expect(comparison.error).toBeUndefined();
-    // Its cold time in two parts, the counting rule's reading and the statement (30 Nov 2026), both computed, so both figures.
-    expect(comparison.note).toMatch(/^\d+ comparison games · \d+ roles · \d+ role and champion groups · counting (nested|separate|assumed nested) · cold: counting rule [\d.]+ ms, statement [\d.]+ ms$/);
-    // Its statement explained (27 Nov 2026): pages and the one table it reads, the players' counters, never the records.
-    const statement = steps.find((s) => s.name === "leaderboards.multikill-statement")!;
-    expect(statement.error).toBeUndefined();
-    // …read in sequence, never through an index (30 Nov 2026: the index read cost 650 ms cold on production).
-    expect(statement.note).toMatch(/^[\d.]+ ms in the database · \d+ pages from its cache · \d+ read · \d+ temporary · reads match_multikills · (Parallel )?Seq Scan on match_multikills$/);
-    // Postgres's own figures for the statement (pg_stat_statements where installed): numbers, or that they are unavailable.
-    const statistics = steps.find((s) => s.name === "leaderboards.multikill-statistics")!;
-    expect(statistics.error).toBeUndefined();
-    expect(statistics.note).toMatch(/^(\d+ runs · mean [\d.]+ ms · slowest [\d.]+ ms on the server · \d+ pages read from disk, \d+ from its cache|statement statistics unavailable)$/);
-    expect(`${form.note} ${records.note} ${comparison.note} ${statement.note} ${statistics.note}`).not.toMatch(/Ace|Bea/);
+    // The multikill score holds each member to fixed role averages (1 Dec 2026): the comparison's three steps (its load, its statement
+    // explained, its statistics) are retired with it.
+    expect(steps.filter((s) => /^leaderboards\.multikill-/.test(s.name))).toEqual([]);
+    expect(`${form.note} ${records.note}`).not.toMatch(/Ace|Bea/);
     // Match History's member counts for the busiest player: counts only, never a name.
     const members = steps.find((s) => s.name === "profile.historyMembers")!;
     expect(members.error).toBeUndefined();

@@ -77,7 +77,9 @@ This replaces live data, so do it only with the owner's explicit decision. Have 
 
 Never restore over the live database in place.
 
-### The multikill comparison's table (`match_multikills`, migration 0070)
+### The players' multikill counters (`match_multikills`, migration 0070)
+
+Read by the `multikill-audit` check only since 1 Dec 2026 (the multikill score's comparison read it until then).
 
 It is derived: the database copies it from `match_details` (trigger `match_multikills_rows`), and it is
 in every dump like any table (the backup role reads it). `pg_dump` restores the table's rows with the

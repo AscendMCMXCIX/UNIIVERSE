@@ -616,7 +616,8 @@ test("the season records: seven cells in one panel, each opening its game; the m
     else if (c.rem < 36) expect(c.rowRem, `${c.id}: a record in a ${c.rem.toFixed(1)}rem cell, three lines`).toBeLessThanOrEqual(c.ownLine ? (c.rem >= 20 ? 8 : 7) : 6);
   }
   // The multikill table: the active players with a place, ranked by the Score (as shown), places shared on equal scores, first in
-  // gold; each row's counts are Riot's own, each multikill once (the demo's comparison players make the score role-adjusted).
+  // gold; each row's counts each multikill once (Riot's own counters ride along), its multikills made against its role average, and
+  // its score from those two alone (1 Dec 2026, the owner's request: a score that makes sense at a glance).
   const multis = await page.getByTestId("multikill-row").evaluateAll((els) =>
     els.map((e) => ({
       status: e.getAttribute("data-status"),
@@ -625,7 +626,12 @@ test("the season records: seven cells in one panel, each opening its game; the m
       counts: ["data-double", "data-triple", "data-quadra", "data-penta"].map((k) => Number(e.getAttribute(k))),
       riot: (e.getAttribute("data-riot") ?? "").split(",").map(Number),
       counted: Number(e.getAttribute("data-counted")),
+      made: Number(e.getAttribute("data-made")),
+      average: Number(e.getAttribute("data-average")),
+      parts: (e.getAttribute("data-average-parts") ?? "").split(",").map((p) => /^([A-Z]+):(\d+)×([\d.]+)$/.exec(p)!.slice(1)),
       cells: [...e.querySelectorAll<HTMLElement>("[data-testid=multikill-kind]")].map((k) => [k.dataset.kind, k.firstChild?.textContent]),
+      madeCell: e.querySelector("[data-testid=multikill-made]")?.firstChild?.textContent ?? null,
+      averageCell: e.querySelector("[data-testid=multikill-average]")?.lastChild?.textContent ?? null,
       games: e.querySelector("[data-testid=multikill-games] [aria-hidden]")?.textContent ?? null,
       shown: e.querySelector("[data-testid=multikill-score]")?.textContent ?? null,
       leader: e.querySelector("[data-testid=multikill-place][data-leader]") !== null,
@@ -639,6 +645,7 @@ test("the season records: seven cells in one panel, each opening its game; the m
     expect([multis[i - 1]!.place, i + 1], "no place skipped").toContain(multis[i]!.place);
   }
   expect(multis[0]!.place).toBe(1);
+  const RATE: Record<string, number> = { TOP: 0.448, JUNGLE: 0.673, MID: 0.646, ADC: 0.96, SUPPORT: 0.145, ALL: 0.574 };
   for (const m of multis) {
     // Ranked only: 20 or more games with counts; the demo's provisional member (12) and the one with 5 are not listed.
     expect(m.status).toBe("ranked");
@@ -649,31 +656,44 @@ test("the season records: seven cells in one panel, each opening its game; the m
     // Shown: each multikill once, at its largest (doubles − triples …), never Riot's nested counters as they are.
     const [d, t, q, p] = m.riot as [number, number, number, number];
     expect(m.counts, "each multikill once, from Riot's nested counters").toEqual([Math.max(0, d - t), Math.max(0, t - q), Math.max(0, q - p), p]);
+    // Made: the kinds added up, which under nested counting is Riot's doubles counter (the data-riot doubles).
+    expect(m.made, "the multikills made: the kinds added up").toBe(m.counts.reduce((a, c) => a + c, 0));
+    expect(m.made, "Riot's doubles under nested counting").toBe(d);
+    // Avg: each position's games × its role's multikills per game, over exactly the row's games with counts, one decimal.
+    expect(m.parts.reduce((a, [, g]) => a + Number(g), 0), "the role average over the row's games").toBe(m.counted);
+    for (const [role, , rate] of m.parts) expect(Number(rate), `${role}'s rate`).toBe(RATE[role!]);
+    expect(m.average, "games × rate").toBe(Math.round(m.parts.reduce((a, [role, g]) => a + Number(g) * Math.round(RATE[role!]! * 1000), 0) / 100) / 10);
+    // The score from the row alone: 100 × (made + 20) ÷ (avg + 20).
+    expect(m.score, "100 × (made + 20) ÷ (avg + 20)").toBe(Math.round((100 * (m.made + 20)) / (m.average + 20)));
     expect(m.cells, "the four kinds' cells, the row's own counts").toEqual(["double", "triple", "quadra", "penta"].map((k, i) => [k, String(m.counts[i])]));
     expect(m.games).toBe(String(m.counted));
+    expect(m.madeCell).toBe(String(m.made));
+    expect(m.averageCell).toBe(m.average.toFixed(1));
   }
-  await expect(page.getByTestId("multikill-basis")).toHaveText("Ranked by multikill performance relative to the champions and roles played.");
-  await expect(page.getByTestId("multikill-explain")).toHaveAccessibleDescription("Multikills earn 2–5 points. The score compares a player's points with typical results for their champions and roles, accounting for games played.");
-  await expect(page.getByTestId("multikill-score-legend")).toContainText("Below 100 below typical");
-  await expect(page.getByTestId("multikill-score-legend")).toContainText("100 typical");
-  await expect(page.getByTestId("multikill-score-legend")).toContainText("Above 100 above typical");
+  await expect(page.getByTestId("multikill-basis")).toHaveText("Ranked by multikills against the average for the roles played.");
+  await expect(page.getByTestId("multikill-explain")).toHaveAccessibleDescription(/^Score = 100 × \(multikills \+ 20\) ÷ \(role average \+ 20\), so 100 means as many multikills as an average player on the same roles over as many games, and the \+20 on both sides keeps a short lucky run from topping the board\.\s*Each multikill counts once, at its largest\. Average per game: Top 0\.448, Jungle 0\.673, Mid 0\.646, Bottom 0\.960, Support 0\.145 \(other players in our games, 21,799 games in all, 27 Nov 2026\)\. Champions and queues aren't adjusted for\.$/);
+  await expect(page.getByTestId("multikill-score-legend")).toContainText("100 = role average");
+  await expect(page.getByTestId("multikill-score-legend")).toContainText("Scores within about 10 can swap on luck");
   await expect(page.getByTestId("multikill-score-legend")).toHaveAttribute("data-counting-rule", "nested");
-  // No group of unplaced members, no most-of-each tiles: the kinds' columns show them.
+  await expect(page.getByTestId("multikill-score-legend")).toHaveAttribute("data-cushion", "20");
+  // No group of unplaced members, no most-of-each tiles.
   await expect(page.getByTestId("multikill-unplaced")).toHaveCount(0);
   await expect(page.getByTestId("multikill-most")).toHaveCount(0);
   // The columns from a 26rem board (sentence case, never label-caps); a phone's rows say the same in words.
   const tableRem = await page.getByTestId("records-multikills").evaluate((b) => b.clientWidth / parseFloat(getComputedStyle(document.documentElement).fontSize));
-  // On the table (from 26rem) the legend's three parts read as one line from its start, each whole, 12px apart (never spread
-  // across the board); a phone's board sets them as three columns (the phone test).
+  // On the table (from 26rem) the legend's two parts each whole on one line, side by side where they fit, from the line's start.
   if (tableRem >= 26) {
     const parts = await page.getByTestId("multikill-legend-part").evaluateAll((els) => els.map((e) => ({ top: e.getBoundingClientRect().top, left: e.getBoundingClientRect().left, right: e.getBoundingClientRect().right, height: e.getBoundingClientRect().height, line: parseFloat(getComputedStyle(e).lineHeight) })));
     for (const p of parts) expect(p.height, "each part whole on one line").toBeLessThanOrEqual(p.line + 1);
-    if (Math.max(...parts.map((p) => p.top)) - Math.min(...parts.map((p) => p.top)) <= 1) for (let i = 1; i < parts.length; i++) expect(parts[i]!.left - parts[i - 1]!.right, "packed from the start, 12px apart").toBeLessThanOrEqual(13);
+    if (Math.max(...parts.map((p) => p.top)) - Math.min(...parts.map((p) => p.top)) <= 1) for (let i = 1; i < parts.length; i++) expect(parts[i]!.left - parts[i - 1]!.right, "packed from the start").toBeLessThanOrEqual(8);
   }
   if (tableRem >= 26) {
     await expect(page.getByTestId("multikill-heads")).toBeVisible();
-    const heads = (await page.getByTestId("multikill-heads").innerText()).split(/\s+/).filter(Boolean);
-    expect(heads).toEqual(tableRem >= 40 ? ["#", "Player", "Games", "Doubles", "Triples", "Quadras", "Pentas", "Score"] : ["#", "Player", "Games", "2×", "3×", "4×", "5×", "Score"]);
+    const heads = await page.getByTestId("multikill-heads").evaluate((h) => [...h.children].filter((c) => c.getBoundingClientRect().width > 0).map((c) => (c as HTMLElement).innerText.replace(/\s+/g, " ").trim()));
+    expect(heads).toEqual(tableRem >= 40 ? ["#", "Player", "Games", "2×", "3×", "4×", "5×", "Multikills", "Role avg", "Score"] : ["#", "Player", "Games", "5×", "Made", "Avg", "Score"]);
+    // The doubles, triples and quadras: drawn (muted) from 40rem only.
+    for (const kind of ["double", "triple", "quadra"]) await expect(page.locator(`[data-testid=multikill-row] [data-testid=multikill-kind][data-kind=${kind}]`).first()).toBeVisible({ visible: tableRem >= 40 });
+    await expect(page.locator("[data-testid=multikill-row] [data-testid=multikill-kind][data-kind=penta]").first()).toBeVisible();
   } else await expect(page.getByTestId("multikill-heads")).toBeHidden();
   await expect(page.getByTestId("records-multikills").locator(".label-caps")).toHaveCount(0);
   // The role icon beside each name: the most played position over the score's games, named so, its ⓘ every position's share.
@@ -957,7 +977,7 @@ test("on a phone: one column, the index of the sections below Recent form jumpin
   const [player, champion] = await Promise.all(["milestone-player", "milestone-champion"].map((id) => milestone.getByTestId(id).boundingBox()));
   expect(champion!.y, "the champion under the player").toBeGreaterThanOrEqual(player!.y + player!.height - 1);
   // The multikills on a phone: no column headings; each row the place, the name with its role and the Score at the row's end on
-  // the first line, the games and the kinds made in words across the line under it.
+  // the first line, one line of words under it: "280 games · 49 multikills · role avg 40.6 · 1 penta" (the penta only with one).
   const multikills = page.getByTestId("records-multikills");
   await expect(multikills.getByTestId("multikill-heads")).toBeHidden();
   await expect(multikills.locator(".label-caps")).toHaveCount(0);
@@ -967,9 +987,14 @@ test("on a phone: one column, the index of the sections below Recent form jumpin
     expect(words.y, "the words under the name and the score").toBeGreaterThanOrEqual(Math.max(name.y + name.height, score.y + score.height) - 2);
     expect(score.x, "the score at the row's end").toBeGreaterThan(name.x + name.width - 1);
     expect(score.height, "a 44px Score on a touch screen").toBeGreaterThanOrEqual(44);
-    await expect(row.getByTestId("multikill-words")).toHaveText(/^\d+ games?(\s?·\s?\d+ (doubles?|triples?|quadras?|pentas?))*$/);
-    // The line wraps between its items only, each whole, and no line starts with "·": each "·" ends the item before it ("· 2
-    // pentas" started a line until the owner's review of 25 Nov 2026).
+    const [made, average, penta] = await Promise.all(["data-made", "data-average", "data-penta"].map((a) => row.getAttribute(a)));
+    const games = await row.getAttribute("data-counted");
+    await expect(row.getByTestId("multikill-words")).toHaveText(new RegExp(`^${games} games\\s?·\\s?${made} multikills?\\s?·\\s?role avg ${average!.replace(".", "\\.")}${Number(penta) ? `\\s?·\\s?${penta} pentas?` : ""}$`));
+    // One line at a phone's width (the owner's line: games, multikills, role average, any penta).
+    const lines = await row.getByTestId("multikill-words").evaluate((e) => new Set([...e.querySelectorAll("[data-word]")].map((w) => Math.round(w.getBoundingClientRect().top))).size);
+    expect(lines, "the words on one line").toBe(1);
+    // The line wraps between its items only (at a large text size), each whole, and no line starts with "·": each "·" ends the item
+    // before it ("· 2 pentas" started a line until the owner's review of 25 Nov 2026).
     const items = await row.locator("[data-testid=multikill-words] [data-word]").evaluateAll((els) => els.map((e) => ({ text: (e.textContent ?? "").replace(/\s+/g, " ").trim(), lines: new Set([...e.getClientRects()].map((r) => Math.round(r.top))).size })));
     for (const [i, w] of items.entries()) {
       expect(w.lines, `"${w.text}" whole on one line`).toBe(1);
@@ -978,13 +1003,11 @@ test("on a phone: one column, the index of the sections below Recent form jumpin
     }
     // The table's cells are not drawn on a phone.
     await expect(row.getByTestId("multikill-kind").first()).toBeHidden();
+    await expect(row.getByTestId("multikill-made")).toBeHidden();
   }
-  // The score legend's three parts, each whole, side by side in three columns on a phone (each score over its meaning), never two
-  // on a line and the third alone under them (the owner's review of 25 Nov 2026); the games counted after them.
+  // The score legend's two parts, each whole, its "·" ending the first part (never starting a line); the games counted after them.
   const parts = await page.getByTestId("multikill-legend-part").evaluateAll((els) => els.map((e) => ({ text: (e.textContent ?? "").replace(/\s+/g, " ").trim(), top: e.getBoundingClientRect().top, left: e.getBoundingClientRect().left, right: e.getBoundingClientRect().right })));
-  expect(parts.map((p) => p.text)).toEqual(["Below 100 below typical", "100 typical", "Above 100 above typical"]);
-  expect(Math.max(...parts.map((p) => p.top)) - Math.min(...parts.map((p) => p.top)), "the three parts on one row").toBeLessThanOrEqual(1);
-  expect(parts[0]!.right <= parts[1]!.left && parts[1]!.right <= parts[2]!.left, "side by side, apart").toBe(true);
+  expect(parts.map((p) => p.text)).toEqual(["100 = role average ·", "Scores within about 10 can swap on luck"]);
   await noOverflow(page);
 });
 
@@ -1007,8 +1030,10 @@ test("tablet: one column, the season records two to a row, the streak a cell lik
   expect(f.multikills.top).toBeGreaterThanOrEqual(f.form.bottom);
   expect(f.records.top).toBeGreaterThanOrEqual(f.multikills.bottom);
   expect(f.milestones.top).toBeGreaterThanOrEqual(f.records.bottom);
-  // The multikill table with its kinds' words as headings (a 40rem board and more).
-  await expect(page.getByTestId("multikill-heads")).toContainText("Doubles");
+  // The multikill table at its widest (a 40rem board and more): the four kinds, then "Multikills" and "Role avg".
+  await expect(page.getByTestId("multikill-heads")).toContainText("Multikills");
+  await expect(page.getByTestId("multikill-heads")).toContainText("Role avg");
+  await expect(page.locator("[data-testid=multikill-row] [data-testid=multikill-kind][data-kind=double]").first()).toBeVisible();
   await noOverflow(page);
 });
 
@@ -1060,11 +1085,10 @@ test("tablet and desktop: one Peek giving way to the other (a player, then a rec
   await expect(page).toHaveURL(/\/resources$/);
 });
 
-test("a multikill row opens the player Peek led by the player's Score in short: the score, its place, the points and the final line (tap or click, the same on every device)", async ({ page }) => {
+test("a multikill row opens the player Peek led by the player's Score in short: the breakdown's first three lines, the made, the role average and the score (tap or click, the same on every device)", async ({ page }) => {
   await openRecords(page);
   const row = page.locator("[data-testid=multikill-row][data-status=ranked]").first();
-  const score = await row.getAttribute("data-score");
-  const counts = await row.evaluate((e) => ["data-double", "data-triple", "data-quadra", "data-penta"].map((k) => e.getAttribute(k)));
+  const [score, made, average] = await Promise.all(["data-score", "data-made", "data-average"].map((a) => row.getAttribute(a)));
   await row.evaluate((e) => e.scrollIntoView({ block: "center" }));
   await page.waitForTimeout(300);
   const opener = row.getByTestId("board-peek-open");
@@ -1074,14 +1098,16 @@ test("a multikill row opens the player Peek led by the player's Score in short: 
   await expect(page).toHaveURL(/\/leaderboards\?player=/);
   const detail = page.getByTestId("peek-multikills");
   await expect(detail).toBeVisible();
-  await expect(detail.getByTestId("breakdown-score")).toHaveText(new RegExp(`^${score}`));
-  await expect(detail.getByTestId("breakdown-place")).toHaveText(/^(Tied for )?\d+(st|nd|rd|th) of \d+$/);
-  // Each kind made (each multikill once, the row's own counts) and its points; the final line gives the score.
-  expect(await detail.locator("[data-testid=breakdown-points] tbody tr td:first-of-type").allTextContents()).toEqual(counts.map((c, i) => `${c} × ${i + 2}`));
+  // The first line: the row's multikills made in its games; the second: its role average; the third: the score from those two.
+  await expect(detail.getByTestId("breakdown-made")).toHaveAttribute("data-made", made!);
+  await expect(detail.getByTestId("breakdown-made")).toContainText(new RegExp(`^${made} multikills? in [\\d,]+ games?`));
+  await expect(detail.getByTestId("breakdown-average")).toHaveAttribute("data-average", average!);
+  await expect(detail.getByTestId("breakdown-average")).toContainText(/^Role average: /);
   const calc = detail.getByTestId("breakdown-calculation");
-  const [earned, expected, cushion, shown] = await Promise.all(["data-earned", "data-expected", "data-cushion", "data-score"].map((a) => calc.getAttribute(a)));
-  expect(Math.round((100 * (Number(earned) + Number(cushion))) / (Number(expected!.replace(/,/g, "")) + Number(cushion)))).toBe(Number(score));
-  expect(shown).toBe(score);
+  await expect(calc).toContainText(`100 × (${made} + 20) ÷ (${average} + 20) = ${score}`);
+  await expect(detail.getByTestId("breakdown-score")).toHaveText(score!);
+  // Not the fourth line: luck and the counting rule stay in the Score's own breakdown.
+  await expect(detail.getByTestId("breakdown-luck")).toHaveCount(0);
   const box = (await detail.boundingBox())!;
   expect(box.x).toBeGreaterThanOrEqual(0);
   expect(box.x + box.width).toBeLessThanOrEqual(page.viewportSize()!.width + 1);
@@ -1090,38 +1116,49 @@ test("a multikill row opens the player Peek led by the player's Score in short: 
   await expect(page).toHaveURL(/\/leaderboards$/);
 });
 
-test("the Score opens its breakdown, by mouse, keyboard and touch: the place, the role, the points, the +40, the final line giving the score shown, the comparison; it closes on Escape and a press outside", async ({ page }, info) => {
+test("the Score opens its breakdown, by mouse, keyboard and touch: its four lines, the made, the role average per position, the arithmetic giving the score shown, and luck; it closes on Escape and a press outside", async ({ page }, info) => {
   await openRecords(page);
   const rows = page.locator("[data-testid=multikill-row]");
   const row = rows.nth(1);
   const button = row.getByTestId("multikill-score-open");
   const score = (await row.getAttribute("data-score"))!;
+  const [made, average, counted, parts] = await Promise.all(["data-made", "data-average", "data-counted", "data-average-parts"].map((a) => row.getAttribute(a)));
   await expect(button).toHaveAccessibleName(`Score ${score}: how it was worked out`);
   await expect(button).toHaveAttribute("aria-haspopup", "dialog");
   await expect(button).toHaveAttribute("aria-expanded", "false");
   await row.evaluate((e) => e.scrollIntoView({ block: "center" }));
   const breakdown = page.getByTestId("multikill-breakdown");
-  /** The open breakdown's facts: its final line reproduces the score shown, every part present, nothing scrolling inside it. */
+  /** The open breakdown's facts: its four lines agree with the row and with themselves, nothing scrolling inside it. */
   const check = async () => {
     await expect(breakdown).toBeVisible();
-    await expect(breakdown.getByTestId("breakdown-score")).toHaveText(new RegExp(`^${score}`));
+    // 1. The multikills made in the games with counts, each kind adding up to them.
+    await expect(breakdown.getByTestId("breakdown-made")).toContainText(new RegExp(`^${made} multikills? in ${Number(counted).toLocaleString("en")} games?`));
+    const kinds = await breakdown.getByTestId("breakdown-kind").allTextContents();
+    expect(kinds.reduce((a, k) => a + Number(/^(\d+)/.exec(k.trim())![1]), 0), "the kinds add up to the made").toBe(Number(made));
+    // 2. The role average: a line per position, games × rate, adding up to the total the score uses.
+    await expect(breakdown.getByTestId("breakdown-average")).toHaveAttribute("data-average", average!);
+    const lines = await breakdown.getByTestId("breakdown-average-line").allTextContents();
+    expect(lines).toHaveLength(parts!.split(",").length);
+    let thousandths = 0;
+    for (const line of lines) {
+      const [, games, rate, figure] = /([\d,]+) .*?× ([\d.]+) = ([\d.]+)\s*$/.exec(line.replace(/\s+/g, " ").trim())!;
+      const digits = figure!.split(".")[1]!.length;
+      expect(Math.abs(Number(games!.replace(/,/g, "")) * Number(rate) - Number(figure)), `${line}: games × rate`).toBeLessThanOrEqual(0.5 * 10 ** -digits + 1e-9);
+      thousandths += Math.round(Number(figure) * 1000);
+    }
+    expect(Math.round(thousandths / 100) / 10, "the lines add up to the total").toBe(Number(average));
+    // 3. The arithmetic: the row's own terms, the score shown.
     const calc = breakdown.getByTestId("breakdown-calculation");
-    const [earned, expected, cushion, shown] = await Promise.all(["data-earned", "data-expected", "data-cushion", "data-score"].map((a) => calc.getAttribute(a)));
-    expect(cushion).toBe("40");
-    expect(shown).toBe(score);
-    expect(Math.round((100 * (Number(earned) + 40)) / (Number(expected!.replace(/,/g, "")) + 40)), "the final line gives the score").toBe(Number(score));
-    await expect(calc).toContainText(`100 × (${earned} + 40) ÷ (${expected} + 40) = ${score}`);
-    // Points per kind ("29 × 2" … ), their total the earned points; typical points with a decimal; the plain +40 sentence.
-    const points = await breakdown.locator("[data-testid=breakdown-points] tbody tr").evaluateAll((trs) => trs.map((tr) => [...tr.querySelectorAll("td")].map((td) => td.textContent ?? "")));
-    expect(points.map((p) => p[0]!.split(" × ")[1])).toEqual(["2", "3", "4", "5"]);
-    expect(points.reduce((sum, p) => sum + Number(p[1]), 0)).toBe(Number(earned));
-    await expect(breakdown.getByTestId("breakdown-expected")).toHaveText(/^[\d,]+\.\d+$/);
-    await expect(breakdown).toContainText("Players with fewer games are kept closer to 100 so a few unusually good or bad games have less influence.");
-    await expect(breakdown.getByTestId("breakdown-role-label")).toHaveText(/^(Most played: |Split: |Role unknown)/);
-    await expect(breakdown.getByTestId("breakdown-comparison")).toContainText(/Typical results come from [\d,]+ games of other players in the team's stored season matches, excluding team members — not every League player\./);
-    await expect(breakdown.getByTestId("breakdown-levels")).toContainText(/(By champion and role|By role \(champion under 50 games\)|All positions together|The team's own games): \d+ games?/);
-    await expect(breakdown.getByTestId("breakdown-example")).toContainText("100 × (80 + 40) ÷ (60 + 40) = 120");
-    await expect(breakdown).toContainText("Luck still matters");
+    const [cMade, cAverage, cushion, shown] = await Promise.all(["data-made", "data-average", "data-cushion", "data-score"].map((a) => calc.getAttribute(a)));
+    expect([cMade, cAverage, cushion, shown]).toEqual([made, average, "20", score]);
+    expect(Math.round((100 * (Number(made) + 20)) / (Number(average) + 20)), "the third line gives the score").toBe(Number(score));
+    await expect(calc).toContainText(`100 × (${made} + 20) ÷ (${average} + 20) = ${score}`);
+    await expect(breakdown.getByTestId("breakdown-score")).toHaveText(score);
+    // 4. Luck at these games, and how Riot's counters are read.
+    await expect(breakdown.getByTestId("breakdown-luck")).toContainText(/^Luck: about ±\d+ at this many games/);
+    await expect(breakdown.getByTestId("breakdown-rule")).toContainText("Each multikill counts once, at its largest");
+    // Nothing of the retired score.
+    await expect(breakdown).not.toContainText(/typical|points|champions and roles/i);
     // No scrollbar inside it at this size: it opens whole (beside the Score, up to the window's height, or as a phone's sheet).
     const inner = await breakdown.evaluate((el) => [el, ...el.querySelectorAll<HTMLElement>("*")].filter((e) => /(auto|scroll)/.test(getComputedStyle(e).overflowY) && e.scrollHeight > e.clientHeight + 1).length);
     if (info.project.name === "desktop") expect(inner, "no scrollbar inside the breakdown").toBe(0);
@@ -1325,7 +1362,8 @@ test("the Production check's multikill readers pass on the demo's page: the tabl
   await first.click();
   await expect(page.getByTestId("breakdown-calculation")).toBeVisible();
   const breakdown = await page.evaluate(readMultikillBreakdown);
-  expect(breakdownVerdicts({ kind, read: breakdown, rowScore: read.rows![0]!.score }).filter((v) => v.status !== "PASS")).toEqual([]);
+  const top = read.rows![0]!;
+  expect(breakdownVerdicts({ kind, read: breakdown, row: { score: top.score, made: top.made, average: top.average } }).filter((v) => v.status !== "PASS")).toEqual([]);
   await page.keyboard.press("Escape");
   const panel = page.getByTestId("multikill-breakdown");
   await expect(panel).toBeHidden();

@@ -1,76 +1,86 @@
 import { describe, expect, it } from "vitest";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { MultikillBreakdown, MultikillsView } from "@/server/leaderboards/recent-view";
-import { MultikillBreakdownBody } from "./multikill-breakdown";
+import type { MultikillBreakdown } from "@/server/leaderboards/recent-view";
+import { MultikillBreakdownBody, MultikillPeekBreakdown } from "./multikill-breakdown";
 
 /*
-  The Score breakdown's words as markup, for the comparison the demo never shows: the team-wide
-  fallback (fewer than 1,000 other players' games stored, a new team or a season's start). There the
-  score is not champion- or role-adjusted, and the breakdown says so; no line of it may then claim
-  the score is relative to the champions and roles played (the requirements' §5; the review of
-  25 Nov 2026 found the placements example still did). The comparison against other players keeps
-  its champion-and-role words.
+  The Score breakdown's words as markup (1 Dec 2026, the owner's request: a score that makes sense at
+  a glance): four lines, each checkable with a calculator: the multikills made, the role average with
+  a line per position, the score's arithmetic, and luck with the games left out and the counting
+  rule. The Peek shows the first three. Nothing of the retired score is said (points, typical results,
+  champions and roles, a comparison's size).
 */
 
-const CHAMPIONS = { Ahri: { id: "Ahri", name: "Ahri", portraitUrl: "" } };
 const breakdown = (o: Partial<MultikillBreakdown> = {}): MultikillBreakdown => ({
-  score: "112",
-  place: "1st of 2",
-  games: "30 games with multikill counts",
+  made: { text: "49 multikills in 280 games", kinds: ["44 doubles", "4 triples", "1 quadra"] },
+  average: { lines: [{ role: "SUPPORT", games: "280 Support games", rate: "0.145", average: "40.6" }], total: "40.6" },
+  calculation: { made: "49", average: "40.6", cushion: "20", score: "114" },
+  luck: "±11",
   coverage: null,
-  role: { kind: "role", roles: ["MID"], label: "Most played: Mid, 100% of 30 games", rows: [{ role: "MID", label: "Mid", share: "100%", games: "30 games", text: "Mid — 100% (30 games)" }] },
-  champions: [{ championId: "Ahri", role: "MID", games: "30 games" }],
-  kinds: [
-    { key: "double", label: "Double kills", made: "20", weight: "2", points: "40" },
-    { key: "triple", label: "Triple kills", made: "2", weight: "3", points: "6" },
-    { key: "quadra", label: "Quadra kills", made: "0", weight: "4", points: "0" },
-    { key: "penta", label: "Pentakills", made: "0", weight: "5", points: "0" },
-  ],
-  calculation: { earned: "46", expected: "36.8", cushion: "40", score: "112" },
-  comparison: [{ basis: "champion-role", label: "By champion and role", games: "30 games" }],
-  notAdjusted: false,
-  chance: "±12",
   ...o,
 });
-const SAME_GAMES: Pick<MultikillsView, "source" | "sourceText" | "ruleText"> = {
-  source: "same-games",
-  sourceText: "Typical results come from 2,400 games of other players in the team's stored season matches, excluding team members — not every League player.",
-  ruleText: "Each multikill counts once, at its largest: a pentakill is not also counted as a double, triple and quadra.",
-};
-const TEAM: Pick<MultikillsView, "source" | "sourceText" | "ruleText"> = {
-  source: "team",
-  sourceText: "Typical results come from the team's own 412 games with multikill counts, every position together: too few other players' games are stored for a champion and role comparison.",
-  ruleText: SAME_GAMES.ruleText,
-};
-/** The breakdown's visible words: tags gone, entities decoded. */
-const words = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/&#x27;/g, "'").replace(/&amp;/g, "&").replace(/\s+/g, " ");
-const render = (board: typeof TEAM, o: Partial<MultikillBreakdown> = {}) => renderToStaticMarkup(createElement(MultikillBreakdownBody, { breakdown: breakdown(o), board, champions: CHAMPIONS }));
+const RULE = "Each multikill counts once, at its largest: a pentakill is not also counted as a double, triple and quadra.";
+/** The breakdown's visible words: tags gone, screen-reader words gone, entities decoded. */
+const words = (html: string) =>
+  html
+    .replace(/<span class="sr-only">[^<]*<\/span>/g, "")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&#x27;/g, "'")
+    .replace(/&amp;/g, "&")
+    .replace(/\s+/g, " ")
+    .replace(/ ([:,.])/g, "$1")
+    .trim();
+const render = (o: Partial<MultikillBreakdown> = {}) => renderToStaticMarkup(createElement(MultikillBreakdownBody, { breakdown: breakdown(o), board: { ruleText: RULE } }));
 
 describe("the Score breakdown", () => {
-  it("compared with other players, says what counts is how far each is above typical for their champions and roles", () => {
-    const html = render(SAME_GAMES);
-    expect(html).toContain('data-source="same-games"');
-    expect(words(html)).toContain("what counts is how far each is above typical for their champions and roles.");
-    expect(words(html)).toContain("Typical for these champions and roles");
-    expect(html).not.toContain('data-testid="breakdown-not-adjusted"');
+  it("is four lines: the multikills made, the role average, the score's arithmetic, and luck", () => {
+    const html = render();
+    expect(words(html)).toBe(`49 multikills in 280 games: 44 doubles · 4 triples · 1 quadra Role average: 280 Support games × 0.145 = 40.6 100 × (49 + 20) ÷ (40.6 + 20) = 114 Luck: about ±11 at this many games ${RULE}`);
+    expect([...new Set([...html.matchAll(/data-testid="(breakdown-[a-z-]+)"/g)].map((m) => m[1]))]).toEqual(["breakdown-made", "breakdown-kind", "breakdown-average", "breakdown-average-line", "breakdown-calculation", "breakdown-score", "breakdown-luck", "breakdown-rule"]);
   });
 
-  it("on the team-wide fallback, says plainly the score is not champion- or role-adjusted, and never claims it is", () => {
-    const html = render(TEAM, { notAdjusted: true, comparison: [{ basis: "team", label: "The team's own games", games: "30 games" }] });
-    const text = words(html);
-    expect(html).toContain('data-source="team"');
-    expect(text).toContain("This score is not champion- or role-adjusted.");
-    expect(text).toContain("Typical at the team's rate");
-    // The placements example, like every other line, compares with the team's typical results, not by champion and role.
-    expect(text).toContain("what counts is how far each is above the team's typical results.");
-    expect(text).not.toMatch(/champions and roles/i);
-    expect(text).not.toMatch(/for their champions/i);
+  it("works nothing out: the arithmetic is the breakdown's own figures, as data for the Production check too", () => {
+    const html = render();
+    expect(html).toContain('data-testid="breakdown-calculation" data-made="49" data-average="40.6" data-cushion="20" data-score="114"');
+    expect(html).toContain('data-testid="breakdown-made" data-made="49"');
+    expect(html).toContain('data-testid="breakdown-average" data-average="40.6"');
+    // Read out as a sentence.
+    expect(html).toContain('<span class="sr-only">100 times 49 plus 20, divided by 40.6 plus 20, makes a score of 114</span>');
   });
 
-  it("works nothing out: the final line is the breakdown's own figures", () => {
-    const html = render(TEAM, { notAdjusted: true });
-    expect(html).toContain('data-earned="46" data-expected="36.8" data-cushion="40" data-score="112"');
-    expect(words(html)).toContain("100 × (46 + 40) ÷ (36.8 + 40) = 112");
+  it("gives a flex player's role average a line per position under its total, and a game with no position its own line", () => {
+    const text = words(
+      render({
+        average: {
+          lines: [
+            { role: "MID", games: "60 Mid games", rate: "0.646", average: "38.8" },
+            { role: "TOP", games: "40 Top games", rate: "0.448", average: "17.9" },
+            { role: null, games: "5 games with no position", rate: "0.574", average: "2.9" },
+          ],
+          total: "59.6",
+        },
+      }),
+    );
+    expect(text).toContain("Role average: 59.6 60 Mid games × 0.646 = 38.8 40 Top games × 0.448 = 17.9 5 games with no position × 0.574 = 2.9");
+  });
+
+  it("names no kind it has none of; with no multikill at all, says so in the made line alone", () => {
+    expect(words(render({ made: { text: "0 multikills in 22 games", kinds: [] } }))).toMatch(/^0 multikills in 22 games Role average/);
+  });
+
+  it("says when some season games carry no counts, beside luck", () => {
+    const html = render({ coverage: "4 of 50 season games have no multikill counts and are left out, never counted as zero." });
+    expect(words(html)).toContain("Luck: about ±11 at this many games 4 of 50 season games have no multikill counts and are left out, never counted as zero.");
+  });
+
+  it("says nothing of the retired score: no points, typical results, champions and roles or comparison size", () => {
+    expect(words(render())).not.toMatch(/points|typical|champion|compared with|other players/i);
+  });
+
+  it("in the player Peek, shows the first three lines, the same words", () => {
+    const html = renderToStaticMarkup(createElement(MultikillPeekBreakdown, { breakdown: breakdown(), seasonLabel: "Season 2026" }));
+    expect(words(html)).toBe("Multikills · Season 2026 49 multikills in 280 games: 44 doubles · 4 triples · 1 quadra Role average: 280 Support games × 0.145 = 40.6 100 × (49 + 20) ÷ (40.6 + 20) = 114");
+    expect(html).not.toContain("breakdown-luck");
   });
 });

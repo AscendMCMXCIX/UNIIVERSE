@@ -4,9 +4,9 @@
 > aggregation pipelines described below no longer run, and `data-audit` now reports linked-account
 > sync, matches per queue, queue classification, mastery and Matchups timeline coverage only.
 >
-> See also: `multikill-audit` (27 Nov 2026), the read-only check of the multikill score against
-> alternative models on the stored games, anonymous aggregates only (docs/TEAM_LEADERBOARDS.md,
-> "Fairness evaluation, 27 Nov 2026").
+> See also: `multikill-audit`, the read-only check of the multikill score's role averages on the
+> stored games (since 1 Dec 2026; alternative models from 27 Nov 2026), anonymous figures only
+> (docs/TEAM_LEADERBOARDS.md, "The role averages").
 
 Read-only audit of the production database, taken **2026-10-14 06:06 UTC** on deployment `76100a9`
 (Vercel syd1, Supabase Postgres) with the `data-audit` job (stored data per account, region, rank and

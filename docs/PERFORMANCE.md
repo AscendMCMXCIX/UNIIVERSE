@@ -494,6 +494,27 @@ inertness and focus containment). `content-visibility` on the list barely helped
 modal is kept for its accessibility; opening a match window on that page still shows one long frame
 (367 ms on the phone profile at 4×, 200 ms on a 1440×900 desktop with the CPU slowed 2×; medians of 3).
 
+## The multikill score without a comparison (1 Dec 2026)
+
+The owner's request of 1 Dec 2026 replaced the multikill score's comparison with fixed role averages
+(docs/TEAM_LEADERBOARDS.md, "The multikill score"), and with it the page's slowest read:
+- **Gone from the page:** the statement over `match_multikills` (`multikill-baseline.ts`, its
+  per-team cache of up to 30 minutes and its erasure invalidation). On production it took **967 ms
+  cold on 27 Nov and 644.7 ms on 30 Nov 2026** (below), most of it the statement's first read of the
+  table from disk; that is about 0.9 s off a cold Leaderboards load (members' and public page alike),
+  and nothing replaces it: the board is worked out in memory from the members' own games, which the
+  page loads anyway, and the shared counting reading (one aggregate over `account_matches`, cached 6
+  hours, as before). `tests/db/leaderboards-multikill-score.test.ts` holds that the page runs no
+  statement over `match_multikills`.
+- **Gone from the perf probe:** `leaderboards.multikill-baseline`, `leaderboards.multikill-statement`
+  and `leaderboards.multikill-statistics`; `leaderboards.records` stays ("… ranked on the multikill
+  board …").
+- **Kept:** `match_multikills` and its trigger (about 12 MB on production; a stored record's write
+  pays for its rows as before), read only by the `multikill-audit` job by hand: one SUM and COUNT
+  per position over the season's comparison players, a few KB from the database.
+
+*History: the comparison as it was from 27 Nov to 1 Dec 2026.*
+
 ## The multikill comparison: the players' counters in their own table (27 Nov 2026)
 
 Team Leaderboards' multikill score compares each member with the other players in the season's

@@ -7,10 +7,8 @@ import { elapsed } from "./log";
 import { processEgress } from "@/server/db/egress";
 import { getTeamRoster } from "@/server/team/roster";
 import { invalidateLeaderboardCache, loadLeaderboardData, type LeaderboardData } from "@/server/leaderboards/service";
-import { buildFormView, buildRecordsView, recordsSeason, type FormView, type RecordsView } from "@/server/leaderboards/recent-view";
-import { explainMultikillBaseline, invalidateMultikillBaselineCache, loadMultikillBaseline, multikillStatementStats, type BaselinePlan, type BaselineStatementStats, type BaselineTiming } from "@/server/leaderboards/multikill-baseline";
-import { invalidateMultikillCountingCache } from "@/server/accounts/multikill-counting";
-import type { MultikillBaseline } from "@/domain/multikill-score";
+import { buildFormView, buildRecordsView, type FormView, type RecordsView } from "@/server/leaderboards/recent-view";
+import { loadCountingReading } from "@/server/accounts/multikill-counting";
 import { invalidatePlayedTogetherCache, loadPlayedTogether, type PlayedTogether } from "@/server/matches/played-together";
 import { getMatchGroups, type MatchGroupsResult } from "@/server/matches/possible-groups";
 import { loadEncounterPage, loadGamesBySeason, loadMatchMeetings, type EncounterPage, type MatchMeeting } from "@/server/players/encounters";
@@ -318,46 +316,11 @@ export async function runPerfProbe(
           },
         }),
       );
-      // The multikill score's comparison: the other players in the season's stored records, as
-      // aggregates (cold computes it with Riot's counting rule, as a fresh instance does after a
-      // deploy; warm reuses its cache). Counts only. The cold time is split into its two parts, the
-      // counting rule's reading and the comparison's statement, so a cold time above 500 ms says
-      // which part to look at before anything changes (30 Nov 2026: 644.7 ms cold, its statement
-      // 52.5 ms in the database; docs/PERFORMANCE.md, "On production").
-      invalidateMultikillBaselineCache();
-      invalidateMultikillCountingCache();
-      const parts: BaselineTiming = {};
-      const comparison = await step("leaderboards.multikill-baseline", () => loadMultikillBaseline(db, team.id, data, recordsSeason(data, {}), undefined, parts), {
-        warm: true,
-        note: (r) => {
-          const b = r as MultikillBaseline;
-          return `${b.all.games} comparison games · ${Object.keys(b.roles).length} roles · ${Object.keys(b.champions).length} role and champion groups · counting ${b.reading.shown ? b.reading.rule : "assumed nested"} · cold: counting rule ${parts.countingMs ?? "cached"} ms, statement ${parts.statementMs ?? "cached"} ms`;
-        },
-      });
-      push(comparison);
-      // The same statement under EXPLAIN (ANALYZE, BUFFERS): the pages it read, and that it reads
-      // the players' counters (match_multikills), never the records (27 Nov 2026). Numbers and table names only.
+      // The multikill score holds each member to fixed role averages (1 Dec 2026): no statement of its own, only Riot's counting
+      // rule, read once for every page that shows multikills (its own cache, shared with the profiles).
+      const multikillCounting = await loadCountingReading(db);
       push(
-        await step("leaderboards.multikill-statement", () => explainMultikillBaseline(db, data, recordsSeason(data, {})), {
-          note: (r) => {
-            const p = r as BaselinePlan;
-            return `${p.executionMs} ms in the database · ${p.hit} pages from its cache · ${p.read} read · ${p.temp} temporary · reads ${p.relations.join(" and ") || "no table"} · ${p.scans.join(", ") || "no scan"}`;
-          },
-        }),
-      );
-      // Postgres's own figures for the same statement since its statistics were reset: the slowest run's server time and the
-      // pages read from disk, so a cold step's time splits into the server's work and the trip to it (30 Nov 2026). Numbers only.
-      push(
-        await step("leaderboards.multikill-statistics", () => multikillStatementStats(db), {
-          note: (r) => {
-            const t = r as BaselineStatementStats | null;
-            return t ? `${t.calls} runs · mean ${t.meanMs} ms · slowest ${t.maxMs} ms on the server · ${t.read} pages read from disk, ${t.hit} from its cache` : "statement statistics unavailable";
-          },
-        }),
-      );
-      const multikillBaseline = await loadMultikillBaseline(db, team.id, data, recordsSeason(data, {}));
-      push(
-        await step("leaderboards.records", async () => buildRecordsView(data, {}, null, { multikillBaseline }), {
+        await step("leaderboards.records", async () => buildRecordsView(data, {}, null, { multikillCounting }), {
           warm: true,
           note: (r) => {
             const v = r as RecordsView;

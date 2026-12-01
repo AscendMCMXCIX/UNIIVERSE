@@ -1634,9 +1634,9 @@ is not a workspace and is unchanged. Pattern (c).
   a run's middle row first on a page starts it, last on a page ends it, and a row alone on its page of
   its run draws none (its "=" still says the tie; `data-list.tsx`, `BRACKET`). A whole list is unchanged.
 - **The achievements' row** (season records, milestones) is unchanged, under the rankings.
-- **The Score breakdown** (a multikill score's popover): in a short desktop window (a fine pointer, from
-  80rem wide, under 46rem tall) its notes stand side by side on a wide body, so it opens whole at
-  1366 × 657 (it scrolled 34px).
+- **The Score breakdown** (a multikill score's popover): four short lines since 1 Dec 2026 (the
+  multikills, the role average, the arithmetic, luck), so it opens whole in a short desktop window
+  (1366 × 657; its earlier, longer form scrolled 34px there until its notes stood side by side).
 - **The Peek** on a member's row: the shared Peek (below), the member's multikills and the season and
   pool taking the panel in turn.
 - **A record's game** (`record-game.tsx`, `/leaderboards?match=`): in the workspace Match History's game
