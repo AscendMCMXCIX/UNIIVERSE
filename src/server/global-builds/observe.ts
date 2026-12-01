@@ -1,7 +1,7 @@
 import { patchFromVersion } from "@/domain/patch";
 import { completedInOrder } from "@/domain/champion-builds-observe";
 import { skillMaxOrder, startingSet, type ItemClasses, type SkillRanks } from "@/domain/champion-builds";
-import { ALL_ROLE, categoryOf, isRiftPosition, orderedValue, pageValue, skillsValue, spellsValue, startValue, type CollectedCategory, type GlobalKind, type GlobalObservation } from "@/domain/global-builds";
+import { ALL_ROLE, categoryOf, isCollectedCategory, isRiftPosition, orderedValue, pageValue, skillsValue, spellsValue, startValue, type CollectedCategory, type GlobalKind, type GlobalObservation } from "@/domain/global-builds";
 import { timelineParticipants } from "@/server/accounts/timeline-participants";
 import type { RiotMatch, RiotMatchTimeline, RiotParticipant } from "@/server/riot/api/schemas";
 
@@ -17,7 +17,8 @@ import type { RiotMatch, RiotMatchTimeline, RiotParticipant } from "@/server/rio
     no part.
 
   - The category from the match's own record (domain/global-builds categoryOf): Summoner's Rift's
-    queues on map 11, Arena on map 30; ARAM: Mayhem and everything else count nowhere. A remake
+    queues on map 11, Arena on map 30, ARAM (queue 450) on map 12, each apart; ARAM: Mayhem and
+    everything else count nowhere. A remake
     (under 5 minutes) or a game that did not end normally counts nowhere either (the builds' rule).
   - The patch is the game's version, major.minor ("16.23"); a version that does not read is skipped.
   - Summoner's Rift: the seat's role is Riot's teamPosition, and a seat with none is not counted (no
@@ -26,13 +27,18 @@ import type { RiotMatch, RiotMatchTimeline, RiotParticipant } from "@/server/rio
     the first boots, the first three completed items in order, the first five (the build), and the
     4th, 5th and 6th completed items (domain/champion-builds-observe's rules: a seat whose purchases
     include an item the patch's data does not know gives no item kinds, never a wrong one). Boots
-    (the first bought, or "none") only for a seat that completed three items, in both categories,
+    (the first bought, or "none") only for a seat that completed three items, in every category,
     so a game that ended early counts neither boots nor their absence.
+  - ARAM: one role, "all", and Summoner's Rift's kinds by the same rules (the rune page, the spells,
+    and from the timeline the skill order, the starting items, the boots and the completed items in
+    order), its items the Howling Abyss's (map 12). Riot's win flag is a win or a loss, five against
+    five, as on the Rift.
   - Arena: one role, "all". Each augment chosen (playerAugment1..6, 0 an empty slot), each completed
     item the seat finished with (Arena's own items, map 30), and from the timeline the first boots
     and the skill order. Riot's win flag (placements 1 to 3) is counted like any category's and the
     page never shows it.
-  - Items are classified from the match's own patch and map (`itemsFor`), never another patch's.
+  - Items are classified from the match's own patch and map (`itemsFor`), never another patch's or
+    map's.
 */
 
 /** A game shorter than this is a remake and counts nowhere. */
@@ -40,7 +46,7 @@ export const REMAKE_S = 300;
 
 /** What the observer needs besides the match: the item rules and ability ranks of the match's patch, and who to leave out. */
 export interface ObserveContext {
-  /** The item classes of the patch's data for the category's map (11 or 30), or null when that patch's data is not known (no item kinds then). */
+  /** The item classes of the patch's data for the category's map (11, 12 or 30), or null when that patch's data is not known (no item kinds then). */
   itemsFor: (patch: string, category: CollectedCategory) => ItemClasses | null;
   /** A champion's ability ranks (Riot's numeric key) on the patch, or null (no skill order then). */
   ranksOf: (patch: string, champion: number) => SkillRanks | null;
@@ -52,7 +58,7 @@ export interface ObserveContext {
 export function countedMatch(match: RiotMatch): { category: CollectedCategory; patch: string } | null {
   const { info } = match;
   const category = categoryOf(info);
-  if (category !== "rift" && category !== "arena") return null;
+  if (!isCollectedCategory(category)) return null;
   if (!(info.gameDuration >= REMAKE_S)) return null;
   if (info.endOfGameResult && info.endOfGameResult !== "GameComplete") return null;
   const patch = patchFromVersion(info.gameVersion);
@@ -81,7 +87,7 @@ function spells(p: RiotParticipant): string | undefined {
 
 type Seat = ReturnType<typeof timelineParticipants>[number];
 
-/** The timeline's kinds, both categories' rules: skills, and with every purchase known, the completed items in order and, for a seat that completed three, its first boots or "none" (one count for both: a game that ended before three items records neither). */
+/** The timeline's kinds, every category's rules: skills, and with every purchase known, the completed items in order and, for a seat that completed three, its first boots or "none" (one count for both: a game that ended before three items records neither). */
 function fromTimeline(tl: Seat, items: ItemClasses | null, ranks: SkillRanks | null): { skills?: string; boots?: string; done: number[] | null; start?: string } {
   const out: { skills?: string; boots?: string; done: number[] | null; start?: string } = { done: null };
   if (ranks) {
@@ -171,7 +177,8 @@ export function observeMatch(match: RiotMatch, timeline: RiotMatchTimeline | nul
     if (category === "rift" && !isRiftPosition(role)) continue;
     const tl = seats.get(p.puuid) ?? null;
     const ranks = ctx.ranksOf(patch, p.championId);
-    const values = category === "rift" ? riftValues(p, tl, items, ranks) : arenaValues(p, tl, items, ranks);
+    // Summoner's Rift and ARAM by the same rules (ARAM's items its own map's); Arena by its own.
+    const values = category === "arena" ? arenaValues(p, tl, items, ranks) : riftValues(p, tl, items, ranks);
     observations.push({ category, champion: p.championId, role: role as GlobalObservation["role"], win: p.win === true, weight, timeline: tl !== null, values });
   }
   return { category, patch, observations };

@@ -43,8 +43,8 @@ const STORED: Array<{ what: string; why: string; who: string; kept: string }> = 
   },
   {
     what: "Match records: for each stored game, the record Riot publishes (all ten players' in-game names, PUUIDs, champions, positions, items, runes, per-game figures and results) and its timeline (what each player bought, sold and used up, their skill order and when they reached each level, their gold, experience, CS, level, ability haste and place on the map minute by minute, when they took part in a kill, and the objectives and turret plates each team took), kept once per game",
-    why: "Match details, Matchups, Played Together and Encounters; and, for a lane and two champions chosen in Champion Intel, how the two players of that lane compared at 10 minutes (gold, experience, CS, kills between them, first blood, result), totals only",
-    who: "Team members, for games in a profile's history; the lane totals, naming no one, to members who may see teammates' statistics",
+    why: "Match details, Matchups, Played Together and Encounters",
+    who: "Team members, for games in a profile's history",
     kept: "Not deleted automatically: a game stays stored after the profiles that played it are deleted, but is no longer shown. Permanent removal takes the person out of every stored game (below)",
   },
   {
@@ -54,10 +54,10 @@ const STORED: Array<{ what: string; why: string; who: string; kept: string }> = 
     kept: "Until the next reading replaces it; not deleted automatically. Permanent removal deletes the person's own, and no rank is read for them again",
   },
   {
-    what: "Matchup notes administrators write about two champions' kits, with their sources: the reviewing administrator's account is stored with each note",
-    why: "Champion Intel's Matchup Intel, labelled as reviewed notes",
-    who: "The notes: every signed-in account, the reviewer shown as \"an administrator\"; the account stored with each note: administrators",
-    kept: "A draft that was never published until an administrator deletes it; a published note, retired notes included, stays on record with its review and its account, with no end date. Permanent removal of the administrator's personal information, or the deletion of their account, removes the link to their account; the note, which names no player, stays",
+    what: "Matchup notes administrators wrote until 1 December 2026 about two champions' kits, with their sources: the reviewing administrator's account is stored with each note",
+    why: "None now: the Champions page no longer shows them and Admin no longer edits them; they are kept as stored",
+    who: "No page reads them; the database backups include them",
+    kept: "No end date. Permanent removal of the administrator's personal information, or the deletion of their account, removes the link to their account; the note, which names no player, stays",
   },
   {
     what: "What you add: roles, champion pools, card designs and your profile picture",
@@ -159,7 +159,7 @@ export default async function PrivacyPage() {
         {name} is a private app for one League of Legends team. Administrators create every account; there is no public sign-up. This notice explains what it stores about members, why, who can see it, how long it stays, and how to reach us about it.
       </p>
       <p className="mt-1 text-xs text-fg-subtle">
-        Updated <time dateTime="2026-11-30">{PRIVACY_UPDATED}</time>
+        Updated <time dateTime="2026-12-01">{PRIVACY_UPDATED}</time>
       </p>
 
       <div className="lg:mt-6 lg:grid lg:grid-cols-[13rem_minmax(0,1fr)] lg:gap-8">
@@ -275,7 +275,7 @@ export default async function PrivacyPage() {
       <Section id="browser">
         <ul className={LIST}>
           <li>Cookies: one keeps you signed in; one holds a short fingerprint of the signed-in account, so an open tab notices when you sign in as someone else; and two remember layout choices (Player or Admin Mode, and the sidebar). There are no advertising, analytics or tracking cookies.</li>
-          <li>Your browser&apos;s own storage keeps the champions you picked recently, the resources you marked as favourites and whether Card Studio shows its preview. What earlier versions left there (an unsaved Clash scout, a text-recognition cache) is deleted the next time {name} opens.</li>
+          <li>Your browser&apos;s own storage keeps the champions you picked recently, the resources you marked as favourites, whether Card Studio shows its preview and, for an open tab only, when it last reloaded itself for a new version of the app. What earlier versions left there (an unsaved Clash scout, a text-recognition cache) is deleted the next time {name} opens.</li>
           <li>The app keeps one offline page in your browser, shown when a page cannot load for lack of a connection.</li>
           <li>No email address or phone number is asked for or stored, and the app sends no email. There is no analytics, advertising or tracking: the only measurement is the anonymous page speed counts above.</li>
         </ul>

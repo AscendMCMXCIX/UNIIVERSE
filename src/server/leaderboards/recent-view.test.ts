@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 import { cardLookFor } from "@/domain/card-style";
 import type { LeaderboardGame, LeaderboardMastery } from "@/domain/leaderboards";
 import { formatCompactCount, formatCount } from "@/lib/format";
-import { buildMultikillBaseline, MULTIKILL_CUSHION } from "@/domain/multikill-score";
-import { buildFormView, buildLeaderboardsView, buildRecordsView, expectedPointsText, leaderboardsHref, parseLeaderboardsQuery, RECORD_QUALIFIERS, RECORD_SHORT, type RecordsView } from "./recent-view";
+import { readCountingRule, scoreMember, type ScoreGame } from "@/domain/multikill-score";
+import { averageLines, buildFormView, buildLeaderboardsView, buildRecordsView, leaderboardsHref, parseLeaderboardsQuery, RECORD_QUALIFIERS, RECORD_SHORT, type RecordsView } from "./recent-view";
 import type { LeaderboardData } from "./service";
 
 describe("the Leaderboards' addresses", () => {
@@ -196,45 +196,26 @@ describe("Records & achievements' display fields", () => {
 
 describe("the multikill board on the fixed team", () => {
   /*
-    No comparison players stored (no baseline given), so the members are compared with the team's
-    own 31 games with counts, every position together, and the board says so. The team's events,
-    each multikill once at its largest (fewer than 20 games with a triple: nested assumed): 30
-    doubles, 4 triples, 1 quadra, 1 penta. Ash's 26 games expect 25.2, 3.4, 0.8, 0.8 (67.9 kill
-    points); Ash made 27 doubles and the pentakill (59 points: Riot's counters, nested, also hold
-    that pentakill's double, triple and quadra) → 100 × (59 + 40) ÷ (67.9 + 40) = 92, ±12 by chance.
-    Bo and Cy, with 3 games each, have no place: they are not listed (the team's comparison still
-    counts their games).
+    The score (1 Dec 2026): each multikill once at its largest, against the average for the roles
+    played. Ash's 26 games with counts: 25 Riven games on top, each a double, and the Zed game in mid
+    whose nested counters {3, 1, 1, 1} hold two doubles and a pentakill → 28 multikills; role average
+    25 × 0.448 + 1 × 0.646 = 11.846 → 11.8 → 100 × (28 + 20) ÷ (11.8 + 20) = 151, luck ±11. Bo and Cy,
+    with 3 games each, have no place: they are not listed. Fewer than 20 games with a triple: the
+    counting rule is assumed nested, and said so.
   */
-  it("lists Ash alone (26 games: score 92), each multikill once; Bo and Cy, under 20 games with counts, not at all", () => {
+  it("lists Ash alone (26 games: 28 multikills against 11.8 → 151), each multikill once; Bo and Cy, under 20 games with counts, not at all", () => {
     const m = records("bo").multikills;
-    expect(m.source).toBe("team");
-    expect(m.rows.map((r) => [r.playerId, r.status, r.place, r.score, r.gamesText, r.gamesSpoken])).toEqual([["ash", "ranked", 1, "92", "26", "26 games with multikill counts"]]);
+    expect(m.rows.map((r) => [r.playerId, r.status, r.place, r.score, r.gamesText, r.gamesSpoken, r.madeText, r.average])).toEqual([["ash", "ranked", 1, "151", "26", "26 games with multikill counts", "28", "11.8"]]);
     const ash = m.rows[0]!;
     // Shown: each multikill once (the pentakill is not also a double, a triple and a quadra); Riot's counters kept for the record.
     expect(ash.counts).toEqual({ double: 27, triple: 0, quadra: 0, penta: 1 });
     expect(ash.riot).toEqual({ double: 28, triple: 1, quadra: 1, penta: 1 });
+    expect(ash.made).toBe(28);
+    expect(ash.averageParts).toBe("TOP:25×0.448,MID:1×0.646");
+    expect(ash.words).toEqual(["26 games", "28 multikills", "role avg 11.8", "1 penta"]);
     expect(ash.you).toBe(false);
-  });
-
-  it("gives the Score breakdown every number from the score itself: points per kind, earned, typical, +40, the final line that gives the score", () => {
-    const ash = records("bo").multikills.rows[0]!;
-    const b = ash.breakdown;
-    expect(b.score).toBe("92");
-    expect(b.place).toBe("1st of 1");
-    expect(b.games).toBe("26 games with multikill counts");
-    expect(b.coverage).toBeNull();
-    expect(b.kinds).toEqual([
-      { key: "double", label: "Double kills", made: "27", weight: "2", points: "54" },
-      { key: "triple", label: "Triple kills", made: "0", weight: "3", points: "0" },
-      { key: "quadra", label: "Quadra kills", made: "0", weight: "4", points: "0" },
-      { key: "penta", label: "Pentakills", made: "1", weight: "5", points: "5" },
-    ]);
-    expect(b.calculation).toEqual({ earned: "59", expected: "67.9", cushion: "40", score: "92" });
-    // The final line, worked out from its own terms as shown, gives the score shown.
-    const { earned, expected, cushion, score } = b.calculation;
-    expect(Math.round((100 * (Number(earned) + Number(cushion))) / (Number(expected) + Number(cushion)))).toBe(Number(score));
-    // Most played over the score's games: 25 Riven games on top, the Zed game in mid.
-    expect(b.role).toEqual({
+    // The role icon: most played over the score's games.
+    expect(ash.role).toEqual({
       kind: "role",
       roles: ["TOP"],
       label: "Most played: Top, 96% of 26 games",
@@ -243,72 +224,101 @@ describe("the multikill board on the fixed team", () => {
         { role: "MID", label: "Mid", share: "4%", games: "1 game", text: "Mid — 4% (1 game)" },
       ],
     });
-    expect(b.champions).toEqual([
-      { championId: "Riven", role: "TOP", games: "25 games" },
-      { championId: "Zed", role: "MID", games: "1 game" },
-    ]);
-    // The team's own games: said plainly not to be champion- or role-adjusted.
-    expect(b.comparison).toEqual([{ basis: "team", label: "The team's own games", games: "26 games" }]);
-    expect(b.notAdjusted).toBe(true);
-    expect(b.chance).toBe("±12");
-    expect(ash.role).toEqual(b.role);
   });
 
-  it("says what the score is ranked by, what earns points (the team's games: not by champion or role), and where typical comes from", () => {
+  it("gives the Score breakdown its four lines, every number from the score itself: the made, the role average per position, the arithmetic that gives the score, luck", () => {
+    const b = records("bo").multikills.rows[0]!.breakdown;
+    expect(b.made).toEqual({ text: "28 multikills in 26 games", kinds: ["27 doubles", "1 penta"] });
+    expect(b.average).toEqual({
+      lines: [
+        { role: "TOP", games: "25 Top games", rate: "0.448", average: "11.2" },
+        { role: "MID", games: "1 Mid game", rate: "0.646", average: "0.6" },
+      ],
+      total: "11.8",
+    });
+    expect(b.calculation).toEqual({ made: "28", average: "11.8", cushion: "20", score: "151" });
+    // The third line, worked out from its own terms as shown, gives the score shown.
+    const { made, average, cushion, score } = b.calculation;
+    expect(Math.round((100 * (Number(made) + Number(cushion))) / (Number(average) + Number(cushion)))).toBe(Number(score));
+    expect(b.luck).toBe("±11");
+    expect(b.coverage).toBeNull();
+  });
+
+  it("says what the score is ranked by, the formula and the role averages with their source, how to read it, and how Riot's counters are read", () => {
     const m = records(null).multikills;
-    expect(m.basis).toBe("Ranked by multikill performance relative to the team's own games.");
-    expect(m.explain).toBe("Multikills earn 2–5 points. The score compares a player's points with the team's typical results, accounting for games played.");
-    expect(m.sourceText).toBe("Typical results come from the team's own 31 games with multikill counts, every position together: too few other players' games are stored for a champion and role comparison.");
+    expect(m.basis).toBe("Ranked by multikills against the average for the roles played.");
+    expect(m.explain).toEqual([
+      "Score = 100 × (multikills + 20) ÷ (role average + 20), so 100 means as many multikills as an average player on the same roles over as many games, and the +20 on both sides keeps a short lucky run from topping the board.",
+      "Each multikill counts once, at its largest. Average per game: Top 0.448, Jungle 0.673, Mid 0.646, Bottom 0.960, Support 0.145 (other players in our games, 21,799 games in all, 27 Nov 2026). Champions and queues aren't adjusted for.",
+    ]);
+    expect(m.legend).toEqual(["100 = role average", "Scores within about 10 can swap on luck"]);
+    expect(m.cushion).toBe(20);
     expect(m.rule).toBe("nested");
     expect(m.ruleShown).toBe(false);
     expect(m.ruleText).toBe("Each multikill counts once, at its largest. Riot's counters are read as nested, the reading that can never count one twice.");
     expect(m.rankedFrom).toBe(20);
-    // Never a raw percentage improvement.
-    expect(JSON.stringify(m)).not.toMatch(/% more|30%/);
+    // Never a raw percentage improvement; nothing of the retired score.
+    expect(JSON.stringify(m)).not.toMatch(/% more|30%|typical|points|champions and roles/);
   });
 
-  it("compares with the other players in the same games once they hold 1,000 games, saying how many, and how each game was compared", () => {
-    const row = (position: string, games: number, d: number) => ({ position, championId: "Other", games, nested: { double: d, triple: d / 10, quadra: d / 50, penta: d / 250 }, separate: { double: d, triple: d / 10, quadra: d / 50, penta: d / 250 } });
-    const multikillBaseline = buildMultikillBaseline([row("TOP", 3000, 1200), row("MIDDLE", 3000, 1650), row("UTILITY", 3000, 450), row("BOTTOM", 3000, 1800)], { withTriple: 900, outOfOrder: 0 });
-    const m = buildLeaderboardsView(fixture(), {}, null, { now: NOW, multikillBaseline }).records.multikills;
-    expect(m.source).toBe("same-games");
-    expect(m.basis).toBe("Ranked by multikill performance relative to the champions and roles played.");
-    expect(m.explain).toBe("Multikills earn 2–5 points. The score compares a player's points with typical results for their champions and roles, accounting for games played.");
-    expect(m.sourceText).toBe("Typical results come from 12,000 games of other players in the team's stored season matches, excluding team members — not every League player.");
+  it("takes the counting rule every page shares when given: shown by the stored games, and read the same way", () => {
+    const multikillCounting = readCountingRule({ withTriple: 900, outOfOrder: 0 });
+    const m = buildLeaderboardsView(fixture(), {}, null, { now: NOW, multikillCounting }).records.multikills;
     expect(m.ruleShown).toBe(true);
     expect(m.ruleText).toBe("Each multikill counts once, at its largest: a pentakill is not also counted as a double, triple and quadra.");
-    // Ash's 25 Riven games are top games, the Zed game a mid game: every game compared within its role; neither champion is in the comparison's games.
-    const b = m.rows[0]!.breakdown;
-    expect(b.comparison).toEqual([{ basis: "role", label: "By role (champion under 50 games)", games: "26 games" }]);
-    expect(b.notAdjusted).toBe(false);
-    const { earned, expected, cushion, score } = b.calculation;
-    expect(Math.round((100 * (Number(earned) + Number(cushion))) / (Number(expected.replace(/,/g, "")) + Number(cushion)))).toBe(Number(score));
+    expect(m.rows[0]!.score).toBe("151");
+    // Separate counters: the Zed game's {3, 1, 1, 1} is then three doubles, a triple, a quadra and a penta.
+    const separate = buildLeaderboardsView(fixture(), {}, null, { now: NOW, multikillCounting: readCountingRule({ withTriple: 400, outOfOrder: 250 }) }).records.multikills;
+    expect(separate.rows[0]!.made).toBe(31);
+    expect(separate.ruleText).toBe("Each multikill counts once, at its largest, as Riot's own counters already count them.");
   });
 });
 
-describe("the expected points as the breakdown writes them", () => {
-  it("take one decimal, or as many as it takes (at most three) for the final line to give the score shown", () => {
-    // 100 × (59 + 40) ÷ (67.94 + 40) = 91.71…: one decimal (67.9) gives 92 too.
-    expect(expectedPointsText(59, 67.94, 92)).toBe("67.9");
-    // A score near a half: 100 × (60 + 40) ÷ (40.79 + 40) = 123.778; at 40.8 it is 123.762, at 40.0 … one decimal reproduces 124.
-    expect(expectedPointsText(60, 40.79, 124)).toBe("40.8");
-    // Where one decimal rounds the score the other way: 100 × 140 ÷ (X + 40) = 150.5 at X = 53.0233; X = 53.04 shows 53.0 (150.54 → 151) but the score is 150.
-    const x = (100 * 140) / 150.49 - MULTIKILL_CUSHION;
-    expect(Math.round((100 * 140) / (x + MULTIKILL_CUSHION))).toBe(150);
-    const shown = expectedPointsText(100, x, 150);
-    expect(Math.round((100 * 140) / (Number(shown) + MULTIKILL_CUSHION))).toBe(150);
-    expect(shown.split(".")[1]!.length).toBeGreaterThanOrEqual(1);
+describe("the role average's lines as the breakdown writes them", () => {
+  const roles = (games: ScoreGame[]) => {
+    const s = scoreMember("x", games, "nested");
+    return { roles: s.roles, average: s.average };
+  };
+  const on = (n: number, role: ScoreGame["role"]): ScoreGame[] => Array.from({ length: n }, () => ({ role, counts: { double: 0, triple: 0, quadra: 0, penta: 0 } }));
+
+  it("take one decimal where the lines add up to the total shown: 60 Mid and 40 Top games, 38.8 + 17.9 = 56.7", () => {
+    const { roles: r, average } = roles([...on(60, "MID"), ...on(40, "TOP")]);
+    expect(averageLines(r, average)).toEqual([
+      { role: "MID", games: "60 Mid games", rate: "0.646", average: "38.8" },
+      { role: "TOP", games: "40 Top games", rate: "0.448", average: "17.9" },
+    ]);
   });
 
-  it("reproduce the score for many members (random points, typical points and games)", () => {
-    let seed = 7;
+  it("take two decimals where one would not add up: 25 Mid and 5 Jungle games are 16.15 + 3.365 = 19.515 → 19.5, written 16.15 + 3.37 (16.2 + 3.4 would make 19.6)", () => {
+    const { roles: r, average } = roles([...on(25, "MID"), ...on(5, "JUNGLE")]);
+    expect(average).toBe(19.5);
+    const lines = averageLines(r, average);
+    expect(lines.map((l) => l.average)).toEqual(["16.15", "3.37"]);
+    expect(Math.round(lines.reduce((s, l) => s + Number(l.average), 0) * 10) / 10).toBe(19.5);
+  });
+
+  it("name a game with no position, held to every position's rate", () => {
+    const { roles: r, average } = roles([...on(30, "SUPPORT"), ...on(1, null)]);
+    expect(averageLines(r, average)).toEqual([
+      { role: "SUPPORT", games: "30 Support games", rate: "0.145", average: "4.35" },
+      { role: null, games: "1 game with no position", rate: "0.574", average: "0.57" },
+    ]);
+    // 4.35 + 0.574 = 4.924 → 4.9 (one decimal each, 4.4 + 0.6, would make 5.0).
+    expect(average).toBe(4.9);
+  });
+
+  it("always add up to the total shown, for many members (random games on every role)", () => {
+    let seed = 11;
     const rand = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+    const kinds: ScoreGame["role"][] = ["TOP", "JUNGLE", "MID", "ADC", "SUPPORT", null];
     for (let i = 0; i < 2000; i++) {
-      const earned = Math.floor(rand() * 400);
-      const expected = rand() * 400;
-      const score = (100 * (earned + MULTIKILL_CUSHION)) / (expected + MULTIKILL_CUSHION);
-      const text = expectedPointsText(earned, expected, Math.round(score));
-      expect(Math.round((100 * (earned + MULTIKILL_CUSHION)) / (Number(text.replace(/,/g, "")) + MULTIKILL_CUSHION))).toBe(Math.round(score));
+      const games = kinds.flatMap((role) => on(rand() < 0.5 ? 0 : Math.floor(rand() * 120), role));
+      if (!games.length) continue;
+      const { roles: r, average } = roles(games);
+      const lines = averageLines(r, average);
+      // Added up as written (in thousandths, so no float rounding) and rounded half up to one decimal, as a reader would.
+      const thousandths = lines.reduce((s, l) => s + Math.round(Number(l.average.replace(/,/g, "")) * 1000), 0);
+      expect(Math.round(thousandths / 100)).toBe(Math.round(average * 10));
     }
   });
 });
@@ -366,14 +376,13 @@ describe("who the boards show: active players only (a counted game and a success
     const page = buildLeaderboardsView(data, {}, null, { now: NOW });
     expect(page.form.rows.map((r) => [r.playerId, r.place])).toEqual([["ash", 1]]);
     expect(page.records.multikills.rows.map((r) => [r.playerId, r.place])).toEqual([["ash", 1]]);
-    expect(page.records.multikills.rows[0]!.breakdown.place).toBe("1st of 1");
     // The same team with Di read yesterday: Di first on both, Ash second.
     const active = { ...data, players: data.players.map((p) => (p.id === "di" ? { ...p, lastSyncedAt: at(29) } : p)) };
     const all = buildLeaderboardsView(active, {}, null, { now: NOW });
     expect(all.form.rows.map((r) => [r.playerId, r.place])).toEqual([["di", 1], ["ash", 2]]);
     expect(all.records.multikills.rows.map((r) => r.playerId)).toEqual(["di", "ash"]);
-    // The team's own comparison reads every member's games whoever is shown: Ash's typical points are the same either way.
-    expect(page.records.multikills.rows[0]!.breakdown.calculation.expected).toBe(all.records.multikills.rows[1]!.breakdown.calculation.expected);
+    // Fixed role averages: who else is shown changes nothing of Ash's score.
+    expect(page.records.multikills.rows[0]!.breakdown.calculation).toEqual(all.records.multikills.rows[1]!.breakdown.calculation);
   });
 
   it("never sends a sync time, or anything of the rule's facts, to the page", () => {

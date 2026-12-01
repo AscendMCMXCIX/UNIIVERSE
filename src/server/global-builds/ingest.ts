@@ -1,7 +1,7 @@
 import { and, eq, sql } from "drizzle-orm";
 import type { Db } from "@/server/db/types";
 import { globalBuildCursors, globalBuildNames, globalBuildPopulation, globalBuildTotals, riotAccounts } from "@/server/db/schema";
-import { FRESH_VALUES_PER_KIND, GLOBAL_PLATFORMS, MAX_VALUES_PER_KIND, mergeRows, rowProblem, type GlobalBuildRow } from "@/domain/global-builds";
+import { FRESH_VALUES_PER_KIND, GLOBAL_PLATFORMS, isFrameStratum, MAX_VALUES_PER_KIND, mergeRows, rowProblem, type GlobalBuildRow } from "@/domain/global-builds";
 import { WINDOW_LAG_MS, WINDOW_MAX_MS } from "@/domain/high-elo/sample";
 import { excludeToken, riotKeyToken } from "./exclude";
 import { deleteOldGlobalBuilds, globalBuildsBytes, globalBuildsDiskBytes, GLOBAL_BUILDS_MAX_BYTES, keptGlobalPatches, type KeptPatches } from "./store";
@@ -14,9 +14,9 @@ import type { NamesBody, PopulationBody, WindowBody } from "./ingest-schema";
   guard is applied here, whatever the collector did.
 
   - Refused while the code switch is off, and on the in-memory demo (switch.ts ingestionGate).
-  - Retention first: patches older than the previous one, as the app knows them (its current patch
-    from Data Dragon), are deleted from every table before anything is written; counts of such a
-    patch in a request are dropped. A patch newer than the current one (Riot's patch day before Data
+  - Retention first: patches older than the two before the current one, as the app knows them (its
+    current patch from Data Dragon; store.ts keptGlobalPatches), are deleted from every table before
+    anything is written; counts of such a patch in a request are dropped. A patch newer than the current one (Riot's patch day before Data
     Dragon's) is kept. With no current patch the app writes nothing (and deletes nothing).
   - The storage cap: at or over GLOBAL_BUILDS_MAX_BYTES of live data (store.ts globalBuildsBytes: the
     rows' own sizes, not the files', so the deletions of the retention make room again) nothing is
@@ -242,9 +242,11 @@ export interface CollectorState {
   /** The app's current patch and the previous one (internal names), or null with none known. */
   currentPatch: string | null;
   previousPatch: string | null;
+  /** The oldest patch kept (the second before the current one, within its season): a game of it or later counts. Optional for a collector reading an app on an older commit. */
+  oldestPatch?: string | null;
   /** Each platform's cursor (the end of its last counted window), ISO. */
   cursors: Record<string, string>;
-  /** The current patch's ladder sizes, stratum by stratum, with when each was read. */
+  /** The current patch's ladder sizes, stratum by stratum of the frame (Iron IV to Challenger: a stored stratum outside it, Master II among them, is left out), with when each was read. */
   population: Array<{ platform: string; tier: string; division: string; players: number; pages: number; readAt: string }>;
   /** Arena augment names stored for the current patch (a count). */
   names: number;
@@ -273,8 +275,9 @@ export async function collectorState(db: Db, secret: string, options: Pick<Inges
     collection: { open: gate.open, off: gate.off },
     currentPatch: kept?.current ?? null,
     previousPatch: kept?.previous ?? null,
+    oldestPatch: kept?.oldest ?? null,
     cursors: Object.fromEntries(cursors.filter((c) => GLOBAL_PLATFORMS.includes(c.platform)).map((c) => [c.platform, c.windowEnd.toISOString()])),
-    population: population.map((p) => ({ platform: p.platform, tier: p.tier, division: p.division, players: p.players, pages: p.pages, readAt: p.readAt.toISOString() })),
+    population: population.filter((p) => GLOBAL_PLATFORMS.includes(p.platform) && isFrameStratum(p)).map((p) => ({ platform: p.platform, tier: p.tier, division: p.division, players: p.players, pages: p.pages, readAt: p.readAt.toISOString() })),
     names: Number(names?.count ?? 0),
     storage: { bytes, maxBytes: GLOBAL_BUILDS_MAX_BYTES, diskBytes },
     exclude: [...new Set(accounts.flatMap((a) => (a.puuid ? [excludeToken(secret, a.puuid)] : [])))],

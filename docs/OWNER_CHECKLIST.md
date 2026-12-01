@@ -8,7 +8,7 @@ Only what no automated check can see: real touch and Safari on a real iPhone, th
 
 1. ☐ **Team:** swipe the lineup cards both ways, past Support and past Top. Good: one card at a time, the dots follow, nothing jumps, and an upward swipe still scrolls the page.
 2. ☐ **Leaderboards:** tap a multikill **Score**, then tap outside it. Good: the breakdown opens whole beside the row; the outside tap closes it and opens nothing else.
-3. ☐ **Champion Intel:** tap the haste field and type 20, then tap the ⓘ beside it. Good: no page zoom; the keyboard covers neither the field nor the cooldowns; the bubble opens inside the screen and a second tap closes it. (Until the global builds are collected, the builds show one "not collected yet" line, with no win rate to tap.)
+3. ☐ **Champions:** tap the haste field and type 20, then tap the ⓘ beside it. Good: no page zoom; the keyboard covers neither the field nor the cooldowns; the bubble opens inside the screen and a second tap closes it. (Until the global builds are collected, the builds show one "not collected yet" line, with no win rate to tap.)
 4. ☐ **A profile → All Champions:** tap a champion, then pull its sheet's header down. Good: the sheet opens with every opponent row reachable by scrolling; the pull closes it, and the list is where you left it.
 5. ☐ **Match History:** open a game, scroll within it, then swipe back from the screen's left edge. Good: the page behind does not move, and the swipe closes the game, not the whole page.
 6. ☐ **Turn the phone sideways** on Team and on a profile. Good: one compact bar at the top, no bottom bar, and nothing under the notch or the home indicator.
@@ -24,7 +24,7 @@ Only what no automated check can see: real touch and Safari on a real iPhone, th
 
 ## Admin Mode (signed in as the Owner; a computer is fine)
 
-13. ☐ **Switch to Admin Mode,** then open the Dashboard, People, Audit Logs, System Health, Data & Integrations, Branding, Previews, Resources, Settings and Platform Settings → Matchup notes. Good: each opens with no error screen and with your team's real figures.
+13. ☐ **Switch to Admin Mode,** then open the Dashboard, People, Audit Logs, System Health, Data & Integrations, Branding, Previews, Resources, Settings and Platform Settings (Matchup notes was removed on 1 Dec 2026). Good: each opens with no error screen and with your team's real figures.
 14. ☐ **People.** Good: you are the only Owner, and `verify` is under "Kept automatically" with only Deactivate and Delete.
 15. ☐ **System Health and Data & Integrations.** Good: no job failing, recent successful runs of the account sync and the tick, the rank schedule in the state you chose, the Global builds card shown as off ("Global builds · Off"), and "Ability ranges at <patch>" with no warning line.
 16. ☐ **Audit Logs.** Good: today's entries are there, including your mode switch; nothing you did not do.

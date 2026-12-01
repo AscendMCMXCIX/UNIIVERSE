@@ -27,7 +27,7 @@ const OFF_WORDS: Record<GlobalBuildsStateView["off"][number], string> = {
   "not-registered": "Riot registration: the ladder pages are not registered yet, so nothing is collected or written",
   demo: "In-memory demo: its counts are seeded at every start, never collected",
 };
-const CATEGORY_WORDS: Record<GlobalBuildTotals["category"], string> = { rift: "Summoner's Rift", arena: "Arena" };
+const CATEGORY_WORDS: Record<GlobalBuildTotals["category"], string> = { rift: "Summoner's Rift", arena: "Arena", aram: "ARAM" };
 
 const mb = (bytes: number) => `${formatNumber(bytes / (1024 * 1024), 1)} MB`;
 /** The collection runs once a day: with it on, no window counted for this long is a run that failed or did not run. */
@@ -60,7 +60,7 @@ export function GlobalBuildsStateCard({ state }: { state: GlobalBuildsStateView 
           {line}
         </div>
       ))}
-      <div className="text-xs text-fg-subtle">Anonymous counts of what players on every region&apos;s ranked ladders play, for Champion Intel; switched on only by the owner (docs/GLOBAL_BUILDS.md).</div>
+      <div className="text-xs text-fg-subtle">Anonymous counts of what players on every region&apos;s ranked ladders play, for the Champions page, shown over the last three patches together; switched on only by the owner (docs/GLOBAL_BUILDS.md).</div>
     </div>
   );
 }

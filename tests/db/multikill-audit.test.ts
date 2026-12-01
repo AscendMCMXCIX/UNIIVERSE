@@ -8,21 +8,22 @@ import { currentSeason } from "@/server/accounts/sync";
 import { summariseMatches } from "@/server/accounts/match-summary";
 import { createPlayer, getOrCreateTeam } from "@/server/repositories/team";
 import { invalidateLeaderboardCache, loadLeaderboardData } from "@/server/leaderboards/service";
-import { invalidateMultikillBaselineCache, loadMultikillBaseline } from "@/server/leaderboards/multikill-baseline";
-import { invalidateMultikillCountingCache } from "@/server/accounts/multikill-counting";
-import { buildLeaderboardsView, recordsSeason } from "@/server/leaderboards/recent-view";
-import { readMultikillAudit, runMultikillAudit } from "@/server/leaderboards/multikill-audit";
+import { invalidateMultikillCountingCache, loadCountingReading } from "@/server/accounts/multikill-counting";
+import { buildLeaderboardsView } from "@/server/leaderboards/recent-view";
+import { readRoleTotals, runMultikillAudit } from "@/server/leaderboards/multikill-audit";
+import { ROLE_RATE } from "@/domain/multikill-score";
 import { runJob } from "@/server/jobs";
 import { FixtureStaticProvider } from "@/server/riot/static/fixture";
 import { syncStaticData } from "@/server/riot/static/sync";
 
 /*
-  The multikill fairness check on stored records (server/leaderboards/multikill-audit, Data jobs
-  `multikill-audit`): the board exactly as the page builds it, every alternative model, anonymous
-  aggregates only, and nothing written. Synthetic records: five members, each in 60 of 300 games
-  (sometimes with a teammate member), eight other players with Riot's positions, counters and kills,
-  both sides' champion kills, and a removed player now and then. One member's games are bloodier:
-  every other player in them makes more multikills.
+  The multikill role averages' check on stored records (server/leaderboards/multikill-audit, Data
+  jobs `multikill-audit`): the board exactly as the page builds it, ROLE_RATE measured again from a
+  SUM and a COUNT per position over the other players in the members' games, the order with the
+  measured rates under labels, the guard that the board's scores are the formula's, and nothing
+  written. Synthetic records: five members, each in 60 of 300 games (sometimes with a teammate
+  member), eight other players with Riot's positions, counters and kills, and a removed player now
+  and then.
 */
 
 let handle: DbHandle;
@@ -101,62 +102,56 @@ beforeAll(async () => {
   // The sync copies each game's figures from its record (counts included), as it does in production.
   await summariseMatches(db, { accountIds: accounts, maxBatches: 50 });
   invalidateLeaderboardCache();
-  invalidateMultikillBaselineCache();
   invalidateMultikillCountingCache();
 }, 120_000);
 afterAll(async () => {
   await handle?.close();
 });
 
-describe("the multikill fairness check", () => {
-  it("scores exactly the page's board with the production model, and compares every model on it", async () => {
+describe("the multikill role averages check", () => {
+  it("reads exactly the page's board, measures every role's rate, and its guard finds the board's scores the formula's", async () => {
     const db = handle.db;
     const data = await loadLeaderboardData(db, teamId);
-    const baseline = await loadMultikillBaseline(db, teamId, data, recordsSeason(data, {}));
-    const board = buildLeaderboardsView(data, {}, null, { multikillBaseline: baseline, now: new Date(NOW) }).records.multikills;
+    const board = buildLeaderboardsView(data, {}, null, { multikillCounting: await loadCountingReading(db), now: new Date(NOW) }).records.multikills;
     const ranked = board.rows.filter((r) => r.status === "ranked");
     expect(ranked).toHaveLength(5);
     const run = await runMultikillAudit(db, { now: new Date(NOW) });
-    expect(run.summary.scope).toMatchObject({ membersRanked: 5, comparisonGames: baseline.all.games, ready: true, counting: baseline.reading.shown ? baseline.reading.rule : "assumed nested" });
-    expect(run.summary.m0MatchesProduction).toBe(true);
     // The same members, in the board's order, with the board's scores.
     expect(run.rankedIds).toEqual(ranked.map((r) => r.playerId));
-    const m0 = run.evaluation.models.M0!.scores;
-    expect(m0.map((s) => String(Math.round(s)))).toEqual(ranked.map((r) => r.score));
-    expect(Object.keys(run.summary.models)).toHaveLength(12);
-    expect(run.summary.decision.outcome).toMatch(/^(keep|candidate|inconclusive)$/);
-    // The bloodier member's games show it: the other players in them made more multikills than usual.
-    const eve = run.rankedIds.indexOf(ids[BLOODY]!);
-    const own = run.evaluation.environment.ownGames.map((o) => o.both);
-    expect(own[eve]).toBeGreaterThan(1.1);
-    expect(Math.max(...own.filter((_, i) => i !== eve))).toBeLessThan(own[eve]!);
-    expect(run.summary.environment.ownGamesFactor!.max).toBeCloseTo(own[eve]!, 2);
+    expect(run.summary.order.board.map((b) => b.score)).toEqual(ranked.map((r) => Number(r.score)));
+    expect(run.summary.order.board.map((b) => b.label)).toEqual(["A", "B", "C", "D", "E"]);
+    expect(run.summary.guard).toEqual({ matches: true, checked: 5, different: 0 });
+    // Every role measured from the other players: 300 games, 8 others each less a teammate member now and then and a removed player.
+    const others = run.measured.comparisonGames;
+    expect(others).toBeGreaterThan(GAMES * 7);
+    expect(Object.keys(run.summary.measured)).toEqual(["TOP", "JUNGLE", "MID", "ADC", "SUPPORT"]);
+    expect(run.summary.scope).toMatchObject({ membersRanked: 5, comparisonGames: others, ready: true, reason: null });
+    // Each role about 480 games: under the 1,000 a measured rate needs to stand in for the constant, so the order is the board's.
+    for (const m of Object.values(run.summary.measured)) expect(m.enough).toBe(false);
+    expect(run.measured.rates).toEqual(ROLE_RATE);
+    expect(run.summary.order).toMatchObject({ sameFirst: true, moved: 0 });
+    // The synthetic players make far fewer multikills than production's: every role drifts, and is flagged.
+    expect(run.summary.drift.flagged).toEqual(["TOP", "JUNGLE", "MID", "ADC", "SUPPORT"]);
+    expect(run.summary.constants.source).toBe("season 16, measured 27 Nov 2026 (Data jobs 45983330118), 21,799 player-games");
   });
 
-  it("reads the same comparison players as the page, and both sides' kills of every game in the order asked", async () => {
+  it("measures with one SUM and COUNT per position over the other players: never a member, never a removed player, each multikill once", async () => {
     const db = handle.db;
-    const data = await loadLeaderboardData(db, teamId);
-    const baseline = await loadMultikillBaseline(db, teamId, data, recordsSeason(data, {}));
-    const members = NAMES.map((n, i) => ({ puuid: `puuid-${n.toLowerCase()}`, member: i }));
-    const answer = await readMultikillAudit(db, matchIds, members, true);
-    const a = answer.aggregates;
-    // Every comparison player once by queue, as many as the page's comparison counts.
-    expect(a.byQueue.reduce((n, r) => n + r.games, 0)).toBe(baseline.all.games);
-    expect(a.byKills.reduce((n, r) => n + r.games, 0)).toBe(baseline.all.games);
-    expect(new Set(a.byQueue.map((r) => r.queueId))).toEqual(new Set([400, 420]));
-    // Both sides' champion kills, as the records' team objectives say, game by game in the order asked.
-    const [first] = await db.select({ teams: matchDetails.teams }).from(matchDetails).where(sql`${matchDetails.matchId} = ${matchIds[7]!}`);
-    expect(answer.games).toHaveLength(GAMES);
-    expect(answer.games[7]!.gameKills).toBe(first!.teams[0]!.objectives.champion! + first!.teams[1]!.objectives.champion!);
-    expect(new Set(answer.games.map((g) => g.half))).toEqual(new Set([0, 1]));
-    // Each member game's lane opponent (the enemy on the member's position): about one a game.
-    const opponentGames = a.opponents.reduce((n, c) => n + c.games, 0);
-    expect(opponentGames).toBeGreaterThan(GAMES * 0.9);
-    expect(a.opponents.every((c) => c.member >= 0 && c.member < NAMES.length)).toBe(true);
-    // The members' own games: allies and opponents apart, never a member.
-    expect(a.ownGames.some((c) => c.ally) && a.ownGames.some((c) => !c.ally)).toBe(true);
-    expect(JSON.stringify(answer)).not.toMatch(/puuid-|EUW1_AUDIT|o-\d+-/);
-    expect(a.paceMean).toBeGreaterThan(0);
+    const members = NAMES.map((n) => `puuid-${n.toLowerCase()}`);
+    const nested = await readRoleTotals(db, matchIds, members, true);
+    const separate = await readRoleTotals(db, matchIds, members, false);
+    // One row per stored position (Riot's five; no row for a removed player, whose position is gone).
+    expect(nested.map((r) => r.position).sort()).toEqual([...POSITIONS].sort());
+    // The same players either way; nested counters read as each multikill once count fewer doubles than the counters themselves.
+    expect(nested.reduce((n, r) => n + r.games, 0)).toBe(separate.reduce((n, r) => n + r.games, 0));
+    expect(nested.reduce((n, r) => n + r.events.double, 0)).toBeLessThan(separate.reduce((n, r) => n + r.events.double, 0));
+    // Never a member: with every member counted as an other player, there are more.
+    const withMembers = await readRoleTotals(db, matchIds, [], true);
+    expect(withMembers.reduce((n, r) => n + r.games, 0)).toBeGreaterThan(nested.reduce((n, r) => n + r.games, 0));
+    // The sum of squares is at least the sum (a game's multikills are whole numbers).
+    for (const r of nested) expect(r.sumSquares).toBeGreaterThanOrEqual(r.events.double + r.events.triple + r.events.quadra + r.events.penta);
+    expect(JSON.stringify(nested)).not.toMatch(/puuid-|EUW1_AUDIT|o-\d+-/);
+    expect(await readRoleTotals(db, [], members, true)).toEqual([]);
   });
 
   it("as a job: changes nothing, gives the same answer twice, and prints no name, id, PUUID or game", async () => {

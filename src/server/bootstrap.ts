@@ -5,7 +5,6 @@ import { runJob } from "@/server/jobs";
 import { applyFullRosterFixture, applyScreenshotFixture, applyWideChampionFixture, seedDemoAccounts, seedDemoRoster, seedDemoVerificationAccount } from "@/server/demo/seed";
 import { applyDemoEncounters } from "@/server/demo/encounters-fixture";
 import { seedDemoGlobalBuilds } from "@/server/demo/global-builds";
-import { applyDemoMatchups } from "@/server/demo/matchup-fixture";
 import { seedChampionAbilitiesFromFixture } from "@/server/riot/static/abilities";
 
 declare global {
@@ -71,8 +70,6 @@ async function bootstrap(handle: DbHandle): Promise<void> {
     if (handle.mode !== "postgres") await applyDemoEncounters(db);
     // Champion Intel's global builds: synthetic weighted counts made by the contract's own counting, on every start, no cookie (in-memory demo only).
     if (handle.mode === "pglite-memory") await seedDemoGlobalBuilds(db).catch((err) => console.error("[bootstrap] demo global builds not seeded:", err));
-    // Matchup Intel: two pairs met often enough in one lane, and two reviewed notes (synthetic DEMO_ games and demo notes only).
-    if (handle.mode !== "postgres") await applyDemoMatchups(db).catch((err) => console.error("[bootstrap] demo matchups not applied:", err));
     // All Champions' workspace: a champion with dozens of lane opponents and a list of 30 (in-memory demo only: demoWideChampion).
     if (demoWideChampion(handle.mode)) await applyWideChampionFixture(db).catch((err) => console.error("[bootstrap] wide champion not applied:", err));
     // Production's verification account, as Admin's People page shows it (no password; local only).

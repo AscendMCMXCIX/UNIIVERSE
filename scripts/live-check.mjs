@@ -45,8 +45,8 @@
     the current page; the phone and tablet top bar and the phone's tab bar; the tablet's destinations
     in its top bar, one tap each, with no drawer (frames by posture); one set of destinations
     everywhere (navigation N1, 19 Nov 2026): the sidebar's entries, the tablet's destinations and the
-    phone's tab bar are My Profile, Team, Champion Intel and Resources, in that order, Champion Intel
-    at /lookup, the phone's four each named in full at 390px (Champion Intel and Resources
+    phone's tab bar are My Profile, Team, Champions and Resources, in that order, Champions
+    at /lookup (Champion Intel until 1 Dec 2026), the phone's four each named in full at 390px (Champions and Resources
     tabs, not account screen rows), and on Team the phone's top bar holds Team's sections as its second
     row; held sideways (844 × 390, in the phone's context: two page loads) one compact bar holding the
     same four and no bottom bar, Team's sections or the teammate's profile's under it, the bars at
@@ -81,20 +81,23 @@
     starts at one x: the visual review of 25 Nov 2026), and on Team Matches every member row shows its score and badge (or
     the dash), each place once in a game, MVP only on a won game and ACE only on a lost one. States,
     scores, places, colours compared in the page and positions only.
-  - multikills (25 Nov 2026, scripts/multikill-facts.mjs): at every width, the multikill table says what
-    its score is ranked by, explains it behind its ⓘ and shows how to read a score (below 100, 100,
-    above 100); nothing on Leaderboards folds (no Show all) and nothing scrolls inside the page; its
-    columns (place, player, games, the four kinds, Score) where drawn; ranked players only, in score
-    order, a place shared exactly on equal scores and none skipped, first in gold with no crown; each
-    row's Score a button that opens its breakdown; each row's counts each multikill once (its Riot
-    counters read by the rule the board states as data) and its cells and games its own counts; each
-    role icon named by the most-played position (or split, or unknown); no row taller than 72px. On
-    the desktop and the tablet the first Score is opened: its breakdown's final line, 100 × (earned +
-    40) ÷ (typical + 40), gives the score shown, its points per kind add up, it names the role, the
-    comparison and its levels, it opens whole with no scrollbar of its own, and on the team-wide
-    fallback none of its words speak of champions and roles; opened by Enter, Tab past its end closes
-    it and goes on after the Score, Shift+Tab closes it back on the Score. Counts, scores and fixed
-    words only.
+  - multikills (25 Nov 2026; the score of 1 Dec 2026, scripts/multikill-facts.mjs): at every width, the
+    multikill table says what its score is ranked by (the role average), explains it behind its ⓘ and
+    shows how to read a score (100 = role average; scores within about 10 can swap on luck); nothing on
+    Leaderboards folds (no Show all) and nothing scrolls inside the page; its columns (place, player,
+    games, the pentas, Made, Avg, Score; the four kinds, Multikills and Role avg from 40rem) where
+    drawn; ranked players only, in score order, a place shared exactly on equal scores and none
+    skipped, first in gold with no crown; each row's Score a button that opens its breakdown; each
+    row's counts each multikill once (its Riot counters read by the rule the board states as data), its
+    multikills made the kinds added up (Riot's doubles under nested counting), its role average its
+    games on each position × that role's rate, and its score 100 × (made + 20) ÷ (avg + 20) from those
+    two (the cushion the board states); its cells its own; each role icon named by the most-played
+    position (or split, or unknown); no row taller than 72px. On the desktop and the tablet the first
+    Score is opened: its third line is the row's and gives the score shown, its first line's kinds add
+    up to the made, its role average's lines are games × rate and add up to the total, it says luck
+    and the counting rule, opens whole with no scrollbar of its own and says nothing of the retired
+    score; opened by Enter, Tab past its end closes it and goes on after the Score, Shift+Tab closes
+    it back on the Score. Counts, scores, rates and fixed words only.
   - records (25 Nov 2026: one dashboard, a 2 × 2 grid): on /leaderboards, at 1440, the multikills beside
     Recent form (tops within 1px, one height), the season records under Recent form with the milestones
     beside them (one height), and every record cell, at its own height (not the taller neighbour's its
@@ -189,7 +192,6 @@ import { auditCounts, leaderboardScopeVerdicts, readLeaderboardScope } from "./l
 import { rosterRowLines } from "./roster-lines.mjs";
 import { championLookupVerdicts, readChampionLookup, readChampionWindow } from "./champion-lookup-facts.mjs";
 import { buildsPath, buildsPlan, buildsVerdicts, readBuildsColumns } from "./builds-facts.mjs";
-import { MATCHUP_READ, matchupVerdicts, readMatchup } from "./matchup-facts.mjs";
 import { fitVerdicts, gameDrawn, postGameVerdicts, readFit, readInspection, readPostGame, switchVerdicts } from "./post-game-facts.mjs";
 import { championPreviewVerdicts, firstWithGames, readChampionPreview, readChampionRows, targetRow } from "./champion-preview-facts.mjs";
 import { breakdownKeyboardVerdicts, breakdownVerdicts, MULTIKILL_ROLE_LABEL, multikillVerdicts, readBreakdownFocus, readMultikillBoard, readMultikillBreakdown } from "./multikill-facts.mjs";
@@ -247,7 +249,7 @@ function http(path, cookie, headers = []) {
 }
 const turnedAway = (r) => ((r.status >= 300 && r.status < 400 && /\/login/.test(r.redirect)) || r.status === 401 || r.status === 403);
 /** Admin Mode's pages the security facts reach since 19 Nov 2026, and the sign-in previews (Platform Settings → Previews). */
-const ADMIN_PAGES_LATER = ["/admin/people/access", "/admin/people/privacy", "/admin/branding", "/admin/previews", "/admin/resources", "/admin/matchup-notes"];
+const ADMIN_PAGES_LATER = ["/admin/people/access", "/admin/people/privacy", "/admin/branding", "/admin/previews", "/admin/resources"];
 const PREVIEW_PAGES = ["/preview/login", "/preview/setup"];
 /** What only Admin Mode's pages carry (their test ids and the dashboard's data), in a body or a redirect's. */
 const ADMIN_MARKERS = /admin-dashboard|dashboard-accounts|admin-activity|system-status|health-answers|adminAccounts/;
@@ -268,8 +270,6 @@ async function deployment() {
     report.deployment = body?.deployment ?? null;
     report.health = body ? { ok: body.ok === true, db: body.db?.ok ?? null, notices: Array.isArray(body.notices) ? body.notices.length : null, patch: typeof body.patch === "string" ? body.patch : null, globalBuilds: typeof body.globalBuilds?.collection === "string" ? body.globalBuilds.collection : null } : null;
     report.healthNotices = Array.isArray(body?.notices) ? body.notices : [];
-    // Matchup Intel's reviewed notes by state (numbers only): null where the endpoint names none.
-    report.healthMatchupNotes = body && "matchupNotes" in body ? body.matchupNotes : undefined;
     if (!expected || report.deployment?.commit === expected || Date.now() > deadline) break;
     await new Promise((r) => setTimeout(r, 15_000));
   }
@@ -277,12 +277,6 @@ async function deployment() {
   // What is off by choice (server/ops/health-notices.ts): a warning each, never a failure. The
   // endpoint's words only (what is off, since which day); who turned it off is in Admin's Audit Logs.
   for (const notice of report.healthNotices) warn("health", `/api/health notice: ${String(notice?.message ?? notice?.kind ?? "unnamed").slice(0, 200)}`, { kind: notice?.kind ?? null, since: notice?.since ?? null, jobs: notice?.jobs ?? null });
-  // Matchup Intel's notes (27 Nov 2026): four counts that are whole and not negative, the fresh, not re-checked and hidden adding up to the published; or none named (the counts failed to read: logged there, never the check's failure).
-  if (report.healthMatchupNotes !== undefined) {
-    const m = report.healthMatchupNotes;
-    const whole = (v) => Number.isInteger(v) && v >= 0;
-    pass("health", "/api/health counts Matchup Intel's reviewed notes: published, fresh, not re-checked and hidden, whole numbers that add up", m === null || (whole(m.published) && whole(m.fresh) && whole(m.stale) && whole(m.hidden) && m.fresh + m.stale + m.hidden === m.published), m);
-  }
   if (expected) pass("deploy", `production answers from the commit just deployed (${expected})`, report.deployment?.commit === expected, { answering: report.deployment?.commit ?? null, waitedUpToSeconds: waitSeconds });
   else check("deploy", "the deployed commit", "PASS", report.deployment?.commit ?? "unknown");
   // Response times, measured where the check runs: slow is a warning (a cold start can be), not a failure.
@@ -578,15 +572,16 @@ const sameAsFrame = (c, chrome) => !!c && c.slice(0, 3).every((v, i) => Math.abs
 
 /**
  * Player Mode's destinations as every bar lists them (navigation N1, 19 Nov 2026: the sidebar, a
- * tablet's top bar, a phone's tab bar and its compact bar held sideways): My Profile, Team, Champion
- * Lookup and Resources, in that order, Champion Intel at its own address. An account without Team's
+ * tablet's top bar, a phone's tab bar and its compact bar held sideways): My Profile, Team, Champions
+ * and Resources, in that order, Champions at its own address (Champion Intel until the owner's request
+ * of 1 Dec 2026, Champion Lookup before 24 Nov 2026). An account without Team's
  * pages lists the others in the same order. Team leads to the Team page it opens (a phone's to the
  * section last used), so its address is not compared.
  */
 function destinationsInOrder(entries) {
   const labels = entries.map((e) => e.label);
-  const expected = ["My Profile", "Team", "Champion Intel", "Resources"].filter((l) => l !== "Team" || labels.includes("Team"));
-  return labels.join("|") === expected.join("|") && entries.find((e) => e.label === "Champion Intel")?.href === "/lookup";
+  const expected = ["My Profile", "Team", "Champions", "Resources"].filter((l) => l !== "Team" || labels.includes("Team"));
+  return labels.join("|") === expected.join("|") && entries.find((e) => e.label === "Champions")?.href === "/lookup";
 }
 
 async function frameChecks(page, kind, context) {
@@ -603,7 +598,7 @@ async function frameChecks(page, kind, context) {
     pass("frame", "desktop: the sidebar is painted with the frame colour", sameAsFrame(paint.sidebar, paint.chrome), { sidebar: paint.sidebar, chrome: paint.chrome });
     pass("frame", "desktop: the current page carries the blue-to-violet bar", side.current && side.gradient, side);
     const entries = await page.evaluate(() => [...document.querySelectorAll("[data-testid=sidebar] nav[aria-label=Main] a")].map((a) => ({ label: a.textContent.trim(), href: a.getAttribute("href") })));
-    pass("frame", "desktop: the sidebar's entries are My Profile, Team, Champion Intel and Resources, Champion Intel at /lookup", destinationsInOrder(entries), { entries: entries.map((e) => e.label), championLookup: entries.find((e) => e.label === "Champion Intel")?.href ?? null });
+    pass("frame", "desktop: the sidebar's entries are My Profile, Team, Champions and Resources, Champions at /lookup", destinationsInOrder(entries), { entries: entries.map((e) => e.label), championLookup: entries.find((e) => e.label === "Champions")?.href ?? null });
     await shot(page, "desktop-frame-open");
     await context.addCookies([{ name: "uniiverse_sidebar", value: "collapsed", url: base }]);
     await page.reload({ waitUntil: "domcontentloaded" });
@@ -637,7 +632,7 @@ async function frameChecks(page, kind, context) {
         inPage: !!document.querySelector("[data-testid=team-tabs]") && getComputedStyle(document.querySelector("[data-testid=team-tabs]")).display !== "none",
       };
     });
-    pass("frame", "phone: the tab bar's destinations are the sidebar's, My Profile, Team, Champion Intel and Resources, each named in full at 390px", destinationsInOrder(bar.entries) && bar.entries.every((e) => e.shown), { entries: bar.entries.map((e) => e.label), named: bar.entries.map((e) => e.shown), championLookup: bar.entries.find((e) => e.label === "Champion Intel")?.href ?? null });
+    pass("frame", "phone: the tab bar's destinations are the sidebar's, My Profile, Team, Champions and Resources, each named in full at 390px", destinationsInOrder(bar.entries) && bar.entries.every((e) => e.shown), { entries: bar.entries.map((e) => e.label), named: bar.entries.map((e) => e.shown), championLookup: bar.entries.find((e) => e.label === "Champions")?.href ?? null });
     const TEAM_ROW = ["Overview", "Players", "Leaderboards", "Matches"];
     const inOrder = bar.sections.length >= 2 && bar.sections.every((l, i) => TEAM_ROW.indexOf(l) >= 0 && (i === 0 || TEAM_ROW.indexOf(l) > TEAM_ROW.indexOf(bar.sections[i - 1])));
     pass("frame", "phone (390): Team's sections are the top bar's second row, Overview marked on Team, 44px, not repeated in the page", bar.inTopBar && inOrder && bar.sections[0] === "Overview" && bar.current.join() === "Overview" && (bar.rowHeight ?? 0) >= 44 && !bar.inPage, { sections: bar.sections, current: bar.current, rowHeight: bar.rowHeight, inPage: bar.inPage });
@@ -697,9 +692,9 @@ async function frameChecks(page, kind, context) {
       pass("frame", "phone: every control in the account screen is a full-width target reached by a tap where it is drawn", fit.controls >= 3 && fit.missed === 0 && fit.shortest >= 48 && fit.column > 0 && fit.narrowest >= fit.column - 2, { controls: fit.controls, missed: fit.missed, shortestRow: fit.shortest, narrowestRow: fit.narrowest, column: fit.column });
       pass("frame", "phone: the account screen takes the focus itself as it opens", fit.focus, { focus: fit.focus });
       // The account's own items only (navigation N1): every page is a destination of the tab bar, so
-      // no row repeats one; Champion Intel and Resources are tabs, not rows.
-      const destinationsShown = fit.pages.filter((t) => ["My Profile", "Team", "Champion Intel", "Resources", "Players", "Leaderboards", "Matches"].includes(t));
-      pass("frame", "phone: the account screen holds the account's own items only, no destination among them (Champion Intel and Resources are tabs)", destinationsShown.length === 0 && fit.pages.includes("Settings") && fit.tabs.includes("Champion Intel") && fit.tabs.includes("Resources"), { rows: fit.pages, tabs: fit.tabs });
+      // no row repeats one; Champions and Resources are tabs, not rows.
+      const destinationsShown = fit.pages.filter((t) => ["My Profile", "Team", "Champions", "Resources", "Players", "Leaderboards", "Matches"].includes(t));
+      pass("frame", "phone: the account screen holds the account's own items only, no destination among them (Champions and Resources are tabs)", destinationsShown.length === 0 && fit.pages.includes("Settings") && fit.tabs.includes("Champions") && fit.tabs.includes("Resources"), { rows: fit.pages, tabs: fit.tabs });
       if (fit.signOut) pass("frame", "phone: Sign out is in view without scrolling the account screen", fit.signOut.inView, fit.signOut);
       else if (local) warn("frame", "phone: Sign out not offered", { why: "LIVE_LOCAL=1: the demo build has no sign-in; the screen holds the mode switch" });
       else pass("frame", "phone: Sign out is in view without scrolling the account screen", false, { signOut: null });
@@ -726,7 +721,7 @@ async function frameChecks(page, kind, context) {
   });
   const { entries: barEntries, ...barFacts } = bar;
   pass("frame", `${kind}: the top bar holds the destinations, one tap each, Team marked as the page shown, and no drawer`, bar.navs === 1 && bar.inTopBar && bar.destinations >= 2 && bar.teamCurrent && !bar.drawer, barFacts);
-  pass("frame", `${kind}: the top bar's destinations are the sidebar's, My Profile, Team, Champion Intel and Resources, Champion Intel at /lookup`, destinationsInOrder(barEntries), { entries: barEntries.map((e) => e.label), championLookup: barEntries.find((e) => e.label === "Champion Intel")?.href ?? null });
+  pass("frame", `${kind}: the top bar's destinations are the sidebar's, My Profile, Team, Champions and Resources, Champions at /lookup`, destinationsInOrder(barEntries), { entries: barEntries.map((e) => e.label), championLookup: barEntries.find((e) => e.label === "Champions")?.href ?? null });
   await shot(page, `${kind}-frame-topbar`);
   await accountMenuFirstTap(page, kind, page.getByTestId("mobile-topbar").getByTestId("account-menu-button"));
 }
@@ -1106,19 +1101,21 @@ async function recordsFacts(page, kind) {
  * the board's fixed words only (no name leaves the page): what the score is ranked by and how to read
  * it, nothing folded or scrolling inside the page, the columns, the ranking of the active players
  * with a place (none skipped, first in gold), each row's counts and its role icon's name, compact
- * rows. On the desktop and the tablet (the beside form; a phone's sheet may scroll, as a sheet does)
- * the first Score is opened and its breakdown read: the final line gives the score shown, the points
- * add up, it opens whole, it claims no champion and role adjustment on the team-wide fallback; then
- * closed with Escape, and opened by Enter to check the keyboard's way out (Tab past its end goes on
- * after the Score, Shift+Tab back to it). A team with no ranked player is a warning, and so is a score
- * compared with the team's own games (too few other players' games).
+ * rows, and each row's arithmetic redone from what it shows (made, role average, score). On the
+ * desktop and the tablet (the beside form; a phone's sheet may scroll, as a sheet does) the first Score
+ * is opened and its breakdown read: its four lines (the made, the role average per position, the
+ * score's arithmetic, luck) agree with the row and with themselves, it opens whole; then closed with
+ * Escape, and opened by Enter to check the keyboard's way out (Tab past its end goes on after the
+ * Score, Shift+Tab back to it). A team with no ranked player is a warning.
  */
 async function multikillFacts(page, kind) {
   const read = await page.evaluate(readMultikillBoard, MULTIKILL_ROLE_LABEL);
   for (const v of multikillVerdicts({ kind, read })) check("leaderboards", v.name, v.status, v.detail);
   if (kind === "phone") return;
   const first = page.locator("[data-testid=multikill-row] [data-testid=multikill-score-open]").first();
-  const rowScore = read?.rows?.[0]?.score ?? null;
+  const top = read?.rows?.[0] ?? null;
+  const row = top ? { score: top.score, made: top.made, average: top.average } : null;
+  const rowScore = row?.score ?? null;
   let breakdown = { present: false };
   let forward = null;
   let back = null;
@@ -1151,7 +1148,7 @@ async function multikillFacts(page, kind) {
     if (await page.locator(panel).count()) await page.keyboard.press("Escape");
     await page.evaluate(() => window.scrollTo(0, 0));
   }
-  for (const v of breakdownVerdicts({ kind, read: breakdown, rowScore })) check("leaderboards", v.name, v.status, v.detail);
+  for (const v of breakdownVerdicts({ kind, read: breakdown, row })) check("leaderboards", v.name, v.status, v.detail);
   if (breakdown.present) for (const v of breakdownKeyboardVerdicts({ kind, forward, back })) check("leaderboards", v.name, v.status, v.detail);
 }
 
@@ -1365,8 +1362,8 @@ async function resourcesFacts(page, kind) {
  * server), read at 1440 × 900 on the aligned board, swapped (one request), read, and the first
  * column's ✕ pressed (one request), which leaves the first champion alone; each read with the
  * champion's builds and runes (streamed in after the abilities, waited for); then Matchup Intel's old address
- * (/resources/matchups?role=top&champion=Riven&vs=Mordekaiser), which must land on Champion Intel's
- * Compare with both champions and the lane (lane=TOP). What is read and asserted is in scripts/champion-lookup-facts.mjs, beside its unit
+ * (/resources/matchups?role=top&champion=Riven&vs=Mordekaiser), which must land on Champions'
+ * Compare with both champions and no lane (the lane was dropped on 1 Dec 2026). What is read and asserted is in scripts/champion-lookup-facts.mjs, beside its unit
  * test. It reads nothing beyond what the page itself reads (the session, the cached roster and
  * patch, the chosen champions' stored abilities and their cached build totals).
  */
@@ -1390,7 +1387,7 @@ function healthPatchNow() {
   }
 }
 
-/** Champion Intel's streamed builds in the page (attached, shown or not: a desktop window's board shows one section at a time). */
+/** Champions' streamed builds in the page (attached, shown or not: a desktop window's board shows one section at a time). */
 const BUILDS_ARRIVED = { state: "attached", timeout: 20_000 };
 
 async function championLookupFacts(page, kind) {
@@ -1461,7 +1458,7 @@ async function championLookupFacts(page, kind) {
     else if (read && step === "swap") swapped = read;
     else if (read) removed = read;
   }
-  // Matchup Intel's old address: one redirect, to Champion Intel's Compare with both champions and the lane.
+  // Matchup Intel's old address: one redirect, to Champions' Compare with both champions (the old lane dropped since 1 Dec 2026).
   await page.goto(`${base}/resources/matchups?role=top&champion=Riven&vs=Mordekaiser`, { waitUntil: "domcontentloaded" });
   // Compare shows two columns, so the wait names the second one, shown inside main: until React
   // reveals the streamed page, both sit in a hidden block outside main (the heading with them).
@@ -1538,39 +1535,13 @@ async function buildsChampionFacts(page, log, kind) {
   };
   try {
     input.arena = await choose("arena");
+    input.aram = await choose("aram");
     input.mayhem = await choose("mayhem");
     input.back = await choose("rift");
   } catch {
     // A step that did not finish leaves its read undefined: its fact names it.
   }
   say(input);
-}
-
-/**
- * MATCHUP INTEL, one page load and one request (docs/LIVE_VALIDATION.md, "What it checks";
- * docs/MATCHUP_INTEL.md): Champion Intel's Compare with a lane, a common pair (Ahri against Zed in
- * Mid) at the check's 1440 × 900, the band waited for (streamed after the abilities), read; then
- * Swap (one request), read again. What is read and asserted is in scripts/matchup-facts.mjs, beside
- * its unit test. It reads what the page reads: the two champions' stored abilities, the pair's lane
- * totals (cached six hours) and its published notes; counts and the page's own words only.
- */
-async function matchupFacts(page) {
-  await page.getByTestId("lookup-view").and(page.locator("[data-ready=true]")).waitFor({ timeout: 20_000 });
-  await softWait(page.getByTestId("matchup-band"), { timeout: 20_000 });
-  const at = await page.evaluate(readMatchup, MATCHUP_READ);
-  let swapped;
-  let stopped;
-  try {
-    await page.getByTestId("lookup-swap").click({ timeout: 5_000 });
-    await page.waitForFunction(() => new URLSearchParams(location.search).get("champion") === "Zed", null, { timeout: 20_000 });
-    await page.locator('[data-testid="matchup-band"][data-a="Zed"]').waitFor({ timeout: 20_000 });
-    swapped = await page.evaluate(readMatchup, MATCHUP_READ);
-  } catch {
-    stopped = "swap";
-  }
-  const healthPatch = report.health ? report.health.patch : healthPatchNow();
-  // The verification account holds the default access, which may see teammates' statistics.
-  for (const v of matchupVerdicts({ at, swapped, stopped, healthPatch, mayStats: true })) check("matchup", v.name, v.status, v.detail);
 }
 
 /**
@@ -1774,7 +1745,8 @@ async function championPreviewFacts(page, kind) {
   const opponent = content.locator("[data-testid=champion-preview-opponent] > button").first();
   if (await opponent.count()) {
     await opponent.click();
-    await softWait(content.getByTestId("champion-preview-lookup"), { timeout: 15_000 });
+    // The opponent's detail opened (since 1 Dec 2026 it holds its games and no link to Champions, /lookup).
+    await softWait(content.getByTestId("champion-preview-pairing"), { timeout: 15_000 });
   }
   const read = await page.evaluate(readChampionPreview, i);
   const at = read.open && shownFirst.open && !(read.opponents ?? []).length ? { ...read, opponents: shownFirst.opponents, folded: shownFirst.folded } : read;
@@ -2874,23 +2846,16 @@ for (const [kind, options] of Object.entries(VIEWPORTS)) {
       await page.unroute(siteIcon);
     }
   });
-  // Champion Intel, once, on the desktop: one champion (its facts above), at the cost of one page load and one redirect.
+  // Champions (Champion Intel until 1 Dec 2026), once, on the desktop: one champion (its facts above), at the cost of one page load and one redirect.
   if (kind === "desktop") {
-    await guarded("champion-lookup", `${kind}: Champion Intel`, async () => {
+    await guarded("champion-lookup", `${kind}: Champions`, async () => {
       if (await visit(page, log, kind, "champion-lookup", "/lookup?champion=Ahri", { fullPage: false })) {
         await axe(page, kind, "champion-lookup");
         await championLookupFacts(page, kind);
       }
     });
-    // Champion Intel's builds from the global sample, held to /api/health's flag: one or two page loads, then the categories in the page.
-    await guarded("builds", `${kind}: Champion Intel's builds and runes`, async () => buildsChampionFacts(page, log, kind));
-    // Matchup Intel: Compare with a lane, one page load and the swap.
-    await guarded("matchup", `${kind}: Matchup Intel`, async () => {
-      if (await visit(page, log, kind, "matchup", "/lookup?champion=Ahri&champion2=Zed&lane=MID", { fullPage: false })) {
-        await axe(page, kind, "matchup");
-        await matchupFacts(page);
-      }
-    });
+    // Champions' builds from the global sample, held to /api/health's flag: one or two page loads, then the categories in the page.
+    await guarded("builds", `${kind}: Champions' builds and runes`, async () => buildsChampionFacts(page, log, kind));
   }
   // Wide screens in the desktop's own context (signed in already): four pages at 2560 × 1440.
   if (kind === "desktop") await guarded("frame", "the profile's tabs", async () => profileTabsLevel());

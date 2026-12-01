@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  ARAM_ONLY_LINE,
   BUILD_RULES,
   CATEGORY_NAMES,
   POPULAR_CHAMPIONS,
@@ -18,7 +19,7 @@ import {
 } from "../../../scripts/builds-facts.mjs";
 import { OPTIONS_PER_PART, OPTION_MIN_GAMES, OPTION_MIN_SHARE, PART_MIN_GAMES, SHOW_GAMES, SMALL_SAMPLE_GAMES, WIN_RATE_GAMES } from "@/domain/global-builds";
 import { GLOBAL_PLATFORMS } from "@/domain/global-builds";
-import { ARENA_NO_WIN_RATES, CATEGORY_LABELS, MAYHEM_WORDS, SOURCE_TIP, fewWords, noneWords, sourceTip, sourceWords } from "@/domain/global-builds-words";
+import { ARAM_ONLY, ARENA_NO_WIN_RATES, CATEGORY_LABELS, MAYHEM_WORDS, SOURCE_TIP, fewWords, noneWords, sourceTip, sourceWords } from "@/domain/global-builds-words";
 
 /*
   The Production check's builds facts (scripts/builds-facts.mjs; docs/LIVE_VALIDATION.md, "What it
@@ -26,7 +27,8 @@ import { ARENA_NO_WIN_RATES, CATEGORY_LABELS, MAYHEM_WORDS, SOURCE_TIP, fewWords
   that keeps them and fails, naming what, on one that does not: builds shown while the collection
   is off, a source line that is not the global sample's, a default role that is not the most
   common, more than three choices, shares that do not add up, a win rate under 100 games or in
-  Arena, "Most common" where it is not clear, a team word, a category not offered.
+  Arena, "Most common" where it is not clear, a team word, a category not offered, an ARAM view
+  with a role, without win rates or without the line that it is not ARAM: Mayhem.
 */
 
 const option = (over: Partial<BuildsOptionRead> = {}): BuildsOptionRead => ({ share: 0.56, games: 812, win: 0.514, shown: "56%", winText: "51% won", winTip: "Won 51% of 812 games, likely 48–55%. A record of these games, not a forecast.", pictures: 3, words: "", ...over });
@@ -44,7 +46,7 @@ const part = (name: string, over: Partial<BuildsPartRead> = {}): BuildsPartRead 
   options: [option({ pictures: name === "skills" ? 0 : 3, ...(SLOTS.includes(name) ? { winText: "56%" } : {}) }), option({ share: 0.3, shown: "30%", games: 435, win: 0.5, winText: SLOTS.includes(name) ? "30%" : "50% won", pictures: name === "skills" ? 0 : 3 })],
   ...over,
 });
-const CATEGORIES = (on: string) => (["rift", "arena", "mayhem"] as const).map((value) => ({ value, name: CATEGORY_NAMES[value], on: value === on }));
+const CATEGORIES = (on: string) => (["rift", "arena", "aram", "mayhem"] as const).map((value) => ({ value, name: CATEGORY_NAMES[value], on: value === on }));
 const column = (n: number, over: Partial<BuildsColumnRead> = {}): BuildsColumnRead => ({
   n,
   status: "shown",
@@ -57,7 +59,8 @@ const column = (n: number, over: Partial<BuildsColumnRead> = {}): BuildsColumnRe
     { role: "SUPPORT", games: 1450, share: 0.82 },
     { role: "ADC", games: 160, share: 0.09 },
   ],
-  line: "Global sample · 41,250 games · all regions and ranks · patch 26.23",
+  line: "Global sample · 163,630 games · all regions, all ranks · last 3 patches",
+  currentPatch: "26.23",
   sourceTip: SOURCE_TIP,
   sampleGames: 41_250,
   roleGames: 1450,
@@ -74,7 +77,7 @@ const column = (n: number, over: Partial<BuildsColumnRead> = {}): BuildsColumnRe
   ...over,
 });
 const read = (columns: BuildsColumnRead[], over: Partial<BuildsRead> = {}): BuildsRead => ({ url: "/lookup?champion=Ezreal", buildInAddress: null, queueInAddress: null, roleInAddress: null, loads: 1, mark: false, columns, ...over });
-const none = (n: number, category: "rift" | "arena" = "rift"): BuildsColumnRead => column(n, { status: "none", category, categories: CATEGORIES(category), stateLine: `${CATEGORY_LABELS[category]} builds are not collected yet`, state: "none", parts: [], roles: [], role: null, defaultRole: null, line: "", roleGames: null, small: null, wins: 0 });
+const none = (n: number, category: "rift" | "arena" | "aram" = "rift"): BuildsColumnRead => column(n, { status: "none", category, categories: CATEGORIES(category), stateLine: `${CATEGORY_LABELS[category]} builds are not collected yet`, state: "none", parts: [], roles: [], role: null, defaultRole: null, line: "", roleGames: null, small: null, wins: 0 });
 const mayhem = (n: number): BuildsColumnRead => column(n, { status: "blocked", category: "mayhem", categories: CATEGORIES("mayhem"), stateLine: MAYHEM_WORDS, state: "blocked", parts: [], roles: [], role: null, defaultRole: null, line: "", wins: 0 });
 const arenaShown = (n: number): BuildsColumnRead =>
   column(n, {
@@ -90,8 +93,11 @@ const arenaShown = (n: number): BuildsColumnRead =>
     ),
   });
 
-const ON = { kind: "desktop", collection: "on" as const, healthPatch: "16.23", at: read([column(1), column(2)]), arena: read([arenaShown(1), arenaShown(2)], { buildInAddress: "arena", mark: true }), mayhem: read([mayhem(1), mayhem(2)], { buildInAddress: "mayhem", mark: true }), back: read([column(1), column(2)], { mark: true }) };
-const OFF = { kind: "desktop", collection: "off" as const, healthPatch: "16.23", at: read([none(1)]), arena: read([none(1, "arena")], { buildInAddress: "arena", mark: true }), mayhem: read([mayhem(1)], { buildInAddress: "mayhem", mark: true }), back: read([none(1)], { mark: true }) };
+/** ARAM shown (1 Dec 2026): Summoner's Rift's parts with no role, win rates, and the line that it is the Howling Abyss's ARAM. */
+const aramShown = (n: number): BuildsColumnRead => column(n, { category: "aram", categories: CATEGORIES("aram"), role: null, defaultRole: null, roles: [], aramOnly: ARAM_ONLY_LINE, line: "Global sample · 71,650 games · all regions, all ranks · last 3 patches" });
+
+const ON = { kind: "desktop", collection: "on" as const, healthPatch: "16.23", at: read([column(1), column(2)]), arena: read([arenaShown(1), arenaShown(2)], { buildInAddress: "arena", mark: true }), aram: read([aramShown(1), aramShown(2)], { buildInAddress: "aram", mark: true }), mayhem: read([mayhem(1), mayhem(2)], { buildInAddress: "mayhem", mark: true }), back: read([column(1), column(2)], { mark: true }) };
+const OFF = { kind: "desktop", collection: "off" as const, healthPatch: "16.23", at: read([none(1)]), arena: read([none(1, "arena")], { buildInAddress: "arena", mark: true }), aram: read([none(1, "aram")], { buildInAddress: "aram", mark: true }), mayhem: read([mayhem(1)], { buildInAddress: "mayhem", mark: true }), back: read([none(1)], { mark: true }) };
 const failed = (input: Parameters<typeof buildsVerdicts>[0]) =>
   buildsVerdicts(input)
     .filter((v) => v.status === "FAIL")
@@ -101,19 +107,31 @@ describe("the Production check's builds facts", () => {
   it("hold the page's rules and words", () => {
     expect(BUILD_RULES).toEqual({ show: SHOW_GAMES, small: SMALL_SAMPLE_GAMES, part: PART_MIN_GAMES, optionGames: OPTION_MIN_GAMES, optionShare: OPTION_MIN_SHARE, options: OPTIONS_PER_PART, winGames: WIN_RATE_GAMES });
     expect(CATEGORY_NAMES).toEqual(CATEGORY_LABELS);
+    expect(ARAM_ONLY_LINE).toBe(ARAM_ONLY);
     const all = [...GLOBAL_PLATFORMS];
-    expect(SOURCE_LINE.test(sourceWords({ categoryGames: 41_250, patch: "26.23", currentPatch: "26.23", previousPatch: false, platforms: all }))).toBe(true);
-    expect(SOURCE_LINE.exec(sourceWords({ categoryGames: 1, patch: "26.22", currentPatch: "26.23", previousPatch: true, platforms: all }))?.slice(1)).toEqual(["26.22", "26.23"]);
+    const W = ["26.23", "26.22", "26.21"];
+    const sample = { categoryGames: 163_630, currentPatch: "26.23", patches: W, windowPatches: W, platforms: all };
+    expect(SOURCE_LINE.test(sourceWords(sample))).toBe(true);
+    expect(SOURCE_LINE.test(sourceWords({ ...sample, patches: W.slice(0, 2) }))).toBe(true);
+    expect(SOURCE_LINE.test(sourceWords({ ...sample, categoryGames: 1, patches: ["26.22"] }))).toBe(true);
+    expect(SOURCE_LINE.test(sourceWords({ ...sample, patches: ["26.23", "26.21"] }))).toBe(true);
+    expect(SOURCE_LINE.test(sourceWords({ ...sample, currentPatch: "27.1", patches: ["27.1"], windowPatches: ["27.1"] }))).toBe(true);
     // Added 30 Nov 2026 (review ops-4): with a region not counted the line says how many are, and its ⓘ still says what the sample is.
-    expect(SOURCE_LINE.test(sourceWords({ categoryGames: 41_250, patch: "26.23", currentPatch: "26.23", previousPatch: false, platforms: all.slice(2) }))).toBe(true);
-    expect(SOURCE_LINE.test("Global sample · 41,250 games · all regions · patch 26.23")).toBe(false);
-    expect(sectionProblems(column(1, { line: sourceWords({ categoryGames: 41_250, patch: "26.23", currentPatch: "26.23", previousPatch: false, platforms: all.slice(1) }), sourceTip: sourceTip(all.slice(1)) }), "26.23")).toEqual([]);
+    expect(SOURCE_LINE.test(sourceWords({ ...sample, platforms: all.slice(2) }))).toBe(true);
+    expect(SOURCE_LINE.test("Global sample · 41,250 games · all regions · last 3 patches")).toBe(false);
+    // Changed 1 Dec 2026 (every rank, the last 3 patches): the high-elo frame's words and one patch, the previous one said so, are no longer the page's.
+    expect(SOURCE_LINE.test("Global sample · 41,250 games · all regions, Diamond+ · patch 26.23")).toBe(false);
+    expect(SOURCE_LINE.test("Global sample · 41,250 games · all regions, all ranks · patch 26.22 · not enough games on 26.23 yet")).toBe(false);
+    expect(SOURCE_LINE.test("Global sample · 41,250 games · all regions, all ranks · last 4 patches")).toBe(false);
+    expect(sectionProblems(column(1, { line: sourceWords({ ...sample, platforms: all.slice(1) }), sourceTip: sourceTip(all.slice(1)) }), "26.23")).toEqual([]);
+    expect(sectionProblems(column(1, { line: sourceWords({ ...sample, platforms: all.slice(3) }), sourceTip: sourceTip(all.slice(3)) }), "26.23")).toEqual([]);
     expect(lineProblems(none(1))).toEqual([]);
-    expect(lineProblems(column(1, { status: "few", stateLine: fewWords(42, "26.23"), parts: [] }))).toEqual([]);
-    // Added 30 Nov 2026 (review privacy-few-previous-patch): the previous patch's count, said so.
-    expect(lineProblems(column(1, { status: "few", stateLine: fewWords(42, "26.22", "26.23"), parts: [] }))).toEqual([]);
+    expect(lineProblems(column(1, { status: "few", stateLine: fewWords(42, W), parts: [] }))).toEqual([]);
+    expect(lineProblems(column(1, { status: "few", stateLine: fewWords(42, ["27.1"]), parts: [] }))).toEqual([]);
+    expect(lineProblems(column(1, { status: "few", stateLine: "Not enough games on patch 26.23 yet (previous patch 26.22: 42 of 100)", parts: [] }))).not.toEqual([]);
     expect(lineProblems(mayhem(1))).toEqual([]);
     expect(noneWords("arena")).toBe("Arena builds are not collected yet");
+    expect(lineProblems(none(1, "aram"))).toEqual([]);
     // The source's ⓘ says "the team's own games play no part": that is not a team word.
     expect(TEAM_WORDS.test(SOURCE_TIP)).toBe(false);
     for (const old of ["From 143 games in the team's matches · patch 26.23 · all ranks", "Ranked Solo/Duo", "Highest win rate", "Master+ ranked games"]) expect(TEAM_WORDS.test(old), old).toBe(true);
@@ -137,12 +155,17 @@ describe("the Production check's builds facts", () => {
   it("off: never builds, and every opened champion's line says so", () => {
     const name = "/api/health says the global builds' collection is off, and every champion opened says its Summoner's Rift builds are not collected yet, in one line";
     expect(failed({ ...OFF, at: read([column(1)]) })).toContain(name);
-    expect(failed({ ...OFF, at: read([column(1, { status: "few", stateLine: fewWords(42, "26.23"), parts: [] })]) })).toEqual([name]);
+    expect(failed({ ...OFF, at: read([column(1, { status: "few", stateLine: fewWords(42, ["26.23", "26.22", "26.21"]), parts: [] })]) })).toEqual([name]);
     expect(failed({ ...OFF, arena: read([arenaShown(1)], { buildInAddress: "arena", mark: true }) })).toEqual(["Arena chosen in the page (no page load, build=arena in the address): not collected yet, in one line"]);
+    expect(failed({ ...OFF, aram: read([aramShown(1)], { buildInAddress: "aram", mark: true }) })).toEqual(["ARAM chosen in the page (no page load, build=aram in the address): not collected yet, in one line"]);
+    expect(failed({ ...OFF, aram: undefined })).toEqual(["ARAM chosen in the page (the category choice could not be used)"]);
   });
 
-  it("three categories offered, Summoner's Rift first and chosen, no build= in the address; ARAM: Mayhem's line", () => {
-    const offered = "the three categories are offered (Summoner's Rift, Arena, ARAM: Mayhem), the page opening on Summoner's Rift with no build= in the address";
+  // Changed 1 Dec 2026 (ARAM beside ARAM: Mayhem): three categories were offered.
+  it("four categories offered, Summoner's Rift first and chosen, no build= in the address; ARAM: Mayhem's line", () => {
+    const offered = "the four categories are offered (Summoner's Rift, Arena, ARAM, ARAM: Mayhem), the page opening on Summoner's Rift with no build= in the address";
+    // The page before ARAM (three categories) fails.
+    expect(failed({ ...OFF, at: read([{ ...none(1), categories: CATEGORIES("rift").filter((c) => c.value !== "aram") }]) })).toEqual([offered]);
     expect(failed({ ...OFF, at: read([{ ...none(1), categories: CATEGORIES("rift").slice(0, 2) }]) })).toEqual([offered]);
     expect(failed({ ...OFF, at: read([none(1)], { buildInAddress: "rift" }) })).toEqual([offered]);
     expect(failed({ ...OFF, mayhem: read([{ ...mayhem(1), stateLine: "Not collected yet" }], { buildInAddress: "mayhem" }) })).toEqual(["ARAM: Mayhem chosen in the page: one line, Riot keeps its matches private"]);
@@ -154,10 +177,15 @@ describe("the Production check's builds facts", () => {
     expect(failed({ ...OFF, at: read([{ ...none(1), identity: true }]) })).toEqual(["no Riot ID or account id in the builds"]);
   });
 
-  it("on: the source line is the global sample's on /api/health's patch, or the previous one said so", () => {
-    const source = "a popular champion's Summoner's Rift builds: the source line (a global sample, its games, all regions and ranks, /api/health's patch or the previous one said so) and its ⓘ (not every game, the team's own games no part)";
-    expect(failed({ ...ON, at: read([column(1, { line: "Global sample · 41,250 games · all regions and ranks · patch 26.22 · not enough games on 26.23 yet" })]) })).toEqual([]);
-    expect(failed({ ...ON, at: read([column(1, { line: "Global sample · 41,250 games · all regions and ranks · patch 26.22" })]) })).toEqual([source]);
+  it("on: the source line is the global sample's over the last 3 patches, its current patch /api/health's", () => {
+    const source = "a popular champion's Summoner's Rift builds: the source line (a global sample, its games, all regions and ranks, the last 3 patches counted together, the current one /api/health's) and its ⓘ (the ranked ladders of every tier, not every game, the team's own games no part)";
+    expect(failed({ ...ON, at: read([column(1, { line: "Global sample · 104,730 games · all regions, all ranks · last 2 patches" })]) })).toEqual([]);
+    expect(failed({ ...ON, at: read([column(1, { line: "Global sample · 63,480 games · all regions, all ranks · patch 26.22" })]) })).toEqual([]);
+    // The window's current patch is not the game's.
+    expect(failed({ ...ON, at: read([column(1, { currentPatch: "26.22" })]) })).toEqual([source]);
+    // The high-elo frame's words (30 Nov to 1 Dec 2026), and one patch with the previous one said so, are not the sample's.
+    expect(failed({ ...ON, at: read([column(1, { line: "Global sample · 41,250 games · all regions, Diamond+ · patch 26.23" })]) })).toEqual([source]);
+    expect(failed({ ...ON, at: read([column(1, { sourceTip: "Public matches of players at Diamond and above on every region's ranked ladders, weighted by ladder size. A sample, not every game; the team's own games play no part." })]) })).toEqual([source]);
     expect(failed({ ...ON, at: read([column(1, { line: "From 143 games in the team's matches · patch 26.23 · all ranks" })]) })).toEqual([source]);
     expect(failed({ ...ON, at: read([column(1, { sourceTip: "Public matches." })]) })).toEqual([source]);
   });
@@ -218,10 +246,30 @@ describe("the Production check's builds facts", () => {
     expect(failed({ ...ON, arena: read([none(1, "arena"), none(2, "arena")], { buildInAddress: "arena", mark: true }) })).toEqual([]);
   });
 
+  // Added 1 Dec 2026 (the owner's request: ARAM in the builds and runes, not just Mayhem).
+  it("on: ARAM chosen in the page shows Summoner's Rift's parts with no role, win rates as on the Rift, and the line that it is not ARAM: Mayhem", () => {
+    const aram = "ARAM chosen in the page (no page load, build=aram in the address, no queue): Summoner's Rift's parts with no role, win rates as on the Rift, the line that it is the Howling Abyss's ARAM and not ARAM: Mayhem, or its one line";
+    expect(sectionProblems(aramShown(1), "26.23")).toEqual([]);
+    expect(failed({ ...ON, aram: read([{ ...aramShown(1), aramOnly: "" }, aramShown(2)], { buildInAddress: "aram", mark: true }) })).toEqual([aram]);
+    expect(failed({ ...ON, aram: read([{ ...aramShown(1), roles: [{ role: "ADC", games: 400, share: 1 }], role: "ADC" }, aramShown(2)], { buildInAddress: "aram", mark: true }) })).toEqual([aram]);
+    expect(failed({ ...ON, aram: read([{ ...aramShown(1), noWin: ARENA_NO_WIN_RATES }, aramShown(2)], { buildInAddress: "aram", mark: true }) })).toEqual([aram]);
+    // A win rate from 100 games is ARAM's as the Rift's: none there fails.
+    const noWin = aramShown(1);
+    noWin.parts[0] = part("page", { options: [option({ win: null, winText: "", winTip: "" })] });
+    expect(sectionProblems(noWin, "26.23")).toContain("page: no win rate from 100 games");
+    expect(failed({ ...ON, aram: read([aramShown(1), aramShown(2)], { buildInAddress: "aram", mark: false }) })).toEqual([aram]);
+    expect(failed({ ...ON, aram: read([aramShown(1), aramShown(2)], { buildInAddress: "mayhem", mark: true }) })).toEqual([aram]);
+    // ARAM's line is ARAM's only: on Summoner's Rift's view it is wrong.
+    expect(sectionProblems(column(1, { aramOnly: ARAM_ONLY_LINE }), "26.23")).toContain("aram line");
+    // ARAM with no builds for this champion: its one line.
+    expect(failed({ ...ON, aram: read([none(1, "aram"), none(2, "aram")], { buildInAddress: "aram", mark: true }) })).toEqual([]);
+    expect(buildsPath(["Jinx"], "aram")).toBe("/lookup?champion=Jinx&build=aram");
+  });
+
   it("on: Compare's rows level; a popular champion without builds yet is a warning with its line, never a failure", () => {
     const level = "Compare: each part's row level across the two champions' builds, group by group, every part in one of them, nothing scrolling inside";
     expect(failed({ ...ON, at: read([column(1), column(2, { parts: RIFT.map((p, i) => part(p, { top: 500 + i * 40 + (p === "core" ? 6 : 0) })) })]) })).toEqual([level]);
-    const empty = { ...ON, at: read([none(1), column(2, { status: "few", stateLine: fewWords(42, "26.23"), parts: [], roles: [] })]), arena: read([none(1, "arena"), none(2, "arena")], { buildInAddress: "arena", mark: true }) };
+    const empty = { ...ON, at: read([none(1), column(2, { status: "few", stateLine: fewWords(42, ["26.23", "26.22", "26.21"]), parts: [], roles: [] })]), arena: read([none(1, "arena"), none(2, "arena")], { buildInAddress: "arena", mark: true }) };
     expect(failed(empty)).toEqual([]);
     expect(buildsVerdicts(empty).some((v) => v.status === "WARN" && /none of the popular champions/.test(v.name))).toBe(true);
     expect(failed({ ...empty, at: read([{ ...none(1), stateLine: "Not enough Ranked Flex games" }]) })).toEqual(["each champion without builds says so in one line (not collected yet, or not enough games yet with the count)"]);

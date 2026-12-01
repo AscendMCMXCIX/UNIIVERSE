@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { nextRankedYear, RANKED_2027_FROM, RANKED_YEAR_START, RANKED_YEARS, rankedSeasonAt, rankedSeasonName, rankedSeasonOfPatch, rankedYearAt, rankedYearOfPatch, seasonOfYearAt } from "./ranked-year";
+import { nextRankedYear, RANKED_2027_FROM, RANKED_YEAR_START, RANKED_YEARS, rankedSeasonAt, rankedSeasonName, rankedSeasonOfPatch, rankedYearAt, rankedYearHealth, rankedYearOfPatch, seasonOfYearAt } from "./ranked-year";
 
 describe("the 2026 ranked year", () => {
   it("starts on 8 January 2026", () => {
@@ -64,5 +64,42 @@ describe("the 2027 ranked year", () => {
     expect(seasonOfYearAt(y2027, Date.UTC(2027, 0, 3)).label).toBe("Season 1");
     // The 2026 ladder read in January 2027 (an account not reset yet) is still in its Season 3.
     expect(seasonOfYearAt(RANKED_YEARS[0]!, Date.UTC(2027, 0, 20)).label).toBe("Season 3");
+  });
+});
+
+/*
+  The 2028 guard (30 Nov 2026): RANKED_YEARS ends with 2027, so a 2028 patch (18.1, Riot's 28.1) would
+  place no game in a year or season, quietly. /api/health lists "ranked-year" as failing from the
+  first patch of a game version with no entry, which fails the scheduled Data jobs run on that day
+  and says what to add.
+*/
+describe("the ranked year of the current patch (/api/health)", () => {
+  it("is ok for every patch of a known year, in either numbering", () => {
+    expect(rankedYearHealth("16.23")).toEqual({ state: "ok", patch: "26.23", year: 2026, message: null });
+    expect(rankedYearHealth("26.23")).toEqual({ state: "ok", patch: "26.23", year: 2026, message: null });
+    expect(rankedYearHealth("17.1")).toEqual({ state: "ok", patch: "27.1", year: 2027, message: null });
+    expect(rankedYearHealth("27.24")).toMatchObject({ state: "ok", year: 2027 });
+  });
+
+  it("is missing from the first patch of a game version after the last known year, and names the entry to add", () => {
+    const last = RANKED_YEARS[RANKED_YEARS.length - 1]!;
+    expect(last).toMatchObject({ year: 2027, major: 17 });
+    for (const patch of ["18.1", "28.1", "18.3"]) {
+      const h = rankedYearHealth(patch);
+      expect(h.state, patch).toBe("missing");
+      expect(h.year, patch).toBeNull();
+      expect(h.message, patch).toContain("add 2028's entry (major 18) to RANKED_YEARS in src/domain/ranked-year.ts");
+    }
+    expect(rankedYearHealth("28.1").patch).toBe("28.1");
+    expect(rankedYearHealth("18.1").message).toMatch(/^Patch 28\.1 \(game version 18\) has no ranked year/);
+    expect(rankedYearHealth("29.1").message).toContain("add 2029's entry (major 19)");
+  });
+
+  it("never lists an earlier patch (an old offline fixture), an unreadable one, or none", () => {
+    expect(rankedYearHealth("15.24")).toEqual({ state: "ok", patch: "25.24", year: null, message: null });
+    expect(rankedYearHealth("14.1")).toMatchObject({ state: "ok", year: null });
+    expect(rankedYearHealth("not a patch")).toEqual({ state: "ok", patch: null, year: null, message: null });
+    expect(rankedYearHealth(null)).toEqual({ state: "ok", patch: null, year: null, message: null });
+    expect(rankedYearHealth(undefined).state).toBe("ok");
   });
 });

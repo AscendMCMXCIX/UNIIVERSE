@@ -13,6 +13,12 @@ export interface ChromeTab {
   key: string;
   href: string;
   label: string;
+  /**
+   * The whole name read out where `label` is a phone's shorter one (a profile's "Champions" is
+   * "All Champions"), so the row's tab never shares its name with a destination's ("Champions",
+   * the bars' link to /lookup) on the same screen. What shows is always part of it.
+   */
+  name?: string;
   testId: string;
   /** False: never fetched ahead of a tap (a profile's sections: nav.ts, prefetchOf). */
   prefetch?: false;
@@ -66,6 +72,7 @@ export function ChromeTabs({ label, items, current, replace = false, keepScroll 
                     prefetch={t.prefetch}
                     data-keep-scroll={keepScroll ? "" : undefined}
                     aria-current={on ? "page" : undefined}
+                    aria-label={t.name && t.name !== t.label ? t.name : undefined}
                     onClick={(e) => {
                       setSheet(false);
                       if (stayOnCurrentPage(e, on)) return;
@@ -95,6 +102,7 @@ export function ChromeTabs({ label, items, current, replace = false, keepScroll 
                 prefetch={t.prefetch}
                 data-keep-scroll={keepScroll ? "" : undefined}
                 aria-current={on ? "page" : undefined}
+                aria-label={t.name && t.name !== t.label ? t.name : undefined}
                 onClick={(e) => {
                   if (stayOnCurrentPage(e, on)) return;
                   onChoose?.(!on && isPlainClick(e) ? t.key : null);

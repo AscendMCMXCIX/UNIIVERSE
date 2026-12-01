@@ -1,18 +1,19 @@
 import { z } from "zod";
-import { ALL_ROLE, AUGMENT_NAME, AUGMENT_RARITIES, COLLECTED_CATEGORIES, GLOBAL_KINDS, GLOBAL_PLATFORMS, LADDER_DIVISIONS, LADDER_TIERS, MAX_VALUE_LENGTH, MAX_VALUES_PER_KIND, PATCH_FORMAT, RIFT_POSITIONS, rowProblem, totalsProblem } from "@/domain/global-builds";
+import { ALL_ROLE, AUGMENT_NAME, AUGMENT_RARITIES, COLLECTED_CATEGORIES, FRAME_TIERS, GLOBAL_KINDS, GLOBAL_PLATFORMS, isFrameStratum, LADDER_DIVISIONS, LADDER_STRATA, MAX_VALUE_LENGTH, MAX_VALUES_PER_KIND, PATCH_FORMAT, RIFT_POSITIONS, rowProblem, totalsProblem } from "@/domain/global-builds";
 
 /*
   What the global builds' ingestion route accepts (docs/GLOBAL_BUILDS.md, "The data path"): strict
-  schemas, so a request can only ever carry counts of the kinds' formats, servers, tiers and augment
-  names. Every object is strict (a field it does not have, a player's or a match's identifier among
-  them, is refused, not ignored); every number is finite and non-negative, every count a whole
+  schemas, so a request can only ever carry counts of the kinds' formats, servers, the frame's tiers
+  (Iron to Challenger, FRAME_TIERS: anything that is not a ladder tier is refused) and augment names. Every
+  object is strict (a field it does not have, a player's or a match's identifier among them, is
+  refused, not ignored); every number is finite and non-negative, every count a whole
   number, every list bounded; the rows' and totals' deep rules are the contract's (domain/global-builds
   rowProblem, totalsProblem). A refusal names the field or the rule, never the value sent.
 */
 
 /** A window's counts are untrimmed deltas: each kind may hold this many values (the route trims to MAX_VALUES_PER_KIND when it merges). */
 export const MAX_DELTA_VALUES = MAX_VALUES_PER_KIND * 5;
-/** Rows in one window's request (one platform's day: every champion in every role of both categories, with room). */
+/** Rows in one window's request (one platform's day: every champion in every role of every category, about 1,200 a patch, with room for a window across a patch day). */
 export const MAX_WINDOW_ROWS = 4_000;
 /** The request body's largest size, under Vercel's 4.5 MB limit. */
 export const MAX_BODY_BYTES = 4_000_000;
@@ -46,14 +47,14 @@ export const rowSchema = z
     if (problem) ctx.addIssue({ code: "custom", message: `row: ${problem}` });
   });
 
-/** A window's games per patch and category: n matches, their Σ weight, the ladder tiers their drawn players came from. */
+/** A window's games per patch and category: n matches, their Σ weight, the frame's tiers their drawn players came from. */
 export const totalsDeltaSchema = z
   .object({
     patch,
     category: z.enum(COLLECTED_CATEGORIES),
     n: whole(1e9),
     w: weight,
-    tiers: z.array(z.enum(LADDER_TIERS)).max(LADDER_TIERS.length),
+    tiers: z.array(z.enum(FRAME_TIERS)).max(FRAME_TIERS.length),
   })
   .strict()
   .superRefine((t, ctx) => {
@@ -72,11 +73,12 @@ export const windowSchema = z
     start: instant,
     end: instant,
     rows: z.array(rowSchema).max(MAX_WINDOW_ROWS),
-    totals: z.array(totalsDeltaSchema).max(8),
+    // Each category's games on each patch the window holds (three categories, at most the three kept patches and a newer one).
+    totals: z.array(totalsDeltaSchema).max(12),
   })
   .strict();
 
-/** A patch's ladder sizes, stratum by stratum (players and pages, counted once a patch). */
+/** A patch's ladder sizes, stratum by stratum of the frame (players and pages, counted once a patch): at most every platform's LADDER_STRATA (15 × 31), each a ladder tier with one of its own divisions (Master II refused). */
 export const populationSchema = z
   .object({
     kind: z.literal("population"),
@@ -84,12 +86,13 @@ export const populationSchema = z
     strata: z
       .array(
         z
-          .object({ platform, tier: z.enum(LADDER_TIERS), division: z.enum(LADDER_DIVISIONS), players: whole(10_000_000), pages: whole(100_000) })
+          .object({ platform, tier: z.enum(FRAME_TIERS), division: z.enum(LADDER_DIVISIONS), players: whole(10_000_000), pages: whole(100_000) })
           .strict()
+          .refine((s) => isFrameStratum(s), { message: "not a stratum of the frame", path: ["division"] })
           .refine((s) => (s.players === 0) === (s.pages === 0) && s.players <= s.pages * 1_000 && s.players >= s.pages - 1, "players and pages that cannot be"),
       )
       .min(1)
-      .max(GLOBAL_PLATFORMS.length * 31),
+      .max(GLOBAL_PLATFORMS.length * LADDER_STRATA.length),
   })
   .strict();
 

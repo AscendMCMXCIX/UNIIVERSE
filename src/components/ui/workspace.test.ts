@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { createElement as h } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { WS_TIER_ROWS, wsTierClass as championsTier } from "@/components/players/all-champions";
+import { CHAMPIONS_PER_PAGE, wsTierClass as championsTier } from "@/components/players/all-champions";
 import { WS_CARD_FILL, WS_CARD_SURFACE, WS_COLUMN, WS_FOOT, WS_FOOT_PINNED, WorkspaceCard, WorkspaceFoot, WorkspaceSection, workspaceMarks, wsTierClass } from "./workspace";
 
 /*
@@ -93,8 +93,10 @@ describe("WorkspaceCard and WorkspaceFoot", () => {
 });
 
 describe("wsTierClass", () => {
-  it("draws the first paint's rows by the window's height tiers, the same classes as All Champions' own for its tiers", () => {
-    for (let i = 0; i < 14; i++) expect(wsTierClass(i, WS_TIER_ROWS), `row ${i}`).toBe(championsTier(i));
+  it("draws the first paint's rows by the window's height tiers; All Champions' first page is its ten rows at every height (1 Dec 2026)", () => {
+    const ten = { gate: CHAMPIONS_PER_PAGE, mid: CHAMPIONS_PER_PAGE, tall: CHAMPIONS_PER_PAGE };
+    for (let i = 0; i < 14; i++) expect(wsTierClass(i, ten), `row ${i}`).toBe(championsTier(i));
+    expect([9, 10].map(championsTier)).toEqual([undefined, "ws:hidden"]);
     expect([0, 1, 2, 3, 4, 5, 6].map((i) => wsTierClass(i, { gate: 2, mid: 4, tall: 6 }))).toEqual([undefined, undefined, "ws:board-below-mid:hidden", "ws:board-below-mid:hidden", "ws:board-below-tall:hidden", "ws:board-below-tall:hidden", "ws:hidden"]);
   });
 });

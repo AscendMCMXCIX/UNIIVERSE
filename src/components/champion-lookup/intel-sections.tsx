@@ -10,26 +10,25 @@ import { sectionHref } from "@/components/ui/sectioned-workspace";
   CHAMPION INTEL's sections in the one-screen workspace (docs/CHAMPION_INTEL.md, "One screen on a
   desktop"; docs/RESPONSIVE.md, "One-screen desktop pages", pattern b): on a desktop window the board
   shows one part at a time under its champions' headers, chosen in one switch in the board's heading
-  (a segmented control, no other navigation): Matchup (Compare with a lane: Matchup Intel's band, which
-  led the page before, so it is first and the default there), Abilities, and Builds and runes (where a
-  champion shown has builds). Outside the workspace (phones, tablets, touch, short or narrow windows, a
+  (a segmented control, no other navigation): Abilities, and Builds and runes (where a champion shown
+  has builds). Matchup Intel's Matchup section was removed on 1 Dec 2026 (the owner's request:
+  Champion Intel is a quick lookup of abilities and builds and runes). Outside the workspace (phones, tablets, touch, short or narrow windows, a
   larger text size) every part is stacked as it always was and the switch is not drawn.
 
   The section is in the address (`?section=builds`; the first, the default, has none), so a link opens
   it, a reload keeps it, and each switch is an entry of its own, as a section tab's is: Back returns to
   the section before. Its links are plain links (they work before the page's code has run); a plain
-  click switches in place. A lane chosen goes to the Matchup section (it is what was asked for); the
-  section the address names that the page no longer has (Matchup with the lane gone, Builds with no
-  builds) reads as the first.
+  click switches in place. A section the address names that the page does not have (Builds with no
+  builds, or an old link's `section=matchup`) reads as the first, and the address drops it.
 */
 
-export type IntelSection = "matchup" | "abilities" | "builds";
+export type IntelSection = "abilities" | "builds";
 
-export const INTEL_SECTION_TITLES: Record<IntelSection, string> = { matchup: "Matchup", abilities: "Abilities", builds: "Builds and runes" };
+export const INTEL_SECTION_TITLES: Record<IntelSection, string> = { abilities: "Abilities", builds: "Builds and runes" };
 
-/** The sections the page has, in their order: Matchup with a lane, Abilities, Builds and runes where any champion shown has builds. */
-export function intelSections(o: { lane: boolean; builds: boolean }): IntelSection[] {
-  return [...(o.lane ? (["matchup"] as const) : []), "abilities", ...(o.builds ? (["builds"] as const) : [])];
+/** The sections the page has, in their order: Abilities, then Builds and runes where any champion shown has builds. */
+export function intelSections(o: { builds: boolean }): IntelSection[] {
+  return ["abilities", ...(o.builds ? (["builds"] as const) : [])];
 }
 
 /** The section shown: the one asked for where the page has it, else the first. */
@@ -46,8 +45,7 @@ const here = () => `${window.location.pathname}${window.location.search}${window
 
 /**
  * The section the page shows, from the address: `initial` (the server's ?section=), then each switch
- * the reader makes (pushed, an entry of its own), Back and Forward (popstate). `reset()` goes back to
- * the default without an entry (a lane chosen: its Matchup is the default).
+ * the reader makes (pushed, an entry of its own), Back and Forward (popstate).
  */
 export function useIntelSection(ids: readonly IntelSection[], initial: string | null) {
   const [asked, setAsked] = React.useState<string | null>(initial);
@@ -70,8 +68,7 @@ export function useIntelSection(ids: readonly IntelSection[], initial: string | 
       return id;
     });
   }, []);
-  const reset = React.useCallback(() => setAsked(null), []);
-  return { current, choose, reset };
+  return { current, choose };
 }
 
 /**
@@ -84,7 +81,7 @@ export function IntelSectionBar({ ids, current, hrefOf, onChoose, trailing, clas
   return (
     <div ref={barRef} className={cn("hidden min-w-0 items-center justify-between gap-x-4 gap-y-1 border-b border-border px-3 py-1 ws:flex ws:flex-wrap sm:px-4", className)} data-testid="lookup-sections-bar">
       {ids.length > 1 ? (
-        <nav aria-label="Champion Intel sections" className={segmentedGroupClass("-ml-2.5")} data-testid="lookup-sections" data-current={current}>
+        <nav aria-label="Champions sections" className={segmentedGroupClass("-ml-2.5")} data-testid="lookup-sections" data-current={current}>
           {ids.map((id) => (
             <a key={id} href={hrefOf(id)} onClick={(e) => onChoose(e, id)} aria-current={id === current ? "page" : undefined} className={segmentClass(id === current, { size: "md" })} data-testid="lookup-section" data-target={id}>
               {INTEL_SECTION_TITLES[id]}

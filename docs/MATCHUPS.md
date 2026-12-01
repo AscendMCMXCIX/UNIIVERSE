@@ -4,8 +4,10 @@ Profile → **All Champions** lists one row per champion, and a champion opens i
 list's scope (season, game mode, account, role played) and in one of the positions the player
 actually played it in (the owner's request of 25 Nov 2026; before it, PLAN S5 and the overhaul audit
 CM §4). It shows the player's own results, the same for every viewer who may see the profile; an
-opponent's abilities and cooldowns are Champion Intel's (docs/CHAMPION_INTEL.md; Matchup Intel's
-until 23 Nov 2026), reached by one link per opponent.
+opponent's abilities and cooldowns are Champions' (docs/CHAMPION_INTEL.md; Matchup Intel's
+until 23 Nov 2026). An opened opponent linked to Matchup Intel in Champions' Compare from 27 Nov
+to 1 Dec 2026; that link was removed at the owner's request ("I don't care for seeing matchup intel
+when expanding the all champions individual matchups"), so the detail shows the games only.
 
 **The rows** (`all-champions.tsx`, `champion-roles.tsx`; `server/players/overview.ts` →
 `topChampions`, `ChampionRow`). One row per champion, its figures (games, win rate, KDA, CS/min,
@@ -38,9 +40,13 @@ rem, 736px at 16px, it takes its short form: the totals in the identity bar, the
 label and figure with the subs under them, the kills line and the coverage as one text, an 8px rhythm
 and the page's 12px foot; under 48 where the section is narrow, 1356–1463px with the sidebar open,
 where the tall form's lines wrap, keeping the 28px foot; docs/RESPONSIVE.md, "the short form"). The section is the rest of the window under the profile's
-band, its tabs and the one-line section header; the list and the preview are two cards side by side
-that both reach the window's foot, their footers on one baseline. **Nothing grows the page: the
-champions, the lane opponents and an opponent's games are in pages** of the complete rows that fit
+band, its tabs and the one-line section header; the list and the preview are two cards side by side,
+the preview reaching the window's foot and the list's card as tall as its rows (since 1 Dec 2026;
+until then both reached the foot, their footers on one baseline). **Nothing grows the page: the
+champions are ten a page** at every size (the owner's request of 1 Dec 2026: "All Champions should
+only display 10 per page"; one-line rows, 2rem tall and 1.5rem in the short form, so that ten fit
+everywhere the workspace applies; docs/RESPONSIVE.md, "Ten a page"), **and the lane opponents and an
+opponent's games are in pages** of the complete rows that fit
 between each list's first row and its footer, less a 1rem guard (`useRowBudget`, measured live, so a
 shorter window or a larger root shows fewer rows; text never shrinks; nothing scrolls inside;
 nothing is clipped), with a pager in each footer ("8–14 of 30", the shared `Pager`) that reaches
@@ -57,7 +63,8 @@ first click went back to the grid); Back closes it; ‹ › step champions, the 
 under it; closed, the focus is on the row of the champion it shows (until 28 Nov 2026 the row it was
 opened from). Everywhere else (phones, tablets, short or narrow windows, a larger text size) the
 page keeps the flow described next, unchanged. Measured rows per page (sidebar open and folded): the
-champions 7, 9, 9 and 11 at 1366 × 768, 1440 × 900, 1648 × 900 and 1920 × 1080; Ambessa's lane
+champions 10 at every size since 1 Dec 2026 (7, 9, 9 and 11 at 1366 × 768, 1440 × 900, 1648 × 900 and
+1920 × 1080 before); Ambessa's lane
 opponents 10, 18, 16 and 22 (two columns); an opponent's games 10, 18, 16 and 20.
 
 **Where it opens (the flow).** On a computer (from 768px wide, in a window taller than 480px, where the
@@ -138,7 +145,7 @@ are partial (complete, it repeats what is on screen and is read out instead). Ev
    steps onto a line of their own: where the region lacks room the record wraps inside itself, between
    "13 games ·", "6W 7L · 46%" and "(small sample)"), one paragraph (the KDA and
    the 10:00 sentence), and its games in two columns from a 37rem region, paged; the footer holds the
-   link to Matchup Intel and the games' pager. "All opponents" or Escape bring the grid back on the
+   games' pager, at its end (the link to Matchup Intel beside it was removed on 1 Dec 2026). "All opponents" or Escape bring the grid back on the
    page holding that opponent (the one opened, or the one ‹ › stepped to; after a linked opponent
    too), the focus on its cell; a cell not on that page never takes the focus later. In the flow: selecting a row
    shows, **beside the table** where the preview is at least 38rem wide (and replaces the detail when
@@ -151,9 +158,8 @@ are partial (complete, it repeats what is on screen and is read out instead). Ev
    average)", "Gwen had" on a teammate's profile: `src/domain/viewer-words.ts`), every game as a
    compact row (W/L, K/D/A, CS, the gold difference at 10:00 or "no timeline", the date; each cell on
    one line, K/D/A at least 4.25rem so "10/10/10" is never cut, both layouts), each opening the match
-   window; and "Gwen vs Nasus in Matchup Intel" (`/lookup?champion=Gwen&champion2=Nasus&lane=TOP`:
-   the two side by side in Champion Intel's Compare, the position as Matchup Intel's lane, since 27 Nov
-   2026; docs/MATCHUP_INTEL.md).
+   window. No link to Champions (the "Gwen vs Nasus in Matchup Intel" link of 27 Nov 2026 was
+   removed on 1 Dec 2026; docs/MATCHUP_INTEL.md).
 6. **Foot line:** "Lane opponent: the enemy Riot placed in your position" ("their position" on a
    teammate's), with "Known in N of M games" when some games name none. In the workspace the
    definition is the opponents' ⓘ (decision O3) and "Known in N of M games." stays in the footer.
@@ -221,8 +227,18 @@ the small-sample divider is read as the description of the opponent after it rat
   per answer on the demo.
 - `getPairingGamesAction`: one opponent's games, through Matchups' pairing path (only that pair's
   records and timelines).
-- Answers are kept per page (switching back asks nothing); pressing a row with a mouse fetches its
-  tally ahead.
+- Answers are kept per page (switching back asks nothing, and draws no frame of loading), also across a
+  refresh that changes none of the list's counts (`listSignature`); pressing a champion's or an
+  opponent's row with a mouse fetches its answer ahead.
+- A pick shows at once, also while a page refresh is on its way: the address's query is held ahead
+  of Next's router (`usePreviewAddress`, `React.useOptimistic`), which otherwise kept the old champion
+  until the whole profile had come back (the owner's report of 1 Dec 2026).
+- While an answer loads, the line it will fill says so: a spinner and "Loading…" in the opponents'
+  count's place, "Loading games…" on an opponent's KDA line, the region `aria-busy`, the rows'
+  placeholders the shared `Skeleton`. A request not answered in 15 seconds, or one that fails, says
+  so with Try again (which first unblocks Next's one-at-a-time queue of Server Actions); a page from
+  an earlier build that could not reload itself says so with Reload (components/new-version.tsx).
+  Measured costs: docs/PERFORMANCE.md, "All Champions' preview answers".
 - The lane opponent is the game's stored one: the fold's strict rule (`laneOpponentOf`: only when
   exactly one enemy held the player's position).
 

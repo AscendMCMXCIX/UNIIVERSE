@@ -2,7 +2,7 @@ import { LEADERBOARD_QUEUES, longestWinStreak, type LeaderboardGame, type Leader
 import { seasonOfPatch } from "./season";
 import type { GameRole } from "./season-stats";
 import type { MultikillCounts } from "./multikills";
-import { BASELINE_MIN_GAMES, MULTIKILL_KEYS, mostOfKind, rankMultikillScores, scoreMember, teamBaseline, type MultikillBaseline, type MultikillKey, type RankedScore } from "./multikill-score";
+import { MULTIKILL_KEYS, countingEvidenceOf, mostOfKind, rankMultikillScores, readCountingRule, scoreMember, type CountingReading, type MultikillKey, type RankedScore } from "./multikill-score";
 
 /*
   Records & achievements (docs/LEADERBOARDS_MODEL.md §4): single games and milestones, kept apart
@@ -226,34 +226,34 @@ export interface MultikillBoard {
    * then provisional, then too few games (domain/multikill-score), the places among them alone.
    */
   rows: RankedScore[];
-  /** Most of each kind (Riot's own counts), double to penta; null while nobody has one. */
+  /** Most of each kind (each multikill once, at its largest), double to penta; null while nobody has one. */
   most: Record<MultikillKey, { count: number; holders: string[] } | null>;
-  /** What the scores were compared with: the other players in the same games, or the team's own games. */
-  baseline: MultikillBaseline;
+  /** How Riot's counters were read: the shared reading (server/accounts/multikill-counting), or these games' own. */
+  reading: CountingReading;
 }
 
 /**
- * The season's multikill board: each member's score against the comparison (domain/multikill-score),
- * over the season's games that carry Riot's counts, and the most of each kind. `baseline` is the
- * other players in the same games (server/leaderboards/multikill-baseline); while it holds fewer
- * than BASELINE_MIN_GAMES games (or there is none), the members are compared with the team's own
- * games, every position together, and the page says so. The comparison (and that fallback) reads
- * every member's games; the board lists, and places, only the members it shows (`visible`).
+ * The season's multikill board: each shown member's multikills against the average for the roles
+ * they played (domain/multikill-score), over the season's games that carry Riot's counts, and the
+ * most of each kind. `counting` is how Riot's counters count, read once for every page that shows
+ * multikills (server/accounts/multikill-counting), so the board and the profiles agree; without it
+ * the members' own games are read for it. Nothing about any other player is read: the averages are
+ * fixed constants (ROLE_RATE). The board lists, and places, only the members it shows (`visible`).
  */
 export function buildMultikillBoard(input: {
   games: readonly LeaderboardGame[];
-  /** Every member: the team's own comparison (the fallback) reads all their games, whoever is shown. */
+  /** Every member: their games say how Riot counts when no shared reading is given. */
   playerIds: readonly string[];
   /** The members the board shows (active in the last 30 days, domain/leaderboards); every member when not given. Places are among them alone. */
   visible?: readonly string[];
   season: number;
-  baseline: MultikillBaseline | null;
+  counting?: CountingReading | null;
   nameOf: (id: string) => string;
 }): MultikillBoard {
   const members = new Set(input.playerIds);
   const games = seasonGames(input.games, input.season).filter((g) => members.has(g.playerId));
   const scored = games.map((g) => ({ g, counts: multikillCountsOf(g) }));
-  const baseline = input.baseline && input.baseline.all.games >= BASELINE_MIN_GAMES ? input.baseline : teamBaseline(scored.map(({ g, counts }) => ({ counts, largest: typeof g.extra?.largestMultiKill === "number" ? g.extra.largestMultiKill : null })), input.baseline?.reading);
+  const reading = input.counting ?? readCountingRule(countingEvidenceOf(scored.map(({ g, counts }) => ({ counts, largest: typeof g.extra?.largestMultiKill === "number" ? g.extra.largestMultiKill : null }))));
   const byPlayer = new Map<string, typeof scored>();
   for (const x of scored) {
     const list = byPlayer.get(x.g.playerId);
@@ -261,7 +261,7 @@ export function buildMultikillBoard(input: {
     else byPlayer.set(x.g.playerId, [x]);
   }
   const shown = input.visible ? new Set(input.visible) : null;
-  const scores = [...byPlayer].filter(([playerId]) => !shown || shown.has(playerId)).map(([playerId, list]) => scoreMember(playerId, list.map(({ g, counts }) => ({ role: g.role, championId: g.championId, counts })), baseline));
+  const scores = [...byPlayer].filter(([playerId]) => !shown || shown.has(playerId)).map(([playerId, list]) => scoreMember(playerId, list.map(({ g, counts }) => ({ role: g.role, counts })), reading.rule));
   const most = Object.fromEntries(MULTIKILL_KEYS.map((k) => [k, mostOfKind(scores, k)])) as MultikillBoard["most"];
-  return { rows: rankMultikillScores(scores, input.nameOf), most, baseline };
+  return { rows: rankMultikillScores(scores, input.nameOf), most, reading };
 }

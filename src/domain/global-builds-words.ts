@@ -1,7 +1,7 @@
 import { formatCount, percent, percentRange } from "@/lib/format";
 import { ROLE_LABELS, type Role } from "@/domain/roles";
 import { getRiotPlatform } from "@/domain/riot-platforms";
-import { GLOBAL_PLATFORMS, SHOW_GAMES, SMALL_SAMPLE_GAMES, type GlobalCategory, type GlobalSample } from "@/domain/global-builds";
+import { GLOBAL_PLATFORMS, SHOW_GAMES, SMALL_SAMPLE_GAMES, type CollectedCategory, type GlobalCategory, type GlobalSample } from "@/domain/global-builds";
 
 /*
   Champion Intel's builds and runes in words (docs/CHAMPION_INTEL.md, "Builds and runes";
@@ -14,8 +14,8 @@ import { GLOBAL_PLATFORMS, SHOW_GAMES, SMALL_SAMPLE_GAMES, type GlobalCategory, 
 
 export const BUILDS_TITLE = "Builds and runes";
 
-/** The three categories, as the choice names them (Summoner's Rift first: the page's default). */
-export const CATEGORY_LABELS: Record<GlobalCategory, string> = { rift: "Summoner's Rift", arena: "Arena", mayhem: "ARAM: Mayhem" };
+/** The four categories, as the choice names them (Summoner's Rift first: the page's default; ARAM, the Howling Abyss's queue 450, beside ARAM: Mayhem and never it). */
+export const CATEGORY_LABELS: Record<GlobalCategory, string> = { rift: "Summoner's Rift", arena: "Arena", aram: "ARAM", mayhem: "ARAM: Mayhem" };
 
 /** Compare shows Summoner's Rift's parts a group at a time in both columns (so the board fits a desktop window); one champion shows them all. */
 export const RIFT_GROUPS = ["runes", "early", "build"] as const;
@@ -46,17 +46,19 @@ const pct = (x: number) => percent(x, 0);
 
 /** The source line's first words, behind its ⓘ. */
 export const SOURCE_WORDS = "Global sample";
-/** What the sample is: never every game, never the team's (with every supported region counted on the patch shown). */
+/** What the sample is: players of every rank on every region's ranked ladders (the frame, FRAME_FLOOR: Iron), never every game, never the team's (with every supported region counted in the window). */
 export const SOURCE_TIP = "Public matches of players on the ranked ladders of every region and tier, weighted by ladder size. A sample, not every game; the team's own games play no part.";
-/** Where the sample's games come from, with every supported region counted on the patch shown. */
-export const WHERE_WORDS = "all regions and ranks";
+/** The frame's tiers in the source line: every one (FRAME_FLOOR: Iron). */
+const FRAME_WORDS = "all ranks";
+/** Where the sample's games come from, with every supported region counted in the window. */
+export const WHERE_WORDS = `all regions, ${FRAME_WORDS}`;
 
 const countedOf = (platforms: readonly string[]) => GLOBAL_PLATFORMS.filter((p) => platforms.includes(p));
 
-/** Where the sample's games come from: "all regions and ranks" only when every supported region has games counted on the patch shown, else "13 of 15 regions, all ranks". */
+/** Where the sample's games come from: "all regions, all ranks" only when every supported region has games counted in the window, else "13 of 15 regions, all ranks". */
 export function whereWords(platforms: readonly string[]): string {
   const counted = countedOf(platforms).length;
-  return counted === GLOBAL_PLATFORMS.length ? WHERE_WORDS : `${formatCount(counted)} of ${formatCount(GLOBAL_PLATFORMS.length)} regions, all ranks`;
+  return counted === GLOBAL_PLATFORMS.length ? WHERE_WORDS : `${formatCount(counted)} of ${formatCount(GLOBAL_PLATFORMS.length)} regions, ${FRAME_WORDS}`;
 }
 
 /** The source's ⓘ: SOURCE_TIP with every region counted; else the regions not counted yet (up to two named, more as a count). */
@@ -67,18 +69,33 @@ export function sourceTip(platforms: readonly string[]): string {
   return `Public matches from the ranked ladders ${where}, weighted by ladder size. A sample, not every game; the team's own games play no part.`;
 }
 
-/** "41,250 games": the category's games observed on the patch shown, every champion. */
+/** "163,630 games": the category's games observed over the window, every champion. */
 export function sampleGamesWords(s: Pick<GlobalSample, "categoryGames">): string {
   return games(s.categoryGames);
 }
 
-/** "patch 26.22", or on the previous patch "patch 26.21 · not enough games on 26.22 yet". */
-export function samplePatchWords(s: Pick<GlobalSample, "patch" | "currentPatch" | "previousPatch">): string {
-  return s.previousPatch ? `patch ${s.patch} · not enough games on ${s.currentPatch} yet` : `patch ${s.patch}`;
+/** The window in words: "the last 3 patches" (or 2, early in a season), or "patch 27.1" when the window is one patch. */
+export function windowWords(windowPatches: readonly string[]): string {
+  return windowPatches.length > 1 ? `the last ${formatCount(windowPatches.length)} patches` : `patch ${windowPatches[0] ?? ""}`;
 }
 
-/** The whole source line ("Global sample · 41,250 games · all regions and ranks · patch 26.22"; "13 of 15 regions, all ranks" while some region has none counted). */
-export function sourceWords(s: Pick<GlobalSample, "categoryGames" | "patch" | "currentPatch" | "previousPatch" | "platforms">): string {
+/**
+ * The patches the sample's games are of: "last 3 patches" (or "last 2 patches") when they are the
+ * window's newest ones, "patch 26.22" for one, otherwise both named, older first ("patches 26.20 and
+ * 26.22": a patch between them, or the current one, has none counted).
+ */
+export function samplePatchWords(s: Pick<GlobalSample, "patches" | "windowPatches" | "currentPatch">): string {
+  const k = s.patches.length;
+  // No totals counted (never with the collection's own writes): the window itself, never a claim about one patch.
+  if (k === 0) return s.windowPatches.length > 1 ? `last ${formatCount(s.windowPatches.length)} patches` : `patch ${s.windowPatches[0] ?? s.currentPatch}`;
+  if (k === 1) return `patch ${s.patches[0]}`;
+  if (s.patches.every((p, i) => s.windowPatches[i] === p)) return `last ${formatCount(k)} patches`;
+  const older = [...s.patches].reverse();
+  return `patches ${older.slice(0, -1).join(", ")} and ${older[older.length - 1]}`;
+}
+
+/** The whole source line ("Global sample · 163,630 games · all regions, all ranks · last 3 patches"; "13 of 15 regions, all ranks" while some region has none counted). */
+export function sourceWords(s: Pick<GlobalSample, "categoryGames" | "patches" | "windowPatches" | "currentPatch" | "platforms">): string {
   return `${SOURCE_WORDS} · ${sampleGamesWords(s)} · ${whereWords(s.platforms)} · ${samplePatchWords(s)}`;
 }
 
@@ -91,7 +108,7 @@ export function roleGamesWords(role: Role | null, n: number): string {
   return role ? `${games(n)} as ${ROLE_LABELS[role]}` : games(n);
 }
 
-/** The champion's games, weighted: how many were seen, and what they are worth as a sample (a match weighs more for each of its players on the ranked ladders: docs/GLOBAL_BUILDS.md, "Weights"). */
+/** The champion's games, weighted: how many were seen, and what they are worth as a sample (a match weighs more for each of its ranked players: docs/GLOBAL_BUILDS.md, "What the weights estimate"). */
 export function roleGamesTip(name: string, observed: number, effective: number): string {
   return `${formatCount(observed)} of ${name}'s games were seen. Weighted by ladder size and each match's ranked players, they count as ${games(effective)}: every share and threshold uses that.`;
 }
@@ -104,6 +121,8 @@ export const ROLE_SHARE_SAID = " of the champion's games";
 
 /** Arena: why no win rate shows (Riot's policy). */
 export const ARENA_NO_WIN_RATES = "No win rates: Riot does not allow them for Arena augments and items.";
+/** ARAM: which ARAM it counts, so it never reads as ARAM: Mayhem (which is not collected). */
+export const ARAM_ONLY = "Howling Abyss ARAM only; ARAM: Mayhem is private and not counted.";
 
 /* ---------------------------------------------------------------------------------------------
    The parts.
@@ -184,7 +203,7 @@ export function winTip(winRate: number, n: number, range: { low: number; high: n
   return `Won ${pct(winRate)} of ${games(n)}${likely}. A record of these games, not a forecast.`;
 }
 
-/** Arena boots part's choice where seats finished without boots, and the Rift's where three items were completed without them. */
+/** Arena boots part's choice where seats finished without boots, and the Rift's and ARAM's where three items were completed without them. */
 export const NO_BOOTS = "No boots";
 
 /** A part with nothing to name: too few games record it, or no choice is common enough. */
@@ -203,27 +222,33 @@ export const IN_ORDER_WORDS = "In purchase order:";
    The states with nothing to show: one compact line each.
 --------------------------------------------------------------------------------------------- */
 
-/** Not collected yet: nothing counted for the champion in this category on the current or previous patch. */
-export function noneWords(category: "rift" | "arena"): string {
+/** Not collected yet: nothing counted for the champion in this category on any patch of the window. */
+export function noneWords(category: CollectedCategory): string {
   return `${CATEGORY_LABELS[category]} builds are not collected yet`;
 }
-export function noneTip(championName: string, currentPatch: string): string {
-  return `No games of ${championName} have been counted in the global sample on patch ${currentPatch} or the one before.`;
+/** The window's patches named ("patches 26.20 to 26.22", "patches 27.1 and 27.2", "patch 27.1"), from its public names newest first. */
+function patchSpan(windowPatches: readonly string[]): string {
+  const older = [...windowPatches].reverse();
+  if (older.length <= 1) return `patch ${older[0] ?? ""}`;
+  return older.length === 2 ? `patches ${older[0]} and ${older[1]}` : `patches ${older[0]} to ${older[older.length - 1]}`;
+}
+export function noneTip(championName: string, windowPatches: readonly string[]): string {
+  return `No games of ${championName} have been counted in the global sample on ${patchSpan(windowPatches)}.`;
 }
 
-/** Not enough games yet, with the count: of the current patch, or of the previous patch when it holds more (said so: it will gain few more). */
-export function fewWords(games: number, patch: string, currentPatch: string = patch): string {
-  if (patch !== currentPatch) return `Not enough games on patch ${currentPatch} yet (previous patch ${patch}: ${formatCount(games)} of ${formatCount(SHOW_GAMES)})`;
-  return `Not enough games yet on patch ${patch} (${formatCount(games)} of ${formatCount(SHOW_GAMES)})`;
+/** Not enough games yet, with the count, over the window ("in the last 3 patches"; "on patch 27.1" when the window is one patch). */
+export function fewWords(games: number, windowPatches: readonly string[]): string {
+  const where = windowPatches.length > 1 ? `in ${windowWords(windowPatches)}` : `on ${windowWords(windowPatches)}`;
+  return `Not enough games yet ${where} (${formatCount(games)} of ${formatCount(SHOW_GAMES)})`;
 }
-export function fewTip(championName: string, games: number, role: Role | null, previousPatch: string | null = null): string {
+/** Why a category shows no builds yet: from SHOW_GAMES weighted games in one role (Summoner's Rift), or in the mode (Arena and ARAM, which have no roles: `role` null). */
+export function fewTip(championName: string, games: number, role: Role | null, windowPatches: readonly string[]): string {
   const where = role ? ` as ${ROLE_LABELS[role]}` : "";
-  return previousPatch
-    ? `Builds show from ${formatCount(SHOW_GAMES)} weighted games in one role. ${championName} has ${formatCount(games)}${where} in the global sample on the previous patch, ${previousPatch}.`
-    : `Builds show from ${formatCount(SHOW_GAMES)} weighted games in one role. ${championName} has ${formatCount(games)}${where} in the global sample so far.`;
+  const over = windowPatches.length > 1 ? `over ${windowWords(windowPatches)}` : `on ${windowWords(windowPatches)}`;
+  return `Builds show from ${formatCount(SHOW_GAMES)} weighted games${role ? " in one role" : ""}. ${championName} has ${formatCount(games)}${where} in the global sample ${over}.`;
 }
 
-/** ARAM: Mayhem (Riot's name for the mode): Riot keeps its matches private. */
+/** ARAM: Mayhem (Riot's name for the mode, queue 2400): Riot keeps its matches private, so it is never collected, and never counted as ARAM. */
 export const MAYHEM_WORDS = "ARAM: Mayhem builds aren't available, as Riot keeps these matches private.";
 
 /** The read failed. */

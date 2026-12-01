@@ -10,13 +10,14 @@ import type { Role } from "@/domain/roles";
   page's view (LookupView), which writes it to the address:
   - the role, each column's own (role, role2), swapped with its champion and dropped when the
     champion changes;
-  - the category (Summoner's Rift, Arena, ARAM: Mayhem), the page's (build=): both columns of
+  - the category (Summoner's Rift, Arena, ARAM, ARAM: Mayhem), the page's (build=): both columns of
     Compare read the same category, so changing either column's choice changes both, and Swap, ✕
-    and a new champion keep it. Not Matchup Intel's queue (queue=), which only its band reads;
+    and a new champion keep it (an old link's queue=, Matchup Intel's until 1 Dec 2026, is ignored);
   - in Compare, which group of Summoner's Rift's parts both columns show (Runes and spells, Early
     items, Full build: so the board fits a desktop window), the page's, not in the address;
   - whether it sits in a column of Compare (its rows then take the board's own, so the two
-    champions' parts line up), and Matchup Intel's lane (the role shown where none is chosen).
+    champions' parts line up). Matchup Intel's lane, the role shown where none was chosen, went with
+    its band on 1 Dec 2026.
   Outside the page (a test) the section keeps its own, as one champion's.
 */
 
@@ -32,8 +33,6 @@ export interface BuildsChoice {
   setGroup?: (group: RiftGroup) => void;
   /** The section sits in a column of Compare's board (its subgrid rows), not across one champion's. */
   compare?: boolean;
-  /** Matchup Intel's lane (Compare with a lane chosen): the role shown when none is chosen, where the champion has builds in it. */
-  lane?: Role | null;
 }
 
 const BuildsChoiceContext = React.createContext<BuildsChoice | null>(null);

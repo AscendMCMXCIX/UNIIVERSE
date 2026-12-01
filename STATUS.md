@@ -50,6 +50,13 @@ No new features or redesigns. Plus the owner's report the same evening: a game o
   - The high-elo frame: Diamond IV to Challenger on all 15 servers, enforced in the client, the collector and the route, with the registration text and privacy row rewritten. Collection is off.
   - Self-maintenance: the pg_cron run-history prune, the 2028 health notice, the WebKit image read from package.json, the offline page's cache name tied to its content, and the patch-day check in the scheduled Production check.
   - Server Actions across a deploy.
+- **#368** (the owner's requests of 1 Dec 2026, one batch; {PR368_RESULT}):
+  - **All Champions, picks that looked stuck:** a pick made during a background refresh waited for the whole profile render (measured: the row drew at +5.1 s with the refresh held 5 s), and the only loading sign was near-invisible bars. Now the pick shows at once (`useOptimistic`), a "Loading…" line shows where the answer goes, a request not back in 15 s offers Try again (or Reload after a deploy), answers survive refreshes that change no counts, and opponents load ahead on press. The perf probe times both actions (`preview.champion`, `preview.pairing`).
+  - **All Champions, ten a page:** exactly 10 champions a page in the desktop workspace, one-line rows from the tokens, the card ending at its rows; no rank in the workspace's rows. Phones and tablets keep their first 20 rows and Show all.
+  - **A simpler multikill score:** 100 × (multikills + 20) ÷ (role average + 20), the role averages measured on production on 27 Nov (Top 0.448, Jungle 0.673, Mid 0.646, Bottom 0.960, Support 0.145 a game); the table shows Games · 5× · Made · Avg · Score. The champion adjustment, the 2–5 points and the comparison statement (Leaderboards' ~0.85 s cold load) are gone; #367 closed as superseded.
+  - **Champions** (was Champion Intel): a lookup of Abilities and Builds and runes; the Matchup section, the lane, the early-lane band, its lane figures, the notes and Admin's Matchup notes page removed (the notes table kept); All Champions no longer links to Matchup Intel; renamed in every menu, title and help text (the route stays /lookup).
+  - **Builds and runes:** every rank again (Iron IV to Challenger, all 15 servers), the last three patches counted together, three kept, and ARAM (queue 450) its own category with win rates; Mayhem still not collected. The registration text (2,976 characters) and the privacy row rewritten. One independent review (ship after fixes, applied). Collection is off.
+  - **CI's first run** failed three desktop tests the lanes had not run (Leaderboards' page count after a resize, All Champions' group spacing at 76rem, the games bar's place); fixed with regression tests, the shared paging change (`unspread`) reviewed once (ship).
 - **Data jobs, no deploy:**
   - `erasure-reconcile-count`: 0 records, which closes OD21's count.
   - `lane-opponent-recompute`: 1 game changed, and data-audit now reads 0 disagreements.
@@ -138,6 +145,10 @@ None of these is worth a design change.
 - **The perf probe's global builds step:** comes with the enabling PR.
 - **All Champions, a pre-existing local flake:** an Escape within about 5 ms of the preview's handover from its window to the pane is ignored, and the game's window stays open. It fails 2 in 5 on a loaded machine, on `main` too, and has passed first time in CI. No person can press that fast.
 - **The resize regression test** (`e2e/all-champions-workspace.spec.ts`) stops the browser watching `#content`: in Chromium that watcher measures again after every resize, which hid the bug, so a plain resize test could not fail.
+- **ARAM in Riot's normal match list:** Riot does not document whether MATCH-V5's `type=normal` includes queue 450; the first collection run's "ARAM N" log line confirms it.
+- **The reduced-motion rule** (globals.css) gives every property a 0.01ms transition, so a layout read right after a class change sees the old sizes for a frame; Leaderboards' rankings now avoid it (`transition-none`), a global fix is its own change.
+- **Small leftovers of 1 Dec:** `differenceInterval` and `RoleSegmented`'s lane-only options have no caller; two comments still say a ranking's trial is "once per window size and row height" (now also its place); the Leaderboards resize test could wait for `settled()`; test titles and one-screen row names still say "Champion Intel".
+- **Owner choices left open (1 Dec):** whether the desktop multikill board should always show 2×/3×/4× (now from a 40rem board); whether a phone profile's sections row should call All Champions something other than "Champions".
 - **If production ever moves to PostgreSQL 19:** set `default_toast_compression = pglz`, or large jsonb grows about 50%.
 
 ## Fit, don't fill, and Champion Intel's global builds (the owner's request of 30 Nov 2026)
@@ -233,14 +244,14 @@ None of these is worth a design change.
 - **The weekly backup:** Part 2 above, 50 tables and `0072_high_elo`, as expected before #360's deploy.
 
 ### Needs the owner (global builds)
-1. **Riot registration:** paste docs/RIOT_COMPLIANCE.md's proposed description (the high-elo text of 30 Nov 2026, as merged in #366; it replaces the earlier text of the same day) into the Developer Portal. Riot decides whether a Personal key covers it or a Production key is needed.
+1. **Riot registration:** paste docs/RIOT_COMPLIANCE.md's proposed description (the text of 1 Dec 2026, merged in #368: every rank, the last three patches, ARAM, the page named Champions, no band or notes; it replaces both texts of 30 Nov) into the Developer Portal. Riot decides whether a Personal key covers it or a Production key is needed.
 2. **Privacy:** approve the prepared row in docs/PRIVACY.md (members' one-way codes for the run).
 3. **The key:** add the application's Riot key as the Actions secret `RIOT_API_KEY`. It must be the app's own key, because PUUIDs are encrypted per application; the job checks this.
 4. **CommunityDragon:** accept it as the source of Arena augment names, read once a patch.
-5. **The estimand** (docs/GLOBAL_BUILDS.md, "The three counting options"): decided on 30 Nov 2026 as (a), with the Diamond IV floor; the owner may veto either.
-   - (a) every seat of a reached game, weighted by its players at Diamond and above (the code; kept);
+5. **The estimand** (docs/GLOBAL_BUILDS.md, "The three counting options"): (a), kept on 1 Dec 2026 with every rank (the owner's request); the owner may veto it.
+   - (a) every seat of a reached game, weighted by its ranked players (the code; kept);
    - (b) the drawn player's seat only (about ten times fewer choices per request);
-   - (c) each game once, dividing by its players at Diamond and above, which needs LEAGUE-V4 `entries/by-puuid` for every other seat: an endpoint already registered, so a new described use in the registration text, not a new endpoint, and about a third of the games a day.
+   - (c) each game once, dividing by its ranked players, which needs LEAGUE-V4 `entries/by-puuid` for every other seat: an endpoint already registered, so a new described use in the registration text, not a new endpoint, and about a third of the games a day.
 6. **Switching on:**
    - the enabling PR: `GLOBAL_BUILDS_REGISTERED`, the endpoints, the privacy row and the System Health panel;
    - the variable `GLOBAL_BUILDS_COLLECTION=on`;

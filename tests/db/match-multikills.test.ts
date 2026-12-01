@@ -7,8 +7,8 @@ import { matchDetails, type MatchParticipantDetail, type MatchTeamDetail } from 
 import { EMBEDDED_MIGRATIONS } from "@/server/db/migrations.generated";
 import { runMigrations } from "@/server/db/migrator";
 import { storeMatchDetail } from "@/server/accounts/match-details";
-import { explainMultikillBaseline, readBaseline } from "@/server/leaderboards/multikill-baseline";
-import type { BaselineRow } from "@/domain/multikill-score";
+import { readRoleTotals } from "@/server/leaderboards/multikill-audit";
+import type { PositionTotals } from "@/domain/multikill-rates";
 import type { RiotMatch } from "@/server/riot/api/schemas";
 import { riotGame, type ScriptPlayer } from "../fixtures/riot-game";
 import fixture from "@/server/riot/fixtures/champions.fixture.json";
@@ -17,10 +17,11 @@ import fixture from "@/server/riot/fixtures/champions.fixture.json";
   The players' multikill counters in their own table (migration 0070, docs/PERFORMANCE.md 27 Nov 2026):
   `match_multikills` holds one row per counted player of each stored record, copied by the database
   itself (trigger match_multikills_rows) whenever a record is stored or its players, teams, queue or
-  length are rewritten, and deleted with it. The comparison then reads that table instead of every
-  record's players from TOAST storage. Its answers must be exactly the answers of the statement it
-  replaced (the reference below, verbatim from 26 Nov 2026), and no stored record may ever fail
-  because of it.
+  length are rewritten, and deleted with it. Its reader since 1 Dec 2026 is the role averages' check
+  (Data jobs multikill-audit, readRoleTotals), which measures ROLE_RATE from it instead of every
+  record's players from TOAST storage (the board's own comparison retired with the score's champion
+  step). Its answers must be exactly those of the records themselves (the reference below: the
+  comparison's statement of 26 Nov 2026, by position), and no stored record may ever fail because of it.
 */
 
 let handle: DbHandle;
@@ -54,8 +55,15 @@ const record = (matchId: string, participants: unknown, teams: unknown = [], ove
   ({ matchId, platform: "euw1", queueId: 420, gameCreation: 1_700_000_000_000, gameDuration: 1800, gameVersion: "16.20.1", teams, participants, ...over }) as typeof matchDetails.$inferInsert;
 const mk = (d: number, t: number, q: number, p: number, largest?: number) => ({ doubleKills: d, tripleKills: t, quadraKills: q, pentaKills: p, ...(largest === undefined ? {} : { largestMultiKill: largest }) });
 
-/** The comparison's statement until 27 Nov 2026 (multikill-baseline.ts at 8af78d27), kept here as the reference the new one must equal. */
-async function referenceRows(db: Db, matchIds: readonly string[], memberPuuids: readonly string[]): Promise<BaselineRow[]> {
+interface ReferenceRow {
+  position: string | null;
+  games: number;
+  nested: PositionTotals["events"];
+  separate: PositionTotals["events"];
+}
+
+/** The comparison's statement until 27 Nov 2026 (multikill-baseline.ts at 8af78d27), read from the records themselves, by position: the reference the table's answers must equal. */
+async function referenceRows(db: Db, matchIds: readonly string[], memberPuuids: readonly string[]): Promise<ReferenceRow[]> {
   const ids = JSON.stringify(matchIds);
   const members = JSON.stringify(memberPuuids);
   const counter = (k: string) => sql.raw(`(x->'stats'->>'${k}')::int`);
@@ -74,17 +82,22 @@ async function referenceRows(db: Db, matchIds: readonly string[], memberPuuids: 
           AND jsonb_typeof(x->'stats'->'quadraKills') = 'number' AND jsonb_typeof(x->'stats'->'pentaKills') = 'number'
       )
       SELECT
-        (SELECT coalesce(json_agg(json_build_array(position, champion, games, n2, n3, n4, n5, s2, s3, s4, s5)), '[]') FROM (
-          SELECT position, champion, count(*)::int AS games,
+        (SELECT coalesce(json_agg(json_build_array(position, games, n2, n3, n4, n5, s2, s3, s4, s5)), '[]') FROM (
+          SELECT position, count(*)::int AS games,
             sum(greatest(d - t, 0))::int AS n2, sum(greatest(t - q, 0))::int AS n3, sum(greatest(q - pk, 0))::int AS n4, sum(pk)::int AS n5,
             sum(d)::int AS s2, sum(t)::int AS s3, sum(q)::int AS s4, sum(pk)::int AS s5
-          FROM p WHERE NOT member GROUP BY position, champion) groups) AS rows`);
+          FROM p WHERE NOT member GROUP BY position) groups) AS rows`);
   });
   const [answer] = rowsOf<{ rows: unknown }>(result);
-  const raw = (typeof answer?.rows === "string" ? JSON.parse(answer.rows) : (answer?.rows ?? [])) as Array<[string | null, string | null, ...number[]]>;
-  return raw.map(([position, championId, games, n2, n3, n4, n5, s2, s3, s4, s5]) => ({ position, championId, games: Number(games), nested: { double: Number(n2), triple: Number(n3), quadra: Number(n4), penta: Number(n5) }, separate: { double: Number(s2), triple: Number(s3), quadra: Number(s4), penta: Number(s5) } }));
+  const raw = (typeof answer?.rows === "string" ? JSON.parse(answer.rows) : (answer?.rows ?? [])) as Array<[string | null, ...number[]]>;
+  return raw.map(([position, games, n2, n3, n4, n5, s2, s3, s4, s5]) => ({ position, games: Number(games), nested: { double: Number(n2), triple: Number(n3), quadra: Number(n4), penta: Number(n5) }, separate: { double: Number(s2), triple: Number(s3), quadra: Number(s4), penta: Number(s5) } }));
 }
-const sorted = (rows: readonly BaselineRow[]) => rows.map((r) => JSON.stringify(r)).sort();
+/** The audit's statement under both readings, in the reference's shape (the sum of squares aside). */
+async function tableRows(db: Db, matchIds: readonly string[], memberPuuids: readonly string[]): Promise<ReferenceRow[]> {
+  const [nested, separate] = await Promise.all([readRoleTotals(db, matchIds, memberPuuids, true), readRoleTotals(db, matchIds, memberPuuids, false)]);
+  return nested.map((n) => ({ position: n.position, games: n.games, nested: n.events, separate: separate.find((s) => s.position === n.position)!.events }));
+}
+const sorted = (rows: readonly ReferenceRow[]) => rows.map((r) => JSON.stringify(r)).sort();
 
 beforeAll(async () => {
   handle = await testDb();
@@ -189,7 +202,7 @@ describe("the players' multikill counters (match_multikills)", () => {
     expect((await db.select({ id: matchDetails.matchId }).from(matchDetails).where(eq(matchDetails.matchId, "EUW1_MK_ODD"))).length).toBe(1);
   });
 
-  it("answers the comparison exactly as the statement it replaced, on a random history of stored records", async () => {
+  it("answers the role averages' check exactly as the records themselves, on a random history of stored records", async () => {
     const db = handle.db;
     let seed = 20_261_127;
     const rnd = () => ((seed = (Math.imul(seed, 1_103_515_245) + 12_345) >>> 0) / 4_294_967_296);
@@ -231,39 +244,12 @@ describe("the players' multikill counters (match_multikills)", () => {
     ];
     for (const [what, matchIds, puuids] of cases) {
       const expected = await referenceRows(db, matchIds, puuids);
-      expect(expected.length, what).toBeGreaterThan(20);
-      expect(sorted(await readBaseline(db, matchIds, puuids)), what).toEqual(sorted(expected));
+      expect(expected.length, what).toBeGreaterThanOrEqual(5);
+      expect(sorted(await tableRows(db, matchIds, puuids)), what).toEqual(sorted(expected));
     }
     // No game: no row.
-    expect(await readBaseline(db, [], members)).toEqual([]);
+    expect(await tableRows(db, [], members)).toEqual([]);
     expect(await referenceRows(db, [], members)).toEqual([]);
-  });
-
-  it("reads only the players' counters, never the stored records", async () => {
-    const db = handle.db;
-    const ids = Array.from({ length: 400 }, (_, g) => `EUW1_EQ_${g}`);
-    const games = ids.map((matchId) => ({ matchId, playerId: "x", championId: "Ahri", role: "MID", queueId: 420, patch: "16.20", win: true, gameCreation: 1, durationS: 1800 }) as never);
-    const plan = await explainMultikillBaseline(db, { games, memberPuuids: ["m-0"] }, 16);
-    expect(plan.relations).toEqual(["match_multikills"]);
-    // In sequence, never one index probe a game (30 Nov 2026: 650 ms cold on production's disk through the index).
-    expect(plan.scans).toHaveLength(1);
-    expect(plan.scans[0]).toMatch(/^(Parallel )?Seq Scan on match_multikills$/);
-    expect(plan.executionMs).toBeGreaterThanOrEqual(0);
-    expect(plan.hit + plan.read).toBeGreaterThan(0);
-  });
-
-  it("reads the table in sequence even where the planner would take the index, and leaves the connection as it was (30 Nov 2026)", async () => {
-    const db = handle.db;
-    // Five games of a table of thousands of players: the planner's own choice is the primary key's index.
-    const ids = Array.from({ length: 5 }, (_, g) => `EUW1_EQ_${g}`);
-    const own = rowsOf<{ "QUERY PLAN": unknown }>(await db.execute(sql`EXPLAIN (FORMAT JSON) SELECT count(*) FROM match_multikills WHERE match_id = ANY (string_to_array(${ids.join(",")}, ','))`));
-    expect(JSON.stringify(own)).toMatch(/Index/);
-    const games = ids.map((matchId) => ({ matchId, playerId: "x", championId: "Ahri", role: "MID", queueId: 420, patch: "16.20", win: true, gameCreation: 1, durationS: 1800 }) as never);
-    const plan = await explainMultikillBaseline(db, { games, memberPuuids: ["m-0"] }, 16);
-    expect(plan.scans).toEqual(["Seq Scan on match_multikills"]);
-    // SET LOCAL ends with its transaction: the next statement on the handle plans as before.
-    const after = rowsOf<Record<string, string>>(await db.execute(sql`SELECT current_setting('enable_indexscan') AS i, current_setting('enable_bitmapscan') AS b`));
-    expect(after[0]).toEqual({ i: "on", b: "on" });
   });
 
   it("is rebuilt from the records by rewriting them (docs/BACKUPS.md, after a partial restore)", async () => {

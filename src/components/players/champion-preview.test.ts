@@ -1,6 +1,9 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { PreviewResult } from "@/server/actions/champion-preview";
-import { answerFrom, cacheFor } from "./champion-preview";
+import type { ChampionRow } from "@/server/players/overview";
+import { answerFrom, cacheFor, listSignature, settledAnswer, type ListScope } from "./champion-preview";
+import { ANSWER_TIMEOUT_MS, LOAD_FAILED, LOAD_TOO_LONG } from "./preview-data";
+import { UPDATED_WHILE_OPEN } from "@/components/new-version";
 
 const ok = (data: string): PreviewResult<string> => ({ status: "ok", data });
 
@@ -33,8 +36,103 @@ describe("the preview's answers (cacheFor, answerFrom)", () => {
   it("keeps only answers: a refusal or a failed load is asked again next time", async () => {
     const cache = cacheFor<string>(null, {}, []);
     expect(await answerFrom(cache, "gwen", async () => ({ status: "not-found", message: "No." }) as PreviewResult<string>)).toMatchObject({ status: "not-found" });
-    expect((await answerFrom(cache, "gwen", () => Promise.reject(new Error("offline")))).status).toBe("not-found");
+    // A request that fails (cut off, an error page) is the browser's failure, offered again (Try again), never the server's refusal.
+    expect(await answerFrom(cache, "gwen", () => Promise.reject(new Error("offline")))).toEqual({ status: "failed", message: LOAD_FAILED });
     expect(await answerFrom(cache, "gwen", async () => ok("asked"))).toEqual(ok("asked"));
+  });
+
+  it("a page from an earlier build says the app was updated and offers Reload (its own reload refused here: no storage), not Try again", async () => {
+    const cache = cacheFor<string>(null, {}, []);
+    const stale = Object.assign(new Error("Server Action was not found on the server."), { name: "UnrecognizedActionError" });
+    expect(await answerFrom(cache, "gwen", () => Promise.reject(stale))).toEqual({ status: "failed", message: UPDATED_WHILE_OPEN, reload: true });
+    expect(await answerFrom(cache, "gwen", () => Promise.reject(new Error("offline")))).toEqual({ status: "failed", message: LOAD_FAILED });
+  });
+});
+
+describe("a request that never comes back (the owner's report of 1 Dec 2026: a pick stuck with no sign)", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("fails after ANSWER_TIMEOUT_MS, and the next ask goes to the server again (the entry is dropped, never kept)", async () => {
+    vi.useFakeTimers();
+    const cache = cacheFor<string>(null, {}, []);
+    const hung = vi.fn(() => new Promise<PreviewResult<string>>(() => {}));
+    let result: unknown = null;
+    void answerFrom(cache, "gwen", hung).then((r) => (result = r));
+    await vi.advanceTimersByTimeAsync(ANSWER_TIMEOUT_MS - 1);
+    expect(result).toBeNull();
+    // Asked again while it waits: the same request, not a second one.
+    void answerFrom(cache, "gwen", hung);
+    expect(hung).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(result).toEqual({ status: "failed", message: LOAD_TOO_LONG });
+    expect(cache.store.has("gwen")).toBe(false);
+    expect(settledAnswer(cache, "gwen")).toBeUndefined();
+    const run = vi.fn(async () => ok("asked"));
+    const again = answerFrom(cache, "gwen", run);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(await again).toEqual(ok("asked"));
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+
+  it("an answer in time clears its timer: nothing fires later", async () => {
+    vi.useFakeTimers();
+    const cache = cacheFor<string>(null, {}, []);
+    const p = answerFrom(cache, "gwen", async () => ok("asked"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(await p).toEqual(ok("asked"));
+    expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
+describe("answers in hand are read in the render that asks for them (settledAnswer)", () => {
+  it("the server's seed and every answer that has come back, never a refusal or a failure", async () => {
+    const cache = cacheFor<string>(null, "gen", [["gwen", "seeded"]]);
+    expect(settledAnswer(cache, "gwen")).toEqual(ok("seeded"));
+    const asked = answerFrom(cache, "nasus", async () => ok("asked"));
+    // Not before it has come back: until then the preview shows its loading line.
+    expect(settledAnswer(cache, "nasus")).toBeUndefined();
+    await asked;
+    expect(settledAnswer(cache, "nasus")).toEqual(ok("asked"));
+    // The same object each time, so a render that reads it again changes nothing below it.
+    expect(settledAnswer(cache, "nasus")).toBe(settledAnswer(cache, "nasus"));
+    await answerFrom(cache, "darius", async () => ({ status: "not-found", message: "No." }) as PreviewResult<string>);
+    await answerFrom(cache, "garen", () => Promise.reject(new Error("offline")));
+    expect(settledAnswer(cache, "darius")).toBeUndefined();
+    expect(settledAnswer(cache, "garen")).toBeUndefined();
+    // A new generation holds only its own render's answers.
+    const next = cacheFor(cache, "gen 2", [["gwen", "refreshed"]]);
+    expect(settledAnswer(next, "gwen")).toEqual(ok("refreshed"));
+    expect(settledAnswer(next, "nasus")).toBeUndefined();
+  });
+});
+
+describe("the answers' generation is what the list's data says of them (listSignature)", () => {
+  const scope: ListScope = { season: 2026, mode: "solo", account: "all" };
+  const row = (championId: string, games: number, wins: number, detailedGames = games, roles: Array<[string, number, number]> = [["TOP", games, wins]], extra: Record<string, unknown> = {}) =>
+    ({ championId, selected: { games, wins, losses: games - wins, winRate: games ? wins / games : null, lastPlayedAt: null }, performance: { detailedGames }, noRole: 0, roles: roles.map(([role, g, w]) => ({ role, games: g, wins: w })), ...extra }) as unknown as ChampionRow;
+  const list = () => [row("Gwen", 12, 7), row("Nasus", 4, 1, 3, [["TOP", 3, 1], ["MID", 1, 0]])];
+
+  it("the same for a refresh that changed none of the figures the answers are counted from (the cache is kept)", () => {
+    expect(listSignature(scope, list())).toBe(listSignature({ ...scope }, list()));
+    // Figures the answers are not counted from (the mastery, the tier) leave it as it is.
+    const other = list().map((r) => ({ ...r, mastery: { points: 99 }, tier: "comfort" }) as unknown as ChampionRow);
+    expect(listSignature(scope, other)).toBe(listSignature(scope, list()));
+  });
+
+  it("another for a new game, a changed result, a game's full record arriving, a game in another position, or another scope", () => {
+    const base = listSignature(scope, list());
+    const changed = [
+      [row("Gwen", 13, 7), list()[1]!],
+      [row("Gwen", 12, 8), list()[1]!],
+      [row("Gwen", 12, 7, 11), list()[1]!],
+      [list()[0]!, row("Nasus", 4, 1, 3, [["TOP", 2, 1], ["MID", 2, 0]])],
+      [list()[0]!],
+    ];
+    for (const rows of changed) expect(listSignature(scope, rows)).not.toBe(base);
+    expect(listSignature({ ...scope, season: 2025 }, list())).not.toBe(base);
+    expect(listSignature({ ...scope, account: "0f6a7a32-0000-4000-8000-000000000000" }, list())).not.toBe(base);
   });
 });
 

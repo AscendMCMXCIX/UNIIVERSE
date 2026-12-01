@@ -7,10 +7,8 @@ import { elapsed } from "./log";
 import { processEgress } from "@/server/db/egress";
 import { getTeamRoster } from "@/server/team/roster";
 import { invalidateLeaderboardCache, loadLeaderboardData, type LeaderboardData } from "@/server/leaderboards/service";
-import { buildFormView, buildRecordsView, recordsSeason, type FormView, type RecordsView } from "@/server/leaderboards/recent-view";
-import { explainMultikillBaseline, invalidateMultikillBaselineCache, loadMultikillBaseline, multikillStatementStats, type BaselinePlan, type BaselineStatementStats, type BaselineTiming } from "@/server/leaderboards/multikill-baseline";
-import { invalidateMultikillCountingCache } from "@/server/accounts/multikill-counting";
-import type { MultikillBaseline } from "@/domain/multikill-score";
+import { buildFormView, buildRecordsView, type FormView, type RecordsView } from "@/server/leaderboards/recent-view";
+import { loadCountingReading } from "@/server/accounts/multikill-counting";
 import { invalidatePlayedTogetherCache, loadPlayedTogether, type PlayedTogether } from "@/server/matches/played-together";
 import { getMatchGroups, type MatchGroupsResult } from "@/server/matches/possible-groups";
 import { loadEncounterPage, loadGamesBySeason, loadMatchMeetings, type EncounterPage, type MatchMeeting } from "@/server/players/encounters";
@@ -19,8 +17,10 @@ import { encounterListChoice } from "@/domain/encounters";
 import { offeredCurrentSeason } from "@/domain/season";
 import { currentSeason } from "@/server/accounts/sync";
 import { getPlayerOverview } from "@/server/players/overview";
-import { getPlayerMatchups, type MatchupsData } from "@/server/players/matchups";
-import { readLaneGames } from "@/server/matchup/lane-query";
+import { forgetMatchupLanes, getPlayerMatchups, type MatchupsData } from "@/server/players/matchups";
+import { getChampionPreview, getPairingGames, type ChampionPreviewData, type PairingGamesData } from "@/server/players/champion-preview";
+import { forgetAccountRows } from "@/server/accounts/account-rows";
+import { ROLES } from "@/domain/roles";
 
 export interface ProbeStep {
   name: string;
@@ -315,46 +315,11 @@ export async function runPerfProbe(
           },
         }),
       );
-      // The multikill score's comparison: the other players in the season's stored records, as
-      // aggregates (cold computes it with Riot's counting rule, as a fresh instance does after a
-      // deploy; warm reuses its cache). Counts only. The cold time is split into its two parts, the
-      // counting rule's reading and the comparison's statement, so a cold time above 500 ms says
-      // which part to look at before anything changes (30 Nov 2026: 644.7 ms cold, its statement
-      // 52.5 ms in the database; docs/PERFORMANCE.md, "On production").
-      invalidateMultikillBaselineCache();
-      invalidateMultikillCountingCache();
-      const parts: BaselineTiming = {};
-      const comparison = await step("leaderboards.multikill-baseline", () => loadMultikillBaseline(db, team.id, data, recordsSeason(data, {}), undefined, parts), {
-        warm: true,
-        note: (r) => {
-          const b = r as MultikillBaseline;
-          return `${b.all.games} comparison games · ${Object.keys(b.roles).length} roles · ${Object.keys(b.champions).length} role and champion groups · counting ${b.reading.shown ? b.reading.rule : "assumed nested"} · cold: counting rule ${parts.countingMs ?? "cached"} ms, statement ${parts.statementMs ?? "cached"} ms`;
-        },
-      });
-      push(comparison);
-      // The same statement under EXPLAIN (ANALYZE, BUFFERS): the pages it read, and that it reads
-      // the players' counters (match_multikills), never the records (27 Nov 2026). Numbers and table names only.
+      // The multikill score holds each member to fixed role averages (1 Dec 2026): no statement of its own, only Riot's counting
+      // rule, read once for every page that shows multikills (its own cache, shared with the profiles).
+      const multikillCounting = await loadCountingReading(db);
       push(
-        await step("leaderboards.multikill-statement", () => explainMultikillBaseline(db, data, recordsSeason(data, {})), {
-          note: (r) => {
-            const p = r as BaselinePlan;
-            return `${p.executionMs} ms in the database · ${p.hit} pages from its cache · ${p.read} read · ${p.temp} temporary · reads ${p.relations.join(" and ") || "no table"} · ${p.scans.join(", ") || "no scan"}`;
-          },
-        }),
-      );
-      // Postgres's own figures for the same statement since its statistics were reset: the slowest run's server time and the
-      // pages read from disk, so a cold step's time splits into the server's work and the trip to it (30 Nov 2026). Numbers only.
-      push(
-        await step("leaderboards.multikill-statistics", () => multikillStatementStats(db), {
-          note: (r) => {
-            const t = r as BaselineStatementStats | null;
-            return t ? `${t.calls} runs · mean ${t.meanMs} ms · slowest ${t.maxMs} ms on the server · ${t.read} pages read from disk, ${t.hit} from its cache` : "statement statistics unavailable";
-          },
-        }),
-      );
-      const multikillBaseline = await loadMultikillBaseline(db, team.id, data, recordsSeason(data, {}));
-      push(
-        await step("leaderboards.records", async () => buildRecordsView(data, {}, null, { multikillBaseline }), {
+        await step("leaderboards.records", async () => buildRecordsView(data, {}, null, { multikillCounting }), {
           warm: true,
           note: (r) => {
             const v = r as RecordsView;
@@ -384,17 +349,49 @@ export async function runPerfProbe(
             },
           }),
         );
+        // All Champions' preview, the two actions' service calls (1 Dec 2026: a cold answer looked stuck): the same champion
+        // in its player's lineup position, every account and season, then its most played opponent. Cold reads the stored rows
+        // (forgotten first: a warm run re-runs the call, so forgetting inside it would make both runs cold); warm reuses them.
+        // An action takes about this plus 3 round trips (2 for the session, 1 for mayOpenProfile) and any cold start
+        // (docs/PERFORMANCE.md). Counts only, never a champion.
+        const role = ROLES.find((r) => lineup.assignment[r] === pick.playerId);
+        if (role) {
+          const scope = { account: "all", season: "all", mode: "all", champion: pick.championId, role } as const;
+          let top: string | null = null;
+          forgetAccountRows(db);
+          push(
+            await step(
+              "preview.champion",
+              async () => {
+                const p = await getChampionPreview(db, pick.playerId, scope);
+                top = p.opponents[0]?.championId ?? null;
+                return p;
+              },
+              {
+                warm: true,
+                note: (r) => {
+                  const p = r as ChampionPreviewData;
+                  return `${p.games} games in the position · ${p.known} with a lane opponent · ${p.opponents.length} opponents`;
+                },
+              },
+            ),
+          );
+          const vs = top as string | null;
+          if (vs) {
+            forgetMatchupLanes(db);
+            push(
+              await step("preview.pairing", () => getPairingGames(db, pick.playerId, scope, vs), {
+                warm: true,
+                note: (r) => {
+                  const p = r as PairingGamesData;
+                  return `${p.games.length} games against the most played opponent · ${p.games.filter((g) => g.gold10 !== null).length} with the gold at 10:00`;
+                },
+              }),
+            );
+          }
+        }
       }
     }
-    // Matchup Intel's lane figures (docs/MATCHUP_INTEL.md): the one statement for a common pair, cold
-    // (the database's own time: the band caches it for six hours in Next's data cache, which this job
-    // does not read) and warm. Counts only: how many games the pair has.
-    push(
-      await step("matchup.lane-evidence", async () => readLaneGames(db, { lo: "Ahri", hi: "Zed", role: "MID", season: offeredCurrentSeason(await currentSeason(db)) }), {
-        warm: true,
-        note: (r) => `${(r as unknown[]).length} games of the pair (every draft queue) · ${(r as Array<{ t: unknown }>).filter((g) => g.t).length} with a timeline`,
-      }),
-    );
     // Played together (counts only).
     invalidatePlayedTogetherCache();
     push(

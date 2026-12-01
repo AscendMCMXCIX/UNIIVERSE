@@ -186,6 +186,8 @@ export interface PagedRowsOptions<T> {
   below?: () => ReadonlyArray<Element | null | undefined>;
   /** Room inside the card under its content that rows may take without moving the `below` bands (useRowBudget's `belowSlack`). */
   belowSlack?: () => number;
+  /** The uniform mode: for the measure's read, undoes what spreads spare room among the rows, returning what puts it back (useRowBudget's `unspread`). */
+  unspread?: () => (() => void) | void;
   /** What else the rows' layout depends on (the list's width, a split): measured again when it changes. */
   measureKey?: ReadonlyArray<Primitive>;
   /** A browser test's cap on the measured count (server/demo/test-hooks.ts, rowsPerPageForTest). */
@@ -416,6 +418,7 @@ export function usePagedRows<T>(o: PagedRowsOptions<T>): PagedRows<T> {
     observe: o.observe,
     below: o.below,
     belowSlack: o.belowSlack,
+    unspread: o.unspread,
     key: measureKey,
     cap: o.cap ?? null,
   });

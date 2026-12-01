@@ -5,11 +5,22 @@
   them, apart from the browser so a unit test can hand it any state
   (src/server/ops/live-check-multikills.test.ts).
 
-  Read in the page only: counts, scores, places, true or false, the role icon's accessible label as a
-  pattern (matched in the page, never sent: it could only name a position, but the check keeps to
-  counts) and the board's fixed words (the basis line, the column headings). No player's name, no
-  address and no id leaves it.
+  The score (1 Dec 2026, the owner's request): 100 × (multikills + 20) ÷ (role average + 20), the
+  multikills each once at its largest, the role average the games on each position × that role's
+  multikills per game (ROLE_RATE, src/domain/multikill-score.ts; MULTIKILL_ROLE_RATES here, a unit test
+  keeps the two equal). So the check can redo every row's arithmetic from what the row itself shows.
+
+  Read in the page only: counts, scores, places, rates, true or false, the role icon's accessible
+  label as a pattern (matched in the page, never sent: it could only name a position, but the check
+  keeps to counts) and the board's fixed words (the basis line, the column headings, the legend). No
+  player's name, no address and no id leaves it.
 */
+
+/** The cushion added to both sides of the score (MULTIKILL_CUSHION). */
+export const MULTIKILL_CUSHION = 20;
+
+/** Each role's multikills per game, and every position's (ALL) for a game with none (ROLE_RATE, season 16, measured 27 Nov 2026). */
+export const MULTIKILL_ROLE_RATES = { TOP: 0.448, JUNGLE: 0.673, MID: 0.646, ADC: 0.96, SUPPORT: 0.145, ALL: 0.574 };
 
 /**
  * What a role icon's accessible name says (recent-view.ts, roleView): the most-played position with its
@@ -26,11 +37,16 @@ export const roleLabelNamed = (label) => new RegExp(MULTIKILL_ROLE_LABEL).test(l
 export function readMultikillBoard(rolePattern) {
   const board = document.querySelector("[data-testid=records-multikills]");
   if (!board) return { present: false };
-  const num = (v) => (v === null || v === undefined ? null : Number(v));
+  const num = (v) => (v === null || v === undefined || v === "" ? null : Number(String(v).replace(/,/g, "")));
   const ROLE_LABEL = new RegExp(rolePattern);
   const rows = [...board.querySelectorAll("[data-testid=multikill-row]")].map((r) => {
     const role = r.querySelector("[data-testid=multikill-role]");
     const roleLabel = role ? (role.getAttribute("aria-label") ?? role.textContent ?? "").trim() : "";
+    // "MID:60×0.646,TOP:40×0.448": each position's games and its rate (positions only, never a name).
+    const parts = (r.getAttribute("data-average-parts") ?? "").split(",").filter(Boolean).map((p) => {
+      const m = /^([A-Z]+):(\d+)×([\d.]+)$/.exec(p);
+      return m ? { role: m[1], games: Number(m[2]), rate: Number(m[3]) } : { role: null, games: null, rate: null };
+    });
     return {
       status: r.getAttribute("data-status"),
       place: num(r.getAttribute("data-place")),
@@ -38,10 +54,15 @@ export function readMultikillBoard(rolePattern) {
       shown: r.querySelector("[data-testid=multikill-score]")?.textContent?.trim() ?? null,
       // Penta, quadra, triple, double: each multikill once, at its largest (the row's own data).
       counts: ["data-penta", "data-quadra", "data-triple", "data-double"].map((k) => Number(r.getAttribute(k) ?? "0")),
-      // The table's four kind cells, penta to double, as drawn (their first text: the count).
+      // The table's four kind cells, penta to double (their first text: the count; the doubles to quadras drawn from a 40rem table).
       cells: ["penta", "quadra", "triple", "double"].map((k) => num(r.querySelector(`[data-testid=multikill-kind][data-kind=${k}]`)?.firstChild?.textContent?.trim() ?? null)),
+      made: num(r.getAttribute("data-made")),
+      madeCell: num(r.querySelector("[data-testid=multikill-made]")?.firstChild?.textContent?.trim() ?? null),
+      average: num(r.getAttribute("data-average")),
+      averageCell: num(r.querySelector("[data-testid=multikill-average]")?.lastChild?.textContent?.trim() ?? null),
+      parts,
       counted: num(r.getAttribute("data-counted")),
-      games: num(r.querySelector("[data-testid=multikill-games] [aria-hidden]")?.textContent?.replace(/,/g, "") ?? null),
+      games: num(r.querySelector("[data-testid=multikill-games] [aria-hidden]")?.textContent ?? null),
       // Riot's own counters, double to penta (the board shows each multikill once, read from these).
       riot: (r.getAttribute("data-riot") ?? "").split(",").filter(Boolean).map(Number),
       leader: !!r.querySelector("[data-testid=multikill-place][data-leader]"),
@@ -54,16 +75,18 @@ export function readMultikillBoard(rolePattern) {
   });
   const heads = board.querySelector("[data-testid=multikill-heads]");
   const legend = board.querySelector("[data-testid=multikill-score-legend]");
+  // The headings as drawn: each heading's visible words (a hidden heading, or a hidden word of one, is left out).
+  const drawnHeads = heads && heads.getBoundingClientRect().height > 0 ? [...heads.children].filter((h) => h.getBoundingClientRect().width > 0).map((h) => (h.innerText ?? h.textContent ?? "").replace(/\s+/g, " ").trim()) : null;
   return {
     present: true,
     rows,
     // The column headings where they are drawn (a 26rem table and wider; a phone's rows say the same in words).
-    heads: heads && heads.getBoundingClientRect().height > 0 ? heads.innerText.split(/\s+/).filter(Boolean) : null,
+    heads: drawnHeads,
     basis: board.querySelector("[data-testid=multikill-basis]")?.textContent?.trim() ?? "",
     explained: !!board.querySelector("[data-testid=multikill-explain]"),
-    // Its three parts, each its own element (their text runs together in textContent: "below typical100 typical", which a word
-    // boundary before "100" never matched, so this read false on every page until the review of 25 Nov 2026).
-    legend: legend ? ((parts) => ["Below 100 below typical", "100 typical", "Above 100 above typical"].every((w) => parts.includes(w)))([...legend.children].map((c) => (c.textContent ?? "").replace(/\s+/g, " ").trim())) : false,
+    // Its parts as drawn, each its own element ("100 = role average", "Scores within about 10 can swap on luck"; fixed words), its "·" left off.
+    legend: legend ? [...legend.querySelectorAll("[data-testid=multikill-legend-part]")].map((c) => (c.textContent ?? "").replace(/\s+/g, " ").replace(/\s*·$/, "").trim()) : [],
+    cushion: num(legend?.getAttribute("data-cushion")),
     // How Riot's counters are read: the board states it as data (its words are in the breakdown, drawn only while open).
     rule: legend?.getAttribute("data-counting-rule") ?? null,
     empty: !!board.querySelector("[data-testid=multikills-empty]"),
@@ -81,27 +104,32 @@ export function readMultikillBoard(rolePattern) {
 export function readMultikillBreakdown() {
   const panel = document.querySelector("[data-testid=multikill-breakdown]");
   if (!panel) return { present: false };
+  const n = (v) => (v === null || v === undefined || v === "" ? null : Number(String(v).replace(/,/g, "")));
   const calc = panel.querySelector("[data-testid=breakdown-calculation]");
-  const n = (v) => (v === null || v === undefined ? null : Number(String(v).replace(/,/g, "")));
-  const kinds = [...panel.querySelectorAll("[data-testid=breakdown-points] tbody tr")].map((tr) => {
-    const [times, points] = [...tr.querySelectorAll("td")].map((td) => td.textContent ?? "");
-    const [made, weight] = (times ?? "").split("×").map((x) => n(x.trim()));
-    return { made, weight, points: n(points) };
+  const made = panel.querySelector("[data-testid=breakdown-made]");
+  const average = panel.querySelector("[data-testid=breakdown-average]");
+  // "44 doubles", "1 quadra": each kind's count (the kind's word is fixed, not sent).
+  const kinds = [...panel.querySelectorAll("[data-testid=breakdown-kind]")].map((k) => n(/^([\d,]+)/.exec((k.textContent ?? "").trim())?.[1] ?? null));
+  // "280 Support games × 0.145 = 40.6": the games, the rate and the line's figure (the position's word is fixed, not sent).
+  const lines = [...panel.querySelectorAll("[data-testid=breakdown-average-line]")].map((l) => {
+    const m = /([\d,]+) .*?× ([\d.]+) = ([\d,.]+)\s*$/.exec((l.textContent ?? "").replace(/\s+/g, " ").trim());
+    return m ? { games: n(m[1]), rate: n(m[2]), average: n(m[3]), digits: (m[3].split(".")[1] ?? "").length } : { games: null, rate: null, average: null, digits: 0 };
   });
   // Scrolling inside the open panel (it should open whole at the check's sizes).
   const scrolls = [panel, ...panel.querySelectorAll("*")].filter((e) => /(auto|scroll)/.test(getComputedStyle(e).overflowY) && e.scrollHeight > e.clientHeight + 1).length;
   return {
     present: true,
-    score: n(panel.querySelector("[data-testid=breakdown-score]")?.firstChild?.textContent?.trim() ?? null),
-    calc: calc ? { earned: n(calc.getAttribute("data-earned")), expected: n(calc.getAttribute("data-expected")), cushion: n(calc.getAttribute("data-cushion")), score: n(calc.getAttribute("data-score")) } : null,
+    score: n(panel.querySelector("[data-testid=breakdown-score]")?.textContent?.trim() ?? null),
+    calc: calc ? { made: n(calc.getAttribute("data-made")), average: n(calc.getAttribute("data-average")), cushion: n(calc.getAttribute("data-cushion")), score: n(calc.getAttribute("data-score")) } : null,
+    made: n(made?.getAttribute("data-made")),
     kinds,
-    role: !!panel.querySelector("[data-testid=breakdown-role-label]"),
-    comparison: !!panel.querySelector("[data-testid=breakdown-comparison]"),
-    levels: panel.querySelectorAll("[data-testid=breakdown-levels] li").length,
+    lines,
+    total: n(average?.getAttribute("data-average")),
+    luck: !!panel.querySelector("[data-testid=breakdown-luck]"),
+    rule: !!panel.querySelector("[data-testid=breakdown-rule]"),
     scrolls,
-    // The team-wide fallback: said plainly, and then no line may claim the score is relative to champions and roles (true or false only).
-    notAdjusted: !!panel.querySelector("[data-testid=breakdown-not-adjusted]"),
-    claimsAdjusted: /champions and roles/i.test(panel.textContent ?? ""),
+    // Words of the retired score (points, typical results, champions and roles): true or false only.
+    retired: /typical|points|champions and roles/i.test(panel.textContent ?? ""),
   };
 }
 
@@ -122,16 +150,16 @@ export function readBreakdownFocus() {
   };
 }
 
-/** The board's two possible lines under its heading: ranked against the champions and roles played, or (the fallback) the team's own games. */
-export const MULTIKILL_BASES = {
-  "same-games": "Ranked by multikill performance relative to the champions and roles played.",
-  team: "Ranked by multikill performance relative to the team's own games.",
-};
+/** The board's line under its heading. */
+export const MULTIKILL_BASIS = "Ranked by multikills against the average for the roles played.";
 
-/** The table's column headings: short kinds under a 40rem table, their words from it. */
+/** The legend's two parts, under the table. */
+export const MULTIKILL_LEGEND_PARTS = ["100 = role average", "Scores within about 10 can swap on luck"];
+
+/** The table's column headings as drawn: the pentas, Made and Avg on a 26rem table; the four kinds, Multikills and Role avg from 40rem. */
 export const MULTIKILL_HEADS = [
-  ["#", "Player", "Games", "2×", "3×", "4×", "5×", "Score"],
-  ["#", "Player", "Games", "Doubles", "Triples", "Quadras", "Pentas", "Score"],
+  ["#", "Player", "Games", "5×", "Made", "Avg", "Score"],
+  ["#", "Player", "Games", "2×", "3×", "4×", "5×", "Multikills", "Role avg", "Score"],
 ];
 
 /** Riot's counters (double, triple, quadra, penta) as each multikill once, at its largest, rarest first like the rows' counts. */
@@ -141,8 +169,14 @@ export function eventsOf(riot, rule) {
   return [e[3], e[2], e[1], e[0]];
 }
 
-/** The final line's arithmetic, as a reader would do it: 100 × (earned + cushion) ÷ (expected + cushion), rounded. */
-export const scoreFrom = ({ earned, expected, cushion }) => Math.round((100 * (earned + cushion)) / (expected + cushion));
+/** The score's arithmetic, as a reader would do it: 100 × (multikills + cushion) ÷ (role average + cushion), rounded. */
+export const scoreFrom = ({ made, average, cushion }) => Math.round((100 * (made + cushion)) / (average + cushion));
+
+/** A role average from its parts, as the score works it out: each position's games × its rate, added in thousandths, rounded half up to one decimal. */
+export function averageFrom(parts) {
+  const thousandths = parts.reduce((s, p) => s + p.games * Math.round(p.rate * 1000), 0);
+  return Math.round(thousandths / 100) / 10;
+}
 
 /**
  * What the check asserts about the table read by readMultikillBoard. Each verdict: its name, PASS,
@@ -155,16 +189,15 @@ export function multikillVerdicts({ kind, read }) {
     fact("the multikill table is on the page", false, { present: false });
     return out;
   }
-  const source = Object.entries(MULTIKILL_BASES).find(([, line]) => line === read.basis)?.[0] ?? null;
-  fact("the multikill table says what its score is ranked by, explains it behind its ⓘ, and how to read a score (below 100, 100, above 100)", !!source && read.explained && read.legend, { source, explained: read.explained, legend: read.legend });
+  const legend = MULTIKILL_LEGEND_PARTS.every((w) => (read.legend ?? []).includes(w));
+  fact("the multikill table says what its score is ranked by (the role average), explains it behind its ⓘ, and how to read a score (100 = role average; scores within about 10 can swap on luck)", read.basis === MULTIKILL_BASIS && read.explained && legend, { basis: read.basis === MULTIKILL_BASIS, explained: read.explained, legend });
   fact("nothing folded on Leaderboards: no Show all, no fold", read.folds === 0, { folds: read.folds });
   fact("nothing scrolls inside the page: no inner scrollbar", (read.scrollers ?? 0) === 0, { scrollers: read.scrollers ?? 0 });
   if (read.empty || read.rows.length === 0) {
     out.push({ name: `${kind}: skipped: no active player has 20 games with multikill counts this season (the table's rows)`, status: "WARN", detail: { rows: 0 } });
     return out;
   }
-  if (source === "team") out.push({ name: `${kind}: the multikill score compares with the team's own games (fewer than 1,000 games of other players stored this season), and says so`, status: "WARN", detail: { source } });
-  if (read.heads) fact("the table's columns: place, player, games, the four kinds and the Score", MULTIKILL_HEADS.some((h) => JSON.stringify(h) === JSON.stringify(read.heads)), { columns: read.heads.length });
+  if (read.heads) fact("the table's columns: place, player, games, the pentas (all four kinds from 40rem), the multikills made, the role average and the Score", MULTIKILL_HEADS.some((h) => JSON.stringify(h) === JSON.stringify(read.heads)), { columns: read.heads.length });
   const rows = read.rows;
   const ranked = rows.every((r) => r.status === "ranked" && (r.counted ?? 0) >= 20);
   const byScore = rows.every((r, i) => i === 0 || (r.score <= rows[i - 1].score && (r.place === rows[i - 1].place) === (r.score === rows[i - 1].score)));
@@ -174,8 +207,22 @@ export function multikillVerdicts({ kind, read }) {
   fact("every row shows its score as a button that opens its breakdown", rows.every((r) => r.shown === String(r.score) && r.scoreButton), { rows: rows.length, withoutScore: rows.filter((r) => r.shown !== String(r.score)).length, withoutButton: rows.filter((r) => !r.scoreButton).length });
   const once = rows.filter((r) => r.riot?.length === 4 && read.rule && JSON.stringify(eventsOf(r.riot, read.rule)) !== JSON.stringify(r.counts)).length;
   fact("each row shows each multikill once, at its largest: Riot's counters read by the rule the board states", !!read.rule && rows.every((r) => r.riot?.length === 4) && once === 0, { rule: read.rule, rows: rows.length, different: once });
-  const cells = rows.filter((r) => JSON.stringify(r.cells) !== JSON.stringify(r.counts) || r.games !== r.counted).length;
-  fact("each row's games and kind cells are its own counts", cells === 0, { rows: rows.length, different: cells });
+  // Made: the kinds added up (each once); under nested counting, Riot's doubles counter (a pentakill's counters nest down to one double).
+  const madeWrong = rows.filter((r) => r.made !== r.counts.reduce((s, c) => s + c, 0) || (read.rule === "nested" && r.made !== r.riot?.[0])).length;
+  fact("each row's multikills made are its kinds added up (Riot's doubles under nested counting)", madeWrong === 0, { rule: read.rule, rows: rows.length, different: madeWrong });
+  // Avg: each position's games × its role's rate, over exactly the row's games with counts.
+  const rates = Object.entries(MULTIKILL_ROLE_RATES);
+  const averageWrong = rows.filter((r) => {
+    const parts = r.parts ?? [];
+    const known = parts.every((p) => p.role && rates.some(([role, rate]) => role === p.role && rate === p.rate));
+    return !parts.length || !known || parts.reduce((s, p) => s + (p.games ?? 0), 0) !== r.counted || averageFrom(parts) !== r.average;
+  }).length;
+  fact("each row's role average is its games on each position × that role's multikills per game", averageWrong === 0, { rows: rows.length, different: averageWrong });
+  const cushion = read.cushion === MULTIKILL_CUSHION;
+  const scoreWrong = rows.filter((r) => r.made === null || r.average === null || scoreFrom({ made: r.made, average: r.average, cushion: MULTIKILL_CUSHION }) !== r.score).length;
+  fact("each row's score reproduces from its multikills and role average: 100 × (made + 20) ÷ (avg + 20)", cushion && scoreWrong === 0, { cushion: read.cushion, rows: rows.length, different: scoreWrong });
+  const cells = rows.filter((r) => JSON.stringify(r.cells) !== JSON.stringify(r.counts) || r.games !== r.counted || r.madeCell !== r.made || r.averageCell !== r.average).length;
+  fact("each row's cells are its own: games, kinds, multikills made and role average", cells === 0, { rows: rows.length, different: cells });
   fact("each row's role icon is named by the most-played position over the score's games (or split, or unknown)", rows.every((r) => r.roleNamed), { rows: rows.length, unnamed: rows.filter((r) => !r.roleNamed).length });
   // A phone's row is two lines (the 44px Score's line, the words under it, which may wrap): 96px; the table's one line elsewhere.
   const limit = kind === "phone" ? 96 : 72;
@@ -184,11 +231,11 @@ export function multikillVerdicts({ kind, read }) {
   return out;
 }
 
-/** What the check asserts about the first Score's breakdown (readMultikillBreakdown), against the row it opened from. */
-export function breakdownVerdicts({ kind, read, rowScore }) {
+/** What the check asserts about the first Score's breakdown (readMultikillBreakdown), against the row it opened from ({ score, made, average }). */
+export function breakdownVerdicts({ kind, read, row }) {
   const out = [];
   const fact = (name, ok, detail) => out.push({ name: `${kind}: ${name}`, status: ok ? "PASS" : "FAIL", detail });
-  if (rowScore === null || rowScore === undefined) {
+  if (!row || row.score === null || row.score === undefined) {
     out.push({ name: `${kind}: skipped: no Score to open (the breakdown)`, status: "WARN", detail: { rows: 0 } });
     return out;
   }
@@ -197,17 +244,20 @@ export function breakdownVerdicts({ kind, read, rowScore }) {
     return out;
   }
   const c = read.calc;
-  const reproduces = !!c && c.cushion === 40 && c.score === rowScore && read.score === rowScore && scoreFrom(c) === rowScore;
-  fact("the breakdown's final line, 100 × (earned + 40) ÷ (typical + 40), gives the score shown", reproduces, { shown: rowScore, recomputed: c ? scoreFrom(c) : null, cushion: c?.cushion ?? null });
-  const kinds = read.kinds.length === 4 && read.kinds.every((k, i) => k.weight === i + 2 && k.made * k.weight === k.points) && !!c && read.kinds.reduce((s, k) => s + k.points, 0) === c.earned;
-  fact("the breakdown's points: each kind made × its points (2–5), adding up to the earned points", kinds, { kinds: read.kinds.length });
-  fact("the breakdown names the most-played role, where typical comes from and how the games were compared", read.role && read.comparison && read.levels > 0, { role: read.role, comparison: read.comparison, levels: read.levels });
+  const reproduces = !!c && c.cushion === MULTIKILL_CUSHION && c.score === row.score && read.score === row.score && c.made === row.made && c.average === row.average && scoreFrom(c) === row.score;
+  fact("the breakdown's third line, 100 × (multikills + 20) ÷ (role average + 20), is the row's and gives the score shown", reproduces, { shown: row.score, recomputed: c ? scoreFrom(c) : null, cushion: c?.cushion ?? null });
+  const kinds = read.made === row.made && read.kinds.length > 0 === row.made > 0 && read.kinds.every((k) => k !== null && k > 0) && read.kinds.reduce((s, k) => s + (k ?? 0), 0) === row.made;
+  fact("the breakdown's first line: the multikills made, the kinds adding up to them", kinds, { kinds: read.kinds.length });
+  // Each line: games × rate written to its decimals; the lines added up (as written) give the total, which is the third line's.
+  const lineOk = read.lines.length > 0 && read.lines.every((l) => l.games !== null && l.rate !== null && l.average !== null && Math.abs(l.games * l.rate - l.average) <= 0.5 * 10 ** -l.digits + 1e-9);
+  const sum = Math.round(read.lines.reduce((s, l) => s + Math.round((l.average ?? 0) * 1000), 0) / 100) / 10;
+  const games = read.lines.reduce((s, l) => s + (l.games ?? 0), 0);
+  fact("the breakdown's role average: each position's games × its rate, adding up to the total the score uses", lineOk && read.total === row.average && (read.lines.length === 1 ? read.lines[0].average === read.total || Math.round(read.lines[0].average * 10) / 10 === read.total : sum === read.total) && games > 0, { lines: read.lines.length });
+  fact("the breakdown says how far luck moves the score and how Riot's counters are read", read.luck && read.rule, { luck: read.luck, rule: read.rule });
   fact("the breakdown opens whole, with no scrollbar of its own", read.scrolls === 0, { scrolls: read.scrolls });
-  // On the team-wide fallback the score is not champion- or role-adjusted: the breakdown says so, and nothing in it says otherwise.
-  fact("the breakdown claims no champion and role adjustment the score has not made", !(read.notAdjusted && read.claimsAdjusted), { notAdjusted: !!read.notAdjusted, claimsAdjusted: !!read.claimsAdjusted });
+  fact("the breakdown says nothing of the retired score (points, typical results, champions and roles)", !read.retired, { retired: !!read.retired });
   return out;
 }
-
 /**
  * What the check asserts about the keyboard leaving the open breakdown (readBreakdownFocus after each
  * way out): Tab past its last control closes it and goes on after the Score (the next row), Shift+Tab

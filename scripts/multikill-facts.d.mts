@@ -8,6 +8,14 @@ export interface MultikillRowRead {
   counts: number[];
   /** The table's kind cells as drawn, penta to double (null where a cell is missing). */
   cells: Array<number | null>;
+  /** The multikills made (the row's data), and its cell as drawn. */
+  made: number | null;
+  madeCell: number | null;
+  /** The role average (the row's data), and its cell as drawn. */
+  average: number | null;
+  averageCell: number | null;
+  /** The role average's parts: each position's games and its rate ("ALL" for games with no position). */
+  parts?: Array<{ role: string | null; games: number | null; rate: number | null }>;
   counted: number | null;
   /** The games column as drawn. */
   games: number | null;
@@ -26,7 +34,10 @@ export interface MultikillBoardRead {
   heads?: string[] | null;
   basis?: string;
   explained?: boolean;
-  legend?: boolean;
+  /** The legend's parts as drawn. */
+  legend?: string[];
+  /** The cushion the board states as data. */
+  cushion?: number | null;
   rule?: string | null;
   empty?: boolean;
   folds?: number;
@@ -36,16 +47,18 @@ export interface MultikillBoardRead {
 export interface MultikillBreakdownRead {
   present: boolean;
   score?: number | null;
-  calc?: { earned: number | null; expected: number | null; cushion: number | null; score: number | null } | null;
-  kinds?: Array<{ made: number | null; weight: number | null; points: number | null }>;
-  role?: boolean;
-  comparison?: boolean;
-  levels?: number;
+  calc?: { made: number | null; average: number | null; cushion: number | null; score: number | null } | null;
+  /** The first line's multikills made, and each kind's count. */
+  made?: number | null;
+  kinds?: Array<number | null>;
+  /** The role average's lines: games × rate = figure (with its decimals), and their total. */
+  lines?: Array<{ games: number | null; rate: number | null; average: number | null; digits: number }>;
+  total?: number | null;
+  luck?: boolean;
+  rule?: boolean;
   scrolls?: number;
-  /** The breakdown says the score is not champion- or role-adjusted (the team-wide fallback). */
-  notAdjusted?: boolean;
-  /** Its words mention champions and roles. */
-  claimsAdjusted?: boolean;
+  /** Words of the retired score (points, typical results, champions and roles). */
+  retired?: boolean;
 }
 export interface BreakdownFocusRead {
   open: boolean;
@@ -59,15 +72,19 @@ export interface Verdict {
   status: "PASS" | "FAIL" | "WARN";
   detail: unknown;
 }
+export const MULTIKILL_CUSHION: number;
+export const MULTIKILL_ROLE_RATES: Record<"TOP" | "JUNGLE" | "MID" | "ADC" | "SUPPORT" | "ALL", number>;
 export const MULTIKILL_ROLE_LABEL: string;
 export function roleLabelNamed(label: string | null | undefined): boolean;
 export function readMultikillBoard(rolePattern: string): MultikillBoardRead;
 export function readMultikillBreakdown(): MultikillBreakdownRead;
 export function readBreakdownFocus(): BreakdownFocusRead;
-export const MULTIKILL_BASES: { "same-games": string; team: string };
+export const MULTIKILL_BASIS: string;
+export const MULTIKILL_LEGEND_PARTS: string[];
 export const MULTIKILL_HEADS: string[][];
 export function eventsOf(riot: number[], rule: "nested" | "separate"): number[];
-export function scoreFrom(calc: { earned: number; expected: number; cushion: number }): number;
+export function scoreFrom(calc: { made: number; average: number; cushion: number }): number;
+export function averageFrom(parts: Array<{ games: number; rate: number }>): number;
 export function multikillVerdicts(input: { kind: string; read: MultikillBoardRead }): Verdict[];
-export function breakdownVerdicts(input: { kind: string; read: MultikillBreakdownRead; rowScore: number | null | undefined }): Verdict[];
+export function breakdownVerdicts(input: { kind: string; read: MultikillBreakdownRead; row: { score: number | null; made: number | null; average: number | null } | null | undefined }): Verdict[];
 export function breakdownKeyboardVerdicts(input: { kind: string; forward: BreakdownFocusRead | null; back: BreakdownFocusRead | null }): Verdict[];

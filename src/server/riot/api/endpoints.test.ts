@@ -31,7 +31,7 @@ const REGISTERED: Record<string, string> = {
  * compliance page's "Endpoints used" and to the registration's description.
  */
 const PENDING: Record<string, string> = {
-  "/lol/league-exp/v4/entries/RANKED_SOLO_5x5/{}/{}": "league-exp-v4: a page of a Ranked Solo/Duo ladder, the sampling frame of Champion Intel's global builds (docs/GLOBAL_BUILDS.md; refused while GLOBAL_BUILDS_REGISTERED is false)",
+  "/lol/league-exp/v4/entries/RANKED_SOLO_5x5/{}/{}": "league-exp-v4: a page of a Ranked Solo/Duo ladder, every tier from Iron IV to Challenger, the sampling frame of Champion Intel's global builds (docs/GLOBAL_BUILDS.md; refused while GLOBAL_BUILDS_REGISTERED is false)",
 };
 
 const ROOT = path.resolve(__dirname, "../../../..");
@@ -62,7 +62,7 @@ describe("Riot API endpoints", () => {
     expect(GLOBAL_BUILDS_REGISTERED).toBe(false);
     const fetchImpl = vi.fn(async () => new Response("[]", { status: 200 }));
     const client = new RiotApiClient({ apiKey: "RGAPI-00000000-0000-0000-0000-000000000000", fetchImpl: fetchImpl as unknown as typeof fetch, limiter: new RateLimiter([{ requests: 100, seconds: 1 }]) });
-    await expect(client.ladderEntries("euw1", "GOLD", "II", 1)).rejects.toBeInstanceOf(RiotNotRegisteredError);
+    await expect(client.ladderEntries("euw1", "DIAMOND", "II", 1)).rejects.toBeInstanceOf(RiotNotRegisteredError);
     expect(fetchImpl).not.toHaveBeenCalled();
     expect(client.requestCount).toBe(0);
   });

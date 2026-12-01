@@ -17,7 +17,7 @@
   games, and no Riot ID or account id anywhere in them. The builds' shares, roles, win rates and
   categories are judged on popular champions (scripts/builds-facts.mjs). Where a step of Compare does not
   finish, only that step is judged (and fails, named); the steps after it never ran and are not. Then Matchup Intel's old address, which must land here in
-  Compare with both champions and its lane. Each read also takes every row's range (docs/CHAMPION_INTEL.md, "Ranges"): whether one
+  Compare with both champions and no lane (dropped on 1 Dec 2026). Each read also takes every row's range (docs/CHAMPION_INTEL.md, "Ranges"): whether one
   is shown, hidden since Riot changed the ability or none, Riot's numbers behind it and the words
   shown, so the check holds production's ranges to the reviewed rule (never a placeholder, never on
   the passive, the numbers shown Riot's own). Read in the page only: counts, true or false,
@@ -140,10 +140,11 @@ export function readChampionLookup() {
     return {
       buildsStatus: view?.getAttribute("data-status") ?? null,
       buildsCategory: view?.getAttribute("data-category") ?? null,
-      // The categories offered, in order ("rift,arena,mayhem"), and whether the address names one.
+      // The categories offered, in order ("rift,arena,aram,mayhem"), and whether the address names one.
       buildsCategories: [...(choice?.querySelectorAll("[role=radio]") ?? [])].map((b) => b.getAttribute("data-value")).join(","),
       buildsAddressBuild: new URLSearchParams(location.search).has("build"),
       buildsLine: view?.querySelector('[data-testid="lookup-build-source"]')?.getAttribute("data-line") ?? "",
+      buildsCurrentPatch: view?.querySelector('[data-testid="lookup-build-source"]')?.getAttribute("data-current-patch") ?? null,
       buildsState: text(view?.querySelector('[data-testid="lookup-build-state"] span')),
       // The retired team builds' words anywhere in the section (its tips' words included).
       buildsTeamWords: /in the team's matches|team's (?:stored )?(?:matches|games)|\bteammates?\b|Master\+|Ranked Solo\/Duo|Ranked Flex|Normal Draft|Highest win rate/i.test(view?.textContent ?? ""),
@@ -228,7 +229,8 @@ export function championLookupVerdicts({ kind, champion, at, wide, hastedRead, a
   const out = [];
   const fact = (name, ok, detail) => out.push({ name: `${kind}: ${name}`, status: ok ? "PASS" : "FAIL", detail });
   const warn = (name, detail) => out.push({ name: `${kind}: ${name}`, status: "WARN", detail });
-  fact(`Champion Intel opens ${champion} under its own heading`, at.heading === "Champion Intel" && at.champion === champion && at.name.length > 0, { heading: at.heading, champion: at.champion });
+  // The page's heading is "Champions" since the owner's request of 1 Dec 2026 (Champion Intel before).
+  fact(`Champions opens ${champion} under its own heading`, at.heading === "Champions" && at.champion === champion && at.name.length > 0, { heading: at.heading, champion: at.champion });
   const sourceOk = /^Riot Data Dragon \d+\.\d+\.\d+ · patch \d+\.\d+/.test(at.source);
   fact("the source line names Riot Data Dragon's version and its patch", sourceOk, { source: at.source });
   if (healthPatch !== undefined) {
@@ -294,13 +296,12 @@ export function championLookupVerdicts({ kind, champion, at, wide, hastedRead, a
   const game = publicPatch(healthPatch ?? null) ?? /patch (\d+\.\d+)/.exec(at.source)?.[1] ?? null;
   fact("the builds and runes are shown to every signed-in account: the builds, or one line saying why there are none", ["shown", "few", "none"].includes(at.buildsStatus ?? ""), { status: at.buildsStatus });
   if (at.buildsStatus !== null) {
-    fact("the builds offer Summoner's Rift, Arena and ARAM: Mayhem, opening on Summoner's Rift with no build= in the address", at.buildsCategories === "rift,arena,mayhem" && at.buildsCategory === "rift" && !at.buildsAddressBuild, { categories: at.buildsCategories, category: at.buildsCategory, inAddress: at.buildsAddressBuild });
+    fact("the builds offer Summoner's Rift, Arena, ARAM and ARAM: Mayhem, opening on Summoner's Rift with no build= in the address", at.buildsCategories === "rift,arena,aram,mayhem" && at.buildsCategory === "rift" && !at.buildsAddressBuild, { categories: at.buildsCategories, category: at.buildsCategory, inAddress: at.buildsAddressBuild });
     fact("no word of the team's games, of Master+ or of the team's queues in the builds", !at.buildsTeamWords && !(dual?.buildsTeamWords ?? false), { at: at.buildsTeamWords, dual: dual?.buildsTeamWords ?? null });
     if (healthGlobalBuilds === "off") fact(`/api/health says the global builds' collection is off, and ${champion}'s builds say they are not collected yet, in one line`, at.buildsStatus === "none" && NONE_LINE.test(at.buildsState) && at.buildsParts.length === 0, { status: at.buildsStatus, line: at.buildsState });
     else if (healthGlobalBuilds === "on" || healthGlobalBuilds === "demo") {
       if (at.buildsStatus === "shown") {
-        const m = SOURCE_LINE.exec(at.buildsLine);
-        fact("the builds' source line says a global sample, its games, all regions and ranks and the current patch (or the previous one, said so)", !!m && (game === null || m[1] === game || m[2] === game), { line: at.buildsLine, game });
+        fact("the builds' source line says a global sample, its games, all regions and ranks and the patches counted together (the last 3), its current patch the game's", SOURCE_LINE.test(at.buildsLine) && (game === null || at.buildsCurrentPatch === game), { line: at.buildsLine, currentPatch: at.buildsCurrentPatch, game });
         const parts = at.buildsParts.map((r) => r.part);
         const ok = (r) => (r.status === "shown" ? r.options >= 1 && r.options <= 3 && (r.part === "skills" || r.part === "boots" || r.pictures > 0) : r.options === 0);
         fact("each part of the builds shows up to three choices as icons, or says why there are none", ["page", "spells", "skills", "start", "boots", "core", "build", "item4", "item5", "item6"].every((p) => parts.includes(p)) && at.buildsParts.every(ok), { parts: at.buildsParts.map((r) => `${r.part}:${r.status}:${r.options}`) });
@@ -309,8 +310,8 @@ export function championLookupVerdicts({ kind, champion, at, wide, hastedRead, a
   }
   fact("the builds name no player: no Riot ID or account id in them, one champion or two", !at.buildsIdentity && !(dual?.buildsIdentity ?? false), { at: at.buildsIdentity, dual: dual?.buildsIdentity ?? null });
   if (dual !== undefined && dual.buildsLevel !== null) fact("Compare: each champion's builds on one row after R, level in both columns", dual.buildsLevel === true, { level: dual.buildsLevel });
-  // Changed on 27 Nov 2026 (Matchup Intel back inside Champion Intel's Compare): both champions and the lane.
-  fact("Matchup Intel's old address lands on Champion Intel's Compare with both champions and its lane (champion, vs, role)", legacy.url === "/lookup?champion=Riven&champion2=Mordekaiser&lane=TOP" && legacy.champion === "Riven" && legacy.secondChampion === "Mordekaiser" && legacy.heading === "Champion Intel", { url: legacy.url, champion: legacy.champion, second: legacy.secondChampion, heading: legacy.heading });
+  // Changed on 1 Dec 2026 (Champions, then Champion Intel, holds abilities and builds only): both champions, the old lane dropped (27 Nov to 1 Dec it was carried).
+  fact("Matchup Intel's old address lands on Champions' Compare with both champions and no lane (champion, vs; role dropped)", legacy.url === "/lookup?champion=Riven&champion2=Mordekaiser" && legacy.champion === "Riven" && legacy.secondChampion === "Mordekaiser" && legacy.heading === "Champions", { url: legacy.url, champion: legacy.champion, second: legacy.secondChampion, heading: legacy.heading });
   fact("no timer, countdown, ready time or \"verified\" anywhere on the page", !at.timerWords && !hastedRead.timerWords, null);
   return out;
 }

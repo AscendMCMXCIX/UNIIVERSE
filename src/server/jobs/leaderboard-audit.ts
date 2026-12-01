@@ -44,7 +44,7 @@ defineJob({
     // The page's own data, as the page reads it (its games cache answers only while the stored
     // history's fingerprint is unchanged; the members and their update times are read afresh).
     const data = await loadLeaderboardData(db, team.id);
-    // No multikill comparison: who is shown does not depend on it, and it is the page's slowest read.
+    // No counting reading: who is shown does not depend on how Riot counts (the board reads it from the members' own games without it).
     const view = (at: number) => shownOf(buildLeaderboardsView(data, {}, null, { now: new Date(at) }));
     const summary = auditLeaderboards(members, view, now);
     ctx.log(`leaderboard-audit: ${summary.members} members, ${summary.active} active, ${summary.shown.scopeCount} shown; ${summary.violations.length} violations; rule checked at ${summary.rule.absentAfter30Days.checked + summary.rule.presentWithinWindow.checked} shifted times`);

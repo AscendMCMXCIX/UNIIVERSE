@@ -24,11 +24,10 @@ export interface ChampionPreviewRead {
   opponents?: Array<{ games: number; says: boolean; rate: boolean; small: boolean }>;
   /** Opponents folded behind a toggle (none since 25 Nov 2026). */
   folded?: number;
+  /** Links to Champion Intel in the opened opponent's detail (none since 1 Dec 2026). */
   lookup?: number;
-  lookupPage?: boolean;
-  lookupChampion?: boolean;
-  /** The link's lane is the preview's position (lane=, the bot lane's carry written BOTTOM). */
-  lookupLane?: boolean;
+  /** Whether an opponent was opened (its pressed row, or its games' section in the workspace). */
+  opened?: boolean;
   address?: { champion: boolean; role?: boolean };
 }
 export interface Verdict { name: string; status: "PASS" | "FAIL" | "WARN"; detail: unknown }

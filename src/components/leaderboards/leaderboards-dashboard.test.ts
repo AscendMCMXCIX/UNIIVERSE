@@ -32,22 +32,11 @@ const NAMES: Record<string, string> = { ash: "Ash", bo: "Bo" };
 const player = (id: string): BoardPlayer => ({ id, name: NAMES[id]!, profileHref: `/players/${id}`, avatarUrl: null, look: cardLookFor({ id }) });
 const role: MultikillRole = { kind: "role", roles: ["MID"], label: "Most played: Mid, 90% of 41 games", rows: [{ role: "MID", label: "Mid", share: "90%", games: "37 games", text: "Mid — 90% (37 games)" }, { role: "TOP", label: "Top", share: "10%", games: "4 games", text: "Top — 10% (4 games)" }] };
 const breakdown: MultikillBreakdown = {
-  score: "112",
-  place: "1st of 1",
-  games: "41 games with multikill counts",
+  made: { text: "12 multikills in 41 games", kinds: ["9 doubles", "2 triples", "1 quadra"] },
+  average: { lines: [{ role: "MID", games: "37 Mid games", rate: "0.646", average: "23.9" }, { role: "TOP", games: "4 Top games", rate: "0.448", average: "1.8" }], total: "25.7" },
+  calculation: { made: "12", average: "25.7", cushion: "20", score: "70" },
+  luck: "±11",
   coverage: null,
-  role,
-  champions: [{ championId: "Zed", role: "MID", games: "30 games" }],
-  kinds: [
-    { key: "double", label: "Double kills", made: "9", weight: "2", points: "18" },
-    { key: "triple", label: "Triple kills", made: "2", weight: "3", points: "6" },
-    { key: "quadra", label: "Quadra kills", made: "1", weight: "4", points: "4" },
-    { key: "penta", label: "Pentakills", made: "0", weight: "5", points: "0" },
-  ],
-  calculation: { earned: "28", expected: "19.3", cushion: "40", score: "115" },
-  comparison: [{ basis: "champion-role", label: "By champion and role", games: "41 games" }],
-  notAdjusted: false,
-  chance: "±13",
 };
 
 function view(o: Partial<LeaderboardsView> = {}): LeaderboardsView {
@@ -63,11 +52,11 @@ function view(o: Partial<LeaderboardsView> = {}): LeaderboardsView {
       games: 41,
       records: [{ id: "kills", label: "Most kills in a game", short: "Most kills", definition: "", qualifier: null, holder: { playerId: "ash", value: "18", unit: "kills", championId: "Zed", role: "MID", kda: "18/2/7", when: "2 Sep 2026", href: "/leaderboards?match=OC1_001", game: { matchId: "OC1_001", historyHref: "/players/ash/matches?match=OC1_001" } }, yours: null }],
       multikills: {
-        rows: [{ playerId: "ash", place: 1, tied: false, status: "ranked", score: "112", counts: { double: 9, triple: 2, quadra: 1, penta: 0 }, riot: { double: 12, triple: 3, quadra: 1, penta: 0 }, gamesText: "41", gamesSpoken: "41 games with multikill counts", counted: 41, games: 41, role, breakdown, you: false }],
-        basis: "Ranked by multikill performance relative to the champions and roles played.",
-        explain: "Multikills earn 2–5 points. The score compares a player's points with typical results for their champions and roles, accounting for games played.",
-        source: "same-games",
-        sourceText: "Typical results come from 2,400 games of other players in the team's stored season matches, excluding team members — not every League player.",
+        rows: [{ playerId: "ash", place: 1, tied: false, status: "ranked", score: "70", counts: { double: 9, triple: 2, quadra: 1, penta: 0 }, riot: { double: 12, triple: 3, quadra: 1, penta: 0 }, gamesText: "41", gamesSpoken: "41 games with multikill counts", counted: 41, games: 41, made: 12, madeText: "12", average: "25.7", averageParts: "MID:37×0.646,TOP:4×0.448", words: ["41 games", "12 multikills", "role avg 25.7"], role, breakdown, you: false }],
+        basis: "Ranked by multikills against the average for the roles played.",
+        explain: ["Score = 100 × (multikills + 20) ÷ (role average + 20).", "Each multikill counts once, at its largest."],
+        legend: ["100 = role average", "Scores within about 10 can swap on luck"],
+        cushion: 20,
         rule: "nested",
         ruleShown: true,
         ruleText: "Each multikill counts once, at its largest: a pentakill is not also counted as a double, triple and quadra.",
