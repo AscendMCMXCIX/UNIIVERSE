@@ -1,7 +1,7 @@
 import { expect, test, type Locator, type Page } from "./test";
 import { widenText } from "./wide-text";
 import { expectNoSeriousAxe } from "./axe";
-import { optionsOf, pick, shownLabel } from "./select";
+import { optionsOf, pick, ready as selectReady, shownLabel } from "./select";
 
 /*
   CHAMPION INTEL's builds and runes from the global sample (docs/CHAMPION_INTEL.md, "Builds and
@@ -410,6 +410,9 @@ test("Compare in ARAM: both columns' ARAM builds, the group switch shows the sam
     await expect(builds(page, n)).toHaveAttribute("data-category", "aram");
     await expect(builds(page, n)).toHaveAttribute("data-status", "shown");
     await expect(builds(page, n).getByTestId("lookup-build-aram-only")).toHaveText(ARAM_ONLY);
+    // Not split by rank: in Compare its first words, the rest behind an ⓘ (1 Dec 2026).
+    await expect(builds(page, n).getByTestId("lookup-build-not-split-tip")).toHaveAccessibleDescription("Their matchmaking does not follow ranked tiers.");
+    await expect(builds(page, n).getByTestId("lookup-build-rank")).toHaveCount(0);
   }
   // Jinx's ARAM rune page leads with Fleet Footwork (8021); her Summoner's Rift one with Press the Attack (8008): two samples, never mixed.
   await expect(part(page, "page", 1).getByTestId("lookup-build-option").first()).toHaveAttribute("data-key", /^8000:8021,/);
@@ -579,6 +582,7 @@ test("phones and tablets, at 100% and 200% text: nothing wider than the screen, 
   await ready(page);
   for (const radio of await builds(page).locator('[data-testid="lookup-build-category"] [role=radio], [data-testid="lookup-build-role"] [role=radio]').all()) expect((await radio.boundingBox())!.height).toBeGreaterThanOrEqual(44);
   // The rank control too (1 Dec 2026).
+  await selectReady(rank(page));
   expect((await rank(page).boundingBox())!.height).toBeGreaterThanOrEqual(44);
 });
 

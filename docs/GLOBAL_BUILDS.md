@@ -524,7 +524,10 @@ GitHub Actions (global-builds.yml, daily)            Vercel (the app)           
   regions, all ranks · last 3 patches" on the demo), the champion's ARAM games ("304 games", "small sample" under 500),
   and one line beside it: "Howling Abyss ARAM only; ARAM: Mayhem is private and not counted."
 - **ARAM and Arena, not split by rank** (1 Dec 2026): no rank control, and one line beside the source: "Not split by
-  rank: their matchmaking does not follow ranked tiers."
+  rank: their matchmaking does not follow ranked tiers." (in Compare, where two columns share a desktop window's height,
+  "Not split by rank" with the rest behind its ⓘ, and ARAM's and Arena's notes a step smaller). The source, the
+  champion's games and these notes flow as one text, so Summoner's Rift's longer line with its rank control leaves room
+  on its last line for the games.
 - **Win rates:** on Summoner's Rift and ARAM, for a configuration with at least 100 games (as shown, and of its own
   effective games), with its likely range in the tip. Never in Arena (Riot's policy). Popularity decides what is shown;
   there is no "highest win rate" mode.

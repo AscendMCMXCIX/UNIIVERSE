@@ -40,6 +40,8 @@ import {
   MOST_COMMON_TIP,
   NO_BOOTS,
   NOT_SPLIT_BY_RANK,
+  NOT_SPLIT_TIP,
+  NOT_SPLIT_WORDS,
   PART_LABELS,
   RANK_OPTIONS,
   rankChoiceLabel,
@@ -651,6 +653,20 @@ export function ChampionBuilds({ views }: { views: GlobalBuildsViews }) {
   }
 
   const rowClass = compare ? "border-t border-border/60" : undefined;
+  // ARAM's and Arena's notes beside the source: a step smaller in Compare, where two columns share a desktop window's height.
+  const modeNote = compare ? "text-2xs" : "text-xs";
+  // ARAM and Arena have no rank groups, and say why: in Compare its first words, the rest behind an ⓘ (one line saved).
+  const notSplit = compare ? (
+    <p className={cn("inline-flex items-center pr-1 align-top text-fg-subtle pointer-coarse:pr-3.5", modeNote)} data-testid="lookup-build-not-split">
+      <InfoTip text={NOT_SPLIT_TIP} testId="lookup-build-not-split-tip">
+        {NOT_SPLIT_WORDS}
+      </InfoTip>
+    </p>
+  ) : (
+    <p className={cn("inline text-fg-subtle", modeNote)} data-testid="lookup-build-not-split">
+      {NOT_SPLIT_BY_RANK}
+    </p>
+  );
   // Summoner's Rift's parts (the role shown) and ARAM's (no role) are drawn alike.
   const itemParts: ItemBuildParts | null = view.category === "rift" ? view.builds[shownGlobalRole(view, asked)]! : view.category === "aram" ? view : null;
   const groups: React.ReactNode[][] = itemParts
@@ -684,12 +700,10 @@ export function ChampionBuilds({ views }: { views: GlobalBuildsViews }) {
         championName={name}
         extra={
           <>
-            <p className="mr-3 inline text-xs text-fg-subtle" data-testid="lookup-build-aram-only">
+            <p className={cn("mr-3 inline text-fg-subtle", modeNote)} data-testid="lookup-build-aram-only">
               {ARAM_ONLY}
             </p>
-            <p className="inline text-xs text-fg-subtle" data-testid="lookup-build-not-split">
-              {NOT_SPLIT_BY_RANK}
-            </p>
+            {notSplit}
           </>
         }
       />
@@ -705,12 +719,10 @@ export function ChampionBuilds({ views }: { views: GlobalBuildsViews }) {
         championName={name}
         extra={
           <>
-            <p className="mr-3 inline text-xs text-fg-subtle" data-testid="lookup-build-no-win">
+            <p className={cn("mr-3 inline text-fg-subtle", modeNote)} data-testid="lookup-build-no-win">
               {ARENA_NO_WIN_RATES}
             </p>
-            <p className="inline text-xs text-fg-subtle" data-testid="lookup-build-not-split">
-              {NOT_SPLIT_BY_RANK}
-            </p>
+            {notSplit}
           </>
         }
       />

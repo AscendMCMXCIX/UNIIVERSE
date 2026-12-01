@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import {
   ALL_RANKS_LABEL,
   NOT_SPLIT_BY_RANK,
+  NOT_SPLIT_TIP,
+  NOT_SPLIT_WORDS,
   RANK_LABELS,
   RANK_OPTIONS,
   RIFT_SOURCE_TIP,
@@ -173,6 +175,8 @@ describe("the global builds' words", () => {
     expect(SHOW_ALL_RANKS).toBe("Show all ranks");
     // ARAM and Arena: not split, and why.
     expect(NOT_SPLIT_BY_RANK).toBe("Not split by rank: their matchmaking does not follow ranked tiers.");
+    // Compare: its first words, the rest behind an ⓘ.
+    expect(`${NOT_SPLIT_WORDS}: ${NOT_SPLIT_TIP[0]!.toLowerCase()}${NOT_SPLIT_TIP.slice(1)}`).toBe(NOT_SPLIT_BY_RANK);
     // Summoner's Rift's games weigh by ladder size alone (Ranked Solo/Duo: every player is ranked); ARAM's and Arena's by their ranked players too.
     expect(roleGamesTip("Thresh", 3700, 2851, "rift")).toBe("3,700 of Thresh's games were seen. Weighted by ladder size, they count as 2,851 games: every share and threshold uses that.");
     expect(roleGamesTip("Jinx", 3700, 2851, "aram")).toMatch(/Weighted by ladder size and each match's ranked players/);

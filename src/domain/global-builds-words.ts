@@ -52,8 +52,10 @@ export function rankTip(rank: RankGroup | null): string {
   return `Games of ${RANK_TIER_WORDS[rank]} players in every region. A game counts toward the rank group of the player it was found through, so games near a group's edge are shared with the next.`;
 }
 
-/** Arena and ARAM: why they have no rank control. */
-export const NOT_SPLIT_BY_RANK = "Not split by rank: their matchmaking does not follow ranked tiers.";
+/** Arena and ARAM: why they have no rank control (in Compare, where two columns share a desktop window, its first words with the rest behind an ⓘ). */
+export const NOT_SPLIT_WORDS = "Not split by rank";
+export const NOT_SPLIT_TIP = "Their matchmaking does not follow ranked tiers.";
+export const NOT_SPLIT_BY_RANK = `${NOT_SPLIT_WORDS}: their matchmaking does not follow ranked tiers.`;
 /** The link from a rank group with too few games back to All ranks. */
 export const SHOW_ALL_RANKS = "Show all ranks";
 

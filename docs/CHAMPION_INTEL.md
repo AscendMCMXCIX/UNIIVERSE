@@ -670,7 +670,8 @@ ranked ladders of every region and tier, weighted by ladder size. A sample, not 
 team's own games play no part."; in ARAM and Arena "Global sample · 71,650 games · all regions, all
 ranks · last 3 patches", its ⓘ "Public matches of players on the ranked ladders of every region and
 tier, weighted by ladder size. A sample, not every game; the team's own games play no part.", and
-the line "Not split by rank: their matchmaking does not follow ranked tiers." The games are the
+the line "Not split by rank: their matchmaking does not follow ranked tiers." (in Compare "Not split by
+rank" with the rest behind an ⓘ, so the board keeps to a desktop window). The games are the
 category's games over the window, every champion (the totals of its patches added; on Summoner's
 Rift the group's, or every group's for All ranks). The patches
 are those with games: "last 3 patches", "last 2 patches" (a season's second patch, or the oldest
