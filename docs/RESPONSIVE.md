@@ -292,7 +292,7 @@ part's own width in rem (a container query) with a threshold under anything the 
 gives on a 320px phone, or lets a line wrap where it no longer fits, so at 100% nothing moves.
 
 **The audit.** A large-text audit (a script outside the repository, like the responsive pass's)
-loads every member page (Team; Players; Matches; Leaderboards and Records; Resources, Champion Intel
+loads every member page (Team; Players; Matches; Leaderboards and Records; Resources, Champions
 and one pair; Settings; a profile's Overview, Champions, Match History and Encounters) and every
 Admin Mode page on 320 and 375px phones at 150%, 175% and 200% text, and reports for each page and
 size: sideways overflow (the page wider than the phone), text cut by the nearest box that clips it
@@ -555,11 +555,11 @@ the account screen over the dashboard at 200% on a 320px phone as well.
     Back closes it); on a profile its sections ride under the bar, on a Team page Team's sections
     (Overview, Players, Leaderboards, Matches), on an admin page its entry's tabs;
   - phones held upright: a bottom tab bar with the sidebar's four destinations (navigation N1, 19 Nov
-    2026: My Profile, Team, Champion Intel and Resources; in Admin Mode Dashboard, Users & Permissions,
+    2026: My Profile, Team, Champions and Resources; in Admin Mode Dashboard, Users & Permissions,
     Platform Settings and System; `destinations()` in `src/lib/nav.ts`, those the account may open).
     A teammate's profile is under Team. The current tab's icon sits in an accent pill and its name is
     bright, so it does not rely on colour alone. By the label ladder (`TAB_FIT`): the whole names,
-    then the short ones ("Profile", "Intel"; Admin Mode's phone bars always "Users" and "Platform"),
+    then the short ones ("Profile", Champions whole as it has one name; Admin Mode's phone bars always "Users" and "Platform"),
     then the icons alone, only at 200% text or at 150% on a 320px phone. The Team tab reopens the
     Team section last used;
   - phones held sideways (a window 480px tall or less, below `lg`, whatever its width): one compact
@@ -581,7 +581,8 @@ the account screen over the dashboard at 200% on a 320px phone as well.
     with the name, 35.9rem without, 30.4rem short, so they give way below 42.5rem, 36.25rem and
     30.75rem: on a 768px tablet the whole names stay at 125% text, the name gone; Admin Mode keeps its
     name, which says the mode, with the short names down to 39.75rem; beside the installed app's Back
-    each step comes sooner). The menu's Sign out
+    each step comes sooner; the thresholds now in `mobile-nav.tsx` are later measures, Player Mode's
+    short names down to 33.85rem since Champions, 1 Dec 2026, docs/MOBILE.md). The menu's Sign out
     tells the browser's other tabs, as the account screen's does. In the installed app, which has no
     browser Back, the bar also shows Back on a page reached from another (a teammate's profile),
     named as on phones.
@@ -642,7 +643,7 @@ the account screen over the dashboard at 200% on a 320px phone as well.
   section's own, else 80rem): Players and a teammate's profile share `players/loading.tsx`, which reads
   the address it stands in for, and Team Matches' own `matches/loading.tsx` stands as its page does
   (Team's width from 1600px, its filter row and cards across it).
-- **Champion Intel on one screen** (Champion Lookup, 23 Nov 2026, renamed and extended on 24 Nov
+- **Champions on one screen** (formerly Champion Intel; Champion Lookup, 23 Nov 2026, renamed and extended on 24 Nov
   2026, one aligned board since 25 Nov 2026; docs/CHAMPION_INTEL.md, "The page", "Abilities",
   "Compare" and "Fit and measurements"): one champion takes `--content-max`, two `--content-wide`.
   The board measures itself (`@container/board`): two champions are two columns of one grid, each a
@@ -1098,7 +1099,7 @@ body".
   the panel passes `fit` (the player Peeks); content that is not, a game, opens in a window that fits
   instead (Leaderboards' record game in Match History's game window: "Leaderboards", below).
 - **A workspace window is as tall as its content** (`DetailModal size="workspace"`, 30 Nov 2026: the
-  game window, All Champions' pane window and Champion Intel's window of every champion; the Matchup
+  game window, All Champions' pane window and Champions' window of every champion; the Matchup
   notes editor too until 1 Dec 2026): `h-fit`, at most the screen less 1rem above and below
   (`WORKSPACE_WINDOW_INSET_REM`), centred. Its measured pages are counted against that most height,
   never against its own box, which follows them: `rowBudgetEdge`'s window branch (`cardEdge` in
@@ -1234,7 +1235,7 @@ personal data. No query's cost changes: the server already slices a list it hold
 
   | Where | Pages |
   |---|---|
-  | The eight and the floor | Champion Intel (empty, and with a champion), My Profile without a profile of one's own, a profile's Accounts, All Champions' list, Admin Data & Integrations, Admin Audit Logs (its log empty, below) |
+  | The eight and the floor | Champions (empty, and with a champion), My Profile without a profile of one's own, a profile's Accounts, All Champions' list, Admin Data & Integrations, Admin Audit Logs (its log empty, below) |
   | The eight, not the floor | Team Overview (33px over with the sidebar open, 6 folded), Leaderboards (87px), Admin Accounts (36px), Admin Access levels (10px with the sidebar open; it fits folded), Players (below) |
   | From 1440 × 900 only | a profile's Overview and a member's own My Profile (376–390px over at 1366 × 768) |
 
@@ -1710,7 +1711,7 @@ and the row is focused once that page is drawn (`usePeek`'s layout effect on the
 One linked account (the demo) fits everywhere. Four or more linked accounts would run past 1366 × 657
 (about 120px, estimated): not paged yet, tracked (the demo has one account per player).
 
-### Champion Intel (28 Nov 2026, lane E)
+### Champions (Champion Intel until 1 Dec 2026; 28 Nov 2026, lane E)
 
 Pattern (b), a sectioned workspace inside one card, with (a)'s detail pane and paged lists
 (docs/CHAMPION_INTEL.md, "One screen on a desktop").
@@ -2315,7 +2316,7 @@ the responsive pass report.
 (phone landscape), 568×320 (a 320pt iPhone held sideways, the compact bar's narrowest) and 1366×600
 (short laptop) and fails on any horizontal overflow or a missing heading; admin pages at six sizes
 (568×320 among them). The same file runs axe (WCAG 2.1 A/AA) on every page and fails
-on critical or serious violations, and again at 1920 on Team's four sections, Champion Intel and
+on critical or serious violations, and again at 1920 on Team's four sections, Champions and
 Resources, where the section tabs' row takes the pages' width, and at 1440 × 600 with a page's compact controls
 showing in the pinned row (Team Matches, a profile's Overview, Match History, Encounters).
 Panel layouts that live in variable-width columns use container queries (`@container`, `@xl:`) rather than viewport breakpoints.
@@ -2472,7 +2473,7 @@ Three levels, each saying what it proves:
   8. On an iPad, add to Home Screen and open it: Players shows the whole roster on one screen, two
      up, and a row opens its profile with one tap; Matches scrolls under the pinned Team
      tabs, a tab from there switches the section; a teammate's profile shows "‹ Players" in the top
-     bar (the installed app has no browser Back) and it leads back; My Profile, Team, Champion Intel
+     bar (the installed app has no browser Back) and it leads back; My Profile, Team, Champions
      and Resources are each one tap in the top bar; the avatar's menu holds Settings, the mode switch, Sign out,
      the patch and Riot's notice (Install App too, outside the installed app).
   9. In the installed app and in Safari, tap your avatar on Team, on Resources scrolled to its end,

@@ -10,7 +10,7 @@ UNIIVERSE collects two kinds of data: Riot's static game data (champions, skins,
 
 ## Champion abilities
 
-Champion Intel (Champion Lookup until 24 Nov 2026; a sidebar entry of its own, `/lookup`; Matchup Intel's place since 23 Nov 2026: docs/CHAMPION_INTEL.md) shows each champion's abilities with their base cooldowns, costs, descriptions and the mechanics they name, and the champion's base statistics (`src/domain/champion-lookup/`). The roster-wide part comes from Data Dragon, which is static data Riot publishes before any game; nothing is read from a game in progress.
+Champions (formerly Champion Intel: its name until 1 Dec 2026; Champion Lookup until 24 Nov 2026; a sidebar entry of its own, `/lookup`; Matchup Intel's place since 23 Nov 2026: docs/CHAMPION_INTEL.md) shows each champion's abilities with their base cooldowns, costs, descriptions and the mechanics they name, and the champion's base statistics (`src/domain/champion-lookup/`). The roster-wide part comes from Data Dragon, which is static data Riot publishes before any game; nothing is read from a game in progress.
 
 **Source.** Each champion's Data Dragon file (`champion/<id>.json`), the same files the version check reads for skins (`src/server/riot/static/abilities.ts`, `compactChampionAbilities`):
 - The passive becomes P and the four spells Q, W, E, R. For each: the name, the icon (`image.full`), the ranks (`maxrank`; 1 for the passive), the base cooldown array as Riot gives it, and Riot's description with its markup removed (never a source of numbers; up to 1,000 characters since rules format 4, which no description at 16.22.1 reaches: 8 were cut at 400 before).
@@ -34,11 +34,11 @@ Champion Intel (Champion Lookup until 24 Nov 2026; a sidebar entry of its own, `
 
 **On failure.** A champion whose file cannot be read, or is not in the expected shape, keeps its earlier record (after a change of rules too) and is tried again on the next run. When more than 10% of the roster cannot be read, nothing is written: the stored abilities stay (last known good), the rest of the files are not requested in that run, and the run is degraded with a counts-only message, which Data health shows as a warning. A lasting failure (a format Riot changed, a path that refuses) therefore costs each hourly run the files it takes to pass 10%, not the whole roster: 18 to 23 of 173 when every one fails (the 18 that decide it, and up to 5 already in flight). A path that times out instead is bounded by the 30-second limit, and such a run is not marked degraded unless more than 10% of the roster failed within it.
 
-**Reading.** `loadChampionAbilities` reads only the champions asked for that are on the roster (the cached champion list): the record at `value->'champions'->'<id>'`, with the stored document read once. Those not cached go in one statement (about 2–3 ms for two champions; Champion Intel reads one, or two side by side), and each is kept 10 minutes per instance (cleared by a sync that writes). An id is checked against `^[A-Za-z0-9]{1,40}$` before anything else, and one that names no active champion is neither read nor cached, so ids taken from a URL cannot fill an instance's memory. A champion with nothing stored is null; so is one whose stored record is not in the shape the page reads, which the result names in `unreadable`, so the page says it could not be read rather than that nothing is stored. Each record carries its own Data Dragon version, which is the one for its labels, icon URLs and freshness: after a failed read, two champions can differ, and the page judges and labels each by its own (an older one is named in its stale notice, and the footer gives both versions). The result's `version` is the version every returned record shares, or null when they differ or none is returned; `offline` names the records that came from the committed offline copy (below), which the page labels as that. A page never asks Riot.
+**Reading.** `loadChampionAbilities` reads only the champions asked for that are on the roster (the cached champion list): the record at `value->'champions'->'<id>'`, with the stored document read once. Those not cached go in one statement (about 2–3 ms for two champions; Champions reads one, or two side by side), and each is kept 10 minutes per instance (cleared by a sync that writes). An id is checked against `^[A-Za-z0-9]{1,40}$` before anything else, and one that names no active champion is neither read nor cached, so ids taken from a URL cannot fill an instance's memory. A champion with nothing stored is null; so is one whose stored record is not in the shape the page reads, which the result names in `unreadable`, so the page says it could not be read rather than that nothing is stored. Each record carries its own Data Dragon version, which is the one for its labels, icon URLs and freshness: after a failed read, two champions can differ, and the page judges and labels each by its own (an older one is named in its stale notice, and the footer gives both versions). The result's `version` is the version every returned record shares, or null when they differ or none is returned; `offline` names the records that came from the committed offline copy (below), which the page labels as that. A page never asks Riot.
 
 **Offline.** Where the server cannot reach Data Dragon (this development sandbox, a machine without network), a committed copy stands in: `src/server/riot/fixtures/champion-abilities.fixture.json` holds every champion's abilities at Data Dragon 16.22.1 (173 champions). Where it can, the demo reads Data Dragon as production does. CI's browser tests run the in-memory demo with an open network and Data Dragon pinned (`DDRAGON_VERSION` = `E2E_DDRAGON_VERSION`, 16.22.1, `e2e/ddragon-version.ts`), so its first static sync stores that version's champions and, from the same detail files, its abilities, whatever Riot has shipped since; the copy is stored there only if those files could not be read, and the browser test that asserts the footer's "Riot Data Dragon 16.22.1 (patch 26.22)" then fails. A browser test of Matchup Intel may therefore read that version's numbers and labels; one that rests on a number moves with the pin when the notes are re-checked (docs/MATCHUP_INTEL.md, "When a patch changes them").
 - It is built by `scripts/static/build-ability-fixture.mjs` (`--from championFull.json` or `--version 16.22.1`, `--check` to compare) with the same rules in plain Node (the text hashes included), together with `tests/fixtures/ddragon-16.22.1-ability-digest.json`: Data Dragon's own numbers for every champion (each spell's id, `maxrank`, `cooldown`, `maxammo`, `cost`, `resource` and `range`, and each champion's `partype`, `tags` and `stats`, as Riot gives them). `src/server/riot/static/abilities.test.ts` holds the script and the app to the same results, and the copy's spell ids, ranks, cooldowns, charges, costs, resource lines and champion facts to the digest for all 173 champions, in CI. With `CHAMPION_FULL_JSON` set it also runs every champion through the rules and checks both committed files byte for byte.
-- It is stored, labelled `source: "fixture"` (each champion keeps version 16.22.1), when the champions come from the offline fixture, and by the demo's bootstrap when no abilities are stored. Champion Intel says so in its source line ("Riot Data Dragon 16.22.1 · patch 26.22 · offline copy").
+- It is stored, labelled `source: "fixture"` (each champion keeps version 16.22.1), when the champions come from the offline fixture, and by the demo's bootstrap when no abilities are stored. Champions says so in its source line ("Riot Data Dragon 16.22.1 · patch 26.22 · offline copy").
 - It never replaces abilities read from Data Dragon. The first real sync replaces it whole: a champion that cannot be read is left out until the next run, never mixed in.
 
 **Facts from Riot's text.** Retired with Matchup Intel on 23 Nov 2026: the 173 committed files, their importer and their switch were deleted (docs/MATCHUP_INTEL.md).
@@ -119,7 +119,7 @@ The multikill score's comparison and the fairness check read it instead of every
 
 ### Matchup Intel's evidence rows (20–23 Nov 2026) and the patch digests
 
-- **Champion Intel's builds** (25 Nov 2026, docs/CHAMPION_INTEL.md "Builds and runes") read the
+- **Champions' builds** (25 Nov 2026, docs/CHAMPION_INTEL.md "Builds and runes") read the
   stored records and timelines themselves, counted in one statement per champion (totals only,
   cached six hours), and `riot_build_data` (the items' shop facts, current version) for which
   purchases are boots and completed items. Nothing is written: no job, no table.
@@ -137,11 +137,11 @@ The multikill score's comparison and the fairness check read it instead of every
 
 ### Matchup Intel and patch maintenance (27 Nov to 1 Dec 2026)
 
-Matchup Intel (Champion Intel's Compare with a lane) was removed on 1 Dec 2026 (the owner's request;
+Matchup Intel (Champions' Compare with a lane) was removed on 1 Dec 2026 (the owner's request;
 docs/MATCHUP_INTEL.md), and with it its per-patch work: there are no notes to re-review, no lane
 statement or `lane-matchups` cache, no dashboard count and no `matchupNotes` in `/api/health`; the
 perf probe's `matchup.lane-evidence` step and data-audit's `matchupCoverage` section are gone. The
-`matchup_notes` table is kept as stored and read by nothing. Champion Intel's own patch work (the
+`matchup_notes` table is kept as stored and read by nothing. Champions' own patch work (the
 committed ability fixture rebuilt once a season or when a new champion arrives, with
 `mechanics.test.ts`, `cooldown.test.ts` and `cost.test.ts`) is unchanged.
 
@@ -163,10 +163,10 @@ Members are never checked this way: their own sync reads their rank, and their r
 - They are matched by PUUID, or by Riot ID when a new API key changed the PUUIDs; a PUUID learned that way is added to their record.
 - Sync log lines name accounts by a short id, never a Riot ID.
 
-## Champion Intel's builds: the audit (Release 19) and the global builds' collector (30 Nov 2026)
+## Champions' builds: the audit (Release 19) and the global builds' collector (30 Nov 2026)
 
 - **`builds-audit`** (the team builds' check, Release 19): **retired on 30 Nov 2026** with the team
-  builds it re-checked (Champion Intel's builds come from the global sample alone, docs/CHAMPION_INTEL.md
+  builds it re-checked (Champions' builds come from the global sample alone, docs/CHAMPION_INTEL.md
   "Builds and runes"). Its old status row is left out of every status view (`RETIRED_JOB_KEYS`); the
   Production check no longer calls it and opens popular champions itself (docs/LIVE_VALIDATION.md).
 - **`high-elo-sample`** (the Master+ sampling, docs/HIGH_ELO_EVIDENCE.md): **retired on 30 Nov 2026**

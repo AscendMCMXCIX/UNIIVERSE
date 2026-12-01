@@ -3,7 +3,8 @@
 **Retired on 1 Dec 2026** (the owner's request of 1 Dec 2026, verbatim: "I don't care for seeing
 matchup intel when expanding the all champions individual matchups, nor do I care about the features
 'matchup' tab. I only want matchup intel to be a quick lookup for champs abilities and runes.").
-"Matchup intel" in the owner's words is Champion Intel (`/lookup`, [CHAMPION_INTEL.md](CHAMPION_INTEL.md)):
+"Matchup intel" in the owner's words is Champion Intel (`/lookup`, [CHAMPION_INTEL.md](CHAMPION_INTEL.md)),
+named **Champions** later that day (the owner's request: "Rename "Champion Intel" to "Champions""):
 it is now a quick lookup of champions' abilities and their builds and runes, one champion or two in
 Compare, and nothing else.
 
@@ -34,7 +35,7 @@ opponent linked to it. Its full text is in the repository's history:
   `matchupCoverage`, and `/api/health`'s `matchupNotes` counts.
 - **Production check:** the Matchup Intel visit and its facts (`scripts/matchup-facts.mjs`), the
   `/api/health` notes fact and the page budgets of the `matchup` and `a-matchup-notes` pages. The
-  preview's fact now asserts an opened opponent shows its games and no link to Champion Intel.
+  preview's fact now asserts an opened opponent shows its games and no link to Champions.
 
 Entries already in Vercel's shared data cache (the lane games for 6 hours, the curation queue for an
 hour) expire on their own and are never read again; they held anonymous per-game numbers, champion

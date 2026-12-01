@@ -4,8 +4,8 @@ Profile → **All Champions** lists one row per champion, and a champion opens i
 list's scope (season, game mode, account, role played) and in one of the positions the player
 actually played it in (the owner's request of 25 Nov 2026; before it, PLAN S5 and the overhaul audit
 CM §4). It shows the player's own results, the same for every viewer who may see the profile; an
-opponent's abilities and cooldowns are Champion Intel's (docs/CHAMPION_INTEL.md; Matchup Intel's
-until 23 Nov 2026). An opened opponent linked to Matchup Intel in Champion Intel's Compare from 27 Nov
+opponent's abilities and cooldowns are Champions' (docs/CHAMPION_INTEL.md; Matchup Intel's
+until 23 Nov 2026). An opened opponent linked to Matchup Intel in Champions' Compare from 27 Nov
 to 1 Dec 2026; that link was removed at the owner's request ("I don't care for seeing matchup intel
 when expanding the all champions individual matchups"), so the detail shows the games only.
 
@@ -153,7 +153,7 @@ are partial (complete, it repeats what is on screen and is read out instead). Ev
    average)", "Gwen had" on a teammate's profile: `src/domain/viewer-words.ts`), every game as a
    compact row (W/L, K/D/A, CS, the gold difference at 10:00 or "no timeline", the date; each cell on
    one line, K/D/A at least 4.25rem so "10/10/10" is never cut, both layouts), each opening the match
-   window. No link to Champion Intel (the "Gwen vs Nasus in Matchup Intel" link of 27 Nov 2026 was
+   window. No link to Champions (the "Gwen vs Nasus in Matchup Intel" link of 27 Nov 2026 was
    removed on 1 Dec 2026; docs/MATCHUP_INTEL.md).
 6. **Foot line:** "Lane opponent: the enemy Riot placed in your position" ("their position" on a
    teammate's), with "Known in N of M games" when some games name none. In the workspace the

@@ -1,9 +1,14 @@
-# Champion Intel
+# Champions (formerly Champion Intel)
+
+**Champions** is this page's name since the owner's request of 1 Dec 2026: "Rename "Champion Intel"
+to "Champions"". Champion Intel (24 Nov to 1 Dec 2026) and Champion Lookup (23 to 24 Nov 2026) were
+its earlier names; the address, `/lookup`, and the code's identifiers (`CHAMPION_INTEL`,
+`src/components/champion-lookup/`, the `lookup-*` test ids, this file's name) did not change.
 
 "Rework the existing Champion Lookup feature into a more complete but intentionally simple
 competitive reference tool" (the owner's request of 24 Nov 2026, Release 17), refined on 25 Nov 2026
-into "a premium, practical gameplay reference understood in seconds". Champion Intel is Champion
-Lookup renamed and extended: one champion, or two compared on one aligned board, each with its
+into "a premium, practical gameplay reference understood in seconds". Champions (then Champion
+Intel) is Champion Lookup renamed and extended: one champion, or two compared on one aligned board, each with its
 five abilities as rows on one grid of rank columns (cooldowns and costs per rank, the cooldowns at
 that champion's own ability haste), the mechanics Riot's descriptions name as chips on each row,
 Riot's whole description of each ability behind its row, the champion's facts and its base
@@ -19,9 +24,13 @@ Champions no longer links here.
 
 It is a destination of its own, for every signed-in account, still at `/lookup` (`CHAMPION_INTEL`
 in `src/lib/nav.ts`: the sidebar, a tablet's top bar, the phone's bottom bar, the phone's bar held
-sideways and the installed app's shortcuts, as "Champion Intel", or "Intel" where a bar has no room
-for the whole name). The address did not change, so every link, bookmark and installed shortcut made
-for Champion Lookup still opens it. It is not **Matchups**, a player's own games against a lane
+sideways and the installed app's shortcuts, as "Champions": one name, shown whole until a bar has
+room for its icon alone, as Resources is; until 1 Dec 2026 "Champion Intel", or "Intel" where a bar
+had no room). The address did not change, so every link, bookmark and installed shortcut made for
+Champion Lookup or Champion Intel still opens it. A profile's **All Champions** is "Champions" on a
+phone's sections row too; there its links read out their whole names ("All Champions", "Match
+History", "Riot Accounts"), so no screen holds two links named "Champions" (`ProfileTabs`,
+`ChromeTabs`' `name`; docs/MOBILE.md, "The sections row"). It is not **Matchups**, a player's own games against a lane
 opponent, which live in a champion's window under All Champions ([MATCHUPS.md](MATCHUPS.md)).
 
 ## The page
@@ -30,7 +39,7 @@ The owner's request of 25 Nov 2026 ("feels too much like a technical data table;
 hierarchy needs work") reshaped the page into one board (`lookup-view.tsx`, `champion-panel.tsx`,
 `ability-list.tsx`):
 
-- **Title row.** "Champion Intel", and beside it what the numbers come from: "Riot Data Dragon
+- **Title row.** "Champions" ("Champion Intel" until 1 Dec 2026), and beside it what the numbers come from: "Riot Data Dragon
   16.22.1 · patch 26.22" (the first champion's record), "· offline copy" where it is the committed
   offline copy, and "· the game is on patch 26.23" (in the warning colour) where the stored abilities
   are older than the game's patch. At the row's end **Compare** (one champion) or **Swap** (two), in
@@ -74,7 +83,7 @@ hierarchy needs work") reshaped the page into one board (`lookup-view.tsx`, `cha
 
 The owner's requirement of 28 Nov 2026 (the one-screen rule, platform-wide: docs/RESPONSIVE.md,
 "One-screen desktop pages"): on a desktop window (the platform's gate: a fine pointer, from 80rem
-wide, at least 41rem tall) Champion Intel is one screen. No document scroll, nothing scrolling inside,
+wide, at least 41rem tall) Champions is one screen. No document scroll, nothing scrolling inside,
 nothing clipped, no text under 12px; a shorter window shows fewer rows, never smaller text. It
 reverses, on a desktop window only, the 25 Nov 2026 rule that "opening a row grows the page".
 Phones, tablets, touch screens, short or narrow windows and a larger text size keep the page below
@@ -568,7 +577,7 @@ name then focused. No compare is forced, and it is no destination of its own.
   nothing is "faster" (RIOT_COMPLIANCE.md item 9; the browser spec checks the words), and no
   difference is computed. Matchup Intel's band (27 Nov to 1 Dec 2026), which stated differences in
   neutral words for a lane chosen beside Swap, was removed with its Lane control on 1 Dec 2026 (the
-  owner's request: Champion Intel is a quick lookup of abilities and builds and runes;
+  owner's request: the page, then Champion Intel, is a quick lookup of abilities and builds and runes;
   [MATCHUP_INTEL.md](MATCHUP_INTEL.md)). Swap stands alone in the header.
 - **Every width.** From a board of 22rem (a 390px phone at 100% text) up both champions sit side by
   side in every row (a phone's columns use the line form, values wrapping between ranks, the
@@ -828,7 +837,8 @@ holds each; screenshots before and after in the lane's notes, never in the repos
 
 ## Compliance
 
-The app-wide checklist is [RIOT_COMPLIANCE.md](RIOT_COMPLIANCE.md), where Champion Intel is item 9.
+The app-wide checklist is [RIOT_COMPLIANCE.md](RIOT_COMPLIANCE.md), where this page is item 9 (named
+there Champion Intel, its name until 1 Dec 2026).
 
 - **Data Dragon only.** Riot publishes it for third parties ("All of which can be used by
   third-party developers", League docs). Names, icons, ranks, base cooldowns, costs, ranges (Data
@@ -926,7 +936,7 @@ The app-wide checklist is [RIOT_COMPLIANCE.md](RIOT_COMPLIANCE.md), where Champi
   focus; Compare's band, its slots and base statistics level, the focus back; the rows paged with
   every ability once and PageUp/PageDown; the window paged with every champion once, the arrows
   across pages, Home and the search; the flow unchanged outside the gate) and
-  `e2e/one-screen.spec.ts` (Champion Intel's rows at the eight configurations and 1366 × 657). The specs above hold the flow: on the desktop project they
+  `e2e/one-screen.spec.ts` (the rows named "Champion Intel, …" at the eight configurations and 1366 × 657). The specs above hold the flow: on the desktop project they
   open at 1440 × 640, under the gate's height, unless a test sets its own size.
 - Browser, builds: `e2e/champion-builds.spec.ts` on the demo's seed (Summoner's Rift by default with
   the most common role and the others' shares, the source line and its ⓘ, every part with up to three
@@ -948,12 +958,13 @@ The app-wide checklist is [RIOT_COMPLIANCE.md](RIOT_COMPLIANCE.md), where Champi
 **The registration's description** (Riot's Developer Portal) still describes Matchup Intel. The
 proposed description (RIOT_COMPLIANCE.md, "Proposed description for the registration"; the owner's D1
 of 26 Nov 2026, rewritten for the owner's requests of 30 Nov 2026, the builds' sample of players
-ranked Diamond and above among them) covers everything Champion Intel
+ranked Diamond and above among them) covers everything Champions (then Champion Intel)
 shows or prepares: its static reference, the ability ranges where reviewed (D3), Compare's early-lane
 band (Matchup Intel's return in this form), and the builds and runes from the global builds'
 collector, prepared and switched off until it is reviewed (docs/GLOBAL_BUILDS.md); the team's own
 build totals and the Master+ collection are no longer in it. Its Champion Intel part is, word for
-word (`src/server/riot/registration-description.test.ts` keeps the copies the same):
+word (`src/server/riot/registration-description.test.ts` keeps the copies the same; it still names
+the page Champion Intel, as RIOT_COMPLIANCE.md does, until the owner renames it there too):
 
 > Champion Intel, for signed-in accounts, is a static reference for one or two champions chosen by hand: each ability's name, icon, description, cost and base cooldowns per rank from Data Dragon, those cooldowns at an ability haste the reader chooses, by Riot's published formula, each ability's range where Data Dragon's value has been reviewed for the patch, each champion's base statistics from Data Dragon, and the mechanics its ability descriptions name, with Riot's sentence for each. It also shows the builds and runes commonly chosen on each champion in high-elo play, from an anonymous sample of public matches of players ranked Diamond and above: once a day a scheduled job on GitHub Actions reads pages of the Ranked Solo/Duo ladders from Diamond IV to Challenger on each server (LEAGUE-EXP-V4), the match ids of a few randomly chosen players on those pages for one day (MATCH-V5), and some of those matches and timelines, using at most 60% of the key's rate limits on americas and europe, 50% on asia and 25% on sea, and at most half of each server's ladder limit (a quarter on oc1); members' own accounts are left out. It keeps only Summoner's Rift games of the standard queues (Ranked Solo/Duo, Ranked Flex, Draft, Blind, Quickplay and Clash) and Arena games, each kept apart, and reduces them at once to counts per patch, game mode, role and champion of the rune pages with stat shards, summoner spells, skill orders, starting items, boots, completed items in purchase order and Arena augments, weighted by ladder size. No player identifier, name, Riot ID or match id is stored or sent to the app, nothing is shown about any player, and counts older than the previous patch are deleted. The page shows the most common configurations, up to three per part, with pick rates and numbers of games, labelled as a sample and not every game, and gives no advice; win rates only on Summoner's Rift, from 100 games, with their likely ranges, and none for Arena augments or items. ARAM: Mayhem is not collected, as its matches are private. Arena augment names come from CommunityDragon. In Compare, for a lane chosen by hand, it also states the differences between the two champions' Data Dragon values in neutral words, totals of the lane at 10 minutes (gold, experience and CS differences, kills between the two, first blood and results) over the team's stored completed games of that pairing in that role, with the number of games and shown from 10 games, and short notes the team's administrators write and review, labelled as reviewed notes with the patch each was reviewed on, marked as not re-checked from the second patch after that review and hidden from the fourth, or at once when Riot's data for either champion changes. It shows one pair at a time, with no matchup ranking, counter list, pick suggestion or advice. Champion Intel's pages make no Riot API request and have no timers or tracking.
 

@@ -132,7 +132,7 @@ never a figure's or a label's colour: it marks what can be acted on or is select
 found, Match History's and Team Matches' multikill words in the accent beside a card's blue Victory, gold MVP and violet ACE (they read
 as links and as one more state), is fixed: a double is `fg-muted`, a triple or quadra `fg`, a pentakill a small neutral tag
 (`multikill-tag.tsx`). Two neutral exceptions are deliberate: Recent form and Leaderboards keep win rates plain `fg` (a ranking of recent
-games, no colour for a cold streak), and Champion Intel's builds show a choice's pick rate as a qualifier of its win rate (`fg-muted`,
+games, no colour for a cold streak), and Champions' builds show a choice's pick rate as a qualifier of its win rate (`fg-muted`,
 as a record under a win rate), the win rate being the figure compared.
 | `tier-iron` … `tier-challenger` | a ranked tier written as small text (an opponent's "E2" in a match card); each 5:1 or more on the panels |
 
