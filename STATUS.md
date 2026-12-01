@@ -60,7 +60,7 @@ No new features or redesigns. Plus the owner's report the same evening: a game o
 The cold step was 645–693 ms, then 1,033 ms right after #363's deploy, then 893 ms on 1 Dec. The counting rule takes 37–38 ms; the rest is the comparison's statement, 651–991 ms cold against 35–52 ms warm.
 - **Reading in sequence did not shorten it:** 1,227 pages instead of 2,517, but no faster.
 - **Postgres's own figures (probe of 1 Dec, Production check 46546047093):** 56 runs, 665 ms on average on the server, the slowest 2.8 s, **0 pages read from disk** and 130,570 from its cache; the same statement explained straight after the cold run took 39 ms. So it was never the disk or the trip: it is the server's work on a connection's first run, and on a quiet site nearly every visit lands on a fresh instance with an empty cache.
-- **The fix ({PR_MK}):** the statement's rows go through Next's data cache, shared by every instance, for 30 minutes (PRIVACY.md's bound), keyed by a digest of the exact games and members and dropped at once by an erasure. A fresh instance reads a few KB instead of running the statement. No migration, no new service. The stored, background-refreshed table is no longer needed.
+- **The fix (#367):** the statement's rows go through Next's data cache, shared by every instance, for 30 minutes (PRIVACY.md's bound), keyed by a digest of the exact games and members and dropped at once by an erasure. A fresh instance reads a few KB instead of running the statement. No migration, no new service. The stored, background-refreshed table is no longer needed.
 - **Check:** the next probe's `leaderboards.multikill-baseline` note should say "comparison from the shared cache" with a cold time of tens of ms (the Monday probe of 7 Dec reads it: `trig_01E1fymjBg3Vp5iPBvySsZpX`).
 
 ### Team Overview's performance: what the investigation found (record 3)
@@ -132,7 +132,7 @@ None of these is worth a design change.
 ### Known, tracked (completion phase)
 - **Tailwind 4.3.5:** on Safari 26 the filter sheet ends 10px past the screen's foot in the installed app. Look at it before the next Tailwind update.
 - **Phones' first byte:** the worker's start in the field beacon (needs the privacy wording).
-- **The multikill comparison's cold read:** fixed by the shared cache ({PR_MK}); the 7 Dec probe confirms it.
+- **The multikill comparison's cold read:** fixed by the shared cache (#367); the 7 Dec probe confirms it.
 - **Node.js 22 end of life (30 Apr 2027):** move the workflows and the build to Node 24 before about March 2027.
 - **2028's ranked year:** before about December 2027. System Health raises a notice when a patch has none.
 - **The perf probe's global builds step:** comes with the enabling PR.
