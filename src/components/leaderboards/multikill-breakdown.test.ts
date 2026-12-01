@@ -91,6 +91,21 @@ describe("the Score breakdown", () => {
     expect(text).toContain("Role average: 59.6 60 Mid games × 0.646 = 38.8 40 Top games × 0.448 = 17.9 5 games with no position × 0.574 = 2.9");
   });
 
+  it("on a board of another season than the role averages' own, says whose games the rates were measured on, under the average (the Peek's short form too)", () => {
+    const source = "Champion rates from our games this season (1,240 games), pulled towards the role averages of our Season 2026 games.";
+    const champion = render({ average: { ...breakdown().average, source } });
+    expect(champion).toContain(`<p class="mt-0.5 text-xs text-fg-muted" data-testid="breakdown-average-source">${source}</p>`);
+    expect(words(champion)).toContain(`0.151 a game ${source} 100 ×`);
+    const roles = renderOnRoles({ average: { ...onRoles().average, source: "Role averages from our Season 2026 games." } });
+    expect(words(roles)).toContain("Role average: 280 Support games × 0.145 = 40.6 Role averages from our Season 2026 games. 100 ×");
+    const peek = renderToStaticMarkup(createElement(MultikillPeekBreakdown, { breakdown: breakdown({ average: { ...breakdown().average, source } }), seasonLabel: "Season 2027" }));
+    expect(peek).toContain('data-testid="breakdown-average-source"');
+    // The board's own season's rates (Season 2026's board): no such line.
+    expect(render()).not.toContain("breakdown-average-source");
+    // Nothing of the retired score in it (the Production check's reader: points, typical results).
+    expect(champion).not.toMatch(/typical|points/i);
+  });
+
   it("names no kind it has none of; with no multikill at all, says so in the made line alone", () => {
     expect(words(render({ made: { text: "0 multikills in 22 games", kinds: [] } }))).toMatch(/^0 multikills in 22 games Average for the same champions and roles/);
   });

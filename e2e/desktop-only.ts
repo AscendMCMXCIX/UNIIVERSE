@@ -36,6 +36,7 @@ export const DESKTOP_ONLY_SPECS: readonly string[] = [
   "hydration.spec.ts",
   "install-app.spec.ts",
   "leaderboards-full-roster.spec.ts",
+  "leaderboards-new-season.spec.ts",
   "matches-workspace.spec.ts",
   "one-screen-dash.spec.ts",
   "one-screen.spec.ts",

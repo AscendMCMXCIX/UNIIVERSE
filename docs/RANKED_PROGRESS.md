@@ -132,11 +132,17 @@ filters, and no season list pointed to Season 2026 unless a game mode was narrow
 now says "No games stored for Season 2027." and links "Games stored in other seasons: Season 2026
 (N)" (`ModeElsewhere`'s `seasonEmpty`), and the live check's warning reads either sentence. The
 Production check's multikill reader warns on the empty board ("skipped: no active player has 20
-games with multikill counts this season"), never fails. Left open (the Leaderboards files were
-another lane's that day): beside the empty multikill board, `e2e/leaderboards-recent.spec.ts`'s
-spare-room check finds 56px under Recent form's last row at 1366 wide (its 24px bound), the empty
-board itself leaves a band under its legend, and the records panel draws no season label
-(`records-season-label`) while it holds no game.
+games with multikill counts this season"), never fails. Found the same day and fixed by the
+Leaderboards lane (docs/RESPONSIVE.md, "Leaderboards", "A new season's first days"): beside the
+empty multikill board, `e2e/leaderboards-recent.spec.ts`'s spare-room check found 56px under Recent
+form's last row at 1366 × 768 (its 24px bound: the empty record cells took three lines and put
+Recent form in pages), the empty board left a band under its legend, and the empty records named no
+season (`records-season-label` is drawn only where one season is offered; with two the header has
+the season's choice). Now the empty cells keep two lines ("No game yet"), the records' title says
+"No games in Season 2027 yet", the empty multikill line names the season and takes the board's room
+with the legend at its foot, and the multikills' ⓘ and breakdown name the role averages' season
+("our Season 2026 games"). `e2e/leaderboards-new-season.spec.ts` runs Leaderboards' one-screen and
+spare-room checks against this demo in the suite (its own server, the suite's port plus 23).
 
 **After 2027: the guard** (30 Nov 2026). `RANKED_YEARS` ends with 2027, so a patch of game version 18 (Riot's
 28.1, January 2028) would place none of its games in a year or season, and no page would say why. From the hour

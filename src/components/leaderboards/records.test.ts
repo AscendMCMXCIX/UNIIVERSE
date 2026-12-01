@@ -258,9 +258,19 @@ describe("the season records", () => {
     for (const id of ["kills", "assists", "vision-per-minute", "win-streak"]) expect(cy[id], id).not.toContain("record-yours");
   });
 
-  it("says when nobody holds a record yet, with no figure", () => {
-    expect(shownOf(rows["cs-per-minute"]!, "record-none")).toBe("No game sets this record yet this season.");
+  it("says when nobody holds a record yet, with no figure: the sentence, or in a two-line cell \"No game yet\" with the sentence read out", () => {
+    const none = innerOf(rows["cs-per-minute"]!, "record-none")!;
+    // A narrow cell (a phone, a tablet's) draws the sentence; the desktop's two-line cell "No game yet" on the holder's line, so it
+    // keeps two lines as a held record's cell does (1 Dec 2026: the sentence took two lines there, and an empty season's records
+    // pushed Recent form into pages at 1366 × 768), the sentence read out in its place.
+    expect(none).toBe('<span class="record-two:hidden">No game sets this record yet this season.</span><span class="hidden record-two:inline" aria-hidden="true">No game yet</span><span class="sr-only hidden record-two:inline">No game sets this record yet this season.</span>');
     expect(rows["cs-per-minute"]).not.toContain("record-value");
+  });
+
+  it("with no game in the season (a new season's first days), says which season has none, under the title", () => {
+    const empty = render({ records: { games: 0, seasonLabel: "Season 2027", records: view(true).records.map((r) => ({ ...r, holder: null, yours: null })) } });
+    expect(shownOf(empty, "records-scope")).toBe("No games in Season 2027 yet");
+    expect(count(empty, /data-testid="record-none"/g)).toBe(7);
   });
 });
 
@@ -408,7 +418,11 @@ describe("multikills", () => {
 
   it("say so when nobody active has a place yet", () => {
     const empty = render({ records: { multikills: { ...MULTIKILLS, rows: [] }, multikillNote: null, multikillShort: null } });
-    expect(shownOf(empty, "multikills-empty")).toBe("No active player has 20 games with multikill counts this season yet.");
+    // Its season named, as the records' title names an empty season's (the header's season is a choice when two are offered).
+    expect(shownOf(empty, "multikills-empty")).toBe("No active player has 20 games with multikill counts in Season 2026 yet.");
+    // The line takes the board's room, its words centred, the legend at the board's foot: no band under the legend (1 Dec 2026).
+    expect(empty).toMatch(/class="[^"]*flex-auto content-center[^"]*" data-testid="multikills-empty"/);
+    expect(empty.indexOf('data-testid="multikills-empty"')).toBeLessThan(empty.indexOf('data-testid="multikill-score-legend"'));
     expect(empty).not.toContain("multikill-row");
     expect(empty).not.toContain("multikill-heads");
   });

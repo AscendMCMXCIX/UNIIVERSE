@@ -58,6 +58,8 @@ const PLAYER_WORDS = { one: "player", many: "players" };
 const RECORD_CELLS = "grid grid-cols-[minmax(0,1fr)] border-t border-border/70 @min-[34rem]/list:grid-cols-2";
 const RECORD_CELL =
   "@container/list min-w-0 border-border/60 [&:not(:first-child)]:border-t @min-[34rem]/list:[&:nth-child(2)]:border-t-0 @min-[34rem]/list:[&:nth-child(odd):not(:last-child)]:border-r";
+/** A record nobody holds yet, in words (read out in a two-line cell, which draws "No game yet"). */
+const RECORD_NONE = "No game sets this record yet this season.";
 /** What the records count beyond their names, and whose they are: the records' ⓘ (the qualifiers stay on wider cells, and are read out). */
 const RECORDS_TIP = `Records among players active in the last ${LEADERBOARD_ACTIVE_DAYS} days. Per-minute records need ${RECORD_MIN_GAME_S / 60}+ minute games; the KDA record ${KDA_RECORD_MIN_TAKEDOWNS} takedowns.`;
 
@@ -100,7 +102,9 @@ export function SeasonRecords({ records, player, champ, viewer, className }: { r
           id="season-records-title"
           icon={<Trophy className="h-4 w-4 shrink-0 text-fg-subtle" aria-hidden />}
           aside={<InfoTip label="Whose records, and what counts" text={RECORDS_TIP} testId="records-tip" />}
-          note={`${formatCount(records.games)} games · ties: first to set it`}
+          // A season with no game yet (a new season's first days, 1 Dec 2026) says which: the header's season is a choice there, and
+          // the panel's seven empty cells should not leave the reader to work out whose season they are.
+          note={records.games === 0 ? `No games in ${records.seasonLabel} yet` : `${formatCount(records.games)} games · ties: first to set it`}
           noteTestId="records-scope"
         >
           Season records
@@ -256,8 +260,16 @@ export function RecordRow({ record, player, champ, viewer }: { record: RecordVie
             ) : null}
           </span>
         ) : (
+          // Nobody holds it yet. In a two-line cell (the desktop's board) "No game yet" on the holder's line, so the cell keeps its
+          // two lines, as a held record's does, and the sentence is read out: the sentence there took two lines of its own in an 18rem
+          // cell (three-line cells), so an empty season's records stood 64px taller and pushed Recent form into pages at 1366 × 768
+          // (1 Dec 2026, the new-season demo). The panel's title says which season has no game.
           <span className="col-[2/4] row-[2/3] text-sm text-fg-subtle @max-[16rem]/list:col-[1/-1] @max-[16rem]/list:row-[3/4] record-two:col-[2/3] record-two:text-xs record-two:self-start" data-testid="record-none">
-            No game sets this record yet this season.
+            <span className="record-two:hidden">{RECORD_NONE}</span>
+            <span className="hidden record-two:inline" aria-hidden>
+              No game yet
+            </span>
+            <span className="sr-only hidden record-two:inline">{RECORD_NONE}</span>
           </span>
         )}
       </DataRow>
@@ -447,7 +459,10 @@ export function Multikills({ records, player, className, cap }: { records: Recor
           </BoardTitle>
         }
       >
-        {board.rows.length === 0 ? <EmptyState variant="row" testId="multikills-empty" title={`No active player has ${board.rankedFrom} games with multikill counts this season yet.`} /> : null}
+        {/* No ranked player (a new season's first days): the line takes the board's room, its words centred in it, and the legend
+            stays at the board's foot, so the board stretched to Recent form's height (equal-row) leaves no band under its legend
+            (1 Dec 2026, the new-season demo: about 70px under it at 1366). It names the season, as the records' title does. */}
+        {board.rows.length === 0 ? <EmptyState variant="row" testId="multikills-empty" className="flex-auto content-center" title={<>No active player has {formatCount(board.rankedFrom)} games with multikill counts in <span className="whitespace-nowrap">{records.seasonLabel}</span> yet.</>} /> : null}
         {board.rows.length ? (
           // A shorter table's rows share its spare room, up to 3.5rem each on average; the legend stays right under the last, the rest goes below it (board-fill.ts).
           // In the one-screen workspace a page of them at a time (paged-ranking.tsx); elsewhere every row. The legend follows the rows.
