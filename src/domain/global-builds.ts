@@ -67,8 +67,8 @@ import type { BuildIcon, IconResolver, SkillKey } from "@/domain/build-icons";
   Factual statistics only: no advice and no verdict.
 */
 
-/** The contract's revision: part of the page's cache key, so a change of rules reads the rows again (2, 30 Nov 2026: the cached read holds only the shown rows' kinds, chosen by these rules; 3, 1 Dec 2026: the read is the window's rows pooled). */
-export const GLOBAL_BUILDS_FORMAT = 3;
+/** The contract's revision: part of the page's cache key, so a change of rules reads the rows again (2, 30 Nov 2026: the cached read holds only the shown rows' kinds, chosen by these rules; 3, 1 Dec 2026: the read is the window's rows pooled; 4, the same day: ARAM's rows read and shown, which a read cached before left out). */
+export const GLOBAL_BUILDS_FORMAT = 4;
 /** The window the page counts together: the current patch and the two before it (the owner's request of 1 Dec 2026), and what the retention keeps. */
 export const WINDOW_PATCHES = 3;
 

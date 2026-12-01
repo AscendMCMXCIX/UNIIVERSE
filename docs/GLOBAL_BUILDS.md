@@ -468,8 +468,8 @@ migration `0073_global_builds` (`src/server/db/schema/global-builds.ts`), the de
   window: every row's counts on the window's patches, every category, with the totals, pooled; then, for the keys the
   views show only, `shownRowKeys`, their kinds pooled over the window inside the database, `pooledKindsStatement`, the
   same sums, trim and order as `poolRows`, and the augment names the Arena rows hold), one row per key back (ARAM's one row among them), cached an
-  hour in Next's shared cache on the production database (tag `global-builds`, key with `GLOBAL_BUILDS_FORMAT`, 3 since
-  1 Dec 2026, and the window's patches); never throws: a failure is logged as
+  hour in Next's shared cache on the production database (tag `global-builds`, key with `GLOBAL_BUILDS_FORMAT`, 4 since ARAM was added
+  on 1 Dec 2026, 3 from the pooled read the same day, and the window's patches); never throws: a failure is logged as
   `global-builds.failed` with the error only and the collected categories say "unavailable". ARAM: Mayhem is always
   "blocked", data or not.
 - **Switch stub** (`src/server/global-builds/switch.ts`): `GLOBAL_BUILDS_REGISTERED = false`; `collectorGate` names every
