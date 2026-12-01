@@ -462,8 +462,11 @@ describe("the stored rows", () => {
     // A rank group's totals hold its own tiers only (1 Dec 2026); ARAM's and Arena's ("all") any of the frame's.
     expect(totalsProblem({ ...t, tiers: ["DIAMOND", "GOLD"] })).toBe("tiers");
     expect(totalsProblem({ ...t, category: "aram", group: ALL_RANKS, tiers: ["IRON", "EMERALD", "CHALLENGER"] })).toBeNull();
-    expect(totalsProblem({ ...t, group: ALL_RANKS })).toBe("group");
+    // Summoner's Rift's totals of "all" (its distinct games, fix round of 1 Dec 2026) take any of the frame's tiers; ARAM's and Arena's never a rank group.
+    expect(totalsProblem({ ...t, group: ALL_RANKS, tiers: ["GOLD", "MASTER"] })).toBeNull();
     expect(totalsProblem({ ...t, category: "arena" })).toBe("group");
+    expect(totalsProblem({ ...t, category: "aram", group: "master-plus" })).toBe("group");
+    expect(totalsProblem({ ...t, group: "diamond" })).toBe("group");
     expect(totalsProblem({ ...t, tiers: ["WOOD"] })).toBe("tiers");
     expect(totalsProblem({ ...t, category: "mayhem" })).toBe("category");
     expect(totalsProblem({ ...t, firstWindow: "yesterday" })).toBe("firstWindow");
@@ -991,6 +994,13 @@ describe("Summoner's Rift's rank groups", () => {
     const views = globalBuildsViews(input(rows, { totals }));
     expect(views.views.rift).toMatchObject({ sample: { rank: null, categoryGames: 840, tiers: ["SILVER", "GOLD", "PLATINUM", "CHALLENGER"] } });
     expect(views.riftRanks["gold-platinum"]).toMatchObject({ sample: { rank: "gold-platinum", categoryGames: 500, tiers: ["GOLD", "PLATINUM"] } });
+    // With the patch's distinct games kept (group "all", fix round of 1 Dec 2026), All ranks reads them: a game reached through two groups counts once there; each group keeps its own.
+    const exact = globalBuildsViews(input(rows, { totals: [...totals, t(ALL_RANKS, 820, ["SILVER", "GOLD", "PLATINUM", "CHALLENGER"])] }));
+    expect(exact.views.rift).toMatchObject({ sample: { rank: null, categoryGames: 820 } });
+    expect(exact.riftRanks["gold-platinum"]).toMatchObject({ sample: { categoryGames: 500 } });
+    // A patch without it (counted before it was kept) adds its groups'.
+    const mixed = globalBuildsViews(input(rows, { totals: [...totals, t(ALL_RANKS, 820, ["GOLD"]), { ...t("gold-platinum", 70, ["GOLD"]), patch: "16.21" }] }));
+    expect(mixed.views.rift).toMatchObject({ sample: { categoryGames: 890, patches: ["26.22", "26.21"] } });
   });
 });
 

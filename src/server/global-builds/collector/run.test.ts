@@ -227,7 +227,7 @@ describe("the collector, switched on (the test's switch)", () => {
     const euw = sent.find((x) => x.platform === "euw1")!;
     // Changed 1 Dec 2026 (the owner's request: ARAM in the builds): the normal list's ARAM games, fetched as before, are counted now in their own rows and totals, beside Summoner's Rift's and Arena's.
     // And the same day (rank groups): Summoner's Rift's totals per rank group of the drawn players (euw1's Diamond II and Master), ARAM's and Arena's "all".
-    expect(euw.totals.map((t) => `${t.category} ${(t as { group?: string }).group}`).sort()).toEqual(["aram all", "arena all", "rift emerald-diamond", "rift master-plus"]);
+    expect(euw.totals.map((t) => `${t.category} ${(t as { group?: string }).group}`).sort()).toEqual(["aram all", "arena all", "rift all", "rift emerald-diamond", "rift master-plus"]);
     expect(euw.totals.find((t) => (t as { group?: string }).group === "master-plus")!.tiers).toEqual(["MASTER"]);
     expect(new Set(euw.rows.map((r) => r.category))).toEqual(new Set(["rift", "arena", "aram"]));
     expect(euw.rows.filter((r) => r.category === "aram").every((r) => (r as { role?: string }).role === "all")).toBe(true);
@@ -371,7 +371,13 @@ describe("the collector, switched on (the test's switch)", () => {
     const s = state({ population: GLOBAL_PLATFORMS.flatMap((p) => strata(p, p === "oc1" ? { "GOLD IV": 1, "MASTER I": 1 } : {})), names: 3 });
     const summary = await runCollector(deps(w, {}, s));
     const x = windows(w).find((y) => y.platform === "oc1");
-    const rift = x!.totals.filter((t) => t.category === "rift") as unknown as Array<{ group: string; n: number; w: number; tiers: string[] }>;
+    const riftAll = x!.totals.filter((t) => t.category === "rift") as unknown as Array<{ group: string; n: number; w: number; tiers: string[] }>;
+    // Summoner's Rift's distinct games (fix round of 1 Dec 2026): the three shared games once, whichever groups reached them.
+    const all = riftAll.find((t) => t.group === "all")!;
+    expect(all.n).toBe(summary.windows.find((y) => y.platform === "oc1")!.rift);
+    expect(all.n).toBeLessThan(riftAll.filter((t) => t.group !== "all").reduce((n, t) => n + t.n, 0));
+    expect(all.w).toBeCloseTo(riftAll.filter((t) => t.group !== "all").reduce((w, t) => w + t.w, 0), 9);
+    const rift = riftAll.filter((t) => t.group !== "all");
     expect(rift.map((t) => [t.group, t.tiers])).toEqual([
       ["gold-platinum", ["GOLD"]],
       ["master-plus", ["MASTER"]],
@@ -557,20 +563,26 @@ describe("a window's rows", () => {
     expect(rows[0]!.kinds.start).toHaveLength(51);
     expect(rows[0]!.kinds.start![0]).toEqual(["", 300, 600, 1200, 300]);
     expect(rows[0]!.group).toBe("emerald-diamond");
-    expect(totals).toEqual([{ patch: "16.23", category: "rift", group: "emerald-diamond", n: 1, w: 2, tiers: ["DIAMOND"] }]);
+    expect(totals).toEqual([
+      { patch: "16.23", category: "rift", group: "emerald-diamond", n: 1, w: 2, tiers: ["DIAMOND"] },
+      { patch: "16.23", category: "rift", group: "all", n: 1, w: 2, tiers: ["DIAMOND"] },
+    ]);
   });
 
   // Added 1 Dec 2026 (rank groups): a game reached through players of two groups counts in each, each at its own draws' weight.
   it("put a game reached through two rank groups in each group's rows and totals", () => {
     const observations = [{ category: "rift" as const, champion: 222, role: "BOTTOM" as const, group: "all" as const, win: true, weight: 1, timeline: true, values: {} }];
     const game = { category: "rift" as const, patch: "16.23", observations };
-    const { rows, totals } = windowRows([{ ...game, group: "gold-platinum", base: 6, tiers: new Set<LadderTier>(["GOLD"]) }, { ...game, group: "master-plus", base: 2, tiers: new Set<LadderTier>(["MASTER"]) }], 2);
+    const other = { ...game, observations: [...observations], group: "gold-platinum" as const, base: 2, tiers: new Set<LadderTier>(["PLATINUM"]), game: 1 };
+    const { rows, totals } = windowRows([{ ...game, group: "gold-platinum", base: 6, tiers: new Set<LadderTier>(["GOLD"]), game: 0 }, { ...game, group: "master-plus", base: 2, tiers: new Set<LadderTier>(["MASTER"]), game: 0 }, other], 2);
     expect(rows.map((r) => [r.group, r.n, r.w])).toEqual([
-      ["gold-platinum", 1, 3],
+      ["gold-platinum", 2, 4],
       ["master-plus", 1, 1],
     ]);
-    expect(totals.map((t) => [t.group, t.n, t.w, t.tiers])).toEqual([
-      ["gold-platinum", 1, 3, ["GOLD"]],
+    // Each group counts the game; Summoner's Rift's "all" counts it once (two distinct games), with every group's weights and tiers (fix round of 1 Dec 2026).
+    expect(totals.map((t) => [t.group, t.n, t.w, [...t.tiers].sort()])).toEqual([
+      ["gold-platinum", 2, 4, ["GOLD", "PLATINUM"]],
+      ["all", 2, 5, ["GOLD", "MASTER", "PLATINUM"]],
       ["master-plus", 1, 1, ["MASTER"]],
     ]);
   });

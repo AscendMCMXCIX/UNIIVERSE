@@ -158,6 +158,17 @@ describe("the global builds' words", () => {
     expect(whereWords(GLOBAL_PLATFORMS.slice(2), "rift")).toBe("13 of 15 regions");
     expect(sourceTip(GLOBAL_PLATFORMS, "rift")).toBe(RIFT_SOURCE_TIP);
     expect(RIFT_SOURCE_TIP).toBe("Ranked Solo/Duo games of players on the ranked ladders of every region and tier, weighted by ladder size. A sample, not every game; the team's own games play no part.");
+    // A rank group's ⓘ says whose games (fix round of 1 Dec 2026: it said "every region and tier" for a group too).
+    expect(sourceTip(GLOBAL_PLATFORMS, "rift", "gold-platinum")).toBe("Ranked Solo/Duo games of Gold and Platinum players on every region's ladders, weighted by ladder size. A sample, not every game; the team's own games play no part.");
+    expect(sourceTip(GLOBAL_PLATFORMS.filter((p) => p !== "oc1"), "rift", "master-plus")).toBe("Ranked Solo/Duo games of Master, Grandmaster and Challenger players on the ladders, none yet from OCE, weighted by ladder size. A sample, not every game; the team's own games play no part.");
+    expect(sourceTip(GLOBAL_PLATFORMS.slice(3), "rift", "iron-silver")).toBe("Ranked Solo/Duo games of Iron, Bronze and Silver players on 12 of 15 regions' ladders, weighted by ladder size. A sample, not every game; the team's own games play no part.");
+    expect(sourceTip(GLOBAL_PLATFORMS, "rift", null)).toBe(RIFT_SOURCE_TIP);
+    for (const g of ["iron-silver", "gold-platinum", "emerald-diamond", "master-plus"] as const)
+      for (const p of [GLOBAL_PLATFORMS, GLOBAL_PLATFORMS.slice(2), GLOBAL_PLATFORMS.slice(4)]) {
+        const t = sourceTip(p, "rift", g);
+        expect(t).not.toMatch(/every region and tier|every tier/);
+        expect(words(t), t).toBeLessThanOrEqual(36);
+      }
     expect(sourceTip(GLOBAL_PLATFORMS.filter((p) => p !== "oc1"), "rift")).toBe("Ranked Solo/Duo games from the ladders of every tier, none yet from OCE, weighted by ladder size. A sample, not every game; the team's own games play no part.");
     // The control: All ranks first, then the four groups, lowest first.
     expect(RANK_OPTIONS.map((o) => o.label)).toEqual([ALL_RANKS_LABEL, "Iron–Silver", "Gold–Platinum", "Emerald–Diamond", "Master+"]);

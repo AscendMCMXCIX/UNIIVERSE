@@ -50,7 +50,7 @@ export const rowSchema = z
     if (problem) ctx.addIssue({ code: "custom", message: `row: ${problem}` });
   });
 
-/** A window's games per patch, category and rank group: n matches, their Σ weight, the frame's tiers their drawn players came from (a rank group's own). */
+/** A window's games per patch, category and rank group (Summoner's Rift's "all": its distinct games, a game reached through two groups once): n matches, their Σ weight, the frame's tiers their drawn players came from (a rank group's own). */
 export const totalsDeltaSchema = z
   .object({
     patch,
@@ -77,8 +77,8 @@ export const windowSchema = z
     start: instant,
     end: instant,
     rows: z.array(rowSchema).max(MAX_WINDOW_ROWS),
-    // Each category's games on each patch the window holds (Summoner's Rift's four rank groups, ARAM and Arena: six, on at most the three kept patches and a newer one).
-    totals: z.array(totalsDeltaSchema).max(24),
+    // Each category's games on each patch the window holds (Summoner's Rift's four rank groups and its distinct games, "all", ARAM and Arena: seven, on at most the three kept patches and a newer one).
+    totals: z.array(totalsDeltaSchema).max(28),
   })
   .strict();
 

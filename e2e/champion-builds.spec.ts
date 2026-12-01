@@ -342,6 +342,8 @@ test("Summoner's Rift's rank control: one rank group's own roles, games and samp
   await expect(source).toHaveAttribute("data-line", "Ranked Solo/Duo sample · 62,179 games · all regions · Gold–Platinum · last 3 patches");
   expect(await seen(source)).toBe("Ranked Solo/Duo sample · 62,179 games · all regions · Gold–Platinum · last 3 patches");
   await expect(view.getByTestId("lookup-build-rank-tip")).toHaveAccessibleDescription("Games of Gold and Platinum players in every region. A game counts toward the rank group of the player it was found through, so games near a group's edge are shared with the next.");
+  // The source's ⓘ says whose games too.
+  await expect(view.getByTestId("lookup-build-source-tip")).toHaveAccessibleDescription("Ranked Solo/Duo games of Gold and Platinum players on every region's ladders, weighted by ladder size. A sample, not every game; the team's own games play no part.");
   // Its own roles (the bot lane has too few games in the group: Support named alone, its share of every role's games in the group) and games, fewer than All ranks'.
   await expect(view.getByTestId("lookup-build-role")).toHaveCount(0);
   await expect(view.getByTestId("lookup-build-one-role")).toHaveText(/^Support\s*9\d%/);

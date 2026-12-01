@@ -530,7 +530,7 @@ function SourceLine({ view, games, observed, small, role, championName, rankCont
       {/* A div, not a p: the rank control's list opens right after its button, inside it. */}
       <div className="mr-3 inline min-w-0" data-testid="lookup-build-source" data-line={sourceWords(s, view.category)} data-games={s.categoryGames} data-current-patch={s.currentPatch} data-patches={s.patches.join(" ")} data-rank={s.rank ?? "all"}>
         <span className="inline-flex items-center pr-1 pointer-coarse:pr-3.5">
-          <InfoTip text={sourceTip(s.platforms, view.category)} testId="lookup-build-source-tip">
+          <InfoTip text={sourceTip(s.platforms, view.category, s.rank)} testId="lookup-build-source-tip">
             {sourceLead(view.category)}
           </InfoTip>
         </span>

@@ -10,7 +10,7 @@ import { syncStaticData } from "@/server/riot/static/sync";
 import { invalidateChampionCaches } from "@/server/repositories/champions";
 import { invalidateCache } from "@/server/observability/cache";
 import { patchSortKey } from "@/domain/patch";
-import { allRanksRows, countObservations, mergeRows, poolRows, rowProblem, STORED_VALUES_PER_KIND, trimKinds, type GlobalBuildRow, type GlobalObservation, type RankGroup } from "@/domain/global-builds";
+import { allRanksRows, countObservations, globalBuildsViews, mergeRows, poolRows, rowProblem, STORED_VALUES_PER_KIND, trimKinds, type GlobalBuildRow, type GlobalObservation, type RankGroup } from "@/domain/global-builds";
 import { processEgress } from "@/server/db/egress";
 import { createPlayer, getOrCreateTeam } from "@/server/repositories/team";
 
@@ -167,16 +167,38 @@ describe("the global builds' ingestion", () => {
       { category: "rift", n: 1, w: 2, tiers: ["GOLD"] },
     ]);
     // An ARAM row with a Summoner's Rift position, or a Rift row with ARAM's one role, is refused (ARAM has no roles), and ARAM: Mayhem is no category at all.
-    // And (1 Dec 2026) a Summoner's Rift row or total of "all", or an ARAM row of a rank group: Summoner's Rift's are a rank group's, ARAM's and Arena's "all".
+    // And (1 Dec 2026) a Summoner's Rift row of "all" (its totals of "all" are its distinct games: taken), an ARAM or Arena row or total of a rank group: Summoner's Rift's are a rank group's, ARAM's and Arena's "all".
     for (const bad of [{ ...aram(1, 1)[0]!, role: "BOTTOM" }, { ...rows()[0]!, role: "all" }, { ...aram(1, 1)[0]!, category: "mayhem" }, { ...rows()[0]!, group: "all" }, { ...aram(1, 1)[0]!, group: "gold-platinum" }, { ...rows()[0]!, group: "diamond" }]) expect(windowSchema.safeParse(windowBody({ rows: [bad as GlobalBuildRow] })).success).toBe(false);
-    for (const bad of [{ patch: "16.23", category: "mayhem", group: "all", n: 1, w: 1, tiers: [] }, { patch: "16.23", category: "rift", group: "all", n: 1, w: 1, tiers: [] }, { patch: "16.23", category: "rift", group: "gold-platinum", n: 1, w: 1, tiers: ["DIAMOND"] }, { patch: "16.23", category: "rift", n: 1, w: 1, tiers: [] }])
+    for (const bad of [{ patch: "16.23", category: "mayhem", group: "all", n: 1, w: 1, tiers: [] }, { patch: "16.23", category: "arena", group: "gold-platinum", n: 1, w: 1, tiers: [] }, { patch: "16.23", category: "rift", group: "gold-platinum", n: 1, w: 1, tiers: ["DIAMOND"] }, { patch: "16.23", category: "rift", n: 1, w: 1, tiers: [] }])
       expect(windowSchema.safeParse(windowBody({ totals: [bad] })).success, JSON.stringify(bad)).toBe(false);
     // Each category's totals (Summoner's Rift's per rank group) on each of a window's patches fit in one request.
-    const groups: Array<[string, string, string[]]> = [["rift", "iron-silver", ["SILVER"]], ["rift", "gold-platinum", ["GOLD"]], ["rift", "emerald-diamond", ["DIAMOND"]], ["rift", "master-plus", ["MASTER"]], ["arena", "all", ["GOLD"]], ["aram", "all", ["GOLD"]]];
+    // And Summoner's Rift's distinct games, "all" (fix round of 1 Dec 2026): seven a patch, 28 in all.
+    const groups: Array<[string, string, string[]]> = [["rift", "iron-silver", ["SILVER"]], ["rift", "gold-platinum", ["GOLD"]], ["rift", "emerald-diamond", ["DIAMOND"]], ["rift", "master-plus", ["MASTER"]], ["rift", "all", ["SILVER", "MASTER"]], ["arena", "all", ["GOLD"]], ["aram", "all", ["GOLD"]]];
     const many = ["16.21", "16.22", "16.23", "16.24"].flatMap((patch) => groups.map(([category, group, tiers]) => ({ patch, category, group, n: 1, w: 1, tiers })));
-    expect(many).toHaveLength(24);
+    expect(many).toHaveLength(28);
     expect(windowSchema.safeParse(windowBody({ totals: many })).success).toBe(true);
     expect(windowSchema.safeParse(windowBody({ totals: [...many, many[0]] })).success).toBe(false);
+  });
+
+  // Added in the fix round of 1 Dec 2026: the source line's All ranks game count is exact, a game reached through players of two groups once.
+  it("counts a game reached through two rank groups once in All ranks' total, and once in each group's", async () => {
+    const goldSeats = (n: number) => countObservations(Array.from({ length: n }, (_, i) => ({ ...seat(222, "BOTTOM", 2, i % 2 === 0), group: "gold-platinum" as const })), "16.23");
+    const masterSeats = (n: number) => countObservations(Array.from({ length: n }, (_, i) => ({ ...seat(222, "BOTTOM", 1, i % 2 === 0), group: "master-plus" as const })), "16.23");
+    // One window: three Summoner's Rift games, one of them reached through a Gold player and a Master player.
+    const totals = [
+      { patch: "16.23", category: "rift", group: "gold-platinum", n: 2, w: 4, tiers: ["GOLD"] },
+      { patch: "16.23", category: "rift", group: "master-plus", n: 2, w: 2, tiers: ["MASTER"] },
+      { patch: "16.23", category: "rift", group: "all", n: 3, w: 6, tiers: ["GOLD", "MASTER"] },
+    ];
+    expect(await ingestWindow(db, parsed(windowBody({ rows: [...goldSeats(120), ...masterSeats(30)], totals })), ON)).toMatchObject({ outcome: "counted", rows: 2 });
+    const read = await readChampionGlobalBuilds(db, { champion: 222, patches: ["16.23", "16.22", "16.21"], window: { current: "16.23", patches: ["16.23", "16.22", "16.21"] } });
+    expect(read.totals.map((t) => `${t.group} ${t.n}`).sort()).toEqual(["all 3", "gold-platinum 2", "master-plus 2"]);
+    const views = globalBuildsViews({ championName: "Jinx", window: { current: "16.23", patches: ["16.23", "16.22", "16.21"] }, ...read, icons: { item: (id) => ({ url: "", name: String(id) }), rune: (id) => ({ url: "", name: String(id) }), spell: (k) => ({ url: "", name: String(k) }), shard: (id) => ({ url: "", name: String(id) }) } });
+    // All ranks: 3 games (not the groups' 4); Gold–Platinum its own 2.
+    expect(views.views.rift).toMatchObject({ status: "shown", sample: { rank: null, categoryGames: 3 } });
+    expect(views.riftRanks["gold-platinum"]).toMatchObject({ status: "shown", sample: { rank: "gold-platinum", categoryGames: 2 } });
+    // A row of Summoner's Rift's "all" is still refused: rows are a rank group's.
+    expect(windowSchema.safeParse(windowBody({ rows: [{ ...goldSeats(1)[0]!, group: "all" } as GlobalBuildRow] })).success).toBe(false);
   });
 
   it("lands two windows at once without a lost update, and counts the same window sent twice at once once", async () => {

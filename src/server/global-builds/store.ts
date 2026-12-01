@@ -1,7 +1,7 @@
 import { and, eq, inArray, sql, type SQL } from "drizzle-orm";
 import type { Db } from "@/server/db/types";
 import { globalBuildNames, globalBuildTotals, globalBuilds } from "@/server/db/schema";
-import { ALL_RANKS, ALL_ROLE, allRanksRows, AUGMENT_RARITIES, isCollectedCategory, PATCH_FORMAT, poolRows, RANK_GROUPS, shownRowKeys, STORED_VALUES_PER_KIND, validGroup, WINDOW_PATCHES, type AugmentRarity, type CollectedCategory, type GlobalBuildName, type GlobalBuildRow, type GlobalBuildTotals, type GlobalPatchWindow, type GlobalRole, type StoredRankGroup } from "@/domain/global-builds";
+import { ALL_RANKS, ALL_ROLE, allRanksRows, AUGMENT_RARITIES, isCollectedCategory, PATCH_FORMAT, poolRows, RANK_GROUPS, shownRowKeys, STORED_VALUES_PER_KIND, validGroup, validTotalsGroup, WINDOW_PATCHES, type AugmentRarity, type CollectedCategory, type GlobalBuildName, type GlobalBuildRow, type GlobalBuildTotals, type GlobalPatchWindow, type GlobalRole, type StoredRankGroup } from "@/domain/global-builds";
 import { comparePatches, recentPatches } from "@/domain/patch";
 import { getCurrentPatch, listPatchesDesc } from "@/server/repositories/champions";
 
@@ -92,7 +92,7 @@ export async function readChampionGlobalBuilds(db: Db, input: { champion: number
   return {
     rows,
     totals: totals
-      .filter((t) => isCollectedCategory(t.category) && validGroup(t.category, t.rankGroup))
+      .filter((t) => isCollectedCategory(t.category) && validTotalsGroup(t.category, t.rankGroup))
       .map((t) => ({ patch: t.patch, category: t.category as GlobalBuildTotals["category"], group: t.rankGroup as StoredRankGroup, n: t.n, w: t.w, platforms: Array.isArray(t.platforms) ? t.platforms : [], tiers: Array.isArray(t.tiers) ? t.tiers : [], firstWindow: iso(t.firstWindow), lastWindow: iso(t.lastWindow) })),
     names: rowsOf<{ patch: string; kind: string; id: number | string; name: string; rarity: string }>(names).map((n) => ({ patch: n.patch, kind: "augment" as const, id: Number(n.id), name: n.name, rarity: (AUGMENT_RARITIES as readonly string[]).includes(n.rarity) ? (n.rarity as AugmentRarity) : null })),
   };
@@ -172,7 +172,7 @@ export async function globalBuildsDiskBytes(db: Db): Promise<number> {
 export async function globalBuildsTotals(db: Db): Promise<GlobalBuildTotals[]> {
   const rows = await db.select().from(globalBuildTotals);
   return rows
-    .filter((t) => isCollectedCategory(t.category) && validGroup(t.category, t.rankGroup))
+    .filter((t) => isCollectedCategory(t.category) && validTotalsGroup(t.category, t.rankGroup))
     .map((t) => ({ patch: t.patch, category: t.category as GlobalBuildTotals["category"], group: t.rankGroup as StoredRankGroup, n: t.n, w: t.w, platforms: Array.isArray(t.platforms) ? t.platforms : [], tiers: Array.isArray(t.tiers) ? t.tiers : [], firstWindow: iso(t.firstWindow), lastWindow: iso(t.lastWindow) }))
     .sort((a, b) => b.patch.localeCompare(a.patch, undefined, { numeric: true }) || a.category.localeCompare(b.category));
 }

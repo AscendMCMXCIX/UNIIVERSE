@@ -101,9 +101,17 @@ export function whereWords(platforms: readonly string[], category: CollectedCate
   return category === "rift" ? regions : `${regions}, ${FRAME_WORDS}`;
 }
 
-/** The source's ⓘ: SOURCE_TIP (Summoner's Rift: RIFT_SOURCE_TIP) with every region counted; else the regions not counted yet (up to two named, more as a count). */
-export function sourceTip(platforms: readonly string[], category: CollectedCategory = "arena"): string {
+/**
+ * The source's ⓘ: SOURCE_TIP (Summoner's Rift: RIFT_SOURCE_TIP) with every region counted; else the
+ * regions not counted yet (up to two named, more as a count). For a Summoner's Rift rank group, whose
+ * players: "Ranked Solo/Duo games of Gold and Platinum players on every region's ladders, …".
+ */
+export function sourceTip(platforms: readonly string[], category: CollectedCategory = "arena", rank: RankGroup | null = null): string {
   const missing = GLOBAL_PLATFORMS.filter((p) => !platforms.includes(p));
+  if (category === "rift" && rank) {
+    const where = !missing.length ? "on every region's ladders" : missing.length <= 2 ? `on the ladders, none yet from ${missing.map((p) => getRiotPlatform(p)?.label ?? p.toUpperCase()).join(", ")}` : `on ${formatCount(countedOf(platforms).length)} of ${formatCount(GLOBAL_PLATFORMS.length)} regions' ladders`;
+    return `Ranked Solo/Duo games of ${RANK_TIER_WORDS[rank]} players ${where}, weighted by ladder size. A sample, not every game; the team's own games play no part.`;
+  }
   if (!missing.length) return category === "rift" ? RIFT_SOURCE_TIP : SOURCE_TIP;
   const where = missing.length <= 2 ? `of every tier, none yet from ${missing.map((p) => getRiotPlatform(p)?.label ?? p.toUpperCase()).join(", ")}` : `of ${formatCount(countedOf(platforms).length)} of ${formatCount(GLOBAL_PLATFORMS.length)} regions, every tier`;
   return `${category === "rift" ? "Ranked Solo/Duo games from the ladders" : "Public matches from the ranked ladders"} ${where}, weighted by ladder size. A sample, not every game; the team's own games play no part.`;

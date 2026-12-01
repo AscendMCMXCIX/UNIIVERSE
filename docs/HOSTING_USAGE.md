@@ -86,7 +86,7 @@ and a few seconds of database time a day for the statement, about 1.5 MB and 10 
     Summoner's Rift game is fetched without its timeline, and every run after a patch's first checks the stored ladder
     sizes (about 62 requests a platform host, about 2.5 minutes at the half share, 5 on oc1), measuring again only the
     strata whose page count changed (docs/GLOBAL_BUILDS.md, "Budgets").
-  - **Vercel:** a window's request may carry up to 8,000 rows and 24 totals (still under 4 MB); a population request on a
+  - **Vercel:** a window's request may carry up to 8,000 rows and 28 totals (still under 4 MB); a population request on a
     run whose ladder check found a change. A few CPU-seconds a day at most, as before.
 - **What to watch after switching on:** the first run's log (counts per platform window, the ladder sizes measured, 31
   strata per platform with totals that look like whole ladders, the requests per host), Admin → Data & Integrations' Global builds card (games per category and patch, storage against

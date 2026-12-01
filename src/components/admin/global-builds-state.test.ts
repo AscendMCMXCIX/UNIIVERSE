@@ -34,6 +34,9 @@ describe("the global builds' card", () => {
     expect(lines[0]).toMatch(/^Last ingest: .+, 15 platforms$/);
     // ARAM (1 Dec 2026) named as the page names it, never "ARAM: Mayhem".
     expect(lines.slice(1)).toEqual(["Patch 26.23: ARAM 4,310 games, Arena 1,204 games, Summoner's Rift 18,311 games", "Patch 26.22: Summoner's Rift 51,002 games", "Stored: 2,811 rows (12.4 MB of 60.0 MB, 19.2 MB on disk)"]);
+    // With Summoner's Rift's distinct games kept ("all", fix round of 1 Dec 2026), those, never the groups' sum (a game reached through two groups is in each).
+    const exact = globalBuildsLines({ collection: "on", off: [], rows: 1, bytes: 1, maxBytes: 60 * 1024 * 1024, diskBytes: 1, samples: [totals("16.23", "rift", 18_000), totals("16.23", "rift", 311, "master-plus"), totals("16.23", "rift", 18_290, "all")], cursors: { platforms: 15, latest: null, lastIngestAt: "2026-12-02T16:20:00.000Z" } }, Date.parse("2026-12-03T09:00:00.000Z"));
+    expect(exact[1]).toBe("Patch 26.23: Summoner's Rift 18,290 games");
   });
 
   // Added 30 Nov 2026 (review ops-2): with the collection on, a run that failed or never ran left the card saying On with an old ingest.

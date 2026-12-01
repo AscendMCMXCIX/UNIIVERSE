@@ -46,7 +46,7 @@ export const NONE_LINE = /^(?:Summoner's Rift|Arena|ARAM) builds are not collect
 /** Not enough games yet, with the count, over the window (the last 3 patches; one patch on a season's first). */
 export const FEW_LINE = /^Not enough (?:(?:Iron–Silver|Gold–Platinum|Emerald–Diamond|Master\+) )?games yet (?:in the last [23] patches|on patch \d+\.\d+) \(\d[\d,]* of 100\)(?: · Show all ranks)?$/;
 /** The source's ⓘ: the ranked ladders of every tier (every region, or the regions counted). */
-const SOURCE_TIP_FRAME = /(?:ranked )?ladders of (?:every region and tier|every tier|\d{1,2} of 15 regions, every tier)/;
+const SOURCE_TIP_FRAME = /(?:ranked )?ladders of (?:every region and tier|every tier|\d{1,2} of 15 regions, every tier)|players (?:on every region's ladders|on the ladders, none yet from|on \d{1,2} of 15 regions' ladders)/;
 /** ARAM: Mayhem's line (Riot keeps its matches private). */
 export const MAYHEM_LINE = "ARAM: Mayhem builds aren't available, as Riot keeps these matches private.";
 /** Arena's line: no win rates. */

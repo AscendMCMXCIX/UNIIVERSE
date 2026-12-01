@@ -143,12 +143,13 @@ describe("the global builds' storage, read and demo (switched off)", () => {
     expect(new Set(first.filter((r) => r.category === "rift").map((r) => r.group))).toEqual(new Set(RANK_GROUPS));
     expect(first.filter((r) => r.category !== "rift").every((r) => r.group === "all")).toBe(true);
     const totals = rowsOf<Record<string, unknown>>(await db.execute(sql`SELECT patch, category, rank_group AS "group", n, w, platforms, tiers FROM global_build_totals ORDER BY patch, category, rank_group`));
-    // Arena on the current and previous patches only; ARAM and the Rift (in each of its four rank groups) on all three.
-    const rift = (patch: string) => [...RANK_GROUPS].sort().map((g) => [patch, "rift", g]);
+    // Arena on the current and previous patches only; ARAM and the Rift (in each of its four rank groups, and its distinct games, "all") on all three.
+    const rift = (patch: string) => ["all", ...RANK_GROUPS].sort().map((g) => [patch, "rift", g]);
     expect(totals.map((t) => [t.patch, t.category, t.group])).toEqual([["16.20", "aram", "all"], ...rift("16.20"), ["16.21", "aram", "all"], ["16.21", "arena", "all"], ...rift("16.21"), ["16.22", "aram", "all"], ["16.22", "arena", "all"], ...rift("16.22")]);
     for (const t of totals) expect(totalsProblem({ ...t, firstWindow: null, lastWindow: null })).toBeNull();
     // Each patch's Summoner's Rift games split by group add up to the patch's.
-    expect(totals.filter((t) => t.patch === "16.22" && t.category === "rift").reduce((n, t) => n + Number(t.n), 0)).toBe(41_250);
+    expect(totals.filter((t) => t.patch === "16.22" && t.category === "rift" && t.group !== "all").reduce((n, t) => n + Number(t.n), 0)).toBe(41_250);
+    expect(totals.find((t) => t.patch === "16.22" && t.category === "rift" && t.group === "all")?.n).toBe(41_250);
     await seedDemoGlobalBuilds(db);
     expect(await snapshot()).toEqual(first);
     // The demo's rows are a few KB per champion: well inside the cap, and the cap counts every table.
@@ -158,8 +159,8 @@ describe("the global builds' storage, read and demo (switched off)", () => {
   it("reads one champion's rows as a range of the key, with the totals and only its own augments' names", async () => {
     const garen = await readChampionGlobalBuilds(db, { champion: KEYS.Garen, patches: WINDOW.patches });
     expect(new Set(garen.rows.map((r) => `${r.patch} ${r.category} ${r.role}`))).toEqual(new Set(["16.22 rift TOP", "16.21 rift TOP", "16.20 rift TOP", "16.22 arena all", "16.21 arena all", "16.22 aram all", "16.21 aram all", "16.20 aram all"]));
-    // Summoner's Rift's per rank group on three patches (12), Arena's on two, ARAM's on three.
-    expect(garen.totals).toHaveLength(17);
+    // Summoner's Rift's per rank group and "all" on three patches (15), Arena's on two, ARAM's on three.
+    expect(garen.totals).toHaveLength(20);
     const held = new Set(garen.rows.filter((r) => r.category === "arena").flatMap((r) => (r.kinds.augment ?? []).map((e) => e[0]).filter((v) => v !== "")));
     expect(garen.names.length).toBeGreaterThan(0);
     expect(garen.names.every((n) => held.has(String(n.id)))).toBe(true);
@@ -338,7 +339,7 @@ describe("the global builds' storage, read and demo (switched off)", () => {
     expect(state.bytes).toBeLessThan(state.maxBytes);
     // Summoner's Rift's per rank group (four a patch).
     expect([...new Set(state.samples.map((s) => `${s.patch} ${s.category}`))]).toEqual(["16.22 aram", "16.22 arena", "16.22 rift", "16.21 aram", "16.21 arena", "16.21 rift", "16.20 aram", "16.20 rift"]);
-    expect(state.samples.filter((s) => s.patch === "16.22" && s.category === "rift").map((s) => s.group).sort()).toEqual([...RANK_GROUPS].sort());
+    expect(state.samples.filter((s) => s.patch === "16.22" && s.category === "rift").map((s) => s.group).sort()).toEqual(["all", ...RANK_GROUPS].sort());
     expect(JSON.stringify(state)).not.toMatch(/puuid|Thresh/i);
     expect(globalBuildsHealth({} as NodeJS.ProcessEnv)).toEqual({ collection: "off" });
     expect(globalBuildsHealth({ UNIIVERSE_DB_MODE: "memory" } as unknown as NodeJS.ProcessEnv)).toEqual({ collection: "off" });

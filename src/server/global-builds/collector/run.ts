@@ -178,12 +178,21 @@ export interface Reached {
   observations: GlobalObservation[];
   base: number;
   tiers: Set<LadderTier>;
+  /** The game's place among the window's games (a counter, never an identifier): one game's groups share it, so Summoner's Rift's total of the group ALL_RANKS counts the game once. */
+  game?: number;
 }
 
-/** The weighted rows of a window's reached games (each observation at its game's weight over the draws, in its group), merged by key and trimmed to the route's bound per kind; the totals per patch, category and group. */
+/**
+ * The weighted rows of a window's reached games (each observation at its game's weight over the
+ * draws, in its group), merged by key and trimmed to the route's bound per kind; the totals per
+ * patch, category and group, and Summoner's Rift's of the group ALL_RANKS besides: its distinct
+ * games (a game reached through players of two groups once, where each group's total counts it),
+ * their weights of every group, and every group's tiers.
+ */
 export function windowRows(reached: Iterable<Reached>, draws: number, maxValues = MAX_DELTA_VALUES): { rows: GlobalBuildRow[]; totals: Array<{ patch: string; category: CollectedCategory; group: StoredRankGroup; n: number; w: number; tiers: LadderTier[] }> } {
   const byPatch = new Map<string, GlobalObservation[]>();
   const totals = new Map<string, { patch: string; category: CollectedCategory; group: StoredRankGroup; n: number; w: number; tiers: Set<LadderTier> }>();
+  const distinct = new Map<string, Set<unknown>>();
   for (const g of reached) {
     const weight = g.base / draws;
     if (!(weight > 0) || !Number.isFinite(weight)) continue;
@@ -196,6 +205,20 @@ export function windowRows(reached: Iterable<Reached>, draws: number, maxValues 
     t.w += weight;
     for (const tier of g.tiers) t.tiers.add(tier);
     totals.set(key, t);
+    if (g.category === "rift" && g.group !== ALL_RANKS) {
+      const allKey = `${g.patch}|rift|${ALL_RANKS}`;
+      const a = totals.get(allKey) ?? { patch: g.patch, category: "rift" as const, group: ALL_RANKS, n: 0, w: 0, tiers: new Set<LadderTier>() };
+      const seen = distinct.get(allKey) ?? new Set<unknown>();
+      const id = g.game ?? g;
+      if (!seen.has(id)) {
+        seen.add(id);
+        a.n += 1;
+      }
+      distinct.set(allKey, seen);
+      a.w += weight;
+      for (const tier of g.tiers) a.tiers.add(tier);
+      totals.set(allKey, a);
+    }
   }
   const rows = [...byPatch.entries()].flatMap(([patch, obs]) => countObservations(obs, patch)).map((r) => ({ ...r, kinds: trimKinds(r.kinds, maxValues) }));
   return { rows, totals: [...totals.values()].map((t) => ({ ...t, tiers: [...t.tiers] })) };
@@ -432,9 +455,9 @@ export async function runCollector(deps: CollectorDeps): Promise<CollectorSummar
       }
     }
     const games = [...fetched.values()].filter((g): g is Game => g !== null);
-    const reached: Reached[] = [...weights.entries()].flatMap(([id, byGroup]) => {
-      const game = fetched.get(id)!;
-      return [...byGroup.entries()].map(([group, w]) => ({ ...game, group, base: w.base, tiers: w.tiers }));
+    const reached: Reached[] = [...weights.entries()].flatMap(([id, byGroup], game) => {
+      const fetchedGame = fetched.get(id)!;
+      return [...byGroup.entries()].map(([group, w]) => ({ ...fetchedGame, group, base: w.base, tiers: w.tiers, game }));
     });
     const report = { platform, outcome: "nothing drawn", draws, games: games.length, rift: games.filter((g) => g.category === "rift").length, arena: games.filter((g) => g.category === "arena").length, aram: games.filter((g) => g.category === "aram").length };
     if (!draws || stop) {

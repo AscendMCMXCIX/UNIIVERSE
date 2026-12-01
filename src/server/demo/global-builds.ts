@@ -556,14 +556,18 @@ export function demoGlobalBuilds(window: { current: string; patches: readonly st
     firstWindow: day(windows[which(patch)][0]),
     lastWindow: day(windows[which(patch)][1]),
   });
-  // Summoner's Rift's games split by rank group, the last taking what rounding leaves (so the groups add up to the patch's games).
+  // Summoner's Rift's games split by rank group, the last taking what rounding leaves (so the groups add up to the patch's games),
+  // and its distinct games ("all", as the collector posts them: the demo's games are each one group's, so the same sum).
   const riftTotals = (patch: string, n: number): GlobalBuildTotals[] => {
     let left = n;
-    return RANK_GROUPS.map((g, i) => {
-      const part = i === RANK_GROUPS.length - 1 ? left : Math.round(n * GAME_SHARES[g]);
-      left -= part;
-      return totals("rift", patch, part, GLOBAL_PLATFORMS, g);
-    });
+    return [
+      ...RANK_GROUPS.map((g, i) => {
+        const part = i === RANK_GROUPS.length - 1 ? left : Math.round(n * GAME_SHARES[g]);
+        left -= part;
+        return totals("rift", patch, part, GLOBAL_PLATFORMS, g);
+      }),
+      totals("rift", patch, n, GLOBAL_PLATFORMS, ALL_RANKS),
+    ];
   };
   const someServers = GLOBAL_PLATFORMS.slice(0, 12);
   const riftGames: Record<keyof Seats, number> = { current: 41_250, previous: 63_480, older: 58_900 };

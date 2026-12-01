@@ -40,9 +40,11 @@ export function globalBuildsLines(s: GlobalBuildsStateView, now = Date.now()): s
   lines.push(`${s.cursors.lastIngestAt ? `Last ingest: ${formatDateTime(s.cursors.lastIngestAt)}, ${formatCount(s.cursors.platforms)} platforms` : "Last ingest: none"}${stale ? ` (stale: no window counted for ${STALE_HOURS} hours; see the Global builds workflow's runs)` : ""}`);
   const patches = [...new Set(s.samples.map((t) => t.patch))];
   for (const patch of patches) {
-    // Summoner's Rift's rank groups added up (a game reached through players of two groups counts in each).
+    // Summoner's Rift's distinct games (its total of the group "all"), or, before it was kept, its rank groups added up.
+    const of = s.samples.filter((x) => x.patch === patch);
+    const exact = of.some((t) => t.category === "rift" && t.group === "all");
     const games = new Map<GlobalBuildTotals["category"], number>();
-    for (const t of s.samples.filter((x) => x.patch === patch)) games.set(t.category, (games.get(t.category) ?? 0) + t.n);
+    for (const t of of.filter((x) => x.category !== "rift" || (exact ? x.group === "all" : x.group !== "all"))) games.set(t.category, (games.get(t.category) ?? 0) + t.n);
     lines.push(`Patch ${publicPatchName(patch)}: ${[...games].map(([category, n]) => `${CATEGORY_WORDS[category]} ${formatCount(n)} games`).join(", ")}`);
   }
   if (!patches.length) lines.push("Games counted: none");

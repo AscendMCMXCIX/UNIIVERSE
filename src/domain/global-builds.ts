@@ -445,6 +445,15 @@ export function validGroup(category: CollectedCategory, group: unknown): group i
   return category === "rift" ? isRankGroup(group) : group === ALL_RANKS;
 }
 
+/**
+ * Whether `group` is one of `category`'s totals' groups: as validGroup, and on Summoner's Rift also
+ * ALL_RANKS, the window's distinct games of every group (a game reached through players of two groups
+ * is one game there, where each group's total counts it). Rows never take ALL_RANKS on Summoner's Rift.
+ */
+export function validTotalsGroup(category: CollectedCategory, group: unknown): group is StoredRankGroup {
+  return validGroup(category, group) || (category === "rift" && group === ALL_RANKS);
+}
+
 /** The address's `rank` parameter: a rank group, or null for All ranks (absent, "all" or anything else). */
 export function rankGroupFromParam(value: string | null | undefined): RankGroup | null {
   return isRankGroup(value) ? value : null;
@@ -538,14 +547,14 @@ export function rowProblem(row: unknown, maxValues = STORED_VALUES_PER_KIND): st
   return null;
 }
 
-/** A category's totals' first problem (counts, servers and tiers only: the frame's tiers, FRAME_TIERS, and a rank group's own tiers), or null. */
+/** A category's totals' first problem (counts, servers and tiers only: the frame's tiers, FRAME_TIERS, and a rank group's own tiers; Summoner's Rift's group a rank group or ALL_RANKS, its distinct games: validTotalsGroup), or null. */
 export function totalsProblem(t: unknown): string | null {
   if (!t || typeof t !== "object" || Array.isArray(t)) return "not totals";
   const r = t as Record<string, unknown>;
   if (Object.keys(r).some((k) => !TOTALS_FIELDS.has(k))) return "unknown field";
   if (typeof r.patch !== "string" || !PATCH_FORMAT.test(r.patch)) return "patch";
   if (!isCollectedCategory(r.category)) return "category";
-  if (!validGroup(r.category, r.group)) return "group";
+  if (!validTotalsGroup(r.category, r.group)) return "group";
   if (!finite(r.n) || !Number.isInteger(r.n) || r.n < 0 || !finite(r.w) || r.w < 0) return "counts";
   if (!Array.isArray(r.platforms) || r.platforms.some((p) => !GLOBAL_PLATFORMS.includes(p as string)) || new Set(r.platforms).size !== r.platforms.length) return "platforms";
   if (!Array.isArray(r.tiers) || r.tiers.some((x) => !isFrameTier(x)) || new Set(r.tiers).size !== r.tiers.length) return "tiers";
@@ -1022,8 +1031,12 @@ const windowNames = (window: GlobalPatchWindow) => [...new Set([window.current, 
 /** The category's sample over the window: the totals of its patches added (on Summoner's Rift, the rank group's, or every group's for All ranks), the servers and tiers seen on any, and the patches with games counted (by the totals, which the ingestion writes with every window's rows; never by this champion's rows, which the read may give pooled under the current patch's name). */
 function sampleOf(totals: readonly GlobalBuildTotals[], category: CollectedCategory, window: GlobalPatchWindow, rank: RankGroup | null): GlobalSample {
   const inWindow = [...new Set([window.current, ...window.patches])];
-  const ofGroup = (g: unknown) => (category !== "rift" ? g === ALL_RANKS : rank ? g === rank : isRankGroup(g));
-  const of = totals.filter((x) => x.category === category && inWindow.includes(x.patch) && ofGroup(x.group));
+  const mine = totals.filter((x) => x.category === category && inWindow.includes(x.patch));
+  // Summoner's Rift's All ranks: each patch's distinct games (its total of the group ALL_RANKS, where a game reached
+  // through players of two groups is one game); a patch without one (counted before it was kept) adds its groups'.
+  const exact = new Set(mine.filter((x) => category === "rift" && x.group === ALL_RANKS).map((x) => x.patch));
+  const ofGroup = (t: GlobalBuildTotals) => (category !== "rift" ? t.group === ALL_RANKS : rank ? t.group === rank : exact.has(t.patch) ? t.group === ALL_RANKS : isRankGroup(t.group));
+  const of = mine.filter(ofGroup);
   const platforms = new Set(of.flatMap((t) => t.platforms));
   const tiers = new Set(of.flatMap((t) => t.tiers));
   return {

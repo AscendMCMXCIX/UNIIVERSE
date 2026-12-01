@@ -220,13 +220,19 @@ the page size, at a round number of pages is suspect: a capped ladder would unde
   ARAM and Arena are not split: their lobbies spread over two to three tiers (most of a group's seats would be other
   groups' players), so their rows and totals have the group `all` only, and the page says "Not split by rank: their
   matchmaking does not follow ranked tiers."
-- **Stored per group, added up when read:** each Summoner's Rift row and total is a group's (`rank_group`, migration
-  0075, in both tables' keys; `all` for ARAM and Arena, a Summoner's Rift row or total of `all` refused by the ingestion
-  route). "All ranks" is the four groups added up when the page reads, as the three patches already are: its counts in
-  the app (`allRanksRows`, `poolRows`), its shown keys' kinds inside the database (`pooledKindsStatement` takes every
-  group's rows for an All ranks key). All ranks' totals are the groups' added: a game reached through players of two
-  groups (rare: about one game in a few hundred at the runner's volume) counts once in each, so All ranks' game count can
-  be a little over the games, while its weights stay exact.
+- **Stored per group, added up when read:** each Summoner's Rift row is a group's (`rank_group`, migration 0075, in
+  both tables' keys; `all` for ARAM and Arena, a Summoner's Rift row of `all` refused by the ingestion route). "All
+  ranks" is the four groups added up when the page reads, as the three patches already are: its counts in the app
+  (`allRanksRows`, `poolRows`), its shown keys' kinds inside the database (`pooledKindsStatement` takes every group's
+  rows for an All ranks key).
+- **All ranks' game count, exact** (the review's fix round of 1 Dec 2026): a game reached through players of two groups
+  (rare: about one game in a few hundred at the runner's volume) counts once in each group's total, so the groups'
+  totals added would be a little over the games. Each window therefore also posts Summoner's Rift's total of the group
+  `all`, its distinct games (the collector counts each game once, whichever groups reached it: `windowRows`), with every
+  group's weights and tiers; `validTotalsGroup` takes `all` for Summoner's Rift's totals only, never its rows. The source
+  line's All ranks games are those (`sampleOf`; a patch counted before it was kept adds its groups'), each group's line
+  its own total, unchanged. The champion's own "seen" count stays as it is said: its seats in every group added (a seat
+  of a game reached through two groups is in each group's row), its weights exact.
 - **What each group shows:** its own roles (those with 100 effective games in the group), their shares of the group's
   games, the default role (the group's most common), every part's choices and win rates from the group's own effective
   games, and its own sample in the source line (the group's games over the window). A group under 100 effective games in
@@ -323,8 +329,10 @@ whole thing one player played, never a combination of separately popular parts):
   added on 1 Dec 2026, needed no migration; the ingestion route's schemas allow only those three); champion is Riot's
   numeric champion key, role is a Rift position or `all` (Arena and ARAM); rank_group (migration
   `0075_global_builds_rank_groups`, 1 Dec 2026: `text NOT NULL DEFAULT 'all'`, the key rebuilt with it, the tables empty
-  while the collection is off; no new table, so 0073's grants stand) is a Summoner's Rift rank group or `all` (ARAM,
-  Arena);
+  while the collection is off; no new table, so 0073's grants stand; reversible as it is only while the tables are
+  empty: once collected, Summoner's Rift has up to four rows per old key, so its group rows must first be deleted or
+  merged to one row per old key, and its totals of `all` deleted, before the old keys come back) is a Summoner's Rift
+  rank group or `all` (ARAM, Arena);
   `n`, `w`, `w2`, `ww`, `tl`; `kinds jsonb` = `{ kind: [[value, n, w, w2, ww], …] }`, each kind's total entry (value
   `""`, see "The contract") first, then its 40 values with the largest `w` and, at each merge, the window's own 10
   heaviest besides (so a value common from mid-patch is stored and counted from then on): at most 50 values a kind;
@@ -439,8 +447,8 @@ GitHub Actions (global-builds.yml, daily)            Vercel (the app)           
   for a platform whose ladder check found a stratum changed, most days after a season's reset) and one names call; each validates its body and hands the merge to Postgres (no stored row is read into the
   function), well under a CPU-second. A window's request is at most 4 MB (`MAX_BODY_BYTES`, under Vercel's 4.5 MB limit):
   its kinds carry up to 200 values each before the merge trims to 40 and the window's 10 heaviest, fewer when a large
-  window would not fit; up to 8,000 rows (4,000 until the rank groups) and 24 totals (Summoner's Rift's four groups, ARAM
-  and Arena on up to four patches). Page reads are cached.
+  window would not fit; up to 8,000 rows (4,000 until the rank groups) and 28 totals (Summoner's Rift's four groups and
+  its distinct games, ARAM and Arena on up to four patches). Page reads are cached.
 - **Supabase, with the rank groups (1 Dec 2026):** Summoner's Rift's rows are stored per group (and All ranks is added
   up when read, so no All ranks row is stored): about **2.4 times** the Rift's rows of before (the analysis's storage
   model: 2.35–2.47 times, with half the seats from Ranked Solo/Duo alone and four smaller rows in place of one), so
@@ -684,7 +692,7 @@ What was built on the contract, and the choices made where the design was silent
   (with `oldestPatch`, the window's oldest: a game of it or later counts; from an app on an older commit that sends none,
   the previous patch); names; ladder sizes (31 strata a platform, posted once all 31 are read; checked on every later
   run, `ladderRecheck`); one worker per regional host; one POST per platform window (its rows of every category and rank
-  group, and up to 24 totals: Summoner's Rift's four groups, ARAM and Arena over the patches a window holds); the summary and each window's log line count Summoner's Rift's, Arena's and ARAM's games apart. A window's rows are merged by key and
+  group, and up to 28 totals: Summoner's Rift's four groups and its distinct games, ARAM and Arena over the patches a window holds); the summary and each window's log line count Summoner's Rift's, Arena's and ARAM's games apart. A window's rows are merged by key and
   their kinds trimmed to 200 values each (`MAX_DELTA_VALUES`), fewer while the request is over 4 MB. Before any Riot
   request it reads nothing when the app's state cannot be read (logged with the app's answer, e.g. `answer 401`), when
   the tables are at the cap, or when the runner's Riot key is not the app's (the state's key digest). Exit code 0 when
@@ -737,7 +745,7 @@ What was built on the contract, and the choices made where the design was silent
   nowhere, no timeline; draws' weights by group and the boost; the ladder check and its requests); `client-global.test.ts`
   (the queue passed through); `tests/db/global-builds-ingest.test.ts` (rows and totals by group, the SQL merge equal to
   `mergeRows` with two groups, the pooled kinds per group and for All ranks equal to `poolRows`, groups refused where they
-  do not belong, 24 totals); `tests/db/global-builds.test.ts` (the demo's groups, their totals adding up, the groups' seats
+  do not belong, 28 totals; a game reached through two groups once in All ranks' total); `tests/db/global-builds.test.ts` (the demo's groups, their totals adding up, the groups' seats
   adding up to All ranks, a group's own view, Ahri's too few); `e2e/champion-builds.spec.ts` (the rank control, the
   address, Compare, the way back, ARAM and Arena without it, phones, one screen, axe).
 - **Tests:** `src/domain/high-elo/sample.test.ts` (draw weights and their simulations: strata, a short last page, games
