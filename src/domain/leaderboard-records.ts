@@ -2,7 +2,7 @@ import { LEADERBOARD_QUEUES, longestWinStreak, type LeaderboardGame, type Leader
 import { seasonOfPatch } from "./season";
 import type { GameRole } from "./season-stats";
 import type { MultikillCounts } from "./multikills";
-import { MULTIKILL_KEYS, countingEvidenceOf, mostOfKind, rankMultikillScores, readCountingRule, scoreMember, type CountingReading, type MultikillKey, type RankedScore } from "./multikill-score";
+import { MULTIKILL_KEYS, countingEvidenceOf, mostOfKind, rankMultikillScores, readCountingRule, scoreMember, type CountingReading, type GameRate, type MultikillKey, type RankedScore } from "./multikill-score";
 
 /*
   Records & achievements (docs/LEADERBOARDS_MODEL.md §4): single games and milestones, kept apart
@@ -233,12 +233,14 @@ export interface MultikillBoard {
 }
 
 /**
- * The season's multikill board: each shown member's multikills against the average for the roles
- * they played (domain/multikill-score), over the season's games that carry Riot's counts, and the
- * most of each kind. `counting` is how Riot's counters count, read once for every page that shows
- * multikills (server/accounts/multikill-counting), so the board and the profiles agree; without it
- * the members' own games are read for it. Nothing about any other player is read: the averages are
- * fixed constants (ROLE_RATE). The board lists, and places, only the members it shows (`visible`).
+ * The season's multikill board: each shown member's multikills against the average for the same
+ * champions in the same roles (domain/multikill-score), over the season's games that carry Riot's
+ * counts, and the most of each kind. `counting` is how Riot's counters count, read once for every
+ * page that shows multikills (server/accounts/multikill-counting), so the board and the profiles
+ * agree; without it the members' own games are read for it. `rates` is what each game is held to:
+ * the season's champion rates (domain/multikill-champion-rates, stored once a day: nothing about any
+ * other player is read here), or, without them, ROLE_RATE alone. The board lists, and places, only
+ * the members it shows (`visible`).
  */
 export function buildMultikillBoard(input: {
   games: readonly LeaderboardGame[];
@@ -248,6 +250,8 @@ export function buildMultikillBoard(input: {
   visible?: readonly string[];
   season: number;
   counting?: CountingReading | null;
+  /** Each game's rate (the champion rates); ROLE_RATE when not given. */
+  rates?: GameRate | null;
   nameOf: (id: string) => string;
 }): MultikillBoard {
   const members = new Set(input.playerIds);
@@ -261,7 +265,7 @@ export function buildMultikillBoard(input: {
     else byPlayer.set(x.g.playerId, [x]);
   }
   const shown = input.visible ? new Set(input.visible) : null;
-  const scores = [...byPlayer].filter(([playerId]) => !shown || shown.has(playerId)).map(([playerId, list]) => scoreMember(playerId, list.map(({ g, counts }) => ({ role: g.role, counts })), reading.rule));
+  const scores = [...byPlayer].filter(([playerId]) => !shown || shown.has(playerId)).map(([playerId, list]) => scoreMember(playerId, list.map(({ g, counts }) => ({ role: g.role, championId: g.championId, counts })), reading.rule, input.rates ?? undefined));
   const most = Object.fromEntries(MULTIKILL_KEYS.map((k) => [k, mostOfKind(scores, k)])) as MultikillBoard["most"];
   return { rows: rankMultikillScores(scores, input.nameOf), most, reading };
 }

@@ -24,7 +24,7 @@ export const JOB_NAMES: Record<string, { name: string; summary: string }> = {
   "figures-backfill": { name: "Older games' extra figures", summary: "Fetches once more the older games stored before multikills were kept." },
   "rank-checks": { name: "Opponents' ranks", summary: "Checks the rank of the other players in the members' recent games." },
   "rank-watch": { name: "LP tracking", summary: "Reads the linked accounts' ranks, often for those playing ranked." },
-  integrity: { name: "Housekeeping", summary: "Closes job runs an interrupted process left open, deletes old run records, ended sessions and failed sign-ins, and re-applies erasures." },
+  integrity: { name: "Housekeeping", summary: "Closes job runs an interrupted process left open, deletes old run records, ended sessions and failed sign-ins, re-applies erasures, and works out the multikill score's champion averages again." },
   "version-check": { name: "New game version", summary: "Looks for a new game version and updates the champions when one appears." },
   "static-sync": { name: "Champion data", summary: "Reloads every champion's data from Riot." },
   "history-rescan": { name: "Rescan every match history", summary: "Marks every account's season of games to be read again from Riot by the next syncs." },

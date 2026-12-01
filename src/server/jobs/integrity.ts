@@ -10,6 +10,7 @@ import { foldMissingPresences } from "@/server/accounts/sync";
 import { invalidateProficiencyCache } from "@/server/proficiency/service";
 import { pruneGlobalBuilds } from "@/server/global-builds/store";
 import { pruneCronRunHistory } from "@/server/ops/cron-history";
+import { refreshMultikillRates } from "@/server/leaderboards/multikill-rates-store";
 
 /** Whether the daily housekeeping folds missing presences, or only counts them (see below). */
 export const FOLD_MISSING_PRESENCES = false;
@@ -17,7 +18,7 @@ export const FOLD_MISSING_PRESENCES = false;
 defineJob({
   key: "integrity",
   kind: "refresh",
-  description: "Housekeeping: unstick job states left running by an interrupted process (each counts as a failed run) and close the runs left open; delete run records older than 60 days, sign-in sessions that ended over a week ago, failed sign-ins past the throttling window and Champions' global build counts of patches older than the two before the current one (whether or not that collection runs) and pg_cron's own run log of runs that ended over a week ago (skipped where there is no pg_cron); fold into each account's history the stored records that name it but that its own collection never stored (no Riot request); keep personal-data erasures in force on what was stored lately.",
+  description: "Housekeeping: unstick job states left running by an interrupted process (each counts as a failed run) and close the runs left open; delete run records older than 60 days, sign-in sessions that ended over a week ago, failed sign-ins past the throttling window and Champions' global build counts of patches older than the two before the current one (whether or not that collection runs) and pg_cron's own run log of runs that ended over a week ago (skipped where there is no pg_cron); fold into each account's history the stored records that name it but that its own collection never stored (no Riot request); keep personal-data erasures in force on what was stored lately; work out the multikill score's champion rates again for the current season (anonymous counts of the other players in the members' games).",
   defaultIntervalMinutes: 24 * 60,
   run: async (ctx) => {
     // A job still "running" after half an hour died with its process. It counts as one more
@@ -69,12 +70,21 @@ defineJob({
       ctx.log(`pg_cron's old run log not deleted: ${(err as Error)?.name ?? "error"}`);
       return null;
     });
+    // The multikill score's champion rates (docs/TEAM_LEADERBOARDS.md, "The multikill score"): the
+    // current season's worked out again from the stored games, once a day here rather than on a
+    // page load (one SUM and COUNT over the players' counters; a past season one last time once it
+    // has ended). After the erasures above, so it never stores what they removed. Its failure never
+    // fails the job: the pages keep the rates stored before, or work them out once themselves.
+    const multikillRates = await refreshMultikillRates(ctx.db).catch((err: unknown) => {
+      ctx.log(`Multikill champion rates not refreshed: ${(err as Error)?.name ?? "error"}`);
+      return null;
+    });
     const unusable = erasures.unusable ? `${erasures.unusable} erasure record(s) were made under another UNIIVERSE_AUTH_SECRET and cannot be applied (docs/BACKUPS.md).` : undefined;
     return {
       ok: true,
       degraded: !!unusable,
       error: unusable,
-      summary: { unstuck: unstuck.map((u) => u.key), interruptedRunsClosed, endedSessionsDeleted, oldFailedSignInsDeleted, oldJobRunsDeleted, oldGlobalBuildRowsDeleted, cronRunLogs, missingPresences, erasures: { records: erasures.records, unusable: erasures.unusable, people: erasures.people, traces: erasures.traces } },
+      summary: { unstuck: unstuck.map((u) => u.key), interruptedRunsClosed, endedSessionsDeleted, oldFailedSignInsDeleted, oldJobRunsDeleted, oldGlobalBuildRowsDeleted, cronRunLogs, multikillRates, missingPresences, erasures: { records: erasures.records, unusable: erasures.unusable, people: erasures.people, traces: erasures.traces } },
     };
   },
 });

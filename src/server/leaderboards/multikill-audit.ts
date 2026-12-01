@@ -3,19 +3,23 @@ import type { Db } from "@/server/db/types";
 import { getOrCreateTeam } from "@/server/repositories/team";
 import { loadCountingReading } from "@/server/accounts/multikill-counting";
 import { buildMultikillBoard, multikillCountsOf, seasonGames, type MultikillBoard } from "@/domain/leaderboard-records";
-import { shownScore } from "@/domain/multikill-score";
+import { shownScore, roleRates } from "@/domain/multikill-score";
+import { championRateTable } from "@/domain/multikill-champion-rates";
+import { loadMultikillRates } from "./multikill-rates-store";
 import { measureRoleRates, rateAuditSummary, type AuditMember, type MeasuredRates, type MultikillAuditSummary, type PositionTotals } from "@/domain/multikill-rates";
 import { activePlayerIds, recordsSeason } from "./recent-view";
 import { readLeaderboardSnapshot } from "./service";
 
 /*
   The role averages' check on the stored games (domain/multikill-rates; Data jobs `multikill-audit`,
-  read only, by hand): the board exactly as the page builds it (the same members, games and counting
-  rule), and one statement over the players' multikill counters (match_multikills, migration 0070): a
+  by hand): the board exactly as the page builds it (the same members, games, counting rule and stored
+  champion rates: worked out here without storing them when none are stored, as a page would score),
+  and one statement over the players' multikill counters (match_multikills, migration 0070): a
   SUM and a COUNT per position over the comparison players, the other players in the members' stored
   games of the season, allies and opponents, never a member, never a removed player. Nothing is
   written; no PUUID, name or match id leaves the statement (it answers one row per position); the
-  printed summary holds rates, counts and labels only.
+  printed summary holds rates, counts and labels only (the champion rates' pool size, cells, K and
+  age, never a champion's own figures).
 */
 
 /** postgres-js returns the rows; PGlite wraps them in { rows }. */
@@ -74,24 +78,37 @@ export async function runMultikillAudit(db: Db, options: { now?: Date } = {}): P
   const matchIds = [...new Set(games.map((g) => g.matchId))].sort();
   const reading = await loadCountingReading(db);
   const names = new Map(snap.players.map((p) => [p.id, p.name]));
-  // The board exactly as the page builds it (its active players, the shared counting rule).
-  const board = buildMultikillBoard({ games: snap.games, playerIds: snap.players.map((p) => p.id), visible: activePlayerIds(snap, now), season, counting: reading, nameOf: (id) => names.get(id) ?? "" });
+  // The board exactly as the page builds it (its active players, the shared counting rule, the stored champion rates).
+  const rates = await loadMultikillRates(db, season, reading.rule, { store: false });
+  const board = buildMultikillBoard({ games: snap.games, playerIds: snap.players.map((p) => p.id), visible: activePlayerIds(snap, now), season, counting: reading, rates: rates.table?.rate ?? null, nameOf: (id) => names.get(id) ?? "" });
   const ranked = board.rows.filter((r) => r.status === "ranked" && r.score !== null);
   const dbStart = performance.now();
   const totals = await readRoleTotals(db, matchIds, snap.memberPuuids, reading.rule === "nested");
   const databaseMs = performance.now() - dbStart;
   const members: AuditMember[] = ranked.map((r) => ({
     id: r.playerId,
-    games: games.flatMap((g) => (g.playerId === r.playerId ? [{ role: g.role, counts: multikillCountsOf(g) }] : [])),
+    games: games.flatMap((g) => (g.playerId === r.playerId ? [{ role: g.role, championId: g.championId, counts: multikillCountsOf(g) }] : [])),
     shown: shownScore(r.score!),
   }));
   const measured = measureRoleRates(totals);
+  const table = rates.table;
   const summary = rateAuditSummary({
     season,
     counting: reading.shown ? reading.rule : "assumed nested",
     measured,
     members,
     rule: reading.rule,
+    // The guard works each score out with what the board held its games to; the new order with the same champions pulled towards the measured role rates.
+    boardRates: table?.rate ?? roleRates(),
+    measuredRates: rates.stored ? championRateTable(rates.stored, measured.rates).rate : roleRates(measured.rates),
+    champion: {
+      basis: table ? "champion" : "role",
+      poolGames: table?.poolGames ?? null,
+      cells: table?.cells ?? null,
+      pull: table?.pull ?? null,
+      computedAt: table?.computedAt ?? null,
+      ageHours: table ? Math.round(((now.getTime() - new Date(table.computedAt).getTime()) / 3_600_000) * 10) / 10 : null,
+    },
     cost: { totalMs: Math.round(performance.now() - started), databaseMs: Math.round(databaseMs), positions: totals.length },
   });
   return { summary, measured, rankedIds: ranked.map((r) => r.playerId), board };

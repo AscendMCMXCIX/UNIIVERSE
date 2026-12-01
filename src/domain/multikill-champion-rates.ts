@@ -1,0 +1,164 @@
+import { RATE_ROLES, ROLE_RATE, roleOfPosition, type CountingRule, type GameRate, type RateKey } from "./multikill-score";
+import type { GameRole } from "./season-stats";
+
+/*
+  The multikill score's averages by champion and role (the owner's decision of 1 Dec 2026: "ensure
+  the ranking methodology remains fair across champions and roles, rather than simply rewarding total
+  multikills"; docs/TEAM_LEADERBOARDS.md, "The multikill score"). Pure functions over the comparison
+  pool's counts; nothing here reads anything.
+
+    the pool        the other players in the members' stored games of the season, allies and
+                    opponents, never a member and never a removed or erased player (the players'
+                    counters, match_multikills): per champion and stored position, the games and the
+                    multikills, each once at its largest under the board's counting rule;
+    rate(c, r)      (M_cr + K × ROLE_RATE[r]) ÷ (G_cr + K), to three decimals: champion c's multikills
+                    per game in position r over the pool, pulled towards its role's rate by K pool
+                    games (CHAMPION_RATE_PULL), so a champion seen in a few pool games counts close to
+                    its role, and one seen in hundreds close to its own;
+    no position     a game with no position is held to its champion's rate over every position
+                    (key ALL), pulled towards every position's rate (ROLE_RATE.ALL);
+    no pool games   a champion-position the pool has not seen is held to its role's rate: exactly
+                    ROLE_RATE, the score before champions were adjusted for.
+
+  Stored once a day, never read from the players' counters on a page load (StoredChampionRates, in
+  app_settings: server/leaderboards/multikill-rates-store.ts). What is stored holds anonymous counts
+  per champion and position only: no player, match or account id.
+
+  Worked example (CHAMPION_RATE_PULL 25): Katarina in Mid, 75 pool games with 66 multikills →
+  (66 + 25 × 0.646) ÷ (75 + 25) = 82.15 ÷ 100 = 0.8215 → 0.822 a game; Lulu in Support, 5 games with
+  none → (0 + 25 × 0.145) ÷ 30 = 0.121; Ahri in Top, no pool game → Top's 0.448.
+*/
+
+/**
+ * K, in pool games: how strongly a champion's rate in a position is pulled towards its role's rate.
+ * Chosen with the seeded simulation (scripts/research/multikill-sim, 1 Dec 2026; docs/TEAM_LEADERBOARDS.md
+ * "Choosing K"): K 25 found the truly best member first and correlated with the truth as well as the
+ * best K tried, against role only.
+ */
+export const CHAMPION_RATE_PULL = 25;
+/** The stored rates' shape; a stored row of another format (or another K) is computed again. */
+export const CHAMPION_RATES_FORMAT = 1;
+
+/** One stored rate: [role or ALL, champion id, pool games, pool multikills (each once at its largest), rate in thousandths]. */
+export type StoredRateRow = [RateKey, string, number, number, number];
+
+/**
+ * A season's rates as stored (app_settings, key MULTIKILL_RATES_KEY in the store): anonymous counts
+ * per champion and position only.
+ */
+export interface StoredChampionRates {
+  format: typeof CHAMPION_RATES_FORMAT;
+  season: number;
+  /** K when they were worked out. */
+  pull: number;
+  /** The counting rule the multikills were counted under (the shared reading at the time). */
+  rule: CountingRule;
+  /** ISO time they were worked out. */
+  computedAt: string;
+  /** Worked out while the season was the current one: the daily refresh works them out again (once past, one last time). */
+  current: boolean;
+  /** Pool player-games read: every stored row's games over the positions (each player-game once). */
+  poolGames: number;
+  /** Every champion-position (and champion over every position, ALL) the pool has games for. */
+  rows: StoredRateRow[];
+}
+
+/** One group of the pool, as the store's statement answers it: a stored position and champion, their games and multikills under each reading. */
+export interface PoolTotals {
+  /** Riot's position as stored ("MIDDLE", "UTILITY", the demo's "MID"); null or "" when none. */
+  position: string | null;
+  championId: string | null;
+  games: number;
+  /** Multikills, each once at its largest, read as nested counters (doubles − triples …). */
+  nested: number;
+  /** The same counters read as separate (each counter already one each). */
+  separate: number;
+}
+
+const round = (x: number) => Math.round(x);
+
+/** A champion's rate in a position, in thousandths: (multikills + K × the role's rate) ÷ (games + K). */
+export function pulledRate(games: number, made: number, role: RateKey, pull = CHAMPION_RATE_PULL, targets: Readonly<Record<RateKey, number>> = ROLE_RATE): number {
+  return round((1000 * (made + pull * targets[role])) / (games + pull));
+}
+
+/**
+ * The season's rates from the pool's groups, under the counting rule the board reads. A group with
+ * no champion is left out (no rate could be its own); a group with no position counts only towards
+ * its champion's rate over every position (ALL).
+ */
+export function buildChampionRates(totals: readonly PoolTotals[], options: { season: number; rule: CountingRule; now: Date; current: boolean; pull?: number }): StoredChampionRates {
+  const pull = options.pull ?? CHAMPION_RATE_PULL;
+  const groups = new Map<string, { role: RateKey; championId: string; games: number; made: number }>();
+  let poolGames = 0;
+  const addTo = (role: RateKey, championId: string, games: number, made: number) => {
+    const key = `${role}|${championId}`;
+    const g = groups.get(key) ?? { role, championId, games: 0, made: 0 };
+    g.games += games;
+    g.made += made;
+    groups.set(key, g);
+  };
+  for (const t of totals) {
+    if (!t.championId || t.games <= 0) continue;
+    const made = options.rule === "nested" ? t.nested : t.separate;
+    poolGames += t.games;
+    const role = roleOfPosition(t.position);
+    if (role) addTo(role, t.championId, t.games, made);
+    addTo("ALL", t.championId, t.games, made);
+  }
+  const order: RateKey[] = [...RATE_ROLES, "ALL"];
+  const rows: StoredRateRow[] = [...groups.values()]
+    .sort((a, b) => order.indexOf(a.role) - order.indexOf(b.role) || a.championId.localeCompare(b.championId))
+    .map((g) => [g.role, g.championId, g.games, g.made, pulledRate(g.games, g.made, g.role, pull)]);
+  return { format: CHAMPION_RATES_FORMAT, season: options.season, pull, rule: options.rule, computedAt: options.now.toISOString(), current: options.current, poolGames, rows };
+}
+
+/** True when a stored season's rates can be used as they are: this format and K, and counted under the rule the board now reads. */
+export function storedRatesUsable(stored: StoredChampionRates | null | undefined, season: number, rule: CountingRule): stored is StoredChampionRates {
+  return !!stored && stored.format === CHAMPION_RATES_FORMAT && stored.season === season && stored.pull === CHAMPION_RATE_PULL && stored.rule === rule && Array.isArray(stored.rows);
+}
+
+/** The rates the board scores with: each game's champion in its position, in thousandths, and what they rest on. */
+export interface ChampionRateTable {
+  season: number;
+  pull: number;
+  rule: CountingRule;
+  computedAt: string;
+  poolGames: number;
+  /** Champion-positions with pool games (ALL rows not counted). */
+  cells: number;
+  /** A game's rate in thousandths: its champion in its position (every position for a game with none), its role's when the pool has none. */
+  rate: GameRate;
+  /** The pool behind a champion in a position (none: zero games). */
+  poolOf(championId: string | null | undefined, role: GameRole | null): { games: number; made: number };
+}
+
+/**
+ * The table a stored season gives. `targets` are the role rates the champions are pulled towards and
+ * fall back to (ROLE_RATE; the audit asks what the order would be with measured ones, so it works
+ * each rate out again from the stored counts).
+ */
+export function championRateTable(stored: StoredChampionRates, targets?: Readonly<Record<RateKey, number>>): ChampionRateTable {
+  const byKey = new Map<string, StoredRateRow>();
+  for (const row of stored.rows) byKey.set(`${row[0]}|${row[1]}`, row);
+  const fallback = targets ?? ROLE_RATE;
+  const rate: GameRate = ({ role, championId }) => {
+    const key: RateKey = role ?? "ALL";
+    const row = championId ? byKey.get(`${key}|${championId}`) : undefined;
+    if (!row) return Math.round(fallback[key] * 1000);
+    return targets ? pulledRate(row[2], row[3], key, stored.pull, targets) : row[4];
+  };
+  return {
+    season: stored.season,
+    pull: stored.pull,
+    rule: stored.rule,
+    computedAt: stored.computedAt,
+    poolGames: stored.poolGames,
+    cells: stored.rows.filter((r) => r[0] !== "ALL").length,
+    rate,
+    poolOf: (championId, role) => {
+      const row = championId ? byKey.get(`${role ?? "ALL"}|${championId}`) : undefined;
+      return row ? { games: row[2], made: row[3] } : { games: 0, made: 0 };
+    },
+  };
+}
