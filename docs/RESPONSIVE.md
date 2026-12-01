@@ -2010,8 +2010,10 @@ workspace every row is one line, its text sizes unchanged (no size outside the t
 - **The short form** (under 46rem, 48 in a narrow section): rows of 1.5rem and the divider (25px): a
   1.25rem portrait, 0.125rem above and below. Ten fit the gate's least window, 41rem, with 38px or
   more, and with a two-season header too.
-- **What a row shows on its line:** the rank (not beside the pane, where the narrow list needs its
-  width), the portrait, the name, its positions (the mouse's 24px buttons) and In pool; the wide table's
+- **What a row shows on its line:** the portrait, the name, its positions (the mouse's 24px buttons) and
+  In pool (no rank in the workspace: the footer's range gives the page's place, and the narrow list
+  beside the pane needs the width for five positions and In pool on the name's line, while no name may
+  move as the pane opens, so the wide table drops it too); the wide table's
   games with their quiet bar before the count (the count keeps 3ch, so every bar has one scale) and the
   win rate with its record after it on its baseline ("58% 57W 41L"); beside the pane the games count
   alone under the heading row's "Games" (its word read out, `sr-only`) and the win rate. The phone's

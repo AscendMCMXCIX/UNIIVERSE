@@ -455,12 +455,15 @@ test("choosing a champion never changes the page's height or moves a row: by cli
     await open(page, top, size, side);
     const height = await pageHeight(page);
     const tops = await rowsOnPage(page).evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().top)));
+    const card = (await listCard(page).boundingBox())!.height;
     const same = async (step: string) => {
       await settled(page);
       expect(await pageHeight(page), `${at} ${step}: the page's height`).toBe(height);
       expect(await rowsOnPage(page).evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().top))), `${at} ${step}: no row moves`).toEqual(tops);
       await fits(page, `${at} ${step}`);
-      if (await pane(page).count()) expect(Math.abs((await pane(page).boundingBox())!.height - (await listCard(page).boundingBox())!.height), `${at} ${step}: the pane as tall as the list's card`).toBeLessThanOrEqual(1);
+      // The list's card is as tall as its ten rows, beside the pane as without it (since 1 Dec 2026; until then both cards reached
+      // the frame's foot, the pane as tall as the list's card).
+      expect(Math.abs((await listCard(page).boundingBox())!.height - card), `${at} ${step}: the list's card keeps its height`).toBeLessThanOrEqual(1);
     };
     // Click.
     await rowsOnPage(page).first().getByTestId("open-champion").click();
