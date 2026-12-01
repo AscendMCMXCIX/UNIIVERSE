@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { LOOKUP_PATH, hasteFromAddress, intelHref, laneFromAddress, legacyMatchupRedirect, lookupHref, paramOf, buildFromAddress, queueFromAddress, roleFromAddress, swappedHref, withoutHref } from "./address";
+import * as address from "./address";
+import { LOOKUP_PATH, hasteFromAddress, intelHref, legacyMatchupRedirect, lookupHref, paramOf, buildFromAddress, roleFromAddress, swappedHref, withoutHref } from "./address";
 import { parseRecent, withRecent, RECENT_MAX } from "./recent";
 
 /* Champion Intel's address and Matchup Intel's old links (docs/CHAMPION_INTEL.md, "Address"), and the device's Recent list. */
@@ -62,35 +63,25 @@ describe("the address", () => {
     expect(lookupHref("Ahri")).toBe("/lookup?champion=Ahri");
   });
 
-  it("carries Matchup Intel's queue (Ranked Solo/Duo left out), after both champions, kept by Swap and ✕", () => {
-    expect(intelHref({ id: "Thresh", haste: 0, role: "SUPPORT" }, null, { queue: "flex" })).toBe("/lookup?champion=Thresh&role=SUPPORT&queue=flex");
-    expect(intelHref({ id: "Thresh", haste: 0 }, null, { queue: "solo" })).toBe("/lookup?champion=Thresh");
-    expect(intelHref({ id: "Thresh", haste: 10 }, { id: "Leona", haste: 0, role: "ADC" }, { queue: "clash" })).toBe("/lookup?champion=Thresh&haste=10&champion2=Leona&role2=ADC&queue=clash");
-    expect(swappedHref({ id: "Thresh", haste: 0 }, { id: "Leona", haste: 0 }, { queue: "draft" })).toBe("/lookup?champion=Leona&champion2=Thresh&queue=draft");
-    expect(withoutHref({ id: "Thresh", haste: 0 }, { id: "Leona", haste: 0 }, 0, { queue: "flex" })).toBe("/lookup?champion=Leona&queue=flex");
-    // No champion, no page parts.
-    expect(intelHref(null, null, { queue: "flex" })).toBe("/lookup");
-    expect(queueFromAddress("flex")).toBe("flex");
-    expect(queueFromAddress("FLEX")).toBe("flex");
-    expect(queueFromAddress(["clash", "flex"])).toBe("clash");
-    for (const v of [undefined, "", "420", "aram", "solo duo", "arena", "x".repeat(80)]) expect(queueFromAddress(v), String(v)).toBe("solo");
-  });
-
-  it("carries the builds' category apart from the queue (Summoner's Rift left out), kept by Swap and ✕; the retired source is ignored", () => {
+  it("carries the builds' category (Summoner's Rift left out), kept by Swap and ✕; the retired source is ignored", () => {
     expect(intelHref({ id: "Thresh", haste: 0, role: "SUPPORT" }, null, { build: "arena" })).toBe("/lookup?champion=Thresh&role=SUPPORT&build=arena");
     expect(intelHref({ id: "Thresh", haste: 0 }, null, { build: "rift" })).toBe("/lookup?champion=Thresh");
     expect(intelHref({ id: "Thresh", haste: 0 }, null, { build: "mayhem" })).toBe("/lookup?champion=Thresh&build=mayhem");
-    // Both parameters, each its own: the band's queue and the builds' category.
-    expect(intelHref({ id: "Ahri", haste: 0 }, { id: "Zed", haste: 0 }, { lane: "MID", queue: "flex", build: "arena" })).toBe("/lookup?champion=Ahri&champion2=Zed&lane=MID&queue=flex&build=arena");
-    expect(swappedHref({ id: "Ahri", haste: 20 }, { id: "Zed", haste: 0 }, { lane: "MID", queue: "flex", build: "arena" })).toBe("/lookup?champion=Zed&champion2=Ahri&haste2=20&lane=MID&queue=flex&build=arena");
-    expect(withoutHref({ id: "Ahri", haste: 0 }, { id: "Zed", haste: 0 }, 1, { lane: "MID", queue: "draft", build: "mayhem" })).toBe("/lookup?champion=Ahri&queue=draft&build=mayhem");
+    expect(intelHref({ id: "Ahri", haste: 0 }, { id: "Zed", haste: 0 }, { build: "arena" })).toBe("/lookup?champion=Ahri&champion2=Zed&build=arena");
+    expect(swappedHref({ id: "Ahri", haste: 20 }, { id: "Zed", haste: 0 }, { build: "arena" })).toBe("/lookup?champion=Zed&champion2=Ahri&haste2=20&build=arena");
+    expect(withoutHref({ id: "Ahri", haste: 0 }, { id: "Zed", haste: 0 }, 1, { build: "mayhem" })).toBe("/lookup?champion=Ahri&build=mayhem");
     expect(intelHref(null, null, { build: "arena" })).toBe("/lookup");
-    // Read back: each from its own parameter; build= never moves the band's queue, queue= never the builds' category.
+    // Read back from its own parameter (an old link's queue= never moves it).
     const back = new URL("https://x.invalid/lookup?champion=Zed&champion2=Ahri&lane=MID&queue=flex&build=arena&source=master").searchParams;
-    expect([queueFromAddress(back.get("queue") ?? undefined), buildFromAddress(back.get("build") ?? undefined)]).toEqual(["flex", "arena"]);
+    expect(buildFromAddress(back.get("build") ?? undefined)).toBe("arena");
     expect(buildFromAddress("ARENA")).toBe("arena");
     expect(buildFromAddress(["mayhem", "arena"])).toBe("mayhem");
     for (const v of [undefined, "", "rift", "flex", "solo", "aram", "master", "x".repeat(80)]) expect(buildFromAddress(v), String(v)).toBe("rift");
+  });
+
+  it("keeps the section on Swap and ✕, any section (an old section=matchup reads as the first on the page: intel-sections)", () => {
+    expect(swappedHref({ id: "Ahri", haste: 0 }, { id: "Zed", haste: 0 }, { section: "builds" })).toBe("/lookup?champion=Zed&champion2=Ahri&section=builds");
+    expect(withoutHref({ id: "Ahri", haste: 0 }, { id: "Zed", haste: 0 }, 1, { section: "builds" })).toBe("/lookup?champion=Ahri&section=builds");
   });
 
   it("hands the server a parameter's first value, trimmed, or nothing", () => {
@@ -110,51 +101,30 @@ describe("the address", () => {
   });
 });
 
-describe("Matchup Intel's lane and the page's queue", () => {
-  it("write the lane only with two champions, after both, and the queue only when it is not Ranked Solo/Duo", () => {
-    expect(intelHref({ id: "Riven", haste: 0 }, { id: "Darius", haste: 0 }, { lane: "TOP" })).toBe("/lookup?champion=Riven&champion2=Darius&lane=TOP");
-    expect(intelHref({ id: "Jinx", haste: 0, role: "ADC" }, { id: "Caitlyn", haste: 10 }, { lane: "ADC", queue: "flex" })).toBe("/lookup?champion=Jinx&role=ADC&champion2=Caitlyn&haste2=10&lane=BOTTOM&queue=flex");
-    expect(intelHref({ id: "Riven", haste: 0 }, null, { lane: "TOP" })).toBe("/lookup?champion=Riven");
-    expect(intelHref({ id: "Riven", haste: 0 }, null, { queue: "clash" })).toBe("/lookup?champion=Riven&queue=clash");
-    expect(intelHref({ id: "Riven", haste: 0 }, { id: "Darius", haste: 0 }, { lane: null, queue: "solo" })).toBe("/lookup?champion=Riven&champion2=Darius");
-  });
-
-  it("keep the lane and the queue on Swap (the other side of the same lane); drop the lane, never the queue, on ✕", () => {
-    const a = { id: "Riven", haste: 0 };
-    const b = { id: "Darius", haste: 20 };
-    expect(swappedHref(a, b, { lane: "TOP", queue: "draft" })).toBe("/lookup?champion=Darius&haste=20&champion2=Riven&lane=TOP&queue=draft");
-    expect(withoutHref(a, b, 1, { lane: "TOP", queue: "draft" })).toBe("/lookup?champion=Riven&queue=draft");
-    expect(withoutHref(a, b, 0, { lane: "TOP" })).toBe("/lookup?champion=Darius&haste=20");
-  });
-
-  it("read a lane in any spelling of a position, and a queue key in any case, Ranked Solo/Duo for anything else", () => {
-    expect(laneFromAddress("MID")).toBe("MID");
-    expect(laneFromAddress("BOTTOM")).toBe("ADC");
-    expect(laneFromAddress(["bot", "top"])).toBe("ADC");
-    expect(laneFromAddress("support")).toBe("SUPPORT");
-    expect(laneFromAddress("middle")).toBe("MID");
-    expect(laneFromAddress("nowhere")).toBeNull();
-    expect(laneFromAddress("x".repeat(40))).toBeNull();
-    expect(laneFromAddress(undefined)).toBeNull();
-    expect(queueFromAddress("FLEX")).toBe("flex");
-    expect(queueFromAddress(["clash", "draft"])).toBe("clash");
-    expect(queueFromAddress("aram")).toBe("solo");
-    expect(queueFromAddress(undefined)).toBe("solo");
+describe("Matchup Intel's lane and queue (removed 1 Dec 2026)", () => {
+  it("are neither read nor written: the module has no lane or queue reader, and the page's parts never write them", () => {
+    expect(Object.keys(address)).not.toContain("laneFromAddress");
+    expect(Object.keys(address)).not.toContain("queueFromAddress");
+    // Whatever an old caller hands in, the address carries only the champions, the builds' category and the section.
+    const old = { lane: "MID", queue: "flex", build: "arena" } as unknown as address.AddressPage;
+    expect(intelHref({ id: "Ahri", haste: 0 }, { id: "Zed", haste: 0 }, old)).toBe("/lookup?champion=Ahri&champion2=Zed&build=arena");
   });
 });
 
 describe("Matchup Intel's old links", () => {
-  // Changed on 27 Nov 2026 (the owner's request to bring Matchup Intel back inside Champion Intel's
-  // Compare): both champions and the lane are carried, where until then only one champion was.
-  it("carry both champions and the lane: your champion first, the enemy second", () => {
+  // Changed on 1 Dec 2026 (Champion Intel holds abilities and builds only, the owner's request): both
+  // champions are carried as Compare and the old lane (`role`) is ignored; from 27 Nov 2026 the lane
+  // was carried too, and before that only one champion.
+  it("carry both champions as Compare, your champion first, the enemy second, and ignore the old lane", () => {
     expect(legacyMatchupRedirect({})).toBe("/lookup");
-    expect(legacyMatchupRedirect({ role: "top", champion: "Riven", vs: "Mordekaiser" })).toBe("/lookup?champion=Riven&champion2=Mordekaiser&lane=TOP");
+    expect(legacyMatchupRedirect({ role: "top", champion: "Riven", vs: "Mordekaiser" })).toBe("/lookup?champion=Riven&champion2=Mordekaiser");
     expect(legacyMatchupRedirect({ champion: "Riven", vs: "Mordekaiser" })).toBe("/lookup?champion=Riven&champion2=Mordekaiser");
-    expect(legacyMatchupRedirect({ role: "adc", champion: "Jinx", ally: "Lulu", vs: "Caitlyn", vs2: "Lux" })).toBe("/lookup?champion=Jinx&champion2=Caitlyn&lane=BOTTOM");
+    expect(legacyMatchupRedirect({ role: "adc", champion: "Jinx", ally: "Lulu", vs: "Caitlyn", vs2: "Lux" })).toBe("/lookup?champion=Jinx&champion2=Caitlyn");
     expect(legacyMatchupRedirect({ role: "nowhere", champion: "Ahri", vs: "Zed" })).toBe("/lookup?champion=Ahri&champion2=Zed");
+    for (const role of ["top", "jungle", "mid", "adc", "bot", "support", "MID"]) expect(legacyMatchupRedirect({ role, champion: "Ahri", vs: "Zed" }), role).not.toMatch(/lane=|role=/);
   });
 
-  it("carry one champion alone, with no lane: the enemy or yours, else the other enemy, else the duo partner", () => {
+  it("carry one champion alone: the enemy or yours, else the other enemy, else the duo partner", () => {
     expect(legacyMatchupRedirect({ vs: "Mordekaiser", role: "top" })).toBe("/lookup?champion=Mordekaiser");
     expect(legacyMatchupRedirect({ champion: "Riven", role: "top" })).toBe("/lookup?champion=Riven");
     expect(legacyMatchupRedirect({ role: "adc", ally: "Lulu", vs2: "Lux" })).toBe("/lookup?champion=Lux");
