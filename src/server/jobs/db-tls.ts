@@ -3,12 +3,13 @@ import { sslOption } from "@/server/db/create";
 import { probeTls, targetOf } from "@/server/db/tls-probe";
 
 /**
- * Database TLS check (docs/OWNER_ACTIONS.md item 21, stage 1): what the production database's
- * certificate would pass if the connection verified it. It reads only DATABASE_URL's host and
- * port, opens three TLS handshakes there (no sign-in, no query: the SSLRequest, then TLS, then it
- * closes), and reports labels and counts only: whether stage 2's verification would accept the
- * connection and Node's code when not, which trust the chain passes (Supabase's CA, Node's roots or
- * both), the chain's CA names and the certificate's expiry. Never the host, a credential or an
+ * Database TLS check (docs/OWNER_ACTIONS.md item 21; added in stage 1, kept since stage 2 switched
+ * verification on): whether the database's certificate passes the verification the connection uses.
+ * It reads only DATABASE_URL's host and port, opens three TLS handshakes there (no sign-in, no
+ * query: the SSLRequest, then TLS, then it closes), and reports labels and counts only: whether the
+ * connection's verification accepts the certificate and Node's code when not, which trust the
+ * chain passes (Supabase's CA, Node's roots or both), the chain's CA names and the certificate's
+ * expiry, and how the connection is set up (`currentMode`). Never the host, a credential or an
  * error's message: the answer is printed in Data jobs' public log. Changes nothing.
  */
 defineJob({
@@ -24,8 +25,9 @@ defineJob({
     const target = targetOf(url);
     if (!target) return { ok: false, error: "DATABASE_URL is not a postgres:// address.", summary: { state: "unreadable-url" } };
     const mode = sslOption(url);
-    // How the connection is set up now: "require" (encrypted, unverified), "verified" (stage 2's
-    // trust), false, or "from-url-or-none" when the URL's own sslmode decides (or a local host).
+    // How the connection is set up now: "verified" (stage 2's trust, the default for a hosted host),
+    // "require" or "prefer" (encrypted, unverified: DATABASE_SSL's escape hatch), "false", or
+    // "from-url-or-none" when the URL's own sslmode decides (or a local host).
     const current = mode === undefined ? "from-url-or-none" : typeof mode === "object" ? "verified" : String(mode);
     const result = await probeTls(target, { timeoutMs: Math.min(10_000, ctx.budgetMs) });
     if ("ok" in result) {

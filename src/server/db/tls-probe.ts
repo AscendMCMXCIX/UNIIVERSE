@@ -5,10 +5,10 @@ import { SUPABASE_ROOT_2021_CA, SUPABASE_ROOT_2025_CA } from "./supabase-ca";
 import { databaseTrust } from "./trust";
 
 /*
-  What the database's TLS certificate would pass if the connection verified it (docs/OWNER_ACTIONS.md
-  item 21, stage 1). Today the connection encrypts without verifying (`require`, server/db/create.ts);
-  the `db-tls` Data job opens one handshake per trust below and reports what each would accept, so
-  stage 2 can switch verification on knowing it passes.
+  What the database's TLS certificate passes (docs/OWNER_ACTIONS.md item 21). Since stage 2 the
+  connection verifies it with the combined trust below (server/db/create.ts, `verifying()`); the
+  `db-tls` Data job opens one handshake per trust and reports what each accepts, so a CA change shows
+  here before it refuses connections (stage 1 used it to switch verification on knowing it passed).
 
   Everything this returns is a label or a count: the CAs' names, the leaf certificate's expiry,
   Node's error codes. Never the host (the leaf's own name is the project's address, so it is left
