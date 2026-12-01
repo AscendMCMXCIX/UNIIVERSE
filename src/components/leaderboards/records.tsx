@@ -378,7 +378,7 @@ const mkHeads = (averageTip: string) => (
 export function Multikills({ records, player, className, cap }: { records: RecordsView; player: (id: string) => BoardPlayer; className?: string; /** A browser test's cap on the workspace's rows a page (rowsPerPageCap). */ cap?: number | null }) {
   const board = records.multikills;
   const ties = tieRuns(board.rows.map((r) => r.place));
-  // How to read a score, always in view, right under the table: "100 = average for these champions and roles · Scores within about 10 can swap on luck", each
+  // How to read a score, always in view, right under the table: "100 = the average · Scores within about 10 can swap on luck", each
   // part whole where it fits and wrapping as a whole, its "·" ending the line of the part before it (never starting a line). The games
   // counted take the line's end from 35rem, or their own line on a phone's board.
   const legend = (

@@ -70,14 +70,14 @@ const MULTIKILLS: MultikillsView = {
     rowOf({ playerId: "cy", place: 2, tied: true, score: "97", counts: { double: 4, triple: 0, quadra: 0, penta: 0 }, riot: { double: 4, triple: 0, quadra: 0, penta: 0 }, made: 4, madeText: "4", average: "4.9", averageParts: "ALL:21:12054", words: ["21 games", "4 multikills", "avg 4.9"], gamesText: "21", gamesSpoken: "21 of 25 games with multikill counts", counted: 21, games: 25, role: roleOf({ kind: "unknown", roles: [], label: "Role unknown: no position recorded in these games", rows: [{ role: null, label: "Unknown", share: "100%", games: "21 games", text: "Unknown — 100% (21 games)" }] }), breakdown: breakdownOf({ coverage: "4 of 25 season games have no multikill counts and are left out, never counted as zero." }) }),
     rowOf({ playerId: "bo", place: 2, tied: true, score: "97", counts: { double: 1, triple: 0, quadra: 0, penta: 0 }, riot: { double: 1, triple: 0, quadra: 0, penta: 0 }, role: roleOf({ kind: "split", roles: ["TOP", "MID"], label: "Split: Top and Mid, 45% each" }), you: true }),
   ],
-  basis: "Ranked by multikills against the average for the same champions and roles.",
+  basis: "Ranked against the average for the same champions and roles.",
   averageBasis: "champion",
   averageTip: "The average for the same champions and roles, over as many games",
   explain: [
     "Score = 100 × (multikills + 20) ÷ (average + 20), so 100 means as many multikills as an average player on the same champions and roles over as many games, and the +20 on both sides keeps a short lucky run from topping the board.",
     "Each multikill counts once, at its largest. Each game's average is its champion's multikills per game in that role among the other players in our games this season (21,799 games), pulled towards the role's average (Top 0.448, Jungle 0.673, Mid 0.646, Bottom 0.960, Support 0.145) by 25 games, so a champion seen in few games counts close to its role. Champions and roles are adjusted for; queues aren't.",
   ],
-  legend: ["100 = average for these champions and roles", "Scores within about 10 can swap on luck"],
+  legend: ["100 = the average", "Scores within about 10 can swap on luck"],
   cushion: 20,
   rule: "nested",
   ruleShown: true,
@@ -360,12 +360,12 @@ describe("multikills", () => {
     expect(html).toContain('<h2 id="multikills-title"');
     expect(decode(innerOf(html, "multikills-title" as string) ?? "")).not.toContain("Season");
     expect(html).toMatch(/<h2 id="multikills-title"[^>]*>[\s\S]*?<span class="min-w-0 self-baseline">Multikills<\/span><\/h2>/);
-    expect(shownOf(html, "multikill-basis")).toBe("Ranked by multikills against the average for the same champions and roles.");
+    expect(shownOf(html, "multikill-basis")).toBe("Ranked against the average for the same champions and roles.");
     expect(html).toContain('aria-label="How the multikill score works"');
     // Its two paragraphs: the formula in words, then what counts and the averages with their source.
     expect(decode(html)).toContain('<span class="block">Score = 100 × (multikills + 20) ÷ (average + 20), so 100 means as many multikills as an average player on the same champions and roles over as many games');
     expect(decode(html)).toContain("Champions and roles are adjusted for; queues aren't.</span>");
-    expect(shownOf(html, "multikill-score-legend")).toBe("100 = average for these champions and roles ·Scores within about 10 can swap on luckFrom 31 of 32 games");
+    expect(shownOf(html, "multikill-score-legend")).toBe("100 = the average ·Scores within about 10 can swap on luckFrom 31 of 32 games");
     // How many games the counts come from: in the legend's line from a 35rem board, on the title's row on a 26-35rem board (1366 and 1440:
     // beside the legend it took it a second line, Release 19), so the legend is one line there.
     expect(html).toMatch(/<div class="ml-auto min-w-0 max-sm:basis-full hidden @min-\[26rem\]\/list:@max-\[35rem\]\/list:flex"><span class="text-xs text-fg-muted" data-testid="multikill-short-title">From 31 of 32 games<\/span><\/div>/);

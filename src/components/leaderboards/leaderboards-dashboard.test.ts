@@ -53,11 +53,11 @@ function view(o: Partial<LeaderboardsView> = {}): LeaderboardsView {
       records: [{ id: "kills", label: "Most kills in a game", short: "Most kills", definition: "", qualifier: null, holder: { playerId: "ash", value: "18", unit: "kills", championId: "Zed", role: "MID", kda: "18/2/7", when: "2 Sep 2026", href: "/leaderboards?match=OC1_001", game: { matchId: "OC1_001", historyHref: "/players/ash/matches?match=OC1_001" } }, yours: null }],
       multikills: {
         rows: [{ playerId: "ash", place: 1, tied: false, status: "ranked", score: "70", counts: { double: 9, triple: 2, quadra: 1, penta: 0 }, riot: { double: 12, triple: 3, quadra: 1, penta: 0 }, gamesText: "41", gamesSpoken: "41 games with multikill counts", counted: 41, games: 41, made: 12, madeText: "12", average: "25.7", averageParts: "MID:37:23902,TOP:4:1792", averageSpoken: "for the same champions and roles", words: ["41 games", "12 multikills", "avg 25.7"], role, breakdown, you: false }],
-        basis: "Ranked by multikills against the average for the same champions and roles.",
+        basis: "Ranked against the average for the same champions and roles.",
         averageBasis: "champion",
         averageTip: "The average for the same champions and roles, over as many games",
         explain: ["Score = 100 × (multikills + 20) ÷ (average + 20).", "Each multikill counts once, at its largest."],
-        legend: ["100 = average for these champions and roles", "Scores within about 10 can swap on luck"],
+        legend: ["100 = the average", "Scores within about 10 can swap on luck"],
         cushion: 20,
         rule: "nested",
         ruleShown: true,

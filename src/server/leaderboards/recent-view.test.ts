@@ -249,7 +249,7 @@ describe("the multikill board on the fixed team", () => {
   it("without the champion rates, says so in plain words: ranked against the role averages, the formula and the role averages with their source, how to read it, and how Riot's counters are read", () => {
     const m = records(null).multikills;
     expect(m.averageBasis).toBe("role");
-    expect(m.basis).toBe("Ranked by multikills against the role averages: the champion averages couldn't be read just now.");
+    expect(m.basis).toBe("Ranked against the role averages: the champion averages couldn't be read just now.");
     expect(m.explain).toEqual([
       "Score = 100 × (multikills + 20) ÷ (average + 20), so 100 means as many multikills as an average player on the same roles over as many games, and the +20 on both sides keeps a short lucky run from topping the board.",
       "Each multikill counts once, at its largest. Average per game: Top 0.448, Jungle 0.673, Mid 0.646, Bottom 0.960, Support 0.145 (other players in our games, 21,799 games in all, 27 Nov 2026). The champion averages couldn't be read just now, so champions aren't adjusted for this time; queues aren't either.",
@@ -310,13 +310,13 @@ describe("the multikill board on the fixed team", () => {
 
   it("with the champion rates, says the average is for the same champions and roles, how it is made (the pool, the pull of K games), and that queues are not adjusted for", () => {
     const m = championRecords();
-    expect(m.basis).toBe("Ranked by multikills against the average for the same champions and roles.");
+    expect(m.basis).toBe("Ranked against the average for the same champions and roles.");
     expect(m.averageTip).toBe("The average for the same champions and roles, over as many games");
     expect(m.explain).toEqual([
       "Score = 100 × (multikills + 20) ÷ (average + 20), so 100 means as many multikills as an average player on the same champions and roles over as many games, and the +20 on both sides keeps a short lucky run from topping the board.",
       "Each multikill counts once, at its largest. Each game's average is its champion's multikills per game in that role among the other players in our games this season (120 games), pulled towards the role's average (Top 0.448, Jungle 0.673, Mid 0.646, Bottom 0.960, Support 0.145) by 25 games, so a champion seen in few games counts close to its role. Champions and roles are adjusted for; queues aren't.",
     ]);
-    expect(m.legend).toEqual(["100 = average for these champions and roles", "Scores within about 10 can swap on luck"]);
+    expect(m.legend).toEqual(["100 = the average", "Scores within about 10 can swap on luck"]);
     // Nothing of any other player but the pool's size reaches the page: no champion's own pool figures.
     expect(JSON.stringify(m)).not.toMatch(/Thresh|"66"|75 games/);
   });

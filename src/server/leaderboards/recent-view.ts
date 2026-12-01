@@ -141,7 +141,7 @@ export interface MilestonesView {
 /** The multikill board (domain/multikill-score): the score's ranking of the active players with 20 or more games with counts. */
 export interface MultikillsView {
   rows: MultikillRow[];
-  /** What the score is, under the heading: "Ranked by multikills against the average for the same champions and roles." */
+  /** What the score is, under the heading: "Ranked against the average for the same champions and roles." */
   basis: string;
   /**
    * What each game is held to: "champion" (the same champion in the same role, from the stored
@@ -562,14 +562,14 @@ const RATES_TEXT = RATE_ROLES.map((role) => `${ROLE_LABELS[role]} ${rateText(ROL
 /** The board's words for what each game is held to: the same champions in the same roles, or (champion rates unread) the roles alone. */
 const MULTIKILL_WORDS = {
   champion: {
-    basis: "Ranked by multikills against the average for the same champions and roles.",
-    legend: "100 = average for these champions and roles",
+    basis: "Ranked against the average for the same champions and roles.",
+    legend: "100 = the average",
     tip: "The average for the same champions and roles, over as many games",
     spoken: "for the same champions and roles",
     short: "avg",
   },
   role: {
-    basis: "Ranked by multikills against the role averages: the champion averages couldn't be read just now.",
+    basis: "Ranked against the role averages: the champion averages couldn't be read just now.",
     legend: "100 = role average",
     tip: "The average for the roles played, over as many games (the champion averages couldn't be read just now)",
     spoken: "for the roles played",
