@@ -319,10 +319,11 @@ test("All Champions on tablets and computers: a quiet bar with each champion's g
       expect(c.hidden, "the bar is the figure in words for screen readers, not a second reading").toBe("true");
       expect(c.inCell, "inside its column").toBe(true);
       if (workspace) {
-        // The workspace's one-line rows: the bar on the count's line, before it, and the row as tall as ten a page's (2rem and its divider).
+        // The workspace's one-line rows: the bar on the count's line, before it, and the row at most 3.5rem (ten a page sharing the
+        // room since the owner's report of 1 Dec 2026: docs/RESPONSIVE.md, "All Champions' workspace", the rows' height).
         expect(c.beside, "on the count's line, before the count").toBe(true);
         expect(c.width, "a bar, not a sliver").toBeGreaterThanOrEqual(8);
-        expect(c.height, "a one-line row (ten a page)").toBeLessThanOrEqual(2 * c.root + 1.5);
+        expect(c.height, "a one-line row (ten a page)").toBeLessThanOrEqual(3.5 * c.root + 0.5);
       } else {
         expect(c.under, "under the figure").toBe(true);
         expect(c.height, "the row keeps its height").toBeLessThanOrEqual(56);
