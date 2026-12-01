@@ -88,13 +88,19 @@ const FIRST = 20;
   CS/min, Kills), the four multikills, and Mastery. Inside a group the columns are 0.5rem apart and
   little wider than their heading and its sort arrow (Win rate 4.75rem, each kind 4rem); the first
   column of the next group is 2rem wider, so the space before a group's first heading and figure is
-  clearly larger than any space inside a group.
+  clearly larger than any space inside a group. In the workspace the win rate's column also holds the
+  record after it ("58% 57W 41L", ten a page): from 76rem it is 6–6.5rem (a long record clear of the
+  games' count), which puts Win rate's heading about 4rem from Games, and Double's and Mastery's columns
+  are 0.75rem wider than elsewhere (7.25 and 7.5rem), so the space before KDA, Double and Mastery stays
+  about 1rem larger than that (1 Dec 2026: a 7.5rem win-rate column left its heading about as far from
+  Games as KDA's from the record). The figure columns add up to what they did, so the champion keeps its room.
 */
 const GRID =
   "@min-[44rem]:grid-cols-[minmax(11.75rem,1fr)_minmax(3.25rem,4.5rem)_minmax(4.5rem,6rem)_minmax(3.25rem,4.25rem)_minmax(3.5rem,4.5rem)_minmax(3rem,4.25rem)_minmax(5.25rem,6.5rem)_minmax(4.375rem,5.25rem)] @min-[44rem]:gap-x-2 @min-[44rem]:px-3 @min-[76rem]:grid-cols-[minmax(14rem,1fr)_minmax(4rem,4.5rem)_minmax(4.75rem,5.25rem)_minmax(5.5rem,6.25rem)_minmax(4rem,4.5rem)_minmax(6rem,6.5rem)_repeat(3,minmax(4rem,4.5rem))_minmax(6.5rem,7.25rem)] @min-[76rem]:gap-x-2 @min-[76rem]:px-5" +
   // The workspace's one-line rows put the record after the win rate ("58% 57W 41L"): its column is wider there (a list of 62rem
-  // or more in the workspace, so the 44rem tier's least widths still fit), so a long record never runs into the games beside it.
-  " ws:@min-[44rem]:@max-[76rem]:grid-cols-[minmax(11.75rem,1fr)_minmax(3.25rem,4.5rem)_minmax(6rem,7.5rem)_minmax(3.25rem,4.25rem)_minmax(3.5rem,4.5rem)_minmax(3rem,4.25rem)_minmax(5.25rem,6.5rem)_minmax(4.375rem,5.25rem)]! ws:@min-[76rem]:grid-cols-[minmax(14rem,1fr)_minmax(4rem,4.5rem)_minmax(6.5rem,7.5rem)_minmax(5.5rem,6.25rem)_minmax(4rem,4.5rem)_minmax(6rem,6.5rem)_repeat(3,minmax(4rem,4.5rem))_minmax(6.5rem,7.25rem)]!";
+  // or more in the workspace, so the 44rem tier's least widths still fit), so a long record never runs into the games beside it;
+  // from 76rem the next groups' first columns (Double, Mastery) widen with it, so the groups stay apart (above).
+  " ws:@min-[44rem]:@max-[76rem]:grid-cols-[minmax(11.75rem,1fr)_minmax(3.25rem,4.5rem)_minmax(6rem,7.5rem)_minmax(3.25rem,4.25rem)_minmax(3.5rem,4.5rem)_minmax(3rem,4.25rem)_minmax(5.25rem,6.5rem)_minmax(4.375rem,5.25rem)]! ws:@min-[76rem]:grid-cols-[minmax(14rem,1fr)_minmax(4rem,4.5rem)_minmax(6rem,6.5rem)_minmax(5.5rem,6.25rem)_minmax(4rem,4.5rem)_minmax(6.75rem,7.25rem)_repeat(3,minmax(4rem,4.5rem))_minmax(6.75rem,7.5rem)]!";
 /*
   A linked preview's first paint (the server's HTML and the hydration render) draws the list beside the pane. In the
   workspace a section under 64.75rem (1280–1355px wide with the sidebar open) gets the workspace window once hydrated, and until

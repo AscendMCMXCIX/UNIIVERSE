@@ -2005,7 +2005,9 @@ workspace every row is one line, its text sizes unchanged (no size outside the t
   move as the pane opens, so the wide table drops it too); the wide table's
   games with their quiet bar before the count (the count keeps 3ch, so every bar has one scale) and the
   win rate with its record after it on its baseline ("58% 57W 41L", in a column 6–7.5rem wide in the
-  workspace, 4.75–6rem elsewhere, so a long record never meets the games); beside the pane the games count
+  workspace, 6–6.5rem from a 76rem list, 4.75–6rem elsewhere, so a long record never meets the games;
+  from 76rem Double's and Mastery's columns 0.75rem wider than elsewhere, so the space before each
+  group's first heading stays clearly larger than Win rate's); beside the pane the games count
   alone under the heading row's "Games" (its word read out, `sr-only`) and the win rate. The phone's
   and the flow's rows are unchanged.
 - **The card is as tall as its rows** (fit, don't fill): the list's card no longer carries
