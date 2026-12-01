@@ -140,7 +140,7 @@ export function readChampionLookup() {
     return {
       buildsStatus: view?.getAttribute("data-status") ?? null,
       buildsCategory: view?.getAttribute("data-category") ?? null,
-      // The categories offered, in order ("rift,arena,mayhem"), and whether the address names one.
+      // The categories offered, in order ("rift,arena,aram,mayhem"), and whether the address names one.
       buildsCategories: [...(choice?.querySelectorAll("[role=radio]") ?? [])].map((b) => b.getAttribute("data-value")).join(","),
       buildsAddressBuild: new URLSearchParams(location.search).has("build"),
       buildsLine: view?.querySelector('[data-testid="lookup-build-source"]')?.getAttribute("data-line") ?? "",
@@ -295,7 +295,7 @@ export function championLookupVerdicts({ kind, champion, at, wide, hastedRead, a
   const game = publicPatch(healthPatch ?? null) ?? /patch (\d+\.\d+)/.exec(at.source)?.[1] ?? null;
   fact("the builds and runes are shown to every signed-in account: the builds, or one line saying why there are none", ["shown", "few", "none"].includes(at.buildsStatus ?? ""), { status: at.buildsStatus });
   if (at.buildsStatus !== null) {
-    fact("the builds offer Summoner's Rift, Arena and ARAM: Mayhem, opening on Summoner's Rift with no build= in the address", at.buildsCategories === "rift,arena,mayhem" && at.buildsCategory === "rift" && !at.buildsAddressBuild, { categories: at.buildsCategories, category: at.buildsCategory, inAddress: at.buildsAddressBuild });
+    fact("the builds offer Summoner's Rift, Arena, ARAM and ARAM: Mayhem, opening on Summoner's Rift with no build= in the address", at.buildsCategories === "rift,arena,aram,mayhem" && at.buildsCategory === "rift" && !at.buildsAddressBuild, { categories: at.buildsCategories, category: at.buildsCategory, inAddress: at.buildsAddressBuild });
     fact("no word of the team's games, of Master+ or of the team's queues in the builds", !at.buildsTeamWords && !(dual?.buildsTeamWords ?? false), { at: at.buildsTeamWords, dual: dual?.buildsTeamWords ?? null });
     if (healthGlobalBuilds === "off") fact(`/api/health says the global builds' collection is off, and ${champion}'s builds say they are not collected yet, in one line`, at.buildsStatus === "none" && NONE_LINE.test(at.buildsState) && at.buildsParts.length === 0, { status: at.buildsStatus, line: at.buildsState });
     else if (healthGlobalBuilds === "on" || healthGlobalBuilds === "demo") {

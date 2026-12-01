@@ -1538,6 +1538,7 @@ async function buildsChampionFacts(page, log, kind) {
   };
   try {
     input.arena = await choose("arena");
+    input.aram = await choose("aram");
     input.mayhem = await choose("mayhem");
     input.back = await choose("rift");
   } catch {

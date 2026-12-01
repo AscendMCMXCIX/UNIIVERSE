@@ -36,7 +36,7 @@ export interface ChampionLookupRead {
   secondChampion: string | null;
   /** The first champion's builds section: "shown", "few", "none", "blocked", "unavailable", or null (none). */
   buildsStatus: string | null;
-  /** The category shown ("rift", "arena", "mayhem"), the ones offered in order ("rift,arena,mayhem"), and whether the address names one. */
+  /** The category shown ("rift", "arena", "aram", "mayhem"), the ones offered in order ("rift,arena,aram,mayhem"), and whether the address names one. */
   buildsCategory: string | null;
   buildsCategories: string;
   buildsAddressBuild: boolean;

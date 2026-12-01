@@ -54,10 +54,10 @@ const AT: ChampionLookupRead = {
   timerWords: false,
   url: "/lookup?champion=Ahri",
   secondChampion: null,
-  // Collection off (the default fixture): Summoner's Rift's line, the three categories offered.
+  // Collection off (the default fixture): Summoner's Rift's line, the four categories offered.
   buildsStatus: "none",
   buildsCategory: "rift",
-  buildsCategories: "rift,arena,mayhem",
+  buildsCategories: "rift,arena,aram,mayhem",
   buildsAddressBuild: false,
   buildsLine: "",
   buildsState: "Summoner's Rift builds are not collected yet",
@@ -162,9 +162,9 @@ describe("Champion Intel's Production check facts", () => {
     expect(failed({ at: { ...AT, slotKeys: "QWER" } })).toEqual(["desktop: each ability's slot key is a tile of its own, P to R"]);
   });
 
-  it("hold the builds to every account's view and to /api/health's flag: off, the not-collected line; on, the builds or one line; three categories; no team words; never a player's identity", () => {
+  it("hold the builds to every account's view and to /api/health's flag: off, the not-collected line; on, the builds or one line; four categories; no team words; never a player's identity", () => {
     const shown = "desktop: the builds and runes are shown to every signed-in account: the builds, or one line saying why there are none";
-    const categories = "desktop: the builds offer Summoner's Rift, Arena and ARAM: Mayhem, opening on Summoner's Rift with no build= in the address";
+    const categories = "desktop: the builds offer Summoner's Rift, Arena, ARAM and ARAM: Mayhem, opening on Summoner's Rift with no build= in the address";
     const team = "desktop: no word of the team's games, of Master+ or of the team's queues in the builds";
     const off = "desktop: /api/health says the global builds' collection is off, and Ahri's builds say they are not collected yet, in one line";
     const line = "desktop: the builds' source line says a global sample, its games, all regions and ranks and the patches counted together (the last 3), its current patch the game's";
@@ -176,8 +176,9 @@ describe("Champion Intel's Production check facts", () => {
     // Off: the not-collected line, never builds.
     expect(failed({ at: { ...AT, buildsState: "Not enough games yet in the last 3 patches (42 of 100)", buildsStatus: "few" } })).toEqual([off]);
     expect(failed({ at: { ...AT, buildsStatus: "shown", buildsState: "", buildsLine: "Global sample · 163,630 games · all regions, all ranks · last 3 patches", buildsCurrentPatch: "26.23" } })).toEqual([off]);
-    // The three categories, Summoner's Rift first and chosen, no build= in the address.
+    // The four categories (ARAM since 1 Dec 2026), Summoner's Rift first and chosen, no build= in the address.
     expect(failed({ at: { ...AT, buildsCategories: "rift,arena" } })).toEqual([categories]);
+    expect(failed({ at: { ...AT, buildsCategories: "rift,arena,mayhem" } })).toEqual([categories]);
     expect(failed({ at: { ...AT, buildsCategory: "arena" } })).toEqual([categories]);
     expect(failed({ at: { ...AT, buildsAddressBuild: true } })).toEqual([categories]);
     // The team builds' words, in one champion's builds or in Compare's.
