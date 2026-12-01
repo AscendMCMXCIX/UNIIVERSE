@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { rankedYearHealth } from "@/domain/ranked-year";
+import { dbSizeHealth } from "@/domain/db-size";
 
 /*
   The scheduled Data jobs run reads /api/health and fails, with one line, when production is unwell
@@ -38,6 +39,14 @@ describe.skipIf(!hasJq)("the scheduled Data jobs run's health line", () => {
     const line = problem({ ...healthy, failingJobs: ["ranked-year"], rankedYear: rankedYearHealth("18.1") });
     expect(line).toBe(`failing jobs: ranked-year (${rankedYearHealth("18.1").message})`);
     expect(line).toContain("add 2028's entry (major 18) to RANKED_YEARS in src/domain/ranked-year.ts");
+  });
+
+  it("adds the database's size to db-size (80% of its plan), in the Production check's words", () => {
+    const near = dbSizeHealth({ bytes: 382 * 1048576, at: "2026-12-01T03:00:00.000Z" });
+    expect(problem({ ...healthy, failingJobs: ["db-size"], databaseSize: near })).toBe(`failing jobs: db-size (${near.message})`);
+    expect(problem({ ...healthy, failingJobs: ["db-size"], databaseSize: near })).toContain("The database is 400 MB, 80% of its 500 MB plan");
+    // Under 80%: not listed, nothing said.
+    expect(problem({ ...healthy, databaseSize: dbSizeHealth({ bytes: 156 * 1048576, at: "2026-12-01T03:00:00.000Z" }) })).toBe("");
   });
 
   it("words other failures as before, and says nothing when production is well", () => {

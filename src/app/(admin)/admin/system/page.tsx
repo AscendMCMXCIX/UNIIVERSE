@@ -26,6 +26,8 @@ import { SectionPanels, SectionRail, SectionedWorkspace, type WorkspaceSectionIt
 import { WorkspaceFlowFold, WorkspaceOpenFold, WorkspacePlaced } from "@/components/ui/workspace-window";
 import { WS_COLUMN } from "@/components/ui/workspace-classes";
 import { rankedYearHealth, rankedYearLine } from "@/domain/ranked-year";
+import { readDatabaseSize } from "@/server/ops/db-size";
+import { dbSizeHealth, dbSizeLine } from "@/domain/db-size";
 
 export const dynamic = "force-dynamic";
 
@@ -54,7 +56,7 @@ const ENV_FLAGS: Array<{ key: string; label: string; required: boolean }> = [
 export default async function AdminSystemPage() {
   await requirePageAccess("manage-data");
   const db = await getAppDb();
-  const [auth, { items: status, health }, handle, branding, version] = await Promise.all([getAuthState(db), loadSystemStatus(db), getDbHandle(), getBranding(db), jobsFreshness(db)]);
+  const [auth, { items: status, health }, handle, branding, version, storedDbSize] = await Promise.all([getAuthState(db), loadSystemStatus(db), getDbHandle(), getBranding(db), jobsFreshness(db), readDatabaseSize(db).catch(() => null)]);
   const diagnostics = await getDiagnostics(db, handle.description).catch(() => null);
   const vitals = await vitalsReport(db).catch(() => null);
   // The demo roster is only ever created on an empty team, so its panel shows only then (S9c).
@@ -63,6 +65,8 @@ export default async function AdminSystemPage() {
   const technical = Number(playerCount) === 0 ? "Build, database, job runs, secrets and demo data." : "Build, database, job runs and secrets.";
   // The current patch's ranked year (domain/ranked-year), the same answer /api/health lists as "ranked-year" while it has none.
   const rankedYear = rankedYearLine(rankedYearHealth(health.patch?.id ?? null));
+  // The database's size as the daily integrity job last recorded it (domain/db-size), the same answer /api/health lists as "db-size" from 80% of the plan.
+  const dbSize = dbSizeLine(dbSizeHealth(storedDbSize));
   const sections: WorkspaceSectionItem[] = [
     {
       id: "statuses",
@@ -73,6 +77,10 @@ export default async function AdminSystemPage() {
           <p className={cn("mt-2 text-xs [overflow-wrap:anywhere]", rankedYear.warn ? "text-warn" : "text-fg-muted")} data-testid="system-ranked-year" data-warn={rankedYear.warn ? "true" : undefined}>
             {rankedYear.warn ? "⚠ " : null}
             {rankedYear.text}
+          </p>
+          <p className={cn("mt-1 text-xs [overflow-wrap:anywhere]", dbSize.warn ? "text-warn" : "text-fg-muted")} data-testid="system-db-size" data-warn={dbSize.warn ? "true" : undefined}>
+            {dbSize.warn ? "⚠ " : null}
+            {dbSize.text}
           </p>
         </section>
       ),
