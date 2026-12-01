@@ -2,6 +2,7 @@ import { X509Certificate } from "node:crypto";
 import net from "node:net";
 import tls, { type PeerCertificate, type SecureContext } from "node:tls";
 import { SUPABASE_ROOT_2021_CA, SUPABASE_ROOT_2025_CA } from "./supabase-ca";
+import { databaseTrust } from "./trust";
 
 /*
   What the database's TLS certificate would pass if the connection verified it (docs/OWNER_ACTIONS.md
@@ -68,14 +69,6 @@ export function trustContexts(): Record<"combined" | "supabase" | "nodeRoots", S
     nodeRoots: tls.createSecureContext({ ca: [...tls.rootCertificates] }),
   };
   return contexts;
-}
-
-let combined: SecureContext | undefined;
-
-/** The trust the database connection verifies with from stage 2: Supabase's CAs and Node's roots, built once. */
-export function databaseTrust(): SecureContext {
-  combined ??= tls.createSecureContext({ ca: [SUPABASE_ROOT_2021_CA, SUPABASE_ROOT_2025_CA, ...tls.rootCertificates] });
-  return combined;
 }
 
 /** The host and port of a Postgres URL, and nothing else from it; null when it is not one. */
