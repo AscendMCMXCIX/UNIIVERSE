@@ -151,8 +151,11 @@ test("a published note is re-reviewed (what changed, Riot's patch notes, Confirm
   // Retired: Matchup Intel shows the opponent note on Darius alone.
   await page.goto("/lookup?champion=Garen&champion2=Darius&lane=TOP");
   await expect(page.getByTestId("matchup-band").getByTestId("matchup-note")).toHaveCount(1);
-  // Audit Logs: champion names only.
-  await page.goto("/admin/audit");
+  // Audit Logs: champion names only. Read in the flow, every entry of the batch loaded, filtered to Platform settings (where the
+  // matchup notes' actions are): on a desktop window the workspace draws one page, and entries other workers record meanwhile
+  // could push one of these onto the next (the review of 30 Nov 2026). 640px tall is under the workspace's 41rem.
+  if (info.project.name === "desktop") await page.setViewportSize({ width: 1440, height: 640 });
+  await page.goto("/admin/audit?category=settings");
   await expect(page.locator("main")).toContainText("retired the matchup note for Garen against Darius in Top");
   await expect(page.locator("main")).toContainText("confirmed the matchup note for Garen against Darius in Top");
 });

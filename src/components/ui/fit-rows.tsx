@@ -551,7 +551,10 @@ export function useRowBudget(
     if (!active) return;
     taken.current = [];
     measure();
-    window.addEventListener("resize", measure);
+    // A resize of the window is never a flip back: the counts taken at the other size are forgotten (afresh), so a window
+    // made smaller and then as large again shows as many rows as fit (until 30 Nov 2026 the guard kept the smaller count
+    // where no later measure followed: a maximise, a restore, a snap). The guard still settles a count that flips at one size.
+    window.addEventListener("resize", afresh);
     void document.fonts?.ready.then(measure);
     const observer = typeof ResizeObserver === "function" ? new ResizeObserver(() => measure()) : null;
     const frame = document.getElementById("content");
@@ -563,7 +566,7 @@ export function useRowBudget(
       unwatch = watchBands(opts.current.cardRef.current, () => [...(opts.current.observe?.() ?? []), ...(opts.current.below?.() ?? [])], observer, afresh);
     }
     return () => {
-      window.removeEventListener("resize", measure);
+      window.removeEventListener("resize", afresh);
       unwatch();
       observer?.disconnect();
     };

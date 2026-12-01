@@ -3,7 +3,10 @@ import { testDb } from "./helpers";
 import type { DbHandle } from "@/server/db/create";
 import { accountMatches, patches, riotAccounts } from "@/server/db/schema";
 import { currentSeason } from "@/server/accounts/sync";
-import { createPlayer, getOrCreateTeam } from "@/server/repositories/team";
+import { createPlayer, getOrCreateTeam, listPlayers } from "@/server/repositories/team";
+import { getPlayerOverview } from "@/server/players/overview";
+import { getPlayerMatchups } from "@/server/players/matchups";
+import { loadGamesBySeason, modeCounts } from "@/server/players/encounters";
 import { invalidateLeaderboardCache, loadLeaderboardData } from "@/server/leaderboards/service";
 import { buildLeaderboardsView } from "@/server/leaderboards/recent-view";
 import { getMatchHistory } from "@/server/players/match-history";
@@ -99,5 +102,60 @@ describe("the first days of Season 2027", () => {
     expect(seasons.length).toBeGreaterThan(0);
     expect(new Set(seasons)).toEqual(new Set([16]));
     expect(offeredSeasons(await currentSeason(handle.db), seasons)).toEqual([17, 16]);
+  });
+});
+
+// The season views the block above does not cover (the completion phase's 2027 review, 30 Nov 2026): Profile Overview and All
+// Champions (getPlayerOverview), Encounters (loadGamesBySeason, modeCounts) and Matchups, at 17.1 with only Season 2026's games.
+describe("the first days of Season 2027, on the profile's pages", () => {
+  let own: DbHandle;
+  let playerId = "";
+  let accountId = "";
+  beforeAll(async () => {
+    own = await testDb();
+    const db = own.db;
+    await syncStaticData(db, new FixtureStaticProvider(), { fingerprint: false });
+    await db.update(patches).set({ isCurrent: false });
+    await db.insert(patches).values({ id: "16.24", ddragonVersion: "16.24.1", isCurrent: false, sortKey: patchSortKey("16.24") }).onConflictDoNothing();
+    await db.insert(patches).values({ id: "17.1", ddragonVersion: "17.1.1", isCurrent: true, sortKey: patchSortKey("17.1") }).onConflictDoUpdate({ target: patches.id, set: { isCurrent: true } });
+    const team = await getOrCreateTeam(db);
+    playerId = (await createPlayer(db, team.id, { displayName: "Ace", primaryRole: "TOP", primaryPool: ["Riven"] })).id;
+    const [row] = await db
+      .insert(riotAccounts)
+      .values({ ownerType: "player", playerId, gameName: "AceId", tagLine: "TEST", platform: "euw1", puuid: "p-ace-pages", label: "main", syncStatus: "ok", lastSyncAt: new Date(NOW - HOUR), syncCursor: Math.floor((NOW - HOUR) / 1000) })
+      .returning({ id: riotAccounts.id });
+    accountId = row!.id;
+    const rows: Array<typeof accountMatches.$inferInsert> = [];
+    for (let i = 0; i < 24; i++) rows.push({ accountId, matchId: `EUW1_P${i}`, gameCreation: NOW - 7 * 24 * HOUR - i * 20 * HOUR, queueId: 420, championId: "Riven", role: "TOP", teamId: 100, win: i % 3 !== 0, patch: "16.24", gameDuration: 1800, kills: 6, deaths: 3, assists: 6, cs: 210, damage: 24000, visionScore: 18, enemyChampionId: "Garen" });
+    await db.insert(accountMatches).values(rows);
+  }, 120_000);
+  afterAll(async () => {
+    await own.close();
+  });
+
+  it("Profile Overview and All Champions: Season 2027 by default and empty, Season 2026 offered with all its games", async () => {
+    const p = (await listPlayers(own.db, (await getOrCreateTeam(own.db)).id)).find((x) => x.id === playerId)!;
+    const fresh = await getPlayerOverview(own.db, p, { mode: "all", riotConfigured: true, includeOthers: true, now: new Date(NOW) });
+    expect(fresh.season).toBe(17);
+    expect(fresh.seasons).toEqual([17, 16]);
+    expect(fresh.summary.record.games).toBe(0);
+    const before = await getPlayerOverview(own.db, p, { mode: "all", season: 16, riotConfigured: true, includeOthers: true, now: new Date(NOW) });
+    expect(before.summary.record.games).toBe(24);
+  });
+
+  it("Encounters: Season 2027 counts nothing and points to Season 2026's games", async () => {
+    const rows = await loadGamesBySeason(own.db, [accountId], null);
+    const counts = modeCounts(rows, { season: 17, mode: "all", account: false });
+    expect(counts.counts.all).toBe(0);
+    expect(counts.elsewhere).toEqual([{ season: 16, games: 24 }]);
+  });
+
+  it("Matchups: Season 2027 by default and empty, Season 2026 on request with all its games", async () => {
+    const fresh = await getPlayerMatchups(own.db, playerId, { account: null, mode: "all", champion: null, vs: null });
+    expect(fresh.season).toBe(17);
+    expect(fresh.seasons).toEqual([17, 16]);
+    expect(fresh.games).toBe(0);
+    const before = await getPlayerMatchups(own.db, playerId, { account: null, season: 16, mode: "all", champion: null, vs: null });
+    expect(before.games).toBe(24);
   });
 });

@@ -21,7 +21,7 @@ import { encountersRedirect } from "@/lib/nav";
 import { teamFreshness } from "@/server/ops/freshness";
 import { FreshnessWatcher } from "@/components/ui/freshness-watcher";
 import { cookies } from "next/headers";
-import { LIST_PER_COOKIES, LIST_PER_MAX, pageHolding, readListPer } from "@/lib/list-per";
+import { LIST_PER_COOKIES, LIST_PER_MAX, flowLimitHolding, pageHolding, readListPer } from "@/lib/list-per";
 import { rowsPerPageCap } from "@/server/demo/test-hooks";
 import { WS_COLUMN } from "@/components/ui/workspace-classes";
 import { togetherEntry } from "@/domain/played-together";
@@ -198,7 +198,10 @@ async function PlayedTogetherPage({ db, teamId, sp, session }: { db: Awaited<Ret
   const linkedPage = per ? pageHolding(all.map((g) => g.matchId), str(sp.match) || null, per, str(sp.page) ? askedPage : null) : null;
   filters.page = per ? Math.min(pages, linkedPage ?? askedPage) : 1;
   const offset = per ? (filters.page - 1) * per : 0;
-  const shown = per ? all.slice(offset, offset + per) : all.slice(0, limit);
+  // The flow lists its first `limit`, and as many more as hold a game a link names past them (a game older than the newest
+  // 20: until 30 Nov 2026 it did not open, as the list opens only a game it lists); Show more goes on from there.
+  if (!per) filters.limit = flowLimitHolding(all.map((g) => g.matchId), str(sp.match) || null, limit);
+  const shown = per ? all.slice(offset, offset + per) : all.slice(0, filters.limit);
   // The games either side of the page (the game window's Previous and Next go on across the pages).
   const neighbour = (g: TogetherListGame | undefined) => (g ? { entry: togetherEntry(g.matchId, g.teamId), matchId: g.matchId, playerId: g.members[0]!.playerId, said: `${g.win === null ? "Game" : g.win ? "Victory" : "Defeat"} on ${champions.find((c) => c.id === g.members[0]!.championId)?.name ?? g.members[0]!.championId}` } : null);
   const paging = { per, page: filters.page, pages, offset, perFrom: askedPer >= 1 ? ("address" as const) : keptPer ? ("cookie" as const) : ("default" as const), cap: rowsPerPageCap(jar), before: per ? neighbour(all[offset - 1]) : null, after: per ? neighbour(all[offset + per]) : null };

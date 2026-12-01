@@ -66,6 +66,17 @@ export function pageHolding(ids: readonly string[], id: string | null | undefine
 }
 
 /**
+ * How many rows a flow list (its first `limit` and Show more, `step` at a time) lists for a link to one of them: `limit`, or
+ * as many steps as hold the row named, at most `max`. Team → Matches' flow opens only a game it lists, so a link to an older
+ * game (a copied ?match=) listed nothing to open until 30 Nov 2026.
+ */
+export function flowLimitHolding(ids: readonly string[], id: string | null | undefined, limit: number, step = 20, max = 500): number {
+  const at = id ? ids.indexOf(id) : -1;
+  if (at < limit) return limit;
+  return Math.min(max, Math.max(limit, Math.ceil((at + 1) / step) * step));
+}
+
+/**
  * The page a new page size (`per`) shows, from the page shown (its first row's place on the whole list, `offset`, and its
  * rows' ids): the one holding the row open (`open`, where the page shown holds it), else, with no row open, the one holding
  * the page's first row (usePagedList's rule for another budget). Null while the row open is not on the page shown: its

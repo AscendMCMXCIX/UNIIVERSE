@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { cumulativeRows, type DrawnRow } from "@/components/ui/row-budget";
-import { LIST_PER_COOKIES, LIST_PER_MAX, budgetPageOf, listPerCookie, pageHolding, readListPer } from "./list-per";
+import { LIST_PER_COOKIES, LIST_PER_MAX, budgetPageOf, flowLimitHolding, listPerCookie, pageHolding, readListPer } from "./list-per";
 
 describe("a server-paged list's kept page size (the one-screen workspace's last row budget)", () => {
   it("reads a whole number from 1 to 25, and nothing else", () => {
@@ -16,6 +16,24 @@ describe("a server-paged list's kept page size (the one-screen workspace's last 
     expect(listPerCookie("encounters", 0)).toContain(`${LIST_PER_COOKIES.encounters}=1;`);
     // One cookie per list: each list's room differs.
     expect(new Set(Object.values(LIST_PER_COOKIES)).size).toBe(Object.keys(LIST_PER_COOKIES).length);
+  });
+});
+
+describe("a link to a row past the flow's first rows lists it (flowLimitHolding, Team → Matches, 30 Nov 2026)", () => {
+  const ids = Array.from({ length: 75 }, (_, i) => `g${i + 1}`);
+  it("keeps the first rows for a row among them, no link or a row not listed at all", () => {
+    expect(flowLimitHolding(ids, "g5", 20)).toBe(20);
+    expect(flowLimitHolding(ids, null, 20)).toBe(20);
+    expect(flowLimitHolding(ids, "elsewhere", 20)).toBe(20);
+    expect(flowLimitHolding(ids, "g20", 20)).toBe(20);
+  });
+  it("lists as many steps of Show more as hold an older row, never fewer than asked, at most the cap", () => {
+    expect(flowLimitHolding(ids, "g21", 20)).toBe(40);
+    expect(flowLimitHolding(ids, "g40", 20)).toBe(40);
+    expect(flowLimitHolding(ids, "g41", 20)).toBe(60);
+    expect(flowLimitHolding(ids, "g75", 40)).toBe(80);
+    expect(flowLimitHolding(ids, "g70", 60)).toBe(80);
+    expect(flowLimitHolding(ids, "g75", 20, 20, 50)).toBe(50);
   });
 });
 

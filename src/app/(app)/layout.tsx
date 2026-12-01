@@ -11,7 +11,6 @@ import { getAppDb } from "@/server/bootstrap";
 import { getShellStatus } from "@/server/ops/shell";
 import { shellMetadata } from "@/server/ops/shell-metadata";
 import { runTickIfDue } from "@/server/jobs/background";
-import { preconnect } from "react-dom";
 import { DATA_DRAGON_ORIGIN } from "@/domain/player-card";
 
 export const dynamic = "force-dynamic";
@@ -35,10 +34,13 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   // Keeps data fresh while the team uses the site; the page never waits for it.
   after(() => runTickIfDue(db));
   // Champion art and portraits come from Data Dragon: the browser opens that connection while the
-  // page's own data is still on its way (docs/PERFORMANCE.md, "Team Overview's first card").
-  preconnect(DATA_DRAGON_ORIGIN);
+  // page's own data is still on its way (docs/PERFORMANCE.md, "Team Overview's first card"). A
+  // rendered <link>, which React puts in the shell's <head>: a preconnect() call here reached the
+  // page only as a hint inside the page's data once the response streamed (the layout waits on the
+  // database), which the browser acts on only after the app's code has loaded.
   return (
     <>
+      <link rel="preconnect" href={DATA_DRAGON_ORIGIN} />
       <AppShell status={status}>{children}</AppShell>
       {fieldMetricsEnabled() ? <WebVitals /> : null}
     </>

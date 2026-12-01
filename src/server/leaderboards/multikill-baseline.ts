@@ -178,6 +178,43 @@ export async function explainMultikillBaseline(db: Db, data: Pick<LeaderboardDat
   return { executionMs: Math.round((top?.["Execution Time"] ?? 0) * 10) / 10, hit: n("Shared Hit Blocks"), read: n("Shared Read Blocks"), temp: n("Temp Read Blocks") + n("Temp Written Blocks"), relations: [...relations].sort(), scans: [...scans].sort() };
 }
 
+/** Postgres's own statistics of the comparison's statement (pg_stat_statements): runs, server time and pages read from disk. */
+export interface BaselineStatementStats {
+  calls: number;
+  meanMs: number;
+  /** The slowest run's server time: a cold run's, where the table was read from disk. */
+  maxMs: number;
+  /** Pages read from disk (or the OS cache) in all runs, and found in Postgres's cache. */
+  read: number;
+  hit: number;
+}
+
+/**
+ * The comparison statement's server-side figures since the statistics were last reset (30 Nov 2026): the probe measures a cold
+ * run from the app (the statement's first run took 650–990 ms there), and these say how much of it was the server's own work
+ * (the slowest run's time, pages read from disk) and how much the trip between the app and the database. Numbers only: the
+ * statement's text holds no value (its two lists are parameters). Null where pg_stat_statements is not installed (tests, PGlite).
+ */
+export async function multikillStatementStats(db: Db): Promise<BaselineStatementStats | null> {
+  for (const view of ["extensions.pg_stat_statements", "public.pg_stat_statements"]) {
+    try {
+      const [r] = rowsOf<{ calls: unknown; mean_ms: unknown; max_ms: unknown; blks_read: unknown; blks_hit: unknown }>(
+        await db.execute(
+          sql.raw(`SELECT sum(calls) AS calls, round((sum(total_exec_time) / nullif(sum(calls), 0))::numeric, 1) AS mean_ms, round(max(max_exec_time)::numeric, 1) AS max_ms,
+            sum(shared_blks_read) AS blks_read, sum(shared_blks_hit) AS blks_hit
+            FROM ${view} WHERE dbid = (SELECT oid FROM pg_database WHERE datname = current_database())
+              AND query ILIKE '%FROM match_multikills%' AND query ILIKE '%json_agg(json_build_array(position, champion_id%' AND query NOT ILIKE '%EXPLAIN%'`),
+        ),
+      );
+      if (!r || r.calls === null || r.calls === undefined) return { calls: 0, meanMs: 0, maxMs: 0, read: 0, hit: 0 };
+      return { calls: Number(r.calls) || 0, meanMs: Number(r.mean_ms) || 0, maxMs: Number(r.max_ms) || 0, read: Number(r.blks_read) || 0, hit: Number(r.blks_hit) || 0 };
+    } catch {
+      // Not in this schema (or not installed): the next, else none.
+    }
+  }
+  return null;
+}
+
 interface PlanNode {
   "Node Type"?: string;
   "Relation Name"?: string;

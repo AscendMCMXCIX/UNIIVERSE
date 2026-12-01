@@ -335,8 +335,8 @@ function OverviewDashboard({ perf, form, ranked, pools }: { perf: React.ReactNod
           stretches. No card is stretched to even the columns (a Ranked progress filled to the pools'
           end, 23 Nov 2026, made a few LP look like a swing: the UX review of Release 13); the rail is
           balanced by its own data instead: in the 2×2 Recent form, the rail's last card, lists the
-          champions of its games (RecentChampions: as many as the window's height holds, two to four,
-          "and N more" for the rest), and a primary pool of more than six shows its first five
+          three champions played most in its games (RecentChampions: as many of the three as the window's
+          height holds, "and N more" for any left out), and a primary pool of more than six shows its first five
           (PRIMARY_POOL_TOP), so at 1440 × 900, 1920 × 950 and 1920 × 1080 the whole Overview is on the
           first screen (Release 16). Elsewhere the rail's box is display:contents, so its cards are the
           grid's own items. */}

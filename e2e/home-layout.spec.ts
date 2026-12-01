@@ -175,6 +175,20 @@ test("profile Overview: a 2×2 dashboard at 1440 (the season beside ranked progr
     expect(Math.abs(pools.x - figures.x), "the pools under the season's card").toBeLessThanOrEqual(1);
     expect(pools.y - (figures.y + figures.height), "straight under it").toBeLessThanOrEqual(24);
     for (const [name, b] of [["the season's card", figures], ["ranked progress", ranked], ["recent form", form], ["the pools", pools]] as const) expect(b.y + b.height + scrollY, `${name} ends on the first screen`).toBeLessThanOrEqual(900);
+    // Recent form's champions: the three played most in the strip's games, no more (the owner's request of 30 Nov 2026),
+    // most played first, each with its games among them. Every row drawn is read, shown or folded for the window's height.
+    await expect(page.getByTestId("recent-form-champions").getByRole("heading", { name: "Most played in these games" })).toBeVisible();
+    const champs = await page.evaluate(() => {
+      const played = new Map<string, number>();
+      for (const bar of document.querySelectorAll<HTMLElement>("[data-testid=recent-form-strip] [data-result]")) {
+        const name = bar.title.split(" · ")[1] ?? "";
+        played.set(name, (played.get(name) ?? 0) + 1);
+      }
+      const rows = [...document.querySelectorAll<HTMLElement>("[data-testid=recent-form-champions] [data-champion]")].map((r) => Number(/(\d+) games?/.exec(r.textContent ?? "")?.[1]));
+      return { played: [...played.values()].sort((a, b) => b - a), rows };
+    });
+    expect(champs.rows.length, `recent form lists the three champions played most of ${champs.played.length}, no more`).toBe(Math.min(3, champs.played.length));
+    expect(champs.rows, "most played first, each with its games among the strip's").toEqual(champs.played.slice(0, 3));
     // The chart's dates never run together, the last one included: it is drawn end-anchored, so its
     // whole label runs left of its tick (the design review's G1-1: "12 Nov19 Nov" at 1440 and 1920).
     const axisGap = () => page.getByTestId("ranked-tick").evaluateAll((els) => Math.min(...els.map((e) => e.getBoundingClientRect()).sort((a, b) => a.left - b.left).map((r, i, all) => (i ? r.left - all[i - 1]!.right : Infinity))));

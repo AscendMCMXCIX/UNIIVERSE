@@ -66,6 +66,27 @@ export function rowsPerPageCap(jar: { get(name: string): { value: string } | und
 }
 
 /*
+  BROWSER TESTS ONLY: Audit Logs loads its entries 50 at a time (the page's first 50, then the next 50
+  after the last one loaded: Load older in the flow, Next past the last page loaded in the one-screen
+  workspace; server/actions/audit.ts), and the demo seeds no entries (each account a test makes, and
+  each change to it, adds one). A test names a smaller batch ("2") so a walk past a batch's end can be
+  tested on a handful of entries. Only the batch's size changes: the query, its filters and its order
+  are the same. Read only on the in-memory demo, by the page and by its action (the request's cookies).
+*/
+
+export const AUDIT_BATCH_TEST_COOKIE = "uniiverse-test-audit-batch";
+
+/** The entries Audit Logs loads at a time for a browser test's cookie (1–49); null anywhere but the in-memory demo, or for any other value. */
+export function auditBatchForTest(cookie: string | null | undefined): number | null {
+  return demoTestHooksAllowed() && typeof cookie === "string" && /^([1-4][0-9]|[1-9])$/.test(cookie) ? Number(cookie) : null;
+}
+
+/** auditBatchForTest of a request's cookies (`await cookies()`): the batch Audit Logs' page and its action load. */
+export function auditBatchCap(jar: { get(name: string): { value: string } | undefined }): number | null {
+  return auditBatchForTest(jar.get(AUDIT_BATCH_TEST_COOKIE)?.value);
+}
+
+/*
   BROWSER TESTS ONLY: the preview's lane opponents offer their search from four opponents
   (domain/champion-preview OPPONENT_SEARCH_FROM), and the demo's champions meet at most three in a
   position that has a second position beside it. A test names a smaller threshold ("2") so a search
