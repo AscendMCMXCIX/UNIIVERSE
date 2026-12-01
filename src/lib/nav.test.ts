@@ -103,14 +103,23 @@ describe("navigation entries", () => {
     expect(NAV_LINKS.filter((l) => /matchup/i.test(`${l.href} ${l.label}`))).toEqual([]);
   });
 
-  it("no profile section is named as a destination: a phone's \"Champions\" (All Champions) is read out whole, apart from the bars' Champions", () => {
-    // The owner's request of 1 Dec 2026 named the destination "Champions", which is also the phone's
-    // short name for a profile's All Champions. The phone's sections row reads the whole names out
-    // (ProfileTabs, ChromeTab's `name`), so the two links on one screen keep distinct names.
-    const named = [...NAV_ENTRIES, ...ADMIN_ENTRIES].map((e) => e.label);
-    for (const s of PROFILE_SECTIONS) expect(named, s.label).not.toContain(s.label);
-    expect(PROFILE_SECTIONS.find((s) => s.short === CHAMPION_INTEL.label)).toMatchObject({ key: "champions", label: "All Champions" });
-    for (const s of PROFILE_SECTIONS) expect(s.label === s.short || s.label.endsWith(` ${s.short}`) || s.label.startsWith(`${s.short} `), s.label).toBe(true);
+  it("no profile section is named as a destination, on screen or read out: Champion Stats is one name at every size, apart from the bars' Champions", () => {
+    // The owner's decision of 1 Dec 2026: "Rename the profile's Champions section to Champion Stats.
+    // Keep the main Champions page named Champions." Until then the section was "All Champions",
+    // "Champions" on a phone's sections row, the destination's name too (read out whole to tell
+    // them apart). Now the section has no shorter name: what shows and what is read out are the
+    // same everywhere, and neither is a destination's.
+    const named = [...NAV_ENTRIES, ...ADMIN_ENTRIES].flatMap((e) => [e.label, ...(e.short ? [e.short] : [])]);
+    for (const s of PROFILE_SECTIONS) {
+      expect(named, s.label).not.toContain(s.label);
+      expect(named, `${s.label} on a phone`).not.toContain(s.short ?? s.label);
+    }
+    expect(PROFILE_SECTIONS.find((s) => s.key === "champions")).toMatchObject({ path: "/champions", label: "Champion Stats" });
+    expect(PROFILE_SECTIONS.find((s) => s.key === "champions")!.short).toBeUndefined();
+    expect(CHAMPION_INTEL.label).toBe("Champions");
+    expect(PROFILE_SECTIONS.map((s) => s.label)).not.toContain("All Champions");
+    // A shorter name, where a section has one, is part of the whole name (what shows is part of what is read out).
+    for (const s of PROFILE_SECTIONS) if (s.short) expect(s.label.endsWith(` ${s.short}`) || s.label.startsWith(`${s.short} `), s.label).toBe(true);
   });
 
   it("Champions is marked on its page, whatever champion it shows, and Resources on the Library alone", () => {

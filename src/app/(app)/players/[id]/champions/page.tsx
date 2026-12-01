@@ -7,7 +7,7 @@ import { requirePageAccess } from "@/server/auth/page-access";
 
 export const dynamic = "force-dynamic";
 
-/** A player's profile → All Champions. */
+/** A player's profile → Champion Stats. */
 export default async function PlayerChampionsRoute({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<ProfileSearch> }) {
   const [{ id }, sp, session, db] = await Promise.all([params, searchParams, getSession(), getAppDb()]);
   if (session?.playerId === id) redirect("/overview/champions");

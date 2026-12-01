@@ -14,9 +14,10 @@ export interface ChromeTab {
   href: string;
   label: string;
   /**
-   * The whole name read out where `label` is a phone's shorter one (a profile's "Champions" is
-   * "All Champions"), so the row's tab never shares its name with a destination's ("Champions",
-   * the bars' link to /lookup) on the same screen. What shows is always part of it.
+   * The whole name read out where `label` is a phone's shorter one (a profile's "History" is
+   * "Match History"). A row's tab never shares its name with a destination's on the same screen
+   * (a profile's Champion Stats beside "Champions", the bars' link to /lookup: nav.test.ts). What
+   * shows is always part of it.
    */
   name?: string;
   testId: string;
@@ -27,7 +28,7 @@ export interface ChromeTab {
 /**
  * A phone's sections row: the second row of the top bar (MobileNav), 44px tall either way round,
  * so a page's sections stay in reach however far it scrolls. One component for every set of
- * sections a phone shows there: a profile's (ProfileTabs: Overview, Champions, History, Accounts)
+ * sections a phone shows there: a profile's (ProfileTabs: Overview, Champion Stats, History, Accounts)
  * and a destination's tabs (Team's Overview, Players, Leaderboards and Matches; Admin Mode's
  * Users & Permissions, Platform Settings and System). The names share the width; with a larger text
  * size they scroll sideways, the current one kept in view, instead of overflowing. Every tab is a

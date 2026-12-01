@@ -238,10 +238,12 @@ test("a profile's sections stay under the top bar, and the bar shows the player'
   await page.goto("/players");
   await page.goto(`/players/${top}`);
   const sections = page.getByTestId("profile-chrome-tabs");
-  await expect(sections.getByRole("link")).toHaveText(["Overview", "Champions", "History", "Accounts"]);
-  // The short names shown, the whole ones read out: the profile's "Champions" is All Champions, never a
-  // second link named as the tab bar's Champions (the destination, since 1 Dec 2026) on the same screen.
-  for (const [i, name] of ["Overview", "All Champions", "Match History", "Riot Accounts"].entries()) await expect(sections.getByRole("link").nth(i)).toHaveAccessibleName(name);
+  await expect(sections.getByRole("link")).toHaveText(["Overview", "Champion Stats", "History", "Accounts"]);
+  // The short names shown where a section has one, the whole ones read out. Champion Stats (the
+  // owner's decision of 1 Dec 2026; "All Champions" before) is whole on screen as read out, and never
+  // a second link named as the tab bar's Champions (the destination) on the same screen.
+  for (const [i, name] of ["Overview", "Champion Stats", "Match History", "Riot Accounts"].entries()) await expect(sections.getByRole("link").nth(i)).toHaveAccessibleName(name);
+  await expect(page.getByRole("link", { name: "All Champions" })).toHaveCount(0);
   await expect(page.getByRole("link", { name: "Champions", exact: true })).toHaveCount(1);
   await expect(page.getByRole("link", { name: "Champions", exact: true })).toHaveAttribute("href", "/lookup");
   // The page's own bar is the tablet's and desktop's.
@@ -255,7 +257,7 @@ test("a profile's sections stay under the top bar, and the bar shows the player'
   await sections.getByRole("link", { name: "History" }).click();
   await expect(page).toHaveURL(new RegExp(`/players/${top}/matches$`));
   await expect(sections.getByRole("link", { name: "History" })).toHaveAttribute("aria-current", "page");
-  await sections.getByRole("link", { name: "Champions" }).click();
+  await sections.getByRole("link", { name: "Champion Stats" }).click();
   await expect(page).toHaveURL(new RegExp(`/players/${top}/champions$`));
   await page.goBack();
   await expect(page).toHaveURL(/\/players$/);

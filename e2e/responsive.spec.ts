@@ -25,8 +25,8 @@ function isPhone(page: Page): boolean {
   return (page.viewportSize()?.width ?? 1440) < 768;
 }
 
-/** A profile section's short name on a phone, where the four ride in the top bar (docs/MOBILE.md). */
-const PHONE_SECTION: Record<string, string> = { "All Champions": "Champions", "Match History": "History", "Riot Accounts": "Accounts" };
+/** A profile section's short name on a phone, where the four ride in the top bar (docs/MOBILE.md); Champion Stats has none. */
+const PHONE_SECTION: Record<string, string> = { "Match History": "History", "Riot Accounts": "Accounts" };
 
 /** Opens a profile section: the tab bar under the profile card; on phones, the sections in the top bar. */
 async function openProfileSection(page: Page, label: string) {

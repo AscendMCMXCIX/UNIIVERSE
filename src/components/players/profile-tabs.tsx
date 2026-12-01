@@ -10,7 +10,7 @@ import { ChromeTabs } from "@/components/ui/chrome-tabs";
 const KEEPS_SEASON = new Set(["overview", "champions", "matches"]);
 
 /**
- * The profile's sections: Overview | All Champions | Match History | Riot Accounts
+ * The profile's sections: Overview | Champion Stats | Match History | Riot Accounts
  * (PROFILE_SECTIONS), the one list of them (the sidebar has a single My Profile link, so the two
  * never repeat each other). Every entry is a link: the keyboard and new tabs work, and the page
  * changes without a full reload.
@@ -20,7 +20,8 @@ const KEEPS_SEASON = new Set(["overview", "champions", "matches"]);
  *            is an entry of the browser's history. Not in a phone held sideways (a short window
  *            below lg), which carries them in its top bar as upright.
  *   chrome   phones, either way round: in the top bar (MobileNav), so the sections stay in reach
- *            however far the page scrolls; four short names sharing the width, 44px tall (held
+ *            however far the page scrolls; four names sharing the width (Overview, Champion Stats,
+ *            History, Accounts: Champion Stats has no shorter one), 44px tall (held
  *            sideways the compact bar's second row), the same row as a destination's tabs there
  *            (ChromeTabs). Moving between them replaces the history entry (as a phone's tabs
  *            within one screen do), so Back leaves the profile, and a section opened far down the
@@ -49,9 +50,10 @@ export function ProfileTabs({ basePath, variant = "page" }: { basePath: string; 
     if (top === null || chosen.from <= top) return;
     return settleSectionTop("page");
   }, [current.key, variant]);
-  // A phone shows the short names (Champions, History, Accounts) and reads out the whole ones, so a
-  // profile's "Champions" (All Champions) is never a second link named as the bars' Champions (/lookup).
-  if (variant === "chrome") return <ProfileChromeTabs items={sections.map((s) => ({ key: s.key, href: hrefOf(s), label: s.short, name: s.label, testId: `profile-chrome-tab-${s.key}`, prefetch: prefetchOf(s.href) }))} current={current.key} />;
+  // A phone shows the short names where a section has one (History, Accounts) and reads out the whole
+  // ones; Champion Stats is whole everywhere (the owner's decision of 1 Dec 2026), never a link named
+  // as the bars' Champions (/lookup).
+  if (variant === "chrome") return <ProfileChromeTabs items={sections.map((s) => ({ key: s.key, href: hrefOf(s), label: s.short ?? s.label, name: s.label, testId: `profile-chrome-tab-${s.key}`, prefetch: prefetchOf(s.href) }))} current={current.key} />;
   // Tucked right under the profile card (the frame's own gap taken back), and pinned at the top of
   // the page once the card has scrolled away, so the sections stay in reach (TabBar's sticky).
   return (

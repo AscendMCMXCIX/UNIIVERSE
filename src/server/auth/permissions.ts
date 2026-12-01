@@ -124,7 +124,7 @@ export function effectiveCapabilities(input: { owner: boolean; base: readonly Ca
 }
 
 /** Always available to every signed-in account, whatever its level (enforced by ownership checks, not capabilities). */
-export const ALWAYS_AVAILABLE = ["Their own profile: Overview, All Champions, Match History, Riot Accounts", "Their own Settings: username, picture, password"] as const;
+export const ALWAYS_AVAILABLE = ["Their own profile: Overview, Champion Stats, Match History, Riot Accounts", "Their own Settings: username, picture, password"] as const;
 
 /** Keeps only known capability keys (stored JSON may be stale or hand-edited). */
 export function sanitiseCapabilities(value: unknown): Capability[] {

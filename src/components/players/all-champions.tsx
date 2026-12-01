@@ -1179,8 +1179,8 @@ export function AllChampions({ data, basePath, championsById, playerId, isOwn, i
       {/* The profile's one heading layout (as Season performance and Match History). */}
       <SectionHeader
         id="all-champions"
-        title="All champions"
-        // On a phone (upright, or held sideways) the current tab says "Champions": the title is left to screen readers.
+        title="Champion Stats"
+        // On a phone (upright, or held sideways) the current tab says "Champion Stats": the title is left to screen readers.
         titleOnPhones="tab"
         description={
           <p className="text-sm text-fg-muted" data-testid="all-champions-scope">
@@ -1198,7 +1198,7 @@ export function AllChampions({ data, basePath, championsById, playerId, isOwn, i
         refresh={status && !(phone && toolsInRow) ? <RefreshButton status={status} refresh={refresh} className={toolsInRow ? "max-sm:hidden" : undefined} /> : null}
         controls={<OverviewFilters basePath={basePath} filter={f} seasons={data.seasons} currentSeason={data.currentSeason} champions={[]} accounts={data.accountOptions} showChampions={false} modeCounts={data.modes.counts} testId="all-champions-filters" toggleOnPhones={toggleOnPhones} keep={keep} />}
       />
-      <PageToolbar anchor={searchRef} label="All Champions controls" land="[data-testid=top-champion]">
+      <PageToolbar anchor={searchRef} label="Champion Stats controls" land="[data-testid=top-champion]">
         <SearchInput value={query} onChange={setQuery} placeholder="Find a champion…" label="Find a champion or a role" className={COMPACT_SEARCH} testId="toolbar-all-champions-search" />
         <FiltersControl />
       </PageToolbar>
