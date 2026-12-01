@@ -19,8 +19,11 @@ import { encounterListChoice } from "@/domain/encounters";
 import { offeredCurrentSeason } from "@/domain/season";
 import { currentSeason } from "@/server/accounts/sync";
 import { getPlayerOverview } from "@/server/players/overview";
-import { getPlayerMatchups, type MatchupsData } from "@/server/players/matchups";
+import { forgetMatchupLanes, getPlayerMatchups, type MatchupsData } from "@/server/players/matchups";
+import { getChampionPreview, getPairingGames, type ChampionPreviewData, type PairingGamesData } from "@/server/players/champion-preview";
+import { forgetAccountRows } from "@/server/accounts/account-rows";
 import { readLaneGames } from "@/server/matchup/lane-query";
+import { ROLES } from "@/domain/roles";
 
 export interface ProbeStep {
   name: string;
@@ -384,6 +387,47 @@ export async function runPerfProbe(
             },
           }),
         );
+        // All Champions' preview, the two actions' service calls (1 Dec 2026: a cold answer looked stuck): the same champion
+        // in its player's lineup position, every account and season, then its most played opponent. Cold reads the stored rows
+        // (forgotten first: a warm run re-runs the call, so forgetting inside it would make both runs cold); warm reuses them.
+        // An action takes about this plus 3 round trips (2 for the session, 1 for mayOpenProfile) and any cold start
+        // (docs/PERFORMANCE.md). Counts only, never a champion.
+        const role = ROLES.find((r) => lineup.assignment[r] === pick.playerId);
+        if (role) {
+          const scope = { account: "all", season: "all", mode: "all", champion: pick.championId, role } as const;
+          let top: string | null = null;
+          forgetAccountRows(db);
+          push(
+            await step(
+              "preview.champion",
+              async () => {
+                const p = await getChampionPreview(db, pick.playerId, scope);
+                top = p.opponents[0]?.championId ?? null;
+                return p;
+              },
+              {
+                warm: true,
+                note: (r) => {
+                  const p = r as ChampionPreviewData;
+                  return `${p.games} games in the position · ${p.known} with a lane opponent · ${p.opponents.length} opponents`;
+                },
+              },
+            ),
+          );
+          const vs = top as string | null;
+          if (vs) {
+            forgetMatchupLanes(db);
+            push(
+              await step("preview.pairing", () => getPairingGames(db, pick.playerId, scope, vs), {
+                warm: true,
+                note: (r) => {
+                  const p = r as PairingGamesData;
+                  return `${p.games.length} games against the most played opponent · ${p.games.filter((g) => g.gold10 !== null).length} with the gold at 10:00`;
+                },
+              }),
+            );
+          }
+        }
       }
     }
     // Matchup Intel's lane figures (docs/MATCHUP_INTEL.md): the one statement for a common pair, cold

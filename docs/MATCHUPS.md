@@ -221,8 +221,18 @@ the small-sample divider is read as the description of the opponent after it rat
   per answer on the demo.
 - `getPairingGamesAction`: one opponent's games, through Matchups' pairing path (only that pair's
   records and timelines).
-- Answers are kept per page (switching back asks nothing); pressing a row with a mouse fetches its
-  tally ahead.
+- Answers are kept per page (switching back asks nothing, and draws no frame of loading), also across a
+  refresh that changes none of the list's counts (`listSignature`); pressing a champion's or an
+  opponent's row with a mouse fetches its answer ahead.
+- A pick shows at once, also while a page refresh is on its way: the address's query is held ahead
+  of Next's router (`usePreviewAddress`, `React.useOptimistic`), which otherwise kept the old champion
+  until the whole profile had come back (the owner's report of 1 Dec 2026).
+- While an answer loads, the line it will fill says so: a spinner and "Loading…" in the opponents'
+  count's place, "Loading games…" on an opponent's KDA line, the region `aria-busy`, the rows'
+  placeholders the shared `Skeleton`. A request not answered in 15 seconds, or one that fails, says
+  so with Try again (which first unblocks Next's one-at-a-time queue of Server Actions); a page from
+  an earlier build that could not reload itself says so with Reload (components/new-version.tsx).
+  Measured costs: docs/PERFORMANCE.md, "All Champions' preview answers".
 - The lane opponent is the game's stored one: the fold's strict rule (`laneOpponentOf`: only when
   exactly one enemy held the player's position).
 

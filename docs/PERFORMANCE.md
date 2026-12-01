@@ -612,6 +612,42 @@ privacy review, so it is not built unless the next probe shows it is needed.
   250 ms locally for the season (530 KB answer on the synthetic data, about 0.5 MB expected in
   production), never the records.
 
+## All Champions' preview answers (1 Dec 2026)
+
+The owner reported that changing champions or opponents in All Champions "sometimes … gets stuck with no indication that
+it's actually loading". Measured (code audit and a held-refresh reproduction):
+
+- **A pick made during a page refresh froze.** Each pick writes the address through the History API, which Next turns
+  into a restore of its router; while a `router.refresh()` page request was in flight (FreshnessWatcher, the Refresh
+  button), React held the restore with the refresh, so the old row and pane stayed until the whole profile render arrived
+  (the address changed at +378 ms, the row drew at +5,130 ms with the refresh held 5 s). Fixed in the client:
+  `usePreviewAddress` holds each pick's query in `React.useOptimistic` (src/components/players/preview-data.ts).
+- **A cold answer takes 1–3 s on production**: the function's start, then 4–6 database round trips in a row; the queries
+  themselves take tens of milliseconds. The wait showed only near-invisible bars. It now says "Loading…" where the answer
+  goes (docs/MATCHUPS.md, "Data path").
+
+**What an answer costs.** The `perf-probe` job's `preview.champion` and `preview.pairing` steps time the two actions'
+service calls (`getChampionPreview`, `getPairingGames`) for the lineup's busiest champion in its player's lineup position,
+every account and season, and its most played opponent: cold (the instance's stored rows and lanes forgotten first) and
+warm. **An action takes about the step's time plus 3 round trips** (2 for the session, 1 for `mayOpenProfile`) **plus any
+cold start** of the function. Notes are counts only. Egress: about 0.1–0.4 MB more per probe run, inside its ~6 MB.
+
+**What changed to wait less:**
+- `getPlayerMatchups` reads the player's accounts and the current season together: one round trip fewer per answer.
+- The answers kept in the page survive a refresh that changes none of the list's counts (`listSignature`: the scope and
+  each champion's games, wins, games with a full record and games per position); most refreshes change none, as
+  FreshnessWatcher refreshes on any change to the player's data. A change it cannot see (a timeline arriving, which moves
+  the gold at 10:00) waits for the next new game or a reload.
+- An answer already in the page is drawn in the render that asks for it (no frame of loading on a revisit).
+- An opponent's games are asked for on a mouse press, before the click, as a champion's row already did.
+- A request not back in 15 s fails with Try again, which first unblocks Next's queue of Server Actions (they run one at a
+  time, so a request that never came back held every later one).
+
+**Not changed (tracked):** Server Actions stay one at a time (Next's `experimental.concurrentRouterQueue` would change
+every action in the app; a route handler of its own would add an auth surface and run as a separate cold function); a
+restore after a refresh sends a second full profile page request; the database pool's 20 s idle timeout adds a reconnect
+after a pause.
+
 ## Stored game records: the champions' index (26 Nov 2026)
 
 Made for Champion Intel's team build totals (retired 30 Nov 2026, replaced by the global builds:

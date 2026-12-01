@@ -137,7 +137,7 @@ registerLocalCache(() => {
   laneStore = new WeakMap();
 });
 
-/** Tests: forget the lanes this instance kept. */
+/** Tests, and the perf probe's cold pairing step: forget the lanes this instance kept. */
 export function forgetMatchupLanes(db: object): void {
   laneStore.delete(db);
 }

@@ -152,7 +152,7 @@ export async function accountRows<K extends AccountRowKind>(db: Db, kind: K, acc
   return out;
 }
 
-/** Tests: forget everything this instance kept. */
+/** Tests, and the perf probe's cold preview step: forget everything this instance kept. */
 export function forgetAccountRows(db: object): void {
   stores.delete(db);
   loading.delete(db);
