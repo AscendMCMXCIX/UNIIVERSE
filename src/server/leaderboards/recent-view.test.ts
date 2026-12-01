@@ -327,6 +327,62 @@ describe("the multikill board on the fixed team", () => {
     expect(m.rows[0]!.score).toBe("151");
   });
 
+  /*
+    A new season (docs/TEAM_LEADERBOARDS.md, "At a new season"): the same games on game version 17 (Season 2027), the role
+    averages still the ones measured on season 16's games (ROLE_RATE_SOURCE). Each says whose games they were measured on, in the
+    ⓘ and in the breakdown; a Season 2026 board says nothing more than before (the tests above).
+  */
+  const season2027 = (): LeaderboardData => {
+    const data = fixture();
+    return { ...data, games: data.games.map((g) => (g.patch === "16.18" ? { ...g, patch: "17.2" } : g)), currentSeason: 17, seasons: [16, 17] };
+  };
+
+  it("in another season than the role averages' own, names their season: the ⓘ and each breakdown say they were measured on our Season 2026 games", () => {
+    // On the role averages alone (no champion rates): the ⓘ's source and a line under the average.
+    const role = buildLeaderboardsView(season2027(), {}, null, { now: NOW }).records;
+    expect(role.season).toBe(17);
+    expect(role.multikills.averageBasis).toBe("role");
+    expect(role.multikills.explain[1]).toBe(
+      "Each multikill counts once, at its largest. Average per game: Top 0.448, Jungle 0.673, Mid 0.646, Bottom 0.960, Support 0.145 (other players in our Season 2026 games, 21,799 games in all, 27 Nov 2026). The champion averages couldn't be read just now, so champions aren't adjusted for this time; queues aren't either.",
+    );
+    const ash = role.multikills.rows[0]!;
+    expect(ash.score).toBe("151");
+    expect(ash.breakdown.average.source).toBe("Role averages from our Season 2026 games.");
+    // With the season's own champion rates: their pool is this season's, the role averages they are pulled towards Season 2026's.
+    const champion = buildLeaderboardsView(season2027(), {}, null, { now: NOW, multikillRates: ratesTable(17) }).records.multikills;
+    expect(champion.averageBasis).toBe("champion");
+    expect(champion.explain[1]).toBe(
+      "Each multikill counts once, at its largest. Each game's average is its champion's multikills per game in that role among the other players in our games this season (120 games), pulled towards the role's average in our Season 2026 games (Top 0.448, Jungle 0.673, Mid 0.646, Bottom 0.960, Support 0.145) by 25 games, so a champion seen in few games counts close to its role. Champions and roles are adjusted for; queues aren't.",
+    );
+    expect(champion.rows[0]!.score).toBe("120");
+    expect(champion.rows[0]!.breakdown.average.source).toBe("Champion rates from our games this season (120 games), pulled towards the role averages of our Season 2026 games.");
+    // Season 2026's stored champion rates are not 2027's: the board holds each game to the role averages, and names their season.
+    const stale = buildLeaderboardsView(season2027(), {}, null, { now: NOW, multikillRates: ratesTable(16) }).records.multikills;
+    expect(stale.averageBasis).toBe("role");
+    expect(stale.explain[1]).toMatch(/other players in our Season 2026 games/);
+    expect(stale.rows[0]!.breakdown.average.source).toBe("Role averages from our Season 2026 games.");
+    // A Season 2026 board: no line of the kind, its words as before.
+    expect(records(null).multikills.rows[0]!.breakdown.average.source).toBeUndefined();
+    expect(championRecords().rows[0]!.breakdown.average.source).toBeUndefined();
+    expect(championRecords().explain[1]).not.toMatch(/Season 2026/);
+  });
+
+  it("in a new season's first days its champion rates' pool is empty until its games arrive: every game is then held to its role's average exactly, the same score as the role averages give", () => {
+    // What the first page load of Season 2027 stores before any 2027 game (multikill-rates-store.ts, loadMultikillRates), kept until
+    // the next daily refresh works the season out again: the season's pool, empty.
+    const empty = championRateTable(buildChampionRates([], { season: 17, rule: "nested", now: NOW, current: true }));
+    expect(empty.poolGames).toBe(0);
+    const m = buildLeaderboardsView(season2027(), {}, null, { now: NOW, multikillRates: empty }).records.multikills;
+    expect(m.averageBasis).toBe("champion");
+    const ash = m.rows[0]!;
+    // (0 + 25 × 0.448) ÷ (0 + 25) = 0.448: Top's own rate, and Mid's 0.646, so 11.8 → 151 as on the role averages alone.
+    expect([ash.average, ash.score]).toEqual(["11.8", "151"]);
+    expect(ash.averageParts).toBe("TOP:25:11200,MID:1:646");
+    expect(ash.breakdown.average.lines.map((l) => l.rate)).toEqual(["0.448", "0.646"]);
+    expect(m.explain[1]).toMatch(/among the other players in our games this season \(0 games\), pulled towards the role's average in our Season 2026 games/);
+    expect(ash.breakdown.average.source).toBe("Champion rates from our games this season (0 games), pulled towards the role averages of our Season 2026 games.");
+  });
+
   it("uses champion rates only when counted under the board's own rule: a table counted under the other leaves the role averages, said so", () => {
     // The board reads Riot's counters as nested (the fixture's games, or the shared reading); a table whose pool was
     // counted as separate would hold the members' multikills to multikills counted another way.

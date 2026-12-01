@@ -13,7 +13,9 @@ import type { MultikillBreakdown, MultikillRole, MultikillsView } from "@/server
     2. the average   "Average for the same champions and roles: 42.3", then a line per position played,
                      "280 Support games on these champions: 42.3, 0.151 a game", the lines adding up to
                      the total (role rates alone, where the champion rates could not be read: "Role
-                     average: 280 Support games × 0.145 = 40.6");
+                     average: 280 Support games × 0.145 = 40.6"); on a board of a season other than
+                     the role averages' own, a line saying whose games they were measured on ("Role
+                     averages from our Season 2026 games.");
     3. the score     "100 × (49 + 20) ÷ (42.3 + 20) = 111", whose terms reproduce the score shown;
     4. luck          "Luck: about ±11 at this many games", with the games left out (when some carry no
                      counts) and how Riot's counters are read.
@@ -53,9 +55,16 @@ export function MadeLine({ breakdown, className }: { breakdown: MultikillBreakdo
  * Each line carries its games, its rate and its figure as data (the Production check adds them up).
  */
 export function AverageLines({ breakdown, className }: { breakdown: MultikillBreakdown; className?: string }) {
-  const { lines, total, basis } = breakdown.average;
+  const { lines, total, basis, source } = breakdown.average;
   type Line = MultikillBreakdown["average"]["lines"][number];
   const data = (l: Line) => ({ "data-testid": "breakdown-average-line", "data-games": l.count, "data-rate": l.rate, "data-average": l.average });
+  // Whose games the rates were measured on, on a board of a season other than the role averages' own (recent-view.ts): the role
+  // averages carried over into a new season say they are Season 2026's.
+  const from = source ? (
+    <p className="mt-0.5 text-xs text-fg-muted" data-testid="breakdown-average-source">
+      {source}
+    </p>
+  ) : null;
   if (basis === "champion")
     return (
       <div className={cn("min-w-0 text-sm tabular-nums text-fg", className)} data-testid="breakdown-average" data-average={total} data-basis={basis}>
@@ -69,6 +78,7 @@ export function AverageLines({ breakdown, className }: { breakdown: MultikillBre
             </li>
           ))}
         </ul>
+        {from}
       </div>
     );
   const line = (l: Line) => (
@@ -96,6 +106,7 @@ export function AverageLines({ breakdown, className }: { breakdown: MultikillBre
           </ul>
         </>
       )}
+      {from}
     </div>
   );
 }
