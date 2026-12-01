@@ -234,14 +234,14 @@ None of these is worth a design change.
 - **The weekly backup:** Part 2 above, 50 tables and `0072_high_elo`, as expected before #360's deploy.
 
 ### Needs the owner (global builds)
-1. **Riot registration:** paste docs/RIOT_COMPLIANCE.md's proposed description (the text given on 30 Nov 2026) into the Developer Portal. Riot decides whether a Personal key covers it or a Production key is needed.
+1. **Riot registration:** paste docs/RIOT_COMPLIANCE.md's proposed description (the high-elo text of 30 Nov 2026, as merged in {PR_BUILD}; it replaces the earlier text of the same day) into the Developer Portal. Riot decides whether a Personal key covers it or a Production key is needed.
 2. **Privacy:** approve the prepared row in docs/PRIVACY.md (members' one-way codes for the run).
 3. **The key:** add the application's Riot key as the Actions secret `RIOT_API_KEY`. It must be the app's own key, because PUUIDs are encrypted per application; the job checks this.
 4. **CommunityDragon:** accept it as the source of Arena augment names, read once a patch.
-5. **The estimand** (docs/GLOBAL_BUILDS.md):
-   - (a) every seat of a reached game, weighted by its ladder players (current code);
-   - (b) the drawn player's seat only;
-   - (c) dividing by each game's ladder players, which needs LEAGUE-V4 `entries/by-puuid` and a new endpoint in the registration text.
+5. **The estimand** (docs/GLOBAL_BUILDS.md, "The three counting options"): decided on 30 Nov 2026 as (a), with the Diamond IV floor; the owner may veto either.
+   - (a) every seat of a reached game, weighted by its players at Diamond and above (the code; kept);
+   - (b) the drawn player's seat only (about ten times fewer choices per request);
+   - (c) each game once, dividing by its players at Diamond and above, which needs LEAGUE-V4 `entries/by-puuid` for every other seat: an endpoint already registered, so a new described use in the registration text, not a new endpoint, and about a third of the games a day.
 6. **Switching on:**
    - the enabling PR: `GLOBAL_BUILDS_REGISTERED`, the endpoints, the privacy row and the System Health panel;
    - the variable `GLOBAL_BUILDS_COLLECTION=on`;
