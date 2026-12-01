@@ -1,19 +1,19 @@
 import { and, eq, inArray, sql, type SQL } from "drizzle-orm";
 import type { Db } from "@/server/db/types";
 import { globalBuildNames, globalBuildTotals, globalBuilds } from "@/server/db/schema";
-import { AUGMENT_RARITIES, isCollectedCategory, PATCH_FORMAT, shownRowKeys, type AugmentRarity, type GlobalBuildName, type GlobalBuildRow, type GlobalBuildTotals, type GlobalPatchWindow, type GlobalRole } from "@/domain/global-builds";
-import { comparePatches, previousPatch } from "@/domain/patch";
+import { ALL_ROLE, AUGMENT_RARITIES, isCollectedCategory, PATCH_FORMAT, poolRows, shownRowKeys, STORED_VALUES_PER_KIND, WINDOW_PATCHES, type AugmentRarity, type GlobalBuildName, type GlobalBuildRow, type GlobalBuildTotals, type GlobalPatchWindow, type GlobalRole } from "@/domain/global-builds";
+import { comparePatches, recentPatches } from "@/domain/patch";
 import { getCurrentPatch, listPatchesDesc } from "@/server/repositories/champions";
 
 /*
-  The global builds' tables (docs/GLOBAL_BUILDS.md, "Storage"; migration 0073): the page's read, the
-  state's sizes, the kept patches and the retention. Counts only: nothing here takes or returns a
+  The global builds' tables (docs/GLOBAL_BUILDS.md, "Storage"; migration 0073): the page's read (the
+  window's rows pooled), the state's sizes, the kept patches and the retention. Counts only: nothing here takes or returns a
   player, a match or a Riot ID. The collection's writes (the merge, the cursors) are the ingestion
   route's (ingest.ts).
 */
 
-/** The most live data these tables may hold (the design's cap; globalBuildsBytes); over it the ingestion route writes nothing. */
-export const GLOBAL_BUILDS_MAX_BYTES = 60 * 1024 * 1024;
+/** The most live data these tables may hold (the design's cap, raised from 60 MB with the window of three patches on 1 Dec 2026: docs/HOSTING_USAGE.md; globalBuildsBytes); over it the ingestion route writes nothing. */
+export const GLOBAL_BUILDS_MAX_BYTES = 90 * 1024 * 1024;
 /** What globalBuildsBytes counts for a global_builds row besides its kinds: its other columns, the tuple's header and its primary key's index entry (about 100 bytes, rounded up). */
 export const ROW_OVERHEAD_BYTES = 128;
 /** Every table of the feature: the cap counts them all. */
@@ -30,18 +30,19 @@ export interface ChampionGlobalBuilds {
 }
 
 /**
- * One champion's stored counts on `patches` (internal names; the current and previous patch), every
- * category: its rows as a range of the key (it leads with the champion), the totals of those
- * patches, and only the augment names its Arena rows hold (a few hundred bytes, not the patch's
- * whole list). JSON-safe (dates as ISO strings), so the page can cache it. Throws on a database
- * failure (the loader turns that into the "unavailable" view).
+ * One champion's stored counts on `patches` (internal names), every category: its rows as a range
+ * of the key (it leads with the champion), the totals of those patches, and only the augment names
+ * its Arena rows hold (a few hundred bytes, not the patch's whole list). JSON-safe (dates as ISO
+ * strings), so the page can cache it. Throws on a database failure (the loader turns that into the
+ * "unavailable" view).
  *
- * With `window` (the page's read), in two steps: every row's counts first, then the packed kinds
- * of only the rows the views show (domain/global-builds shownRowKeys: the patch shown's roles with
- * enough games and its Arena row) and only that Arena row's augment names. The other rows come
- * with no kinds, which the views never read: a full row is about 20 KB, so a champion costs the
- * rows it shows, not both patches' every role. Without `window` every row's kinds are read (the
- * tests' and the ingestion's checks).
+ * Without `window`, every row per patch with its kinds (the tests' and the ingestion's checks).
+ * With `window` (the page's read), the window's rows pooled (domain/global-builds poolRows), in two
+ * steps: every row's counts first (a few hundred bytes each), pooled; then, for only the keys the
+ * views show (shownRowKeys: the roles with enough games in the window, Arena's row), their kinds
+ * pooled over the window's patches inside the database (pooledKindsStatement), so each shown key
+ * costs one pooled row's kinds (about the size of one stored row), not three patches' rows, and the
+ * roles it does not show cost nothing. The other keys come with no kinds, which the views never read.
  */
 export async function readChampionGlobalBuilds(db: Db, input: { champion: number; patches: readonly string[]; window?: GlobalPatchWindow }): Promise<ChampionGlobalBuilds> {
   const patches = [...new Set(input.patches)];
@@ -62,47 +63,67 @@ export async function readChampionGlobalBuilds(db: Db, input: { champion: number
           FROM global_builds g, jsonb_array_elements(COALESCE(g.kinds -> 'augment', '[]'::jsonb)) e
           WHERE g.champion = ${input.champion} AND g.category = 'arena' AND ${arenaRows} AND e ->> 0 ~ '^[0-9]{1,5}$'
         )`);
-  let rows: Array<Omit<GlobalBuildRow, "category" | "role" | "kinds"> & { category: string; role: string; kinds: GlobalBuildRow["kinds"] | null }>;
-  let totals: Array<typeof globalBuildTotals.$inferSelect>;
+  const [countRows, totals] = await Promise.all([
+    input.window ? db.select(counts).from(globalBuilds).where(ofChampion) : db.select({ ...counts, kinds: globalBuilds.kinds }).from(globalBuilds).where(ofChampion),
+    db.select().from(globalBuildTotals).where(inArray(globalBuildTotals.patch, patches)),
+  ]);
+  const stored = (countRows as Array<(typeof countRows)[number] & { kinds?: GlobalBuildRow["kinds"] | null }>).filter((r) => isCollectedCategory(r.category)).map((r) => ({ ...r, category: r.category as GlobalBuildRow["category"], role: r.role as GlobalRole, kinds: r.kinds ?? {} }));
+  let rows: GlobalBuildRow[];
   let names: unknown;
   if (!input.window) {
-    [rows, totals, names] = await Promise.all([db.select({ ...counts, kinds: globalBuilds.kinds }).from(globalBuilds).where(ofChampion), db.select().from(globalBuildTotals).where(inArray(globalBuildTotals.patch, patches)), namesOf(sql`g.patch IN (${patchList})`)]);
+    rows = stored;
+    names = await namesOf(sql`g.patch IN (${patchList})`);
   } else {
-    const [countRows, totalRows] = await Promise.all([db.select(counts).from(globalBuilds).where(ofChampion), db.select().from(globalBuildTotals).where(inArray(globalBuildTotals.patch, patches))]);
-    totals = totalRows;
-    const keys = shownRowKeys(
-      countRows.filter((r) => isCollectedCategory(r.category)).map((r) => ({ ...r, category: r.category as GlobalBuildRow["category"], role: r.role as GlobalRole })),
-      input.window,
-    );
-    const arena = keys.find((k) => k.category === "arena");
-    const [kindRows, nameRows] = await Promise.all([
-      keys.length
-        ? db
-            .select({ patch: globalBuilds.patch, category: globalBuilds.category, role: globalBuilds.role, kinds: globalBuilds.kinds })
-            .from(globalBuilds)
-            .where(
-              and(
-                ofChampion,
-                sql`(${globalBuilds.patch}, ${globalBuilds.category}, ${globalBuilds.role}) IN (${sql.join(
-                  keys.map((k) => sql`(${k.patch}, ${k.category}, ${k.role})`),
-                  sql`, `,
-                )})`,
-              ),
-            )
-        : Promise.resolve([]),
-      arena ? namesOf(sql`g.patch = ${arena.patch} AND g.role = ${arena.role}`) : Promise.resolve([]),
-    ]);
-    const kindsOf = new Map(kindRows.map((k) => [`${k.patch}|${k.category}|${k.role}`, k.kinds]));
-    rows = countRows.map((r) => ({ ...r, kinds: kindsOf.get(`${r.patch}|${r.category}|${r.role}`) ?? {} }));
+    const window = { current: input.window.current, patches: input.window.patches.filter((p) => patches.includes(p)) };
+    rows = poolRows(stored, window);
+    const keys = shownRowKeys(rows, window);
+    const [kindRows, nameRows] = await Promise.all([keys.length ? db.execute(pooledKindsStatement(input.champion, window.patches, keys)) : Promise.resolve([]), keys.some((k) => k.category === "arena") ? namesOf(sql`g.patch IN (${patchList}) AND g.role = ${ALL_ROLE}`) : Promise.resolve([])]);
+    const kindsOf = new Map(rowsOf<{ category: string; role: string; kinds: GlobalBuildRow["kinds"] | string | null }>(kindRows).map((k) => [`${k.category}|${k.role}`, (typeof k.kinds === "string" ? JSON.parse(k.kinds) : k.kinds) ?? {}]));
+    rows = rows.map((r) => ({ ...r, kinds: kindsOf.get(`${r.category}|${r.role}`) ?? {} }));
     names = nameRows;
   }
   return {
-    rows: rows.filter((r) => isCollectedCategory(r.category)).map((r) => ({ ...r, category: r.category as GlobalBuildRow["category"], role: r.role as GlobalRole, kinds: r.kinds ?? {} })),
+    rows,
     totals: totals
       .filter((t) => isCollectedCategory(t.category))
       .map((t) => ({ patch: t.patch, category: t.category as GlobalBuildTotals["category"], n: t.n, w: t.w, platforms: Array.isArray(t.platforms) ? t.platforms : [], tiers: Array.isArray(t.tiers) ? t.tiers : [], firstWindow: iso(t.firstWindow), lastWindow: iso(t.lastWindow) })),
     names: rowsOf<{ patch: string; kind: string; id: number | string; name: string; rarity: string }>(names).map((n) => ({ patch: n.patch, kind: "augment" as const, id: Number(n.id), name: n.name, rarity: (AUGMENT_RARITIES as readonly string[]).includes(n.rarity) ? (n.rarity as AugmentRarity) : null })),
   };
+}
+
+/**
+ * domain/global-builds poolRows for the kinds, in SQL: one champion's rows of `keys` (category and
+ * role) on `patches`, each kind's entries summed by value over the patches, then its total and its
+ * STORED_VALUES_PER_KIND heaviest (w, then seats, then the value in byte order, as byWeight) kept,
+ * total first and then by weight; one row back per key with its pooled kinds. Weights add as float8,
+ * as JavaScript adds them (the order of the sums may differ in the last digit: tests/db compares the
+ * two to that precision). Runs on PGlite too (the in-memory demo).
+ */
+function pooledKindsStatement(champion: number, patches: readonly string[], keys: ReadonlyArray<{ category: string; role: string }>) {
+  return sql`
+    SELECT p.category, p.role, jsonb_object_agg(p.kind, p.entries) AS kinds
+    FROM (
+      SELECT v.category, v.role, v.kind, jsonb_agg(jsonb_build_array(v.value, v.n, v.w, v.w2, v.ww) ORDER BY v.value <> '', v.w DESC, v.n DESC, v.value COLLATE "C") AS entries
+      FROM (
+        SELECT g.category, g.role, kv.key AS kind, e ->> 0 AS value,
+          sum((e ->> 1)::integer)::integer AS n, sum((e ->> 2)::double precision) AS w, sum((e ->> 3)::double precision) AS w2, sum((e ->> 4)::double precision) AS ww,
+          row_number() OVER (PARTITION BY g.category, g.role, kv.key, (e ->> 0) = '' ORDER BY sum((e ->> 2)::double precision) DESC, sum((e ->> 1)::integer) DESC, (e ->> 0) COLLATE "C") AS heaviest
+        FROM global_builds g, jsonb_each(coalesce(g.kinds, '{}'::jsonb)) AS kv, jsonb_array_elements(kv.value) AS e
+        WHERE g.champion = ${champion}
+          AND g.patch IN (${sql.join(
+            patches.map((p) => sql`${p}`),
+            sql`, `,
+          )})
+          AND (g.category, g.role) IN (${sql.join(
+            keys.map((k) => sql`(${k.category}, ${k.role})`),
+            sql`, `,
+          )})
+        GROUP BY g.category, g.role, kv.key, e ->> 0
+      ) v
+      WHERE v.value = '' OR v.heaviest <= ${STORED_VALUES_PER_KIND}::integer
+      GROUP BY v.category, v.role, v.kind
+    ) p
+    GROUP BY p.category, p.role`;
 }
 
 /**
@@ -167,11 +188,16 @@ export async function putGlobalBuilds(db: Db, data: { rows?: readonly GlobalBuil
       .onConflictDoUpdate({ target: [globalBuildNames.patch, globalBuildNames.kind, globalBuildNames.id], set: { name: sql`excluded.name`, rarity: sql`excluded.rarity` } });
 }
 
-/** The patches the app keeps: its current patch from Data Dragon and the previous one; a newer patch (Riot's patch day, before Data Dragon has it) is kept too. */
+/** The patches the app keeps: its current patch from Data Dragon and the two before it (the window the page counts together, WINDOW_PATCHES); a newer patch (Riot's patch day, before Data Dragon has it) is kept too. */
 export interface KeptPatches {
   current: string;
+  /** The patch before the current one (the collector's state carries it besides oldestPatch, for a runner on an older commit). */
   previous: string | null;
-  /** Whether a patch's counts are kept: the previous patch or any later one. */
+  /** The window's patches, newest first (domain/patch recentPatches: the current one first, never across a season). */
+  window: string[];
+  /** The oldest patch kept: the window's last. */
+  oldest: string;
+  /** Whether a patch's counts are kept: the oldest patch of the window or any later one. */
   keeps(patch: string): boolean;
   /** The kept patches among some rows' (for a read of their stored rows). */
   patchesIn(rows: ReadonlyArray<{ patch: string }>): string[];
@@ -181,17 +207,18 @@ export interface KeptPatches {
 export async function keptGlobalPatches(db: Db): Promise<KeptPatches | null> {
   const current = await getCurrentPatch(db);
   if (!current || current.isFixture || !PATCH_FORMAT.test(current.patch)) return null;
-  const previous = previousPatch(current.patch, await listPatchesDesc(db));
-  const oldest = previous ?? current.patch;
+  const window = recentPatches(current.patch, await listPatchesDesc(db), WINDOW_PATCHES);
+  const oldest = window[window.length - 1]!;
   const keeps = (patch: string) => PATCH_FORMAT.test(patch) && comparePatches(patch, oldest) >= 0;
-  return { current: current.patch, previous, keeps, patchesIn: (rows) => [...new Set(rows.map((r) => r.patch))].filter(keeps) };
+  return { current: current.patch, previous: window[1] ?? null, window, oldest, keeps, patchesIn: (rows) => [...new Set(rows.map((r) => r.patch))].filter(keeps) };
 }
 
 /**
  * The retention (the privacy notice's "Kept"): deletes every table's rows of patches older than the
- * previous one. Nothing without a current patch (never everything). Run before each ingestion's
- * write and by the daily housekeeping (jobs/integrity.ts), whether or not the collection runs.
- * Gives the rows deleted (a count).
+ * window, the two patches before the current one (so a patch's counts go about six weeks after it
+ * began, when the third patch after it arrives). Nothing without a current patch (never
+ * everything). Run before each ingestion's write and by the daily housekeeping (jobs/integrity.ts),
+ * whether or not the collection runs. Gives the rows deleted (a count).
  */
 export async function deleteOldGlobalBuilds(db: Db, kept: KeptPatches | null): Promise<number> {
   if (!kept) return 0;

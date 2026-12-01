@@ -17,7 +17,7 @@ export const FOLD_MISSING_PRESENCES = false;
 defineJob({
   key: "integrity",
   kind: "refresh",
-  description: "Housekeeping: unstick job states left running by an interrupted process (each counts as a failed run) and close the runs left open; delete run records older than 60 days, sign-in sessions that ended over a week ago, failed sign-ins past the throttling window and Champion Intel's global build counts of patches older than the previous one (whether or not that collection runs) and pg_cron's own run log of runs that ended over a week ago (skipped where there is no pg_cron); fold into each account's history the stored records that name it but that its own collection never stored (no Riot request); keep personal-data erasures in force on what was stored lately.",
+  description: "Housekeeping: unstick job states left running by an interrupted process (each counts as a failed run) and close the runs left open; delete run records older than 60 days, sign-in sessions that ended over a week ago, failed sign-ins past the throttling window and Champion Intel's global build counts of patches older than the two before the current one (whether or not that collection runs) and pg_cron's own run log of runs that ended over a week ago (skipped where there is no pg_cron); fold into each account's history the stored records that name it but that its own collection never stored (no Riot request); keep personal-data erasures in force on what was stored lately.",
   defaultIntervalMinutes: 24 * 60,
   run: async (ctx) => {
     // A job still "running" after half an hour died with its process. It counts as one more
@@ -36,7 +36,7 @@ defineJob({
     const endedSessionsDeleted = await deleteEndedSessions(ctx.db);
     const oldFailedSignInsDeleted = await pruneAuthFailures(ctx.db);
     const oldJobRunsDeleted = await pruneJobRuns(ctx.db, { now });
-    // The global builds keep the current and previous patch (docs/GLOBAL_BUILDS.md), deleted here
+    // The global builds keep the current patch and the two before it (docs/GLOBAL_BUILDS.md), deleted here
     // too so they expire when that collection is stopped or at its storage cap. Its failure never
     // stops the rest (the erasures below above all).
     const oldGlobalBuildRowsDeleted = await pruneGlobalBuilds(ctx.db).catch((err: unknown) => {

@@ -43,5 +43,7 @@ export function iconResolver(assets: RiotAssets | null): IconResolver {
       const name = SHARD_ROWS[row] ?? "Stat shard";
       return Object.hasOwn(SHARD_ICONS, id) ? { url: assetUrl.rune(`perk-images/StatMods/${SHARD_ICONS[id]}`), name } : plain(name);
     },
+    // Without static data nothing can be told apart: everything counts as named.
+    known: (kind, id) => !assets || Object.hasOwn(kind === "item" ? assets.items : assets.runes, String(id)),
   };
 }

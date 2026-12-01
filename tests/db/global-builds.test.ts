@@ -13,7 +13,7 @@ import { GLOBAL_BUILD_TABLES, globalBuildsBytes, putGlobalBuilds, readChampionGl
 import { loadGlobalBuilds, loadGlobalBuildsView } from "@/server/global-builds/load";
 import { globalBuildsHealth, globalBuildsState } from "@/server/global-builds/state";
 import { demoGlobalBuilds, seedDemoGlobalBuilds } from "@/server/demo/global-builds";
-import { countObservations, globalBuildsViews, rowProblem, totalsProblem, validKindValue, type GlobalKind } from "@/domain/global-builds";
+import { countObservations, globalBuildsViews, poolRows, rowProblem, shownRowKeys, totalsProblem, validKindValue, type GlobalKind } from "@/domain/global-builds";
 import type { IconResolver } from "@/domain/build-icons";
 
 /** Icons by id alone (the views' shape, without the static data). */
@@ -29,11 +29,16 @@ const testIcons: IconResolver = {
   tables of migration 0073 have no column that could hold a player, a match or a Riot ID, row level
   security on; a stored row reads back exactly; the page's read is one champion's rows on the
   window's patches as a range of the key, with the totals and only the augment names that champion's
-  Arena rows hold; the in-memory demo's seed gives the states the browser tests read (shown with two
-  roles, previous patch, few, none, Arena with names, Mayhem blocked) and is the same on a second
-  start; the loader says nothing without a current patch and "unavailable" when the read fails; the
-  state is counts and the switch's reasons only.
+  Arena rows hold, pooled over the window's three patches (the kinds pooled in SQL as poolRows pools
+  them); the in-memory demo's seed gives the states the browser tests read (shown with two roles over
+  three patches, shown from the previous patch alone, few, none, Arena over two patches with names,
+  Mayhem blocked) and is the same on a second start; the loader says nothing without a current patch
+  and "unavailable" when the read fails; the state is counts and the switch's reasons only.
 */
+
+const WINDOW = { current: "16.22", patches: ["16.22", "16.21", "16.20"] };
+/** Every number to ten significant digits: the database adds the pooled weights in its own order, so the last digit can differ. */
+const rounded = (x: unknown): unknown => (typeof x === "number" ? Number(x.toPrecision(10)) : Array.isArray(x) ? x.map(rounded) : x && typeof x === "object" ? Object.fromEntries(Object.entries(x).map(([k, v]) => [k, rounded(v)])) : x);
 
 const rowsOf = <T,>(r: unknown): T[] => ((r as { rows?: T[] }).rows ?? (r as T[])) as T[];
 const KEYS = { Thresh: 412, Leona: 89, Ahri: 103, Cassiopeia: 69, Garen: 86, Jinx: 222, Nasus: 75 } as const;
@@ -91,19 +96,21 @@ describe("the global builds' storage, read and demo (switched off)", () => {
     await db.execute(sql`DELETE FROM global_builds WHERE champion = 1`);
   });
 
-  it("seeds the in-memory demo's counts at the current and previous patch, valid in every value, the same on a second start", async () => {
+  it("seeds the in-memory demo's counts on the window's three patches, valid in every value, the same on a second start", async () => {
     await makeCurrent(db, "16.22", "16.21");
     await seedDemoGlobalBuilds(db);
     const snapshot = async () => rowsOf<Record<string, unknown>>(await db.execute(sql`SELECT patch, category, champion, role, n, w, w2, ww, tl, kinds FROM global_builds ORDER BY champion, patch, category, role`));
     const first = await snapshot();
-    expect(new Set(first.map((r) => r.patch))).toEqual(new Set(["16.22", "16.21"]));
+    // 16.20 is not in the known patches: the window's third comes from the numbers (domain/patch recentPatches).
+    expect(new Set(first.map((r) => r.patch))).toEqual(new Set(["16.22", "16.21", "16.20"]));
     expect(new Set(first.map((r) => r.champion))).toEqual(new Set([KEYS.Thresh, KEYS.Leona, KEYS.Ahri, KEYS.Cassiopeia, KEYS.Garen, KEYS.Jinx]));
     for (const r of first) {
       expect(rowProblem(r), JSON.stringify([r.champion, r.patch, r.role])).toBeNull();
       for (const [kind, entries] of Object.entries(r.kinds as Record<string, Array<[string]>>)) for (const [value] of entries) if (value !== "") expect(validKindValue(kind as GlobalKind, value)).toBe(true);
     }
     const totals = rowsOf<Record<string, unknown>>(await db.execute(sql`SELECT patch, category, n, w, platforms, tiers FROM global_build_totals ORDER BY patch, category`));
-    expect(totals.map((t) => [t.patch, t.category])).toEqual([["16.21", "arena"], ["16.21", "rift"], ["16.22", "arena"], ["16.22", "rift"]]);
+    // Arena on the current and previous patches only.
+    expect(totals.map((t) => [t.patch, t.category])).toEqual([["16.20", "rift"], ["16.21", "arena"], ["16.21", "rift"], ["16.22", "arena"], ["16.22", "rift"]]);
     for (const t of totals) expect(totalsProblem({ ...t, firstWindow: null, lastWindow: null })).toBeNull();
     await seedDemoGlobalBuilds(db);
     expect(await snapshot()).toEqual(first);
@@ -112,9 +119,9 @@ describe("the global builds' storage, read and demo (switched off)", () => {
   });
 
   it("reads one champion's rows as a range of the key, with the totals and only its own augments' names", async () => {
-    const garen = await readChampionGlobalBuilds(db, { champion: KEYS.Garen, patches: ["16.22", "16.21"] });
-    expect(new Set(garen.rows.map((r) => `${r.patch} ${r.category} ${r.role}`))).toEqual(new Set(["16.22 rift TOP", "16.21 rift TOP", "16.22 arena all", "16.21 arena all"]));
-    expect(garen.totals).toHaveLength(4);
+    const garen = await readChampionGlobalBuilds(db, { champion: KEYS.Garen, patches: WINDOW.patches });
+    expect(new Set(garen.rows.map((r) => `${r.patch} ${r.category} ${r.role}`))).toEqual(new Set(["16.22 rift TOP", "16.21 rift TOP", "16.20 rift TOP", "16.22 arena all", "16.21 arena all"]));
+    expect(garen.totals).toHaveLength(5);
     const held = new Set(garen.rows.filter((r) => r.category === "arena").flatMap((r) => (r.kinds.augment ?? []).map((e) => e[0]).filter((v) => v !== "")));
     expect(garen.names.length).toBeGreaterThan(0);
     expect(garen.names.every((n) => held.has(String(n.id)))).toBe(true);
@@ -123,67 +130,81 @@ describe("the global builds' storage, read and demo (switched off)", () => {
     const jinxOnly = jinx.names.map((n) => n.id).filter((id) => !held.has(String(id)));
     expect(jinxOnly.length).toBeGreaterThan(0);
     expect(garen.names.some((n) => jinxOnly.includes(n.id))).toBe(false);
-    expect(await readChampionGlobalBuilds(db, { champion: KEYS.Nasus, patches: ["16.22", "16.21"] })).toMatchObject({ rows: [], names: [] });
+    expect(await readChampionGlobalBuilds(db, { champion: KEYS.Nasus, patches: WINDOW.patches })).toMatchObject({ rows: [], names: [] });
     expect(await readChampionGlobalBuilds(db, { champion: KEYS.Garen, patches: [] })).toEqual({ rows: [], totals: [], names: [] });
     const plan = await db.transaction(async (tx) => {
       await tx.execute(sql`SET LOCAL enable_seqscan = off`);
-      return rowsOf<Record<string, string>>(await tx.execute(sql`EXPLAIN SELECT * FROM global_builds WHERE champion = 86 AND patch IN ('16.22', '16.21')`));
+      return rowsOf<Record<string, string>>(await tx.execute(sql`EXPLAIN SELECT * FROM global_builds WHERE champion = 86 AND patch IN ('16.22', '16.21', '16.20')`));
     });
     expect(plan.map((r) => Object.values(r)[0]).join("\n")).toContain("global_builds_pk");
   });
 
   // Added 30 Nov 2026 (review ops-6): the page read every row's packed kinds on both patches (about 150–250 KB a champion at full rows) though it shows one patch's shown roles.
-  it("reads the packed kinds only of the rows the page shows: the patch shown's roles with enough games and its Arena row", async () => {
-    const window = { current: "16.22", previous: "16.21" };
+  // Changed 1 Dec 2026 (the window of three patches): the read pools the window, the shown keys' kinds in SQL.
+  it("reads the window pooled: every key's counts, and the kinds of only the keys the page shows, pooled in the database as poolRows pools them", async () => {
     for (const [name, key] of Object.entries(KEYS)) {
-      const all = await readChampionGlobalBuilds(db, { champion: key, patches: ["16.22", "16.21"] });
-      const shown = await readChampionGlobalBuilds(db, { champion: key, patches: ["16.22", "16.21"], window });
-      // Every row's counts still come (the patch and the roles are chosen from them); only their kinds are left out.
-      expect(shown.rows.map(({ kinds: _k, ...r }) => r), name).toEqual(all.rows.map(({ kinds: _k, ...r }) => r));
-      const views = (stored: typeof all) => globalBuildsViews({ championName: name, window, ...stored, icons: testIcons });
-      expect(views(shown), name).toEqual(views(all));
-      expect(JSON.stringify(shown).length, name).toBeLessThanOrEqual(JSON.stringify(all).length);
+      const all = await readChampionGlobalBuilds(db, { champion: key, patches: WINDOW.patches });
+      const pooled = await readChampionGlobalBuilds(db, { champion: key, patches: WINDOW.patches, window: WINDOW });
+      const want = poolRows(all.rows, WINDOW);
+      // One row per key, every key's counts (the roles and their shares are chosen from them).
+      expect(pooled.rows.map(({ kinds: _k, ...r }) => rounded(r)), name).toEqual(want.map(({ kinds: _k, ...r }) => rounded(r)));
+      // The shown keys' kinds are poolRows' (the same values in the same order, the same counts); the others come without.
+      const shown = new Set(shownRowKeys(want, WINDOW).map((k) => `${k.category}|${k.role}`));
+      for (const r of pooled.rows) {
+        const w = want.find((x) => x.category === r.category && x.role === r.role)!;
+        expect(rounded(r.kinds), `${name} ${r.category} ${r.role}`).toEqual(shown.has(`${r.category}|${r.role}`) ? rounded(w.kinds) : {});
+      }
+      const views = (stored: typeof all) => globalBuildsViews({ championName: name, window: WINDOW, ...stored, icons: testIcons });
+      expect(rounded(views(pooled)), name).toEqual(rounded(views(all)));
+      expect(JSON.stringify(pooled).length, name).toBeLessThanOrEqual(JSON.stringify(all).length);
     }
-    // Thresh is shown on the current patch: its previous patch's rows come without kinds, and the current patch's thin role too.
-    const thresh = await readChampionGlobalBuilds(db, { champion: KEYS.Thresh, patches: ["16.22", "16.21"], window });
-    const withKinds = thresh.rows.filter((r) => Object.keys(r.kinds).length).map((r) => `${r.patch} ${r.category} ${r.role}`);
-    expect(withKinds.length).toBeGreaterThan(0);
-    expect(withKinds.every((k) => k.startsWith("16.22 "))).toBe(true);
-    expect(thresh.rows.some((r) => r.patch === "16.21" && Object.keys(r.kinds).length === 0)).toBe(true);
+    // Thresh: two shown roles (support and bottom), each one pooled row with its kinds, read once for the three patches.
+    const thresh = await readChampionGlobalBuilds(db, { champion: KEYS.Thresh, patches: WINDOW.patches, window: WINDOW });
+    expect(thresh.rows.map((r) => [r.patch, r.role, Object.keys(r.kinds).length > 0])).toEqual(expect.arrayContaining([["16.22", "UTILITY", true], ["16.22", "BOTTOM", true]]));
+    expect(thresh.rows).toHaveLength(2);
+    // A window of one patch reads only that patch's rows.
+    const one = await readChampionGlobalBuilds(db, { champion: KEYS.Thresh, patches: ["16.22"], window: { current: "16.22", patches: ["16.22"] } });
+    const current = (await readChampionGlobalBuilds(db, { champion: KEYS.Thresh, patches: ["16.22"] })).rows;
+    expect(one.rows.map((r) => r.n).sort()).toEqual(current.map((r) => r.n).sort());
   });
 
-  it("gives the page the demo's states: two roles and a close part, the previous patch, too few, none, Arena with names, Mayhem blocked", async () => {
+  it("gives the page the demo's states: two roles over three patches and a close part, shown from the previous patch alone, too few, none, Arena over two patches with names, Mayhem blocked", async () => {
     const thresh = await loadGlobalBuilds(db, { key: KEYS.Thresh, name: "Thresh" });
     expect(thresh).toMatchObject({ championName: "Thresh", currentPatch: "26.22" });
     const rift = thresh!.views.rift;
     if (rift.status !== "shown" || rift.category !== "rift") throw new Error(rift.status);
     expect(rift.roles.map((r) => r.role)).toEqual(["SUPPORT", "ADC"]);
     expect(rift.defaultRole).toBe("SUPPORT");
-    expect(rift.sample).toMatchObject({ patch: "26.22", previousPatch: false, categoryGames: 41_250 });
+    expect(rift.sample).toMatchObject({ currentPatch: "26.22", patches: ["26.22", "26.21", "26.20"], windowPatches: ["26.22", "26.21", "26.20"], categoryGames: 41_250 + 63_480 + 58_900 });
     expect(rift.sample.platforms).toHaveLength(15);
     // The frame's tiers, every one from Iron to Challenger (1 Dec 2026; Diamond to Challenger from 30 Nov).
     expect(rift.sample.tiers).toEqual(["IRON", "BRONZE", "SILVER", "GOLD", "PLATINUM", "EMERALD", "DIAMOND", "MASTER", "GRANDMASTER", "CHALLENGER"]);
     const support = rift.builds.SUPPORT!;
+    // Every patch's seats pooled: 1,600 + 1,200 + 900 (and 100 + 60 + 40 in the bot lane).
+    expect(support.observed).toBe(3_700);
     expect(support.games).toBeLessThan(support.observed); // weighted: fewer effective games than seats
     expect(support.small).toBe(false);
+    expect(rift.builds.ADC!.observed).toBe(200);
     expect(rift.builds.ADC!.small).toBe(true);
     expect(support.page).toMatchObject({ status: "shown", clear: true });
     expect(support.boots.status).toBe("shown");
     expect(support.boots.clear).toBe(false);
-    expect(support.boots.options.map((o) => o.key)).toEqual(["3158", "3047", "3111"]);
+    expect(support.boots.options.map((o) => o.key).sort()).toEqual(["3047", "3111", "3158"]);
     expect(support.core.options[0]!.value.every((i) => i.name !== "")).toBe(true);
     expect(support.core.options.some((o) => o.winRate !== null && o.winRange !== null)).toBe(true);
-    expect(thresh!.views.arena).toEqual({ status: "none", category: "arena", currentPatch: "26.22" });
+    expect(thresh!.views.arena).toEqual({ status: "none", category: "arena", currentPatch: "26.22", patches: ["26.22", "26.21", "26.20"] });
     expect(thresh!.views.mayhem).toEqual({ status: "blocked", category: "mayhem" });
 
+    // Ahri: none on the current patch, 600 seats on the previous one: shown, the window pooled.
     const ahri = await loadGlobalBuildsView(db, { key: KEYS.Ahri, name: "Ahri" }, "rift");
-    expect(ahri).toMatchObject({ status: "shown", roles: [{ role: "MID" }], sample: { patch: "26.21", currentPatch: "26.22", previousPatch: true } });
+    expect(ahri).toMatchObject({ status: "shown", roles: [{ role: "MID" }], builds: { MID: { observed: 600 } }, sample: { currentPatch: "26.22", patches: ["26.22", "26.21", "26.20"] } });
     const cass = await loadGlobalBuildsView(db, { key: KEYS.Cassiopeia, name: "Cassiopeia" }, "rift");
-    expect(cass).toMatchObject({ status: "few", role: "MID", patch: "26.22" });
+    expect(cass).toMatchObject({ status: "few", role: "MID", currentPatch: "26.22", patches: ["26.22", "26.21", "26.20"] });
     expect(cass?.status === "few" && cass.games).toBeGreaterThan(30);
-    expect(cass?.status === "few" && cass.games).toBeLessThan(50);
+    expect(cass?.status === "few" && cass.games).toBeLessThan(100);
     const nasus = await loadGlobalBuilds(db, { key: KEYS.Nasus, name: "Nasus" });
-    expect(nasus!.views).toEqual({ rift: { status: "none", category: "rift", currentPatch: "26.22" }, arena: { status: "none", category: "arena", currentPatch: "26.22" }, mayhem: { status: "blocked", category: "mayhem" } });
+    const window = ["26.22", "26.21", "26.20"];
+    expect(nasus!.views).toEqual({ rift: { status: "none", category: "rift", currentPatch: "26.22", patches: window }, arena: { status: "none", category: "arena", currentPatch: "26.22", patches: window }, mayhem: { status: "blocked", category: "mayhem" } });
 
     for (const [name, key, role] of [["Garen", KEYS.Garen, "TOP"], ["Jinx", KEYS.Jinx, "ADC"]] as const) {
       const views = (await loadGlobalBuilds(db, { key, name }))!.views;
@@ -193,7 +214,9 @@ describe("the global builds' storage, read and demo (switched off)", () => {
       expect(arena.augments.status).toBe("shown");
       expect(arena.augments.options.every((o) => !/^Augment \d+$/.test(o.value.name) && o.value.rarity !== null)).toBe(true);
       for (const part of [arena.augments, arena.aitems, arena.boots, arena.skills]) for (const o of part.options) expect([o.winRate, o.winRange]).toEqual([null, null]);
-      expect(arena.sample.categoryGames).toBe(6_120);
+      // Arena is counted on the current and previous patches: the last 2 patches, 12 of 15 regions.
+      expect(arena.sample).toMatchObject({ categoryGames: 6_120 + 9_870, patches: ["26.22", "26.21"] });
+      expect(arena.sample.platforms).toHaveLength(12);
     }
   });
 
@@ -224,14 +247,15 @@ describe("the global builds' storage, read and demo (switched off)", () => {
     expect(state.rows).toBeGreaterThan(10);
     expect(state.bytes).toBeGreaterThan(0);
     expect(state.bytes).toBeLessThan(state.maxBytes);
-    expect(state.samples.map((s) => `${s.patch} ${s.category}`)).toEqual(["16.22 arena", "16.22 rift", "16.21 arena", "16.21 rift"]);
+    expect(state.samples.map((s) => `${s.patch} ${s.category}`)).toEqual(["16.22 arena", "16.22 rift", "16.21 arena", "16.21 rift", "16.20 rift"]);
     expect(JSON.stringify(state)).not.toMatch(/puuid|Thresh/i);
     expect(globalBuildsHealth({} as NodeJS.ProcessEnv)).toEqual({ collection: "off" });
     expect(globalBuildsHealth({ UNIIVERSE_DB_MODE: "memory" } as unknown as NodeJS.ProcessEnv)).toEqual({ collection: "off" });
   });
 
-  it("keeps the demo's rows inside a few KB per champion (the design's 10–30 MB for every champion on two patches)", () => {
-    const demo = demoGlobalBuilds({ current: "16.22", previous: "16.21" }, new Map(Object.entries(KEYS)));
+  it("keeps the demo's rows inside a few KB per champion (the design's 15–52 MB for every champion on three patches)", () => {
+    const demo = demoGlobalBuilds(WINDOW, new Map(Object.entries(KEYS)));
+    expect(new Set(demo.rows.map((r) => r.patch))).toEqual(new Set(WINDOW.patches));
     const perRow = JSON.stringify(demo.rows).length / demo.rows.length;
     expect(perRow).toBeLessThan(4_000);
   });

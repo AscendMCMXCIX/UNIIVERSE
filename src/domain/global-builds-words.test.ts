@@ -32,10 +32,10 @@ import { GLOBAL_PLATFORMS } from "./global-builds";
 
 /*
   Champion Intel's global builds in words (docs/GLOBAL_BUILDS.md, "What the page shows"): the source
-  line ("Global sample · 41,250 games · all regions, Diamond+ · patch 26.22", the previous patch said
-  so), each ⓘ one idea in at most about 25 words (never more than 40, as tip-length.test.ts counts),
-  plain statistics: no advice, no "best", a sample never called every game, and never a word that
-  the builds come from the team's own games.
+  line ("Global sample · 163,630 games · all regions, all ranks · last 3 patches"), each ⓘ one idea in
+  at most about 25 words (never more than 40, as tip-length.test.ts counts), plain statistics: no
+  advice, no "best", a sample never called every game, and never a word that the builds come from
+  the team's own games.
 */
 
 /** Words as tip-length.test.ts counts them: whitespace-separated, each with a letter or a digit. */
@@ -44,7 +44,8 @@ const REFUSED = /\b(timer|countdown|verified|tracked|tracking|best|should|recomm
 /** The team builds' wording, retired on 30 Nov 2026: never in the global builds' words. */
 const TEAM_SOURCE = /in the team's matches|team's (stored )?matches|Master\+|Ranked Solo\/Duo|Highest win rate/i;
 const PARTS = Object.keys(PART_LABELS) as GlobalPartKey[];
-const sample = { categoryGames: 41_250, patch: "26.22", currentPatch: "26.22", previousPatch: false, platforms: [...GLOBAL_PLATFORMS] };
+const WINDOW = ["26.22", "26.21", "26.20"];
+const sample = { categoryGames: 163_630, currentPatch: "26.22", patches: WINDOW, windowPatches: WINDOW, platforms: [...GLOBAL_PLATFORMS] };
 
 describe("the global builds' words", () => {
   it("name the three categories, Summoner's Rift first", () => {
@@ -53,34 +54,41 @@ describe("the global builds' words", () => {
     expect(categoryChoiceLabel("Thresh")).toBe("Thresh's builds: game mode");
   });
 
-  it("write the source line: a global sample, its games, all regions at Diamond and above, the patch", () => {
-    expect(sourceWords(sample)).toBe("Global sample · 41,250 games · all regions, Diamond+ · patch 26.22");
+  // Changed 1 Dec 2026 (the owner's request: every rank, the last 3 patches together): the line named one patch, the previous one said so, and "Diamond+".
+  it("write the source line: a global sample, its games, all regions and ranks, the patches counted together", () => {
+    expect(sourceWords(sample)).toBe("Global sample · 163,630 games · all regions, all ranks · last 3 patches");
     expect(sampleGamesWords({ categoryGames: 1 })).toBe("1 game");
-    // The previous patch is said so in the line.
-    expect(samplePatchWords({ patch: "26.21", currentPatch: "26.22", previousPatch: true })).toBe("patch 26.21 · not enough games on 26.22 yet");
-    expect(sourceWords({ ...sample, patch: "26.21", previousPatch: true })).toBe("Global sample · 41,250 games · all regions, Diamond+ · patch 26.21 · not enough games on 26.22 yet");
+    // The window's newest patches with games: "last 3 patches", or 2 (early in a season, or with the oldest not counted).
+    expect(samplePatchWords({ patches: WINDOW.slice(0, 2), windowPatches: WINDOW, currentPatch: "26.22" })).toBe("last 2 patches");
+    expect(samplePatchWords({ patches: ["27.2", "27.1"], windowPatches: ["27.2", "27.1"], currentPatch: "27.2" })).toBe("last 2 patches");
+    // One patch, or patches that are not the newest: named, older first.
+    expect(samplePatchWords({ patches: ["27.1"], windowPatches: ["27.1"], currentPatch: "27.1" })).toBe("patch 27.1");
+    expect(samplePatchWords({ patches: ["26.21"], windowPatches: WINDOW, currentPatch: "26.22" })).toBe("patch 26.21");
+    expect(samplePatchWords({ patches: ["26.22", "26.20"], windowPatches: WINDOW, currentPatch: "26.22" })).toBe("patches 26.20 and 26.22");
+    expect(samplePatchWords({ patches: ["26.21", "26.20"], windowPatches: WINDOW, currentPatch: "26.22" })).toBe("patches 26.20 and 26.21");
+    expect(samplePatchWords({ patches: [], windowPatches: WINDOW, currentPatch: "26.22" })).toBe("patch 26.22");
+    expect(sourceWords({ ...sample, categoryGames: 1, patches: ["26.21"] })).toBe("Global sample · 1 game · all regions, all ranks · patch 26.21");
   });
 
   // Added 30 Nov 2026 (review ops-4, privacy-all-regions-claim): the line said "all regions" whatever the regions counted.
-  it("say all regions only when every supported region has games counted on the patch shown, and name the missing ones in the ⓘ", () => {
+  it("say all regions only when every supported region has games counted in the window, and name the missing ones in the ⓘ", () => {
     expect(GLOBAL_PLATFORMS).toHaveLength(15);
-    expect(whereWords(GLOBAL_PLATFORMS)).toBe("all regions, Diamond+");
+    expect(whereWords(GLOBAL_PLATFORMS)).toBe("all regions, all ranks");
     expect(sourceTip(GLOBAL_PLATFORMS)).toBe(SOURCE_TIP);
     const without = (...gone: string[]) => GLOBAL_PLATFORMS.filter((p) => !gone.includes(p));
-    expect(whereWords(without("vn2"))).toBe("14 of 15 regions, Diamond+");
-    expect(sourceWords({ ...sample, platforms: without("vn2", "oc1") })).toBe("Global sample · 41,250 games · 13 of 15 regions, Diamond+ · patch 26.22");
-    expect(sourceTip(without("vn2", "oc1"))).toBe("Public matches of players at Diamond and above, none yet from OCE, VN, weighted by ladder size. A sample, not every game; the team's own games play no part.");
-    expect(sourceTip(without("vn2", "oc1", "tr1"))).toBe("Public matches of players at Diamond and above in 12 of 15 regions, weighted by ladder size. A sample, not every game; the team's own games play no part.");
-    expect(whereWords([])).toBe("0 of 15 regions, Diamond+");
+    expect(whereWords(without("vn2"))).toBe("14 of 15 regions, all ranks");
+    expect(sourceWords({ ...sample, platforms: without("vn2", "oc1") })).toBe("Global sample · 163,630 games · 13 of 15 regions, all ranks · last 3 patches");
+    expect(sourceTip(without("vn2", "oc1"))).toBe("Public matches from the ranked ladders of every tier, none yet from OCE, VN, weighted by ladder size. A sample, not every game; the team's own games play no part.");
+    expect(sourceTip(without("vn2", "oc1", "tr1"))).toBe("Public matches from the ranked ladders of 12 of 15 regions, every tier, weighted by ladder size. A sample, not every game; the team's own games play no part.");
+    expect(whereWords([])).toBe("0 of 15 regions, all ranks");
     for (const t of [sourceTip(without("vn2")), sourceTip(without("vn2", "oc1")), sourceTip([])]) expect(words(t), t).toBeLessThanOrEqual(30);
   });
 
-  it("say what the sample is in the source's ⓘ: high-elo players' matches, not every game, and the team's own games play no part", () => {
+  it("say what the sample is in the source's ⓘ: players of every rank on every region's ranked ladders, not every game, and the team's own games play no part", () => {
     expect(SOURCE_TIP).toMatch(/ranked ladders/);
-    // The high-elo frame (the owner's request of 30 Nov 2026): players at Diamond and above, never every tier.
-    expect(SOURCE_TIP).toMatch(/players at Diamond and above/);
-    expect(SOURCE_TIP).toMatch(/every region's/);
-    expect(SOURCE_TIP).not.toMatch(/every region and tier|every tier|all ranks/);
+    // Every rank (the owner's request of 1 Dec 2026; Diamond and above from 30 Nov), never "all players": unranked players are no frame of the sample.
+    expect(SOURCE_TIP).toMatch(/ranked ladders of every region and tier/);
+    expect(SOURCE_TIP).not.toMatch(/Diamond|all players|every player/);
     expect(SOURCE_TIP).toMatch(/weighted by ladder size/);
     expect(SOURCE_TIP).toMatch(/not every game/);
     expect(SOURCE_TIP).toMatch(/the team's own games play no part/);
@@ -89,8 +97,8 @@ describe("the global builds' words", () => {
   it("give the champion's games in a role, weighted, and the role's share", () => {
     expect(roleGamesWords("SUPPORT", 1234.4)).toBe("1,234 games as Support");
     expect(roleGamesWords(null, 1)).toBe("1 game");
-    // A match weighs more for each of its players in the frame (changed 30 Nov 2026, review statistics-1: the weighting was said as ladder size alone; the frame's players, Diamond and above, since the high-elo frame).
-    expect(roleGamesTip("Thresh", 1600, 1234)).toBe("1,600 of Thresh's games were seen. Weighted by ladder size and each match's players at Diamond and above, they count as 1,234 games: every share and threshold uses that.");
+    // A match weighs more for each of its ranked players (changed 30 Nov 2026, review statistics-1: the weighting was said as ladder size alone; "players at Diamond and above" from 30 Nov to 1 Dec).
+    expect(roleGamesTip("Thresh", 3700, 2851)).toBe("3,700 of Thresh's games were seen. Weighted by ladder size and each match's ranked players, they count as 2,851 games: every share and threshold uses that.");
     expect(`Support ${"82%"}${ROLE_SHARE_SAID}`).toBe("Support 82% of the champion's games");
   });
 
@@ -106,24 +114,20 @@ describe("the global builds' words", () => {
     expect(partEmptyWords("varied", 300)).toBe("No common choice in 300 games");
   });
 
-  it("put each state with nothing to show in one line", () => {
+  it("put each state with nothing to show in one line, over the window", () => {
     expect(noneWords("rift")).toBe("Summoner's Rift builds are not collected yet");
     expect(noneWords("arena")).toBe("Arena builds are not collected yet");
-    expect(noneTip("Nasus", "26.22")).toBe("No games of Nasus have been counted in the global sample on patch 26.22 or the one before.");
-    expect(fewWords(41.7, "26.22")).toBe("Not enough games yet on patch 26.22 (42 of 100)");
-    expect(fewTip("Cassiopeia", 41.7, "MID")).toBe("Builds show from 100 weighted games in one role. Cassiopeia has 42 as Mid in the global sample so far.");
-    expect(fewTip("Garen", 12, null)).toBe("Builds show from 100 weighted games in one role. Garen has 12 in the global sample so far.");
+    expect(noneTip("Nasus", WINDOW)).toBe("No games of Nasus have been counted in the global sample on patches 26.20 to 26.22.");
+    expect(noneTip("Nasus", ["27.2", "27.1"])).toBe("No games of Nasus have been counted in the global sample on patches 27.1 and 27.2.");
+    expect(noneTip("Nasus", ["27.1"])).toBe("No games of Nasus have been counted in the global sample on patch 27.1.");
+    expect(fewWords(41.7, WINDOW)).toBe("Not enough games yet in the last 3 patches (42 of 100)");
+    expect(fewWords(41.7, ["27.2", "27.1"])).toBe("Not enough games yet in the last 2 patches (42 of 100)");
+    expect(fewWords(41.7, ["27.1"])).toBe("Not enough games yet on patch 27.1 (42 of 100)");
+    expect(fewTip("Cassiopeia", 41.7, "MID", WINDOW)).toBe("Builds show from 100 weighted games in one role. Cassiopeia has 42 as Mid in the global sample over the last 3 patches.");
+    expect(fewTip("Garen", 12, null, ["27.1"])).toBe("Builds show from 100 weighted games in one role. Garen has 12 in the global sample on patch 27.1.");
     expect(MAYHEM_WORDS).toBe("ARAM: Mayhem builds aren't available, as Riot keeps these matches private.");
     expect(UNAVAILABLE_WORDS).toBe("Builds can't be loaded right now.");
     expect(ARENA_NO_WIN_RATES).toBe("No win rates: Riot does not allow them for Arena augments and items.");
-  });
-
-  // Added 30 Nov 2026 (review privacy-few-previous-patch): the previous patch's count read as the current patch's, with "yet" and "so far".
-  it("say when the count of too few games is the previous patch's, and that the current one has fewer", () => {
-    expect(fewWords(41.7, "26.21", "26.22")).toBe("Not enough games on patch 26.22 yet (previous patch 26.21: 42 of 100)");
-    expect(fewWords(41.7, "26.22", "26.22")).toBe("Not enough games yet on patch 26.22 (42 of 100)");
-    expect(fewTip("Cassiopeia", 41.7, "MID", "26.21")).toBe("Builds show from 100 weighted games in one role. Cassiopeia has 42 as Mid in the global sample on the previous patch, 26.21.");
-    expect(fewTip("Cassiopeia", 41.7, "MID", "26.21")).not.toMatch(/so far/);
   });
 
   it("keep every ⓘ short and factual, with no advice and no team-source wording", () => {
@@ -134,9 +138,9 @@ describe("the global builds' words", () => {
       CLOSE_TIP,
       roleGamesTip("Kog'Maw", 123_456, 98_765),
       winTip(0.514, 12_345, { low: 0.481, high: 0.553 }),
-      noneTip("Nunu & Willump", "26.22"),
-      fewTip("Nunu & Willump", 99.4, "JUNGLE"),
-      fewTip("Nunu & Willump", 99.4, "JUNGLE", "26.21"),
+      noneTip("Nunu & Willump", WINDOW),
+      fewTip("Nunu & Willump", 99.4, "JUNGLE", WINDOW),
+      fewTip("Nunu & Willump", 99.4, "JUNGLE", ["27.1"]),
       sourceTip(GLOBAL_PLATFORMS.slice(2)),
       ...PARTS.map((p) => optionTip(p, { share: 0.333, games: 12_345 }, 23_456)),
     ];
@@ -144,7 +148,7 @@ describe("the global builds' words", () => {
       expect(words(t), t).toBeLessThanOrEqual(30);
       expect(t, t).not.toMatch(REFUSED);
     }
-    const lines = [sourceWords(sample), noneWords("rift"), fewWords(42, "26.22"), MAYHEM_WORDS, UNAVAILABLE_WORDS, ARENA_NO_WIN_RATES, ...Object.values(PART_LABELS), ...tips];
+    const lines = [sourceWords(sample), noneWords("rift"), fewWords(42, WINDOW), MAYHEM_WORDS, UNAVAILABLE_WORDS, ARENA_NO_WIN_RATES, ...Object.values(PART_LABELS), ...tips];
     for (const t of lines) expect(t, t).not.toMatch(TEAM_SOURCE);
   });
 

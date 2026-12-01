@@ -144,6 +144,7 @@ export function readChampionLookup() {
       buildsCategories: [...(choice?.querySelectorAll("[role=radio]") ?? [])].map((b) => b.getAttribute("data-value")).join(","),
       buildsAddressBuild: new URLSearchParams(location.search).has("build"),
       buildsLine: view?.querySelector('[data-testid="lookup-build-source"]')?.getAttribute("data-line") ?? "",
+      buildsCurrentPatch: view?.querySelector('[data-testid="lookup-build-source"]')?.getAttribute("data-current-patch") ?? null,
       buildsState: text(view?.querySelector('[data-testid="lookup-build-state"] span')),
       // The retired team builds' words anywhere in the section (its tips' words included).
       buildsTeamWords: /in the team's matches|team's (?:stored )?(?:matches|games)|\bteammates?\b|Master\+|Ranked Solo\/Duo|Ranked Flex|Normal Draft|Highest win rate/i.test(view?.textContent ?? ""),
@@ -299,8 +300,7 @@ export function championLookupVerdicts({ kind, champion, at, wide, hastedRead, a
     if (healthGlobalBuilds === "off") fact(`/api/health says the global builds' collection is off, and ${champion}'s builds say they are not collected yet, in one line`, at.buildsStatus === "none" && NONE_LINE.test(at.buildsState) && at.buildsParts.length === 0, { status: at.buildsStatus, line: at.buildsState });
     else if (healthGlobalBuilds === "on" || healthGlobalBuilds === "demo") {
       if (at.buildsStatus === "shown") {
-        const m = SOURCE_LINE.exec(at.buildsLine);
-        fact("the builds' source line says a global sample, its games, all regions at Diamond and above and the current patch (or the previous one, said so)", !!m && (game === null || m[1] === game || m[2] === game), { line: at.buildsLine, game });
+        fact("the builds' source line says a global sample, its games, all regions and ranks and the patches counted together (the last 3), its current patch the game's", SOURCE_LINE.test(at.buildsLine) && (game === null || at.buildsCurrentPatch === game), { line: at.buildsLine, currentPatch: at.buildsCurrentPatch, game });
         const parts = at.buildsParts.map((r) => r.part);
         const ok = (r) => (r.status === "shown" ? r.options >= 1 && r.options <= 3 && (r.part === "skills" || r.part === "boots" || r.pictures > 0) : r.options === 0);
         fact("each part of the builds shows up to three choices as icons, or says why there are none", ["page", "spells", "skills", "start", "boots", "core", "build", "item4", "item5", "item6"].every((p) => parts.includes(p)) && at.buildsParts.every(ok), { parts: at.buildsParts.map((r) => `${r.part}:${r.status}:${r.options}`) });

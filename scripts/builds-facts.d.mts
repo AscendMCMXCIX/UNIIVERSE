@@ -33,6 +33,8 @@ export interface BuildsColumnRead {
   defaultRole: string | null;
   roles: Array<{ role: string; games: number; share: number }>;
   line: string;
+  /** The window's current patch, public name (the source's data-current-patch). */
+  currentPatch: string | null;
   sourceTip: string;
   sampleGames: number | null;
   roleGames: number | null;

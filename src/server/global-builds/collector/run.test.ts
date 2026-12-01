@@ -45,6 +45,8 @@ interface World {
   ladderError?: Map<string, RiotApiError>;
   /** Throw this after this many requests. */
   failAfter?: { n: number; error: unknown };
+  /** The matches' game version (the test matches' default: 16.23). */
+  version?: string;
 }
 
 function world(over: Partial<World> = {}): World {
@@ -66,15 +68,15 @@ function gamesOf(puuid: string, type: string): string[] {
 function owner(id: string): string {
   return id;
 }
-function buildMatch(id: string): { match: RiotMatch; timeline: RiotMatchTimeline } {
+function buildMatch(id: string, gameVersion?: string): { match: RiotMatch; timeline: RiotMatchTimeline } {
   const kind = id[5];
   if (kind === "M") {
     const seats: SeatScript[] = [{ puuid: `gb-${id}-0`, championId: 86, win: true }];
-    return { match: riotMatch({ matchId: id, queueId: 450, mapId: 12, gameMode: "ARAM", seats }), timeline: riotTimeline(id, seats) };
+    return { match: riotMatch({ matchId: id, queueId: 450, mapId: 12, gameMode: "ARAM", gameVersion, seats }), timeline: riotTimeline(id, seats) };
   }
   if (kind === "A") {
     const seats: SeatScript[] = Array.from({ length: 16 }, (_, i) => ({ puuid: `gb-${id}-${i}`, championId: [86, 222, 103, 412, 122, 254, 69, 51, 89, 64, 157, 236, 498, 432, 81, 875][i]!, win: i < 6, augments: [1205, 2087], items: [223031], subteam: Math.floor(i / 2) + 1, placement: Math.floor(i / 2) + 1, purchases: [[20_000, 223006], [100_000, 223031]], skills: SKILLS_QEW.slice(0, 16) }));
-    return { match: riotMatch({ matchId: id, queueId: 1700, mapId: 30, gameMode: "CHERRY", gameDuration: 1_200, seats }), timeline: riotTimeline(id, seats) };
+    return { match: riotMatch({ matchId: id, queueId: 1700, mapId: 30, gameMode: "CHERRY", gameDuration: 1_200, gameVersion, seats }), timeline: riotTimeline(id, seats) };
   }
   const positions = ["TOP", "JUNGLE", "MIDDLE", "BOTTOM", "UTILITY"];
   const member = id.includes("DIAMONDII") && !id.includes("DIAMONDIII") && id.endsWith("1");
@@ -86,7 +88,7 @@ function buildMatch(id: string): { match: RiotMatch; timeline: RiotMatchTimeline
     purchases: i === 3 ? MARKSMAN_PURCHASES : [[15_000, 1055], [700_000, 6672], [1_300_000, 3031], [1_700_000, 3072]],
     skills: SKILLS_QEW,
   }));
-  return { match: riotMatch({ matchId: id, queueId: 420, mapId: 11, gameMode: "CLASSIC", seats }), timeline: riotTimeline(id, seats) };
+  return { match: riotMatch({ matchId: id, queueId: 420, mapId: 11, gameMode: "CLASSIC", gameVersion, seats }), timeline: riotTimeline(id, seats) };
 }
 
 function fakeRiot(w: World): CollectorRiot {
@@ -117,11 +119,11 @@ function fakeRiot(w: World): CollectorRiot {
     },
     async match(_platform, id) {
       take("region", "match");
-      return buildMatch(id).match;
+      return buildMatch(id, w.version).match;
     },
     async timeline(_platform, id) {
-      take("region", buildMatch(id).match.info.participants.some((p) => p.puuid === MEMBER) ? "timeline of a member's game" : "timeline");
-      return buildMatch(id).timeline;
+      take("region", buildMatch(id, w.version).match.info.participants.some((p) => p.puuid === MEMBER) ? "timeline of a member's game" : "timeline");
+      return buildMatch(id, w.version).timeline;
     },
     requestsByHost: () => ({ ...byHost }),
   };
@@ -306,6 +308,24 @@ describe("the collector, switched on (the test's switch)", () => {
     expect(tiers.every((t) => LADDER_STRATA.some((x) => x.tier === t))).toBe(true);
   });
 
+  // Added 1 Dec 2026 (the window of three patches): the app keeps the current patch and the two before it.
+  it("counts a game of the oldest patch the app keeps (oldestPatch: two before the current one), and from an app on an older commit only from the previous patch", async () => {
+    const rowsOf = (w: World) => windows(w).flatMap((x) => x.rows as unknown as Array<{ patch: string }>);
+    const w = world({ version: "16.21.712.6386" });
+    await runCollector(deps(w, {}, state({ oldestPatch: "16.21" })));
+    expect(rowsOf(w).length).toBeGreaterThan(0);
+    expect(new Set(rowsOf(w).map((r) => r.patch))).toEqual(new Set(["16.21"]));
+    // An app that sends no oldestPatch (on an older commit): the previous patch is the oldest, so a game of 16.21 counts nowhere.
+    const old = world({ version: "16.21.712.6386" });
+    await runCollector(deps(old, {}, state()));
+    expect(windows(old).length).toBeGreaterThan(0);
+    expect(rowsOf(old)).toEqual([]);
+    // And a game older than the oldest kept counts nowhere either.
+    const older = world({ version: "16.20.712.6386" });
+    await runCollector(deps(older, {}, state({ oldestPatch: "16.21" })));
+    expect(rowsOf(older)).toEqual([]);
+  });
+
   it("finds a ladder's size in a few requests whatever its length", async () => {
     for (const n of [0, 1, 199, 200, 201, 4_000, 123_457]) {
       let requests = 0;
@@ -463,5 +483,10 @@ describe("the collector's calls to the app", () => {
     await expect(appClient(ENV, { fetchImpl: bad as unknown as typeof fetch }).state()).rejects.toThrow("the app answered 200");
     const good = vi.fn(async () => new Response(JSON.stringify(state()), { status: 200 }));
     expect((await appClient(ENV, { fetchImpl: good as unknown as typeof fetch }).state()).currentPatch).toBe("16.23");
+    // The oldest patch kept (1 Dec 2026), and an app that sends none (an older commit), both accepted; a bad one refused.
+    const withOldest = vi.fn(async () => new Response(JSON.stringify(state({ oldestPatch: "16.21" })), { status: 200 }));
+    expect((await appClient(ENV, { fetchImpl: withOldest as unknown as typeof fetch }).state()).oldestPatch).toBe("16.21");
+    const badOldest = vi.fn(async () => new Response(JSON.stringify(state({ oldestPatch: "sixteen" })), { status: 200 }));
+    await expect(appClient(ENV, { fetchImpl: badOldest as unknown as typeof fetch }).state()).rejects.toThrow("the app answered 200");
   });
 });

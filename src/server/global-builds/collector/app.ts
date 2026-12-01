@@ -17,6 +17,8 @@ const stateSchema = z.object({
   collection: z.object({ open: z.boolean(), off: z.array(z.string().max(40)).max(10) }),
   currentPatch: z.string().regex(/^\d{1,2}\.\d{1,2}$/).nullable(),
   previousPatch: z.string().regex(/^\d{1,2}\.\d{1,2}$/).nullable(),
+  // Optional: an app on an older commit sends none (the collector then keeps the previous patch on).
+  oldestPatch: z.string().regex(/^\d{1,2}\.\d{1,2}$/).nullable().optional(),
   cursors: z.record(z.string().max(8), instant),
   population: z.array(z.object({ platform: z.string().max(8), tier: z.string().max(12), division: z.string().max(3), players: z.number().int().min(0), pages: z.number().int().min(0), readAt: instant })).max(1_000),
   names: z.number().int().min(0),

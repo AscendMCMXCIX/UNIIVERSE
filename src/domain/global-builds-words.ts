@@ -46,16 +46,16 @@ const pct = (x: number) => percent(x, 0);
 
 /** The source line's first words, behind its ⓘ. */
 export const SOURCE_WORDS = "Global sample";
-/** What the sample is: high-elo players' matches (the frame's floor, FRAME_FLOOR: Diamond), never every game, never the team's (with every supported region counted on the patch shown). */
-export const SOURCE_TIP = "Public matches of players at Diamond and above on every region's ranked ladders, weighted by ladder size. A sample, not every game; the team's own games play no part.";
-/** The frame's tiers in the source line: Diamond and above (FRAME_FLOOR). */
-const FRAME_WORDS = "Diamond+";
-/** Where the sample's games come from, with every supported region counted on the patch shown. */
+/** What the sample is: players of every rank on every region's ranked ladders (the frame, FRAME_FLOOR: Iron), never every game, never the team's (with every supported region counted in the window). */
+export const SOURCE_TIP = "Public matches of players on the ranked ladders of every region and tier, weighted by ladder size. A sample, not every game; the team's own games play no part.";
+/** The frame's tiers in the source line: every one (FRAME_FLOOR: Iron). */
+const FRAME_WORDS = "all ranks";
+/** Where the sample's games come from, with every supported region counted in the window. */
 export const WHERE_WORDS = `all regions, ${FRAME_WORDS}`;
 
 const countedOf = (platforms: readonly string[]) => GLOBAL_PLATFORMS.filter((p) => platforms.includes(p));
 
-/** Where the sample's games come from: "all regions, Diamond+" only when every supported region has games counted on the patch shown, else "13 of 15 regions, Diamond+". */
+/** Where the sample's games come from: "all regions, all ranks" only when every supported region has games counted in the window, else "13 of 15 regions, all ranks". */
 export function whereWords(platforms: readonly string[]): string {
   const counted = countedOf(platforms).length;
   return counted === GLOBAL_PLATFORMS.length ? WHERE_WORDS : `${formatCount(counted)} of ${formatCount(GLOBAL_PLATFORMS.length)} regions, ${FRAME_WORDS}`;
@@ -65,22 +65,36 @@ export function whereWords(platforms: readonly string[]): string {
 export function sourceTip(platforms: readonly string[]): string {
   const missing = GLOBAL_PLATFORMS.filter((p) => !platforms.includes(p));
   if (!missing.length) return SOURCE_TIP;
-  const where = missing.length <= 2 ? `, none yet from ${missing.map((p) => getRiotPlatform(p)?.label ?? p.toUpperCase()).join(", ")}` : ` in ${formatCount(countedOf(platforms).length)} of ${formatCount(GLOBAL_PLATFORMS.length)} regions`;
-  return `Public matches of players at Diamond and above${where}, weighted by ladder size. A sample, not every game; the team's own games play no part.`;
+  const where = missing.length <= 2 ? `of every tier, none yet from ${missing.map((p) => getRiotPlatform(p)?.label ?? p.toUpperCase()).join(", ")}` : `of ${formatCount(countedOf(platforms).length)} of ${formatCount(GLOBAL_PLATFORMS.length)} regions, every tier`;
+  return `Public matches from the ranked ladders ${where}, weighted by ladder size. A sample, not every game; the team's own games play no part.`;
 }
 
-/** "41,250 games": the category's games observed on the patch shown, every champion. */
+/** "163,630 games": the category's games observed over the window, every champion. */
 export function sampleGamesWords(s: Pick<GlobalSample, "categoryGames">): string {
   return games(s.categoryGames);
 }
 
-/** "patch 26.22", or on the previous patch "patch 26.21 · not enough games on 26.22 yet". */
-export function samplePatchWords(s: Pick<GlobalSample, "patch" | "currentPatch" | "previousPatch">): string {
-  return s.previousPatch ? `patch ${s.patch} · not enough games on ${s.currentPatch} yet` : `patch ${s.patch}`;
+/** The window in words: "the last 3 patches" (or 2, early in a season), or "patch 27.1" when the window is one patch. */
+export function windowWords(windowPatches: readonly string[]): string {
+  return windowPatches.length > 1 ? `the last ${formatCount(windowPatches.length)} patches` : `patch ${windowPatches[0] ?? ""}`;
 }
 
-/** The whole source line ("Global sample · 41,250 games · all regions, Diamond+ · patch 26.22"; "13 of 15 regions, Diamond+" while some region has none counted). */
-export function sourceWords(s: Pick<GlobalSample, "categoryGames" | "patch" | "currentPatch" | "previousPatch" | "platforms">): string {
+/**
+ * The patches the sample's games are of: "last 3 patches" (or "last 2 patches") when they are the
+ * window's newest ones, "patch 26.22" for one, otherwise both named, older first ("patches 26.20 and
+ * 26.22": a patch between them, or the current one, has none counted).
+ */
+export function samplePatchWords(s: Pick<GlobalSample, "patches" | "windowPatches" | "currentPatch">): string {
+  const k = s.patches.length;
+  if (k === 0) return `patch ${s.currentPatch}`;
+  if (k === 1) return `patch ${s.patches[0]}`;
+  if (s.patches.every((p, i) => s.windowPatches[i] === p)) return `last ${formatCount(k)} patches`;
+  const older = [...s.patches].reverse();
+  return `patches ${older.slice(0, -1).join(", ")} and ${older[older.length - 1]}`;
+}
+
+/** The whole source line ("Global sample · 163,630 games · all regions, all ranks · last 3 patches"; "13 of 15 regions, all ranks" while some region has none counted). */
+export function sourceWords(s: Pick<GlobalSample, "categoryGames" | "patches" | "windowPatches" | "currentPatch" | "platforms">): string {
   return `${SOURCE_WORDS} · ${sampleGamesWords(s)} · ${whereWords(s.platforms)} · ${samplePatchWords(s)}`;
 }
 
@@ -93,9 +107,9 @@ export function roleGamesWords(role: Role | null, n: number): string {
   return role ? `${games(n)} as ${ROLE_LABELS[role]}` : games(n);
 }
 
-/** The champion's games, weighted: how many were seen, and what they are worth as a sample (a match weighs more for each of its players at Diamond and above: docs/GLOBAL_BUILDS.md, "What the weights estimate"). */
+/** The champion's games, weighted: how many were seen, and what they are worth as a sample (a match weighs more for each of its ranked players: docs/GLOBAL_BUILDS.md, "What the weights estimate"). */
 export function roleGamesTip(name: string, observed: number, effective: number): string {
-  return `${formatCount(observed)} of ${name}'s games were seen. Weighted by ladder size and each match's players at Diamond and above, they count as ${games(effective)}: every share and threshold uses that.`;
+  return `${formatCount(observed)} of ${name}'s games were seen. Weighted by ladder size and each match's ranked players, they count as ${games(effective)}: every share and threshold uses that.`;
 }
 
 /** A role's share of the champion's games ("82%"), and the words a screen reader hears after it ("Support 82% of the champion's games"). */
@@ -205,24 +219,29 @@ export const IN_ORDER_WORDS = "In purchase order:";
    The states with nothing to show: one compact line each.
 --------------------------------------------------------------------------------------------- */
 
-/** Not collected yet: nothing counted for the champion in this category on the current or previous patch. */
+/** Not collected yet: nothing counted for the champion in this category on any patch of the window. */
 export function noneWords(category: "rift" | "arena"): string {
   return `${CATEGORY_LABELS[category]} builds are not collected yet`;
 }
-export function noneTip(championName: string, currentPatch: string): string {
-  return `No games of ${championName} have been counted in the global sample on patch ${currentPatch} or the one before.`;
+/** The window's patches named ("patches 26.20 to 26.22", "patches 27.1 and 27.2", "patch 27.1"), from its public names newest first. */
+function patchSpan(windowPatches: readonly string[]): string {
+  const older = [...windowPatches].reverse();
+  if (older.length <= 1) return `patch ${older[0] ?? ""}`;
+  return older.length === 2 ? `patches ${older[0]} and ${older[1]}` : `patches ${older[0]} to ${older[older.length - 1]}`;
+}
+export function noneTip(championName: string, windowPatches: readonly string[]): string {
+  return `No games of ${championName} have been counted in the global sample on ${patchSpan(windowPatches)}.`;
 }
 
-/** Not enough games yet, with the count: of the current patch, or of the previous patch when it holds more (said so: it will gain few more). */
-export function fewWords(games: number, patch: string, currentPatch: string = patch): string {
-  if (patch !== currentPatch) return `Not enough games on patch ${currentPatch} yet (previous patch ${patch}: ${formatCount(games)} of ${formatCount(SHOW_GAMES)})`;
-  return `Not enough games yet on patch ${patch} (${formatCount(games)} of ${formatCount(SHOW_GAMES)})`;
+/** Not enough games yet, with the count, over the window ("in the last 3 patches"; "on patch 27.1" when the window is one patch). */
+export function fewWords(games: number, windowPatches: readonly string[]): string {
+  const where = windowPatches.length > 1 ? `in ${windowWords(windowPatches)}` : `on ${windowWords(windowPatches)}`;
+  return `Not enough games yet ${where} (${formatCount(games)} of ${formatCount(SHOW_GAMES)})`;
 }
-export function fewTip(championName: string, games: number, role: Role | null, previousPatch: string | null = null): string {
+export function fewTip(championName: string, games: number, role: Role | null, windowPatches: readonly string[]): string {
   const where = role ? ` as ${ROLE_LABELS[role]}` : "";
-  return previousPatch
-    ? `Builds show from ${formatCount(SHOW_GAMES)} weighted games in one role. ${championName} has ${formatCount(games)}${where} in the global sample on the previous patch, ${previousPatch}.`
-    : `Builds show from ${formatCount(SHOW_GAMES)} weighted games in one role. ${championName} has ${formatCount(games)}${where} in the global sample so far.`;
+  const over = windowPatches.length > 1 ? `over ${windowWords(windowPatches)}` : `on ${windowWords(windowPatches)}`;
+  return `Builds show from ${formatCount(SHOW_GAMES)} weighted games in one role. ${championName} has ${formatCount(games)}${where} in the global sample ${over}.`;
 }
 
 /** ARAM: Mayhem (Riot's name for the mode): Riot keeps its matches private. */

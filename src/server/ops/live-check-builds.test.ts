@@ -57,7 +57,8 @@ const column = (n: number, over: Partial<BuildsColumnRead> = {}): BuildsColumnRe
     { role: "SUPPORT", games: 1450, share: 0.82 },
     { role: "ADC", games: 160, share: 0.09 },
   ],
-  line: "Global sample · 41,250 games · all regions, Diamond+ · patch 26.23",
+  line: "Global sample · 163,630 games · all regions, all ranks · last 3 patches",
+  currentPatch: "26.23",
   sourceTip: SOURCE_TIP,
   sampleGames: 41_250,
   roleGames: 1450,
@@ -102,19 +103,26 @@ describe("the Production check's builds facts", () => {
     expect(BUILD_RULES).toEqual({ show: SHOW_GAMES, small: SMALL_SAMPLE_GAMES, part: PART_MIN_GAMES, optionGames: OPTION_MIN_GAMES, optionShare: OPTION_MIN_SHARE, options: OPTIONS_PER_PART, winGames: WIN_RATE_GAMES });
     expect(CATEGORY_NAMES).toEqual(CATEGORY_LABELS);
     const all = [...GLOBAL_PLATFORMS];
-    expect(SOURCE_LINE.test(sourceWords({ categoryGames: 41_250, patch: "26.23", currentPatch: "26.23", previousPatch: false, platforms: all }))).toBe(true);
-    expect(SOURCE_LINE.exec(sourceWords({ categoryGames: 1, patch: "26.22", currentPatch: "26.23", previousPatch: true, platforms: all }))?.slice(1)).toEqual(["26.22", "26.23"]);
+    const W = ["26.23", "26.22", "26.21"];
+    const sample = { categoryGames: 163_630, currentPatch: "26.23", patches: W, windowPatches: W, platforms: all };
+    expect(SOURCE_LINE.test(sourceWords(sample))).toBe(true);
+    expect(SOURCE_LINE.test(sourceWords({ ...sample, patches: W.slice(0, 2) }))).toBe(true);
+    expect(SOURCE_LINE.test(sourceWords({ ...sample, categoryGames: 1, patches: ["26.22"] }))).toBe(true);
+    expect(SOURCE_LINE.test(sourceWords({ ...sample, patches: ["26.23", "26.21"] }))).toBe(true);
+    expect(SOURCE_LINE.test(sourceWords({ ...sample, currentPatch: "27.1", patches: ["27.1"], windowPatches: ["27.1"] }))).toBe(true);
     // Added 30 Nov 2026 (review ops-4): with a region not counted the line says how many are, and its ⓘ still says what the sample is.
-    expect(SOURCE_LINE.test(sourceWords({ categoryGames: 41_250, patch: "26.23", currentPatch: "26.23", previousPatch: false, platforms: all.slice(2) }))).toBe(true);
-    expect(SOURCE_LINE.test("Global sample · 41,250 games · all regions · patch 26.23")).toBe(false);
-    // Added 30 Nov 2026 (the high-elo frame): the sample is of players at Diamond and above, never every rank.
-    expect(SOURCE_LINE.test("Global sample · 41,250 games · all regions and ranks · patch 26.23")).toBe(false);
-    expect(SOURCE_LINE.test("Global sample · 41,250 games · 13 of 15 regions, all ranks · patch 26.23")).toBe(false);
-    expect(sectionProblems(column(1, { line: sourceWords({ categoryGames: 41_250, patch: "26.23", currentPatch: "26.23", previousPatch: false, platforms: all.slice(1) }), sourceTip: sourceTip(all.slice(1)) }), "26.23")).toEqual([]);
+    expect(SOURCE_LINE.test(sourceWords({ ...sample, platforms: all.slice(2) }))).toBe(true);
+    expect(SOURCE_LINE.test("Global sample · 41,250 games · all regions · last 3 patches")).toBe(false);
+    // Changed 1 Dec 2026 (every rank, the last 3 patches): the high-elo frame's words and one patch, the previous one said so, are no longer the page's.
+    expect(SOURCE_LINE.test("Global sample · 41,250 games · all regions, Diamond+ · patch 26.23")).toBe(false);
+    expect(SOURCE_LINE.test("Global sample · 41,250 games · all regions, all ranks · patch 26.22 · not enough games on 26.23 yet")).toBe(false);
+    expect(SOURCE_LINE.test("Global sample · 41,250 games · all regions, all ranks · last 4 patches")).toBe(false);
+    expect(sectionProblems(column(1, { line: sourceWords({ ...sample, platforms: all.slice(1) }), sourceTip: sourceTip(all.slice(1)) }), "26.23")).toEqual([]);
+    expect(sectionProblems(column(1, { line: sourceWords({ ...sample, platforms: all.slice(3) }), sourceTip: sourceTip(all.slice(3)) }), "26.23")).toEqual([]);
     expect(lineProblems(none(1))).toEqual([]);
-    expect(lineProblems(column(1, { status: "few", stateLine: fewWords(42, "26.23"), parts: [] }))).toEqual([]);
-    // Added 30 Nov 2026 (review privacy-few-previous-patch): the previous patch's count, said so.
-    expect(lineProblems(column(1, { status: "few", stateLine: fewWords(42, "26.22", "26.23"), parts: [] }))).toEqual([]);
+    expect(lineProblems(column(1, { status: "few", stateLine: fewWords(42, W), parts: [] }))).toEqual([]);
+    expect(lineProblems(column(1, { status: "few", stateLine: fewWords(42, ["27.1"]), parts: [] }))).toEqual([]);
+    expect(lineProblems(column(1, { status: "few", stateLine: "Not enough games on patch 26.23 yet (previous patch 26.22: 42 of 100)", parts: [] }))).not.toEqual([]);
     expect(lineProblems(mayhem(1))).toEqual([]);
     expect(noneWords("arena")).toBe("Arena builds are not collected yet");
     // The source's ⓘ says "the team's own games play no part": that is not a team word.
@@ -140,7 +148,7 @@ describe("the Production check's builds facts", () => {
   it("off: never builds, and every opened champion's line says so", () => {
     const name = "/api/health says the global builds' collection is off, and every champion opened says its Summoner's Rift builds are not collected yet, in one line";
     expect(failed({ ...OFF, at: read([column(1)]) })).toContain(name);
-    expect(failed({ ...OFF, at: read([column(1, { status: "few", stateLine: fewWords(42, "26.23"), parts: [] })]) })).toEqual([name]);
+    expect(failed({ ...OFF, at: read([column(1, { status: "few", stateLine: fewWords(42, ["26.23", "26.22", "26.21"]), parts: [] })]) })).toEqual([name]);
     expect(failed({ ...OFF, arena: read([arenaShown(1)], { buildInAddress: "arena", mark: true }) })).toEqual(["Arena chosen in the page (no page load, build=arena in the address): not collected yet, in one line"]);
   });
 
@@ -157,13 +165,15 @@ describe("the Production check's builds facts", () => {
     expect(failed({ ...OFF, at: read([{ ...none(1), identity: true }]) })).toEqual(["no Riot ID or account id in the builds"]);
   });
 
-  it("on: the source line is the global sample's on /api/health's patch, or the previous one said so", () => {
-    const source = "a popular champion's Summoner's Rift builds: the source line (a global sample, its games, all regions at Diamond and above, /api/health's patch or the previous one said so) and its ⓘ (players at Diamond and above, not every game, the team's own games no part)";
-    expect(failed({ ...ON, at: read([column(1, { line: "Global sample · 41,250 games · all regions, Diamond+ · patch 26.22 · not enough games on 26.23 yet" })]) })).toEqual([]);
-    expect(failed({ ...ON, at: read([column(1, { line: "Global sample · 41,250 games · all regions, Diamond+ · patch 26.22" })]) })).toEqual([source]);
-    // The frame before 30 Nov 2026 (every tier) is not the sample's.
-    expect(failed({ ...ON, at: read([column(1, { line: "Global sample · 41,250 games · all regions and ranks · patch 26.23" })]) })).toEqual([source]);
-    expect(failed({ ...ON, at: read([column(1, { sourceTip: "Public matches of players on the ranked ladders of every region and tier, weighted by ladder size. A sample, not every game; the team's own games play no part." })]) })).toEqual([source]);
+  it("on: the source line is the global sample's over the last 3 patches, its current patch /api/health's", () => {
+    const source = "a popular champion's Summoner's Rift builds: the source line (a global sample, its games, all regions and ranks, the last 3 patches counted together, the current one /api/health's) and its ⓘ (the ranked ladders of every tier, not every game, the team's own games no part)";
+    expect(failed({ ...ON, at: read([column(1, { line: "Global sample · 104,730 games · all regions, all ranks · last 2 patches" })]) })).toEqual([]);
+    expect(failed({ ...ON, at: read([column(1, { line: "Global sample · 63,480 games · all regions, all ranks · patch 26.22" })]) })).toEqual([]);
+    // The window's current patch is not the game's.
+    expect(failed({ ...ON, at: read([column(1, { currentPatch: "26.22" })]) })).toEqual([source]);
+    // The high-elo frame's words (30 Nov to 1 Dec 2026), and one patch with the previous one said so, are not the sample's.
+    expect(failed({ ...ON, at: read([column(1, { line: "Global sample · 41,250 games · all regions, Diamond+ · patch 26.23" })]) })).toEqual([source]);
+    expect(failed({ ...ON, at: read([column(1, { sourceTip: "Public matches of players at Diamond and above on every region's ranked ladders, weighted by ladder size. A sample, not every game; the team's own games play no part." })]) })).toEqual([source]);
     expect(failed({ ...ON, at: read([column(1, { line: "From 143 games in the team's matches · patch 26.23 · all ranks" })]) })).toEqual([source]);
     expect(failed({ ...ON, at: read([column(1, { sourceTip: "Public matches." })]) })).toEqual([source]);
   });
@@ -227,7 +237,7 @@ describe("the Production check's builds facts", () => {
   it("on: Compare's rows level; a popular champion without builds yet is a warning with its line, never a failure", () => {
     const level = "Compare: each part's row level across the two champions' builds, group by group, every part in one of them, nothing scrolling inside";
     expect(failed({ ...ON, at: read([column(1), column(2, { parts: RIFT.map((p, i) => part(p, { top: 500 + i * 40 + (p === "core" ? 6 : 0) })) })]) })).toEqual([level]);
-    const empty = { ...ON, at: read([none(1), column(2, { status: "few", stateLine: fewWords(42, "26.23"), parts: [], roles: [] })]), arena: read([none(1, "arena"), none(2, "arena")], { buildInAddress: "arena", mark: true }) };
+    const empty = { ...ON, at: read([none(1), column(2, { status: "few", stateLine: fewWords(42, ["26.23", "26.22", "26.21"]), parts: [], roles: [] })]), arena: read([none(1, "arena"), none(2, "arena")], { buildInAddress: "arena", mark: true }) };
     expect(failed(empty)).toEqual([]);
     expect(buildsVerdicts(empty).some((v) => v.status === "WARN" && /none of the popular champions/.test(v.name))).toBe(true);
     expect(failed({ ...empty, at: read([{ ...none(1), stateLine: "Not enough Ranked Flex games" }]) })).toEqual(["each champion without builds says so in one line (not collected yet, or not enough games yet with the count)"]);

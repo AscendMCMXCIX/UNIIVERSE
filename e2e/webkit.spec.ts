@@ -410,7 +410,7 @@ test("Champion Intel's builds on an iPhone: the category and role choices are 44
   await expect(view).toHaveAttribute("data-category", "arena");
   // The line's words, then its ⓘ (the tip's text is the button's description, not part of the line).
   await expect(view.getByTestId("lookup-build-state").locator(":scope > span").first()).toHaveText("Arena builds are not collected yet");
-  await expect(view.getByTestId("lookup-build-state-tip")).toHaveAccessibleDescription("No games of Thresh have been counted in the global sample on patch 26.22 or the one before.");
+  await expect(view.getByTestId("lookup-build-state-tip")).toHaveAccessibleDescription("No games of Thresh have been counted in the global sample on patches 26.20 to 26.22.");
   await expect(page).toHaveURL(/[?&]champion=Thresh&role=ADC&build=arena$/);
   await fitsWidth(page, "Champion Intel's builds");
 });

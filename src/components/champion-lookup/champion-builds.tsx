@@ -78,18 +78,18 @@ import { useBuildsChoice } from "./builds-choice";
 
 /*
   CHAMPION INTEL's builds and runes for one champion (docs/CHAMPION_INTEL.md, "Builds and runes";
-  docs/GLOBAL_BUILDS.md, "What the page shows"): what high-elo players play on it, from the global
-  sample of public matches of players at Diamond and above in every region (server/global-builds),
-  never the team's own games.
+  docs/GLOBAL_BUILDS.md, "What the page shows"): what players of every rank play on it, from the
+  global sample of public matches of the players on every region's ranked ladders, counted together
+  over the last three patches (server/global-builds), never the team's own games.
 
   - The category: Summoner's Rift (the default), Arena or ARAM: Mayhem, one at a time, a compact
     segmented choice in the heading (the page's, build= in the address, so both columns of Compare
     read the same category). Every category's view came with the page: a change reads nothing.
   - Summoner's Rift: the champion's most common role by default, the others offered beside it with
     their shares (role= in the address, each column's own; Matchup Intel's lane is the default where
-    the champion has builds in it). The source line says what the sample is (games, all regions at
-    Diamond and above, the patch, the previous patch said so) behind its ⓘ: a sample, not every game,
-    the team's own games no part. Each part (the rune page with its shards as one configuration, summoner
+    the champion has builds in it). The source line says what the sample is (games, all regions and
+    ranks, the patches counted: "last 3 patches") behind its ⓘ: a sample, not every game, the team's
+    own games no part. Each part (the rune page with its shards as one configuration, summoner
     spells, skill order, starting items, boots, the first three items in purchase order, the
     completed build, the 4th, 5th and 6th items) shows its most common configuration and up to two
     more, smaller, each with its share and games, and its win rate (with its likely range behind an
@@ -486,14 +486,14 @@ function RoleChoice({ view, role, championName, onChange }: { view: RiftShownVie
   );
 }
 
-/** The source line: the sample (global, its games, all regions at Diamond and above, the patch shown), then the champion's own games and the small-sample mark. */
+/** The source line: the sample (global, its games, all regions and ranks, the patches counted together), then the champion's own games and the small-sample mark. */
 function SourceLine({ view, games, observed, small, role, championName, extra, className }: { view: RiftShownView | ArenaShownView; games: number; observed: number; small: boolean; role: Role | null; championName: string; extra?: React.ReactNode; className?: string }) {
   const s = view.sample;
   return (
     // Its items at the row's top: in Compare this row is a subgrid row as tall as the taller column's, and a column whose
     // games line did not wrap would otherwise centre its source line half a line lower than the other's.
     <div className={cn("flex min-w-0 flex-wrap items-start gap-x-3 gap-y-1 text-xs text-fg-muted", className)}>
-      <p className="min-w-0" data-testid="lookup-build-source" data-line={sourceWords(s)} data-games={s.categoryGames} data-patch={s.patch} data-current-patch={s.currentPatch} data-previous={String(s.previousPatch)}>
+      <p className="min-w-0" data-testid="lookup-build-source" data-line={sourceWords(s)} data-games={s.categoryGames} data-current-patch={s.currentPatch} data-patches={s.patches.join(" ")}>
         <span className="inline-flex items-center pr-1 pointer-coarse:pr-3.5">
           <InfoTip text={sourceTip(s.platforms)} testId="lookup-build-source-tip">
             {SOURCE_WORDS}
@@ -506,7 +506,7 @@ function SourceLine({ view, games, observed, small, role, championName, extra, c
           {whereWords(s.platforms)}
         </span>
         <Sep />
-        <span className={cn(s.previousPatch && "text-warn")} data-testid="lookup-build-patch">
+        <span data-testid="lookup-build-patch">
           {samplePatchWords(s)}
         </span>
       </p>
@@ -580,8 +580,8 @@ export function ChampionBuilds({ views }: { views: GlobalBuildsViews }) {
         : view.status === "unavailable"
           ? { words: UNAVAILABLE_WORDS, tip: null }
           : view.status === "none"
-            ? { words: noneWords(view.category), tip: noneTip(name, view.currentPatch) }
-            : { words: fewWords(view.games, view.patch, view.currentPatch), tip: fewTip(name, view.games, view.role, view.patch !== view.currentPatch ? view.patch : null) };
+            ? { words: noneWords(view.category), tip: noneTip(name, view.patches) }
+            : { words: fewWords(view.games, view.patches), tip: fewTip(name, view.games, view.role, view.patches) };
     return (
       <section aria-label={sectionName(name)} className={cn("min-w-0 space-y-2", shell)} data-testid="lookup-builds-view" {...sectionData}>
         <Heading id={headingId}>{categoryChoice}</Heading>

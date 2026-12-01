@@ -41,6 +41,8 @@ export interface ChampionLookupRead {
   buildsCategories: string;
   buildsAddressBuild: boolean;
   buildsLine: string;
+  /** The builds' window's current patch, public name (the source's data-current-patch). */
+  buildsCurrentPatch?: string | null;
   /** The one line where the section shows nothing. */
   buildsState: string;
   /** The retired team builds' words anywhere in the section. */

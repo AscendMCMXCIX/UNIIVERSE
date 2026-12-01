@@ -23,6 +23,8 @@ import {
   MAX_VALUES_PER_KIND,
   mergeRows,
   orderedValue,
+  poolRows,
+  shownRowKeys,
   pageValue,
   parsePage,
   PART_MIN_GAMES,
@@ -68,7 +70,8 @@ const icons: IconResolver = {
 
 const PAGE_A = "8400:8439,8463,8473,8242|8300:8304,8347#5007,5008,5001";
 const PAGE_B = "8400:8465,8463,8473,8242|8300:8304,8347#5007,5008,5001";
-const WINDOW = { current: "16.22", previous: "16.21" };
+const WINDOW = { current: "16.22", patches: ["16.22", "16.21", "16.20"] };
+const NAMES = ["26.22", "26.21", "26.20"];
 
 /** `count` unweighted seats of one Rift role, each with `values` and a win every `winEvery` seats. */
 function seats(count: number, values: GlobalObservation["values"], options: { role?: GlobalObservation["role"]; category?: GlobalObservation["category"]; champion?: number; weight?: (i: number) => number; win?: (i: number) => boolean; timeline?: boolean } = {}): GlobalObservation[] {
@@ -459,45 +462,103 @@ describe("effective games and a clear leader", () => {
   });
 });
 
-describe("the patch a view shows", () => {
-  const thresh = (n: number) => seats(n, { page: PAGE_A, spells: "4,14" });
+// Changed 1 Dec 2026 (the owner's request: "average out across the last 3 patches"): a view showed one patch, the current one or the previous one said so.
+describe("the window a view pools", () => {
+  const thresh = (n: number, over: Parameters<typeof seats>[2] = {}) => seats(n, { page: PAGE_A, spells: "4,14" }, over);
 
-  it("is the current patch where a role has 100 effective games on it", () => {
-    const v = shownRift([...rowsOf("16.22", thresh(SHOW_GAMES)), ...rowsOf("16.21", thresh(900))]);
-    expect(v.sample).toMatchObject({ patch: "26.22", currentPatch: "26.22", previousPatch: false });
+  it("counts the window's three patches together, each role's games added, a patch outside the window left out", () => {
+    const v = shownRift([...rowsOf("16.22", thresh(60)), ...rowsOf("16.21", thresh(30)), ...rowsOf("16.20", thresh(20)), ...rowsOf("16.19", thresh(900))]);
+    expect(v.builds.SUPPORT).toMatchObject({ games: 110, observed: 110 });
+    expect(v.builds.SUPPORT!.spells.options[0]).toMatchObject({ key: "4,14", share: 1, games: 110 });
+    expect(v.builds.SUPPORT!.page.total).toBe(110);
+  });
+
+  it("shows a champion from 100 games over the window, none of them on the current patch included", () => {
+    const v = shownRift(rowsOf("16.21", thresh(SHOW_GAMES)));
     expect(v.builds.SUPPORT!.games).toBe(SHOW_GAMES);
+    expect(v.sample).toMatchObject({ currentPatch: "26.22", patches: ["26.21"], windowPatches: NAMES });
   });
 
-  it("is the previous patch, said, where the current one has too few", () => {
-    const v = shownRift([...rowsOf("16.22", thresh(SHOW_GAMES - 1)), ...rowsOf("16.21", thresh(300))]);
-    expect(v.sample).toMatchObject({ patch: "26.21", currentPatch: "26.22", previousPatch: true });
-    expect(v.builds.SUPPORT!.games).toBe(300);
-  });
-
-  it("is none of them where neither has enough: not enough games yet, with the count", () => {
-    expect(rift([...rowsOf("16.22", thresh(40)), ...rowsOf("16.21", thresh(30))])).toEqual({ status: "few", category: "rift", games: 40, role: "SUPPORT", patch: "26.22", currentPatch: "26.22" });
-    expect(rift(rowsOf("16.21", thresh(60)))).toEqual({ status: "few", category: "rift", games: 60, role: "SUPPORT", patch: "26.21", currentPatch: "26.22" });
+  it("is 'few' with the most games in one role over the window, and 'none' where nothing was counted in it", () => {
+    expect(rift([...rowsOf("16.22", thresh(40)), ...rowsOf("16.21", thresh(30)), ...rowsOf("16.20", thresh(20, { role: "BOTTOM" }))])).toEqual({ status: "few", category: "rift", games: 70, role: "SUPPORT", currentPatch: "26.22", patches: NAMES });
     // Effective games, not seats: 150 seats of very unequal weights are worth fewer than 100.
-    const uneven = rowsOf("16.22", seats(150, { spells: "4,14" }, { weight: (i) => (i < 10 ? 50 : 1) }));
-    const few = rift(uneven);
+    const few = rift(rowsOf("16.22", seats(150, { spells: "4,14" }, { weight: (i) => (i < 10 ? 50 : 1) })));
     expect(few.status).toBe("few");
     expect(few.status === "few" && few.games).toBeLessThan(SHOW_GAMES);
+    expect(rift([])).toEqual({ status: "none", category: "rift", currentPatch: "26.22", patches: NAMES });
+    expect(rift(rowsOf("16.19", thresh(900)))).toEqual({ status: "none", category: "rift", currentPatch: "26.22", patches: NAMES });
+    // A season's first patch is a window of one.
+    expect(rift(rowsOf("16.24", thresh(900)), { window: { current: "17.1", patches: ["17.1"] } })).toEqual({ status: "none", category: "rift", currentPatch: "27.1", patches: ["27.1"] });
   });
 
-  it("is not collected yet where nothing was counted on either patch, older patches ignored", () => {
-    expect(rift([])).toEqual({ status: "none", category: "rift", currentPatch: "26.22" });
-    expect(rift(rowsOf("16.19", thresh(900)))).toEqual({ status: "none", category: "rift", currentPatch: "26.22" });
-    expect(rift(rowsOf("16.22", thresh(900)), { window: { current: "16.23", previous: null } })).toEqual({ status: "none", category: "rift", currentPatch: "26.23" });
+  it("pools a win rate as the seats' weights that won over all their weights: each patch weighs as much as its games do, not a third", () => {
+    const v = shownRift([...rowsOf("16.22", thresh(100, { win: (i) => i < 60 })), ...rowsOf("16.21", thresh(100, { weight: () => 3, win: (i) => i < 40 })), ...rowsOf("16.20", thresh(100, { weight: () => 2, win: (i) => i < 50 }))]);
+    // (60 × 1 + 40 × 3 + 50 × 2) / (100 + 300 + 200), not the three patches' 60%, 40% and 50% averaged.
+    expect(v.builds.SUPPORT!.spells.options[0]!.winRate).toBeCloseTo(280 / 600, 10);
+    expect(v.builds.SUPPORT!.observed).toBe(300);
+    expect(v.builds.SUPPORT!.games).toBeCloseTo((600 * 600) / (100 + 900 + 400), 10);
   });
 
-  it("says the category's sample: its games, the servers and the tiers seen", () => {
+  it("says the category's sample over the window: the games added, the servers and tiers seen on any, the patches with games", () => {
     const totals: GlobalBuildTotals[] = [
-      { patch: "16.22", category: "rift", n: 41_234, w: 9e6, platforms: ["kr", "euw1", "oc1", "unknown"], tiers: ["MASTER", "DIAMOND", "CHALLENGER", "GOLD", "WOOD"], firstWindow: null, lastWindow: null },
-      { patch: "16.22", category: "arena", n: 7, w: 1, platforms: [], tiers: [], firstWindow: null, lastWindow: null },
+      { patch: "16.22", category: "rift", n: 41_234, w: 9e6, platforms: ["kr", "euw1"], tiers: ["MASTER", "DIAMOND"], firstWindow: null, lastWindow: null },
+      { patch: "16.21", category: "rift", n: 63_480, w: 9e6, platforms: ["oc1", "unknown", "kr"], tiers: ["CHALLENGER", "GOLD", "WOOD"], firstWindow: null, lastWindow: null },
+      { patch: "16.20", category: "rift", n: 0, w: 0, platforms: [], tiers: [], firstWindow: null, lastWindow: null },
+      { patch: "16.19", category: "rift", n: 999, w: 1, platforms: ["br1"], tiers: ["IRON"], firstWindow: null, lastWindow: null },
+      { patch: "16.22", category: "arena", n: 7, w: 1, platforms: ["na1"], tiers: [], firstWindow: null, lastWindow: null },
     ];
     const v = shownRift(rowsOf("16.22", thresh(200)), { totals });
-    expect(v.sample).toEqual({ patch: "26.22", currentPatch: "26.22", previousPatch: false, categoryGames: 41_234, platforms: ["oc1", "euw1", "kr"], tiers: ["GOLD", "DIAMOND", "MASTER", "CHALLENGER"] });
-    expect(shownRift(rowsOf("16.22", thresh(200))).sample.categoryGames).toBe(0);
+    expect(v.sample).toEqual({ currentPatch: "26.22", patches: ["26.22", "26.21"], windowPatches: NAMES, categoryGames: 41_234 + 63_480, platforms: ["oc1", "euw1", "kr"], tiers: ["GOLD", "DIAMOND", "MASTER", "CHALLENGER"] });
+    // Without totals, the patches this champion's rows are on.
+    expect(shownRift([...rowsOf("16.22", thresh(200)), ...rowsOf("16.20", thresh(5))]).sample).toMatchObject({ categoryGames: 0, patches: ["26.22", "26.20"] });
+  });
+
+  it("pools rows (poolRows): each value's counts added across patches, each kind trimmed to its total and 50 heaviest, the totals exact; pooled rows pass through", () => {
+    const patchRows = (patch: string, from: number) => {
+      const [row] = rowsOf(patch, seats(40, { item4: "3075" }), ...Array.from({ length: 30 }, (_, i) => seats(2, { item4: String(from + i) })));
+      return { ...row!, kinds: trimKinds(row!.kinds) };
+    };
+    const rows = [patchRows("16.22", 3100), patchRows("16.21", 3120), patchRows("16.20", 3140), patchRows("16.19", 3200)];
+    const [pooled, ...more] = poolRows(rows, WINDOW);
+    expect(more).toEqual([]);
+    expect(pooled).toMatchObject({ patch: "16.22", category: "rift", champion: 412, role: "UTILITY", n: 300, w: 300, w2: 300, tl: 300 });
+    const item4 = pooled!.kinds.item4!;
+    expect(item4).toHaveLength(STORED_VALUES_PER_KIND + 1);
+    expect(item4[0]).toEqual(["", 300, 300, 300, 150]);
+    // 3075 in all three patches, added; 3120 to 3129 and 3140 to 3149 in two (16.22's 3100–3129, 16.21's 3120–3149, 16.20's 3140–3169), the others in one.
+    expect(item4[1]).toEqual(["3075", 120, 120, 120, 60]);
+    expect(item4.slice(2, 22).map((e) => e[0])).toEqual([...Array.from({ length: 10 }, (_, i) => String(3120 + i)), ...Array.from({ length: 10 }, (_, i) => String(3140 + i))]);
+    expect(item4.slice(2, 22).every((e) => e[1] === 4)).toBe(true);
+    expect(item4.some((e) => e[0] === "3200")).toBe(false);
+    expect(poolRows([pooled!], WINDOW)).toEqual([pooled]);
+    expect(poolRows(rows, { current: "16.23", patches: ["16.23"] })).toEqual([]);
+  });
+
+  it("leaves out a value whose item or rune the current data cannot name, its seats kept in the part's games", () => {
+    const rows = rowsOf("16.22", seats(400, { core: "3190>3107>3109", page: PAGE_B }), seats(300, { core: "3190>3050>3107", page: PAGE_A }), seats(300, { core: "3050>3190>3107", page: PAGE_A }));
+    const removed = { ...icons, known: (kind: "item" | "rune", id: number) => !(kind === "item" && id === 3109) && !(kind === "rune" && id === 8465) };
+    const b = shownRift(rows, { icons: removed }).builds.SUPPORT!;
+    expect(b.core.total).toBe(1000);
+    expect(b.core.options.map((o) => [o.key, o.share])).toEqual([
+      ["3050>3190>3107", 0.3],
+      ["3190>3050>3107", 0.3],
+    ]);
+    // The rival is the next value shown, not the one left out: 300 against 300 is not clear.
+    expect(b.core.clear).toBe(false);
+    expect(b.page.options.map((o) => o.key)).toEqual([PAGE_A]);
+    expect(b.page.options[0]!.share).toBe(0.6);
+    // Every id named: shown as counted.
+    expect(shownRift(rows).builds.SUPPORT!.core.options.map((o) => o.key)).toEqual(["3190>3107>3109", "3050>3190>3107", "3190>3050>3107"]);
+  });
+
+  it("chooses the rows whose kinds the page reads from the counts alone, pooled: the roles with 100 games and Arena's row", () => {
+    const counts = [...rowsOf("16.22", thresh(60), thresh(150, { role: "BOTTOM" })), ...rowsOf("16.21", thresh(60), thresh(30, { role: "TOP" })), ...rowsOf("16.20", seats(120, { augment: ["41"] }, { category: "arena", role: "all" }))].map(({ kinds: _k, ...r }) => r);
+    expect(shownRowKeys(counts, WINDOW)).toEqual([
+      { category: "rift", role: "UTILITY" },
+      { category: "rift", role: "BOTTOM" },
+      { category: "arena", role: "all" },
+    ]);
+    expect(shownRowKeys(counts, { current: "16.22", patches: ["16.22"] })).toEqual([{ category: "rift", role: "BOTTOM" }]);
   });
 });
 
@@ -660,7 +721,8 @@ describe("Arena", () => {
 
   it("shows augments with their names and rarities, items, boots and the skill order, by popularity only: no win rate at all", () => {
     const rows = rowsOf("16.22", games(300), seats(100, { augment: ["36"], aitem: ["3065"], boots: "none", skills: "EQW|EQW" }, { category: "arena", role: "all", champion: 86 }));
-    const v = arena(rows, { names: [{ patch: "16.22", kind: "augment", id: 41, name: "Goliath", rarity: "prismatic" }, { patch: "16.21", kind: "augment", id: 18, name: "Courage of the Colossus", rarity: "prismatic" }, { patch: "16.21", kind: "augment", id: 41, name: "Old name", rarity: null }] });
+    // Each augment named by the newest patch of the window that names it; a name of a patch outside the window is not read.
+    const v = arena(rows, { names: [{ patch: "16.22", kind: "augment", id: 41, name: "Goliath", rarity: "prismatic" }, { patch: "16.21", kind: "augment", id: 18, name: "Courage of the Colossus", rarity: "prismatic" }, { patch: "16.20", kind: "augment", id: 41, name: "Old name", rarity: null }, { patch: "16.19", kind: "augment", id: 313, name: "Outside", rarity: "gold" }] });
     if (v.status !== "shown" || v.category !== "arena") throw new Error(v.status);
     expect(v).toMatchObject({ games: 400, observed: 400, small: true });
     expect(v.augments.options.map((o) => o.value)).toEqual([
@@ -676,14 +738,14 @@ describe("Arena", () => {
     for (const part of [v.augments, v.aitems, v.boots, v.skills]) for (const o of part.options) expect(o).toMatchObject({ winRate: null, winRange: null });
   });
 
-  it("has its own patch choice and states, apart from Summoner's Rift's", () => {
-    const rows = [...rowsOf("16.22", seats(500, { spells: "4,14" }, { champion: 86, role: "TOP" })), ...rowsOf("16.21", games(150))];
+  it("pools its window on its own, apart from Summoner's Rift's, with its own states", () => {
+    const rows = [...rowsOf("16.22", seats(500, { spells: "4,14" }, { champion: 86, role: "TOP" })), ...rowsOf("16.21", games(80)), ...rowsOf("16.20", games(70))];
     const views = globalBuildsViews(input(rows, { championName: "Garen" }));
-    expect(views.views.rift).toMatchObject({ status: "shown", sample: { previousPatch: false } });
-    expect(views.views.arena).toMatchObject({ status: "shown", sample: { patch: "26.21", previousPatch: true } });
+    expect(views.views.rift).toMatchObject({ status: "shown", sample: { patches: ["26.22"] } });
+    expect(views.views.arena).toMatchObject({ status: "shown", games: 150, sample: { patches: ["26.21", "26.20"], windowPatches: NAMES } });
     expect(views.views.mayhem).toEqual({ status: "blocked", category: "mayhem" });
-    expect(arena(rowsOf("16.22", games(20)))).toEqual({ status: "few", category: "arena", games: 20, role: null, patch: "26.22", currentPatch: "26.22" });
-    expect(arena([])).toEqual({ status: "none", category: "arena", currentPatch: "26.22" });
+    expect(arena(rowsOf("16.22", games(20)))).toEqual({ status: "few", category: "arena", games: 20, role: null, currentPatch: "26.22", patches: NAMES });
+    expect(arena([])).toEqual({ status: "none", category: "arena", currentPatch: "26.22", patches: NAMES });
   });
 });
 
@@ -691,7 +753,7 @@ describe("ARAM: Mayhem and failures", () => {
   it("is always blocked: Riot keeps its matches private", () => {
     const rows = rowsOf("16.22", seats(900, { spells: "4,14" }));
     expect(globalBuildsView(input(rows), "mayhem")).toEqual({ status: "blocked", category: "mayhem" });
-    expect(globalBuildsView(input([{ ...rows[0]!, category: "mayhem" as never }]), "rift")).toEqual({ status: "none", category: "rift", currentPatch: "26.22" });
+    expect(globalBuildsView(input([{ ...rows[0]!, category: "mayhem" as never }]), "rift")).toEqual({ status: "none", category: "rift", currentPatch: "26.22", patches: NAMES });
   });
 
   it("says unavailable when the read failed, Mayhem's line apart", () => {

@@ -231,7 +231,8 @@ export async function runCollector(deps: CollectorDeps): Promise<CollectorSummar
     return { ...summary, failure: "the runner's Riot key is not the app's (set the RIOT_API_KEY secret to Vercel's key)" };
   }
   const current = state.currentPatch;
-  const oldest = state.previousPatch ?? current;
+  // The oldest patch the app keeps (its window's last); from an app on an older commit, the previous patch.
+  const oldest = state.oldestPatch ?? state.previousPatch ?? current;
   const kept = (patch: string) => comparePatches(patch, oldest) >= 0;
   const excluded = excludedBy(deps.env.CRON_SECRET!, state.exclude);
   const riot = deps.riot(deadline);

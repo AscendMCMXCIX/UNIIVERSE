@@ -1,4 +1,4 @@
-import { publicPatchName } from "@/domain/patch";
+import { comparePatches, publicPatchName } from "@/domain/patch";
 import { RIOT_PLATFORMS } from "@/domain/riot-platforms";
 import { RIOT_POSITION_TO_ROLE, ROLE_TO_RIOT_POSITION, type Role } from "@/domain/roles";
 import { wilsonInterval } from "@/domain/statistics";
@@ -6,9 +6,10 @@ import type { BuildIcon, IconResolver, SkillKey } from "@/domain/build-icons";
 
 /*
   CHAMPION INTEL's GLOBAL BUILDS (docs/GLOBAL_BUILDS.md, the design; the owner's requests of 30 Nov
-  2026): what high-elo players play on a champion, from a weighted sample of public matches of the
-  players at Diamond and above (FRAME_FLOOR) on the ranked ladders of every supported region, never
-  the team's own games.
+  and 1 Dec 2026): what players of every rank play on a champion, from a weighted sample of public
+  matches of the players on the ranked ladders of every supported region (Iron IV to Challenger:
+  FRAME_FLOOR), counted together over the last three patches (WINDOW_PATCHES), never the team's own
+  games.
   This module is the contract between the collector, the storage, the ingestion route and the page:
 
   - the categories (Summoner's Rift, Arena, ARAM: Mayhem) and how a match is classified, by its own
@@ -18,7 +19,7 @@ import type { BuildIcon, IconResolver, SkillKey } from "@/domain/build-icons";
     anything else;
   - the stored row (one per patch, category, champion and role, the kinds packed into it), the
     category's totals and the Arena augment names, and how observations are counted, merged and
-    trimmed into rows;
+    trimmed into rows, and how the window's rows are pooled (poolRows);
   - the thresholds, and the views the page draws, built here from the stored rows (pure, so every
     rule is tested without a database: global-builds.test.ts).
 
@@ -27,19 +28,23 @@ import type { BuildIcon, IconResolver, SkillKey } from "@/domain/build-icons";
   - Weighted counts: each row keeps n (seats observed), w (Σ weight), w2 (Σ weight²) and ww (Σ weight
     of the seats that won). Shares and win rates are weighted; every threshold reads the effective
     number of games, (Σw)²/Σw², never more than n.
-  - The patch, per champion and category: the current patch where one of its roles has SHOW_GAMES
-    effective games on it, else the previous patch where one has them there (said: "previousPatch"),
-    else "few" with the count, or "none" where nothing at all was counted. One patch per view, so
-    every role, share and figure on the page is of the same patch.
-  - Roles (Summoner's Rift): those with SHOW_GAMES effective games on the patch shown, the largest
-    share first (ties: more effective games, then Riot's position order); the default is the first,
-    the champion's most common role. A role's share is its weighted share of the champion's games in
-    every role on that patch. Arena has one role, "all".
+  - The window, per champion and category: the current patch and the two before it (domain/patch
+    recentPatches: never across a season, so it holds one patch on a season's first and two on its
+    second), pooled (poolRows): each role's counts and each value's are summed over the window's
+    patches, so every share and win rate is Σw over Σw and Σww over Σw of the three patches together,
+    each patch weighing as much as the play its sample estimates (not a third each). "few" with the
+    count where no role has SHOW_GAMES effective games in the window, "none" where nothing at all
+    was counted in it. Storage stays per patch; only the page pools.
+  - Roles (Summoner's Rift): those with SHOW_GAMES effective games in the window, the largest share
+    first (ties: more effective games, then Riot's position order); the default is the first, the
+    champion's most common role. A role's share is its weighted share of the champion's games in
+    every role in the window. Arena has one role, "all".
   - Each part shows up to OPTIONS_PER_PART observed configurations (each one stored value: the whole
     rune page, the three core items in order, never a combination of separately popular pieces),
     each with OPTION_MIN_GAMES games (as shown, and of its own effective games) and
-    OPTION_MIN_SHARE of the part, most common first. A
-    configuration's games are its share of the part's effective games, so they follow the shares
+    OPTION_MIN_SHARE of the part, most common first; a value with an item or rune the current
+    patch's static data cannot name (removed since an older patch of the window) is not shown nor
+    taken as the leader's rival, though its seats stay in the part's games. A configuration's games are its share of the part's effective games, so they follow the shares
     and add up to at most the part's (each value's own effective games do neither: they measure
     its precision, and are kept as sampleGames for its win rate).
     A part needs PART_MIN_GAMES effective games that record it ("few" under it); "varied" when no
@@ -57,8 +62,10 @@ import type { BuildIcon, IconResolver, SkillKey } from "@/domain/build-icons";
   Factual statistics only: no advice and no verdict.
 */
 
-/** The contract's revision: part of the page's cache key, so a change of rules reads the rows again (2, 30 Nov 2026: the cached read holds only the shown rows' kinds, chosen by these rules). */
-export const GLOBAL_BUILDS_FORMAT = 2;
+/** The contract's revision: part of the page's cache key, so a change of rules reads the rows again (2, 30 Nov 2026: the cached read holds only the shown rows' kinds, chosen by these rules; 3, 1 Dec 2026: the read is the window's rows pooled). */
+export const GLOBAL_BUILDS_FORMAT = 3;
+/** The window the page counts together: the current patch and the two before it (the owner's request of 1 Dec 2026), and what the retention keeps. */
+export const WINDOW_PATCHES = 3;
 
 /* ---------------------------------------------------------------------------------------------
    Categories, and how a match is classified.
@@ -548,11 +555,49 @@ export function mergeRows(a: GlobalBuildRow, b: GlobalBuildRow, max = MAX_VALUES
   return { ...a, n: a.n + b.n, w: a.w + b.w, w2: a.w2 + b.w2, ww: a.ww + b.ww, tl: a.tl + b.tl, kinds };
 }
 
+/**
+ * The window's rows pooled (the module's header): rows of patches outside the window are left out,
+ * the rest grouped by category, champion and role, their counts and tl added, and each kind's entries
+ * added by value (its total entry included), then trimmed to its total and its `max` heaviest
+ * values (STORED_VALUES_PER_KIND), ordered as trimKinds orders them. One row per key, its patch the
+ * window's current one (so rows pooled already pass through as they are). A value one patch's row
+ * kept and another's trimmed away is a little under its true count; the totals are exact. The page's
+ * read does the same for the shown rows' kinds in SQL (server/global-builds/store.ts), so the two
+ * must stay in step (tests/db/global-builds.test.ts compares them).
+ */
+export function poolRows(rows: readonly GlobalBuildRow[], window: GlobalPatchWindow, max = STORED_VALUES_PER_KIND): GlobalBuildRow[] {
+  const patches = new Set([window.current, ...window.patches]);
+  const out = new Map<string, { row: GlobalBuildRow; kinds: Map<GlobalKind, Map<string, CountedValue>> }>();
+  for (const r of rows) {
+    if (!patches.has(r.patch)) continue;
+    const key = `${r.category}|${r.champion}|${r.role}`;
+    let was = out.get(key);
+    if (!was) out.set(key, (was = { row: { ...r, patch: window.current, n: 0, w: 0, w2: 0, ww: 0, tl: 0, kinds: {} }, kinds: new Map() }));
+    const p = was.row;
+    p.n += r.n;
+    p.w += r.w;
+    p.w2 += r.w2;
+    p.ww += r.ww;
+    p.tl += r.tl;
+    for (const kind of GLOBAL_KINDS) {
+      const entries = r.kinds[kind];
+      if (!entries?.length) continue;
+      let byValue = was.kinds.get(kind);
+      if (!byValue) was.kinds.set(kind, (byValue = new Map()));
+      for (const e of entries) {
+        const v = byValue.get(e[0]);
+        byValue.set(e[0], v ? [e[0], v[1] + e[1], v[2] + e[2], v[3] + e[3], v[4] + e[4]] : [...e]);
+      }
+    }
+  }
+  return [...out.values()].map(({ row, kinds }) => ({ ...row, kinds: trimKinds(Object.fromEntries([...kinds].map(([kind, byValue]) => [kind, [...byValue.values()]])) as GlobalKinds, max) }));
+}
+
 /* ---------------------------------------------------------------------------------------------
    Thresholds (effective games).
 --------------------------------------------------------------------------------------------- */
 
-/** A champion-role is shown from this many effective games on the patch shown. */
+/** A champion-role is shown from this many effective games in the window (its patches pooled). */
 export const SHOW_GAMES = 100;
 /** Under this many it carries the "small sample" mark. */
 export const SMALL_SAMPLE_GAMES = 500;
@@ -647,7 +692,7 @@ export interface AugmentValue {
 /** One role's builds on Summoner's Rift. */
 export interface RiftRoleBuilds {
   role: Role;
-  /** Effective games of the champion in this role on the patch shown. */
+  /** Effective games of the champion in this role in the window. */
   games: number;
   /** Seats observed (n ≥ games). */
   observed: number;
@@ -667,15 +712,15 @@ export interface RiftRoleBuilds {
   alternatives: { item4: GlobalPart<BuildIcon>; item5: GlobalPart<BuildIcon>; item6: GlobalPart<BuildIcon> };
 }
 
-/** What the source line says: the category's sample on the patch shown. */
+/** What the source line says: the category's sample over the window. */
 export interface GlobalSample {
-  /** The patch shown, public name ("26.22"). */
-  patch: string;
-  /** The current patch, public name. */
+  /** The current patch, public name ("26.22"). */
   currentPatch: string;
-  /** The patch shown is the previous one: the current has too few games yet. */
-  previousPatch: boolean;
-  /** Games observed in the category on the patch shown, every champion (the totals). */
+  /** The window's patches with games counted in the category, public names, newest first ("26.22", "26.21", "26.20"). */
+  patches: string[];
+  /** Every patch of the window, public names, newest first (the current one first). */
+  windowPatches: string[];
+  /** Games observed in the category over the window, every champion (the totals added). */
   categoryGames: number;
   /** Platforms seen, in the supported list's order. */
   platforms: string[];
@@ -687,9 +732,9 @@ export interface RiftShownView {
   status: "shown";
   category: "rift";
   sample: GlobalSample;
-  /** The roles shown (SHOW_GAMES or more), the largest share first, each with its effective games and its share of the champion's games in every role. */
+  /** The roles shown (SHOW_GAMES or more in the window), the largest share first, each with its effective games and its share of the champion's games in every role. */
   roles: Array<{ role: Role; games: number; share: number }>;
-  /** The champion's most common role on the patch shown. */
+  /** The champion's most common role in the window. */
   defaultRole: Role;
   builds: Partial<Record<Role, RiftRoleBuilds>>;
 }
@@ -711,10 +756,10 @@ export interface ArenaShownView {
 export type GlobalBuildsView =
   | RiftShownView
   | ArenaShownView
-  /** Not enough games yet: `games`, the most effective games in one role (`role`; null in Arena) on `patch` (public name; the current one unless the previous has more). */
-  | { status: "few"; category: CollectedCategory; games: number; role: Role | null; patch: string; currentPatch: string }
-  /** Not collected yet: nothing counted for the champion in this category on the current or previous patch (collection off, or never seen). */
-  | { status: "none"; category: CollectedCategory; currentPatch: string }
+  /** Not enough games yet: `games`, the most effective games in one role (`role`; null in Arena) over the window (`patches`: its public names, newest first). */
+  | { status: "few"; category: CollectedCategory; games: number; role: Role | null; currentPatch: string; patches: string[] }
+  /** Not collected yet: nothing counted for the champion in this category on any patch of the window (`patches`; collection off, or never seen). */
+  | { status: "none"; category: CollectedCategory; currentPatch: string; patches: string[] }
   /** ARAM: Mayhem: Riot keeps its matches private. */
   | { status: "blocked"; category: "mayhem" }
   /** The read failed. */
@@ -728,13 +773,13 @@ export interface GlobalBuildsViews {
   views: { rift: GlobalBuildsView; arena: GlobalBuildsView; mayhem: GlobalBuildsView };
 }
 
-/** The patch window: the current patch and the one before it (internal names), as domain/patch previousPatch gives it. */
+/** The patch window (internal names): the current patch and the ones before it in the window, newest first, as domain/patch recentPatches gives them (patches[0] is the current one). */
 export interface GlobalPatchWindow {
   current: string;
-  previous: string | null;
+  patches: readonly string[];
 }
 
-/** What the builder reads: one champion's stored rows (current and previous patch, every category), the totals, the augment names, and the icons. */
+/** What the builder reads: one champion's stored rows on the window's patches (every category; per patch, or pooled already), the totals, the augment names, and the icons. */
 export interface GlobalBuildsInput {
   championName: string;
   window: GlobalPatchWindow;
@@ -752,15 +797,49 @@ export function unavailableGlobalBuilds(championName: string, currentPatch: stri
   return { championName, currentPatch, views: { rift: { status: "unavailable", category: "rift" }, arena: { status: "unavailable", category: "arena" }, mayhem: MAYHEM } };
 }
 
+/**
+ * Whether the current static data can name every item and rune of a value (the icons' `known`; true
+ * where the resolver cannot tell): a value counted on an older patch of the window may hold an item
+ * removed since, which the page could draw only as a stand-in. Summoner spells, skill orders,
+ * augments and stat shards are not checked.
+ */
+function nameable(icons: IconResolver, kind: GlobalKind, value: string): boolean {
+  const known = icons.known;
+  if (!known) return true;
+  const items = (list: readonly number[]) => list.every((id) => known("item", id));
+  switch (kind) {
+    case "page": {
+      const p = parsePage(value);
+      return !p || [p.primary, ...p.perks, p.secondary, ...p.secondaryPerks].every((id) => known("rune", id));
+    }
+    case "start":
+      return items(ids(value, ","));
+    case "boots":
+      return value === "none" || items([Number(value)]);
+    case "core":
+    case "build":
+      return items(ids(value, ">"));
+    case "item4":
+    case "item5":
+    case "item6":
+    case "aitem":
+      return items([Number(value)]);
+    default:
+      return true;
+  }
+}
+
 /** A part of a row: the kind's values made options by the thresholds (the module's header). */
-function partOf<V>(row: GlobalBuildRow, kind: GlobalKind, decode: (value: string) => V, winRates: boolean): GlobalPart<V> {
+function partOf<V>(row: GlobalBuildRow, kind: GlobalKind, decode: (value: string) => V, winRates: boolean, icons: IconResolver): GlobalPart<V> {
   const entries = row.kinds[kind] ?? [];
   const totalEntry = entries.find((e) => e[0] === KIND_TOTAL);
-  const values = entries.filter((e) => e[0] !== KIND_TOTAL && validKindValue(kind, e[0]) && validCounts(countsOf(e))).sort(byWeight);
-  const sum = values.reduce<WeightedCounts>((s, e) => ({ n: s.n + e[1], w: s.w + e[2], w2: s.w2 + e[3], ww: s.ww + e[4] }), { n: 0, w: 0, w2: 0, ww: 0 });
+  const valid = entries.filter((e) => e[0] !== KIND_TOTAL && validKindValue(kind, e[0]) && validCounts(countsOf(e))).sort(byWeight);
+  const sum = valid.reduce<WeightedCounts>((s, e) => ({ n: s.n + e[1], w: s.w + e[2], w2: s.w2 + e[3], ww: s.ww + e[4] }), { n: 0, w: 0, w2: 0, ww: 0 });
   const base = totalEntry && validCounts(countsOf(totalEntry)) ? countsOf(totalEntry) : MULTI_KINDS.includes(kind) ? row : sum;
   const total = effectiveGames(base);
   if (total < PART_MIN_GAMES) return { status: "few", total, options: [], clear: false };
+  // The values the page can draw: one with a removed item or rune keeps its seats in the part's games (base), but is never shown nor the rival.
+  const values = valid.filter((e) => nameable(icons, kind, e[0]));
   const shareOf = (e: CountedValue) => Math.min(e[2] / base.w, 1);
   // Its share of the part's games (multiplied first, so whole counts stay whole).
   const gamesOf = (e: CountedValue) => Math.min((e[2] * total) / base.w, total);
@@ -807,39 +886,20 @@ function decoders(icons: IconResolver, augmentName: (id: number) => { name: stri
   };
 }
 
-/**
- * The patch a category's view shows for a champion (the module's header): the current one where a
- * role has SHOW_GAMES effective games on it, else the previous one where a role has them there;
- * otherwise "few" (the most games in one role, on the patch with more) or "none" (nothing counted).
- */
-function choosePatch(rows: ReadonlyArray<GlobalRowCounts>, window: GlobalPatchWindow): { patch: string; previous: boolean } | { few: { games: number; role: GlobalRole | null; patch: string } } | null {
-  const best = (patch: string | null) => {
-    let top: { games: number; role: GlobalRole | null } = { games: 0, role: null };
-    if (patch === null) return top;
-    for (const r of rows) {
-      if (r.patch !== patch) continue;
-      const games = effectiveGames(r);
-      if (games > top.games) top = { games, role: r.role };
-    }
-    return top;
-  };
-  const current = best(window.current);
-  if (current.games >= SHOW_GAMES) return { patch: window.current, previous: false };
-  const previous = best(window.previous);
-  if (window.previous && previous.games >= SHOW_GAMES) return { patch: window.previous, previous: true };
-  if (!rows.some((r) => r.patch === window.current || r.patch === window.previous)) return null;
-  return previous.games > current.games && window.previous ? { few: { ...previous, patch: window.previous } } : { few: { ...current, patch: window.current } };
-}
+/** Public names of the window's patches, newest first. */
+const windowNames = (window: GlobalPatchWindow) => [...new Set([window.current, ...window.patches])].map(publicPatchName);
 
-function sampleOf(totals: readonly GlobalBuildTotals[], category: CollectedCategory, patch: string, window: GlobalPatchWindow): GlobalSample {
-  const t = totals.find((x) => x.category === category && x.patch === patch);
-  const platforms = new Set(t?.platforms ?? []);
-  const tiers = new Set(t?.tiers ?? []);
+/** The category's sample over the window: the totals of its patches added, the servers and tiers seen on any, and the patches with games (the totals', or this champion's rows' where a patch has no totals). */
+function sampleOf(totals: readonly GlobalBuildTotals[], category: CollectedCategory, window: GlobalPatchWindow, rowPatches: ReadonlySet<string>): GlobalSample {
+  const inWindow = [...new Set([window.current, ...window.patches])];
+  const of = totals.filter((x) => x.category === category && inWindow.includes(x.patch));
+  const platforms = new Set(of.flatMap((t) => t.platforms));
+  const tiers = new Set(of.flatMap((t) => t.tiers));
   return {
-    patch: publicPatchName(patch),
     currentPatch: publicPatchName(window.current),
-    previousPatch: patch !== window.current,
-    categoryGames: t?.n ?? 0,
+    patches: inWindow.filter((p) => of.some((t) => t.patch === p && t.n > 0) || rowPatches.has(p)).map(publicPatchName),
+    windowPatches: inWindow.map(publicPatchName),
+    categoryGames: of.reduce((n, t) => n + t.n, 0),
     platforms: GLOBAL_PLATFORMS.filter((p) => platforms.has(p)),
     tiers: FRAME_TIERS.filter((x) => tiers.has(x)),
   };
@@ -847,42 +907,55 @@ function sampleOf(totals: readonly GlobalBuildTotals[], category: CollectedCateg
 
 const roleOf = (role: GlobalRole | null): Role | null => (role && isRiftPosition(role) ? RIOT_POSITION_TO_ROLE[role]! : null);
 
-/** A stored row without its packed kinds: what the patch and the roles are chosen from. */
+/** A stored row without its packed kinds: what the roles are chosen from. */
 export type GlobalRowCounts = Omit<GlobalBuildRow, "kinds">;
 
-/**
- * The rows whose packed kinds a champion's views read, from its rows' counts alone: on each
- * category's patch shown (choosePatch), Summoner's Rift's roles with SHOW_GAMES effective games and
- * Arena's one row; none for "few" or "none". The page reads the counts first and then only these
- * rows' kinds (server/global-builds/store.ts), so the patch it does not show costs nothing.
- */
-export function shownRowKeys(rows: ReadonlyArray<GlobalRowCounts>, window: GlobalPatchWindow): Array<{ patch: string; category: CollectedCategory; role: GlobalRole }> {
-  const out: Array<{ patch: string; category: CollectedCategory; role: GlobalRole }> = [];
-  for (const category of COLLECTED_CATEGORIES) {
-    const of = rows.filter((r) => r.category === category && validRole(category, r.role) && validCounts(r));
-    const chosen = choosePatch(of, window);
-    if (!chosen || "few" in chosen) continue;
-    for (const r of of) if (r.patch === chosen.patch && (category === "arena" ? r.role === ALL_ROLE : effectiveGames(r) >= SHOW_GAMES)) out.push({ patch: r.patch, category, role: r.role });
+/** A category's valid rows of the window, pooled (counts only where the rows carry no kinds). */
+function pooledOf<R extends GlobalRowCounts>(rows: ReadonlyArray<R>, category: CollectedCategory, window: GlobalPatchWindow): GlobalBuildRow[] {
+  const of = rows.filter((r) => r.category === category && validRole(category, r.role) && validCounts(r)).map((r) => ({ kinds: {}, ...r }) as GlobalBuildRow);
+  return poolRows(of, window);
+}
+
+/** The rows a category shows (SHOW_GAMES effective games in the window; Arena's one row), or null; with the most games in one role for "few". */
+function shownOf(pooled: readonly GlobalBuildRow[], category: CollectedCategory): { shown: GlobalBuildRow[]; top: { games: number; role: GlobalRole | null } } {
+  let top: { games: number; role: GlobalRole | null } = { games: 0, role: null };
+  for (const r of pooled) {
+    const games = effectiveGames(r);
+    if (games > top.games) top = { games, role: r.role };
   }
-  return out;
+  const shown = pooled.filter((r) => (category === "arena" ? r.role === ALL_ROLE : true) && effectiveGames(r) >= SHOW_GAMES);
+  return { shown, top };
+}
+
+/**
+ * The rows whose packed kinds a champion's views read, from its rows' counts alone (per patch or
+ * pooled): Summoner's Rift's roles with SHOW_GAMES effective games in the window, and Arena's one
+ * row with them; none for "few" or "none". The page reads the counts first, then only these keys'
+ * kinds, pooled over the window in SQL (server/global-builds/store.ts), so a role it does not show
+ * costs nothing.
+ */
+export function shownRowKeys(rows: ReadonlyArray<GlobalRowCounts>, window: GlobalPatchWindow): Array<{ category: CollectedCategory; role: GlobalRole }> {
+  return COLLECTED_CATEGORIES.flatMap((category) => shownOf(pooledOf(rows, category, window), category).shown.map((r) => ({ category, role: r.role })));
 }
 
 /** One category's view of one champion from its stored rows (the module's header). */
 export function globalBuildsView(input: GlobalBuildsInput, category: GlobalCategory): GlobalBuildsView {
   if (category === "mayhem") return MAYHEM;
   const currentPatch = publicPatchName(input.window.current);
-  const rows = input.rows.filter((r) => r.category === category && validRole(category, r.role) && validCounts(r));
-  const chosen = choosePatch(rows, input.window);
-  if (chosen === null) return { status: "none", category, currentPatch };
-  if ("few" in chosen) return { status: "few", category, games: chosen.few.games, role: roleOf(chosen.few.role), patch: publicPatchName(chosen.few.patch), currentPatch };
-  const sample = sampleOf(input.totals, category, chosen.patch, input.window);
-  const onPatch = rows.filter((r) => r.patch === chosen.patch);
+  const patches = windowNames(input.window);
+  const pooled = pooledOf(input.rows, category, input.window);
+  if (!pooled.length) return { status: "none", category, currentPatch, patches };
+  const { shown: rows, top } = shownOf(pooled, category);
+  if (!rows.length) return { status: "few", category, games: top.games, role: roleOf(top.role), currentPatch, patches };
+  const inWindow = new Set([input.window.current, ...input.window.patches]);
+  const sample = sampleOf(input.totals, category, input.window, new Set(input.rows.filter((r) => r.category === category && inWindow.has(r.patch)).map((r) => r.patch)));
+  // Each augment's name from the newest patch of the window that names it (an augment kept across patches keeps its latest name).
   const names = new Map<number, GlobalBuildName>();
-  // The patch shown's names first, then any other stored patch's (an augment kept across patches keeps its name).
-  for (const n of [...input.names].sort((a, b) => (a.patch === chosen.patch ? 1 : 0) - (b.patch === chosen.patch ? 1 : 0))) if (n.kind === "augment") names.set(n.id, n);
+  for (const n of input.names.filter((x) => x.kind === "augment" && inWindow.has(x.patch)).sort((a, b) => comparePatches(a.patch, b.patch))) names.set(n.id, n);
   const d = decoders(input.icons, (id) => names.get(id) ?? null);
+  const icons = input.icons;
   if (category === "arena") {
-    const row = onPatch.find((r) => r.role === ALL_ROLE)!;
+    const row = rows[0]!;
     const games = effectiveGames(row);
     return {
       status: "shown",
@@ -891,16 +964,15 @@ export function globalBuildsView(input: GlobalBuildsInput, category: GlobalCateg
       games,
       observed: row.n,
       small: games < SMALL_SAMPLE_GAMES,
-      augments: partOf(row, "augment", d.augment, false),
-      aitems: partOf(row, "aitem", d.item, false),
-      boots: partOf(row, "boots", d.boots, false),
-      skills: partOf(row, "skills", d.skills, false),
+      augments: partOf(row, "augment", d.augment, false, icons),
+      aitems: partOf(row, "aitem", d.item, false, icons),
+      boots: partOf(row, "boots", d.boots, false, icons),
+      skills: partOf(row, "skills", d.skills, false, icons),
     };
   }
-  const everyRole = onPatch.reduce((s, r) => s + r.w, 0);
-  const shown = onPatch
+  const everyRole = pooled.reduce((s, r) => s + r.w, 0);
+  const shown = rows
     .map((r) => ({ r, games: effectiveGames(r) }))
-    .filter((x) => x.games >= SHOW_GAMES)
     .sort((a, b) => b.r.w - a.r.w || b.games - a.games || RIFT_POSITIONS.indexOf(a.r.role as RiftPosition) - RIFT_POSITIONS.indexOf(b.r.role as RiftPosition));
   const builds: Partial<Record<Role, RiftRoleBuilds>> = {};
   for (const { r, games } of shown) {
@@ -910,14 +982,14 @@ export function globalBuildsView(input: GlobalBuildsInput, category: GlobalCateg
       games,
       observed: r.n,
       small: games < SMALL_SAMPLE_GAMES,
-      page: partOf(r, "page", d.page, true),
-      spells: partOf(r, "spells", d.spells, true),
-      skills: partOf(r, "skills", d.skills, true),
-      start: partOf(r, "start", d.start, true),
-      boots: partOf(r, "boots", d.boots, true),
-      core: partOf(r, "core", d.ordered, true),
-      build: partOf(r, "build", d.ordered, true),
-      alternatives: { item4: partOf(r, "item4", d.item, true), item5: partOf(r, "item5", d.item, true), item6: partOf(r, "item6", d.item, true) },
+      page: partOf(r, "page", d.page, true, icons),
+      spells: partOf(r, "spells", d.spells, true, icons),
+      skills: partOf(r, "skills", d.skills, true, icons),
+      start: partOf(r, "start", d.start, true, icons),
+      boots: partOf(r, "boots", d.boots, true, icons),
+      core: partOf(r, "core", d.ordered, true, icons),
+      build: partOf(r, "build", d.ordered, true, icons),
+      alternatives: { item4: partOf(r, "item4", d.item, true, icons), item5: partOf(r, "item5", d.item, true, icons), item6: partOf(r, "item6", d.item, true, icons) },
     };
   }
   const roles = shown.map(({ r, games }) => ({ role: roleOf(r.role)!, games, share: everyRole > 0 ? r.w / everyRole : 0 }));
