@@ -34,7 +34,7 @@
 - **Old branches:** an engineering session cannot delete branches (refused on 1 Dec), so `scripts/delete-merged-branches.sh` holds the 362 checked branches for the owner (item 8). The 33 with outstanding or unmerged work stay.
 - **The 23 Nov backup:** let it expire. The 30 Nov backup is newer and restore-checked.
 
-**Shipped:** #370 merged on 1 Dec 2026 at 13:09:05 UTC as e6f6c35b, after every CI job passed (CI gate, the four browser shards, WebKit, the database tests, actionlint).
+**Shipped:** #370 merged on 1 Dec 2026 at 13:09:03 UTC as e6f6c35b, after every CI job passed (CI gate, the four browser shards, WebKit, the database tests, actionlint).
 - **Production check 46653602788:** 840 passed, 0 failed, 0 warnings, signed in with the member pages. Production-verified on the live site:
   - the 10-column multikill table;
   - each row's Made equal to its kinds;
