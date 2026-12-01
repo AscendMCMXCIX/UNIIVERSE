@@ -9,8 +9,8 @@ import { expectNoSeriousAxe } from "./axe";
   previous 26.21): Thresh on Summoner's Rift in support (his most common role) and the bot lane (a
   small sample), his rune page clearly the most common and his boots close; Leona in support; Ahri
   on the previous patch only; Cassiopeia with too few games; Garen and Jinx with Arena too; every
-  other champion (Nasus) not collected yet; ARAM: Mayhem never. The category (build=, never the
-  queue= Matchup Intel's band reads), the role (role=, the most common left out), the source line
+  other champion (Nasus) not collected yet; ARAM: Mayhem never. The category (build=; an old link's
+  lane= and queue= are ignored since 1 Dec 2026), the role (role=, the most common left out), the source line
   and its ⓘ, the parts with up to three choices and their figures (win rates on Summoner's Rift
   only), Compare's group switch and level rows, phones and tablets with nothing wider than the
   screen, the desktop on one screen, and axe.
@@ -300,18 +300,22 @@ test("Compare: both columns share the category, each its own role; the group swi
   expect(await overflow(page)).toBeLessThanOrEqual(1);
 });
 
-test("Compare in a lane: each champion's builds open on the lane's role where it has builds there; the band's queue= and the builds' build= are two parameters", async ({ page }, info) => {
-  test.skip(info.project.name === "phone", "the band's queue choice is the desktop's and tablet's");
+// Changed on 1 Dec 2026 (the owner's request: Champion Intel is a quick lookup of abilities and builds and runes): Matchup
+// Intel's lane no longer picks the builds' role. From 27 Nov 2026 an old link's lane=BOTTOM opened both columns on ADC.
+test("an old link's lane= and queue= no longer move the builds: each column opens on the role it opens on without them, and the address drops both", async ({ page }) => {
+  await page.goto("/lookup?champion=Thresh&champion2=Jinx");
+  await ready(page);
+  const plain = [await builds(page, 1).getAttribute("data-role"), await builds(page, 2).getAttribute("data-role")];
+  expect(plain[0], "Thresh's builds open on a role").toBeTruthy();
   await page.goto("/lookup?champion=Thresh&champion2=Jinx&lane=BOTTOM&queue=flex");
   await ready(page);
-  await expect(builds(page, 1)).toHaveAttribute("data-role", "ADC");
-  await expect(builds(page, 2)).toHaveAttribute("data-role", "ADC");
-  // The band read queue=flex; the builds still open on Summoner's Rift.
-  await expect(page.getByTestId("matchup-team")).toHaveAttribute("data-queue", "flex");
+  await expect(page).toHaveURL(/\/lookup\?champion=Thresh&champion2=Jinx$/);
+  await expect(builds(page, 1)).toHaveAttribute("data-role", plain[0]!);
+  await expect(builds(page, 2)).toHaveAttribute("data-role", plain[1]!);
   await expect(builds(page, 1)).toHaveAttribute("data-category", "rift");
+  await expect(page.getByTestId("matchup-band")).toHaveCount(0);
   await category(page, "arena").click();
-  await expect(page).toHaveURL(/lane=BOTTOM&queue=flex&build=arena$/);
-  await expect(page.getByTestId("matchup-team")).toHaveAttribute("data-queue", "flex");
+  await expect(page).toHaveURL(/\/lookup\?champion=Thresh&champion2=Jinx&build=arena$/);
 });
 
 test("phones and tablets, at 100% and 200% text: nothing wider than the screen, nothing scrolls inside, the category and role choices 44px targets", async ({ page }, info) => {

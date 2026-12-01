@@ -11,7 +11,8 @@ import { expectNoSeriousAxe } from "./axe";
   cooldown; costs per rank where Riot's own line is filled by its data; the mechanics Riot's
   descriptions name as chips on each row; the champion's facts and base statistics; the special
   cases said in words; names never cut or broken; Compare's swap and removal of either champion;
-  the champions and hastes in the address; Matchup Intel's old links redirected; phones with both
+  the champions and hastes in the address; Matchup Intel's old links redirected (and, since 1 Dec
+  2026, an old lane=, queue= or section=matchup ignored: abilities and builds only); phones with both
   champions side by side; the essential information on one screen at the desktop sizes, single and
   dual; phones at 320, 375, 390 and 430 with 200% text; and axe.
 */
@@ -901,18 +902,19 @@ test("names are never cut or broken: the longest on one line in the header at 13
   expect(await namesWhole(page, '[data-testid="lookup-picker-grid"] button[data-champion] > span:not([aria-hidden]):not(.sr-only)', false)).toEqual([]);
 });
 
-// Changed on 27 Nov 2026 (Matchup Intel back inside Champion Intel's Compare): both champions and the lane are carried.
-test("Matchup Intel's old links land on Champion Intel's Compare, carrying both champions and the lane", async ({ page }, info) => {
+// Changed on 1 Dec 2026 (the owner's request: Champion Intel is a quick lookup of abilities and builds and runes): both
+// champions are carried as Compare and the old lane is dropped; from 27 Nov 2026 the lane was carried too.
+test("Matchup Intel's old links land on Champion Intel's Compare, carrying both champions and no lane", async ({ page }, info) => {
   test.skip(!isDesktop(info.project.name), "once");
   const first = await page.request.get("/resources/matchups?role=top&champion=Riven&vs=Mordekaiser", { maxRedirects: 0 });
   expect(first.status()).toBe(308);
   const to = new URL(first.headers()["location"]!, "http://x");
-  expect(to.pathname + to.search).toBe("/lookup?champion=Riven&champion2=Mordekaiser&lane=TOP");
+  expect(to.pathname + to.search).toBe("/lookup?champion=Riven&champion2=Mordekaiser");
   for (const [old, want] of [
-    ["/resources/matchups?role=top&champion=Riven&vs=Mordekaiser", "/lookup?champion=Riven&champion2=Mordekaiser&lane=TOP"],
+    ["/resources/matchups?role=top&champion=Riven&vs=Mordekaiser", "/lookup?champion=Riven&champion2=Mordekaiser"],
     ["/resources/matchups?champion=Riven&vs=Mordekaiser", "/lookup?champion=Riven&champion2=Mordekaiser"],
     ["/resources/matchups?role=top&champion=Riven", "/lookup?champion=Riven"],
-    ["/resources/matchups?role=adc&champion=Jinx&ally=Lulu&vs=Caitlyn&vs2=Lux&ability=Caitlyn.Q", "/lookup?champion=Jinx&champion2=Caitlyn&lane=BOTTOM"],
+    ["/resources/matchups?role=adc&champion=Jinx&ally=Lulu&vs=Caitlyn&vs2=Lux&ability=Caitlyn.Q", "/lookup?champion=Jinx&champion2=Caitlyn"],
     ["/resources/matchups?role=support&ally=Lulu&vs2=Lux", "/lookup?champion=Lux"],
     ["/resources/matchups", "/lookup"],
   ] as const) {
@@ -920,9 +922,40 @@ test("Matchup Intel's old links land on Champion Intel's Compare, carrying both 
     await expect(page, old).toHaveURL(new RegExp(`${want.replace(/[?]/g, "\\?")}$`));
     await expect(page.getByRole("heading", { level: 1, name: "Champion Intel" })).toBeVisible();
   }
-  // The lane's band is there for the pair with a lane.
+  // Compare with the two champions, and nothing of Matchup Intel's band.
   await page.goto("/resources/matchups?role=top&champion=Riven&vs=Mordekaiser");
-  await expect(page.getByTestId("matchup-band")).toHaveAttribute("data-lane", "TOP");
+  await ready(page);
+  await expect(panel(page, 2)).toHaveAttribute("data-champion", "Mordekaiser");
+  await expect(page.getByTestId("matchup-band")).toHaveCount(0);
+  await expect(page.getByTestId("lookup-lane")).toHaveCount(0);
+});
+
+// Added 1 Dec 2026 (the owner's request): Champion Intel holds abilities and builds and runes only. An old Matchup Intel
+// address (lane=, queue=, section=matchup) opens Compare as it is without them, on every device, the address settling.
+test("an old lane=, queue= and section=matchup are ignored: Compare as without them, Swap alone in the header, no band, no sides, the address drops them", async ({ page }) => {
+  // Each column's builds view (streamed after the abilities; "not collected yet" counts as one), its role read once it is there.
+  const buildsRoles = async () => {
+    for (const n of [1, 2] as const) await expect(panel(page, n).getByTestId("lookup-builds-view")).toHaveCount(1);
+    return Promise.all(([1, 2] as const).map((n) => panel(page, n).getByTestId("lookup-builds-view").getAttribute("data-role")));
+  };
+  await page.goto("/lookup?champion=Ahri&champion2=Zed");
+  await ready(page);
+  const roles = await buildsRoles();
+  await page.goto("/lookup?champion=Ahri&champion2=Zed&lane=MID&queue=flex&section=matchup");
+  await ready(page);
+  await buildsRoles();
+  await expect(page).toHaveURL(/\/lookup\?champion=Ahri&champion2=Zed$/);
+  await expect(panel(page, 1)).toHaveAttribute("data-champion", "Ahri");
+  await expect(panel(page, 2)).toHaveAttribute("data-champion", "Zed");
+  await expect(page.getByTestId("lookup-swap")).toBeVisible();
+  for (const id of ["lookup-lane", "matchup-band", "matchup-slot", "lookup-side"]) await expect(page.getByTestId(id), id).toHaveCount(0);
+  await expect(page.getByTestId("lookup-board")).not.toHaveAttribute("data-lane", /.*/);
+  // Each column's builds open on the role they open on without the lane (compared, not named: the demo's shares decide it).
+  for (const [i, role] of roles.entries()) {
+    const view = panel(page, (i + 1) as 1 | 2).getByTestId("lookup-builds-view");
+    if (role) await expect(view).toHaveAttribute("data-role", role);
+    else await expect(view).not.toHaveAttribute("data-role", /.*/);
+  }
 });
 
 test("one screen: the header, the haste and the five abilities, folded, on the first screen at every desktop size, one champion and two, the sidebar open and folded; nothing scrolls inside", async ({ page, context, baseURL }, info) => {

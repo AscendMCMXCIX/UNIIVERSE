@@ -103,7 +103,8 @@ const ROWS: OneScreenRow[] = [
   { name: "Champion Intel, one champion", path: "/lookup?champion=Ahri", at: EIGHT_AND_FLOOR, workspace: true },
   // Champion Intel's workspace (lane E, 28 Nov 2026; docs/CHAMPION_INTEL.md, "One screen on a desktop"): its sections, the pane and
   // Compare's band with the longest description in the game (Aurelion Sol's R), the rows paged (Teemo and Jayce at 40 haste, the
-  // longest rows), the builds side by side, Matchup with the longest notes a note may hold, and the window of every champion.
+  // longest rows), the builds side by side, and the window of every champion (Matchup Intel's Matchup section, with the longest
+  // notes, was removed on 1 Dec 2026: Champion Intel holds abilities and builds and runes only).
   { name: "Champion Intel, the pane with the longest description", path: "/lookup?champion=AurelionSol&haste=20", at: EIGHT_AND_FLOOR, workspace: true, then: (page) => page.locator('[data-panel="1"] [data-testid="lookup-ability"][data-slot="R"] [data-pane-row]').click() },
   // The builds from the global sample (docs/GLOBAL_BUILDS.md): Summoner's Rift's two groups side by side, the bot lane's, and Arena's.
   { name: "Champion Intel, builds and runes", path: "/lookup?champion=Thresh&section=builds", at: EIGHT_AND_FLOOR, workspace: true },
@@ -126,7 +127,6 @@ const ROWS: OneScreenRow[] = [
   { name: "Champion Intel, Compare's builds, the early items", path: "/lookup?champion=Thresh&champion2=Leona&section=builds", at: EIGHT_AND_FLOOR, workspace: true, then: (page) => page.locator('[data-panel="1"] [data-testid="lookup-build-group-choice"] [data-value="early"]').click() },
   { name: "Champion Intel, Compare's builds, the full build", path: "/lookup?champion=Thresh&champion2=Leona&section=builds", at: EIGHT_AND_FLOOR, workspace: true, then: (page) => page.locator('[data-panel="1"] [data-testid="lookup-build-group-choice"] [data-value="build"]').click() },
   { name: "Champion Intel, Compare's builds in Arena", path: "/lookup?champion=Garen&champion2=Jinx&build=arena&section=builds", at: EIGHT_AND_FLOOR, workspace: true },
-  { name: "Champion Intel, Matchup with the longest notes", path: "/lookup?champion=Ahri&champion2=Zed&lane=MID", cookies: { "uniiverse-test-longest-notes": "1" }, at: EIGHT_AND_FLOOR, workspace: true },
   {
     name: "Champion Intel, the window of every champion",
     path: "/lookup?champion=Ahri",
@@ -230,10 +230,6 @@ const ROWS: OneScreenRow[] = [
   { name: "Admin Resources, All", path: "/admin/resources", admin: true, at: EIGHT_AND_FLOOR, workspace: true, pager: "resources-pager", cards: "[data-testid=resources-card]", rows: "[data-testid=managed-resource]" },
   { name: "Admin Resources, one section", path: "/admin/resources?section=league", admin: true, at: EIGHT_AND_FLOOR, workspace: true, pager: "resources-pager", cards: "[data-testid=resources-card]", rows: "[data-testid=managed-resource]" },
   { name: "Admin Resources, the editor open", path: "/admin/resources", admin: true, at: EIGHT_AND_FLOOR, workspace: true, pager: "resources-pager", cards: "[data-testid=resources-card]", rows: "[data-testid=managed-resource]", then: (page) => page.getByTestId("resource-add").click() },
-  { name: "Admin Matchup notes, Not written yet", path: "/admin/matchup-notes", admin: true, at: EIGHT_AND_FLOOR, workspace: true, pager: "matchup-notes-pager", cards: "[data-testid=matchup-notes-card]", rows: "[data-testid=matchup-queue-row]" },
-  { name: "Admin Matchup notes, All notes", path: "/admin/matchup-notes?view=all", admin: true, at: EIGHT_AND_FLOOR, workspace: true, pager: "matchup-notes-pager", cards: "[data-testid=matchup-notes-card]", rows: "[data-testid=matchup-note-row]" },
-  { name: "Admin Matchup notes, the editor open", path: "/admin/matchup-notes", admin: true, at: EIGHT_AND_FLOOR, workspace: true, cards: "[data-testid=matchup-notes-card]", rows: "[data-testid=matchup-queue-row]", then: (page) => page.getByTestId("matchup-notes-new").click() },
-  { name: "Admin Matchup notes, a re-review open", path: "/admin/matchup-notes?view=all", admin: true, at: EIGHT_AND_FLOOR, workspace: true, cards: "[data-testid=matchup-notes-card]", rows: "[data-testid=matchup-note-row]", then: (page) => page.getByTestId("matchup-note-review").first().click() },
   { name: "Admin Branding, Name", path: "/admin/branding", admin: true, at: EIGHT_AND_FLOOR, workspace: true },
   { name: "Admin Branding, Images", path: "/admin/branding?section=images", admin: true, at: EIGHT_AND_FLOOR, workspace: true },
   { name: "Admin Branding, Background", path: "/admin/branding?section=background", admin: true, at: EIGHT_AND_FLOOR, workspace: true },
