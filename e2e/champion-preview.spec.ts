@@ -342,7 +342,10 @@ test("the list read on while the preview is open stays where the reader is when 
 
 test("desktop: a pane taller than the window has no scroll of its own: the page scrolls it, its header stays on screen, its end comes into view, and opened from the list's end its top is under the tabs", async ({ page }, info) => {
   test.skip(info.project.name !== "desktop", "the pane: a computer's window");
-  await page.setViewportSize({ width: 1366, height: 540 });
+  // 526px tall since 1 Dec 2026: the opened opponent's detail lost its Champion Intel link (a line of about 48px), and at 540
+  // the pane with Demo Mid's opponent's games came to 534px, no longer taller than the window this test needs. (At 520 and
+  // less the pinned tab row's Filters runs past a 1366px page with the pane open: not this test's subject, tracked.)
+  await page.setViewportSize({ width: 1366, height: 526 });
   const profile = await demoMember(page, "Demo Mid");
   await page.goto(`${profile}/champions`);
   const rows = page.getByTestId("top-champion");
@@ -359,7 +362,7 @@ test("desktop: a pane taller than the window has no scroll of its own: the page 
   // An opponent's games beside its table make it taller than the window: still no scroll box, nothing in main scrolls.
   await pane(page).getByTestId("champion-preview-opponent").first().getByRole("button").click();
   await expect(pane(page).getByTestId("champion-preview-game").first()).toBeVisible();
-  await expect.poll(async () => (await pane(page).boundingBox())!.height, "taller than the window").toBeGreaterThan(540);
+  await expect.poll(async () => (await pane(page).boundingBox())!.height, "taller than the window").toBeGreaterThan(526);
   await expect.poll(() => beside(page, last)).toEqual(BESIDE);
   // The page's own wheel reads it to its end: its last line comes into view while its header stays pinned on screen.
   await page.mouse.move(1000, 300);
