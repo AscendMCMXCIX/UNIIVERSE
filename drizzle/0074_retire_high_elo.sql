@@ -14,21 +14,37 @@
 --   - a table that no longer exists is skipped;
 --   - it is locked (ACCESS EXCLUSIVE, waiting at most 5 s), so no row can arrive between the check
 --     and the drop;
+--   - the check reads with row_security off, so a forced row-level security policy cannot hide a
+--     row from it: a read it would filter fails instead, and the table is kept;
 --   - a table holding a row is kept, with a WARNING;
 --   - an empty one is dropped with no CASCADE: if anything depends on it (an unexpected view, say),
---     or its lock is not free within 5 s, or anything else goes wrong, it is kept, with a WARNING.
+--     or its lock is not free within 5 s, or the statement is cancelled (statement_timeout), or
+--     anything else goes wrong, it is kept, with a WARNING.
+-- Outside READ COMMITTED the check could read a snapshot taken before the lock, so then all three
+-- are kept, with a WARNING. The two settings it changes are given back at the end (later migrations
+-- run in the same transaction).
 -- So the migration always applies and is recorded. A kept table is not silent: Data jobs db-usage
 -- lists all three among its retired tables, reporting each as gone or with its rows, reads and
--- dependents (the WARNING reaches Postgres' log; the app does not print notices). Recovery: revert
--- this change; the tables' definitions are in 0072, and the 30 Nov backup holds them (docs/BACKUPS.md).
+-- dependents (the WARNING reaches Postgres' log; the app does not print notices). A kept table stays
+-- until a later migration drops it.
+-- Recovery, if ever needed, tables first: a new migration that re-runs 0072's statements as CREATE
+-- TABLE IF NOT EXISTS with its grants block, or pg_restore --table from the 30 Nov backup; then the
+-- code (src/server/db/schema/high-elo.ts back). Reverting this change alone recreates nothing: 0072
+-- is already in the ledger, so it never runs again (docs/DATA_PIPELINES.md, "Dropped tables").
 DO $$
 DECLARE
   t text;
   held boolean;
   detail text;
   previous_lock_timeout text := current_setting('lock_timeout');
+  previous_row_security text := current_setting('row_security');
 BEGIN
+  IF current_setting('transaction_isolation') <> 'read committed' THEN
+    RAISE WARNING 'migration 0074_retire_high_elo: kept high_elo_counts, high_elo_cursors and high_elo_population: the transaction is %, not read committed, so the emptiness check could miss a row (Data jobs db-usage lists them)', current_setting('transaction_isolation');
+    RETURN;
+  END IF;
   PERFORM set_config('lock_timeout', '5s', true);
+  PERFORM set_config('row_security', 'off', true);
   FOREACH t IN ARRAY ARRAY['high_elo_counts', 'high_elo_cursors', 'high_elo_population'] LOOP
     BEGIN
       IF to_regclass(format('public.%I', t)) IS NOT NULL THEN
@@ -46,9 +62,12 @@ BEGIN
         RAISE WARNING 'migration 0074_retire_high_elo: kept %: another object depends on it (%), and nothing is dropped with CASCADE (Data jobs db-usage lists it)', t, replace(detail, E'\n', '; ');
       WHEN lock_not_available THEN
         RAISE WARNING 'migration 0074_retire_high_elo: kept %: its lock was not free within 5 s (Data jobs db-usage lists it)', t;
+      WHEN query_canceled THEN
+        RAISE WARNING 'migration 0074_retire_high_elo: kept %: cancelled (statement_timeout) (Data jobs db-usage lists it)', t;
       WHEN OTHERS THEN
         RAISE WARNING 'migration 0074_retire_high_elo: kept %: % (SQLSTATE %) (Data jobs db-usage lists it)', t, SQLERRM, SQLSTATE;
     END;
   END LOOP;
+  PERFORM set_config('row_security', previous_row_security, true);
   PERFORM set_config('lock_timeout', previous_lock_timeout, true);
 END $$;

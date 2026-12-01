@@ -46,8 +46,11 @@ interface Opened {
   close: () => Promise<void>;
 }
 
-/** An empty database, migrated through `upToTag` the way production does it. */
-async function opened(upToTag: string): Promise<Opened> {
+/**
+ * An empty database, migrated through `upToTag` the way production does it. `settings` (Postgres
+ * only) are the database's own defaults for every session, set before the first one connects.
+ */
+async function opened(upToTag: string, settings: Record<string, string> = {}): Promise<Opened> {
   const adminUrl = process.env.TEST_DATABASE_URL;
   let result: Opened;
   if (!adminUrl) {
@@ -59,6 +62,7 @@ async function opened(upToTag: string): Promise<Opened> {
     const admin = postgres(adminUrl, { max: 1, prepare: false, ssl });
     const name = `uniiverse_test_${randomBytes(6).toString("hex")}`;
     await admin.unsafe(`CREATE DATABASE "${name}"`);
+    for (const [key, value] of Object.entries(settings)) await admin.unsafe(`ALTER DATABASE "${name}" SET ${key} = '${value}'`);
     const url = new URL(adminUrl);
     url.pathname = `/${name}`;
     const warnings: string[] = [];
@@ -201,6 +205,74 @@ describe("migration 0074: the Master+ design's empty tables", () => {
       expect(ownWarnings(o)).toEqual([`migration ${TAG}: kept high_elo_cursors: its lock was not free within 5 s (Data jobs db-usage lists it)`]);
     } finally {
       await other.query("ROLLBACK").catch(() => {});
+      await o.close();
+    }
+  }, 180_000);
+  // Added in review: a statement_timeout firing inside the block (here while a backup-like session holds every
+  // table's ACCESS SHARE lock and the 5 s waits add up) is caught too, so the migration still applies.
+  it.skipIf(!onPostgres)("keeps all three, without failing, when the database's statement_timeout fires while their locks are held", async () => {
+    const o = await opened("0073_global_builds", { statement_timeout: "8s" });
+    const other = await o.other!();
+    try {
+      await other.query("BEGIN; LOCK TABLE high_elo_counts, high_elo_cursors, high_elo_population IN ACCESS SHARE MODE;");
+      const started = Date.now();
+      expect((await runMigrations(o.db, { useAdvisoryLock: true })).applied).toEqual([TAG]);
+      expect(Date.now() - started).toBeLessThan(30_000);
+      expect((await tables(o.db)).filter((t) => RETIRED.includes(t))).toEqual(RETIRED);
+      expect((await tags(o.db)).at(-1)).toBe(TAG);
+      const warnings = ownWarnings(o);
+      expect(warnings).toHaveLength(3);
+      RETIRED.forEach((t, i) => expect(warnings[i]).toMatch(new RegExp(`^migration ${TAG}: kept ${t}: (its lock was not free within 5 s|cancelled \\(statement_timeout\\))`)));
+      expect(warnings.filter((w) => w.includes("cancelled (statement_timeout)"))).toHaveLength(1);
+    } finally {
+      await other.query("ROLLBACK").catch(() => {});
+      await o.close();
+    }
+  }, 180_000);
+
+  // Added in review: the emptiness check reads with row_security off, so a forced policy cannot hide a row.
+  // Superusers bypass row-level security even when forced, so the table's owner here is an ordinary role (a
+  // uniquely named one, dropped afterwards: roles belong to the whole server).
+  it("keeps a table whose rows a forced row-level security policy would hide from its owner", async () => {
+    const o = await opened("0073_global_builds");
+    const role = `retire_owner_${randomBytes(4).toString("hex")}`;
+    const { db } = o;
+    try {
+      await db.execute(SEED.high_elo_cursors!);
+      await db.execute(sql.raw(`CREATE ROLE ${role} NOLOGIN NOSUPERUSER NOBYPASSRLS`));
+      await db.execute(sql.raw(`ALTER TABLE high_elo_cursors OWNER TO ${role}`));
+      await db.execute(sql`ALTER TABLE high_elo_cursors FORCE ROW LEVEL SECURITY`);
+      await db.transaction(async (tx) => {
+        await tx.execute(sql.raw(`SET LOCAL ROLE ${role}`));
+        // As its owner, with RLS forced and no policy, the row is invisible.
+        expect(rowsOf(await tx.execute(sql`SELECT count(*)::int AS n FROM high_elo_cursors`))).toEqual([{ n: 0 }]);
+        for (const statement of MIGRATION.statements) await tx.execute(sql.raw(statement));
+      });
+      expect((await tables(db)).filter((t) => RETIRED.includes(t))).toContain("high_elo_cursors");
+      expect(await count(db, "high_elo_cursors")).toBe(1);
+      if (onPostgres) expect(ownWarnings(o).filter((w) => w.includes("kept high_elo_cursors"))).toEqual([expect.stringMatching(/kept high_elo_cursors: query would be affected by row-level security policy for table "high_elo_cursors" \(SQLSTATE 42501\)/)]);
+    } finally {
+      // The role is the cluster's, not the database's: it gives back what it owns, then goes.
+      await db.execute(sql.raw(`DO $$ BEGIN IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '${role}') THEN REASSIGN OWNED BY ${role} TO CURRENT_USER; DROP OWNED BY ${role}; DROP ROLE ${role}; END IF; END $$`));
+      await o.close();
+    }
+  }, 180_000);
+
+  // Added in review: outside READ COMMITTED the check could read a snapshot older than its lock.
+  it("keeps all three, even empty, in a transaction that is not READ COMMITTED", async () => {
+    const o = await opened("0073_global_builds");
+    try {
+      const { db } = o;
+      await db.transaction(async (tx) => {
+        await tx.execute(sql`SET TRANSACTION ISOLATION LEVEL REPEATABLE READ`);
+        for (const statement of MIGRATION.statements) await tx.execute(sql.raw(statement));
+      });
+      expect((await tables(db)).filter((t) => RETIRED.includes(t))).toEqual(RETIRED);
+      if (onPostgres) expect(ownWarnings(o)).toEqual([`migration ${TAG}: kept high_elo_counts, high_elo_cursors and high_elo_population: the transaction is repeatable read, not read committed, so the emptiness check could miss a row (Data jobs db-usage lists them)`]);
+      // Under READ COMMITTED, as the migrator runs it, the same database then drops them.
+      expect((await runMigrations(db, { useAdvisoryLock: true })).applied).toEqual([TAG]);
+      expect((await tables(db)).filter((t) => RETIRED.includes(t))).toEqual([]);
+    } finally {
       await o.close();
     }
   }, 180_000);
