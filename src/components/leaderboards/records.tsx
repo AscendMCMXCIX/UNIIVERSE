@@ -302,9 +302,9 @@ function RecordPicture({ record, holder, champion }: { record: RecordView; holde
             fixed columns within 16.75rem (as the four kinds' were), 8px apart, the Score 3rem;
     wide    (from 40rem) the doubles, triples and quadras return as muted columns before the pentas,
             and the headings read "Multikills" and "Role avg";
-    narrow  (a phone) place · player and icon · Score on the first line; one line of words under it
-            ("280 games · 49 multikills · role avg 40.6 · 1 penta", the penta only when there is one),
-            wrapping between items only; under 15rem (a phone at a large text size) the place and the
+    narrow  (a phone) place · player and icon · Score on the first line; one line of words under it,
+            across the row from under the place ("280 games · 49 multikills · role avg 40.6 · 1 penta",
+            the penta only when there is one), wrapping between items only; under 15rem (a phone at a large text size) the place and the
             Score on the first line, the name the row's whole width under them, then the words.
   The Score is a button (the shared breakdown popover): the four lines that make it
   (multikill-breakdown.tsx). The role icon's ⓘ (hover, focus, tap) gives every position's share of the
@@ -585,10 +585,11 @@ function MultikillRowItem({ r, p, tie, board }: { r: MultikillRow; p: BoardPlaye
         <MemberCell look={p.look} name={p.name} avatar={false} you={r.you} readName={!linked} nameHref={p.profileHref ?? undefined} nameTestId="board-member-name" nameClassName="*:wrap-break-word" className="min-w-0" />
         <RoleTip role={r.role} />
       </span>
-      {/* A phone's line of words under the name: "280 games · 49 multikills · role avg 40.6 · 1 penta" (the table's columns say these
-          from 26rem). It wraps between items only, each whole, and each "·" ends the line of the item before it, never starting the next
-          ("· 2 pentas" started a line until the owner's review of 25 Nov 2026). */}
-      <span aria-hidden className="col-[2/4] row-[2/3] flex min-w-0 flex-wrap gap-x-1.5 self-start text-xs tabular-nums text-fg-muted @max-[15rem]/list:col-[1/-1] @max-[15rem]/list:row-[3/4] @min-[26rem]/list:hidden" data-testid="multikill-words">
+      {/* A phone's line of words under the row's first line: "280 games · 49 multikills · role avg 40.6 · 1 penta" (the table's columns say
+          these from 26rem), across the row's whole width from under the place, so the owner's one line fits a 360–375px phone with a
+          penta part (under the name alone it had 279px of the 287 it needed at 375). It wraps between items only, each whole, and each "·"
+          ends the line of the item before it, never starting the next ("· 2 pentas" started a line until the owner's review of 25 Nov 2026). */}
+      <span aria-hidden className="col-[1/-1] row-[2/3] flex min-w-0 flex-wrap gap-x-1.5 self-start text-xs tabular-nums text-fg-muted @max-[15rem]/list:row-[3/4] @min-[26rem]/list:hidden" data-testid="multikill-words">
         {r.words.map((w, i) => (
           <span key={i} className="whitespace-nowrap" data-word="">
             {w}
