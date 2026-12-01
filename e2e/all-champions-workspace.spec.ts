@@ -175,6 +175,9 @@ const measure = (page: Page) =>
         win.style.minHeight = held;
         return Math.round(room);
       }
+      // The list's card is as tall as its ten rows since 1 Dec 2026 (fit, don't fill), its footer under them: the card ends at
+      // least the margin above #content's padding. A footer pinned to its card's foot (the pane's): the rows end the margin above it.
+      if (!foot.hasAttribute("data-ws-pinned") && card.dataset.testid === "all-champions-table") return Math.round(innerHeight - pad - card.getBoundingClientRect().bottom);
       return Math.round(foot.getBoundingClientRect().top - Math.max(...rows.map((r) => r.getBoundingClientRect().bottom)));
     });
     const all = [...document.querySelectorAll<HTMLElement>("#content *")];
@@ -609,13 +612,15 @@ test("the pages expose every record: 30 champions, Ambessa's 40 opponents in all
   }
 });
 
-test("each page but the last is full: the room under its last row is less than a row and the guard", async ({ page }) => {
+test("each page but the last is full: ten champions a page; the opponents' room under their last row is less than a row and the guard", async ({ page }) => {
   for (const size of SIZES) {
     await open(page, `${top}?champion=Ambessa&crole=TOP`, size, "expanded");
+    expect((await region(page, "list")).per, `${size.join("x")}: ten champions a page`).toBe(10);
+    await expect(rowsOnPage(page)).toHaveCount(10);
     const room = await page.evaluate(() =>
-      [...document.querySelectorAll("[data-ws-foot]")].map((foot) => {
-        const card = foot.closest("[data-testid=all-champions-table], aside")!;
-        const rows = [...card.querySelectorAll("[data-testid=top-champion], [data-testid=champion-preview-opponent]")].filter((r) => r.getBoundingClientRect().height > 0);
+      [...document.querySelectorAll("aside [data-ws-foot]")].map((foot) => {
+        const card = foot.closest("aside")!;
+        const rows = [...card.querySelectorAll("[data-testid=champion-preview-opponent]")].filter((r) => r.getBoundingClientRect().height > 0);
         const last = Math.max(...rows.map((r) => r.getBoundingClientRect().bottom));
         const row = rows[0]!.getBoundingClientRect().height;
         const guard = parseFloat(getComputedStyle(document.documentElement).fontSize);
@@ -624,6 +629,73 @@ test("each page but the last is full: the room under its last row is less than a
     );
     for (const r of room) expect(r.spare, `${size.join("x")}: a page holds every row that fits`).toBeLessThan(r.limit);
   }
+});
+
+test("ten champions a page at the owner's eight sizes and the floor, the list and beside the pane: one line each, the card as tall as its rows, one screen (the owner's request of 1 Dec 2026)", async ({ page }) => {
+  test.setTimeout(300_000);
+  const configs: Array<[[number, number], Side]> = [...SIZES.flatMap((size) => SIDES.map((side) => [size, side] as [[number, number], Side])), [[1366, 657], "expanded"], [[1366, 657], "collapsed"], [[1280, 656], "collapsed"]];
+  for (const [size, side] of configs) {
+    const at = cfg(size, side);
+    for (const path of [top, `${top}?champion=Ambessa&crole=TOP`]) {
+      const state = path === top ? "list" : "Ambessa";
+      await open(page, path, size, side);
+      const list = await region(page, "list");
+      expect(list.per, `${at} ${state}: ten a page`).toBe(10);
+      expect(list.pages, `${at} ${state}: 30 champions in three pages`).toBe(3);
+      await expect(rowsOnPage(page), `${at} ${state}: ten rows drawn`).toHaveCount(10);
+      const m = await listCard(page).evaluate((card) => {
+        const rows = [...card.querySelectorAll<HTMLElement>("[data-testid=top-champion]")].filter((r) => r.getBoundingClientRect().height > 0);
+        const foot = card.querySelector<HTMLElement>("[data-ws-foot]")!;
+        const ul = card.querySelector("ul")!;
+        const c = card.getBoundingClientRect();
+        return {
+          heights: rows.map((r) => r.getBoundingClientRect().height),
+          // Between the last row and the footer, and between the footer and the card's foot: no band (fit, don't fill).
+          gap: foot.getBoundingClientRect().top - rows.at(-1)!.getBoundingClientRect().bottom,
+          under: c.bottom - foot.getBoundingClientRect().bottom,
+          held: ul.dataset.wsHeld ?? null,
+          root: parseFloat(getComputedStyle(document.documentElement).fontSize),
+        };
+      });
+      // One line each: 2rem and the divider (1.5rem in the short form), the first row without a divider.
+      const tall = Math.max(...m.heights);
+      expect(tall, `${at} ${state}: one-line rows (${tall}px)`).toBeLessThanOrEqual(2 * m.root + 1.5);
+      for (const [i, h] of m.heights.entries()) expect(Math.abs(h - tall), `${at} ${state}: row ${i + 1} as tall as the others`).toBeLessThanOrEqual(1.01);
+      expect(Math.abs(m.gap), `${at} ${state}: the footer right under the rows`).toBeLessThanOrEqual(1);
+      expect(Math.abs(m.under), `${at} ${state}: the card ends at its footer`).toBeLessThanOrEqual(2);
+      expect(m.held, `${at} ${state}: a full page holds nothing`).toBeNull();
+      await fits(page, `${at} ${state}, ten a page`);
+    }
+  }
+  await shot(page, "ten-1280x656-folded-ambessa");
+});
+
+test("the last page holds fewer champions and keeps the pager where it was; the short form's rows are 1.5rem and its page fits the floor", async ({ page }) => {
+  await open(page, top, [1366, 657], "expanded");
+  const rowPx = await rowsOnPage(page).nth(1).evaluate((r) => r.getBoundingClientRect().height);
+  expect(rowPx, "the short form's rows: 1.5rem and the divider").toBeCloseTo(25, 0);
+  // A search with a last page of fewer than ten (whatever the fixture's names give, more than ten matches and not a multiple of ten).
+  const search = page.getByTestId("all-champions-search").locator("input");
+  let n = 0;
+  for (const q of ["a", "e", "n", "r", "i", "o", "s", "l"]) {
+    await search.fill(q);
+    await settled(page);
+    n = (await region(page, "list")).total;
+    if (n > 10 && n % 10 !== 0) break;
+  }
+  expect(n > 10 && n % 10 !== 0, `a search with a short last page (${n})`).toBe(true);
+  const pages = Math.ceil(n / 10);
+  expect(await region(page, "list")).toMatchObject({ per: 10, pages, page: 1 });
+  const pagerTop = () => page.getByTestId("all-champions-next").evaluate((b) => b.getBoundingClientRect().top);
+  const first = await pagerTop();
+  for (let p = 2; p <= pages; p++) {
+    await page.getByTestId("all-champions-next").click();
+    await expect.poll(async () => (await region(page, "list")).page).toBe(p);
+  }
+  await expect(rowsOnPage(page), "the last page: the rest").toHaveCount(n - 10 * (pages - 1));
+  expect(Math.abs((await pagerTop()) - first), "the last page's pager where every other page has it").toBeLessThanOrEqual(1);
+  expect(await listCard(page).locator("ul").getAttribute("data-ws-held"), "the last page held to a full one's height").not.toBeNull();
+  await fits(page, "1366x657 open, the last page");
 });
 
 test("changing filters keeps the champion open (O2) and the layout: Ranked Solo/Duo, a role where Ambessa has no game, a search with no match, the opponents' search", async ({ page }) => {
@@ -703,7 +775,7 @@ test("a resize, a zoom and the sidebar keep one screen and the selected row on t
   await context.close();
 });
 
-test("a window made shorter, then as tall again, each in one step, shows as many rows as it did at first", async ({ page }) => {
+test("a window made shorter, then as tall again, each in one step, shows as many rows as it did at first (Ambessa's opponents; the champions stay ten a page)", async ({ page }) => {
   // useRowBudget's flip guard (a count that flips back to the one before settles on the smaller) took a resize down and back for
   // a flip until 30 Nov 2026: back at 900px a resize followed by no other measure kept the count measured at 700 (a maximise, a
   // restore, a snap). A window resize now forgets the counts taken at the other size (fit-rows.tsx, afresh). Here the frame's
@@ -716,15 +788,18 @@ test("a window made shorter, then as tall again, each in one step, shows as many
       if (target.id !== "content") observe.call(this, target, options);
     };
   });
-  await open(page, top, [1440, 900], "expanded");
-  const first = (await region(page, "list")).per;
+  // Until 1 Dec 2026 the champions' own count was read here; they are ten a page at every height since (the owner's request),
+  // so the opponents', measured by the same useRowBudget, are.
+  await open(page, `${top}?champion=Ambessa&crole=TOP`, [1440, 900], "expanded");
+  const first = (await region(page, "opponents")).per;
   await page.setViewportSize({ width: 1440, height: 700 });
-  await expect.poll(async () => (await region(page, "list")).per, "1440x700: fewer rows a page").toBeLessThan(first);
+  await expect.poll(async () => (await region(page, "opponents")).per, "1440x700: fewer opponents a page").toBeLessThan(first);
   await settled(page);
-  const shorter = (await region(page, "list")).per;
+  const shorter = (await region(page, "opponents")).per;
+  expect((await region(page, "list")).per, "1440x700: still ten champions a page").toBe(10);
   await page.setViewportSize({ width: 1440, height: 900 });
   await settled(page);
-  expect((await region(page, "list")).per, `1440x900, then 1440x700 (${shorter} rows), then 1440x900: the rows of the first reading`).toBe(first);
+  expect((await region(page, "opponents")).per, `1440x900, then 1440x700 (${shorter} opponents), then 1440x900: the opponents of the first reading`).toBe(first);
 });
 
 test("keys: PageDown, PageUp, Home and End on the list; ↓ down the opponents' first column, then the second, then the next page; ←/→ across; Enter opens; Escape in order", async ({ page }) => {
