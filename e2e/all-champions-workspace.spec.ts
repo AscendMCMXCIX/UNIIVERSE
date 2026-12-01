@@ -2119,3 +2119,55 @@ test("the pane's ‹ › step from champion to champion and keep the focus on th
   await expect(page.getByTestId("champion-preview-content")).toHaveAttribute("data-champion", order[2]!);
   await expect(pane(page).getByTestId("champion-preview-prev")).toBeFocused();
 });
+
+test("a slow answer says it is loading and the page still fits: the pane at 1440 × 900 and the workspace window at 1300 × 720, the opponents then an opponent's games, also with reduced motion (the owner's report of 1 Dec 2026)", async ({ page }) => {
+  test.setTimeout(120_000);
+  // Every answer held 3 s (a cold production answer takes 1–3 s): long enough to measure the page while it loads.
+  await page.route("**/*", async (route) => {
+    const req = route.request();
+    if (req.method() !== "POST" || !req.headers()["next-action"]) return route.fallback();
+    await new Promise((done) => setTimeout(done, 3_000));
+    await route.fallback().catch(() => undefined);
+  });
+  for (const [size, name, where, holds] of [
+    [[1440, 900], "pane", () => pane(page), fits],
+    [[1300, 720], "window", () => wsBody(page), fitsWindow],
+  ] as const) {
+    const at = `${size[0]}x${size[1]} open, ${name}`;
+    await open(page, top, size as [number, number], "expanded");
+    await rowsOnPage(page).first().getByTestId("open-champion").click();
+    const region = where().getByTestId("champion-preview-opponents");
+    const line = region.getByTestId("champion-preview-loading-line");
+    await expect(line, `${at}: the opponents say they are loading`).toHaveText("Loading…");
+    await expect(region).toHaveAttribute("aria-busy", "true");
+    await expect(line).toBeInViewport({ ratio: 1 });
+    await holds(page, `${at}, loading`);
+    await expect(region, `${at}: measured while it loads`).toHaveAttribute("data-state", "loading");
+    await shot(page, `loading-${size[0]}x${size[1]}-opponents`);
+    await expect(region).toHaveAttribute("data-state", "answered");
+    await expect(region).not.toHaveAttribute("aria-busy", /.*/);
+    await expect(line).toHaveCount(0);
+    // An opponent's games, in the grid's place: "Loading games…" on its KDA line.
+    await where().locator("[data-opponent-row]:visible").first().click();
+    const pairing = where().getByTestId("champion-preview-pairing");
+    const games = pairing.getByTestId("champion-preview-loading-line");
+    await expect(games, `${at}: the games say they are loading`).toHaveText("Loading games…");
+    await expect(pairing).toHaveAttribute("aria-busy", "true");
+    await expect(games).toBeInViewport({ ratio: 1 });
+    await holds(page, `${at}, games loading`);
+    await expect(pairing, `${at}: measured while they load`).toHaveAttribute("aria-busy", "true");
+    await shot(page, `loading-${size[0]}x${size[1]}-games`);
+    await expect(pairing.getByTestId("champion-preview-games")).toBeVisible();
+    await expect(pairing).not.toHaveAttribute("aria-busy", /.*/);
+    await settled(page);
+    await holds(page, `${at}, games in`);
+  }
+  // Reduced motion: the spinner still, the words saying it.
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await open(page, top, [1440, 900], "expanded");
+  await rowsOnPage(page).nth(1).getByTestId("open-champion").click();
+  const line = pane(page).getByTestId("champion-preview-opponents").getByTestId("champion-preview-loading-line");
+  await expect(line).toHaveText("Loading…");
+  expect(await line.locator("svg").evaluate((svg) => getComputedStyle(svg).animationName)).toBe("none");
+  await expect(pane(page).getByTestId("champion-preview-opponents")).toHaveAttribute("data-state", "answered");
+});
