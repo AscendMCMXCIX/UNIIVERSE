@@ -20,6 +20,23 @@
  */
 export const WORKSPACE_MARGIN = 12;
 
+/**
+ * What an empty Champion Stats list for the lineup's first player means, from the list's one line
+ * (components/players/all-champions.tsx): "season" when the player has stored games but none in the
+ * season shown ("No games stored for Season 2027.": a new ranked year's first games not played or
+ * not synced yet, whatever the date), which the live check warns about; "filters" when games are
+ * counted but none listed ("No games match these filters.", on the default view a list that should
+ * have filled), "none" before any game is stored, and null for any other line; each of those fails.
+ * Fixed words only, never a name.
+ */
+export function emptyChampionList(text) {
+  const line = String(text ?? "").trim();
+  if (/^No games stored for .+\.$/.test(line)) return "season";
+  if (/^No games match these filters\.$/.test(line)) return "filters";
+  if (/^No stored games yet\b/.test(line)) return "none";
+  return null;
+}
+
 /** The workspace as drawn (self-contained, for evaluate): the window, the cards, their margins, the scrollers and each paged list. */
 export function readWorkspace() {
   const shown = (el) => {

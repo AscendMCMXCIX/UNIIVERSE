@@ -197,7 +197,7 @@ import { championPreviewVerdicts, firstWithGames, readChampionPreview, readChamp
 import { breakdownKeyboardVerdicts, breakdownVerdicts, MULTIKILL_ROLE_LABEL, multikillVerdicts, readBreakdownFocus, readMultikillBoard, readMultikillBreakdown } from "./multikill-facts.mjs";
 import { cardScoreVerdicts, firstScored, readCardScores, readOpenedScore, readTogetherScores, togetherScoreVerdicts } from "./card-score-facts.mjs";
 import { holeVerdicts, holesInput, oneScreenInput, oneScreenVerdicts, readHoles, readOneScreen, workspaceRegionVerdicts } from "./one-screen-facts.mjs";
-import { readPage, readWorkspace, walkSummary, workspaceVerdicts } from "./all-champions-workspace-facts.mjs";
+import { emptyChampionList, readPage, readWorkspace, walkSummary, workspaceVerdicts } from "./all-champions-workspace-facts.mjs";
 import { TABLE_FIGURES, readTableFigures, readTypeFacts, tableFigureVerdicts, typeVerdicts } from "./type-facts.mjs";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -1577,19 +1577,17 @@ async function allChampions(page, log, kind, playerId) {
       heights: rows.slice(0, 8).map((r) => Math.round(r.getBoundingClientRect().height)),
       cut: headers.filter((b) => b.textContent.trim() !== "Champion" && b.scrollWidth > b.clientWidth + 1).map((b) => b.textContent.trim().slice(0, 16)),
       sortedBy: document.querySelector("[data-testid=all-champions-header] [data-sort]")?.textContent?.trim().slice(0, 16) ?? null,
-      // "No games stored for Season 2027." (since 1 Dec 2026; "No games match these filters." before)
-      // when the player has stored games but none in the default season; "No stored games yet…" when
-      // they have none at all.
-      emptyNoMatch: /^No games (match|stored for)/.test(document.querySelector("[data-testid=all-champions-empty]")?.textContent?.trim() ?? ""),
+      // The empty list's one line (fixed words): emptyChampionList says what it means.
+      emptyLine: document.querySelector("[data-testid=all-champions-empty]")?.textContent?.trim().slice(0, 80) ?? null,
     };
   });
-  // A new ranked year: the season follows the current patch's major version (17.x from early
-  // January), so the lineup's first player can have games, but none in the new season, for their
-  // first days. Only then, and only in the year's first six weeks, is an empty list a warning;
-  // otherwise it fails, as a list the player's games should fill.
-  const yearStart = Date.UTC(new Date().getUTCFullYear(), 0, 1);
-  const newRankedYear = Date.now() - yearStart < 42 * 86_400_000;
-  if (facts.rows === 0 && facts.emptyNoMatch && newRankedYear) warn("all-champions", `${kind}: Champion Stats lists no champions in the current season`, "the player has stored games but none this season: a new ranked year's first weeks");
+  // The season follows the current patch's major version (17.x from early January), so the lineup's
+  // first player can have stored games in earlier seasons and none in the current one: a new ranked
+  // year, or a player who has not played this season yet. That is a warning whatever the date (it
+  // was tied to the year's first six weeks until 1 Dec 2026, which would have failed the check from
+  // 12 Feb 2027 for a player still without a 2027 game). Any other empty list fails, as a list the
+  // player's games should fill (scripts/all-champions-workspace-facts.mjs, emptyChampionList).
+  if (facts.rows === 0 && emptyChampionList(facts.emptyLine) === "season") warn("all-champions", `${kind}: Champion Stats lists no champions in the current season`, "the player has stored games in other seasons but none in the current one");
   else {
     pass("all-champions", `${kind}: lists champions`, facts.rows > 0, facts.rows);
     if (kind !== "phone") pass("all-champions", `${kind}: rows are compact (at most 56 px)`, facts.heights.length > 0 && Math.max(...facts.heights) <= 56, facts.heights);

@@ -118,9 +118,10 @@ figure, which is honest (the LP before and after are in different divisions), no
 
 **Season views.** When version-check stores 17.1, every season view (profiles, Match History, All
 Champions, Leaderboards' records, Team Matches) moves to Season 2027 with no game in it yet, and
-offers Season 2026 beside it (`tests/db/season-rollover.test.ts`). The Production check's All
-Champions fact is a warning, not a failure, in a year's first 42 days for a player with games but
-none in the new season.
+offers Season 2026 beside it (`tests/db/season-rollover.test.ts`). The Production check's Champion
+Stats fact is a warning, not a failure, for a player with stored games in other seasons but none in
+the current one, on any date (since 1 Dec 2026; until then only in a year's first 42 days, which
+would have failed the check from 12 Feb 2027 for a player still without a 2027 game).
 
 The pages of those first days can be seen on the in-memory demo with `UNIIVERSE_DEMO_NEW_SEASON=1`
 (1 Dec 2026; `applyNewSeasonFixture`, `src/server/demo/seed.ts`; bootstrap applies it on the

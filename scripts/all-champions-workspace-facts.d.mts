@@ -1,5 +1,7 @@
 /** Types for scripts/all-champions-workspace-facts.mjs (the live check is plain JavaScript run by node). */
 export const WORKSPACE_MARGIN: number;
+/** What an empty Champion Stats list means, from its one line: "season" (stored games, none this season: a warning), "filters", "none" or null (failures). */
+export function emptyChampionList(text: string | null | undefined): "season" | "filters" | "none" | null;
 export interface WorkspaceRegion {
   per: number;
   page: number;
