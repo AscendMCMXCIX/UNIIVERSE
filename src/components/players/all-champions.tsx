@@ -1171,8 +1171,9 @@ export function AllChampions({ data, basePath, championsById, playerId, isOwn, i
                 {mastery}
               </span>
               {/* The champion's splash behind its entry (the pools' recipe, champion-row-art.tsx): three fifths of a narrow row; in the
-                  table the champion's column and a little past it, fading out before the figures. Last, so the row's cells keep their order. */}
-              <ChampionRowArt championId={c.championId} group="row" className="@min-[44rem]:w-[24rem] @min-[76rem]:w-[27rem] [li:last-child>&]:rounded-bl-card" testId="champion-row-art" />
+                  table the champion's column and a little past it (at most 36% of the row, so a narrow table's record stays clear),
+                  fading out before the figures. Last, so the row's cells keep their order. */}
+              <ChampionRowArt championId={c.championId} group="row" className="@min-[44rem]:w-[min(24rem,36%)] @min-[76rem]:w-[min(27rem,36%)] [li:last-child>&]:rounded-bl-card" testId="champion-row-art" />
             </li>
           );
         }),
