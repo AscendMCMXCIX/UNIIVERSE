@@ -89,7 +89,7 @@ test("Champion Stats: the games as a count alone (no share bar or key), the cham
       const name = r.querySelector<HTMLElement>("[data-testid=open-champion]")!;
       const art = r.querySelector<HTMLElement>("[data-testid=champion-row-art]")!.getBoundingClientRect();
       const n = name.getBoundingClientRect();
-      return { champion: r.dataset.champion, pool: pool ? { text: pool.textContent, drawn: pool.getBoundingClientRect().width > 1 } : null, label: name.getAttribute("aria-label") ?? "", overArt: n.left >= art.left && n.left < art.right };
+      return { champion: r.dataset.champion, pool: pool ? { text: pool.textContent, drawn: pool.getBoundingClientRect().width > 1 } : null, overArt: n.left >= art.left && n.left < art.right };
     }),
   );
   for (const f of facts) {
@@ -97,7 +97,6 @@ test("Champion Stats: the games as a count alone (no share bar or key), the cham
     if (f.pool) {
       expect(f.pool.drawn, `${f.champion}: "In pool" read out, not drawn`).toBe(false);
       expect(f.pool.text).toMatch(/^In pool \(their own pick as /);
-      expect(f.label, `${f.champion}: the row's name says it`).toContain(", in their pool");
     }
   }
   expect(facts.some((f) => f.pool), "the demo has pool champions").toBe(true);

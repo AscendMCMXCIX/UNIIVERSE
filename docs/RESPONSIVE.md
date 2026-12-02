@@ -2065,7 +2065,7 @@ workspace every row is one line, its text sizes unchanged (no size outside the t
   room"), a shorter last page and Demo Sub's four champions at a full page's row height.
 - **What a row shows on its line:** the portrait, the name and its positions (the mouse's 24px buttons)
   over the champion's splash (since 2 Dec 2026: the pools' row art, `ChampionRowArt`; "In pool" is read
-  out in the row's name and shown in the preview, no longer a chip on the line; no rank in the workspace:
+  out with the row's positions and shown in the preview, no longer a chip on the line; no rank in the workspace:
   the footer's range gives the page's place, and the narrow list
   beside the pane needs the width for five positions on the name's line, while no name may
   move as the pane opens, so the wide table drops it too); the wide table's
