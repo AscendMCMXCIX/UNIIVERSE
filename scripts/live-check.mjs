@@ -1951,7 +1951,8 @@ async function workspaceFacts(page) {
  * 24px controls with a mouse, 14px marks 2px apart on a touch screen, which since the 25 Nov 2026
  * review fit five and "In pool" in the tablet table's narrowest champion column) and an "In pool" tag (a
  * copy of one from the list, or drawn with the tag's classes from
- * src/components/players/all-champions.tsx when no row has one). Each copy goes into the list beside
+ * src/components/players/all-champions.tsx when no row has one; read out only since 2 Dec 2026, so it
+ * takes no room on the line). Each copy goes into the list beside
  * the row, so it takes the rows' columns, and is removed in the same step, before anything is drawn.
  * The copy's height for each number of icons, or null without a row and its position icons.
  */
@@ -1972,7 +1973,7 @@ async function everyRoleRow(page) {
       const icons = copy.querySelectorAll("[data-role-buttons], [data-role-marks]")[which];
       if (!line || !icons) return null;
       icons.replaceChildren(...Array.from({ length: count }, () => icon.cloneNode(true)));
-      if (!line.querySelector("[data-testid=in-pool]")) line.append(tag ? tag.cloneNode(true) : Object.assign(document.createElement("span"), { className: "shrink-0 whitespace-nowrap rounded-full border border-border-strong px-1.5 text-2xs font-medium leading-4 text-fg-muted", textContent: "In pool" }));
+      if (!line.querySelector("[data-testid=in-pool]")) line.append(tag ? tag.cloneNode(true) : Object.assign(document.createElement("span"), { className: "sr-only", textContent: "In pool" }));
       row.after(copy);
       try {
         heights[count] = Math.round(copy.getBoundingClientRect().height);

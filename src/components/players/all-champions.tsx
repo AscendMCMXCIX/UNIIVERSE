@@ -139,7 +139,7 @@ const SPLIT_OPEN = "grid items-start gap-4 grid-cols-[minmax(22.5rem,min(32%,24r
     `--ws-per`, however many are drawn), and the card ends at its last row, the pager right under it: no filler.
   The portrait and the type step up with the rows (globals.css, ws-rows-md and ws-rows-lg: rows of 2.75rem and 3.25rem):
   the portrait 1.25rem (rows under 2rem and the divider: the short form's) → 1.5rem → 2rem → 2.5rem, the figures text-sm → text-md → text-base,
-  the name a step above them (text-md → text-base → text-lg), mastery a step under (text-xs → text-sm → text-md), the record text-2xs → text-xs.
+  the name a step above them (text-md → text-base → text-lg), mastery a step under as they grow (text-sm → text-sm → text-md), the record text-2xs → text-xs.
   Beside the pane the list keeps its type (its one line holds five positions in 22.5rem); its portrait steps up.
 */
 /** What the card draws besides its rows, with the guard, in rem (and 4px of borders): see above; posture.test.ts recomputes it. */
@@ -152,7 +152,7 @@ export const WS_ROW_SIZE = "ws:[--ws-row-min:calc(2rem_+_1px)] ws-short:[--ws-ro
 const ROW_TYPE = "ws-rows-md:text-md! ws-rows-lg:text-base!";
 /** The champion's name a step above the figures as the rows grow (not beside the pane): the row's identity leads (2 Dec 2026). */
 const NAME_TYPE = "ws-rows-md:text-base! ws-rows-lg:text-lg!";
-/** Mastery, the quietest figure, a step under the others as the rows grow. */
+/** Mastery, the quietest figure, a step under the others as the rows grow (text-sm in the least rows, as they are). */
 const QUIET_TYPE = "ws-rows-md:text-sm! ws-rows-lg:text-md!";
 /** The portrait as the rows grow (the list and beside the pane). */
 const ROW_PORTRAIT = "ws-rows-xs:h-5! ws-rows-xs:w-5! ws-rows-md:h-8! ws-rows-md:w-8! ws-rows-lg:h-10! ws-rows-lg:w-10! ws-rows-lg:rounded-lg";
@@ -1062,8 +1062,8 @@ export function AllChampions({ data, basePath, championsById, playerId, isOwn, i
           const r = c.selected;
           const p = c.performance;
           // The row reads in the owner's order (2 Dec 2026): the champion, then the record (games, then the win rate: semibold,
-          // the primary figures), the play (KDA, CS/min, kills: regular), the multikills (muted) and mastery (muted, a step
-          // smaller). The sorted column's figures stand out, in semibold beside its heading's arrow, whichever group it is;
+          // the primary figures), the play (KDA, CS/min, kills: regular), the multikills (muted) and mastery (tertiary, a step
+          // smaller as the rows grow). The sorted column's figures stand out, in semibold beside its heading's arrow, whichever group it is;
           // a dash (not counted yet) is tertiary (docs/STANDARDS.md, Tables and rankings).
           const strong = (key: SortKey) => sortsAs(key, sorted);
           const kda = kdaText(p);
@@ -1138,7 +1138,7 @@ export function AllChampions({ data, basePath, championsById, playerId, isOwn, i
               {/* Games, the record's first figure: the count alone, semibold (2 Dec 2026: the share bar before every count, and its
                   key in the toolbar, were clutter). The champion's share of every game in the filters stays in its title and read out. */}
               <span className="hidden text-right text-sm @min-[44rem]:block" title={`${formatCount(r.games)} game${r.games === 1 ? "" : "s"} · ${shareWords(share)} of the ${formatCount(total)} game${total === 1 ? "" : "s"} in these filters`} data-testid="champion-games">
-                <span className={cn("block font-semibold tabular-nums leading-tight text-fg", ROW_TYPE)}>{formatCount(r.games)}</span>
+                <span className={cn("block font-semibold tabular-nums text-fg", ROW_TYPE)}>{formatCount(r.games)}</span>
                 <span className="sr-only">, {shareWords(share)} of the games in these filters</span>
               </span>
               {/* In the workspace's one-line rows the record follows the win rate on its baseline. */}
@@ -1160,8 +1160,8 @@ export function AllChampions({ data, basePath, championsById, playerId, isOwn, i
               {MULTIKILL_KINDS.map((k) => (
                 <KindCount key={k.key} c={c} kind={k.key} strong={strong(k.key)} />
               ))}
-              {/* Mastery, the quietest: muted and a step smaller, at the end. */}
-              <span className={cn("hidden text-right text-xs tabular-nums @min-[44rem]:block", QUIET_TYPE, mastery === "—" ? "text-fg-subtle" : strong("mastery") ? "font-semibold text-fg" : "text-fg-muted")} title={c.mastery?.points ? `${formatCount(c.mastery.points)} mastery points` : undefined} data-testid="mastery-points">
+              {/* Mastery, the quietest, at the end: tertiary, and a step smaller than the figures as the rows grow. */}
+              <span className={cn("hidden text-right text-sm tabular-nums @min-[44rem]:block", QUIET_TYPE, strong("mastery") && mastery !== "—" ? "font-semibold text-fg" : "text-fg-subtle")} title={c.mastery?.points ? `${formatCount(c.mastery.points)} mastery points` : undefined} data-testid="mastery-points">
                 {mastery}
               </span>
               {/* The champion's splash behind its entry (the pools' recipe, champion-row-art.tsx): three fifths of a narrow row; in the
