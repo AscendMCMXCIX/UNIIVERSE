@@ -245,7 +245,7 @@ function RarestMultikill({ c, strong }: { c: ChampionRow; strong: boolean }) {
         </span>
       ) : top ? (
         <>
-          <span className={cn("tabular-nums", strong ? "font-semibold text-fg" : "text-fg-muted")}>{formatCount(top.count)}</span> <span className="text-xs text-fg-subtle">{MULTIKILL_SHORT[top.key].toLowerCase()}</span>
+          <span className={cn("tabular-nums text-fg", strong && "font-semibold")}>{formatCount(top.count)}</span> <span className="text-xs text-fg-muted">{MULTIKILL_SHORT[top.key].toLowerCase()}</span>
         </>
       ) : (
         <span className="text-xs text-fg-subtle">None</span>
@@ -261,7 +261,7 @@ function RarestMultikill({ c, strong }: { c: ChampionRow; strong: boolean }) {
 function KindCount({ c, kind, strong }: { c: ChampionRow; kind: KindKey; strong: boolean }) {
   const m = countedMultikills(c);
   return (
-    <span className={cn("text-right text-sm tabular-nums", LAYOUT_CLASS.wide, m && m[kind] ? (strong ? "font-semibold text-fg" : "text-fg-muted") : "text-fg-subtle")} data-testid={`champion-${kind}`}>
+    <span className={cn("text-right text-sm tabular-nums", LAYOUT_CLASS.wide, m && m[kind] ? cn("text-fg", strong && "font-semibold") : "text-fg-subtle")} data-testid={`champion-${kind}`}>
       {m ? (
         formatCount(m[kind])
       ) : (
@@ -1061,10 +1061,13 @@ export function AllChampions({ data, basePath, championsById, playerId, isOwn, i
           const ch = champ(c.championId);
           const r = c.selected;
           const p = c.performance;
-          // The row reads in the owner's order (2 Dec 2026): the champion, then the record (games, then the win rate: semibold,
-          // the primary figures), the play (KDA, CS/min, kills: regular), the multikills (muted) and mastery (tertiary, a step
-          // smaller as the rows grow). The sorted column's figures stand out, in semibold beside its heading's arrow, whichever group it is;
-          // a dash (not counted yet) is tertiary (docs/STANDARDS.md, Tables and rankings).
+          // The row reads in the owner's order (2 Dec 2026): the champion (the name a step larger), then the record (games, then
+          // the win rate: semibold, the lead figures), the play (KDA, CS/min, kills: regular, growing with the rows), the
+          // multikills (regular, text-sm at every row height) and mastery (a step smaller as the rows grow, at the end), the
+          // groups apart. Every table figure stays primary in colour (the owner's readability rule of 25 Nov 2026: grey
+          // columns read as less important, not as unsorted; scripts/type-facts.mjs holds it on production); the sorted
+          // column's figures stand out, in semibold beside its heading's arrow; a dash (not counted yet) is tertiary
+          // (docs/STANDARDS.md, Tables and rankings).
           const strong = (key: SortKey) => sortsAs(key, sorted);
           const kda = kdaText(p);
           const cs = csText(p);
@@ -1087,13 +1090,14 @@ export function AllChampions({ data, basePath, championsById, playerId, isOwn, i
                 {/* In the workspace the name and its positions share one line (ten rows a page: CHAMPIONS_PER_PAGE). */}
                 <span className="min-w-0 ws:flex ws:flex-wrap ws:items-center ws:gap-x-2">
                   {/* The whole row opens the champion (the button covers it), in its most played position. */}
-                  {/* The row opens the preview: the pointer says so, and the name underlines while pointed at, as the pools' cards do. */}
+                  {/* The row opens the preview: the pointer says so, and the name underlines while pointed at, as the pools' cards do.
+                      A soft shadow under its letters keeps it clear of the brightest splash behind it (the art at 40% while pointed at). */}
                   <button type="button" onClick={(e) => {
                     // A touch screen's tap on a position mark opens that position (roleMarkAt; with a mouse the icons are their own buttons, above this one).
                     const tapped = e.detail > 0 ? roleMarkAt(e.currentTarget.closest("li"), e.clientX, e.clientY) : null;
                     if (tapped) chooseRoleRef.current(c, tapped, false);
                     else chooseRef.current(c, e.detail === 0);
-                  }} onPointerDown={(e) => e.pointerType === "mouse" && c.role && void previewData.preview(c.championId, c.role)} aria-controls={selectedKey === c.championId ? "champion-preview" : undefined} aria-expanded={selectedKey === c.championId} aria-current={selectedKey === c.championId || undefined} className={cn("block max-w-full cursor-pointer truncate text-left ws:shrink-0 text-md font-semibold leading-tight text-fg outline-none @max-[17rem]:whitespace-normal @max-[17rem]:break-words after:absolute after:inset-0 after:content-[''] focus-visible:underline group-hover/row:underline group-hover/row:decoration-fg-subtle group-hover/row:underline-offset-2 md:group-data-[split]/list:text-sm", !split && NAME_TYPE)} aria-label={`${ch.name}${c.role ? `, ${ROLE_LABELS[c.role]}` : ""}${pool ? ", in their pool" : ""}: preview its games and lane opponents`} data-open-champion data-testid="open-champion">
+                  }} onPointerDown={(e) => e.pointerType === "mouse" && c.role && void previewData.preview(c.championId, c.role)} aria-controls={selectedKey === c.championId ? "champion-preview" : undefined} aria-expanded={selectedKey === c.championId} aria-current={selectedKey === c.championId || undefined} className={cn("block max-w-full cursor-pointer truncate text-left ws:shrink-0 text-md font-semibold leading-tight text-fg outline-none [text-shadow:0_1px_2px_rgb(0_0_0/0.6)] @max-[17rem]:whitespace-normal @max-[17rem]:break-words after:absolute after:inset-0 after:content-[''] focus-visible:underline group-hover/row:underline group-hover/row:decoration-fg-subtle group-hover/row:underline-offset-2 md:group-data-[split]/list:text-sm", !split && NAME_TYPE)} aria-label={`${ch.name}${c.role ? `, ${ROLE_LABELS[c.role]}` : ""}${pool ? ", in their pool" : ""}: preview its games and lane opponents`} data-open-champion data-testid="open-champion">
                     {ch.name}
                   </button>
                   {/* The positions it was played in, most games first (each opens the champion in it: a
@@ -1160,8 +1164,8 @@ export function AllChampions({ data, basePath, championsById, playerId, isOwn, i
               {MULTIKILL_KINDS.map((k) => (
                 <KindCount key={k.key} c={c} kind={k.key} strong={strong(k.key)} />
               ))}
-              {/* Mastery, the quietest, at the end: tertiary, and a step smaller than the figures as the rows grow. */}
-              <span className={cn("hidden text-right text-sm tabular-nums @min-[44rem]:block", QUIET_TYPE, strong("mastery") && mastery !== "—" ? "font-semibold text-fg" : "text-fg-subtle")} title={c.mastery?.points ? `${formatCount(c.mastery.points)} mastery points` : undefined} data-testid="mastery-points">
+              {/* Mastery, the quietest, at the end: a step smaller than the figures as the rows grow (still primary: below). */}
+              <span className={cn("hidden text-right text-sm tabular-nums @min-[44rem]:block", QUIET_TYPE, mastery === "—" ? "text-fg-subtle" : cn("text-fg", strong("mastery") && "font-semibold"))} title={c.mastery?.points ? `${formatCount(c.mastery.points)} mastery points` : undefined} data-testid="mastery-points">
                 {mastery}
               </span>
               {/* The champion's splash behind its entry (the pools' recipe, champion-row-art.tsx): three fifths of a narrow row; in the
