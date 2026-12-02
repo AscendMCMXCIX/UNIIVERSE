@@ -14,6 +14,20 @@
 - **In progress:** a session or an open PR is on it.
 - **Retired:** removed on purpose. Do not bring it back.
 
+## Champion Stats: the champion art restored (the owner's request of 2 Dec 2026)
+
+The owner missed the splash art behind each champion's entry and found the page cluttered. **What the history shows:** the Champion Stats list never had art behind its own rows (every branch and pull request back to 29 Sep checked). The art the owner remembers is the site's champion-row recipe, still on the Overview's "Roles & champion pools" rows (since 17 Oct; rows since 2 Nov), and the old champion window's splash header (16 Oct to 19 Nov). That header was dropped silently when the preview pane replaced the window (c7b79790; the plan named its removed parts and not the art). The clutter grew between 16 Oct and 1 Dec: a share bar before every count and its legend, an "In pool" chip on every row, up to 11 columns, and a wide gap between name and figures.
+
+| Change | Detail |
+|---|---|
+| **Art behind each entry** | One shared `ChampionRowArt` (src/components/champions/champion-row-art.tsx), the pool rows' exact recipe: lazy, the 50 KB tile on phones and the splash wider, 25% fading out across the row. The pool rows use it unchanged (pixel-identical before and after). Linked from Riot's CDN: no Vercel or database cost. |
+| **Hierarchy** | Champion (the name a step larger, portrait 2.25rem in the page flow) > games and win rate (semibold) > KDA / CS/min / Kills > multikills > mastery (does not grow with the rows), grouped by spacing. The champion column is capped (18rem, 21rem from 76rem) so the figures sit by the name. Every figure stays the primary colour (the 25 Nov readability rule). |
+| **Calmer** | The share bar and its legend removed (the share stays in the count's title and screen-reader text). "In pool" is no longer drawn on every row: it is read out with the positions and shown in the preview. |
+| **Preview header** | The champion window's splash back behind the pane's header, with the player's accent on the portrait ring; a slightly taller band in the page flow, the workspace's 53px header unchanged. |
+| **Kept** | Sorting, search, filters, Refine, the preview, positions, ten a page, the 1 Dec row sizing, the sorted figure first on phones. |
+
+Held by the new `e2e/champion-row-art.spec.ts`; `e2e/profile.spec.ts`'s share-bar test rewritten for the count alone, and the workspace spec's name sizes follow the step up. **Known, tracked:** the phone sheet's header has no art; a very long name with five positions could wrap its role line in the tallest one-screen rows (inside the row's height; not in the demo); `QuietBar`'s continuous style is now unused.
+
 ## Self-sustaining through 2027 (audit of 1 Dec 2026)
 
 **The owner's aim:** the site runs unattended through 2027, with no new features or redesigns. A read-only audit listed what would break or go unnoticed; branch `fix/sustain-2027` does the engineering part. The owner's own steps go into docs/OWNER_ACTIONS.md from the coordinating session.
