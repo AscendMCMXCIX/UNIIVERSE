@@ -77,6 +77,11 @@
   - the database at 180 MB.
 - Security stage 2 followed in the next PR.
 
+**Security stage 2 shipped:** #373 merged on 2 Dec 2026 at 00:25 UTC as fb6167b8.
+- Production check 46778919888: 841 passed, 0 failed, 0 warnings, including "the page policy is enforced, upgrading insecure requests".
+- Data jobs 46780348766: `db-tls` reads `currentMode: "verified"`, authorized. The database connection now verifies its certificate, and the CSP is enforced.
+- The escape hatch is in docs/DEPLOYMENT.md, "TLS to the database".
+
 **Backups:** the private repository's limit was raised to 200 MB (uniiverse-backups #3, merged on 1 Dec).
 
 ## The owner's decisions of 1 Dec 2026 (second set)
