@@ -5,6 +5,7 @@ import type { Db } from "@/server/db/types";
 import type { Session } from "@/server/auth/permissions";
 import { hasPermission } from "@/server/auth/permissions";
 import { isGameRole, isSeasonMode } from "@/domain/season-stats";
+import { accentCss, cardLookFor } from "@/domain/card-style";
 import { getPlayerOverview } from "@/server/players/overview";
 import { getChampionPreview, getPairingGames } from "@/server/players/champion-preview";
 import { type ProfileHeaderData } from "@/server/players/profile-header";
@@ -57,5 +58,5 @@ async function ProfileChampionsTabBody({ db, header, session, basePath, search }
   const m = overview.summary.multikills;
   const perf = overview.summary.performance;
   const status = dataStatus({ accounts: overview.accounts.map((a) => a.sync), checkedAt: sync.checkedAt, attemptedAt: sync.attemptedAt, newestGameAt: sync.newestGameAt, season: overview.completeness, multikills: m, details: { games: perf.games, detailed: perf.detailedGames, unavailable: perf.unavailableGames } });
-  return <AllChampions data={overview} basePath={`${basePath}/champions`} championsById={championsById} playerId={player.id} isOwn={self} initialPreview={initialPreview} initialPairing={initialPairing} status={status} refresh={refreshFor(session, player.id, sync, m.games - m.counted - m.unavailable > 0)} firstRows={firstRows} opponentSearchFrom={searchFrom} pageCaps={pageCaps} />;
+  return <AllChampions data={overview} basePath={`${basePath}/champions`} championsById={championsById} playerId={player.id} isOwn={self} initialPreview={initialPreview} initialPairing={initialPairing} status={status} refresh={refreshFor(session, player.id, sync, m.games - m.counted - m.unavailable > 0)} firstRows={firstRows} opponentSearchFrom={searchFrom} pageCaps={pageCaps} accent={accentCss(cardLookFor(player).style)} />;
 }

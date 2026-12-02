@@ -2063,11 +2063,14 @@ workspace every row is one line, its text sizes unchanged (no size outside the t
   2560 × 1313 and 76.1 at 3440 × 1313; no page scroll and no scroller anywhere. `posture.test.ts` recomputes
   the rule and its bands; `all-champions-workspace.spec.ts` holds it at those windows ("the rows share the
   room"), a shorter last page and Demo Sub's four champions at a full page's row height.
-- **What a row shows on its line:** the portrait, the name, its positions (the mouse's 24px buttons) and
-  In pool (no rank in the workspace: the footer's range gives the page's place, and the narrow list
-  beside the pane needs the width for five positions and In pool on the name's line, while no name may
+- **What a row shows on its line:** the portrait, the name and its positions (the mouse's 24px buttons)
+  over the champion's splash (since 2 Dec 2026: the pools' row art, `ChampionRowArt`; "In pool" is read
+  out with the row's positions and shown in the preview, no longer a chip on the line; no rank in the workspace:
+  the footer's range gives the page's place, and the narrow list
+  beside the pane needs the width for five positions on the name's line, while no name may
   move as the pane opens, so the wide table drops it too); the wide table's
-  games with their quiet bar before the count (the count keeps 3ch, so every bar has one scale) and the
+  games as the count alone (its share of the filters' games in its title and read out; the quiet bar
+  before it went on 2 Dec 2026) and the
   win rate with its record after it on its baseline ("58% 57W 41L", in a column 6–7.5rem wide in the
   workspace, 6–6.5rem from a 76rem list, 4.75–6rem elsewhere, so a long record never meets the games;
   from 76rem Double's and Mastery's columns 0.75rem wider than elsewhere, so the space before each
@@ -2219,7 +2222,7 @@ paragraphs below are the flow, unchanged wherever the workspace does not apply:
 | under 17rem (a phone at 150% or 200% text) | each row stacks: the name, then the win rate and games, then the figures as labelled pairs, so no name is squeezed out |
 | under 20.5rem (a 320px phone) | a row per champion, the win rate and games at its right and the figures as pairs under it (the pair it is sorted by first, in semibold); the search on its own line over Sort by |
 | from 20.5rem (a 360px phone) | the search and Sort by share one row: the words "Sort by" are the control's accessible name, read out only, and the control shows the sort mark before the column's name (the columns' short names, as the table's headings write them) |
-| from 44rem (a 752px tablet, a 1024px computer with the sidebar open) | the table: the champion column keeps 11.75rem, so every row is 51px for every role; a quiet bar under each champion's games is its share of every game in the filters, said by a key in the toolbar's row ("share of the 36 games in these filters", beside a sample of the bar) and, for each champion, in words read out (never "0%" for a champion that was played: "under 1%") |
+| from 44rem (a 752px tablet, a 1024px computer with the sidebar open) | the table: the champion column keeps 11.75rem, so every row is 51px for every role, and grows to 18rem at most (21rem from 76rem), the room past it going to each group's first column (KDA, Multikills or Double, Mastery), so the figures sit near the name and the groups read apart (2 Dec 2026); the champion's splash behind its column (`ChampionRowArt`); each champion's games as its count, its share of every game in the filters in the cell's title and in words read out (never "0%" for a champion that was played: "under 1%"; the quiet bar and its key in the toolbar went on 2 Dec 2026) |
 | from 76rem | the four multikills in columns of their own, and the figures in groups (the record, the play, the multikills, mastery) |
 
 On a phone, upright or held sideways, the section's title is left to screen readers: the current

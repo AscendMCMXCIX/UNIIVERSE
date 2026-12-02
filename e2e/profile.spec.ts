@@ -193,8 +193,8 @@ test("All Champions on a phone: the tab names it, the scope's one line right und
   expect(await title.evaluate((h) => h.getBoundingClientRect().width), "held sideways: the title read out only").toBeLessThanOrEqual(1);
   await expect(page.getByRole("heading", { level: 2, name: "Champion Stats" })).toHaveCount(1);
   await page.setViewportSize({ width: 393, height: 852 });
-  // Sorted by a figure other than games or win rate, that figure follows the role on each row (in
-  // place of "In pool"); sorted by games, none.
+  // Sorted by a figure other than games or win rate, that figure follows the role on each row;
+  // sorted by games, none.
   const figures = () => rows.evaluateAll((els) => els.map((r) => r.querySelector("[data-testid=champion-sorted-figure]")?.textContent?.trim() ?? null));
   await pick(page.locator("#all-champions-sort-by"), "kills");
   for (const f of await figures()) expect(f).toMatch(/^· Kills /);
@@ -267,11 +267,12 @@ test("at 200% text on a 320px phone, All Champions is no wider than the phone: e
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), { message: "sorted by multikills: the page as wide as the phone" }).toBeLessThanOrEqual(0);
 });
 
-test("All Champions on tablets and computers: a quiet bar with each champion's games (under the count in the flow, before it on the workspace's one-line rows), its share of every game in the filters, said on screen; a click on it opens the champion", async ({ page }) => {
+test("All Champions on tablets and computers: each champion's games as its count alone, its share of every game in the filters in its title and read out; a click on it opens the champion", async ({ page }) => {
   test.skip(test.info().project.name === "phone", "the table's Games column (phones list the games at the row's right)");
+  // Until 2 Dec 2026 a quiet bar stood with each count (and its key in the toolbar): the owner's request of that day (a calmer
+  // list, "avoid … unnecessary progress bars") took both away; the share stays in the cell's title and is read out.
   // The desktop project's window (1440 × 900, a mouse) is the one-screen workspace, where every row is one line (ten a page,
-  // the owner's request of 1 Dec 2026: docs/RESPONSIVE.md, "Ten a page") and the bar stands before the count; the touch
-  // tablet is the flow, where it stands under the count.
+  // the owner's request of 1 Dec 2026: docs/RESPONSIVE.md, "Ten a page"); the touch tablet is the flow.
   const workspace = test.info().project.name === "desktop";
   await page.goto("/players");
   // On a desktop window the roster is paged (A to Z), and the accounts earlier specs made can put a player past the first page.
@@ -286,23 +287,18 @@ test("All Champions on tablets and computers: a quiet bar with each champion's g
     else await expect(page.getByTestId("all-champions")).not.toHaveAttribute("data-workspace", "");
     const more = page.getByTestId("all-champions-more");
     if (await more.count()) await more.click();
+    await expect(page.getByTestId("games-share-legend"), "no key: no bar").toHaveCount(0);
     const cells = await rows.evaluateAll((els) =>
       els.map((r) => {
         const cell = r.querySelector<HTMLElement>("[data-testid=champion-games]")!;
-        const bar = cell.querySelector<HTMLElement>("[data-testid=champion-games-share]")!;
-        const [c, b, n] = [cell.getBoundingClientRect(), bar.getBoundingClientRect(), cell.firstElementChild!.getBoundingClientRect()];
-        const mid = (b.top + b.bottom) / 2;
+        const count = cell.firstElementChild as HTMLElement;
         return {
           games: Number(r.dataset.games),
-          share: Number(bar.dataset.value),
+          count: count.textContent,
+          bars: cell.querySelectorAll("[data-testid=champion-games-share], [role=meter], [role=progressbar]").length,
           title: cell.title,
           read: cell.querySelector(".sr-only")!.textContent,
-          hidden: bar.getAttribute("aria-hidden"),
-          inCell: b.left >= c.left - 0.5 && b.right <= c.right + 0.5,
-          under: b.top >= n.bottom - 0.5,
-          // On the count's line (its middle within the count's box), and wholly before it.
-          beside: mid >= n.top - 0.5 && mid <= n.bottom + 0.5 && b.right <= n.left + 0.5,
-          width: b.width,
+          rightAligned: Math.abs(count.getBoundingClientRect().right - cell.getBoundingClientRect().right) <= 1,
           height: r.getBoundingClientRect().height,
           root: parseFloat(getComputedStyle(document.documentElement).fontSize),
         };
@@ -312,34 +308,21 @@ test("All Champions on tablets and computers: a quiet bar with each champion's g
     // Demo Top has a main role, so every game in the filters has its champion's row: the rows' games add up to the whole.
     const total = cells.reduce((sum, c) => sum + c.games, 0);
     for (const c of cells) {
-      const words = c.share > 0 && c.share < 0.005 ? "under 1%" : c.share < 1 && c.share >= 0.995 ? "over 99%" : `${(c.share * 100).toFixed(0)}%`;
-      expect(c.share, `${filter || "the season"}: ${c.games} of ${total} games`).toBeCloseTo(c.games / total, 9);
+      const share = c.games / total;
+      const words = share > 0 && share < 0.005 ? "under 1%" : share < 1 && share >= 0.995 ? "over 99%" : `${(share * 100).toFixed(0)}%`;
+      expect(c.count, "the count alone").toBe(String(c.games));
+      expect(c.bars, "no bar beside the count").toBe(0);
       expect(c.title).toBe(`${c.games} game${c.games === 1 ? "" : "s"} · ${words} of the ${total} game${total === 1 ? "" : "s"} in these filters`);
       expect(c.read).toBe(`, ${words} of the games in these filters`);
-      expect(c.hidden, "the bar is the figure in words for screen readers, not a second reading").toBe("true");
-      expect(c.inCell, "inside its column").toBe(true);
-      if (workspace) {
-        // The workspace's one-line rows: the bar on the count's line, before it, and the row at most 3.5rem (ten a page sharing the
-        // room since the owner's report of 1 Dec 2026: docs/RESPONSIVE.md, "All Champions' workspace", the rows' height).
-        expect(c.beside, "on the count's line, before the count").toBe(true);
-        expect(c.width, "a bar, not a sliver").toBeGreaterThanOrEqual(8);
-        expect(c.height, "a one-line row (ten a page)").toBeLessThanOrEqual(3.5 * c.root + 0.5);
-      } else {
-        expect(c.under, "under the figure").toBe(true);
-        expect(c.height, "the row keeps its height").toBeLessThanOrEqual(56);
-      }
+      expect(c.rightAligned, "right-aligned in its column").toBe(true);
+      if (workspace) expect(c.height, "a one-line row (ten a page)").toBeLessThanOrEqual(3.5 * c.root + 0.5);
+      else expect(c.height, "the row keeps its height").toBeLessThanOrEqual(56);
     }
-    // What the bar is, on screen for every reader where it is drawn: a key in the toolbar's row.
-    const key = page.getByTestId("games-share-legend");
-    await expect(key).toHaveText(`share of the ${total} games in these filters`);
-    await expect(key.locator("[aria-hidden=true]"), "its swatch, a bar like the column's").toHaveCount(1);
-    const [k, search] = [(await key.boundingBox())!, (await page.getByTestId("all-champions-search").boundingBox())!];
-    expect(Math.abs(k.y + k.height / 2 - (search.y + search.height / 2)), "the key on the search's row").toBeLessThanOrEqual(2);
   }
-  // The bar lets a click through to the row: a click on its fill opens the champion's preview.
-  const fill = (await rows.first().getByTestId("champion-games-share").boundingBox())!;
+  // The count lets a click through to the row: a click on it opens the champion's preview.
+  const count = (await rows.first().getByTestId("champion-games").boundingBox())!;
   await expect(async () => {
-    if (!(await page.getByTestId("champion-preview-content").count())) await page.mouse.click(fill.x + 3, fill.y + fill.height / 2);
+    if (!(await page.getByTestId("champion-preview-content").count())) await page.mouse.click(count.x + count.width - 4, count.y + count.height / 2);
     await expect(page.getByTestId("champion-preview-figures")).toBeVisible({ timeout: 1_000 });
   }).toPass({ timeout: 15_000 });
 });
@@ -404,10 +387,11 @@ async function championTable(page: Page) {
     return {
       columns: heads.length,
       heights: rows.map((r) => Math.round(box(r).height)),
-      // The position icons and "In pool" on one line under the name, the icons inside the champion's column.
+      // The position icons on one line under the name, the icons inside the champion's column ("In pool" is read out
+      // only since 2 Dec 2026, so the line holds the icons, and the sorted figure on a phone).
       wrapped: rows.filter((r) => {
-        const pool = line(r).querySelector("[data-testid=in-pool]");
-        return !!pool && Math.abs(box(pool).top - box(line(r).firstElementChild!).top) > 4;
+        const icons = [...line(r).querySelectorAll("[data-testid=champion-role], [data-testid=champion-role-mark]")].filter((icon) => box(icon).width > 0);
+        return icons.some((icon) => Math.abs(box(icon).top - box(icons[0]!).top) > 4);
       }).map((r) => r.dataset.champion),
       rolesCut: rows.filter((r) => {
         const cell = box(r.firstElementChild!);
@@ -426,13 +410,12 @@ async function championTable(page: Page) {
 test("All Champions on tablets and computers: one compact row per champion for every role, with headings, sort arrows and figures whole", async ({ page, context, baseURL }) => {
   test.skip(test.info().project.name === "phone", "phones list each champion on two lines, its figures under it");
   // The table's columns start at a 44rem list: a 752px tablet, or a 1024px computer with the
-  // sidebar open, leaves exactly that. Each row's position icons and "In pool" keep one line.
+  // sidebar open, leaves exactly that. Each row's position icons keep one line.
   await context.addCookies([{ name: "uniiverse_sidebar", value: "expanded", url: baseURL! }]);
   const tablet = test.info().project.name === "tablet";
   const widths = tablet ? [768, 752] : [1440, 1024];
-  // On the touch tablet also a champion of five positions beside "In pool" (Demo Sub (Top)'s Sion):
-  // its 14px marks keep one line in the table's narrowest champion column (the 25 Nov 2026 review).
-  // A mouse's 24px buttons do not fit five there (1024px with the sidebar open): "In pool" takes the next line, as documented.
+  // On the touch tablet also a champion of five positions (Demo Sub (Top)'s Sion): its 14px marks keep one line in the
+  // table's narrowest champion column (the 25 Nov 2026 review).
   for (const name of tablet ? ["Demo ADC", "Demo Support", "Demo Sub (Top)"] : ["Demo ADC", "Demo Support"]) {
     await page.setViewportSize({ width: widths[0]!, height: 900 });
     await page.goto("/players");
@@ -446,7 +429,7 @@ test("All Champions on tablets and computers: one compact row per champion for e
       const at = `${name} at ${width}px`;
       expect(table.columns, `${at}: Champion and seven figure columns`).toBe(8);
       expect(Math.max(...table.heights), `${at}: rows ${table.heights.join(", ")}`).toBeLessThanOrEqual(56);
-      expect(table.wrapped, `${at}: "In pool" on the role's line`).toEqual([]);
+      expect(table.wrapped, `${at}: the positions on one line`).toEqual([]);
       expect(table.rolesCut, `${at}: position icons whole, inside the champion's column`).toEqual([]);
       expect(table.spilled, `${at}: headings inside their columns`).toEqual([]);
       expect(table.arrowsOver, `${at}: sort arrows clear of the headings beside them`).toEqual([]);

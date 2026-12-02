@@ -350,10 +350,9 @@ text, so a heading keeps its place when it is sorted). Every figure is primary t
 column is marked by its arrow and its heading and figures in semibold (25 Nov 2026: the unsorted
 columns were grey before, which read as less important, not as unsorted); no gradient, glow or bar behind a figure unless the bar is
 the figure itself: Recent form's record as 20 neutral segments, wins first (`QuietBar`), in the
-text's own grey, never a state colour, and All Champions' share of the games, one continuous
-`QuietBar` under each champion's games (its games over every game in the filters, said by a key
-in the table's toolbar, and in words in the cell's title (the bar's name) and to screen readers; a share is never
-written "0%" or "100%" when it is neither). Win rates take their colour only from `winRateTone`
+text's own grey, never a state colour. (All Champions' share of the games was a continuous `QuietBar`
+by each count until 2 Dec 2026, the owner's request for a calmer list: the share is now in the Games
+cell's title and read out; a share is never written "0%" or "100%" when it is neither.) Win rates take their colour only from `winRateTone`
 (`src/domain/stats/win-rate.ts`), except on Recent form, which stays neutral; below the minimum
 games they stay grey and say "small sample", and a sort by win rate ranks established records
 before small samples. A ranking gives equal values the same place, written "2=" (titled and read
@@ -419,7 +418,7 @@ Use the shared component before writing a new one (`src/components/ui`):
 | A long page's own sections, on a phone | `SectionIndex` (`ui/section-index.tsx`): a line of in-page links under the page's scope (Leaderboards': "Season records · Multikills · Milestones", the sections below Recent form); each jump brings its section under the bars and focuses it, an entry the phone's Back steps past (`jumpToAnchor`). Quiet text, never a view switch (`SubTabs`) or a filter. Settings keeps its index in its account card, drawn as chips on a phone and in a window 480px tall or less (`chipClass`: the approved plan's look there, in-page links all the same) and as a list from md in a taller window, the section being read marked: the optional `spy`, `listClassName`, `linkClassName` and `separatorClassName` |
 | A place in a ranking | `Place`: "4=" said and titled "Tied for 4th", with a bracket segment per row (`tieRuns` from the ranking's places); first place in gold (`leader`; no crown since 25 Nov 2026); "–" said "Provisional" without a place |
 | A figure in a row, and a member in a row | `FigureCell` (tabular, never cut, its own words for screen readers: "13 wins, 7 losses"); `MemberCell` (`CardAvatar` and `CardName` in the member's colours, "You"; the name hidden from screen readers when the row's link says it) |
-| A bar that is the figure itself (Recent form's record, All Champions' share of the games) | `QuietBar` (`ui/quiet-bar.tsx`): a count in segments (wins first; a window's missing games outlined) or a continuous share, in neutral `fg` overlays; the inset 2px line at a row's foot on narrow boards; no motion on first paint |
+| A bar that is the figure itself (Recent form's record) | `QuietBar` (`ui/quiet-bar.tsx`): a count in segments (wins first; a window's missing games outlined) or a continuous share, in neutral `fg` overlays; the inset 2px line at a row's foot on narrow boards; no motion on first paint |
 | Both teams of a game | `TeamComposition` (`match-history/team-composition.tsx`); `keepNames` where the line-ups are what the card is for (Team → Matches), so phones keep the names too |
 | Two players' relationship in recorded games (against, alongside) | `RelationTag` (`match-history/encounters-view.tsx`): the word with the side's colour |
 | Bookmarking a game from a dense card | `BookmarkButton` with `iconOnly` (a 44px target on touch screens, its label kept for screen readers) |
