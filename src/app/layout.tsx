@@ -78,8 +78,8 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
             avatar, the account menu or the sidebar's collapse control before the
             code has run is kept and applied once it runs (early-taps.ts), and whether the reader
             taps or types is known from the first input on (input-kind.ts: where a window puts the
-            focus as it opens). Inline scripts are allowed: the pages' Content-Security-Policy has
-            no script-src (next.config.ts). */}
+            focus as it opens). Inline scripts are allowed: the pages' Content-Security-Policy keeps
+            'unsafe-inline' in script-src until a nonce-based policy (next.config.ts). */}
         <script dangerouslySetInnerHTML={{ __html: CAPTURE_INSTALL_SCRIPT + CAPTURE_IMAGE_ERRORS_SCRIPT + EARLY_TAPS_SCRIPT + INPUT_KIND_SCRIPT }} />
       </head>
       <body className="min-h-full bg-bg text-fg">

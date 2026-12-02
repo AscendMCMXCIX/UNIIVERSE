@@ -210,7 +210,7 @@ export async function runPerfProbe(
     const databaseUrl = process.env.DATABASE_URL;
     if (databaseUrl) {
       const { default: postgres } = await import("postgres");
-      const { sslOption } = await import("@/server/db/create");
+      const { sslConnectionOption } = await import("@/server/db/create");
       // max_pipeline 0 = never send a second query on a connection before the first answered (the
       // pool queues it instead); the pairs with and without it show whether pipelining through
       // the pooler is what hangs.
@@ -227,7 +227,7 @@ export async function runPerfProbe(
                 max_pipeline: pipeline,
                 idle_timeout: 5,
                 connect_timeout: 8,
-                ssl: sslOption(databaseUrl),
+                ...sslConnectionOption(databaseUrl),
                 onnotice: () => {},
               };
               const client = postgres(databaseUrl, options);

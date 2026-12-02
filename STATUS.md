@@ -52,6 +52,12 @@
 - One independent review: ship.
 - Stage 2 (verification on, the CSP enforced) follows once `db-tls` reads authorized on production.
 
+**Security stage 2** (item 21; built 1 Dec 2026, UTC, on `fix/security-stage2`).
+- Production's `db-tls` (Data jobs 46765170178): authorized, trust "supabase", the host matched, TLSv1.3 on the pooler (6543), chain leaf → Supabase Intermediate 2021 CA → Supabase Root 2021 CA, leaf valid to 2030-03-11; Node's roots alone fail (SELF_SIGNED_CERT_IN_CHAIN). The report-only CSP had no violation in CI (WebKit included) or the Production check.
+- A hosted database's TLS is now verified (Supabase's CAs and Node's roots, host checked); `DATABASE_SSL=require` is the unverified escape hatch, `verify-full` verifies with Supabase's CAs, local hosts stay without TLS. A URL's `sslmode` is now really left to the URL: the option used to be passed as undefined, which postgres-js took over the URL's.
+- The full CSP is enforced; the report-only header is gone. `upgrade-insecure-requests` is added on Vercel builds only: WebKit upgraded the browser tests' `http://127.0.0.1` links to https (seen locally on `e2e/webkit.spec.ts`), so CI's http build leaves it out, and the Production check asserts it on production. The Production check counts a refused load as an app console error.
+- Left for the owner: scrypt's cost (recommended: accept). Nonce CSP: a later option, not needed.
+
 **Self-sustaining through 2027** (the audit's section below).
 
 **Champion Stats' rows** (the owner's report of 2 Dec 2026: the ten rows left large empty space on tall windows).
@@ -62,6 +68,14 @@
   - the 1366×657 floor: 40 → 16 px;
   - no page scroll at any size, and the pager directly under the table.
 - Other pages that share the components size their rows from the window and do not have this cause.
+
+**Shipped:** #372 merged on 1 Dec 2026 at 22:48 UTC as a566e7cb.
+- Production check 46763959214: 840 passed, 0 failed, 0 warnings.
+- Data jobs 46765170178:
+  - auth-audit ok through `0075_global_builds_rank_groups`;
+  - `db-tls` authorized: trust supabase, the hostname matches, TLSv1.3, the leaf valid to 2030-03-11;
+  - the database at 180 MB.
+- Security stage 2 followed in the next PR.
 
 **Backups:** the private repository's limit was raised to 200 MB (uniiverse-backups #3, merged on 1 Dec).
 
@@ -957,7 +971,9 @@ Between them: the Production check after every deploy and daily at 05:37 UTC (de
 
    **Trade-offs the 2–3 Nov review left to you** (OVERNIGHT_ENGINEERING_REPORT.md, "Not changed, for you to decide"): scrypt's cost 2^14, below OWASP's 2^17 (`src/server/auth/password.ts`; raising it needs a rehash at sign-in); no nonce-based Content-Security-Policy (the page policy sets framing, base, form and object rules only, `next.config.ts`; a nonce would make every page render per request); the database connection's TLS without certificate verification (`require`, `src/server/db/create.ts`; verifying needs Supabase's CA certificate in the deployment). **Recommended: accept all three for now** and change each when that code is next touched.
 
-   *1 Dec 2026 update (docs/OWNER_ACTIONS.md item 21):* the CPU argument against a nonce is outdated: every one of the 50 pages already renders per request (`pnpm build` marks them all `ƒ`; only the not-found page and the icons are static), so a nonce would add a header and a few bytes per page, not per-request rendering. Both of the other two now come in stages at no cost: stage 1 (this batch) changes nothing production does: a `db-tls` Data job reports whether the database's certificate would pass verification with Supabase's CA (now in the repository, `src/server/db/supabase-ca.ts`), and pages send the full policy report-only while every browser test fails on a violation of it. Stage 2 switches verification on and enforces the policy.
+   *1 Dec 2026, stage 2 (docs/OWNER_ACTIONS.md item 21): two of the three are done, at no cost.* The database connection verifies the certificate (Supabase's CAs and Node's roots, host checked; production's `db-tls`, Data jobs 46765170178, read authorized with trust "supabase"; `DATABASE_SSL=require` in Vercel plus a redeploy is the escape hatch), and pages enforce the full Content-Security-Policy (no violation report-only in CI, WebKit included, or the Production check). **Left for you:** scrypt's cost 2^14 (recommended: accept). A nonce-based policy is a later option, not needed.
+
+   *1 Dec 2026 update, stage 1 (docs/OWNER_ACTIONS.md item 21):* the CPU argument against a nonce is outdated: every one of the 50 pages already renders per request (`pnpm build` marks them all `ƒ`; only the not-found page and the icons are static), so a nonce would add a header and a few bytes per page, not per-request rendering. Both of the other two now come in stages at no cost: stage 1 (this batch) changes nothing production does: a `db-tls` Data job reports whether the database's certificate would pass verification with Supabase's CA (now in the repository, `src/server/db/supabase-ca.ts`), and pages send the full policy report-only while every browser test fails on a violation of it. Stage 2 switches verification on and enforces the policy.
 7. **Riot's Developer Portal** (about 10 minutes at developer.riotgames.com, signed in with the account that owns the key): check that production's key belongs to a Personal product for UNIIVERSE and that its description matches the one in docs/RIOT_COMPLIANCE.md (an older one may still describe Clash Scout, or leave out match timelines and the rank checks). Don't create another application or move production to another application's key: that would change every stored player id (docs/RIOT_COMPLIANCE.md, "Registering the product (Personal key)"). **Recommended: do it once.** Afterwards, when Riot forwards a deletion request about a player who is not a member, apply it with the erasure tool (docs/RIOT_COMPLIANCE.md, row 6). **17 Nov (Sydney):** you reported the description updated to the one in #292's docs/RIOT_COMPLIANCE.md, which adds Matchup Intel (its step 1; item 19); whether production's key belongs to a Personal product for UNIIVERSE was not reported.
 8. **Dependabot's `minimatch` alert (10): fixed on 18 Nov, nothing to do.** #302 moved `@typescript-eslint` to 8.73.0, which takes `minimatch` 11, and Dependabot marked the alert fixed at 12:32 UTC (the advisory covers 7.0.0 to before 11.0.1; ESLint 9's own 3.1.5 is outside it). It was development-only throughout. The second alert (11), for `next`, was fixed the same day (item 18); no alert is open.
 9. **Merged branches**: on 7 Nov, 267 of the 276 branches besides `main` were fully merged into it; deleting them loses nothing (a merged PR's branch can be restored from its PR page). **Recommended: delete them** (yours to do: on 16 Nov this session's proxy refused its branch deletions, and on 18 Nov its permission check refused one; the branches of 18 Nov that never became pull requests can go too, Branches above, and the two `ios-sim/` branches of 10 Nov, unless you want the iOS Simulator workflow kept); that takes item 1's match id out of four branches' current files but not out of the repository, since each of those tips is in `main`'s history, where 28 commits' copy of the file holds it (item 1). Keep `research/draft-intelligence` and `clash-live` (archives), #212's branch and those of the work in progress (In progress; the PRs of release batches 1 and 2, #259, #260 and Dependabot's #293 have merged since); the three superseded ones (Branches, above) can go too, since their work is on `main` another way.

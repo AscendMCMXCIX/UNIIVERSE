@@ -24,11 +24,11 @@ export const test = base.extend<{ pageErrors: "fail" | "allow" }>({
 });
 
 /*
-  Every browser test also fails on anything the pages' Content-Security-Policy refuses or, for the
-  report-only policy (next.config.ts, PAGE_CSP_REPORT_ONLY), would refuse: an image, script, style,
-  font, fetch, frame or form target from an address the policy does not list. The report-only
-  policy enforces nothing in the browser, so this is what proves it before stage 2 of
-  docs/OWNER_ACTIONS.md item 21 enforces it, on every page the suite opens, at every size and in
+  Every browser test also fails on anything the pages' Content-Security-Policy (next.config.ts,
+  PAGE_CSP; enforced since stage 2 of docs/OWNER_ACTIONS.md item 21, report-only in stage 1) refuses:
+  an image, script, style, font, fetch, frame or form target from an address the policy does not
+  list. A refused load can leave no other symptom a test would look for (a missing icon, a script
+  that never ran), so this proves the policy on every page the suite opens, at every size and in
   WebKit. A new source the app really uses is added to the policy, not allowed here. Frames are
   watched too (the admin preview studio, the card studio). Pages of contexts a test opens itself
   (browser.newContext) are not watched.

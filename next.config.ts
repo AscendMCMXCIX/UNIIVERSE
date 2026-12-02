@@ -18,25 +18,24 @@ const SECURITY_HEADERS = [
   { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
   { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=(), payment=(), usb=()" },
 ];
-// Pages only: forms post back to UNIIVERSE and plugins never load. No script-src, so Next's inline
-// scripts and the libraries the app loads keep working. API routes are left out because Next keeps
-// a header set here over the same header set by a route, and the routes serving stored images send
-// their own stricter policy (SVG logos are sandboxed).
-const PAGE_CSP = "frame-ancestors 'self'; base-uri 'self'; form-action 'self'; object-src 'none'";
-
 /*
-  The full policy pages are to enforce in stage 2 of docs/OWNER_ACTIONS.md item 21, sent report-only
-  for now: browsers enforce nothing from it and only say what it would have blocked, which the
-  browser tests fail on (e2e/test.ts) and the Production check reports (scripts/live-check.mjs).
-  Everything comes from UNIIVERSE itself except the images of Riot's Data Dragon (champion, item,
-  rune and spell icons; DDRAGON_BASE_URL when another is set, beside the default some modules name
-  directly) and CommunityDragon (role icons, rank crests). Inline scripts and styles stay allowed:
-  Next's own inline scripts and the layout's early script need them until a nonce-based policy.
-  No report-uri: nothing collects reports.
+  Pages only, enforced since stage 2 of docs/OWNER_ACTIONS.md item 21 (sent report-only in stage 1,
+  with no violation in CI's full suite, WebKit included, or in the Production check): everything
+  comes from UNIIVERSE itself except the images of Riot's Data Dragon (champion, item, rune and spell
+  icons; DDRAGON_BASE_URL when another is set, beside the default some modules name directly) and
+  CommunityDragon (role icons, rank crests). Forms post back to UNIIVERSE, plugins never load, pages
+  are framed only by UNIIVERSE (the admin preview studio frames its own pages), and, on Vercel, any
+  http:// address a page names is fetched over https (servedOverHttps, below). Inline scripts and
+  styles stay allowed: Next's own inline scripts and the layout's early script need them until a
+  nonce-based policy (a later option). No report-uri: nothing collects reports; the browser tests fail on any violation (e2e/test.ts) and
+  the Production check counts one as a console error (scripts/live-check.mjs). frame-ancestors stays
+  before form-action: Data jobs' "web" check reads them in that order (.github/workflows/data-jobs.yml).
+  API routes are left out because Next keeps a header set here over the same header set by a route,
+  and the routes serving stored images send their own stricter policy (SVG logos are sandboxed).
 */
 const DATA_DRAGON = "https://ddragon.leagueoflegends.com";
 const imageOrigins = [...new Set([DATA_DRAGON, originOf(process.env.DDRAGON_BASE_URL), "https://raw.communitydragon.org"].filter((o): o is string => !!o))];
-const PAGE_CSP_REPORT_ONLY = [
+const PAGE_CSP = [
   "default-src 'self'",
   "script-src 'self' 'unsafe-inline'",
   "style-src 'self' 'unsafe-inline'",
@@ -51,9 +50,19 @@ const PAGE_CSP_REPORT_ONLY = [
   "base-uri 'self'",
   "form-action 'self'",
   "object-src 'none'",
-  // upgrade-insecure-requests joins this list when stage 2 enforces it: browsers ignore it in a
-  // report-only policy, and Chrome says so as a console error on every page.
+  ...(servedOverHttps() ? ["upgrade-insecure-requests"] : []),
 ].join("; ");
+
+/*
+  A build on Vercel (VERCEL=1 at build time, as at run time) is only ever served over https, so its
+  policy also has the browser fetch any http:// address a page names over https. Other builds (CI's,
+  `pnpm start`) are served over plain http and leave it out: WebKit applies it to the loopback address
+  too and turns every link and form on http://127.0.0.1 into https, which nothing there answers
+  (Chromium exempts the loopback address). The Production check asserts it on production.
+*/
+function servedOverHttps(): boolean {
+  return process.env.VERCEL === "1";
+}
 
 function originOf(url: string | undefined): string | null {
   try {
@@ -79,13 +88,7 @@ const nextConfig: NextConfig = {
   async headers() {
     return [
       { source: "/:path*", headers: SECURITY_HEADERS },
-      {
-        source: "/((?!api/).*)",
-        headers: [
-          { key: "Content-Security-Policy", value: PAGE_CSP },
-          { key: "Content-Security-Policy-Report-Only", value: PAGE_CSP_REPORT_ONLY },
-        ],
-      },
+      { source: "/((?!api/).*)", headers: [{ key: "Content-Security-Policy", value: PAGE_CSP }] },
       // The service worker is checked for a new version on every visit, never kept from a cache.
       { source: "/sw.js", headers: [{ key: "Cache-Control", value: "no-cache" }] },
     ];
