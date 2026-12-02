@@ -6,6 +6,7 @@ import type { PickerChampion } from "@/components/champions/types";
 import { ChampionPortrait } from "@/components/champion-portrait";
 import { cn } from "@/lib/cn";
 import { championArtUrl } from "@/domain/player-card";
+import { ChampionRowArt } from "./champion-row-art";
 import { RemoteImage } from "@/components/ui/remote-image";
 import { screenHeight } from "@/lib/screen";
 import { FOLDED, PHONE_FOLDED } from "@/components/ui/phone-fold-classes";
@@ -456,13 +457,8 @@ export function SortablePool({
               >
                 {/* The champion's own splash art along the item's left half, faint and fading into the
                     panel (a static, lazy image; no blur), a little brighter while pointed at. */}
-                <span aria-hidden className="pointer-events-none absolute inset-y-0 left-0 -z-10 w-3/5 overflow-hidden [mask-image:linear-gradient(to_right,black_20%,transparent)]" data-testid="pool-splash">
-                  <picture className="contents">
-                    {/* Phones: the champion's tile (about 40 KB) rather than the full splash (150–200 KB) for a 48 px strip at a quarter opacity. */}
-                    <source media="(max-width: 767px)" srcSet={championArtUrl({ championId: id, skinNum: 0 }, "tiles")} />
-                    <RemoteImage src={championArtUrl({ championId: id, skinNum: 0 }, "splash")} alt="" loading="lazy" decoding="async" className="h-full w-full object-cover object-[60%_22%] opacity-25 transition-opacity duration-300 group-hover:opacity-40" />
-                  </picture>
-                </span>
+                {/* Phones: the champion's tile (about 40 KB) rather than the full splash (150–200 KB) for a 48 px strip at a quarter opacity. */}
+                <ChampionRowArt championId={id} testId="pool-splash" />
                 {inspector}
                 {/* The parts wrap rather than squeeze: where the name's 4rem and the figures do not fit
                     on one line (larger text), the figures take a line of their own under the name, at
