@@ -735,11 +735,12 @@ test("the rows share the room within limits at the owner's resolutions, the side
       // No blank band: until the rows reach 3.5rem the card ends the 1rem guard above the padding (until 1 Dec 2026 ten rows of
       // 2rem left 187px at 1440 × 900 and about 300px at the owner's 2000 × 990).
       if (tall < 3.5 * m.root - 0.5) expect(m.margin, `${at}: no band under the card (${Math.round(m.margin)}px)`).toBeLessThanOrEqual(m.root + 2);
-      // The portrait and the name step up with the rows (globals.css, ws-rows-md and ws-rows-lg).
+      // The portrait and the name step up with the rows (globals.css, ws-rows-md and ws-rows-lg); the name a step above the
+      // figures at every height since 2 Dec 2026 (the owner's hierarchy: the champion first), 0.875 → 0.9375 → 1rem before.
       const rem = tall / m.root;
       const portrait = rem >= 3.25 ? 2.5 : rem >= 2.75 ? 2 : tall >= 2 * m.root + 0.95 ? 1.5 : 1.25;
       expect(Math.abs(m.portrait - portrait * m.root), `${at}: a ${portrait}rem portrait in rows of ${rem.toFixed(2)}rem`).toBeLessThanOrEqual(0.5);
-      const name = rem >= 3.25 ? 1 : rem >= 2.75 ? 0.9375 : 0.875;
+      const name = rem >= 3.25 ? 1.125 : rem >= 2.75 ? 1 : 0.9375;
       expect(Math.abs(m.name - name * m.root), `${at}: the name at ${name}rem`).toBeLessThanOrEqual(0.1);
       // Taller windows, taller rows (until the cap): the same side's rows never shrink along the list of sizes, which grow.
       if (side === "expanded" && size[1] >= 900) expect(tall, `${at}: rows no shorter than a shorter window's`).toBeGreaterThanOrEqual(last - 0.5);

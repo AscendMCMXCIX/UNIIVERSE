@@ -1086,18 +1086,20 @@ export function AllChampions({ data, basePath, championsById, playerId, isOwn, i
                 <span className="hidden w-5 shrink-0 text-right text-xs tabular-nums text-fg-subtle @4xl/section:block ws:hidden!" aria-hidden>
                   {i + 1}
                 </span>
-                <ChampionPortrait champion={ch} size="sm" className={`h-10 w-10 rounded-lg shadow-md shadow-black/30 ring-1 ring-border-strong/60 transition-[box-shadow] duration-150 group-hover/row:ring-fg-subtle/60 @min-[44rem]:h-9 @min-[44rem]:w-9 @min-[44rem]:rounded-md md:group-data-[split]/list:h-8 md:group-data-[split]/list:w-8 md:group-data-[split]/list:rounded-md ws:h-6! ws:w-6! ${ROW_PORTRAIT}`} />
+                <ChampionPortrait champion={ch} size="sm" className={`h-10 w-10 rounded-lg shadow-md shadow-black/30 ring-1 ring-border-strong/60 transition-[box-shadow] duration-150 group-hover/row:ring-fg-subtle/60 @min-[44rem]:h-9 @min-[44rem]:w-9 @min-[44rem]:rounded-md md:group-data-[split]/list:h-9 md:group-data-[split]/list:w-9 md:group-data-[split]/list:rounded-md ws:h-6! ws:w-6! ${ROW_PORTRAIT}`} />
                 {/* In the workspace the name and its positions share one line (ten rows a page: CHAMPIONS_PER_PAGE). */}
                 <span className="min-w-0 ws:flex ws:flex-wrap ws:items-center ws:gap-x-2">
                   {/* The whole row opens the champion (the button covers it), in its most played position. */}
                   {/* The row opens the preview: the pointer says so, and the name underlines while pointed at, as the pools' cards do.
+                      Its size and the portrait's are the same beside the pane in the flow, so no row moves as the pane opens; the
+                      workspace's one-line rows beside the pane keep text-sm (five positions on the name's line in 22.5rem).
                       A soft shadow under its letters keeps it clear of the brightest splash behind it (the art at 40% while pointed at). */}
                   <button type="button" onClick={(e) => {
                     // A touch screen's tap on a position mark opens that position (roleMarkAt; with a mouse the icons are their own buttons, above this one).
                     const tapped = e.detail > 0 ? roleMarkAt(e.currentTarget.closest("li"), e.clientX, e.clientY) : null;
                     if (tapped) chooseRoleRef.current(c, tapped, false);
                     else chooseRef.current(c, e.detail === 0);
-                  }} onPointerDown={(e) => e.pointerType === "mouse" && c.role && void previewData.preview(c.championId, c.role)} aria-controls={selectedKey === c.championId ? "champion-preview" : undefined} aria-expanded={selectedKey === c.championId} aria-current={selectedKey === c.championId || undefined} className={cn("block max-w-full cursor-pointer truncate text-left ws:shrink-0 text-md font-semibold leading-tight text-fg outline-none [text-shadow:0_1px_2px_rgb(0_0_0/0.6)] @max-[17rem]:whitespace-normal @max-[17rem]:break-words after:absolute after:inset-0 after:content-[''] focus-visible:underline group-hover/row:underline group-hover/row:decoration-fg-subtle group-hover/row:underline-offset-2 md:group-data-[split]/list:text-sm", !split && NAME_TYPE)} aria-label={`${ch.name}${c.role ? `, ${ROLE_LABELS[c.role]}` : ""}${pool ? ", in their pool" : ""}: preview its games and lane opponents`} data-open-champion data-testid="open-champion">
+                  }} onPointerDown={(e) => e.pointerType === "mouse" && c.role && void previewData.preview(c.championId, c.role)} aria-controls={selectedKey === c.championId ? "champion-preview" : undefined} aria-expanded={selectedKey === c.championId} aria-current={selectedKey === c.championId || undefined} className={cn("block max-w-full cursor-pointer truncate text-left ws:shrink-0 text-md font-semibold leading-tight text-fg outline-none [text-shadow:0_1px_2px_rgb(0_0_0/0.6)] @max-[17rem]:whitespace-normal @max-[17rem]:break-words after:absolute after:inset-0 after:content-[''] focus-visible:underline group-hover/row:underline group-hover/row:decoration-fg-subtle group-hover/row:underline-offset-2 ws:group-data-[split]/list:text-sm", !split && NAME_TYPE)} aria-label={`${ch.name}${c.role ? `, ${ROLE_LABELS[c.role]}` : ""}${pool ? ", in their pool" : ""}: preview its games and lane opponents`} data-open-champion data-testid="open-champion">
                     {ch.name}
                   </button>
                   {/* The positions it was played in, most games first (each opens the champion in it: a
