@@ -26,6 +26,19 @@ function problemFilter(): string {
   return WORKFLOW.slice(open, close);
 }
 
+/** The workflow's own filter that leaves health's copy of the egress check out (the check runs next, in the same step). */
+function egressFilter(): string {
+  const line = WORKFLOW.split("\n").find((l) => l.includes(`.failingJobs -= ["egress"]`));
+  expect(line).toBeDefined();
+  return line!.slice(line!.indexOf("jq -c '") + "jq -c '".length, line!.lastIndexOf("' 2>/dev/null"));
+}
+
+const withoutEgress = (health: unknown) => {
+  const r = spawnSync("jq", ["-c", egressFilter()], { input: JSON.stringify(health), encoding: "utf8" });
+  expect(r.status, r.stderr).toBe(0);
+  return JSON.parse(r.stdout);
+};
+
 const problem = (health: unknown) => {
   const r = spawnSync("jq", ["-r", "--argjson", "hours", "12", problemFilter()], { input: JSON.stringify(health), encoding: "utf8" });
   expect(r.status, r.stderr).toBe(0);
@@ -55,5 +68,15 @@ describe.skipIf(!hasJq)("the scheduled Data jobs run's health line", () => {
     expect(problem({ ...healthy, failingJobs: ["static-data"] })).toBe("failing jobs: static-data");
     expect(problem({ ...healthy, rankedYear: rankedYearHealth("16.23") })).toBe("");
     expect(problem({ ok: false })).toBe("the app or its database is not answering");
+  });
+
+  it("leaves out yesterday's failed egress check, which the same step checks again, and keeps the other failures (3 Dec 2026)", () => {
+    // 1 Dec was over budget; the run on 2 Dec reported it and recorded the check as failed. On 3 Dec
+    // health still listed "egress", so a 19.5 MB day failed the run on the old reading.
+    expect(problem(withoutEgress({ ...healthy, failingJobs: ["egress"] }))).toBe("");
+    expect(problem(withoutEgress({ ...healthy, failingJobs: ["egress", "static-data"] }))).toBe("failing jobs: static-data");
+    expect(problem(withoutEgress({ ok: false }))).toBe("the app or its database is not answering");
+    // The step itself still fails a day over budget: its egress check runs after health.
+    expect(WORKFLOW.indexOf(`.failingJobs -= ["egress"]`)).toBeLessThan(WORKFLOW.indexOf(`"$APP_URL/api/jobs/egress"`));
   });
 });

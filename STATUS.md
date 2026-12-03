@@ -14,6 +14,13 @@
 - **In progress:** a session or an open PR is on it.
 - **Retired:** removed on purpose. Do not bring it back.
 
+## Data jobs alerts of 2–3 Dec 2026
+
+| Run | What it said | Cause | Done |
+|---|---|---|---|
+| 2 Dec (scheduled) | Database egress on 1 Dec about 123.2 MB, over the 120 MB daily budget. | 1 Dec's release day: several production deploys, each emptying Vercel's CDN cache so the branding images were read from the database again (`brand_assets` 10.3 MB), plus the Production checks, perf probes and Data jobs runs that verified them (docs/HOSTING_USAGE.md, the 14-deploy day). 3% over, once; 2 Dec was 19.5 MB. | Nothing to change: a true reading of a heavy day. The monthly target (4 GB) is far off. |
+| 3 Dec (scheduled) | "failing jobs: egress", while the same run's egress check read 19.5 MB. | A double report: the egress check is run only by that step, after the health read, so health still listed 2 Dec's failed check. | The step leaves health's copy of `egress` out; its own egress check, run next, gives the current answer. `src/app/api/health/scheduled-alert.test.ts` runs the workflow's filter. |
+
 ## Champion Stats: the champion art restored (the owner's request of 2 Dec 2026)
 
 The owner missed the splash art behind each champion's entry and found the page cluttered. **What the history shows:** the Champion Stats list never had art behind its own rows (every branch and pull request back to 29 Sep checked). The art the owner remembers is the site's champion-row recipe, still on the Overview's "Roles & champion pools" rows (since 17 Oct; rows since 2 Nov), and the old champion window's splash header (16 Oct to 19 Nov). That header was dropped silently when the preview pane replaced the window (c7b79790; the plan named its removed parts and not the art). The clutter grew between 16 Oct and 1 Dec: a share bar before every count and its legend, an "In pool" chip on every row, up to 11 columns, and a wide gap between name and figures.
