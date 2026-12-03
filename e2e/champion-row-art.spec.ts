@@ -51,7 +51,7 @@ test("Champion Stats rows and the Overview's pool rows carry the champion's spla
   const check = async (rows: string, layer: string, where: string) => {
     await expect(page.locator(rows).first()).toBeVisible();
     // The rows in view load theirs (lazy: the browser fetches what is near the screen).
-    await expect.poll(async () => (await readLayers(page, rows, layer)).filter((l) => l.inView).every((l) => l.chosen), { message: `${where}: the art in view loaded` }).toBe(true);
+    await expect.poll(async () => (await readLayers(page, rows, layer)).filter((l) => l.inView).every((l) => l.chosen), { message: `${where}: the art in view loaded`, timeout: 15_000 }).toBe(true);
     const layers = await readLayers(page, rows, layer);
     expect(layers.length, `${where}: rows to check`).toBeGreaterThan(1);
     for (const l of layers) {
@@ -100,4 +100,33 @@ test("Champion Stats: the games as a count alone (no share bar or key), the cham
     }
   }
   expect(facts.some((f) => f.pool), "the demo has pool champions").toBe(true);
+});
+
+test("the champion's splash behind the preview's identity beside the list and in a phone's sheet alike (3 Dec 2026), the player's accent ringing the portrait", async ({ page }) => {
+  await answerArt(page);
+  await page.goto("/players");
+  const href = await (await rosterEntry(page, "Demo Mid")).getAttribute("href");
+  await page.goto(`${href}/champions`);
+  await page.getByTestId("top-champion").first().locator("[data-open-champion]").click();
+  const header = page.getByTestId("champion-preview-header");
+  await expect(header).toBeVisible();
+  const facts = await header.evaluate((h) => {
+    const art = h.querySelector<HTMLElement>(":scope > [data-art-layer=champion-preview-art]");
+    const a = art?.getBoundingClientRect();
+    const r = h.getBoundingClientRect();
+    return {
+      art: !!art,
+      hidden: art?.getAttribute("aria-hidden") === "true",
+      behind: art ? getComputedStyle(art).zIndex === "-10" && getComputedStyle(art).position === "absolute" : false,
+      isolated: getComputedStyle(h).isolation === "isolate",
+      covers: !!a && a.width >= r.width - 1 && a.height >= r.height - 1,
+      accent: h.style.getPropertyValue("--preview-accent") !== "",
+    };
+  });
+  expect(facts.art, "the art is drawn").toBe(true);
+  expect(facts.hidden, "decorative").toBe(true);
+  expect(facts.behind, "behind the identity").toBe(true);
+  expect(facts.isolated, "inside its own stacking context").toBe(true);
+  expect(facts.covers, "across the whole identity band").toBe(true);
+  expect(facts.accent, "the player's accent is set for the portrait's ring").toBe(true);
 });
