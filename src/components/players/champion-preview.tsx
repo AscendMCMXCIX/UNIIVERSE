@@ -319,13 +319,14 @@ export function PreviewContent({ playerId, isOwn, row, role, vs, champ, data, on
           it (a 320px phone at 200% text), rather than squeeze "Mastery 167K" past the sheet's edge. */}
       {/* The workspace's P1: one line where it fits (the portrait 36px), not pinned (nothing scrolls); its corners the
           card's, as the pane no longer clips in the workspace (docs/RESPONSIVE.md, "All Champions' workspace"). */}
-      {/* Beside the list (the pane, the workspace window) the champion's splash is behind its identity again, as the champion
+      {/* Beside the list (the pane, the workspace window), and in a phone's sheet since 3 Dec 2026 (the same identity on every
+          device), the champion's splash is behind its identity again, as the champion
           window had it until 19 Nov 2026 (2 Dec 2026, the owner's request): CardArtLayer's strong veil keeps the text on it
           readable, the player's accent rings the portrait. In the flow the band is a little taller (a 56px portrait, the name a
           step larger) so the art reads; the workspace's P1 keeps its 53px (level with the list's toolbar). */}
-      <header className={cn("flex items-start gap-3", pane ? "isolate sticky top-[calc(var(--bar-top)+var(--tabs-top))] z-[2] -mx-5 items-center border-b border-border/70 bg-surface px-5 pb-4 pt-5" : "flex-wrap", ws && "ws:relative ws:top-auto ws:rounded-t-card ws:pb-2 ws:pt-2")} style={pane ? ({ "--preview-accent": accent } as React.CSSProperties) : undefined} data-testid="champion-preview-header">
-        {pane ? <CardArtLayer art={{ championId: row.championId, skinNum: 0 }} accent={accent} kind="splash" position="center 22%" strength="strong" className={cn("-z-10", ws && "ws:rounded-t-card")} testId="champion-preview-art" /> : null}
-        <ChampionPortrait champion={me} size="md" className={cn("h-12 w-12 shrink-0 rounded-lg", pane ? "h-14 w-14 shadow-lg shadow-black/40 ring-2 ring-[color:var(--preview-accent)]/50" : "ring-1 ring-border-strong/60", ws && "ws:h-9 ws:w-9 ws:ring-1")} />
+      <header className={cn("flex items-start gap-3", pane ? "isolate sticky top-[calc(var(--bar-top)+var(--tabs-top))] z-[2] -mx-5 items-center border-b border-border/70 bg-surface px-5 pb-4 pt-5" : "relative isolate flex-wrap overflow-hidden rounded-card p-3", ws && "ws:relative ws:top-auto ws:rounded-t-card ws:pb-2 ws:pt-2")} style={{ "--preview-accent": accent } as React.CSSProperties} data-testid="champion-preview-header">
+        <CardArtLayer art={{ championId: row.championId, skinNum: 0 }} accent={accent} kind="splash" position="center 22%" strength="strong" className={cn("-z-10", pane ? ws && "ws:rounded-t-card" : "rounded-card")} testId="champion-preview-art" />
+        <ChampionPortrait champion={me} size="md" className={cn("h-12 w-12 shrink-0 rounded-lg", pane ? "h-14 w-14 shadow-lg shadow-black/40 ring-2 ring-[color:var(--preview-accent)]/50" : "shadow-lg shadow-black/40 ring-2 ring-[color:var(--preview-accent)]/50", ws && "ws:h-9 ws:w-9 ws:ring-1")} />
         <div className={cn("min-w-0", pane ? "flex-1" : "grow basis-40", ws && "ws:flex ws:flex-wrap ws:items-baseline ws:gap-x-3 ws:gap-y-0.5 ws-short:items-center ws-short:gap-y-0")}>
           {pane ? (
             <h2 id={titleId} tabIndex={-1} className={cn("text-xl font-bold leading-tight tracking-tight text-fg outline-none focus-visible:outline-2 focus-visible:outline-accent", ws && "ws:text-lg ws:font-semibold ws:tracking-normal ws-short:leading-5")}>
