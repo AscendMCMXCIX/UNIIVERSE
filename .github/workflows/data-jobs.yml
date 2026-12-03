@@ -160,6 +160,11 @@ jobs:
                 echo "::warning::Riot had refused a request under the API key and accepts the key and the account sync's requests now (re-checked with riot-check)."
               fi
             fi
+            # "egress" is listed when the egress check's last run failed, and only this step runs it
+            # (below, after health). Its failure is a day over budget that the previous scheduled run
+            # already reported; the check below gives the current answer, so health's copy is left out
+            # (on 3 Dec 2026 a day at 19.5 MB failed the run on 1 Dec's 123 MB, reported the day before).
+            health="$(printf '%s' "$health" | jq -c 'if (.failingJobs | type) == "array" then .failingJobs -= ["egress"] else . end' 2>/dev/null || printf '%s' "$health")"
             # "ranked-year" (a patch of a game version src/domain/ranked-year.ts has no year for: 18.1 in
             # January 2028) adds the app's own sentence naming the entry to add; "db-size" (the database at
             # 80% of its plan, as the daily integrity job recorded it) adds the app's size sentence.
