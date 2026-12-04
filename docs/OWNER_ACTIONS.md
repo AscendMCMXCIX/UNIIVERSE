@@ -1,14 +1,32 @@
 # What only the owner can do
 
-**The one checklist** (rewritten on 1 Dec 2026, after the owner's decisions of that day, to close everything out). Everything not listed here is engineering work, done or tracked in STATUS.md. Each open item says **what to do and where**, with the exact link, the **recommended** answer and what **done** looks like. Where you give no answer to an optional item, the recommendation stands. The item numbers are the same as before, so older references still point at the right item; settled items are listed at the end.
+**The one checklist** (rewritten on 1 Dec 2026, after the owner's decisions of that day; given one priority order on 4 Dec 2026, when UNIIVERSE went into maintenance mode: STATUS.md, "Maintenance mode"). Everything not listed here is engineering work, done or tracked in STATUS.md. Each open item says **what to do and where**, with the exact link, the **recommended** answer and what **done** looks like. Where you give no answer to an optional item, the recommendation stands. The item numbers are the same as before, so older references still point at the right item; settled items are listed at the end.
 
 **Why these need you:** an engineering session's GitHub access cannot change repository settings, rulesets, Actions permissions or vulnerability reporting, and cannot delete branches. This was tried on 1 Dec 2026, when you asked for everything a session can safely do itself, and GitHub refused each change. Vercel, Supabase, Riot's portal, your email and your devices are outside its reach.
 
-**How to close it out, in four sittings** (plus section E's three decisions for 2027):
-1. **At a computer, about 30 minutes:** section A (items 2–8 and 19).
-2. **When you want builds and runes switched on, about 20 minutes:** section B, in order.
-3. **One reply** with section C's two numbers and section D's short answers (a ready-made reply is at D's top).
-4. **On your phone, about 15 minutes:** section F.
+**In priority order (4 Dec 2026).** Each line points at its item below, which has the exact steps. Items 22 and 27 need nothing from you.
+
+| # | Priority | Item | Time | Where |
+|---|---|---|---|---|
+| 1 | Alerting | **4.** A free outside uptime monitor on `/api/health` | 10 min | UptimeRobot |
+| 2 | Alerting | **3.** Failure emails from GitHub, Vercel and Supabase | 5 min | three settings pages |
+| 3 | Protection | **2.** `CI gate` as a required check; merge method Merge only | 3 min | GitHub ruleset |
+| 4 | Security | **6.** Actions permissions read-only; fork PRs need approval | 2 min | GitHub settings |
+| 5 | Security | **7.** Vercel's secrets for Production only | 5 min | Vercel |
+| 6 | Security | **5.** Private vulnerability reporting, secret-scanning validity checks | 2 min | GitHub settings |
+| 7 | Security | **18.** Whose 18 Nov rank-schedule entry it is | 1 min | Admin → Audit Logs |
+| 8 | Security | **20.** The setup key's length | 3 min | Admin → System Health, Vercel |
+| 9 | Security | **21.** Accept scrypt's cost (one word) | — | a reply |
+| 10 | 2027 | **29.** How the database stays under 500 MB (a, b or c) | — | a reply |
+| 11 | 2027 | **30.** Keep GitHub's schedules alive (after item 4) | — | standing |
+| 12 | 2027 | **31.** Keep GitHub Pro, or accept Free | — | a decision |
+| 13 | Privacy | **26.** Review the live privacy rows of 27 and 30 Nov | 5 min | production `/privacy` |
+| 14 | Privacy | **23.** Delete two edit histories that hold old match ids | 5 min | issue #251, PR #254 |
+| 15 | Privacy | **19.** Confirm Supabase's Data API is off | 2 min | Supabase |
+| 16 | Tidy | **8.** Auto-delete head branches; delete the 362 merged branches | 10 min | GitHub, a Git terminal |
+| 17 | Budget | **15.** Two Vercel usage numbers | 3 min | Vercel → Usage |
+| 18 | Devices | **28.** The 17-line device check | 15 min | iPhone, Admin Mode |
+| 19 | Optional | **10 → 11 → 13 → 14.** Builds and runes, in order; never before Riot's written confirmation | 20 min + Riot's reply | replies, Riot's portal, GitHub |
 
 ## Your decisions of 1 Dec 2026: what was done
 
@@ -42,7 +60,7 @@
    2. [Vercel](https://vercel.com/dashboard) → your avatar → **Account Settings** → **Notifications**: turn on email for **failed production deployments** and the **usage** alerts.
    3. [Supabase](https://supabase.com/dashboard) → your organisation → **Billing** / **Usage**: keep the usage emails on.
 
-   *Why:* these emails are how a failure on an unattended site reaches you. *Done:* tell a session whether the "Run failed: Data jobs" emails of 24–26 Nov arrived.
+   *Why:* these emails are how a failure on an unattended site reaches you. *Done:* tell a session whether the "Run failed: Data jobs" emails of 2 and 3 Dec 2026 arrived (both runs failed: STATUS.md, "Data jobs alerts of 2–3 Dec 2026").
 4. **A free outside uptime monitor.**
    1. Sign up at [UptimeRobot](https://uptimerobot.com) (free) or Better Stack.
    2. Add a **Keyword** monitor on your production address followed by `/api/health`.
@@ -182,7 +200,7 @@ Built, tested and **switched off**. Nothing reads from Riot for it until the las
       1. ☐ **Team:** swipe the lineup cards both ways, past Support and past Top. Good: one card at a time, the dots follow, nothing jumps, and an upward swipe still scrolls the page.
       2. ☐ **Leaderboards:** tap a multikill **Score**, then tap outside it. Good: the breakdown opens whole, with the line "Average for the same champions and roles"; the outside tap closes it and opens nothing else.
       3. ☐ **Champions:** tap the haste field and type 20, then tap the ⓘ beside it. Good: no page zoom; the keyboard covers neither the field nor the cooldowns; the bubble opens inside the screen and a second tap closes it. Until builds are collected, the builds show one "not collected yet" line.
-      4. ☐ **A profile → Champion Stats:** tap a champion, then pull its sheet's header down. Good: the sheet opens with every opponent row reachable by scrolling; the pull closes it, and the list is where you left it.
+      4. ☐ **A profile → Champion Stats:** tap a champion, then pull its sheet's header down. Good: the sheet opens with the champion's splash art behind its header and every opponent row reachable by scrolling; the pull closes it, and the list is where you left it.
       5. ☐ **Match History:** open a game, scroll within it, then swipe back from the screen's left edge. Good: the page behind does not move, the swipe closes the game, not the whole page, and the game's runes name their stat shards ("Adaptive Force" and so on).
       6. ☐ **Turn the phone sideways** on Team and on a profile. Good: one compact bar at the top, no bottom bar, and nothing under the notch or the home indicator.
       7. ☐ **Safari's aA → 150% text** on Team, Leaderboards and Match History. Good: names whole, nothing cut off, no sideways scrolling.
@@ -201,6 +219,7 @@ Built, tested and **switched off**. Nothing reads from Riot for it until the las
 
 ## Settled (nothing to do; listed so nobody asks again)
 
+- **Champion Stats' figures (4 Dec 2026): full brightness**, mastery and multikills included; the design stays as shipped (#375, #378). The long-name wrap and the unused bar style wait for the next necessary maintenance release.
 - **16 (Team Overview's band): keep**, **17 (the iOS Simulator workflow): leave dormant**, **24 (the three one-screen layout choices): accept** (your answers of 1 Dec 2026).
 - **1, the 23 Nov backup:** let it expire (your decision of 1 Dec). A newer verified backup exists: 30 Nov, restored and every table counted.
 - **9, the frame:** every rank, on all 15 servers (your request of 1 Dec).
