@@ -119,22 +119,30 @@ decorative chrome.
       (below) MID's third game is 648px at 1280–1440, 716px at 1920, 830px at 2560, 886px at 3440 and
       867px on the tablet (3–8px less). The sticky footer of Previous, Next and Close is
       drawn only where the game is taller than the room (large text, a short window): a game that
-      fits has its card's steps in view with all of it. A phone's window shows one of three pages
-      at a time, **Player | Build | Scoreboard** (the shared segmented control; a window under 481px
-      tall too), each within the screen at 100% text at 375 × 667, 390 × 844 (with an iPhone's
-      insets) and 430 × 932; a tap on a scoreboard row inspects that player and shows their page.
-      At 150% and 200% text the view reflows and the page (or the window's body) scrolls
-      vertically, never sideways and never inside the view. On a phone at 200% (the review of Release
-      17, finding 1) the loadout wraps (the items, then the score, on lines of their own under 19rem),
-      the six figures go two across and the other figures' groups one under another under 19rem, the
-      runes' two paths one under the other under 17rem, and labels wrap rather than end in an
-      ellipsis (the scoreboard's names keep theirs, with the full name as their title); the title
-      wraps rather than lose the champion; the window's footer is one row, Previous and Next 44px at
-      any text size (their words for screen readers under a 17rem row) with "Game n of m" between.
-      Measured at 390 × 844: the body was 580px wide in 388 and the footer 225–273px with the steps
-      stacked; after, nothing wider than the body and the footer 93px (375 × 667 the same). At 100%
-      text the pages are unchanged: the window's body 543, 720 and 808px at 375 × 667, 390 × 844 and
-      430 × 932.
+      fits has its card's steps in view with all of it. A phone's window (and a window under 481px tall) is **one scrolling view** since 7 Dec 2026 (the
+      owner's mobile redesign, `post-game-mobile.tsx`; it replaces the Player | Build | Scoreboard pages
+      of 24 Nov and returns to OD20's no-tabs view): in the reader's order, the player inspected (the
+      result line, the portrait, K/D/A, the score and place, six figures in 3×2), the lane (you minus
+      them at 10:00, 15:00 and the end, in aligned columns, green ahead and red behind; the end alone
+      without a timeline), the build (the loadout, then the purchases grouped by visit to the shop,
+      each with its time, completed items ringed, components smaller, sales greyed; six visits shown,
+      the later ones in a fold; the skill order and the runes in folds whose summaries say "Q › E › W"
+      and the keystone), both teams, the other figures in a fold, then the notes. From a 40rem view (a
+      phone held sideways from about 680px wide, such as 844 × 390; a 667 × 375 phone keeps one column) two columns: the player, lane and build on the left, the teams, figures and
+      notes on the right. Only the window's body scrolls; nothing inside it scrolls or goes sideways.
+      Each section's name is an h3 under the window's h2. A tap (or Enter) on a scoreboard row
+      inspects that player and brings the view back up to them, clear of the window's 56px bar, the
+      focus on them. The scoreboard's phone row (`scoreboard.tsx` `StackRow`) is three lines beside
+      the portrait, the score and place at its end: the name, whole (it wraps; a title does nothing
+      to a finger), and the K/D/A; the meetings and rank, then CS and damage ("dmg"); the build
+      across, 16px icons. About 76px a row at 100% text; under 17.5rem (large text) the K/D/A goes
+      under the portrait. The view measures 2,002px for MID's third game at 375–430px wide (2.37
+      screens at 390 × 844): the lane starts at 304px, the build at 481px, the teams at 999px. The
+      footer is tight to the screen's foot on a phone (`DetailModal` `footerTight`: 4px over the 44px
+      steps, the home indicator's inset under them). At 150% and 200% text the view reflows (the figures two
+      across, the loadout's items and score on lines of their own, labels and names wrapping rather
+      than ending in an ellipsis, the title wrapping rather than losing the champion) and the footer
+      stays one row, Previous and Next 44px with "Game n of m" between.
     - **The player inspected**: one line, their name (the collapsed card's name: a team member's
       profile name, else the Riot name), champion and role, with "Back to …" while another player is
       inspected; the loadout as the client draws it (a 56px portrait with its level, spells and runes

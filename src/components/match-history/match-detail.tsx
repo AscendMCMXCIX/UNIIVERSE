@@ -15,7 +15,8 @@ import { MatchDetailCacheContext } from "./match-detail-cache";
 import { fmtDuration } from "./match-format";
 import { LpChange } from "./match-card";
 import { GameSteps, keepStepFocus, type GameNav } from "./inline-match";
-import { PostGame } from "./post-game";
+import { PostGame, useShortWindow } from "./post-game";
+import { usePhone } from "@/components/ui/use-phone";
 
 /**
  * One match in the site's shared detail window (wide, centred over the page; the whole screen on
@@ -54,6 +55,10 @@ export function MatchDetailModal({ playerId, matchId, championsById, onClose, ba
   // opening (onSettled): its first frames hold the shell and a light skeleton, and rendering the
   // view never lands in the middle of the motion.
   const [settled, setSettled] = React.useState(false);
+  // The one scrolling view of a phone (or a window under 481px tall) keeps its Previous/Next bar tight to the screen's foot; a tablet's or desktop's window keeps its usual footer.
+  const phone = usePhone();
+  const short = useShortWindow();
+  const tightFooter = phone || short;
   React.useEffect(() => {
     let live = true;
     void (cache ? cache.load(playerId, matchId) : getMatchDetailAction(playerId, matchId)).then((r) => {
@@ -237,6 +242,7 @@ export function MatchDetailModal({ playerId, matchId, championsById, onClose, ba
       closeTestId="match-detail-close"
       bodyTestId="match-detail-body"
       footer={footer}
+      footerTight={tightFooter}
       onSettled={() => setSettled(true)}
     >
       {!result ? (

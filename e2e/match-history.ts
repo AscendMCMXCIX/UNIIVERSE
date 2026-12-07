@@ -146,19 +146,32 @@ export async function pastGameHeader(page: Page) {
 }
 
 /**
- * A phone's game window shows one page at a time (Player, Build, Scoreboard: post-game.tsx, the
- * owner's brief of 24 Nov 2026, §2); this shows the one asked for. Elsewhere (no pages) it does
- * nothing: every part is on the one screen.
+ * Whether the open game is a phone's one scrolling view (post-game-mobile.tsx): a window on a phone
+ * or under 481px tall. It is drawn once the page has hydrated (usePhone is false on the first
+ * render), so there this waits for it: a busy machine cannot answer early.
+ */
+export async function stackedView(breakdown: Locator): Promise<boolean> {
+  const size = breakdown.page().viewportSize();
+  const stacked = (await breakdown.getAttribute("data-variant")) === "window" && !!size && (size.width < 768 || size.height <= 480);
+  if (stacked) await expect(breakdown).toHaveAttribute("data-layout", "stack", { timeout: 10_000 });
+  return stacked;
+}
+
+/**
+ * A phone's game window is one scrolling view (post-game-mobile.tsx, the owner's mobile redesign of
+ * 7 Dec 2026): this brings the part asked for into view (the player, the build, the scoreboard). The
+ * workspace's game window pages by measure where the view does not fit it: there it shows the page
+ * asked for. Elsewhere it does nothing: every part is on the one screen.
  */
 export async function showGamePage(breakdown: Locator, page: "player" | "build" | "board") {
-  const tab = breakdown.getByTestId(`post-game-page-${page}`);
-  // A window on a phone or under 481px tall gets its pages once the page has hydrated (usePhone is
-  // false on the first render): wait for them there, so a busy machine cannot answer "no pages" early.
-  const size = breakdown.page().viewportSize();
+  if (await stackedView(breakdown)) {
+    const part = breakdown.getByTestId(page === "player" ? "post-game-yours" : page === "build" ? "post-game-build" : "post-game-scoreboard-section");
+    await part.scrollIntoViewIfNeeded();
+    return;
+  }
   // (The workspace's game window pages by measure, where the view does not fit it: its tabs are there or not by then.)
-  const paged = (await breakdown.getAttribute("data-variant")) === "window" && !!size && (size.width < 768 || size.height <= 480);
-  if (paged) await expect(tab).toBeVisible({ timeout: 10_000 });
+  const tab = breakdown.getByTestId(`post-game-page-${page === "build" ? "player" : page}`);
   if (!(await tab.count())) return;
   if ((await tab.getAttribute("aria-checked")) !== "true") await tab.click();
-  await expect(breakdown).toHaveAttribute("data-page", page);
+  await expect(breakdown).toHaveAttribute("data-page", page === "build" ? "player" : page);
 }
