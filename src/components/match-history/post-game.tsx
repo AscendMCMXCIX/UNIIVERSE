@@ -565,7 +565,16 @@ export function PostGame({ playerId, view, champ, variant, encounterLinks = fals
     if (stacked) {
       setSelected(slot);
       const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-      requestAnimationFrame(() => heroRef.current?.scrollIntoView({ block: "start", behavior: reduce ? "auto" : "smooth" }));
+      requestAnimationFrame(() => {
+        const hero = heroRef.current;
+        if (!hero) return;
+        // Up to the player, clear of the window's 56px bar where it is drawn over the scroller (a window scrolling as one).
+        const scroller = scrollerOf(hero);
+        const top = scroller instanceof Element ? scroller.getBoundingClientRect().top : 0;
+        const bar = document.querySelector("[data-testid=modal-compact-bar]")?.getBoundingClientRect().bottom ?? 0;
+        const by = hero.getBoundingClientRect().top - Math.max(top, bar) - 12;
+        scroller.scrollBy({ top: by, behavior: reduce ? "auto" : "smooth" });
+      });
       return;
     }
     if (paged) {

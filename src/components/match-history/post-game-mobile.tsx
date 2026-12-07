@@ -95,8 +95,8 @@ function Diff({ v, strong = false }: { v: number | null; strong?: boolean }) {
   );
 }
 
-/** Under 18rem (a phone at a large text size) each row's name takes a line of its own, its figures in three columns under it. */
-const LANE_NARROW = "@max-[18rem]/lane:block @max-[18rem]/lane:[&_tbody]:block @max-[18rem]/lane:[&_td]:block @max-[18rem]/lane:[&_th]:block @max-[18rem]/lane:[&_th]:w-auto @max-[18rem]/lane:[&_thead]:block @max-[18rem]/lane:[&_tr]:grid @max-[18rem]/lane:[&_tr]:grid-cols-3 @max-[18rem]/lane:[&_tr>th:first-child]:col-span-3";
+/** Under 15rem (a phone at a large text size) each row's name takes a line of its own, its figures in three columns under it. */
+const LANE_NARROW = "@max-[15rem]/lane:block @max-[15rem]/lane:[&_tbody]:block @max-[15rem]/lane:[&_td]:block @max-[15rem]/lane:[&_th]:block @max-[15rem]/lane:[&_th]:w-auto @max-[15rem]/lane:[&_td]:w-auto @max-[15rem]/lane:[&_thead]:block @max-[15rem]/lane:[&_tr]:grid @max-[15rem]/lane:[&_tr]:grid-cols-3 @max-[15rem]/lane:[&_tr>th:first-child]:col-span-3";
 
 function Lane({ view, champ, me, entry, state }: { view: MatchDetailView; champ: (id: string | null) => PortraitChampion; me: DetailParticipant; entry: TimelinePlayerView | null; state: TimelineState }) {
   const data = laneData(view, me, entry, state);
@@ -119,7 +119,7 @@ function Lane({ view, champ, me, entry, state }: { view: MatchDetailView; champ:
           <span className="flex min-w-0 items-center gap-1.5 text-sm leading-5" data-testid="lane-opponent">
             <span className="text-fg-muted">vs</span>
             <ChampionPortrait champion={c} size="xs" className="h-5 w-5 rounded" />
-            <span className="min-w-0 truncate font-semibold text-fg">{c.name}</span>
+            <span className="min-w-0 font-semibold text-fg [overflow-wrap:anywhere]">{c.name}</span>
           </span>
         }
       >
@@ -208,7 +208,7 @@ function Loadout({ p }: { p: DetailParticipant }) {
           )}
         </span>
       </div>
-      <p className="mt-1 h-4 truncate text-xs leading-4 text-fg-muted" aria-hidden data-testid="loadout-name">
+      <p className="mt-1 min-h-4 text-xs leading-4 text-fg-muted [overflow-wrap:anywhere]" aria-hidden data-testid="loadout-name">
         {name ?? ""}
       </p>
     </div>
@@ -325,10 +325,10 @@ function Build({ p, result, entry }: { p: DetailParticipant; result: MatchTimeli
               variant="row"
               testId="skill-fold"
               summary={
-                <span className="flex min-w-0 items-baseline gap-2">
+                <span className="flex min-w-0 flex-wrap items-baseline gap-x-2">
                   <span className="text-sm font-medium text-fg">Skill order</span>
                   {order.length ? (
-                    <span className="truncate text-xs font-semibold tabular-nums text-fg-muted" data-testid="skill-max-order">
+                    <span className="min-w-0 text-xs font-semibold tabular-nums text-fg-muted" data-testid="skill-max-order">
                       <span className="sr-only">maxed </span>
                       {order.join(" › ")}
                     </span>
@@ -344,12 +344,12 @@ function Build({ p, result, entry }: { p: DetailParticipant; result: MatchTimeli
             testId="runes-fold"
             className={cn(skills && skills.length ? "border-t border-border/60" : undefined)}
             summary={
-              <span className="flex min-w-0 items-center gap-2">
+              <span className="flex min-w-0 flex-wrap items-center gap-x-2">
                 <span className="text-sm font-medium text-fg">Runes</span>
                 {page?.primary[0] ? (
                   <span className="flex min-w-0 items-center gap-1.5 text-xs text-fg-muted">
                     <IconImg icon={page.primary[0]} size={18} rounded="rounded-full" className="bg-black/35" />
-                    <span className="truncate">
+                    <span className="min-w-0">
                       {page.primary[0].name}
                       {page.secondaryTree ? ` · ${page.secondaryTree.name}` : ""}
                     </span>
@@ -380,9 +380,9 @@ function MoreStats({ p, support, who }: { p: DetailParticipant; support: boolean
       testId="post-game-more-fold"
       className="border-y border-border/60"
       summary={
-        <span className="flex min-w-0 items-baseline gap-2">
+        <span className="flex min-w-0 flex-wrap items-baseline gap-x-2">
           <span className="text-sm font-medium text-fg">More stats</span>
-          <span className="truncate text-xs text-fg-muted">{who}</span>
+          <span className="min-w-0 text-xs text-fg-muted [overflow-wrap:anywhere]">{who}</span>
         </span>
       }
     >
@@ -481,12 +481,12 @@ export function MobilePostGame({
             {!own ? (
               <button type="button" onClick={onBack} className="inline-flex min-h-11 max-w-[50%] shrink-0 items-center gap-1 rounded-md px-2 text-xs font-medium text-fg-muted transition-colors hover:bg-surface-2 hover:text-fg focus-visible:outline-2 focus-visible:outline-accent" data-testid="inspect-back">
                 <Undo2 className="h-3.5 w-3.5 shrink-0" aria-hidden />
-                <span className="truncate">Back to {nameOf(view.player)}</span>
+                <span className="min-w-0 text-left leading-4 [overflow-wrap:anywhere]">Back to {nameOf(view.player)}</span>
               </button>
             ) : null}
           </div>
           {/* The portrait and level, the K/D/A and its ratio, the score and its place: one row (the score under them where the row is too narrow). */}
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-2" data-testid="post-game-hero">
+          <div className="@container/hero flex flex-wrap items-center gap-x-3 gap-y-2" data-testid="post-game-hero">
             <span className="relative shrink-0">
               <ChampionPortrait champion={c} size="lg" className="h-14 w-14 rounded-lg" />
               {subject.champLevel !== null ? (
@@ -497,7 +497,7 @@ export function MobilePostGame({
               ) : null}
             </span>
             <div className="min-w-0 flex-1" data-testid="figure-kda">
-              <p className="whitespace-nowrap text-2xl font-bold leading-7 tabular-nums text-fg">
+              <p className="flex flex-wrap items-baseline whitespace-nowrap text-2xl font-bold leading-7 tabular-nums text-fg @max-[16rem]/hero:text-xl">
                 <span className="sr-only">Kills, deaths and assists: </span>
                 {subject.kills}
                 <span className="px-1 font-normal text-fg-subtle" aria-hidden>

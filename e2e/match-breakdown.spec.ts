@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page } from "./test";
 import { widenText } from "./wide-text";
-import { closeGame, opensFullScreen, openGame, pastGameHeader, showGamePage, inTheFlow } from "./match-history";
+import { closeGame, opensFullScreen, openGame, pastGameHeader, showGamePage, stackedView, inTheFlow } from "./match-history";
 import { NARROW_MOUSE_WINDOWS, expectInReach } from "./reach";
 import { AxeBuilder } from "@axe-core/playwright";
 
@@ -10,8 +10,9 @@ import { AxeBuilder } from "@axe-core/playwright";
   place, the loadout, six figures, the other figures in three groups, Build Path | Skill Order |
   Runes over one fixed area, the lane) and both teams as one scoreboard with every player's score;
   nothing in it scrolls, and on a desktop the card and its game fit the window at 100% text. A
-  phone's window shows one of three pages at a time (Player, Build, Scoreboard), each within its
-  screen. The match timeline is asked for once as the game opens: the lane's 10:00 and 15:00, the
+  phone's window is one scrolling view in the order a reader wants it (the owner's mobile redesign
+  of 7 Dec 2026, post-game-mobile.tsx): the player, the lane, the build, both teams, the other
+  figures and the notes, the secondary parts in the site's folds, nothing scrolling inside it. The match timeline is asked for once as the game opens: the lane's 10:00 and 15:00, the
   build path, the skill order and the scores read it, for every player. Several demo games have no
   stored timeline (and the demo has no Riot key to fetch it). Removed and asserted gone: the notes
   (23 Nov 2026), the comparison select and table, the written "why", the team averages and the ten
@@ -132,8 +133,11 @@ test("one view: the loadout names itself, each figure once, the other figures in
   const breakdown = await openGame(page.getByTestId("match-card").nth(1));
   await settled(breakdown);
   await expect(breakdown.locator("[role=tab]")).toHaveCount(0);
-  // No folds (a possible group's evidence aside, which opens under its line).
-  await expect(breakdown.locator("details:not([data-testid=possible-group])")).toHaveCount(0);
+  // No folds (a possible group's evidence aside, which opens under its line); a phone's one scrolling
+  // view folds only its secondary parts: the later shop visits, the skill order, the runes, the other figures.
+  const stack = await stackedView(breakdown);
+  const folds = "details:not([data-testid=possible-group])" + (stack ? ":not([data-testid=build-more]):not([data-testid=skill-fold]):not([data-testid=runes-fold]):not([data-testid=post-game-more-fold])" : "");
+  await expect(breakdown.locator(folds)).toHaveCount(0);
   // The inventory: six slots and the trinket; an icon names itself on focus (and on a tap), inside the screen.
   await expect(breakdown.getByTestId("post-game-items").locator(":scope > *")).toHaveCount(7);
   const icon = breakdown.getByTestId("post-game-items").getByTestId("loadout-icon").first();
@@ -147,7 +151,8 @@ test("one view: the loadout names itself, each figure once, the other figures in
   const text = await breakdown.innerText();
   const tiles = breakdown.getByTestId("post-game-figures");
   const cspm = (await tiles.getByTestId("figure-cs").innerText()).match(/(\d+\.\d) \/ min/)![1]!;
-  const kda = (await tiles.getByTestId("figure-kda").innerText()).match(/(\d+\.\d\d) KDA/)?.[1];
+  // (The K/D/A is one of the six on a desktop, the hero's on a phone.)
+  const kda = (await breakdown.getByTestId("figure-kda").innerText()).match(/(\d+\.\d\d) KDA/)?.[1];
   const share = (await tiles.getByTestId("figure-damage").innerText()).match(/(\d+%) of team/)![1]!;
   const count = (needle: string) => text.split(needle).length - 1;
   expect(count(`${cspm} / min`), "CS per minute once").toBe(1);
@@ -156,10 +161,12 @@ test("one view: the loadout names itself, each figure once, the other figures in
   expect(await breakdown.getByTestId("participant-kda").filter({ hasText: /KDA|%/ }).count(), "scoreboard rows carry no ratio or share").toBe(0);
   expect(await tiles.locator(".truncate").evaluateAll((els) => els.filter((e) => e.scrollWidth > e.clientWidth + 0.5).map((e) => e.textContent)), "the figures' captions whole").toEqual([]);
   // The other figures (§7): three groups of aligned rows, every row there, a figure, "0" or "—", never a sentence.
+  // (On a phone the damage taken is one of the six figures, so its groups hold seven rows.)
   const more = breakdown.getByTestId("post-game-more");
   await expect(more.locator("section")).toHaveCount(3);
-  await expect(more.locator("dl > div")).toHaveCount(8);
-  for (const v of await more.locator("dd").allInnerTexts()) expect(v).toMatch(/^(—|[\d,.]+k?( s)?)$/);
+  await expect(more.locator("dl > div")).toHaveCount(stack ? 7 : 8);
+  if (stack) await expect(tiles.getByTestId("figure-taken")).toBeVisible();
+  for (const v of await more.locator("dd").allTextContents()) expect(v.trim()).toMatch(/^(—|[\d,.]+k?( s)?)$/);
   // The removed parts (23 and 24 Nov 2026), by their test ids and their words.
   await expect(breakdown.locator(REMOVED_PARTS)).toHaveCount(0);
   for (const word of REMOVED_WORDS) expect(text, `no "${word}"`).not.toContain(word);
@@ -219,11 +226,11 @@ test("the footer's Previous, Next and Close exist only where the game is taller 
   await expect(footer.getByTestId("game-next")).toBeVisible();
 });
 
-test("phones: the game's window shows Player, Build and Scoreboard one at a time, each page within the screen at 100% text (375 × 667, 390 × 844 with its insets, 430 × 932)", async ({ page }, info) => {
+test("phones: the game's window is one scrolling view in the reader's order, nothing scrolling inside it or sideways, at 100% text (320 × 568, 375 × 667, 390 × 844 with its insets, 430 × 932)", async ({ page }, info) => {
   test.skip(info.project.name !== "phone", "the phone's game window");
   test.setTimeout(240_000);
   const cdp = await page.context().newCDPSession(page);
-  for (const size of [{ width: 375, height: 667 }, { width: 390, height: 844, insets: true }, { width: 430, height: 932 }]) {
+  for (const size of [{ width: 320, height: 568 }, { width: 375, height: 667 }, { width: 390, height: 844, insets: true }, { width: 430, height: 932 }]) {
     await page.setViewportSize({ width: size.width, height: size.height });
     // The status bar and the home indicator of an iPhone 12 in Safari's installed app (CSS px).
     await cdp.send("Emulation.setSafeAreaInsetsOverride", { insets: size.insets ? { top: 47, topMax: 47, bottom: 34, bottomMax: 34, left: 0, leftMax: 0, right: 0, rightMax: 0 } : { top: 0, topMax: 0, bottom: 0, bottomMax: 0, left: 0, leftMax: 0, right: 0, rightMax: 0 } });
@@ -238,31 +245,41 @@ test("phones: the game's window shows Player, Build and Scoreboard one at a time
         await closeGame(card);
         continue;
       }
-      // The pages, the shared segmented control; the player's page first.
-      await expect(breakdown.getByTestId("post-game-pages").getByRole("radio")).toHaveText(["Player", "Build", "Scoreboard"]);
-      await expect(breakdown).toHaveAttribute("data-page", "player");
+      // One view, no pages: the player, the lane, the build, both teams, the other figures and the notes, in that order down the screen.
+      expect(await stackedView(breakdown), label).toBe(true);
+      await expect(breakdown.getByTestId("post-game-pages")).toHaveCount(0);
+      const order = await breakdown.evaluate((bd) => ["post-game-yours", "post-game-lane", "post-game-build", "post-game-scoreboard-section", "post-game-more-fold", "scoreboard-notes"].map((id) => bd.querySelector(`[data-testid=${id}]`)!.getBoundingClientRect().top));
+      expect(order, `${label}: the parts in the reader's order`).toEqual([...order].sort((a, b) => a - b));
       if (size.insets) expect((await page.getByTestId("match-detail-header").boundingBox())!.y + (await page.getByTestId("match-detail-header").boundingBox())!.height, `${label}: the header with the inset`).toBeLessThanOrEqual(112);
-      for (const p of ["player", "build", "board"] as const) {
-        await showGamePage(breakdown, p);
-        // Every panel of the build page too (each in the same area). A game without a timeline has
-        // only Runes to show: Build Path and Skill Order are disabled there (the review of Release 17, finding 3).
-        for (const panel of p === "build" ? ["build", "skills", "runes"] : [null]) {
-          if (panel && !(await breakdown.getByTestId(`panel-${panel}`).isEnabled())) continue;
-          if (panel) await breakdown.getByTestId(`panel-${panel}`).click();
-          const f = await page.getByTestId("match-detail-body").evaluate((b) => ({ scroll: b.scrollHeight - b.clientHeight }));
-          expect(f.scroll, `${label}, ${p}${panel ? ` (${panel})` : ""}: the window's body needs no scroll`).toBeLessThanOrEqual(1);
-        }
-        expect(await insideFaults(breakdown), `${label}, ${p}`).toEqual([]);
+      // The footer: one row of 44px steps with 4px over and under them (and the home indicator's inset where it is larger).
+      const foot = await page.getByTestId("match-detail-nav").evaluate((n) => ({ row: n.getBoundingClientRect().height, bar: n.closest("dialog")!.querySelector("[data-testid=match-detail-nav]")!.parentElement!.parentElement!.getBoundingClientRect().height }));
+      expect(foot.row, `${label}: the steps' row`).toBeLessThanOrEqual(45);
+      expect(foot.bar, `${label}: the footer`).toBeLessThanOrEqual(size.insets ? 44 + 4 + 34 + 2 : 44 + 8 + 2);
+      // Nothing inside scrolls or is cut, nothing scrolls sideways; with every fold open too.
+      expect(await insideFaults(breakdown), `${label}`).toEqual([]);
+      await fitsWidth(page, label);
+      for (const summary of await breakdown.locator("details:not([data-testid=possible-group]) > summary").all()) {
+        expect((await summary.boundingBox())!.height, `${label}: a fold's summary is a finger's target`).toBeGreaterThanOrEqual(43.5);
+        await summary.click();
       }
-      // A tap on a row inspects that player and shows their page.
-      await showGamePage(breakdown, "board");
+      expect(await insideFaults(breakdown), `${label}, every fold open`).toEqual([]);
+      await fitsWidth(page, `${label}, every fold open`);
+      expect(await page.getByTestId("match-detail-body").evaluate((b) => b.scrollWidth - b.clientWidth), `${label}: the body never scrolls sideways`).toBeLessThanOrEqual(1);
+      // A tap on a row inspects that player, and the view goes back up to them (clear of the window's bar).
       const slot = (await breakdown.locator('[data-testid=participant-select]:not([aria-current="true"])').nth(3).getAttribute("data-slot"))!;
       const row = breakdown.locator(`[data-testid=participant-select][data-slot="${slot}"]`);
+      await row.evaluate((r) => r.scrollIntoView({ block: "center" }));
       const b = (await row.boundingBox())!;
       await page.touchscreen.tap(b.x + b.width - 50, b.y + b.height / 2);
       await expect(breakdown).toHaveAttribute("data-selected", slot);
-      await expect(breakdown).toHaveAttribute("data-page", "player");
-      await expect(breakdown.getByTestId("inspect-back")).toBeVisible();
+      await expect(breakdown.getByTestId("inspect-back")).toBeInViewport();
+      await expect.poll(async () => {
+        const top = (await breakdown.getByTestId("inspected").boundingBox())!.y;
+        const bar = await page.getByTestId("modal-compact-bar").evaluate((e) => (getComputedStyle(e).visibility === "visible" ? e.getBoundingClientRect().bottom : 0));
+        return top >= bar - 1 && top < size.height / 2;
+      }, { message: `${label}: the player inspected in view, under the bar` }).toBe(true);
+      await breakdown.getByTestId("inspect-back").tap();
+      await expect(breakdown.getByTestId("inspect-back")).toHaveCount(0);
       await closeGame(card);
     }
   }
@@ -458,7 +475,8 @@ test("every player has a performance score 0–10 beside their row with one plac
   expect(await breakdown.innerText()).not.toMatch(/OP Score/i);
 });
 
-test("Build Path, Skill Order and Runes: one segmented control over one fixed area; the build path wraps in game order with every purchase reachable, nothing scrolling; a game without a timeline says so plainly", async ({ page }) => {
+test("Build Path, Skill Order and Runes: one segmented control over one fixed area; the build path wraps in game order with every purchase reachable, nothing scrolling; a game without a timeline says so plainly", async ({ page }, info) => {
+  test.skip(info.project.name === "phone", "a phone's build is part of its one scrolling view: the next test");
   await openHistory(page, "MID");
   const { card, breakdown } = await openGameWithTimeline(page, true);
   await showGamePage(breakdown, "build");
@@ -582,6 +600,56 @@ test("Build Path, Skill Order and Runes: one segmented control over one fixed ar
   // Its final scores still stand, from the record (and no chart says the timeline is missing: it is gone).
   await expect(none.breakdown.getByTestId("performance-timeline-missing")).toHaveCount(0);
   await expect(none.breakdown.locator("[data-testid=participant-score][data-score]")).toHaveCount(10);
+});
+
+test("phones: the build in the one scrolling view: the loadout, the purchases in game order with their times (the later visits in a fold, every purchase in the page), the skill order and the runes in folds; a game without a timeline says so once", async ({ page }, info) => {
+  test.skip(info.project.name !== "phone", "the phone's one scrolling view");
+  await openHistory(page, "MID");
+  const { card, breakdown } = await openGameWithTimeline(page, true);
+  expect(await stackedView(breakdown)).toBe(true);
+  const build = breakdown.getByTestId("post-game-build");
+  await expect(build.getByTestId("post-game-items").locator(":scope > *")).toHaveCount(7);
+  // One shop visit a row, its game time first, in game order from the start of the game.
+  const box = build.getByTestId("build-path-box");
+  await expect(box).toHaveAttribute("data-state", "ok");
+  const visits = build.getByTestId("build-visit");
+  const n = Number(await box.getAttribute("data-visits"));
+  expect(n).toBeGreaterThan(2);
+  await expect(visits).toHaveCount(n);
+  const times = await visits.evaluateAll((els) => els.map((e) => e.querySelector("span")!.textContent!.match(/^(\d+):(\d\d)$/)!).map((m) => Number(m[1]) * 60 + Number(m[2])));
+  expect(times).toEqual([...times].sort((a, b) => a - b));
+  expect(times[0]).toBeLessThan(60);
+  // Every purchase in the page; the visits after the sixth wait in a fold that says how many.
+  expect(await build.getByTestId("build-item").count()).toBe(Number(await build.getByTestId("build-path").getAttribute("data-path")));
+  const shown = await visits.evaluateAll((els) => els.filter((e) => e.checkVisibility()).length);
+  expect(shown).toBe(Math.min(6, n));
+  if (n > 6) {
+    const more = build.getByTestId("build-more");
+    await expect(more.locator("summary")).toHaveText(new RegExp(`^Show ${n - 6} later visits? to the shop$`));
+    await more.locator("summary").click();
+    expect(await visits.evaluateAll((els) => els.filter((e) => e.checkVisibility()).length)).toBe(n);
+  }
+  await expect(build.getByTestId("build-info")).toHaveCount(1);
+  // The skill order: its summary the order the abilities were maxed; the grid inside.
+  const skills = build.getByTestId("skill-fold");
+  await expect(skills.getByTestId("skill-max-order")).toHaveText(/^(maxed )?[QWE]( › [QWE]){0,2}$/);
+  await skills.locator("summary").click();
+  await expect(skills.getByTestId("skill-grid")).toBeVisible();
+  // The runes: the keystone in the summary; both paths and the shards inside.
+  const runes = build.getByTestId("runes-fold");
+  await runes.locator("summary").click();
+  await expect(runes.getByTestId("rune-page").locator("section")).toHaveCount(2);
+  await expect(runes.getByTestId("rune-shards").getByRole("img")).toHaveCount(3);
+  expect(await insideFaults(breakdown)).toEqual([]);
+  await fitsWidth(page, "the build, every fold open");
+  await closeGame(card);
+  // A game without a timeline: one quiet line where the purchases would be, no skill order, the runes still there.
+  const none = await openGameWithTimeline(page, false);
+  const b2 = none.breakdown.getByTestId("post-game-build");
+  await expect(b2.getByTestId("panel-timeline-missing")).toHaveText("Timeline not available for this game");
+  await expect(b2.getByTestId("build-visit")).toHaveCount(0);
+  await expect(b2.getByTestId("skill-fold")).toHaveCount(0);
+  await expect(b2.getByTestId("runes-fold")).toHaveCount(1);
 });
 
 test("the longest demo build path is whole: every purchase in the page and shown, nothing scrolling", async ({ page }, info) => {
@@ -726,7 +794,7 @@ test("long names (a Riot name at its 16 characters with a long tag's worth of wi
   await fitsWidth(page, "long names");
 });
 
-test("a 320px phone at 200% text: the open game's pages, its three panels and the scoreboard never scroll sideways or cut anything off, and every rank stays whole", async ({ page }, info) => {
+test("a 320px phone at 200% text: the open game, its folds and the scoreboard never scroll sideways or cut anything off, and every rank stays whole", async ({ page }, info) => {
   test.skip(info.project.name !== "phone", "a phone's large text (CDP's font sizes)");
   await page.setViewportSize({ width: 320, height: 568 });
   const cdp = await page.context().newCDPSession(page);
@@ -741,15 +809,13 @@ test("a 320px phone at 200% text: the open game's pages, its three panels and th
     if (ranks) out.push(`${ranks} ranks shortened`);
     return out;
   };
-  expect(await faults(), "the player").toEqual([]);
-  await showGamePage(breakdown, "build");
-  for (const k of ["build", "skills", "runes"]) {
-    await breakdown.getByTestId(`panel-${k}`).click();
-    expect(await faults(), k).toEqual([]);
-  }
+  expect(await faults(), "the view").toEqual([]);
+  // Every fold open (the later shop visits, the skill order, the runes, the other figures).
+  for (const summary of await breakdown.locator("details:not([data-testid=possible-group]) > summary").all()) await summary.click();
+  expect(await faults(), "every fold open").toEqual([]);
   await showGamePage(breakdown, "board");
   expect(await faults(), "the scoreboard").toEqual([]);
-  // Another player inspected (their page shown).
+  // Another player inspected.
   await breakdown.getByTestId("participant-select").nth(6).click();
   expect(await faults(), "another player inspected").toEqual([]);
 });
@@ -849,15 +915,9 @@ test("a phone at 200% text (390 × 844, 375 × 667): the game window never scrol
         if (champion.getBoundingClientRect().width < 20 || champion.getBoundingClientRect().right > title.getBoundingClientRect().right + 1) out.push("the champion cut from the title");
         return out;
       });
-    for (const p of ["player", "build", "board"] as const) {
-      await showGamePage(breakdown, p);
-      expect(await faults(), `${label}, ${p}`).toEqual([]);
-    }
-    await showGamePage(breakdown, "build");
-    for (const k of ["skills", "runes", "build"]) {
-      await breakdown.getByTestId(`panel-${k}`).click();
-      expect(await faults(), `${label}, ${k}`).toEqual([]);
-    }
+    expect(await faults(), label).toEqual([]);
+    for (const summary of await breakdown.locator("details:not([data-testid=possible-group]) > summary").all()) await summary.click();
+    expect(await faults(), `${label}, every fold open`).toEqual([]);
     // The footer: one row of 44px buttons and the position between them.
     const nav = await win.getByTestId("match-detail-nav").evaluate((n) => {
       const mid = (id: string) => {

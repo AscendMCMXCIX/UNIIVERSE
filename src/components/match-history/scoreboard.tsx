@@ -502,16 +502,21 @@ function Row({ x, champ, group, lane, rank, queueId, checking, met, meetHref, se
 */
 const STACK_ROW = cn(
   "relative grid items-center gap-x-2 gap-y-1 px-3 py-2",
-  "grid-cols-[2.25rem_minmax(0,1fr)_auto_2.75rem]",
+  // From 21rem two lines: the name and the K/D/A, the build and the CS and damage.
+  "grid-cols-[2.25rem_minmax(0,1fr)_auto_2.75rem] [grid-template-areas:'pic_name_kda_score'_'pic_items_cs_score']",
+  // Under 21rem (a 320px phone) the build across under the name, the CS and damage under it, so the K/D/A's column is only as wide as the K/D/A.
+  "@max-[21rem]/sb:[grid-template-areas:'pic_name_kda_score'_'pic_items_items_score'_'pic_cs_cs_score']",
+  // Under 17.5rem (a phone at a large text size) the score beside the name and the K/D/A, the build and the CS each across the row under them.
+  "@max-[17.5rem]/sb:grid-cols-[2.25rem_minmax(0,1fr)_auto] @max-[17.5rem]/sb:[grid-template-areas:'pic_name_score'_'pic_kda_score'_'items_items_items'_'cs_cs_cs']",
 );
 
 function StackRemovedRow() {
   return (
     <li className={STACK_ROW} data-testid="participant" data-removed>
-      <span className="col-start-1 row-span-2 row-start-1 grid h-9 w-9 place-items-center rounded-md bg-surface-3 text-fg-subtle" aria-hidden>
+      <span className="grid h-9 w-9 place-items-center rounded-md bg-surface-3 text-fg-subtle [grid-area:pic]" aria-hidden>
         <UserX className="h-4 w-4" />
       </span>
-      <span className="col-span-3 col-start-2 row-span-2 row-start-1 min-w-0 text-xs leading-4 text-fg-muted" data-testid="participant-name">
+      <span className="col-start-2 col-end-[-1] row-span-2 row-start-1 min-w-0 self-center text-xs leading-4 text-fg-muted" data-testid="participant-name">
         Removed player <span className="text-fg-subtle">· personal data erased</span>
       </span>
     </li>
@@ -550,12 +555,12 @@ function StackRow({ x, champ, group, lane, rank, queueId, checking, met, meetHre
         data-slot={x.slot}
       />
       {group ? <span className={cn("absolute inset-y-1.5 left-0 w-[3px] rounded-r-full", GROUP_MARK[group.index] ?? GROUP_MARK[0])} aria-hidden /> : null}
-      <span className="relative col-start-1 row-span-2 row-start-1 self-center @max-[21rem]/sb:row-span-3">
+      <span className="relative self-center [grid-area:pic]">
         <ChampionPortrait champion={c} size="sm" className={cn("h-9 w-9 rounded-md", member && "ring-2 ring-fg-muted/70")} />
         {x.champLevel !== null ? <span className="absolute -bottom-1 -right-1 rounded bg-bg px-0.5 text-4xs font-semibold tabular-nums leading-3 text-fg-muted">{x.champLevel}</span> : null}
       </span>
-      <span className="col-start-2 row-start-1 flex min-w-0 items-center gap-1.5">
-        <span className={cn("min-w-0 truncate text-sm leading-5", x.isPlayer || member || selected ? "font-semibold text-fg" : "font-medium text-fg")} title={who} data-testid="participant-name">
+      <span className="flex min-w-0 items-center gap-x-1.5 [grid-area:name] @max-[17.5rem]/sb:flex-wrap">
+        <span className={cn("min-w-0 truncate text-sm leading-5 @max-[17.5rem]/sb:basis-full", x.isPlayer || member || selected ? "font-semibold text-fg" : "font-medium text-fg")} title={who} data-testid="participant-name">
           <PlayerLink memberId={x.memberId} opgg={x.opgg} label={who}>
             {who}
           </PlayerLink>
@@ -568,21 +573,21 @@ function StackRow({ x, champ, group, lane, rank, queueId, checking, met, meetHre
           </span>
         ) : null}
         {met && meetHref ? <MetChip met={met} href={meetHref(met.key)} /> : null}
-        {/* The rank beside the name (a property of the player, not of the line of figures, where its timing mark read as part of the CS). */}
+        {/* The rank beside the name, whole (the name gives way with its ellipsis): a property of the player, not of the line of figures, where its timing mark read as part of the CS. Under 17.5rem the marks and the rank take the line under the name. */}
         {rank ? (
           <span className="flex shrink-0">
             <RankBadge rank={rank} queueId={queueId} checking={checking && rank.stale} />
           </span>
         ) : null}
       </span>
-      <span className="col-start-3 row-start-1 text-right text-sm font-semibold leading-5 tabular-nums text-fg" data-testid="participant-kda">
+      <span className="text-right text-sm font-semibold leading-5 tabular-nums text-fg [grid-area:kda] @max-[17.5rem]/sb:text-left" data-testid="participant-kda">
         {x.kills}/{x.deaths}/{x.assists}
       </span>
-      {/* The build: beside the CS and damage from 21rem; under it across both columns, the CS and damage on the third line. */}
-      <span className="col-start-2 row-start-2 min-w-0 [--icon-size:1rem] @max-[21rem]/sb:col-span-2" data-testid="participant-items">
+      {/* The build, placed by STACK_ROW's areas. */}
+      <span className="min-w-0 [--icon-size:1rem] [grid-area:items] [&>span]:flex-wrap" data-testid="participant-items">
         <ItemRow items={x.items} size={16} />
       </span>
-      <span className="col-start-3 row-start-2 whitespace-nowrap text-right text-2xs leading-4 tabular-nums text-fg-muted @max-[21rem]/sb:row-start-3" data-testid="participant-cs">
+      <span className="whitespace-nowrap text-right text-2xs leading-4 tabular-nums text-fg-muted [grid-area:cs] @max-[17.5rem]/sb:text-left" data-testid="participant-cs">
         <span className="font-medium text-fg">{x.cs === null ? "—" : formatCount(x.cs)}</span>
         <span> CS</span>
         <span className="px-0.5" aria-hidden>
@@ -591,7 +596,7 @@ function StackRow({ x, champ, group, lane, rank, queueId, checking, met, meetHre
         <span className="font-medium text-fg">{x.damage === null ? "—" : formatKilo(x.damage)}</span>
         <span className="sr-only"> damage</span>
       </span>
-      <span className="col-start-4 row-span-2 row-start-1 self-center justify-self-end @max-[21rem]/sb:row-span-3">
+      <span className="self-center justify-self-end [grid-area:score]">
         <RowScore score={selection.score(x.slot)} scoring={selection.scoring} scored={selection.scored} column />
       </span>
     </li>
