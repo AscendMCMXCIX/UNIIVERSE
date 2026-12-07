@@ -568,20 +568,19 @@ function StackRow({ x, champ, group, lane, rank, queueId, checking, met, meetHre
           </span>
         ) : null}
         {met && meetHref ? <MetChip met={met} href={meetHref(met.key)} /> : null}
+        {/* The rank beside the name (a property of the player, not of the line of figures, where its timing mark read as part of the CS). */}
+        {rank ? (
+          <span className="flex shrink-0">
+            <RankBadge rank={rank} queueId={queueId} checking={checking && rank.stale} />
+          </span>
+        ) : null}
       </span>
       <span className="col-start-3 row-start-1 text-right text-sm font-semibold leading-5 tabular-nums text-fg" data-testid="participant-kda">
         {x.kills}/{x.deaths}/{x.assists}
       </span>
-      {/* The build and the rank: one line from 21rem; under it the build alone across, the rank on the third line (display: contents). */}
-      <span className="col-start-2 row-start-2 flex min-w-0 items-center gap-2 @max-[21rem]/sb:contents">
-        <span className="shrink-0 [--icon-size:1rem] @max-[21rem]/sb:col-span-2 @max-[21rem]/sb:col-start-2 @max-[21rem]/sb:row-start-2" data-testid="participant-items">
-          <ItemRow items={x.items} size={16} />
-        </span>
-        {rank ? (
-          <span className="flex min-w-0 @max-[21rem]/sb:col-start-2 @max-[21rem]/sb:row-start-3">
-            <RankBadge rank={rank} queueId={queueId} checking={checking && rank.stale} />
-          </span>
-        ) : null}
+      {/* The build: beside the CS and damage from 21rem; under it across both columns, the CS and damage on the third line. */}
+      <span className="col-start-2 row-start-2 min-w-0 [--icon-size:1rem] @max-[21rem]/sb:col-span-2" data-testid="participant-items">
+        <ItemRow items={x.items} size={16} />
       </span>
       <span className="col-start-3 row-start-2 whitespace-nowrap text-right text-2xs leading-4 tabular-nums text-fg-muted @max-[21rem]/sb:row-start-3" data-testid="participant-cs">
         <span className="font-medium text-fg">{x.cs === null ? "—" : formatCount(x.cs)}</span>

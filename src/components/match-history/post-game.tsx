@@ -22,6 +22,7 @@ import { OpggHistoryLink } from "./opgg-history-link";
 import { Scoreboard, ScoreboardNotes, shownName } from "./scoreboard";
 import { IconImg } from "./icon-img";
 import { publicPatchName } from "@/domain/patch";
+import { MobilePostGame } from "./post-game-mobile";
 
 /*
   One game after it was played, in one view, the same wherever a game opens: under its card in
@@ -414,11 +415,6 @@ const VIEW_GRID = cn(
 );
 
 type PhonePage = "player" | "build" | "board";
-const PHONE_PAGES: Array<{ key: PhonePage; label: string }> = [
-  { key: "player", label: "Player" },
-  { key: "build", label: "Build" },
-  { key: "board", label: "Scoreboard" },
-];
 /**
  * A desktop's game window paged by measure (fitPages: the workspace's floor) is wide: the player and their build share the
  * first page side by side (the player, the build panels beside it, the lane under the player), the scoreboard the second.
@@ -539,7 +535,9 @@ export function PostGame({ playerId, view, champ, variant, encounterLinks = fals
   const short = useShortWindow();
   const rootRef = React.useRef<HTMLDivElement>(null);
   const fitPaged = useFitPages(fitPages && variant === "window" && !phone && !short, rootRef);
-  const paged = ((phone || short) && variant === "window") || fitPaged;
+  // A phone's window (or a short one: a phone held sideways) shows the one scrolling view (post-game-mobile.tsx).
+  const stacked = (phone || short) && variant === "window";
+  const paged = fitPaged;
   const [page, setPage] = React.useState<PhonePage>("player");
   const all = React.useMemo(() => view.teams.flatMap((t) => t.participants), [view.teams]);
   const subject = all.find((p) => p.slot === selected && !p.removed) ?? view.player;
@@ -560,15 +558,23 @@ export function PostGame({ playerId, view, champ, variant, encounterLinks = fals
     anchor.current = from ? { el: from, top: from.getBoundingClientRect().top } : null;
     setSelected(slot);
   }, []);
-  // On a phone's pages a tap on a row shows that player's page: the row's own page has nothing of them but the row.
+  // In the workspace's pages a tap on a row shows that player's page: the row's own page has nothing of them but the row.
+  // In a phone's one scrolling view the view goes back up to the player, who is above the scoreboard.
+  const heroRef = React.useRef<HTMLElement | null>(null);
   const inspect = React.useCallback((slot: number, from?: Element | null) => {
+    if (stacked) {
+      setSelected(slot);
+      const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      requestAnimationFrame(() => heroRef.current?.scrollIntoView({ block: "start", behavior: reduce ? "auto" : "smooth" }));
+      return;
+    }
     if (paged) {
       setSelected(slot);
       setPage("player");
       return;
     }
     select(slot, from);
-  }, [paged, select]);
+  }, [stacked, paged, select]);
   React.useLayoutEffect(() => {
     const a = anchor.current;
     anchor.current = null;
@@ -593,7 +599,7 @@ export function PostGame({ playerId, view, champ, variant, encounterLinks = fals
   /** On a phone's pages, hidden unless its page is shown (kept in the page, so nothing reloads). */
   // Paged by measure, the build's parts are the first page's (FIT_PAGES).
   const on = (p: PhonePage) => (paged && page !== (fitPaged && p === "build" ? "player" : p) ? "hidden" : undefined);
-  const pages = fitPaged ? FIT_PAGES : PHONE_PAGES;
+  const pages = FIT_PAGES;
   const meta = (
     <span className="flex flex-wrap items-center gap-x-3 gap-y-1 empty:hidden" data-testid="post-game-meta">
       {/* The date and the patch each kept whole: a narrow line (the notes beside the lane) breaks between them. */}
@@ -605,6 +611,42 @@ export function PostGame({ playerId, view, champ, variant, encounterLinks = fals
       {view.player.opgg ? <OpggHistoryLink href={view.player.opgg} account={view.player.name?.split("#")[0]?.trim() || null} /> : null}
     </span>
   );
+  const scoreboard = (
+    <Scoreboard teams={view.teams} champ={champ} groups={groups} laneSlot={subject.laneOpponentSlot} rankOf={rankOf} queueId={view.queueId} checking={checking} met={met} meetHref={meetHref} layout={stacked ? "stack" : "table"} selection={{ selected: subject.slot, onSelect: inspect, score: scoreOf, scoring: !timeline, scored: scores?.scored ?? 0 }} />
+  );
+  const notes = (
+    <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
+      <ScoreboardNotes ranks={view.teams.flatMap((t) => t.participants.filter((x) => !x.removed).map(rankOf))} queueId={view.queueId} checking={checking} result={ranks} groups={groups} />
+    </span>
+  );
+  if (stacked)
+    return (
+      <div ref={rootRef} className="@container/pg [overflow-anchor:none]" data-testid="match-breakdown" data-variant={variant} data-layout="stack" data-met={meetings ? (meetings.status === "ok" ? meetings.players.length : 0) : undefined} data-timeline={timeline ? timeline.status : "loading"} data-selected={subject.slot}>
+        <MobilePostGame
+          view={view}
+          champ={champ}
+          subject={subject}
+          position={position}
+          support={support}
+          nameOf={nameOf}
+          onBack={() => setSelected(view.player.slot)}
+          heroRef={heroRef}
+          scores={scores}
+          score={mine}
+          state={state}
+          result={timeline}
+          entry={entry}
+          teamKills={subjectTeam?.kills ?? 0}
+          scoreboard={<div onKeyDown={onRowKeys} data-testid="post-game-scoreboard">{scoreboard}</div>}
+          notes={
+            <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 text-2xs leading-4 text-fg-subtle" data-testid="scoreboard-notes">
+              {notes}
+              {meta}
+            </div>
+          }
+        />
+      </div>
+    );
   return (
     <div ref={rootRef} className="@container/pg [overflow-anchor:none]" data-testid="match-breakdown" data-variant={variant} data-met={meetings ? (meetings.status === "ok" ? meetings.players.length : 0) : undefined} data-timeline={timeline ? timeline.status : "loading"} data-selected={subject.slot} data-paged={paged || undefined} data-paged-by={fitPaged ? "measure" : undefined} data-page={paged ? page : undefined}>
       {paged ? (
@@ -667,14 +709,12 @@ export function PostGame({ playerId, view, champ, variant, encounterLinks = fals
           <Lane view={view} champ={champ} me={subject} entry={entry} state={state} />
         </div>
         <section aria-label="Scoreboard" className={cn("min-w-0 self-start", fitPaged ? SPAN_BOTH : AREA.board, on("board"))} data-testid="post-game-scoreboard" onKeyDown={onRowKeys}>
-          <Scoreboard teams={view.teams} champ={champ} groups={groups} laneSlot={subject.laneOpponentSlot} rankOf={rankOf} queueId={view.queueId} checking={checking} met={met} meetHref={meetHref} selection={{ selected: subject.slot, onSelect: inspect, score: scoreOf, scoring: !timeline, scored: scores?.scored ?? 0 }} />
+          {scoreboard}
         </section>
         {/* The scoreboard's quiet notes: the ranks and the possible groups, each with its (i); the date, the bookmark and OP.GG.
             One line 6px under the scoreboard (the grid's 12px gap less 6px); from 56rem beside the lane, right-aligned, wrapping in its cell. */}
         <div className={cn("-mt-1.5 min-w-0 flex-wrap items-center justify-between gap-x-4 gap-y-1 text-2xs leading-4 text-fg-subtle @min-[56rem]/pg:mt-0 @min-[56rem]/pg:flex-col @min-[56rem]/pg:items-end @min-[56rem]/pg:justify-start @min-[56rem]/pg:self-start @min-[56rem]/pg:text-right @min-[56rem]/pg:[&>span]:justify-end", fitPaged ? SPAN_BOTH : AREA.notes, on("board") ?? "flex")} data-testid="scoreboard-notes">
-          <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
-            <ScoreboardNotes ranks={view.teams.flatMap((t) => t.participants.filter((x) => !x.removed).map(rankOf))} queueId={view.queueId} checking={checking} result={ranks} groups={groups} />
-          </span>
+          {notes}
           {meta}
         </div>
       </div>

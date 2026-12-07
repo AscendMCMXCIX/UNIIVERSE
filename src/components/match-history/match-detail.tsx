@@ -237,6 +237,7 @@ export function MatchDetailModal({ playerId, matchId, championsById, onClose, ba
       closeTestId="match-detail-close"
       bodyTestId="match-detail-body"
       footer={footer}
+      footerTight
       onSettled={() => setSettled(true)}
     >
       {!result ? (
