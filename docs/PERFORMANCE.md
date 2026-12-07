@@ -494,6 +494,31 @@ inertness and focus containment). `content-visibility` on the list barely helped
 modal is kept for its accessibility; opening a match window on that page still shows one long frame
 (367 ms on the phone profile at 4×, 200 ms on a 1440×900 desktop with the CPU slowed 2×; medians of 3).
 
+## On production: Monday's probe of 7 Dec 2026
+
+Monday's scheduled Production check (47879037071, started by GitHub at 17:27 UTC, production on c5f008c) ran the
+`perf-probe` job: not degraded, 3.8 s. Cold and warm server times, against the probes of 30 Nov (46465802161) and 1 Dec
+(46602869796 and 46654936693):
+
+| Step | 7 Dec cold / warm | Before |
+|---|---|---|
+| `leaderboards.data` | 275.8 / 39.8 ms (797 KB cold) | the slowest part of Leaderboards' load |
+| `leaderboards.records` | 68 / 62.9 ms | 62 / 43 ms and 70.4 ms (1 Dec) |
+| `leaderboards.multikill-rates` (the stored row) | 11.7 / 0.3 ms, the row 11.6 h old | 14.1 ms, 0.2 h old (1 Dec) |
+| `preview.champion` | 59.3 / 34.3 ms | 42 / 32 ms and 50.4 ms (1 Dec) |
+| `preview.pairing` | 35.2 / 23.4 ms | 34 / 23 ms and 31.4 ms (1 Dec) |
+| `profile.encounters` | 446.5 ms cold | 446 ms (30 Nov); 1,402 ms (1 Dec, contended) |
+| `team.roster` | 656.1 / 208.5 ms | 550 / 148.4 ms (30 Nov) |
+
+- **Leaderboards:** the slowest part is `leaderboards.data`, the members' games. `leaderboards.records` costs nearly the
+  same cold and warm, so it is memory work. The stored rates' read is a primary-key read. The probe does not time the
+  `integrity` job's daily refresh; the row's age shows it ran. No fix.
+- **All Champions:** the answers' server work stays in tens of milliseconds (above, "All Champions' preview answers").
+- **Team's field figures (`last7`, since 1 Dec):** TTFB p75 ≤ 1.8 s over 18 loads, 22% good (30 Nov: ≤ 1.8 s, 39%).
+  Phones ≤ 1.8 s over 12 loads, none with a redirect, `SERVER` ≤ 100 ms. Desktops ≤ 3 s over 6 loads, 5 with a redirect
+  (≤ 1.5 s), `SERVER` ≤ 1.5 s. Phones' LCP p75 ≤ 4 s, 27% good (30 Nov: ≤ 4 s, 36%). In a week of 9 production deploys,
+  against 16, with no change to Team Overview's code: not passed (STATUS.md, Outstanding, record 3).
+
 ## The multikill score's champion rates, stored once a day (1 Dec 2026)
 
 The owner's decision of 1 Dec 2026 (fair across champions and roles) brought the champion
