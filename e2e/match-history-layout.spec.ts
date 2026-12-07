@@ -124,9 +124,10 @@ test("a phone's scoreboard row: the name (whole) and K/D/A, the rank (whole) and
       const box = (await row.boundingBox())!;
       // Since 7 Dec 2026 a phone's game is one scrolling view (the owner's mobile redesign), so a row is no
       // longer squeezed into a page: three lines of about 76px (the name and K/D/A; the rank and CS; the
-      // build), a finger's 44px and more, the names whole (the demo's fit one line).
+      // build), a finger's 44px and more, the names whole (the demo's fit one line). On a 320px phone a row
+      // with a meetings chip puts CS on a line of its own under the rank (about 94px) rather than shorten anything.
       expect(box.height, `${size.width}px, row ${i}`).toBeGreaterThanOrEqual(44);
-      expect(box.height, `${size.width}px, row ${i}`).toBeLessThanOrEqual(80);
+      expect(box.height, `${size.width}px, row ${i}`).toBeLessThanOrEqual(size.width < 360 && (await row.getByTestId("participant-met").count()) ? 100 : 80);
       expect(await row.getByTestId("participant-name").evaluate((e) => e.scrollWidth <= e.clientWidth + 1 && getComputedStyle(e).textOverflow !== "ellipsis"), `${size.width}px, row ${i}: the name whole`).toBe(true);
       const rankText = row.getByTestId("participant-rank-text");
       if (await rankText.count()) expect(await rankText.evaluate((e) => e.scrollWidth <= e.clientWidth + 1), `${size.width}px, row ${i}: the rank whole`).toBe(true);
