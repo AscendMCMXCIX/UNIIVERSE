@@ -165,14 +165,15 @@ test("the badges keep the scoreboard's rows: inside their column, nothing overla
     const badge = (await row.getByTestId("participant-rank").boundingBox())!;
     const box = (await row.boundingBox())!;
     const name = (await row.getByTestId("participant-name").boundingBox())!;
-    // Inside its row, below the name, and over none of the row's other parts (the K/D/A, the build,
-    // CS and damage, the score): wherever the row's layout puts it (on a phone, since Release 16, a
-    // line of its own under the build).
+    // Inside its row and over none of the row's other parts (the name, the K/D/A, the build, CS and
+    // damage, the score): below the name on a wider scoreboard; on a phone, since the one scrolling
+    // view of 7 Dec 2026, after the name on its line (the name gives way, the rank stays whole).
     expect(badge.x).toBeGreaterThanOrEqual(box.x - 0.5);
     expect(badge.x + badge.width).toBeLessThanOrEqual(box.x + box.width + 0.5);
-    expect(badge.y).toBeGreaterThanOrEqual(name.y + name.height - 1);
-    // (A phone's row draws its build in the line under the name, "participant-items-phone".)
-    for (const id of ["participant-kda", "participant-items", "participant-items-phone", "participant-cs", "participant-score"]) {
+    if ((page.viewportSize()?.width ?? 1440) >= 768) expect(badge.y).toBeGreaterThanOrEqual(name.y + name.height - 1);
+    // (A table row under 30rem draws its build under the name, "participant-items-phone"; a phone's stacked row has none.)
+    for (const id of ["participant-name", "participant-kda", "participant-items", "participant-items-phone", "participant-cs", "participant-score"]) {
+      if (!(await row.getByTestId(id).count())) continue;
       const other = await row.getByTestId(id).boundingBox();
       if (!other) continue;
       const overlaps = badge.x < other.x + other.width - 0.5 && other.x < badge.x + badge.width - 0.5 && badge.y < other.y + other.height - 0.5 && other.y < badge.y + badge.height - 0.5;

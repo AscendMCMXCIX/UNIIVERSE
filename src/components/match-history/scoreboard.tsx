@@ -502,12 +502,10 @@ function Row({ x, champ, group, lane, rank, queueId, checking, met, meetHref, se
 */
 const STACK_ROW = cn(
   "relative grid items-center gap-x-2 gap-y-1 px-3 py-2",
-  // From 21rem two lines: the name and the K/D/A, the build and the CS and damage.
-  "grid-cols-[2.25rem_minmax(0,1fr)_auto_2.75rem] [grid-template-areas:'pic_name_kda_score'_'pic_items_cs_score']",
-  // Under 21rem (a 320px phone) the build across under the name, the CS and damage under it, so the K/D/A's column is only as wide as the K/D/A.
-  "@max-[21rem]/sb:[grid-template-areas:'pic_name_kda_score'_'pic_items_items_score'_'pic_cs_cs_score']",
-  // Under 17.5rem (a phone at a large text size) the score beside the name and the K/D/A, the build and the CS each across the row under them.
-  "@max-[17.5rem]/sb:grid-cols-[2.25rem_minmax(0,1fr)_auto] @max-[17.5rem]/sb:[grid-template-areas:'pic_name_score'_'pic_kda_score'_'items_items_items'_'cs_cs_cs']",
+  // Three lines beside the portrait, the score at the end: the name (whole, wrapping where it must) and the K/D/A; the marks and rank, then CS and damage at the line's end (one area, so CS never narrows the name's column); the build across.
+  "grid-cols-[2.25rem_minmax(0,1fr)_auto_2.75rem] [grid-template-areas:'pic_name_kda_score'_'pic_meta_meta_score'_'pic_items_items_score']",
+  // Under 17.5rem (a phone at a large text size) the name has the line beside the portrait to itself; the K/D/A goes under them, from the row's start, with the score at its end; the rest each go across the row under them.
+  "@max-[17.5rem]/sb:grid-cols-[2.25rem_minmax(0,1fr)_auto] @max-[17.5rem]/sb:[grid-template-areas:'pic_name_name'_'kda_kda_score'_'meta_meta_meta'_'items_items_items']",
 );
 
 function StackRemovedRow() {
@@ -534,7 +532,7 @@ function StackRow({ x, champ, group, lane, rank, queueId, checking, met, meetHre
       className={cn(
         STACK_ROW,
         "transition-colors [&_[data-testid=participant-met]]:z-20 [&_a]:relative [&_a]:z-20",
-        x.isPlayer ? (selected ? "bg-accent/15" : "bg-accent/10") : selected ? "bg-surface-3" : "active:bg-surface-2",
+        x.isPlayer ? "bg-accent/10" : selected ? "bg-surface-3" : "active:bg-surface-2",
       )}
       data-testid="participant"
       data-player={x.isPlayer || undefined}
@@ -559,8 +557,9 @@ function StackRow({ x, champ, group, lane, rank, queueId, checking, met, meetHre
         <ChampionPortrait champion={c} size="sm" className={cn("h-9 w-9 rounded-md", member && "ring-2 ring-fg-muted/70")} />
         {x.champLevel !== null ? <span className="absolute -bottom-1 -right-1 rounded bg-bg px-0.5 text-4xs font-semibold tabular-nums leading-3 text-fg-muted">{x.champLevel}</span> : null}
       </span>
-      <span className="flex min-w-0 items-center gap-x-1.5 [grid-area:name] @max-[17.5rem]/sb:flex-wrap">
-        <span className={cn("min-w-0 truncate text-sm leading-5 @max-[17.5rem]/sb:basis-full", x.isPlayer || member || selected ? "font-semibold text-fg" : "font-medium text-fg")} title={who} data-testid="participant-name">
+      {/* The name whole, wrapping where it must (a phone's ten names are told apart by their words: a title does nothing to a finger), the lane opponent's mark after it. */}
+      <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 [grid-area:name]">
+        <span className={cn("min-w-0 text-sm leading-5 [overflow-wrap:anywhere]", x.isPlayer || member || selected ? "font-semibold text-fg" : "font-medium text-fg")} title={who} data-testid="participant-name">
           <PlayerLink memberId={x.memberId} opgg={x.opgg} label={who}>
             {who}
           </PlayerLink>
@@ -572,13 +571,26 @@ function StackRow({ x, champ, group, lane, rank, queueId, checking, met, meetHre
             <span className="sr-only">Lane opponent</span>
           </span>
         ) : null}
+      </span>
+      {/* The second line: the meetings and the rank under the name (the player's, kept apart from the figures, where the rank's timing mark read as part of the CS), then CS and damage at its end; they wrap onto lines of their own when the row is narrow. */}
+      <span className="flex min-h-4 min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 [grid-area:meta]">
         {met && meetHref ? <MetChip met={met} href={meetHref(met.key)} /> : null}
-        {/* The rank beside the name, whole (the name gives way with its ellipsis): a property of the player, not of the line of figures, where its timing mark read as part of the CS. Under 17.5rem the marks and the rank take the line under the name. */}
         {rank ? (
-          <span className="flex shrink-0">
+          <span className="flex min-w-0">
             <RankBadge rank={rank} queueId={queueId} checking={checking && rank.stale} />
           </span>
         ) : null}
+        <span className="ml-auto whitespace-nowrap text-right text-2xs leading-4 tabular-nums text-fg-muted @max-[17.5rem]/sb:ml-0 @max-[17.5rem]/sb:basis-full @max-[17.5rem]/sb:text-left" data-testid="participant-cs">
+          <span className="font-medium text-fg">{x.cs === null ? "—" : formatCount(x.cs)}</span>
+          <span> CS</span>
+          <span className="px-0.5" aria-hidden>
+            ·
+          </span>
+          <span className="font-medium text-fg">{x.damage === null ? "—" : formatKilo(x.damage)}</span>
+          {/* Named on the line, so the damage is not taken for gold; read out whole. */}
+          <span aria-hidden> dmg</span>
+          <span className="sr-only"> damage</span>
+        </span>
       </span>
       <span className="text-right text-sm font-semibold leading-5 tabular-nums text-fg [grid-area:kda] @max-[17.5rem]/sb:text-left" data-testid="participant-kda">
         {x.kills}/{x.deaths}/{x.assists}
@@ -586,15 +598,6 @@ function StackRow({ x, champ, group, lane, rank, queueId, checking, met, meetHre
       {/* The build, placed by STACK_ROW's areas. */}
       <span className="min-w-0 [--icon-size:1rem] [grid-area:items] [&>span]:flex-wrap" data-testid="participant-items">
         <ItemRow items={x.items} size={16} />
-      </span>
-      <span className="whitespace-nowrap text-right text-2xs leading-4 tabular-nums text-fg-muted [grid-area:cs] @max-[17.5rem]/sb:text-left" data-testid="participant-cs">
-        <span className="font-medium text-fg">{x.cs === null ? "—" : formatCount(x.cs)}</span>
-        <span> CS</span>
-        <span className="px-0.5" aria-hidden>
-          ·
-        </span>
-        <span className="font-medium text-fg">{x.damage === null ? "—" : formatKilo(x.damage)}</span>
-        <span className="sr-only"> damage</span>
       </span>
       <span className="self-center justify-self-end [grid-area:score]">
         <RowScore score={selection.score(x.slot)} scoring={selection.scoring} scored={selection.scored} column />

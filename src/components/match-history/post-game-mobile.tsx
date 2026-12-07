@@ -42,11 +42,11 @@ import { laneData, Named, pct, signed, statGroupOrder, statGroups } from "./post
   Everything comes from what the game window already loaded: no request of its own.
 */
 
-/** A section's quiet name over it (no heading element: the view has no headings of its own above it, axe's order). */
+/** A section's quiet name over it: a heading under the window's own (its h2), so a screen reader can move section by section through the long view. Its aside wraps to the next line rather than break a word. */
 function SectionLabel({ children, aside }: { children: React.ReactNode; aside?: React.ReactNode }) {
   return (
-    <div className="mb-2 flex min-h-5 items-center gap-2">
-      <p className="label-text leading-4">{children}</p>
+    <div className="mb-2 flex min-h-5 flex-wrap items-center gap-x-2 gap-y-1">
+      <h3 className="label-text leading-4">{children}</h3>
       {aside}
     </div>
   );
@@ -338,11 +338,15 @@ function Build({ p, result, entry }: { p: DetailParticipant; result: MatchTimeli
             >
               <SkillOrder entry={entry} />
             </Fold>
+          ) : skills ? (
+            <p className="py-2.5 text-sm leading-5 text-fg-subtle" data-testid="skill-none">
+              No skill points recorded
+            </p>
           ) : null}
           <Fold
             variant="row"
             testId="runes-fold"
-            className={cn(skills && skills.length ? "border-t border-border/60" : undefined)}
+            className={cn(skills ? "border-t border-border/60" : undefined)}
             summary={
               <span className="flex min-w-0 flex-wrap items-center gap-x-2">
                 <span className="text-sm font-medium text-fg">Runes</span>
@@ -465,7 +469,7 @@ export function MobilePostGame({
   return (
     <div className="grid gap-x-6 gap-y-6 @min-[40rem]/pg:grid-cols-2" data-testid="post-game-stack">
       <div className="min-w-0 space-y-6">
-        <section ref={heroRef as React.RefObject<HTMLElement>} aria-label={own && view.own ? "Your game" : `${nameOf(subject)}'s game`} className="min-w-0 scroll-mt-3 space-y-4" data-testid="post-game-yours" data-own={own || undefined}>
+        <section ref={heroRef as React.RefObject<HTMLElement>} aria-label={own && view.own ? "Your game" : `${nameOf(subject)}'s game`} tabIndex={-1} className="min-w-0 scroll-mt-3 space-y-4 outline-none" data-testid="post-game-yours" data-own={own || undefined}>
           {/* Who is inspected, and the way back to the profile's player. */}
           <div className="flex min-h-7 items-center gap-2 pointer-coarse:min-h-11" data-testid="inspected">
             <p className="min-w-0 flex-1 text-sm leading-5 [overflow-wrap:anywhere]" aria-live="polite">

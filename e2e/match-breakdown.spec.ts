@@ -278,8 +278,20 @@ test("phones: the game's window is one scrolling view in the reader's order, not
         const bar = await page.getByTestId("modal-compact-bar").evaluate((e) => (getComputedStyle(e).visibility === "visible" ? e.getBoundingClientRect().bottom : 0));
         return top >= bar - 1 && top < size.height / 2;
       }, { message: `${label}: the player inspected in view, under the bar` }).toBe(true);
+      // The focus follows the view up (the review of 7 Dec 2026: Enter on a row left it there, off screen): on the player inspected.
+      await expect(breakdown.getByTestId("post-game-yours")).toBeFocused();
       await breakdown.getByTestId("inspect-back").tap();
       await expect(breakdown.getByTestId("inspect-back")).toHaveCount(0);
+      if (size.width === 375 && i === 0) {
+        const own = breakdown.locator('[data-testid=participant-select][aria-current="true"]');
+        await own.focus();
+        await page.keyboard.press("ArrowDown");
+        await page.keyboard.press("Enter");
+        await expect(breakdown.getByTestId("inspect-back")).toBeVisible();
+        await expect(breakdown.getByTestId("post-game-yours")).toBeFocused();
+        await expect(breakdown.getByTestId("inspected")).toBeInViewport();
+        await breakdown.getByTestId("inspect-back").click();
+      }
       await closeGame(card);
     }
   }
@@ -776,6 +788,25 @@ test("the names in the open game are the ones its card shows: a team member's pr
   expect(rows).toEqual(shown);
 });
 
+/** A phone's stacked scoreboard rows (scoreboard.tsx `StackRow`): a name cut short, or one of a row's parts over another. Empty where the rows are whole. */
+async function stackRowFaults(breakdown: Locator) {
+  return breakdown.locator('[data-testid=participant]:not([data-removed])').evaluateAll((rows) => {
+    const out: string[] = [];
+    rows.forEach((row, i) => {
+      const name = row.querySelector("[data-testid=participant-name]");
+      if (name && name.scrollWidth > name.clientWidth + 1) out.push(`row ${i}: the name cut short`);
+      const ids = ["participant-name", "participant-rank", "participant-kda", "participant-items", "participant-cs", "participant-score"];
+      const boxes = ids.map((id) => row.querySelector(`[data-testid=${id}]`)?.getBoundingClientRect()).map((r) => (r && r.width ? r : null));
+      for (let a = 0; a < ids.length; a++)
+        for (let b = a + 1; b < ids.length; b++) {
+          const [p, q] = [boxes[a], boxes[b]];
+          if (p && q && p.left < q.right - 0.5 && q.left < p.right - 0.5 && p.top < q.bottom - 0.5 && q.top < p.bottom - 0.5) out.push(`row ${i}: ${ids[a]} over ${ids[b]}`);
+        }
+    });
+    return out;
+  });
+}
+
 test("long names (a Riot name at its 16 characters with a long tag's worth of width, a long profile name) keep every row on its height, nothing cut off but by its own ellipsis", async ({ page }) => {
   await openHistory(page, "MID");
   const breakdown = await openGame(page.getByTestId("match-card").nth(1));
@@ -789,7 +820,10 @@ test("long names (a Riot name at its 16 characters with a long tag's worth of wi
     const name = bd.querySelector("[data-testid=inspected-name]");
     if (name) name.textContent = "Wwwwwwwwwwwwwwww Mmmmmmmmmmmmmmmmmmmm";
   });
-  expect(await rows.evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().height)))).toEqual(before);
+  // A phone's stacked rows (since 7 Dec 2026) keep the names whole instead, wrapping them (a title does nothing to a finger): a
+  // row grows by a line, and nothing in it is over anything else.
+  if (await stackedView(breakdown)) expect(await stackRowFaults(breakdown), "long names, whole").toEqual([]);
+  else expect(await rows.evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().height)))).toEqual(before);
   expect(await insideFaults(breakdown)).toEqual([]);
   await fitsWidth(page, "long names");
 });
@@ -807,6 +841,8 @@ test("a 320px phone at 200% text: the open game, its folds and the scoreboard ne
     if (wide > 1) out.push(`page ${wide}px wider`);
     const ranks = await breakdown.locator("[data-testid=participant-rank-text]").evaluateAll((els) => els.filter((e) => e.getClientRects().length && e.scrollWidth > e.clientWidth + 1).length);
     if (ranks) out.push(`${ranks} ranks shortened`);
+    // The names whole and the rank clear of the score (the review of 7 Dec 2026: at 200% the names were cut to a letter, the rank over the score).
+    out.push(...(await stackRowFaults(breakdown)));
     return out;
   };
   expect(await faults(), "the view").toEqual([]);

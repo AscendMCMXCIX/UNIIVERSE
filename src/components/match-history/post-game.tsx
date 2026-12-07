@@ -574,6 +574,8 @@ export function PostGame({ playerId, view, champ, variant, encounterLinks = fals
         const bar = document.querySelector("[data-testid=modal-compact-bar]")?.getBoundingClientRect().bottom ?? 0;
         const by = hero.getBoundingClientRect().top - Math.max(top, bar) - 12;
         scroller.scrollBy({ top: by, behavior: reduce ? "auto" : "smooth" });
+        // The focus follows the view up to the player now inspected (a keyboard's Enter would otherwise leave it on the row, off screen); the inspected line's Back is the next stop.
+        hero.focus({ preventScroll: true });
       });
       return;
     }
@@ -738,7 +740,7 @@ const subscribeShort = (onChange: () => void) => {
   return () => q.removeEventListener("change", onChange);
 };
 /** A window under 481px tall (globals.css's `short`), once the page is interactive: false on the server and while hydrating. */
-function useShortWindow(): boolean {
+export function useShortWindow(): boolean {
   return React.useSyncExternalStore(subscribeShort, () => window.matchMedia(SHORT_QUERY).matches, () => false);
 }
 
