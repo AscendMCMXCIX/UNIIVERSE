@@ -38,7 +38,7 @@ import { laneData, Named, pct, signed, statGroupOrder, statGroups } from "./post
   7. The other figures (combat, objectives, utility), in a fold.
   8. The ranks' and groups' notes, the bookmark and OP.GG.
 
-  From a 40rem view (a phone held sideways) two columns: 2–5 on the left, 6–8 on the right.
+  From a 40rem view (a phone held sideways from about 680px wide; a 667 × 375 phone keeps one column) two columns: 2–5 on the left, 6–8 on the right.
   Everything comes from what the game window already loaded: no request of its own.
 */
 

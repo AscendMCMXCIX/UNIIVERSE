@@ -128,7 +128,7 @@ decorative chrome.
       each with its time, completed items ringed, components smaller, sales greyed; six visits shown,
       the later ones in a fold; the skill order and the runes in folds whose summaries say "Q › E › W"
       and the keystone), both teams, the other figures in a fold, then the notes. From a 40rem view (a
-      phone held sideways) two columns: the player, lane and build on the left, the teams, figures and
+      phone held sideways from about 680px wide, such as 844 × 390; a 667 × 375 phone keeps one column) two columns: the player, lane and build on the left, the teams, figures and
       notes on the right. Only the window's body scrolls; nothing inside it scrolls or goes sideways.
       Each section's name is an h3 under the window's h2. A tap (or Enter) on a scoreboard row
       inspects that player and brings the view back up to them, clear of the window's 56px bar, the
