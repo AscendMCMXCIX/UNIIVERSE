@@ -60,8 +60,8 @@ export interface EncounterLink {
 /** Given by Match History's list; a game opened over it marks the players met in its other games. */
 export const EncounterLinkContext = React.createContext<EncounterLink | null>(null);
 
-const pct = (v: number | null) => (v === null ? "—" : `${Math.round(v * 100)}%`);
-const signed = (v: number) => `${v > 0 ? "+" : v < 0 ? "−" : "±"}${formatCount(Math.abs(Math.round(v)))}`;
+export const pct = (v: number | null) => (v === null ? "—" : `${Math.round(v * 100)}%`);
+export const signed = (v: number) => `${v > 0 ? "+" : v < 0 ? "−" : "±"}${formatCount(Math.abs(Math.round(v)))}`;
 
 function useResult<T>(run: (() => Promise<T>) | null, fallback: T, deps: React.DependencyList): T | null {
   const [value, setValue] = React.useState<T | null>(null);
@@ -85,7 +85,7 @@ function useResult<T>(run: (() => Promise<T>) | null, fallback: T, deps: React.D
  * An icon of the loadout that names itself: on hover and keyboard focus (desktop) and on a tap
  * (touch), its name shows in the loadout's caption line, which always sits inside the screen.
  */
-function Named({ icon, size, rounded, onName, className }: { icon: Icon | null; size: number; rounded?: string; onName: (name: string | null) => void; className?: string }) {
+export function Named({ icon, size, rounded, onName, className }: { icon: Icon | null; size: number; rounded?: string; onName: (name: string | null) => void; className?: string }) {
   if (!icon) return <IconImg icon={null} size={size} rounded={rounded} className={cn("bg-black/35 ring-1 ring-inset ring-border/70", className)} />;
   return (
     <button
@@ -186,21 +186,21 @@ export function statGroupOrder(position: string | null): Array<StatGroup["key"]>
 }
 
 /**
- * The figures the six leave out, in three groups of aligned rows (Combat, Utility, Objectives),
- * ordered by the player's role. Every row is always there, so the grid keeps its height whoever is
- * inspected: "—" where the record does not have the figure, "0" where it recorded none.
+ * The figures the six leave out, in three groups (Combat, Utility, Objectives): "—" where the record
+ * does not have the figure, "0" where it recorded none. `taken`: false where the view shows the
+ * damage taken elsewhere (the phone's figures), so each figure is in the view once.
  */
-function MoreStats({ p, support }: { p: DetailParticipant; support: boolean }) {
+export function statGroups(p: DetailParticipant, { taken = true }: { taken?: boolean } = {}): Record<StatGroup["key"], StatGroup> {
   const st = p.stats;
   const kilo = (v: number | null | undefined) => (typeof v === "number" ? formatKilo(v) : "—");
   const count = (v: number | null | undefined) => (typeof v === "number" ? formatCount(v) : "—");
   const healed = typeof st?.teamHealing === "number" || typeof st?.teamShielding === "number" ? (st?.teamHealing ?? 0) + (st?.teamShielding ?? 0) : null;
-  const groups: Record<StatGroup["key"], StatGroup> = {
+  return {
     combat: {
       key: "combat",
       label: "Combat",
       rows: [
-        ["taken", "Taken", kilo(p.damageTaken), "Damage taken"],
+        ...(taken ? [["taken", "Taken", kilo(p.damageTaken), "Damage taken"] as StatGroup["rows"][number]] : []),
         ["mitigated", "Mitigated", kilo(st?.damageMitigated), "Damage mitigated"],
         ["cc", "CC", typeof st?.ccSeconds === "number" ? `${formatCount(st.ccSeconds)} s` : "—", "Crowd control"],
       ],
@@ -223,6 +223,15 @@ function MoreStats({ p, support }: { p: DetailParticipant; support: boolean }) {
       ],
     },
   };
+}
+
+/**
+ * The figures the six leave out, in three groups of aligned rows (Combat, Utility, Objectives),
+ * ordered by the player's role. Every row is always there, so the grid keeps its height whoever is
+ * inspected: "—" where the record does not have the figure, "0" where it recorded none.
+ */
+function MoreStats({ p, support }: { p: DetailParticipant; support: boolean }) {
+  const groups = statGroups(p);
   const order = statGroupOrder(support ? "UTILITY" : p.position);
   return (
     // Three groups side by side; one under another under 19rem (a phone at large text), where three
@@ -267,34 +276,58 @@ function MoreStats({ p, support }: { p: DetailParticipant; support: boolean }) {
  * rows) whoever is inspected. The 10:00 and 15:00 columns show while the timeline loads and once it
  * gives a figure; a game without them shows the end alone (the build path's place says why).
  */
-function Lane({ view, champ, me, entry, state }: { view: MatchDetailView; champ: (id: string | null) => PortraitChampion; /** The player inspected. */ me: DetailParticipant; /** Their timeline, every player's in the one answer. */ entry: TimelinePlayerView | null; state: "loading" | "ok" | "missing" }) {
+export type LaneRow = [label: string, at10: number | null, at15: number | null, end: number | null];
+export type LaneData =
+  | { state: "unclear" }
+  | {
+      state: "clear";
+      them: DetailParticipant | null;
+      rows: LaneRow[];
+      /** The 10:00 and 15:00 columns: while they may still fill, or once one has a figure. */
+      timed: boolean;
+      pair: TimelinePlayerView["pair"];
+    };
+
+/**
+ * The lane by role, as numbers (you minus them; null where a figure is missing): what the desktop's
+ * Lane and the phone's draw. A support's CS row gives way to vision at the end.
+ */
+export function laneData(view: MatchDetailView, me: DetailParticipant, entry: TimelinePlayerView | null, state: "loading" | "ok" | "missing"): LaneData {
   const opp = me.laneOpponentSlot;
+  if (opp === null) return { state: "unclear" };
+  const them = view.teams.flatMap((t) => t.participants).find((x) => x.slot === opp) ?? null;
+  // The profile's own role is the ledger's; anyone else's is their recorded position.
+  const support = me.isPlayer ? view.role === "SUPPORT" : laneOf(me.position) === "UTILITY";
+  const at = (m: number) => entry?.lane?.moments.find((x) => x.minute === m);
+  const cell = (m: number, key: "cs" | "gold" | "xp") => {
+    const x = at(m);
+    return x?.you && x.opponent ? x.you[key] - x.opponent[key] : null;
+  };
+  const end = (a: number | null | undefined, b: number | null | undefined) => (typeof a === "number" && typeof b === "number" ? a - b : null);
+  const rows: LaneRow[] = [
+    ...(support ? [] : [["CS", cell(10, "cs"), cell(15, "cs"), end(me.cs, them?.cs)] as LaneRow]),
+    ["Gold", cell(10, "gold"), cell(15, "gold"), end(me.gold, them?.gold)],
+    support ? ["XP · vision", cell(10, "xp"), cell(15, "xp"), end(me.vision, them?.vision)] : ["XP · level", cell(10, "xp"), cell(15, "xp"), end(me.champLevel, them?.champLevel)],
+  ];
+  // Columns of dashes say nothing: 10:00 and 15:00 only while they may still fill, or once one has a figure.
+  const timed = state === "loading" || rows.some(([, a, b]) => a !== null || b !== null);
+  return { state: "clear", them, rows, timed, pair: entry?.pair ?? null };
+}
+
+function Lane({ view, champ, me, entry, state }: { view: MatchDetailView; champ: (id: string | null) => PortraitChampion; /** The player inspected. */ me: DetailParticipant; /** Their timeline, every player's in the one answer. */ entry: TimelinePlayerView | null; state: "loading" | "ok" | "missing" }) {
   const box = "@container/lane min-h-26 min-w-0";
-  if (opp === null)
+  const data = laneData(view, me, entry, state);
+  if (data.state === "unclear")
     return (
       <section aria-label="Lane" className={box} data-testid="post-game-lane" data-state="unclear">
         <p className="label-text leading-5">Lane</p>
         <p className="text-xs text-fg-subtle">Lane opponent not clear in this game</p>
       </section>
     );
-  const them = view.teams.flatMap((t) => t.participants).find((x) => x.slot === opp) ?? null;
-  const c = champ(them?.championId ?? null);
-  // The profile's own role is the ledger's; anyone else's is their recorded position.
-  const support = me.isPlayer ? view.role === "SUPPORT" : laneOf(me.position) === "UTILITY";
-  const at = (m: number) => entry?.lane?.moments.find((x) => x.minute === m);
-  const cell = (m: number, key: "cs" | "gold" | "xp") => {
-    const x = at(m);
-    return x?.you && x.opponent ? signed(x.you[key] - x.opponent[key]) : "—";
-  };
-  const end = (a: number | null | undefined, b: number | null | undefined) => (typeof a === "number" && typeof b === "number" ? signed(a - b) : "—");
-  const rows: Array<[string, string, string, string]> = [
-    ...(support ? [] : [["CS", cell(10, "cs"), cell(15, "cs"), end(me.cs, them?.cs)] as [string, string, string, string]]),
-    ["Gold", cell(10, "gold"), cell(15, "gold"), end(me.gold, them?.gold)],
-    support ? ["XP · vision", cell(10, "xp"), cell(15, "xp"), end(me.vision, them?.vision)] : ["XP · level", cell(10, "xp"), cell(15, "xp"), end(me.champLevel, them?.champLevel)],
-  ];
-  // Columns of dashes say nothing: 10:00 and 15:00 only while they may still fill, or once one has a figure.
-  const timed = state === "loading" || rows.some(([, a, b]) => a !== "—" || b !== "—");
-  const pair = entry?.pair ?? null;
+  const c = champ(data.them?.championId ?? null);
+  const fmt = (v: number | null) => (v === null ? "—" : signed(v));
+  const rows = data.rows.map(([label, a, b, e]) => [label, fmt(a), fmt(b), fmt(e)] as const);
+  const { timed, pair } = data;
   const name = (slot: number) => champ(view.teams.flatMap((t) => t.participants).find((x) => x.slot === slot)?.championId ?? null).name;
   return (
     <section aria-label="Lane" className={box} data-testid="post-game-lane" data-state="clear" data-timed={timed || undefined}>
