@@ -44,7 +44,7 @@ const PANELS: Array<{ key: PanelKey; label: string }> = [
 ];
 
 /** A quiet phrase in the panel's place: why there is nothing to show. */
-export function Unavailable({ children, testId = "panel-unavailable" }: { children: React.ReactNode; testId?: string }) {
+function Unavailable({ children, testId = "panel-unavailable" }: { children: React.ReactNode; testId?: string }) {
   return (
     <p className="text-xs text-fg-subtle" data-testid={testId}>
       {children}
@@ -53,14 +53,14 @@ export function Unavailable({ children, testId = "panel-unavailable" }: { childr
 }
 
 /** Why the timeline cannot give a build path or a skill order, in a phrase. */
-export function timelineWords(result: MatchTimelineResult | null, entry: TimelinePlayerView | null): string | null {
+function timelineWords(result: MatchTimelineResult | null, entry: TimelinePlayerView | null): string | null {
   if (!result) return null;
   if (result.status !== "ok") return "Timeline not available for this game";
   if (!entry) return "Not in this game's stored timeline";
   return null;
 }
 
-export const KIND_WORDS = { done: "completed item", part: "component", minor: "consumable", sell: "sold" } as const;
+const KIND_WORDS = { done: "completed item", part: "component", minor: "consumable", sell: "sold" } as const;
 
 /**
  * The build path, wrapped in game order. Measured once at each width: the visits are laid out
@@ -170,7 +170,7 @@ function BuildPath({ entry, kinds, items }: { entry: TimelinePlayerView; kinds: 
 /** No point taken: the grid's shape alone, holding the area's height while the timeline loads. */
 const NO_SKILLS = { rows: { Q: [], W: [], E: [], R: [] }, levels: 18 } as const;
 
-export function SkillOrder({ entry }: { entry: TimelinePlayerView | null }) {
+function SkillOrder({ entry }: { entry: TimelinePlayerView | null }) {
   const grid = entry ? skillGrid(entry.skills) : NO_SKILLS;
   if (!grid.levels) return <Unavailable>No skill points recorded</Unavailable>;
   // One grid of every level where the panel is wide enough, else two of nine levels each. Nothing
@@ -221,7 +221,7 @@ export function SkillOrder({ entry }: { entry: TimelinePlayerView | null }) {
   );
 }
 
-export function Runes({ page }: { page: RunePage | null }) {
+function Runes({ page }: { page: RunePage | null }) {
   if (!page) return <Unavailable>Rune page not stored for this game</Unavailable>;
   const rune = (r: RunePage["primary"][number], big = false) => (
     <li key={r.name} className={cn("flex min-w-0 items-center gap-2", big ? "@min-[56rem]/pg:[--icon-size:1.5rem]" : "@min-[56rem]/pg:[--icon-size:1.375rem]")}>
@@ -259,7 +259,7 @@ export function Runes({ page }: { page: RunePage | null }) {
 }
 
 /** The build path's one explanation: its marks, and what it leaves out. */
-export function buildTip(kinds: boolean, sales: boolean): string {
+function buildTip(kinds: boolean, sales: boolean): string {
   const marks = kinds ? "Ringed: completed item; small: consumables and wards; faded with a minus: sold." : "Faded with a minus: sold.";
   return sales ? `${marks} Undone purchases are left out.` : "Sales were not recorded for this game. Undone purchases are left out.";
 }

@@ -22,7 +22,6 @@ import { OpggHistoryLink } from "./opgg-history-link";
 import { Scoreboard, ScoreboardNotes, shownName } from "./scoreboard";
 import { IconImg } from "./icon-img";
 import { publicPatchName } from "@/domain/patch";
-import { MobilePostGame } from "./post-game-mobile";
 
 /*
   One game after it was played, in one view, the same wherever a game opens: under its card in
@@ -61,8 +60,8 @@ export interface EncounterLink {
 /** Given by Match History's list; a game opened over it marks the players met in its other games. */
 export const EncounterLinkContext = React.createContext<EncounterLink | null>(null);
 
-export const pct = (v: number | null) => (v === null ? "—" : `${Math.round(v * 100)}%`);
-export const signed = (v: number) => `${v > 0 ? "+" : v < 0 ? "−" : "±"}${formatCount(Math.abs(Math.round(v)))}`;
+const pct = (v: number | null) => (v === null ? "—" : `${Math.round(v * 100)}%`);
+const signed = (v: number) => `${v > 0 ? "+" : v < 0 ? "−" : "±"}${formatCount(Math.abs(Math.round(v)))}`;
 
 function useResult<T>(run: (() => Promise<T>) | null, fallback: T, deps: React.DependencyList): T | null {
   const [value, setValue] = React.useState<T | null>(null);
@@ -86,7 +85,7 @@ function useResult<T>(run: (() => Promise<T>) | null, fallback: T, deps: React.D
  * An icon of the loadout that names itself: on hover and keyboard focus (desktop) and on a tap
  * (touch), its name shows in the loadout's caption line, which always sits inside the screen.
  */
-export function Named({ icon, size, rounded, onName, className }: { icon: Icon | null; size: number; rounded?: string; onName: (name: string | null) => void; className?: string }) {
+function Named({ icon, size, rounded, onName, className }: { icon: Icon | null; size: number; rounded?: string; onName: (name: string | null) => void; className?: string }) {
   if (!icon) return <IconImg icon={null} size={size} rounded={rounded} className={cn("bg-black/35 ring-1 ring-inset ring-border/70", className)} />;
   return (
     <button
@@ -187,21 +186,21 @@ export function statGroupOrder(position: string | null): Array<StatGroup["key"]>
 }
 
 /**
- * The figures the six leave out, in three groups (Combat, Utility, Objectives): "—" where the record
- * does not have the figure, "0" where it recorded none. `taken`: false where the view shows the
- * damage taken elsewhere (the phone's figures), so each figure is in the view once.
+ * The figures the six leave out, in three groups of aligned rows (Combat, Utility, Objectives),
+ * ordered by the player's role. Every row is always there, so the grid keeps its height whoever is
+ * inspected: "—" where the record does not have the figure, "0" where it recorded none.
  */
-export function statGroups(p: DetailParticipant, { taken = true }: { taken?: boolean } = {}): Record<StatGroup["key"], StatGroup> {
+function MoreStats({ p, support }: { p: DetailParticipant; support: boolean }) {
   const st = p.stats;
   const kilo = (v: number | null | undefined) => (typeof v === "number" ? formatKilo(v) : "—");
   const count = (v: number | null | undefined) => (typeof v === "number" ? formatCount(v) : "—");
   const healed = typeof st?.teamHealing === "number" || typeof st?.teamShielding === "number" ? (st?.teamHealing ?? 0) + (st?.teamShielding ?? 0) : null;
-  return {
+  const groups: Record<StatGroup["key"], StatGroup> = {
     combat: {
       key: "combat",
       label: "Combat",
       rows: [
-        ...(taken ? [["taken", "Taken", kilo(p.damageTaken), "Damage taken"] as StatGroup["rows"][number]] : []),
+        ["taken", "Taken", kilo(p.damageTaken), "Damage taken"],
         ["mitigated", "Mitigated", kilo(st?.damageMitigated), "Damage mitigated"],
         ["cc", "CC", typeof st?.ccSeconds === "number" ? `${formatCount(st.ccSeconds)} s` : "—", "Crowd control"],
       ],
@@ -224,15 +223,6 @@ export function statGroups(p: DetailParticipant, { taken = true }: { taken?: boo
       ],
     },
   };
-}
-
-/**
- * The figures the six leave out, in three groups of aligned rows (Combat, Utility, Objectives),
- * ordered by the player's role. Every row is always there, so the grid keeps its height whoever is
- * inspected: "—" where the record does not have the figure, "0" where it recorded none.
- */
-function MoreStats({ p, support }: { p: DetailParticipant; support: boolean }) {
-  const groups = statGroups(p);
   const order = statGroupOrder(support ? "UTILITY" : p.position);
   return (
     // Three groups side by side; one under another under 19rem (a phone at large text), where three
@@ -277,58 +267,34 @@ function MoreStats({ p, support }: { p: DetailParticipant; support: boolean }) {
  * rows) whoever is inspected. The 10:00 and 15:00 columns show while the timeline loads and once it
  * gives a figure; a game without them shows the end alone (the build path's place says why).
  */
-export type LaneRow = [label: string, at10: number | null, at15: number | null, end: number | null];
-export type LaneData =
-  | { state: "unclear" }
-  | {
-      state: "clear";
-      them: DetailParticipant | null;
-      rows: LaneRow[];
-      /** The 10:00 and 15:00 columns: while they may still fill, or once one has a figure. */
-      timed: boolean;
-      pair: TimelinePlayerView["pair"];
-    };
-
-/**
- * The lane by role, as numbers (you minus them; null where a figure is missing): what the desktop's
- * Lane and the phone's draw. A support's CS row gives way to vision at the end.
- */
-export function laneData(view: MatchDetailView, me: DetailParticipant, entry: TimelinePlayerView | null, state: "loading" | "ok" | "missing"): LaneData {
-  const opp = me.laneOpponentSlot;
-  if (opp === null) return { state: "unclear" };
-  const them = view.teams.flatMap((t) => t.participants).find((x) => x.slot === opp) ?? null;
-  // The profile's own role is the ledger's; anyone else's is their recorded position.
-  const support = me.isPlayer ? view.role === "SUPPORT" : laneOf(me.position) === "UTILITY";
-  const at = (m: number) => entry?.lane?.moments.find((x) => x.minute === m);
-  const cell = (m: number, key: "cs" | "gold" | "xp") => {
-    const x = at(m);
-    return x?.you && x.opponent ? x.you[key] - x.opponent[key] : null;
-  };
-  const end = (a: number | null | undefined, b: number | null | undefined) => (typeof a === "number" && typeof b === "number" ? a - b : null);
-  const rows: LaneRow[] = [
-    ...(support ? [] : [["CS", cell(10, "cs"), cell(15, "cs"), end(me.cs, them?.cs)] as LaneRow]),
-    ["Gold", cell(10, "gold"), cell(15, "gold"), end(me.gold, them?.gold)],
-    support ? ["XP · vision", cell(10, "xp"), cell(15, "xp"), end(me.vision, them?.vision)] : ["XP · level", cell(10, "xp"), cell(15, "xp"), end(me.champLevel, them?.champLevel)],
-  ];
-  // Columns of dashes say nothing: 10:00 and 15:00 only while they may still fill, or once one has a figure.
-  const timed = state === "loading" || rows.some(([, a, b]) => a !== null || b !== null);
-  return { state: "clear", them, rows, timed, pair: entry?.pair ?? null };
-}
-
 function Lane({ view, champ, me, entry, state }: { view: MatchDetailView; champ: (id: string | null) => PortraitChampion; /** The player inspected. */ me: DetailParticipant; /** Their timeline, every player's in the one answer. */ entry: TimelinePlayerView | null; state: "loading" | "ok" | "missing" }) {
+  const opp = me.laneOpponentSlot;
   const box = "@container/lane min-h-26 min-w-0";
-  const data = laneData(view, me, entry, state);
-  if (data.state === "unclear")
+  if (opp === null)
     return (
       <section aria-label="Lane" className={box} data-testid="post-game-lane" data-state="unclear">
         <p className="label-text leading-5">Lane</p>
         <p className="text-xs text-fg-subtle">Lane opponent not clear in this game</p>
       </section>
     );
-  const c = champ(data.them?.championId ?? null);
-  const fmt = (v: number | null) => (v === null ? "—" : signed(v));
-  const rows = data.rows.map(([label, a, b, e]) => [label, fmt(a), fmt(b), fmt(e)] as const);
-  const { timed, pair } = data;
+  const them = view.teams.flatMap((t) => t.participants).find((x) => x.slot === opp) ?? null;
+  const c = champ(them?.championId ?? null);
+  // The profile's own role is the ledger's; anyone else's is their recorded position.
+  const support = me.isPlayer ? view.role === "SUPPORT" : laneOf(me.position) === "UTILITY";
+  const at = (m: number) => entry?.lane?.moments.find((x) => x.minute === m);
+  const cell = (m: number, key: "cs" | "gold" | "xp") => {
+    const x = at(m);
+    return x?.you && x.opponent ? signed(x.you[key] - x.opponent[key]) : "—";
+  };
+  const end = (a: number | null | undefined, b: number | null | undefined) => (typeof a === "number" && typeof b === "number" ? signed(a - b) : "—");
+  const rows: Array<[string, string, string, string]> = [
+    ...(support ? [] : [["CS", cell(10, "cs"), cell(15, "cs"), end(me.cs, them?.cs)] as [string, string, string, string]]),
+    ["Gold", cell(10, "gold"), cell(15, "gold"), end(me.gold, them?.gold)],
+    support ? ["XP · vision", cell(10, "xp"), cell(15, "xp"), end(me.vision, them?.vision)] : ["XP · level", cell(10, "xp"), cell(15, "xp"), end(me.champLevel, them?.champLevel)],
+  ];
+  // Columns of dashes say nothing: 10:00 and 15:00 only while they may still fill, or once one has a figure.
+  const timed = state === "loading" || rows.some(([, a, b]) => a !== "—" || b !== "—");
+  const pair = entry?.pair ?? null;
   const name = (slot: number) => champ(view.teams.flatMap((t) => t.participants).find((x) => x.slot === slot)?.championId ?? null).name;
   return (
     <section aria-label="Lane" className={box} data-testid="post-game-lane" data-state="clear" data-timed={timed || undefined}>
@@ -415,6 +381,11 @@ const VIEW_GRID = cn(
 );
 
 type PhonePage = "player" | "build" | "board";
+const PHONE_PAGES: Array<{ key: PhonePage; label: string }> = [
+  { key: "player", label: "Player" },
+  { key: "build", label: "Build" },
+  { key: "board", label: "Scoreboard" },
+];
 /**
  * A desktop's game window paged by measure (fitPages: the workspace's floor) is wide: the player and their build share the
  * first page side by side (the player, the build panels beside it, the lane under the player), the scoreboard the second.
@@ -535,9 +506,7 @@ export function PostGame({ playerId, view, champ, variant, encounterLinks = fals
   const short = useShortWindow();
   const rootRef = React.useRef<HTMLDivElement>(null);
   const fitPaged = useFitPages(fitPages && variant === "window" && !phone && !short, rootRef);
-  // A phone's window (or a short one: a phone held sideways) shows the one scrolling view (post-game-mobile.tsx).
-  const stacked = (phone || short) && variant === "window";
-  const paged = fitPaged;
+  const paged = ((phone || short) && variant === "window") || fitPaged;
   const [page, setPage] = React.useState<PhonePage>("player");
   const all = React.useMemo(() => view.teams.flatMap((t) => t.participants), [view.teams]);
   const subject = all.find((p) => p.slot === selected && !p.removed) ?? view.player;
@@ -558,34 +527,15 @@ export function PostGame({ playerId, view, champ, variant, encounterLinks = fals
     anchor.current = from ? { el: from, top: from.getBoundingClientRect().top } : null;
     setSelected(slot);
   }, []);
-  // In the workspace's pages a tap on a row shows that player's page: the row's own page has nothing of them but the row.
-  // In a phone's one scrolling view the view goes back up to the player, who is above the scoreboard.
-  const heroRef = React.useRef<HTMLElement | null>(null);
+  // On a phone's pages a tap on a row shows that player's page: the row's own page has nothing of them but the row.
   const inspect = React.useCallback((slot: number, from?: Element | null) => {
-    if (stacked) {
-      setSelected(slot);
-      const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-      requestAnimationFrame(() => {
-        const hero = heroRef.current;
-        if (!hero) return;
-        // Up to the player, clear of the window's 56px bar where it is drawn over the scroller (a window scrolling as one).
-        const scroller = scrollerOf(hero);
-        const top = scroller instanceof Element ? scroller.getBoundingClientRect().top : 0;
-        const bar = document.querySelector("[data-testid=modal-compact-bar]")?.getBoundingClientRect().bottom ?? 0;
-        const by = hero.getBoundingClientRect().top - Math.max(top, bar) - 12;
-        scroller.scrollBy({ top: by, behavior: reduce ? "auto" : "smooth" });
-        // The focus follows the view up to the player now inspected (a keyboard's Enter would otherwise leave it on the row, off screen); the inspected line's Back is the next stop.
-        hero.focus({ preventScroll: true });
-      });
-      return;
-    }
     if (paged) {
       setSelected(slot);
       setPage("player");
       return;
     }
     select(slot, from);
-  }, [stacked, paged, select]);
+  }, [paged, select]);
   React.useLayoutEffect(() => {
     const a = anchor.current;
     anchor.current = null;
@@ -610,7 +560,7 @@ export function PostGame({ playerId, view, champ, variant, encounterLinks = fals
   /** On a phone's pages, hidden unless its page is shown (kept in the page, so nothing reloads). */
   // Paged by measure, the build's parts are the first page's (FIT_PAGES).
   const on = (p: PhonePage) => (paged && page !== (fitPaged && p === "build" ? "player" : p) ? "hidden" : undefined);
-  const pages = FIT_PAGES;
+  const pages = fitPaged ? FIT_PAGES : PHONE_PAGES;
   const meta = (
     <span className="flex flex-wrap items-center gap-x-3 gap-y-1 empty:hidden" data-testid="post-game-meta">
       {/* The date and the patch each kept whole: a narrow line (the notes beside the lane) breaks between them. */}
@@ -622,42 +572,6 @@ export function PostGame({ playerId, view, champ, variant, encounterLinks = fals
       {view.player.opgg ? <OpggHistoryLink href={view.player.opgg} account={view.player.name?.split("#")[0]?.trim() || null} /> : null}
     </span>
   );
-  const scoreboard = (
-    <Scoreboard teams={view.teams} champ={champ} groups={groups} laneSlot={subject.laneOpponentSlot} rankOf={rankOf} queueId={view.queueId} checking={checking} met={met} meetHref={meetHref} layout={stacked ? "stack" : "table"} selection={{ selected: subject.slot, onSelect: inspect, score: scoreOf, scoring: !timeline, scored: scores?.scored ?? 0 }} />
-  );
-  const notes = (
-    <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
-      <ScoreboardNotes ranks={view.teams.flatMap((t) => t.participants.filter((x) => !x.removed).map(rankOf))} queueId={view.queueId} checking={checking} result={ranks} groups={groups} />
-    </span>
-  );
-  if (stacked)
-    return (
-      <div ref={rootRef} className="@container/pg [overflow-anchor:none]" data-testid="match-breakdown" data-variant={variant} data-layout="stack" data-met={meetings ? (meetings.status === "ok" ? meetings.players.length : 0) : undefined} data-timeline={timeline ? timeline.status : "loading"} data-selected={subject.slot}>
-        <MobilePostGame
-          view={view}
-          champ={champ}
-          subject={subject}
-          position={position}
-          support={support}
-          nameOf={nameOf}
-          onBack={() => setSelected(view.player.slot)}
-          heroRef={heroRef}
-          scores={scores}
-          score={mine}
-          state={state}
-          result={timeline}
-          entry={entry}
-          teamKills={subjectTeam?.kills ?? 0}
-          scoreboard={<div onKeyDown={onRowKeys} data-testid="post-game-scoreboard">{scoreboard}</div>}
-          notes={
-            <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 text-2xs leading-4 text-fg-subtle" data-testid="scoreboard-notes">
-              {notes}
-              {meta}
-            </div>
-          }
-        />
-      </div>
-    );
   return (
     <div ref={rootRef} className="@container/pg [overflow-anchor:none]" data-testid="match-breakdown" data-variant={variant} data-met={meetings ? (meetings.status === "ok" ? meetings.players.length : 0) : undefined} data-timeline={timeline ? timeline.status : "loading"} data-selected={subject.slot} data-paged={paged || undefined} data-paged-by={fitPaged ? "measure" : undefined} data-page={paged ? page : undefined}>
       {paged ? (
@@ -720,12 +634,14 @@ export function PostGame({ playerId, view, champ, variant, encounterLinks = fals
           <Lane view={view} champ={champ} me={subject} entry={entry} state={state} />
         </div>
         <section aria-label="Scoreboard" className={cn("min-w-0 self-start", fitPaged ? SPAN_BOTH : AREA.board, on("board"))} data-testid="post-game-scoreboard" onKeyDown={onRowKeys}>
-          {scoreboard}
+          <Scoreboard teams={view.teams} champ={champ} groups={groups} laneSlot={subject.laneOpponentSlot} rankOf={rankOf} queueId={view.queueId} checking={checking} met={met} meetHref={meetHref} selection={{ selected: subject.slot, onSelect: inspect, score: scoreOf, scoring: !timeline, scored: scores?.scored ?? 0 }} />
         </section>
         {/* The scoreboard's quiet notes: the ranks and the possible groups, each with its (i); the date, the bookmark and OP.GG.
             One line 6px under the scoreboard (the grid's 12px gap less 6px); from 56rem beside the lane, right-aligned, wrapping in its cell. */}
         <div className={cn("-mt-1.5 min-w-0 flex-wrap items-center justify-between gap-x-4 gap-y-1 text-2xs leading-4 text-fg-subtle @min-[56rem]/pg:mt-0 @min-[56rem]/pg:flex-col @min-[56rem]/pg:items-end @min-[56rem]/pg:justify-start @min-[56rem]/pg:self-start @min-[56rem]/pg:text-right @min-[56rem]/pg:[&>span]:justify-end", fitPaged ? SPAN_BOTH : AREA.notes, on("board") ?? "flex")} data-testid="scoreboard-notes">
-          {notes}
+          <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <ScoreboardNotes ranks={view.teams.flatMap((t) => t.participants.filter((x) => !x.removed).map(rankOf))} queueId={view.queueId} checking={checking} result={ranks} groups={groups} />
+          </span>
           {meta}
         </div>
       </div>
@@ -740,7 +656,7 @@ const subscribeShort = (onChange: () => void) => {
   return () => q.removeEventListener("change", onChange);
 };
 /** A window under 481px tall (globals.css's `short`), once the page is interactive: false on the server and while hydrating. */
-export function useShortWindow(): boolean {
+function useShortWindow(): boolean {
   return React.useSyncExternalStore(subscribeShort, () => window.matchMedia(SHORT_QUERY).matches, () => false);
 }
 

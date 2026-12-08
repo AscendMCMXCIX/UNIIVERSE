@@ -1525,7 +1525,7 @@ Show more, a game under its card.
 - **PostGame's pages by measure** (`fitPages`): the view drawn whole while it fits the window's room,
   two pages where it does not (the window is wide: "Player and build", the player with the build
   panels beside it and the lane under it; "Scoreboard", the scoreboard over its notes), until the room
-  grows or changes width (a phone and a window under 481px tall draw the one scrolling view instead: `post-game-mobile.tsx`, DESIGN_SYSTEM.md). Measured again when the window it
+  grows or changes width (a phone's three pages are unchanged). Measured again when the window it
   opens in is resized and when the root's size changes, not only when the view or its room does: the
   window follows its content, so a screen made shorter with the game open changes neither
   (`e2e/matches-workspace.spec.ts`: 1440 × 900 to the floor and to 1280 × 720 and back). Measured with the timeline drawn:
