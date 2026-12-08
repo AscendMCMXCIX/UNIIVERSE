@@ -41,6 +41,9 @@ import { ItemRow } from "./icon-img";
   second line, CS without its word (it stays for screen readers); under 17.5rem (a phone at 200%
   text) each part wraps whole.
   Every row is the same height in a layout, so the ten line up.
+  In the phone window's pages (data-pg-room, post-game.tsx) the rows open with the room: 34px (sm),
+  40px (md) and 44px (lg), with a 14px name from md; from 390px phones the portrait is 28px in its
+  own column (32px at lg on 428px phones). Never more columns.
 */
 
 const OBJECTIVES: Array<[string, string, string]> = [
@@ -87,27 +90,18 @@ export function shownName(x: Pick<DetailParticipant, "teamMember" | "name">, cha
   return x.teamMember ?? (x.name ? x.name.split("#")[0]!.trim() || champion : champion);
 }
 
-/**
- * How the rows are drawn: `table`, the columns of the desktop and tablet view (the note at the top);
- * `stack`, the phone's own rows (the phone's post-game view, post-game-mobile.tsx): two lines a
- * player in fixed columns (the name over the build and the rank; the K/D/A over CS and damage; the
- * score over its place), three on the narrowest phones (the rank and CS a line of their own), never
- * the desktop's columns pressed together.
- */
-export type ScoreboardLayout = "table" | "stack";
-
 /** Both teams, one component. */
-export function Scoreboard({ teams, champ, groups, laneSlot, rankOf, queueId, checking, met, meetHref, selection, layout = "table" }: { teams: DetailTeam[]; champ: (id: string | null) => PortraitChampion; groups: MatchGroupsResult | null; /** The inspected player's lane opponent, by place in the record. */ laneSlot: number | null; selection: RowSelection; layout?: ScoreboardLayout } & RankProps & MeetProps) {
+export function Scoreboard({ teams, champ, groups, laneSlot, rankOf, queueId, checking, met, meetHref, selection }: { teams: DetailTeam[]; champ: (id: string | null) => PortraitChampion; groups: MatchGroupsResult | null; /** The inspected player's lane opponent, by place in the record. */ laneSlot: number | null; selection: RowSelection } & RankProps & MeetProps) {
   return (
-    <div className="@container/sb rounded-panel border border-border bg-surface" data-testid="scoreboard" data-layout={layout}>
+    <div className="@container/sb rounded-panel border border-border bg-surface" data-testid="scoreboard">
       {teams.map((t, i) => (
-        <TeamTable key={t.teamId} first={i === 0} last={i === teams.length - 1} team={t} champ={champ} groups={groups?.status === "ok" ? (groups.teams.find((g) => g.teamId === t.teamId) ?? null) : null} laneSlot={laneSlot} rankOf={rankOf} queueId={queueId} checking={checking} met={met} meetHref={meetHref} selection={selection} layout={layout} />
+        <TeamTable key={t.teamId} first={i === 0} last={i === teams.length - 1} team={t} champ={champ} groups={groups?.status === "ok" ? (groups.teams.find((g) => g.teamId === t.teamId) ?? null) : null} laneSlot={laneSlot} rankOf={rankOf} queueId={queueId} checking={checking} met={met} meetHref={meetHref} selection={selection} />
       ))}
     </div>
   );
 }
 
-function TeamTable({ team, champ, groups, laneSlot, rankOf, queueId, checking, met, meetHref, selection, first, last, layout }: { team: DetailTeam; champ: (id: string | null) => PortraitChampion; groups: MatchGroupsTeam | null; laneSlot: number | null; selection: RowSelection; first: boolean; last: boolean; layout: ScoreboardLayout } & RankProps & MeetProps) {
+function TeamTable({ team, champ, groups, laneSlot, rankOf, queueId, checking, met, meetHref, selection, first, last }: { team: DetailTeam; champ: (id: string | null) => PortraitChampion; groups: MatchGroupsTeam | null; laneSlot: number | null; selection: RowSelection; first: boolean; last: boolean } & RankProps & MeetProps) {
   const objectives = OBJECTIVES.filter(([k]) => team.objectives[k] !== undefined);
   const found = groups?.groups ?? [];
   const groupOf = new Map(found.flatMap((g, i) => g.slots.map((s) => [s, { index: i, label: g.label }] as const)));
@@ -121,35 +115,10 @@ function TeamTable({ team, champ, groups, laneSlot, rankOf, queueId, checking, m
       <span className="font-semibold tabular-nums text-fg">{n}</span> {count === 1 ? one : many}
     </span>
   );
-  const stack = layout === "stack";
   return (
     <section className={cn(!first && "border-t border-border")} data-testid={`team-${team.side}`} aria-label={`${team.side === "blue" ? "Blue" : "Red"} team, ${team.win ? "victory" : "defeat"}`}>
-      {stack ? (
-        // The phone's band: the result first, in its colour and on its tint (Victory blue, Defeat red, as the
-        // window's header), the side after it in words; the totals, then the objectives on a line of their own.
-        <header className={cn(first && "rounded-t-panel", "flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 px-3 py-2 text-xs leading-4", team.win ? "bg-blue/12" : "bg-red/12")} data-testid="team-band">
-          <span className="flex items-baseline gap-1.5">
-            <span className={cn("text-sm font-bold leading-4", team.win ? "text-blue" : "text-red")} data-testid="team-result">
-              {team.win ? "Victory" : "Defeat"}
-            </span>
-            <span className="text-fg-muted">· {team.side === "blue" ? "Blue side" : "Red side"}</span>
-          </span>
-          <span className="flex flex-wrap items-baseline gap-x-2.5 text-fg-muted" data-testid="team-totals">
-            {total(team.kills, "kill", "kills")}
-            {team.gold !== null ? total(formatKilo(team.gold), "gold", "gold") : null}
-          </span>
-          {objectives.length ? (
-            <span className="flex basis-full flex-wrap gap-x-2.5 text-2xs text-fg-muted" data-testid="team-objectives">
-              {objectives.map(([k, one, many]) => (
-                <span key={k}>{total(team.objectives[k]!, one, many)}</span>
-              ))}
-            </span>
-          ) : null}
-        </header>
-      ) : (
-      <>
       {/* The team's band: its side and result in words (never the colour alone), then its totals, each number brighter than its word. One line, as tall on both teams. */}
-      <header className={cn(first && "rounded-t-panel", "flex min-h-6 flex-wrap items-center justify-between gap-x-3 px-2.5 text-xs leading-4", team.side === "blue" ? "bg-blue/10" : "bg-red/10")}>
+      <header className={cn(first && "rounded-t-panel", "flex min-h-6 flex-wrap items-center justify-between gap-x-3 px-2.5 text-xs leading-4 pages-md:pgw:min-h-7", team.side === "blue" ? "bg-blue/10" : "bg-red/10")}>
         <span className="flex items-baseline gap-1.5">
           <span className={cn("text-xs font-semibold", team.side === "blue" ? "text-blue" : "text-red")}>{team.side === "blue" ? "Blue side" : "Red side"}</span>
           <span className="font-semibold text-fg" data-testid="team-result">
@@ -166,8 +135,6 @@ function TeamTable({ team, champ, groups, laneSlot, rankOf, queueId, checking, m
           ))}
         </span>
       </header>
-      </>
-      )}
       {found.length ? (
         <div className="px-2.5" data-testid="possible-groups">
           {found.map((g, i) => (
@@ -177,13 +144,9 @@ function TeamTable({ team, champ, groups, laneSlot, rankOf, queueId, checking, m
       ) : null}
       {/* The last row keeps the panel's corners (no clipping box around the scoreboard). */}
       <ul className={cn(last && "[&>li:last-child]:rounded-b-panel")}>
-        {team.participants.map((x, i) =>
-          stack ? (
-            <StackRow key={i} x={x} champ={champ} group={groupOf.get(x.slot) ?? null} lane={laneSlot !== null && x.slot === laneSlot} rank={rankOf(x)} queueId={queueId} checking={checking} met={meetHref ? (met?.get(x.slot) ?? null) : null} meetHref={meetHref ?? null} selection={selection} />
-          ) : (
-            <Row key={i} x={x} champ={champ} group={groupOf.get(x.slot) ?? null} lane={laneSlot !== null && x.slot === laneSlot} rank={rankOf(x)} queueId={queueId} checking={checking} met={meetHref ? (met?.get(x.slot) ?? null) : null} meetHref={meetHref ?? null} selection={selection} />
-          ),
-        )}
+        {team.participants.map((x, i) => (
+          <Row key={i} x={x} champ={champ} group={groupOf.get(x.slot) ?? null} lane={laneSlot !== null && x.slot === laneSlot} rank={rankOf(x)} queueId={queueId} checking={checking} met={meetHref ? (met?.get(x.slot) ?? null) : null} meetHref={meetHref ?? null} selection={selection} />
+        ))}
       </ul>
     </section>
   );
@@ -324,13 +287,19 @@ const ROW = cn(
   "@min-[30rem]/sb:min-h-9 @min-[30rem]/sb:py-0.5 @min-[30rem]/sb:grid-cols-[2rem_minmax(0,1fr)_3.5rem_auto_3.5rem_2.75rem] @min-[30rem]/sb:gap-x-3 @min-[30rem]/sb:px-2.5",
   "@min-[17.5rem]/sb:@max-[21rem]/sb:grid-cols-[1.5rem_minmax(0,1fr)_auto_auto] @min-[17.5rem]/sb:@max-[21rem]/sb:px-0.5",
   "@max-[17.5rem]/sb:flex @max-[17.5rem]/sb:flex-wrap @max-[17.5rem]/sb:gap-y-0.5 @max-[17.5rem]/sb:py-1",
+  // A phone window's pages (post-game.tsx, data-pg-room; globals.css: the tiers and pgw bands, later variants win): the rows
+  // 34px from sm (a board with groups fits at sm's floor on a touch phone; 36 did not), 40px from md and 44px from lg. From
+  // 390px phones (pgw-md, pgw-lg) the portrait is 28px in its own column, 32px at lg on 428px phones; a 375px phone keeps
+  // the baseline's 24px, which leaves the rank its width. Inside a pgw band the board is always the 4-column one (it is
+  // narrower than 30rem), so these classes need no board bounds.
+  "pages-sm:pgw:min-h-8.5 pages-md:pgw:min-h-10 pages-lg:pgw:min-h-11 pgw-md:grid-cols-[1.75rem_minmax(0,1fr)_auto_2.25rem] pgw-lg:grid-cols-[1.75rem_minmax(0,1fr)_auto_2.25rem] pages-lg:pgw-lg:grid-cols-[2rem_minmax(0,1fr)_auto_2.25rem] pages-lg:pgw-lg:px-2.5",
 );
 
 /** A player whose personal data was erased: their place in the game, and nothing about them. */
 function RemovedRow() {
   return (
     <li className={ROW} data-testid="participant" data-removed>
-      <span className="col-start-1 row-span-2 row-start-1 grid h-6 w-6 place-items-center rounded bg-surface-3 text-fg-subtle @min-[30rem]/sb:h-8 @min-[30rem]/sb:w-8" aria-hidden>
+      <span className="col-start-1 row-span-2 row-start-1 grid h-6 w-6 place-items-center rounded bg-surface-3 text-fg-subtle @min-[30rem]/sb:h-8 @min-[30rem]/sb:w-8 pgw-md:size-7 pgw-lg:size-7 pages-lg:pgw-lg:size-8" aria-hidden>
         <UserX className="h-3.5 w-3.5" />
       </span>
       <span className="col-span-3 col-start-2 row-span-2 row-start-1 min-w-0 truncate text-xs text-fg-muted @min-[30rem]/sb:col-span-5" data-testid="participant-name">
@@ -367,17 +336,17 @@ function MetChip({ met, href }: { met: MatchMeeting; href: string }) {
  * "3rd"); a quiet stand-in while the timeline answers, exactly as tall (32px from a 30rem board: the
  * 14px score, 2px, the 16px badge), so no row grows as the scores arrive.
  */
-function RowScore({ score, scoring, scored, column = false }: { score: PlayerScore | null; scoring: boolean; scored: number; /** The phone's rows: the score over its place at every width. */ column?: boolean }) {
+function RowScore({ score, scoring, scored }: { score: PlayerScore | null; scoring: boolean; scored: number }) {
   if (scoring)
     return (
-      <span className={cn("block h-8 w-9 animate-pulse rounded bg-surface-3/60 motion-reduce:animate-none", !column && "@max-[21rem]/sb:h-4")} data-testid="participant-score" data-state="loading">
+      <span className="block h-8 w-9 animate-pulse rounded bg-surface-3/60 motion-reduce:animate-none @max-[21rem]/sb:h-4" data-testid="participant-score" data-state="loading">
         <span className="sr-only">Scoring</span>
       </span>
     );
   if (!score) return <span className="block w-9" data-testid="participant-score" data-state="none" aria-hidden />;
   const placement = { rank: score.rank, of: scored, mvp: score.mvp, ace: score.ace };
   return (
-    <span className={cn("flex flex-col items-end gap-0.5 leading-none", column ? "gap-1" : "@max-[21rem]/sb:flex-row @max-[21rem]/sb:items-center @max-[21rem]/sb:gap-1")} data-testid="participant-score" data-score={score.score} data-rank={score.rank} data-mvp={score.mvp || undefined} data-ace={score.ace || undefined}>
+    <span className="flex flex-col items-end gap-0.5 leading-none @max-[21rem]/sb:flex-row @max-[21rem]/sb:items-center @max-[21rem]/sb:gap-1 pages-lg:pgw-lg:gap-1" data-testid="participant-score" data-score={score.score} data-rank={score.rank} data-mvp={score.mvp || undefined} data-ace={score.ace || undefined}>
       <span className="text-sm font-bold leading-none tabular-nums text-fg">{formatNumber(score.score, 1)}</span>
       {/* The page's MVP and ACE are counted by these test ids (the Production check). */}
       <PlacementBadge placement={placement} size="row" spoken={false} testId={score.mvp ? "participant-mvp" : score.ace ? "participant-ace" : "rank-chip"} />
@@ -438,11 +407,11 @@ function Row({ x, champ, group, lane, rank, queueId, checking, met, meetHref, se
       />
       {group ? <span className={cn("absolute inset-y-1 left-0 w-[3px] rounded-r-full", GROUP_MARK[group.index] ?? GROUP_MARK[0])} aria-hidden /> : null}
       <span className="relative col-start-1 row-span-2 row-start-1 shrink-0 self-center">
-        <ChampionPortrait champion={c} size="xs" className={cn("h-6 w-6 @min-[30rem]/sb:h-8 @min-[30rem]/sb:w-8", member && "ring-2 ring-fg-muted/70")} />
+        <ChampionPortrait champion={c} size="xs" className={cn("h-6 w-6 @min-[30rem]/sb:h-8 @min-[30rem]/sb:w-8 pgw-md:size-7 pgw-lg:size-7 pages-lg:pgw-lg:size-8", member && "ring-2 ring-fg-muted/70")} />
         {x.champLevel !== null ? <span className="absolute -bottom-1 -right-1 rounded bg-bg px-0.5 text-4xs font-semibold tabular-nums leading-3 text-fg-muted">{x.champLevel}</span> : null}
       </span>
       <span className="col-start-2 row-start-1 flex min-w-0 items-center gap-1.5 self-end leading-4 @max-[17.5rem]/sb:basis-[calc(100%-2rem)]">
-        <span className={cn("min-w-0 truncate text-xs leading-4 @min-[30rem]/sb:text-sm @min-[30rem]/sb:leading-4", x.isPlayer || member ? "font-semibold text-fg" : "text-fg")} title={who} data-testid="participant-name">
+        <span className={cn("min-w-0 truncate text-xs leading-4 @min-[30rem]/sb:text-sm @min-[30rem]/sb:leading-4 pages-md:pgw:text-sm pages-md:pgw:leading-5", x.isPlayer || member ? "font-semibold text-fg" : "text-fg")} title={who} data-testid="participant-name">
           <PlayerLink memberId={x.memberId} opgg={x.opgg} label={who}>
             {who}
           </PlayerLink>
@@ -453,7 +422,7 @@ function Row({ x, champ, group, lane, rank, queueId, checking, met, meetHref, se
       </span>
       {/* Under the name: on a phone the build and the rank; from 30rem the champion, the lane mark and the rank. */}
       <span className="col-start-2 row-start-2 flex min-w-0 items-center gap-1 self-start text-2xs @min-[17.5rem]/sb:@max-[21rem]/sb:col-end-5 @min-[30rem]/sb:gap-1.5 leading-4 text-fg-muted @max-[17.5rem]/sb:basis-full @max-[17.5rem]/sb:flex-wrap">
-        <span className="shrink-0 [--icon-size:1rem] @min-[30rem]/sb:hidden" data-testid="participant-items-phone">
+        <span className="shrink-0 [--icon-size:1rem] @min-[30rem]/sb:hidden pages-lg:pgw-md:[--icon-size:1.0625rem] pages-lg:pgw-lg:[--icon-size:1.25rem]" data-testid="participant-items-phone">
           <ItemRow items={x.items} size={16} />
         </span>
         <span className="hidden shrink-0 whitespace-nowrap @min-[30rem]/sb:inline" data-testid="participant-champion">
@@ -462,13 +431,13 @@ function Row({ x, champ, group, lane, rank, queueId, checking, met, meetHref, se
         {laneMark}
         {rank ? <RankBadge rank={rank} queueId={queueId} checking={checking && rank.stale} /> : null}
       </span>
-      <span className="col-start-3 row-start-1 self-end text-right text-sm font-semibold leading-4 tabular-nums text-fg @min-[30rem]/sb:row-span-2 @min-[30rem]/sb:self-center" data-testid="participant-kda">
+      <span className="col-start-3 row-start-1 self-end text-right text-sm font-semibold leading-4 tabular-nums text-fg @min-[30rem]/sb:row-span-2 @min-[30rem]/sb:self-center pages-md:pgw:leading-5" data-testid="participant-kda">
         {x.kills}/{x.deaths}/{x.assists}
       </span>
       <span className="col-start-4 row-span-2 row-start-1 hidden @min-[30rem]/sb:block @min-[30rem]/sb:[--icon-size:1.125rem] @min-[36rem]/sb:[--icon-size:1.375rem]" data-testid="participant-items">
         <ItemRow items={x.items} size={20} />
       </span>
-      <span className="col-start-3 row-start-2 self-start whitespace-nowrap text-right text-2xs leading-4 tabular-nums text-fg-muted @min-[17.5rem]/sb:@max-[21rem]/sb:col-end-5 @min-[17.5rem]/sb:@max-[21rem]/sb:justify-self-end @min-[30rem]/sb:col-start-5 @min-[30rem]/sb:row-span-2 @min-[30rem]/sb:row-start-1 @min-[30rem]/sb:self-center" data-testid="participant-cs">
+      <span className="col-start-3 row-start-2 self-start whitespace-nowrap text-right text-2xs leading-4 tabular-nums text-fg-muted @min-[17.5rem]/sb:@max-[21rem]/sb:col-end-5 @min-[17.5rem]/sb:@max-[21rem]/sb:justify-self-end @min-[30rem]/sb:col-start-5 @min-[30rem]/sb:row-span-2 @min-[30rem]/sb:row-start-1 @min-[30rem]/sb:self-center pages-lg:pgw-lg:leading-5" data-testid="participant-cs">
         <span className="font-medium text-fg">{x.cs === null ? "—" : formatCount(x.cs)}</span>
         <span className="@min-[17.5rem]/sb:@max-[21rem]/sb:sr-only"> CS</span>
         <span className="hidden @min-[30rem]/sb:inline">
@@ -483,124 +452,6 @@ function Row({ x, champ, group, lane, rank, queueId, checking, met, meetHref, se
       </span>
       <span className="col-start-4 row-span-2 row-start-1 self-center justify-self-end @min-[17.5rem]/sb:@max-[21rem]/sb:row-span-1 @min-[17.5rem]/sb:@max-[21rem]/sb:self-end @min-[17.5rem]/sb:@max-[21rem]/sb:pl-1.5 @min-[30rem]/sb:col-start-6">
         <RowScore score={selection.score(x.slot)} scoring={selection.scoring} scored={selection.scored} />
-      </span>
-    </li>
-  );
-}
-
-
-/*
-  The phone's row (layout "stack"), by the scoreboard's own width:
-  - from 21rem (a 360–430px phone): two lines in four columns. The portrait (36px, its level on it);
-    the name (with the lane mark and "Met") over the build (seven 16px icons) and the rank; the K/D/A
-    over CS and damage, right-aligned; the score over its place, right-aligned. 52px a row.
-  - under 21rem (a 320px phone, or large text): three lines, the build alone on the second and the
-    rank and CS with damage on the third, so nothing is pressed together or cut.
-  The columns are the same on every row of both teams, so the portraits, names, K/D/A and scores
-  line up down the board. The profile's player has the accent tint; the player inspected, when it is
-  someone else, the raised surface: no ring round either.
-*/
-const STACK_ROW = cn(
-  "relative grid items-center gap-x-2 gap-y-1 px-3 py-2",
-  // Three lines beside the portrait, the score at the end: the name (whole, wrapping where it must) and the K/D/A; the marks and rank, then CS and damage at the line's end (one area, so CS never narrows the name's column); the build across.
-  "grid-cols-[2.25rem_minmax(0,1fr)_auto_2.75rem] [grid-template-areas:'pic_name_kda_score'_'pic_meta_meta_score'_'pic_items_items_score']",
-  // Under 17.5rem (a phone at a large text size) the name has the line beside the portrait to itself; the K/D/A goes under them, from the row's start, with the score at its end; the rest each go across the row under them.
-  "@max-[17.5rem]/sb:grid-cols-[2.25rem_minmax(0,1fr)_auto] @max-[17.5rem]/sb:[grid-template-areas:'pic_name_name'_'kda_kda_score'_'meta_meta_meta'_'items_items_items']",
-);
-
-function StackRemovedRow() {
-  return (
-    <li className={STACK_ROW} data-testid="participant" data-removed>
-      <span className="grid h-9 w-9 place-items-center rounded-md bg-surface-3 text-fg-subtle [grid-area:pic]" aria-hidden>
-        <UserX className="h-4 w-4" />
-      </span>
-      <span className="col-start-2 col-end-[-1] row-span-2 row-start-1 min-w-0 self-center text-xs leading-4 text-fg-muted" data-testid="participant-name">
-        Removed player <span className="text-fg-subtle">· personal data erased</span>
-      </span>
-    </li>
-  );
-}
-
-function StackRow({ x, champ, group, lane, rank, queueId, checking, met, meetHref, selection }: { x: DetailParticipant; champ: (id: string | null) => PortraitChampion; group: { index: number; label: string } | null; lane: boolean; rank: ParticipantRank | null; queueId: number | null; checking: boolean; met: MatchMeeting | null; meetHref: ((key: string) => string) | null; selection: RowSelection }) {
-  if (x.removed) return <StackRemovedRow />;
-  const c = champ(x.championId);
-  const member = !!x.teamMember && !x.isPlayer;
-  const selected = selection.selected === x.slot;
-  const who = shownName(x, c.name);
-  return (
-    <li
-      className={cn(
-        STACK_ROW,
-        "transition-colors [&_[data-testid=participant-met]]:z-20 [&_a]:relative [&_a]:z-20",
-        x.isPlayer ? "bg-accent/10" : selected ? "bg-surface-3" : "active:bg-surface-2",
-      )}
-      data-testid="participant"
-      data-player={x.isPlayer || undefined}
-      data-group={group ? group.index : undefined}
-      data-lane={lane || undefined}
-      data-member={member || undefined}
-      data-slot={x.slot}
-      data-selected={selected || undefined}
-    >
-      <button
-        type="button"
-        className="absolute inset-0 z-10 cursor-pointer rounded-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent"
-        aria-current={selected ? "true" : undefined}
-        aria-label={`Inspect ${who}, ${c.name}`}
-        tabIndex={selected ? 0 : -1}
-        onClick={(e) => selection.onSelect(x.slot, e.currentTarget)}
-        data-testid="participant-select"
-        data-slot={x.slot}
-      />
-      {group ? <span className={cn("absolute inset-y-1.5 left-0 w-[3px] rounded-r-full", GROUP_MARK[group.index] ?? GROUP_MARK[0])} aria-hidden /> : null}
-      <span className="relative self-center [grid-area:pic]">
-        <ChampionPortrait champion={c} size="sm" className={cn("h-9 w-9 rounded-md", member && "ring-2 ring-fg-muted/70")} />
-        {x.champLevel !== null ? <span className="absolute -bottom-1 -right-1 rounded bg-bg px-0.5 text-4xs font-semibold tabular-nums leading-3 text-fg-muted">{x.champLevel}</span> : null}
-      </span>
-      {/* The name whole, wrapping where it must (a phone's ten names are told apart by their words: a title does nothing to a finger), the lane opponent's mark after it. */}
-      <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 [grid-area:name]">
-        <span className={cn("min-w-0 text-sm leading-5 [overflow-wrap:anywhere]", x.isPlayer || member || selected ? "font-semibold text-fg" : "font-medium text-fg")} title={who} data-testid="participant-name">
-          <PlayerLink memberId={x.memberId} opgg={x.opgg} label={who}>
-            {who}
-          </PlayerLink>
-          {group ? <span className="sr-only"> ({group.label.toLowerCase()})</span> : null}
-        </span>
-        {lane ? (
-          <span className="inline-flex shrink-0 items-center text-fg-muted" data-testid="lane-opponent-mark">
-            <Swords className="h-3.5 w-3.5" aria-hidden />
-            <span className="sr-only">Lane opponent</span>
-          </span>
-        ) : null}
-      </span>
-      {/* The second line: the meetings and the rank under the name (the player's, kept apart from the figures, where the rank's timing mark read as part of the CS), then CS and damage at its end; they wrap onto lines of their own when the row is narrow. */}
-      <span className="flex min-h-4 min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 [grid-area:meta]">
-        {met && meetHref ? <MetChip met={met} href={meetHref(met.key)} /> : null}
-        {rank ? (
-          <span className="flex min-w-0">
-            <RankBadge rank={rank} queueId={queueId} checking={checking && rank.stale} />
-          </span>
-        ) : null}
-        <span className="ml-auto whitespace-nowrap text-right text-2xs leading-4 tabular-nums text-fg-muted @max-[17.5rem]/sb:ml-0 @max-[17.5rem]/sb:basis-full @max-[17.5rem]/sb:text-left" data-testid="participant-cs">
-          <span className="font-medium text-fg">{x.cs === null ? "—" : formatCount(x.cs)}</span>
-          <span> CS</span>
-          <span className="px-0.5" aria-hidden>
-            ·
-          </span>
-          <span className="font-medium text-fg">{x.damage === null ? "—" : formatKilo(x.damage)}</span>
-          {/* Named on the line, so the damage is not taken for gold; read out whole. */}
-          <span aria-hidden> dmg</span>
-          <span className="sr-only"> damage</span>
-        </span>
-      </span>
-      <span className="text-right text-sm font-semibold leading-5 tabular-nums text-fg [grid-area:kda] @max-[17.5rem]/sb:text-left" data-testid="participant-kda">
-        {x.kills}/{x.deaths}/{x.assists}
-      </span>
-      {/* The build, placed by STACK_ROW's areas. */}
-      <span className="min-w-0 [--icon-size:1rem] [grid-area:items] [&>span]:flex-wrap" data-testid="participant-items">
-        <ItemRow items={x.items} size={16} />
-      </span>
-      <span className="self-center justify-self-end [grid-area:score]">
-        <RowScore score={selection.score(x.slot)} scoring={selection.scoring} scored={selection.scored} column />
       </span>
     </li>
   );

@@ -142,7 +142,7 @@ test("phone 320 × 568: after stepping through games in the window, closing it (
   }
 });
 
-test("phone 390 × 844 (i12): a game's window, header, body and the Previous/Next bar with its folds closed, is at most 2.62 screens (PLAN S6's 2.0, raised for Release 16's inspection and score, then for the one scrolling view of 7 Dec 2026)", async ({ page }) => {
+test("phone 390 × 844 (i12): a game's window, header, body and the Previous/Next bar with its folds closed, is at most 2.32 screens (PLAN S6's 2.0, raised for Release 16's inspection and score)", async ({ page }) => {
   test.skip(!isPhone(page), "the phone's window over Match History");
   await page.setViewportSize({ width: 390, height: 844 });
   const profile = await teammate(page);
@@ -155,13 +155,6 @@ test("phone 390 × 844 (i12): a game's window, header, body and the Previous/Nex
   for (let i = 0; i < 3; i++) {
     await expect(win.getByTestId("match-detail-body")).toBeVisible();
     await page.waitForLoadState("networkidle");
-    // Measured once the game is drawn with its timeline's answer (its build path), not its skeleton: read earlier, a fast
-    // machine measured the skeleton or the view without its purchases (1.00 and 2.25 screens locally, 2.50 in CI, 7 Dec 2026).
-    const view = win.locator("[data-testid=match-breakdown][data-layout=stack]");
-    await expect(view).toBeVisible({ timeout: 15_000 });
-    await expect(view).not.toHaveAttribute("data-timeline", "loading", { timeout: 15_000 });
-    await expect(view.locator("[data-testid=build-path-box]")).not.toHaveAttribute("data-state", "loading");
-    await page.waitForTimeout(300);
     const m = await win.evaluate((w) => {
       const panel = (w.closest("dialog") ?? w) as HTMLElement;
       // The whole game: the window as drawn plus what its scrolling part holds below the fold.
@@ -177,10 +170,7 @@ test("phone 390 × 844 (i12): a game's window, header, body and the Previous/Nex
     // whole). With the support figures and the score's why, tiles and chart folded on phones, the
     // demo's three games measured 2.15, 2.20 and 2.27 screens (the first 2.42 unfolded): the ceiling
     // is the largest plus 2% (the page budgets' exception rule, e2e/page-budgets.json).
-    // 7 Dec 2026 (the owner's mobile redesign): one scrolling view with the build path in it (the purchases by visit, six shown)
-    // and every scoreboard name whole (three-line rows of about 76px): the three games measured 2.11, 2.50 and 2.57 screens
-    // with the timeline drawn, so the ceiling is 2.62.
-    expect(Math.round(m.screens * 100) / 100, `game ${i + 1}: ${m.screens.toFixed(2)} screens`).toBeLessThanOrEqual(2.62);
+    expect(Math.round(m.screens * 100) / 100, `game ${i + 1}: ${m.screens.toFixed(2)} screens`).toBeLessThanOrEqual(2.32);
     if (i < 2) {
       const at = page.url();
       await win.getByTestId("match-detail-next").tap();

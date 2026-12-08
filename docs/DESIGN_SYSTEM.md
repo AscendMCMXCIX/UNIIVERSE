@@ -119,30 +119,64 @@ decorative chrome.
       (below) MID's third game is 648px at 1280–1440, 716px at 1920, 830px at 2560, 886px at 3440 and
       867px on the tablet (3–8px less). The sticky footer of Previous, Next and Close is
       drawn only where the game is taller than the room (large text, a short window): a game that
-      fits has its card's steps in view with all of it. A phone's window (and a window under 481px tall) is **one scrolling view** since 7 Dec 2026 (the
-      owner's mobile redesign, `post-game-mobile.tsx`; it replaces the Player | Build | Scoreboard pages
-      of 24 Nov and returns to OD20's no-tabs view): in the reader's order, the player inspected (the
-      result line, the portrait, K/D/A, the score and place, six figures in 3×2), the lane (you minus
-      them at 10:00, 15:00 and the end, in aligned columns, green ahead and red behind; the end alone
-      without a timeline), the build (the loadout, then the purchases grouped by visit to the shop,
-      each with its time, completed items ringed, components smaller, sales greyed; six visits shown,
-      the later ones in a fold; the skill order and the runes in folds whose summaries say "Q › E › W"
-      and the keystone), both teams, the other figures in a fold, then the notes. From a 40rem view (a
-      phone held sideways from about 680px wide, such as 844 × 390; a 667 × 375 phone keeps one column) two columns: the player, lane and build on the left, the teams, figures and
-      notes on the right. Only the window's body scrolls; nothing inside it scrolls or goes sideways.
-      Each section's name is an h3 under the window's h2. A tap (or Enter) on a scoreboard row
-      inspects that player and brings the view back up to them, clear of the window's 56px bar, the
-      focus on them. The scoreboard's phone row (`scoreboard.tsx` `StackRow`) is three lines beside
-      the portrait, the score and place at its end: the name, whole (it wraps; a title does nothing
-      to a finger), and the K/D/A; the meetings and rank, then CS and damage ("dmg"); the build
-      across, 16px icons. About 76px a row at 100% text; under 17.5rem (large text) the K/D/A goes
-      under the portrait. The view measures 2,002px for MID's third game at 375–430px wide (2.37
-      screens at 390 × 844): the lane starts at 304px, the build at 481px, the teams at 999px. The
-      footer is tight to the screen's foot on a phone (`DetailModal` `footerTight`: 4px over the 44px
-      steps, the home indicator's inset under them). At 150% and 200% text the view reflows (the figures two
-      across, the loadout's items and score on lines of their own, labels and names wrapping rather
-      than ending in an ellipsis, the title wrapping rather than losing the champion) and the footer
-      stays one row, Previous and Next 44px with "Game n of m" between.
+      fits has its card's steps in view with all of it. A phone's window shows one of three pages
+      at a time, **Player | Build | Scoreboard** (the shared segmented control; a window under 481px
+      tall too), each within the screen at 100% text at 375 × 667, 390 × 844 (with an iPhone's
+      insets) and 430 × 932; a tap on a scoreboard row inspects that player and shows their page.
+      At 150% and 200% text the view reflows and the page (or the window's body) scrolls
+      vertically, never sideways and never inside the view. On a phone at 200% (the review of Release
+      17, finding 1) the loadout wraps (the items, then the score, on lines of their own under 19rem),
+      the six figures go two across and the other figures' groups one under another under 19rem, the
+      runes' two paths one under the other under 17rem, and labels wrap rather than end in an
+      ellipsis (the scoreboard's names keep theirs, with the full name as their title); the title
+      wraps rather than lose the champion; the window's footer is one row, Previous and Next 44px at
+      any text size (their words for screen readers under a 17rem row) with "Game n of m" between.
+      Measured at 390 × 844: the body was 580px wide in 388 and the footer 225–273px with the steps
+      stacked; after, nothing wider than the body and the footer 93px (375 × 667 the same). At 100%
+      text the pages are unchanged: the window's body 543, 720 and 808px at 375 × 667, 390 × 844 and
+      430 × 932 (before the phone's proportions below, 8 Dec 2026).
+    - **A phone's proportions** (8 Dec 2026, a refinement of the pre-redesign pages; the owner rejected
+      the redesign of #380). The pages, their order, the information on each and every interaction stay
+      as they were; only proportions change, and only in the phone game window's pages. PostGame's root
+      carries `data-pg-room` there (never under a card, on a tablet or desktop, or in the workspace's game
+      window): the room the window gives the view (`usePageRoom`: the dialog's box less its padding, its
+      header and footer at full height, the body's padding and what sits above the view; never the
+      viewport) picks a tier, **xs** under 32rem (the baseline: 320 × 568, Safari on a 375 SE, short and
+      flow windows, 200% text), **sm** from 32rem (375 × 667, the WebKit project's 393 × 659), **md** from
+      37rem (390 × 844 and 393 × 852 installed, 375 × 812 installed, 430 × 739 in Safari) and **lg** from
+      43rem (430 × 932, 393 × 852 in Chromium, 414 × 896 installed). The view's width picks a band from sm:
+      `pgw-sm` 375px phones, `pgw-md` 390–414, `pgw-lg` 428–440 (`pgw` their union); 320 and 360px phones
+      get no band. globals.css's variants `pages`, `pages-sm`/`-md`/`-lg` (cumulative) and the bands are
+      registered after `standalone` in that order, which is their precedence: Tailwind writes a class by
+      its latest variant, then the next, so a higher tier beats a lower one, a band beats `pgw`, and any
+      of them beats a base class or a built-in container variant; a class that must not reach a built-in
+      band carries its complement (`pages:@min-[21rem]/sb:@max-[30rem]/sb:…`). What each page gains:
+      - the chrome (every tier, phones and short windows): the footer 59px (85 with a 34px inset; was 69
+        and 91; DetailModal's `footerTight`), the body 12px over the view and 12px under it (was 16 and
+        16; 12px over it is the least that keeps the page tabs 12px from the close button's corner), Previous's chevron on the content's edge, the header's meta line breaking between its parts;
+        the page tabs in the control's `md` size (14px), 8px over the page;
+      - Player: sections 16px apart from sm and 24px from md (were 8), the figures' rows 12/16px apart,
+        the other figures' lines 20/24px; the figures 18px at 375 and 20px from 390 (were 16), the items
+        28px and the spells 26/28px from 390, the score column as tall as the 64px portrait; at 428+ the
+        inspected line 16px and the score `text-figure`. Measured: 360px at 375 × 667 (area 485), 368 at
+        393 × 659, 416 from md;
+      - Build: the first sub-tab's words on the content's edge (every tier); from 375 the build's items
+        26/28px with 12px times, the skill grid's cells 24px 6px apart, the runes 28/24px on one 30px pitch
+        across both paths with the shards on it; the lane's rows 28px from sm and 32px from md (its loading
+        reserve with them). Measured with a timeline: 351px at sm, 371 from md; at 320 a long rune name
+        wraps whole instead of ending in an ellipsis;
+      - Scoreboard: rows 32px at xs, 34px at sm, 40px with a 14px name at md and 44px at lg (the visual
+        review of 8 Dec 2026: the board left about 100px of the page unused at sm and 150px at md; at
+        sm's floor on a touch phone a board with groups has room for 34px, not 36). From
+        390px phones the portrait is 28px in a column of its own (32px at lg on a 428+ phone, with 20px
+        items); a 375px phone and a 320px one keep the baseline's 24px portrait, which leaves the rank its
+        width there. Outside the phone pages the board is the baseline's.
+
+      Every page fits without scrolling at sm, md and lg (a board with possible groups on both teams may
+      overrun 393 × 659 by about 4px, against 32px before); at 320 × 568 the Player page scrolls about
+      174px (was about 200) and a solo board about 25px (was 51). Tablets, desktops and the workspace
+      window are unchanged (e2e/match-breakdown.spec.ts and match-history-layout.spec.ts hold the tiers,
+      the sizes per page and the chrome).
     - **The player inspected**: one line, their name (the collapsed card's name: a team member's
       profile name, else the Riot name), champion and role, with "Back to …" while another player is
       inspected; the loadout as the client draws it (a 56px portrait with its level, spells and runes

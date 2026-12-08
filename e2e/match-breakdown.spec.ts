@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page } from "./test";
 import { widenText } from "./wide-text";
-import { closeGame, opensFullScreen, openGame, pastGameHeader, showGamePage, stackedView, inTheFlow } from "./match-history";
+import { closeGame, opensFullScreen, openGame, openMatchWindow, pastGameHeader, showGamePage, inTheFlow } from "./match-history";
 import { NARROW_MOUSE_WINDOWS, expectInReach } from "./reach";
 import { AxeBuilder } from "@axe-core/playwright";
 
@@ -10,9 +10,8 @@ import { AxeBuilder } from "@axe-core/playwright";
   place, the loadout, six figures, the other figures in three groups, Build Path | Skill Order |
   Runes over one fixed area, the lane) and both teams as one scoreboard with every player's score;
   nothing in it scrolls, and on a desktop the card and its game fit the window at 100% text. A
-  phone's window is one scrolling view in the order a reader wants it (the owner's mobile redesign
-  of 7 Dec 2026, post-game-mobile.tsx): the player, the lane, the build, both teams, the other
-  figures and the notes, the secondary parts in the site's folds, nothing scrolling inside it. The match timeline is asked for once as the game opens: the lane's 10:00 and 15:00, the
+  phone's window shows one of three pages at a time (Player, Build, Scoreboard), each within its
+  screen. The match timeline is asked for once as the game opens: the lane's 10:00 and 15:00, the
   build path, the skill order and the scores read it, for every player. Several demo games have no
   stored timeline (and the demo has no Riot key to fetch it). Removed and asserted gone: the notes
   (23 Nov 2026), the comparison select and table, the written "why", the team averages and the ten
@@ -133,11 +132,8 @@ test("one view: the loadout names itself, each figure once, the other figures in
   const breakdown = await openGame(page.getByTestId("match-card").nth(1));
   await settled(breakdown);
   await expect(breakdown.locator("[role=tab]")).toHaveCount(0);
-  // No folds (a possible group's evidence aside, which opens under its line); a phone's one scrolling
-  // view folds only its secondary parts: the later shop visits, the skill order, the runes, the other figures.
-  const stack = await stackedView(breakdown);
-  const folds = "details:not([data-testid=possible-group])" + (stack ? ":not([data-testid=build-more]):not([data-testid=skill-fold]):not([data-testid=runes-fold]):not([data-testid=post-game-more-fold])" : "");
-  await expect(breakdown.locator(folds)).toHaveCount(0);
+  // No folds (a possible group's evidence aside, which opens under its line).
+  await expect(breakdown.locator("details:not([data-testid=possible-group])")).toHaveCount(0);
   // The inventory: six slots and the trinket; an icon names itself on focus (and on a tap), inside the screen.
   await expect(breakdown.getByTestId("post-game-items").locator(":scope > *")).toHaveCount(7);
   const icon = breakdown.getByTestId("post-game-items").getByTestId("loadout-icon").first();
@@ -151,8 +147,7 @@ test("one view: the loadout names itself, each figure once, the other figures in
   const text = await breakdown.innerText();
   const tiles = breakdown.getByTestId("post-game-figures");
   const cspm = (await tiles.getByTestId("figure-cs").innerText()).match(/(\d+\.\d) \/ min/)![1]!;
-  // (The K/D/A is one of the six on a desktop, the hero's on a phone.)
-  const kda = (await breakdown.getByTestId("figure-kda").innerText()).match(/(\d+\.\d\d) KDA/)?.[1];
+  const kda = (await tiles.getByTestId("figure-kda").innerText()).match(/(\d+\.\d\d) KDA/)?.[1];
   const share = (await tiles.getByTestId("figure-damage").innerText()).match(/(\d+%) of team/)![1]!;
   const count = (needle: string) => text.split(needle).length - 1;
   expect(count(`${cspm} / min`), "CS per minute once").toBe(1);
@@ -161,12 +156,10 @@ test("one view: the loadout names itself, each figure once, the other figures in
   expect(await breakdown.getByTestId("participant-kda").filter({ hasText: /KDA|%/ }).count(), "scoreboard rows carry no ratio or share").toBe(0);
   expect(await tiles.locator(".truncate").evaluateAll((els) => els.filter((e) => e.scrollWidth > e.clientWidth + 0.5).map((e) => e.textContent)), "the figures' captions whole").toEqual([]);
   // The other figures (§7): three groups of aligned rows, every row there, a figure, "0" or "—", never a sentence.
-  // (On a phone the damage taken is one of the six figures, so its groups hold seven rows.)
   const more = breakdown.getByTestId("post-game-more");
   await expect(more.locator("section")).toHaveCount(3);
-  await expect(more.locator("dl > div")).toHaveCount(stack ? 7 : 8);
-  if (stack) await expect(tiles.getByTestId("figure-taken")).toBeVisible();
-  for (const v of await more.locator("dd").allTextContents()) expect(v.trim()).toMatch(/^(—|[\d,.]+k?( s)?)$/);
+  await expect(more.locator("dl > div")).toHaveCount(8);
+  for (const v of await more.locator("dd").allInnerTexts()) expect(v).toMatch(/^(—|[\d,.]+k?( s)?)$/);
   // The removed parts (23 and 24 Nov 2026), by their test ids and their words.
   await expect(breakdown.locator(REMOVED_PARTS)).toHaveCount(0);
   for (const word of REMOVED_WORDS) expect(text, `no "${word}"`).not.toContain(word);
@@ -226,11 +219,11 @@ test("the footer's Previous, Next and Close exist only where the game is taller 
   await expect(footer.getByTestId("game-next")).toBeVisible();
 });
 
-test("phones: the game's window is one scrolling view in the reader's order, nothing scrolling inside it or sideways, at 100% text (320 × 568, 375 × 667, 390 × 844 with its insets, 430 × 932)", async ({ page }, info) => {
+test("phones: the game's window shows Player, Build and Scoreboard one at a time, each page within the screen at 100% text (375 × 667, 390 × 844 with its insets, 430 × 932)", async ({ page }, info) => {
   test.skip(info.project.name !== "phone", "the phone's game window");
   test.setTimeout(240_000);
   const cdp = await page.context().newCDPSession(page);
-  for (const size of [{ width: 320, height: 568 }, { width: 375, height: 667 }, { width: 390, height: 844, insets: true }, { width: 430, height: 932 }]) {
+  for (const size of [{ width: 375, height: 667 }, { width: 390, height: 844, insets: true }, { width: 430, height: 932 }]) {
     await page.setViewportSize({ width: size.width, height: size.height });
     // The status bar and the home indicator of an iPhone 12 in Safari's installed app (CSS px).
     await cdp.send("Emulation.setSafeAreaInsetsOverride", { insets: size.insets ? { top: 47, topMax: 47, bottom: 34, bottomMax: 34, left: 0, leftMax: 0, right: 0, rightMax: 0 } : { top: 0, topMax: 0, bottom: 0, bottomMax: 0, left: 0, leftMax: 0, right: 0, rightMax: 0 } });
@@ -245,55 +238,238 @@ test("phones: the game's window is one scrolling view in the reader's order, not
         await closeGame(card);
         continue;
       }
-      // One view, no pages: the player, the lane, the build, both teams, the other figures and the notes, in that order down the screen.
-      expect(await stackedView(breakdown), label).toBe(true);
-      await expect(breakdown.getByTestId("post-game-pages")).toHaveCount(0);
-      const order = await breakdown.evaluate((bd) => ["post-game-yours", "post-game-lane", "post-game-build", "post-game-scoreboard-section", "post-game-more-fold", "scoreboard-notes"].map((id) => bd.querySelector(`[data-testid=${id}]`)!.getBoundingClientRect().top));
-      expect(order, `${label}: the parts in the reader's order`).toEqual([...order].sort((a, b) => a - b));
+      // The pages, the shared segmented control; the player's page first.
+      await expect(breakdown.getByTestId("post-game-pages").getByRole("radio")).toHaveText(["Player", "Build", "Scoreboard"]);
+      await expect(breakdown).toHaveAttribute("data-page", "player");
       if (size.insets) expect((await page.getByTestId("match-detail-header").boundingBox())!.y + (await page.getByTestId("match-detail-header").boundingBox())!.height, `${label}: the header with the inset`).toBeLessThanOrEqual(112);
-      // The footer: one row of 44px steps with 4px over and under them (and the home indicator's inset where it is larger).
-      const foot = await page.getByTestId("match-detail-nav").evaluate((n) => ({ row: n.getBoundingClientRect().height, bar: n.closest("dialog")!.querySelector("[data-testid=match-detail-nav]")!.parentElement!.parentElement!.getBoundingClientRect().height }));
-      expect(foot.row, `${label}: the steps' row`).toBeLessThanOrEqual(45);
-      expect(foot.bar, `${label}: the footer`).toBeLessThanOrEqual(size.insets ? 44 + 4 + 34 + 2 : 44 + 8 + 2);
-      // Nothing inside scrolls or is cut, nothing scrolls sideways; with every fold open too.
-      expect(await insideFaults(breakdown), `${label}`).toEqual([]);
-      await fitsWidth(page, label);
-      for (const summary of await breakdown.locator("details:not([data-testid=possible-group]) > summary").all()) {
-        expect((await summary.boundingBox())!.height, `${label}: a fold's summary is a finger's target`).toBeGreaterThanOrEqual(43.5);
-        await summary.click();
+      for (const p of ["player", "build", "board"] as const) {
+        await showGamePage(breakdown, p);
+        // Every panel of the build page too (each in the same area). A game without a timeline has
+        // only Runes to show: Build Path and Skill Order are disabled there (the review of Release 17, finding 3).
+        for (const panel of p === "build" ? ["build", "skills", "runes"] : [null]) {
+          if (panel && !(await breakdown.getByTestId(`panel-${panel}`).isEnabled())) continue;
+          if (panel) await breakdown.getByTestId(`panel-${panel}`).click();
+          const f = await page.getByTestId("match-detail-body").evaluate((b) => ({ scroll: b.scrollHeight - b.clientHeight }));
+          expect(f.scroll, `${label}, ${p}${panel ? ` (${panel})` : ""}: the window's body needs no scroll`).toBeLessThanOrEqual(1);
+        }
+        expect(await insideFaults(breakdown), `${label}, ${p}`).toEqual([]);
       }
-      expect(await insideFaults(breakdown), `${label}, every fold open`).toEqual([]);
-      await fitsWidth(page, `${label}, every fold open`);
-      expect(await page.getByTestId("match-detail-body").evaluate((b) => b.scrollWidth - b.clientWidth), `${label}: the body never scrolls sideways`).toBeLessThanOrEqual(1);
-      // A tap on a row inspects that player, and the view goes back up to them (clear of the window's bar).
+      // A tap on a row inspects that player and shows their page.
+      await showGamePage(breakdown, "board");
       const slot = (await breakdown.locator('[data-testid=participant-select]:not([aria-current="true"])').nth(3).getAttribute("data-slot"))!;
       const row = breakdown.locator(`[data-testid=participant-select][data-slot="${slot}"]`);
-      await row.evaluate((r) => r.scrollIntoView({ block: "center" }));
       const b = (await row.boundingBox())!;
       await page.touchscreen.tap(b.x + b.width - 50, b.y + b.height / 2);
       await expect(breakdown).toHaveAttribute("data-selected", slot);
-      await expect(breakdown.getByTestId("inspect-back")).toBeInViewport();
-      await expect.poll(async () => {
-        const top = (await breakdown.getByTestId("inspected").boundingBox())!.y;
-        const bar = await page.getByTestId("modal-compact-bar").evaluate((e) => (getComputedStyle(e).visibility === "visible" ? e.getBoundingClientRect().bottom : 0));
-        return top >= bar - 1 && top < size.height / 2;
-      }, { message: `${label}: the player inspected in view, under the bar` }).toBe(true);
-      // The focus follows the view up (the review of 7 Dec 2026: Enter on a row left it there, off screen): on the player inspected.
-      await expect(breakdown.getByTestId("post-game-yours")).toBeFocused();
-      await breakdown.getByTestId("inspect-back").tap();
-      await expect(breakdown.getByTestId("inspect-back")).toHaveCount(0);
-      if (size.width === 375 && i === 0) {
-        const own = breakdown.locator('[data-testid=participant-select][aria-current="true"]');
-        await own.focus();
-        await page.keyboard.press("ArrowDown");
-        await page.keyboard.press("Enter");
-        await expect(breakdown.getByTestId("inspect-back")).toBeVisible();
-        await expect(breakdown.getByTestId("post-game-yours")).toBeFocused();
-        await expect(breakdown.getByTestId("inspected")).toBeInViewport();
-        await breakdown.getByTestId("inspect-back").click();
-      }
+      await expect(breakdown).toHaveAttribute("data-page", "player");
+      await expect(breakdown.getByTestId("inspect-back")).toBeVisible();
       await closeGame(card);
     }
+  }
+});
+
+/*
+  The phone window's proportions (docs/DESIGN_SYSTEM.md, "The post-game view", the phone's tiers): the room the window gives
+  its pages picks a tier (PostGame's data-pg-room: xs, the baseline, under 32rem; sm, md and lg from 32, 37 and 43rem), the
+  view's width on a phone a band (375px phones; 390–414; 428–440), and the pages open up with them. Tablets, desktops, the
+  workspace's game window and the view under a card never have tiers. The safe areas are an installed iPhone's (CSS px).
+*/
+type PhoneScreen = { width: number; height: number; top?: number; bottom?: number };
+async function phoneScreen(page: Page, s: PhoneScreen) {
+  await page.setViewportSize({ width: s.width, height: s.height });
+  const cdp = await page.context().newCDPSession(page);
+  const top = s.top ?? 0;
+  const bottom = s.bottom ?? 0;
+  await cdp.send("Emulation.setSafeAreaInsetsOverride", { insets: { top, topMax: top, bottom, bottomMax: bottom, left: 0, leftMax: 0, right: 0, rightMax: 0 } });
+  return cdp;
+}
+const screenName = (s: PhoneScreen) => `${s.width}×${s.height}${s.top || s.bottom ? ` with insets ${s.top ?? 0}/${s.bottom ?? 0}` : ""}`;
+
+test("phones: the game window's pages take a tier from the room the window gives them: xs at 320 × 568 and at 200% text, sm at 375 × 667, md at 390 × 844 and 393 × 852 installed, lg at 430 × 932", async ({ page }, info) => {
+  test.skip(info.project.name !== "phone", "the phone's game window");
+  test.setTimeout(240_000);
+  const cases: Array<PhoneScreen & { room: string; text?: number }> = [
+    { width: 320, height: 568, room: "xs" },
+    { width: 375, height: 667, room: "sm" },
+    { width: 390, height: 844, top: 47, bottom: 34, room: "md" },
+    { width: 393, height: 852, top: 59, bottom: 34, room: "md" },
+    { width: 430, height: 932, room: "lg" },
+    { width: 375, height: 667, room: "xs", text: 32 },
+  ];
+  for (const c of cases) {
+    const cdp = await phoneScreen(page, c);
+    if (c.text) await cdp.send("Page.setFontSizes", { fontSizes: { standard: c.text, fixed: 26 } });
+    await openHistory(page, "MID");
+    const card = page.getByTestId("match-card").first();
+    const breakdown = await openGame(card);
+    await settled(breakdown);
+    await expect(breakdown, `${screenName(c)}${c.text ? " at 200% text" : ""}`).toHaveAttribute("data-pg-room", c.room);
+    await closeGame(card);
+  }
+});
+
+test("tablets and desktops: the game's view has no phone tiers, under its card, in the match window or in the workspace's game window", async ({ page }, info) => {
+  test.skip(info.project.name === "phone", "the phone's tiers: the test above");
+  await openHistory(page, "MID");
+  // A tablet opens the game under its card; the desktop project's 1440 × 900 in the workspace's game window.
+  const card = page.getByTestId("match-card").first();
+  const breakdown = await openGame(card);
+  await settled(breakdown);
+  await expect(breakdown).toHaveAttribute("data-variant", /.+/);
+  expect(await breakdown.getAttribute("data-pg-room")).toBeNull();
+  await closeGame(card);
+  // The match window (a link to a game not on the page), on a desktop just under the workspace's gate.
+  await inTheFlow(page);
+  const win = await openMatchWindow(page);
+  const inWindow = win.getByTestId("match-breakdown");
+  await expect(inWindow).toBeVisible({ timeout: 15_000 });
+  await settled(inWindow);
+  expect(await inWindow.getAttribute("data-pg-room")).toBeNull();
+});
+
+test("phones: a game opened by its link (not in the list) has no Previous and Next, and the window's body keeps the home indicator's inset at its foot", async ({ page }, info) => {
+  test.skip(info.project.name !== "phone", "the phone's game window");
+  // The tight body's foot (12px under the view) goes with the compact footer only; with no footer the body's own foot is
+  // the larger of 16px and the inset (the shared-modal review of 8 Dec 2026: it was 12px, under the indicator). Its top is
+  // 12px either way: the least that keeps the page tabs 12px from the close button's corner (e2e/modal-close-area.spec.ts).
+  await phoneScreen(page, { width: 393, height: 852, top: 59, bottom: 34 });
+  const win = await openMatchWindow(page);
+  await expect(win.getByTestId("match-breakdown")).toBeVisible({ timeout: 15_000 });
+  await expect(win.getByTestId("match-detail-nav")).toHaveCount(0);
+  const padding = await page.getByTestId("match-detail-body").evaluate((b) => ({ top: parseFloat(getComputedStyle(b).paddingTop), bottom: parseFloat(getComputedStyle(b).paddingBottom) }));
+  expect(padding.bottom, "the body's foot: the 34px inset").toBeGreaterThanOrEqual(34);
+  expect(padding.top, "the body's top stays tight: 12px, not the window's usual 16px").toBe(12);
+});
+
+test("phones: the Player page grows with the phone: 18px figures at 375 and 20px from 390, the items 26 and 28px, the score column as tall as the 64px portrait; a 320px phone keeps the baseline", async ({ page }, info) => {
+  test.skip(info.project.name !== "phone", "the phone's game window");
+  test.setTimeout(180_000);
+  const cases: Array<PhoneScreen & { figure: number; item: number; level: boolean }> = [
+    { width: 375, height: 667, figure: 18, item: 26, level: true },
+    { width: 390, height: 844, top: 47, bottom: 34, figure: 20, item: 28, level: true },
+    { width: 320, height: 568, figure: 16, item: 26, level: false },
+  ];
+  for (const c of cases) {
+    await phoneScreen(page, c);
+    await openHistory(page, "MID");
+    const card = page.getByTestId("match-card").first();
+    const breakdown = await openGame(card);
+    await settled(breakdown);
+    await expect(breakdown).toHaveAttribute("data-pg-room", c.width === 320 ? "xs" : /^(sm|md|lg)$/);
+    const m = await breakdown.evaluate((bd) => {
+      const value = bd.querySelector("[data-testid=figure-kda] > div:nth-child(2)")!;
+      const item = bd.querySelector<HTMLElement>("[data-testid=post-game-items] [style]")!;
+      const score = bd.querySelector("[data-testid=loadout-name]")!.parentElement!;
+      const portrait = bd.querySelector("[data-testid=post-game-loadout] > span:first-child > :first-child")!;
+      return { figure: parseFloat(getComputedStyle(value).fontSize), item: Math.round(item.getBoundingClientRect().width), score: Math.round(score.getBoundingClientRect().height), portrait: Math.round(portrait.getBoundingClientRect().height) };
+    });
+    const label = screenName(c);
+    expect(m.figure, `${label}: a figure's value`).toBe(c.figure);
+    expect(m.item, `${label}: an item of the loadout`).toBe(c.item);
+    if (c.level) {
+      expect(m.portrait, `${label}: the portrait`).toBe(64);
+      expect(m.score, `${label}: the score column level with the portrait`).toBe(m.portrait);
+    }
+    await closeGame(card);
+  }
+});
+
+test("phones: the Build page grows with the phone: the first sub-tab's words on the content's edge, the build's items 26 and 28px, the skill grid's cells 24px, the runes on a 30px pitch, the lane's rows open; at 320 a long rune name wraps whole", async ({ page }, info) => {
+  test.skip(info.project.name !== "phone", "the phone's game window");
+  test.setTimeout(180_000);
+  for (const c of [{ width: 375, height: 667, item: 26 }, { width: 390, height: 844, top: 47, bottom: 34, item: 28 }] as Array<PhoneScreen & { item: number }>) {
+    await phoneScreen(page, c);
+    await openHistory(page, "MID");
+    const { card, breakdown } = await openGameWithTimeline(page, true);
+    await settled(breakdown);
+    const label = screenName(c);
+    await showGamePage(breakdown, "build");
+    await breakdown.getByTestId("panel-build").click();
+    const edge = await breakdown.evaluate((bd) => {
+      const tab = bd.querySelector<HTMLElement>("[data-testid=panel-build]")!;
+      const words = tab.getBoundingClientRect().left + parseFloat(getComputedStyle(tab).paddingLeft);
+      return { words, lane: bd.querySelector("[data-testid=post-game-lane]")!.getBoundingClientRect().left, laneHeight: bd.querySelector("[data-testid=post-game-lane]")!.getBoundingClientRect().height };
+    });
+    expect(Math.abs(edge.words - edge.lane), `${label}: Build Path's words start on the content's edge`).toBeLessThanOrEqual(1);
+    expect(edge.laneHeight, `${label}: the lane's rows open up`).toBeGreaterThanOrEqual(140);
+    const items = await breakdown.getByTestId("build-item").evaluateAll((els) => els.filter((e) => e.getClientRects().length).map((e) => Math.round(e.querySelector<HTMLElement>("[style]")!.getBoundingClientRect().width)));
+    expect(items.length, `${label}: the build path shows items`).toBeGreaterThan(0);
+    expect(Math.max(...items), `${label}: a build item`).toBe(c.item);
+    if (c.width === 390) {
+      await breakdown.getByTestId("panel-skills").click();
+      const cells = await breakdown.locator("[data-testid=skill-grid] td").evaluateAll((els) => [...new Set(els.filter((e) => e.getClientRects().length).map((e) => Math.round(e.getBoundingClientRect().height)))]);
+      expect(cells, `${label}: the skill grid's cells`).toEqual([24]);
+      await breakdown.getByTestId("panel-runes").click();
+      const pitch = await breakdown.getByTestId("rune-page").evaluate((rp) => {
+        const tops = (sel: string) => [...rp.querySelectorAll(sel)].map((e) => Math.round(e.getBoundingClientRect().top));
+        const primary = tops(":scope > section:first-child li");
+        const secondary = [...tops(":scope > section:last-child li"), ...tops("[data-testid=rune-shards]")];
+        return { primary: primary.slice(1).map((t, i) => t - primary[i]!), across: secondary.map((t, i) => t - primary[i]!) };
+      });
+      expect(new Set(pitch.primary), `${label}: the primary runes' pitch`).toEqual(new Set([30]));
+      expect(new Set(pitch.across), `${label}: the secondary runes and the shards on the primary's lines`).toEqual(new Set([0]));
+    }
+    await closeGame(card);
+  }
+  // At 320 (the panel 17.9rem wide) a long rune name wraps whole, never cut by an ellipsis (the spec's rune-name fix): the
+  // demo's names fit, so the two longest Riot ships are written into the page's first runes.
+  await phoneScreen(page, { width: 320, height: 568 });
+  await openHistory(page, "MID");
+  const card = page.getByTestId("match-card").first();
+  const breakdown = await openGame(card);
+  await settled(breakdown);
+  await showGamePage(breakdown, "build");
+  await breakdown.getByTestId("panel-runes").click();
+  await expect(breakdown.getByTestId("rune-page")).toBeVisible();
+  const cut = await breakdown.getByTestId("rune-page").evaluate((rp) => {
+    const names = [...rp.querySelectorAll<HTMLElement>("li > span:last-child")];
+    names[0]!.textContent = "Grasp of the Undying";
+    names.at(-1)!.textContent = "Minion Dematerializer";
+    return names.filter((n) => n.scrollWidth > n.clientWidth + 1).map((n) => n.textContent);
+  });
+  expect(cut, "320px: no rune name cut short").toEqual([]);
+  await closeGame(card);
+});
+
+test("phones: the window's chrome is tight round the pages: a footer of 60px or less with 44px steps, the home indicator's inset under them, the chevrons on the content's edge, the meta line whole", async ({ page }, info) => {
+  test.skip(info.project.name !== "phone", "the phone's game window");
+  test.setTimeout(180_000);
+  for (const c of [{ width: 375, height: 667 }, { width: 390, height: 844, top: 47, bottom: 34 }, { width: 320, height: 568 }] as PhoneScreen[]) {
+    await phoneScreen(page, c);
+    await openHistory(page, "MID");
+    const card = page.getByTestId("match-card").first();
+    const breakdown = await openGame(card);
+    await settled(breakdown);
+    const label = screenName(c);
+    const win = page.getByTestId("match-detail");
+    const m = await win.evaluate((w) => {
+      const nav = w.querySelector("[data-testid=match-detail-nav]")!;
+      const footer = nav.parentElement!.parentElement!;
+      const box = (id: string) => w.querySelector(`[data-testid=${id}]`)!.getBoundingClientRect();
+      const meta = w.querySelector("[data-testid=match-detail-meta]")!;
+      const parts = [...meta.querySelectorAll("span")];
+      return {
+        footer: footer.getBoundingClientRect().height,
+        footerBottom: parseFloat(getComputedStyle(footer).paddingBottom),
+        prev: box("match-detail-prev").height,
+        next: box("match-detail-next").height,
+        chevron: w.querySelector("[data-testid=match-detail-prev] svg")!.getBoundingClientRect().left,
+        content: box("match-breakdown").left,
+        meta: meta.textContent ?? "",
+        parts: parts.map((p) => p.textContent ?? ""),
+        split: parts.filter((p) => p.getClientRects().length > 1).map((p) => p.textContent),
+      };
+    });
+    expect(m.prev, `${label}: Previous`).toBeGreaterThanOrEqual(44);
+    expect(m.next, `${label}: Next`).toBeGreaterThanOrEqual(44);
+    if (c.bottom) expect(m.footerBottom, `${label}: the footer clears the home indicator`).toBe(c.bottom);
+    else expect(m.footer, `${label}: the footer`).toBeLessThanOrEqual(60);
+    expect(Math.abs(m.chevron - m.content), `${label}: Previous's chevron on the content's edge`).toBeLessThanOrEqual(1);
+    // The same words as before (the queue, the date and the patch, " · " between them), each part kept whole on its line.
+    expect(m.meta, `${label}: the meta line`).toBe(m.parts.join(" · "));
+    expect(m.parts.length, `${label}: the meta line's parts`).toBeGreaterThanOrEqual(2);
+    expect(m.split, `${label}: no meta part split across lines`).toEqual([]);
+    await closeGame(card);
   }
 });
 
@@ -487,8 +663,7 @@ test("every player has a performance score 0–10 beside their row with one plac
   expect(await breakdown.innerText()).not.toMatch(/OP Score/i);
 });
 
-test("Build Path, Skill Order and Runes: one segmented control over one fixed area; the build path wraps in game order with every purchase reachable, nothing scrolling; a game without a timeline says so plainly", async ({ page }, info) => {
-  test.skip(info.project.name === "phone", "a phone's build is part of its one scrolling view: the next test");
+test("Build Path, Skill Order and Runes: one segmented control over one fixed area; the build path wraps in game order with every purchase reachable, nothing scrolling; a game without a timeline says so plainly", async ({ page }) => {
   await openHistory(page, "MID");
   const { card, breakdown } = await openGameWithTimeline(page, true);
   await showGamePage(breakdown, "build");
@@ -612,56 +787,6 @@ test("Build Path, Skill Order and Runes: one segmented control over one fixed ar
   // Its final scores still stand, from the record (and no chart says the timeline is missing: it is gone).
   await expect(none.breakdown.getByTestId("performance-timeline-missing")).toHaveCount(0);
   await expect(none.breakdown.locator("[data-testid=participant-score][data-score]")).toHaveCount(10);
-});
-
-test("phones: the build in the one scrolling view: the loadout, the purchases in game order with their times (the later visits in a fold, every purchase in the page), the skill order and the runes in folds; a game without a timeline says so once", async ({ page }, info) => {
-  test.skip(info.project.name !== "phone", "the phone's one scrolling view");
-  await openHistory(page, "MID");
-  const { card, breakdown } = await openGameWithTimeline(page, true);
-  expect(await stackedView(breakdown)).toBe(true);
-  const build = breakdown.getByTestId("post-game-build");
-  await expect(build.getByTestId("post-game-items").locator(":scope > *")).toHaveCount(7);
-  // One shop visit a row, its game time first, in game order from the start of the game.
-  const box = build.getByTestId("build-path-box");
-  await expect(box).toHaveAttribute("data-state", "ok");
-  const visits = build.getByTestId("build-visit");
-  const n = Number(await box.getAttribute("data-visits"));
-  expect(n).toBeGreaterThan(2);
-  await expect(visits).toHaveCount(n);
-  const times = await visits.evaluateAll((els) => els.map((e) => e.querySelector("span")!.textContent!.match(/^(\d+):(\d\d)$/)!).map((m) => Number(m[1]) * 60 + Number(m[2])));
-  expect(times).toEqual([...times].sort((a, b) => a - b));
-  expect(times[0]).toBeLessThan(60);
-  // Every purchase in the page; the visits after the sixth wait in a fold that says how many.
-  expect(await build.getByTestId("build-item").count()).toBe(Number(await build.getByTestId("build-path").getAttribute("data-path")));
-  const shown = await visits.evaluateAll((els) => els.filter((e) => e.checkVisibility()).length);
-  expect(shown).toBe(Math.min(6, n));
-  if (n > 6) {
-    const more = build.getByTestId("build-more");
-    await expect(more.locator("summary")).toHaveText(new RegExp(`^Show ${n - 6} later visits? to the shop$`));
-    await more.locator("summary").click();
-    expect(await visits.evaluateAll((els) => els.filter((e) => e.checkVisibility()).length)).toBe(n);
-  }
-  await expect(build.getByTestId("build-info")).toHaveCount(1);
-  // The skill order: its summary the order the abilities were maxed; the grid inside.
-  const skills = build.getByTestId("skill-fold");
-  await expect(skills.getByTestId("skill-max-order")).toHaveText(/^(maxed )?[QWE]( › [QWE]){0,2}$/);
-  await skills.locator("summary").click();
-  await expect(skills.getByTestId("skill-grid")).toBeVisible();
-  // The runes: the keystone in the summary; both paths and the shards inside.
-  const runes = build.getByTestId("runes-fold");
-  await runes.locator("summary").click();
-  await expect(runes.getByTestId("rune-page").locator("section")).toHaveCount(2);
-  await expect(runes.getByTestId("rune-shards").getByRole("img")).toHaveCount(3);
-  expect(await insideFaults(breakdown)).toEqual([]);
-  await fitsWidth(page, "the build, every fold open");
-  await closeGame(card);
-  // A game without a timeline: one quiet line where the purchases would be, no skill order, the runes still there.
-  const none = await openGameWithTimeline(page, false);
-  const b2 = none.breakdown.getByTestId("post-game-build");
-  await expect(b2.getByTestId("panel-timeline-missing")).toHaveText("Timeline not available for this game");
-  await expect(b2.getByTestId("build-visit")).toHaveCount(0);
-  await expect(b2.getByTestId("skill-fold")).toHaveCount(0);
-  await expect(b2.getByTestId("runes-fold")).toHaveCount(1);
 });
 
 test("the longest demo build path is whole: every purchase in the page and shown, nothing scrolling", async ({ page }, info) => {
@@ -788,25 +913,6 @@ test("the names in the open game are the ones its card shows: a team member's pr
   expect(rows).toEqual(shown);
 });
 
-/** A phone's stacked scoreboard rows (scoreboard.tsx `StackRow`): a name cut short, or one of a row's parts over another. Empty where the rows are whole. */
-async function stackRowFaults(breakdown: Locator) {
-  return breakdown.locator('[data-testid=participant]:not([data-removed])').evaluateAll((rows) => {
-    const out: string[] = [];
-    rows.forEach((row, i) => {
-      const name = row.querySelector("[data-testid=participant-name]");
-      if (name && name.scrollWidth > name.clientWidth + 1) out.push(`row ${i}: the name cut short`);
-      const ids = ["participant-name", "participant-rank", "participant-kda", "participant-items", "participant-cs", "participant-score"];
-      const boxes = ids.map((id) => row.querySelector(`[data-testid=${id}]`)?.getBoundingClientRect()).map((r) => (r && r.width ? r : null));
-      for (let a = 0; a < ids.length; a++)
-        for (let b = a + 1; b < ids.length; b++) {
-          const [p, q] = [boxes[a], boxes[b]];
-          if (p && q && p.left < q.right - 0.5 && q.left < p.right - 0.5 && p.top < q.bottom - 0.5 && q.top < p.bottom - 0.5) out.push(`row ${i}: ${ids[a]} over ${ids[b]}`);
-        }
-    });
-    return out;
-  });
-}
-
 test("long names (a Riot name at its 16 characters with a long tag's worth of width, a long profile name) keep every row on its height, nothing cut off but by its own ellipsis", async ({ page }) => {
   await openHistory(page, "MID");
   const breakdown = await openGame(page.getByTestId("match-card").nth(1));
@@ -820,15 +926,12 @@ test("long names (a Riot name at its 16 characters with a long tag's worth of wi
     const name = bd.querySelector("[data-testid=inspected-name]");
     if (name) name.textContent = "Wwwwwwwwwwwwwwww Mmmmmmmmmmmmmmmmmmmm";
   });
-  // A phone's stacked rows (since 7 Dec 2026) keep the names whole instead, wrapping them (a title does nothing to a finger): a
-  // row grows by a line, and nothing in it is over anything else.
-  if (await stackedView(breakdown)) expect(await stackRowFaults(breakdown), "long names, whole").toEqual([]);
-  else expect(await rows.evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().height)))).toEqual(before);
+  expect(await rows.evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().height)))).toEqual(before);
   expect(await insideFaults(breakdown)).toEqual([]);
   await fitsWidth(page, "long names");
 });
 
-test("a 320px phone at 200% text: the open game, its folds and the scoreboard never scroll sideways or cut anything off, and every rank stays whole", async ({ page }, info) => {
+test("a 320px phone at 200% text: the open game's pages, its three panels and the scoreboard never scroll sideways or cut anything off, and every rank stays whole", async ({ page }, info) => {
   test.skip(info.project.name !== "phone", "a phone's large text (CDP's font sizes)");
   await page.setViewportSize({ width: 320, height: 568 });
   const cdp = await page.context().newCDPSession(page);
@@ -841,17 +944,17 @@ test("a 320px phone at 200% text: the open game, its folds and the scoreboard ne
     if (wide > 1) out.push(`page ${wide}px wider`);
     const ranks = await breakdown.locator("[data-testid=participant-rank-text]").evaluateAll((els) => els.filter((e) => e.getClientRects().length && e.scrollWidth > e.clientWidth + 1).length);
     if (ranks) out.push(`${ranks} ranks shortened`);
-    // The names whole and the rank clear of the score (the review of 7 Dec 2026: at 200% the names were cut to a letter, the rank over the score).
-    out.push(...(await stackRowFaults(breakdown)));
     return out;
   };
-  expect(await faults(), "the view").toEqual([]);
-  // Every fold open (the later shop visits, the skill order, the runes, the other figures).
-  for (const summary of await breakdown.locator("details:not([data-testid=possible-group]) > summary").all()) await summary.click();
-  expect(await faults(), "every fold open").toEqual([]);
+  expect(await faults(), "the player").toEqual([]);
+  await showGamePage(breakdown, "build");
+  for (const k of ["build", "skills", "runes"]) {
+    await breakdown.getByTestId(`panel-${k}`).click();
+    expect(await faults(), k).toEqual([]);
+  }
   await showGamePage(breakdown, "board");
   expect(await faults(), "the scoreboard").toEqual([]);
-  // Another player inspected.
+  // Another player inspected (their page shown).
   await breakdown.getByTestId("participant-select").nth(6).click();
   expect(await faults(), "another player inspected").toEqual([]);
 });
@@ -951,9 +1054,15 @@ test("a phone at 200% text (390 × 844, 375 × 667): the game window never scrol
         if (champion.getBoundingClientRect().width < 20 || champion.getBoundingClientRect().right > title.getBoundingClientRect().right + 1) out.push("the champion cut from the title");
         return out;
       });
-    expect(await faults(), label).toEqual([]);
-    for (const summary of await breakdown.locator("details:not([data-testid=possible-group]) > summary").all()) await summary.click();
-    expect(await faults(), `${label}, every fold open`).toEqual([]);
+    for (const p of ["player", "build", "board"] as const) {
+      await showGamePage(breakdown, p);
+      expect(await faults(), `${label}, ${p}`).toEqual([]);
+    }
+    await showGamePage(breakdown, "build");
+    for (const k of ["skills", "runes", "build"]) {
+      await breakdown.getByTestId(`panel-${k}`).click();
+      expect(await faults(), `${label}, ${k}`).toEqual([]);
+    }
     // The footer: one row of 44px buttons and the position between them.
     const nav = await win.getByTestId("match-detail-nav").evaluate((n) => {
       const mid = (id: string) => {

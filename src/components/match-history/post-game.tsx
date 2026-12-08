@@ -22,7 +22,6 @@ import { OpggHistoryLink } from "./opgg-history-link";
 import { Scoreboard, ScoreboardNotes, shownName } from "./scoreboard";
 import { IconImg } from "./icon-img";
 import { publicPatchName } from "@/domain/patch";
-import { MobilePostGame } from "./post-game-mobile";
 
 /*
   One game after it was played, in one view, the same wherever a game opens: under its card in
@@ -48,7 +47,9 @@ import { MobilePostGame } from "./post-game-mobile";
   56rem two columns (the player over the build panels, the scoreboard over the lane); 40–56rem the
   player beside the build panels and the lane, the scoreboard under both; under 40rem one column. A phone's window shows one of three pages at a
   time (Player, Build, Scoreboard: the shared segmented control), each within its screen, instead of
-  one long scrolling column. The timeline is asked for once as the game opens (stored, about 10–20
+  one long scrolling column; their proportions follow the room the window gives them and the phone's
+  width (8 Dec 2026: usePageRoom's tier on the root, data-pg-room; globals.css's pages-* and pgw-*
+  variants), never their structure. The timeline is asked for once as the game opens (stored, about 10–20
   KB, every player's in it; Riot is asked at most once per game, ever). Inspecting another player
   reads nothing more, and is not written to the address (Back still closes the game).
 */
@@ -61,8 +62,8 @@ export interface EncounterLink {
 /** Given by Match History's list; a game opened over it marks the players met in its other games. */
 export const EncounterLinkContext = React.createContext<EncounterLink | null>(null);
 
-export const pct = (v: number | null) => (v === null ? "—" : `${Math.round(v * 100)}%`);
-export const signed = (v: number) => `${v > 0 ? "+" : v < 0 ? "−" : "±"}${formatCount(Math.abs(Math.round(v)))}`;
+const pct = (v: number | null) => (v === null ? "—" : `${Math.round(v * 100)}%`);
+const signed = (v: number) => `${v > 0 ? "+" : v < 0 ? "−" : "±"}${formatCount(Math.abs(Math.round(v)))}`;
 
 function useResult<T>(run: (() => Promise<T>) | null, fallback: T, deps: React.DependencyList): T | null {
   const [value, setValue] = React.useState<T | null>(null);
@@ -86,7 +87,7 @@ function useResult<T>(run: (() => Promise<T>) | null, fallback: T, deps: React.D
  * An icon of the loadout that names itself: on hover and keyboard focus (desktop) and on a tap
  * (touch), its name shows in the loadout's caption line, which always sits inside the screen.
  */
-export function Named({ icon, size, rounded, onName, className }: { icon: Icon | null; size: number; rounded?: string; onName: (name: string | null) => void; className?: string }) {
+function Named({ icon, size, rounded, onName, className }: { icon: Icon | null; size: number; rounded?: string; onName: (name: string | null) => void; className?: string }) {
   if (!icon) return <IconImg icon={null} size={size} rounded={rounded} className={cn("bg-black/35 ring-1 ring-inset ring-border/70", className)} />;
   return (
     <button
@@ -112,7 +113,7 @@ function Loadout({ p, champ, score }: { p: DetailParticipant; champ: PortraitCha
   return (
     // One row; under 19rem (a phone at large text, where the row ran 145px past the screen) the
     // inventory, then the score, move to the next line whole: nothing runs past the screen.
-    <div className="flex items-center gap-x-2.5 gap-y-2 @max-[19rem]/pg:flex-wrap" data-testid="post-game-loadout">
+    <div className="flex items-center gap-x-2.5 gap-y-2 @max-[19rem]/pg:flex-wrap pgw:gap-x-2" data-testid="post-game-loadout">
       <span className="relative shrink-0">
         <ChampionPortrait champion={champ} size="lg" className="h-14 w-14" />
         {p.champLevel !== null ? (
@@ -122,7 +123,7 @@ function Loadout({ p, champ, score }: { p: DetailParticipant; champ: PortraitCha
           </span>
         ) : null}
       </span>
-      <span className="grid shrink-0 grid-flow-col grid-rows-2 gap-1">
+      <span className="grid shrink-0 grid-flow-col grid-rows-2 gap-1 pgw-md:[--icon-size:1.625rem] pgw-lg:[--icon-size:1.75rem]">
         {two.map((s, i) => (
           <Named key={`s${i}`} icon={s} size={24} onName={setName} />
         ))}
@@ -130,13 +131,13 @@ function Loadout({ p, champ, score }: { p: DetailParticipant; champ: PortraitCha
         <Named icon={p.secondary} size={24} rounded="rounded-full" onName={setName} className="p-0.5" />
       </span>
       {/* The inventory: two rows of three with the trinket beside the first, in inset slots; an empty slot is a quiet tile (a post-game inventory with empty slots is truthful). */}
-      <span className="grid shrink-0 grid-cols-4 gap-0.5 rounded-lg bg-black/25 p-0.5" role="group" aria-label="Items" data-testid="post-game-items">
+      <span className="grid shrink-0 grid-cols-4 gap-0.5 rounded-lg bg-black/25 p-0.5 pgw-md:[--icon-size:1.75rem] pgw-lg:[--icon-size:1.75rem]" role="group" aria-label="Items" data-testid="post-game-items">
         {p.items
           ? [0, 1, 2, 6, 3, 4, 5].map((i) => <Named key={i} icon={p.items![i] ?? null} size={26} rounded={i === 6 ? "rounded-full" : "rounded"} onName={setName} />)
           : <span className="col-span-4 w-28 px-1 text-xs text-fg-subtle">Items not recorded</span>}
       </span>
       {/* Under 19rem as wide as the score needs, never narrower (so it moves down whole rather than squeeze); the name line takes no width of its own. */}
-      <span className="flex h-14 min-w-0 flex-1 flex-col items-end justify-between @max-[19rem]/pg:min-w-fit">
+      <span className="flex h-14 min-w-0 flex-1 flex-col items-end justify-between @max-[19rem]/pg:min-w-fit pages:@min-[19rem]/pg:h-16">
         {score}
         <span className="block h-4 w-0 min-w-full truncate text-right text-xs leading-4 text-fg-muted" aria-hidden data-testid="loadout-name">
           {name ?? ""}
@@ -151,8 +152,8 @@ function Figure({ label, value, sub, testId }: { label: string; value: string; s
   return (
     <div className="min-w-0" data-testid={testId}>
       <div className="label-text leading-4 [overflow-wrap:anywhere]">{label}</div>
-      <div className="text-base font-semibold leading-5 tabular-nums text-fg @min-[56rem]/pg:text-lg @min-[56rem]/pg:leading-6">{value}</div>
-      <div className="text-xs leading-4 tabular-nums text-fg-muted">{sub ?? " "}</div>
+      <div className="text-base font-semibold leading-5 tabular-nums text-fg @min-[56rem]/pg:text-lg @min-[56rem]/pg:leading-6 pgw-sm:text-lg pgw-sm:leading-6 pgw-md:text-xl pgw-md:leading-7 pgw-lg:text-xl pgw-lg:leading-7">{value}</div>
+      <div className="text-xs leading-4 tabular-nums text-fg-muted pages-md:leading-5 pages-md:pgw:text-sm">{sub ?? " "}</div>
     </div>
   );
 }
@@ -164,7 +165,7 @@ function Figures({ p, teamKills }: { p: DetailParticipant; teamKills: number }) 
     // two; two by three under 19rem (a phone at large text), where three across cut the figures short.
     // Nothing is shortened with an ellipsis: a word that does not fit wraps.
     <div className="@container/fig">
-      <div className="grid grid-cols-3 gap-x-3 gap-y-1 @max-[19rem]/fig:grid-cols-2 @min-[37rem]/fig:grid-cols-6" data-testid="post-game-figures">
+      <div className="grid grid-cols-3 gap-x-3 gap-y-1 @max-[19rem]/fig:grid-cols-2 @min-[37rem]/fig:grid-cols-6 pages-sm:gap-y-3 pages-md:gap-y-4" data-testid="post-game-figures">
         <Figure label="K/D/A" value={`${p.kills} / ${p.deaths} / ${p.assists}`} sub={p.deaths === 0 ? "Perfect KDA" : `${p.kda.toFixed(2)} KDA`} testId="figure-kda" />
         <Figure label="CS" value={p.cs === null ? "—" : formatCount(p.cs)} sub={p.csPerMin === null ? null : `${p.csPerMin.toFixed(1)} / min`} testId="figure-cs" />
         <Figure label="Gold" value={p.gold === null ? "—" : formatKilo(p.gold)} sub={p.goldPerMin === null ? null : `${formatCount(Math.round(p.goldPerMin))} / min`} testId="figure-gold" />
@@ -187,21 +188,21 @@ export function statGroupOrder(position: string | null): Array<StatGroup["key"]>
 }
 
 /**
- * The figures the six leave out, in three groups (Combat, Utility, Objectives): "—" where the record
- * does not have the figure, "0" where it recorded none. `taken`: false where the view shows the
- * damage taken elsewhere (the phone's figures), so each figure is in the view once.
+ * The figures the six leave out, in three groups of aligned rows (Combat, Utility, Objectives),
+ * ordered by the player's role. Every row is always there, so the grid keeps its height whoever is
+ * inspected: "—" where the record does not have the figure, "0" where it recorded none.
  */
-export function statGroups(p: DetailParticipant, { taken = true }: { taken?: boolean } = {}): Record<StatGroup["key"], StatGroup> {
+function MoreStats({ p, support }: { p: DetailParticipant; support: boolean }) {
   const st = p.stats;
   const kilo = (v: number | null | undefined) => (typeof v === "number" ? formatKilo(v) : "—");
   const count = (v: number | null | undefined) => (typeof v === "number" ? formatCount(v) : "—");
   const healed = typeof st?.teamHealing === "number" || typeof st?.teamShielding === "number" ? (st?.teamHealing ?? 0) + (st?.teamShielding ?? 0) : null;
-  return {
+  const groups: Record<StatGroup["key"], StatGroup> = {
     combat: {
       key: "combat",
       label: "Combat",
       rows: [
-        ...(taken ? [["taken", "Taken", kilo(p.damageTaken), "Damage taken"] as StatGroup["rows"][number]] : []),
+        ["taken", "Taken", kilo(p.damageTaken), "Damage taken"],
         ["mitigated", "Mitigated", kilo(st?.damageMitigated), "Damage mitigated"],
         ["cc", "CC", typeof st?.ccSeconds === "number" ? `${formatCount(st.ccSeconds)} s` : "—", "Crowd control"],
       ],
@@ -224,15 +225,6 @@ export function statGroups(p: DetailParticipant, { taken = true }: { taken?: boo
       ],
     },
   };
-}
-
-/**
- * The figures the six leave out, in three groups of aligned rows (Combat, Utility, Objectives),
- * ordered by the player's role. Every row is always there, so the grid keeps its height whoever is
- * inspected: "—" where the record does not have the figure, "0" where it recorded none.
- */
-function MoreStats({ p, support }: { p: DetailParticipant; support: boolean }) {
-  const groups = statGroups(p);
   const order = statGroupOrder(support ? "UTILITY" : p.position);
   return (
     // Three groups side by side; one under another under 19rem (a phone at large text), where three
@@ -243,10 +235,10 @@ function MoreStats({ p, support }: { p: DetailParticipant; support: boolean }) {
         const g = groups[k];
         return (
           <section key={k} aria-label={g.label} className="min-w-0" data-testid={`more-${k}`}>
-            <p className="label-text leading-4 [overflow-wrap:anywhere]" aria-hidden>
+            <p className="label-text leading-4 [overflow-wrap:anywhere] pages-sm:leading-5" aria-hidden>
               {g.label}
             </p>
-            <dl className="text-2xs leading-4 @min-[56rem]/pg:text-xs @min-[56rem]/pg:leading-5">
+            <dl className="text-2xs leading-4 @min-[56rem]/pg:text-xs @min-[56rem]/pg:leading-5 pgw-lg:text-xs pages-sm:leading-5 pages-md:leading-6">
               {g.rows.map(([key, label, value, spoken]) => (
                 <div key={key} className="flex items-baseline justify-between gap-1.5" data-testid={`more-${key}`}>
                   <dt className="min-w-0 text-fg-muted">
@@ -277,63 +269,40 @@ function MoreStats({ p, support }: { p: DetailParticipant; support: boolean }) {
  * rows) whoever is inspected. The 10:00 and 15:00 columns show while the timeline loads and once it
  * gives a figure; a game without them shows the end alone (the build path's place says why).
  */
-export type LaneRow = [label: string, at10: number | null, at15: number | null, end: number | null];
-export type LaneData =
-  | { state: "unclear" }
-  | {
-      state: "clear";
-      them: DetailParticipant | null;
-      rows: LaneRow[];
-      /** The 10:00 and 15:00 columns: while they may still fill, or once one has a figure. */
-      timed: boolean;
-      pair: TimelinePlayerView["pair"];
-    };
-
-/**
- * The lane by role, as numbers (you minus them; null where a figure is missing): what the desktop's
- * Lane and the phone's draw. A support's CS row gives way to vision at the end.
- */
-export function laneData(view: MatchDetailView, me: DetailParticipant, entry: TimelinePlayerView | null, state: "loading" | "ok" | "missing"): LaneData {
-  const opp = me.laneOpponentSlot;
-  if (opp === null) return { state: "unclear" };
-  const them = view.teams.flatMap((t) => t.participants).find((x) => x.slot === opp) ?? null;
-  // The profile's own role is the ledger's; anyone else's is their recorded position.
-  const support = me.isPlayer ? view.role === "SUPPORT" : laneOf(me.position) === "UTILITY";
-  const at = (m: number) => entry?.lane?.moments.find((x) => x.minute === m);
-  const cell = (m: number, key: "cs" | "gold" | "xp") => {
-    const x = at(m);
-    return x?.you && x.opponent ? x.you[key] - x.opponent[key] : null;
-  };
-  const end = (a: number | null | undefined, b: number | null | undefined) => (typeof a === "number" && typeof b === "number" ? a - b : null);
-  const rows: LaneRow[] = [
-    ...(support ? [] : [["CS", cell(10, "cs"), cell(15, "cs"), end(me.cs, them?.cs)] as LaneRow]),
-    ["Gold", cell(10, "gold"), cell(15, "gold"), end(me.gold, them?.gold)],
-    support ? ["XP · vision", cell(10, "xp"), cell(15, "xp"), end(me.vision, them?.vision)] : ["XP · level", cell(10, "xp"), cell(15, "xp"), end(me.champLevel, them?.champLevel)],
-  ];
-  // Columns of dashes say nothing: 10:00 and 15:00 only while they may still fill, or once one has a figure.
-  const timed = state === "loading" || rows.some(([, a, b]) => a !== null || b !== null);
-  return { state: "clear", them, rows, timed, pair: entry?.pair ?? null };
-}
-
 function Lane({ view, champ, me, entry, state }: { view: MatchDetailView; champ: (id: string | null) => PortraitChampion; /** The player inspected. */ me: DetailParticipant; /** Their timeline, every player's in the one answer. */ entry: TimelinePlayerView | null; state: "loading" | "ok" | "missing" }) {
-  const box = "@container/lane min-h-26 min-w-0";
-  const data = laneData(view, me, entry, state);
-  if (data.state === "unclear")
+  const opp = me.laneOpponentSlot;
+  // On a phone's pages the rows open up with the room (28px from sm, 32px from md), and the area held while the timeline loads with them, so nothing jumps.
+  const box = "@container/lane min-h-26 min-w-0 pages-sm:min-h-35 pages-md:min-h-40";
+  if (opp === null)
     return (
       <section aria-label="Lane" className={box} data-testid="post-game-lane" data-state="unclear">
         <p className="label-text leading-5">Lane</p>
         <p className="text-xs text-fg-subtle">Lane opponent not clear in this game</p>
       </section>
     );
-  const c = champ(data.them?.championId ?? null);
-  const fmt = (v: number | null) => (v === null ? "—" : signed(v));
-  const rows = data.rows.map(([label, a, b, e]) => [label, fmt(a), fmt(b), fmt(e)] as const);
-  const { timed, pair } = data;
+  const them = view.teams.flatMap((t) => t.participants).find((x) => x.slot === opp) ?? null;
+  const c = champ(them?.championId ?? null);
+  // The profile's own role is the ledger's; anyone else's is their recorded position.
+  const support = me.isPlayer ? view.role === "SUPPORT" : laneOf(me.position) === "UTILITY";
+  const at = (m: number) => entry?.lane?.moments.find((x) => x.minute === m);
+  const cell = (m: number, key: "cs" | "gold" | "xp") => {
+    const x = at(m);
+    return x?.you && x.opponent ? signed(x.you[key] - x.opponent[key]) : "—";
+  };
+  const end = (a: number | null | undefined, b: number | null | undefined) => (typeof a === "number" && typeof b === "number" ? signed(a - b) : "—");
+  const rows: Array<[string, string, string, string]> = [
+    ...(support ? [] : [["CS", cell(10, "cs"), cell(15, "cs"), end(me.cs, them?.cs)] as [string, string, string, string]]),
+    ["Gold", cell(10, "gold"), cell(15, "gold"), end(me.gold, them?.gold)],
+    support ? ["XP · vision", cell(10, "xp"), cell(15, "xp"), end(me.vision, them?.vision)] : ["XP · level", cell(10, "xp"), cell(15, "xp"), end(me.champLevel, them?.champLevel)],
+  ];
+  // Columns of dashes say nothing: 10:00 and 15:00 only while they may still fill, or once one has a figure.
+  const timed = state === "loading" || rows.some(([, a, b]) => a !== "—" || b !== "—");
+  const pair = entry?.pair ?? null;
   const name = (slot: number) => champ(view.teams.flatMap((t) => t.participants).find((x) => x.slot === slot)?.championId ?? null).name;
   return (
     <section aria-label="Lane" className={box} data-testid="post-game-lane" data-state="clear" data-timed={timed || undefined}>
       {/* Under 20rem (a phone at large text) each row's name stands on a line of its own, its figures under it, so nothing runs past the screen. */}
-      <table className={cn("w-full text-sm leading-5 tabular-nums", "@max-[20rem]/lane:block @max-[20rem]/lane:[&_tbody]:block @max-[20rem]/lane:[&_td]:block @max-[20rem]/lane:[&_th]:block @max-[20rem]/lane:[&_th]:w-auto @max-[20rem]/lane:[&_thead]:block @max-[20rem]/lane:[&_tr]:grid @max-[20rem]/lane:[&_tr]:grid-cols-3 @max-[20rem]/lane:[&_tr>th:first-child]:col-span-3")}>
+      <table className={cn("w-full text-sm leading-5 tabular-nums pages-sm:@min-[20rem]/lane:leading-7 pages-md:@min-[20rem]/lane:leading-8", "@max-[20rem]/lane:block @max-[20rem]/lane:[&_tbody]:block @max-[20rem]/lane:[&_td]:block @max-[20rem]/lane:[&_th]:block @max-[20rem]/lane:[&_th]:w-auto @max-[20rem]/lane:[&_thead]:block @max-[20rem]/lane:[&_tr]:grid @max-[20rem]/lane:[&_tr]:grid-cols-3 @max-[20rem]/lane:[&_tr>th:first-child]:col-span-3")}>
         <thead>
           <tr className="label-text">
             <th className="text-left font-medium">
@@ -356,7 +325,7 @@ function Lane({ view, champ, me, entry, state }: { view: MatchDetailView; champ:
         <tbody>
           {rows.map(([label, a, b, e]) => (
             <tr key={label}>
-              <th scope="row" className="text-left text-xs font-normal text-fg-muted">
+              <th scope="row" className="text-left text-xs font-normal text-fg-muted pages-sm:@min-[20rem]/lane:text-sm">
                 {label}
               </th>
               {timed ? (
@@ -370,7 +339,7 @@ function Lane({ view, champ, me, entry, state }: { view: MatchDetailView; champ:
           ))}
           {pair ? (
             <tr data-testid="post-game-pair">
-              <th scope="row" className="text-left text-xs font-normal text-fg-muted">
+              <th scope="row" className="text-left text-xs font-normal text-fg-muted pages-sm:@min-[20rem]/lane:text-sm">
                 Bot 2v2 gold
                 <span className="sr-only">
                   , with {name(pair.allySlot)} against {name(pair.opponentSlots[0])} and {name(pair.opponentSlots[1])}
@@ -415,6 +384,11 @@ const VIEW_GRID = cn(
 );
 
 type PhonePage = "player" | "build" | "board";
+const PHONE_PAGES: Array<{ key: PhonePage; label: string }> = [
+  { key: "player", label: "Player" },
+  { key: "build", label: "Build" },
+  { key: "board", label: "Scoreboard" },
+];
 /**
  * A desktop's game window paged by measure (fitPages: the workspace's floor) is wide: the player and their build share the
  * first page side by side (the player, the build panels beside it, the lane under the player), the scoreboard the second.
@@ -509,6 +483,98 @@ function useFitPages(enabled: boolean, rootRef: React.RefObject<HTMLDivElement |
   return enabled && paged;
 }
 
+/**
+ * The room a phone's game window gives its pages, as a tier (globals.css: pages-sm, pages-md, pages-lg; xs is the baseline):
+ * the pages' proportions open up with the room (docs/DESIGN_SYSTEM.md, "The post-game view", the phone's tiers). Only the
+ * phone window's (or a short window's) pages are tiered, never the desktop workspace's measured pages or the inline view.
+ */
+export type PageRoom = "xs" | "sm" | "md" | "lg";
+/** The phone window's page tiers, in rem of room for the view (usePageRoom), tallest first. */
+export const PAGE_ROOMS: ReadonlyArray<readonly [Exclude<PageRoom, "xs">, number]> = [
+  ["lg", 43],
+  ["md", 37],
+  ["sm", 32],
+];
+/** The tier of a room (pure, for its unit test): the tallest whose rem it reaches at this root size; xs below them all, or for no measure. */
+export function pageRoomOf(roomPx: number, rootFontPx: number): PageRoom {
+  if (!(roomPx > 0) || !(rootFontPx > 0)) return "xs";
+  for (const [tier, rem] of PAGE_ROOMS) if (roomPx >= rem * rootFontPx) return tier;
+  return "xs";
+}
+
+/**
+ * The height the view has in its window: the dialog's, less its padding, its header and footer (each at its full, uncollapsed
+ * height), the body's padding and whatever sits above the view in the body (record-game's meta row). Null where the window is
+ * as tall as its content (a short window, a window that scrolls as one: the body is flex-none there), which keeps the baseline.
+ * Nothing in it follows the view: the window is the whole screen below sm and of a fixed height from sm, and the view's own
+ * height is never read (unlike fitRoom's workspace window, whose height follows its content).
+ */
+function pageRoomPx(root: HTMLElement): number | null {
+  const dialog = root.closest("dialog");
+  if (!dialog || !dialog.open) return null;
+  const body = Array.from(dialog.children).find((c): c is HTMLElement => c instanceof HTMLElement && c.contains(root));
+  if (!body) return null;
+  const bs = getComputedStyle(body);
+  if (bs.flexGrow === "0") return null;
+  const ds = getComputedStyle(dialog);
+  const px = (v: string) => parseFloat(v) || 0;
+  let room = dialog.clientHeight - px(ds.paddingTop) - px(ds.paddingBottom) - px(bs.paddingTop) - px(bs.paddingBottom);
+  for (const c of Array.from(dialog.children)) {
+    if (c === body || !(c instanceof HTMLElement)) continue;
+    const pos = getComputedStyle(c).position;
+    // The flow window's cover and the phone's compact bar are fixed: they take no room from the column.
+    if (pos === "fixed" || pos === "absolute") continue;
+    // A collapsed header (max-h-[56px], overflow hidden) counts whole, so the tier never follows the collapse.
+    room -= Math.max(c.offsetHeight, c.scrollHeight + c.offsetHeight - c.clientHeight);
+  }
+  // The opening motion's scale, which the rectangles read and the layout sizes do not.
+  const scale = dialog.getBoundingClientRect().height / (dialog.offsetHeight || 1);
+  const above = (root.getBoundingClientRect().top - body.getBoundingClientRect().top) / (scale || 1) - px(bs.paddingTop) + body.scrollTop;
+  return room - Math.max(0, above);
+}
+
+/**
+ * The tier of the room the phone window gives the view (pageRoomPx, pageRoomOf), set before paint and again whenever the
+ * window, its header, footer or body, what sits above the view, or the root's size changes (a larger browser text size: 200%
+ * text needs 1024px or more for sm, so it keeps the baseline). It reads the dialog's box, never the viewport.
+ */
+function usePageRoom(enabled: boolean, rootRef: React.RefObject<HTMLDivElement | null>): PageRoom {
+  const [room, setRoom] = React.useState<PageRoom>("xs");
+  React.useLayoutEffect(() => {
+    const root = rootRef.current;
+    // closest("dialog"), not "dialog[open]": a child's layout effect runs before DetailModal opens its dialog (the open attribute's change checks again).
+    const dialog = root?.closest("dialog");
+    if (!enabled || !root || !dialog) return;
+    const check = () => {
+      const px = pageRoomPx(root);
+      const next = px === null ? "xs" : pageRoomOf(px, parseFloat(getComputedStyle(document.documentElement).fontSize) || 16);
+      setRoom((r) => (r === next ? r : next));
+    };
+    const ro = typeof ResizeObserver === "function" ? new ResizeObserver(check) : null;
+    const observeAll = () => {
+      ro?.disconnect();
+      ro?.observe(dialog);
+      for (const c of Array.from(dialog.children)) ro?.observe(c);
+      for (let s = root.previousElementSibling; s; s = s.previousElementSibling) ro?.observe(s);
+    };
+    observeAll();
+    check();
+    // The window's parts can arrive late (the flow window's cover, a header or footer drawn once the game has loaded).
+    const mo = new MutationObserver(() => {
+      observeAll();
+      check();
+    });
+    mo.observe(dialog, { childList: true, attributes: true, attributeFilter: ["open", "data-flow"] });
+    const offRoot = onRootSize(check);
+    return () => {
+      ro?.disconnect();
+      mo.disconnect();
+      offRoot();
+    };
+  }, [enabled, rootRef]);
+  return enabled ? room : "xs";
+}
+
 export function PostGame({ playerId, view, champ, variant, encounterLinks = false, fitPages = false }: { playerId: string; view: MatchDetailView; champ: (id: string | null) => PortraitChampion; variant: "inline" | "window"; /** A window over the list itself (a phone's whole-screen game, a desktop's workspace window): its marks may lead to the list's Encounters, as under a card. */ encounterLinks?: boolean; /** A window of a fixed height (the workspace's game window): its pages where the view does not fit its parent (useFitPages). */ fitPages?: boolean }) {
   const cache = React.useContext(MatchDetailCacheContext);
   const id = view.matchId;
@@ -535,9 +601,10 @@ export function PostGame({ playerId, view, champ, variant, encounterLinks = fals
   const short = useShortWindow();
   const rootRef = React.useRef<HTMLDivElement>(null);
   const fitPaged = useFitPages(fitPages && variant === "window" && !phone && !short, rootRef);
-  // A phone's window (or a short one: a phone held sideways) shows the one scrolling view (post-game-mobile.tsx).
-  const stacked = (phone || short) && variant === "window";
-  const paged = fitPaged;
+  const paged = ((phone || short) && variant === "window") || fitPaged;
+  // The phone window's (or a short window's) pages, never the workspace's measured ones: their proportions follow the room the window gives them (usePageRoom; globals.css, pages-* and pgw-*).
+  const phonePages = paged && !fitPaged;
+  const room = usePageRoom(phonePages, rootRef);
   const [page, setPage] = React.useState<PhonePage>("player");
   const all = React.useMemo(() => view.teams.flatMap((t) => t.participants), [view.teams]);
   const subject = all.find((p) => p.slot === selected && !p.removed) ?? view.player;
@@ -558,34 +625,15 @@ export function PostGame({ playerId, view, champ, variant, encounterLinks = fals
     anchor.current = from ? { el: from, top: from.getBoundingClientRect().top } : null;
     setSelected(slot);
   }, []);
-  // In the workspace's pages a tap on a row shows that player's page: the row's own page has nothing of them but the row.
-  // In a phone's one scrolling view the view goes back up to the player, who is above the scoreboard.
-  const heroRef = React.useRef<HTMLElement | null>(null);
+  // On a phone's pages a tap on a row shows that player's page: the row's own page has nothing of them but the row.
   const inspect = React.useCallback((slot: number, from?: Element | null) => {
-    if (stacked) {
-      setSelected(slot);
-      const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-      requestAnimationFrame(() => {
-        const hero = heroRef.current;
-        if (!hero) return;
-        // Up to the player, clear of the window's 56px bar where it is drawn over the scroller (a window scrolling as one).
-        const scroller = scrollerOf(hero);
-        const top = scroller instanceof Element ? scroller.getBoundingClientRect().top : 0;
-        const bar = document.querySelector("[data-testid=modal-compact-bar]")?.getBoundingClientRect().bottom ?? 0;
-        const by = hero.getBoundingClientRect().top - Math.max(top, bar) - 12;
-        scroller.scrollBy({ top: by, behavior: reduce ? "auto" : "smooth" });
-        // The focus follows the view up to the player now inspected (a keyboard's Enter would otherwise leave it on the row, off screen); the inspected line's Back is the next stop.
-        hero.focus({ preventScroll: true });
-      });
-      return;
-    }
     if (paged) {
       setSelected(slot);
       setPage("player");
       return;
     }
     select(slot, from);
-  }, [stacked, paged, select]);
+  }, [paged, select]);
   React.useLayoutEffect(() => {
     const a = anchor.current;
     anchor.current = null;
@@ -610,7 +658,7 @@ export function PostGame({ playerId, view, champ, variant, encounterLinks = fals
   /** On a phone's pages, hidden unless its page is shown (kept in the page, so nothing reloads). */
   // Paged by measure, the build's parts are the first page's (FIT_PAGES).
   const on = (p: PhonePage) => (paged && page !== (fitPaged && p === "build" ? "player" : p) ? "hidden" : undefined);
-  const pages = FIT_PAGES;
+  const pages = fitPaged ? FIT_PAGES : PHONE_PAGES;
   const meta = (
     <span className="flex flex-wrap items-center gap-x-3 gap-y-1 empty:hidden" data-testid="post-game-meta">
       {/* The date and the patch each kept whole: a narrow line (the notes beside the lane) breaks between them. */}
@@ -622,46 +670,10 @@ export function PostGame({ playerId, view, champ, variant, encounterLinks = fals
       {view.player.opgg ? <OpggHistoryLink href={view.player.opgg} account={view.player.name?.split("#")[0]?.trim() || null} /> : null}
     </span>
   );
-  const scoreboard = (
-    <Scoreboard teams={view.teams} champ={champ} groups={groups} laneSlot={subject.laneOpponentSlot} rankOf={rankOf} queueId={view.queueId} checking={checking} met={met} meetHref={meetHref} layout={stacked ? "stack" : "table"} selection={{ selected: subject.slot, onSelect: inspect, score: scoreOf, scoring: !timeline, scored: scores?.scored ?? 0 }} />
-  );
-  const notes = (
-    <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
-      <ScoreboardNotes ranks={view.teams.flatMap((t) => t.participants.filter((x) => !x.removed).map(rankOf))} queueId={view.queueId} checking={checking} result={ranks} groups={groups} />
-    </span>
-  );
-  if (stacked)
-    return (
-      <div ref={rootRef} className="@container/pg [overflow-anchor:none]" data-testid="match-breakdown" data-variant={variant} data-layout="stack" data-met={meetings ? (meetings.status === "ok" ? meetings.players.length : 0) : undefined} data-timeline={timeline ? timeline.status : "loading"} data-selected={subject.slot}>
-        <MobilePostGame
-          view={view}
-          champ={champ}
-          subject={subject}
-          position={position}
-          support={support}
-          nameOf={nameOf}
-          onBack={() => setSelected(view.player.slot)}
-          heroRef={heroRef}
-          scores={scores}
-          score={mine}
-          state={state}
-          result={timeline}
-          entry={entry}
-          teamKills={subjectTeam?.kills ?? 0}
-          scoreboard={<div onKeyDown={onRowKeys} data-testid="post-game-scoreboard">{scoreboard}</div>}
-          notes={
-            <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 text-2xs leading-4 text-fg-subtle" data-testid="scoreboard-notes">
-              {notes}
-              {meta}
-            </div>
-          }
-        />
-      </div>
-    );
   return (
-    <div ref={rootRef} className="@container/pg [overflow-anchor:none]" data-testid="match-breakdown" data-variant={variant} data-met={meetings ? (meetings.status === "ok" ? meetings.players.length : 0) : undefined} data-timeline={timeline ? timeline.status : "loading"} data-selected={subject.slot} data-paged={paged || undefined} data-paged-by={fitPaged ? "measure" : undefined} data-page={paged ? page : undefined}>
+    <div ref={rootRef} className="@container/pg [overflow-anchor:none]" data-testid="match-breakdown" data-variant={variant} data-met={meetings ? (meetings.status === "ok" ? meetings.players.length : 0) : undefined} data-timeline={timeline ? timeline.status : "loading"} data-selected={subject.slot} data-paged={paged || undefined} data-paged-by={fitPaged ? "measure" : undefined} data-page={paged ? page : undefined} data-pg-room={phonePages ? room : undefined}>
       {paged ? (
-        <div role="radiogroup" aria-label="Show the player, the build or the scoreboard" className={segmentedGroupClass(cn("mb-2.5 flex w-full flex-wrap [&>*]:flex-1", fitPaged && "@min-[40rem]/pg:w-fit"))} data-testid="post-game-pages">
+        <div role="radiogroup" aria-label="Show the player, the build or the scoreboard" className={segmentedGroupClass(cn(phonePages ? "mb-2" : "mb-2.5", "flex w-full flex-wrap [&>*]:flex-1", fitPaged && "@min-[40rem]/pg:w-fit"))} data-testid="post-game-pages">
           {pages.map((p) => (
             <button
               key={p.key}
@@ -678,7 +690,8 @@ export function PostGame({ playerId, view, champ, variant, encounterLinks = fals
                 setPage(next.key);
                 (e.currentTarget.parentElement?.querySelector(`[data-testid=post-game-page-${next.key}]`) as HTMLElement | null)?.focus();
               }}
-              className={segmentClass(page === p.key)}
+              // A phone's pages in the body text size (the shared control's md), still 44px tall by touch.
+              className={segmentClass(page === p.key, phonePages ? { size: "md" } : undefined)}
               data-testid={`post-game-page-${p.key}`}
             >
               {p.label}
@@ -688,10 +701,10 @@ export function PostGame({ playerId, view, champ, variant, encounterLinks = fals
       ) : null}
       {/* The player, the build panels, the lane and the scoreboard, placed by VIEW_GRID. */}
       <div className={fitPaged ? FIT_PAGED_GRID : VIEW_GRID}>
-        <section aria-label={own && view.own ? "Your game" : `${nameOf(subject)}'s game`} className={cn("min-w-0 space-y-2 self-start @min-[56rem]/pg:space-y-2.5", !fitPaged && AREA.player, on("player"))} data-testid="post-game-yours" data-own={own || undefined}>
+        <section aria-label={own && view.own ? "Your game" : `${nameOf(subject)}'s game`} className={cn("min-w-0 space-y-2 self-start @min-[56rem]/pg:space-y-2.5 pages-sm:space-y-4 pages-md:space-y-6", !fitPaged && AREA.player, on("player"))} data-testid="post-game-yours" data-own={own || undefined}>
           {/* Who is inspected, and the way back to the profile's player: one line, as tall whoever it is. */}
           <div className="flex min-h-7 items-center gap-2 pointer-coarse:min-h-11" data-testid="inspected">
-            <p className="min-w-0 flex-1 truncate text-sm leading-5 @max-[20rem]/pg:whitespace-normal" aria-live="polite">
+            <p className="min-w-0 flex-1 truncate text-sm leading-5 @max-[20rem]/pg:whitespace-normal pgw-lg:text-base pgw-lg:leading-6" aria-live="polite">
               <span className="font-semibold text-fg" data-testid="inspected-name">
                 {nameOf(subject)}
               </span>
@@ -720,12 +733,14 @@ export function PostGame({ playerId, view, champ, variant, encounterLinks = fals
           <Lane view={view} champ={champ} me={subject} entry={entry} state={state} />
         </div>
         <section aria-label="Scoreboard" className={cn("min-w-0 self-start", fitPaged ? SPAN_BOTH : AREA.board, on("board"))} data-testid="post-game-scoreboard" onKeyDown={onRowKeys}>
-          {scoreboard}
+          <Scoreboard teams={view.teams} champ={champ} groups={groups} laneSlot={subject.laneOpponentSlot} rankOf={rankOf} queueId={view.queueId} checking={checking} met={met} meetHref={meetHref} selection={{ selected: subject.slot, onSelect: inspect, score: scoreOf, scoring: !timeline, scored: scores?.scored ?? 0 }} />
         </section>
         {/* The scoreboard's quiet notes: the ranks and the possible groups, each with its (i); the date, the bookmark and OP.GG.
             One line 6px under the scoreboard (the grid's 12px gap less 6px); from 56rem beside the lane, right-aligned, wrapping in its cell. */}
         <div className={cn("-mt-1.5 min-w-0 flex-wrap items-center justify-between gap-x-4 gap-y-1 text-2xs leading-4 text-fg-subtle @min-[56rem]/pg:mt-0 @min-[56rem]/pg:flex-col @min-[56rem]/pg:items-end @min-[56rem]/pg:justify-start @min-[56rem]/pg:self-start @min-[56rem]/pg:text-right @min-[56rem]/pg:[&>span]:justify-end", fitPaged ? SPAN_BOTH : AREA.notes, on("board") ?? "flex")} data-testid="scoreboard-notes">
-          {notes}
+          <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <ScoreboardNotes ranks={view.teams.flatMap((t) => t.participants.filter((x) => !x.removed).map(rankOf))} queueId={view.queueId} checking={checking} result={ranks} groups={groups} />
+          </span>
           {meta}
         </div>
       </div>
@@ -740,7 +755,7 @@ const subscribeShort = (onChange: () => void) => {
   return () => q.removeEventListener("change", onChange);
 };
 /** A window under 481px tall (globals.css's `short`), once the page is interactive: false on the server and while hydrating. */
-export function useShortWindow(): boolean {
+function useShortWindow(): boolean {
   return React.useSyncExternalStore(subscribeShort, () => window.matchMedia(SHORT_QUERY).matches, () => false);
 }
 

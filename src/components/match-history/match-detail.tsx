@@ -15,8 +15,7 @@ import { MatchDetailCacheContext } from "./match-detail-cache";
 import { fmtDuration } from "./match-format";
 import { LpChange } from "./match-card";
 import { GameSteps, keepStepFocus, type GameNav } from "./inline-match";
-import { PostGame, useShortWindow } from "./post-game";
-import { usePhone } from "@/components/ui/use-phone";
+import { PostGame } from "./post-game";
 
 /**
  * One match in the site's shared detail window (wide, centred over the page; the whole screen on
@@ -55,10 +54,6 @@ export function MatchDetailModal({ playerId, matchId, championsById, onClose, ba
   // opening (onSettled): its first frames hold the shell and a light skeleton, and rendering the
   // view never lands in the middle of the motion.
   const [settled, setSettled] = React.useState(false);
-  // The one scrolling view of a phone (or a window under 481px tall) keeps its Previous/Next bar tight to the screen's foot; a tablet's or desktop's window keeps its usual footer.
-  const phone = usePhone();
-  const short = useShortWindow();
-  const tightFooter = phone || short;
   React.useEffect(() => {
     let live = true;
     void (cache ? cache.load(playerId, matchId) : getMatchDetailAction(playerId, matchId)).then((r) => {
@@ -106,8 +101,16 @@ export function MatchDetailModal({ playerId, matchId, championsById, onClose, ba
           )}
         </h2>
         {view ? (
+          // Each part kept whole: a narrow line (a 320px phone) breaks between them, never inside "Patch 26.24" or the date.
           <p className="text-xs leading-4 tabular-nums text-fg-muted" data-testid="match-detail-meta">
-            {[view.queue, formatDate(new Date(view.playedAt)), view.patch ? `Patch ${publicPatchName(view.patch)}` : null].filter(Boolean).join(" · ")}
+            {[view.queue, formatDate(new Date(view.playedAt)), view.patch ? `Patch ${publicPatchName(view.patch)}` : null]
+              .filter(Boolean)
+              .map((part, i) => (
+                <React.Fragment key={i}>
+                  {i > 0 ? " · " : null}
+                  <span className="whitespace-nowrap">{part}</span>
+                </React.Fragment>
+              ))}
           </p>
         ) : null}
       </div>
@@ -119,8 +122,9 @@ export function MatchDetailModal({ playerId, matchId, championsById, onClose, ba
     // steps keep their arrows and their names for screen readers, so "Game n of m" stays between them
     // and nothing stacks (at 200% on a 390px phone the row was 225px tall, Previous and Next stacked).
     // The buttons keep a finger's 44px whatever the text size; the position wraps within its own room.
+    // On a phone (and in a short window) the row reaches into the footer's gutter, so the chevrons line up with the content's edge.
     <div className="@container/mdnav w-full min-w-0">
-      <div className="flex items-center justify-between gap-x-2 @max-[17rem]/mdnav:gap-x-1" data-testid="match-detail-nav">
+      <div className="flex items-center justify-between gap-x-2 @max-[17rem]/mdnav:gap-x-1 max-sm:-mx-3 short:-mx-3" data-testid="match-detail-nav">
         <button type="button" className={NAV_BUTTON} disabled={!nav.prev} onClick={() => {
             if (!nav.prev) return;
             nav.go(nav.prev);
@@ -241,8 +245,14 @@ export function MatchDetailModal({ playerId, matchId, championsById, onClose, ba
       headerTestId="match-detail-header"
       closeTestId="match-detail-close"
       bodyTestId="match-detail-body"
+      // On a phone (and in a short window) the chrome round the pages is tight: 12px over the view and 12px under it, and a
+      // compact footer (its buttons still 44px), on every render, the loading skeleton's included, so it never moves. 12px is
+      // the least over the view: the header ends 1px under the close button, whose corner keeps 12px to itself, the page tabs
+      // included (e2e/modal-close-area.spec.ts; at 4px the tabs came within 5px of it). With no footer (a game opened by its
+      // link, not in the list) the body keeps its own foot: the home indicator's inset where larger.
+      bodyClassName={cn("max-sm:pt-3 short:pt-3", footer && "max-sm:pb-3 short:pb-3")}
       footer={footer}
-      footerTight={tightFooter}
+      footerTight
       onSettled={() => setSettled(true)}
     >
       {!result ? (

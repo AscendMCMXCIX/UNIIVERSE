@@ -34,6 +34,12 @@ import { gameClock } from "./match-format";
   scoreboard and the lane leave beside it (post-game.tsx, VIEW_GRID), and the three are drawn a step
   larger there (the build's items 26px, the skill grid's cells 24px, the runes 22–24px with 14px
   names): the room the score through the game left (the owner's requirements of 25 Nov 2026).
+
+  On a phone's pages (post-game.tsx, data-pg-room) the first segment's words start on the content's
+  edge, and from a 375px phone (the pgw bands, globals.css) the three take the room the page gives
+  them: the build's items 26px (375) or 28px (390 and wider) with 12px times; the skill grid's cells
+  24px, 6px apart; the runes 28px and 24px on one 30px pitch across both paths, the shards on it too.
+  At 320 a long rune name wraps whole instead of ending in an ellipsis.
 */
 
 export type PanelKey = "build" | "skills" | "runes";
@@ -44,7 +50,7 @@ const PANELS: Array<{ key: PanelKey; label: string }> = [
 ];
 
 /** A quiet phrase in the panel's place: why there is nothing to show. */
-export function Unavailable({ children, testId = "panel-unavailable" }: { children: React.ReactNode; testId?: string }) {
+function Unavailable({ children, testId = "panel-unavailable" }: { children: React.ReactNode; testId?: string }) {
   return (
     <p className="text-xs text-fg-subtle" data-testid={testId}>
       {children}
@@ -53,14 +59,14 @@ export function Unavailable({ children, testId = "panel-unavailable" }: { childr
 }
 
 /** Why the timeline cannot give a build path or a skill order, in a phrase. */
-export function timelineWords(result: MatchTimelineResult | null, entry: TimelinePlayerView | null): string | null {
+function timelineWords(result: MatchTimelineResult | null, entry: TimelinePlayerView | null): string | null {
   if (!result) return null;
   if (result.status !== "ok") return "Timeline not available for this game";
   if (!entry) return "Not in this game's stored timeline";
   return null;
 }
 
-export const KIND_WORDS = { done: "completed item", part: "component", minor: "consumable", sell: "sold" } as const;
+const KIND_WORDS = { done: "completed item", part: "component", minor: "consumable", sell: "sold" } as const;
 
 /**
  * The build path, wrapped in game order. Measured once at each width: the visits are laid out
@@ -124,14 +130,14 @@ function BuildPath({ entry, kinds, items }: { entry: TimelinePlayerView; kinds: 
   const pages = !measuring && layout ? Math.max(1, Math.ceil(layout.rows / layout.perPage)) : 1;
   return (
     <div ref={box} className="space-y-1.5" data-testid="build-path-box" data-pages={pages} data-page={Math.min(page, pages - 1)}>
-      <ol ref={list} className="flex flex-wrap items-start gap-x-2.5 gap-y-1 @min-[56rem]/pg:gap-x-3 @min-[56rem]/pg:gap-y-2" aria-label={pages > 1 ? `Purchases and sales, in order: page ${Math.min(page, pages - 1) + 1} of ${pages}` : "Purchases and sales, in order"} data-testid="build-path" data-path={entry.path.length}>
+      <ol ref={list} className="flex flex-wrap items-start gap-x-2.5 gap-y-1 @min-[56rem]/pg:gap-x-3 @min-[56rem]/pg:gap-y-2 pgw:gap-x-3" aria-label={pages > 1 ? `Purchases and sales, in order: page ${Math.min(page, pages - 1) + 1} of ${pages}` : "Purchases and sales, in order"} data-testid="build-path" data-path={entry.path.length}>
         {visits.map((visit, i) => (
           <li key={i} className="flex flex-col items-start gap-0.5" hidden={pageOf ? pageOf[i] !== Math.min(page, pages - 1) : undefined} data-testid="build-visit">
             <span className="flex items-end gap-0.5">
               {visit.map((x, k) => {
                 const kind = buildItemKind(x, kinds);
                 return (
-                  <span key={k} className={cn("relative", kind === "minor" ? "@min-[56rem]/pg:[--icon-size:1.125rem]" : "@min-[56rem]/pg:[--icon-size:1.625rem]")} data-testid="build-item" data-kind={x.kind} data-done={x.done || undefined} data-minor={x.minor || undefined}>
+                  <span key={k} className={cn("relative", kind === "minor" ? "@min-[56rem]/pg:[--icon-size:1.125rem] pgw-sm:[--icon-size:1.125rem] pgw-md:[--icon-size:1.25rem] pgw-lg:[--icon-size:1.25rem]" : "@min-[56rem]/pg:[--icon-size:1.625rem] pgw-sm:[--icon-size:1.625rem] pgw-md:[--icon-size:1.75rem] pgw-lg:[--icon-size:1.75rem]")} data-testid="build-item" data-kind={x.kind} data-done={x.done || undefined} data-minor={x.minor || undefined}>
                     <IconImg
                       icon={x.url ? { url: x.url, name: x.name } : null}
                       size={kind === "minor" ? 16 : 22}
@@ -150,7 +156,7 @@ function BuildPath({ entry, kinds, items }: { entry: TimelinePlayerView; kinds: 
                 );
               })}
             </span>
-            <span className="text-2xs tabular-nums leading-3 text-fg-subtle @min-[56rem]/pg:text-xs @min-[56rem]/pg:leading-4">{gameClock(visit[0]!.ms)}</span>
+            <span className="text-2xs tabular-nums leading-3 text-fg-subtle @min-[56rem]/pg:text-xs @min-[56rem]/pg:leading-4 pgw:text-xs pgw:leading-4">{gameClock(visit[0]!.ms)}</span>
           </li>
         ))}
       </ol>
@@ -170,13 +176,13 @@ function BuildPath({ entry, kinds, items }: { entry: TimelinePlayerView; kinds: 
 /** No point taken: the grid's shape alone, holding the area's height while the timeline loads. */
 const NO_SKILLS = { rows: { Q: [], W: [], E: [], R: [] }, levels: 18 } as const;
 
-export function SkillOrder({ entry }: { entry: TimelinePlayerView | null }) {
+function SkillOrder({ entry }: { entry: TimelinePlayerView | null }) {
   const grid = entry ? skillGrid(entry.skills) : NO_SKILLS;
   if (!grid.levels) return <Unavailable>No skill points recorded</Unavailable>;
   // One grid of every level where the panel is wide enough, else two of nine levels each. Nothing
   // under it: the order each skill was maxed and the points taken are read from the grid itself.
   const table = (from: number, to: number) => (
-    <table className="w-full table-fixed border-separate border-spacing-0.5 text-center text-2xs tabular-nums @min-[56rem]/pg:text-xs">
+    <table className="w-full table-fixed border-separate border-spacing-0.5 text-center text-2xs tabular-nums @min-[56rem]/pg:text-xs pgw:border-spacing-y-1.5">
       <thead>
         <tr>
           <th scope="col" className="w-5 font-normal">
@@ -200,7 +206,7 @@ export function SkillOrder({ entry }: { entry: TimelinePlayerView | null }) {
               const level = from + i;
               const taken = (grid.rows[k] as readonly number[]).includes(level);
               return (
-                <td key={i} className={cn("h-5 rounded-sm leading-5 @min-[56rem]/pg:h-6 @min-[56rem]/pg:leading-6", taken ? (k === "R" ? "bg-accent-2/40 font-semibold text-fg" : "bg-fg/20 font-semibold text-fg") : "bg-surface-3/50")}>
+                <td key={i} className={cn("h-5 rounded-sm leading-5 @min-[56rem]/pg:h-6 @min-[56rem]/pg:leading-6 pgw:h-6 pgw:text-xs pgw:leading-6", taken ? (k === "R" ? "bg-accent-2/40 font-semibold text-fg" : "bg-fg/20 font-semibold text-fg") : "bg-surface-3/50")}>
                   {taken ? k : <span className="sr-only">—</span>}
                 </td>
               );
@@ -221,16 +227,16 @@ export function SkillOrder({ entry }: { entry: TimelinePlayerView | null }) {
   );
 }
 
-export function Runes({ page }: { page: RunePage | null }) {
+function Runes({ page }: { page: RunePage | null }) {
   if (!page) return <Unavailable>Rune page not stored for this game</Unavailable>;
   const rune = (r: RunePage["primary"][number], big = false) => (
-    <li key={r.name} className={cn("flex min-w-0 items-center gap-2", big ? "@min-[56rem]/pg:[--icon-size:1.5rem]" : "@min-[56rem]/pg:[--icon-size:1.375rem]")}>
+    <li key={r.name} className={cn("flex min-w-0 items-center gap-2", big ? "@min-[56rem]/pg:[--icon-size:1.5rem] pgw:[--icon-size:1.75rem]" : "@min-[56rem]/pg:[--icon-size:1.375rem] pgw:[--icon-size:1.5rem]")}>
       <IconImg icon={r} size={big ? 20 : 18} rounded="rounded-full" className="bg-black/35" />
-      <span className={cn("min-w-0 truncate text-xs leading-5 @max-[17rem]/pp:whitespace-normal @max-[17rem]/pp:[overflow-wrap:anywhere] @min-[56rem]/pg:text-sm @min-[56rem]/pg:leading-6", big ? "font-semibold text-fg" : "text-fg-muted")}>{r.name}</span>
+      <span className={cn("min-w-0 truncate text-xs leading-5 @max-[17rem]/pp:whitespace-normal @max-[17rem]/pp:[overflow-wrap:anywhere] @min-[56rem]/pg:text-sm @min-[56rem]/pg:leading-6 pgw:leading-7.5 pgw-lg:text-sm pages:@max-[20rem]/pp:whitespace-normal pages:@max-[20rem]/pp:[overflow-wrap:anywhere]", big ? "font-semibold text-fg" : "text-fg-muted")}>{r.name}</span>
     </li>
   );
   const tree = (icon: RunePage["primaryTree"], fallback: string) => (
-    <span className="label-text flex min-w-0 items-center gap-1.5 leading-4">
+    <span className="label-text flex min-w-0 items-center gap-1.5 leading-4 pgw:mb-2.5 pgw:[--icon-size:1rem]">
       <IconImg icon={icon} size={14} rounded="rounded-full" />
       <span className="min-w-0 [overflow-wrap:anywhere]">{icon?.name ?? fallback}</span>
     </span>
@@ -239,15 +245,15 @@ export function Runes({ page }: { page: RunePage | null }) {
     // The two paths side by side; one under the other under 17rem (a phone at large text), where two
     // columns cut the runes' names short. There the names wrap rather than end in an ellipsis.
     <div className="grid grid-cols-2 gap-x-4 @max-[17rem]/pp:grid-cols-1 @max-[17rem]/pp:gap-y-2" data-testid="rune-page">
-      <section aria-label={`Primary path: ${page.primaryTree?.name ?? "not recorded"}`} className="min-w-0 space-y-1">
+      <section aria-label={`Primary path: ${page.primaryTree?.name ?? "not recorded"}`} className="min-w-0 space-y-1 pgw:space-y-0">
         {tree(page.primaryTree, "Primary")}
-        <ul className="space-y-0.5">{page.primary.map((r, i) => rune(r, i === 0))}</ul>
+        <ul className="space-y-0.5 pgw:space-y-0">{page.primary.map((r, i) => rune(r, i === 0))}</ul>
       </section>
-      <section aria-label={`Secondary path: ${page.secondaryTree?.name ?? "not recorded"}`} className="min-w-0 space-y-1">
+      <section aria-label={`Secondary path: ${page.secondaryTree?.name ?? "not recorded"}`} className="min-w-0 space-y-1 pgw:space-y-0">
         {tree(page.secondaryTree, "Secondary")}
-        <ul className="space-y-0.5">{page.secondary.map((r) => rune(r))}</ul>
+        <ul className="space-y-0.5 pgw:space-y-0">{page.secondary.map((r) => rune(r))}</ul>
         {page.shards.length ? (
-          <span className="flex items-center gap-1 pt-1 @min-[56rem]/pg:[--icon-size:1.125rem]" role="group" aria-label="Stat shards" data-testid="rune-shards">
+          <span className="flex items-center gap-1 pt-1 @min-[56rem]/pg:[--icon-size:1.125rem] pgw:h-7.5 pgw:gap-1.5 pgw:pt-0 pgw:[--icon-size:1.25rem]" role="group" aria-label="Stat shards" data-testid="rune-shards">
             {page.shards.map((r, i) => (
               <IconImg key={i} icon={r} size={16} rounded="rounded-full" className="bg-black/35" />
             ))}
@@ -259,7 +265,7 @@ export function Runes({ page }: { page: RunePage | null }) {
 }
 
 /** The build path's one explanation: its marks, and what it leaves out. */
-export function buildTip(kinds: boolean, sales: boolean): string {
+function buildTip(kinds: boolean, sales: boolean): string {
   const marks = kinds ? "Ringed: completed item; small: consumables and wards; faded with a minus: sold." : "Faded with a minus: sold.";
   return sales ? `${marks} Undone purchases are left out.` : "Sales were not recorded for this game. Undone purchases are left out.";
 }
@@ -283,7 +289,7 @@ export function ParticipantPanels({ panel, onPanel, result, entry, page }: { pan
     // It fills the height its parent gives it (the post-game view's build column from 56rem), its area taking the rest.
     <section aria-label={PANELS.find((p) => p.key === shown)!.label} className="@container/pp flex min-w-0 flex-1 flex-col gap-1.5" data-testid="participant-panels" data-panel={shown} data-timeline-missing={missing ? "" : undefined}>
       <div className="flex min-h-8 flex-wrap items-center justify-between gap-x-2 pointer-coarse:min-h-11">
-        <div role="radiogroup" aria-label="Show the build path, the skill order or the runes" className={segmentedGroupClass("flex-wrap")} data-testid="panel-tabs">
+        <div role="radiogroup" aria-label="Show the build path, the skill order or the runes" className={segmentedGroupClass("flex-wrap pages:-ml-2.5")} data-testid="panel-tabs">
           {PANELS.map((p) => (
             // One stop in the tab order, the chosen view; ← → (↑ ↓) choose the next one available, as radios do.
             <button

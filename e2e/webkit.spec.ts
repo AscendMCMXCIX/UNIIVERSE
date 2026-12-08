@@ -1187,7 +1187,7 @@ test("the public pages and Install App in Safari's engine: the header's links 44
   await app.close();
 });
 
-test("Match History on an iPhone: the game's window is one scrolling view that never scrolls sideways, nothing scrolling inside it; a tap on any scoreboard row inspects that player and goes back up to them", async ({ page }) => {
+test("Match History on an iPhone: the game's window shows one page at a time, each within the screen; a tap on any scoreboard row inspects that player and shows their page", async ({ page }) => {
   await page.goto("/team");
   const id = (await page.getByTestId("lineup-row-MID").getAttribute("data-player-id"))!;
   await page.goto(`/players/${id}/matches`);
@@ -1210,26 +1210,23 @@ test("Match History on an iPhone: the game's window is one scrolling view that n
   await expect(breakdown).toHaveAttribute("data-timeline", "ok");
   await expect(breakdown.locator("[data-testid=participant-score][data-score]")).toHaveCount(10);
   const own = await breakdown.getAttribute("data-selected");
-  // One scrolling view (the owner's mobile redesign of 7 Dec 2026): the window's body is the one scroller, never sideways.
-  await expect(breakdown).toHaveAttribute("data-layout", "stack");
-  await expect(breakdown.getByTestId("post-game-pages")).toHaveCount(0);
-  expect(await page.getByTestId("match-detail-body").evaluate((b) => b.scrollWidth - b.clientWidth), "never sideways").toBeLessThanOrEqual(1);
-  expect(
-    await breakdown.evaluate((bd) => [...bd.querySelectorAll("*")].filter((el) => /(auto|scroll)/.test(getComputedStyle(el).overflowY) && el.scrollHeight > el.clientHeight + 1).length),
-    "nothing scrolls inside the view",
-  ).toBe(0);
-  await showGamePage(breakdown, "board");
+  // Player, Build and Scoreboard (the owner's brief of 24 Nov 2026, §2): each page within the
+  // window's body, nothing to scroll.
+  for (const p of ["player", "build", "board"] as const) {
+    await showGamePage(breakdown, p);
+    expect(await page.getByTestId("match-detail-body").evaluate((b) => b.scrollHeight - b.clientHeight), p).toBeLessThanOrEqual(1);
+  }
   // The seventh of the players not inspected, then held by its slot: once tapped it is inspected
   // itself, and the ":not(current)" list would name another row.
   const slot = (await breakdown.locator('[data-testid=participant-select]:not([aria-current="true"])').nth(6).getAttribute("data-slot"))!;
   const row = breakdown.locator(`[data-testid=participant-select][data-slot="${slot}"]`);
   // A tap on the row (not its name, which is the player's own link).
-  await row.evaluate((r) => r.scrollIntoView({ block: "center" }));
   const box = (await row.boundingBox())!;
   await page.touchscreen.tap(box.x + box.width - 60, box.y + box.height / 2);
   await expect(breakdown).toHaveAttribute("data-selected", slot);
   expect(slot).not.toBe(own);
-  // The view goes back up to the player inspected; Back to returns to the profile's player.
+  // Their page shows: the player inspected, in view; Back to returns to the profile's player.
+  await expect(breakdown).toHaveAttribute("data-page", "player");
   await expect(breakdown.getByTestId("inspected")).toBeInViewport();
   await breakdown.getByTestId("inspect-back").tap();
   await expect(breakdown).toHaveAttribute("data-selected", own!);

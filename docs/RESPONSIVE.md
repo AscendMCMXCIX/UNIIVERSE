@@ -36,11 +36,26 @@ it (`globals.css`), and every pinned element follows these rules:
 Turning the phone keeps state: windows, filters and tabs live in the address or in component
 state, never in the orientation, so a window open in one orientation is open in the other.
 
+**The phone's game window: room tiers (8 Dec 2026).** Match History's game window on a phone shows one
+page at a time (Player, Build, Scoreboard), and their proportions follow the room the window gives them,
+measured from the dialog's box (its height less its padding, header and footer, the body's padding and
+anything above the view), never from the viewport or `innerHeight`: PostGame's `data-pg-room` is `xs`
+under 32rem, `sm` from 32rem, `md` from 37rem and `lg` from 43rem, and from `sm` the view's width picks a
+band (375px phones; 390–414; 428–440). Measured: 375 × 667 is sm, 390 × 844 and 393 × 852 with an
+installed iPhone's insets are md, 430 × 932 is lg. A 320px phone (and Safari's 375 SE) keeps the baseline
+sizes with only the tighter chrome, the page tabs' 14px, the sub-tabs' alignment and the rune names'
+wrap; its Player page and a board with groups scroll as before, by
+less. A phone held sideways, a window that scrolls as one and 200% text (a 32px root needs 1024px for sm)
+are always `xs`. The tier is measured again as the window, its header or footer, or the root's size
+changes (Safari's collapsing toolbar can move a window across sm and md while it is open; its pages
+reflow). docs/DESIGN_SYSTEM.md, "The post-game view", lists what each page gains; tablets, desktops and
+the workspace's game window never carry a tier.
+
 **Safe areas.** The viewport uses `viewport-fit=cover` and the installed app draws under a
 translucent status bar, so:
 - side gutters use `px-safe-4` / `px-safe-6` (the gutter, or the notch's inset where larger) for
   the top bar, `main`, the public page, toasts and whole-screen windows;
-- whole-screen windows pad the status bar (`max-sm:pt-safe`); a window's body keeps its last line 1rem from the bottom edge (1.25rem from `sm`), a sheet's footer its actions 1rem where the sheet is docked (0.75rem where it is a centred window), and other windows' footers 0.75rem, or the home indicator's inset where it is larger (`pb-safe-4`, `sm:pb-safe-5`, `pb-safe-3`); a window that scrolls as one on a phone keeps a bar over the status bar, so text never scrolls under the clock;
+- whole-screen windows pad the status bar (`max-sm:pt-safe`); a window's body keeps its last line 1rem from the bottom edge (1.25rem from `sm`), a sheet's footer its actions 1rem where the sheet is docked (0.75rem where it is a centred window), and other windows' footers 0.75rem, or the home indicator's inset where it is larger (`pb-safe-4`, `sm:pb-safe-5`, `pb-safe-3`); a footer opted into `footerTight` (the phone's game window, its Previous and Next) 0.5rem or the inset on phones and in short windows (`max-sm:pb-safe-2`), 0.375rem over its 44px controls; a window that scrolls as one on a phone keeps a bar over the status bar, so text never scrolls under the clock;
 - `pt-safe-N` and `pb-safe-N` (like `px-safe-N`) are N spacing steps or the inset, whichever is larger, and are an element's only padding for that edge: beside another one (`py-4 pb-safe`) Tailwind's own order decides which wins, and the bare inset did, 0px in a browser (#265). `src/app/design-tokens.test.ts` refuses that pairing, and an arbitrary `max(…, env(safe-area-inset-…))` padding a utility writes;
 - preview pages (Admin → Previews) leave room for their fixed "Preview" badge (`PREVIEW_PAD_TOP`);
 - the tab bar pads all three; the top bar pads the status bar's inset and, sideways, the notch's (`px-safe-2`; `sm:px-safe-4` from 640px).
@@ -1525,7 +1540,7 @@ Show more, a game under its card.
 - **PostGame's pages by measure** (`fitPages`): the view drawn whole while it fits the window's room,
   two pages where it does not (the window is wide: "Player and build", the player with the build
   panels beside it and the lane under it; "Scoreboard", the scoreboard over its notes), until the room
-  grows or changes width (a phone and a window under 481px tall draw the one scrolling view instead: `post-game-mobile.tsx`, DESIGN_SYSTEM.md). Measured again when the window it
+  grows or changes width (a phone's three pages are unchanged). Measured again when the window it
   opens in is resized and when the root's size changes, not only when the view or its room does: the
   window follows its content, so a screen made shorter with the game open changes neither
   (`e2e/matches-workspace.spec.ts`: 1440 × 900 to the floor and to 1280 × 720 and back). Measured with the timeline drawn:
