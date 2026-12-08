@@ -75,7 +75,7 @@ export interface ErasureCounts {
   gamesDeidentified: number;
   timelines: number;
   lanePartners: number;
-  /** The stored rows of the retired Matchup Intel's evidence (account_match_prep) for the others' shared games: deleted, as they could name the person (no page reads them since 23 Nov 2026). */
+  /** The stored rows of the retired Matchup Intel's evidence (account_match_prep) for the others' shared games: deleted, as they could name the person (no page reads them since 23 Nov 2026). 0 once migration 0076 has dropped the table. */
   evidenceRows: number;
   /** Notes other people wrote that named them (the names are replaced, the rest of the note kept). */
   notes: number;
@@ -251,6 +251,17 @@ interface NoteEdit {
 async function count(db: Db, query: SQL): Promise<number> {
   const [row] = rowsOf<{ n: number | string }>(await db.execute(query));
   return Number(row?.n ?? 0);
+}
+
+/**
+ * Whether account_match_prep, the retired Matchup Intel's evidence, still exists. Migration 0076
+ * drops it (the owner's approval of 1 Dec 2026), but keeps it, with a warning, when it cannot drop it
+ * safely (its lock busy, a dependent object, a row newer than the 7 Dec backup); while it exists its
+ * rows of a de-identified game are still deleted, as they could name the person.
+ */
+async function matchPrepExists(db: Db): Promise<boolean> {
+  const [row] = rowsOf<{ present: boolean }>(await db.execute(sql`SELECT to_regclass('public.account_match_prep') IS NOT NULL AS present`));
+  return row?.present === true;
 }
 
 /** The person's matches: the games of their accounts and any stored game that names them. */
@@ -441,7 +452,7 @@ async function planErasure(db: Db, s: ErasureSubject): Promise<Plan> {
     s.playerId ? count(db, sql`SELECT count(*) AS n FROM ranked_games WHERE player_id = ${s.playerId}::uuid`) : 0,
     s.puuids.length ? count(db, sql`SELECT count(*) AS n FROM last_known_ranks WHERE puuid IN (${textList(s.puuids)})`) : 0,
     shared.length ? countLanePartners(db, s, shared) : 0,
-    shared.length ? count(db, sql`SELECT count(*) AS n FROM account_match_prep WHERE match_id IN (${textList(shared)}) ${notTheirs}`) : 0,
+    shared.length ? matchPrepExists(db).then((present) => (present ? count(db, sql`SELECT count(*) AS n FROM account_match_prep WHERE match_id IN (${textList(shared)}) ${notTheirs}`) : 0)) : 0,
     s.userId ? count(db, sql`SELECT count(*) AS n FROM matchup_notes WHERE reviewed_by = ${s.userId}::uuid OR created_by = ${s.userId}::uuid OR updated_by = ${s.userId}::uuid`) : 0,
   ]);
 
@@ -611,10 +622,11 @@ async function applyPlan(tx: Db, plan: Plan): Promise<void> {
           participants = (SELECT coalesce(jsonb_agg(x ORDER BY ord), '[]'::jsonb) FROM jsonb_array_elements(participants) WITH ORDINALITY t(x, ord) WHERE NOT (x->>'puuid' IN (${textList(gone)}))),
           frames = CASE WHEN frames IS NULL THEN NULL ELSE jsonb_set(frames, '{p}', coalesce(frames->'p', '{}'::jsonb) - ARRAY[${textList(gone)}]::text[]) END
         WHERE match_id IN (${textList(plan.shared)})`);
-    // The retired Matchup Intel's evidence rows of these games (account_match_prep, kept as stored
-    // but read by no page since 23 Nov 2026) could name them (a lane opponent or partner, their
-    // positions in the lane's end): deleted. Nothing makes them again.
-    await tx.execute(sql`DELETE FROM account_match_prep WHERE match_id IN (${textList(plan.shared)})`);
+    // The retired Matchup Intel's evidence rows of these games (account_match_prep, read by no page
+    // since 23 Nov 2026) could name them (a lane opponent or partner, their positions in the lane's
+    // end): deleted while the table exists (migration 0076 drops it, or keeps it with a warning).
+    // Nothing makes them again.
+    if (await matchPrepExists(tx)) await tx.execute(sql`DELETE FROM account_match_prep WHERE match_id IN (${textList(plan.shared)})`);
     // The others' stored summaries of these games included their figures (team kills and damage):
     // copied again from the de-identified records.
     await tx.execute(sql`UPDATE account_matches SET summarised_at = NULL WHERE match_id IN (${textList(plan.shared)})`);
