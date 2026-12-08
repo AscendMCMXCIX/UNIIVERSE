@@ -45,6 +45,7 @@ import { eraseSubject, memberSubject, previewErasure, formerMemberSubject, ERASE
 import { erasureFilter, exportErasures, importErasures, releaseErasure } from "@/server/privacy/ledger";
 import { reconcileErasures } from "@/server/privacy/reconcile";
 import { matchDetailRow, storeMatchDetail } from "@/server/accounts/match-details";
+import { EMBEDDED_MIGRATIONS } from "@/server/db/migrations.generated";
 import { addAccount, AccountError } from "@/server/accounts/repository";
 import { verifyRiotIdentity, type RiotIdentityClient } from "@/server/riot/verify-identity";
 import type { RiotMatch } from "@/server/riot/api/schemas";
@@ -157,6 +158,12 @@ async function seed(db: Db): Promise<void> {
     },
   ]);
   await db.insert(teamBookmarks).values([{ teamId, riotMatchId: "OC1_SHARED", playerId: null, createdByUserId: id.alice, note: "great game" }]);
+  // account_match_prep as migration 0076 keeps it when it cannot drop it safely (its lock busy, a
+  // dependent object, a row newer than the 7 Dec backup), recreated from 0067's statements: an
+  // erasure still deletes its rows of the games it de-identifies. Bob's row of the shared game could
+  // name her as his lane opponent; hers goes with her game.
+  for (const statement of EMBEDDED_MIGRATIONS.find((m) => m.tag === "0067_match_prep")!.statements.filter((t) => t.includes("account_match_prep") && !t.includes("static_digests"))) await db.execute(sql.raw(statement));
+  await db.execute(sql`INSERT INTO account_match_prep (account_id, match_id, format, prep) VALUES (${id.bobAccount}::uuid, 'OC1_SHARED', 1, '{"vs":"Ahri"}'::jsonb), (${id.aliceMain}::uuid, 'OC1_SHARED', 1, '{"vs":"Garen"}'::jsonb)`);
   // Her journal, and Bob's entry that names her as a duo (and as someone he did not play with).
   const [block] = await db.insert(rankedBlocks).values({ playerId: id.alicePlayer, number: 1 }).returning({ id: rankedBlocks.id });
   await db.insert(rankedGames).values({ blockId: block!.id, playerId: id.alicePlayer, riotMatchId: "OC1_SOLO", championId: "Ahri", result: "win", notes: "felt good" });
@@ -231,7 +238,7 @@ describe("personal-data erasure", () => {
     expect(subject.puuids.sort()).toEqual(["puuid-alice-alt", "puuid-alice-main", "puuid-alice-oldkey"]);
     expect(subject.riotIds).toEqual(expect.arrayContaining(["AliceMain#OCE", "AliceAlt#OCE", "AliceOld#OCE"]));
     const preview = await previewErasure(handle.db, subject);
-    expect(preview.counts).toMatchObject({ account: true, profile: true, riotAccounts: 2, journalEntries: 1, gamesDeleted: 2, gamesDeidentified: 3, lanePartners: 1, notes: 8 });
+    expect(preview.counts).toMatchObject({ account: true, profile: true, riotAccounts: 2, journalEntries: 1, gamesDeleted: 2, gamesDeidentified: 3, lanePartners: 1, notes: 8, evidenceRows: 1 });
     expect(preview.counts.auditEntries).toBe(2);
     expect(preview.counts.jobLogs).toBe(1);
     expect(preview.mentions).toEqual(
@@ -318,6 +325,8 @@ describe("personal-data erasure", () => {
     // The bookmark of the shared game stays, without who made it.
     const [bookmark] = await db.select().from(teamBookmarks).where(eq(teamBookmarks.riotMatchId, "OC1_SHARED"));
     expect(bookmark).toMatchObject({ createdByUserId: null, note: "great game" });
+    // account_match_prep, kept here as 0076 keeps it when it cannot drop it: Bob's row of the shared game is deleted, hers went with her game.
+    expect(rowsOf<{ n: number }>(await db.execute(sql`SELECT count(*)::int AS n FROM account_match_prep`))).toEqual([{ n: 0 }]);
   });
 
   it("keeps the others' private Ranked Development notes, with her name taken out of them", async () => {
@@ -459,7 +468,11 @@ describe("personal-data erasure", () => {
     await db.insert(matchDetails).values({ matchId: "OC1_FORMER", platform: "oc1", queueId: 420, gameCreation: 1, gameDuration: 1800, teams: [], participants: [part("puuid-gone", "GoneGuy#OCE", 100, "Lux", "MIDDLE"), part("puuid-carol", "Carol#OCE", 100, "Jinx", "BOTTOM"), ...strangers(100, 3, 90), ...strangers(200, 5, 95)] });
     await db.insert(accountMatches).values({ accountId: id.carolAccount, matchId: "OC1_FORMER", gameCreation: 1, queueId: 420, championId: "Jinx", role: "ADC", win: true, teamId: 100 });
     await expect(formerMemberSubject(db, { puuid: "puuid-carol", riotId: "Carol#OCE" })).rejects.toThrow(/erase that member/);
+    // As on production once migration 0076 has dropped account_match_prep (the tests above ran with it kept):
+    // the shared game's erasure skips it, and its preview counts none.
+    await db.execute(sql`DROP TABLE account_match_prep`);
     const subject = await formerMemberSubject(db, { puuid: "puuid-gone", riotId: "GoneGuy#OCE", names: ["Gone Guy"] });
+    expect((await previewErasure(db, subject)).counts).toMatchObject({ gamesDeidentified: 1, evidenceRows: 0 });
     await eraseSubject(db, id.owner, subject);
     const [row] = await db.select().from(matchDetails).where(eq(matchDetails.matchId, "OC1_FORMER"));
     expect(row!.participants[0]).toMatchObject({ removed: true });

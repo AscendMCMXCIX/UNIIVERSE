@@ -15,7 +15,8 @@ const num = (v: unknown) => (v === null || v === undefined ? null : Number(v));
   Development kept (docs/RANKED_DEVELOPMENT.md; no drop migration is prepared for these yet). The
   rest of Meta & Trends (the ladder players, the collection's per-region state, the aggregation's
   period tables with their enum type and the rework change points) went in migration 0068, and the
-  retired Master+ design's three empty tables (docs/HIGH_ELO_EVIDENCE.md) in migration 0074. The
+  retired Master+ design's three empty tables (docs/HIGH_ELO_EVIDENCE.md) in migration 0074, and
+  the retired Matchup Intel's evidence, account_match_prep (docs/CHAMPION_INTEL.md), in 0076. The
   report checks each against production before it goes, and confirms afterwards that it went (a
   dropped one is reported as gone). Until their drop, permanent erasure and its reconciliation still
   read and write the Ranked Development records (server/privacy).
@@ -26,6 +27,7 @@ const RETIRED_TABLES = [
   ...["drafts", "draft_actions", "draft_role_swaps", "draft_presence", "draft_enemy_scouting", "matches", "series", "opponent_teams", "opponent_players"],
   ...["clash_scouts", "clash_scout_accounts"],
   ...["high_elo_counts", "high_elo_cursors", "high_elo_population"],
+  ...["account_match_prep"],
   ...["ranked_profiles", "ranked_blocks", "ranked_games", "development_objectives", "development_plans"],
 ];
 const RETIRED_COLUMNS: Array<[table: string, column: string]> = [
