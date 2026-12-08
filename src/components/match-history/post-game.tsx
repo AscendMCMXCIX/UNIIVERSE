@@ -47,7 +47,9 @@ import { publicPatchName } from "@/domain/patch";
   56rem two columns (the player over the build panels, the scoreboard over the lane); 40–56rem the
   player beside the build panels and the lane, the scoreboard under both; under 40rem one column. A phone's window shows one of three pages at a
   time (Player, Build, Scoreboard: the shared segmented control), each within its screen, instead of
-  one long scrolling column. The timeline is asked for once as the game opens (stored, about 10–20
+  one long scrolling column; their proportions follow the room the window gives them and the phone's
+  width (8 Dec 2026: usePageRoom's tier on the root, data-pg-room; globals.css's pages-* and pgw-*
+  variants), never their structure. The timeline is asked for once as the game opens (stored, about 10–20
   KB, every player's in it; Riot is asked at most once per game, ever). Inspecting another player
   reads nothing more, and is not written to the address (Back still closes the game).
 */

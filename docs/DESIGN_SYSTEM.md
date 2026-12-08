@@ -134,7 +134,47 @@ decorative chrome.
       Measured at 390 × 844: the body was 580px wide in 388 and the footer 225–273px with the steps
       stacked; after, nothing wider than the body and the footer 93px (375 × 667 the same). At 100%
       text the pages are unchanged: the window's body 543, 720 and 808px at 375 × 667, 390 × 844 and
-      430 × 932.
+      430 × 932 (before the phone's proportions below, 8 Dec 2026).
+    - **A phone's proportions** (8 Dec 2026, a refinement of the pre-redesign pages; the owner rejected
+      the redesign of #380). The pages, their order, the information on each and every interaction stay
+      as they were; only proportions change, and only in the phone game window's pages. PostGame's root
+      carries `data-pg-room` there (never under a card, on a tablet or desktop, or in the workspace's game
+      window): the room the window gives the view (`usePageRoom`: the dialog's box less its padding, its
+      header and footer at full height, the body's padding and what sits above the view; never the
+      viewport) picks a tier, **xs** under 32rem (the baseline: 320 × 568, Safari on a 375 SE, short and
+      flow windows, 200% text), **sm** from 32rem (375 × 667, the WebKit project's 393 × 659), **md** from
+      37rem (390 × 844 and 393 × 852 installed, 375 × 812 installed, 430 × 739 in Safari) and **lg** from
+      43rem (430 × 932, 393 × 852 in Chromium, 414 × 896 installed). The view's width picks a band from sm:
+      `pgw-sm` 375px phones, `pgw-md` 390–414, `pgw-lg` 428–440 (`pgw` their union); 320 and 360px phones
+      get no band. globals.css's variants `pages`, `pages-sm`/`-md`/`-lg` (cumulative) and the bands are
+      registered after `standalone` in that order, which is their precedence: Tailwind writes a class by
+      its latest variant, then the next, so a higher tier beats a lower one, a band beats `pgw`, and any
+      of them beats a base class or a built-in container variant; a class that must not reach a built-in
+      band carries its complement (`pages:@min-[21rem]/sb:@max-[30rem]/sb:…`). What each page gains:
+      - the chrome (every tier, phones and short windows): the footer 59px (85 with a 34px inset; was 69
+        and 91; DetailModal's `footerTight`), the body 4px over the view and 12px under it (was 16 and
+        16), Previous's chevron on the content's edge, the header's meta line breaking between its parts;
+        the page tabs in the control's `md` size (14px), 8px over the page;
+      - Player: sections 16px apart from sm and 24px from md (were 8), the figures' rows 12/16px apart,
+        the other figures' lines 20/24px; the figures 18px at 375 and 20px from 390 (were 16), the items
+        28px and the spells 26/28px from 390, the score column as tall as the 64px portrait; at 428+ the
+        inspected line 16px and the score `text-figure`. Measured: 360px at 375 × 667 (area 485), 368 at
+        393 × 659, 416 from md;
+      - Build: the first sub-tab's words on the content's edge (every tier); from 375 the build's items
+        26/28px with 12px times, the skill grid's cells 24px 6px apart, the runes 28/24px on one 30px pitch
+        across both paths with the shards on it; the lane's rows 28px from sm and 32px from md (its loading
+        reserve with them). Measured with a timeline: 351px at sm, 371 from md; at 320 a long rune name
+        wraps whole instead of ending in an ellipsis;
+      - Scoreboard: the portrait's column its own 28px on every phone page (it filled the 4px gap of a
+        24px column before); rows 32px at xs and sm, 36px with a 14px name at md, 40px at lg and 44px at lg
+        on a 428+ phone (32px portrait, 20px items). Measured boards with their notes: 393px solo at sm,
+        441 at md, 481 at lg (390–414) and 521 at lg (428+).
+
+      Every page fits without scrolling at sm, md and lg (a board with possible groups on both teams may
+      overrun 393 × 659 by about 4px, against 32px before); at 320 × 568 the Player page scrolls about
+      174px (was about 200) and a solo board about 25px (was 51). Tablets, desktops and the workspace
+      window are unchanged (e2e/match-breakdown.spec.ts and match-history-layout.spec.ts hold the tiers,
+      the sizes per page and the chrome).
     - **The player inspected**: one line, their name (the collapsed card's name: a team member's
       profile name, else the Riot name), champion and role, with "Back to …" while another player is
       inspected; the loadout as the client draws it (a 56px portrait with its level, spells and runes
