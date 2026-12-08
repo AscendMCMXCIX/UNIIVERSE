@@ -522,6 +522,7 @@ export function DetailModal({
   headerTestId,
   bodyClassName,
   footer,
+  footerTight = false,
   onSettled,
   innerScroll = false,
   sheetWidth = "standard",
@@ -565,6 +566,12 @@ export function DetailModal({
   headerTestId?: string;
   bodyClassName?: string;
   footer?: React.ReactNode;
+  /**
+   * A compact footer on phones and in short windows (the game window's Previous/Next row): 0.375rem above its controls and
+   * 0.5rem below, or the home indicator's inset where larger. Its controls keep their 44px. Every other window keeps the
+   * footer's usual padding.
+   */
+  footerTight?: boolean;
   /** Called once the opening motion is over (see AfterOpen), e.g. to show content kept back until then. */
   onSettled?: () => void;
   /**
@@ -1185,8 +1192,9 @@ export function DetailModal({
           </div>
           {/* The footer's actions keep clear of the bottom edge: 1rem where a sheet is docked to it
               (phones and short windows), as a body's last line does, 0.75rem in a centred window and
-              in the other windows, or the home indicator's inset where it is larger. */}
-          {footer ? <div ref={footerRef} className={cn("flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-border bg-bg-elevated px-4 pt-3 sm:px-6", docked ? "pb-safe-4 sm:pb-safe-3 short:pb-safe-4" : "pb-safe-3", !innerScroll && !pinned && !(docked && flow) && "short:sticky short:bottom-0 short:z-10 short:mt-auto", flow && !docked && "sticky bottom-0 z-10 mt-auto")}>{footer}</div> : null}
+              in the other windows, or the home indicator's inset where it is larger; a tight footer
+              (footerTight) 0.5rem on phones and in short windows. */}
+          {footer ? <div ref={footerRef} className={cn("flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-border bg-bg-elevated px-4 sm:px-6", footerTight ? "pt-3 pb-safe-3 max-sm:pt-1.5 max-sm:pb-safe-2 short:pt-1.5 short:pb-safe-2" : docked ? "pt-3 pb-safe-4 sm:pb-safe-3 short:pb-safe-4" : "pt-3 pb-safe-3", !innerScroll && !pinned && !(docked && flow) && "short:sticky short:bottom-0 short:z-10 short:mt-auto", flow && !docked && "sticky bottom-0 z-10 mt-auto")}>{footer}</div> : null}
         </CloseContext.Provider>
       ) : null}
     </dialog>

@@ -670,7 +670,7 @@ export function PostGame({ playerId, view, champ, variant, encounterLinks = fals
   return (
     <div ref={rootRef} className="@container/pg [overflow-anchor:none]" data-testid="match-breakdown" data-variant={variant} data-met={meetings ? (meetings.status === "ok" ? meetings.players.length : 0) : undefined} data-timeline={timeline ? timeline.status : "loading"} data-selected={subject.slot} data-paged={paged || undefined} data-paged-by={fitPaged ? "measure" : undefined} data-page={paged ? page : undefined} data-pg-room={phonePages ? room : undefined}>
       {paged ? (
-        <div role="radiogroup" aria-label="Show the player, the build or the scoreboard" className={segmentedGroupClass(cn("mb-2.5 flex w-full flex-wrap [&>*]:flex-1", fitPaged && "@min-[40rem]/pg:w-fit"))} data-testid="post-game-pages">
+        <div role="radiogroup" aria-label="Show the player, the build or the scoreboard" className={segmentedGroupClass(cn(phonePages ? "mb-2" : "mb-2.5", "flex w-full flex-wrap [&>*]:flex-1", fitPaged && "@min-[40rem]/pg:w-fit"))} data-testid="post-game-pages">
           {pages.map((p) => (
             <button
               key={p.key}
@@ -687,7 +687,8 @@ export function PostGame({ playerId, view, champ, variant, encounterLinks = fals
                 setPage(next.key);
                 (e.currentTarget.parentElement?.querySelector(`[data-testid=post-game-page-${next.key}]`) as HTMLElement | null)?.focus();
               }}
-              className={segmentClass(page === p.key)}
+              // A phone's pages in the body text size (the shared control's md), still 44px tall by touch.
+              className={segmentClass(page === p.key, phonePages ? { size: "md" } : undefined)}
               data-testid={`post-game-page-${p.key}`}
             >
               {p.label}
