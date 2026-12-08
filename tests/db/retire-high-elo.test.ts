@@ -19,8 +19,8 @@ import { EMBEDDED_MIGRATIONS } from "@/server/db/migrations.generated";
 */
 
 const TAG = "0074_retire_high_elo";
-/** The migrations after it, applied in the same run (0075: the global builds' rank groups, a column on two of 0073's tables). */
-const AFTER = ["0075_global_builds_rank_groups"];
+/** The migrations after it, applied in the same run (0075: the global builds' rank groups, a column on two of 0073's tables; 0076: account_match_prep dropped). */
+const AFTER = ["0075_global_builds_rank_groups", "0076_retire_match_prep"];
 const RETIRED = ["high_elo_counts", "high_elo_cursors", "high_elo_population"];
 const MIGRATION = EMBEDDED_MIGRATIONS.find((m) => m.tag === TAG)!;
 const upTo = (tag: string) => EMBEDDED_MIGRATIONS.filter((m) => m.tag <= tag);
