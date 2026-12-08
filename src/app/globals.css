@@ -479,6 +479,68 @@ p a.text-accent {
   }
 }
 
+/*
+  The phone game window's pages (match-history/post-game.tsx, usePageRoom): the room the window gives
+  the view picks a tier (pages-sm, pages-md, pages-lg, cumulative, like breakpoints); the view's width
+  on a phone picks a band (pgw-sm 375px phones, pgw-md 390–414, pgw-lg 428–440; exclusive; pgw is
+  their union). A band applies only from the sm tier, so a phone with too little room keeps the
+  baseline at any width. `pages` is any phone page, whatever its tier. Only PostGame's root on a
+  phone's (or a short window's) pages carries [data-pg-room]: the inline view, tablets, desktops and
+  the desktop workspace window never match any of these. Registration order is the order of
+  precedence: Tailwind writes a class by the latest variant it uses, then the next, so a higher tier
+  beats a lower one on the same property, a band beats the pgw union, and any of these beats a base
+  class or a built-in container variant. Never move them above standalone or reorder them.
+  :where() keeps their weight at zero; the block form, as standalone's above, for the selector lists.
+*/
+@custom-variant pages {
+  &:where([data-pg-room] *) {
+    @slot;
+  }
+}
+@custom-variant pages-sm {
+  &:where([data-pg-room="sm"] *, [data-pg-room="md"] *, [data-pg-room="lg"] *) {
+    @slot;
+  }
+}
+@custom-variant pages-md {
+  &:where([data-pg-room="md"] *, [data-pg-room="lg"] *) {
+    @slot;
+  }
+}
+@custom-variant pages-lg {
+  &:where([data-pg-room="lg"] *) {
+    @slot;
+  }
+}
+@custom-variant pgw {
+  @container pg (min-width: 21rem) and (width < 30rem) {
+    &:where([data-pg-room="sm"] *, [data-pg-room="md"] *, [data-pg-room="lg"] *) {
+      @slot;
+    }
+  }
+}
+@custom-variant pgw-sm {
+  @container pg (min-width: 21rem) and (width < 22rem) {
+    &:where([data-pg-room="sm"] *, [data-pg-room="md"] *, [data-pg-room="lg"] *) {
+      @slot;
+    }
+  }
+}
+@custom-variant pgw-md {
+  @container pg (min-width: 22rem) and (width < 24rem) {
+    &:where([data-pg-room="sm"] *, [data-pg-room="md"] *, [data-pg-room="lg"] *) {
+      @slot;
+    }
+  }
+}
+@custom-variant pgw-lg {
+  @container pg (min-width: 24rem) and (width < 30rem) {
+    &:where([data-pg-room="sm"] *, [data-pg-room="md"] *, [data-pg-room="lg"] *) {
+      @slot;
+    }
+  }
+}
+
 /* Safe-area helpers for notched phones (no-ops elsewhere). */
 @utility pt-safe {
   padding-top: env(safe-area-inset-top);

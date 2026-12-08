@@ -480,6 +480,98 @@ function useFitPages(enabled: boolean, rootRef: React.RefObject<HTMLDivElement |
   return enabled && paged;
 }
 
+/**
+ * The room a phone's game window gives its pages, as a tier (globals.css: pages-sm, pages-md, pages-lg; xs is the baseline):
+ * the pages' proportions open up with the room (docs/DESIGN_SYSTEM.md, "The post-game view", the phone's tiers). Only the
+ * phone window's (or a short window's) pages are tiered, never the desktop workspace's measured pages or the inline view.
+ */
+export type PageRoom = "xs" | "sm" | "md" | "lg";
+/** The phone window's page tiers, in rem of room for the view (usePageRoom), tallest first. */
+export const PAGE_ROOMS: ReadonlyArray<readonly [Exclude<PageRoom, "xs">, number]> = [
+  ["lg", 43],
+  ["md", 37],
+  ["sm", 32],
+];
+/** The tier of a room (pure, for its unit test): the tallest whose rem it reaches at this root size; xs below them all, or for no measure. */
+export function pageRoomOf(roomPx: number, rootFontPx: number): PageRoom {
+  if (!(roomPx > 0) || !(rootFontPx > 0)) return "xs";
+  for (const [tier, rem] of PAGE_ROOMS) if (roomPx >= rem * rootFontPx) return tier;
+  return "xs";
+}
+
+/**
+ * The height the view has in its window: the dialog's, less its padding, its header and footer (each at its full, uncollapsed
+ * height), the body's padding and whatever sits above the view in the body (record-game's meta row). Null where the window is
+ * as tall as its content (a short window, a window that scrolls as one: the body is flex-none there), which keeps the baseline.
+ * Nothing in it follows the view: the window is the whole screen below sm and of a fixed height from sm, and the view's own
+ * height is never read (unlike fitRoom's workspace window, whose height follows its content).
+ */
+function pageRoomPx(root: HTMLElement): number | null {
+  const dialog = root.closest("dialog");
+  if (!dialog || !dialog.open) return null;
+  const body = Array.from(dialog.children).find((c): c is HTMLElement => c instanceof HTMLElement && c.contains(root));
+  if (!body) return null;
+  const bs = getComputedStyle(body);
+  if (bs.flexGrow === "0") return null;
+  const ds = getComputedStyle(dialog);
+  const px = (v: string) => parseFloat(v) || 0;
+  let room = dialog.clientHeight - px(ds.paddingTop) - px(ds.paddingBottom) - px(bs.paddingTop) - px(bs.paddingBottom);
+  for (const c of Array.from(dialog.children)) {
+    if (c === body || !(c instanceof HTMLElement)) continue;
+    const pos = getComputedStyle(c).position;
+    // The flow window's cover and the phone's compact bar are fixed: they take no room from the column.
+    if (pos === "fixed" || pos === "absolute") continue;
+    // A collapsed header (max-h-[56px], overflow hidden) counts whole, so the tier never follows the collapse.
+    room -= Math.max(c.offsetHeight, c.scrollHeight + c.offsetHeight - c.clientHeight);
+  }
+  // The opening motion's scale, which the rectangles read and the layout sizes do not.
+  const scale = dialog.getBoundingClientRect().height / (dialog.offsetHeight || 1);
+  const above = (root.getBoundingClientRect().top - body.getBoundingClientRect().top) / (scale || 1) - px(bs.paddingTop) + body.scrollTop;
+  return room - Math.max(0, above);
+}
+
+/**
+ * The tier of the room the phone window gives the view (pageRoomPx, pageRoomOf), set before paint and again whenever the
+ * window, its header, footer or body, what sits above the view, or the root's size changes (a larger browser text size: 200%
+ * text needs 1024px or more for sm, so it keeps the baseline). It reads the dialog's box, never the viewport.
+ */
+function usePageRoom(enabled: boolean, rootRef: React.RefObject<HTMLDivElement | null>): PageRoom {
+  const [room, setRoom] = React.useState<PageRoom>("xs");
+  React.useLayoutEffect(() => {
+    const root = rootRef.current;
+    // closest("dialog"), not "dialog[open]": a child's layout effect runs before DetailModal opens its dialog (the open attribute's change checks again).
+    const dialog = root?.closest("dialog");
+    if (!enabled || !root || !dialog) return;
+    const check = () => {
+      const px = pageRoomPx(root);
+      const next = px === null ? "xs" : pageRoomOf(px, parseFloat(getComputedStyle(document.documentElement).fontSize) || 16);
+      setRoom((r) => (r === next ? r : next));
+    };
+    const ro = typeof ResizeObserver === "function" ? new ResizeObserver(check) : null;
+    const observeAll = () => {
+      ro?.disconnect();
+      ro?.observe(dialog);
+      for (const c of Array.from(dialog.children)) ro?.observe(c);
+      for (let s = root.previousElementSibling; s; s = s.previousElementSibling) ro?.observe(s);
+    };
+    observeAll();
+    check();
+    // The window's parts can arrive late (the flow window's cover, a header or footer drawn once the game has loaded).
+    const mo = new MutationObserver(() => {
+      observeAll();
+      check();
+    });
+    mo.observe(dialog, { childList: true, attributes: true, attributeFilter: ["open", "data-flow"] });
+    const offRoot = onRootSize(check);
+    return () => {
+      ro?.disconnect();
+      mo.disconnect();
+      offRoot();
+    };
+  }, [enabled, rootRef]);
+  return enabled ? room : "xs";
+}
+
 export function PostGame({ playerId, view, champ, variant, encounterLinks = false, fitPages = false }: { playerId: string; view: MatchDetailView; champ: (id: string | null) => PortraitChampion; variant: "inline" | "window"; /** A window over the list itself (a phone's whole-screen game, a desktop's workspace window): its marks may lead to the list's Encounters, as under a card. */ encounterLinks?: boolean; /** A window of a fixed height (the workspace's game window): its pages where the view does not fit its parent (useFitPages). */ fitPages?: boolean }) {
   const cache = React.useContext(MatchDetailCacheContext);
   const id = view.matchId;
@@ -507,6 +599,9 @@ export function PostGame({ playerId, view, champ, variant, encounterLinks = fals
   const rootRef = React.useRef<HTMLDivElement>(null);
   const fitPaged = useFitPages(fitPages && variant === "window" && !phone && !short, rootRef);
   const paged = ((phone || short) && variant === "window") || fitPaged;
+  // The phone window's (or a short window's) pages, never the workspace's measured ones: their proportions follow the room the window gives them (usePageRoom; globals.css, pages-* and pgw-*).
+  const phonePages = paged && !fitPaged;
+  const room = usePageRoom(phonePages, rootRef);
   const [page, setPage] = React.useState<PhonePage>("player");
   const all = React.useMemo(() => view.teams.flatMap((t) => t.participants), [view.teams]);
   const subject = all.find((p) => p.slot === selected && !p.removed) ?? view.player;
@@ -573,7 +668,7 @@ export function PostGame({ playerId, view, champ, variant, encounterLinks = fals
     </span>
   );
   return (
-    <div ref={rootRef} className="@container/pg [overflow-anchor:none]" data-testid="match-breakdown" data-variant={variant} data-met={meetings ? (meetings.status === "ok" ? meetings.players.length : 0) : undefined} data-timeline={timeline ? timeline.status : "loading"} data-selected={subject.slot} data-paged={paged || undefined} data-paged-by={fitPaged ? "measure" : undefined} data-page={paged ? page : undefined}>
+    <div ref={rootRef} className="@container/pg [overflow-anchor:none]" data-testid="match-breakdown" data-variant={variant} data-met={meetings ? (meetings.status === "ok" ? meetings.players.length : 0) : undefined} data-timeline={timeline ? timeline.status : "loading"} data-selected={subject.slot} data-paged={paged || undefined} data-paged-by={fitPaged ? "measure" : undefined} data-page={paged ? page : undefined} data-pg-room={phonePages ? room : undefined}>
       {paged ? (
         <div role="radiogroup" aria-label="Show the player, the build or the scoreboard" className={segmentedGroupClass(cn("mb-2.5 flex w-full flex-wrap [&>*]:flex-1", fitPaged && "@min-[40rem]/pg:w-fit"))} data-testid="post-game-pages">
           {pages.map((p) => (
