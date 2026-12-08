@@ -269,7 +269,8 @@ function MoreStats({ p, support }: { p: DetailParticipant; support: boolean }) {
  */
 function Lane({ view, champ, me, entry, state }: { view: MatchDetailView; champ: (id: string | null) => PortraitChampion; /** The player inspected. */ me: DetailParticipant; /** Their timeline, every player's in the one answer. */ entry: TimelinePlayerView | null; state: "loading" | "ok" | "missing" }) {
   const opp = me.laneOpponentSlot;
-  const box = "@container/lane min-h-26 min-w-0";
+  // On a phone's pages the rows open up with the room (28px from sm, 32px from md), and the area held while the timeline loads with them, so nothing jumps.
+  const box = "@container/lane min-h-26 min-w-0 pages-sm:min-h-35 pages-md:min-h-40";
   if (opp === null)
     return (
       <section aria-label="Lane" className={box} data-testid="post-game-lane" data-state="unclear">
@@ -299,7 +300,7 @@ function Lane({ view, champ, me, entry, state }: { view: MatchDetailView; champ:
   return (
     <section aria-label="Lane" className={box} data-testid="post-game-lane" data-state="clear" data-timed={timed || undefined}>
       {/* Under 20rem (a phone at large text) each row's name stands on a line of its own, its figures under it, so nothing runs past the screen. */}
-      <table className={cn("w-full text-sm leading-5 tabular-nums", "@max-[20rem]/lane:block @max-[20rem]/lane:[&_tbody]:block @max-[20rem]/lane:[&_td]:block @max-[20rem]/lane:[&_th]:block @max-[20rem]/lane:[&_th]:w-auto @max-[20rem]/lane:[&_thead]:block @max-[20rem]/lane:[&_tr]:grid @max-[20rem]/lane:[&_tr]:grid-cols-3 @max-[20rem]/lane:[&_tr>th:first-child]:col-span-3")}>
+      <table className={cn("w-full text-sm leading-5 tabular-nums pages-sm:@min-[20rem]/lane:leading-7 pages-md:@min-[20rem]/lane:leading-8", "@max-[20rem]/lane:block @max-[20rem]/lane:[&_tbody]:block @max-[20rem]/lane:[&_td]:block @max-[20rem]/lane:[&_th]:block @max-[20rem]/lane:[&_th]:w-auto @max-[20rem]/lane:[&_thead]:block @max-[20rem]/lane:[&_tr]:grid @max-[20rem]/lane:[&_tr]:grid-cols-3 @max-[20rem]/lane:[&_tr>th:first-child]:col-span-3")}>
         <thead>
           <tr className="label-text">
             <th className="text-left font-medium">
@@ -322,7 +323,7 @@ function Lane({ view, champ, me, entry, state }: { view: MatchDetailView; champ:
         <tbody>
           {rows.map(([label, a, b, e]) => (
             <tr key={label}>
-              <th scope="row" className="text-left text-xs font-normal text-fg-muted">
+              <th scope="row" className="text-left text-xs font-normal text-fg-muted pages-sm:@min-[20rem]/lane:text-sm">
                 {label}
               </th>
               {timed ? (
@@ -336,7 +337,7 @@ function Lane({ view, champ, me, entry, state }: { view: MatchDetailView; champ:
           ))}
           {pair ? (
             <tr data-testid="post-game-pair">
-              <th scope="row" className="text-left text-xs font-normal text-fg-muted">
+              <th scope="row" className="text-left text-xs font-normal text-fg-muted pages-sm:@min-[20rem]/lane:text-sm">
                 Bot 2v2 gold
                 <span className="sr-only">
                   , with {name(pair.allySlot)} against {name(pair.opponentSlots[0])} and {name(pair.opponentSlots[1])}
