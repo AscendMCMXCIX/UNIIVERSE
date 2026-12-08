@@ -152,8 +152,8 @@ decorative chrome.
       of them beats a base class or a built-in container variant; a class that must not reach a built-in
       band carries its complement (`pages:@min-[21rem]/sb:@max-[30rem]/sb:…`). What each page gains:
       - the chrome (every tier, phones and short windows): the footer 59px (85 with a 34px inset; was 69
-        and 91; DetailModal's `footerTight`), the body 4px over the view and 12px under it (was 16 and
-        16), Previous's chevron on the content's edge, the header's meta line breaking between its parts;
+        and 91; DetailModal's `footerTight`), the body 12px over the view and 12px under it (was 16 and
+        16; 12px over it is the least that keeps the page tabs 12px from the close button's corner), Previous's chevron on the content's edge, the header's meta line breaking between its parts;
         the page tabs in the control's `md` size (14px), 8px over the page;
       - Player: sections 16px apart from sm and 24px from md (were 8), the figures' rows 12/16px apart,
         the other figures' lines 20/24px; the figures 18px at 375 and 20px from 390 (were 16), the items

@@ -245,10 +245,12 @@ export function MatchDetailModal({ playerId, matchId, championsById, onClose, ba
       headerTestId="match-detail-header"
       closeTestId="match-detail-close"
       bodyTestId="match-detail-body"
-      // On a phone (and in a short window) the chrome round the pages is tight: 4px over the view and 12px under it, and a
-      // compact footer (its buttons still 44px), on every render, the loading skeleton's included, so it never moves. With no
-      // footer (a game opened by its link, not in the list) the body keeps its own foot: the home indicator's inset where larger.
-      bodyClassName={cn("max-sm:pt-1 short:pt-1", footer && "max-sm:pb-3 short:pb-3")}
+      // On a phone (and in a short window) the chrome round the pages is tight: 12px over the view and 12px under it, and a
+      // compact footer (its buttons still 44px), on every render, the loading skeleton's included, so it never moves. 12px is
+      // the least over the view: the header ends 1px under the close button, whose corner keeps 12px to itself, the page tabs
+      // included (e2e/modal-close-area.spec.ts; at 4px the tabs came within 5px of it). With no footer (a game opened by its
+      // link, not in the list) the body keeps its own foot: the home indicator's inset where larger.
+      bodyClassName={cn("max-sm:pt-3 short:pt-3", footer && "max-sm:pb-3 short:pb-3")}
       footer={footer}
       footerTight
       onSettled={() => setSettled(true)}
