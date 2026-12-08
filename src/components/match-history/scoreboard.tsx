@@ -41,7 +41,7 @@ import { ItemRow } from "./icon-img";
   second line, CS without its word (it stays for screen readers); under 17.5rem (a phone at 200%
   text) each part wraps whole.
   Every row is the same height in a layout, so the ten line up.
-  In the phone window's pages (data-pg-room, post-game.tsx) the rows open with the room: 36px (sm),
+  In the phone window's pages (data-pg-room, post-game.tsx) the rows open with the room: 34px (sm),
   40px (md) and 44px (lg), with a 14px name from md; from 390px phones the portrait is 28px in its
   own column (32px at lg on 428px phones). Never more columns.
 */
@@ -288,10 +288,11 @@ const ROW = cn(
   "@min-[17.5rem]/sb:@max-[21rem]/sb:grid-cols-[1.5rem_minmax(0,1fr)_auto_auto] @min-[17.5rem]/sb:@max-[21rem]/sb:px-0.5",
   "@max-[17.5rem]/sb:flex @max-[17.5rem]/sb:flex-wrap @max-[17.5rem]/sb:gap-y-0.5 @max-[17.5rem]/sb:py-1",
   // A phone window's pages (post-game.tsx, data-pg-room; globals.css: the tiers and pgw bands, later variants win): the rows
-  // 36px from sm, 40px from md and 44px from lg. From 390px phones (pgw-md, pgw-lg) the portrait is 28px in its own column,
-  // 32px at lg on 428px phones; a 375px phone keeps the baseline's 24px, which leaves the rank its width. Inside a pgw band
-  // the board is always the 4-column one (it is narrower than 30rem), so these classes need no board bounds.
-  "pages-sm:pgw:min-h-9 pages-md:pgw:min-h-10 pages-lg:pgw:min-h-11 pgw-md:grid-cols-[1.75rem_minmax(0,1fr)_auto_2.25rem] pgw-lg:grid-cols-[1.75rem_minmax(0,1fr)_auto_2.25rem] pages-lg:pgw-lg:grid-cols-[2rem_minmax(0,1fr)_auto_2.25rem] pages-lg:pgw-lg:px-2.5",
+  // 34px from sm (a board with groups fits at sm's floor on a touch phone; 36 did not), 40px from md and 44px from lg. From
+  // 390px phones (pgw-md, pgw-lg) the portrait is 28px in its own column, 32px at lg on 428px phones; a 375px phone keeps
+  // the baseline's 24px, which leaves the rank its width. Inside a pgw band the board is always the 4-column one (it is
+  // narrower than 30rem), so these classes need no board bounds.
+  "pages-sm:pgw:min-h-8.5 pages-md:pgw:min-h-10 pages-lg:pgw:min-h-11 pgw-md:grid-cols-[1.75rem_minmax(0,1fr)_auto_2.25rem] pgw-lg:grid-cols-[1.75rem_minmax(0,1fr)_auto_2.25rem] pages-lg:pgw-lg:grid-cols-[2rem_minmax(0,1fr)_auto_2.25rem] pages-lg:pgw-lg:px-2.5",
 );
 
 /** A player whose personal data was erased: their place in the game, and nothing about them. */

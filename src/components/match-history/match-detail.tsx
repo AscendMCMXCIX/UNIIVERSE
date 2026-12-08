@@ -246,8 +246,9 @@ export function MatchDetailModal({ playerId, matchId, championsById, onClose, ba
       closeTestId="match-detail-close"
       bodyTestId="match-detail-body"
       // On a phone (and in a short window) the chrome round the pages is tight: 4px over the view and 12px under it, and a
-      // compact footer (its buttons still 44px), on every render, the loading skeleton's included, so it never moves.
-      bodyClassName="max-sm:pt-1 max-sm:pb-3 short:pt-1 short:pb-3"
+      // compact footer (its buttons still 44px), on every render, the loading skeleton's included, so it never moves. With no
+      // footer (a game opened by its link, not in the list) the body keeps its own foot: the home indicator's inset where larger.
+      bodyClassName={cn("max-sm:pt-1 short:pt-1", footer && "max-sm:pb-3 short:pb-3")}
       footer={footer}
       footerTight
       onSettled={() => setSettled(true)}

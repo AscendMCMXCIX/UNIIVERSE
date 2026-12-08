@@ -124,7 +124,7 @@ test("a phone's scoreboard row is two lines of 32–36px: the name, K/D/A and sc
       const box = (await row.boundingBox())!;
       // Two lines since 24 Nov 2026 (the name, K/D/A and score; the build, the rank and CS), so the ten
       // rows and both bands fit the window's Scoreboard page (three lines of about 60px before): 32px
-      // with little room (320 × 568), 36px with a 375 × 667 window's.
+      // with little room (320 × 568), 34px with a 375 × 667 window's.
       expect(box.height, `${size.width}px, row ${i}`).toBeLessThanOrEqual(36);
       const rankText = row.getByTestId("participant-rank-text");
       if (await rankText.count()) expect(await rankText.evaluate((e) => e.scrollWidth <= e.clientWidth + 1), `${size.width}px, row ${i}: the rank whole`).toBe(true);
@@ -147,14 +147,14 @@ test("a phone's scoreboard row is two lines of 32–36px: the name, K/D/A and sc
   }
 });
 
-test("a phone's scoreboard rows open up with the room the game window gives them: 36px at sm (375 × 667), 40px with a 14px name at md (390 × 844 installed), 44px at lg (393 × 852, 430 × 932)", async ({ page }) => {
+test("a phone's scoreboard rows open up with the room the game window gives them: 34px at sm (375 × 667), 40px with a 14px name at md (390 × 844 installed), 44px at lg (393 × 852, 430 × 932)", async ({ page }) => {
   test.skip(!isPhone(page), "the phone layout");
   test.setTimeout(150_000);
   const profile = await profileOf(page, "SUPPORT");
   const cdp = await page.context().newCDPSession(page);
   const cases = [
     // The portrait: the baseline's 24px on a 375px phone (the rank keeps its width), 28px from 390px, 32px at lg from 428px.
-    { width: 375, height: 667, top: 0, bottom: 0, room: "sm", row: 36, name: 12, portrait: 24 },
+    { width: 375, height: 667, top: 0, bottom: 0, room: "sm", row: 34, name: 12, portrait: 24 },
     { width: 390, height: 844, top: 47, bottom: 34, room: "md", row: 40, name: 14, portrait: 28 },
     { width: 393, height: 852, top: 0, bottom: 0, room: "lg", row: 44, name: 14, portrait: 28 },
     { width: 430, height: 932, top: 0, bottom: 0, room: "lg", row: 44, name: 14, portrait: 32 },

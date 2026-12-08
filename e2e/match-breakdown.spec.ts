@@ -327,6 +327,19 @@ test("tablets and desktops: the game's view has no phone tiers, under its card, 
   expect(await inWindow.getAttribute("data-pg-room")).toBeNull();
 });
 
+test("phones: a game opened by its link (not in the list) has no Previous and Next, and the window's body keeps the home indicator's inset at its foot", async ({ page }, info) => {
+  test.skip(info.project.name !== "phone", "the phone's game window");
+  // The tight body (4px over the view, 12px under it) goes with the compact footer only; with no footer the body's own
+  // foot is the larger of 16px and the inset (the shared-modal review of 8 Dec 2026: it was 12px, under the indicator).
+  await phoneScreen(page, { width: 393, height: 852, top: 59, bottom: 34 });
+  const win = await openMatchWindow(page);
+  await expect(win.getByTestId("match-breakdown")).toBeVisible({ timeout: 15_000 });
+  await expect(win.getByTestId("match-detail-nav")).toHaveCount(0);
+  const padding = await page.getByTestId("match-detail-body").evaluate((b) => ({ top: parseFloat(getComputedStyle(b).paddingTop), bottom: parseFloat(getComputedStyle(b).paddingBottom) }));
+  expect(padding.bottom, "the body's foot: the 34px inset").toBeGreaterThanOrEqual(34);
+  expect(padding.top, "the body's top stays tight").toBeLessThanOrEqual(4);
+});
+
 test("phones: the Player page grows with the phone: 18px figures at 375 and 20px from 390, the items 26 and 28px, the score column as tall as the 64px portrait; a 320px phone keeps the baseline", async ({ page }, info) => {
   test.skip(info.project.name !== "phone", "the phone's game window");
   test.setTimeout(180_000);
