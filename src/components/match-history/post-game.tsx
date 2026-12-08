@@ -111,7 +111,7 @@ function Loadout({ p, champ, score }: { p: DetailParticipant; champ: PortraitCha
   return (
     // One row; under 19rem (a phone at large text, where the row ran 145px past the screen) the
     // inventory, then the score, move to the next line whole: nothing runs past the screen.
-    <div className="flex items-center gap-x-2.5 gap-y-2 @max-[19rem]/pg:flex-wrap" data-testid="post-game-loadout">
+    <div className="flex items-center gap-x-2.5 gap-y-2 @max-[19rem]/pg:flex-wrap pgw:gap-x-2" data-testid="post-game-loadout">
       <span className="relative shrink-0">
         <ChampionPortrait champion={champ} size="lg" className="h-14 w-14" />
         {p.champLevel !== null ? (
@@ -121,7 +121,7 @@ function Loadout({ p, champ, score }: { p: DetailParticipant; champ: PortraitCha
           </span>
         ) : null}
       </span>
-      <span className="grid shrink-0 grid-flow-col grid-rows-2 gap-1">
+      <span className="grid shrink-0 grid-flow-col grid-rows-2 gap-1 pgw-md:[--icon-size:1.625rem] pgw-lg:[--icon-size:1.75rem]">
         {two.map((s, i) => (
           <Named key={`s${i}`} icon={s} size={24} onName={setName} />
         ))}
@@ -129,13 +129,13 @@ function Loadout({ p, champ, score }: { p: DetailParticipant; champ: PortraitCha
         <Named icon={p.secondary} size={24} rounded="rounded-full" onName={setName} className="p-0.5" />
       </span>
       {/* The inventory: two rows of three with the trinket beside the first, in inset slots; an empty slot is a quiet tile (a post-game inventory with empty slots is truthful). */}
-      <span className="grid shrink-0 grid-cols-4 gap-0.5 rounded-lg bg-black/25 p-0.5" role="group" aria-label="Items" data-testid="post-game-items">
+      <span className="grid shrink-0 grid-cols-4 gap-0.5 rounded-lg bg-black/25 p-0.5 pgw-md:[--icon-size:1.75rem] pgw-lg:[--icon-size:1.75rem]" role="group" aria-label="Items" data-testid="post-game-items">
         {p.items
           ? [0, 1, 2, 6, 3, 4, 5].map((i) => <Named key={i} icon={p.items![i] ?? null} size={26} rounded={i === 6 ? "rounded-full" : "rounded"} onName={setName} />)
           : <span className="col-span-4 w-28 px-1 text-xs text-fg-subtle">Items not recorded</span>}
       </span>
       {/* Under 19rem as wide as the score needs, never narrower (so it moves down whole rather than squeeze); the name line takes no width of its own. */}
-      <span className="flex h-14 min-w-0 flex-1 flex-col items-end justify-between @max-[19rem]/pg:min-w-fit">
+      <span className="flex h-14 min-w-0 flex-1 flex-col items-end justify-between @max-[19rem]/pg:min-w-fit pages:@min-[19rem]/pg:h-16">
         {score}
         <span className="block h-4 w-0 min-w-full truncate text-right text-xs leading-4 text-fg-muted" aria-hidden data-testid="loadout-name">
           {name ?? ""}
@@ -150,8 +150,8 @@ function Figure({ label, value, sub, testId }: { label: string; value: string; s
   return (
     <div className="min-w-0" data-testid={testId}>
       <div className="label-text leading-4 [overflow-wrap:anywhere]">{label}</div>
-      <div className="text-base font-semibold leading-5 tabular-nums text-fg @min-[56rem]/pg:text-lg @min-[56rem]/pg:leading-6">{value}</div>
-      <div className="text-xs leading-4 tabular-nums text-fg-muted">{sub ?? " "}</div>
+      <div className="text-base font-semibold leading-5 tabular-nums text-fg @min-[56rem]/pg:text-lg @min-[56rem]/pg:leading-6 pgw-sm:text-lg pgw-sm:leading-6 pgw-md:text-xl pgw-md:leading-7 pgw-lg:text-xl pgw-lg:leading-7">{value}</div>
+      <div className="text-xs leading-4 tabular-nums text-fg-muted pages-md:leading-5 pages-md:pgw:text-sm">{sub ?? " "}</div>
     </div>
   );
 }
@@ -163,7 +163,7 @@ function Figures({ p, teamKills }: { p: DetailParticipant; teamKills: number }) 
     // two; two by three under 19rem (a phone at large text), where three across cut the figures short.
     // Nothing is shortened with an ellipsis: a word that does not fit wraps.
     <div className="@container/fig">
-      <div className="grid grid-cols-3 gap-x-3 gap-y-1 @max-[19rem]/fig:grid-cols-2 @min-[37rem]/fig:grid-cols-6" data-testid="post-game-figures">
+      <div className="grid grid-cols-3 gap-x-3 gap-y-1 @max-[19rem]/fig:grid-cols-2 @min-[37rem]/fig:grid-cols-6 pages-sm:gap-y-3 pages-md:gap-y-4" data-testid="post-game-figures">
         <Figure label="K/D/A" value={`${p.kills} / ${p.deaths} / ${p.assists}`} sub={p.deaths === 0 ? "Perfect KDA" : `${p.kda.toFixed(2)} KDA`} testId="figure-kda" />
         <Figure label="CS" value={p.cs === null ? "—" : formatCount(p.cs)} sub={p.csPerMin === null ? null : `${p.csPerMin.toFixed(1)} / min`} testId="figure-cs" />
         <Figure label="Gold" value={p.gold === null ? "—" : formatKilo(p.gold)} sub={p.goldPerMin === null ? null : `${formatCount(Math.round(p.goldPerMin))} / min`} testId="figure-gold" />
@@ -233,10 +233,10 @@ function MoreStats({ p, support }: { p: DetailParticipant; support: boolean }) {
         const g = groups[k];
         return (
           <section key={k} aria-label={g.label} className="min-w-0" data-testid={`more-${k}`}>
-            <p className="label-text leading-4 [overflow-wrap:anywhere]" aria-hidden>
+            <p className="label-text leading-4 [overflow-wrap:anywhere] pages-sm:leading-5" aria-hidden>
               {g.label}
             </p>
-            <dl className="text-2xs leading-4 @min-[56rem]/pg:text-xs @min-[56rem]/pg:leading-5">
+            <dl className="text-2xs leading-4 @min-[56rem]/pg:text-xs @min-[56rem]/pg:leading-5 pgw-lg:text-xs pages-sm:leading-5 pages-md:leading-6">
               {g.rows.map(([key, label, value, spoken]) => (
                 <div key={key} className="flex items-baseline justify-between gap-1.5" data-testid={`more-${key}`}>
                   <dt className="min-w-0 text-fg-muted">
@@ -698,10 +698,10 @@ export function PostGame({ playerId, view, champ, variant, encounterLinks = fals
       ) : null}
       {/* The player, the build panels, the lane and the scoreboard, placed by VIEW_GRID. */}
       <div className={fitPaged ? FIT_PAGED_GRID : VIEW_GRID}>
-        <section aria-label={own && view.own ? "Your game" : `${nameOf(subject)}'s game`} className={cn("min-w-0 space-y-2 self-start @min-[56rem]/pg:space-y-2.5", !fitPaged && AREA.player, on("player"))} data-testid="post-game-yours" data-own={own || undefined}>
+        <section aria-label={own && view.own ? "Your game" : `${nameOf(subject)}'s game`} className={cn("min-w-0 space-y-2 self-start @min-[56rem]/pg:space-y-2.5 pages-sm:space-y-4 pages-md:space-y-6", !fitPaged && AREA.player, on("player"))} data-testid="post-game-yours" data-own={own || undefined}>
           {/* Who is inspected, and the way back to the profile's player: one line, as tall whoever it is. */}
           <div className="flex min-h-7 items-center gap-2 pointer-coarse:min-h-11" data-testid="inspected">
-            <p className="min-w-0 flex-1 truncate text-sm leading-5 @max-[20rem]/pg:whitespace-normal" aria-live="polite">
+            <p className="min-w-0 flex-1 truncate text-sm leading-5 @max-[20rem]/pg:whitespace-normal pgw-lg:text-base pgw-lg:leading-6" aria-live="polite">
               <span className="font-semibold text-fg" data-testid="inspected-name">
                 {nameOf(subject)}
               </span>

@@ -49,8 +49,8 @@ export function ScoreSummary({ scores, score, timeline }: { scores: MatchScores 
   // Two lines of fixed heights, each short enough never to wrap: the score with its place badge, then its place and the (i).
   return (
     <span className="inline-flex flex-col items-end" data-testid="inspected-score" data-state="ok" data-version={SCORE_VERSION}>
-      <span className="flex h-7 items-center gap-2 whitespace-nowrap">
-        <span className="text-2xl font-bold leading-none tabular-nums text-fg" data-testid="performance-value">
+      <span className="flex h-7 items-center gap-2 whitespace-nowrap pgw-lg:h-8">
+        <span className="text-2xl font-bold leading-none tabular-nums text-fg pgw-lg:text-figure" data-testid="performance-value">
           {formatNumber(score.score, 1)}
         </span>
         <span className="sr-only"> performance score, </span>
