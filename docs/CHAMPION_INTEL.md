@@ -888,9 +888,10 @@ holds each; screenshots before and after in the lane's notes, never in the repos
 - **What is stored and not shown.** Kept as they are, with no destructive migration, though no page
   reads them since Matchup Intel was retired (23 Nov 2026, and its band on 1 Dec 2026):
   - each champion's Riot tips (`allytips`, `enemytips`), inside the stored abilities;
-  - `account_match_prep` (Matchup Intel's evidence from the team's own games): nothing writes or
-    reads it any more; a row still goes with
-    its game, and an erasure still deletes the rows of the games it de-identifies;
+  - `account_match_prep` (Matchup Intel's evidence from the team's own games): read and written by
+    nothing since 23 Nov 2026, and dropped with its rows by migration 0076 on 8 Dec 2026, under the
+    owner's approval of 1 Dec 2026, once the 7 Dec backup held them (docs/DATA_PIPELINES.md,
+    "Dropped tables (Matchup Intel's evidence)");
   - `matchup_notes` (migration 0071; the reviewed notes administrators wrote from 27 Nov to 1 Dec
     2026): nothing reads or writes it; an erasure, and an account's deletion, still remove the links
     to the administrator's account, and the notes stay ([MATCHUP_INTEL.md](MATCHUP_INTEL.md));

@@ -105,12 +105,13 @@ describe("migration 0074: the Master+ design's empty tables", () => {
       await db.execute(sql`INSERT INTO global_build_totals (patch, category) VALUES ('16.23', 'rift')`);
       const before = await tables(db);
       expect(before).toEqual(expect.arrayContaining(RETIRED));
-      const kept = before.filter((t) => !RETIRED.includes(t) && t !== "uniiverse_migrations");
+      // account_match_prep goes in 0076, applied in the same run (its own test: retire-match-prep.test.ts).
+      const kept = before.filter((t) => !RETIRED.includes(t) && t !== "uniiverse_migrations" && t !== "account_match_prep");
       const others = Object.fromEntries(await Promise.all(kept.map(async (t) => [t, await count(db, t)] as const)));
       expect(others).toMatchObject({ teams: 1, global_build_totals: 1 });
 
       expect((await runMigrations(db, { useAdvisoryLock: true })).applied).toEqual([TAG, ...AFTER]);
-      expect(await tables(db)).toEqual(before.filter((t) => !RETIRED.includes(t)));
+      expect(await tables(db)).toEqual(before.filter((t) => !RETIRED.includes(t) && t !== "account_match_prep"));
       // Their keys and row types went with them; every other table keeps its rows; no warning.
       expect(rowsOf(await db.execute(sql`SELECT typname FROM pg_type WHERE typname LIKE '%high_elo%'`))).toEqual([]);
       expect(rowsOf(await db.execute(sql`SELECT conname FROM pg_constraint WHERE conname LIKE 'high_elo%'`))).toEqual([]);
@@ -126,7 +127,7 @@ describe("migration 0074: the Master+ design's empty tables", () => {
         return rowsOf(await tx.execute(sql`SELECT current_setting('lock_timeout') AS v`));
       });
       expect(after).toEqual([{ v: "7s" }]);
-      expect(await tables(db)).toEqual(before.filter((t) => !RETIRED.includes(t)));
+      expect(await tables(db)).toEqual(before.filter((t) => !RETIRED.includes(t) && t !== "account_match_prep"));
       expect(ownWarnings(o)).toEqual([]);
     } finally {
       await o.close();

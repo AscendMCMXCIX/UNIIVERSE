@@ -50,7 +50,7 @@ names and counts, no identifier.
   (`src/server/privacy/erasure.ts`, `tests/db/matchup-notes.test.ts`). The privacy notice says so.
 - **`match_details_champions_idx`** (migration 0069): its only reader was the lane statement. It costs
   a little on every `match_details` write; dropping it needs a migration (the owner's decision).
-- **`account_match_prep`**, kept since the first retirement (23 Nov 2026).
+- **`account_match_prep`**, kept since the first retirement (23 Nov 2026), then dropped with its rows by migration 0076 on 8 Dec 2026 (the owner's approval of 1 Dec 2026; docs/DATA_PIPELINES.md, "Dropped tables (Matchup Intel's evidence)").
 - **Audit Logs:** the `matchup-note.*` labels and sentences, so earlier entries still read.
 
 ## Old links
