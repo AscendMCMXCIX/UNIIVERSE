@@ -777,6 +777,11 @@ test("a phone held sideways opens a game as the match window, never under its ca
   }).toPass({ timeout: 15_000 });
   await expect(page.getByTestId("match-expanded")).toHaveCount(0);
   await expect(win.getByTestId("match-detail-nav")).toBeVisible();
+  // Its pages keep the baseline proportions: a short window scrolls as one, so it gives them no tier (post-game.tsx, usePageRoom).
+  const breakdown = win.getByTestId("match-breakdown");
+  await expect(breakdown).toHaveAttribute("data-paged", "true");
+  await expect(breakdown).not.toHaveAttribute("data-timeline", "loading", { timeout: 15_000 });
+  await expect(breakdown).toHaveAttribute("data-pg-room", "xs");
   await page.goBack();
   await expect(win).toHaveCount(0);
   await expect(page).not.toHaveURL(/match=/);

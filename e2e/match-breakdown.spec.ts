@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page } from "./test";
 import { widenText } from "./wide-text";
-import { closeGame, opensFullScreen, openGame, pastGameHeader, showGamePage, inTheFlow } from "./match-history";
+import { closeGame, opensFullScreen, openGame, openMatchWindow, pastGameHeader, showGamePage, inTheFlow } from "./match-history";
 import { NARROW_MOUSE_WINDOWS, expectInReach } from "./reach";
 import { AxeBuilder } from "@axe-core/playwright";
 
@@ -265,6 +265,197 @@ test("phones: the game's window shows Player, Build and Scoreboard one at a time
       await expect(breakdown.getByTestId("inspect-back")).toBeVisible();
       await closeGame(card);
     }
+  }
+});
+
+/*
+  The phone window's proportions (docs/DESIGN_SYSTEM.md, "The post-game view", the phone's tiers): the room the window gives
+  its pages picks a tier (PostGame's data-pg-room: xs, the baseline, under 32rem; sm, md and lg from 32, 37 and 43rem), the
+  view's width on a phone a band (375px phones; 390–414; 428–440), and the pages open up with them. Tablets, desktops, the
+  workspace's game window and the view under a card never have tiers. The safe areas are an installed iPhone's (CSS px).
+*/
+type PhoneScreen = { width: number; height: number; top?: number; bottom?: number };
+async function phoneScreen(page: Page, s: PhoneScreen) {
+  await page.setViewportSize({ width: s.width, height: s.height });
+  const cdp = await page.context().newCDPSession(page);
+  const top = s.top ?? 0;
+  const bottom = s.bottom ?? 0;
+  await cdp.send("Emulation.setSafeAreaInsetsOverride", { insets: { top, topMax: top, bottom, bottomMax: bottom, left: 0, leftMax: 0, right: 0, rightMax: 0 } });
+  return cdp;
+}
+const screenName = (s: PhoneScreen) => `${s.width}×${s.height}${s.top || s.bottom ? ` with insets ${s.top ?? 0}/${s.bottom ?? 0}` : ""}`;
+
+test("phones: the game window's pages take a tier from the room the window gives them: xs at 320 × 568 and at 200% text, sm at 375 × 667, md at 390 × 844 and 393 × 852 installed, lg at 430 × 932", async ({ page }, info) => {
+  test.skip(info.project.name !== "phone", "the phone's game window");
+  test.setTimeout(240_000);
+  const cases: Array<PhoneScreen & { room: string; text?: number }> = [
+    { width: 320, height: 568, room: "xs" },
+    { width: 375, height: 667, room: "sm" },
+    { width: 390, height: 844, top: 47, bottom: 34, room: "md" },
+    { width: 393, height: 852, top: 59, bottom: 34, room: "md" },
+    { width: 430, height: 932, room: "lg" },
+    { width: 375, height: 667, room: "xs", text: 32 },
+  ];
+  for (const c of cases) {
+    const cdp = await phoneScreen(page, c);
+    if (c.text) await cdp.send("Page.setFontSizes", { fontSizes: { standard: c.text, fixed: 26 } });
+    await openHistory(page, "MID");
+    const card = page.getByTestId("match-card").first();
+    const breakdown = await openGame(card);
+    await settled(breakdown);
+    await expect(breakdown, `${screenName(c)}${c.text ? " at 200% text" : ""}`).toHaveAttribute("data-pg-room", c.room);
+    await closeGame(card);
+  }
+});
+
+test("tablets and desktops: the game's view has no phone tiers, under its card, in the match window or in the workspace's game window", async ({ page }, info) => {
+  test.skip(info.project.name === "phone", "the phone's tiers: the test above");
+  await openHistory(page, "MID");
+  // A tablet opens the game under its card; the desktop project's 1440 × 900 in the workspace's game window.
+  const card = page.getByTestId("match-card").first();
+  const breakdown = await openGame(card);
+  await settled(breakdown);
+  await expect(breakdown).toHaveAttribute("data-variant", /.+/);
+  expect(await breakdown.getAttribute("data-pg-room")).toBeNull();
+  await closeGame(card);
+  // The match window (a link to a game not on the page), on a desktop just under the workspace's gate.
+  await inTheFlow(page);
+  const win = await openMatchWindow(page);
+  const inWindow = win.getByTestId("match-breakdown");
+  await expect(inWindow).toBeVisible({ timeout: 15_000 });
+  await settled(inWindow);
+  expect(await inWindow.getAttribute("data-pg-room")).toBeNull();
+});
+
+test("phones: the Player page grows with the phone: 18px figures at 375 and 20px from 390, the items 26 and 28px, the score column as tall as the 64px portrait; a 320px phone keeps the baseline", async ({ page }, info) => {
+  test.skip(info.project.name !== "phone", "the phone's game window");
+  test.setTimeout(180_000);
+  const cases: Array<PhoneScreen & { figure: number; item: number; level: boolean }> = [
+    { width: 375, height: 667, figure: 18, item: 26, level: true },
+    { width: 390, height: 844, top: 47, bottom: 34, figure: 20, item: 28, level: true },
+    { width: 320, height: 568, figure: 16, item: 26, level: false },
+  ];
+  for (const c of cases) {
+    await phoneScreen(page, c);
+    await openHistory(page, "MID");
+    const card = page.getByTestId("match-card").first();
+    const breakdown = await openGame(card);
+    await settled(breakdown);
+    await expect(breakdown).toHaveAttribute("data-pg-room", c.width === 320 ? "xs" : /^(sm|md|lg)$/);
+    const m = await breakdown.evaluate((bd) => {
+      const value = bd.querySelector("[data-testid=figure-kda] > div:nth-child(2)")!;
+      const item = bd.querySelector<HTMLElement>("[data-testid=post-game-items] [style]")!;
+      const score = bd.querySelector("[data-testid=loadout-name]")!.parentElement!;
+      const portrait = bd.querySelector("[data-testid=post-game-loadout] > span:first-child > :first-child")!;
+      return { figure: parseFloat(getComputedStyle(value).fontSize), item: Math.round(item.getBoundingClientRect().width), score: Math.round(score.getBoundingClientRect().height), portrait: Math.round(portrait.getBoundingClientRect().height) };
+    });
+    const label = screenName(c);
+    expect(m.figure, `${label}: a figure's value`).toBe(c.figure);
+    expect(m.item, `${label}: an item of the loadout`).toBe(c.item);
+    if (c.level) {
+      expect(m.portrait, `${label}: the portrait`).toBe(64);
+      expect(m.score, `${label}: the score column level with the portrait`).toBe(m.portrait);
+    }
+    await closeGame(card);
+  }
+});
+
+test("phones: the Build page grows with the phone: the first sub-tab's words on the content's edge, the build's items 26 and 28px, the skill grid's cells 24px, the runes on a 30px pitch, the lane's rows open; at 320 a long rune name wraps whole", async ({ page }, info) => {
+  test.skip(info.project.name !== "phone", "the phone's game window");
+  test.setTimeout(180_000);
+  for (const c of [{ width: 375, height: 667, item: 26 }, { width: 390, height: 844, top: 47, bottom: 34, item: 28 }] as Array<PhoneScreen & { item: number }>) {
+    await phoneScreen(page, c);
+    await openHistory(page, "MID");
+    const { card, breakdown } = await openGameWithTimeline(page, true);
+    await settled(breakdown);
+    const label = screenName(c);
+    await showGamePage(breakdown, "build");
+    await breakdown.getByTestId("panel-build").click();
+    const edge = await breakdown.evaluate((bd) => {
+      const tab = bd.querySelector<HTMLElement>("[data-testid=panel-build]")!;
+      const words = tab.getBoundingClientRect().left + parseFloat(getComputedStyle(tab).paddingLeft);
+      return { words, lane: bd.querySelector("[data-testid=post-game-lane]")!.getBoundingClientRect().left, laneHeight: bd.querySelector("[data-testid=post-game-lane]")!.getBoundingClientRect().height };
+    });
+    expect(Math.abs(edge.words - edge.lane), `${label}: Build Path's words start on the content's edge`).toBeLessThanOrEqual(1);
+    expect(edge.laneHeight, `${label}: the lane's rows open up`).toBeGreaterThanOrEqual(140);
+    const items = await breakdown.getByTestId("build-item").evaluateAll((els) => els.filter((e) => e.getClientRects().length).map((e) => Math.round(e.querySelector<HTMLElement>("[style]")!.getBoundingClientRect().width)));
+    expect(items.length, `${label}: the build path shows items`).toBeGreaterThan(0);
+    expect(Math.max(...items), `${label}: a build item`).toBe(c.item);
+    if (c.width === 390) {
+      await breakdown.getByTestId("panel-skills").click();
+      const cells = await breakdown.locator("[data-testid=skill-grid] td").evaluateAll((els) => [...new Set(els.filter((e) => e.getClientRects().length).map((e) => Math.round(e.getBoundingClientRect().height)))]);
+      expect(cells, `${label}: the skill grid's cells`).toEqual([24]);
+      await breakdown.getByTestId("panel-runes").click();
+      const pitch = await breakdown.getByTestId("rune-page").evaluate((rp) => {
+        const tops = (sel: string) => [...rp.querySelectorAll(sel)].map((e) => Math.round(e.getBoundingClientRect().top));
+        const primary = tops(":scope > section:first-child li");
+        const secondary = [...tops(":scope > section:last-child li"), ...tops("[data-testid=rune-shards]")];
+        return { primary: primary.slice(1).map((t, i) => t - primary[i]!), across: secondary.map((t, i) => t - primary[i]!) };
+      });
+      expect(new Set(pitch.primary), `${label}: the primary runes' pitch`).toEqual(new Set([30]));
+      expect(new Set(pitch.across), `${label}: the secondary runes and the shards on the primary's lines`).toEqual(new Set([0]));
+    }
+    await closeGame(card);
+  }
+  // At 320 (the panel 17.9rem wide) a long rune name wraps whole, never cut by an ellipsis (the spec's rune-name fix): the
+  // demo's names fit, so the two longest Riot ships are written into the page's first runes.
+  await phoneScreen(page, { width: 320, height: 568 });
+  await openHistory(page, "MID");
+  const card = page.getByTestId("match-card").first();
+  const breakdown = await openGame(card);
+  await settled(breakdown);
+  await showGamePage(breakdown, "build");
+  await breakdown.getByTestId("panel-runes").click();
+  await expect(breakdown.getByTestId("rune-page")).toBeVisible();
+  const cut = await breakdown.getByTestId("rune-page").evaluate((rp) => {
+    const names = [...rp.querySelectorAll<HTMLElement>("li > span:last-child")];
+    names[0]!.textContent = "Grasp of the Undying";
+    names.at(-1)!.textContent = "Minion Dematerializer";
+    return names.filter((n) => n.scrollWidth > n.clientWidth + 1).map((n) => n.textContent);
+  });
+  expect(cut, "320px: no rune name cut short").toEqual([]);
+  await closeGame(card);
+});
+
+test("phones: the window's chrome is tight round the pages: a footer of 60px or less with 44px steps, the home indicator's inset under them, the chevrons on the content's edge, the meta line whole", async ({ page }, info) => {
+  test.skip(info.project.name !== "phone", "the phone's game window");
+  test.setTimeout(180_000);
+  for (const c of [{ width: 375, height: 667 }, { width: 390, height: 844, top: 47, bottom: 34 }, { width: 320, height: 568 }] as PhoneScreen[]) {
+    await phoneScreen(page, c);
+    await openHistory(page, "MID");
+    const card = page.getByTestId("match-card").first();
+    const breakdown = await openGame(card);
+    await settled(breakdown);
+    const label = screenName(c);
+    const win = page.getByTestId("match-detail");
+    const m = await win.evaluate((w) => {
+      const nav = w.querySelector("[data-testid=match-detail-nav]")!;
+      const footer = nav.parentElement!.parentElement!;
+      const box = (id: string) => w.querySelector(`[data-testid=${id}]`)!.getBoundingClientRect();
+      const meta = w.querySelector("[data-testid=match-detail-meta]")!;
+      const parts = [...meta.querySelectorAll("span")];
+      return {
+        footer: footer.getBoundingClientRect().height,
+        footerBottom: parseFloat(getComputedStyle(footer).paddingBottom),
+        prev: box("match-detail-prev").height,
+        next: box("match-detail-next").height,
+        chevron: w.querySelector("[data-testid=match-detail-prev] svg")!.getBoundingClientRect().left,
+        content: box("match-breakdown").left,
+        meta: meta.textContent ?? "",
+        parts: parts.map((p) => p.textContent ?? ""),
+        split: parts.filter((p) => p.getClientRects().length > 1).map((p) => p.textContent),
+      };
+    });
+    expect(m.prev, `${label}: Previous`).toBeGreaterThanOrEqual(44);
+    expect(m.next, `${label}: Next`).toBeGreaterThanOrEqual(44);
+    if (c.bottom) expect(m.footerBottom, `${label}: the footer clears the home indicator`).toBe(c.bottom);
+    else expect(m.footer, `${label}: the footer`).toBeLessThanOrEqual(60);
+    expect(Math.abs(m.chevron - m.content), `${label}: Previous's chevron on the content's edge`).toBeLessThanOrEqual(1);
+    // The same words as before (the queue, the date and the patch, " · " between them), each part kept whole on its line.
+    expect(m.meta, `${label}: the meta line`).toBe(m.parts.join(" · "));
+    expect(m.parts.length, `${label}: the meta line's parts`).toBeGreaterThanOrEqual(2);
+    expect(m.split, `${label}: no meta part split across lines`).toEqual([]);
+    await closeGame(card);
   }
 });
 
