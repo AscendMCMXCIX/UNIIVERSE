@@ -8,7 +8,8 @@
 --     UTC) succeeded; its manifest says restoreChecked true, the backup role reads all 52 tables and
 --     writes none, account_match_prep holds 3,015 rows, and its newest migration is
 --     0075_global_builds_rank_groups, the head before this one.
---   - The dependencies (8 Dec 2026): no code reads or writes it (the erasure's delete, below, only
+--   - The dependencies (8 Dec 2026, on a fresh database; one only production had would make it keep
+--     the table, below): no code reads or writes it (the erasure's delete, below, only
 --     while it exists), and on a database migrated through 0075 no foreign key, view, function,
 --     trigger, policy, rule or publication refers to it; only its own key, index, row type and its
 --     foreign key to account_matches, which go with it.
@@ -21,14 +22,19 @@
 -- pending one in a single transaction (src/server/db/migrator.ts), so a failing cleanup migration
 -- would leave the app unable to open its database. So, in a block that catches its errors:
 --   - a table that no longer exists is skipped;
---   - it is locked (ACCESS EXCLUSIVE, waiting at most 5 s), so no row can arrive between the check
---     and the drop;
+--   - it is locked with its parent, account_matches, parent first (ACCESS EXCLUSIVE, waiting at most
+--     2 s for each): dropping it removes its foreign key's triggers on account_matches, so the drop
+--     needs that lock too, and taking both up front, in the order a cascading delete from
+--     account_matches takes them, means it cannot deadlock with an account's removal or an erasure;
+--     no row can arrive between the check and the drop. The wait is short because game reads queue
+--     behind it (at most about 4 s, once);
 --   - the check reads with row_security off, so a forced row-level security policy cannot hide a
 --     row from it: a read it would filter fails instead, and the table is kept;
 --   - a table holding a row newer than the backup is kept, with a WARNING;
 --   - otherwise it is dropped, rows and all, with no CASCADE: if anything depends on it (an
---     unexpected view, say), or its lock is not free within 5 s, or the statement is cancelled
---     (statement_timeout), or anything else goes wrong, it is kept, with a WARNING.
+--     unexpected view, say), or either lock is not free within 2 s, or the statement is cancelled
+--     (statement_timeout or a cancel request), or anything else goes wrong, it is kept, with a
+--     WARNING.
 -- Outside READ COMMITTED the check could read a snapshot taken before the lock, so then the table is
 -- kept, with a WARNING. The two settings it changes are given back at the end (later migrations run
 -- in the same transaction).
@@ -37,11 +43,13 @@
 -- (the WARNING reaches Postgres' log; the app does not print notices), and the erasure still deletes
 -- its rows of a de-identified game while it exists. A kept table stays until a later migration
 -- drops it.
--- Recovery, if ever needed: pg_restore --table account_match_prep from the 7 Dec backup (kept until
--- 4 Jan 2027, docs/BACKUPS.md) into a table a new migration recreates with 0067's statements as
--- CREATE TABLE IF NOT EXISTS and its grants block. Nothing reads it, so no code comes back. Reverting
--- this change alone recreates nothing: 0067 is already in the ledger, so it never runs again
--- (docs/DATA_PIPELINES.md, "Dropped tables").
+-- Recovery, if ever needed (docs/DATA_PIPELINES.md, "Dropped tables (Matchup Intel's evidence)"): a
+-- new migration recreates the table with 0067's statements as CREATE TABLE IF NOT EXISTS and its
+-- grants block; the 7 Dec backup's rows (kept until 4 Jan 2027, docs/BACKUPS.md) go into a staging
+-- copy without the foreign key, and only those whose game still exists are copied across; then the
+-- erasure records are applied again (docs/BACKUPS.md, "Restoring after an erasure"), since the backup
+-- predates any later erasure. Nothing reads it, so no code comes back. Reverting this change alone
+-- recreates nothing: 0067 is already in the ledger, so it never runs again.
 DO $$
 DECLARE
   newer boolean;
@@ -53,11 +61,11 @@ BEGIN
     RAISE WARNING 'migration 0076_retire_match_prep: kept account_match_prep: the transaction is %, not read committed, so the check could miss a row newer than the 7 Dec backup (Data jobs db-usage lists it)', current_setting('transaction_isolation');
     RETURN;
   END IF;
-  PERFORM set_config('lock_timeout', '5s', true);
+  PERFORM set_config('lock_timeout', '2s', true);
   PERFORM set_config('row_security', 'off', true);
   BEGIN
     IF to_regclass('public.account_match_prep') IS NOT NULL THEN
-      LOCK TABLE public.account_match_prep IN ACCESS EXCLUSIVE MODE;
+      LOCK TABLE public.account_matches, public.account_match_prep IN ACCESS EXCLUSIVE MODE;
       EXECUTE 'SELECT EXISTS (SELECT 1 FROM public.account_match_prep WHERE made_at >= timestamptz ''2026-12-07 12:06:03+00'')' INTO newer;
       IF newer THEN
         RAISE WARNING 'migration 0076_retire_match_prep: kept account_match_prep: it holds a row made since the 7 Dec backup, which that backup may not hold (Data jobs db-usage lists it)';
@@ -70,9 +78,9 @@ BEGIN
       GET STACKED DIAGNOSTICS detail = PG_EXCEPTION_DETAIL;
       RAISE WARNING 'migration 0076_retire_match_prep: kept account_match_prep: another object depends on it (%), and nothing is dropped with CASCADE (Data jobs db-usage lists it)', replace(detail, E'\n', '; ');
     WHEN lock_not_available THEN
-      RAISE WARNING 'migration 0076_retire_match_prep: kept account_match_prep: its lock was not free within 5 s (Data jobs db-usage lists it)';
+      RAISE WARNING 'migration 0076_retire_match_prep: kept account_match_prep: the lock on account_matches or account_match_prep was not free within 2 s (Data jobs db-usage lists it)';
     WHEN query_canceled THEN
-      RAISE WARNING 'migration 0076_retire_match_prep: kept account_match_prep: cancelled (statement_timeout) (Data jobs db-usage lists it)';
+      RAISE WARNING 'migration 0076_retire_match_prep: kept account_match_prep: cancelled (statement_timeout or a cancel request) (Data jobs db-usage lists it)';
     WHEN OTHERS THEN
       RAISE WARNING 'migration 0076_retire_match_prep: kept account_match_prep: % (SQLSTATE %) (Data jobs db-usage lists it)', SQLERRM, SQLSTATE;
   END;

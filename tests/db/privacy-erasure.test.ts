@@ -468,7 +468,11 @@ describe("personal-data erasure", () => {
     await db.insert(matchDetails).values({ matchId: "OC1_FORMER", platform: "oc1", queueId: 420, gameCreation: 1, gameDuration: 1800, teams: [], participants: [part("puuid-gone", "GoneGuy#OCE", 100, "Lux", "MIDDLE"), part("puuid-carol", "Carol#OCE", 100, "Jinx", "BOTTOM"), ...strangers(100, 3, 90), ...strangers(200, 5, 95)] });
     await db.insert(accountMatches).values({ accountId: id.carolAccount, matchId: "OC1_FORMER", gameCreation: 1, queueId: 420, championId: "Jinx", role: "ADC", win: true, teamId: 100 });
     await expect(formerMemberSubject(db, { puuid: "puuid-carol", riotId: "Carol#OCE" })).rejects.toThrow(/erase that member/);
+    // As on production once migration 0076 has dropped account_match_prep (the tests above ran with it kept):
+    // the shared game's erasure skips it, and its preview counts none.
+    await db.execute(sql`DROP TABLE account_match_prep`);
     const subject = await formerMemberSubject(db, { puuid: "puuid-gone", riotId: "GoneGuy#OCE", names: ["Gone Guy"] });
+    expect((await previewErasure(db, subject)).counts).toMatchObject({ gamesDeidentified: 1, evidenceRows: 0 });
     await eraseSubject(db, id.owner, subject);
     const [row] = await db.select().from(matchDetails).where(eq(matchDetails.matchId, "OC1_FORMER"));
     expect(row!.participants[0]).toMatchObject({ removed: true });

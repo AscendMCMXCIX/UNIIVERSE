@@ -218,7 +218,7 @@ describe("migration 0076: account_match_prep, rows and all", () => {
   }, 180_000);
 
   // One connection is all PGlite has, so another session's lock exists on Postgres only.
-  it.skipIf(!onPostgres)("keeps it when another session holds its lock past 5 s, and does not wait longer", async () => {
+  it.skipIf(!onPostgres)("keeps it when another session holds its lock past 2 s, and does not wait longer", async () => {
     const o = await opened(BEFORE);
     const other = await o.other!();
     try {
@@ -227,9 +227,40 @@ describe("migration 0076: account_match_prep, rows and all", () => {
       await other.query("BEGIN; SELECT count(*) FROM account_match_prep;");
       const started = Date.now();
       expect((await runMigrations(o.db, { useAdvisoryLock: true })).applied).toEqual([TAG]);
-      expect(Date.now() - started).toBeLessThan(15_000);
+      expect(Date.now() - started).toBeLessThan(10_000);
       expect(await present(o.db)).toBe(true);
-      expect(ownWarnings(o)).toEqual([`migration ${TAG}: kept ${TABLE}: its lock was not free within 5 s (Data jobs db-usage lists it)`]);
+      expect(ownWarnings(o)).toEqual([`migration ${TAG}: kept ${TABLE}: the lock on account_matches or account_match_prep was not free within 2 s (Data jobs db-usage lists it)`]);
+    } finally {
+      await other.query("ROLLBACK").catch(() => {});
+      await o.close();
+    }
+  }, 180_000);
+
+  // Added in review: the drop removes its foreign key's triggers on account_matches, so it needs that table's
+  // lock too. It takes it first (the order a cascading delete uses), waiting at most 2 s, and names both tables.
+  it.skipIf(!onPostgres)("keeps it when another session holds account_matches past 2 s, and holds game reads back only that long", async () => {
+    const o = await opened(BEFORE);
+    const other = await o.other!();
+    const reader = await o.other!();
+    try {
+      await seed(o.db);
+      await other.query("BEGIN; SELECT count(*) FROM account_matches;");
+      const started = Date.now();
+      const migrating = runMigrations(o.db, { useAdvisoryLock: true });
+      // A game read queued behind the migration's lock request waits no longer than that request.
+      await new Promise((r) => setTimeout(r, 300));
+      const readStarted = Date.now();
+      await reader.query("SELECT count(*) FROM account_matches");
+      expect(Date.now() - readStarted).toBeLessThan(3_000);
+      expect((await migrating).applied).toEqual([TAG]);
+      expect(Date.now() - started).toBeLessThan(10_000);
+      expect(await present(o.db)).toBe(true);
+      expect(await count(o.db, TABLE)).toBe(2);
+      expect(ownWarnings(o)).toEqual([`migration ${TAG}: kept ${TABLE}: the lock on account_matches or account_match_prep was not free within 2 s (Data jobs db-usage lists it)`]);
+      // Its lock request is gone with the block: account_matches takes writes again at once.
+      await other.query("ROLLBACK");
+      await o.db.execute(sql`DELETE FROM account_matches WHERE match_id = 'OC1_1'`);
+      expect(await count(o.db, TABLE)).toBe(1);
     } finally {
       await other.query("ROLLBACK").catch(() => {});
       await o.close();
@@ -237,14 +268,14 @@ describe("migration 0076: account_match_prep, rows and all", () => {
   }, 180_000);
 
   it.skipIf(!onPostgres)("keeps it, without failing, when the database's statement_timeout fires while its lock is held", async () => {
-    const o = await opened(BEFORE, { statement_timeout: "3s" });
+    const o = await opened(BEFORE, { statement_timeout: "1s" });
     const other = await o.other!();
     try {
       await other.query("BEGIN; LOCK TABLE account_match_prep IN ACCESS SHARE MODE;");
       expect((await runMigrations(o.db, { useAdvisoryLock: true })).applied).toEqual([TAG]);
       expect(await present(o.db)).toBe(true);
       expect(await tags(o.db)).toContain(TAG);
-      expect(ownWarnings(o)).toEqual([`migration ${TAG}: kept ${TABLE}: cancelled (statement_timeout) (Data jobs db-usage lists it)`]);
+      expect(ownWarnings(o)).toEqual([`migration ${TAG}: kept ${TABLE}: cancelled (statement_timeout or a cancel request) (Data jobs db-usage lists it)`]);
     } finally {
       await other.query("ROLLBACK").catch(() => {});
       await o.close();
@@ -261,6 +292,8 @@ describe("migration 0076: account_match_prep, rows and all", () => {
       await seed(db, "2026-12-08 09:00:00+00");
       await db.execute(sql.raw(`CREATE ROLE ${role} NOLOGIN NOSUPERUSER NOBYPASSRLS`));
       await db.execute(sql.raw(`ALTER TABLE account_match_prep OWNER TO ${role}`));
+      // It may lock account_matches too (the drop takes that lock first), so the read is what stops it.
+      await db.execute(sql.raw(`GRANT SELECT, UPDATE, DELETE ON account_matches TO ${role}`));
       await db.execute(sql`ALTER TABLE account_match_prep FORCE ROW LEVEL SECURITY`);
       await db.transaction(async (tx) => {
         await tx.execute(sql.raw(`SET LOCAL ROLE ${role}`));
