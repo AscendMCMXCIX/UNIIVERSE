@@ -41,8 +41,9 @@ import { ItemRow } from "./icon-img";
   second line, CS without its word (it stays for screen readers); under 17.5rem (a phone at 200%
   text) each part wraps whole.
   Every row is the same height in a layout, so the ten line up.
-  In the phone window's pages (data-pg-room, post-game.tsx) the portrait's column is its own 28px;
-  with more room the rows open to 36px (md) and 40–44px (lg) with a 14px name, never more columns.
+  In the phone window's pages (data-pg-room, post-game.tsx) the rows open with the room: 36px (sm),
+  40px (md) and 44px (lg), with a 14px name from md; from 390px phones the portrait is 28px in its
+  own column (32px at lg on 428px phones). Never more columns.
 */
 
 const OBJECTIVES: Array<[string, string, string]> = [
@@ -286,17 +287,18 @@ const ROW = cn(
   "@min-[30rem]/sb:min-h-9 @min-[30rem]/sb:py-0.5 @min-[30rem]/sb:grid-cols-[2rem_minmax(0,1fr)_3.5rem_auto_3.5rem_2.75rem] @min-[30rem]/sb:gap-x-3 @min-[30rem]/sb:px-2.5",
   "@min-[17.5rem]/sb:@max-[21rem]/sb:grid-cols-[1.5rem_minmax(0,1fr)_auto_auto] @min-[17.5rem]/sb:@max-[21rem]/sb:px-0.5",
   "@max-[17.5rem]/sb:flex @max-[17.5rem]/sb:flex-wrap @max-[17.5rem]/sb:gap-y-0.5 @max-[17.5rem]/sb:py-1",
-  // A phone window's pages (post-game.tsx, data-pg-room): the portrait's column its own 28px under 30rem (each class carries
-  // its built-in band's bounds, so it never reaches the 6-column board or the other band); the rows 36px from md, 40px from
-  // lg and 44px at 428px and wider, where the portrait is 32px (globals.css: the pgw bands; later variants win).
-  "pages:@min-[21rem]/sb:@max-[30rem]/sb:grid-cols-[1.75rem_minmax(0,1fr)_auto_2.25rem] pages:@min-[17.5rem]/sb:@max-[21rem]/sb:grid-cols-[1.75rem_minmax(0,1fr)_auto_auto] pages-md:pgw:min-h-9 pages-lg:pgw:min-h-10 pages-lg:pgw-lg:min-h-11 pages-lg:pgw-lg:grid-cols-[2rem_minmax(0,1fr)_auto_2.25rem] pages-lg:pgw-lg:px-2.5",
+  // A phone window's pages (post-game.tsx, data-pg-room; globals.css: the tiers and pgw bands, later variants win): the rows
+  // 36px from sm, 40px from md and 44px from lg. From 390px phones (pgw-md, pgw-lg) the portrait is 28px in its own column,
+  // 32px at lg on 428px phones; a 375px phone keeps the baseline's 24px, which leaves the rank its width. Inside a pgw band
+  // the board is always the 4-column one (it is narrower than 30rem), so these classes need no board bounds.
+  "pages-sm:pgw:min-h-9 pages-md:pgw:min-h-10 pages-lg:pgw:min-h-11 pgw-md:grid-cols-[1.75rem_minmax(0,1fr)_auto_2.25rem] pgw-lg:grid-cols-[1.75rem_minmax(0,1fr)_auto_2.25rem] pages-lg:pgw-lg:grid-cols-[2rem_minmax(0,1fr)_auto_2.25rem] pages-lg:pgw-lg:px-2.5",
 );
 
 /** A player whose personal data was erased: their place in the game, and nothing about them. */
 function RemovedRow() {
   return (
     <li className={ROW} data-testid="participant" data-removed>
-      <span className="col-start-1 row-span-2 row-start-1 grid h-6 w-6 place-items-center rounded bg-surface-3 text-fg-subtle @min-[30rem]/sb:h-8 @min-[30rem]/sb:w-8 pages:@max-[30rem]/sb:size-7 pages-lg:pgw-lg:size-8" aria-hidden>
+      <span className="col-start-1 row-span-2 row-start-1 grid h-6 w-6 place-items-center rounded bg-surface-3 text-fg-subtle @min-[30rem]/sb:h-8 @min-[30rem]/sb:w-8 pgw-md:size-7 pgw-lg:size-7 pages-lg:pgw-lg:size-8" aria-hidden>
         <UserX className="h-3.5 w-3.5" />
       </span>
       <span className="col-span-3 col-start-2 row-span-2 row-start-1 min-w-0 truncate text-xs text-fg-muted @min-[30rem]/sb:col-span-5" data-testid="participant-name">
@@ -404,7 +406,7 @@ function Row({ x, champ, group, lane, rank, queueId, checking, met, meetHref, se
       />
       {group ? <span className={cn("absolute inset-y-1 left-0 w-[3px] rounded-r-full", GROUP_MARK[group.index] ?? GROUP_MARK[0])} aria-hidden /> : null}
       <span className="relative col-start-1 row-span-2 row-start-1 shrink-0 self-center">
-        <ChampionPortrait champion={c} size="xs" className={cn("@min-[30rem]/sb:h-8 @min-[30rem]/sb:w-8 pages-lg:pgw-lg:size-8", member && "ring-2 ring-fg-muted/70")} />
+        <ChampionPortrait champion={c} size="xs" className={cn("h-6 w-6 @min-[30rem]/sb:h-8 @min-[30rem]/sb:w-8 pgw-md:size-7 pgw-lg:size-7 pages-lg:pgw-lg:size-8", member && "ring-2 ring-fg-muted/70")} />
         {x.champLevel !== null ? <span className="absolute -bottom-1 -right-1 rounded bg-bg px-0.5 text-4xs font-semibold tabular-nums leading-3 text-fg-muted">{x.champLevel}</span> : null}
       </span>
       <span className="col-start-2 row-start-1 flex min-w-0 items-center gap-1.5 self-end leading-4 @max-[17.5rem]/sb:basis-[calc(100%-2rem)]">

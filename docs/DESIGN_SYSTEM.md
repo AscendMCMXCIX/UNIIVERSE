@@ -165,10 +165,11 @@ decorative chrome.
         across both paths with the shards on it; the lane's rows 28px from sm and 32px from md (its loading
         reserve with them). Measured with a timeline: 351px at sm, 371 from md; at 320 a long rune name
         wraps whole instead of ending in an ellipsis;
-      - Scoreboard: the portrait's column its own 28px on every phone page (it filled the 4px gap of a
-        24px column before); rows 32px at xs and sm, 36px with a 14px name at md, 40px at lg and 44px at lg
-        on a 428+ phone (32px portrait, 20px items). Measured boards with their notes: 393px solo at sm,
-        441 at md, 481 at lg (390–414) and 521 at lg (428+).
+      - Scoreboard: rows 32px at xs, 36px at sm, 40px with a 14px name at md and 44px at lg (the visual
+        review of 8 Dec 2026: the board left about 100px of the page unused at sm and 150px at md). From
+        390px phones the portrait is 28px in a column of its own (32px at lg on a 428+ phone, with 20px
+        items); a 375px phone and a 320px one keep the baseline's 24px portrait, which leaves the rank its
+        width there. Outside the phone pages the board is the baseline's.
 
       Every page fits without scrolling at sm, md and lg (a board with possible groups on both teams may
       overrun 393 × 659 by about 4px, against 32px before); at 320 × 568 the Player page scrolls about

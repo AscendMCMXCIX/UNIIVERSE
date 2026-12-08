@@ -43,8 +43,8 @@ anything above the view), never from the viewport or `innerHeight`: PostGame's `
 under 32rem, `sm` from 32rem, `md` from 37rem and `lg` from 43rem, and from `sm` the view's width picks a
 band (375px phones; 390–414; 428–440). Measured: 375 × 667 is sm, 390 × 844 and 393 × 852 with an
 installed iPhone's insets are md, 430 × 932 is lg. A 320px phone (and Safari's 375 SE) keeps the baseline
-sizes with only the tighter chrome, the page tabs' 14px, the sub-tabs' alignment, the scoreboard
-portrait's column and the rune names' wrap; its Player page and a board with groups scroll as before, by
+sizes with only the tighter chrome, the page tabs' 14px, the sub-tabs' alignment and the rune names'
+wrap; its Player page and a board with groups scroll as before, by
 less. A phone held sideways, a window that scrolls as one and 200% text (a 32px root needs 1024px for sm)
 are always `xs`. The tier is measured again as the window, its header or footer, or the root's size
 changes (Safari's collapsing toolbar can move a window across sm and md while it is open; its pages

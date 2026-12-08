@@ -109,7 +109,7 @@ test("an open game ends with a control that closes it and brings its card into v
   }).toPass({ timeout: 5_000 });
 });
 
-test("a phone's scoreboard row is two lines of 32px: the name, K/D/A and score, then the build, the rank (whole) and CS; at 320px too", async ({ page }) => {
+test("a phone's scoreboard row is two lines of 32–36px: the name, K/D/A and score, then the build, the rank (whole) and CS; at 320px too", async ({ page }) => {
   test.skip(!isPhone(page), "the phone layout");
   const profile = await profileOf(page, "SUPPORT");
   for (const size of [page.viewportSize()!, { width: 320, height: 568 }]) {
@@ -123,7 +123,8 @@ test("a phone's scoreboard row is two lines of 32px: the name, K/D/A and score, 
       const row = rows.nth(i);
       const box = (await row.boundingBox())!;
       // Two lines since 24 Nov 2026 (the name, K/D/A and score; the build, the rank and CS), so the ten
-      // rows and both bands fit the window's Scoreboard page (three lines of about 60px before).
+      // rows and both bands fit the window's Scoreboard page (three lines of about 60px before): 32px
+      // with little room (320 × 568), 36px with a 375 × 667 window's.
       expect(box.height, `${size.width}px, row ${i}`).toBeLessThanOrEqual(36);
       const rankText = row.getByTestId("participant-rank-text");
       if (await rankText.count()) expect(await rankText.evaluate((e) => e.scrollWidth <= e.clientWidth + 1), `${size.width}px, row ${i}: the rank whole`).toBe(true);
@@ -132,7 +133,7 @@ test("a phone's scoreboard row is two lines of 32px: the name, K/D/A and score, 
       const parts = await Promise.all(["participant-name", "participant-kda", "participant-items-phone", "participant-cs", "participant-score"].map(async (t) => (await row.getByTestId(t).boundingBox())!));
       for (const p of parts) expect(p.x + p.width, `${size.width}px, row ${i}`).toBeLessThanOrEqual(box.x + box.width + 0.5);
       const [name, kda, items, cs, score] = parts;
-      // The portrait in a column of its own width (28px), clear of the name (it filled the 4px gap in a 24px column before).
+      // The portrait inside its own column, clear of the name (24px on these phones, 28px from 390px: the next test).
       const portrait = (await row.locator("img, [role=img]").first().boundingBox())!;
       expect(portrait.x + portrait.width, `${size.width}px, row ${i}: the portrait clear of the name`).toBeLessThanOrEqual(name!.x - 3);
       expect(kda!.x + kda!.width, `${size.width}px, row ${i}: the K/D/A before the score`).toBeLessThanOrEqual(score!.x + 0.5);
@@ -146,15 +147,17 @@ test("a phone's scoreboard row is two lines of 32px: the name, K/D/A and score, 
   }
 });
 
-test("a phone's scoreboard rows open up with the room the game window gives them: 36px with a 14px name from md (390 × 844 installed), 40px at lg (393 × 852), 44px at 430 × 932", async ({ page }) => {
+test("a phone's scoreboard rows open up with the room the game window gives them: 36px at sm (375 × 667), 40px with a 14px name at md (390 × 844 installed), 44px at lg (393 × 852, 430 × 932)", async ({ page }) => {
   test.skip(!isPhone(page), "the phone layout");
   test.setTimeout(150_000);
   const profile = await profileOf(page, "SUPPORT");
   const cdp = await page.context().newCDPSession(page);
   const cases = [
-    { width: 390, height: 844, top: 47, bottom: 34, room: "md", row: 36 },
-    { width: 393, height: 852, top: 0, bottom: 0, room: "lg", row: 40 },
-    { width: 430, height: 932, top: 0, bottom: 0, room: "lg", row: 44 },
+    // The portrait: the baseline's 24px on a 375px phone (the rank keeps its width), 28px from 390px, 32px at lg from 428px.
+    { width: 375, height: 667, top: 0, bottom: 0, room: "sm", row: 36, name: 12, portrait: 24 },
+    { width: 390, height: 844, top: 47, bottom: 34, room: "md", row: 40, name: 14, portrait: 28 },
+    { width: 393, height: 852, top: 0, bottom: 0, room: "lg", row: 44, name: 14, portrait: 28 },
+    { width: 430, height: 932, top: 0, bottom: 0, room: "lg", row: 44, name: 14, portrait: 32 },
   ];
   for (const c of cases) {
     await page.setViewportSize({ width: c.width, height: c.height });
@@ -165,11 +168,12 @@ test("a phone's scoreboard rows open up with the room the game window gives them
     await showGamePage(breakdown, "board");
     const label = `${c.width}×${c.height}${c.top ? " installed" : ""}`;
     const rows = await breakdown.locator('[data-testid="participant"]:not([data-removed])').evaluateAll((els) =>
-      els.map((e) => ({ height: Math.round(e.getBoundingClientRect().height), name: parseFloat(getComputedStyle(e.querySelector("[data-testid=participant-name]")!).fontSize) })),
+      els.map((e) => ({ height: Math.round(e.getBoundingClientRect().height), name: parseFloat(getComputedStyle(e.querySelector("[data-testid=participant-name]")!).fontSize), portrait: Math.round(e.querySelector("img, [role=img]")!.getBoundingClientRect().width) })),
     );
     expect(rows.length, label).toBeGreaterThan(0);
     expect([...new Set(rows.map((r) => r.height))], `${label}: every row`).toEqual([c.row]);
-    expect([...new Set(rows.map((r) => r.name))], `${label}: the names`).toEqual([14]);
+    expect([...new Set(rows.map((r) => r.name))], `${label}: the names`).toEqual([c.name]);
+    expect([...new Set(rows.map((r) => r.portrait))], `${label}: the portraits`).toEqual([c.portrait]);
     // The board and its notes still fit the page, nothing scrolling.
     expect(await page.getByTestId("match-detail-body").evaluate((b) => b.scrollHeight - b.clientHeight), `${label}: the window's body needs no scroll`).toBeLessThanOrEqual(1);
     await page.getByTestId("match-detail-close").click();
