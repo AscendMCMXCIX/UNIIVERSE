@@ -36,7 +36,7 @@ Since #378's deploy passed its Production check (4 Dec 2026), UNIIVERSE is in ma
   - the scheduled monitoring, backups and audits ("Scheduled checks"; docs/OWNER_ACTIONS.md, "Not yours");
   - investigating recurring failures, genuine regressions, security vulnerabilities and data-integrity problems, and fixing them through a branch, a PR and green CI, per CLAUDE.md;
   - the dated work the calendar forces: 2027's ranked start date when Riot publishes it, 2028's ranked year, Node.js 24 before 30 Apr 2027.
-- **Nothing destructive in the database** without a verified, recoverable backup and the owner's explicit approval. `account_match_prep` (item 22) has that approval, on its conditions: the 8 Dec check acts only once the 7 Dec backup's restore check passes and no dependency remains.
+- **Nothing destructive in the database** without a verified, recoverable backup and the owner's explicit approval. `account_match_prep` (item 22) was dropped on 8 Dec under that approval, once its conditions were met ("`account_match_prep` dropped (8 Dec 2026)", below).
 - **This file and docs/OWNER_ACTIONS.md stay accurate.** The owner's open items are in docs/OWNER_ACTIONS.md, in priority order at its top.
 
 **State on 4 Dec 2026:**
@@ -58,6 +58,13 @@ Since #378's deploy passed its Production check (4 Dec 2026), UNIIVERSE is in ma
   - phones' LCP p75 ≤ 4 s, 27% good (30 Nov: ≤ 4 s, 36% good), against ≤ 2.5 s;
   - the week held 9 production deploys (16 the week before) and no change to Team Overview's code. No bucket moved; the good shares fell, on small samples (Outstanding, record 3).
 - **The weekly backup:** Database backup run 47816577506 (uniiverse-backups, 7 Dec, 12:06 UTC) passed. 52 tables, as expected after `0074_retire_high_elo`; its restore check restored all 52 tables and every table's rows. The encrypted file is 52 MB, 26% of the 200 MB limit. So the 8 Dec check's backup condition is met.
+
+### `account_match_prep` dropped (8 Dec 2026)
+- **The approval and its conditions** (docs/OWNER_ACTIONS.md, item 22): the 7 Dec backup (run 47816577506) passed with its restore checked and holds the table's 3,015 rows; on 8 Dec nothing depended on the table, in the code or on a fresh database.
+- **The change:** #383, merged at 10:52 UTC as f8b1519c. Migration `0076_retire_match_prep` drops the table with its rows, written never to fail, like 0074: it locks `account_matches` and then the table (2 s each, no deadlock with a cascading delete), reads with `row_security` off, runs only under READ COMMITTED, drops with no CASCADE, keeps the table with a warning on any error, and keeps it if a row is newer than the backup. The schema entry is gone; the erasure's delete stays guarded by the table's existence, for a later maintenance release. Two independent reviews (destructive): no blockers, their minor findings fixed in one round (the lock order, the warnings, the recovery recipe).
+- **CI:** every job passed on 13f82f88, the CI gate included. No Database backup run was in progress at the merge.
+- **On production:** the Production check passed on the deploy (48044290526). Data jobs run 48045396375 (`auth-audit db-usage`, on f8b1519): 76 migrations applied, newest `0076_retire_match_prep`; `db-usage` reports `account_match_prep` gone (33 of the 38 retired tables gone; the other 5 are the Ranked Development records, which erasure still reads until their own drop); `auth-audit` passed.
+- **The backup:** the 7 Dec backup is the last one holding those rows and expires on 4 Jan 2027. The next weekly run should read 51 tables, newest migration 0076 (docs/BACKUPS.md).
 
 ## Data jobs alerts of 2–3 Dec 2026
 
@@ -98,7 +105,7 @@ The owner missed the splash art behind each champion's entry and found the page 
 **Answers recorded** (docs/OWNER_ACTIONS.md):
 - 16 keep; 17 leave dormant; 24 accept.
 - 21: investigated before accepting (security stage 1, below).
-- 22: `account_match_prep` approved, once the 7 Dec backup is restore-checked and no dependencies remain. A scheduled check on 8 Dec does it.
+- 22: `account_match_prep` approved, once the 7 Dec backup is restore-checked and no dependencies remain. Done on 8 Dec (migration 0076, #383).
 - 26: with the owner.
 - Riot's written confirmation is required before builds are switched on.
 
@@ -166,7 +173,7 @@ The owner missed the splash art behind each champion's entry and found the page 
 - **Dormant empty tables:** migration 0074 drops `high_elo_counts`, `high_elo_cursors` and `high_elo_population`, which held 0 rows in the restore-checked backup of 30 Nov (uniiverse-backups 46417552919).
   - It can never fail: a table holding a row, or with something depending on it, is kept with a warning, and db-usage lists it.
   - Two independent reviews (destructive), their fixes applied.
-  - `account_match_prep` (3,015 rows) is not covered; item 22 asks.
+  - `account_match_prep` (3,015 rows) was not covered; item 22 asked, and migration 0076 dropped it on 8 Dec.
 - **Old branches:** an engineering session cannot delete branches (refused on 1 Dec), so `scripts/delete-merged-branches.sh` holds the 362 checked branches for the owner (item 8). The 33 with outstanding or unmerged work stay.
 - **The 23 Nov backup:** let it expire. The 30 Nov backup is newer and restore-checked.
 
