@@ -11,6 +11,10 @@ import { expect, test, type Page } from "@playwright/test";
   none may attempt one. The list is read from src/app itself, so a new page is swept without a change
   here: [id] is a teammate's profile, and [token] an invitation that does not exist.
 
+  A refusal is counted where it happens, on the client: every statement, in a transaction or not,
+  goes through the client's execProtocolStream, which the sweep wraps. So a read path that swallows
+  its own failure (as the multikill rates' load does) is still caught, whatever the database logs.
+
   Each page also has to render: a page that fails is listed in NOT_RENDERED with its plan
   (docs/2.0/FEATURE_PARITY.md), so a failure that could hide a write is never passed over silently.
 */
@@ -54,7 +58,8 @@ async function sweep(page: Page, as: string): Promise<Visit[]> {
   page.on("console", (message) => {
     if (message.type() !== "error") return;
     const text = message.text();
-    if (/read-only transaction/i.test(text)) readOnly.push(text.split("\n")[0]!);
+    // Also the database worker's own report of the refusal, where it logs one.
+    if (/read-only transaction/i.test(text)) readOnly.push(`logged: ${text.split("\n")[0]!}`);
     // An error boundary's report, or the client's own: a page that did not render.
     if (text.startsWith("[desktop]")) failures.push(text.split("\n")[0]!);
   });
@@ -68,6 +73,23 @@ async function sweep(page: Page, as: string): Promise<Visit[]> {
     return (await db.query("select id from players where archived_at is null and display_name <> 'Demo ADC' order by display_name limit 1")).rows[0]?.id;
   });
   expect(teammate, "the demo copy has a teammate").toBeTruthy();
+  // Every refusal, counted at the client (the comment above).
+  await page.evaluate(() => {
+    type Stream = (...args: unknown[]) => Promise<unknown>;
+    const w = window as unknown as { __desktopDb: { execProtocolStream: Stream }; __sweepRefusals: string[] };
+    const db = w.__desktopDb;
+    const run = db.execProtocolStream.bind(db);
+    w.__sweepRefusals = [];
+    db.execProtocolStream = async (...args) => {
+      try {
+        return await run(...args);
+      } catch (error) {
+        const text = String(error instanceof Error ? error.message : error);
+        if (/read-only transaction/i.test(text)) w.__sweepRefusals.push(text.split("\n")[0]!);
+        throw error;
+      }
+    };
+  });
 
   const visits: Visit[] = [];
   for (const pattern of pagePaths()) {
@@ -102,6 +124,7 @@ async function sweep(page: Page, as: string): Promise<Visit[]> {
     );
     // The parts that stream in after the page's first paint.
     await page.waitForTimeout(1000);
+    readOnly.push(...(await page.evaluate(() => (window as unknown as { __sweepRefusals: string[] }).__sweepRefusals.splice(0))));
     const landed = await page.evaluate(() => location.pathname);
     const heading = await page.evaluate(() => [...document.querySelectorAll("h1")].map((h) => h.textContent?.trim()).join(" | "));
     visits.push({ path: pattern, landed: landed.replace(teammate!, "[id]"), heading, readOnly: [...readOnly], failures: [...failures] });

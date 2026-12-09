@@ -123,7 +123,7 @@ Each phase ends at a recoverable checkpoint: committed, pushed, its tests passin
 
   The snapshot only decides what the device shows from what it already holds. Any write it allows still goes to the server, which decides again. The desktop's copy of the guards is gone: it swaps only `src/server/auth/session-state.ts`, the session's source, and a type check holds its exports to the web module's (done).
 
-  The snapshot also carries what pages read from the server's environment and the device cannot know: whether Riot access is configured and whether the public Riot data switch is on. The device side is done: every page, loader and job asks one rule, `riotKeyConfigured()` (`src/server/riot/configured.ts`, the Riot client's own reading of the key; a scan holds every other module to it), and the desktop swaps it and `publicRiotDataAllowed()` for the server's word (`apps/desktop/src/platform/server-facts.ts`). Until the server has said, both read as off, so the pages offer no Riot linking, Refresh or rank checks. The session (phase 8) and each sync (phase 9) carry them.
+  The snapshot also carries what pages read from the server's environment and the device cannot know: whether Riot access is configured and whether the public Riot data switch is on. The device side is done: every page, loader and job asks one rule, `riotKeyConfigured()` (`src/server/riot/configured.ts`, the Riot client's own reading of the key; a scan holds every other module to it), and the desktop swaps it and `publicRiotDataAllowed()` for the server's word (`apps/desktop/src/platform/server-facts.ts`). Until the server has said, both read as off, so the pages show the web's notice that Riot data is not available, with no Refresh or rank checks. The session (phase 8) and each sync (phase 9) carry them.
 - **The shared sync module** (done). The catalogue, the protocol, applying, the audience rules and the client are in `src/sync/`; the server's part (the scope, the change capture and the pull) stays in `src/server/sync/`. The desktop compiles `src/sync/` without reaching server-only code: `src/app/client-imports.test.ts` allows it only the database library the device runs too (drizzle-orm on PGlite). Every write to the copy asks to write (`copyWrite`, `SYNC.md` §7), and the sync's tests run on read-only copies, as on the device.
 - **The action RPC and the read path** (ADR 0012) (done):
   - On the desktop, every server action becomes a call to `POST /api/desktop/actions/run`. The build replaces each `"use server"` module with stubs, so no action's code ships. The server runs the same action with the desktop's session; the action's own guard and input validation apply.
@@ -158,14 +158,14 @@ Each phase ends at a recoverable checkpoint: committed, pushed, its tests passin
 - **The local database's lifecycle.**
   - Its schema comes from the web's own migrations, and an update applies the new ones.
   - An integrity check runs on opening.
-  - A damaged copy is deleted and synced again, after its pending changes are kept: the outbox lives where a damaged copy cannot take it with it.
+  - A damaged copy is deleted and synced again, after its pending changes are kept: the outbox lives where a damaged copy cannot take it with it. Today a copy that cannot be opened or migrated stops the start with its reason (`apps/desktop/src/platform/db-connect.ts`, ADR 0013's review); recovery starts from that report.
 - **Window and shell.**
   - Size and position remembered natively. A minimum size that suits the one-screen desktop pages (`docs/RESPONSIVE.md`).
   - One instance: a second launch brings the first to the front.
   - The web view never leaves the app's origin. Https links open in the system browser, from a native handler, and every other scheme is refused. New-window requests are handled the same way.
   - Release builds have no developer tools.
   - The window appears when the first page is ready, on the theme's background, with the native title bar kept (Windows' snap layouts, accessibility).
-- **Images** (ADR 0013, written in this phase). The server's image routes (avatars, banners, branding) and Data Dragon are served from a native disk cache. It fetches only from those two sources, with the session attached only for the server's. CommunityDragon (rank emblems, role icons) is proposed as a third cached source, and the shipped resource icons (`public/resource-icons/`) go into the build.
+- **Images** (ADR 0014, written in this phase). The server's image routes (avatars, banners, branding) and Data Dragon are served from a native disk cache. It fetches only from those two sources, with the session attached only for the server's. CommunityDragon (rank emblems, role icons) is proposed as a third cached source, and the shipped resource icons (`public/resource-icons/`) go into the build.
 - **Build-time settings the web reads from its environment**: the time zone (`NEXT_PUBLIC_UNIIVERSE_TIME_ZONE`) from the server's snapshot or the build, so a deployment in another zone shows the same times on both clients.
 - **The desktop workflow** (D5): the desktop client's specs on Linux. On a Windows runner: the build with MSVC, `cargo test` (the Credential Manager test included), and the native check through Microsoft's Edge driver.
 
@@ -421,7 +421,7 @@ Items found and not yet fixed, with the phase that owns each.
 
 | Item | Phase |
 |---|---|
-| The server's word on Riot (whether it holds a key; the public Riot data switch) reaches the device only once the session and each sync carry it. Until then the desktop offers no Riot linking, Refresh or rank checks (`apps/desktop/src/platform/server-facts.ts`) | 8, 9 |
+| The server's word on Riot (whether it holds a key; the public Riot data switch) reaches the device only once the session and each sync carry it. Until then the desktop says that Riot data is not available and offers no Refresh or rank checks (`apps/desktop/src/platform/server-facts.ts`), while the link form stays, as on the web: its action runs on the server, which may link the account while the notice says it cannot | 8, 9 |
 | External links: the prototype's router calls `window.open`, and the shell has no opener yet | 7 |
 | A page whose module fails to load leaves the previous page on screen with an uncaught error, where its error page belongs. Admin → Data's fails for anyone on the desktop: it reads the server database's certificates as it loads (`src/server/db/tls-probe.ts`), before the page's own access check; nothing is shown (`apps/desktop/e2e/read-paths.spec.ts`) | 7, 10 |
 | React reports the router's redirect and not-found signals as console errors (its default `onCaughtError`), which buries real errors in the console | 7 |
@@ -440,7 +440,7 @@ Items found and not yet fixed, with the phase that owns each.
 | After a write, the desktop renders the page again from its copy before a pull has brought the write in; the sync client waits for the answer's cursor first | 9 |
 | The action call's answers are not streamed, and Vercel caps an unstreamed answer at 4.5 MB; no action's answer size is measured | 9 |
 | Kept on-demand data must be dropped when the server changes it (ADR 0011) | 9 |
-| Storing what the server sent must clear the read path's in-memory caches (`cachedFor` in `src/server/observability/cache.ts`, and the modules registered with `registerLocalCache`), or a page shows rows older than its copy | 9 |
+| Storing what the server sent must clear the read path's in-memory caches (`cachedFor` in `src/server/observability/cache.ts`, and the modules registered with `registerLocalCache`): after each apply, after emptying the copy (a resync, `clearCopy`) and at sign-out. Otherwise a page shows rows older than its copy, and a team cached before the copy was emptied hides "not synced" (ADR 0013's review) | 9 |
 | The lineup tables reach only members who may see the Team page (`src/sync/catalogue.ts`), but the web shows lineup roles on the Players directory, profile headers and Leaderboards to members who may see players or teammates' statistics. Their copy holds no lineup, so the device shows none there | 9 |
 | Before its first pull the copy holds no team, and a member page fails with "The team has not been synced to this device yet." (`getOrCreateTeam`): the client must show the first sync's progress instead of pages until it is done | 9 |
 | Desktop use starts no server refresh, unlike a web visit (`runTickIfDue`); whether the desktop's endpoints should | 9 |
@@ -455,12 +455,14 @@ Items found and not yet fixed, with the phase that owns each.
 | Vite warns about `src/components/ui/image-errors` when loading `apps/desktop/vite.config.ts`: an import without a file extension, and ESM syntax in a file loaded as CommonJS (since P1) | 7 |
 | Champion images need the network (Data Dragon) | 7 |
 | The development build embeds the demo database (12.6 MB) and its source maps (308; none holds an action's source, ADR 0012); the installer needs neither | 7, 18 |
-| The test hooks (`__desktopDb`, `__desktopRouter`, `__desktopNavTimings`) are always present | 7 |
+| The test hooks (`__desktopDb`, `__desktopRouter`, `__desktopNavTimings`) are always present, and so are the prototype's address parameters: `?as=` (who is signed in), `?store=` and `?riot=on`, which sets the server's facts (ADR 0013's review) | 7 |
 | The security policy header is about 17 KB (312 script hashes at phase 6's native check) | 7, 13 |
 | The desktop build still carries the Riot client's code, and the name `RIOT_API_KEY` in five chunks: the jobs' and the client's messages, and the client's read of the build's fixed environment, which holds no key, so `riotClient()` returns null there. No key is in the build. The release scan allows no server variable name (`TESTING.md` §6): the Riot client and the server's jobs are to be left out of the desktop build | 7, 14 |
 | The router's timing probe sits after the page, so it never mounts when a layout leaves its page out (My Profile without a player profile) or a page is not found: those navigations record no time on screen | 13 |
 | The shell, Credential Manager, installer, updater and SmartScreen are not yet verified on Windows | 7 (D5), 16 |
 | Six tables are undecided in the sync catalogue; the column review is open | 9 |
+| The multikill champion rates are one `app_settings` row (`multikill-champion-rates`), and `app_settings` is undecided: until that row is replicated, the device's Leaderboards hold every game to its role's rate, and say so (ADR 0013's review) | 9 |
+| CI runs no desktop suite: the desktop's unit tests, browser specs and native check run only in sessions. In CI only `tests/db/desktop-read-paths.test.ts` guards shared code against writes on read paths, and only for the four known ones (ADR 0013's review) | 7 (D5) |
 | Admin System Health and Data & Integrations read server internals | 10 |
 | The API routes need desktop counterparts. Among them the mode switch (`/api/mode`): Admin Mode's layout sends a non-administrator there, and the desktop shows its "does not exist" page instead of Player Mode (`apps/desktop/e2e/guards.spec.ts`) | 10 |
 | The repository history and Actions logs audit for secrets and personal data | 14 |
@@ -493,7 +495,7 @@ The documents the directive lists (§19), where each is or will be, and its stat
 | Incident recovery | `PRESERVATION.md` §5, `SECURITY.md`; the desktop's (revoking sessions, withdrawing an update) | Phases 16 and 18 |
 | Infrastructure and costs | ADR 0009, `docs/HOSTING_USAGE.md` | Limits checked; measured costs in phases 9 and 18 |
 | Known limitations, outstanding work | This plan, §7 and §8 | Kept current |
-| Decision records | `decisions/` | 0001–0011 |
+| Decision records | `decisions/` | 0001–0013 |
 
 ## 10. Progress log
 
@@ -510,4 +512,5 @@ The documents the directive lists (§19), where each is or will be, and its stat
 | 9 Dec 2026 | `1c736c0`–`0d3f678` | Phase 6, the action call (ADR 0012): the wire and the allowlist; the endpoint; the build's stubs, so no action code ships in the desktop; the client call and the typed native wrapper; the shell's errors by kind and its longer wait for actions. Tested on PGlite, PostgreSQL 16, in the desktop build with a stand-in shell, and in the shell's Rust tests. |
 | 9 Dec 2026 | `f389d05`–`8a6659d` | Phase 6, the action call's independent review (three reviewers) and its fixes: the proxy lets the desktop's bearer calls through, never a cookie; failures carry refresh and the cursor; an unanswerable result, a failure before the action and too many arguments each have their own answer; no cookie is read or written in a desktop request; the reads that store Riot's answers get the cursor. The build reads the directive as Next does and keeps every action's source out of the bundle, its source maps and its workers; the device follows a redirect only within the app. Each fix has a regression test; a production build was checked under `next start`. The rest is tracked (§8). |
 | 9 Dec 2026 | `3b580ed`–`6e51c0a` | Phase 6, the platform flag and the read paths: the installed app shows no Install App and installs no prompt capture; one rule says whether the server holds a Riot key, which the desktop takes from the server's word; no read path writes to the copy, whose session is read-only once migrated. A sweep of every page from the copy found one more write, the multikill champion rates, now read as stored. Tested on PGlite, PostgreSQL 16 and in the desktop build, each piece with a mutation check. |
-| 9 Dec 2026 | this commit | Phase 6, the shared sync module: the catalogue, the protocol, applying, the audience rules and the client move to `src/sync/`, which the desktop compiles, and a test holds that code to what the device can run. Every write to the copy asks to write, and the sync's tests now run on read-only copies, as on the device. Tested on PGlite and PostgreSQL 16; each new check fails when the code it guards is broken (mutation checks). |
+| 9 Dec 2026 | `0ef5bc2` | Phase 6, the shared sync module: the catalogue, the protocol, applying, the audience rules and the client move to `src/sync/`, which the desktop compiles, and a test holds that code to what the device can run. Every write to the copy asks to write, and the sync's tests now run on read-only copies, as on the device. Tested on PGlite and PostgreSQL 16; each new check fails when the code it guards is broken (mutation checks). |
+| 9 Dec 2026 | this commit | Phase 6, the platform flag's independent review and its fixes (ADR 0013, which amends ADR 0003). A copy that cannot be prepared now stops the start with its reason instead of leaving the window empty: the one defect the review found, with a regression test that fails without the fix. The read-path sweep counts write refusals at the client; the Riot key scan reads the syntax tree and covers the public Riot data switch; a list holds every module that branches on the platform flag, with its reason. The rest is tracked (§8). |

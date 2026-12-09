@@ -1,6 +1,7 @@
 # ADR 0003: the desktop renders the web app's own pages
 
 - **Status:** Accepted, 9 Dec 2026, on the evidence of prototype P1 (`docs/2.0/FEASIBILITY.md`).
+- **Amended by [ADR 0013](0013-platform-differences.md)**, 9 Dec 2026: nine seams are swapped by file, not five, and shared code may branch on one platform flag where the device must differ, each branch listed with its reason and tested on both values.
 
 ## Context
 

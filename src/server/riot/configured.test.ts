@@ -1,5 +1,6 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
+import ts from "typescript";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { riotKeyConfigured } from "./configured";
 
@@ -8,6 +9,7 @@ import { riotKeyConfigured } from "./configured";
   job asks it, so the desktop's build can answer with the server's own word (it swaps configured.ts
   for apps/desktop/src/platform/riot-configured.ts; the device never holds the key, ADR 0007). A
   module that read the key itself would make the desktop say Riot is not set up while the server is.
+  The public Riot data switch is held to its one rule (src/server/public/access.ts) the same way.
 */
 
 const SRC = join(__dirname, "../..");
@@ -24,8 +26,32 @@ const READS_THE_KEY: Record<string, string> = {
   "server/global-builds/switch.ts": "whether the collection is switched on, read by its job and route",
 };
 
-/** A read of the key as code: `env.RIOT_API_KEY` or `env["RIOT_API_KEY"]`, not the name in a message. */
-const READ = /\.RIOT_API_KEY\b|\[\s*["'`]RIOT_API_KEY["'`]\s*\]/;
+/** The modules that read the public Riot data switch itself. */
+const READS_THE_SWITCH: Record<string, string> = {
+  "server/public/access.ts": "the rule itself, publicRiotDataAllowed(), which the desktop swaps for the server's word",
+};
+
+/**
+ * Whether code reads the variable: `env.NAME`, `env["NAME"]`, or `{ NAME }` / `{ NAME: key }` taken
+ * apart from an object (a declaration or an assignment), not the name in a message. A key computed
+ * at run time (`env[name]`) cannot be seen; on the desktop it would find nothing, since its build
+ * replaces process.env with a fixed object that holds no key (apps/desktop/vite.config.ts).
+ */
+function readsVariable(code: string, name: string): boolean {
+  const named = (n: ts.Node | undefined) => !!n && (ts.isIdentifier(n) || ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n)) && n.text === name;
+  const assigned = (n: ts.Node) => ts.isBinaryExpression(n.parent) && n.parent.operatorToken.kind === ts.SyntaxKind.EqualsToken && n.parent.left === n;
+  let found = false;
+  const visit = (node: ts.Node): void => {
+    if (found) return;
+    if (ts.isPropertyAccessExpression(node) && node.name.text === name) found = true;
+    else if (ts.isElementAccessExpression(node) && named(node.argumentExpression)) found = true;
+    else if (ts.isBindingElement(node) && ts.isObjectBindingPattern(node.parent) && named(node.propertyName ?? node.name)) found = true;
+    else if (ts.isObjectLiteralExpression(node) && assigned(node) && node.properties.some((p) => (ts.isShorthandPropertyAssignment(p) || ts.isPropertyAssignment(p)) && named(p.name))) found = true;
+    else ts.forEachChild(node, visit);
+  };
+  visit(ts.createSourceFile("scan.tsx", code, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX));
+  return found;
+}
 
 function sources(dir: string): string[] {
   return readdirSync(dir).flatMap((name) => {
@@ -55,21 +81,34 @@ describe("riotKeyConfigured", () => {
   });
 });
 
-describe("who reads the Riot key", () => {
-  it("only the listed modules read it; everything else asks riotKeyConfigured()", () => {
-    const readers = sources(SRC)
-      .filter((file) => READ.test(readFileSync(file, "utf8")))
+describe("who reads the Riot key and the public Riot data switch", () => {
+  const readersOf = (name: string) =>
+    sources(SRC)
+      .filter((file) => readsVariable(readFileSync(file, "utf8"), name))
       .map((file) => relative(SRC, file).split("\\").join("/"))
       .sort();
-    expect(readers).toEqual(Object.keys(READS_THE_KEY).sort());
+
+  it("only the listed modules read the key; everything else asks riotKeyConfigured()", () => {
+    expect(readersOf("RIOT_API_KEY")).toEqual(Object.keys(READS_THE_KEY).sort());
+  });
+
+  it("only the switch's rule reads it; everything else asks publicRiotDataAllowed()", () => {
+    expect(readersOf("UNIIVERSE_PUBLIC_RIOT_DATA")).toEqual(Object.keys(READS_THE_SWITCH).sort());
   });
 
   it("the scan sees a read in each of its spellings, and not the name in a message", () => {
-    expect(READ.test("const key = process.env.RIOT_API_KEY;")).toBe(true);
-    expect(READ.test("normaliseRiotKey(env.RIOT_API_KEY)")).toBe(true);
-    expect(READ.test('process.env["RIOT_API_KEY"]')).toBe(true);
-    expect(READ.test("process.env[ 'RIOT_API_KEY' ]")).toBe(true);
-    expect(READ.test('"RIOT_API_KEY is not configured on the server."')).toBe(false);
-    expect(READ.test("{ key: \"RIOT_API_KEY\", label: \"Riot API key\" }")).toBe(false);
+    const reads = (code: string) => readsVariable(code, "RIOT_API_KEY");
+    expect(reads("const key = process.env.RIOT_API_KEY;")).toBe(true);
+    expect(reads("normaliseRiotKey(env.RIOT_API_KEY)")).toBe(true);
+    expect(reads('process.env["RIOT_API_KEY"]')).toBe(true);
+    expect(reads("process.env[ 'RIOT_API_KEY' ]")).toBe(true);
+    expect(reads("const { RIOT_API_KEY } = process.env;")).toBe(true);
+    expect(reads("const { RIOT_API_KEY: key = '' } = env;")).toBe(true);
+    expect(reads('const { "RIOT_API_KEY": key } = env;')).toBe(true);
+    expect(reads("function f({ RIOT_API_KEY }: NodeJS.ProcessEnv) {}")).toBe(true);
+    expect(reads("let key; ({ RIOT_API_KEY: key } = process.env);")).toBe(true);
+    expect(reads('"RIOT_API_KEY is not configured on the server."')).toBe(false);
+    expect(reads("{ key: \"RIOT_API_KEY\", label: \"Riot API key\" }")).toBe(false);
+    expect(reads("const stand = { RIOT_API_KEY: '' };")).toBe(false);
   });
 });

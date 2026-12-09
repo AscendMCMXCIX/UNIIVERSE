@@ -55,3 +55,16 @@ test("the copy is read-only: a write that does not ask to write is refused, and 
   expect(outcome.after).toEqual(outcome.before);
   expect(outcome.setting).toEqual([{ default_transaction_read_only: "on" }]);
 });
+
+test("a copy that cannot be prepared stops the start with its reason, rather than leaving the window empty", async ({ page }) => {
+  await start(page, "/team", "Team Hub");
+  // A damaged copy: the ledger of applied migrations is lost, so the next start runs every migration
+  // again, and the first fails on the tables already there. The worker prepares the copy as it starts
+  // (db.worker.ts), and PGlite's worker tells no window that its start failed (db-connect.ts).
+  await page.evaluate(async () => {
+    const db = (window as unknown as { __desktopDb: { exec(sql: string): Promise<unknown> } }).__desktopDb;
+    await db.exec("begin read write; drop table uniiverse_migrations; commit;");
+  });
+  await page.reload();
+  await expect(page.locator("body")).toHaveText(/^UNIIVERSE could not start: The local database could not be opened: (type|relation) "[a-z_]+" already exists$/, { timeout: 60_000 });
+});
