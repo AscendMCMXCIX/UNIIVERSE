@@ -35,7 +35,7 @@ What covers each category now, what is planned and by which phase, and the level
 
 | Category | Now | Planned | Required before the candidate |
 |---|---|---|---|
-| Unit | The website's 2,252; the shell's unit tests; the desktop's action stubs, native wrapper, client call and server facts | The desktop's other platform modules (phase 7) | In CI |
+| Unit | The website's 2,252; the shell's unit tests; the desktop's build steps (action stubs, path rules, swaps, client boundary, render cache), native wrapper, client call and server facts | The desktop's other platform modules (phase 7) | In CI |
 | Integration | The shell's server client against a mock server; the sync transport through JSON; the desktop's client call into the real action endpoint | The desktop against a local server with the sign-in and sync endpoints (phases 8, 9) | In CI |
 | Database | `tests/db` on both engines | The sync table, triggers and endpoints (phase 9) | In CI |
 | Migration | Each database test migrates a fresh database from the first migration; `docs/UNIIVERSE_TECHNICAL_HANDOVER.md` §A3 | 2.0's additive migrations at production-like volume (synthetic data); the desktop's local schema upgrades (phases 7, 9) | In CI; in an isolated environment |
