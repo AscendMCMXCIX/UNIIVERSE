@@ -1,0 +1,44 @@
+# ADR 0004: PGlite in a worker, on the origin-private file system
+
+- **Status:** Accepted, 9 Dec 2026, on the evidence of prototypes P1 and P2 (`docs/2.0/FEASIBILITY.md`). The at-rest protection below is put to the owner for acknowledgement in the plan's decision checkpoint.
+
+## Context
+
+The desktop must work from a local, embedded database: offline, quickly, with configurable retention. The pages it renders are the web's own (ADR 0003). Their queries are PostgreSQL through Drizzle, and they use PostgreSQL's features (jsonb, window functions, `generate_series` and others).
+
+## Decision
+
+- **PGlite** (0.6.1, PostgreSQL 19 compiled to WebAssembly) is the local database. The web's queries run on it unchanged. The web's own database tests already run on both PGlite and PostgreSQL 16, production's engine (`tests/db`, with and without `TEST_DATABASE_URL`). That is the guard against the two engines drifting apart for the queries the app uses.
+- **It runs in a dedicated worker** (`apps/desktop/src/platform/db.worker.ts`), so queries never block the interface.
+- **Its files live in the origin-private file system** of WebView2, through the access-handle pool backend (`OpfsAhpFS`) with 3,000 handles. It keeps PGlite's default durability, so the outbox of pending changes survives a crash.
+- **In the product the copy is created by the first sync's snapshot** (ADR 0005). The demo database image is for development and the tests only; release builds leave it out.
+- **Retention is local** (`docs/2.0/SYNC.md` §8). By default the copy keeps the current ranked season, and never less than any page aggregates over. Changing the retention prunes the device's copy and never deletes anything on the server; a test counts the server's rows before and after.
+- **Signing out deletes the device's copy.** Changes still waiting to be sent are offered first; if the device is offline, discarding them needs an explicit confirmation. A copy therefore never outlives the session that was allowed to see it.
+- **At rest**, the copy is protected by the Windows account. WebView2's data lives in the user's own `%LOCALAPPDATA%` profile, readable by that account and the machine's administrators, and by device encryption (BitLocker or Device Encryption) where the owner's machines have it on. It holds only what its signed-in member may see (the scope of ADR 0005). There is no extra application-level encryption: PGlite has none, and a key kept in the same account would protect against little that the account's own protection does not.
+
+## Alternatives considered
+
+| Alternative | Why not |
+|---|---|
+| SQLite (a Tauri plugin, or SQLite compiled to WebAssembly) | Every query of the web app would need a second, SQLite version, and the two would drift. |
+| IndexedDB or a hand-written store | It would mean rewriting the data layer. |
+| A real PostgreSQL server installed on the PC | It needs administrator rights, a background service and a heavy install. |
+| PGlite's in-memory "mirror" backend | P2 measured it 3–4 times slower to start, and it keeps the whole database in memory. |
+
+## Consequences
+
+- **Size.** The database engine adds about 15 MB to the app (9 MB of WebAssembly and 6 MB of data files). It is compressed in the installer.
+- **One query at a time.** PGlite runs one query at a time. Pages that issue many queries need batching or caching across navigations (P2's measured levers; `docs/2.0/PERFORMANCE.md`).
+- **The origin is fixed** (ADR 0002). A future need to move the data would mean a fresh sync, after the outbox is sent.
+- **Encryption.** If the owner wants application-level encryption (for shared Windows accounts, say), the cost is a different storage layer or an encrypted file-system backend for PGlite, a significant piece of work. That is the trade-off presented at the checkpoint.
+
+## Evidence
+
+P2 (`docs/2.0/FEASIBILITY.md`), all in Chromium; the same on WebView2 is to be confirmed on Windows:
+
+- the database opens in 0.52–0.58 s on later starts;
+- 2.4–2.7 s from launch to the page on screen, of which about 1.1 s is loading the scripts and about 1.4 s the first page's render (`docs/2.0/PERFORMANCE.md` §3; the start target is 1.5 s);
+- navigation in 0.34–0.81 s;
+- the main thread idle about 45% of a navigation.
+
+P4 found that WebKitGTK (Linux) has no origin-private file system; Linux is not a 2.0 target.

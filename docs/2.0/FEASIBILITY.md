@@ -47,7 +47,8 @@ The 2.0 directive asks for the desktop architecture to be proven before the proj
 |---|---|---|
 | First start: database created from the image | 2.6–3.2 s (whole start to first page about 5 s) | 2.6 s |
 | Later start: database opened | 0.52–0.58 s | 1.7–2.1 s |
-| Later start: launch to page ready | about 0.85 s (wall clock about 2.3 s, including the browser's own start) | 2.0–2.4 s |
+| Later start: launch to the first render prepared (database open, the page's data read) | about 0.85 s | 2.0–2.4 s |
+| Later start: launch to the page on screen (measured again on 9 Dec 2026: `PERFORMANCE.md` §3) | 2.4–2.7 s | not measured |
 | Navigation (router commit, first visit to a route) | 0.37–0.81 s | 0.36–0.71 s |
 | Navigation (repeat visit) | 0.34–0.45 s | 0.34–0.47 s |
 | Same route, new query string (rendered in place) | about 0.18–0.20 s | not measured |

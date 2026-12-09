@@ -95,7 +95,7 @@ Shared by the server and the client (`src/server/sync/protocol.ts`, version 1):
 - **Replica mode.** Inside the apply transaction, `session_replication_role = replica` turns off the copy's triggers and foreign-key checks, because rows arrive in any order and a parent may be outside the viewer's scope.
 - **Order.** Deletes go children first, writes parents first.
 - **Unique keys.** These stay enforced. An incoming row whose unique value a local row with another key still holds means that local row is stale, so it is removed; its own change arrives in the same pull or a later one. The case is a Main label moving between two accounts, within one pull or between two snapshot pages.
-- **Sign-out.** Signing out empties the copy (`clearCopy`). **Plan:** the copy is also encrypted at rest with a key from the operating system's credential store (`docs/2.0/decisions/`, desktop auth).
+- **Sign-out.** Signing out empties the copy (`clearCopy`). **At rest**, the copy is protected by the Windows account and device encryption, with no application-level encryption. The owner is asked to acknowledge that, or to choose encryption at its cost (ADR 0004; `docs/2.0/PLAN.md`, D4).
 
 ## 8. Retention
 
@@ -226,6 +226,6 @@ Each item is part of the sync implementation phase (`docs/2.0/PLAN.md`), with on
 - **The endpoints** (start, snapshot, pull) with the desktop's bearer session, the idle fast path, request limits and the database identity check.
 - **Version handling.** The protocol number, and a minimum client version the server can require.
 - **Tier C**, the action RPC, the outbox and its per-action rules.
-- **The status interface**, and the copy's encryption at rest.
+- **The status interface**, and the copy's protection at rest as the owner decides (ADR 0004).
 - **Log pruning** in the daily maintenance job, with a retention longer than any device is expected to stay offline. A device away longer starts again from a snapshot.
 - **The shared part of the sync code** (the catalogue, the protocol, applying and the audience rules) moves out of `src/server/` into a module the desktop can import without reaching server-only code.

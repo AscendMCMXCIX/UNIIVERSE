@@ -1,0 +1,147 @@
+# UNIIVERSE 2.0: testing
+
+How UNIIVERSE 2.0 is tested:
+
+- the layers;
+- how each kind of test the directive names (§18) is covered, now and by which phase;
+- how far each part has been verified;
+- the Windows plan;
+- the tests a release candidate must pass.
+
+The website's own testing rules stay in `CLAUDE.md` §2 and `docs/CI_USAGE.md`. The verification levels are defined in `PLAN.md` §1.
+
+**Status (9 Dec 2026).** The website's suites, the sync prototype's tests, the desktop client's browser tests, the shell's Rust tests and the native check all pass in a Linux development container. Nothing of 2.0 has run in CI or on Windows yet, and the parity, visual, offline, installer and update suites are still to be built (§2).
+
+## 1. The layers
+
+| Layer | What it holds | Runs on | Command |
+|---|---|---|---|
+| Website unit tests | 239 files, 2,220 tests, with the design-token, format, action-guard, page-guard and client-import checks (`CLAUDE.md` §7) | Linux; CI | `pnpm verify` |
+| Website database tests | `tests/db`: queries, migrations, server logic | PGlite, and PostgreSQL 16 with `TEST_DATABASE_URL`; CI | `CLAUDE.md` §2 |
+| Website browser suite | `e2e/`: phone, tablet and desktop in Chromium, and WebKit; axe; one-screen pages; page budgets | Linux; CI in four shards plus WebKit | `CLAUDE.md` §2 |
+| Sync protocol and catalogue | `tests/db/sync-protocol.test.ts`, `tests/db/sync-catalogue.test.ts`: every copy compared with an oracle written from the web's rules (`SYNC.md` §13) | PGlite and PostgreSQL 16 | `pnpm vitest run tests/db/sync-protocol.test.ts tests/db/sync-catalogue.test.ts` |
+| Desktop client | `apps/desktop/e2e`: the renderer (navigation, refresh in place, history, redirects) and the local database (created, opened, persisted) | The desktop's production build in Chromium | `pnpm --dir apps/desktop test:e2e` |
+| Native shell | `apps/desktop/src-tauri`: 20 `cargo test` tests. The server client against a mock server and a mock credential store; update signatures; update configuration rules; the committed configuration | Linux; the Windows-only Credential Manager test on Windows | `cargo test`, `cargo clippy --all-targets -- -D warnings`, `cargo fmt --check` in `apps/desktop/src-tauri` |
+| Native check | `apps/desktop/scripts/native-check.mjs`: 17 checks from inside the real shell, through WebDriver (§4) | Linux with WebKitGTK; Windows with WebView2 once D5 is approved | §4 |
+| Performance | `apps/desktop/scripts/nav-measure.mjs`: navigation and starts on both clients (`PERFORMANCE.md` §1) | Chromium; the Tauri app on Windows later | its header |
+
+## 2. The directive's categories
+
+What covers each category now, what is planned and by which phase, and the level each must reach before the release candidate.
+
+| Category | Now | Planned | Required before the candidate |
+|---|---|---|---|
+| Unit | The website's 2,220; the shell's unit tests | The desktop's platform modules (phases 6, 7) | In CI |
+| Integration | The shell's server client against a mock server; the sync transport through JSON | The desktop against a local server with the real endpoints (phases 8, 9) | In CI |
+| Database | `tests/db` on both engines | The sync table, triggers and endpoints (phase 9) | In CI |
+| Migration | Each database test migrates a fresh database from the first migration; `docs/UNIIVERSE_TECHNICAL_HANDOVER.md` §A3 | 2.0's additive migrations at production-like volume (synthetic data); the desktop's local schema upgrades (phases 7, 9) | In CI; in an isolated environment |
+| Authentication | The website's own sign-in tests; the native check's sign-in against a mock | The sign-in endpoint, bearer sessions, expiry, revocation, throttling (phase 8) | In CI; in an isolated environment |
+| Permission | The action and page guard tests; the sync scope against the oracle for four kinds of viewer | The bearer path in the guard tests; the action RPC refusing what the web refuses (phases 6, 8, 10) | In CI |
+| Security | The native check (security policy, refused commands, the token's path); the configuration tests; GitHub's secret scanning | Threat-model tests, the release build scan (§6), dependency audits (phase 14) | In CI; on Windows |
+| Synchronisation | The protocol tests (22 on PostgreSQL 16), with mutation checks | Endpoint tests; a desktop syncing end to end; two devices in step (phase 9) | In CI; in an isolated environment |
+| Conflict resolution | None yet | The outbox: a queued write whose row changed is shown as a conflict, never overwritten, for each queued action (phase 12) | In CI |
+| Offline | None yet | Pages from the copy offline, freshness shown, refused writes keeping their input, queued writes sent on reconnection (phase 12) | In CI; on Windows |
+| Recovery | Sync: a pruned log, a cursor from another database, a restore | A damaged copy, an interrupted sync, the app ended during a write, a failed update (phases 7, 12, 16) | In CI; on Windows |
+| End-to-end | The website's browser suite; the desktop client's specs; the native check | Signed in, synced, pages read, a write made and pulled back, on Windows (phase 15) | On Windows |
+| Feature parity | None yet (P1 rendered the pages) | For each row of `FEATURE_PARITY.md`, the same page shows the same data on both clients for the same viewer (phases 10, 15) | In CI |
+| Visual regression | The website's own layout specs (one-screen, design parity) | Desktop and website screenshots compared page by page (phase 11) | In CI |
+| Accessibility | axe in the website's browser suite and in the Production check | axe and keyboard checks on the desktop's pages (phase 11) | In CI; on Windows |
+| Performance | The website's page budgets and `perf-probe`; the lab script | Budgets checked in CI; the targets on the reference machine (phase 13) | On Windows; on real hardware |
+| Windows installation | None: the installer is built but has not run | Silent install, upgrade and uninstall on a Windows runner; then real hardware (phase 16) | On Windows; on real hardware |
+| Application update | Signature tests: genuine, tampered, wrong key, rewritten version; the configuration rules | A whole update from a local update server with signed test files; a failed update recovered (phase 16) | On Windows; on real hardware |
+| Website regression | The website's full CI on every ready pull request; the Production check after each deployment | Unchanged. It runs on every 2.0 pull request (D6), and the Production check runs after the server additions deploy (D8) | In CI; verified against production |
+
+## 3. How far each part is verified (9 Dec 2026)
+
+| Part | Level reached |
+|---|---|
+| The website's suites on `uniiverse-2.0` | Tested locally: `pnpm verify` and the sync tests. Not yet in CI on this branch. |
+| The desktop client (renderer, local database) | Tested locally, in Chromium. |
+| The sync protocol | Tested locally, on PGlite and PostgreSQL 16. |
+| The native shell | Tested locally on Linux (WebKitGTK): 20 Rust tests, 17 native checks. Built for Windows, not run. |
+| The installer | Built by a MinGW cross-build, unsigned. Not run. |
+| Anything on Windows | Not tested. |
+| Production | Nothing of 2.0 is deployed. |
+
+## 4. The native check
+
+**What it checks.** The script starts the built shell through `tauri-driver` and answers as the build's server, with a synthetic sign-in service (a made-up user and token). Its 17 checks cover:
+
+- the page's origin and its security policy;
+- requests to the server or another host refused; `eval` and `new Function` refused; injected inline scripts, handlers, remote scripts and frames refused;
+- a granted command answering, and ten others refused: window, web view, path, app, event, updater, file system, shell, HTTP, an unknown name;
+- refused server calls sending nothing: signed out, another method, a path outside `/api/desktop/`, another host, `..`;
+- a wrong sign-in storing nothing;
+- the token kept out of every answer and of the web view's storage;
+- the bearer header on GET and POST;
+- redirects not followed;
+- a 401 forgetting the session;
+- sign-out telling the server;
+- the app starting on its disk store (where the platform has one);
+- the member's Team Hub rendering, with the app's navigation.
+
+**On Linux** (development):
+
+```bash
+pnpm --dir apps/desktop exec tauri build --no-bundle
+```
+
+```bash
+cd apps/desktop && xvfb-run -a dbus-run-session -- keyctl session - node scripts/native-check.mjs
+```
+
+`tauri-driver` comes from `cargo install tauri-driver --locked`, and WebKitWebDriver from the `webkit2gtk-driver` package. The `keyctl session` gives the kernel keyring the session a desktop login would (`FEASIBILITY.md`, P4). WebKitGTK has no origin-private file system, so on Linux the app runs on its in-memory store.
+
+**On Windows** (with D5): the same script, with Microsoft's Edge driver matching the installed WebView2. There is no `keyctl`, and the real Credential Manager is used.
+
+## 5. The Windows workflow (D5, for the owner's approval)
+
+A new workflow, so it needs the owner's approval (`CLAUDE.md` §6). Outline:
+
+- **Triggers:** ready pull requests that change `apps/desktop/`, `src/`, `package.json` or `pnpm-lock.yaml`; and by hand. Never on a schedule.
+- **Linux job:** the desktop client's build and its Playwright specs.
+- **Windows job** (`windows-latest`):
+  - the shell built with MSVC;
+  - `cargo test`, the Credential Manager test included, and `clippy`;
+  - the native check through `tauri-driver` and the Edge driver;
+  - from phase 16: a silent install, upgrade and uninstall of the unsigned installer on the runner.
+- **Safeguards,** as the existing workflows have them: read-only permissions, no secrets, cancel-in-progress, timeouts, and `actionlint` before pushing.
+- **No installer is uploaded as an artifact:** on a public repository anyone could download it.
+- **Cost:** none in Actions minutes, since standard runners are free on a public repository. An estimated 20–30 minutes of wall-clock time per run, to be measured.
+
+## 6. The release candidate's test list
+
+Before the candidate is given to anyone (with `PLAN.md` §6):
+
+1. **Every suite of §1 passes in CI** on the candidate's commit, and on Windows for the shell and the native check.
+2. **The categories of §2** are at their required levels.
+3. **The release build is scanned**, with counts and file names only in the output:
+   - the frontend build Tauri embeds (`apps/desktop/dist`; the binary holds it compressed, so it is scanned before embedding) and the binary itself;
+   - no server variable name or value: `RIOT_API_KEY`, `DATABASE_URL`, `UNIIVERSE_AUTH_SECRET`, `BACKUP_PASSPHRASE` and every other name in `.env.example`;
+   - no private key block;
+   - no `.map` file, no demo database image, no test hook (`__desktopDb`, `__desktopRouter`, `__desktopNavTimings`).
+4. **The security policy and the capability** are the committed ones, and the generated permission files are unchanged.
+5. **The installer's Authenticode signature verifies** (`signtool verify /pa`), and the update file's signature verifies against the public key built into the app.
+6. **Install, upgrade with data kept, and uninstall** on a clean Windows runner and on real hardware.
+7. **The owner's acceptance list** (below) is ready for phase 19.
+
+## 7. The owner's acceptance list (draft for phase 19)
+
+1. Install from the chosen channel: the installer is signed, needs no administrator rights, and puts UNIIVERSE in the Start menu.
+2. Sign in; the first sync finishes; the pages show your team's data.
+3. Close and reopen: it opens on the last page, within the start target.
+4. Go offline:
+   - pages still open, and say how fresh they are;
+   - a lineup change is refused, with its input kept;
+   - a queued personal change is sent when you reconnect.
+5. Change something on the website: it appears on the desktop, and the reverse.
+6. Compare the website and the desktop page by page.
+7. Sign out: the device's copy is gone. Sign in as another member on the same PC: only their data shows.
+8. Update from one candidate to the next through the update prompt: your data is kept.
+9. Uninstall, then install again.
+
+## 8. Test data and isolation
+
+- **Synthetic data only:** the web's demo roster, and the native check's made-up user and token. No 2.0 test connects to the production database (`PRESERVATION.md` §6).
+- **Output:** jobs print counts and anonymous labels, never a username, Riot ID or other personal data. The repository and its Actions logs are public.
+- **The isolated environment** (D7) has its own database, with synthetic data only.

@@ -1,0 +1,448 @@
+# UNIIVERSE 2.0: plan and progress record
+
+The owner's directive of 9 Dec 2026 asks for one authoritative development plan and progress record (§17). This is it. It holds:
+
+- the phases, each with its exit criteria and status;
+- the owner's decisions and actions;
+- the release checklist;
+- the risks, and the items found but not yet fixed;
+- a dated log of what was done.
+
+It links to everything else rather than repeating it:
+
+| File | What it holds |
+|---|---|
+| `PRESERVATION.md` | The preservation and recovery record (phase zero) |
+| `FEASIBILITY.md` | The four prototypes: what each measured and decided |
+| `decisions/` | The decision records (ADRs) |
+| `SYNC.md` | The design of the local copy and its sync |
+| `FEATURE_PARITY.md` | Every page, route and write, with its desktop plan |
+| `TESTING.md` | The test layers, the verification levels, the release test list |
+| `PERFORMANCE.md` | Baselines, targets and how they are measured |
+
+**Status (9 Dec 2026).** Phases 1, 2, 4 and 5 are done: the audit, the backup verification, the architecture and the four prototypes. Phase 3, the inventory, is being finished. Phase 6, the shared architecture, comes next and needs no decision from the owner. Eight decisions and seven actions are the owner's (§5); none blocks phase 6, and each says which phase it blocks. Nothing of 2.0 has reached production, and nothing has run on a Windows machine yet.
+
+## 1. Verification levels
+
+The directive asks every claim to say how far it was verified (§18), and never to claim more. Here each level means:
+
+| Level | Meaning here |
+|---|---|
+| **Implemented** | The code is on `uniiverse-2.0` and builds. Nothing more is claimed. |
+| **Tested locally** | Its tests pass in a development container: Linux, with PGlite and PostgreSQL 16, Chromium through Playwright, and the native shell on WebKitGTK. |
+| **Tested in CI** | The same tests pass in GitHub Actions on a pull request: the web's CI, and the desktop workflow once the owner approves it (D5). |
+| **Tested in an isolated environment** | Run against a deployment that is not production, with its own database and synthetic data (D7). |
+| **Tested on Windows** | Run on Windows with WebView2 and Credential Manager: a GitHub-hosted Windows runner, or a Windows virtual machine. |
+| **Tested on real hardware** | Installed from the installer and used on a physical PC: the owner's or a friend's. |
+| **Verified against production** | The production server's own endpoints, after a deployment the owner approved: the Production check, or a signed-in desktop. |
+| **Awaiting owner acceptance** | Everything above passed; waiting for the owner's acceptance test (phase 19). |
+
+## 2. The architecture in brief
+
+**The shape.** The desktop client compiles the web app's own pages and logic (ADR 0003) and renders them in Tauri 2's window (ADR 0002). Pages read from a local PostgreSQL (PGlite) in a worker, on disk (ADR 0004). That copy is kept current by a sync the server scopes to each viewer (ADR 0005). Writes are the web's own server actions, run on the server. Sign-in gives the device a session whose token only the native side holds (ADR 0006). Riot's key and every Riot call stay on the server (ADR 0007). Updates are signed and verified (ADR 0008). No service or plan is added (ADR 0009), and the website stays first-class (ADR 0010).
+
+**Where the code lives.** The repository is not reorganised into the directive's illustrative `apps/web` and `packages/*`. The web app stays at the root, where Vercel builds it, and its `src/` is the shared code that both clients compile (ADR 0001, ADR 0003).
+
+| Path | What it is |
+|---|---|
+| `src/` | The web app and the shared product: pages, components, design tokens, server code |
+| `src/server/sync/` | The sync prototype; its shared part moves to a module the desktop can import (phase 6) |
+| `apps/desktop/` | The desktop client: a Vite build of `src/` with its platform seams (`src/platform/`), Next.js stand-ins (`src/shims/`) and renderer (`src/router/`); its tests (`e2e/`, `scripts/native-check.mjs`) |
+| `apps/desktop/src-tauri/` | The native shell (Rust): commands, capability, credential store, server client, updater |
+| `docs/2.0/` | The 2.0 documents, this plan first |
+
+**What needs what** (directive §9):
+
+| What the member does | What it needs |
+|---|---|
+| Open any page whose data is on the device: the roster, profiles, linked accounts, game summaries, ranks, pools, lineups, reference data | Nothing: the local copy |
+| Open a game record or timeline already opened once | Nothing: kept on the device |
+| Open a game record not yet kept; admin pages that show the server's own state | The UNIIVERSE server |
+| Sign in; see other members' changes | The UNIIVERSE server |
+| Change anything (lineup, roster, permissions, accounts, settings, uploads) | The UNIIVERSE server. A short list of personal writes may queue offline (SYNC.md §9) |
+| New games, ranks and mastery | Riot's API, through the server's scheduled jobs and refreshes, never from the device |
+| Champion and item images | Riot's Data Dragon; kept on the device once fetched (phase 7) |
+| Updates | The UNIIVERSE server and the release host (ADR 0008) |
+
+**Portability** (directive §16). Windows is the only 2.0 target. What is specific to a platform is kept in two places:
+
+- `apps/desktop/src-tauri`: the credential store (Credential Manager), the installer (NSIS) and WebView2;
+- `apps/desktop/src/platform`: the database's storage, the origin-private file system.
+
+Known limits:
+
+- **Linux:** WebKitGTK has no origin-private file system (P4), so a Linux build would need another storage backend.
+- **macOS:** not tested.
+- **iOS and Android:** the website stays the browser and mobile solution, as the directive says.
+
+## 3. Phases
+
+The directive's twenty steps (§17), in order.
+
+| # | Phase | Status | Evidence or blocker |
+|---|---|---|---|
+| 1 | Repository and infrastructure audit | **Done**, 9 Dec 2026 | `PRESERVATION.md` §1–4 |
+| 2 | Backup and recovery verification | **Done** as far as this session's access allows | `PRESERVATION.md` §3 and §5. Owner action A2 comes before any production change |
+| 3 | Existing feature and design inventory | **In progress** | `FEATURE_PARITY.md` (being written); the design documents' review (below) |
+| 4 | Architecture evaluation | **Done**; three records wait for the owner | `decisions/` 0001–0010 |
+| 5 | Technical feasibility prototypes | **Done** | `FEASIBILITY.md`, P1–P4 |
+| 6 | Shared application architecture | **Next** | |
+| 7 | Desktop application foundation | Planned | Its Windows checks need D5 |
+| 8 | Authentication and secure local storage | Planned | Its session lifetime is D1 |
+| 9 | Synchronisation infrastructure | Planned | Its deployed cost measurement needs D7 |
+| 10 | Existing feature integration | Planned | |
+| 11 | UI and UX parity | Planned | |
+| 12 | Offline functionality | Planned | |
+| 13 | Performance optimisation | Planned | Targets in `PERFORMANCE.md` |
+| 14 | Security review | Planned | |
+| 15 | Comprehensive automated testing | Planned | `TESTING.md` |
+| 16 | Installation and update infrastructure | Planned | D2, D3, A5 |
+| 17 | Independent quality review | Planned | |
+| 18 | Private release candidate | Planned | D8, A2, A6 |
+| 19 | Owner acceptance testing | Planned | The owner |
+| 20 | Final release preparation | Planned | The owner's approval |
+
+Each phase ends at a recoverable checkpoint: committed, pushed, its tests passing, this table updated.
+
+### Phase 3: inventory (finishing)
+
+- **`FEATURE_PARITY.md`**: every page, API route, layout and write, with its reads (tier), writes (offline class), desktop plan and web tests. Retired features, and the design system's desktop adaptations.
+- **The design documents**: `DESIGN_SYSTEM.md`, `STANDARDS.md`, `MOBILE.md`, `RESPONSIVE.md`, `UX_CONSISTENCY.md`, `globals.css` and the design tests. Their rules carry over unchanged because the desktop renders the same components, and they are checked on the desktop in phase 11.
+
+**Exit:** both committed, with counts verified by commands; each gap named in the parity file has an owning phase.
+
+### Phase 6: shared application architecture
+
+- **Shared session guards.** One implementation, used by the web, by the desktop's endpoints and by the desktop's local rendering:
+  - the web: the cookie session, as today;
+  - the desktop's requests to the server: the bearer session (phase 8 issues it);
+  - the desktop's local pages: a snapshot of the member's identity and rights, sent by the server with each sync.
+
+  The snapshot only decides what the device shows from what it already holds. Any write it allows still goes to the server, which decides again. The copy in `apps/desktop/src/platform/session.ts` goes.
+- **The shared sync module.** The catalogue, the protocol, applying and the audience rules move out of `src/server/sync/`. The desktop imports them without reaching server-only code, enforced by `src/app/client-imports.test.ts`.
+- **The action RPC and the read path** (ADR 0011, written in this phase):
+  - On the desktop, every server action becomes a call to `POST /api/desktop/actions/run`. The server runs the same action with the desktop's session; the action's own guard and input validation apply.
+  - Covered: arguments and results, files, redirects, cache revalidation, errors, and the sync cursor after a write.
+  - The endpoint accepts the bearer session only, never a cookie, so it cannot be used across sites. Each action's offline class comes from the write inventory.
+  - Server components that read on-demand data (Tier C) use the web's existing server actions where those already check permissions. Otherwise they use a read endpoint that repeats the page's own permission check.
+- **A platform flag** (`web` or `desktop`), swapped by file, for the few differences: Install App hidden, external links.
+- **A typed native wrapper**, the only module that calls the shell's commands.
+
+**Exit:**
+
+- the web's `pnpm verify` and the database tests pass on PGlite and PostgreSQL 16;
+- the desktop's suite passes;
+- the guard tests cover both session kinds;
+- ADR 0011 is written and has one independent review: shared architecture, under `CLAUDE.md` §8.
+
+### Phase 7: desktop application foundation
+
+- **The release build.**
+  - Leaves out: the demo database, source maps and the test hooks (ADR 0003).
+  - Fewer, larger script chunks, so the security policy header shrinks from about 17 KB.
+  - Icons, and one place for the version.
+- **The local database's lifecycle.**
+  - Its schema comes from the web's own migrations, and an update applies the new ones.
+  - An integrity check runs on opening.
+  - A damaged copy is deleted and synced again, after its pending changes are kept: the outbox lives where a damaged copy cannot take it with it.
+- **Window and shell.**
+  - Size and position remembered natively. A minimum size that suits the one-screen desktop pages (`docs/RESPONSIVE.md`).
+  - One instance: a second launch brings the first to the front.
+  - The web view never leaves the app's origin. Https links open in the system browser, from a native handler, and every other scheme is refused. New-window requests are handled the same way.
+  - Release builds have no developer tools.
+  - The window appears when the first page is ready, on the theme's background, with the native title bar kept (Windows' snap layouts, accessibility).
+- **Images** (ADR 0012, written in this phase). The server's image routes (avatars, banners, branding) and Data Dragon are served from a native disk cache. It fetches only from those two sources, with the session attached only for the server's.
+- **The desktop workflow** (D5): the desktop client's specs on Linux. On a Windows runner: the build with MSVC, `cargo test` (the Credential Manager test included), and the native check through Microsoft's Edge driver.
+
+**Exit:**
+
+- the release build passes the desktop suite and the native check;
+- local schema upgrades and recovery from a damaged copy are tested;
+- with D5, the shell's tests and native check pass on Windows.
+
+### Phase 8: authentication and secure local storage
+
+- **Server.**
+  - `POST /api/desktop/session` (sign-in) and `POST /api/desktop/session/end` (sign-out), with the web's own checks and throttle.
+  - The bearer check in the shared guards.
+  - An additive migration: a nullable column marking desktop sessions.
+  - The lifetime the owner chooses (D1), and the signed-in devices list if the owner chooses option B.
+- **Desktop.**
+  - The sign-in screen: the web's own page, submitting through the native command.
+  - The session snapshot.
+  - Sign-out deletes the copy, after offering any pending changes.
+  - A different member signing in on the device deletes the previous copy first.
+  - After expiry the copy stays on disk but is not shown.
+- **At rest:** as the owner acknowledges or chooses (D4).
+- **Security review:** several reviewers (`CLAUDE.md` §8).
+
+**Exit:**
+
+- server tests on PostgreSQL 16: successful and refused sign-ins, the throttle, inactive accounts, temporary passwords, unfinished setup, bearer refusal (expired, revoked, deactivated, malformed), and revocation on a password change;
+- the native check runs against the real endpoints on a local server;
+- the reviewers' findings are fixed, each with a regression test.
+
+### Phase 9: synchronisation infrastructure
+
+All of `SYNC.md` §14:
+
+- the six undecided tables and the column review;
+- the migration with its grants block;
+- the start, snapshot and pull endpoints, with the idle fast path, request limits and the database identity;
+- version handling;
+- log pruning;
+- the shared module (phase 6).
+
+The client side:
+
+- the sync status model: last sync, running, pending changes, offline, failed, retry;
+- the adaptive cadence;
+- retries with backoff;
+- recovery after a long absence.
+
+**Exit:**
+
+- protocol, catalogue and endpoint tests pass on PostgreSQL 16;
+- a desktop syncs end to end against a local server;
+- each endpoint's CPU and egress are measured against ADR 0009: locally first, and deployed with D7;
+- several reviewers (permissions, data integrity) have read it.
+
+### Phase 10: existing feature integration
+
+Every row of `FEATURE_PARITY.md` gets its desktop implementation:
+
+- writes through the action RPC, with their offline class;
+- on-demand reads, cached;
+- desktop counterparts for the API routes (images, view mode, sign-out, freshness, brand upload);
+- a server status snapshot for Admin System Health and Data & Integrations;
+- no background jobs on the device: the server runs them.
+
+**Exit:** no gap row remains, unless the owner accepts it; each row's desktop test passes.
+
+### Phase 11: UI and UX parity
+
+- **Visual parity.** Web and desktop screenshots of each page are compared at the same window size.
+- **Desktop adaptations**, designed in the shared design system:
+  - the sync status, and the freshness and offline indicators;
+  - keyboard navigation;
+  - scaling at 100, 125, 150 and 200%;
+  - resizing against the one-screen pages.
+- **Refinements** toward the directive's "premium" feel go into the shared system, which both clients get. They are reviewed with screenshots, and approved design decisions are kept (directive §13).
+- **Accessibility:** axe on the desktop's pages.
+
+**Exit:** the visual parity and accessibility suites pass, and the scaling checks pass on Windows.
+
+### Phase 12: offline functionality
+
+- **Offline reading.** Pages read the copy offline and show how fresh it is (`SYNC.md` §11).
+- **Offline writes.**
+  - Consequential writes are refused, with the input kept.
+  - The personal writes on the list queue in the outbox, and a conflict is shown instead of overwritten.
+  - On-demand data not kept says so.
+- **Recovery** on reconnection, and after a long absence (a fresh snapshot).
+- **Every failure mode the directive lists** (§14) has a test: a slow, missing or intermittent connection; Riot or database outages; an interrupted sync; an expired session; the app ended during a write; a failed update; a damaged copy.
+
+**Exit:** the offline and failure suite of `TESTING.md` passes.
+
+### Phase 13: performance optimisation
+
+Meet the targets of `PERFORMANCE.md` on the Windows reference machine, with the levers P2 measured:
+
+- fewer queries a page;
+- caching across navigations, invalidated by sync;
+- no query waterfalls.
+
+**Exit:** the targets are met; otherwise each miss is measured, explained and accepted by the owner.
+
+### Phase 14: security review
+
+- **A threat model of the desktop:** the commands, the token, the copy, the updater, the sync scope, the action RPC, the security policy, navigation.
+- **Several independent reviewers** of authentication, the sync scope, the RPC and the updater.
+- **An exposure audit** of the public repository's history and its Actions logs, for secrets and personal data, reported as counts only. GitHub's secret scanning and push protection are already on (`SECURITY.md`).
+- **Dependency audits:** `pnpm audit` and `cargo audit`.
+- **A scan of the release build** for server variable names and values, source maps, the demo database and test hooks.
+
+**Exit:** no critical or high finding open; the rest tracked here.
+
+### Phase 15: comprehensive automated testing
+
+`TESTING.md`'s matrix is complete:
+
+- every category of the directive's §18 has its suite, at its required level;
+- the desktop workflow, parity, visual, accessibility, performance, installer and update tests run in CI.
+
+**Exit:** everything passes on the release candidate's commit.
+
+### Phase 16: installation and update infrastructure
+
+- Code signing (D2), the update key (A5) and hosting (D3).
+- The release workflow, which is the owner's approval as a new workflow.
+- Icons, the Start menu, uninstalling, and keeping local data across upgrades (the fixed origin).
+- Versions and channels, the update prompt, recovery from a failed update, and the rollback procedure.
+- New documents: `docs/2.0/INSTALL.md` (installing on Windows) and `docs/2.0/RELEASING.md` (releasing and rolling back).
+
+**Exit:** installing, upgrading with data kept, uninstalling, updating and a failed update are tested on a Windows runner and on real hardware.
+
+### Phase 17: independent quality review
+
+Reviewers read the whole 2.0 change against `main`: correctness, security, parity, and whether the documents match the code.
+
+**Exit:** no critical or high finding open.
+
+### Phase 18: private release candidate
+
+1. The owner's approvals: D8, after A2 and a fresh backup that passes; A6.
+2. The server additions merge to `main` in batches under the deploy budget, with the Vercel install filter and ignore-script change (ADR 0001).
+3. The Production check passes; `auth-audit` runs after the migration.
+4. The signed installer is published on the chosen channel.
+5. The consolidated handover report (directive §21) is written.
+
+**Exit:** the owner can install the release candidate.
+
+### Phase 19: owner acceptance testing
+
+The owner's checklist: install, sign in, use it offline, two devices in step, the website beside it, and an update from one candidate to the next. Defects are fixed in a new candidate.
+
+**Exit:** the owner accepts.
+
+### Phase 20: final release preparation
+
+- `CLAUDE.md` updated for the final architecture.
+- The documents match the implementation.
+- The release notes, the release and rollback plan, and the desktop section of `docs/RIOT_COMPLIANCE.md`.
+
+**Exit:** the owner approves the final release.
+
+## 4. How the work proceeds
+
+- **All 2.0 work is on `uniiverse-2.0`**, or short-lived topic branches off it (ADR 0001; `PRESERVATION.md` §6). `main` is merged into it when 1.0 moves; it is never rebased.
+- **Commits.** A commit after each finished step, saying what is done and what is next. The branch is pushed at the end of each turn.
+- **Testing before push.** Targeted tests locally, as `CLAUDE.md` §2 describes, plus the desktop's own:
+  - `pnpm --dir apps/desktop test:e2e`;
+  - `cargo test`, `clippy` and `fmt` in `apps/desktop/src-tauri`;
+  - the native check.
+- **Full CI on 2.0 work.** A ready pull request into `uniiverse-2.0` runs the web's full CI: its `pull_request` trigger has no branch filter. With D6, topic branches go through such pull requests and are merged into `uniiverse-2.0` once CI is green. Never into `main`.
+- **Reviews** follow `CLAUDE.md` §8. One independent review of shared architecture. Several reviewers for authentication, permissions, sync scope and the updater.
+- **This plan is updated** with each phase: its status, the decisions, the found items and the log.
+
+## 5. The owner's decisions and actions
+
+Each decision gives the options, the recommendation, the reasons and the consequences. The details are in the record named. Work continues on everything a decision does not block.
+
+### Decisions
+
+| # | Decision | Recommendation | Blocks |
+|---|---|---|---|
+| D1 | **The desktop session's lifetime** (ADR 0006). A: 24 hours, as the web. B: 7 days, absolute. C: 30 days. | **B**, with a "signed-in devices" list on both clients so a member can end any device's session. B brings back a form of "remember this device", which the web retired, so it needs explicit approval. Without an answer the app uses A. | Phase 8's setting (built with A meanwhile) |
+| D2 | **Windows code signing** (ADR 0008): Azure Artifact Signing (about $9.99 a month; individuals in the USA and Canada only), an OV certificate (about $150–300 a year), SignPath (free, needs an open-source licence; SignPath is named as publisher), or the Microsoft Store. | **Artifact Signing** if you are an individual in the USA or Canada, or an organisation in the USA, Canada, the EU or the UK. **Otherwise an OV certificate** with cloud signing. Unsigned is not acceptable for anyone's machine. Nothing will be bought without your approval. | Distributing the release candidate (phases 16, 18) |
+| D3 | **Where installers and updates are hosted** (ADR 0008). A: a private GitHub repository's releases, with short-lived download addresses from the server. B: Supabase Storage. C: the public repository's releases. D: by hand. | **A**, with D for the first candidate if A is not ready. A needs a private repository and a read-only token set as a server secret, both your steps. | Phase 16 |
+| D4 | **The local copy at rest** (ADR 0004). Protected by the Windows account and device encryption, holding only what its member may see, or application-level encryption on top. | **The Windows account and device encryption** (BitLocker or Device Encryption where your machines have it). Application-level encryption means a different storage layer: weeks of work for little gain while the key stays in the same account. | Nothing now. Needed before the release candidate |
+| D5 | **A desktop build-and-test workflow**: a new workflow, so your approval (`CLAUDE.md` §6; outline in `TESTING.md` §5). On ready pull requests that touch `apps/desktop/` or shared code, and by hand: a Linux job runs the desktop client's specs. A Windows job builds the shell with MSVC, runs `cargo test` (Credential Manager included) and runs the native check in WebView2. | **Approve.** Standard runners, Windows included, cost no Actions minutes on this public repository. Without it, nothing is "tested on Windows" until your PC is used. | "Tested on Windows" for phases 7 onwards |
+| D6 | **A standing approval to merge 2.0 pull requests into `uniiverse-2.0`** once their full CI is green. Never into `main`. | **Approve.** `CLAUDE.md` §4 asks for your approval of each merge; this gives it for the 2.0 branch only. Without it, work is committed straight to `uniiverse-2.0`, and CI runs only when a pull request is opened for a batch. | The flow of 2.0 work through CI |
+| D7 | **A deployment that is not production**, to measure the desktop endpoints' cold starts and test the server additions. (a) Vercel preview deployments of the 2.0 branch, with Preview-only variables pointing at a second, free Supabase project holding synthetic data, after A3. (b) A second Vercel project and database. (c) None: measure locally and accept the cold-start risk until production. | **(a).** No new paid service. A3 must come first, or a preview could reach production's database (`PRESERVATION.md` §6). Previews are started only by hand for these measurements. Their function use probably counts against the same Hobby allowances, so a measurement is a few dozen requests. | Phase 9's deployed measurement; "tested in an isolated environment" |
+| D8 | **Deploying the server additions to production** (phase 18, asked then): the sync table and triggers, the sessions column, the `/api/desktop/` endpoints, the Vercel install filter and ignore-script change. | Asked at phase 18, after A2 and a fresh backup run that passes. | Phase 18 |
+
+### Actions
+
+| # | Action | When | Where |
+|---|---|---|---|
+| A1 | Protect the baseline with a tag and a ruleset (optional) | Any time | `PRESERVATION.md` §7, item 1 |
+| A2 | Prove your copy of the backup passphrase | Before D8 | `docs/BACKUPS.md`, "Open and check a backup" |
+| A3 | Production secrets for Production only | Before D7 (a); it also protects 1.0 today | `docs/OWNER_ACTIONS.md`, item 7 |
+| A4 | Keep the environment variable values, `UNIIVERSE_AUTH_SECRET` above all, beside `BACKUP_PASSPHRASE` | Any time | Your password manager |
+| A5 | Generate the update signing key pair, and keep the private key in two places | Phase 16 | `pnpm --dir apps/desktop exec tauri signer generate` (ADR 0008) |
+| A6 | Update UNIIVERSE's product page in Riot's Developer Portal for the desktop client, and submit it for audit. Or first ask Riot whether a new client needs one | Before distribution; asking early avoids a wait | ADR 0007 |
+| A7 | A Windows PC for acceptance: yours, and ideally one with Windows 10 | Phase 19 | ADR 0002 |
+
+1.0's own owner checklist (`docs/OWNER_ACTIONS.md`) stays separate and unchanged.
+
+## 6. Release checklist
+
+**Before the private release candidate is given to anyone:**
+
+1. Every exit criterion of phases 6–17 is met, or its deviation is accepted by the owner and recorded here.
+2. `FEATURE_PARITY.md`: no gap row, and the parity tests pass.
+3. The security review has no critical or high finding open.
+4. `TESTING.md`: every category is at its required level, including the shell, installer and updater "tested on Windows", and installing and updating "tested on real hardware".
+5. The release build holds no server variable name or value (`RIOT_API_KEY` among them), no source maps, no demo database and no test hooks; its security policy is the committed one.
+6. Signing is in place (D2), the update key exists (A5), hosting is set up (D3), and Riot's registration is updated (A6).
+7. The server additions are on production: A2; a fresh backup run that passes; D8; batches within the deploy budget; the Production check passing; `auth-audit` after the migration.
+8. The endpoints' measured Active CPU and egress are recorded against ADR 0009.
+9. The handover report is written.
+
+**Before the final release:** the owner's acceptance (phase 19), the documents matching the implementation, `CLAUDE.md` updated, and a rehearsed rollback: a fixed version published, and an earlier signed installer reinstalled.
+
+## 7. Risks
+
+| Risk | Mitigation |
+|---|---|
+| **Desktop pulls and cold starts exhaust Vercel's Active CPU** (it ran out on 8 Nov 2026) | Adaptive cadence and an idle fast path (`SYNC.md` §12); a small sync bundle; measured before release (D7) and in the owner's Usage readings after. Then a slower cadence; a paid plan only by the owner's choice (ADR 0009). |
+| **First syncs and fresh snapshots exceed Supabase egress** (5 GB a month) | 2.5–4 MB per device; Tier C on demand and kept; images never from Supabase Storage. |
+| **WebView2 behaves differently from the Chromium measured** (storage, speed) | Windows checks from phase 7 (D5), real hardware before the candidate. |
+| **PGlite's maturity**, and its engine (PostgreSQL 19) differing from production's (16) | The database tests run on both engines; versions pinned; a damaged copy is rebuilt from a snapshot. |
+| **The renderer falls behind Next.js** after an upgrade | The desktop suite runs on shared-code changes; a Next.js upgrade waits for it to pass. |
+| **Code signing comes late** (identity validation takes days) | D2 asked now; the candidate waits; nothing unsigned goes to anyone's machine. |
+| **Riot's audit takes time** or asks for changes | A6 started early. |
+| **The update key is lost**, and installed apps can never update | Two copies, kept by the owner (ADR 0008). |
+| **A replication bug puts data on a device that its member may not see** | The catalogue test, oracle comparisons, mutation checks, several reviewers; the server scopes every request (ADR 0005). |
+| **The app slows as history accumulates** | Retention (current season by default), indexes, Tier C on demand; tests at several times production's volume (phase 13). |
+| **Scope grows under "premium"** | Design changes go through the shared system with screenshots, and approved decisions are kept (ADR 0010). |
+
+## 8. Found and tracked
+
+Items found and not yet fixed, with the phase that owns each.
+
+| Item | Phase |
+|---|---|
+| The session guards are copied in `apps/desktop/src/platform/session.ts` | 6 |
+| Server actions run against the local copy in the prototype | 6, 10 |
+| Vite warns about `src/components/ui/image-errors` when loading `apps/desktop/vite.config.ts`: an import without a file extension, and ESM syntax in a file loaded as CommonJS (since P1) | 7 |
+| The sidebar's "Install App" shows on the desktop | 7 |
+| Champion images need the network (Data Dragon) | 7 |
+| The development build embeds the demo database (12.6 MB) and 303 source maps | 7 |
+| The test hooks (`__desktopDb`, `__desktopRouter`, `__desktopNavTimings`) are always present | 7 |
+| The security policy header is about 17 KB (303 script hashes) | 7, 13 |
+| The shell, Credential Manager, installer, updater and SmartScreen are not yet verified on Windows | 7 (D5), 16 |
+| Six tables are undecided in the sync catalogue; the column review is open | 9 |
+| Admin System Health and Data & Integrations read server internals | 10 |
+| The API routes need desktop counterparts | 10 |
+| The repository history and Actions logs audit for secrets and personal data | 14 |
+| Dependabot alert 14 (`minimatch`, development only) | 1.0 maintenance on `main`; merged into 2.0 |
+| Linux development builds: no origin-private file system in WebKitGTK; the kernel keyring needs a login session | Not a target; recorded in `FEASIBILITY.md` |
+
+## 9. Documentation map
+
+The documents the directive lists (§19), where each is or will be, and its state.
+
+| Document | Where | State |
+|---|---|---|
+| Project overview | `docs/UNIIVERSE_PROJECT_OVERVIEW.md` | 1.0; a 2.0 section in phase 20 |
+| Architecture | `docs/ARCHITECTURE.md`, `docs/2.0/decisions/` | Decisions written; a desktop chapter in phases 6 and 20 |
+| Repository structure | This plan, §2; `CLAUDE.md` | Written |
+| Development setup and build | `apps/desktop/README.md` | Phase 7 |
+| Environment variables | `.env.example`, `docs/DEPLOYMENT.md`; the desktop's build variables | 1.0; desktop in phases 7 and 8 |
+| Database | `docs/DATABASE_PERMISSIONS.md`, `docs/UNIIVERSE_TECHNICAL_HANDOVER.md`; ADR 0004 | 1.0; the sync table in phase 9 |
+| Synchronisation protocol | `SYNC.md` | The prototype; kept current as it is built |
+| Authentication and security | ADR 0006, `SECURITY.md` | Proposed; phases 8 and 14 |
+| Riot integration | `docs/RIOT_COMPLIANCE.md`, ADR 0007 | 1.0; a desktop section in phase 20 |
+| Feature parity | `FEATURE_PARITY.md` | Phase 3 |
+| Design system | `docs/DESIGN_SYSTEM.md` | 1.0; desktop adaptations in phase 11 |
+| Testing | `TESTING.md` | Written |
+| Installing on Windows | `docs/2.0/INSTALL.md` | Phase 16 |
+| Updates and releases | `docs/2.0/RELEASING.md` | Phase 16 |
+| Backups and restoring | `docs/BACKUPS.md`, `PRESERVATION.md` | Verified |
+| Incident recovery | `PRESERVATION.md` §5, `SECURITY.md`; the desktop's (revoking sessions, withdrawing an update) | Phases 16 and 18 |
+| Infrastructure and costs | ADR 0009, `docs/HOSTING_USAGE.md` | Limits checked; measured costs in phases 9 and 18 |
+| Known limitations, outstanding work | This plan, §7 and §8 | Kept current |
+| Decision records | `decisions/` | 0001–0010 |
+
+## 10. Progress log
+
+| Date | Commit | What |
+|---|---|---|
+| 9 Dec 2026 | `c6a1ce9` | Phases 1 and 2: the preservation and recovery record. The baseline branch `baseline/uniiverse-1.0-production` at production's `1af553d`. Backups verified. |
+| 9 Dec 2026 | `ca1c1b3` | P1: the web app's pages rendered in a desktop client from a local database. |
+| 9 Dec 2026 | `f8e7775` | P2: the local database in a worker, on disk; the router fix with its regression test. |
+| 9 Dec 2026 | `30cbbe0` | P3: the sync protocol prototype, tested against an oracle on PGlite and PostgreSQL 16. |
+| 9 Dec 2026 | `fa594c8` | P4: the Tauri 2 shell; 20 `cargo test` tests; 17 native checks inside the real shell; an unsigned installer cross-built for Windows. |
+| 9 Dec 2026 | this commit | Phase 4: decision records 0001–0010; this plan; `TESTING.md` and `PERFORMANCE.md`; the 2.0 section of `CLAUDE.md`. |

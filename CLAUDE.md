@@ -114,3 +114,24 @@ The aim is production-ready, polished and well-tested work, delivered at a susta
   - Use them for work that splits into independent parts: mapping many pages, building separate pages, one review of a large diff.
   - Keep each lane's scope narrow.
   - Don't spawn a panel where one agent, or your own check, is enough.
+
+## 9. UNIIVERSE 2.0 (the `uniiverse-2.0` branch)
+
+The owner's directive of 9 Dec 2026 adds a Windows desktop client to UNIIVERSE. The website stays a first-class client. These rules add to §1–8 for work on `uniiverse-2.0` and on topic branches off it:
+
+- **The plan comes first: `docs/2.0/PLAN.md`.** It holds the phases, the owner's decisions, the release checklist, the tracked items and the progress log. Keep it current. Decisions are records in `docs/2.0/decisions/`; a decision changes only through a new record.
+- **Protect production** (`docs/2.0/PRESERVATION.md` §6):
+  - never request a Vercel preview build: no `preview/...` branch, no `[preview]` in a commit message;
+  - no 2.0 code connects to the production database;
+  - database changes are additive. They reach production only after a fresh backup run that passes, the owner's passphrase check and the owner's approval;
+  - nothing of 2.0 merges into `main` without the owner's approval.
+- **Riot's key stays on the server.** Nothing in `apps/desktop` holds it or asks for it (ADR 0007).
+- **One codebase.** The desktop compiles the web's own `src/` (ADR 0003). Change shared code so both clients get the change, and keep the website's suites green. Don't copy web code into `apps/desktop`.
+- **A narrow native surface** (ADR 0002). A new native power is a new named command, with its own permission, test and decision record. Never a broad plugin grant or a core permission.
+- **Desktop tests**, in addition to §2's:
+  - `pnpm --dir apps/desktop test:e2e`;
+  - in `apps/desktop/src-tauri`: `cargo test`, `cargo clippy --all-targets -- -D warnings` and `cargo fmt --check`;
+  - for changes to the shell, the native check (`docs/2.0/TESTING.md` §4).
+- **Say how far each claim is verified**, with the levels of `docs/2.0/PLAN.md` §1. Nothing is "tested on Windows" until it has run on Windows.
+- **Signing material is never committed.** The update signing key and any certificate stay with the owner (ADR 0008).
+- **When `main` moves,** merge `origin/main` into `uniiverse-2.0`; never rebase it.

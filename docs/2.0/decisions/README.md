@@ -1,0 +1,18 @@
+# UNIIVERSE 2.0: decision records
+
+Each record states one decision: its context, what was decided, the alternatives and why they lost, the consequences, and the evidence. A record is **Accepted** when the evidence settles it within routine engineering, or **Proposed** while it waits for the owner. A record is never edited to say something else: a later record supersedes it, and the old one says so at the top.
+
+| # | Decision | Status |
+|---|---|---|
+| [0001](0001-monorepo-and-branch.md) | One repository; 2.0 on the `uniiverse-2.0` branch | Accepted |
+| [0002](0002-desktop-shell.md) | Tauri 2 as the desktop shell, with a narrow native surface | Accepted |
+| [0003](0003-renderer.md) | The desktop renders the web app's own pages | Accepted |
+| [0004](0004-local-database.md) | PGlite in a worker, on the origin-private file system | Accepted |
+| [0005](0005-sync.md) | Hybrid replication, scope decided by the server | Accepted (open items in `docs/2.0/SYNC.md` §14) |
+| [0006](0006-desktop-auth.md) | Desktop sign-in: device sessions, token in the OS store | Proposed: the session policy is the owner's |
+| [0007](0007-riot-server-only.md) | Riot's key and Riot's API stay on the server | Accepted; the Riot registration update is the owner's |
+| [0008](0008-updates-and-signing.md) | Signed updates; code-signing and distribution options | Proposed: signing and distribution are the owner's |
+| [0009](0009-infrastructure-and-budget.md) | No new paid service; the free plans' limits shape the design | Accepted |
+| [0010](0010-website-preservation.md) | The website stays first-class, with one-to-one parity | Accepted |
+
+The plan that ties them together is `docs/2.0/PLAN.md`.
