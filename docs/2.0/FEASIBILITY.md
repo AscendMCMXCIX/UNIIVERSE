@@ -94,7 +94,7 @@ The pool's first default size (1,000 handles) was smaller than the database's 1,
 
 **Result.**
 
-- **The tests pass.** On 9 Dec 2026: 21 passed and 1 skipped on PGlite; 22 passed on PostgreSQL 16, production's engine, including the open-transaction check.
+- **The tests pass.** At P3 (`30cbbe0`): 21 passed and 1 skipped on PGlite; 22 passed on PostgreSQL 16, production's engine, including the open-transaction check. Phase 6 has added tests since (`TESTING.md`).
 - **Every comparison is against an oracle.** The tests compare each desktop copy, row for row and value for value, with an oracle written from the web's rules. They do so after a first sync for four kinds of viewer, after changes, after rights and team membership change, after an account moves, after a unique key moves, within a retention window, after the log is pruned, and after a restore.
 - **Breaking each safeguard fails the suite.** That was checked for the transaction horizon, the rank's redaction, the private links' filter and the client's scope enforcement.
 

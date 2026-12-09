@@ -5,9 +5,9 @@
   Read-only, because the copy never computes shared data (docs/2.0/SYNC.md §1) and the pages only
   read it: a write that a read path still attempts fails ("cannot execute INSERT in a read-only
   transaction") instead of changing the copy. Every writer asks to write (BEGIN READ WRITE): storing
-  what the server sent (src/sync/apply.ts: a pull, a snapshot page, the scope, retention, emptying
-  the copy, and later the on-demand rows of docs/2.0/SYNC.md §10), and later the outbox (§9) if it
-  is kept in a local database. A safety net, not a security boundary: code in the app could ask to
+  what the server sent (src/sync/apply.ts: a pull, a snapshot page, the scope and retention;
+  src/sync/client.ts: emptying the copy; later the on-demand rows of docs/2.0/SYNC.md §10), and
+  later the outbox (§9) if it is kept in a local database. A safety net, not a security boundary: code in the app could ask to
   write too, and the server stays the authority.
 
   It runs where the session is created: in the database worker (db.worker.ts) whenever it starts a

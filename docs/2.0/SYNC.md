@@ -2,7 +2,7 @@
 
 The desktop renders the web app's own pages from a local database (`docs/2.0/FEASIBILITY.md`, P1 and P2). This file describes how that local copy is filled and kept current from the central database, what it may hold, and what the sync costs. The server stays the authority for everything: the copy is a cache the server fills, never a source the server trusts.
 
-**Status (9 Dec 2026).** The read path is a tested prototype (feasibility prototype P3): `src/sync/` (the part the desktop runs too: the catalogue, the protocol, applying, the audience rules and the client), `src/server/sync/` (the server's part: the scope, the change capture and the pull), `tests/db/sync-protocol.test.ts` and `tests/db/sync-catalogue.test.ts`. Nothing is wired yet: there is no migration, no endpoint and no desktop transport, so production is unchanged. The sections marked **Plan** are designed but not built; they belong to the sync implementation phase (`docs/2.0/PLAN.md`).
+**Status (9 Dec 2026).** The read path is a tested prototype (feasibility prototype P3): `src/sync/` (the part the device is to run too: the catalogue, the protocol, applying, the audience rules and the client; `src/app/client-imports.test.ts` holds it to what the device can run, and the desktop imports it in phase 9), `src/server/sync/` (the server's part: the scope, the change capture and the pull), `tests/db/sync-protocol.test.ts` and `tests/db/sync-catalogue.test.ts`. Nothing is wired yet: there is no migration, no endpoint and no desktop transport, so production is unchanged. The sections marked **Plan** are designed but not built; they belong to the sync implementation phase (`docs/2.0/PLAN.md`).
 
 ## 1. Rules
 
@@ -80,7 +80,7 @@ Shared by the server and the client (`src/sync/protocol.ts`, version 1):
 
 ## 7. The client
 
-`syncNow` (`src/sync/client.ts`) runs in the desktop against its own PGlite database:
+`syncNow` (`src/sync/client.ts`) is to run in the desktop against its own PGlite database (phase 9; today the tests run it in Node):
 
 1. **First start, or a resync:** empty the copy, read every table the viewer receives, and continue from the start cursor.
 2. **Each pull:**
@@ -93,6 +93,7 @@ Shared by the server and the client (`src/sync/protocol.ts`, version 1):
 **Applying** (`src/sync/apply.ts`):
 
 - **Read-write.** The copy's session is read-only (§1), so each write to it asks to write: applying a pull, a snapshot page, the scope and emptying the copy run in `copyWrite`, retention in its own read-write transaction. `tests/db/sync-protocol.test.ts` syncs copies that are read-only, as on the device.
+- **A transaction of its own.** Inside another transaction a write would be a savepoint: its request to write would be ignored, and replica mode would outlast it. So `copyWrite` and `pruneRetention` refuse to run inside one.
 - **Replica mode.** Inside the apply transaction, `session_replication_role = replica` turns off the copy's triggers and foreign-key checks, because rows arrive in any order and a parent may be outside the viewer's scope.
 - **Order.** Deletes go children first, writes parents first.
 - **Unique keys.** These stay enforced. An incoming row whose unique value a local row with another key still holds means that local row is stale, so it is removed; its own change arrives in the same pull or a later one. The case is a Main label moving between two accounts, within one pull or between two snapshot pages.
@@ -219,12 +220,15 @@ The second line is not affordable.
   - a Main label that moves within one pull and between snapshot pages;
   - the retention window, with the server's rows untouched;
   - a pruned log, a cursor from another database and a malformed cursor;
-  - on Postgres only, a transaction still open while a younger one commits.
+  - on Postgres only, a transaction still open while a younger one commits, both while a copy pulls and while a new copy starts;
+  - each sync write refusing to run inside another transaction.
 - **Mutation checks (9 Dec 2026).** Each of these breaks fails the suite:
   - removing the horizon;
   - removing the rank's redaction;
   - removing the private links' filter;
-  - skipping the client's scope enforcement.
+  - skipping the client's scope enforcement;
+  - starting a copy past a transaction still open: the start cursor at a fresh transaction id, or at the snapshot's xmax (phase 6's review);
+  - removing the nested-write refusal (phase 6's review).
 
 `tests/db/sync-catalogue.test.ts` holds the catalogue against the migrated schema:
 
@@ -237,7 +241,7 @@ The second line is not affordable.
 - owners following real foreign keys;
 - parents listed before children.
 
-Run them with `pnpm vitest run tests/db/sync-protocol.test.ts tests/db/sync-catalogue.test.ts`. Prefix `TEST_DATABASE_URL=postgres://uniiverse:uniiverse@127.0.0.1:5432/uniiverse` to run them on Postgres, which adds the open-transaction check. On 9 Dec 2026: 21 passed and 1 skipped on PGlite, 22 passed on Postgres 16.
+Run them with `pnpm vitest run tests/db/sync-protocol.test.ts tests/db/sync-catalogue.test.ts`. Prefix `TEST_DATABASE_URL=postgres://uniiverse:uniiverse@127.0.0.1:5432/uniiverse` to run them on Postgres, which adds the two open-transaction checks. At phase 6's exit: 22 passed and 2 skipped on PGlite, 24 passed on Postgres 16.
 
 ## 14. Before the sync ships
 
@@ -250,7 +254,7 @@ Each item is part of the sync implementation phase (`docs/2.0/PLAN.md`), with on
 - **The migration** for `sync_log` and its triggers, with the grants block of `docs/DATABASE_PERMISSIONS.md`. Additive; applied to production only after a fresh verified backup and the owner's approval.
 - **The endpoints** (start, snapshot, pull) with the desktop's bearer session, the idle fast path, request limits and the database identity check.
 - **Version handling.** The protocol number, and a minimum client version the server can require.
-- **Tier C**: the change capture on the on-demand tables, the cache and its invalidation (§10), with a test that an erasure on the server leaves no device holding the person's game data after its next pull. Then the action RPC, the outbox and its per-action rules.
+- **Tier C**: the change capture on the on-demand tables, the cache and its invalidation (§10), with a test that an erasure on the server leaves no device holding the person's game data after its next pull. Then the outbox and its per-action rules (the action call is built, ADR 0012).
 - **The status interface**, and the copy's protection at rest as the owner decides (ADR 0004). Before its first pull the copy holds no team, and the member pages fail ("The team has not been synced to this device yet."): the first sync's progress shows instead of pages until it is done.
 - **Clearing the read path's caches** after each apply, after emptying the copy (a resync) and at sign-out: the in-memory caches (`cachedFor` in `src/server/observability/cache.ts`, and the modules registered with `registerLocalCache`), so no page shows rows older than its copy. A team cached before the copy was emptied would otherwise hide "not synced" (ADR 0013). (Applying already writes in read-write transactions, §7.)
 - **Log pruning** in the daily maintenance job, with a retention longer than any device is expected to stay offline. A device away longer starts again from a snapshot.

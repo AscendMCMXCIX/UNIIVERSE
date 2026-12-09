@@ -1,4 +1,5 @@
 import { sql, type SQL } from "drizzle-orm";
+import { PgTransaction } from "drizzle-orm/pg-core";
 import type { Db } from "@/server/db/types";
 import { REPLICATED, replicatedTable, type ReplicatedTable, type UniqueKey } from "./catalogue";
 import { audienceSet } from "./audience";
@@ -7,8 +8,8 @@ import type { ScopeView, SnapshotPage, TableChanges } from "./protocol";
 
 /*
   The client's side of a pull (docs/2.0/SYNC.md, "Applying"): writes what the server sent into the
-  local copy, exactly. Runs in the desktop against its own PGlite database (and in the tests in
-  Node), never against the server's.
+  local copy, exactly. Written for the desktop's own PGlite database (the desktop imports it in phase
+  9; today it runs in the tests, in Node), never for the server's.
 
   The copy mirrors the server's rows, so the local database must not compute anything on the way
   in: within the apply transaction, session_replication_role = replica turns off its triggers and
@@ -17,8 +18,9 @@ import type { ScopeView, SnapshotPage, TableChanges } from "./protocol";
   holds means that local row is stale (the server had them apart when it read the new one), so it
   is removed, and its own change arrives in this pull or a later one.
 
-  This is the copy's one writer. The device's session is read-only (docs/2.0/SYNC.md §1;
-  apps/desktop/src/platform/db-prepare.ts), so each write here asks for it (copyWrite).
+  The sync's writes to the copy are here and in client.ts (clearCopy). The device's session is
+  read-only (docs/2.0/SYNC.md §1; apps/desktop/src/platform/db-prepare.ts), so each asks to write:
+  through copyWrite, or in pruneRetention's own read-write transaction.
 */
 
 const ident = (name: string): string => `"${name.replace(/"/g, '""')}"`;
@@ -31,8 +33,23 @@ function uniqueExpr(key: UniqueKey, alias: string): string {
   return `(${parts.join(", ")})`;
 }
 
-/** A transaction that writes into the copy: read-write, with the copy's triggers and foreign-key checks off. */
+/**
+ * Each of the sync's writes is a transaction of its own. Inside another transaction it would be a
+ * savepoint: its request to write would be ignored (and refused inside a read-only transaction), and
+ * replica mode would last until the outer transaction ends. So it refuses to run there.
+ */
+export const NESTED_WRITE = "The sync writes the copy in a transaction of its own, never inside another";
+
+function ownTransaction(db: Db): void {
+  if (db instanceof PgTransaction) throw new Error(NESTED_WRITE);
+}
+
+/**
+ * A transaction that writes into the copy: read-write, with the copy's triggers and foreign-key
+ * checks off. Called with the copy's database, never inside another transaction (ownTransaction).
+ */
 export async function copyWrite<T>(db: Db, write: (tx: Db) => Promise<T>): Promise<T> {
+  ownTransaction(db);
   return db.transaction(
     async (tx) => {
       await tx.execute(sql`SET LOCAL session_replication_role = replica`);
@@ -179,6 +196,7 @@ export function scopeGrowth(previous: ScopeView | null, next: ScopeView): ScopeG
  * the deletes cascade locally as they would on any database.
  */
 export async function pruneRetention(db: Db, since: number): Promise<number> {
+  ownTransaction(db);
   let removed = 0;
   await db.transaction(
     async (tx) => {

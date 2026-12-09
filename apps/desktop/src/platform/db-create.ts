@@ -10,6 +10,8 @@ import type { PGliteInterface } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
 import * as schema from "@/server/db/schema";
 import type { Db, DbMode } from "@/server/db/types";
+import type * as Web from "../../../../src/server/db/create";
+import type * as Self from "./db-create";
 
 export interface DbHandle {
   db: Db;
@@ -51,3 +53,7 @@ export function sslConnectionOption(): Record<string, never> {
 export function verifying(): never {
   throw new Error("Server database connections are not available in the UNIIVERSE desktop app");
 }
+
+/** The same exports as the web module, checked when the desktop is type-checked. */
+type Provides<T extends typeof Web> = T;
+export type ProvidesWebExports = Provides<typeof Self>;

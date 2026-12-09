@@ -16,7 +16,7 @@ import { installCapture } from "@/server/sync/capture";
 import { REPLICATED, replicatedTable } from "@/sync/catalogue";
 import { syncScope } from "@/server/sync/scope";
 import { pruneLog, pullChanges, snapshotPage, startSync } from "@/server/sync/pull";
-import { pruneRetention } from "@/sync/apply";
+import { copyWrite, NESTED_WRITE, pruneRetention } from "@/sync/apply";
 import { syncNow, type SyncReport, type SyncState, type SyncStateStore, type SyncTransport } from "@/sync/client";
 import type { SnapshotPage } from "@/sync/protocol";
 
@@ -218,7 +218,8 @@ describe("the desktop sync prototype", () => {
     const handle = await createDb({ mode: "pglite-memory" });
     copies.push(handle);
     // Read-only, as the device's copy is once migrated (apps/desktop/src/platform/db-prepare.ts):
-    // the sync is its one writer, and asks to write (src/sync/apply.ts, copyWrite).
+    // every sync write asks to write (src/sync/apply.ts: copyWrite and pruneRetention; src/sync/client.ts:
+    // clearCopy, through copyWrite).
     await handle.db.execute(sql`SET default_transaction_read_only = on`);
     const store: Copy["store"] = {
       state: null,
@@ -336,6 +337,26 @@ describe("the desktop sync prototype", () => {
     const refused = await memberCopy.db.execute(sql`UPDATE players SET display_name = 'Changed on the device'`).then(() => null, (err: unknown) => err);
     expect(pgMessage(refused)).toMatch(/read-only transaction/);
     expect(rowsOf(await memberCopy.db.execute(names))).toEqual(before);
+    // Each sync write is a transaction of its own: inside another, even a read-write one, it would be a
+    // savepoint whose replica mode outlasts it, so it refuses. The outer transaction is rolled back
+    // either way, so a write that ran anyway changes nothing here and fails on the message.
+    const writes: ((tx: Db) => Promise<unknown>)[] = [
+      (tx) => copyWrite(tx, (inner) => inner.execute(sql`UPDATE players SET display_name = 'Written inside another transaction'`)),
+      (tx) => pruneRetention(tx, Date.now()),
+    ];
+    for (const write of writes) {
+      const nested = await memberCopy.db
+        .transaction(
+          async (tx) => {
+            await write(tx as unknown as Db);
+            throw new Error("rolled back: the write ran inside another transaction");
+          },
+          { accessMode: "read write" },
+        )
+        .then(() => null, (err: unknown) => err);
+      expect((nested as Error | null)?.message).toBe(NESTED_WRITE);
+    }
+    expect(rowsOf(await memberCopy.db.execute(names))).toEqual(before);
   });
 
   it("never sends a column, table or owner the viewer may not hold, whatever the client asks for", async () => {
@@ -382,12 +403,18 @@ describe("the desktop sync prototype", () => {
       if (copy !== memberCopy) await copy.sync();
       await expectCopy(copy.db, db, copy.viewer);
     }
-    // The personal-use player's copy received only its own account's change.
+    // The personal-use player's copy received only its own account's change. After the wait for older
+    // transactions (settled) the change is below the pull's horizon, as the administrator's pull from
+    // the same cursor shows: the personal pull is empty because of its scope, not its horizon.
     const before = await logSize();
     await db.execute(sql`UPDATE players SET notes = 'changed' WHERE id = ${top}`);
     expect(await logSize()).toBe(before + 1);
-    const pulled = await pullChanges(db, (await syncScope(db, personal))!, personalCopy.store.state!.cursor);
+    await settled(db);
+    const cursor = personalCopy.store.state!.cursor;
+    const pulled = await pullChanges(db, (await syncScope(db, personal))!, cursor);
     expect(pulled.changes).toEqual([]);
+    const seen = (await pullChanges(db, (await syncScope(db, admin))!, cursor)).changes.find((c) => c.t === "players");
+    expect(seen?.rows.map((row) => row[seen.cols.indexOf("id")]) ?? []).toContain(top);
   });
 
   it("logs nothing for an update that changes nothing a copy holds", async () => {
@@ -525,6 +552,39 @@ describe("the desktop sync prototype", () => {
     expect((await names())[jungle]).toBe("Demo Jungle (older)");
     expect((await names())[mid]).toBe("Demo Mid (younger)");
     await expectCopy(memberCopy.db, db, member);
+  });
+
+  it.skipIf(!onPostgres)("starts a copy at a cursor that misses no transaction still open when it started", async () => {
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    let opened!: () => void;
+    const open = new Promise<void>((resolve) => (opened = resolve));
+    // An older transaction writes and stays open while a new copy starts; a younger one writes and commits first.
+    const older = db.transaction(async (tx) => {
+      await tx.execute(sql`UPDATE players SET display_name = 'Demo Support (older)' WHERE id = ${support}`);
+      opened();
+      await held;
+    });
+    await open;
+    const starting = await newCopy(member);
+    const names = async () => Object.fromEntries(rowsOf<{ id: string; display_name: string }>(await starting.db.execute(sql`SELECT id, display_name FROM players`)).map((r) => [r.id, r.display_name]));
+    try {
+      await db.execute(sql`UPDATE players SET display_name = 'Demo Top (younger)' WHERE id = ${top}`);
+      // No wait for the transactions running now: this test holds one of them open itself.
+      expect((await starting.sync({ settle: false })).snapshot).toBe(true);
+      // The snapshot read the open transaction's row as it was, and the younger one's as committed.
+      expect((await names())[support]).not.toBe("Demo Support (older)");
+      expect((await names())[top]).toBe("Demo Top (younger)");
+    } finally {
+      release();
+      await older;
+    }
+    // The start cursor is below the transaction that was open, so a later pull carries its change. A
+    // cursor past it (a fresh transaction id, or the snapshot's xmax once a younger one has committed)
+    // would skip it for good.
+    await starting.sync();
+    expect((await names())[support]).toBe("Demo Support (older)");
+    await expectCopy(starting.db, db, member);
   });
 
   it("starts a copy again from a snapshot when the log was pruned past its cursor, or the cursor is another database's", async () => {

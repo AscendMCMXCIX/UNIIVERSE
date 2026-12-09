@@ -36,11 +36,11 @@ With the action call's build step (ADR 0012), these are the desktop's adaptation
 
 - The web carries a few branches that never run there.
 - A new difference is visible: an import of the flag fails the list until it is listed with its reason.
-- The read paths are guarded twice on the device: by the branches, and by the copy's read-only session (`SYNC.md` §1), which turns a missed write into an error. The sweep of every page finds it (`apps/desktop/e2e/read-paths.spec.ts`).
+- The read paths are guarded twice on the device: by the branches, and by the copy's read-only session (`SYNC.md` §1), which turns a missed write into an error. The sweep of every page but Admin → Data finds the writes that the demo copy sets off (`apps/desktop/e2e/read-paths.spec.ts`). The demo copy holds a team, a lineup and summarised games, so the writes that run only when a row is missing are held branch by branch (`tests/db/desktop-read-paths.test.ts`).
 
 ## Evidence
 
-- Commits `3b580ed` and `6e51c0a`: the flag, the two rules and the read-path branches. `tests/db/desktop-read-paths.test.ts` passes on PGlite and PostgreSQL 16, and the sweep renders every page for two viewers with no write refused.
+- Commits `3b580ed` and `6e51c0a`: the flag, the two rules and the read-path branches. `tests/db/desktop-read-paths.test.ts` passes on PGlite and PostgreSQL 16, and the sweep renders every page but Admin → Data from the demo copy, for two viewers, with no write refused.
 - The review below, and its fixes.
 
 ## Review
@@ -53,7 +53,7 @@ One independent review of `8a6659d..6e51c0a` (shared architecture, `CLAUDE.md` �
 | The sweep saw a refusal that a read path swallows only because PGlite's worker logs every failed call | Minor | Fixed. Refusals are counted at the client; a mutation check passed with the worker's log ignored |
 | Once a team is cached, emptying the copy on the same database handle does not bring back "not synced" | Minor | Tracked: clearing the read path's caches (`PLAN.md` §8) now names emptying the copy and sign-out |
 | "No Riot linking" was wrong: the link form stays, and only the notice and Refresh change | Nit | Reworded; the tests renamed |
-| "The one writer" was too narrow | Nit | Reworded (`SYNC.md` §1, `db-prepare.ts`). Every sync write asks to write since phase 6d |
+| "The one writer" was too narrow | Nit | Reworded (`SYNC.md` §1, `db-prepare.ts`; `src/sync/apply.ts` and the protocol test after phase 6's sync review). Every sync write asks to write since phase 6d |
 | The key scan missed destructuring, and the public Riot data switch had no scan | Nit | Fixed: a syntax-tree scan of both, with a mutation check |
 | ADR 0003 was out of date | Nit | This record |
 | `?riot=on` sets the server's facts from the address | Nit | Tracked with the test hooks (phase 7) |

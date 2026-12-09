@@ -33,7 +33,7 @@ The desktop has no Next.js server of its own, and three constraints shape what i
 - **How.** The action itself: the same function the web runs, with its own guard (`src/server/actions/guards.test.ts` holds every action to establishing who is asking first), its own input checks and its `after()` work.
   - Its `revalidatePath` goes through `src/server/revalidate.ts`, which also tells the desktop request that the action revalidated. The web's cached pages are revalidated too, so web visitors see a desktop's change as they see each other's.
   - The endpoint grants nothing.
-- **The wire** (`src/lib/action-wire.ts): JSON, with tags for `undefined`, dates, `NaN`, the infinities and `-0`, and a wrapper for objects that have a `$` key.
+- **The wire** (`src/lib/action-wire.ts`): JSON, with tags for `undefined`, dates, `NaN`, the infinities and `-0`, and a wrapper for objects that have a `$` key.
   - It refuses Maps, Sets, BigInts, functions, symbols, class instances, binary data, cycles, `__proto__` keys and nesting deeper than 64. A date decodes only from its canonical ISO form.
   - Files cross as the strings the web's components already send: data URLs, bounded by each action's own limit (a picture's 600 KB, a banner's 620 KB).
 - **Size and time.**
