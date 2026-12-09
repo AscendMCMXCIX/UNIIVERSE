@@ -14,8 +14,9 @@ import { invalidateCache } from "@/server/observability/cache";
   server with the sync. Four read paths write on the web, on purpose: a missing team and a missing
   lineup are created on first read, games are summarised when the Leaderboards or Played Together
   read them, and the Leaderboards work out and store the multikill champion rates when none are
-  stored. On the device (PLATFORM "desktop", src/lib/platform.ts) they write nothing; the desktop's
-  sweep holds every page to that with the copy's read-only session (apps/desktop/e2e/read-paths.spec.ts).
+  stored. On the device (PLATFORM "desktop", src/lib/platform.ts) they write nothing. The desktop's
+  sweep (apps/desktop/e2e/read-paths.spec.ts) catches the writes the demo copy sets off, through the
+  copy's read-only session; the demo copy holds a team and a lineup, so their branches are held here.
   The web's own behaviour, with PLATFORM "web", is each test's control. Synthetic data only.
 */
 

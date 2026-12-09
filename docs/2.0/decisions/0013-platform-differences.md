@@ -20,7 +20,7 @@ The action call (ADR 0012) also replaces every `"use server"` module in the desk
   - Each module that branches is listed with its reason in `src/lib/platform.test.ts`, which fails when a module not on the list imports the flag.
   - Each branch is tested with the flag at `"desktop"` (`tests/db/desktop-read-paths.test.ts`, `apps/desktop/e2e/platform.spec.ts`) as well as at `"web"` (the web's own suites).
 - **One rule for each fact from the server's environment**, swapped for the server's word: `riotKeyConfigured()` (`src/server/riot/configured.ts`) and `publicRiotDataAllowed()` (`src/server/public/access.ts`). `src/server/riot/configured.test.ts` fails when another module reads the key or the switch. Until the server has said, both read as off (`apps/desktop/src/platform/server-facts.ts`).
-- **Nine seams swapped by file** (`apps/desktop/vite.config.ts`, `SWAPS`), each held to the web module's exports by a type check: the bootstrap, the database client, the database's creation, the session's source, the desktop request, the background jobs, the platform flag, and the two rules above.
+- **Nine seams swapped by file** (`apps/desktop/vite.config.ts`, `SWAPS`), each held to the web module's exports by a type check (`ProvidesWebExports`: every export present, each assignable to the web's, so a changed return type fails; a desktop function may still take fewer parameters than the web's): the bootstrap, the database client, the database's creation, the session's source, the desktop request, the background jobs, the platform flag, and the two rules above.
 
 With the action call's build step (ADR 0012), these are the desktop's adaptations of shared code. ADR 0003's stand-ins and renderer are unchanged.
 
@@ -36,7 +36,7 @@ With the action call's build step (ADR 0012), these are the desktop's adaptation
 
 - The web carries a few branches that never run there.
 - A new difference is visible: an import of the flag fails the list until it is listed with its reason.
-- The read paths are guarded twice on the device: by the branches, and by the copy's read-only session (`SYNC.md` §1), which turns a missed write into an error. The sweep of every page but Admin → Data finds the writes that the demo copy sets off (`apps/desktop/e2e/read-paths.spec.ts`). The demo copy holds a team, a lineup and summarised games, so the writes that run only when a row is missing are held branch by branch (`tests/db/desktop-read-paths.test.ts`).
+- The read paths are guarded twice on the device: by the branches, and by the copy's read-only session (`SYNC.md` §1), which turns a missed write into an error. The sweep renders every page but Admin → Data, whose module cannot load on the desktop, and finds the writes that the demo copy sets off (`apps/desktop/e2e/read-paths.spec.ts`). The demo copy holds a team and a lineup, so the two writes that run only when theirs is missing are held branch by branch (`tests/db/desktop-read-paths.test.ts`).
 
 ## Evidence
 
