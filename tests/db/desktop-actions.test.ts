@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { testDb } from "./helpers";
 import type { DbHandle } from "@/server/db/create";
 
@@ -13,24 +13,37 @@ import type { DbHandle } from "@/server/db/create";
 
 const state = vi.hoisted(() => ({
   db: null as unknown,
+  dbFails: false,
   cookies: new Map<string, string>(),
+  /** Cookie jars opened inside a desktop request: none may be (afterEach). */
+  desktopCookieReads: 0,
   revalidated: [] as string[],
-  bookmark: null as null | "throw" | "not-found" | "redirect",
+  bookmark: null as null | "throw" | "not-found" | "redirect" | "revalidate-then-throw" | "unencodable",
 }));
 
-vi.mock("@/server/bootstrap", () => ({ getAppDb: async () => state.db }));
+vi.mock("@/server/bootstrap", () => ({
+  getAppDb: async () => {
+    if (state.dbFails) throw new Error("The database is not answering");
+    return state.db;
+  },
+}));
 vi.mock("next/headers", () => ({
-  cookies: async () => ({
+  cookies: async () => {
+    const { desktopRequest } = await import("@/server/auth/desktop-request");
+    if (desktopRequest()) state.desktopCookieReads++;
+    return {
     get: (name: string) => (state.cookies.has(name) ? { name, value: state.cookies.get(name)! } : undefined),
     getAll: () => [...state.cookies].map(([name, value]) => ({ name, value })),
     has: (name: string) => state.cookies.has(name),
     set: (name: string, value: string) => void state.cookies.set(name, value),
     delete: (name: string) => void state.cookies.delete(name),
-  }),
+    };
+  },
   headers: async () => new Headers({ "user-agent": "vitest" }),
 }));
 vi.mock("next/cache", () => ({ revalidatePath: (path: string) => void state.revalidated.push(path), revalidateTag: () => undefined }));
-// One real action that can be told to throw, to call notFound() or to redirect to an address with a ";" in it.
+// One real action that can be told to throw (after a revalidation or not), to call notFound(), to redirect to an
+// address with a ";" in it, or to return what the wire cannot carry.
 vi.mock("@/server/actions/matches", async (original) => {
   const real = await original<typeof import("@/server/actions/matches")>();
   const { notFound, redirect } = await import("next/navigation");
@@ -40,6 +53,11 @@ vi.mock("@/server/actions/matches", async (original) => {
       if (state.bookmark === "throw") throw new Error(`Database said no about ${String(args[0])}`);
       if (state.bookmark === "not-found") notFound();
       if (state.bookmark === "redirect") redirect("/matches?a=1;b=2");
+      if (state.bookmark === "revalidate-then-throw") {
+        (await import("@/server/revalidate")).revalidatePath("/matches");
+        throw new Error("Failed after revalidating");
+      }
+      if (state.bookmark === "unencodable") return new Map([["kept", true]]) as never;
       return real.setTeamBookmarkAction(...args);
     },
   };
@@ -48,14 +66,15 @@ vi.mock("@/server/actions/matches", async (original) => {
 import { eq, sql } from "drizzle-orm";
 import { users } from "@/server/db/schema";
 import { POST } from "@/app/api/desktop/actions/run/route";
-import { ACTION_BODY_LIMIT, errorDigest } from "@/server/desktop/action-call";
+import { ACTION_ARGS_LIMIT, ACTION_BODY_LIMIT, errorDigest } from "@/server/desktop/action-call";
 import { decodeWire, encodeWire } from "@/lib/action-wire";
-import { SESSION_COOKIE, signIn } from "@/server/auth/session";
+import { SESSION_COOKIE, clearSessionCookie, signIn, signOut } from "@/server/auth/session";
 import { runAsDesktopRequest } from "@/server/auth/desktop-request";
 import { createSession, findSession, revokeSession } from "@/server/auth/sessions";
 import { createUser, getUser } from "@/server/repositories/users";
 import { installCapture } from "@/server/sync/capture";
 import { decodeCursor } from "@/server/sync/protocol";
+import { AUDIT_BATCH_TEST_COOKIE } from "@/server/demo/test-hooks";
 
 let handle: DbHandle;
 const ids: Record<string, string> = {};
@@ -89,6 +108,12 @@ beforeEach(() => {
   state.cookies.clear();
   state.revalidated.length = 0;
   state.bookmark = null;
+  state.dbFails = false;
+  state.desktopCookieReads = 0;
+});
+afterEach(() => {
+  // Nothing the call runs reads a cookie: no cookie decides who is asking, or anything else.
+  expect(state.desktopCookieReads, "cookie jars opened inside a desktop request").toBe(0);
 });
 
 describe("the desktop's action call", () => {
@@ -159,7 +184,8 @@ describe("the desktop's action call", () => {
     try {
       const { status, body } = await run(token, "setTeamBookmarkAction", ["EUW1_secret_argument", true, {}]);
       expect(status).toBe(500);
-      expect(body).toEqual({ ok: false, error: "failed", digest: expect.stringMatching(/^\d+$/) });
+      // With what the action had done before it threw: it revalidated nothing; its writes, if any, are below the cursor.
+      expect(body).toEqual({ ok: false, error: "failed", digest: expect.stringMatching(/^\d+$/), refresh: false, cursor: expect.any(String) });
       expect(JSON.stringify(body)).not.toContain("Database said no");
       expect(logged).toHaveBeenCalledTimes(1);
       const line = String(logged.mock.calls[0]![0]);
@@ -269,5 +295,78 @@ describe("the desktop's action call", () => {
     await expect(runAsDesktopRequest(token, () => signIn(handle.db, { id: ids.pat! }))).rejects.toThrow("A desktop request cannot start a browser session.");
     expect(await rows()).toBe(before);
     expect(state.cookies.has(SESSION_COOKIE)).toBe(false);
+    // Nor ends one: that would read the request's cookies and answer the device with cookies of its own.
+    state.cookies.set(SESSION_COOKIE, (await createSession(handle.db, ids.pat!)).token);
+    await expect(runAsDesktopRequest(token, () => signOut(handle.db))).rejects.toThrow("A desktop request cannot end a browser session.");
+    await expect(runAsDesktopRequest(token, () => clearSessionCookie())).rejects.toThrow("A desktop request has no browser session cookie to clear.");
+    expect(await rows()).toBe(before + 1);
+    expect(state.cookies.has(SESSION_COOKIE)).toBe(true);
+    expect(await findSession(handle.db, token)).not.toBeNull();
+  });
+
+  it("reads no cookie for an action that reads one on the web: the audit's older entries come in the web's own batch", async () => {
+    const { token } = await createSession(handle.db, ids.olive!);
+    state.cookies.set(AUDIT_BATCH_TEST_COOKIE, "1");
+    const { status, body } = await run(token, "loadOlderAuditAction", [{}, { at: new Date().toISOString(), id: 2 ** 31 - 1 }]);
+    expect(status).toBe(200);
+    expect(decodeWire(body.result)).toMatchObject({ ok: true });
+    // afterEach: no cookie jar was opened.
+  });
+
+  it("refuses more arguments than Next takes for an action, before decoding them or running it", async () => {
+    const { token } = await createSession(handle.db, ids.pat!);
+    state.bookmark = "throw";
+    const many = JSON.stringify({ action: "setTeamBookmarkAction", args: Array.from({ length: ACTION_ARGS_LIMIT + 1 }, () => 0) });
+    expect(await answer(await POST(request(token, many)))).toEqual({ status: 400, body: { ok: false, error: "bad-request" } });
+    expect(ACTION_ARGS_LIMIT).toBe(1000);
+  });
+
+  it("tells the device to refresh after a failure that followed a revalidation, as Next sends the revalidated page with the error", async () => {
+    const { token } = await createSession(handle.db, ids.pat!);
+    state.bookmark = "revalidate-then-throw";
+    const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      expect(await run(token, "setTeamBookmarkAction", ["EUW1_1", true, {}])).toMatchObject({ status: 500, body: { ok: false, error: "failed", refresh: true } });
+    } finally {
+      logged.mockRestore();
+    }
+  });
+
+  it("answers an action whose result cannot cross the wire as one that may have run, never as one that failed", async () => {
+    const { token } = await createSession(handle.db, ids.pat!);
+    state.bookmark = "unencodable";
+    const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      const { status, body } = await run(token, "setTeamBookmarkAction", ["EUW1_1", true, {}]);
+      expect(status).toBe(500);
+      expect(body).toEqual({ ok: false, error: "unanswerable", digest: expect.stringMatching(/^\d+$/), refresh: false, cursor: expect.any(String) });
+      expect(String(logged.mock.calls[0]![0])).toContain(`setTeamBookmarkAction returned what the wire cannot carry (digest ${body.digest})`);
+    } finally {
+      logged.mockRestore();
+    }
+  });
+
+  it("answers a failure before the action runs as the server's: unavailable, and the device keeps its token", async () => {
+    const { token } = await createSession(handle.db, ids.pat!);
+    state.dbFails = true;
+    const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      expect(await run(token, "changeDisplayNameAction", ["Never saved"])).toEqual({ status: 503, body: { ok: false, error: "unavailable" } });
+      expect(String(logged.mock.calls[0]![0])).toContain("the call stopped before its action");
+    } finally {
+      logged.mockRestore();
+    }
+    state.dbFails = false;
+    expect(await findSession(handle.db, token)).not.toBeNull();
+    expect((await getUser(handle.db, ids.pat!))!.displayName).not.toBe("Never saved");
+  });
+
+  it("gives the game window's reads, which may store what Riot returns, the cursor a write gets", async () => {
+    const { token } = await createSession(handle.db, ids.pat!);
+    for (const action of ["getMatchDetailAction", "getMatchTimelineAction", "getMatchRanksAction"]) {
+      const { status, body } = await run(token, action, [ids.pat, "EUW1_404"]);
+      expect(status, action).toBe(200);
+      expect(decodeCursor(body.cursor as string), action).not.toBeNull();
+    }
   });
 });

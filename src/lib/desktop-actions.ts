@@ -17,6 +17,10 @@
     - N: needs the server at the time (Riot, passwords, sessions, files, admin);
     - R: a read, run on the server.
   `consequential` marks the inventory's †: refused offline with the input kept, whatever the class.
+  `stores` marks the reads that may store what Riot returns on the server (the game window's
+  details, timeline and ranks, phase 10): their answers carry the sync cursor, as a write's do
+  (mayWrite). The outbox queues O actions only for the caller's own profile: setCardStyleAction and
+  reorderAccountsAction also let an editor change another member's, which queues as Q (phase 12).
 
   This module is data only, with no imports: the desktop's browser code and the server both read it.
 */
@@ -46,6 +50,7 @@ export interface DesktopAction {
   readonly module: ActionModule;
   readonly offline: OfflineClass;
   readonly consequential?: true;
+  readonly stores?: true;
 }
 
 export const DESKTOP_ACTIONS = {
@@ -82,11 +87,11 @@ export const DESKTOP_ACTIONS = {
   getChampionPreviewAction: { module: "champion-preview", offline: "R" },
   getPairingGamesAction: { module: "champion-preview", offline: "R" },
   // match-history.ts
-  getMatchDetailAction: { module: "match-history", offline: "R" },
-  getMatchTimelineAction: { module: "match-history", offline: "R" },
+  getMatchDetailAction: { module: "match-history", offline: "R", stores: true },
+  getMatchTimelineAction: { module: "match-history", offline: "R", stores: true },
   getMatchGroupsAction: { module: "match-history", offline: "R" },
   getMatchMeetingsAction: { module: "match-history", offline: "R" },
-  getMatchRanksAction: { module: "match-history", offline: "R" },
+  getMatchRanksAction: { module: "match-history", offline: "R", stores: true },
   refreshMatchesAction: { module: "match-history", offline: "N" },
   catchUpFiguresAction: { module: "match-history", offline: "N" },
   // matches.ts
@@ -147,6 +152,11 @@ export const DESKTOP_ACTIONS = {
 } as const satisfies Record<string, DesktopAction>;
 
 export type DesktopActionName = keyof typeof DESKTOP_ACTIONS;
+
+/** Whether an action may change rows on the server, so its answer carries the sync cursor: every class but a read, and the reads that store Riot's answers. */
+export function mayWrite(entry: DesktopAction): boolean {
+  return entry.offline !== "R" || entry.stores === true;
+}
 
 /** The desktop's entry for an exported action name, or null: never a property of Object.prototype. */
 export function desktopAction(name: string): DesktopAction | null {

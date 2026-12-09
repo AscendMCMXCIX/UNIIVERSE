@@ -17,6 +17,17 @@ const MATCHUP_INTEL_PATH = "/resources/matchups";
 // their own `Authorization: Bearer $CRON_SECRET` and refuse every request without it.
 const PUBLIC_PATHS = ["/login", "/setup", "/recover", "/privacy", "/invite", "/api/health", "/api/jobs", "/api/global-builds", "/api/auth", "/api/branding", "/public", "/api/public"];
 
+// The desktop app's endpoints authenticate with the device's session token, sent as a bearer
+// header, and never with a cookie (docs/2.0/decisions/0012-desktop-action-call.md). As with the
+// cookie below, the proxy checks only its shape; the handler checks it against the database, and
+// answers for itself while the production setup is missing (503, so the device keeps its token).
+const DESKTOP_API = "/api/desktop";
+
+function desktopBearerShaped(request: NextRequest): boolean {
+  const token = /^Bearer (\S+)$/.exec(request.headers.get("authorization") ?? "")?.[1];
+  return !!token && token.startsWith("s1.") && token.length >= 40;
+}
+
 function isPublic(pathname: string): boolean {
   // "/" decides on the server: the app for members, the public team page or sign-in for visitors.
   // /riot.txt (public/riot.txt) is the code Riot's Developer Portal fetches, signed out, to check
@@ -39,6 +50,9 @@ export async function proxy(request: NextRequest) {
   if (isPublic(pathname)) return NextResponse.next();
 
   if (!requiresAccounts()) return NextResponse.next();
+  if (pathname === DESKTOP_API || pathname.startsWith(`${DESKTOP_API}/`)) {
+    return desktopBearerShaped(request) ? NextResponse.next() : NextResponse.json({ error: "Unauthorised" }, { status: 401 });
+  }
   if (missingProductionSetup().length > 0) return NextResponse.redirect(new URL("/setup", request.url));
 
   // Opaque server-side session tokens are validated against the database (including the

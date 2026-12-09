@@ -74,6 +74,9 @@ export async function signIn(db: Db, user: Pick<UserRecord, "id">): Promise<stri
 
 /** Ends every session this browser holds, on the server and in its cookies. */
 export async function signOut(db: Db): Promise<void> {
+  // Nor can one end a browser session: it would read the request's cookies and answer the device
+  // with cookies of its own. The desktop signs out through its shell (phase 8).
+  if (desktopRequest()) throw new Error("A desktop request cannot end a browser session.");
   await signOutOfAll(db, await readJarState());
   const store = await cookies();
   store.set(SESSION_COOKIE, "", { path: "/", maxAge: 0 });
@@ -82,6 +85,7 @@ export async function signOut(db: Db): Promise<void> {
 }
 
 export async function clearSessionCookie(): Promise<void> {
+  if (desktopRequest()) throw new Error("A desktop request has no browser session cookie to clear.");
   const store = await cookies();
   store.set(SESSION_COOKIE, "", { path: "/", maxAge: 0 });
   writeIdentity(store, null);

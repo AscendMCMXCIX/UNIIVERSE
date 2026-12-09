@@ -251,18 +251,20 @@ export async function pullChanges(db: Db, scope: SyncScope, cursorText: string, 
   return { ...base, cursor: encodeCursor(nextCursor), more, changes };
 }
 
-/** Deletes log entries older than `before`, keeping the cursor floor so that an older client resyncs. */
 /**
- * The cursor a device must reach to hold every write committed so far: everything older than the
- * next transaction id (the snapshot's xmax). A desktop write's answer carries it, taken after the
- * action, so the device pulls until its cursor has passed it (docs/2.0/SYNC.md §9). It reads no
- * table, so it needs no change log.
+ * The cursor a device must reach to hold every write committed so far: the snapshot's xmax, one
+ * past the newest transaction that has completed, so every committed transaction's id is below
+ * it. A desktop write's answer carries it, taken after the action has awaited its writes, so the
+ * device pulls until its cursor has passed it (docs/2.0/SYNC.md §9). A pull reaches it only once
+ * every older transaction has ended, unrelated ones included (§5's horizon). It reads no table, so
+ * it needs no change log.
  */
 export async function cursorAfterWrites(db: Db): Promise<string> {
   const [row] = rowsOf<{ xmax: string }>(await db.execute(sql`SELECT pg_snapshot_xmax(pg_current_snapshot())::text AS xmax`));
   return encodeCursor({ xid: row!.xmax, id: "0" });
 }
 
+/** Deletes log entries older than `before`, keeping the cursor floor so that an older client resyncs. */
 export async function pruneLog(db: Db, before: Date): Promise<number> {
   const [result] = rowsOf<{ n: number; xid: string | null; id: string | null }>(
     await db.execute(sql`

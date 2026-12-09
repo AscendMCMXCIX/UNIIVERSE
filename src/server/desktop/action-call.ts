@@ -1,8 +1,10 @@
 import { decodeWire, encodeWire, type Wire } from "@/lib/action-wire";
-import { DESKTOP_ACTIONS, desktopAction } from "@/lib/desktop-actions";
+import { DESKTOP_ACTIONS, desktopAction, mayWrite, type DesktopAction } from "@/lib/desktop-actions";
 import { getAppDb } from "@/server/bootstrap";
 import { bearerToken, desktopRequest, runAsDesktopRequest } from "@/server/auth/desktop-request";
+import { missingProductionSetup } from "@/server/auth/mode";
 import { getAuthState } from "@/server/auth/session";
+import type { Db } from "@/server/db/types";
 import { cursorAfterWrites } from "@/server/sync/pull";
 
 /*
@@ -10,11 +12,14 @@ import { cursorAfterWrites } from "@/server/sync/pull";
 
   The desktop's build turns every server action into a call here. This runs the same action, as
   the web's server would, with the desktop's session:
-    - who: the bearer token alone, inside a desktop request (auth/desktop-request.ts), in which no
-      cookie is ever read. No session: 401, and the device forgets its token. A server missing its
-      production setup: 503, and the device keeps it.
+    - who: the bearer token alone, inside a desktop request (auth/desktop-request.ts): no cookie
+      decides who is asking, and nothing run here reads or sets one (session-state.ts refuses to
+      start or end a browser session inside one). No session: 401, and the device forgets its
+      token. A server missing its production setup, or failing before the action runs: 503, and
+      the device keeps it.
     - what: only an action in the allowlist (src/lib/desktop-actions.ts), named by its exported
-      name; anything else is 404 before its arguments are read.
+      name; anything else is 404 before its arguments are read. At most Next's own number of
+      arguments (ACTION_ARGS_LIMIT): 400 beyond it, before they are decoded.
     - how: the action itself, with the arguments decoded from the wire (src/lib/action-wire.ts).
       Its own guard decides who may, its own checks what is accepted, its revalidatePath refreshes
       the web's cached pages, and its after() work runs after the answer, as on the web. Nothing
@@ -25,12 +30,22 @@ import { cursorAfterWrites } from "@/server/sync/pull";
     200 { ok: true, redirect: { url, type }, refresh, cursor? }   the action called redirect()
     200 { ok: true, notFound: true, refresh, cursor? }   the action called notFound()
     400 bad-request · 401 signed-out · 404 unknown-action · 413 too-large · 503 unavailable
-    500 { ok: false, error: "failed", digest }   the action threw: the device shows what the web
-        shows in production, a generic message with the digest, and the server logs the error with
-        that digest (never the arguments, which may hold passwords).
-  `refresh`: the action revalidated, so the device refreshes its page as Next refreshes the web's.
-  `cursor`: after any action but a read, the sync cursor that holds every write committed so far.
+        all before the action runs
+    500 { ok: false, error: "failed", digest, refresh, cursor? }   the action threw: the device shows
+        what the web shows in production, a generic message with the digest, and the server logs
+        the error with that digest (never the arguments, which may hold passwords).
+    500 { ok: false, error: "unanswerable", digest, refresh, cursor? }   the action returned, but
+        its result cannot cross the wire: whatever it changed stands, so the device says that it
+        may or may not have been saved, never that it failed.
+  `refresh`: the action revalidated, so the device refreshes its page as Next refreshes the web's,
+  whether the action returned or threw.
+  `cursor`: after any action that may write (mayWrite), the sync cursor that holds every write it
+  committed: everything it awaited. What it leaves to after() (an account's first sync) comes in a
+  later pull.
 */
+
+/** Next's own limit for an action's arguments (SERVER_ACTION_ARGS_LIMIT, next/dist/server/app-render/action-handler.js). */
+export const ACTION_ARGS_LIMIT = 1000;
 
 /** The web's own limit for an action's request (next.config.ts, serverActions.bodySizeLimit "5mb"). */
 export const ACTION_BODY_LIMIT = 5 * 1024 * 1024;
@@ -135,45 +150,87 @@ export function errorDigest(error: unknown): string {
   return String(hash >>> 0);
 }
 
+interface Prepared {
+  db: Db;
+  name: string;
+  entry: DesktopAction;
+  action: (...args: unknown[]) => Promise<unknown>;
+  args: unknown[];
+}
+
+/** Everything before the action runs: the session, the body, the allowlist and the arguments. An answer when the call stops here. */
+async function prepare(request: Request): Promise<Prepared | Response> {
+  const db = await getAppDb();
+  const auth = await getAuthState(db);
+  if (auth.mode === "locked") return answer(503, { ok: false, error: "unavailable" });
+  if (!auth.session) return answer(401, { ok: false, error: "signed-out" });
+
+  const text = await readBody(request, ACTION_BODY_LIMIT);
+  if (text === TOO_LARGE) return answer(413, { ok: false, error: "too-large" });
+  const call = text === null ? null : readCall(text);
+  if (!call || call.args.length > ACTION_ARGS_LIMIT) return answer(400, { ok: false, error: "bad-request" });
+  const entry = desktopAction(call.action);
+  if (!entry) return answer(404, { ok: false, error: "unknown-action" });
+  let args: unknown[];
+  try {
+    args = decodeWire(call.args) as unknown[];
+  } catch {
+    return answer(400, { ok: false, error: "bad-request" });
+  }
+  const action = (await MODULES[entry.module as ModuleWithActions]())[call.action as keyof object] as unknown;
+  if (typeof action !== "function") return answer(404, { ok: false, error: "unknown-action" });
+  return { db, name: call.action, entry, action: action as Prepared["action"], args };
+}
+
 export async function runDesktopActionCall(request: Request): Promise<Response> {
   const token = bearerToken(request.headers.get("authorization"));
   if (!token) return answer(401, { ok: false, error: "signed-out" });
+  // A deployment missing its production setup answers before it opens any database (auth/mode.ts).
+  if (missingProductionSetup().length > 0) return answer(503, { ok: false, error: "unavailable" });
   return runAsDesktopRequest(token, async () => {
-    const db = await getAppDb();
-    const auth = await getAuthState(db);
-    if (auth.mode === "locked") return answer(503, { ok: false, error: "unavailable" });
-    if (!auth.session) return answer(401, { ok: false, error: "signed-out" });
-
-    const text = await readBody(request, ACTION_BODY_LIMIT);
-    if (text === TOO_LARGE) return answer(413, { ok: false, error: "too-large" });
-    const call = text === null ? null : readCall(text);
-    if (!call) return answer(400, { ok: false, error: "bad-request" });
-    const entry = desktopAction(call.action);
-    if (!entry) return answer(404, { ok: false, error: "unknown-action" });
-    let args: unknown[];
+    let prepared: Prepared | Response;
     try {
-      args = decodeWire(call.args) as unknown[];
-    } catch {
-      return answer(400, { ok: false, error: "bad-request" });
-    }
-    const action = (await MODULES[entry.module as ModuleWithActions]())[call.action as keyof object] as unknown;
-    if (typeof action !== "function") return answer(404, { ok: false, error: "unknown-action" });
-
-    let outcome: Outcome;
-    try {
-      outcome = { result: encodeWire(await (action as (...a: unknown[]) => Promise<unknown>)(...args)) };
+      prepared = await prepare(request);
     } catch (error) {
-      const control = controlFlow(error);
-      if (!control) {
-        const digest = errorDigest(error);
-        console.error(`[desktop action] ${call.action} failed (digest ${digest}):`, error);
-        return answer(500, { ok: false, error: "failed", digest });
-      }
-      outcome = control;
+      // The database, the session's lookup or the action's module failed: nothing ran, and the device keeps its token.
+      const digest = errorDigest(error);
+      console.error(`[desktop action] the call stopped before its action (digest ${digest}):`, error);
+      return answer(503, { ok: false, error: "unavailable" });
     }
+    if (prepared instanceof Response) return prepared;
+    const { db, name, entry, action, args } = prepared;
+
+    let returned: { value: unknown } | null = null;
+    let control: Exclude<Outcome, { result: Wire }> | null = null;
+    let thrown: unknown = null;
+    try {
+      returned = { value: await action(...args) };
+    } catch (error) {
+      control = controlFlow(error);
+      if (!control) thrown = error ?? new Error("The action threw without a value.");
+    }
+    // The action is over, however it ended: what it revalidated and what it wrote go with every answer.
     const refresh = desktopRequest()?.revalidated === true;
-    // The action is done: a cursor that cannot be read is left out (the device pulls as usual), never turned into a failure it might repeat.
-    const cursor = entry.offline === "R" ? undefined : await cursorAfterWrites(db).catch(() => undefined);
-    return answer(200, { ok: true, ...outcome, refresh, ...(cursor ? { cursor } : {}) });
+    // A cursor that cannot be read is left out (the device pulls as usual), never turned into a failure it might repeat.
+    const cursor = mayWrite(entry) ? await cursorAfterWrites(db).catch(() => undefined) : undefined;
+    const after = { refresh, ...(cursor ? { cursor } : {}) };
+
+    if (thrown !== null) {
+      const digest = errorDigest(thrown);
+      console.error(`[desktop action] ${name} failed (digest ${digest}):`, thrown);
+      return answer(500, { ok: false, error: "failed", digest, ...after });
+    }
+    let outcome: Outcome;
+    if (control) outcome = control;
+    else {
+      try {
+        outcome = { result: encodeWire(returned!.value) };
+      } catch (error) {
+        const digest = errorDigest(error);
+        console.error(`[desktop action] ${name} returned what the wire cannot carry (digest ${digest}):`, error);
+        return answer(500, { ok: false, error: "unanswerable", digest, ...after });
+      }
+    }
+    return answer(200, { ok: true, ...outcome, ...after });
   });
 }
