@@ -2,16 +2,20 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { and, eq, sql } from "drizzle-orm";
 import { testDb } from "./helpers";
 import type { DbHandle } from "@/server/db/create";
-import { accountMatches, lineups, matchDetails, riotAccounts, teams, type MatchParticipantDetail } from "@/server/db/schema";
+import { accountMatches, appSettings, lineups, matchDetails, riotAccounts, teams, type MatchParticipantDetail } from "@/server/db/schema";
 import { summariseMatches } from "@/server/accounts/match-summary";
+import { currentSeason } from "@/server/accounts/sync";
+import { MULTIKILL_RATES_KEY, invalidateMultikillRatesCache, loadMultikillRates } from "@/server/leaderboards/multikill-rates-store";
 import { createPlayer, getCurrentLineup, getOrCreateTeam } from "@/server/repositories/team";
 import { invalidateCache } from "@/server/observability/cache";
 
 /*
   The desktop's copy never creates or computes shared rows (docs/2.0/SYNC.md §1): they come from the
-  server with the sync. Three read paths write on the web, on purpose: a missing team and a missing
-  lineup are created on first read, and games are summarised when the Leaderboards or Played
-  Together read them. On the device (PLATFORM "desktop", src/lib/platform.ts) they write nothing.
+  server with the sync. Four read paths write on the web, on purpose: a missing team and a missing
+  lineup are created on first read, games are summarised when the Leaderboards or Played Together
+  read them, and the Leaderboards work out and store the multikill champion rates when none are
+  stored. On the device (PLATFORM "desktop", src/lib/platform.ts) they write nothing; the desktop's
+  sweep holds every page to that with the copy's read-only session (apps/desktop/e2e/read-paths.spec.ts).
   The web's own behaviour, with PLATFORM "web", is each test's control. Synthetic data only.
 */
 
@@ -70,7 +74,7 @@ describe("the copy's read paths", () => {
     platform.current = "web";
   });
 
-  it("never summarise games: the device leaves them to the server, which summarises them on read", async () => {
+  it("never summarise games: the device leaves that to the server, where the web's read path does it", async () => {
     const db = handle.db;
     const [team] = await db.select({ id: teams.id }).from(teams).limit(1);
     const player = await createPlayer(db, team!.id, { displayName: "Read Path", primaryRole: "MID", primaryPool: [] });
@@ -85,5 +89,34 @@ describe("the copy's read paths", () => {
     platform.current = "web";
     expect(await summariseMatches(db, { accountIds: [account] })).toBe(1);
     expect(await summarisedAt()).not.toBeNull();
+  });
+
+  it("never work out the multikill champion rates: the device scores with what the server stored", async () => {
+    const db = handle.db;
+    const season = await currentSeason(db);
+    const storedRows = async () => (await db.select({ key: appSettings.key }).from(appSettings).where(eq(appSettings.key, MULTIKILL_RATES_KEY))).length;
+    expect(await storedRows()).toBe(0);
+
+    platform.current = "desktop";
+    invalidateMultikillRatesCache();
+    expect(await loadMultikillRates(db, season, "nested")).toEqual({ table: null, stored: null, reason: "not-stored" });
+    expect(await storedRows()).toBe(0);
+
+    platform.current = "web";
+    invalidateMultikillRatesCache();
+    const computed = await loadMultikillRates(db, season, "nested");
+    expect(computed).toMatchObject({ computed: true, stored: { season, rule: "nested" } });
+    expect(computed.table).not.toBeNull();
+    expect(await storedRows()).toBe(1);
+
+    // Once the server has stored them, the device scores with them as the web does.
+    platform.current = "desktop";
+    invalidateMultikillRatesCache();
+    const read = await loadMultikillRates(db, season, "nested");
+    expect(read).toMatchObject({ computed: false, stored: { season, rule: "nested" } });
+    expect(read.table).not.toBeNull();
+    // The rates as stored (the table built from them holds a function, so the rates are compared).
+    expect(read.stored).toEqual(JSON.parse(JSON.stringify(computed.stored)));
+    platform.current = "web";
   });
 });

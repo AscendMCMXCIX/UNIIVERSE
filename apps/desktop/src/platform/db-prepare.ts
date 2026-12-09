@@ -4,9 +4,10 @@
 
   Read-only, because the copy never computes shared data (docs/2.0/SYNC.md §1) and the pages only
   read it: a write that a read path still attempts fails ("cannot execute INSERT in a read-only
-  transaction") instead of changing the copy. Applying what the server sent (phase 9) is the one
-  writer, in transactions that ask to write (BEGIN READ WRITE). A safety net, not a security
-  boundary: code in the app could ask to write too, and the server stays the authority.
+  transaction") instead of changing the copy. Storing what the server sent (a pull, and the on-demand
+  rows of docs/2.0/SYNC.md §10; phase 9) is the one writer, in transactions that ask to write (BEGIN
+  READ WRITE). A safety net, not a security boundary: code in the app could ask to write too, and
+  the server stays the authority.
 
   It runs where the session is created: in the database worker (db.worker.ts) whenever it starts a
   database, so every window of the app, and any later one that takes the database over, works on a

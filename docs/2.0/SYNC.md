@@ -9,7 +9,7 @@ The desktop renders the web app's own pages from a local database (`docs/2.0/FEA
 - **The server decides what a device may hold.** Each request computes the viewer's scope from the stored session, with the same permission functions the web pages use (`src/server/auth/permissions.ts`). The client never says what it may see.
 - **A copy holds exactly what its viewer may see on the web, and no more.** The rules are the web's (`docs/PROFILE_VISIBILITY.md`). Rows, columns and parts of values the web filters on the server are filtered before they leave the server.
 - **Every table has a decision.** `src/server/sync/catalogue.ts` lists each table either as replicated (who receives which rows and columns) or as not replicated (and why). A table in neither list fails `tests/db/sync-catalogue.test.ts`.
-- **The copy never computes shared data.** It applies what the server sent. Writes go to the server (§9).
+- **The copy never computes shared data.** It applies what the server sent. Writes go to the server (§9). The read paths that write on the web write nothing on the device (`docs/2.0/PLAN.md`, phase 6), and the copy's session is read-only once migrated (`apps/desktop/src/platform/db-prepare.ts`): a write that a read path attempts fails instead of changing the copy. Storing what the server sent is the one writer, in transactions that ask to write (`BEGIN READ WRITE`).
 - **Nothing implies freshness it does not have.** The copy knows how far it is synced, and the interface says so (§11).
 - **Server changes are additive.** One table, one index and triggers that never fail a write they observe. Changing local retention never deletes anything on the server.
 
@@ -245,10 +245,12 @@ Each item is part of the sync implementation phase (`docs/2.0/PLAN.md`), with on
 - **Classify the six undecided tables**, and review every replicated column against what the web shows each viewer. Known questions:
   - `riot_accounts.history_backfill` and `sync_cursor` tell how many games an account has collected and when its newest was. For viewers without statistics they should reduce to the status the Riot Accounts tab shows.
   - Who sees `players.notes`, `users.username`, `users.is_admin` and `users.is_active`.
+  - The lineup tables reach only members who may see the Team page, but the web shows the current lineup's roles on the Players directory, profile headers and Leaderboards to members who may see players or teammates' statistics. Their copies hold no lineup, so the device shows no roles there. Likely: the current lineup's slots also reach those members, without its substitutes and the saved lineups.
 - **The migration** for `sync_log` and its triggers, with the grants block of `docs/DATABASE_PERMISSIONS.md`. Additive; applied to production only after a fresh verified backup and the owner's approval.
 - **The endpoints** (start, snapshot, pull) with the desktop's bearer session, the idle fast path, request limits and the database identity check.
 - **Version handling.** The protocol number, and a minimum client version the server can require.
 - **Tier C**: the change capture on the on-demand tables, the cache and its invalidation (§10), with a test that an erasure on the server leaves no device holding the person's game data after its next pull. Then the action RPC, the outbox and its per-action rules.
-- **The status interface**, and the copy's protection at rest as the owner decides (ADR 0004).
+- **The status interface**, and the copy's protection at rest as the owner decides (ADR 0004). Before its first pull the copy holds no team, and the member pages fail ("The team has not been synced to this device yet."): the first sync's progress shows instead of pages until it is done.
+- **Applying writes in read-write transactions** (the session is read-only, §1), and then clears the read path's in-memory caches (`cachedFor` in `src/server/observability/cache.ts`, and the modules registered with `registerLocalCache`), so no page shows rows older than its copy.
 - **Log pruning** in the daily maintenance job, with a retention longer than any device is expected to stay offline. A device away longer starts again from a snapshot.
 - **The shared part of the sync code** (the catalogue, the protocol, applying and the audience rules) moves out of `src/server/` into a module the desktop can import without reaching server-only code.

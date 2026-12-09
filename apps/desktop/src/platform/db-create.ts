@@ -28,7 +28,8 @@ export interface CreateDbOptions {
 
 /**
  * A desktop handle over an opened PGlite client, which prepareLocalDatabase (db-prepare.ts) has
- * readied: migrated, and read-only for everything but the sync's own writes.
+ * readied: migrated, and read-only for everything but the sync's own writes (storing what the
+ * server sent).
  */
 export async function openDesktopDb(client: PGliteInterface, options: { description?: string } = {}): Promise<DbHandle> {
   const db = drizzle(client as never, { schema }) as unknown as Db;
