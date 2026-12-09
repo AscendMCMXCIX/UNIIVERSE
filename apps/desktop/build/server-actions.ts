@@ -1,4 +1,5 @@
 import { statSync } from "node:fs";
+import { resolve } from "node:path";
 import type { Plugin } from "vite";
 import { absoluteId, isInside, pathKey, realKey, sourceFile, WINDOWS } from "./paths";
 
@@ -22,15 +23,22 @@ import { absoluteId, isInside, pathKey, realKey, sourceFile, WINDOWS } from "./p
     - A function that starts with "use server" inside any other module (an inline action) fails
       the build: the desktop would run its body itself, against its own copy.
     - At the end of the build: every stub imports the client call alone, no source map names a
-      replaced module, and no module of src/server/actions is in the module graph unreplaced. The
-      graph, not only the chunks: a module whose exports were inlined is in no chunk's list.
+      replaced module, no module of src/server/actions is in the module graph unreplaced, and no
+      file of it is a file of the bundle (a new URL to it, say). The graph, not only the chunks: a
+      module whose exports were inlined is in no chunk's list. Its modules, not only its files: a
+      second id of a stubbed file (its source as text, with ?raw) is not the stub.
+    - No script is inlined as a data URL (assetsInlineLimit), so a file of src/server/actions that
+      the code references stays a file of the bundle, unless its URL asks for that with ?inline,
+      which no check here sees.
     - Worker bundles get noServerActions(), which fails the build if a worker reaches an action, or
-      any module of src/server/actions.
+      any module of src/server/actions, or holds one of its files.
 
-  Files are compared by their real paths (realKey, build/paths.ts), so no check depends on how the
-  build spells a module's id, on any host. The checks also prove they can fire. src/server/actions
-  must exist when a build starts, the bundle's replaced modules must lie in it, and its source maps
-  must name its modules. Otherwise the build fails rather than passing a check that could not fire.
+  Files are compared by their real paths (realKey, build/paths.ts), so how the build writes a file's
+  path in an id (its separator, its case, a link, a mapped drive, a fragment) does not decide a
+  check. A query makes another module of the file, which must be the stub too. The checks also
+  prove they can fire. src/server/actions must exist when a build starts, the bundle's replaced
+  modules must lie in it, and its source maps must name its modules. Otherwise the build fails
+  rather than passing a check that could not fire.
 */
 
 /** The few ESTree fields read here. */
@@ -52,8 +60,8 @@ interface Program {
   body: EsNode[];
 }
 
-/** The modules the step reads: every script Vite compiles, whatever its extension. */
-const SCRIPT = /\.(?:[jt]sx?|[cm][jt]s)$/;
+/** The modules the step reads: every script Vite compiles, whatever its extension, with a fragment (#…) after it or not. */
+const SCRIPT = /\.(?:[jt]sx?|[cm][jt]s)(?:#[^/\\]*)?$/;
 
 /**
  * Whether a list of statements opens with a directive prologue that holds "use server", read by
@@ -189,10 +197,19 @@ export function serverActions(options: { lists: ActionLists; client: string; act
   /** The modules replaced: by id, for the module graph, and by real path, for source maps and chunks. */
   const stubbed = new Set<string>();
   const stubbedFiles = new Set<string>();
-  const fileKey = (id: string) => realKey(bare(id), windows);
+  /** Real paths looked up in this build, by id. */
+  const keys = new Map<string, string>();
+  const fileKey = (id: string) => {
+    const file = bare(id);
+    let found = keys.get(file);
+    if (found === undefined) keys.set(file, (found = realKey(file, windows)));
+    return found;
+  };
   const client = realKey(options.client, windows);
   const actionsDir = options.actionsDir ?? null;
   let building = false;
+  /** The build's root, from which Vite names the files of the bundle it copies (originalFileNames). */
+  let root = process.cwd();
   return {
     name: "uniiverse:server-actions",
     // After TypeScript is compiled away, so the module parses as JavaScript; before its imports are
@@ -200,10 +217,18 @@ export function serverActions(options: { lists: ActionLists; client: string; act
     enforce: "post",
     configResolved(config) {
       building = config.command === "build";
+      root = config.root;
+    },
+    config(config) {
+      // Vite inlines a file smaller than assetsInlineLimit as a data URL in the code, which no check
+      // reads. A script stays a file of the bundle, which generateBundle reads.
+      const limit = config.build?.assetsInlineLimit;
+      return { build: { assetsInlineLimit: (file, content) => (SCRIPT.test(file) ? false : typeof limit === "function" ? limit(file, content) : limit === undefined ? undefined : content.length < limit) } };
     },
     buildStart() {
       stubbed.clear();
       stubbedFiles.clear();
+      keys.clear();
       if (building && actionsDir && !isDirectory(actionsDir)) {
         this.error(`${actionsDir}, the web's src/server/actions, is not a directory: the check for its modules shipping unreplaced could not fire`);
       }
@@ -234,8 +259,12 @@ export function serverActions(options: { lists: ActionLists; client: string; act
       }
       const actions = actionsDir === null ? null : realKey(actionsDir, windows);
       if (actions !== null) {
-        const unreplaced = [...this.getModuleIds()].filter((id) => !virtual(id) && isInside(fileKey(id), actions, windows) && !stubbedFiles.has(fileKey(id)));
-        if (unreplaced.length) this.error(`the build holds ${JSON.stringify(unreplaced.map(bare))} unreplaced: action code would ship in the desktop app`);
+        const unreplaced = [...this.getModuleIds()].filter((id) => !virtual(id) && isInside(fileKey(id), actions, windows) && !stubbed.has(id));
+        if (unreplaced.length) this.error(`the build holds ${JSON.stringify(unreplaced)} unreplaced: action code would ship in the desktop app`);
+        for (const output of Object.values(bundle)) {
+          const files = output.type === "asset" ? (output.originalFileNames ?? []).map((name) => resolve(root, name)).filter((file) => isInside(fileKey(file), actions, windows)) : [];
+          if (files.length) this.error(`${output.fileName} is ${JSON.stringify(files)}, in src/server/actions, as a file of the bundle: action code would ship in the desktop app`);
+        }
       }
       const outDir = absoluteId(outputOptions.dir ?? ".", windows);
       /** The files a map's sources name, as module ids. */
@@ -273,16 +302,20 @@ export function serverActions(options: { lists: ActionLists; client: string; act
 
 /**
  * For worker bundles, which Vite builds with its worker plugins alone: a worker never reaches a
- * server action, nor any other module of src/server/actions (`actionsDir`), found by real path.
+ * server action, nor any other module of src/server/actions (`actionsDir`), nor holds one of its
+ * files, found by real path.
  */
 export function noServerActions(options: { actionsDir?: string; windows?: boolean } = {}): Plugin {
   const windows = options.windows ?? WINDOWS;
   let building = false;
+  /** The build's root, from which Vite names the files of the bundle it copies (originalFileNames). */
+  let root = process.cwd();
   return {
     name: "uniiverse:no-server-actions",
     enforce: "post",
     configResolved(config) {
       building = config.command === "build";
+      root = config.root;
     },
     transform(code, id) {
       const file = bare(id);
@@ -297,6 +330,14 @@ export function noServerActions(options: { actionsDir?: string; windows?: boolea
       const actions = realKey(options.actionsDir, windows);
       const reached = [...this.getModuleIds()].filter((id) => !virtual(id) && isInside(realKey(bare(id), windows), actions, windows));
       if (reached.length) this.error(`a worker bundle reaches ${JSON.stringify(reached.map(bare))}, in src/server/actions: actions and their modules run on the server, from the page`);
+    },
+    generateBundle(_, bundle) {
+      if (options.actionsDir === undefined) return;
+      const actions = realKey(options.actionsDir, windows);
+      for (const output of Object.values(bundle)) {
+        const files = output.type === "asset" ? (output.originalFileNames ?? []).map((name) => resolve(root, name)).filter((file) => isInside(realKey(file, windows), actions, windows)) : [];
+        if (files.length) this.error(`a worker bundle holds ${JSON.stringify(files)}, in src/server/actions, as a file: action code would ship in the desktop app`);
+      }
     },
   };
 }

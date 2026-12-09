@@ -113,4 +113,26 @@ describe("the client boundary in a build", () => {
     expect(chunks.flatMap((c) => Object.keys(c.modules)).some((m) => m.includes("linked-src"))).toBe(true);
     expect(chunks.map((c) => c.code).join("\n")).toContain("the-client-marker");
   });
+
+  /** Builds an entry with the step over the given roots, and returns its code. */
+  async function codeOf(roots: string[], entry: string) {
+    const result = await build({
+      root,
+      configFile: false,
+      logLevel: "silent",
+      plugins: [clientBoundaries({ roots, marker: join(root, "marker.ts") })],
+      build: { write: false, minify: false, outDir: join(root, "dist"), rolldownOptions: { input: join(root, entry) } },
+    });
+    return (Array.isArray(result) ? result : [result]).flatMap((r) => ("output" in r ? r.output : [])).flatMap((o) => (o.type === "chunk" ? [o.code] : [])).join("\n");
+  }
+
+  it("places a module inside a root given through a link, by the root's real path", async () => {
+    writeFileSync(join(root, "main-real.ts"), `import { Card } from "./src/components/card";\nconsole.log(Card());\n`);
+    expect(await codeOf([join(root, "linked-src")], "main-real.ts")).toContain("the-client-marker");
+  });
+
+  it("registers a module imported with a fragment (#…) after its file, the file Vite loads for it", async () => {
+    writeFileSync(join(root, "main-fragment.ts"), `import { Card } from "./src/components/card.ts#frag";\nconsole.log(Card());\n`);
+    expect(await codeOf([join(root, "src")], "main-fragment.ts")).toContain("the-client-marker");
+  });
 });

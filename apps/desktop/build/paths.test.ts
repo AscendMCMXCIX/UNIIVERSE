@@ -101,6 +101,21 @@ describe("a real path", () => {
   it("is the path's own key where the path does not resolve: a module the build made up, or another host's path", () => {
     expect(realKey(join(root, "missing.ts"))).toBe(pathKey(join(root, "missing.ts")));
     expect(realKey("C:\\Repo\\src\\a.ts", true)).toBe("c:/repo/src/a.ts");
+    expect(realKey("\0virtual:Labels", true)).toBe("\0virtual:labels");
+    expect(realKey("\0virtual:a/./b")).toBe(pathKey("\0virtual:a/./b"));
+  });
+
+  it("is the file's key for a module id with a fragment (#…) after the file's path, which Vite drops to load the file", () => {
+    const file = join(root, "real", "desktop", "a.ts");
+    expect(realKey(`${file}#frag`)).toBe(realKey(file));
+    expect(realKey(`${join(root, "link", "desktop", "a.ts")}#a#b`)).toBe(realKey(file));
+    expect(realKey(`${join(root, "missing.ts")}#frag`)).toBe(pathKey(`${join(root, "missing.ts")}#frag`));
+  });
+
+  it("keeps a '#' that is part of a directory's or a file's name, where the path resolves as it is", () => {
+    mkdirSync(join(root, "C#work"), { recursive: true });
+    writeFileSync(join(root, "C#work", "b#c.ts"), "");
+    expect(realKey(join(root, "C#work", "b#c.ts"))).toBe(pathKey(join(root, "C#work", "b#c.ts")));
   });
 
   /** A stand-in for the two real path calls, answering from a table, or failing with the given error. */
@@ -119,6 +134,13 @@ describe("a real path", () => {
     expect(realPath("R:\\repo", calls({ "R:\\repo": EISDIR }, { "R:\\repo": "R:\\real" }))).toBe("R:\\real");
     expect(realPath("R:\\repo", calls({ "R:\\repo": EISDIR }))).toBeNull();
     expect(realPath("C:\\missing", calls({}, { "C:\\missing": "C:\\walked" }))).toBeNull();
+  });
+
+  it("drops a module id's fragment only where the path resolves without it and not with it, on Windows too", () => {
+    const resolved = calls({ "C:/repo/src/a.ts": "C:\\repo\\src\\a.ts", "C:/C#work/b.ts": "C:\\C#work\\b.ts" });
+    expect(realKey("C:/repo/src/a.ts#frag", true, resolved)).toBe("c:/repo/src/a.ts");
+    expect(realKey("C:/C#work/b.ts", true, resolved)).toBe("c:/c#work/b.ts");
+    expect(realKey("C:/repo/src/gone.ts#frag", true, resolved)).toBe("c:/repo/src/gone.ts#frag");
   });
 
   it("names a directory as Vite names its root: a network path by the drive letter it was reached through", () => {

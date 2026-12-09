@@ -32,7 +32,8 @@ import { noServerActions, serverActions } from "./build/server-actions";
   slashes on Windows too (build/paths.ts). The steps compare files by their real paths, so how the
   build spells a module's id (its separator, its case, a link, a mapped drive) does not decide
   whether a step applies. Each step fails the build when it matches nothing it should. At the end of
-  the build, a module the desktop replaces, or an unreplaced module of src/server/actions, in the
+  the build, a module the desktop replaces with an importer other than its own replacement (in a
+  worker, with any importer), or an unreplaced module of src/server/actions, in the
   page's modules or a worker's fails it too.
 */
 

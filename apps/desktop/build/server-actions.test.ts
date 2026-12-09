@@ -261,6 +261,10 @@ describe("the check at the end of the build", () => {
     await expect(check(chunk({ modules: { [file]: {} } }), [CLIENT], ["\0/repo/src/server/actions/virtual.ts", "/repo/src/server/actions-old/labels.ts"])).resolves.toBeUndefined();
   });
 
+  it("fails it when a replaced module is in the module graph under a second id, whose module is not the stub: ?raw, its source as text", async () => {
+    await expect(check(chunk({ modules: { [file]: {} } }), [CLIENT], [`${file}?raw`])).rejects.toThrow(/\["\/repo\/src\/server\/actions\/example\.ts\?raw"\] unreplaced/);
+  });
+
   it("fails a build whose src/server/actions is not a directory: its check for unreplaced modules could not fire", () => {
     const step = (actionsDir: string) => {
       const plugin = serverActions({ lists: LISTS, client: CLIENT, actionsDir });
@@ -351,15 +355,27 @@ describe("a build", () => {
   write("src/main.ts", `import { saveLineupAction } from "./server/actions/lineup";\nvoid saveLineupAction("x").then((r) => console.log(r));\n`);
 
   /** Builds an entry with the desktop's step and its worker check, as vite.config.ts sets them. */
-  async function bundle(entry: string, actionsDir = join(root, "src/server/actions"), client = join(root, "src/client.ts")) {
+  async function bundle(
+    entry: string,
+    actionsDir = join(root, "src/server/actions"),
+    client = join(root, "src/client.ts"),
+    options: { preserveSymlinks?: boolean; sourcemap?: boolean; assetsInlineLimit?: number | ((file: string, content: Buffer) => boolean | undefined) } = {},
+  ) {
     const step = serverActions({ lists: { callable: { saveLineupAction: {} }, notOnDesktop: {} }, client, actionsDir });
     const result = await build({
       root,
       configFile: false,
       logLevel: "silent",
       plugins: [step],
+      resolve: { preserveSymlinks: options.preserveSymlinks ?? false },
       worker: { format: "es", plugins: () => [noServerActions({ actionsDir })] },
-      build: { write: false, sourcemap: true, outDir: join(root, "dist"), rolldownOptions: { input: join(root, entry) } },
+      build: {
+        write: false,
+        sourcemap: options.sourcemap ?? true,
+        outDir: join(root, "dist"),
+        rolldownOptions: { input: join(root, entry) },
+        ...(options.assetsInlineLimit === undefined ? {} : { assetsInlineLimit: options.assetsInlineLimit }),
+      },
     });
     const outputs = Array.isArray(result) ? result : [result];
     return outputs.flatMap((r) => ("output" in r ? r.output : []));
@@ -427,5 +443,63 @@ describe("a build", () => {
     write("src/worker.ts", `import { saveLineupAction } from "./server/actions/lineup";\nself.onmessage = () => void saveLineupAction("x");\n`);
     write("src/starts-worker.ts", `new Worker(new URL("./worker.ts", import.meta.url), { type: "module" });\n`);
     await expect(bundle("src/starts-worker.ts")).rejects.toThrow(/a worker bundle reaches a "use server" module/);
+  });
+
+  it("fails when an action's source is imported as text (?raw) beside the action itself, with source maps or without", async () => {
+    write("src/uses-raw.ts", `import { saveLineupAction } from "./server/actions/lineup";\nimport source from "./server/actions/lineup.ts?raw";\nvoid saveLineupAction(source);\n`);
+    for (const sourcemap of [true, false]) await expect(bundle("src/uses-raw.ts", undefined, undefined, { sourcemap })).rejects.toThrow(/lineup\.ts\?raw"\] unreplaced/);
+  });
+
+  it("fails when an action's source is referenced as a file (new URL), small or large, from the page or from a worker", async () => {
+    write("src/server/actions/large.ts", `"use server";\n${"// a line that makes the module larger than Vite's inline limit\n".repeat(80)}export async function saveLineupAction() {}\n`);
+    const plain = `import { saveLineupAction } from "./server/actions/lineup";\nvoid saveLineupAction("x");\n`;
+    for (const action of ["lineup", "large"]) {
+      write(`src/asset-${action}.ts`, `${plain}console.log(new URL("./server/actions/${action}.ts", import.meta.url).href);\n`);
+      await expect(bundle(`src/asset-${action}.ts`, undefined, undefined, { sourcemap: false }), action).rejects.toThrow(new RegExp(`assets/${action}-.*\\.ts is \\[".*src/server/actions/${action}\\.ts"\\], in src/server/actions, as a file`));
+    }
+    write("src/asset-worker.ts", `self.postMessage(new URL("./server/actions/lineup.ts", import.meta.url).href);\n`);
+    write("src/starts-asset-worker.ts", `${plain}new Worker(new URL("./asset-worker.ts", import.meta.url), { type: "module" });\n`);
+    await expect(bundle("src/starts-asset-worker.ts")).rejects.toThrow(/a worker bundle holds \[".*src\/server\/actions\/lineup\.ts"\], in src\/server\/actions, as a file/);
+  });
+
+  it("still inlines a small asset that is not a script, as Vite does", async () => {
+    write("src/note.txt", "a small note\n");
+    write("src/asset-note.ts", `import { saveLineupAction } from "./server/actions/lineup";\nvoid saveLineupAction("x");\nconsole.log(new URL("./note.txt", import.meta.url).href);\n`);
+    const outputs = await bundle("src/asset-note.ts");
+    expect(outputs.flatMap((o) => (o.type === "chunk" ? [o.code] : [])).join("\n")).toContain(`data:text/plain;base64,${Buffer.from("a small note\n").toString("base64")}`);
+  });
+
+  it("keeps the inline limit a config sets, for every file but a script, which stays a file", async () => {
+    write("src/note.txt", "a small note\n");
+    const plain = `import { saveLineupAction } from "./server/actions/lineup";\nvoid saveLineupAction("x");\n`;
+    write("src/asset-note-kept.ts", `${plain}console.log(new URL("./note.txt", import.meta.url).href);\n`);
+    const kept = await bundle("src/asset-note-kept.ts", undefined, undefined, { assetsInlineLimit: 0 });
+    expect(kept.some((o) => o.type === "asset" && o.originalFileNames.includes("src/note.txt"))).toBe(true);
+    write("src/asset-lineup-inlined.ts", `${plain}console.log(new URL("./server/actions/lineup.ts", import.meta.url).href);\n`);
+    await expect(bundle("src/asset-lineup-inlined.ts", undefined, undefined, { sourcemap: false, assetsInlineLimit: () => true })).rejects.toThrow(/assets\/lineup-.*\.ts is .*, in src\/server\/actions, as a file/);
+  });
+
+  it("replaces an action imported with a fragment (#…) after its file, the file Vite loads for it", async () => {
+    write("src/uses-fragment.ts", `import { saveLineupAction } from "./server/actions/lineup.ts#frag";\nvoid saveLineupAction("x").then((r) => console.log(r));\n`);
+    const outputs = await bundle("src/uses-fragment.ts");
+    const code = outputs.flatMap((o) => (o.type === "chunk" ? [o.code] : [])).join("\n");
+    expect(code).toMatch(/["'`]saveLineupAction["'`]/);
+    expect(code).not.toContain(ACTION_BODY);
+  });
+
+  it("finds a worker's modules in src/server/actions by real path: given through a link, or reached through one the build keeps", async () => {
+    write("src/server/actions/linked-helper.ts", `export const helper = () => "a linked helper";\n`);
+    write("src/linked-helper-worker.ts", `import { helper } from "./linked-actions/linked-helper";\nself.onmessage = () => self.postMessage(helper());\n`);
+    write("src/starts-linked-helper-worker.ts", `new Worker(new URL("./linked-helper-worker.ts", import.meta.url), { type: "module" });\n`);
+    write("src/plain-helper-worker.ts", `import { helper } from "./server/actions/linked-helper";\nself.onmessage = () => self.postMessage(helper());\n`);
+    write("src/starts-plain-helper-worker.ts", `new Worker(new URL("./plain-helper-worker.ts", import.meta.url), { type: "module" });\n`);
+    symlinkSync(join(root, "src/server/actions"), join(root, "src/linked-actions"), process.platform === "win32" ? "junction" : "dir");
+    await expect(bundle("src/starts-linked-helper-worker.ts", undefined, undefined, { preserveSymlinks: true })).rejects.toThrow(/a worker bundle reaches \[".*src\/linked-actions\/linked-helper\.ts"\], in src\/server\/actions/);
+    symlinkSync(root, `${root}-link`, process.platform === "win32" ? "junction" : "dir");
+    try {
+      await expect(bundle("src/starts-plain-helper-worker.ts", join(`${root}-link`, "src/server/actions"), join(`${root}-link`, "src/client.ts"))).rejects.toThrow(/a worker bundle reaches \[".*src\/server\/actions\/linked-helper\.ts"\], in src\/server\/actions/);
+    } finally {
+      rmSync(`${root}-link`, { force: true });
+    }
   });
 });

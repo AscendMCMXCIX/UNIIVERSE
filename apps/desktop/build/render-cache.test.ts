@@ -87,4 +87,26 @@ describe("the render cache in a build", () => {
     expect(chunks.flatMap((c) => Object.keys(c.modules)).some((m) => m.includes("linked-src"))).toBe(true);
     expect(chunks.map((c) => c.code).join("\n")).toContain("the-render-cache");
   });
+
+  /** Builds an entry with the step over the given root, and returns its code. */
+  async function codeOf(stepRoot: string, entry: string) {
+    const result = await build({
+      root,
+      configFile: false,
+      logLevel: "silent",
+      plugins: [renderCache({ root: stepRoot, target: join(root, "render-cache.ts") })],
+      build: { write: false, minify: false, outDir: join(root, "dist"), rolldownOptions: { input: join(root, entry) } },
+    });
+    return (Array.isArray(result) ? result : [result]).flatMap((r) => ("output" in r ? r.output : [])).flatMap((o) => (o.type === "chunk" ? [o.code] : [])).join("\n");
+  }
+
+  it("places a module inside a root given through a link, by the root's real path", async () => {
+    writeFileSync(join(root, "main-real.ts"), `import { getUser } from "./src/server/user";\nvoid getUser();\n`);
+    expect(await codeOf(join(root, "linked-src"), "main-real.ts")).toContain("the-render-cache");
+  });
+
+  it("points a module imported with a fragment (#…) after its file, the file Vite loads for it", async () => {
+    writeFileSync(join(root, "main-fragment.ts"), `import { getUser } from "./src/server/user.ts#frag";\nvoid getUser();\n`);
+    expect(await codeOf(join(root, "src"), "main-fragment.ts")).toContain("the-render-cache");
+  });
 });

@@ -11,7 +11,8 @@ import path from "node:path";
   D5). So the build's steps compare files by what they are, not by how an id spells them:
 
     - realKey(file) is the key of the file's real path, wherever the file exists: one file has one
-      key, however an id reaches it. The build's steps compare the files they swap, stub, register
+      key through a link or not, and with a fragment (#…) after it or not, as Vite loads it. The
+      build's steps drop a query (?…) themselves, then compare the files they swap, stub, register
       and look for by it.
     - pathKey(file) is the key of the path as written, for paths that need not exist: Windows'
       either separator and any case, POSIX's exact path. A path that does not resolve on this host (a
@@ -19,8 +20,10 @@ import path from "node:path";
 
   Each function takes `windows`, which defaults to the host's. The tests pass it to exercise
   Windows' rules on any host. The build's steps also fail the build when they match nothing they
-  should, and at its end when a module the desktop replaces, or an unreplaced module of
-  src/server/actions, is in the main bundle or a worker's (platform-swap.ts, server-actions.ts).
+  should, and at its end when a module the desktop replaces is in the main bundle with an importer
+  other than its own replacement, or in a worker's at all, when an unreplaced module of
+  src/server/actions is in either, and when either one's source is a file of a bundle
+  (platform-swap.ts, server-actions.ts).
 */
 
 /** Whether the build runs on Windows: paths there take either separator, and case does not matter. */
@@ -75,8 +78,8 @@ const HOST: Realpaths = { native: (file) => realpathSync.native(file), js: (file
 
 /**
  * A path with its links resolved, or null when it cannot be. The system's call resolves it; where
- * that call refuses a directory (EISDIR, on some Windows file systems), node's own walk does, as
- * Vite does for its root.
+ * that call fails with EISDIR (some Windows file systems report it for any path, a file's too),
+ * node's own walk does, as Vite does for its root.
  */
 export function realPath(file: string, fs: Realpaths = HOST): string | null {
   try {
@@ -91,9 +94,15 @@ export function realPath(file: string, fs: Realpaths = HOST): string | null {
   }
 }
 
-/** The key a file is compared by: its real path's pathKey where it resolves, else its own. */
+/**
+ * The key a file is compared by: its real path's pathKey where it resolves, else its own. A module
+ * id can end in a fragment (#…), which Rolldown keeps in the id and Vite drops to load the file
+ * (from the first '#'). So where the path does not resolve as it is, but does without that part,
+ * the key is that file's. A '#' in a directory's or a file's name leaves a path that resolves.
+ */
 export function realKey(file: string, windows = WINDOWS, fs: Realpaths = HOST): string {
-  return pathKey(realPath(file, fs) ?? file, windows);
+  const hash = file.indexOf("#");
+  return pathKey(realPath(file, fs) ?? (hash > 0 ? realPath(file.slice(0, hash), fs) : null) ?? file, windows);
 }
 
 /**

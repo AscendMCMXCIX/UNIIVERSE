@@ -8,9 +8,10 @@ import { isInside, pathKey, realKey, WINDOWS } from "./paths";
   a client component here (src/platform/client-marker.ts). This is the boundary Next.js draws, read
   from the same directive.
 
-  A module is placed inside the roots by its real path (realKey, build/paths.ts), however the build
-  spells its id. A build in which the step registered no module fails: either it reads the roots
-  wrongly, or every client component would render as a server component.
+  A module is placed inside the roots by its real path (realKey, build/paths.ts): through a link or
+  not, with a query (?…) or a fragment (#…) after it or not. A build in which the step registered no
+  module fails: either it reads the roots wrongly, or every client component would render as a
+  server component.
 */
 
 /** The few ESTree fields the step reads. */
@@ -49,7 +50,7 @@ export function clientBoundaries(options: { roots: readonly string[]; marker: st
     },
     transform(code, id) {
       const file = id.split("?")[0]!;
-      if (!/\.(t|j)sx?$/.test(file) || pathKey(file, windows).includes("/node_modules/") || !DIRECTIVE.test(code)) return null;
+      if (!/\.(t|j)sx?(?:#[^/\\]*)?$/.test(file) || pathKey(file, windows).includes("/node_modules/") || !DIRECTIVE.test(code)) return null;
       const real = realKey(file, windows);
       if (!roots.some((root) => isInside(real, root, windows))) return null;
       const ast = this.parse(code) as unknown as { body: EsNode[] };
