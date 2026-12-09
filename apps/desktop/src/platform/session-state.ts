@@ -5,10 +5,17 @@
 
   Who is signed in is decided by the server, never by this app. The desktop signs in through the
   UNIIVERSE server, which issues the session; the native shell keeps the session's token in the
-  operating system's credential store. This module holds only the server's snapshot of the member
-  (setDesktopSession): their identity and rights, refreshed with each sync. The snapshot decides
-  only what the device shows from what it already holds. Any change it allows is sent to the
-  server, which runs the same guards again with the bearer session (docs/2.0/decisions/0012-desktop-action-call.md).
+  operating system's credential store. This module holds only a snapshot of the member
+  (setDesktopSession): their identity and rights. The snapshot decides only what the device shows
+  from what it already holds. Any change it allows is sent to the server, which runs the same guards
+  again with the bearer session (docs/2.0/decisions/0012-desktop-action-call.md).
+
+  Today the prototype sets the snapshot once, as it starts (src/main.tsx): from the local demo
+  database, for the account named by ?as= or else the local owner, and nothing refreshes or clears
+  it. Phase 8 makes it the server's: sent at sign-in and refreshed with each sync (phase 9), cleared
+  at sign-out and when the server refuses the session (docs/2.0/PLAN.md, phases 7 to 9). It cannot be
+  worked out from the copy, which leaves out the columns the rights come from (custom capabilities,
+  access groups, presets, a password still to change: src/sync/catalogue.ts).
 
   Accounts are always required: the web's "open" mode (an automatic local owner) never exists here.
 */
