@@ -1,6 +1,10 @@
 /*
-  Checks the desktop shell from inside its own web view, through WebDriver (tauri-driver):
+  Checks the desktop shell from inside its own web view, through WebDriver (tauri-driver), and its
+  window from outside, through the X server:
 
+  - the window starts hidden and is shown when its first page has loaded, before the shell's 5 s
+    fallback; its native title stays the product's name whatever the page's title
+    (docs/2.0/decisions/0016-window-and-shell.md);
   - the page runs from the app's own origin, under the content security policy of tauri.conf.json:
     no request to another host or straight to the server, no eval, no inline or remote script, no frames;
   - the commands capabilities/main.json grants answer, and every other native command is refused;
@@ -13,17 +17,26 @@
 
   Needs a release build (pnpm exec tauri build --no-bundle), tauri-driver (cargo install
   tauri-driver --locked) and the platform's WebDriver: WebKitWebDriver on Linux (webkit2gtk-driver),
-  msedgedriver on Windows. On Linux, under a display and in a session keyring, as a desktop login
-  gives one (without it, each thread's first use of the kernel keyring fails):
-  xvfb-run -a dbus-run-session -- keyctl session - node scripts/native-check.mjs
+  msedgedriver on Windows. On Linux, under a display large enough for the 1440x900 window
+  (xvfb-run's own screen is 1280x1024) and in a session keyring, as a desktop login gives one
+  (without it, each thread's first use of the kernel keyring fails):
+  xvfb-run -a -s "-screen 0 1920x1080x24" dbus-run-session -- keyctl session - node scripts/native-check.mjs
+
+  The window checks find the app's window by its process (_NET_WM_PID) and read it with xwininfo
+  and xprop (x11-utils); without them, and on Windows, those checks are skipped, never passed. Each
+  launch gets a fresh data folder (a temporary XDG_DATA_HOME: the app keeps its web view's profile
+  in dirs::data_local_dir()/<identifier>), and a stand-in xdg-open first on PATH logs what the shell
+  asks the system browser to open, and opens nothing. The app holds no test hook for any of this:
+  tauri-driver and WebKitWebDriver pass their environment on to it.
 
   Usage: node scripts/native-check.mjs [--app <binary>] [--server <origin>] [--screenshot <file.png>]
 */
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
-import { dirname, join } from "node:path";
+import { tmpdir } from "node:os";
+import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -47,7 +60,111 @@ function record(name, pass, detail = "") {
   results.push({ name, pass });
   console.log(`${pass ? "PASS" : "FAIL"}  ${name}${detail ? `: ${detail}` : ""}`);
 }
+/** A check that cannot run here: reported, and counted neither as passed nor as failed. */
+function skip(name, reason) {
+  results.push({ name, pass: null });
+  console.log(`SKIP  ${name}: ${reason}`);
+}
 const info = (text) => console.log(`info  ${text}`);
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// ---- The harness: each launch's data folder, the stand-in opener, the window from outside ----
+const scratch = mkdtempSync(join(tmpdir(), "uniiverse-native-check-"));
+const openerLog = join(scratch, "xdg-open.log");
+const stubs = join(scratch, "bin");
+mkdirSync(stubs);
+writeFileSync(openerLog, "");
+writeFileSync(join(stubs, "xdg-open"), `#!/bin/sh\nprintf '%s\\n' "$1" >> '${openerLog}'\n`, { mode: 0o755 });
+/** The environment of one launch: a data folder of its own, and the stand-in opener first on PATH. */
+function launchEnvironment(name) {
+  const data = join(scratch, name);
+  mkdirSync(data, { recursive: true });
+  return { ...process.env, XDG_DATA_HOME: data, PATH: `${stubs}${delimiter}${process.env.PATH ?? ""}` };
+}
+const openedAddresses = () => readFileSync(openerLog, "utf8").split("\n").filter(Boolean);
+
+const output = (command, args) => {
+  const result = spawnSync(command, args, { encoding: "utf8", timeout: 10000 });
+  return result.status === 0 ? result.stdout : "";
+};
+const installed = (command) => !windows && spawnSync("sh", ["-c", `command -v ${command}`], { stdio: "ignore" }).status === 0;
+const x11 = !windows && Boolean(process.env.DISPLAY) && installed("xwininfo") && installed("xprop");
+const noX11 = windows ? "the window checks read X11; on Windows they are docs/2.0/TESTING.md's Windows checks" : "needs a display, and xwininfo and xprop (x11-utils)";
+const clockTicks = windows ? 100 : Number(output("getconf", ["CLK_TCK"]).trim()) || 100;
+/** The window's minimum size (tauri.conf.json): what the app's own window is at least. */
+const MIN = { width: 768, height: 520 };
+
+/** How long ago a process started, in seconds: /proc/<pid>/stat's start time against /proc/uptime. */
+function processAge(pid) {
+  const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+  // The fields after "pid (name)", from the third (the state); the start time is the 22nd.
+  const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+  const uptime = Number(readFileSync("/proc/uptime", "utf8").split(" ")[0]);
+  return uptime - Number(fields[19]) / clockTicks;
+}
+/** The running processes of the built app, found by their executable. */
+function processesOfApp() {
+  const binary = realpathSync(app);
+  return readdirSync("/proc")
+    .filter((entry) => /^\d+$/.test(entry))
+    .map(Number)
+    .filter((pid) => {
+      try {
+        return readlinkSync(`/proc/${pid}/exe`) === binary;
+      } catch {
+        return false;
+      }
+    });
+}
+/** The X windows a process has made (by _NET_WM_PID): whether each is viewable, its size and its title. */
+function windowsOf(pid) {
+  const ids = [...output("xwininfo", ["-root", "-tree"]).matchAll(/^\s+(0x[0-9a-f]+)\s/gm)].map((m) => m[1]);
+  return ids.flatMap((id) => {
+    const properties = output("xprop", ["-id", id, "_NET_WM_PID", "_NET_WM_NAME"]);
+    if (Number(properties.match(/_NET_WM_PID\(CARDINAL\) = (\d+)/)?.[1]) !== pid) return [];
+    const geometry = output("xwininfo", ["-id", id]);
+    const title = properties.match(/_NET_WM_NAME\(UTF8_STRING\) = "((?:[^"\\]|\\.)*)"/)?.[1]?.replace(/\\(.)/g, "$1") ?? null;
+    const size = (name) => Number(geometry.match(new RegExp(`${name}:\\s+(\\d+)`))?.[1] ?? 0);
+    return [{ id, viewable: /Map State:\s+IsViewable/.test(geometry), width: size("Width"), height: size("Height"), title }];
+  });
+}
+/** The app's own window among a process's windows: the largest, at least the minimum size. */
+const appWindow = (pid) =>
+  windowsOf(pid)
+    .filter((w) => w.width >= MIN.width && w.height >= MIN.height)
+    .sort((a, b) => b.width * b.height - a.width * a.height)[0] ?? null;
+/** The youngest running process of the app: the one the last launch started. */
+const youngestApp = () => processesOfApp().sort((a, b) => processAge(a) - processAge(b))[0] ?? null;
+
+/** By when the first page load must have shown the window: the shell's fallback shows it at 5 s. */
+const SHOWN_BY = 4;
+/**
+ * Launches the app by itself, as a member would (no WebDriver), and watches its window from
+ * outside until it is viewable: the process's age when it was last seen hidden and first seen shown.
+ */
+async function firstAppearance() {
+  const child = spawn(app, [], { env: launchEnvironment("first-launch"), stdio: "ignore" });
+  const exited = new Promise((resolve) => child.once("exit", resolve));
+  const seen = { lastHidden: null, shown: null, exitCode: null };
+  const deadline = Date.now() + 12000;
+  try {
+    while (Date.now() < deadline && child.exitCode === null) {
+      const before = processAge(child.pid);
+      const window = appWindow(child.pid);
+      if (window?.viewable) {
+        seen.shown = processAge(child.pid);
+        break;
+      }
+      seen.lastHidden = before;
+      await sleep(40);
+    }
+    seen.exitCode = child.exitCode;
+  } finally {
+    child.kill("SIGTERM");
+    if ((await Promise.race([exited.then(() => true), sleep(3000).then(() => false)])) === false) child.kill("SIGKILL");
+  }
+  return seen;
+}
 
 // ---- The synthetic server ------------------------------------------------------------------
 const TOKEN = `synthetic-session-${randomUUID()}`;
@@ -82,7 +199,8 @@ await new Promise((resolve, reject) => {
 
 // ---- WebDriver -----------------------------------------------------------------------------
 const driverLog = [];
-const driver = spawn(process.env.TAURI_DRIVER ?? "tauri-driver", ["--port", String(driverPort)], { stdio: ["ignore", "pipe", "pipe"] });
+// The driver's environment reaches the app it starts: the session's own data folder and the stand-in opener.
+const driver = spawn(process.env.TAURI_DRIVER ?? "tauri-driver", ["--port", String(driverPort)], { stdio: ["ignore", "pipe", "pipe"], env: launchEnvironment("session") });
 driver.stdout.on("data", (d) => driverLog.push(String(d)));
 driver.stderr.on("data", (d) => driverLog.push(String(d)));
 const base = `http://127.0.0.1:${driverPort}`;
@@ -109,6 +227,20 @@ const until = async (what, test, ms = 15000) => {
 let session = null;
 let exitCode = 1;
 try {
+  // ---- The window's first appearance ----
+  const shownName = "the window starts hidden and is shown by its first page load, before the 5 s fallback";
+  if (!x11) skip(shownName, noX11);
+  else {
+    const screen = output("xwininfo", ["-root"]);
+    const [width, height] = ["Width", "Height"].map((name) => Number(screen.match(new RegExp(`${name}:\\s+(\\d+)`))?.[1] ?? 0));
+    info(`screen ${width}x${height}${width < 1440 || height < 900 ? ": smaller than the 1440x900 window (see the command above)" : ""}`);
+    const first = await firstAppearance();
+    const at = (age) => (age === null ? "never" : `${age.toFixed(2)} s`);
+    if (first.shown === null) record(shownName, false, `not shown within 12 s${first.exitCode === null ? "" : `; the app exited with ${first.exitCode}`}`);
+    else if (first.lastHidden === null && first.shown >= SHOWN_BY) skip(shownName, `inconclusive: already shown when first looked at, at ${at(first.shown)}`);
+    else record(shownName, first.shown < SHOWN_BY, `hidden at ${at(first.lastHidden)}, shown at ${at(first.shown)} of the process's life`);
+  }
+
   await until("tauri-driver", async () => (await fetch(`${base}/status`)).ok);
   session = (await wd("POST", "/session", { capabilities: { alwaysMatch: { "tauri:options": { application: app } } } })).sessionId;
   await wd("POST", `/session/${session}/timeouts`, { script: 30000 });
@@ -132,7 +264,33 @@ try {
   info(`web view ${page.agent}`);
 
   // ---- The page and its security policy ----
-  record("the page runs from the app's own origin", ["tauri://localhost", "https://tauri.localhost", "http://tauri.localhost"].includes(page.origin), page.origin);
+  // The app protocol's origin: https on Windows (useHttpsScheme), tauri: elsewhere.
+  record("the page runs from the app's own origin", page.origin === (windows ? "https://tauri.localhost" : "tauri://localhost"), page.origin);
+
+  // ---- The native title ----
+  const sessionApp = windows ? null : youngestApp();
+  if (sessionApp !== null) {
+    const environment = readFileSync(`/proc/${sessionApp}/environ`, "utf8").split("\0");
+    info(`the app runs with the check's own data folder: ${environment.includes(`XDG_DATA_HOME=${join(scratch, "session")}`)}`);
+  }
+  const titleName = "the native title stays the product's name while the page's title changes";
+  if (!x11 || sessionApp === null) skip(titleName, noX11);
+  else {
+    // The window is read once it is shown (by the fallback at the latest), so this checks the title alone.
+    await until("the app's window", async () => appWindow(sessionApp)?.viewable, 10000);
+    const titles = ["Native check: one page title", "Native check: another page title"];
+    const seenTitles = [];
+    for (const title of titles) {
+      await inPage(`document.title = ${JSON.stringify(title)};`);
+      await settle();
+      seenTitles.push({ page: (await inPage("return document.title;")).value, native: appWindow(sessionApp)?.title ?? null });
+    }
+    record(
+      titleName,
+      seenTitles.every((seen, i) => seen.page === titles[i] && seen.native === "UNIIVERSE"),
+      seenTitles.map((seen) => `page "${seen.page}", window "${seen.native}"`).join("; "),
+    );
+  }
   const policy = (await inPage(`const r = await fetch(location.href); return r.headers.get("content-security-policy") ?? document.querySelector('meta[http-equiv="Content-Security-Policy"]')?.content ?? "";`)).value ?? "";
   const directives = Object.fromEntries(policy.split(";").map((d) => d.trim().split(/\s+/)).filter((d) => d[0]).map(([name, ...sources]) => [name, sources]));
   const scriptSources = directives["script-src"] ?? [];
@@ -185,6 +343,15 @@ try {
   );
   const refusedCommands = [
     ["plugin:window|set_title", { label: "main", value: "changed" }],
+    // The window is the shell's: the page can neither show, move, resize nor focus it, open
+    // another, or reach the plugins the shell does without (opener, window state).
+    ["plugin:window|show", { label: "main" }],
+    ["plugin:window|set_size", { label: "main", value: { Logical: { width: 800, height: 600 } } }],
+    ["plugin:window|set_position", { label: "main", value: { Logical: { x: 0, y: 0 } } }],
+    ["plugin:window|set_focus", { label: "main" }],
+    ["plugin:webview|create_webview_window", { options: { label: "second", url: "https://example.com/" } }],
+    ["plugin:opener|open_url", { url: "https://example.com/" }],
+    ["plugin:window-state|restore_state", { label: "main", flags: 63 }],
     ["plugin:webview|set_webview_zoom", { label: "main", value: 2 }],
     ["plugin:path|resolve_directory", { directory: 1 }],
     ["plugin:app|version", {}],
@@ -285,7 +452,7 @@ try {
     writeFileSync(screenshot, Buffer.from(await wd("GET", `/session/${session}/screenshot`), "base64"));
     info(`screenshot ${screenshot}`);
   }
-  exitCode = results.every((r) => r.pass) ? 0 : 1;
+  exitCode = results.every((r) => r.pass !== false) ? 0 : 1;
 } catch (error) {
   console.error(`check stopped: ${error instanceof Error ? error.message : String(error)}`);
   if (driverLog.length) console.error(driverLog.join("").slice(-2000));
@@ -293,6 +460,9 @@ try {
   if (session) await wd("DELETE", `/session/${session}`).catch(() => {});
   driver.kill();
   mock.close();
-  console.log(`${results.filter((r) => r.pass).length} of ${results.length} checks passed`);
+  info(`the stand-in opener was asked to open ${openedAddresses().length} addresses`);
+  rmSync(scratch, { recursive: true, force: true });
+  const skipped = results.filter((r) => r.pass === null).length;
+  console.log(`${results.filter((r) => r.pass === true).length} of ${results.length - skipped} checks passed${skipped ? `; ${skipped} skipped` : ""}`);
   process.exit(exitCode);
 }

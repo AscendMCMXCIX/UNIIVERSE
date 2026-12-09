@@ -3,6 +3,8 @@
 //! remote server, no asset protocol, no global Tauri object, the https scheme on Windows
 //! (fixed for good: changing it later would move the web view's storage, the local database
 //! included, to another origin), and no updater configuration that does not require signed versions.
+//! The main window is the shell's to build and show (docs/2.0/decisions/0016-window-and-shell.md),
+//! its native title stays the product's name, and release builds have no developer tools.
 
 use serde_json::Value;
 
@@ -10,6 +12,33 @@ fn read(path: &str) -> Value {
     let full = format!("{}/{path}", env!("CARGO_MANIFEST_DIR"));
     serde_json::from_str(&std::fs::read_to_string(&full).unwrap_or_else(|e| panic!("{full}: {e}")))
         .unwrap()
+}
+
+fn text(path: &str) -> String {
+    let full = format!("{}/{path}", env!("CARGO_MANIFEST_DIR"));
+    std::fs::read_to_string(&full).unwrap_or_else(|e| panic!("{full}: {e}"))
+}
+
+/// Every Rust source file under src/, with its path, however deep.
+fn sources() -> Vec<(String, String)> {
+    fn walk(dir: &std::path::Path, out: &mut Vec<(String, String)>) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                walk(&path, out);
+            } else if path.extension().is_some_and(|e| e == "rs") {
+                let source = std::fs::read_to_string(&path).unwrap();
+                out.push((path.display().to_string(), source));
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(
+        &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
+        &mut out,
+    );
+    assert!(out.len() > 1, "the sources were found");
+    out
 }
 
 const COMMANDS: [&str; 6] = [
@@ -95,6 +124,69 @@ fn the_main_window_uses_the_https_scheme() {
     assert_eq!(windows.len(), 1);
     assert_eq!(windows[0]["label"], "main");
     assert_eq!(windows[0]["useHttpsScheme"], true);
+}
+
+#[test]
+fn the_main_window_is_built_by_the_shell_hidden_on_the_theme_s_background() {
+    let config = read("tauri.conf.json");
+    let window = &config["app"]["windows"][0];
+    assert_eq!(window["label"], "main");
+    // Built in the shell's setup with its handlers (src/window.rs), not by Tauri before it, and
+    // shown by the shell once the first page has loaded.
+    assert_eq!(window["create"], false);
+    assert_eq!(window["visible"], false);
+    // The theme's background (src/platform/shell-config.test.ts holds it equal to the web's) under
+    // a dark native title bar, which is kept: no frameless window, so Windows' snap layouts and the
+    // system's accessibility stay.
+    assert_eq!(window["backgroundColor"], "#0a0b12");
+    assert_eq!(window["theme"], "Dark");
+    assert_ne!(window["decorations"], false);
+    // Unique to the app (Tauri's default class is shared by every Tauri app).
+    assert_eq!(window["windowClassname"], config["identifier"]);
+    assert_eq!(window["title"], "UNIIVERSE");
+    assert_eq!(window["width"], 1440);
+    assert_eq!(window["height"], 900);
+    assert_eq!(window["minWidth"], 768);
+    assert_eq!(window["minHeight"], 520);
+    assert_eq!(window["center"], true);
+    assert_eq!(window["preventOverflow"], true);
+    assert!(
+        window.get("devtools").is_none(),
+        "no devtools setting in the configuration"
+    );
+    assert_eq!(window["useHttpsScheme"], true);
+}
+
+#[test]
+fn the_shell_builds_the_window_in_its_setup() {
+    assert!(text("src/lib.rs").contains(".setup(window::setup)"));
+}
+
+#[test]
+fn release_builds_have_no_developer_tools() {
+    // Tauri leaves the web view's developer tools out of a release build unless its devtools
+    // feature is on. The release scan is to hold it too, with `cargo tree -e features -i tauri
+    // --target all` (docs/2.0/decisions/0016-window-and-shell.md).
+    assert!(
+        !text("Cargo.toml").contains("devtools"),
+        "Cargo.toml names devtools: tauri's devtools feature must stay off"
+    );
+    for (path, source) in sources() {
+        for call in ["open_devtools", ".devtools(true)"] {
+            assert!(!source.contains(call), "{path} calls {call}");
+        }
+    }
+}
+
+#[test]
+fn the_native_title_stays_the_configured_one() {
+    // The pages' titles change for assistive technology, inside the page; the native title bar and
+    // the taskbar keep the product's name.
+    for (path, source) in sources() {
+        for call in ["on_document_title_changed", "set_title"] {
+            assert!(!source.contains(call), "{path} calls {call}");
+        }
+    }
 }
 
 #[test]

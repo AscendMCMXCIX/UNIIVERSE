@@ -1,0 +1,147 @@
+# ADR 0016: the desktop's window and shell
+
+- **Status:** Accepted, 9 Dec 2026 (phase 7). It amends ADR 0002, which says so at the top. It is built in steps during phase 7; the evidence below says how far each part is built and verified.
+
+## Context
+
+Phase 7 of `docs/2.0/PLAN.md` asks the desktop's window to:
+
+- remember its size and position natively, with a minimum size that suits the one-screen desktop pages (`docs/RESPONSIVE.md`);
+- keep one instance: a second launch brings the first to the front;
+- never leave the app's origin: https links open in the system browser from a native handler, every other scheme is refused, and new-window requests are handled the same way;
+- have no developer tools in release builds;
+- appear when the first page is ready, on the theme's background, with the native title bar kept (Windows' snap layouts, accessibility).
+
+Until now Tauri built the window from `tauri.conf.json` as the app started, visible at once on the web view's default background, and allowed every navigation; new windows were denied. ADR 0002 expected that opening a link in the system browser would be one more named command.
+
+## Decision
+
+The window's behaviour is native, in the shell's Rust, and adds nothing the web view can call. The web view keeps exactly ADR 0002's six commands, granted by name: no core, window or web view permission, no plugin but the updater, `withGlobalTauri` false. The shell's new modules are `window.rs` (builds and shows the window), `links.rs` (the app's origins, the navigation policy and its throttle), `opener.rs` (the system browser), `instance.rs` (one instance) and `window_state.rs` (size and position).
+
+### The window
+
+`app.windows[0]` in `tauri.conf.json`:
+
+- **`create: false`.** The shell builds the window in its setup, with `WebviewWindowBuilder::from_config`. Handlers can only be given when a window is built, and Tauri builds `create: true` windows before the setup hook runs.
+- **Hidden, on the theme's background.** `visible: false`; `backgroundColor: "#0a0b12"`, the web's `--color-bg`, for the window and WebView2's default background; `theme: "Dark"`, for a dark native title bar and WebView2's preferred colour scheme.
+- **The native title bar is kept** (decorations at their default): Windows' snap layouts and the system's accessibility stay. No transparency, no custom title bar.
+- **1440×900, centred, `preventOverflow`**: an oversized default is clamped to the work area. This is the placement when no monitor is reported; otherwise the saved or computed placement below overrides it while the window is hidden. The minimum is 768×520 (see Sizes).
+- **`windowClassname: "app.uniiverse.desktop"`**, the identifier. A second launch finds the window by it; Tauri's default class, "Tauri Window", is shared by every Tauri app.
+- `useHttpsScheme: true` (ADR 0002) and `dragDropEnabled: false`, as before.
+
+### Shown when the first page is ready
+
+The window is shown once: when the first document from the app's own origin has finished loading (WebView2's NavigationCompleted, WebKitGTK's load-changed Finished), or after 5 s, whichever comes first.
+
+- **"Ready" is read as that load.** By then the HTML, the stylesheet (which blocks rendering) and the module scripts are in.
+- **The first frame.** Until the app's first render, `index.html`'s own status line shows, "Opening UNIIVERSE…", styled by the design tokens' classes alone. It covers the wait while the local database opens: 2.4–2.7 s to the first page on later starts and 5.3–5.8 s on the first (`docs/2.0/PERFORMANCE.md`). The app's first render replaces it.
+- **No `<style>` element in `index.html`.** Tauri gives each one a nonce and adds the nonce to style-src, and a nonce makes the browser ignore 'unsafe-inline', which the pages' style attributes and branding styles need.
+- **A failed load also finishes**, so an error is shown rather than a hidden window. A later load changes nothing: a window the member has minimised stays minimised.
+- **Shown, never focused by the shell.** tao's focus call on Windows can inject a synthetic Alt key press; Windows' own foreground rules decide between the focus and a flashing taskbar button.
+
+### Developer tools only in debug builds
+
+Tauri's devtools feature stays off, so release builds compile the web view's developer tools out: tauri-runtime-wry enables them only under `debug_assertions` or that feature, and wry's default is off in release. The window builder also asks for them only in debug builds. There is no devtools key in the configuration, and nothing opens them. The release scan is to hold it: `cargo tree -e features -i tauri --target all` lists no devtools feature (none on 9 Dec 2026; its line joins `docs/2.0/TESTING.md` §6 with the phase's testing update).
+
+### Navigation and new windows
+
+The web view stays on the app's origin: `https://tauri.localhost` on Windows, `tauri://localhost` on Linux, and also `build.devUrl`'s origin in development builds. Origins are compared by scheme, host and port: the url crate gives custom schemes an opaque origin.
+
+Each navigation and new-window request is one of three kinds:
+
+- **App:** no credentials, and an app origin, with any path, query or fragment. Or a `blob:` URL of an app origin, as the erasure records' export creates.
+- **External:** the web's `checkResourceUrl` rule (`src/domain/resource-entry.ts`), applied to the parsed URL:
+  - https, with no username or password and no port;
+  - a domain name, not an IP literal, with a dot; after one trailing dot is dropped, not `localhost`, `*.localhost`, `*.local` or `*.internal`;
+  - at most 2048 bytes. The web's 300 is for stored resource entries; op.gg multi-search links are longer.
+- **Refused:** everything else. That is `mailto:`, `tel:`, `file:` (which also covers a file dropped on the page), `data:`, `javascript:`, `about:`, another origin's `blob:`, `ws:`, `ftp:` and other schemes; every http address; https with credentials, a port or an IP literal; localhost names and single-label hosts.
+
+What happens:
+
+- A navigation to the app proceeds. An external one opens in the system browser, and the page stays where it is. A refused one is cancelled.
+- A new-window request to an external address opens it in the system browser. The new window itself is always denied.
+- The production server's https address is external: it opens in the system browser as the website, and no desktop credential goes with it.
+- Opening is throttled: the same URL within 1 s is ignored, and at most 5 opens are allowed in 10 s.
+- The opener never runs on the UI thread. On Windows, a spawned thread initialises COM (apartment-threaded, OLE1 DDE off) and calls `ShellExecuteW` with "open" and the URL as the url crate serialised it: no shell command in between. On Linux, `xdg-open` with null stdio, its child reaped on a thread.
+- No URL or host is ever logged. OP.GG URLs carry Riot IDs, and the repository's logs are public.
+
+**Same-origin links that ask for a new window** stay in the one window. A document-level click and auxclick listener in the desktop's router takes these clicks on same-origin anchors and navigates in place: a target other than `_self`, or Ctrl, Meta or Shift held, or the middle button.
+
+### One instance
+
+A lock file, `instance.lock` in the app's local data folder, is held with `std::fs::File::try_lock` (LockFileEx on Windows, flock on Linux) for the life of the process. The operating system releases it when the process exits or crashes.
+
+- **A second launch retries the lock** every 100 ms for up to 5 s, since the first may be exiting (a quick reopen, an update's relaunch). If it gets the lock, it becomes the first instance.
+- **Meanwhile, on Windows,** it looks for the first window by its class (`FindWindowW`, which finds hidden windows too). If the window is visible, it restores it when minimised (`ShowWindowAsync` with `SW_RESTORE`: asynchronous, so a frozen first instance cannot hang it), brings it forward (`SetForegroundWindow`) and exits with 0. After 5 s it exits quietly with 0.
+- **Any other lock error** lets the app start anyway. Two instances are then possible, and the second's database open fails with its reason.
+
+### Size, position and maximised state
+
+They live in `window-state.json` in the app's local data folder: a version, the outer position in physical pixels, the inner size in logical pixels, the scale factor and the maximised flag.
+
+- **Read once at start**, bounded and validated: 4096 bytes at most, unknown fields refused, every number range-checked. Anything else counts as absent, and the next save replaces it.
+- **Placed while the window is hidden.**
+  - A saved window whose title strip is reachable on some monitor's work area keeps its position, so a window placed partly off-screen on purpose stays. Its size is clamped to that monitor and to the minimum.
+  - Otherwise it is centred on the primary monitor, keeping its maximised flag.
+  - With nothing saved: 1440×900 centred where it fits, otherwise maximised with normal bounds of 90% of the work area.
+  - The position is set first (physical), then the size (logical), then the maximised state.
+- **Saved** only after the first show: after moves, resizes and scale changes (once 500 ms are quiet, written atomically), on close, and before an update's installer starts. On Windows the updater exits the process itself, so no window event would run.
+
+### Sizes
+
+- **The default** is 1440×900, or maximised where that does not fit.
+- **The minimum** is 768×520 logical pixels, not 1024×680. 768 is the tablet shell's floor: below it the phone's bottom tab bar would appear. 520 is above the short-window posture (480 px tall or less). By estimate, both fit a maximised window at 1366×768 and 125% and at 1920×1080 and 175%, where 1024×680 does not fit a 1920×1080 screen at 150% even maximised.
+- **Which layout applies.** Below the one-screen gate (a fine pointer and at least 1280×656), the pages use their flow layouts, as the website does in a browser window of that size.
+
+### The native title
+
+It stays "UNIIVERSE" (question Q4, its default (a)). No handler follows the pages' titles; `document.title` still follows them, inside the page, for assistive technology.
+
+## What it amends in ADR 0002
+
+ADR 0002 expected that opening a link in the system browser would be one more named command, with its own permission. This record makes it a native handler on the window instead:
+
+- the handler gives page content no power it lacked: it could already navigate;
+- every path to an external page passes through it;
+- what it opens is bounded by the https rule and the throttle.
+
+The rest of ADR 0002 stands: the six commands, no core permission, no plugin but the updater.
+
+## Alternatives considered
+
+| Alternative | Why not |
+|---|---|
+| A command the page calls once its first render is ready (`app_ready`) | A seventh web-callable command, with its permission and capability line, where the native page-load signal is enough. It also misses a layout that leaves its page out, and a first start would stay hidden for its backstop's length. |
+| The single-instance, window-state, opener and shell plugins | Each is a plugin wider than the need. The single-instance plugin passes messages between instances and focuses with tao's focus call; the window-state plugin restores what this record bounds and validates itself. |
+| A `Local\` named mutex for one instance | It is per session, while the data folder it protects is per user, and Linux would test a different mechanism from Windows'. |
+| Taking the focus after showing the window | tao's focus call can inject a synthetic Alt key press, which is intrusive over a full-screen game. |
+| Restoring the size in physical pixels, from the target monitor's scale | Scaled twice when WM_DPICHANGED arrives after it, since tao keeps the logical size on that message. |
+| Keeping the whole saved rectangle on screen | It moves a window the member placed partly off-screen on purpose; a reachable title strip is enough. |
+| A frameless window with a custom title bar | It loses Windows' snap layouts and the system's accessibility. |
+| Ports and non-loopback IP literals in the external rule | Looser than the web's own rule: devices on the local network could be opened. |
+| One open per second as the throttle | It drops quick clicks on different links, yet still allows a steady stream. |
+
+## Consequences
+
+- Nothing new is web-callable: the capability, the generated permissions and the shell's command list are unchanged. The native check's list of refused commands grows: the window's show, size, position and focus, creating a web view window, and the opener and window-state plugins' commands.
+- A test holds the window's background, `index.html`'s theme colour and the web's token and theme colour equal (`apps/desktop/src/platform/shell-config.test.ts`).
+- The Windows-only code (the opener, bringing a window forward) uses windows-sys 0.61, already in `Cargo.lock` through the updater. On Linux it is type-checked by clippy for `x86_64-pc-windows-gnu`, never run.
+
+**Recorded limits:**
+
+- **Same-user automation.** A process running as the same user can still attach to the web view: tauri-runtime-wry honours `TAURI_WEBVIEW_AUTOMATION` in release builds (the native check drives the shell through it), and WebView2 reads `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS`. Such a process could read the user's Credential Manager entry anyway.
+- **Unparseable URLs.** A navigation to a URL the runtime cannot parse never reaches the handler and is allowed (tauri-runtime-wry). WebView2 and WebKitGTK hand over serialised URLs. A new window with an unparseable URL is denied.
+- **Frames on Linux.** WebKitGTK routes frame navigations through the same handler, with no frame information, so on Linux a frame's https address could reach the opener. The content security policy's `frame-src 'none'` refuses the frame either way. WebView2 sends only the main frame's navigations, and Linux is not a target.
+- **Two Windows sessions of one user.** The lock is per user and `FindWindowW` per session, so a launch in the second session exits after 5 s. A first instance that hangs without a window blocks new launches until it is ended.
+
+## Evidence
+
+The work lands in steps on the phase's branch. How far each part is verified, in `docs/2.0/PLAN.md` §1's levels:
+
+- **The window's configuration, the window built in setup and shown by the first page load, the first frame, the developer tools: tested locally.**
+  - `cargo test`: the configuration (`tests/config.rs`), the show-once rule under a race, the show rule, and the app's origins.
+  - The desktop's unit tests (`shell-config.test.ts`) and its browser tests: the first frame shows while the database opens, and the app's first render replaces it.
+  - The native check on WebKitGTK, under Xvfb. The window, hidden until then, is shown 0.48–0.98 s into the process's life over four runs, well before the fallback; the origin is exactly `tauri://localhost`; the native title stays "UNIIVERSE" while the page's title changes; 17 commands are refused.
+  - Each new check fails against a build with its behaviour changed. Without the page-load show, the window appeared only at the fallback, after 5.2 s. With a handler that copies the page's title to the window, the native title followed the page's. With the window's show, size, position and focus and the web view's window creation granted, those five commands answered.
+  - Not run on Windows: the hidden start under WebView2, the dark title bar and the absence of developer tools in the release build wait for decision D5.
+- **The navigation policy and the opener, the router's in-app new-window links, one instance, and the size and position:** decided here, not yet built.

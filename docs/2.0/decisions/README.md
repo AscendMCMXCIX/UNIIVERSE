@@ -5,7 +5,7 @@ Each record states one decision: its context, what was decided, the alternatives
 | # | Decision | Status |
 |---|---|---|
 | [0001](0001-monorepo-and-branch.md) | One repository; 2.0 on the `uniiverse-2.0` branch | Accepted |
-| [0002](0002-desktop-shell.md) | Tauri 2 as the desktop shell, with a narrow native surface | Accepted |
+| [0002](0002-desktop-shell.md) | Tauri 2 as the desktop shell, with a narrow native surface | Accepted; amended by 0016 |
 | [0003](0003-renderer.md) | The desktop renders the web app's own pages | Accepted; amended by 0013 |
 | [0004](0004-local-database.md) | PGlite in a worker, on the origin-private file system | Accepted |
 | [0005](0005-sync.md) | Hybrid replication, scope decided by the server | Accepted (open items in `docs/2.0/SYNC.md` §14); amended by 0011 |
@@ -17,5 +17,6 @@ Each record states one decision: its context, what was decided, the alternatives
 | [0011](0011-on-demand-cache-follows-the-log.md) | Cached on-demand data follows the change log | Accepted |
 | [0012](0012-desktop-action-call.md) | The desktop's action call: the web's own actions, run on the server through one endpoint | Accepted |
 | [0013](0013-platform-differences.md) | Where the desktop differs inside shared code: one platform flag, the server's facts, nine seams | Accepted |
+| [0016](0016-window-and-shell.md) | The window and shell: native, with nothing new the web view can call | Accepted |
 
 The plan that ties them together is `docs/2.0/PLAN.md`.

@@ -5,9 +5,11 @@
 
 mod commands;
 pub mod error;
+mod links;
 pub mod secure;
 pub mod server;
 pub mod updates;
+mod window;
 
 use std::sync::Mutex;
 
@@ -33,6 +35,7 @@ pub fn run() {
         builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
     }
     builder
+        .setup(window::setup)
         .manage(commands::Shell {
             server: server_client(),
             pending_update: Mutex::new(None),
