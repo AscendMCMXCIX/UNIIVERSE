@@ -2,10 +2,10 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { sql } from "drizzle-orm";
 import { testDb } from "./helpers";
 import type { DbHandle } from "@/server/db/create";
-import { NOT_REPLICATED, REPLICATED, type ReplicatedTable } from "@/server/sync/catalogue";
+import { NOT_REPLICATED, REPLICATED, type ReplicatedTable } from "@/sync/catalogue";
 
 /*
-  The desktop sync's catalogue (src/server/sync/catalogue.ts) against the migrated schema: every
+  The desktop sync's catalogue (src/sync/catalogue.ts) against the migrated schema: every
   table is classified once, and what a replicated table declares (its key, its other unique keys,
   the columns it leaves out and the owner its rows follow) is what the database holds. A new
   table, a new unique index or a new NOT NULL column without a default on an omitted column fails

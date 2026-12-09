@@ -13,12 +13,12 @@ import { syncStaticData } from "@/server/riot/static/sync";
 import { seedDemoAccounts, seedDemoRoster } from "@/server/demo/seed";
 import { getOrCreateTeam } from "@/server/repositories/team";
 import { installCapture } from "@/server/sync/capture";
-import { REPLICATED, replicatedTable } from "@/server/sync/catalogue";
+import { REPLICATED, replicatedTable } from "@/sync/catalogue";
 import { syncScope } from "@/server/sync/scope";
 import { pruneLog, pullChanges, snapshotPage, startSync } from "@/server/sync/pull";
-import { pruneRetention } from "@/server/sync/apply";
-import { syncNow, type SyncReport, type SyncState, type SyncStateStore, type SyncTransport } from "@/server/sync/client";
-import type { SnapshotPage } from "@/server/sync/protocol";
+import { pruneRetention } from "@/sync/apply";
+import { syncNow, type SyncReport, type SyncState, type SyncStateStore, type SyncTransport } from "@/sync/client";
+import type { SnapshotPage } from "@/sync/protocol";
 
 /*
   The desktop sync prototype (docs/2.0/SYNC.md) end to end: a server database with the change log's
@@ -38,7 +38,9 @@ import type { SnapshotPage } from "@/server/sync/protocol";
 */
 
 const rowsOf = <T,>(result: unknown): T[] => ((result as { rows?: T[] }).rows ?? (result as T[])) as T[];
-const list = (ids: readonly string[]): SQL => sql`(SELECT jsonb_array_elements_text(${JSON.stringify(ids)}::jsonb)::uuid)`;
+/** The database's own message: Drizzle wraps it as "Failed query: ..." with the original in cause. */
+const pgMessage = (err: unknown) => String((err as { cause?: { message?: string } } | null)?.cause?.message ?? (err as Error | null)?.message ?? err);
+const list =(ids: readonly string[]): SQL => sql`(SELECT jsonb_array_elements_text(${JSON.stringify(ids)}::jsonb)::uuid)`;
 const onPostgres = !!process.env.TEST_DATABASE_URL;
 
 /** Fixed ids so that the personal-use player's Main account sorts first (the snapshot-page swap below relies on it). */
@@ -215,6 +217,9 @@ describe("the desktop sync prototype", () => {
   async function newCopy(viewer: Session, defaults: TransportOptions = {}): Promise<Copy> {
     const handle = await createDb({ mode: "pglite-memory" });
     copies.push(handle);
+    // Read-only, as the device's copy is once migrated (apps/desktop/src/platform/db-prepare.ts):
+    // the sync is its one writer, and asks to write (src/sync/apply.ts, copyWrite).
+    await handle.db.execute(sql`SET default_transaction_read_only = on`);
     const store: Copy["store"] = {
       state: null,
       load: async () => (store.state ? structuredClone(store.state) : null),
@@ -320,6 +325,17 @@ describe("the desktop sync prototype", () => {
       const [secrets] = rowsOf<{ n: number }>(await copy.db.execute(sql`SELECT count(*)::int AS n FROM users WHERE password_hash IS NOT NULL OR last_login_at IS NOT NULL OR must_change_password`));
       expect(secrets!.n).toBe(0);
     }
+  });
+
+  it("writes a copy only through the sync, as on the device, whose copy is read-only", async () => {
+    // Every copy here was synced on a read-only session (newCopy): the sync asked to write.
+    expect(rowsOf(await memberCopy.db.execute(sql`SHOW default_transaction_read_only`))).toEqual([{ default_transaction_read_only: "on" }]);
+    const names = sql`SELECT id, display_name FROM players ORDER BY id`;
+    const before = rowsOf(await memberCopy.db.execute(names));
+    expect(before.length).toBeGreaterThan(0);
+    const refused = await memberCopy.db.execute(sql`UPDATE players SET display_name = 'Changed on the device'`).then(() => null, (err: unknown) => err);
+    expect(pgMessage(refused)).toMatch(/read-only transaction/);
+    expect(rowsOf(await memberCopy.db.execute(names))).toEqual(before);
   });
 
   it("never sends a column, table or owner the viewer may not hold, whatever the client asks for", async () => {

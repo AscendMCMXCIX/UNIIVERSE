@@ -83,7 +83,7 @@ The pool's first default size (1,000 handles) was smaller than the database's 1,
 
 **Question.** Can each device's local database be kept current from the central database cheaply enough for the free plans, without ever holding what its viewer may not see, and without losing changes, whatever order transactions commit in?
 
-**Built** (in the web app's `src/server/sync/`, not wired: no migration, no endpoint, so production is unchanged). The design is in `docs/2.0/SYNC.md`:
+**Built** (in the web app's `src/server/sync/`, not wired: no migration, no endpoint, so production is unchanged; its shared part moved to `src/sync/` in phase 6). The design is in `docs/2.0/SYNC.md`:
 
 - **A server-side change log.** `sync_log` holds keys, not rows, and is filled by statement-level triggers. A client's cursor is (transaction id, entry id), and a pull stops at the oldest transaction still running.
 - **A catalogue that classifies every table.** It says what is replicated, to whom, and which columns are left out, sent only with statistics, or sent whole only to their own member.

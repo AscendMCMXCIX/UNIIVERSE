@@ -4,7 +4,7 @@ The 2.0 directive asks for a Windows desktop client at one-to-one parity with th
 
 **Status (9 Dec 2026).** This is the planned parity. Nothing of the desktop client has shipped. `apps/desktop` is the feasibility prototype (`FEASIBILITY.md`, P1–P4). The sync is a tested prototype with nothing wired (`SYNC.md`). The server has no `/api/desktop/` endpoint yet: `src/app/api/` has none, although the shell's client already calls `/api/desktop/session` (`apps/desktop/src-tauri/src/server.rs`). Every row says what the desktop is to do, not what it does: in the levels of PLAN.md §1, no row's desktop plan is even Implemented yet. The facts about the web app were read from the code at commit `fa594c8`.
 
-**Sources.** `src/app/`, the action modules in `src/server/actions/`, `src/server/auth/permissions.ts`, `src/server/sync/catalogue.ts`, the browser specs in `e2e/`, and `apps/desktop/`. Two earlier surveys of the pages and the write paths were leads only. Every row was checked against the code; what could not be checked says "not verified".
+**Sources.** `src/app/`, the action modules in `src/server/actions/`, `src/server/auth/permissions.ts`, `src/sync/catalogue.ts`, the browser specs in `e2e/`, and `apps/desktop/`. Two earlier surveys of the pages and the write paths were leads only. Every row was checked against the code; what could not be checked says "not verified".
 
 ## Counts
 
@@ -261,7 +261,7 @@ All 94, by module in `src/server/actions/`, with their classes. Components are u
 | Clash Scout (with its screenshot reading) | 23 Oct 2026 | Nothing; local storage cleanup removes `uniiverse.clash-scout.draft.v1` | `docs/CLASH_SCOUT.md`; `docs/ARCHITECTURE.md`; migration 0064 drops 2 tables |
 | Meta & Trends (`/trends/*`) | 19 Oct 2026 | Nothing | Migration 0042 retires `view-trends`; 0062 drops 12 tables; 0068 drops the last 6 and the `stat_source` type |
 | Patterns & Notes | Not verified | Nothing found | `STATUS.md`; `docs/STANDARDS.md` |
-| Ranked Development (Solo Queue Blocks, the Ranked Improvement journal) | 29 Oct 2026 | Addresses redirect to `/overview` (`next.config.ts`); five tables kept, never copied (`ranked_blocks`, `ranked_games`, `ranked_profiles`, `development_plans`, `development_objectives`) | `docs/RANKED_DEVELOPMENT.md`; `src/server/sync/catalogue.ts` |
+| Ranked Development (Solo Queue Blocks, the Ranked Improvement journal) | 29 Oct 2026 | Addresses redirect to `/overview` (`next.config.ts`); five tables kept, never copied (`ranked_blocks`, `ranked_games`, `ranked_profiles`, `development_plans`, `development_objectives`) | `docs/RANKED_DEVELOPMENT.md`; `src/sync/catalogue.ts` |
 | Team insights (`/matches/insights`) | 23 Nov 2026 | Nothing | `docs/ARCHITECTURE.md` |
 | Match notes, with the gold chart and the build order | 23 Nov 2026 | Nothing | `docs/MATCH_NOTES.md` |
 | Matchup Intel, including Compare with a lane | 1 Dec 2026 (its own page on 23 Nov) | `/resources/matchups` redirects to Champions; `matchup_notes` kept and read by no page; `uniiverse.matchup-intel.v1` in the retired storage list | `docs/MATCHUP_INTEL.md`; `tests/db/matchup-notes.test.ts` |

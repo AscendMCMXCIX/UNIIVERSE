@@ -1,8 +1,10 @@
 import { sql, type SQL } from "drizzle-orm";
 import type { Db } from "@/server/db/types";
-import { REPLICATED, replicatedTable, syncedColumns, type ReplicatedTable } from "./catalogue";
+import { REPLICATED, replicatedTable, syncedColumns, type ReplicatedTable } from "@/sync/catalogue";
+import { audienceSet } from "@/sync/audience";
+import { tableColumns } from "@/sync/columns";
+import { SYNC_PROTOCOL, decodeCursor, encodeCursor, type PullResult, type ScopeView, type SnapshotPage, type StartResult, type TableChanges } from "@/sync/protocol";
 import type { SyncScope } from "./scope";
-import { SYNC_PROTOCOL, decodeCursor, encodeCursor, type PullResult, type ScopeView, type SnapshotPage, type StartResult, type TableChanges } from "./protocol";
 
 /*
   The server's side of a pull (docs/2.0/SYNC.md): what changed since a client's cursor, for that
@@ -13,43 +15,6 @@ import { SYNC_PROTOCOL, decodeCursor, encodeCursor, type PullResult, type ScopeV
 const rowsOf = <T,>(result: unknown): T[] => ((result as { rows?: T[] }).rows ?? (result as T[])) as T[];
 const ident = (name: string): string => `"${name.replace(/"/g, '""')}"`;
 const ids = (values: readonly string[]): SQL => sql`(SELECT jsonb_array_elements_text(${JSON.stringify(values)}::jsonb)::uuid)`;
-
-/** A table's columns as the database lists them, read once per database handle. */
-const columnCache = new WeakMap<object, Map<string, string[]>>();
-export async function tableColumns(db: Db, table: string): Promise<string[]> {
-  let tables = columnCache.get(db);
-  if (!tables) {
-    tables = new Map();
-    columnCache.set(db, tables);
-  }
-  const cached = tables.get(table);
-  if (cached) return cached;
-  const rows = rowsOf<{ column_name: string }>(
-    await db.execute(sql`SELECT column_name FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = ${table} ORDER BY ordinal_position`),
-  );
-  const columns = rows.map((r) => r.column_name);
-  tables.set(table, columns);
-  return columns;
-}
-
-type ScopeSet = "profile" | "stats" | "accounts";
-
-/** Which of the scope's sets a table's rows are filtered by (on which column), or "all" / null (none of it for this viewer). */
-export function audienceSet(table: ReplicatedTable, scope: { admin: boolean; rights: readonly string[] }): "all" | null | { column: string; set: ScopeSet } {
-  const a = table.audience;
-  switch (a.kind) {
-    case "signed-in":
-      return "all";
-    case "admin":
-      return scope.admin ? "all" : null;
-    case "team":
-      return scope.admin || a.anyOf.some((p) => scope.rights.includes(p)) ? "all" : null;
-    case "player":
-      if (a.owner.kind === "player") return { column: a.owner.column, set: a.need === "stats" ? "stats" : "profile" };
-      if (a.need !== "stats") throw new Error(`sync catalogue: ${table.table} is owned by an account, so it needs "stats"`);
-      return { column: a.owner.column, set: "accounts" };
-  }
-}
 
 /** The WHERE conditions every read of a table carries for this viewer (alias t), or null for none of it. */
 function rowConditions(table: ReplicatedTable, scope: SyncScope, since: number | null): SQL[] | null {

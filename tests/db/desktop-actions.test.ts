@@ -73,7 +73,7 @@ import { runAsDesktopRequest } from "@/server/auth/desktop-request";
 import { createSession, findSession, revokeSession } from "@/server/auth/sessions";
 import { createUser, getUser } from "@/server/repositories/users";
 import { installCapture } from "@/server/sync/capture";
-import { decodeCursor } from "@/server/sync/protocol";
+import { decodeCursor } from "@/sync/protocol";
 import { AUDIT_BATCH_TEST_COOKIE } from "@/server/demo/test-hooks";
 
 let handle: DbHandle;

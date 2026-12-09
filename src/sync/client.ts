@@ -1,7 +1,7 @@
 import { sql } from "drizzle-orm";
 import type { Db } from "@/server/db/types";
 import { REPLICATED } from "./catalogue";
-import { applyChanges, applySnapshotPage, enforceScope, scopeGrowth } from "./apply";
+import { applyChanges, applySnapshotPage, copyWrite, enforceScope, scopeGrowth } from "./apply";
 import type { PullResult, ScopeView, SnapshotPage, StartResult } from "./protocol";
 
 /*
@@ -54,8 +54,7 @@ async function readTable(db: Db, transport: SyncTransport, table: string, owners
 
 /** Empties every replicated table of the local copy (before a full snapshot, and at sign-out). */
 export async function clearCopy(db: Db): Promise<void> {
-  await db.transaction(async (tx) => {
-    await tx.execute(sql`SET LOCAL session_replication_role = replica`);
+  await copyWrite(db, async (tx) => {
     for (const table of [...REPLICATED].reverse()) await tx.execute(sql.raw(`DELETE FROM "${table.table}"`));
   });
 }

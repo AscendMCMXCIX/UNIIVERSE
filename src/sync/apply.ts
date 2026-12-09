@@ -1,7 +1,8 @@
 import { sql, type SQL } from "drizzle-orm";
 import type { Db } from "@/server/db/types";
 import { REPLICATED, replicatedTable, type ReplicatedTable, type UniqueKey } from "./catalogue";
-import { audienceSet, tableColumns } from "./pull";
+import { audienceSet } from "./audience";
+import { tableColumns } from "./columns";
 import type { ScopeView, SnapshotPage, TableChanges } from "./protocol";
 
 /*
@@ -15,6 +16,9 @@ import type { ScopeView, SnapshotPage, TableChanges } from "./protocol";
   viewer's scope). Unique keys stay enforced: a row arriving with a unique value a local row still
   holds means that local row is stale (the server had them apart when it read the new one), so it
   is removed, and its own change arrives in this pull or a later one.
+
+  This is the copy's one writer. The device's session is read-only (docs/2.0/SYNC.md §1;
+  apps/desktop/src/platform/db-prepare.ts), so each write here asks for it (copyWrite).
 */
 
 const ident = (name: string): string => `"${name.replace(/"/g, '""')}"`;
@@ -25,6 +29,17 @@ const keyTuple = (table: ReplicatedTable, alias: string): string => `(${table.ke
 function uniqueExpr(key: UniqueKey, alias: string): string {
   const parts = key.columns.map((c) => (c.includes("$.") ? c.replaceAll("$.", `${alias}.`) : `${alias}.${ident(c)}`));
   return `(${parts.join(", ")})`;
+}
+
+/** A transaction that writes into the copy: read-write, with the copy's triggers and foreign-key checks off. */
+export async function copyWrite<T>(db: Db, write: (tx: Db) => Promise<T>): Promise<T> {
+  return db.transaction(
+    async (tx) => {
+      await tx.execute(sql`SET LOCAL session_replication_role = replica`);
+      return write(tx as unknown as Db);
+    },
+    { accessMode: "read write" },
+  );
 }
 
 export interface ApplyStats {
@@ -67,15 +82,14 @@ async function deleteKeys(db: Db, table: ReplicatedTable, keys: readonly unknown
 export async function applyChanges(db: Db, changes: readonly TableChanges[]): Promise<ApplyStats> {
   const byTable = new Map(changes.map((c) => [c.t, c]));
   const stats: ApplyStats = { upserted: 0, deleted: 0 };
-  await db.transaction(async (tx) => {
-    await tx.execute(sql`SET LOCAL session_replication_role = replica`);
+  await copyWrite(db, async (tx) => {
     for (const table of [...REPLICATED].reverse()) {
       const c = byTable.get(table.table);
-      if (c) stats.deleted += await deleteKeys(tx as unknown as Db, table, c.del);
+      if (c) stats.deleted += await deleteKeys(tx, table, c.del);
     }
     for (const table of REPLICATED) {
       const c = byTable.get(table.table);
-      if (c) stats.upserted += await writeRows(tx as unknown as Db, table, c.cols, c.rows);
+      if (c) stats.upserted += await writeRows(tx, table, c.cols, c.rows);
     }
   });
   return stats;
@@ -85,12 +99,7 @@ export async function applyChanges(db: Db, changes: readonly TableChanges[]): Pr
 export async function applySnapshotPage(db: Db, page: SnapshotPage): Promise<number> {
   const table = replicatedTable(page.t);
   if (!table) throw new Error(`Not a replicated table: ${page.t}`);
-  let written = 0;
-  await db.transaction(async (tx) => {
-    await tx.execute(sql`SET LOCAL session_replication_role = replica`);
-    written = await writeRows(tx as unknown as Db, table, page.cols, page.rows);
-  });
-  return written;
+  return copyWrite(db, (tx) => writeRows(tx, table, page.cols, page.rows));
 }
 
 /**
@@ -101,8 +110,7 @@ export async function applySnapshotPage(db: Db, page: SnapshotPage): Promise<num
  */
 export async function enforceScope(db: Db, scope: ScopeView): Promise<number> {
   let removed = 0;
-  await db.transaction(async (tx) => {
-    await tx.execute(sql`SET LOCAL session_replication_role = replica`);
+  await copyWrite(db, async (tx) => {
     for (const table of [...REPLICATED].reverse()) {
       const t = sql.raw(ident(table.table));
       const set = audienceSet(table, scope);
@@ -165,15 +173,24 @@ export function scopeGrowth(previous: ScopeView | null, next: ScopeView): ScopeG
   return growth;
 }
 
-/** Removes rows older than the local retention window (the copy only: the server keeps everything). */
+/**
+ * Removes rows older than the local retention window (the copy only: the server keeps everything).
+ * In one read-write transaction (the device's session is read-only), with the copy's own rules on:
+ * the deletes cascade locally as they would on any database.
+ */
 export async function pruneRetention(db: Db, since: number): Promise<number> {
   let removed = 0;
-  for (const table of REPLICATED) {
-    if (!table.retention) continue;
-    const col = sql.raw(ident(table.retention.column));
-    const cutoff = table.retention.unit === "ms" ? sql`${since}` : sql`to_timestamp(${since / 1000})`;
-    const result = (await db.execute(sql`DELETE FROM ${sql.raw(ident(table.table))} WHERE ${col} < ${cutoff}`)) as unknown as { affectedRows?: number; count?: number };
-    removed += result.affectedRows ?? result.count ?? 0;
-  }
+  await db.transaction(
+    async (tx) => {
+      for (const table of REPLICATED) {
+        if (!table.retention) continue;
+        const col = sql.raw(ident(table.retention.column));
+        const cutoff = table.retention.unit === "ms" ? sql`${since}` : sql`to_timestamp(${since / 1000})`;
+        const result = (await tx.execute(sql`DELETE FROM ${sql.raw(ident(table.table))} WHERE ${col} < ${cutoff}`)) as unknown as { affectedRows?: number; count?: number };
+        removed += result.affectedRows ?? result.count ?? 0;
+      }
+    },
+    { accessMode: "read write" },
+  );
   return removed;
 }

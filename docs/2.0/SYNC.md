@@ -2,14 +2,14 @@
 
 The desktop renders the web app's own pages from a local database (`docs/2.0/FEASIBILITY.md`, P1 and P2). This file describes how that local copy is filled and kept current from the central database, what it may hold, and what the sync costs. The server stays the authority for everything: the copy is a cache the server fills, never a source the server trusts.
 
-**Status (9 Dec 2026).** The read path is a tested prototype (feasibility prototype P3): `src/server/sync/` and `tests/db/sync-protocol.test.ts`, `tests/db/sync-catalogue.test.ts`. Nothing is wired yet: there is no migration, no endpoint and no desktop transport, so production is unchanged. The sections marked **Plan** are designed but not built; they belong to the sync implementation phase (`docs/2.0/PLAN.md`).
+**Status (9 Dec 2026).** The read path is a tested prototype (feasibility prototype P3): `src/sync/` (the part the desktop runs too: the catalogue, the protocol, applying, the audience rules and the client), `src/server/sync/` (the server's part: the scope, the change capture and the pull), `tests/db/sync-protocol.test.ts` and `tests/db/sync-catalogue.test.ts`. Nothing is wired yet: there is no migration, no endpoint and no desktop transport, so production is unchanged. The sections marked **Plan** are designed but not built; they belong to the sync implementation phase (`docs/2.0/PLAN.md`).
 
 ## 1. Rules
 
 - **The server decides what a device may hold.** Each request computes the viewer's scope from the stored session, with the same permission functions the web pages use (`src/server/auth/permissions.ts`). The client never says what it may see.
 - **A copy holds exactly what its viewer may see on the web, and no more.** The rules are the web's (`docs/PROFILE_VISIBILITY.md`). Rows, columns and parts of values the web filters on the server are filtered before they leave the server.
-- **Every table has a decision.** `src/server/sync/catalogue.ts` lists each table either as replicated (who receives which rows and columns) or as not replicated (and why). A table in neither list fails `tests/db/sync-catalogue.test.ts`.
-- **The copy never computes shared data.** It applies what the server sent. Writes go to the server (§9). The read paths that write on the web write nothing on the device (`docs/2.0/PLAN.md`, phase 6), and the copy's session is read-only once migrated (`apps/desktop/src/platform/db-prepare.ts`): a write that a read path attempts fails instead of changing the copy. Storing what the server sent is the one writer, in transactions that ask to write (`BEGIN READ WRITE`).
+- **Every table has a decision.** `src/sync/catalogue.ts` lists each table either as replicated (who receives which rows and columns) or as not replicated (and why). A table in neither list fails `tests/db/sync-catalogue.test.ts`.
+- **The copy never computes shared data.** It applies what the server sent. Writes go to the server (§9). The read paths that write on the web write nothing on the device (`docs/2.0/PLAN.md`, phase 6), and the copy's session is read-only once migrated (`apps/desktop/src/platform/db-prepare.ts`): a write that a read path attempts fails instead of changing the copy. Storing what the server sent is the one writer, in transactions that ask to write (`BEGIN READ WRITE`, §7).
 - **Nothing implies freshness it does not have.** The copy knows how far it is synced, and the interface says so (§11).
 - **Server changes are additive.** One table, one index and triggers that never fail a write they observe. Changing local retention never deletes anything on the server.
 
@@ -70,7 +70,7 @@ The client applies the same rules again whenever its scope changes (`enforceScop
 
 ## 6. Protocol
 
-Shared by the server and the client (`src/server/sync/protocol.ts`, version 1):
+Shared by the server and the client (`src/sync/protocol.ts`, version 1):
 
 - **start**: the cursor to continue from after a snapshot (the horizon taken before the snapshot is read), the scope and the tables to read.
 - **snapshot page**: one table's rows for the viewer, in key order after a given key, up to 1,000 at a time (5,000 at most). With an owner list, only those owners' rows, always within the scope.
@@ -80,7 +80,7 @@ Shared by the server and the client (`src/server/sync/protocol.ts`, version 1):
 
 ## 7. The client
 
-`syncNow` (`src/server/sync/client.ts`) runs in the desktop against its own PGlite database:
+`syncNow` (`src/sync/client.ts`) runs in the desktop against its own PGlite database:
 
 1. **First start, or a resync:** empty the copy, read every table the viewer receives, and continue from the start cursor.
 2. **Each pull:**
@@ -90,8 +90,9 @@ Shared by the server and the client (`src/server/sync/protocol.ts`, version 1):
    - save the cursor and the scope;
    - pull again while the server says there is more below its horizon.
 
-**Applying** (`src/server/sync/apply.ts`):
+**Applying** (`src/sync/apply.ts`):
 
+- **Read-write.** The copy's session is read-only (§1), so each write to it asks to write: applying a pull, a snapshot page, the scope and emptying the copy run in `copyWrite`, retention in its own read-write transaction. `tests/db/sync-protocol.test.ts` syncs copies that are read-only, as on the device.
 - **Replica mode.** Inside the apply transaction, `session_replication_role = replica` turns off the copy's triggers and foreign-key checks, because rows arrive in any order and a parent may be outside the viewer's scope.
 - **Order.** Deletes go children first, writes parents first.
 - **Unique keys.** These stay enforced. An incoming row whose unique value a local row with another key still holds means that local row is stale, so it is removed; its own change arrives in the same pull or a later one. The case is a Main label moving between two accounts, within one pull or between two snapshot pages.
@@ -102,7 +103,7 @@ Shared by the server and the client (`src/server/sync/protocol.ts`, version 1):
 The copy keeps the current ranked season by default, and never less than the longest period any page aggregates over. Pages that read the current season must see all of it.
 
 - **Snapshots and pulls take a window start.** Older rows are not sent; an old row that changes is sent as a delete.
-- **Pruning is local.** `pruneRetention` removes older rows from the copy only.
+- **Pruning is local.** `pruneRetention` removes older rows from the copy only, in one transaction, with the copy's own cascades on.
 - **The server keeps everything.** Nothing the client does deletes server data; `tests/db/sync-protocol.test.ts` counts the server's rows before and after.
 
 ## 9. Writes and conflicts (the action call is built; the rest is **Plan**)
@@ -251,6 +252,5 @@ Each item is part of the sync implementation phase (`docs/2.0/PLAN.md`), with on
 - **Version handling.** The protocol number, and a minimum client version the server can require.
 - **Tier C**: the change capture on the on-demand tables, the cache and its invalidation (§10), with a test that an erasure on the server leaves no device holding the person's game data after its next pull. Then the action RPC, the outbox and its per-action rules.
 - **The status interface**, and the copy's protection at rest as the owner decides (ADR 0004). Before its first pull the copy holds no team, and the member pages fail ("The team has not been synced to this device yet."): the first sync's progress shows instead of pages until it is done.
-- **Applying writes in read-write transactions** (the session is read-only, §1), and then clears the read path's in-memory caches (`cachedFor` in `src/server/observability/cache.ts`, and the modules registered with `registerLocalCache`), so no page shows rows older than its copy.
+- **Clearing the read path's caches after each apply**: the in-memory caches (`cachedFor` in `src/server/observability/cache.ts`, and the modules registered with `registerLocalCache`), so no page shows rows older than its copy. (Applying already writes in read-write transactions, §7.)
 - **Log pruning** in the daily maintenance job, with a retention longer than any device is expected to stay offline. A device away longer starts again from a snapshot.
-- **The shared part of the sync code** (the catalogue, the protocol, applying and the audience rules) moves out of `src/server/` into a module the desktop can import without reaching server-only code.

@@ -17,6 +17,11 @@ import { describe, expect, it } from "vitest";
   Followed: imports and re-exports, through local modules, and import() calls. Not followed:
   type-only imports (removed when compiled) and "use server" modules (the browser gets a
   reference to the action, not its code).
+
+  The sync's shared code (src/sync, docs/2.0/SYNC.md) is held to the same rule from its own
+  start: the desktop compiles it to run on the device, with its local database, so it may use the
+  database library that runs there too (drizzle-orm on PGlite) and nothing else that is server-only.
+  The server's half of the sync stays in src/server/sync.
 */
 
 const SRC = path.resolve(__dirname, "..");
@@ -90,12 +95,31 @@ function resolveLocal(files: Map<string, ts.SourceFile>, from: string, spec: str
 
 const packageOf = (spec: string) => (spec.startsWith("@") ? spec.split("/").slice(0, 2).join("/") : spec.split("/")[0]!).replace(/^node:/, "");
 
-/** Each way client code reaches what it should not, as a chain of modules ("⇢" marks an import()). */
-export function serverCodeInClient(files: Map<string, ts.SourceFile>): string[] {
+/** Code that runs outside the server: where the check starts, and what it may use there. */
+interface Boundary {
+  starts: (file: string, sf: ts.SourceFile) => boolean;
+  /** Server-only packages it may reach all the same, because they run where it runs. */
+  runsThere: readonly string[];
+  /** Whether large libraries (HEAVY) must load through import(): a page's download, not a device's files. */
+  heavyLazily: boolean;
+}
+
+/** What a browser downloads: every "use client" module. */
+const BROWSER: Boundary = { starts: (_file, sf) => directive(sf) === "use client", runsThere: [], heavyLazily: true };
+
+/** The sync's shared code, which the desktop runs on the device with its local database. */
+const DEVICE_SYNC: Boundary = {
+  starts: (file) => file.startsWith(path.join(SRC, "sync") + path.sep),
+  runsThere: ["drizzle-orm", "@electric-sql/pglite"],
+  heavyLazily: false,
+};
+
+/** Each way code outside the server reaches what it should not, as a chain of modules ("⇢" marks an import()). */
+export function serverCodeInClient(files: Map<string, ts.SourceFile>, boundary: Boundary = BROWSER): string[] {
   const rel = (f: string) => path.relative(ROOT, f).split(path.sep).join("/");
   const problems = new Set<string>();
   for (const [file, sf] of files) {
-    if (directive(sf) !== "use client") continue;
+    if (!boundary.starts(file, sf)) continue;
     const seen = new Set([file]);
     const queue: Array<{ chain: string[]; arrows: string[] }> = [{ chain: [file], arrows: [] }];
     while (queue.length) {
@@ -107,8 +131,8 @@ export function serverCodeInClient(files: Map<string, ts.SourceFile>): string[] 
       for (const { spec, lazy } of runtimeImports(current)) {
         if (!spec.startsWith(".") && !spec.startsWith("@/")) {
           const pkg = packageOf(spec);
-          if (SERVER_ONLY.includes(pkg)) problems.add(show(spec, lazy));
-          else if (pkg in HEAVY && !lazy && !(rel(here) in HEAVY_ALLOWED)) problems.add(show(spec, lazy));
+          if (SERVER_ONLY.includes(pkg) && !boundary.runsThere.includes(pkg)) problems.add(show(spec, lazy));
+          else if (boundary.heavyLazily && pkg in HEAVY && !lazy && !(rel(here) in HEAVY_ALLOWED)) problems.add(show(spec, lazy));
           continue;
         }
         const target = resolveLocal(files, here, spec);
@@ -164,5 +188,33 @@ describe("browser code", () => {
         "src/check/server.tsx → crypto",
       ].sort(),
     );
+  });
+});
+
+describe("the sync's shared code (src/sync)", () => {
+  it("runs on the device too: it reaches neither the server's code nor server-only packages, but the local database's", () => {
+    const files = new Map(sourceFiles(SRC).map((f) => [f, parse(f)]));
+    expect(serverCodeInClient(files, DEVICE_SYNC)).toEqual([]);
+    // The check starts somewhere: the device's half of the sync is there.
+    const starts = [...files].filter(([f, sf]) => DEVICE_SYNC.starts(f, sf)).map(([f]) => path.relative(ROOT, f).split(path.sep).join("/"));
+    expect(starts).toEqual(expect.arrayContaining(["src/sync/apply.ts", "src/sync/client.ts", "src/sync/catalogue.ts"]));
+  });
+
+  it("is checked from src/sync, allowing the local database's libraries and large ones, and nothing else server-only", () => {
+    const at = (name: string) => path.join(SRC, name);
+    const files = new Map(
+      Object.entries({
+        "sync/client.ts": `import { sql } from "drizzle-orm";\nimport { PGlite } from "@electric-sql/pglite";\nimport type { Db } from "@/server/db/types";\nimport { z } from "zod";\nimport { help } from "../check/helper";\nimport { scope } from "@/server/check/scope";`,
+        "check/helper.ts": `import { readFileSync } from "node:fs";\nimport postgres from "postgres";\nexport const help = 1;`,
+        "server/check/scope.ts": `export const scope = {};`,
+        "server/db/types.ts": `export type Db = unknown;`,
+        "check/page.tsx": `"use client";\nimport { sql } from "drizzle-orm";`,
+      }).map(([name, text]) => [at(name), parse(at(name), text)]),
+    );
+    expect(serverCodeInClient(files, DEVICE_SYNC).sort()).toEqual(
+      ["src/sync/client.ts → src/check/helper.ts → node:fs", "src/sync/client.ts → src/check/helper.ts → postgres", "src/sync/client.ts → src/server/check/scope.ts"].sort(),
+    );
+    // The browser's rule is unchanged: the database library is server-only there.
+    expect(serverCodeInClient(files)).toEqual(["src/check/page.tsx → drizzle-orm"]);
   });
 });
