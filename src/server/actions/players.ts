@@ -1,7 +1,7 @@
 "use server";
 
 import { publicErrorMessage } from "@/server/errors";
-import { revalidatePath } from "next/cache";
+import { revalidatePath } from "@/server/revalidate";
 import { invalidatePublicTeam } from "@/server/public/team";
 import { z } from "zod";
 import { ROLES } from "@/domain/roles";

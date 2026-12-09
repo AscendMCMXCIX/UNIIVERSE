@@ -1,6 +1,6 @@
 "use server";
 
-import { revalidatePath } from "next/cache";
+import { revalidatePath } from "@/server/revalidate";
 import { getAppDb } from "@/server/bootstrap";
 import { requireSession } from "@/server/auth/session";
 import { getUser, UserError } from "@/server/repositories/users";

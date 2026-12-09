@@ -2,7 +2,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import type { Session } from "./permissions";
 
 /*
-  A request from the desktop client (docs/2.0/decisions/0012-action-rpc.md). The desktop endpoints
+  A request from the desktop client (docs/2.0/decisions/0012-desktop-action-call.md). The desktop endpoints
   under src/app/api/desktop/ run their work inside runAsDesktopRequest with the request's bearer
   token. While one runs, auth/session-state.ts resolves the session from that token alone and never
   reads a cookie, so:
@@ -16,9 +16,11 @@ import type { Session } from "./permissions";
   the cookie session for a page render.
 */
 
-interface DesktopRequest {
+export interface DesktopRequest {
   token: string | null;
   session?: Promise<Session | null>;
+  /** An action revalidated a page (src/server/revalidate.ts): the desktop refreshes the page it shows, as Next does. */
+  revalidated?: boolean;
 }
 
 const storage = new AsyncLocalStorage<DesktopRequest>();

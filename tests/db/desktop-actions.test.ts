@@ -1,0 +1,259 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { testDb } from "./helpers";
+import type { DbHandle } from "@/server/db/create";
+
+/*
+  The desktop's action call on the server (src/server/desktop/action-call.ts, behind
+  POST /api/desktop/actions/run; docs/2.0/decisions/0012-desktop-action-call.md), with real actions
+  on a real database: who may call (the bearer session only, never a cookie), what may be called
+  (the allowlist only), the arguments and results through the wire, and every answer: a result, a
+  redirect, not found, a failure with its digest, and the refusals. Next.js cookies and the cache
+  are replaced by small fakes, as in desktop-session.test.ts.
+*/
+
+const state = vi.hoisted(() => ({
+  db: null as unknown,
+  cookies: new Map<string, string>(),
+  revalidated: [] as string[],
+  bookmark: null as null | "throw" | "not-found" | "redirect",
+}));
+
+vi.mock("@/server/bootstrap", () => ({ getAppDb: async () => state.db }));
+vi.mock("next/headers", () => ({
+  cookies: async () => ({
+    get: (name: string) => (state.cookies.has(name) ? { name, value: state.cookies.get(name)! } : undefined),
+    getAll: () => [...state.cookies].map(([name, value]) => ({ name, value })),
+    has: (name: string) => state.cookies.has(name),
+    set: (name: string, value: string) => void state.cookies.set(name, value),
+    delete: (name: string) => void state.cookies.delete(name),
+  }),
+  headers: async () => new Headers({ "user-agent": "vitest" }),
+}));
+vi.mock("next/cache", () => ({ revalidatePath: (path: string) => void state.revalidated.push(path), revalidateTag: () => undefined }));
+// One real action that can be told to throw, to call notFound() or to redirect to an address with a ";" in it.
+vi.mock("@/server/actions/matches", async (original) => {
+  const real = await original<typeof import("@/server/actions/matches")>();
+  const { notFound, redirect } = await import("next/navigation");
+  return {
+    ...real,
+    setTeamBookmarkAction: async (...args: Parameters<typeof real.setTeamBookmarkAction>) => {
+      if (state.bookmark === "throw") throw new Error(`Database said no about ${String(args[0])}`);
+      if (state.bookmark === "not-found") notFound();
+      if (state.bookmark === "redirect") redirect("/matches?a=1;b=2");
+      return real.setTeamBookmarkAction(...args);
+    },
+  };
+});
+
+import { eq, sql } from "drizzle-orm";
+import { users } from "@/server/db/schema";
+import { POST } from "@/app/api/desktop/actions/run/route";
+import { ACTION_BODY_LIMIT, errorDigest } from "@/server/desktop/action-call";
+import { decodeWire, encodeWire } from "@/lib/action-wire";
+import { SESSION_COOKIE } from "@/server/auth/session";
+import { createSession, findSession, revokeSession } from "@/server/auth/sessions";
+import { createUser, getUser } from "@/server/repositories/users";
+import { installCapture } from "@/server/sync/capture";
+import { decodeCursor } from "@/server/sync/protocol";
+
+let handle: DbHandle;
+const ids: Record<string, string> = {};
+const PASSWORD = "Correct-horse-9";
+const ENDPOINT = "http://localhost/api/desktop/actions/run";
+
+function request(token: string | null, body: BodyInit | null, headers: Record<string, string> = {}): Request {
+  const h = new Headers({ "content-type": "application/json", ...headers });
+  if (token) h.set("authorization", `Bearer ${token}`);
+  return new Request(ENDPOINT, { method: "POST", headers: h, body, ...(body instanceof ReadableStream ? { duplex: "half" } : {}) } as RequestInit);
+}
+
+async function answer(response: Response): Promise<{ status: number; body: Record<string, unknown> }> {
+  return { status: response.status, body: (await response.json()) as Record<string, unknown> };
+}
+
+/** Calls an action as the desktop does: its exported name and its arguments through the wire. */
+const run = async (token: string | null, action: string, args: unknown[]) => answer(await POST(request(token, JSON.stringify({ action, args: encodeWire(args) }))));
+
+beforeAll(async () => {
+  handle = await testDb();
+  state.db = handle.db;
+  await installCapture(handle.db);
+  for (const name of ["olive", "pat", "temp"]) ids[name] = (await createUser(handle.db, { username: name, password: PASSWORD, role: name === "olive" ? "owner" : "player", setupCompletedAt: new Date() })).id;
+  await handle.db.update(users).set({ mustChangePassword: true }).where(eq(users.id, ids.temp!));
+});
+afterAll(async () => {
+  await handle.close();
+});
+beforeEach(() => {
+  state.cookies.clear();
+  state.revalidated.length = 0;
+  state.bookmark = null;
+});
+
+describe("the desktop's action call", () => {
+  it("runs a listed action with the bearer token's session, and carries its result", async () => {
+    const { token } = await createSession(handle.db, ids.pat!);
+    const { status, body } = await run(token, "changeDisplayNameAction", ["Pat on the desktop"]);
+    expect(status).toBe(200);
+    expect(decodeWire(body.result)).toEqual({ ok: true, data: { displayName: "Pat on the desktop" } });
+    expect((await getUser(handle.db, ids.pat!))!.displayName).toBe("Pat on the desktop");
+    // It revalidated, so the device refreshes its page; the web's pages were revalidated too.
+    expect(body.refresh).toBe(true);
+    expect(state.revalidated.length).toBeGreaterThan(0);
+  });
+
+  it("answers a write with the cursor that holds it, and a read with none", async () => {
+    const { token } = await createSession(handle.db, ids.pat!);
+    const { body } = await run(token, "changeDisplayNameAction", ["Pat, logged"]);
+    const cursor = decodeCursor(body.cursor as string);
+    expect(cursor).not.toBeNull();
+    // Every change-log entry of the write is below the cursor: a device that pulls past it holds the write.
+    const rows = (await handle.db.execute(sql`SELECT xid::text AS xid FROM sync_log WHERE tbl = 'users' AND k = ${JSON.stringify([ids.pat])}::jsonb`)) as unknown as { rows?: { xid: string }[] } | { xid: string }[];
+    const entries = Array.isArray(rows) ? rows : (rows.rows ?? []);
+    expect(entries.length).toBeGreaterThan(0);
+    for (const e of entries) expect(BigInt(e.xid) < BigInt(cursor!.xid)).toBe(true);
+    const read = await run(token, "ownSocialLinksAction", []);
+    expect(read.status).toBe(200);
+    expect(read.body.cursor).toBeUndefined();
+    expect(read.body.refresh).toBe(false);
+  });
+
+  it("carries undefined, dates and objects of the action's own both ways", async () => {
+    // An entry in pat's activity first (a change of their own name is audited).
+    const pat = await createSession(handle.db, ids.pat!);
+    expect((await run(pat.token, "changeDisplayNameAction", ["Pat, audited"])).status).toBe(200);
+    const { token } = await createSession(handle.db, ids.olive!);
+    // personActivityAction's entries hold dates; its argument holds an undefined field.
+    const { status, body } = await run(token, "personActivityAction", [{ userId: ids.pat, playerId: undefined }]);
+    expect(status).toBe(200);
+    const result = decodeWire(body.result) as { ok: boolean; data: { entries: Array<{ at: unknown }> } };
+    expect(result.ok).toBe(true);
+    expect(result.data.entries.length).toBeGreaterThan(0);
+    for (const entry of result.data.entries) expect(entry.at).toBeInstanceOf(Date);
+  });
+
+  it("sends a redirect for the device to follow, pushed as the web pushes an action's", async () => {
+    const { token } = await createSession(handle.db, ids.temp!);
+    const other = await createSession(handle.db, ids.temp!);
+    const { status, body } = await run(token, "setPermanentPasswordAction", [{ next: "A-new-password-7", confirm: "A-new-password-7" }]);
+    expect(status).toBe(200);
+    expect(body).toMatchObject({ ok: true, redirect: { url: "/", type: "push" } });
+    // The session that asked stays signed in; the account's other sessions end.
+    expect(await findSession(handle.db, token)).not.toBeNull();
+    expect(await findSession(handle.db, other.token)).toBeNull();
+    state.bookmark = "redirect";
+    expect((await run(token, "setTeamBookmarkAction", ["EUW1_1", true, {}])).body).toMatchObject({ ok: true, redirect: { url: "/matches?a=1;b=2", type: "push" } });
+  });
+
+  it("sends notFound() as not found", async () => {
+    const { token } = await createSession(handle.db, ids.pat!);
+    state.bookmark = "not-found";
+    expect(await run(token, "setTeamBookmarkAction", ["EUW1_1", true, {}])).toMatchObject({ status: 200, body: { ok: true, notFound: true } });
+  });
+
+  it("answers a failure as Next does in production: a digest, never the message, which is logged with it", async () => {
+    const { token } = await createSession(handle.db, ids.pat!);
+    state.bookmark = "throw";
+    const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      const { status, body } = await run(token, "setTeamBookmarkAction", ["EUW1_secret_argument", true, {}]);
+      expect(status).toBe(500);
+      expect(body).toEqual({ ok: false, error: "failed", digest: expect.stringMatching(/^\d+$/) });
+      expect(JSON.stringify(body)).not.toContain("Database said no");
+      expect(logged).toHaveBeenCalledTimes(1);
+      const line = String(logged.mock.calls[0]![0]);
+      expect(line).toContain(`digest ${body.digest}`);
+      expect(line).toContain("setTeamBookmarkAction");
+      // The arguments are not logged by the call itself (the action's own error may name what it was given).
+      expect(line).not.toContain("EUW1_secret_argument");
+    } finally {
+      logged.mockRestore();
+    }
+    expect(errorDigest(new Error("x"))).toMatch(/^\d+$/);
+  });
+
+  it("accepts the bearer token alone: no token, a revoked or a deactivated account's is signed out, and a cookie is never read", async () => {
+    const browser = await createSession(handle.db, ids.olive!);
+    state.cookies.set(SESSION_COOKIE, browser.token);
+    const asked = { action: "ownSocialLinksAction", args: [] };
+    expect(await answer(await POST(request(null, JSON.stringify(asked))))).toEqual({ status: 401, body: { ok: false, error: "signed-out" } });
+    expect((await answer(await POST(request(null, JSON.stringify(asked), { cookie: `${SESSION_COOKIE}=${browser.token}` })))).status).toBe(401);
+    expect((await answer(await POST(request(null, JSON.stringify(asked), { authorization: `Basic ${btoa("olive:x")}` })))).status).toBe(401);
+    expect((await run("s1.not-a-session-token-0123456789abcdefghijklmnop", "ownSocialLinksAction", [])).status).toBe(401);
+    const revoked = await createSession(handle.db, ids.pat!);
+    await revokeSession(handle.db, revoked.token);
+    expect((await run(revoked.token, "ownSocialLinksAction", [])).status).toBe(401);
+    const gone = await createUser(handle.db, { username: "gone", password: PASSWORD, role: "player", setupCompletedAt: new Date() });
+    const goneSession = await createSession(handle.db, gone.id);
+    await handle.db.update(users).set({ isActive: false }).where(eq(users.id, gone.id));
+    expect((await run(goneSession.token, "ownSocialLinksAction", [])).status).toBe(401);
+  });
+
+  it("runs nothing outside the allowlist", async () => {
+    const { token } = await createSession(handle.db, ids.olive!);
+    for (const action of ["setAdministratorAction", "loginAction", "logoutAction", "constructor", "toString", "__proto__", "hasOwnProperty", "nope"]) {
+      expect(await run(token, action, []), action).toEqual({ status: 404, body: { ok: false, error: "unknown-action" } });
+    }
+  });
+
+  it("refuses a request that is not a call, as bad", async () => {
+    const { token } = await createSession(handle.db, ids.pat!);
+    const bad = async (body: BodyInit) => (await answer(await POST(request(token, body)))).status;
+    for (const body of ["", "not json", "[]", "null", '"text"', JSON.stringify({ action: "ownSocialLinksAction" }), JSON.stringify({ action: "ownSocialLinksAction", args: {} }), JSON.stringify({ args: [] }), JSON.stringify({ action: 7, args: [] }), JSON.stringify({ action: "x".repeat(101), args: [] })]) {
+      expect(await bad(body), body).toBe(400);
+    }
+    // Arguments that are not the wire's (an unknown tag, a "__proto__" key) are refused before the action runs.
+    expect(await bad(JSON.stringify({ action: "changeDisplayNameAction", args: [{ $: "x" }] }))).toBe(400);
+    expect(await bad('{"action": "changeDisplayNameAction", "args": [{"__proto__": {"polluted": true}}]}')).toBe(400);
+    expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+    // Not UTF-8.
+    expect(await bad(new Uint8Array([0x7b, 0xff, 0xfe, 0x7d]))).toBe(400);
+  });
+
+  it("refuses a body over the web's own limit for an action, declared or not", async () => {
+    const { token } = await createSession(handle.db, ids.pat!);
+    const big = JSON.stringify({ action: "changeDisplayNameAction", args: ["x".repeat(ACTION_BODY_LIMIT)] });
+    expect(await answer(await POST(request(token, big)))).toEqual({ status: 413, body: { ok: false, error: "too-large" } });
+    // Sent in pieces without a length: counted while it is read, and the reading stops past the limit.
+    let sent = 0;
+    const piece = new Uint8Array(256 * 1024).fill(0x20);
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        sent += piece.byteLength;
+        if (sent > ACTION_BODY_LIMIT * 4) controller.close();
+        else controller.enqueue(piece);
+      },
+    });
+    expect((await answer(await POST(request(token, stream)))).status).toBe(413);
+    expect(sent).toBeLessThan(ACTION_BODY_LIMIT * 2);
+    // At the limit, a call is read.
+    const fits = JSON.stringify({ action: "changeDisplayNameAction", args: ["Pat"] }).padEnd(ACTION_BODY_LIMIT, " ");
+    expect((await answer(await POST(request(token, fits)))).status).toBe(200);
+  });
+
+  it("says the server is unavailable, and keeps the token, while the deployment is missing its production setup", async () => {
+    const { token } = await createSession(handle.db, ids.pat!);
+    const saved = { require: process.env.UNIIVERSE_REQUIRE_AUTH, url: process.env.DATABASE_URL, secret: process.env.UNIIVERSE_AUTH_SECRET, password: process.env.UNIIVERSE_ACCESS_PASSWORD };
+    process.env.UNIIVERSE_REQUIRE_AUTH = "true";
+    delete process.env.DATABASE_URL;
+    delete process.env.UNIIVERSE_AUTH_SECRET;
+    delete process.env.UNIIVERSE_ACCESS_PASSWORD;
+    try {
+      expect(await run(token, "ownSocialLinksAction", [])).toEqual({ status: 503, body: { ok: false, error: "unavailable" } });
+    } finally {
+      for (const [key, value] of [["UNIIVERSE_REQUIRE_AUTH", saved.require], ["DATABASE_URL", saved.url], ["UNIIVERSE_AUTH_SECRET", saved.secret], ["UNIIVERSE_ACCESS_PASSWORD", saved.password]] as const) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+    }
+    expect(await findSession(handle.db, token)).not.toBeNull();
+  });
+
+  it("leaves the decision to the action's own guard: a Standard Player's call to an owner's action is refused by it", async () => {
+    const { token } = await createSession(handle.db, ids.pat!);
+    const { status, body } = await run(token, "resetPasswordAction", [ids.olive]);
+    expect(status).toBe(200);
+    expect(decodeWire(body.result)).toMatchObject({ ok: false });
+    expect(body.refresh).toBe(false);
+  });
+});

@@ -1,6 +1,6 @@
 "use server";
 
-import { revalidatePath } from "next/cache";
+import { revalidatePath } from "@/server/revalidate";
 import { after } from "next/server";
 import { getAppDb } from "@/server/bootstrap";
 import { currentSessionToken, requireOwner, requirePermission, requireSession } from "@/server/auth/session";

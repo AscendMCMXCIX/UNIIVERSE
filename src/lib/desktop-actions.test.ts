@@ -8,8 +8,9 @@ import { DESKTOP_ACTIONS, NOT_ON_DESKTOP, desktopAction, type ActionModule } fro
   The desktop's action allowlist (src/lib/desktop-actions.ts) against the code:
     - every export of every "use server" module is in the allowlist or in NOT_ON_DESKTOP, never both,
       and each entry names an export of its module;
-    - the allowlist is exactly what the interface imports, less the three actions that start a
-      browser session; nothing NOT_ON_DESKTOP lists "because no component calls it" is imported;
+    - the allowlist is exactly what the interface (every module outside src/server) imports, less
+      the three actions that start a browser session; nothing NOT_ON_DESKTOP lists is imported but
+      those three;
     - every listed action takes and returns only values the wire carries (src/lib/action-wire.ts),
       read from its TypeScript types: no maps, sets, big integers, symbols, functions, class
       instances, binary data or nested promises. An `unknown` is checked when it is sent instead.
@@ -68,11 +69,12 @@ function actionModuleOf(spec: string, file: string): string | null {
   return relative && !relative.startsWith("..") && !path.isAbsolute(relative) ? relative : null;
 }
 
-/** Every value the files outside the action modules import from them, as "module/name". */
+/** Every value the interface (every module outside src/server) imports from the action modules, as "module/name". */
 function interfaceImports(): Map<string, Set<string>> {
   const found = new Map<string, Set<string>>();
   for (const file of sourceFiles(SRC)) {
-    if (file.startsWith(ACTIONS_DIR + path.sep)) continue;
+    // Server code is not the interface: the desktop's action call itself loads the modules whole.
+    if (file.startsWith(path.join(SRC, "server") + path.sep)) continue;
     const sf = parse(file);
     for (const s of sf.statements) {
       if (!ts.isImportDeclaration(s) || !ts.isStringLiteral(s.moduleSpecifier)) continue;
@@ -199,6 +201,23 @@ describe("the desktop's action allowlist", () => {
     }
     expect(problems).toEqual([]);
     expect(checked.sort()).toEqual(Object.keys(DESKTOP_ACTIONS).sort());
+  });
+
+  it("names no type in the actions' redirects, so the desktop pushes them as the web does", () => {
+    // Next gives an action's redirect() without a type "push", a route handler's "replace". The desktop
+    // runs the actions in a route handler and pushes every redirect (src/server/desktop/action-call.ts),
+    // which is right only while no action names a type.
+    const typed: string[] = [];
+    for (const { file, sf } of useServerModules) {
+      const visit = (node: ts.Node): void => {
+        if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && ["redirect", "permanentRedirect"].includes(node.expression.text) && node.arguments.length > 1) {
+          typed.push(`${path.relative(SRC, file)}:${sf.getLineAndCharacterOfPosition(node.getStart()).line + 1}`);
+        }
+        ts.forEachChild(node, visit);
+      };
+      visit(sf);
+    }
+    expect(typed, "carry the redirect's type through the desktop's action call before naming one here").toEqual([]);
   });
 
   it("names modules that exist", () => {

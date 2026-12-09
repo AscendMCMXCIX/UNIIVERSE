@@ -2,7 +2,7 @@
 
 import { publicErrorMessage } from "@/server/errors";
 import { randomUUID } from "node:crypto";
-import { revalidatePath } from "next/cache";
+import { revalidatePath } from "@/server/revalidate";
 import { getAppDb } from "@/server/bootstrap";
 import { requirePermission } from "@/server/auth/session";
 import { recordAudit } from "@/server/audit/log";

@@ -1,7 +1,7 @@
 "use server";
 
 import { publicErrorMessage } from "@/server/errors";
-import { revalidatePath } from "next/cache";
+import { revalidatePath } from "@/server/revalidate";
 import { getAppDb } from "@/server/bootstrap";
 import { requirePermission } from "@/server/auth/session";
 import { BRAND_LIMITS, checkContrast, parseBranding, resetLook, type BrandAssetKind, type Branding } from "@/domain/branding";
