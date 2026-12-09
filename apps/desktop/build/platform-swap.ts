@@ -53,7 +53,10 @@ export function platformSwap(swaps: Readonly<Record<string, string>>, options: S
     async buildStart() {
       matched.clear();
       for (const [swapKey, swap] of byKey) {
-        const original = await this.resolve(swap.original);
+        // Resolved as an import of the replacement, whose imports this plugin never swaps. Without
+        // an importer, the development server resolves from index.html and does not skip this
+        // plugin, which would swap the very module it checks.
+        const original = await this.resolve(swap.original, swap.replacement);
         if (!original) this.error(`${swap.original}, which the desktop replaces (vite.config.ts, SWAPS), does not resolve: if the module has moved or gone, change or remove the swap`);
         if (key(original.id) !== swapKey) {
           this.error(`${swap.original}, which the desktop replaces (vite.config.ts, SWAPS), resolves to ${original.id}: the swap's path does not match the build's module ids, so the web's module would ship in place of the desktop's`);

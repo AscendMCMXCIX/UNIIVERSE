@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { build, type Plugin } from "vite";
+import { build, createServer, type Plugin, type ViteDevServer } from "vite";
 import { afterAll, describe, expect, it } from "vitest";
 import { idPath, realDir } from "./paths";
 import { platformSwap } from "./platform-swap";
@@ -170,6 +170,38 @@ describe("a build with swaps", () => {
 
   it("fails when a swap's module is gone", async () => {
     await expect(bundle({ [at("src/server/db/client")]: at("platform/db-client.ts"), [at("src/server/db/gone")]: at("platform/db-client.ts") })).rejects.toThrow(/db\/gone, which the desktop replaces .* does not resolve/);
+  });
+
+  /** Starts a development server with the swaps, as `vite` does, and runs `check` with it. */
+  async function serve(swaps: Record<string, string>, check: (server: ViteDevServer) => Promise<void> = async () => {}) {
+    const server = await createServer({
+      root,
+      configFile: false,
+      logLevel: "silent",
+      appType: "custom",
+      plugins: [platformSwap(swaps)],
+      server: { middlewareMode: true, hmr: false, ws: false, watch: null },
+    });
+    try {
+      await server.environments.client.pluginContainer.buildStart({});
+      await check(server);
+    } finally {
+      await server.close();
+    }
+  }
+
+  it("swaps under the development server too, whose check does not swap the modules it checks", async () => {
+    await serve({ [at("src/server/db/client")]: at("platform/db-client.ts") }, async (server) => {
+      const page = await server.transformRequest("/src/pages/page.ts");
+      expect(page?.code).toContain("/platform/db-client.ts");
+      expect(page?.code).not.toContain("/src/server/db/client.ts");
+    });
+  });
+
+  it("checks the swaps when the development server starts", async () => {
+    await expect(serve({ [at("src/server/db/client")]: at("platform/db-client.ts"), [at("src/server/db/gone")]: at("platform/db-client.ts") })).rejects.toThrow(
+      /db\/gone, which the desktop replaces .* does not resolve/,
+    );
   });
 
   it("fails when the swaps are written through a link the build resolves", async () => {
