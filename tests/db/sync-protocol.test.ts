@@ -146,11 +146,35 @@ interface TransportOptions {
   since?: number | null;
   /** Called with each snapshot page before the client sees it (to change the server between pages). */
   onPage?: (page: SnapshotPage) => Promise<void>;
+  /** Before the sync's first pull, wait for the transactions running then to finish (`settled`); on unless a test holds one open itself. */
+  settle?: boolean;
+}
+
+/*
+  A pull carries a log entry once every older transaction has finished (src/server/sync/capture.ts),
+  and on Postgres "every" means the whole server: transaction ids are the server's, not one
+  database's. The other test files write to their own databases on the same server (their
+  migrations are long transactions), so before a sync's first pull, which must carry every write
+  committed so far (those of a snapshot's pages included), the transport waits for the
+  transactions running then: a probe takes a transaction id after those writes, and the wait ends
+  when the server's oldest running transaction is younger than it. The sync's later pulls page
+  below the horizon the first one reached. On a busy server a device's pull trails its own write
+  in the same way, which is why a write's response can carry the cursor it wrote at
+  (docs/2.0/SYNC.md §9).
+*/
+async function settled(server: Db): Promise<void> {
+  const probe = rowsOf<{ x: string }>(await server.execute(sql`SELECT pg_current_xact_id()::text AS x`))[0]!.x;
+  const deadline = Date.now() + 20_000;
+  while (!rowsOf<{ passed: boolean }>(await server.execute(sql`SELECT pg_snapshot_xmin(pg_current_snapshot()) > ${probe}::xid8 AS passed`))[0]!.passed) {
+    if (Date.now() > deadline) throw new Error("The server's older transactions were still running after 20 seconds.");
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
 }
 
 /** As the HTTPS endpoint will: the scope from the session on every call, the payload through JSON. */
 function transport(server: Db, viewer: () => Session, options: TransportOptions = {}): SyncTransport {
   const wire = <T,>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
+  let waitBeforePull = options.settle !== false;
   const scope = async () => {
     const s = await syncScope(server, viewer());
     if (!s) throw new Error("This session may not sync.");
@@ -163,7 +187,13 @@ function transport(server: Db, viewer: () => Session, options: TransportOptions 
       await options.onPage?.(page);
       return wire(page);
     },
-    pull: async (cursor) => wire(await pullChanges(server, await scope(), cursor, { limit: options.pullLimit, since: options.since })),
+    pull: async (cursor) => {
+      if (waitBeforePull) {
+        waitBeforePull = false;
+        await settled(server);
+      }
+      return wire(await pullChanges(server, await scope(), cursor, { limit: options.pullLimit, since: options.since }));
+    },
   };
 }
 
@@ -192,7 +222,12 @@ describe("the desktop sync prototype", () => {
         store.state = state ? structuredClone(state) : null;
       },
     };
-    const copy: Copy = { db: handle.db, viewer, store, sync: (options = {}) => syncNow(handle.db, transport(db, () => copy.viewer, { ...defaults, ...options }), store, { maxPulls: 1000 }) };
+    const copy: Copy = {
+      db: handle.db,
+      viewer,
+      store,
+      sync: (options = {}) => syncNow(handle.db, transport(db, () => copy.viewer, { ...defaults, ...options }), store, { maxPulls: 1000 }),
+    };
     return copy;
   }
 
@@ -462,7 +497,8 @@ describe("the desktop sync prototype", () => {
     const names = async () => Object.fromEntries(rowsOf<{ id: string; display_name: string }>(await memberCopy.db.execute(sql`SELECT id, display_name FROM players`)).map((r) => [r.id, r.display_name]));
     try {
       await db.execute(sql`UPDATE players SET display_name = 'Demo Mid (younger)' WHERE id = ${mid}`);
-      await memberCopy.sync();
+      // No wait for the transactions running now: this test holds one of them open itself.
+      await memberCopy.sync({ settle: false });
       // The younger transaction's change waits too: a cursor past it would skip the older one when it commits.
       expect((await names())[mid]).not.toBe("Demo Mid (younger)");
     } finally {
