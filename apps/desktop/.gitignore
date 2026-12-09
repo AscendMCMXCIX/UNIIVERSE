@@ -1,0 +1,6 @@
+# Build output (and the prototype's local copy of the demo database: never commit databases)
+dist/
+*.tar.gz
+# Tauri build output
+src-tauri/target/
+src-tauri/gen/schemas/

@@ -7,7 +7,7 @@ const eslintConfig = [
   ...nextCoreWebVitals,
   ...nextTypescript,
   {
-    ignores: [".next/**", "out/**", "node_modules/**", ".data/**", "drizzle/**", "next-env.d.ts"],
+    ignores: [".next/**", "out/**", "node_modules/**", ".data/**", "drizzle/**", "next-env.d.ts", "apps/*/dist/**", "apps/*/src-tauri/target/**", "apps/*/src-tauri/gen/**"],
   },
   {
     rules: {

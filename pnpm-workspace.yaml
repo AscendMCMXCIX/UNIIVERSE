@@ -1,0 +1,4 @@
+# The web app is the root package (Vercel builds it from the repository root, unchanged).
+# apps/desktop is the UNIIVERSE 2.0 Windows client: it compiles the same src/ with platform adapters.
+packages:
+  - apps/*

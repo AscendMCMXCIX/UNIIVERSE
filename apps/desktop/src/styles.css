@@ -1,0 +1,16 @@
+/* The web app's design system, unchanged, with the desktop's own copy of Inter. */
+@import "@fontsource-variable/inter/wght.css";
+@import "../../../src/app/globals.css";
+
+/* Class names come from the web app's components and from the desktop's own. */
+@source "../../../src";
+@source "./";
+
+:root {
+  /* next/font sets this on the web (src/app/layout.tsx); the desktop ships the variable font itself. */
+  --font-inter: "Inter Variable";
+}
+
+#app {
+  display: contents;
+}

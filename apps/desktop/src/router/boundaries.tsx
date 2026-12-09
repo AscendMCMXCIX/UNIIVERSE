@@ -1,0 +1,88 @@
+/*
+  The boundaries a route renders inside, as the App Router places them:
+    - SegmentErrorBoundary: a folder's error.tsx, around everything below that folder's layout. The
+      redirect and not-found signals pass through it untouched.
+    - SignalBoundary: at the top, turns redirect() into a navigation and notFound() into the not-found
+      page.
+*/
+import { Component, createElement, type ComponentType, type ReactNode } from "react";
+import { markClient } from "../platform/client-marker";
+import { currentRouter } from "./context";
+import { isControlSignal, NotFoundSignal, RedirectSignal } from "./signals";
+
+interface ErrorProps {
+  /** The folder's error.tsx component. */
+  fallback: ComponentType<{ error: Error & { digest?: string }; reset: () => void }>;
+  /** Changes on every navigation: an error shown for one address is cleared on the next. */
+  resetKey: string;
+  children?: ReactNode;
+}
+
+export class SegmentErrorBoundary extends Component<ErrorProps, { error: unknown; resetKey: string }> {
+  override state = { error: null as unknown, resetKey: this.props.resetKey };
+
+  static getDerivedStateFromError(error: unknown) {
+    return { error };
+  }
+
+  static getDerivedStateFromProps(props: ErrorProps, state: { error: unknown; resetKey: string }) {
+    return props.resetKey !== state.resetKey ? { error: null, resetKey: props.resetKey } : null;
+  }
+
+  override componentDidCatch(error: unknown) {
+    if (!isControlSignal(error)) console.error("[desktop] page error:", error);
+  }
+
+  override render() {
+    const { error } = this.state;
+    if (error === null) return this.props.children;
+    // Not an error: a redirect or not-found for the boundary above.
+    if (isControlSignal(error)) throw error;
+    return createElement(this.props.fallback, {
+      error: error instanceof Error ? error : new Error(String(error)),
+      reset: () => {
+        this.setState({ error: null });
+        currentRouter()?.refresh();
+      },
+    });
+  }
+}
+
+interface SignalProps {
+  notFound: ReactNode;
+  resetKey: string;
+  children?: ReactNode;
+}
+
+export class SignalBoundary extends Component<SignalProps, { error: unknown; resetKey: string }> {
+  override state = { error: null as unknown, resetKey: this.props.resetKey };
+
+  static getDerivedStateFromError(error: unknown) {
+    return { error };
+  }
+
+  static getDerivedStateFromProps(props: SignalProps, state: { error: unknown; resetKey: string }) {
+    return props.resetKey !== state.resetKey ? { error: null, resetKey: props.resetKey } : null;
+  }
+
+  override componentDidCatch(error: unknown) {
+    if (error instanceof RedirectSignal) {
+      const router = currentRouter();
+      if (error.mode === "push") router?.push(error.url);
+      else router?.replace(error.url);
+    } else if (!isControlSignal(error)) {
+      console.error("[desktop] unhandled render error:", error);
+    }
+  }
+
+  override render() {
+    const { error } = this.state;
+    if (error === null) return this.props.children;
+    if (error instanceof NotFoundSignal) return this.props.notFound;
+    if (error instanceof RedirectSignal) return null;
+    // Outside every error.tsx (there is no app-wide one): the App Router's own last-resort screen.
+    return createElement("main", { role: "alert", className: "grid min-h-screen place-items-center p-8 text-center text-fg" }, "Something went wrong while opening this page.");
+  }
+}
+
+markClient(SegmentErrorBoundary, SignalBoundary);

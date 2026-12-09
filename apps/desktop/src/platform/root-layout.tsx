@@ -1,0 +1,34 @@
+/*
+  The desktop's root layout, in place of src/app/layout.tsx. The document itself (<html>, <head>,
+  <body>, the Inter font, the early input scripts) comes from index.html; this renders what the web
+  root renders inside <body>: the page, the toasts and the old-storage clean-up. The web root's
+  service worker, install prompt and new-version reload are browser-deployment concerns: the desktop
+  is installed, works offline from its own database, and is updated by its updater.
+*/
+import type { ReactNode } from "react";
+import { DEFAULT_BRANDING } from "@/domain/branding";
+import { getBranding } from "@/server/repositories/branding";
+import { Toaster } from "@/components/ui/toast";
+import { LegacyStorageCleanup } from "@/components/legacy-storage";
+import { getAppDb } from "./bootstrap";
+
+export default function DesktopRootLayout({ children }: { children: ReactNode }) {
+  return (
+    <>
+      {children}
+      <Toaster />
+      <LegacyStorageCleanup />
+    </>
+  );
+}
+
+/** Every window title ends with the app's own name (Admin → Branding), as on the web. */
+export async function rootMetadata(): Promise<{ title: { default: string; template: string } }> {
+  let name = DEFAULT_BRANDING.productName;
+  try {
+    name = (await getBranding(await getAppDb())).productName;
+  } catch {
+    // The window still gets a title when the database cannot be read.
+  }
+  return { title: { default: name, template: `%s · ${name}` } };
+}
