@@ -5,6 +5,7 @@ import { describeAccountSync, dueForViewRefresh, type AccountSyncFacts } from "@
 import { VIEW_REFRESH_LEASE_MS, accountSyncLeaseKey, backgroundRefreshEnabled, viewRefreshLeaseKey } from "@/server/jobs/background";
 import { SCHEDULED_SYNC_LEASE_MS } from "@/server/accounts/refresh";
 import type { Freshness, FreshnessPace, FreshnessScope } from "@/domain/freshness";
+import { riotKeyConfigured } from "@/server/riot/configured";
 
 /*
   The version an open page compares to learn whether its data changed (domain/freshness.ts). One
@@ -82,7 +83,7 @@ export async function playerFreshnessAndDue(db: Db, playerId: string, { now = ne
         (SELECT json_object_agg(key, updated_at) FROM app_settings WHERE key IN (SELECT 'account_sync:' || id::text FROM acc)) AS account_leases`),
   );
   const accounts = row?.accounts ?? [];
-  const riotConfigured = !!process.env.RIOT_API_KEY;
+  const riotConfigured = riotKeyConfigured();
   const facts = accounts.map((a): AccountSyncFacts => ({ syncStatus: a.sync_status, syncError: a.sync_error, lastSyncAt: a.last_sync_at ? new Date(a.last_sync_at) : null, puuid: a.has_puuid ? "known" : null, history: a.history, riotConfigured }));
   const states = facts.map((f) => describeAccountSync(f, now).state);
   // A view's slice holds its lease for two minutes, or gives it back at once when it started

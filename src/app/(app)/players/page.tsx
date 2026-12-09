@@ -21,6 +21,7 @@ import { teamFreshness } from "@/server/ops/freshness";
 import { FreshnessWatcher } from "@/components/ui/freshness-watcher";
 import { WS_COLUMN } from "@/components/ui/workspace-classes";
 import { cn } from "@/lib/cn";
+import { riotKeyConfigured } from "@/server/riot/configured";
 
 export const dynamic = "force-dynamic";
 
@@ -32,7 +33,7 @@ export default async function PlayersPage({ searchParams }: { searchParams: Prom
   const admin = hasPermission(session, "manage-players");
   const showArchived = admin && archived === "1";
   const [players, lineup, avatars, version] = await Promise.all([listPlayers(db, team.id, { includeArchived: showArchived }), getCurrentLineup(db, team.id), avatarUrlsByPlayer(db), teamFreshness(db)]);
-  const [riot, accounts, social] = await Promise.all([accountStatesForPlayers(db, players.map((p) => p.id), !!process.env.RIOT_API_KEY), listAccountsForPlayers(db, players.map((p) => p.id)), loadSocialLinks(db, players.map((p) => p.id))]);
+  const [riot, accounts, social] = await Promise.all([accountStatesForPlayers(db, players.map((p) => p.id), riotKeyConfigured()), listAccountsForPlayers(db, players.map((p) => p.id)), loadSocialLinks(db, players.map((p) => p.id))]);
   const championsById = Object.fromEntries(champions.map((c) => [c.id, { id: c.id, name: c.name, portraitUrl: c.portraitUrl }]));
   const lineupRoleOf = (playerId: string): Role | null => ROLES.find((r) => lineup.slots[r] === playerId) ?? null;
   const rankOf = (playerId: string) => {

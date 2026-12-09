@@ -5,10 +5,10 @@ import { togetherEntry } from "@/domain/played-together";
 import { scoreReadsTimeline } from "@/domain/performance-inputs";
 import { loadScoreTimelines, type StoredScoreTimeline } from "@/server/accounts/match-timeline";
 import { gameScores, performanceOf, scoreRecordOf, type CardPerformance, type PlacedScores } from "@/server/players/match-history";
-import { normaliseRiotKey } from "@/server/riot/api/client";
 import { isRemoved } from "@/server/privacy/redact";
 import { registerLocalCache } from "@/server/observability/cache";
 import { teamMembersByPuuid } from "./compositions";
+import { riotKeyConfigured } from "@/server/riot/configured";
 
 /*
   Each member's performance score and place on Team → Matches (the owner's requirements of 25 Nov
@@ -179,7 +179,7 @@ function scoreGame(source: { d: ScoreSource; record: ReturnType<typeof scoreReco
 export async function togetherScores(db: Db, teamId: string, shown: readonly TogetherScoreGame[], site: { riotConfigured?: boolean } = {}): Promise<Record<string, Record<string, CardPerformance>>> {
   const out: Record<string, Record<string, CardPerformance>> = {};
   if (!shown.length) return out;
-  const riotConfigured = site.riotConfigured ?? normaliseRiotKey(process.env.RIOT_API_KEY) !== null;
+  const riotConfigured = site.riotConfigured ?? riotKeyConfigured();
   const now = Date.now();
   const games = new Map<string, KeptGame>();
   const waiting: string[] = [];

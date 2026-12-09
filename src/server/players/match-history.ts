@@ -19,7 +19,7 @@ import { listAccountsForPlayer } from "@/server/accounts/repository";
 import { storeMatchDetail, storeMatchUnavailable } from "@/server/accounts/match-details";
 import { assetUrl, ddragonVersionOf, loadRiotAssets, type RiotAssets } from "@/server/riot/static/assets";
 import { shardIcon } from "@/server/riot/static/build-icons";
-import { createRiotClient, normaliseRiotKey, RiotApiError, type RiotApiClient } from "@/server/riot/api/client";
+import { createRiotClient, RiotApiError, type RiotApiClient } from "@/server/riot/api/client";
 import { loadScoreTimelines, recordedGoldDifferenceOf, scoreFramesOf, scoreTimelineOf, type StoredScoreTimeline } from "@/server/accounts/match-timeline";
 import { finalScoresOf, scoreReadsTimeline, type ScoreParticipant, type ScoreRecord, type ScoreTimeline } from "@/domain/performance-inputs";
 import type { MatchScores } from "@/domain/performance-score";
@@ -32,6 +32,7 @@ import { historyMembers, memberGameCounts, memberPlacements } from "@/server/pla
 import { gameAudience, namesMembers, OWN_STATS_ONLY, type StatsFor } from "@/server/players/game-audience";
 import { isoDay } from "@/lib/format";
 import { pageHolding } from "@/lib/list-per";
+import { riotKeyConfigured } from "@/server/riot/configured";
 
 /*
   The personal match history: the Riot games already stored for a player's linked accounts (the
@@ -431,7 +432,7 @@ export async function getMatchHistory(db: Db, playerId: string, q: MatchHistoryQ
     lpForGames(db, slice.map((g) => ({ matchId: g.matchId, accountId: g.accountId, queueId: g.queueId, gameCreation: g.gameCreation }))),
     laneGames.length ? loadScoreTimelines(db, laneGames) : Promise.resolve(new Map<string, StoredScoreTimeline>()),
   ]);
-  const riotConfigured = site.riotConfigured ?? normaliseRiotKey(process.env.RIOT_API_KEY) !== null;
+  const riotConfigured = site.riotConfigured ?? riotKeyConfigured();
   // The linked accounts' PUUIDs, as the opened game's timeline finds the profile's player (timelineFor).
   const linked = new Set(accounts.map((a) => a.puuid).filter((x): x is string => !!x));
   const pageMembers = seen.members;

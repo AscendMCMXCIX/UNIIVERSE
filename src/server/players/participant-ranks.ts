@@ -8,6 +8,7 @@ import { browserTestRiot, browserTestRiotClient } from "@/server/riot/browser-te
 import { erasureFilter } from "@/server/privacy/ledger";
 import { isRiotPlatform } from "@/domain/riot-platforms";
 import { RANK_ENRICH_DAYS, RANK_FRESH_DAYS, type QueueRank, type RankReading } from "@/domain/known-rank";
+import { riotKeyConfigured } from "@/server/riot/configured";
 
 /*
   The ranks shown beside a match's players (domain/known-rank.ts for what is shown).
@@ -199,7 +200,7 @@ function checkable(match: { matchId: string; platform: string | null }, now: num
 
 /** Whether this deployment can check the ranks of this stored match's players (Riot access configured, or the browser tests' stand-in). */
 export function rankChecksAvailable(match: { matchId: string; platform: string | null }, now = Date.now()): boolean {
-  return checkable(match, now) && (browserTestRiot() || !!process.env.RIOT_API_KEY?.trim());
+  return checkable(match, now) && (browserTestRiot() || riotKeyConfigured());
 }
 
 /** Lookups written in the last 24 hours (each is one LEAGUE-V4 request): the partial index's count. */

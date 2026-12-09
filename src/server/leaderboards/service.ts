@@ -15,6 +15,7 @@ import type { CompactRank } from "@/components/players/rank-emblem";
 import { describeAccountSync, type AccountSyncFacts } from "@/domain/account-status";
 import { teamDataStatus, type DataStatus } from "@/domain/data-status";
 import { isSyncableAccount } from "@/server/accounts/refresh";
+import { riotKeyConfigured } from "@/server/riot/configured";
 
 /*
   The data behind Team Leaderboards, from what UNIIVERSE already stores: every linked account's
@@ -332,7 +333,7 @@ async function gamesFor(db: Db, teamId: string, accountIds: string[], playerOf: 
 /** The members' page status (domain/data-status, teamDataStatus): their accounts as the sync left them, read now. */
 export function membersDataStatus(data: LeaderboardData, now: Date = new Date()): DataStatus | null {
   if (!data.accountSync) return null;
-  const riotConfigured = !!process.env.RIOT_API_KEY;
+  const riotConfigured = riotKeyConfigured();
   // The times are Riot's: demo accounts (seeded, never read) are left out of them.
   const synced = data.accountSync.filter(isSyncableAccount);
   const cursors = synced.map((a) => a.cursor);

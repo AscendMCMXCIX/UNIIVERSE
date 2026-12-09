@@ -3,7 +3,6 @@ import { fileURLToPath } from "node:url";
 import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
-import { CAPTURE_INSTALL_SCRIPT } from "../../src/components/install/capture-script";
 import { CAPTURE_IMAGE_ERRORS_SCRIPT } from "../../src/components/ui/image-errors";
 import { EARLY_TAPS_SCRIPT } from "../../src/components/early-taps";
 import { INPUT_KIND_SCRIPT } from "../../src/components/ui/input-kind";
@@ -14,8 +13,9 @@ import { noServerActions, serverActions } from "./build/server-actions";
   The desktop client compiles the web app's own src/ (pages, layouts, components, loaders, domain
   code) unchanged. Only the platform seams are swapped, in one place each:
     - modules that bind the web app to its host (database connection, cookie session, background
-      ticks) are replaced by desktop adapters in src/platform (platformSwap, by resolved file, so a
-      relative import of the same file is swapped too);
+      ticks, the platform flag, what the server's environment says) are replaced by desktop
+      adapters in src/platform (platformSwap, by resolved file, so a relative import of the same
+      file is swapped too);
     - Next.js runtime modules are replaced by small shims in src/shims (aliases);
     - Node built-ins that only server-side code paths reach are replaced by stubs that throw if
       called (aliases), so the bundle builds and any unexpected call fails loudly;
@@ -37,6 +37,9 @@ const SWAPS: Record<string, string> = {
   [resolve(webSrc, "server/auth/session-state")]: resolve(platform, "session-state.ts"),
   [resolve(webSrc, "server/auth/desktop-request")]: resolve(platform, "desktop-request.ts"),
   [resolve(webSrc, "server/jobs/background")]: resolve(platform, "background.ts"),
+  [resolve(webSrc, "lib/platform")]: resolve(platform, "platform.ts"),
+  [resolve(webSrc, "server/riot/configured")]: resolve(platform, "riot-configured.ts"),
+  [resolve(webSrc, "server/public/access")]: resolve(platform, "public-access.ts"),
 };
 const REPLACEMENTS = new Set(Object.values(SWAPS));
 
@@ -133,9 +136,10 @@ function renderCache(): Plugin {
 /*
   The web root layout's first script (src/app/layout.tsx), from the same modules, so the page notes
   failed images, early taps and the kind of input from its first moment, before the app's code runs.
+  Less the web's install capture: the desktop is the installed app, and never offers to install.
 */
 function earlyScripts(): Plugin {
-  const script = CAPTURE_INSTALL_SCRIPT + CAPTURE_IMAGE_ERRORS_SCRIPT + EARLY_TAPS_SCRIPT + INPUT_KIND_SCRIPT;
+  const script = CAPTURE_IMAGE_ERRORS_SCRIPT + EARLY_TAPS_SCRIPT + INPUT_KIND_SCRIPT;
   return {
     name: "uniiverse:early-scripts",
     transformIndexHtml: () => [{ tag: "script", children: script, injectTo: "head-prepend" }],

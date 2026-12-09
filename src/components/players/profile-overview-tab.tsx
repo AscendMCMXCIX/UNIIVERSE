@@ -23,6 +23,7 @@ import { championMap, IdentitySync, refreshFor, type ProfileSearch } from "./pro
 import { InfoTip } from "@/components/ui/info-tip";
 import { cookies } from "next/headers";
 import { rowsPerPageCap } from "@/server/demo/test-hooks";
+import { riotKeyConfigured } from "@/server/riot/configured";
 
 /* The player profile's Overview tab (components/players/profile-sections.tsx has the frame shared by every tab). */
 
@@ -67,7 +68,7 @@ async function ProfileOverviewTabBody({ db, header, session, basePath, search }:
   const editable = canEditPlayer(session, player.id);
   const showStats = self || hasPermission(session, "view-teammate-stats");
   const [overview, championsById, picker, rankHistory, sync, jar] = await Promise.all([
-    getPlayerOverview(db, player, { season: Number(search.season) || null, mode: isSeasonMode(search.mode) ? search.mode : "all", role: search.role ?? null, scope: search.scope ?? null, championId: search.champion ?? null, accountId: search.account ?? null, riotConfigured: !!process.env.RIOT_API_KEY }),
+    getPlayerOverview(db, player, { season: Number(search.season) || null, mode: isSeasonMode(search.mode) ? search.mode : "all", role: search.role ?? null, scope: search.scope ?? null, championId: search.champion ?? null, accountId: search.account ?? null, riotConfigured: riotKeyConfigured() }),
     championMap(db),
     editable ? loadPickerChampions(db) : Promise.resolve([]),
     // Rank history is part of the player's statistics: the same access rule.

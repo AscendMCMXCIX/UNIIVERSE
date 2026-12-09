@@ -13,6 +13,7 @@ import { getMatchSyncStatus } from "@/server/accounts/refresh";
 import { dataStatus } from "@/domain/data-status";
 import { AllChampions } from "@/components/players/all-champions";
 import { championMap, IdentitySync, refreshFor, type ProfileSearch } from "./profile-sections";
+import { riotKeyConfigured } from "@/server/riot/configured";
 
 /* The player profile's Champion Stats tab ("All Champions" until 1 Dec 2026; components/players/profile-sections.tsx has the frame shared by every tab). */
 
@@ -36,7 +37,7 @@ async function ProfileChampionsTabBody({ db, header, session, basePath, search }
   // The workspace's measured pages, capped for a browser test on the demo (never raised).
   const pageCaps = { champions: championsPerPageForTest(jar.get(CHAMPIONS_PER_PAGE_TEST_COOKIE)?.value), opponents: opponentsPerColumnForTest(jar.get(OPPONENTS_PER_COLUMN_TEST_COOKIE)?.value) };
   const [overview, championsById, sync] = await Promise.all([
-    getPlayerOverview(db, player, { season: Number(search.season) || null, mode: isSeasonMode(search.mode) ? search.mode : "all", role: search.role ?? null, accountId: search.account ?? null, riotConfigured: !!process.env.RIOT_API_KEY }),
+    getPlayerOverview(db, player, { season: Number(search.season) || null, mode: isSeasonMode(search.mode) ? search.mode : "all", role: search.role ?? null, accountId: search.account ?? null, riotConfigured: riotKeyConfigured() }),
     championMap(db),
     getMatchSyncStatus(db, player.id),
   ]);

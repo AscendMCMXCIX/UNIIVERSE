@@ -1,13 +1,14 @@
 import { and, desc, eq, inArray, isNotNull } from "drizzle-orm";
 import type { Db } from "@/server/db/types";
 import { accountMatches, appSettings, riotAccounts } from "@/server/db/schema";
-import { normaliseRiotKey, type RiotApiClient } from "@/server/riot/api/client";
+import type { RiotApiClient } from "@/server/riot/api/client";
 import { browserTestRiot } from "@/server/riot/browser-test";
 import { accountSyncLeaseKey, claimLease, figuresCatchUpLeaseKey } from "@/server/jobs/background";
 import { listAccountsForPlayer } from "./repository";
 import { currentSeason, syncAccount } from "./sync";
 import { backfillFigures, pendingFiguresForPlayer } from "./figures-backfill";
 import { CATCH_UP_LIMIT, REFRESH_COOLDOWN_SECONDS } from "@/domain/refresh";
+import { riotKeyConfigured } from "@/server/riot/configured";
 
 export { CATCH_UP_LIMIT };
 
@@ -82,7 +83,7 @@ export async function accountSyncRetryIn(db: Db, accountIds: string[], now: Date
 
 /** Whether a profile's Refresh can reach Riot on this server: a Riot key, or the browser tests' stand-in. */
 export function refreshAvailable(): boolean {
-  return !!normaliseRiotKey(process.env.RIOT_API_KEY) || browserTestRiot();
+  return riotKeyConfigured() || browserTestRiot();
 }
 
 export interface MatchSyncStatus {

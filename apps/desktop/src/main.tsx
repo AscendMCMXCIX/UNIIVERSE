@@ -6,6 +6,7 @@ import { openDesktopDb } from "./platform/db-create";
 import { localDatabaseExists, openLocalDatabase } from "./platform/local-db";
 import { setDbHandle } from "./platform/db-client";
 import { setDesktopSession } from "./platform/session-state";
+import { setServerFacts } from "./platform/server-facts";
 import { sessionFromUser } from "@/server/auth/session-record";
 import DesktopRootLayout, { rootMetadata } from "./platform/root-layout";
 import { DesktopApp, prepareInitial } from "./router/app";
@@ -28,7 +29,9 @@ async function start(): Promise<void> {
   const store = new URLSearchParams(window.location.search).get("store") ?? "opfs";
   let client: PGliteInterface;
   if (store === "memory") {
-    client = new PGlite({ loadDataDir: await fetchSeed() });
+    const memory = new PGlite({ loadDataDir: await fetchSeed() });
+    await (await import("./platform/db-prepare")).prepareLocalDatabase(memory);
+    client = memory;
   } else {
     const backend = store === "mirror" ? "mirror" : "ahp";
     const name = `uniiverse-prototype-${backend}`;
@@ -57,6 +60,10 @@ async function start(): Promise<void> {
     const user = row ? await getUser(db, row.id) : null;
     setDesktopSession(user && user.isActive ? sessionFromUser(user) : null);
   }
+
+  // What the server would say about itself (server-facts.ts): unknown, so off, until it has said.
+  // The prototype has no server; ?riot=on stands for one that holds a Riot API key.
+  if (new URLSearchParams(window.location.search).get("riot") === "on") setServerFacts({ riotConfigured: true, publicRiotData: false });
 
   const initial = await prepareInitial();
   marks.prepared = performance.now() - started;

@@ -22,6 +22,7 @@ import { forgetMatchupLanes, getPlayerMatchups, type MatchupsData } from "@/serv
 import { getChampionPreview, getPairingGames, type ChampionPreviewData, type PairingGamesData } from "@/server/players/champion-preview";
 import { forgetAccountRows } from "@/server/accounts/account-rows";
 import { ROLES } from "@/domain/roles";
+import { riotKeyConfigured } from "@/server/riot/configured";
 
 export interface ProbeStep {
   name: string;
@@ -510,7 +511,7 @@ export async function runPerfProbe(
         push(
           await step(
             "player.overview",
-            () => getPlayerOverview(db, player, { mode: "all", riotConfigured: !!process.env.RIOT_API_KEY }),
+            () => getPlayerOverview(db, player, { mode: "all", riotConfigured: riotKeyConfigured() }),
             {
               warm: true,
               note: (r) => {
@@ -526,7 +527,7 @@ export async function runPerfProbe(
             "player.dataReport",
             () =>
               getPlayerDataReport(db, player, {
-                riotConfigured: !!process.env.RIOT_API_KEY,
+                riotConfigured: riotKeyConfigured(),
               }),
             {
               warm: true,

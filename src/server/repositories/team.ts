@@ -1,6 +1,7 @@
 import { and, asc, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
 import type { Db } from "@/server/db/types";
 import { cachedFor, invalidateCache } from "@/server/observability/cache";
+import { PLATFORM } from "@/lib/platform";
 import { lineupSlots, lineupSubstitutes, lineups, playerChampionPools, playerRolePools, players, teams, users } from "@/server/db/schema";
 import { ROLE_LABELS, ROLES, type Role } from "@/domain/roles";
 import type { PlayerGroup, PlayerProfile, RolePool, RosterPlayer } from "@/domain/roster";
@@ -39,10 +40,18 @@ export interface TeamRecord {
   name: string;
 }
 
-/** UNIIVERSE is single-team today; the schema allows more later. Read on most pages: cached per process, invalidated on update. */
+/** What the desktop says when its copy holds no team yet: its first pull brings it (docs/2.0/SYNC.md §1). */
+export const TEAM_NOT_SYNCED = "The team has not been synced to this device yet.";
+
+/**
+ * UNIIVERSE is single-team today; the schema allows more later. Read on most pages: cached per
+ * process, invalidated on update. The web creates the team on its first read; the desktop's copy
+ * never creates shared rows, so there a missing team is an error until the sync brings it.
+ */
 export async function getOrCreateTeam(db: Db): Promise<TeamRecord> {
   return cachedFor("team:current", 60_000, async () => {
     const [existing] = await db.select().from(teams).orderBy(asc(teams.createdAt)).limit(1);
+    if (!existing && PLATFORM === "desktop") throw new Error(TEAM_NOT_SYNCED);
     const row = existing ?? (await db.insert(teams).values({ name: "UNIIVERSE" }).returning())[0]!;
     return { id: row.id, name: row.name };
   }, db);
@@ -309,10 +318,18 @@ export interface LineupView {
   isComplete: boolean;
 }
 
+const CURRENT_LINEUP_NAME = "Active lineup";
+
+/**
+ * The team's current lineup. The web creates an empty one on its first read; the desktop's copy
+ * never creates shared rows (docs/2.0/SYNC.md §1), so there a team with no lineup in the copy reads
+ * as that same empty lineup, written nowhere. A change to it goes to the server, as every write does.
+ */
 export async function getCurrentLineup(db: Db, teamId: string): Promise<LineupView> {
   let [row] = await db.select().from(lineups).where(and(eq(lineups.teamId, teamId), eq(lineups.isCurrent, true))).limit(1);
   if (!row) {
-    [row] = await db.insert(lineups).values({ teamId, name: "Active lineup", isCurrent: true }).returning();
+    if (PLATFORM === "desktop") return { id: "", name: CURRENT_LINEUP_NAME, slots: {}, substitutes: {}, isComplete: false };
+    [row] = await db.insert(lineups).values({ teamId, name: CURRENT_LINEUP_NAME, isCurrent: true }).returning();
   }
   const [slotRows, subRows] = await Promise.all([db.select().from(lineupSlots).where(eq(lineupSlots.lineupId, row!.id)), db.select().from(lineupSubstitutes).where(eq(lineupSubstitutes.lineupId, row!.id))]);
   const slots: Partial<Record<Role, string>> = {};
