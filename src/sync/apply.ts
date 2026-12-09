@@ -68,7 +68,8 @@ async function writeRows(db: Db, table: ReplicatedTable, cols: readonly string[]
   if (!rows.length) return 0;
   const local = new Set(await tableColumns(db, table.table));
   // Only columns both sides know: a newer server's extra columns are ignored; a newer client's get their
-  // default on a new row and keep their value on an existing one (docs/2.0/SYNC.md §14).
+  // default on a new row and keep their value on an existing one, and a write fails where that default
+  // (or NULL) breaks a constraint, which is checked before ON CONFLICT (docs/2.0/SYNC.md §14).
   const usable = cols.map((c, i) => [c, i] as const).filter(([c]) => local.has(c));
   const objects = JSON.stringify(rows.map((r) => Object.fromEntries(usable.map(([c, i]) => [c, r[i]]))));
   const t = ident(table.table);
