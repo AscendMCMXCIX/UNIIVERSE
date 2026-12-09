@@ -4,28 +4,51 @@
   locale and time zone differs from the one the server sent whenever the two disagree (an
   Australian browser against a server in UTC, say): the page then fails to hydrate, React throws
   that part away and draws it again, and a game played on a Tuesday morning in Sydney reads as
-  Monday. The time zone is the installation's, NEXT_PUBLIC_UNIIVERSE_TIME_ZONE (an IANA name),
-  Sydney by default, home of the OCE server; an unknown name falls back to UTC. The words are built
+  Monday. The time zone is the installation's setting (an IANA name, read only by
+  time-zone-setting.ts), Sydney by default, home of the OCE server; an unknown name falls back to
+  UTC. The setting is read each time a date is written, not once when this module loads, so a zone
+  that arrives later (the desktop's, with the server's word) applies from the next date written,
+  with no reload; the calendar is built again only when the setting has changed. The words are built
   here from the calendar's numbers, not by the runtime's locale data, which differs between Node
   and browser versions (spaces, am/pm), so every runtime writes exactly the same text.
 */
 
-function installationTimeZone(): string {
-  const zone = process.env.NEXT_PUBLIC_UNIIVERSE_TIME_ZONE?.trim() || "Australia/Sydney";
-  try {
-    new Intl.DateTimeFormat("en-US", { timeZone: zone });
-    return zone;
-  } catch {
-    return "UTC";
-  }
-}
-
-/** The installation's time zone: every date and time on the site is written in it. */
-export const DISPLAY_TIME_ZONE = installationTimeZone();
+import { timeZoneSetting } from "./time-zone-setting";
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"] as const;
 
-const calendar = new Intl.DateTimeFormat("en-US", { timeZone: DISPLAY_TIME_ZONE, hourCycle: "h23", year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric" });
+/** The calendar of a time zone: the numbers every date here is written from. */
+function calendarIn(zone: string): Intl.DateTimeFormat {
+  return new Intl.DateTimeFormat("en-US", { timeZone: zone, hourCycle: "h23", year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric" });
+}
+
+/**
+ * The installation's time zone for a setting, and its calendar: the setting trimmed, Sydney when it
+ * is blank or unset, UTC when this runtime's Intl does not know the name.
+ */
+function installationTimeZone(setting: string | undefined): { zone: string; calendar: Intl.DateTimeFormat } {
+  const zone = setting?.trim() || "Australia/Sydney";
+  try {
+    return { zone, calendar: calendarIn(zone) };
+  } catch {
+    return { zone: "UTC", calendar: calendarIn("UTC") };
+  }
+}
+
+/** The zone and calendar in use, with the setting they were built for. */
+let state: { setting: string | undefined; zone: string; calendar: Intl.DateTimeFormat } | undefined;
+
+/** The zone and calendar for the setting as it is now: built the first time, and again only when the setting has changed. */
+function zoneState(): { zone: string; calendar: Intl.DateTimeFormat } {
+  const setting = timeZoneSetting();
+  if (!state || state.setting !== setting) state = { setting, ...installationTimeZone(setting) };
+  return state;
+}
+
+/** The installation's time zone: every date and time on the site is written in it. */
+export function displayTimeZone(): string {
+  return zoneState().zone;
+}
 
 type DateInput = Date | string | number;
 
@@ -33,7 +56,7 @@ type DateInput = Date | string | number;
 function clock(date: DateInput): { year: number; month: number; day: number; hour: number; minute: number } | null {
   const d = date instanceof Date ? date : new Date(date);
   if (Number.isNaN(d.getTime())) return null;
-  const parts = calendar.formatToParts(d);
+  const parts = zoneState().calendar.formatToParts(d);
   const get = (type: Intl.DateTimeFormatPartTypes) => Number(parts.find((p) => p.type === type)?.value ?? 0);
   return { year: get("year"), month: get("month"), day: get("day"), hour: get("hour") % 24, minute: get("minute") };
 }

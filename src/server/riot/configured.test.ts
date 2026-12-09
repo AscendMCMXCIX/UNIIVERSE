@@ -9,7 +9,10 @@ import { riotKeyConfigured } from "./configured";
   job asks it, so the desktop's build can answer with the server's own word (it swaps configured.ts
   for apps/desktop/src/platform/riot-configured.ts; the device never holds the key, ADR 0007). A
   module that read the key itself would make the desktop say Riot is not set up while the server is.
-  The public Riot data switch is held to its one rule (src/server/public/access.ts) the same way.
+  The public Riot data switch is held to its one rule (src/server/public/access.ts) the same way, and
+  so is the installation's time zone setting, read only by src/lib/time-zone-setting.ts, which
+  format.ts asks each time it writes a date: the desktop is to take that zone from the server's word
+  too, and a module that read the setting itself would write dates in a zone the server never said.
 */
 
 const SRC = join(__dirname, "../..");
@@ -29,6 +32,11 @@ const READS_THE_KEY: Record<string, string> = {
 /** The modules that read the public Riot data switch itself. */
 const READS_THE_SWITCH: Record<string, string> = {
   "server/public/access.ts": "the rule itself, publicRiotDataAllowed(), which the desktop swaps for the server's word",
+};
+
+/** The modules that read the installation's time zone setting itself. */
+const READS_THE_TIME_ZONE: Record<string, string> = {
+  "lib/time-zone-setting.ts": "the setting's one read, timeZoneSetting(), which format.ts asks each time it writes a date",
 };
 
 /**
@@ -81,7 +89,7 @@ describe("riotKeyConfigured", () => {
   });
 });
 
-describe("who reads the Riot key and the public Riot data switch", () => {
+describe("who reads the settings the desktop takes from the server's word: the Riot key, the public Riot data switch and the time zone", () => {
   const readersOf = (name: string) =>
     sources(SRC)
       .filter((file) => readsVariable(readFileSync(file, "utf8"), name))
@@ -94,6 +102,10 @@ describe("who reads the Riot key and the public Riot data switch", () => {
 
   it("only the switch's rule reads it; everything else asks publicRiotDataAllowed()", () => {
     expect(readersOf("UNIIVERSE_PUBLIC_RIOT_DATA")).toEqual(Object.keys(READS_THE_SWITCH).sort());
+  });
+
+  it("only the setting's one read reads the time zone; format.ts asks timeZoneSetting()", () => {
+    expect(readersOf("NEXT_PUBLIC_UNIIVERSE_TIME_ZONE")).toEqual(Object.keys(READS_THE_TIME_ZONE).sort());
   });
 
   it("the scan sees a read in each of its spellings, and not the name in a message", () => {
