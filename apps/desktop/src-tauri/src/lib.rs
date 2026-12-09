@@ -6,6 +6,7 @@
 mod commands;
 pub mod error;
 mod links;
+mod opener;
 pub mod secure;
 pub mod server;
 pub mod updates;

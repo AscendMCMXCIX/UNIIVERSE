@@ -7,6 +7,10 @@
     (docs/2.0/decisions/0016-window-and-shell.md);
   - the page runs from the app's own origin, under the content security policy of tauri.conf.json:
     no request to another host or straight to the server, no eval, no inline or remote script, no frames;
+  - the page cannot leave the app's origin: an https address it goes to, or opens in a new window,
+    opens in the system browser instead and no window opens; every other scheme and address is
+    refused; the system browser opens five addresses in ten seconds at most, and the same address
+    once a second (src-tauri/src/links.rs);
   - the commands capabilities/main.json grants answer, and every other native command is refused;
   - server calls go through the native side only: signed out nothing is sent, other methods and
     paths are refused, redirects are not followed, a 401 forgets the session;
@@ -27,7 +31,10 @@
   launch gets a fresh data folder (a temporary XDG_DATA_HOME: the app keeps its web view's profile
   in dirs::data_local_dir()/<identifier>), and a stand-in xdg-open first on PATH logs what the shell
   asks the system browser to open, and opens nothing. The app holds no test hook for any of this:
-  tauri-driver and WebKitWebDriver pass their environment on to it.
+  tauri-driver and WebKitWebDriver pass their environment on to it. The checks that read the
+  stand-in's log are skipped on Windows, where the opener is ShellExecuteW (the Windows checks of
+  docs/2.0/TESTING.md). Each check uses addresses of its own under example.invalid, which never
+  resolves, and the output gives counts, never what was opened.
 
   Usage: node scripts/native-check.mjs [--app <binary>] [--server <origin>] [--screenshot <file.png>]
 */
@@ -82,6 +89,19 @@ function launchEnvironment(name) {
   return { ...process.env, XDG_DATA_HOME: data, PATH: `${stubs}${delimiter}${process.env.PATH ?? ""}` };
 }
 const openedAddresses = () => readFileSync(openerLog, "utf8").split("\n").filter(Boolean);
+/** Whether what the shell opens can be seen here: the stand-in is Linux's xdg-open. */
+const opener = !windows;
+const noOpener = "the stand-in opener is Linux's xdg-open; on Windows the opener is ShellExecuteW, for docs/2.0/TESTING.md's Windows checks";
+/** The opener's lines after `mark`, once `count` have come or `ms` have passed, and a moment more for any extra one. */
+async function openedSince(mark, count, ms = 3000) {
+  const end = Date.now() + ms;
+  while (Date.now() < end && openedAddresses().length - mark < count) await sleep(100);
+  await sleep(400);
+  return openedAddresses().slice(mark);
+}
+/** What the opener was asked, in counts: never the addresses themselves. */
+const asked = (added, expected) =>
+  `the opener was asked ${added.length} time(s)${added.length ? `, ${added.filter((address) => expected.includes(address)).length} of them with the check's own address` : ""}`;
 
 const output = (command, args) => {
   const result = spawnSync(command, args, { encoding: "utf8", timeout: 10000 });
@@ -204,6 +224,8 @@ const driver = spawn(process.env.TAURI_DRIVER ?? "tauri-driver", ["--port", Stri
 driver.stdout.on("data", (d) => driverLog.push(String(d)));
 driver.stderr.on("data", (d) => driverLog.push(String(d)));
 const base = `http://127.0.0.1:${driverPort}`;
+/** The key of an element reference in WebDriver's answers. */
+const ELEMENT = "element-6066-11e4-a52e-4f735466cecf";
 async function wd(method, path, body) {
   const response = await fetch(`${base}${path}`, { method, headers: { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
   const json = await response.json().catch(() => ({}));
@@ -254,6 +276,7 @@ try {
           (error) => done({ ok: false, kind: error && typeof error === "object" && typeof error.kind === "string" ? error.kind : null, error: typeof error === "string" ? error : String(error && error.message ? error.message : error) }));`,
       args: [],
     });
+  const where = async () => (await inPage("return { origin: location.origin, path: location.pathname };")).value;
   const invoke = (command, args = {}) => inPage(`return await window.__TAURI_INTERNALS__.invoke(${JSON.stringify(command)}, ${JSON.stringify(args)});`);
   const status = async () => (await invoke("session_status")).value;
   const settle = () => inPage("await new Promise((r) => setTimeout(r, 400));");
@@ -320,19 +343,116 @@ try {
   const evaluated = await inPage(`try { eval("1 + 1"); return "ran"; } catch (e) { return e.name; }`);
   const constructed = await inPage(`try { new Function("return 1")(); return "ran"; } catch (e) { return e.name; }`);
   record("the page cannot evaluate strings as code", evaluated.value === "EvalError" && constructed.value === "EvalError", `eval ${evaluated.value}, Function ${constructed.value}`);
+  // A frame is refused by the policy's frame-src, or by the shell: WebKitGTK asks the navigation
+  // handler about frames too, so on Linux a frame's https address could reach the opener. Either
+  // way no document loads in it; which one refused it is recorded.
+  const frameMark = openedAddresses().length;
   await inPage(`const inline = document.createElement("script"); inline.textContent = "window.__inlineRan = true"; document.head.append(inline);
     const remote = document.createElement("script"); remote.src = "https://example.com/x.js"; document.head.append(remote);
-    const frame = document.createElement("iframe"); frame.src = "https://example.com/"; document.body.append(frame);
+    const frame = document.createElement("iframe"); frame.id = "native-check-8"; frame.src = "https://native-check-8.example.invalid/frame"; document.body.append(frame);
     const image = document.createElement("img"); image.setAttribute("onerror", "window.__handlerRan = true"); image.src = "data:image/png;base64,AAAA"; document.body.append(image);`);
   await settle();
+  await sleep(300);
   const injected = await violations();
-  const ran = (await inPage(`const ran = { inline: window.__inlineRan === true, handler: window.__handlerRan === true }; document.querySelectorAll("iframe, img[onerror]").forEach((e) => e.remove()); return ran;`)).value;
+  const ran = (
+    await inPage(`const ran = { inline: window.__inlineRan === true, handler: window.__handlerRan === true, frame: document.getElementById("native-check-8")?.contentDocument?.URL ?? null };
+      document.querySelectorAll("iframe, img[onerror]").forEach((e) => e.remove()); return ran;`)
+  ).value;
   const kinds = new Set(injected.map((v) => v.directive.replace(/-(elem|attr)$/, "")));
+  const frameOpened = opener ? openedAddresses().length - frameMark : 0;
+  const frameRefusedBy = [kinds.has("frame-src") && "the policy's frame-src", frameOpened > 0 && "the shell, which handed its address to the opener"].filter(Boolean);
   record(
     "injected inline scripts, handlers, remote scripts and frames are refused",
-    !ran.inline && !ran.handler && kinds.has("script-src") && kinds.has("frame-src"),
-    `inline ran ${ran.inline}, handler ran ${ran.handler}, violations ${[...new Set(injected.map((v) => v.directive))].join(", ")}`,
+    !ran.inline && !ran.handler && kinds.has("script-src") && frameRefusedBy.length > 0 && ran.frame === "about:blank",
+    `inline ran ${ran.inline}, handler ran ${ran.handler}, violations ${[...new Set(injected.map((v) => v.directive))].join(", ")}; the frame ${ran.frame === "about:blank" ? "loaded no document" : `holds ${ran.frame === null ? "an unreadable document" : "a document"}`}, refused by ${frameRefusedBy.join(" and ") || "nothing"}${opener ? `; the opener was asked ${frameOpened} time(s)` : ""}`,
   );
+  // The shell refuses about:blank but lets a frame the app writes itself load: WebKitGTK asks about frames too.
+  const written = (
+    await inPage(`const frame = document.createElement("iframe"); frame.srcdoc = '<!doctype html><html><head><meta charset="utf-8"></head><body><p id="native-check">written</p></body></html>'; document.body.append(frame);
+      for (let i = 0; i < 40 && !frame.contentDocument?.getElementById("native-check"); i++) await new Promise((r) => setTimeout(r, 50));
+      const seen = { url: frame.contentDocument?.URL ?? null, text: frame.contentDocument?.getElementById("native-check")?.textContent ?? null }; frame.remove(); return seen;`)
+  ).value;
+  record(
+    "a frame the app writes itself (srcdoc, as Card Studio's previews) still loads",
+    written?.url === "about:srcdoc" && written?.text === "written",
+    `the frame's document ${written?.url ?? "unreadable"}, its content ${written?.text === "written" ? "there" : "missing"}`,
+  );
+
+  // ---- Navigation and new windows: the shell's policy (src-tauri/src/links.rs) ----
+  const home = await where();
+  const stayed = (at) => at?.origin === home.origin && at?.path === home.path;
+  /** Back to the page the checks started from if a navigation took the web view elsewhere (a failed check), so the checks after it still run in the app. */
+  const backHome = async () => {
+    if (stayed(await where().catch(() => null))) return;
+    await wd("POST", `/session/${session}/url`, { url: `${home.origin}${home.path}` });
+    await until("the app's page again", async () => (await inPage("return document.readyState === 'complete' && typeof window.__TAURI_INTERNALS__ === 'object';")).value);
+  };
+  const windowCount = async () => (await wd("GET", `/session/${session}/window/handles`)).length;
+
+  const externalName = "an https address the page goes to opens in the system browser instead, and the page stays";
+  if (!opener) skip(externalName, noOpener);
+  else {
+    const address = "https://native-check-4.example.invalid/a/page?q=1";
+    const mark = openedAddresses().length;
+    await inPage(`location.href = ${JSON.stringify(address)};`);
+    const added = await openedSince(mark, 1);
+    const at = await where().catch(() => null);
+    const count = await windowCount();
+    record(externalName, added.length === 1 && added[0] === address && stayed(at) && count === 1, `${asked(added, [address])}; the page ${stayed(at) ? "stayed" : "left"}; ${count} window(s)`);
+    await backHome();
+  }
+
+  const refusedName = "the page cannot go to another scheme, an http address, an IP address or a local name";
+  {
+    const refused = [
+      windows ? "file:///C:/Windows/win.ini" : "file:///etc/hostname",
+      "mailto:native-check-6@example.invalid",
+      "data:text/plain,x",
+      "http://native-check-6.example.invalid/",
+      "https://127.0.0.1/",
+      "https://localhost./",
+      `${serverOrigin.origin}/native-check-6`,
+      "ms-settings:display",
+      "about:blank",
+    ];
+    const mark = openedAddresses().length;
+    const requests = seen.length;
+    const left = [];
+    for (const address of refused) {
+      await inPage(`location.href = ${JSON.stringify(address)};`);
+      await sleep(600);
+      if (!stayed(await where().catch(() => null))) {
+        left.push(address);
+        await backHome();
+      }
+    }
+    await sleep(400);
+    const added = openedAddresses().slice(mark);
+    record(
+      refusedName,
+      left.length === 0 && added.length === 0 && seen.length === requests,
+      `the page stayed for ${refused.length - left.length} of ${refused.length}${left.length ? ` (it left for ${left.join(", ")})` : ""}; ${opener ? `the opener was asked ${added.length} time(s); ` : ""}requests the server saw ${seen.length - requests}`,
+    );
+  }
+
+  const newWindowName = "a link that asks for a new window opens its https address in the system browser, and no window opens";
+  if (!opener) skip(newWindowName, noOpener);
+  else {
+    // A real click (WebDriver's Element Click), as a member's: WebKitGTK opens windows from a
+    // script only during a user's gesture.
+    const address = "https://native-check-5.example.invalid/new-window";
+    await inPage(`const link = document.createElement("a"); link.id = "native-check-5"; link.href = ${JSON.stringify(address)}; link.target = "_blank"; link.rel = "noopener noreferrer"; link.textContent = "Native check 5";
+      link.style.cssText = "position:fixed;left:8px;top:8px;z-index:2147483647;display:block;padding:12px 16px;background:#fff;color:#000"; document.body.append(link);`);
+    const element = await wd("POST", `/session/${session}/element`, { using: "css selector", value: "#native-check-5" });
+    const mark = openedAddresses().length;
+    await wd("POST", `/session/${session}/element/${element[ELEMENT]}/click`, {});
+    const added = await openedSince(mark, 1);
+    const at = await where().catch(() => null);
+    const count = await windowCount();
+    await inPage(`document.getElementById("native-check-5")?.remove();`).catch(() => {});
+    record(newWindowName, added.length === 1 && added[0] === address && stayed(at) && count === 1, `${asked(added, [address])}; the page ${stayed(at) ? "stayed" : "left"}; ${count} window(s)`);
+    await backHome();
+  }
 
   // ---- Native commands ----
   const first = await invoke("session_status");
@@ -451,6 +571,37 @@ try {
     await settle();
     writeFileSync(screenshot, Buffer.from(await wd("GET", `/session/${session}/screenshot`), "base64"));
     info(`screenshot ${screenshot}`);
+  }
+
+  // ---- The throttle, in a session of its own: a fresh app, so nothing it opened before counts ----
+  const throttleName = "the system browser opens five addresses in ten seconds at most, and the same address once a second";
+  if (!opener) skip(throttleName, noOpener);
+  else {
+    await wd("DELETE", `/session/${session}`);
+    session = null;
+    session = (await wd("POST", "/session", { capabilities: { alwaysMatch: { "tauri:options": { application: app } } } })).sessionId;
+    await wd("POST", `/session/${session}/timeouts`, { script: 30000 });
+    await until("the page", async () => (await inPage("return document.readyState === 'complete' && typeof window.__TAURI_INTERNALS__ === 'object';")).value);
+    const goTo = (addresses, gap) =>
+      inPage(`for (const [i, address] of ${JSON.stringify(addresses)}.entries()) { if (i) await new Promise((r) => setTimeout(r, ${gap})); location.href = address; }`);
+    // Six addresses at once (100 ms apart, so each is its own navigation): five open.
+    const burst = Array.from({ length: 6 }, (_, i) => `https://native-check-9.example.invalid/burst/${i + 1}`);
+    let mark = openedAddresses().length;
+    const startedAt = Date.now();
+    await goTo(burst, 100).catch(() => null);
+    const fromBurst = await openedSince(mark, 6, 2500);
+    // Once ten seconds have passed, the same address twice, 100 ms apart: it opens once.
+    await sleep(Math.max(0, startedAt + 10500 - Date.now()));
+    const again = "https://native-check-9.example.invalid/again";
+    mark = openedAddresses().length;
+    await goTo([again, again], 100).catch(() => null);
+    const fromAgain = await openedSince(mark, 2, 2500);
+    const firstFive = new Set(burst.slice(0, 5));
+    record(
+      throttleName,
+      fromBurst.length === 5 && fromBurst.every((address) => firstFive.has(address)) && new Set(fromBurst).size === 5 && fromAgain.length === 1 && fromAgain[0] === again,
+      `six at once: ${asked(fromBurst, burst.slice(0, 5))}; ten seconds on, one address twice: ${asked(fromAgain, [again])}`,
+    );
   }
   exitCode = results.every((r) => r.pass !== false) ? 0 : 1;
 } catch (error) {

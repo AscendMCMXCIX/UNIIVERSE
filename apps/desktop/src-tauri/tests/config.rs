@@ -4,7 +4,8 @@
 //! (fixed for good: changing it later would move the web view's storage, the local database
 //! included, to another origin), and no updater configuration that does not require signed versions.
 //! The main window is the shell's to build and show (docs/2.0/decisions/0016-window-and-shell.md),
-//! its native title stays the product's name, and release builds have no developer tools.
+//! its navigation goes through the shell's policy, its native title stays the product's name, and
+//! release builds have no developer tools. The shell prints no address.
 
 use serde_json::Value;
 
@@ -160,6 +161,52 @@ fn the_main_window_is_built_by_the_shell_hidden_on_the_theme_s_background() {
 #[test]
 fn the_shell_builds_the_window_in_its_setup() {
     assert!(text("src/lib.rs").contains(".setup(window::setup)"));
+}
+
+#[test]
+fn the_window_s_navigation_and_new_windows_go_through_the_shell_s_policy() {
+    // The handlers src/links.rs decides for (its tests hold the decisions; the native check holds
+    // them in the running shell).
+    let window = text("src/window.rs");
+    assert!(window.contains(".on_navigation(move |url| navigation.navigation(url))"));
+    assert!(window.contains(".on_new_window(move |url, _features| new_window.new_window(&url))"));
+    assert!(window.contains("Policy::new(origins.clone(), opener::open)"));
+}
+
+#[test]
+fn the_shell_prints_no_address() {
+    // OP.GG addresses carry Riot IDs, and the repository's logs are public. The shell's one print
+    // is the navigation policy's note in development builds, which holds the decision and the
+    // scheme's class only (src/links.rs, describe, and its test the_note_never_holds_the_address).
+    let mut prints = Vec::new();
+    for (path, source) in sources() {
+        for (number, line) in source.lines().enumerate() {
+            let code = line.trim();
+            if code.starts_with("//") {
+                continue;
+            }
+            let printing = [
+                "print!(",
+                "println!(",
+                "dbg!(",
+                "log::",
+                "tracing::",
+                "std::io::stdout",
+                "std::io::stderr",
+            ]
+            .iter()
+            .any(|call| code.contains(call));
+            if printing {
+                prints.push(format!("{path}:{}: {code}", number + 1));
+            }
+        }
+    }
+    assert_eq!(prints.len(), 1, "{prints:#?}");
+    assert!(
+        prints[0].contains("links.rs")
+            && prints[0].ends_with("eprintln!(\"{}\", describe(request, kind, opened, url));"),
+        "{prints:#?}"
+    );
 }
 
 #[test]

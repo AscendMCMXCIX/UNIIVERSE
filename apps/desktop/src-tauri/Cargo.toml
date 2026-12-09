@@ -31,6 +31,10 @@ thiserror = "2"
 
 [target.'cfg(windows)'.dependencies]
 windows-native-keyring-store = "1.1.0"
+# The shell's own Win32 calls (docs/2.0/decisions/0016-window-and-shell.md): ShellExecuteW to open an
+# address in the system browser, after COM is initialised on its thread. 0.61 is already in
+# Cargo.lock through the updater.
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_UI_Shell", "Win32_System_Com"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # Linux builds are a build check only (the product is Windows first): the kernel's key retention service.

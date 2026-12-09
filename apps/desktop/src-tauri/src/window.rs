@@ -1,8 +1,10 @@
 //! The main window (docs/2.0/decisions/0016-window-and-shell.md). The shell builds it in setup
 //! (`create: false` in tauri.conf.json) rather than letting Tauri build it from the configuration
-//! first, so that its handlers are in place before its first navigation. It starts hidden, on the
-//! theme's background, and is shown once: when the first document from the app's own origin has
-//! loaded, or after five seconds, whichever comes first.
+//! first, so that its handlers are in place before its first navigation: the navigation policy
+//! (src/links.rs), which keeps the web view on the app's own pages and opens public https addresses
+//! in the system browser, and the new-window handler, which never opens a window. It starts hidden,
+//! on the theme's background, and is shown once: when the first document from the app's own origin
+//! has loaded, or after five seconds, whichever comes first.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -12,7 +14,8 @@ use tauri::webview::PageLoadEvent;
 use tauri::{App, Runtime, WebviewWindow, WebviewWindowBuilder};
 use url::Url;
 
-use crate::links::AppOrigins;
+use crate::links::{AppOrigins, Policy};
+use crate::opener;
 
 /// The one window's label, as in tauri.conf.json and capabilities/main.json.
 pub const MAIN: &str = "main";
@@ -32,6 +35,8 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
         .find(|window| window.label == MAIN)
         .ok_or("tauri.conf.json has no main window")?;
     let origins = AppOrigins::for_app(config, window_config);
+    let navigation = Arc::new(Policy::new(origins.clone(), opener::open));
+    let new_window = Arc::clone(&navigation);
     let shown = Arc::new(ShowOnce::default());
     let first_load = Arc::clone(&shown);
     let window = WebviewWindowBuilder::from_config(app.handle(), window_config)?
@@ -39,6 +44,11 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
         // feature, which leaves them out whatever is asked here; this keeps them out even if that
         // feature were turned on.
         .devtools(cfg!(debug_assertions))
+        // Both handlers are in place before the web view's first navigation (wry attaches them
+        // before it navigates). The new-window handler replaces the one from_config takes from the
+        // configuration, and answers every request with no window.
+        .on_navigation(move |url| navigation.navigation(url))
+        .on_new_window(move |url, _features| new_window.new_window(&url))
         .on_page_load(move |window, page| {
             if should_show(page.event(), page.url(), &origins) && first_load.fire() {
                 show(&window);
