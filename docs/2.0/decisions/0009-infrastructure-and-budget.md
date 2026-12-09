@@ -1,6 +1,7 @@
 # ADR 0009: no new paid service; the free plans' limits shape the design
 
 - **Status:** Accepted, 9 Dec 2026. Any move to a paid plan is the owner's decision. This record gives the point at which one would be worth considering, and recommends none.
+- **Corrected in part by [ADR 0011](0011-on-demand-cache-follows-the-log.md)**, 9 Dec 2026: under "Egress is designed for the 5 GB month", "a stored game never changes" is wrong. An erasure and the backfills change stored games. Cached on-demand data is kept until the change log names it, which keeps the egress saving this record counts on.
 
 ## Context
 

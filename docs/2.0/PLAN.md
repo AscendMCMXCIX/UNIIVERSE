@@ -20,7 +20,7 @@ It links to everything else rather than repeating it:
 | `TESTING.md` | The test layers, the verification levels, the release test list |
 | `PERFORMANCE.md` | Baselines, targets and how they are measured |
 
-**Status (9 Dec 2026).** Phases 1, 2, 4 and 5 are done: the audit, the backup verification, the architecture and the four prototypes. Phase 3, the inventory, is being finished. Phase 6, the shared architecture, comes next and needs no decision from the owner. Eight decisions and seven actions are the owner's (§5); none blocks phase 6, and each says which phase it blocks. Nothing of 2.0 has reached production, and nothing has run on a Windows machine yet.
+**Status (9 Dec 2026).** Phases 1 to 5 are done: the audit, the backup verification, the inventory, the architecture and the four prototypes. Phase 6, the shared architecture, comes next and needs no decision from the owner. Eight decisions, seven actions and four questions from the inventory are the owner's (§5); none blocks phase 6, and each says which phase it blocks. Nothing of 2.0 has reached production, and nothing has run on a Windows machine yet.
 
 ## 1. Verification levels
 
@@ -83,8 +83,8 @@ The directive's twenty steps (§17), in order.
 |---|---|---|---|
 | 1 | Repository and infrastructure audit | **Done**, 9 Dec 2026 | `PRESERVATION.md` §1–4 |
 | 2 | Backup and recovery verification | **Done** as far as this session's access allows | `PRESERVATION.md` §3 and §5. Owner action A2 comes before any production change |
-| 3 | Existing feature and design inventory | **In progress** | `FEATURE_PARITY.md` (being written); the design documents' review (below) |
-| 4 | Architecture evaluation | **Done**; three records wait for the owner | `decisions/` 0001–0010 |
+| 3 | Existing feature and design inventory | **Done**, 9 Dec 2026 | `FEATURE_PARITY.md`; its findings are tracked in §8 and its questions are in §5 |
+| 4 | Architecture evaluation | **Done**; three records wait for the owner | `decisions/` 0001–0011 |
 | 5 | Technical feasibility prototypes | **Done** | `FEASIBILITY.md`, P1–P4 |
 | 6 | Shared application architecture | **Next** | |
 | 7 | Desktop application foundation | Planned | Its Windows checks need D5 |
@@ -104,12 +104,14 @@ The directive's twenty steps (§17), in order.
 
 Each phase ends at a recoverable checkpoint: committed, pushed, its tests passing, this table updated.
 
-### Phase 3: inventory (finishing)
+### Phase 3: inventory (done)
 
 - **`FEATURE_PARITY.md`**: every page, API route, layout and write, with its reads (tier), writes (offline class), desktop plan and web tests. Retired features, and the design system's desktop adaptations.
 - **The design documents**: `DESIGN_SYSTEM.md`, `STANDARDS.md`, `MOBILE.md`, `RESPONSIVE.md`, `UX_CONSISTENCY.md`, `globals.css` and the design tests. Their rules carry over unchanged because the desktop renders the same components, and they are checked on the desktop in phase 11.
 
 **Exit:** both committed, with counts verified by commands; each gap named in the parity file has an owning phase.
+
+**Met, 9 Dec 2026.** The counts were run again before the commit: 50 pages, 13 route handlers, 8 layouts, 18 loading, error and not-found files, 94 server actions in 16 modules, 12 of them called by no component, and 112 browser specs. The inventory found one design error, and ADR 0011 corrects it: a game kept on a device can change on the server (an erasure, a backfill), so the device's copy must be dropped when it does. The other findings are in §8, and its questions for the owner in §5.
 
 ### Phase 6: shared application architecture
 
@@ -119,13 +121,17 @@ Each phase ends at a recoverable checkpoint: committed, pushed, its tests passin
   - the desktop's local pages: a snapshot of the member's identity and rights, sent by the server with each sync.
 
   The snapshot only decides what the device shows from what it already holds. Any write it allows still goes to the server, which decides again. The copy in `apps/desktop/src/platform/session.ts` goes.
+
+  The snapshot also carries what pages read from the server's environment and the device cannot know: whether Riot access is configured (`riotConfigured`) and whether the public Riot data switch is on. Without them the desktop shows every account as if the server had no Riot key.
 - **The shared sync module.** The catalogue, the protocol, applying and the audience rules move out of `src/server/sync/`. The desktop imports them without reaching server-only code, enforced by `src/app/client-imports.test.ts`.
-- **The action RPC and the read path** (ADR 0011, written in this phase):
+- **The action RPC and the read path** (ADR 0012, written in this phase):
   - On the desktop, every server action becomes a call to `POST /api/desktop/actions/run`. The server runs the same action with the desktop's session; the action's own guard and input validation apply.
   - Covered: arguments and results, files, redirects, cache revalidation, errors, and the sync cursor after a write.
   - The endpoint accepts the bearer session only, never a cookie, so it cannot be used across sites. Each action's offline class comes from the write inventory.
+  - It runs only the 82 actions the interface calls, named in an allowlist by their exported names, not every export (`FEATURE_PARITY.md`, "Writes"). A test fails when an action is added without an entry.
   - Server components that read on-demand data (Tier C) use the web's existing server actions where those already check permissions. Otherwise they use a read endpoint that repeats the page's own permission check.
-- **A platform flag** (`web` or `desktop`), swapped by file, for the few differences: Install App hidden, external links.
+- **A platform flag** (`web` or `desktop`), swapped by file, for the few differences: Install App hidden (its entries, and the early install-capture script), external links.
+- **No writes on read paths in the copy.** `getOrCreateTeam` and `getCurrentLineup` insert a missing row, and the Leaderboards load summarises games. On the device these are skipped or left to the server (`SYNC.md` §1).
 - **A typed native wrapper**, the only module that calls the shell's commands.
 
 **Exit:**
@@ -133,7 +139,7 @@ Each phase ends at a recoverable checkpoint: committed, pushed, its tests passin
 - the web's `pnpm verify` and the database tests pass on PGlite and PostgreSQL 16;
 - the desktop's suite passes;
 - the guard tests cover both session kinds;
-- ADR 0011 is written and has one independent review: shared architecture, under `CLAUDE.md` §8.
+- ADR 0012 is written and has one independent review: shared architecture, under `CLAUDE.md` §8.
 
 ### Phase 7: desktop application foundation
 
@@ -151,7 +157,8 @@ Each phase ends at a recoverable checkpoint: committed, pushed, its tests passin
   - The web view never leaves the app's origin. Https links open in the system browser, from a native handler, and every other scheme is refused. New-window requests are handled the same way.
   - Release builds have no developer tools.
   - The window appears when the first page is ready, on the theme's background, with the native title bar kept (Windows' snap layouts, accessibility).
-- **Images** (ADR 0012, written in this phase). The server's image routes (avatars, banners, branding) and Data Dragon are served from a native disk cache. It fetches only from those two sources, with the session attached only for the server's.
+- **Images** (ADR 0013, written in this phase). The server's image routes (avatars, banners, branding) and Data Dragon are served from a native disk cache. It fetches only from those two sources, with the session attached only for the server's. CommunityDragon (rank emblems, role icons) is proposed as a third cached source, and the shipped resource icons (`public/resource-icons/`) go into the build.
+- **Build-time settings the web reads from its environment**: the time zone (`NEXT_PUBLIC_UNIIVERSE_TIME_ZONE`) from the server's snapshot or the build, so a deployment in another zone shows the same times on both clients.
 - **The desktop workflow** (D5): the desktop client's specs on Linux. On a Windows runner: the build with MSVC, `cargo test` (the Credential Manager test included), and the native check through Microsoft's Edge driver.
 
 **Exit:**
@@ -186,7 +193,8 @@ Each phase ends at a recoverable checkpoint: committed, pushed, its tests passin
 
 All of `SYNC.md` §14:
 
-- the six undecided tables and the column review;
+- the six undecided tables and the column review, the on-demand tables' included;
+- the change capture on the on-demand tables and the cache's invalidation (ADR 0011), with the end-to-end erasure test;
 - the migration with its grants block;
 - the start, snapshot and pull endpoints, with the idle fast path, request limits and the database identity;
 - version handling;
@@ -354,6 +362,17 @@ Each decision gives the options, the recommendation, the reasons and the consequ
 | A6 | Update UNIIVERSE's product page in Riot's Developer Portal for the desktop client, and submit it for audit. Or first ask Riot whether a new client needs one | Before distribution; asking early avoids a wait | ADR 0007 |
 | A7 | A Windows PC for acceptance: yours, and ideally one with Windows 10 | Phase 19 | ADR 0002 |
 
+### Questions from the inventory
+
+From `FEATURE_PARITY.md`, "Open questions for the owner". Each has a default, used until you answer.
+
+| # | Question | Recommendation | Blocks |
+|---|---|---|---|
+| Q1 | **The privacy notice.** (a) A new paragraph for the desktop: a member's computer keeps a copy of what they may see; signing out deletes it; an erasure reaches every device. The notice's wording is yours (22 Oct 2026), so the paragraph is drafted for your approval. (b) Separately, a 1.0 error: the notice says Resources loads each site's icon from that site (`src/app/privacy/page.tsx`, line 268), but the icons ship with the app and nothing is loaded from the sites (`src/components/resources/resource-icon.tsx`). | **(a)** drafted in phase 18 and shown to you before the release candidate. **(b)** corrected now, on `main` through a pull request, with your approval of the sentence. Until then the notice overstates what is shared, which errs on the safe side. | (a) the release candidate; (b) nothing |
+| Q2 | **A signed-out desktop.** Only the sign-in, or also the public team page? The public page would need a public read from the server, since a signed-out device holds no copy. | **The sign-in only.** The public page stays the web's; a signed-out desktop then needs no server read without a session. | Nothing: built as the sign-in only |
+| Q3 | **The web-only entries.** Accept as web only: `/setup` and `/recover` (the first setup, and the owner's recovery with the setup key), Install App and the installed web app, field metrics, the old-address redirects, and the server endpoints `/api/global-builds`, `/api/health`, `/api/jobs/[job]` and `/api/vitals`. | **Accept.** Each is the server's or the browser's: the desktop is itself installed, measures its own speed in phase 13, and has no address bar. | Phase 10's "no gap row" |
+| Q4 | **The desktop's name.** The window title, the installer and the Start menu entry are "UNIIVERSE", fixed at build, while the web's product name follows Branding. (a) Keep the fixed name. (b) Follow Branding where it can: the window title at run time, through a new named command (ADR 0002); the installer's name stays fixed. | **(a)**, for one name across the window, the installer and the Start menu, and no new native command. Branding still shows inside the app. | Nothing: built as (a) |
+
 1.0's own owner checklist (`docs/OWNER_ACTIONS.md`) stays separate and unchanged.
 
 ## 6. Release checklist
@@ -396,6 +415,23 @@ Items found and not yet fixed, with the phase that owns each.
 |---|---|
 | The session guards are copied in `apps/desktop/src/platform/session.ts` | 6 |
 | Server actions run against the local copy in the prototype | 6, 10 |
+| The desktop cannot know whether the server has a Riot key, so it hides Refresh, account linking and rank checks (`riotConfigured`, for the session snapshot) | 6, 10 |
+| Writes on read paths: `getOrCreateTeam` and `getCurrentLineup` insert missing rows (`src/server/repositories/team.ts`); the Leaderboards load summarises games; the game window's reads store Riot's answers | 6, 10 |
+| The early scripts still inject the install-capture script (`apps/desktop/vite.config.ts`) | 6, 7 |
+| External links: the prototype's router calls `window.open`, and the shell has no opener yet | 6, 7 |
+| The minimum window (1024×680) is narrower than the one-screen pages' least size (1280×656); 150% scaling may put even a maximised window below it (not measured) | 7, 11 |
+| CommunityDragon's rank emblems and role icons are refused by the desktop's image policy: fallbacks show | 7 |
+| The shipped resource icons (`public/resource-icons/`, 6 files) are not in the desktop build | 7 |
+| The time zone variable (`NEXT_PUBLIC_UNIIVERSE_TIME_ZONE`) is not in the desktop build, so it always uses the default; whether production sets one is not verified | 7 |
+| The window title from each page's metadata is not verified natively, and the capability grants no window permission | 7 |
+| The erasure records' download and the clipboard in WebView2 are not verified | 7 |
+| The account guard without the identity cookie (`src/components/account-guard.tsx`); whether sign-out clears the device's cookies and local storage | 8 |
+| Kept on-demand data must be dropped when the server changes it (ADR 0011) | 9 |
+| Desktop use starts no server refresh, unlike a web visit (`runTickIfDue`); whether the desktop's endpoints should | 9 |
+| The shell's refresh state reads `data_refresh_status`, which no device holds; it must come from the sync | 9 |
+| `/public/leaderboards` reads `UNIIVERSE_PUBLIC_RIOT_DATA`, absent from the desktop build, so it is always not found there | 10 |
+| Admin Previews use frames, which the desktop's policy refuses (`frame-src 'none'`); proposal: render them in place | 10 |
+| `matchup_notes` and `player_tags` are read by nothing but listed as undecided in the catalogue | 9 |
 | Vite warns about `src/components/ui/image-errors` when loading `apps/desktop/vite.config.ts`: an import without a file extension, and ESM syntax in a file loaded as CommonJS (since P1) | 7 |
 | The sidebar's "Install App" shows on the desktop | 7 |
 | Champion images need the network (Data Dragon) | 7 |
@@ -408,6 +444,7 @@ Items found and not yet fixed, with the phase that owns each.
 | The API routes need desktop counterparts | 10 |
 | The repository history and Actions logs audit for secrets and personal data | 14 |
 | Dependabot alert 14 (`minimatch`, development only) | 1.0 maintenance on `main`; merged into 2.0 |
+| 1.0 documents that disagree with the code: `docs/ARCHITECTURE.md` line 218 lists the installed app's shortcuts as Team Overview, My Profile, Matches and Leaderboards (the code: My Profile, Team, Champions, Resources); `STATUS.md` line 1216 says six Meta & Trends tables wait to be dropped (migration 0068 dropped them, as its line 328 says); the privacy notice's Resources sentence (Q1) | 1.0 maintenance on `main` |
 | Linux development builds: no origin-private file system in WebKitGTK; the kernel keyring needs a login session | Not a target; recorded in `FEASIBILITY.md` |
 
 ## 9. Documentation map
@@ -425,7 +462,7 @@ The documents the directive lists (§19), where each is or will be, and its stat
 | Synchronisation protocol | `SYNC.md` | The prototype; kept current as it is built |
 | Authentication and security | ADR 0006, `SECURITY.md` | Proposed; phases 8 and 14 |
 | Riot integration | `docs/RIOT_COMPLIANCE.md`, ADR 0007 | 1.0; a desktop section in phase 20 |
-| Feature parity | `FEATURE_PARITY.md` | Phase 3 |
+| Feature parity | `FEATURE_PARITY.md` | Written; kept current as rows are implemented |
 | Design system | `docs/DESIGN_SYSTEM.md` | 1.0; desktop adaptations in phase 11 |
 | Testing | `TESTING.md` | Written |
 | Installing on Windows | `docs/2.0/INSTALL.md` | Phase 16 |
@@ -434,7 +471,7 @@ The documents the directive lists (§19), where each is or will be, and its stat
 | Incident recovery | `PRESERVATION.md` §5, `SECURITY.md`; the desktop's (revoking sessions, withdrawing an update) | Phases 16 and 18 |
 | Infrastructure and costs | ADR 0009, `docs/HOSTING_USAGE.md` | Limits checked; measured costs in phases 9 and 18 |
 | Known limitations, outstanding work | This plan, §7 and §8 | Kept current |
-| Decision records | `decisions/` | 0001–0010 |
+| Decision records | `decisions/` | 0001–0011 |
 
 ## 10. Progress log
 
@@ -445,4 +482,5 @@ The documents the directive lists (§19), where each is or will be, and its stat
 | 9 Dec 2026 | `f8e7775` | P2: the local database in a worker, on disk; the router fix with its regression test. |
 | 9 Dec 2026 | `30cbbe0` | P3: the sync protocol prototype, tested against an oracle on PGlite and PostgreSQL 16. |
 | 9 Dec 2026 | `fa594c8` | P4: the Tauri 2 shell; 20 `cargo test` tests; 17 native checks inside the real shell; an unsigned installer cross-built for Windows. |
-| 9 Dec 2026 | this commit | Phase 4: decision records 0001–0010; this plan; `TESTING.md` and `PERFORMANCE.md`; the 2.0 section of `CLAUDE.md`. |
+| 9 Dec 2026 | `be98f2e` | Phase 4: decision records 0001–0010; this plan; `TESTING.md` and `PERFORMANCE.md`; the 2.0 section of `CLAUDE.md`. |
+| 9 Dec 2026 | this commit | Phase 3: `FEATURE_PARITY.md`. ADR 0011: kept on-demand data follows the change log, correcting `SYNC.md` §10 and amending ADR 0005 and 0009. |

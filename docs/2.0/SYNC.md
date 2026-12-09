@@ -19,7 +19,7 @@ The desktop renders the web app's own pages from a local database (`docs/2.0/FEA
 |---|---|---|
 | A, shared reference | `teams`, `patches`, `champions`, `champion_skins` | Every signed-in account that finished first-time setup |
 | B, roster and statistics | `players`, `users` (linked accounts only), the champion and role pools, `riot_accounts`, `account_matches`, `account_mastery`, `account_champion_history`, `rank_snapshots`, the lineup tables | By scope (§3), redacted (§4) |
-| C, on demand | `match_details`, `match_timelines`, `match_multikills`, `last_known_ranks`, the global builds tables | Read through the server when a page needs them, kept locally once read (§10, **Plan**) |
+| C, on demand | `match_details`, `match_timelines`, `match_multikills`, `last_known_ranks`, the global builds tables | Read through the server when a page needs them, kept locally once read, and dropped when the server changes them (§10, **Plan**) |
 | Never | sessions, failed sign-ins, invites, activation codes, erasure records, the server's job and usage tables, images (served by their routes), retired tables | Not copied. Admin pages read server state through the server |
 
 Tier C holds most of the database's live data. Production stored about 45 MB of match records and 40 MB of timelines (`docs/HOSTING_USAGE.md`), several times that as text. Copying them to every device would cost more database egress than the plan allows.
@@ -116,7 +116,27 @@ The prototype's pages call server actions against the local database (P1). In th
 
 ## 10. On-demand data (**Plan**)
 
-Pages that read tier C call the web's own server-side loaders through the action RPC (a game's record, its timeline, cross-game features such as Encounters). The client keeps the answers in local tables keyed by game and evicts the least recently used past a size limit. A game record does not change once stored, so a cached one stays valid. Offline, a page that needs one it does not hold says so rather than showing less as if it were everything.
+Tier C is too large to copy to every device (§2). The device fetches it when a page needs it, through the read path of the action RPC (`docs/2.0/PLAN.md`, phase 6), and keeps it in two forms:
+
+- **A game's rows** (its record, its timeline and its multikills) go into the local tables of the same name, redacted as §4 says, so the web's own loaders read them together with the rest of the copy. The least recently used are evicted past a size limit.
+- **Cross-game answers** (Encounters and the like) read many games and players, so the server computes them. The device keeps the last answer of each, with the time it was fetched.
+
+**A stored game can change on the server**, so nothing cached is assumed valid for good:
+
+- an erasure, a member's or one for a Riot deletion request, rewrites the record and the timeline of every game the person shared with others, and deletes the games only they played (`src/server/privacy/erasure.ts`);
+- the backfills complete a record's figures and a timeline's events later (`src/server/accounts/figures-backfill.ts`, `match-timeline.ts`, `timeline-backfill.ts`).
+
+So the cache follows the change log:
+
+- **The on-demand tables get the change capture of §5**, logging keys and never content. The triggers see every insert, update and delete, whichever code path makes it. On its next pull a device drops the cached rows of each key it is sent, and fetches them again when a page next needs them. An erasure therefore leaves no device holding the person's game data beyond its next pull, and no change waits for a cache to expire.
+- **The entries are scoped like the reads they invalidate.** A device is told about a game only when its member's scope includes an account that played it. A game deleted outright loses its `account_matches` rows in the same transaction; those deletes reach the device, which drops any cached game that nothing in its copy refers to any longer.
+- **A pull that names a game rewritten or deleted also drops every kept cross-game answer**, since any of them may have read it. A new game drops none: a kept answer is labelled with its time anyway.
+- **A cross-game answer is never shown as current from the cache.** Online, the page asks the server again; offline, it shows the kept answer with its time, as §11 says.
+- **A fresh snapshot empties the cache** (a device away longer than the log keeps entries, §5).
+
+Offline, a page that needs a game the device does not hold says so ("Not kept on this device") rather than showing less as if it were everything.
+
+The plan before 9 Dec 2026 said that a stored game never changes, so a cached one would stay valid. The feature inventory found the erasure's rewrites (`docs/2.0/FEATURE_PARITY.md`, "Erasure"), and this section replaced it.
 
 ## 11. Status and freshness (**Plan**)
 
@@ -225,7 +245,7 @@ Each item is part of the sync implementation phase (`docs/2.0/PLAN.md`), with on
 - **The migration** for `sync_log` and its triggers, with the grants block of `docs/DATABASE_PERMISSIONS.md`. Additive; applied to production only after a fresh verified backup and the owner's approval.
 - **The endpoints** (start, snapshot, pull) with the desktop's bearer session, the idle fast path, request limits and the database identity check.
 - **Version handling.** The protocol number, and a minimum client version the server can require.
-- **Tier C**, the action RPC, the outbox and its per-action rules.
+- **Tier C**: the change capture on the on-demand tables, the cache and its invalidation (§10), with a test that an erasure on the server leaves no device holding the person's game data after its next pull. Then the action RPC, the outbox and its per-action rules.
 - **The status interface**, and the copy's protection at rest as the owner decides (ADR 0004).
 - **Log pruning** in the daily maintenance job, with a retention longer than any device is expected to stay offline. A device away longer starts again from a snapshot.
 - **The shared part of the sync code** (the catalogue, the protocol, applying and the audience rules) moves out of `src/server/` into a module the desktop can import without reaching server-only code.
