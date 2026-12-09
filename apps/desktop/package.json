@@ -9,6 +9,7 @@
     "build": "vite build",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test:unit": "vitest run",
     "demo-image": "node scripts/ensure-demo-image.mjs",
     "test:e2e": "node scripts/ensure-demo-image.mjs && vite build && playwright test"
   },
@@ -35,6 +36,7 @@
     "tailwindcss": "^4.3.3",
     "tsx": "^4.23.15",
     "typescript": "^5.9.0",
-    "vite": "^8.4.0"
+    "vite": "^8.4.0",
+    "vitest": "4.1.12"
   }
 }
