@@ -62,6 +62,26 @@ describe("route protection", () => {
     expect((await visit("/api/global-buildsx")).status).toBe(401);
     expect((await visit("/api/freshness?scope=team")).status).toBe(401);
   });
+  // Added 9 Dec 2026 (UNIIVERSE 2.0, docs/2.0/decisions/0012-desktop-action-call.md): the desktop sends its session token as a
+  // bearer header and has no cookie, so the proxy's cookie check refused every one of its calls, and the device then forgot its token.
+  it("passes the desktop's endpoints to their handler on a session-shaped bearer token alone, and never on a cookie", async () => {
+    const desktop = (path: string, headers: Record<string, string> = {}) => proxy(new NextRequest(`https://team.example${path}`, { method: "POST", headers }));
+    const bearer = { authorization: `Bearer s1.${"x".repeat(40)}` };
+    expect((await desktop("/api/desktop/actions/run", bearer)).headers.get("x-middleware-next")).toBe("1");
+    const refused: Record<string, string>[] = [{}, { authorization: "Bearer abc" }, { authorization: `Basic s1.${"x".repeat(40)}` }, { cookie: `uniiverse_session=s1.${"x".repeat(40)}` }];
+    for (const headers of refused) {
+      const res = await desktop("/api/desktop/actions/run", headers);
+      expect(res.status, JSON.stringify(headers)).toBe(401);
+      expect(await res.json()).toEqual({ error: "Unauthorised" });
+    }
+    // Only that prefix: a near-miss is an ordinary members' route, which a bearer does not open.
+    expect((await desktop("/api/desktopx", bearer)).status).toBe(401);
+    // Without the production setup the handler answers 503 itself, so the device keeps its token: never a redirect to /setup.
+    vi.stubEnv("UNIIVERSE_AUTH_SECRET", "");
+    expect((await desktop("/api/desktop/actions/run", bearer)).headers.get("x-middleware-next")).toBe("1");
+    expect((await desktop("/api/desktop/actions/run")).status).toBe(401);
+    expect((await visit("/team")).headers.get("location")).toBe("https://team.example/setup");
+  });
   it("keeps Riot's ownership file to the code alone (no newline, nothing else)", () => {
     expect(readFileSync("public/riot.txt", "utf8")).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
   });

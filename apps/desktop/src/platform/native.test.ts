@@ -1,0 +1,117 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { inShell, NativeError, onSignedOut, serverRequest, sessionStatus, signIn, signOut, updateCheck } from "./native";
+
+/*
+  The native wrapper (src/platform/native.ts) against a stand-in for the shell's internals, which
+  @tauri-apps/api's invoke calls: the commands' names and arguments, the errors by kind, the
+  signed-out signal, and nothing sent outside the shell.
+*/
+
+type Invoke = (command: string, args?: Record<string, unknown>) => Promise<unknown>;
+const g = globalThis as { window?: { __TAURI_INTERNALS__?: { invoke: Invoke } } };
+
+function shell(invoke: Invoke) {
+  const calls: { command: string; args: unknown }[] = [];
+  g.window = {
+    __TAURI_INTERNALS__: {
+      invoke: (command, args) => {
+        calls.push({ command, args });
+        return invoke(command, args);
+      },
+    },
+  };
+  return calls;
+}
+
+afterEach(() => {
+  delete g.window;
+});
+
+describe("the native wrapper", () => {
+  it("sends nothing outside the shell", async () => {
+    expect(inShell()).toBe(false);
+    await expect(serverRequest("GET", "/api/desktop/sync/pull")).rejects.toMatchObject({ name: "NativeError", kind: "unavailable" });
+    await expect(sessionStatus()).rejects.toBeInstanceOf(NativeError);
+  });
+
+  it("calls the shell's commands by name with their arguments", async () => {
+    const calls = shell(async (command) => (command === "server_request" ? { status: 200, body: { ok: true } } : command === "session_status" ? { signedIn: true, server: "https://uniiverse.example", updates: false } : null));
+    expect(inShell()).toBe(true);
+    expect(await serverRequest("POST", "/api/desktop/actions/run", { action: "a", args: [] })).toEqual({ status: 200, body: { ok: true } });
+    await serverRequest("GET", "/api/desktop/sync/pull?cursor=1.0");
+    expect(await sessionStatus()).toEqual({ signedIn: true, server: "https://uniiverse.example", updates: false });
+    await signIn("pat", "a password");
+    await updateCheck();
+    expect(calls).toEqual([
+      { command: "server_request", args: { method: "POST", path: "/api/desktop/actions/run", body: { action: "a", args: [] } } },
+      // No body: the field is left out, as the command's Option<Value> expects.
+      { command: "server_request", args: { method: "GET", path: "/api/desktop/sync/pull?cursor=1.0" } },
+      { command: "session_status", args: {} },
+      { command: "sign_in", args: { username: "pat", password: "a password" } },
+      { command: "update_check", args: {} },
+    ]);
+  });
+
+  it("turns the shell's { kind, message } into a NativeError of that kind", async () => {
+    shell(async () => Promise.reject({ kind: "noAnswer", message: "the server did not answer" }));
+    const error = await serverRequest("POST", "/api/desktop/actions/run", {}).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(NativeError);
+    expect(error).toMatchObject({ kind: "noAnswer", message: "the server did not answer" });
+  });
+
+  it("calls a refusal by the shell itself, or anything unknown, refused", async () => {
+    shell(async () => Promise.reject("Command server_request not allowed by ACL"));
+    await expect(serverRequest("GET", "/api/desktop/x")).rejects.toMatchObject({ kind: "refused", message: "Command server_request not allowed by ACL" });
+    shell(async () => Promise.reject({ kind: "somethingNew", message: "?" }));
+    await expect(serverRequest("GET", "/api/desktop/x")).rejects.toMatchObject({ kind: "refused" });
+    shell(async () => Promise.reject(new TypeError("internals broke")));
+    await expect(serverRequest("GET", "/api/desktop/x")).rejects.toMatchObject({ kind: "refused" });
+  });
+
+  it("signals the session's end when the server answers 401, when no session is stored, and on sign-out", async () => {
+    const ended = vi.fn();
+    const stop = onSignedOut(ended);
+    shell(async () => ({ status: 401, body: { ok: false, error: "signed-out" } }));
+    expect((await serverRequest("POST", "/api/desktop/actions/run", {})).status).toBe(401);
+    expect(ended).toHaveBeenCalledTimes(1);
+
+    shell(async () => Promise.reject({ kind: "signedOut", message: "not signed in" }));
+    await expect(serverRequest("POST", "/api/desktop/actions/run", {})).rejects.toMatchObject({ kind: "signedOut" });
+    expect(ended).toHaveBeenCalledTimes(2);
+
+    shell(async () => null);
+    await signOut();
+    expect(ended).toHaveBeenCalledTimes(3);
+
+    // Not for an answer, an unreachable server or a refusal.
+    shell(async () => ({ status: 200, body: {} }));
+    await serverRequest("GET", "/api/desktop/x");
+    shell(async () => Promise.reject({ kind: "unreachable", message: "the server could not be reached" }));
+    await serverRequest("GET", "/api/desktop/x").catch(() => undefined);
+    shell(async () => ({ status: 403, body: null }));
+    await serverRequest("GET", "/api/desktop/x");
+    expect(ended).toHaveBeenCalledTimes(3);
+
+    stop();
+    shell(async () => ({ status: 401, body: null }));
+    await serverRequest("GET", "/api/desktop/x");
+    expect(ended).toHaveBeenCalledTimes(3);
+  });
+
+  it("tells every listener, even when one fails", async () => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const second = vi.fn();
+    const stops = [
+      onSignedOut(() => {
+        throw new Error("listener broke");
+      }),
+      onSignedOut(second),
+    ];
+    shell(async () => ({ status: 401, body: null }));
+    await serverRequest("GET", "/api/desktop/x");
+    expect(second).toHaveBeenCalledTimes(1);
+    expect(errors).toHaveBeenCalled();
+    for (const stop of stops) stop();
+    errors.mockRestore();
+  });
+});

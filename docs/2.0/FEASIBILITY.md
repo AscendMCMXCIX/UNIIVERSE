@@ -83,7 +83,7 @@ The pool's first default size (1,000 handles) was smaller than the database's 1,
 
 **Question.** Can each device's local database be kept current from the central database cheaply enough for the free plans, without ever holding what its viewer may not see, and without losing changes, whatever order transactions commit in?
 
-**Built** (in the web app's `src/server/sync/`, not wired: no migration, no endpoint, so production is unchanged). The design is in `docs/2.0/SYNC.md`:
+**Built** (in the web app's `src/server/sync/`, not wired: no migration, no endpoint, so production is unchanged; its shared part moved to `src/sync/` in phase 6). The design is in `docs/2.0/SYNC.md`:
 
 - **A server-side change log.** `sync_log` holds keys, not rows, and is filled by statement-level triggers. A client's cursor is (transaction id, entry id), and a pull stops at the oldest transaction still running.
 - **A catalogue that classifies every table.** It says what is replicated, to whom, and which columns are left out, sent only with statistics, or sent whole only to their own member.
@@ -94,7 +94,7 @@ The pool's first default size (1,000 handles) was smaller than the database's 1,
 
 **Result.**
 
-- **The tests pass.** On 9 Dec 2026: 21 passed and 1 skipped on PGlite; 22 passed on PostgreSQL 16, production's engine, including the open-transaction check.
+- **The tests pass.** At P3 (`30cbbe0`): 21 passed and 1 skipped on PGlite; 22 passed on PostgreSQL 16, production's engine, including the open-transaction check. Phase 6 has added tests since (`TESTING.md`).
 - **Every comparison is against an oracle.** The tests compare each desktop copy, row for row and value for value, with an oracle written from the web's rules. They do so after a first sync for four kinds of viewer, after changes, after rights and team membership change, after an account moves, after a unique key moves, within a retention window, after the log is pruned, and after a restore.
 - **Breaking each safeguard fails the suite.** That was checked for the transaction horizon, the rank's redaction, the private links' filter and the client's scope enforcement.
 

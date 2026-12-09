@@ -6,6 +6,7 @@ import { sql } from "drizzle-orm";
 import { getRiotCredentialStatus, type RiotCredentialStatus } from "@/server/riot/credential";
 import { describeAccountSync } from "@/domain/account-status";
 import { answerHealthQuestions, type HealthAnswer } from "@/domain/data-health";
+import { riotKeyConfigured } from "@/server/riot/configured";
 
 export interface DataHealth {
   patch: { id: string; ddragonVersion: string; isFixture: boolean } | null;
@@ -38,7 +39,7 @@ export async function getDataHealth(db: Db): Promise<DataHealth> {
   const [patch, statuses] = await Promise.all([getCurrentPatch(db), getRefreshStatuses(db)]);
   const warnings: string[] = [];
   const now = Date.now();
-  const riotConfigured = !!process.env.RIOT_API_KEY;
+  const riotConfigured = riotKeyConfigured();
   for (const s of statuses) {
     // Runs killed before they finished count too, and a job run again after failing keeps them.
     const failures = failuresInARow(s, now);

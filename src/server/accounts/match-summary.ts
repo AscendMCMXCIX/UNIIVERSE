@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import type { Db } from "@/server/db/types";
+import { PLATFORM } from "@/lib/platform";
 
 /*
   Each stored game keeps a few figures from its stored match details (side, gold, wards, the
@@ -10,6 +11,10 @@ import type { Db } from "@/server/db/types";
 
   Safe to run at any time and as often as wanted: it only touches games still waiting, in
   bounded batches. No Riot request is involved.
+
+  On the server only. The desktop's copy never computes shared data (docs/2.0/SYNC.md §1): its
+  games arrive as the server summarised them, when it stored their details, so there this does
+  nothing.
 */
 
 const BATCH = 2000;
@@ -17,6 +22,7 @@ const BATCH = 2000;
 const rowsOf = <T,>(result: unknown): T[] => ((result as { rows?: T[] }).rows ?? (result as T[])) as T[];
 
 export async function summariseMatches(db: Db, scope: { accountIds?: readonly string[]; matchIds?: readonly string[]; maxBatches?: number } = {}): Promise<number> {
+  if (PLATFORM === "desktop") return 0;
   if (scope.accountIds?.length === 0 || scope.matchIds?.length === 0) return 0;
   const byAccount = scope.accountIds ? sql`AND am.account_id IN (${sql.join(scope.accountIds.map((id) => sql`${id}::uuid`), sql`, `)})` : sql``;
   const byMatch = scope.matchIds ? sql`AND am.match_id IN (${sql.join(scope.matchIds.map((id) => sql`${id}`), sql`, `)})` : sql``;

@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { sql } from "drizzle-orm";
 import type { Db } from "@/server/db/types";
 import { canOpenProfile, canViewPlayerStats, hasPermission, isAdmin, type Permission, type Session } from "@/server/auth/permissions";
-import { needsSetup } from "@/server/auth/session";
+import { needsSetup } from "@/server/auth/session-record";
 
 /*
   What one viewer's desktop may hold (docs/2.0/SYNC.md, "Scope"), computed on the server from the
@@ -15,7 +15,7 @@ import { needsSetup } from "@/server/auth/session";
              ranks follow the account.
 
   A client compares the scope with the one it last received: rows of a player or account that left
-  the scope are deleted locally, and one that joined is read in full (src/server/sync/apply.ts).
+  the scope are deleted locally, and one that joined is read in full (src/sync/apply.ts).
   So a change of rights, of team membership or of an account's owner reaches every device, and the
   log never has to describe rows a viewer may no longer see.
 */

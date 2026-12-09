@@ -14,6 +14,7 @@ import { PlayerDataPanel } from "@/components/team/player-data-panel";
 import { ErrorBoundary } from "@/components/error-boundary";
 import type { PortraitChampion } from "@/components/champion-portrait";
 import { championMap, IdentitySync, refreshFor } from "./profile-sections";
+import { riotKeyConfigured } from "@/server/riot/configured";
 
 /* The player profile's Riot Accounts tab (components/players/profile-sections.tsx has the frame shared by every tab). */
 
@@ -29,7 +30,7 @@ export async function ProfileAccountsTab(props: { db: Db; header: ProfileHeaderD
 
 async function ProfileAccountsTabBody({ db, header, session }: { db: Db; header: ProfileHeaderData; session: Session | null }) {
   const player = header.player;
-  const riotConfigured = !!process.env.RIOT_API_KEY;
+  const riotConfigured = riotKeyConfigured();
   const dataAdmin = hasPermission(session, "manage-data");
   // A teammate's ranks are a statistic: without "view teammates' statistics" the accounts reach the
   // browser without them (withoutRank), as the header's rank does; one's own always.

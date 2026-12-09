@@ -2,7 +2,7 @@
 
 import { publicErrorMessage } from "@/server/errors";
 import { log } from "@/server/observability/log";
-import { revalidatePath } from "next/cache";
+import { revalidatePath } from "@/server/revalidate";
 import { getAppDb } from "@/server/bootstrap";
 import { isOwner, requirePermission, type Session } from "@/server/auth/session";
 import { REAPPLY_PHRASE, typedMatches } from "@/domain/typed-confirmation";

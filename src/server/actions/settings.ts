@@ -1,7 +1,7 @@
 "use server";
 
 import { publicErrorMessage } from "@/server/errors";
-import { revalidatePath } from "next/cache";
+import { revalidatePath } from "@/server/revalidate";
 import { recordAudit } from "@/server/audit/log";
 import { getAppDb } from "@/server/bootstrap";
 import { isOwner, requireOwner, requirePermission } from "@/server/auth/session";

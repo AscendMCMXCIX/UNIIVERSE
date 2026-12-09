@@ -19,7 +19,7 @@ async function main() {
   const { FixtureStaticProvider } = await import("@/server/riot/static/fixture");
   const { seedDemoRoster, seedDemoAccounts } = await import("@/server/demo/seed");
   const { installCapture } = await import("@/server/sync/capture");
-  const { REPLICATED } = await import("@/server/sync/catalogue");
+  const { REPLICATED } = await import("@/sync/catalogue");
   const { syncScope } = await import("@/server/sync/scope");
   const { pullChanges, snapshotPage, startSync } = await import("@/server/sync/pull");
   type Db = import("@/server/db/types").Db;

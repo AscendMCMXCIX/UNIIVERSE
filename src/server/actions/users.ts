@@ -1,9 +1,9 @@
 "use server";
 
-import { revalidatePath } from "next/cache";
+import { revalidatePath } from "@/server/revalidate";
 import { after } from "next/server";
 import { getAppDb } from "@/server/bootstrap";
-import { requireOwner, requirePermission, requireSession, SESSION_COOKIE } from "@/server/auth/session";
+import { currentSessionToken, requireOwner, requirePermission, requireSession } from "@/server/auth/session";
 import { isVerificationAccount } from "@/server/auth/verification-account";
 import { validatePasswordStrength, verifyPassword } from "@/server/auth/password";
 import { getUser, setPassword, UserError, type UserRecord } from "@/server/repositories/users";
@@ -12,7 +12,6 @@ import { sanitiseAccessGroups } from "@/server/auth/permissions";
 import { completeLegacyProfile, defaultPlatform, type RiotIdInput } from "@/server/auth/signup";
 import { createVerifiedPlayerAccount, deleteAccount, deleteProfile, guardProfileAccount, reactivateWithTemporaryPassword, resetPasswordToTemporary, setAccountActive, setAccountRole, setAdministrator, withdrawTemporaryPassword } from "@/server/auth/account-admin";
 import { revokeOtherSessions } from "@/server/auth/sessions";
-import { cookies } from "next/headers";
 import { createVerificationClient, verifyRiotIdentity, type IdentityCheck } from "@/server/riot/verify-identity";
 import { players as playersTable, users as usersTable } from "@/server/db/schema";
 import { eq } from "drizzle-orm";
@@ -275,7 +274,7 @@ export async function changeOwnPasswordAction(input: { current: string; next: st
     if (user.passwordHash && !(await verifyPassword(input.current, user.passwordHash))) return { ok: false, error: "Current password is incorrect." };
     if (user.passwordHash && (await verifyPassword(input.next, user.passwordHash))) return { ok: false, error: "Choose a password different from the current one." };
     await setPassword(db, user.id, input.next, { keepSessions: true });
-    await revokeOtherSessions(db, user.id, (await cookies()).get(SESSION_COOKIE)?.value);
+    await revokeOtherSessions(db, user.id, await currentSessionToken());
     await recordAudit(db, session, { action: "password.change", target: { type: "user", id: user.id, name: user.username } });
     revalidatePath("/settings");
     return { ok: true, data: null };

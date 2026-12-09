@@ -1,14 +1,16 @@
 /**
- * Feasibility prototype helper: builds the web app's demo database (the same bootstrap `pnpm dev`
- * runs: Data Dragon's champions, the demo roster, linked accounts and synthetic games) in a
- * throw-away PGlite directory, then writes it as a gzipped data-directory dump that the desktop
- * build can load in the browser. Never touches a real database.
+ * The desktop's demo database image (scripts/ensure-demo-image.mjs runs it). It builds the web app's
+ * demo database in a throw-away PGlite directory: the same bootstrap `pnpm dev` runs, with Data
+ * Dragon's champions, the demo roster, linked accounts and synthetic games. Then it writes it as a
+ * gzipped data-directory dump that the desktop build can load in the browser. It never touches a
+ * real database. The image's directory is created if it is missing: public/ is not in the
+ * repository, because the image is its only file.
  *
  *   pnpm --dir apps/desktop exec tsx scripts/make-demo-db.ts <out.tar.gz>
  */
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 
 async function main() {
   const out = resolve(process.argv[2] ?? "demo-db.tar.gz");
@@ -27,6 +29,7 @@ async function main() {
      union all select 'match_timelines', count(*)::int from match_timelines union all select 'champions', count(*)::int from champions`,
   );
   const dump = await pg.dumpDataDir("gzip");
+  mkdirSync(dirname(out), { recursive: true });
   writeFileSync(out, Buffer.from(await dump.arrayBuffer()));
   await pg.close();
   console.log(JSON.stringify({ out, bytes: dump.size, seconds: (Date.now() - started) / 1000, counts: counts.rows }));

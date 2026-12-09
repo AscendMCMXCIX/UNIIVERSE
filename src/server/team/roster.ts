@@ -19,6 +19,7 @@ import { cardLookFor, type CardLook } from "@/domain/card-style";
 import { visibleSocialLinks, type SocialLinks, type SocialLinkView } from "@/domain/social-links";
 import { rankChangesFor, type RankChange } from "@/server/accounts/rank-history";
 import { canViewPlayerStats, type Session } from "@/server/auth/permissions";
+import { riotKeyConfigured } from "@/server/riot/configured";
 
 export interface RosterChampion {
   championId: string;
@@ -120,7 +121,7 @@ export interface RosterSlot {
 export async function getTeamRoster(db: Db, teamId: string, options: { statsFor?: (playerId: string) => boolean } = {}): Promise<{ slots: RosterSlot[]; complete: boolean; composition: CompositionSummary }> {
   const statsFor = options.statsFor ?? (() => true);
   const overview = await getTeamOverview(db, teamId);
-  const riotConfigured = !!process.env.RIOT_API_KEY;
+  const riotConfigured = riotKeyConfigured();
   // The designated substitute for each role, kept only while they can still take it (a bench member who lists the role).
   const members = [...overview.main, ...overview.other].filter(hasPrimaryRole);
   const inLineup = new Set(overview.rows.flatMap((r) => (r.player ? [r.player.id] : [])));

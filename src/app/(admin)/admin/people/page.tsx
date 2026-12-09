@@ -14,6 +14,7 @@ import { loadSocialLinks } from "@/server/repositories/profile";
 import { visibleSocialLinks } from "@/domain/social-links";
 import { WS_COLUMN } from "@/components/ui/workspace-classes";
 import { cn } from "@/lib/cn";
+import { riotKeyConfigured } from "@/server/riot/configured";
 
 export const dynamic = "force-dynamic";
 
@@ -29,7 +30,7 @@ export default async function AdminPeoplePage({ searchParams }: { searchParams: 
   const canManageAccounts = hasPermission(session, "manage-users");
   const [players, lineup, accounts, presets] = await Promise.all([listProfilesForAdmin(db, team.id), getCurrentLineup(db, team.id), listAccountViews(db), canManageAccounts ? listPermissionPresets(db) : Promise.resolve([])]);
   const ids = players.map((p) => p.id);
-  const [riot, riotAccounts, links] = await Promise.all([accountStatesForPlayers(db, ids, !!process.env.RIOT_API_KEY), listAccountsForPlayers(db, ids), loadSocialLinks(db, ids)]);
+  const [riot, riotAccounts, links] = await Promise.all([accountStatesForPlayers(db, ids, riotKeyConfigured()), listAccountsForPlayers(db, ids), loadSocialLinks(db, ids)]);
   const sp = await searchParams;
   const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v) ?? null;
   const accountByPlayer = new Map(accounts.filter((a) => a.playerId).map((a) => [a.playerId!, a]));
@@ -54,7 +55,7 @@ export default async function AdminPeoplePage({ searchParams }: { searchParams: 
     // A flex column on a desktop window (WS_COLUMN): the list's card reaches the frame's foot, its pager there. No stack margin
     // there: the erasure result's window after the section (closed, drawn nowhere) would leave the section 20px short of the foot.
     <div className={cn("space-y-5 ws-host:space-y-0", WS_COLUMN)}>
-      <PeoplePanel addAccount={canManageAccounts ? <AddPlayerAccount /> : null} initial={{ person: one(sp.person), status: one(sp.status), q: one(sp.q) }} riotConfigured={!!process.env.RIOT_API_KEY} players={rows} adminAccounts={accounts.filter((a) => !a.playerId)} presets={presets} currentUserId={session.userId} viewerIsOwner={isOwner(session)} canManageAccounts={canManageAccounts} canManageRoster={hasPermission(session, "manage-players")} />
+      <PeoplePanel addAccount={canManageAccounts ? <AddPlayerAccount /> : null} initial={{ person: one(sp.person), status: one(sp.status), q: one(sp.q) }} riotConfigured={riotKeyConfigured()} players={rows} adminAccounts={accounts.filter((a) => !a.playerId)} presets={presets} currentUserId={session.userId} viewerIsOwner={isOwner(session)} canManageAccounts={canManageAccounts} canManageRoster={hasPermission(session, "manage-players")} />
     </div>
   );
 }

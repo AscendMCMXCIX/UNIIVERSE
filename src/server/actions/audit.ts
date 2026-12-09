@@ -4,6 +4,7 @@ import { cookies } from "next/headers";
 import { getAppDb } from "@/server/bootstrap";
 import { auditBatchCap } from "@/server/demo/test-hooks";
 import { NotAuthorizedError, requireSession } from "@/server/auth/session";
+import { desktopRequest } from "@/server/auth/desktop-request";
 import { hasPermission } from "@/server/auth/permissions";
 import { queryAudit, type AuditEntry } from "@/server/audit/log";
 import { auditQueryFor, readAuditFilters } from "@/server/audit/filters";
@@ -21,7 +22,8 @@ export async function loadOlderAuditAction(filters: Record<string, unknown>, bef
     const at = new Date(typeof before?.at === "string" ? before.at : NaN);
     if (Number.isNaN(at.getTime()) || !Number.isInteger(before?.id)) return { ok: false, error: "Reload the page to see older entries." };
     // A browser test's smaller batch (the in-memory demo only: server/demo/test-hooks.ts); 50 everywhere else.
-    const batch = auditBatchCap(await cookies()) ?? AUDIT_PAGE;
+    // The desktop's calls read no cookie (docs/2.0/decisions/0012-desktop-action-call.md).
+    const batch = (desktopRequest() ? null : auditBatchCap(await cookies())) ?? AUDIT_PAGE;
     const db = await getAppDb();
     const q = await auditQueryFor(db, readAuditFilters(filters && typeof filters === "object" ? filters : {}));
     const rows = await queryAudit(db, { ...q, before: { at, id: before.id }, limit: batch + 1 });

@@ -19,6 +19,7 @@ import { championMap, IdentitySync, refreshFor } from "./profile-sections";
 import { cookies } from "next/headers";
 import { LIST_PER_COOKIES, readListPer, type PagedListName } from "@/lib/list-per";
 import { rowsPerPageCap } from "@/server/demo/test-hooks";
+import { riotKeyConfigured } from "@/server/riot/configured";
 
 /**
  * A server-paged list's page size: the address's, else the list's cookie (the one-screen workspace's last
@@ -115,7 +116,7 @@ async function ProfileMatchesTabBody({ db, header, session, basePath, search }: 
  * page says it once instead of every card showing empty slots).
  */
 function gamesStatus(accounts: Awaited<ReturnType<typeof listAccountsForPlayer>>, sync: Awaited<ReturnType<typeof getMatchSyncStatus>>, page: { missingOnPage: number; unrecordedOnPage: number } = { missingOnPage: 0, unrecordedOnPage: 0 }) {
-  const riotConfigured = !!process.env.RIOT_API_KEY;
+  const riotConfigured = riotKeyConfigured();
   const { missingOnPage, unrecordedOnPage } = page;
   return dataStatus({
     accounts: accounts.map((a) => describeAccountSync({ syncStatus: a.syncStatus, syncError: a.syncError, lastSyncAt: a.lastSyncAt, puuid: a.puuid, resolveAttempts: a.resolveAttempts, history: a.historyBackfill, riotConfigured })),

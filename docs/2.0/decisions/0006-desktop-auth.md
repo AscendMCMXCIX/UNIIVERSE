@@ -53,7 +53,7 @@ Option B brings back a form of "remember this device", for the desktop only. It 
 
 ## Consequences
 
-- **Server work:** an additive migration (one nullable column on `sessions`) and the bearer check in the shared guards, so every server action and desktop endpoint accepts either session the same way (the foundation phase). The guard tests (`src/server/actions/guards.test.ts`, `src/app/page-guards.test.ts`) cover the bearer path too.
+- **Server work:** an additive migration (one nullable column on `sessions`) and the bearer check in the shared guards, so every server action and desktop endpoint accepts either session the same way (the foundation phase). The guard tests cover the bearer path too: `tests/db/desktop-session.test.ts` runs every guard with the bearer token and with the cookie, for each kind of account the guards tell apart (phase 6), while `src/server/actions/guards.test.ts` and `src/app/page-guards.test.ts` hold every action and page to calling a guard.
 - **The web's behaviour is unchanged.** Cookie sessions keep their 24 hours whatever is chosen for the desktop.
 - **Reviews.** The security review covers sign-in, the bearer check, revocation, throttling and the token's path. P4's native check (17 checks) and the shell's tests are its starting evidence.
 

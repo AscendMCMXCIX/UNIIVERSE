@@ -5,7 +5,7 @@ import { eq, sql, type SQL } from "drizzle-orm";
 import { testDb } from "./helpers";
 import { createDb, type DbHandle } from "@/server/db/create";
 import type { Db } from "@/server/db/types";
-import { STANDARD_PLAYER, type Session } from "@/server/auth/permissions";
+import { STANDARD_PLAYER, type Capability, type Session } from "@/server/auth/permissions";
 import { accountMatches, players, rankSnapshots, riotAccounts } from "@/server/db/schema";
 import { isShownPublicly } from "@/domain/social-links";
 import { FixtureStaticProvider } from "@/server/riot/static/fixture";
@@ -13,12 +13,12 @@ import { syncStaticData } from "@/server/riot/static/sync";
 import { seedDemoAccounts, seedDemoRoster } from "@/server/demo/seed";
 import { getOrCreateTeam } from "@/server/repositories/team";
 import { installCapture } from "@/server/sync/capture";
-import { REPLICATED, replicatedTable } from "@/server/sync/catalogue";
+import { REPLICATED, replicatedTable } from "@/sync/catalogue";
 import { syncScope } from "@/server/sync/scope";
 import { pruneLog, pullChanges, snapshotPage, startSync } from "@/server/sync/pull";
-import { pruneRetention } from "@/server/sync/apply";
-import { syncNow, type SyncReport, type SyncState, type SyncStateStore, type SyncTransport } from "@/server/sync/client";
-import type { SnapshotPage } from "@/server/sync/protocol";
+import { copyWrite, NESTED_WRITE, pruneRetention } from "@/sync/apply";
+import { syncNow, type SyncReport, type SyncState, type SyncStateStore, type SyncTransport } from "@/sync/client";
+import type { SnapshotPage } from "@/sync/protocol";
 
 /*
   The desktop sync prototype (docs/2.0/SYNC.md) end to end: a server database with the change log's
@@ -38,7 +38,9 @@ import type { SnapshotPage } from "@/server/sync/protocol";
 */
 
 const rowsOf = <T,>(result: unknown): T[] => ((result as { rows?: T[] }).rows ?? (result as T[])) as T[];
-const list = (ids: readonly string[]): SQL => sql`(SELECT jsonb_array_elements_text(${JSON.stringify(ids)}::jsonb)::uuid)`;
+/** The database's own message: Drizzle wraps it as "Failed query: ..." with the original in cause. */
+const pgMessage = (err: unknown) => String((err as { cause?: { message?: string } } | null)?.cause?.message ?? (err as Error | null)?.message ?? err);
+const list =(ids: readonly string[]): SQL => sql`(SELECT jsonb_array_elements_text(${JSON.stringify(ids)}::jsonb)::uuid)`;
 const onPostgres = !!process.env.TEST_DATABASE_URL;
 
 /** Fixed ids so that the personal-use player's Main account sorts first (the snapshot-page swap below relies on it). */
@@ -146,11 +148,37 @@ interface TransportOptions {
   since?: number | null;
   /** Called with each snapshot page before the client sees it (to change the server between pages). */
   onPage?: (page: SnapshotPage) => Promise<void>;
+  /** Called before each pull, before it waits for the server's older transactions (to change the server between a snapshot and its pull). */
+  beforePull?: () => Promise<void>;
+  /** Before the sync's first pull, wait for the transactions running then to finish (`settled`); on unless a test holds one open itself. */
+  settle?: boolean;
+}
+
+/*
+  A pull carries a log entry once every older transaction has finished (src/server/sync/capture.ts),
+  and on Postgres "every" means the whole server: transaction ids are the server's, not one
+  database's. The other test files write to their own databases on the same server (their
+  migrations are long transactions), so before a sync's first pull, which must carry every write
+  committed so far (those of a snapshot's pages included), the transport waits for the
+  transactions running then: a probe takes a transaction id after those writes, and the wait ends
+  when the server's oldest running transaction is younger than it. The sync's later pulls page
+  below the horizon the first one reached. On a busy server a device's pull trails its own write
+  in the same way, which is why a write's response can carry the cursor it wrote at
+  (docs/2.0/SYNC.md §9).
+*/
+async function settled(server: Db): Promise<void> {
+  const probe = rowsOf<{ x: string }>(await server.execute(sql`SELECT pg_current_xact_id()::text AS x`))[0]!.x;
+  const deadline = Date.now() + 20_000;
+  while (!rowsOf<{ passed: boolean }>(await server.execute(sql`SELECT pg_snapshot_xmin(pg_current_snapshot()) > ${probe}::xid8 AS passed`))[0]!.passed) {
+    if (Date.now() > deadline) throw new Error("The server's older transactions were still running after 20 seconds.");
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
 }
 
 /** As the HTTPS endpoint will: the scope from the session on every call, the payload through JSON. */
 function transport(server: Db, viewer: () => Session, options: TransportOptions = {}): SyncTransport {
   const wire = <T,>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
+  let waitBeforePull = options.settle !== false;
   const scope = async () => {
     const s = await syncScope(server, viewer());
     if (!s) throw new Error("This session may not sync.");
@@ -163,7 +191,14 @@ function transport(server: Db, viewer: () => Session, options: TransportOptions 
       await options.onPage?.(page);
       return wire(page);
     },
-    pull: async (cursor) => wire(await pullChanges(server, await scope(), cursor, { limit: options.pullLimit, since: options.since })),
+    pull: async (cursor) => {
+      await options.beforePull?.();
+      if (waitBeforePull) {
+        waitBeforePull = false;
+        await settled(server);
+      }
+      return wire(await pullChanges(server, await scope(), cursor, { limit: options.pullLimit, since: options.since }));
+    },
   };
 }
 
@@ -171,7 +206,7 @@ interface Copy {
   db: Db;
   viewer: Session;
   store: SyncStateStore & { state: SyncState | null };
-  sync(options?: TransportOptions): Promise<SyncReport>;
+  sync(options?: TransportOptions, maxPulls?: number): Promise<SyncReport>;
 }
 
 describe("the desktop sync prototype", () => {
@@ -185,18 +220,52 @@ describe("the desktop sync prototype", () => {
   async function newCopy(viewer: Session, defaults: TransportOptions = {}): Promise<Copy> {
     const handle = await createDb({ mode: "pglite-memory" });
     copies.push(handle);
+    // Read-only, as the device's copy is once migrated (apps/desktop/src/platform/db-prepare.ts):
+    // every sync write asks to write (src/sync/apply.ts: copyWrite and pruneRetention; src/sync/client.ts:
+    // clearCopy, through copyWrite).
+    await handle.db.execute(sql`SET default_transaction_read_only = on`);
+    // One run at a time, as the desktop's lock across its windows will (src/sync/client.ts, exclusive).
+    let running: Promise<void> = Promise.resolve();
     const store: Copy["store"] = {
       state: null,
       load: async () => (store.state ? structuredClone(store.state) : null),
       save: async (state) => {
         store.state = state ? structuredClone(state) : null;
       },
+      exclusive: <T,>(run: () => Promise<T>) => {
+        const turn = running.then(run);
+        running = turn.then(
+          () => undefined,
+          () => undefined,
+        );
+        return turn;
+      },
     };
-    const copy: Copy = { db: handle.db, viewer, store, sync: (options = {}) => syncNow(handle.db, transport(db, () => copy.viewer, { ...defaults, ...options }), store, { maxPulls: 1000 }) };
+    const copy: Copy = {
+      db: handle.db,
+      viewer,
+      store,
+      sync: (options = {}, maxPulls = 1000) => syncNow(handle.db, transport(db, () => copy.viewer, { ...defaults, ...options }), store, { maxPulls }),
+    };
     return copy;
   }
 
   const logSize = async () => Number(rowsOf<{ n: number }>(await db.execute(sql`SELECT count(*)::int AS n FROM sync_log`))[0]!.n);
+  /** The copy's saved scope is the server's: nothing of it is left to read again at the next pull. */
+  const holdsScope = async (copy: Copy) => expect(copy.store.state!.scope.digest).toBe((await syncScope(db, copy.viewer))!.digest);
+  /** A sync that narrows the copy, then stops before it saves the scope it reached (the app closes). */
+  async function stoppedSync(copy: Copy): Promise<void> {
+    const save = copy.store.save;
+    copy.store.save = async (state) => {
+      if (state?.scope.digest && state.scope.digest !== copy.store.state?.scope.digest) throw new Error("The app closed.");
+      await save(state);
+    };
+    try {
+      await expect(copy.sync()).rejects.toThrow("The app closed.");
+    } finally {
+      copy.store.save = save;
+    }
+  }
 
   beforeAll(async () => {
     server = await testDb();
@@ -268,6 +337,7 @@ describe("the desktop sync prototype", () => {
       const report = await copy.sync();
       expect(report.snapshot).toBe(true);
       await expectCopy(copy.db, db, copy.viewer);
+      await holdsScope(copy);
     }
     // The same facts stated directly, besides the oracle.
     const ids = async (copy: Copy, q: SQL) => rowsOf<{ id: string }>(await copy.db.execute(q)).map((r) => r.id);
@@ -285,6 +355,37 @@ describe("the desktop sync prototype", () => {
       const [secrets] = rowsOf<{ n: number }>(await copy.db.execute(sql`SELECT count(*)::int AS n FROM users WHERE password_hash IS NOT NULL OR last_login_at IS NOT NULL OR must_change_password`));
       expect(secrets!.n).toBe(0);
     }
+  });
+
+  it("writes a copy only through the sync, as on the device, whose copy is read-only", async () => {
+    // Every copy here was synced on a read-only session (newCopy): the sync asked to write.
+    expect(rowsOf(await memberCopy.db.execute(sql`SHOW default_transaction_read_only`))).toEqual([{ default_transaction_read_only: "on" }]);
+    const names = sql`SELECT id, display_name FROM players ORDER BY id`;
+    const before = rowsOf(await memberCopy.db.execute(names));
+    expect(before.length).toBeGreaterThan(0);
+    const refused = await memberCopy.db.execute(sql`UPDATE players SET display_name = 'Changed on the device'`).then(() => null, (err: unknown) => err);
+    expect(pgMessage(refused)).toMatch(/read-only transaction/);
+    expect(rowsOf(await memberCopy.db.execute(names))).toEqual(before);
+    // Each sync write is a transaction of its own: inside another, even a read-write one, it would be a
+    // savepoint whose replica mode outlasts it, so it refuses. The outer transaction is rolled back
+    // either way, so a write that ran anyway changes nothing here and fails on the message.
+    const writes: ((tx: Db) => Promise<unknown>)[] = [
+      (tx) => copyWrite(tx, (inner) => inner.execute(sql`UPDATE players SET display_name = 'Written inside another transaction'`)),
+      (tx) => pruneRetention(tx, Date.now()),
+    ];
+    for (const write of writes) {
+      const nested = await memberCopy.db
+        .transaction(
+          async (tx) => {
+            await write(tx as unknown as Db);
+            throw new Error("rolled back: the write ran inside another transaction");
+          },
+          { accessMode: "read write" },
+        )
+        .then(() => null, (err: unknown) => err);
+      expect((nested as Error | null)?.message).toBe(NESTED_WRITE);
+    }
+    expect(rowsOf(await memberCopy.db.execute(names))).toEqual(before);
   });
 
   it("never sends a column, table or owner the viewer may not hold, whatever the client asks for", async () => {
@@ -331,12 +432,18 @@ describe("the desktop sync prototype", () => {
       if (copy !== memberCopy) await copy.sync();
       await expectCopy(copy.db, db, copy.viewer);
     }
-    // The personal-use player's copy received only its own account's change.
+    // The personal-use player's copy received only its own account's change. After the wait for older
+    // transactions (settled) the change is below the pull's horizon, as the administrator's pull from
+    // the same cursor shows: the personal pull is empty because of its scope, not its horizon.
     const before = await logSize();
     await db.execute(sql`UPDATE players SET notes = 'changed' WHERE id = ${top}`);
     expect(await logSize()).toBe(before + 1);
-    const pulled = await pullChanges(db, (await syncScope(db, personal))!, personalCopy.store.state!.cursor);
+    await settled(db);
+    const cursor = personalCopy.store.state!.cursor;
+    const pulled = await pullChanges(db, (await syncScope(db, personal))!, cursor);
     expect(pulled.changes).toEqual([]);
+    const seen = (await pullChanges(db, (await syncScope(db, admin))!, cursor)).changes.find((c) => c.t === "players");
+    expect(seen?.rows.map((row) => row[seen.cols.indexOf("id")]) ?? []).toContain(top);
   });
 
   it("logs nothing for an update that changes nothing a copy holds", async () => {
@@ -364,6 +471,143 @@ describe("the desktop sync prototype", () => {
       await copy.sync();
       await expectCopy(copy.db, db, copy.viewer);
     }
+  });
+
+  it("reads a teammate in full again who left and returned around a sync that stopped after narrowing the copy", async () => {
+    const copy = await newCopy(member);
+    await copy.sync();
+    await db.update(players).set({ teamMember: false }).where(eq(players.id, jungle));
+    try {
+      await stoppedSync(copy);
+      expect(rowsOf(await copy.db.execute(sql`SELECT 1 FROM player_champion_pools WHERE player_id = ${jungle}`))).toHaveLength(0);
+    } finally {
+      await db.update(players).set({ teamMember: true }).where(eq(players.id, jungle));
+    }
+    // Back before the next sync, which must read them in full: rows that never changed have no log entry to bring them.
+    await copy.sync();
+    await expectCopy(copy.db, db, member);
+    await holdsScope(copy);
+  });
+
+  it("reads in full again a team right, teammates' statistics or the viewer's own player lost and regained around a sync that stopped", async () => {
+    const all: Capability[] = [...STANDARD_PLAYER];
+    const without = (v: Session, right: Capability): Session => ({ ...v, capabilities: v.capabilities!.filter((c) => c !== right) });
+    const cases: Array<{ name: string; viewer: Session; away: (v: Session) => Session }> = [
+      { name: "the team's rows (view-team)", viewer: session({ playerId: mid, capabilities: all }), away: (v) => without(v, "view-team") },
+      { name: "teammates' statistics", viewer: session({ playerId: mid, capabilities: all }), away: (v) => without(v, "view-teammate-stats") },
+      { name: "the viewer's own player", viewer: session({ playerId: mid, capabilities: all }), away: (v) => ({ ...v, playerId: null }) },
+    ];
+    const failures: string[] = [];
+    for (const { name, viewer, away } of cases) {
+      const copy = await newCopy(viewer);
+      await copy.sync();
+      copy.viewer = away(viewer);
+      await stoppedSync(copy);
+      copy.viewer = viewer;
+      await copy.sync();
+      try {
+        await expectCopy(copy.db, db, viewer);
+        await holdsScope(copy);
+      } catch (err) {
+        failures.push(`${name}: ${(err as Error).message.split("\n")[0]}`);
+      }
+    }
+    expect(failures).toEqual([]);
+  });
+
+  it("runs one sync at a time on a copy", async () => {
+    const copy = await newCopy(member);
+    await copy.sync();
+    await db.update(players).set({ teamMember: false }).where(eq(players.id, jungle));
+    let firstDone!: () => void;
+    const first = new Promise<void>((resolve) => (firstDone = resolve));
+    try {
+      // Two runs start at once; the second pulls once the first is done and the teammate is back.
+      const a = copy.sync().finally(firstDone);
+      const b = copy.sync({
+        beforePull: async () => {
+          await first;
+          await db.update(players).set({ teamMember: true }).where(eq(players.id, jungle));
+        },
+      });
+      await Promise.all([a, b]);
+    } finally {
+      await db.update(players).set({ teamMember: true }).where(eq(players.id, jungle));
+    }
+    await copy.sync();
+    await expectCopy(copy.db, db, member);
+    await holdsScope(copy);
+  });
+
+  it("reads a teammate in full again who left while their rows were read, and returned before the next sync", async () => {
+    const copy = await newCopy(member);
+    await copy.sync();
+    await db.update(players).set({ teamMember: false }).where(eq(players.id, jungle));
+    await copy.sync();
+    await db.update(players).set({ teamMember: true }).where(eq(players.id, jungle));
+    let left = false;
+    try {
+      // The pull sees them back; they leave again once the first page of their rows is read.
+      await copy.sync({
+        pageLimit: 1,
+        onPage: async () => {
+          if (left) return;
+          left = true;
+          await db.update(players).set({ teamMember: false }).where(eq(players.id, jungle));
+        },
+      });
+      expect(left).toBe(true);
+    } finally {
+      await db.update(players).set({ teamMember: true }).where(eq(players.id, jungle));
+    }
+    await copy.sync();
+    await expectCopy(copy.db, db, member);
+    await holdsScope(copy);
+  });
+
+  it("reads again what a change of scope hid while a copy started", async () => {
+    const copy = await newCopy(member);
+    let left = false;
+    let back = false;
+    try {
+      // A teammate leaves once the first page is read, and is back before the first pull.
+      await copy.sync({
+        onPage: async () => {
+          if (left) return;
+          left = true;
+          await db.update(players).set({ teamMember: false }).where(eq(players.id, jungle));
+        },
+        beforePull: async () => {
+          if (back || !left) return;
+          back = true;
+          await db.update(players).set({ teamMember: true }).where(eq(players.id, jungle));
+        },
+      });
+      expect(back).toBe(true);
+    } finally {
+      await db.update(players).set({ teamMember: true }).where(eq(players.id, jungle));
+    }
+    await expectCopy(copy.db, db, member);
+    await holdsScope(copy);
+  });
+
+  it("ignores a table a newer server sends that this client does not know", async () => {
+    const copy = await newCopy(member);
+    const base = transport(db, () => member);
+    const digest = async () => (await syncScope(db, member))!.digest;
+    const newer: SyncTransport = {
+      start: async () => {
+        const start = await base.start();
+        return { ...start, tables: [...start.tables, "a_newer_table"] };
+      },
+      snapshot: async (table, after, owners) => (table === "a_newer_table" ? { t: table, cols: ["id"], rows: [["x"]], next: null, digest: await digest() } : base.snapshot(table, after, owners)),
+      pull: async (cursor) => {
+        const result = await base.pull(cursor);
+        return { ...result, changes: [...result.changes, { t: "a_newer_table", cols: ["id"], rows: [["x"]], del: [] }] };
+      },
+    };
+    expect(await syncNow(copy.db, newer, copy.store, { maxPulls: 1000 })).toMatchObject({ snapshot: true, complete: true });
+    await expectCopy(copy.db, db, member);
   });
 
   it("gives teammates' statistics, the rank included, only with view-teammate-stats, and takes them back", async () => {
@@ -462,7 +706,8 @@ describe("the desktop sync prototype", () => {
     const names = async () => Object.fromEntries(rowsOf<{ id: string; display_name: string }>(await memberCopy.db.execute(sql`SELECT id, display_name FROM players`)).map((r) => [r.id, r.display_name]));
     try {
       await db.execute(sql`UPDATE players SET display_name = 'Demo Mid (younger)' WHERE id = ${mid}`);
-      await memberCopy.sync();
+      // No wait for the transactions running now: this test holds one of them open itself.
+      await memberCopy.sync({ settle: false });
       // The younger transaction's change waits too: a cursor past it would skip the older one when it commits.
       expect((await names())[mid]).not.toBe("Demo Mid (younger)");
     } finally {
@@ -473,6 +718,39 @@ describe("the desktop sync prototype", () => {
     expect((await names())[jungle]).toBe("Demo Jungle (older)");
     expect((await names())[mid]).toBe("Demo Mid (younger)");
     await expectCopy(memberCopy.db, db, member);
+  });
+
+  it.skipIf(!onPostgres)("starts a copy at a cursor that misses no transaction still open when it started", async () => {
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    let opened!: () => void;
+    const open = new Promise<void>((resolve) => (opened = resolve));
+    // An older transaction writes and stays open while a new copy starts; a younger one writes and commits first.
+    const older = db.transaction(async (tx) => {
+      await tx.execute(sql`UPDATE players SET display_name = 'Demo Support (older)' WHERE id = ${support}`);
+      opened();
+      await held;
+    });
+    await open;
+    const starting = await newCopy(member);
+    const names = async () => Object.fromEntries(rowsOf<{ id: string; display_name: string }>(await starting.db.execute(sql`SELECT id, display_name FROM players`)).map((r) => [r.id, r.display_name]));
+    try {
+      await db.execute(sql`UPDATE players SET display_name = 'Demo Top (younger)' WHERE id = ${top}`);
+      // No wait for the transactions running now: this test holds one of them open itself.
+      expect((await starting.sync({ settle: false })).snapshot).toBe(true);
+      // The snapshot read the open transaction's row as it was, and the younger one's as committed.
+      expect((await names())[support]).not.toBe("Demo Support (older)");
+      expect((await names())[top]).toBe("Demo Top (younger)");
+    } finally {
+      release();
+      await older;
+    }
+    // The start cursor is below the transaction that was open, so a later pull carries its change. A
+    // cursor past it (a fresh transaction id, or the snapshot's xmax once a younger one has committed)
+    // would skip it for good.
+    await starting.sync();
+    expect((await names())[support]).toBe("Demo Support (older)");
+    await expectCopy(starting.db, db, member);
   });
 
   it("starts a copy again from a snapshot when the log was pruned past its cursor, or the cursor is another database's", async () => {
@@ -497,5 +775,23 @@ describe("the desktop sync prototype", () => {
       expect(report.snapshot).toBe(true);
       await expectCopy(memberCopy.db, db, member);
     }
+  });
+
+  it("says whether a sync caught up, and pulls after a resync met on its last allowed pull", async () => {
+    const copy = await newCopy(member);
+    expect(await copy.sync()).toMatchObject({ snapshot: true, complete: true });
+    // Three changes at one entry a pull: a sync allowed two pulls stops short, and says so.
+    for (const note of ["one", "two", "three"]) await db.execute(sql`UPDATE players SET notes = ${`caught up? ${note}`} WHERE id = ${top}`);
+    let report = await copy.sync({ pullLimit: 1 }, 2);
+    expect(report).toMatchObject({ pulls: 2, complete: false, cursor: copy.store.state!.cursor });
+    report = await copy.sync({ pullLimit: 1 });
+    expect(report).toMatchObject({ snapshot: false, complete: true, cursor: copy.store.state!.cursor });
+    await expectCopy(copy.db, db, member);
+    // The log pruned past the copy's cursor: its one allowed pull meets the resync, and the snapshot still gets its pull.
+    await db.execute(sql`UPDATE players SET notes = 'pruned past the copy' WHERE id = ${top}`);
+    expect(await pruneLog(db, new Date(Date.now() + 60_000))).toBeGreaterThan(0);
+    report = await copy.sync({}, 1);
+    expect(report).toMatchObject({ snapshot: true, pulls: 2, complete: true, cursor: copy.store.state!.cursor });
+    await expectCopy(copy.db, db, member);
   });
 });

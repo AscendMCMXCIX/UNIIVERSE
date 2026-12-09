@@ -1,7 +1,7 @@
 "use server";
 
 import { publicErrorMessage } from "@/server/errors";
-import { revalidatePath } from "next/cache";
+import { revalidatePath } from "@/server/revalidate";
 import { invalidatePublicTeam } from "@/server/public/team";
 import { z } from "zod";
 import { ROLES } from "@/domain/roles";
@@ -13,6 +13,7 @@ import { archivePlayer, getOrCreateTeam, PlayerValidationError, setLineupSlot, s
 import { canViewPlayerStats } from "@/server/auth/permissions";
 import { auditPlayerName, recordAudit } from "@/server/audit/log";
 import { guardArchiveProfile } from "@/server/auth/account-admin";
+import { riotKeyConfigured } from "@/server/riot/configured";
 
 export type ActionResult<T = undefined> = { ok: true; data?: T } | { ok: false; error: string };
 
@@ -257,7 +258,7 @@ export async function cardPreviewFiguresAction(playerId: string, role: string | 
     if (!player) return { ok: false, error: "Player not found." };
     const { getPlayerOverview } = await import("@/server/players/overview");
     const { seasonFigures } = await import("@/server/team/roster");
-    const overview = await getPlayerOverview(db, player, { mode: "all", role: parsedRole ?? player.primaryRole ?? null, riotConfigured: !!process.env.RIOT_API_KEY });
+    const overview = await getPlayerOverview(db, player, { mode: "all", role: parsedRole ?? player.primaryRole ?? null, riotConfigured: riotKeyConfigured() });
     const { seasonLabel } = await import("@/domain/season");
     return { ok: true, data: { season: overview.summary.record.games > 0 ? seasonFigures(overview.summary) : null, seasonLabel: seasonLabel(overview.season) } };
   } catch (err) {

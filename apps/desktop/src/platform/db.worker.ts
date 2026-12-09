@@ -2,12 +2,15 @@
   The desktop's database runs here, in a dedicated worker: PGlite (Postgres compiled to WebAssembly)
   stored in the app's private file system (OPFS) through a pool of synchronous access handles, so
   the data stays on disk rather than in memory and survives restarts. Queries run off the interface
-  thread; the app talks to this worker through PGliteWorker (src/platform/local-db.ts).
+  thread; the app talks to this worker through PGliteWorker (src/platform/local-db.ts). Each database
+  it starts is migrated and turned read-only first (db-prepare.ts).
 */
 import { PGlite } from "@electric-sql/pglite";
 import { OpfsAhpFS } from "@electric-sql/pglite/opfs-ahp";
 import { Memfs2OpfsFS } from "@electric-sql/pglite/memfs2opfs";
 import { worker } from "@electric-sql/pglite/worker";
+import { dbFailure } from "./db-messages";
+import { prepareLocalDatabase } from "./db-prepare";
 
 export interface LocalDbMeta {
   /** OPFS directory name: one per signed-in account, so accounts on one computer never share data. */
@@ -38,13 +41,22 @@ async function hasDatabase(name: string): Promise<boolean> {
 
 worker({
   async init(options) {
-    const meta = options.meta as LocalDbMeta;
-    const existing = await hasDatabase(meta.name);
-    const started = performance.now();
-    const fs = meta.backend === "mirror" ? new Memfs2OpfsFS(meta.name) : new OpfsAhpFS(meta.name, AHP_POOL);
-    const pg = new PGlite({ fs, ...(existing || !meta.seed ? {} : { loadDataDir: meta.seed }) });
-    await pg.waitReady;
-    console.info(`[db.worker] ${existing ? "opened" : meta.seed ? "created from image" : "created empty"} in ${Math.round(performance.now() - started)} ms`);
-    return pg;
+    try {
+      const meta = options.meta as LocalDbMeta;
+      const existing = await hasDatabase(meta.name);
+      const started = performance.now();
+      const fs = meta.backend === "mirror" ? new Memfs2OpfsFS(meta.name) : new OpfsAhpFS(meta.name, AHP_POOL);
+      const pg = new PGlite({ fs, ...(existing || !meta.seed ? {} : { loadDataDir: meta.seed }) });
+      await pg.waitReady;
+      // Migrated and read-only before any window reads it (db-prepare.ts).
+      await prepareLocalDatabase(pg);
+      console.info(`[db.worker] ${existing ? "opened" : meta.seed ? "created from image" : "created empty"} in ${Math.round(performance.now() - started)} ms`);
+      return pg;
+    } catch (error) {
+      // PGlite's worker tells no window that its start failed: each would wait for the database
+      // for ever (0.6). This window hears it here, closes the worker and says so (local-db.ts).
+      postMessage(dbFailure(error));
+      throw error;
+    }
   },
 });

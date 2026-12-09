@@ -13,6 +13,7 @@ import { cn } from "@/lib/cn";
 import { RAIL_FADE, RAIL_HIGHLIGHT, RAIL_HOVER, RAIL_ICON, RAIL_ICON_IDLE, RAIL_ROW } from "@/lib/sidebar";
 import { ACCOUNT_ROW, ACCOUNT_ROW_ICON, ACCOUNT_ROW_IDLE, ACCOUNT_ROW_LABEL } from "@/lib/sheet";
 import { MenuItem } from "@/components/ui/menu";
+import { PLATFORM } from "@/lib/platform";
 
 /*
   Install App: one entry beside Settings (the sidebar, the phone's account screen, a tablet's avatar
@@ -25,7 +26,8 @@ import { MenuItem } from "@/components/ui/menu";
   - Elsewhere: the exact steps for that browser, or the honest alternative (another browser),
     never a button that does nothing.
   The entry is hidden in the installed app (its display mode) and once installed from this tab;
-  nothing is remembered, so no other browser or device assumes it is installed.
+  nothing is remembered, so no other browser or device assumes it is installed. The desktop app
+  never shows it: it is the installed app (src/lib/platform.ts).
 */
 
 const InstallContext = React.createContext<() => void>(() => undefined);
@@ -50,7 +52,7 @@ export function InstallAppProvider({ children }: { children: React.ReactNode }) 
 export function InstallAppEntry({ variant, beforeOpen, className }: { variant: "sidebar" | "public" | "row" | "menu"; beforeOpen?: () => void; className?: string }) {
   const openWindow = React.useContext(InstallContext);
   const state = useInstallState();
-  if (state.ready && (state.standalone || state.installed)) return null;
+  if (PLATFORM === "desktop" || (state.ready && (state.standalone || state.installed))) return null;
   const onClick = () => {
     beforeOpen?.();
     openWindow();

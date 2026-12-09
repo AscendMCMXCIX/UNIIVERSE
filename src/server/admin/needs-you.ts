@@ -7,6 +7,7 @@ import { getScheduleOverrides, TICK_JOB_ORDER } from "@/server/jobs/scheduler";
 import { healthNotices } from "@/server/ops/health-notices";
 import { failuresInARow, RETIRED_JOB_KEYS } from "@/server/ops/refresh-status";
 import { formatDate, isoDay } from "@/lib/format";
+import { riotKeyConfigured } from "@/server/riot/configured";
 
 /*
   The Dashboard's "Needs you" card (the overhaul's S9c): what an administrator should act on, each
@@ -49,7 +50,7 @@ export async function loadNeedsYou(db: Db, accounts: AccountView[], now = new Da
 
   const withProfile = active.filter((a) => a.playerId);
   if (withProfile.length) {
-    const states = await accountStatesForPlayers(db, withProfile.map((a) => a.playerId!), !!process.env.RIOT_API_KEY, now);
+    const states = await accountStatesForPlayers(db, withProfile.map((a) => a.playerId!), riotKeyConfigured(), now);
     for (const a of withProfile) if (states[a.playerId!]?.state === "error") items.push({ key: `riot-${a.userId}`, text: `${name(a)}'s Riot account needs attention.`, href: person(a), tone: "bad" });
   }
 

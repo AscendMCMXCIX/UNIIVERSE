@@ -2,7 +2,7 @@
 
 import { publicErrorMessage } from "@/server/errors";
 import { releaseLease } from "@/server/jobs/background";
-import { revalidatePath } from "next/cache";
+import { revalidatePath } from "@/server/revalidate";
 import { getAppDb } from "@/server/bootstrap";
 import { requirePermission, requireRiotAccountEditor } from "@/server/auth/session";
 import { AccountError, accountForBrowser, addAccount, checkNewAccount, listAccountsForPlayer, listPendingAccounts, removeAccount, reorderAccounts, setMainAccount, withoutRank, type RiotAccountRecord } from "@/server/accounts/repository";

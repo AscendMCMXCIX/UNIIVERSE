@@ -3,6 +3,7 @@
   app's private file system. The interface thread holds only this client.
 */
 import { PGliteWorker } from "@electric-sql/pglite/worker";
+import { connectLocalDatabase } from "./db-connect";
 import type { LocalDbMeta } from "./db.worker";
 
 export async function localDatabaseExists(name: string): Promise<boolean> {
@@ -16,10 +17,10 @@ export async function localDatabaseExists(name: string): Promise<boolean> {
   }
 }
 
+/** The account's database, once it is ready to answer; a failure to open or prepare it throws (db-connect.ts). */
 export async function openLocalDatabase(meta: LocalDbMeta): Promise<PGliteWorker> {
   const worker = new Worker(new URL("./db.worker.ts", import.meta.url), { type: "module", name: "uniiverse-db" });
-  const client = await PGliteWorker.create(worker, { meta });
-  return client;
+  return connectLocalDatabase(worker, () => PGliteWorker.create(worker, { meta }));
 }
 
 /** Removes an account's local database (sign-out with "remove this computer's copy", or a reset). */

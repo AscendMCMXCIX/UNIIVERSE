@@ -2,8 +2,9 @@
   next/headers in the desktop. Cookies here are the page's own document cookies: the interface
   preferences the web app keeps in cookies (collapsed sidebar, rows per page, view mode) are written by
   client components through document.cookie and read back by server components through cookies(), as
-  on the web. The desktop never keeps a session token in a cookie: its credential is held by the
-  native shell (see src/platform/session.ts).
+  on the web. The desktop never keeps a session token in a cookie: the native shell holds its token
+  (src-tauri/src/server.rs, reached only through src/platform/native.ts), and the member it stands
+  for is src/platform/session-state.ts's snapshot.
 */
 
 export interface CookieValue {

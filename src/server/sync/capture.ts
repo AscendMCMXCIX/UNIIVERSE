@@ -1,6 +1,6 @@
 import { sql } from "drizzle-orm";
 import type { Db } from "@/server/db/types";
-import { REPLICATED, type ReplicatedTable } from "./catalogue";
+import { REPLICATED, type ReplicatedTable } from "@/sync/catalogue";
 
 /*
   Change capture for the desktop's sync (docs/2.0/SYNC.md, "The change log").

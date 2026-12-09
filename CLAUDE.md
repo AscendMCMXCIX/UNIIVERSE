@@ -129,6 +129,7 @@ The owner's directive of 9 Dec 2026 adds a Windows desktop client to UNIIVERSE. 
 - **One codebase.** The desktop compiles the web's own `src/` (ADR 0003). Change shared code so both clients get the change, and keep the website's suites green. Don't copy web code into `apps/desktop`.
 - **A narrow native surface** (ADR 0002). A new native power is a new named command, with its own permission, test and decision record. Never a broad plugin grant or a core permission.
 - **Desktop tests**, in addition to §2's:
+  - `pnpm --dir apps/desktop typecheck` and `pnpm --dir apps/desktop test:unit` (`pnpm verify` lints `apps/`, but its typecheck and unit tests leave it out);
   - `pnpm --dir apps/desktop test:e2e`;
   - in `apps/desktop/src-tauri`: `cargo test`, `cargo clippy --all-targets -- -D warnings` and `cargo fmt --check`;
   - for changes to the shell, the native check (`docs/2.0/TESTING.md` §4).

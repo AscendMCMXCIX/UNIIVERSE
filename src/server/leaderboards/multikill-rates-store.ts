@@ -2,6 +2,7 @@ import { eq, sql } from "drizzle-orm";
 import type { Db } from "@/server/db/types";
 import { appSettings } from "@/server/db/schema";
 import { registerLocalCache } from "@/server/observability/cache";
+import { PLATFORM } from "@/lib/platform";
 import { getOrCreateTeam } from "@/server/repositories/team";
 import { loadCountingReading } from "@/server/accounts/multikill-counting";
 import { seasonGames } from "@/domain/leaderboard-records";
@@ -194,8 +195,12 @@ async function computeAndStore(db: Db, season: number, rule: CountingRule | unde
   }
 }
 
-/** What the board scores with for a season: the champion rates, or none (and why), the board then holding each game to its role's rate. */
-export type MultikillRatesLoad = { table: ChampionRateTable; stored: StoredChampionRates; computed: boolean } | { table: null; stored: null; reason: "failed" };
+/**
+ * What the board scores with for a season: the champion rates, or none (and why), the board then
+ * holding each game to its role's rate. "not-stored": the desktop's copy holds no usable stored
+ * rates for the season, and the device never works them out (docs/2.0/SYNC.md §1).
+ */
+export type MultikillRatesLoad = { table: ChampionRateTable; stored: StoredChampionRates; computed: boolean } | { table: null; stored: null; reason: "failed" | "not-stored" };
 
 /**
  * The season's champion rates for a page: the stored ones when they are this season's, of this
@@ -211,6 +216,10 @@ export async function loadMultikillRates(db: Db, season: number, rule: CountingR
     const row = await storedRow(db, now().getTime());
     const stored = row?.seasons[String(season)];
     if (storedRatesUsable(stored, season, rule)) return { table: championRateTable(stored), stored, computed: false };
+    // The copy never computes shared data (docs/2.0/SYNC.md §1): the rates are worked out from the
+    // other players of every stored game, which a device holds at most in part; it scores with the
+    // rates the server stored, and without them holds each game to its role's rate and says so.
+    if (PLATFORM === "desktop") return { table: null, stored: null, reason: "not-stored" };
     if (options.store === false) {
       const rates = await computeSeasonRates(db, season, { rule, now: now() });
       return { table: championRateTable(rates), stored: rates, computed: true };

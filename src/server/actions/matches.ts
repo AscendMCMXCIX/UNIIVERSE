@@ -1,7 +1,7 @@
 "use server";
 
 import { publicErrorMessage } from "@/server/errors";
-import { revalidatePath } from "next/cache";
+import { revalidatePath } from "@/server/revalidate";
 import { getAppDb } from "@/server/bootstrap";
 import { hasPermission, NotAuthorizedError, requireTeamMember } from "@/server/auth/session";
 import { addTeamBookmark, getTeamBookmark, playerHasGame, removeTeamBookmark } from "@/server/matches/links";

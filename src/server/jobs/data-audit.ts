@@ -18,6 +18,7 @@ import { matchViewConsistency } from "@/server/players/match-consistency";
 import { riotIdFamily } from "@/server/riot/id-family";
 import { publicRiotDataAllowed } from "@/server/public/access";
 import { laneOpponentAudit } from "@/server/accounts/lane-opponents";
+import { riotKeyConfigured } from "@/server/riot/configured";
 
 type Row = Record<string, unknown>;
 function rows(result: unknown): Row[] {
@@ -210,7 +211,7 @@ defineJob({
       ok: true,
       summary: {
         currentPatch: current?.patch ?? null,
-        riotKeyConfigured: !!process.env.RIOT_API_KEY,
+        riotKeyConfigured: riotKeyConfigured(),
         // A Personal key may not serve Riot data publicly: this must stay false unless the product
         // holds a Production key registered for the public pages (server/public/access.ts).
         publicRiotData: publicRiotDataAllowed(),
