@@ -6,6 +6,9 @@ import { PGliteWorker } from "@electric-sql/pglite/worker";
 import { connectLocalDatabase } from "./db-connect";
 import type { LocalDbMeta } from "./db.worker";
 
+/** The local copy the release build opens (src/platform/start-inputs.ts): its folder in the app's private file system. */
+export const LOCAL_DATABASE_NAME = "uniiverse";
+
 export async function localDatabaseExists(name: string): Promise<boolean> {
   const root = await navigator.storage.getDirectory();
   try {

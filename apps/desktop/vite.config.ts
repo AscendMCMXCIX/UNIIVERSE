@@ -4,6 +4,7 @@ import { defineConfig, runnerImport, type Plugin, type UserConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { clientBoundaries } from "./build/client-boundaries.ts";
+import { demoImage } from "./build/demo-image.ts";
 import { idPath, realDir } from "./build/paths.ts";
 import { noSwappedModules, platformSwap } from "./build/platform-swap.ts";
 import { renderCache } from "./build/render-cache.ts";
@@ -33,6 +34,19 @@ import { noServerActions, serverActions } from "./build/server-actions.ts";
 
   This file imports no web module (webInputs below), and its imports and build/'s name their files'
   extensions, so Vite loads it with no warning (build/config.test.ts).
+
+  Two flavors come from this one config, both production builds (the define below sets NODE_ENV,
+  and no code reads Vite's per-mode values: build/config.test.ts):
+    - the release flavor, in dist/, the only folder the shell embeds (src-tauri/tauri.conf.json):
+      `vite build`, and `vite preview` serves it. No source maps, no demo database, no test hooks
+      and no address parameters: it starts on the local copy with nobody signed in
+      (src/platform/start-inputs.ts);
+    - the test flavor, in dist-test/: `vite build --mode desktop-test` (pnpm build:test), served by
+      `vite preview --mode desktop-test`; the development server (`pnpm dev`, `tauri dev`) is this
+      flavor too. It differs from the release flavor only in its folder, its source maps, one more
+      swap (TEST_SWAPS: the start's inputs become the prototype's, src/testing/start-inputs.ts) and
+      the demo database image (build/demo-image.ts). The mode is not called "test", which is
+      Vitest's.
 */
 
 /** This directory, as the build's module ids name it. */
@@ -58,6 +72,17 @@ const SWAPS: Record<string, string> = {
   [`${webSrc}/server/riot/configured`]: `${platform}/riot-configured.ts`,
   [`${webSrc}/server/public/access`]: `${platform}/public-access.ts`,
 };
+
+/**
+ * The test flavor's one more swap: the start's inputs (src/platform/start.ts imports them) become
+ * the prototype's, with the demo database, the address parameters and the test hooks.
+ */
+const TEST_SWAPS: Record<string, string> = {
+  [`${platform}/start-inputs`]: at("src/testing/start-inputs.ts"),
+};
+
+/** The mode that builds the test flavor, and that `vite preview` serves it in. */
+const TEST_MODE = "desktop-test";
 
 /** Swaps that may match no import, each with its reason. The build fails for any other swap that matches nothing. */
 const STANDING: Record<string, string> = {
@@ -98,19 +123,22 @@ function earlyScripts(web: WebInputs): Plugin {
 const shim = (file: string) => `${shims}/${file}`;
 const stub = (name: string) => shim(`node/${name}.ts`);
 
-export default defineConfig(async (): Promise<UserConfig> => {
+export default defineConfig(async ({ command, mode, isPreview }): Promise<UserConfig> => {
+  const testFlavor = mode === TEST_MODE || (command === "serve" && !isPreview);
+  const swaps = testFlavor ? { ...SWAPS, ...TEST_SWAPS } : SWAPS;
   const web = await webInputs();
   return {
     root: here,
     base: "/",
     plugins: [
-      platformSwap(SWAPS, { standing: STANDING }),
+      platformSwap(swaps, { standing: STANDING }),
       renderCache({ root: webSrc, target: `${platform}/render-cache.ts` }),
       react(),
       tailwindcss(),
       clientBoundaries({ roots: [webSrc, shims], marker: `${platform}/client-marker.ts` }),
       serverActions({ lists: { callable: web.DESKTOP_ACTIONS, notOnDesktop: web.NOT_ON_DESKTOP }, client: `${platform}/server-actions.ts`, actionsDir }),
       earlyScripts(web),
+      ...(testFlavor ? [demoImage({ file: at("test-data/demo-db.tar.gz") })] : []),
     ],
     resolve: {
       alias: [
@@ -143,12 +171,12 @@ export default defineConfig(async (): Promise<UserConfig> => {
     // and `define` above still apply), so no swap applies in it. The build fails if it reaches a
     // module the desktop replaces, or any module of src/server/actions. The development server runs
     // the page's plugins on workers too, so only a build shows what a worker's bundle holds.
-    worker: { format: "es", plugins: () => [noSwappedModules(SWAPS), noServerActions({ actionsDir })] },
+    worker: { format: "es", plugins: () => [noSwappedModules(swaps), noServerActions({ actionsDir })] },
     build: {
       target: "es2022",
-      outDir: "dist",
+      outDir: testFlavor ? "dist-test" : "dist",
       emptyOutDir: true,
-      sourcemap: true,
+      sourcemap: testFlavor,
       chunkSizeWarningLimit: 4096,
     },
   };

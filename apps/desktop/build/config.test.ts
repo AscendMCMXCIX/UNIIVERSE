@@ -1,13 +1,15 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { loadConfigFromFile, type HtmlTagDescriptor, type Logger, type Plugin, type PluginOption } from "vite";
+import { loadConfigFromFile, type Alias, type ConfigEnv, type HtmlTagDescriptor, type Logger, type Plugin, type PluginOption, type UserConfig } from "vite";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { CAPTURE_IMAGE_ERRORS_SCRIPT } from "../../../src/components/ui/image-errors.ts";
 import { EARLY_TAPS_SCRIPT } from "../../../src/components/early-taps.ts";
 import { INPUT_KIND_SCRIPT } from "../../../src/components/ui/input-kind.ts";
 import { idPath, isInside, realDir, realPath } from "./paths.ts";
+import type { SwapApi } from "./platform-swap.ts";
+import { importMetaReads, valueImports } from "./source-scan.ts";
 
 /*
   The desktop's Vite config (vite.config.ts), loaded as Vite loads it for a build.
@@ -56,10 +58,15 @@ function capturingLogger(): { logger: Logger; logged: Logged[] } {
   return { logger, logged };
 }
 
-/** The config file as `vite build` loads it, with what Vite logged while loading it. */
-async function loadForBuild(file: string, root: string) {
+/** How `vite build` loads a config: the release flavor's build. */
+const RELEASE_BUILD: ConfigEnv = { command: "build", mode: "production" };
+/** How `vite build --mode desktop-test` (pnpm build:test) loads it: the test flavor's build. */
+const TEST_BUILD: ConfigEnv = { command: "build", mode: "desktop-test" };
+
+/** The config file as Vite loads it for a command (`vite build` unless given), with what Vite logged while loading it. */
+async function loadConfig(file: string, root: string, env: ConfigEnv = RELEASE_BUILD) {
   const { logger, logged } = capturingLogger();
-  const loaded = await loadConfigFromFile({ command: "build", mode: "production" }, file, root, "info", logger);
+  const loaded = await loadConfigFromFile(env, file, root, "info", logger);
   return { loaded, logged };
 }
 
@@ -82,9 +89,9 @@ afterAll(() => {
 });
 
 describe("the desktop's Vite config, as a build loads it", () => {
-  let build: Awaited<ReturnType<typeof loadForBuild>>;
+  let build: Awaited<ReturnType<typeof loadConfig>>;
   beforeAll(async () => {
-    build = await loadForBuild(configPath, desktop);
+    build = await loadConfig(configPath, desktop);
   }, 60_000);
 
   it("loads with no native-config warning: nothing is logged at all", () => {
@@ -118,7 +125,7 @@ describe("the warning the config avoids", () => {
       join(fixtures, "vite.config.ts"),
       `import { CAPTURE_IMAGE_ERRORS_SCRIPT } from ${JSON.stringify(idPath(webModule))};\nexport default { define: { EARLY: JSON.stringify(CAPTURE_IMAGE_ERRORS_SCRIPT) } };\n`,
     );
-    const { loaded, logged } = await loadForBuild(join(fixtures, "vite.config.ts"), fixtures);
+    const { loaded, logged } = await loadConfig(join(fixtures, "vite.config.ts"), fixtures);
     expect(loaded?.config.define).toEqual({ EARLY: JSON.stringify(CAPTURE_IMAGE_ERRORS_SCRIPT) });
     expect((loaded?.dependencies ?? []).map((file) => idPath(realPath(file) ?? file))).toContain(idPath(webModule));
     const warnings = logged.filter((entry) => entry.level === "warn").map((entry) => entry.message);
@@ -127,4 +134,212 @@ describe("the warning the config avoids", () => {
     expect(warnings[0]).toContain("ESM syntax in a file loaded as CommonJS");
     expect(warnings[0]).toContain("image-errors.ts");
   }, 60_000);
+});
+
+/*
+  The two flavors (vite.config.ts). The release flavor is dist/, the folder the shell embeds; the
+  test flavor is dist-test/, with the demo database and the test inputs. Which flavor a command
+  gets, and that the two differ in nothing but what the config declares: the same define, the same
+  steps, the same swaps but one. Nothing the code reads can tell the modes apart either: no module
+  of the web's src/ or of apps/desktop/src reads import.meta.env, the one thing a mode changes on
+  its own. That the module graphs differ only by the test inputs is shown by the builds.
+*/
+
+const platformDir = idPath(join(desktop, "src/platform"));
+/** The test flavor's one more swap: the start's inputs, by module path, and their replacement. */
+const START_INPUTS = `${platformDir}/start-inputs`;
+const TEST_INPUTS = idPath(join(desktop, "src/testing/start-inputs.ts"));
+
+/** The swaps each swap plugin of a list was given (build/platform-swap.ts, SwapApi). */
+function swapsOf(list: readonly Plugin[]): { plugin: string; swaps: Readonly<Record<string, string>> }[] {
+  return list.flatMap((plugin) => {
+    const api = plugin.api as Partial<SwapApi> | undefined;
+    return api?.swaps ? [{ plugin: plugin.name, swaps: api.swaps }] : [];
+  });
+}
+
+async function workerPlugins(config: UserConfig): Promise<Plugin[]> {
+  const option = config.worker?.plugins;
+  return plugins(typeof option === "function" ? await option() : []);
+}
+
+/** Which flavor a loaded config is, by each of its four marks. */
+function flavorMarks(config: UserConfig) {
+  const all = plugins(config.plugins);
+  return {
+    outDir: config.build?.outDir,
+    sourcemap: config.build?.sourcemap,
+    demoImage: all.some((plugin) => plugin.name === "uniiverse:demo-image"),
+    testInputs: swapsOf(all).some(({ swaps }) => swaps[START_INPUTS] === TEST_INPUTS),
+  };
+}
+const RELEASE = { outDir: "dist", sourcemap: false, demoImage: false, testInputs: false };
+const TEST = { outDir: "dist-test", sourcemap: true, demoImage: true, testInputs: true };
+
+/** A value as plain data, so two configs can be compared: patterns and functions by their text. */
+function plain(value: unknown): unknown {
+  if (value instanceof RegExp) return `RegExp ${String(value)}`;
+  if (typeof value === "function") return `function ${value.toString()}`;
+  if (Array.isArray(value)) return value.map(plain);
+  if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, plain(entry)]));
+  return value;
+}
+
+type SwapList = ReturnType<typeof swapsOf>;
+/** A config as plain data, with these parts named. */
+interface Shape {
+  [key: string]: unknown;
+  plugins: string[];
+  swaps: SwapList;
+  worker: { [key: string]: unknown; swaps: SwapList };
+}
+
+/** A config as plain data: its plugins by name, with the swaps each was given; the worker's likewise. */
+async function shape(config: UserConfig): Promise<Shape> {
+  const all = plugins(config.plugins);
+  const worker = await workerPlugins(config);
+  return plain({
+    ...config,
+    plugins: all.map((plugin) => plugin.name),
+    swaps: swapsOf(all),
+    worker: { ...config.worker, plugins: worker.map((plugin) => plugin.name), swaps: swapsOf(worker) },
+  }) as Shape;
+}
+
+/** Where two plain values differ, as dotted paths: objects key by key, anything else whole. */
+function differences(a: unknown, b: unknown, at = ""): string[] {
+  const isObject = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
+  if (isObject(a) && isObject(b)) {
+    return [...new Set([...Object.keys(a), ...Object.keys(b)])].sort().flatMap((key) => differences(a[key], b[key], at ? `${at}.${key}` : key));
+  }
+  return JSON.stringify(a) === JSON.stringify(b) ? [] : [at];
+}
+
+/** The extensions Vite tries for an import that names none, in its order, then a folder's index. */
+const EXTENSIONS = [".mjs", ".js", ".mts", ".ts", ".jsx", ".tsx", ".json"];
+
+/**
+ * The file an import names, by the config's aliases, relative paths and Vite's extensions; null for
+ * a package, which is never a swap's module: every swap names a file of src/ (checked below).
+ */
+function resolveImport(specifier: string, importer: string, aliases: readonly Alias[]): string | null {
+  const alias = aliases.find(({ find }) => (typeof find === "string" ? specifier === find || specifier.startsWith(`${find}/`) : find.test(specifier)));
+  const target = !alias ? specifier : typeof alias.find === "string" ? alias.replacement + specifier.slice(alias.find.length) : specifier.replace(alias.find, alias.replacement);
+  if (!target.startsWith(".") && !isAbsolute(target)) return null;
+  const base = isAbsolute(target) ? target : resolve(dirname(importer), target);
+  for (const candidate of [base, ...EXTENSIONS.map((extension) => base + extension), ...EXTENSIONS.map((extension) => join(base, `index${extension}`))]) {
+    if (existsSync(candidate) && statSync(candidate).isFile()) return realPath(candidate) ?? candidate;
+  }
+  throw new Error(`${specifier}, imported by ${importer}, names no file`);
+}
+
+/**
+ * The imports of a replacement that reach a module the desktop replaces. A replacement's own imports
+ * are never swapped (build/platform-swap.ts), so such an import would load the web's module in place
+ * of the desktop's. A seam may build on the module it replaces; the test inputs may not, since the
+ * release inputs they replace must not ship in the test flavor's start either.
+ */
+function swappedImports(text: string, replacement: string, swaps: Readonly<Record<string, string>>, aliases: readonly Alias[]): string[] {
+  const originals = new Map(Object.keys(swaps).map((original) => [resolveImport(original, configPath, []), original] as const));
+  const own = Object.entries(swaps).find(([, file]) => (realPath(file) ?? file) === (realPath(replacement) ?? replacement))?.[0];
+  const ownFile = own === undefined || (realPath(replacement) ?? replacement) === (realPath(TEST_INPUTS) ?? TEST_INPUTS) ? null : resolveImport(own, configPath, []);
+  return valueImports(text).filter((specifier) => {
+    const file = resolveImport(specifier, replacement, aliases);
+    return file !== null && originals.has(file) && file !== ownFile;
+  });
+}
+
+describe("the two flavors", () => {
+  const loads: Record<string, Awaited<ReturnType<typeof loadConfig>>> = {};
+  const COMMANDS: [string, ConfigEnv, typeof RELEASE | typeof TEST][] = [
+    ["vite build", RELEASE_BUILD, RELEASE],
+    ["vite build --mode desktop-test", TEST_BUILD, TEST],
+    ["vite build --mode development", { command: "build", mode: "development" }, RELEASE],
+    ["vite (the development server, and tauri dev)", { command: "serve", mode: "development" }, TEST],
+    ["vite preview", { command: "serve", mode: "production", isPreview: true }, RELEASE],
+    ["vite preview --mode desktop-test", { command: "serve", mode: "desktop-test", isPreview: true }, TEST],
+  ];
+  beforeAll(async () => {
+    for (const [command, env] of COMMANDS) loads[command] = await loadConfig(configPath, desktop, env);
+  }, 120_000);
+  const config = (command: string) => loads[command]!.loaded!.config;
+
+  it.each(COMMANDS)("%s gets its flavor, by all four marks, and loads with nothing logged", (command, _env, flavor) => {
+    expect(loads[command]!.logged.filter((entry) => entry.level !== "info")).toEqual([]);
+    expect(flavorMarks(config(command))).toEqual(flavor);
+  });
+
+  it("differ only in their folder, their source maps, the test inputs' swap and the demo image", async () => {
+    const release = await shape(config("vite build"));
+    const test = await shape(config("vite build --mode desktop-test"));
+    expect(differences(release, test)).toEqual(["build.outDir", "build.sourcemap", "plugins", "swaps", "worker.swaps"]);
+    expect(test.plugins).toEqual([...release.plugins, "uniiverse:demo-image"]);
+    const withTestInputs = ({ plugin, swaps }: SwapList[number]) => ({ plugin, swaps: { ...swaps, [START_INPUTS]: TEST_INPUTS } });
+    expect(release.swaps).toHaveLength(1);
+    expect(test.swaps).toEqual(release.swaps.map(withTestInputs));
+    expect(release.worker.swaps).toHaveLength(1);
+    expect(test.worker.swaps).toEqual(release.worker.swaps.map(withTestInputs));
+    expect(Object.keys(release.swaps[0]!.swaps)).not.toContain(START_INPUTS);
+  });
+
+  it("share one define, which makes both production builds", () => {
+    const define = config("vite build").define;
+    expect(config("vite build --mode desktop-test").define).toEqual(define);
+    expect(define?.["process.env.NODE_ENV"]).toBe(JSON.stringify("production"));
+  });
+
+  it("swap only files of src/, so an import of a package can never reach a swapped module", () => {
+    const swaps = swapsOf(plugins(config("vite build --mode desktop-test").plugins))[0]!.swaps;
+    const files = Object.keys(swaps).map((original) => resolveImport(original, configPath, [])!);
+    expect(files.filter((file) => !isInside(file, webSrc) && !isInside(file, join(desktop, "src"))).map((file) => idPath(file))).toEqual([]);
+  });
+
+  it("no replacement's own imports reach a module the desktop replaces, and the test inputs not even the release inputs", () => {
+    const test = config("vite build --mode desktop-test");
+    const swaps = swapsOf(plugins(test.plugins))[0]!.swaps;
+    const aliases = test.resolve!.alias as Alias[];
+    const found = Object.values(swaps).flatMap((replacement) =>
+      swappedImports(readFileSync(replacement, "utf8"), replacement, swaps, aliases).map((specifier) => `${idPath(relative(desktop, replacement))} imports ${specifier}`),
+    );
+    expect(found).toEqual([]);
+    expect(Object.values(swaps)).toContain(TEST_INPUTS);
+  });
+
+  it("the check above fires: on an import of a swapped module, by the alias or a relative path, and on the test inputs importing the release inputs", () => {
+    const test = config("vite build --mode desktop-test");
+    const swaps = swapsOf(plugins(test.plugins))[0]!.swaps;
+    const aliases = test.resolve!.alias as Alias[];
+    const planted = ['import { getDb } from "@/server/db/client";', 'import { isDesktop } from "../../../../src/lib/platform";', 'import { startInputs } from "../platform/start-inputs";', 'import type { Db } from "@/server/db/types";'].join("\n");
+    expect(swappedImports(planted, TEST_INPUTS, swaps, aliases)).toEqual(["@/server/db/client", "../../../../src/lib/platform", "../platform/start-inputs"]);
+    // A seam may build on the module it replaces, but not on another's.
+    const seam = swaps[`${webSrc}/server/db/client`]!;
+    expect(swappedImports('import { getDb } from "@/server/db/client";\nimport { createDb } from "@/server/db/create";', seam, swaps, aliases)).toEqual(["@/server/db/create"]);
+  });
+});
+
+/** Every source file under a folder. */
+function sourceFiles(dir: string): string[] {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const file = join(dir, entry.name);
+    if (entry.isDirectory()) return entry.name === "node_modules" ? [] : sourceFiles(file);
+    return /\.(?:[cm]?[jt]sx?)$/.test(entry.name) ? [file] : [];
+  });
+}
+
+/** The properties of import.meta the same in both flavors' builds. */
+const MODE_FREE = new Set(["url", "glob", "hot", "dirname", "filename", "resolve"]);
+
+describe("what a mode could change", () => {
+  it("no module of the web's src/ or of apps/desktop/src reads import.meta.env, or import.meta whole", () => {
+    const files = [...sourceFiles(webSrc), ...sourceFiles(join(desktop, "src"))];
+    expect(files.length).toBeGreaterThan(1000);
+    const reads = files.flatMap((file) => {
+      const text = readFileSync(file, "utf8");
+      if (!/import\s*\.\s*meta/.test(text)) return [];
+      return importMetaReads(text)
+        .filter((property) => !MODE_FREE.has(property))
+        .map((property) => `${idPath(relative(desktop, file))}: import.meta ${property}`);
+    });
+    expect(reads).toEqual([]);
+  });
 });
