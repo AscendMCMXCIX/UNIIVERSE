@@ -1,0 +1,281 @@
+//! Requests from the desktop to the UNIIVERSE server (docs/2.0/decisions/0006-desktop-auth.md).
+//!
+//! The web view never holds the session token and never talks to the server itself (its content
+//! security policy allows no remote connections). It asks this module, which:
+//!   - sends only to the one server this build was made for (https, or a loopback address in
+//!     development), fixed at build time and never settable from the web view;
+//!   - sends only to the server's desktop endpoints (`/api/desktop/...`), GET or POST;
+//!   - attaches the token from the operating system's credential store, and forgets it when the
+//!     server says the session is over (401);
+//!   - follows no redirects and accepts answers up to a size limit.
+
+use std::time::Duration;
+
+use reqwest::{redirect::Policy, Method};
+use serde::Serialize;
+use serde_json::{json, Value};
+use url::{Host, Url};
+
+use crate::error::{Error, Result};
+use crate::secure::TokenStore;
+
+/// TLS for the whole process: rustls with ring, the provider the updater plugin installs too, so the
+/// app carries one. rustls 0.23.48 deprecates ring's provider for its lack of post-quantum key
+/// exchange; moving to aws-lc-rs follows the updater plugin (docs/2.0/decisions/0006-desktop-auth.md).
+/// Installing it again is a no-op.
+pub fn install_crypto_provider() {
+    #[allow(deprecated)]
+    let _ = rustls::crypto::ring::default_provider().install_default();
+}
+
+/// The largest answer accepted (a snapshot page is well under 1 MB).
+pub const MAX_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
+const PREFIX: &str = "/api/desktop/";
+
+/// The server this build talks to: https, or http on a loopback address for development. An origin
+/// only: no path, query, fragment or credentials.
+pub fn parse_origin(value: &str) -> Result<Url> {
+    let url = Url::parse(value).map_err(|_| Error::Origin(value.into()))?;
+    let loopback = match url.host() {
+        Some(Host::Domain(name)) => name == "localhost",
+        Some(Host::Ipv4(ip)) => ip.is_loopback(),
+        Some(Host::Ipv6(ip)) => ip.is_loopback(),
+        None => false,
+    };
+    let bare = url.path() == "/"
+        && url.query().is_none()
+        && url.fragment().is_none()
+        && url.username().is_empty()
+        && url.password().is_none();
+    match url.scheme() {
+        "https" if bare && url.host().is_some() => Ok(url),
+        "http" if bare && loopback => Ok(url),
+        _ => Err(Error::Origin(value.into())),
+    }
+}
+
+/// The URL of a desktop endpoint on the origin, or an error for anything else. The path is checked
+/// before it is joined (plain characters, no dot segments, no percent-encoding outside the query)
+/// and the joined URL again (same origin, still under the prefix).
+pub fn endpoint(origin: &Url, path: &str) -> Result<Url> {
+    let refuse = || Error::Path(path.chars().take(200).collect());
+    let (route, query) = path.split_once('?').unwrap_or((path, ""));
+    let route_ok = route.starts_with(PREFIX)
+        && route
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-_./".contains(&b))
+        && !route.contains("..")
+        && !route.contains("//")
+        && !route.contains("/./");
+    let query_ok = query
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b"-_.~%=&+,".contains(&b));
+    if path.len() > 2048 || !route_ok || !query_ok {
+        return Err(refuse());
+    }
+    let url = origin.join(path).map_err(|_| refuse())?;
+    if url.origin() != origin.origin() || !url.path().starts_with(PREFIX) {
+        return Err(refuse());
+    }
+    Ok(url)
+}
+
+/// A server answer as the web view receives it.
+#[derive(Debug, Serialize)]
+pub struct Reply {
+    pub status: u16,
+    pub body: Value,
+}
+
+pub struct ServerClient {
+    origin: Url,
+    http: reqwest::Client,
+    tokens: TokenStore,
+}
+
+impl ServerClient {
+    pub fn new(origin: Url, tokens: TokenStore) -> Result<Self> {
+        install_crypto_provider();
+        let http = reqwest::Client::builder()
+            .redirect(Policy::none())
+            .connect_timeout(Duration::from_secs(10))
+            .timeout(Duration::from_secs(60))
+            .https_only(origin.scheme() == "https")
+            .user_agent(concat!("UNIIVERSE-Desktop/", env!("CARGO_PKG_VERSION")))
+            .build()
+            .map_err(|_| Error::Unreachable)?;
+        Ok(Self {
+            origin,
+            http,
+            tokens,
+        })
+    }
+
+    pub fn origin(&self) -> &Url {
+        &self.origin
+    }
+
+    pub fn signed_in(&self) -> Result<bool> {
+        Ok(self.tokens.get()?.is_some())
+    }
+
+    /// The token, for the update check alone (sent to this same server's update endpoint).
+    pub(crate) fn token_for_updates(&self) -> Result<Option<String>> {
+        self.tokens.get()
+    }
+
+    /// Signs in with a username and password: the server's answer goes back to the web view
+    /// without the token, which goes to the credential store.
+    pub async fn sign_in(&self, username: &str, password: &str) -> Result<Reply> {
+        let url = endpoint(&self.origin, "/api/desktop/session")?;
+        let response = self
+            .http
+            .post(url)
+            .json(&json!({ "username": username, "password": password }))
+            .send()
+            .await
+            .map_err(|_| Error::Unreachable)?;
+        let status = response.status().as_u16();
+        let mut body = read_body(response).await?;
+        if status == 200 {
+            let token = body
+                .get("token")
+                .and_then(Value::as_str)
+                .filter(|t| !t.is_empty())
+                .ok_or(Error::BadResponse)?
+                .to_owned();
+            self.tokens.set(&token)?;
+        }
+        if let Some(fields) = body.as_object_mut() {
+            fields.remove("token");
+        }
+        Ok(Reply { status, body })
+    }
+
+    /// Ends the session on the server when it can be reached, and forgets the token either way.
+    pub async fn sign_out(&self) -> Result<()> {
+        if let Some(token) = self.tokens.get()? {
+            if let Ok(url) = endpoint(&self.origin, "/api/desktop/session/end") {
+                let _ = self.http.post(url).bearer_auth(token).send().await;
+            }
+        }
+        self.tokens.delete()
+    }
+
+    /// A request to a desktop endpoint with the stored session.
+    pub async fn request(&self, method: &str, path: &str, body: Option<Value>) -> Result<Reply> {
+        let method = match method {
+            "GET" => Method::GET,
+            "POST" => Method::POST,
+            other => return Err(Error::Method(other.chars().take(20).collect())),
+        };
+        let url = endpoint(&self.origin, path)?;
+        let token = self.tokens.get()?.ok_or(Error::SignedOut)?;
+        let mut request = self.http.request(method, url).bearer_auth(token);
+        if let Some(body) = body {
+            request = request.json(&body);
+        }
+        let response = request.send().await.map_err(|_| Error::Unreachable)?;
+        let status = response.status().as_u16();
+        if status == 401 {
+            // The server ended or refused the session: the token is no use any more.
+            self.tokens.delete()?;
+        }
+        Ok(Reply {
+            status,
+            body: read_body(response).await?,
+        })
+    }
+}
+
+/// The answer's JSON, within the size limit; an empty or non-JSON error answer (a proxy's error page) is null.
+async fn read_body(mut response: reqwest::Response) -> Result<Value> {
+    let success = response.status().is_success();
+    if response
+        .content_length()
+        .is_some_and(|n| n > MAX_RESPONSE_BYTES as u64)
+    {
+        return Err(Error::TooLarge(MAX_RESPONSE_BYTES));
+    }
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(|_| Error::Unreachable)? {
+        if bytes.len() + chunk.len() > MAX_RESPONSE_BYTES {
+            return Err(Error::TooLarge(MAX_RESPONSE_BYTES));
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    if bytes.is_empty() {
+        return Ok(Value::Null);
+    }
+    match serde_json::from_slice(&bytes) {
+        Ok(value) => Ok(value),
+        Err(_) if !success => Ok(Value::Null),
+        Err(_) => Err(Error::BadResponse),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn accepts_https_origins_and_loopback_http_only() {
+        for good in [
+            "https://uniiverse.example",
+            "https://uniiverse.example/",
+            "http://127.0.0.1:3000",
+            "http://localhost:3000",
+            "http://[::1]:3000",
+        ] {
+            assert!(parse_origin(good).is_ok(), "{good}");
+        }
+        for bad in [
+            "http://uniiverse.example",
+            "https://uniiverse.example/app",
+            "https://user:pw@uniiverse.example",
+            "https://uniiverse.example/?x=1",
+            "https://uniiverse.example/#x",
+            "ftp://uniiverse.example",
+            "file:///etc/passwd",
+            "not a url",
+            "http://10.0.0.5:3000",
+        ] {
+            assert!(parse_origin(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn reaches_only_desktop_endpoints_on_the_origin() {
+        let origin = parse_origin("https://uniiverse.example").unwrap();
+        for good in [
+            "/api/desktop/sync/pull",
+            "/api/desktop/sync/pull?cursor=123.45&limit=500",
+            "/api/desktop/session",
+            "/api/desktop/actions/run?name=save-lineup",
+        ] {
+            let url = endpoint(&origin, good).unwrap_or_else(|e| panic!("{good}: {e}"));
+            assert_eq!(url.origin(), origin.origin());
+            assert!(url.path().starts_with(PREFIX), "{good}");
+        }
+        for bad in [
+            "/api/admin/users",
+            "/api/desktop",
+            "/api/desktop/../admin",
+            "/api/desktop/%2e%2e/admin",
+            "/api/desktop/./sync",
+            "/api/desktop//sync",
+            "//evil.example/api/desktop/sync",
+            "https://evil.example/api/desktop/sync",
+            "/api/desktop/sync#fragment",
+            "/api/desktop/sync\\..\\admin",
+            "/api/desktop/sync?next=https://evil.example/",
+            "/api/desktop/sy nc",
+            "api/desktop/sync",
+            "",
+        ] {
+            assert!(endpoint(&origin, bad).is_err(), "{bad}");
+        }
+        let long = format!("/api/desktop/{}", "a".repeat(2100));
+        assert!(endpoint(&origin, &long).is_err());
+    }
+}

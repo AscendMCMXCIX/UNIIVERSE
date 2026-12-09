@@ -1,0 +1,14 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "main",
+  "description": "The main window: the app's own six commands, and nothing of the native side besides (no file system, shell, process, HTTP or updater plugin permissions; no core permissions).",
+  "windows": ["main"],
+  "permissions": [
+    "allow-session-status",
+    "allow-sign-in",
+    "allow-sign-out",
+    "allow-server-request",
+    "allow-update-check",
+    "allow-update-install"
+  ]
+}
