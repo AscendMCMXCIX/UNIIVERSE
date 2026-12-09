@@ -19,17 +19,18 @@ import { fileURLToPath } from "node:url";
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const image = join(root, "test-data", "demo-db.tar.gz");
 
-// The image used to be made in public/, which Vite copies into every build, the release build's
-// too: one left there by an older checkout is moved here, so that it cannot ship.
+// The image used to be made in public/. No build reads that folder now (vite.config.ts: publicDir:
+// false), so one left there by an older checkout could not ship; it is moved here, or removed when
+// test-data/ has one, rather than left as a stray copy of a database.
 const old = join(root, "public", "demo-db.tar.gz");
 if (existsSync(old)) {
   if (existsSync(image)) {
     rmSync(old);
-    console.log("demo image: removed an older copy from public/, which every build copies (test-data/ has one)");
+    console.log("demo image: removed an older copy from public/ (test-data/ has one)");
   } else {
     mkdirSync(dirname(image), { recursive: true });
     renameSync(old, image);
-    console.log("demo image: moved out of public/, which every build copies, to test-data/");
+    console.log("demo image: moved from public/ to test-data/");
   }
 }
 

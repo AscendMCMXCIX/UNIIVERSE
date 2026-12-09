@@ -8,9 +8,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
   rendered. The browser tests run it on both flavors' real inputs (e2e/).
 */
 
-const { log, inputs, element } = vi.hoisted(() => {
+const { log, inputs, element, held } = vi.hoisted(() => {
   const log: unknown[][] = [];
   const element = { id: "app" };
+  /** A first page still being prepared, while a test holds it. */
+  const held: { page: Promise<unknown> | null } = { page: null };
   const inputs = {
     openDatabase: async () => (log.push(["openDatabase"]), "client"),
     session: async (db: unknown) => (log.push(["session", db]), "session"),
@@ -18,7 +20,7 @@ const { log, inputs, element } = vi.hoisted(() => {
     opened: (client: unknown) => void log.push(["opened", client]),
     started: (marks: Record<string, number>) => void log.push(["started", Object.keys(marks)]),
   } as Record<string, unknown>;
-  return { log, inputs, element };
+  return { log, inputs, element, held };
 });
 
 vi.mock("./start-inputs", () => ({ startInputs: inputs }));
@@ -27,7 +29,7 @@ vi.mock("./db-client", () => ({ setDbHandle: (handle: unknown) => void log.push(
 vi.mock("./session-state", () => ({ setDesktopSession: (session: unknown) => void log.push(["setDesktopSession", session]) }));
 vi.mock("./server-facts", () => ({ setServerFacts: (facts: unknown) => void log.push(["setServerFacts", facts]) }));
 vi.mock("./root-layout", () => ({ default: function RootLayout() {}, rootMetadata: async () => ({}) }));
-vi.mock("../router/app", () => ({ DesktopApp: function DesktopApp() {}, prepareInitial: async () => (log.push(["prepareInitial"]), "initial") }));
+vi.mock("../router/app", () => ({ DesktopApp: function DesktopApp() {}, prepareInitial: async () => (log.push(["prepareInitial"]), (await held.page) ?? "initial") }));
 vi.mock("react-dom/client", () => ({
   createRoot: (at: unknown) => (log.push(["createRoot", at]), { render: (node: { type: { name: string }; props: Record<string, unknown> }) => void log.push(["render", node.type.name, Object.keys(node.props).sort(), node.props.initial]) }),
 }));
@@ -39,6 +41,7 @@ const page = { body: { textContent: "" }, getElementById: (id: string) => (id ==
 
 beforeEach(() => {
   log.length = 0;
+  held.page = null;
   Object.assign(inputs, original);
   page.body.textContent = "";
   vi.stubGlobal("document", page);
@@ -68,6 +71,23 @@ describe("the start", () => {
     Object.assign(inputs, { serverFacts: () => (log.push(["serverFacts"]), null), opened: undefined, started: undefined });
     await start();
     expect(log.map(([step]) => step)).toEqual(["openDatabase", "openDesktopDb", "setDbHandle", "session", "setDesktopSession", "serverFacts", "prepareInitial", "createRoot", "render"]);
+  });
+
+  it("renders nothing until the first page is ready, then the app once: the window's first frame stays until then", async () => {
+    let ready!: (page: unknown) => void;
+    held.page = new Promise((resolve) => (ready = resolve));
+    const started = start();
+    await vi.waitFor(() => expect(log.at(-1)).toEqual(["prepareInitial"]));
+    // Everything before the first page has run; while it is prepared, nothing is rendered: no
+    // placeholder, empty or invisible, takes the place of the window's first frame.
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(log.map(([step]) => step).filter((step) => step === "render")).toEqual([]);
+    ready("initial");
+    await started;
+    expect(log.filter(([step]) => step === "createRoot" || step === "render")).toEqual([
+      ["createRoot", element],
+      ["render", "DesktopApp", ["RootLayout", "initial", "rootMetadata"], "initial"],
+    ]);
   });
 
   it("renders nothing when the database does not open, and leaves the failure to its caller", async () => {

@@ -9,7 +9,8 @@ import type { Plugin } from "vite";
     - The development server serves it at /demo-db.tar.gz.
     - A build emits it as an asset of that name at the root of its folder (dist-test/), where
       vite preview serves it.
-  It is not in public/, which Vite copies into every build, the release build's too.
+  The desktop has no public folder (vite.config.ts: publicDir: false), so this plugin is the only
+  way the image reaches a build's folder.
 */
 
 /** The image's name in the test flavor's folder, and the address the test start fetches. */

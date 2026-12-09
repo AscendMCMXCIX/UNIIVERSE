@@ -5,18 +5,24 @@ import { defineConfig } from "@playwright/test";
   vite preview, in Chromium at a desktop window size:
     - desktop-client: the test flavor (dist-test/, pnpm build:test), on the demo database image
       (scripts/ensure-demo-image.mjs), with the address parameters and the test hooks the specs
-      use. Every spec but release.spec.ts. These test the client itself: the router, the local
-      database, the platform adapters;
-    - release: the release flavor (dist/, pnpm build), the folder the shell embeds. release.spec.ts.
+      use. Every spec but release.spec.ts, whose checks hold for the release flavor only. These test
+      the client itself: the router, the local database, the platform adapters;
+    - release: the release flavor (dist/, pnpm build), the folder the shell embeds. Every test with
+      @release in its title, in any spec: release.spec.ts, and the parts of other specs that must
+      pass on both flavors.
   The native shell has its own checks (docs/2.0/TESTING.md).
 
     pnpm --dir apps/desktop test:e2e        (builds both flavors, then runs the specs)
 
   Each test gets a fresh browser context, so a fresh origin-private file system: the local database
-  is created at the start of every test (from the image, in the test flavor).
+  is created at the start of every test (from the image, in the test flavor). A test that opens a
+  context of its own takes its address from the project's baseURL, never from a fixed port.
+
+  The test flavor is served on DESKTOP_E2E_PORT (4318 unless set) and the release flavor on the
+  next port, so lanes that run side by side each set one port.
 */
 const port = Number(process.env.DESKTOP_E2E_PORT ?? 4318);
-const releasePort = Number(process.env.DESKTOP_E2E_RELEASE_PORT ?? 4319);
+const releasePort = port + 1;
 
 /** vite preview of one flavor's folder, on its own port. */
 const preview = (mode: string, on: number) => ({
@@ -40,7 +46,7 @@ export default defineConfig({
   },
   projects: [
     { name: "desktop-client", testIgnore: /release\.spec\.ts$/, use: { browserName: "chromium", baseURL: `http://127.0.0.1:${port}` } },
-    { name: "release", testMatch: /release\.spec\.ts$/, use: { browserName: "chromium", baseURL: `http://127.0.0.1:${releasePort}` } },
+    { name: "release", grep: /@release/, use: { browserName: "chromium", baseURL: `http://127.0.0.1:${releasePort}` } },
   ],
   webServer: [preview("--mode desktop-test ", port), preview("", releasePort)],
 });

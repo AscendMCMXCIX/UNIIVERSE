@@ -6,8 +6,12 @@ import { PGliteWorker } from "@electric-sql/pglite/worker";
 import { connectLocalDatabase } from "./db-connect";
 import type { LocalDbMeta } from "./db.worker";
 
-/** The local copy the release build opens (src/platform/start-inputs.ts): its folder in the app's private file system. */
-export const LOCAL_DATABASE_NAME = "uniiverse";
+/**
+ * The local copy the release build opens (src/platform/start-inputs.ts): its folder in the app's
+ * private file system. The local copy's lifecycle (ADR 0017) adds its seal, "uniiverse-copy.json",
+ * written beside it once the copy is complete.
+ */
+export const LOCAL_DATABASE_NAME = "uniiverse-copy";
 
 export async function localDatabaseExists(name: string): Promise<boolean> {
   const root = await navigator.storage.getDirectory();

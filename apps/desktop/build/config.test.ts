@@ -282,6 +282,10 @@ describe("the two flavors", () => {
     expect(Object.keys(release.swaps[0]!.swaps)).not.toContain(START_INPUTS);
   });
 
+  it.each(COMMANDS)("%s has no public folder: its folder holds only what the build emits", (command) => {
+    expect(config(command).publicDir).toBe(false);
+  });
+
   it("share one define, which makes both production builds", () => {
     const define = config("vite build").define;
     expect(config("vite build --mode desktop-test").define).toEqual(define);

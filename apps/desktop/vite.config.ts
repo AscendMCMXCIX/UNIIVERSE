@@ -130,6 +130,9 @@ export default defineConfig(async ({ command, mode, isPreview }): Promise<UserCo
   return {
     root: here,
     base: "/",
+    // No public folder: Vite would copy it into both flavors' folders. A flavor's folder holds only
+    // what its build emits (the demo image comes from build/demo-image.ts, in the test flavor only).
+    publicDir: false,
     plugins: [
       platformSwap(swaps, { standing: STANDING }),
       renderCache({ root: webSrc, target: `${platform}/render-cache.ts` }),

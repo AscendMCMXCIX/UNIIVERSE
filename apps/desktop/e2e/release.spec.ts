@@ -6,6 +6,10 @@ import { expect, test, type Page } from "@playwright/test";
   (src/platform/start-inputs.ts), through the same start as the test flavor (src/platform/start.ts).
   The demo database, the address parameters (?as=, ?store=, ?riot=) and the test hooks are the test
   flavor's alone (src/testing/start-inputs.ts), so here they change nothing.
+
+  Every test here carries @release in its title: the release project runs the tests so tagged, in
+  this spec and in any other (playwright.config.ts). This spec's checks hold only for the release
+  flavor, so the test flavor's project leaves it out.
 */
 
 /** The test flavor's hooks, which the release build must not have. */
@@ -47,7 +51,7 @@ function expectOwnRequestsOnly(requests: URL[], origin: string): void {
 }
 
 for (const address of ["/team", "/team?as=local-owner", "/team?as=member&store=memory&riot=on"]) {
-  test(`${address}: nobody is signed in, whatever the address says, so the page asks for a sign-in`, async ({ page, baseURL }) => {
+  test(`${address}: nobody is signed in, whatever the address says, so the page asks for a sign-in @release`, async ({ page, baseURL }) => {
     const seen = watch(page);
     await page.goto(address);
     await expect(page.getByRole("heading", { level: 1, name: "Sign in" })).toBeVisible({ timeout: 60_000 });
@@ -57,12 +61,12 @@ for (const address of ["/team", "/team?as=local-owner", "/team?as=member&store=m
 
     expect(await hooks(page)).toEqual([]);
     // The local copy, made empty: never one of the prototype's demo copies.
-    expect(await originPrivateRoot(page)).toEqual(["uniiverse"]);
+    expect(await originPrivateRoot(page)).toEqual(["uniiverse-copy"]);
     expectOwnRequestsOnly(seen.requests, new URL(baseURL!).origin);
   });
 }
 
-test("a start at / goes to /public, which shows the router's alert on the empty copy until the first sync (tracked: phases 8 and 9)", async ({ page, baseURL }) => {
+test("a start at / goes to /public, which shows the router's alert on the empty copy until the first sync (tracked: phases 8 and 9) @release", async ({ page, baseURL }) => {
   const seen = watch(page);
   await page.goto("/");
   await expect(page.getByRole("alert")).toHaveText("Something went wrong while opening this page.", { timeout: 60_000 });
@@ -72,6 +76,6 @@ test("a start at / goes to /public, which shows the router's alert on the empty 
   expect(seen.errors.some((text) => text.includes(TEAM_NOT_SYNCED))).toBe(true);
 
   expect(await hooks(page)).toEqual([]);
-  expect(await originPrivateRoot(page)).toEqual(["uniiverse"]);
+  expect(await originPrivateRoot(page)).toEqual(["uniiverse-copy"]);
   expectOwnRequestsOnly(seen.requests, new URL(baseURL!).origin);
 });
