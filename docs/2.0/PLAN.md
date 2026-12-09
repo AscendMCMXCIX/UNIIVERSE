@@ -20,7 +20,7 @@ It links to everything else rather than repeating it:
 | `TESTING.md` | The test layers, the verification levels, the release test list |
 | `PERFORMANCE.md` | Baselines, targets and how they are measured |
 
-**Status (9 Dec 2026).** Phases 1 to 5 are done: the audit, the backup verification, the inventory, the architecture and the four prototypes. Phase 6, the shared architecture, is under way and needs no decision from the owner: its shared session guards and the desktop's action call (ADR 0012) are done. Eight decisions, seven actions and four questions from the inventory are the owner's (§5); none blocks phase 6, and each says which phase it blocks. Nothing of 2.0 has reached production, and nothing has run on a Windows machine yet.
+**Status (9 Dec 2026).** Phases 1 to 6 are done: the audit, the backup verification, the inventory, the architecture, the four prototypes and the shared application architecture (tested locally; its pull request runs the web's CI). Phase 7, the desktop application foundation, comes next. Eight decisions, seven actions and four questions from the inventory are the owner's (§5). Each says which phase it blocks; the first needed is D5, for phase 7's checks on Windows. Nothing of 2.0 has reached production, and nothing has run on a Windows machine yet.
 
 ## 1. Verification levels
 
@@ -87,7 +87,7 @@ The directive's twenty steps (§17), in order.
 | 3 | Existing feature and design inventory | **Done**, 9 Dec 2026 | `FEATURE_PARITY.md`; its findings are tracked in §8 and its questions are in §5 |
 | 4 | Architecture evaluation | **Done**; three records wait for the owner | `decisions/` 0001–0011 |
 | 5 | Technical feasibility prototypes | **Done** | `FEASIBILITY.md`, P1–P4 |
-| 6 | Shared application architecture | **In progress**: the guards and the action call are done | |
+| 6 | Shared application architecture | **Done**, 9 Dec 2026: tested locally | Its exit, below; §10 |
 | 7 | Desktop application foundation | Planned | Its Windows checks need D5 |
 | 8 | Authentication and secure local storage | Planned | Its session lifetime is D1 |
 | 9 | Synchronisation infrastructure | Planned | Its deployed cost measurement needs D7 |
@@ -114,7 +114,7 @@ Each phase ends at a recoverable checkpoint: committed, pushed, its tests passin
 
 **Met, 9 Dec 2026.** The counts were run again before the commit: 50 pages, 13 route handlers, 8 layouts, 18 loading, error and not-found files, 94 server actions in 16 modules, 12 of them called by no component, and 112 browser specs. The inventory found one design error, and ADR 0011 corrects it: a game kept on a device can change on the server (an erasure, a backfill), so the device's copy must be dropped when it does. The other findings are in §8, and its questions for the owner in §5.
 
-### Phase 6: shared application architecture
+### Phase 6: shared application architecture (done)
 
 - **Shared session guards.** One implementation, used by the web, by the desktop's endpoints and by the desktop's local rendering:
   - the web: the cookie session, as today;
@@ -148,6 +148,16 @@ Each phase ends at a recoverable checkpoint: committed, pushed, its tests passin
 - the desktop's suite passes;
 - the guard tests cover both session kinds;
 - ADR 0012 is written and has one independent review: shared architecture, under `CLAUDE.md` §8.
+
+**Met, 9 Dec 2026** (at `a1d56aa`; tested locally, as §1 defines it):
+
+- `pnpm verify`: 245 files, 2,251 tests passed, 1 skipped.
+- The database tests on PostgreSQL 16: 144 files, 1,060 tests, all passed. On PGlite: 1,035 passed and 25 skipped, which need PostgreSQL itself: a second session that holds locks or an open transaction, or the bytes its server sends (two files hold nothing else).
+- The desktop's suite, run on a fresh checkout: the typecheck, 94 unit tests and 20 browser tests. The run found one defect, fixed: the demo image's script did not create its folder, which only an earlier run had made. The shell's 24 Rust tests, clippy and fmt passed at `19bc372`, and its code has not changed since. The native check passed 17 of 17 in the release shell under WebKitGTK.
+- The guard tests run every guard for seven kinds of account, once with the token as the browser's cookie and once as the desktop's bearer token, and require the same answers (`tests/db/desktop-session.test.ts`).
+- ADR 0012 is written. Three reviewers reviewed the action call independently, and each of the phase's other parts had an independent review of its own (§10).
+
+Nothing of phase 6 has run on Windows.
 
 ### Phase 7: desktop application foundation
 
@@ -521,4 +531,5 @@ The documents the directive lists (§19), where each is or will be, and its stat
 | 9 Dec 2026 | `0ef5bc2` | Phase 6, the shared sync module: the catalogue, the protocol, applying, the audience rules and the client move to `src/sync/`, and a test holds that code to what the device can run (the desktop imports it in phase 9). Every write to the copy asks to write, and the sync's tests now run on read-only copies, as on the device. Tested on PGlite and PostgreSQL 16; each new check fails when the code it guards is broken (mutation checks). |
 | 9 Dec 2026 | `19bc372` | Phase 6, the platform flag's independent review and its fixes (ADR 0013, which amends ADR 0003). A copy that cannot be prepared now stops the start with its reason instead of leaving the window empty: the one defect the review found, with a regression test that fails without the fix. The read-path sweep counts write refusals at the client; the Riot key scan reads the syntax tree and covers the public Riot data switch; a list holds every module that branches on the platform flag, with its reason. The rest is tracked (§8). |
 | 9 Dec 2026 | `36b902b` | Phase 6, the session guards' independent review (three reviewers and a critic). It found no defect in the code, but tests that could not fail. A matrix now runs every guard for seven kinds of account, once with the token as the browser's cookie and once as the desktop's bearer token, and requires the same answers; overlapping requests are tested with gates, not a timer; the demo viewer check runs in the demo's configuration; a password change keeps the browser signed in and ends the account's other sessions. Mutants that drop capabilities, team membership, the profile or the setup on the bearer path now fail. Tested on PGlite and PostgreSQL 16. The rest is tracked (§8). |
-| 9 Dec 2026 | `b3da04c`, this commit | Phase 6, the shared sync module's independent review (three reviewers, each finding checked by two skeptics). It found no defect the change introduced. Its fixes: the device's import check allows only the database library's own entry points; a test holds a copy's start cursor below a transaction still open, which no test did; the negative pull waits for older transactions and has a positive control; a sync write refuses to run inside another transaction; the four desktop swaps that lacked one now have the type check against the web module; and the documents now say what is verified: the desktop does not import `src/sync/` yet, and the read-path sweep cannot load Admin → Data and finds only the writes the demo data sets off. Each check was shown to fail on its mutant. The pre-existing findings are tracked (§8). |
+| 9 Dec 2026 | `b3da04c`–`cb88533` | Phase 6, the shared sync module's independent review (three reviewers, each finding checked by two skeptics). It found no defect the change introduced. Its fixes: the device's import check allows only the database library's own entry points; a test holds a copy's start cursor below a transaction still open, which no test did; the negative pull waits for older transactions and has a positive control; a sync write refuses to run inside another transaction; the four desktop swaps that lacked one now have the type check against the web module; and the documents now say what is verified: the desktop does not import `src/sync/` yet, and the read-path sweep cannot load Admin → Data and finds only the writes the demo data sets off. Each check was shown to fail on its mutant. The pre-existing findings are tracked (§8). |
+| 9 Dec 2026 | `a1d56aa`, this commit | Phase 6's exit: the web's `pnpm verify`, the database tests on PGlite and PostgreSQL 16, the desktop's typecheck, unit and browser tests on a fresh checkout, and the native check in the release shell. The fresh checkout found that the desktop's demo image script did not create its folder; fixed. Phase 6 is done, tested locally. |
