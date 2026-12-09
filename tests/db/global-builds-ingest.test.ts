@@ -344,8 +344,11 @@ describe("the global builds' ingestion", () => {
     // Some kind was trimmed: more values over the three patches than the stored bound.
     expect(shown.some((r) => Object.values(r.kinds).some((e) => e!.length === STORED_VALUES_PER_KIND + 1))).toBe(true);
     // About one row's kinds per shown key (a full row is about 12 KB), well under the three patches' rows of both groups (All ranks' keys pool both groups: 15 keys against 30 stored rows).
-    expect(pooledBytes / shown.length).toBeLessThan(30_000);
-    expect(pooledBytes).toBeLessThan(fullBytes * 0.7);
+    // Bytes are counted on the PostgreSQL client only (src/server/db/egress.ts): PGlite sends nothing over a connection, so there both reads count 0.
+    if (process.env.TEST_DATABASE_URL) {
+      expect(pooledBytes / shown.length).toBeLessThan(30_000);
+      expect(pooledBytes).toBeLessThan(fullBytes * 0.7);
+    }
   });
 
   // Added 30 Nov 2026 (review integrity-cap-latch, ops-5): the cap counted the files' size, which the retention's deletions and autovacuum never shrink, so once over it every write was refused for good.
