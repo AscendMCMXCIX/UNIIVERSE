@@ -32,6 +32,5 @@ export default defineConfig({
     port,
     reuseExistingServer: !process.env.CI,
     timeout: 60_000,
-    env: { VITE_CONFIG_NATIVE_IGNORE_WARNING: "true" },
   },
 });

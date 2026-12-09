@@ -1,5 +1,5 @@
 import type { Plugin } from "vite";
-import { pathKey, realKey, WINDOWS } from "./paths";
+import { pathKey, realKey, WINDOWS } from "./paths.ts";
 
 /*
   The platform seams (vite.config.ts, SWAPS). The desktop replaces some web-app modules with its own

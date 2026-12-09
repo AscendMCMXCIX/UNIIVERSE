@@ -1,17 +1,13 @@
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { defineConfig, type Plugin } from "vite";
+import { defineConfig, runnerImport, type Plugin, type UserConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
-import { CAPTURE_IMAGE_ERRORS_SCRIPT } from "../../src/components/ui/image-errors";
-import { EARLY_TAPS_SCRIPT } from "../../src/components/early-taps";
-import { INPUT_KIND_SCRIPT } from "../../src/components/ui/input-kind";
-import { DESKTOP_ACTIONS, NOT_ON_DESKTOP } from "../../src/lib/desktop-actions";
-import { clientBoundaries } from "./build/client-boundaries";
-import { idPath, realDir } from "./build/paths";
-import { noSwappedModules, platformSwap } from "./build/platform-swap";
-import { renderCache } from "./build/render-cache";
-import { noServerActions, serverActions } from "./build/server-actions";
+import { clientBoundaries } from "./build/client-boundaries.ts";
+import { idPath, realDir } from "./build/paths.ts";
+import { noSwappedModules, platformSwap } from "./build/platform-swap.ts";
+import { renderCache } from "./build/render-cache.ts";
+import { noServerActions, serverActions } from "./build/server-actions.ts";
 
 /*
   The desktop client compiles the web app's own src/ (pages, layouts, components, loaders, domain
@@ -34,6 +30,9 @@ import { noServerActions, serverActions } from "./build/server-actions";
   whether a step applies. Each step fails the build when it matches nothing it should. At the end of
   the build, a module the desktop replaces, or an unreplaced module of src/server/actions, in the
   page's modules or a worker's fails it too.
+
+  This file imports no web module (webInputs below), and its imports and build/'s name their files'
+  extensions, so Vite loads it with no warning (build/config.test.ts).
 */
 
 /** This directory, as the build's module ids name it. */
@@ -66,13 +65,30 @@ const STANDING: Record<string, string> = {
     "the server's request scope, on Node's AsyncLocalStorage. No module the desktop bundles asks for it today: the session state is swapped and the server actions are stubbed, src/server/revalidate.ts is reached only from those actions, and src/server/desktop/action-call.ts only from API routes the desktop never bundles. A module that asks later gets the stand-in: there is never a desktop request in the desktop",
 };
 
+/** The web modules' values this config reads. */
+type WebInputs = typeof import("./build/web-inputs.ts");
+
+/*
+  The web's values, read by Vite's module runner rather than imported, so none of the web's modules
+  is bundled into this config (build/web-inputs.ts says why that matters). runnerImport resolves a
+  config of its own with configFile: false, so it never loads this file again.
+    - The development server reads them once, at its start: after editing one of these modules,
+      restart it. They are not among the config's own files, whose edits restart it by themselves.
+    - runnerImport is marked experimental in Vite 8. If an upgrade drops it, tsx's tsImport (a
+      devDependency) can load the same file.
+*/
+async function webInputs(): Promise<WebInputs> {
+  const { module } = await runnerImport<WebInputs>(resolve(here, "build/web-inputs.ts"), { root: here, logLevel: "error" });
+  return module;
+}
+
 /*
   The web root layout's first script (src/app/layout.tsx), from the same modules, so the page notes
   failed images, early taps and the kind of input from its first moment, before the app's code runs.
   Less the web's install capture: the desktop is the installed app, and never offers to install.
 */
-function earlyScripts(): Plugin {
-  const script = CAPTURE_IMAGE_ERRORS_SCRIPT + EARLY_TAPS_SCRIPT + INPUT_KIND_SCRIPT;
+function earlyScripts(web: WebInputs): Plugin {
+  const script = web.CAPTURE_IMAGE_ERRORS_SCRIPT + web.EARLY_TAPS_SCRIPT + web.INPUT_KIND_SCRIPT;
   return {
     name: "uniiverse:early-scripts",
     transformIndexHtml: () => [{ tag: "script", children: script, injectTo: "head-prepend" }],
@@ -82,55 +98,58 @@ function earlyScripts(): Plugin {
 const shim = (file: string) => `${shims}/${file}`;
 const stub = (name: string) => shim(`node/${name}.ts`);
 
-export default defineConfig({
-  root: here,
-  base: "/",
-  plugins: [
-    platformSwap(SWAPS, { standing: STANDING }),
-    renderCache({ root: webSrc, target: `${platform}/render-cache.ts` }),
-    react(),
-    tailwindcss(),
-    clientBoundaries({ roots: [webSrc, shims], marker: `${platform}/client-marker.ts` }),
-    serverActions({ lists: { callable: DESKTOP_ACTIONS, notOnDesktop: NOT_ON_DESKTOP }, client: `${platform}/server-actions.ts`, actionsDir }),
-    earlyScripts(),
-  ],
-  resolve: {
-    alias: [
-      { find: /^next\/link$/, replacement: shim("next-link.tsx") },
-      { find: /^next\/navigation$/, replacement: shim("next-navigation.ts") },
-      { find: /^next\/headers$/, replacement: shim("next-headers.ts") },
-      { find: /^next\/server$/, replacement: shim("next-server.ts") },
-      { find: /^next\/cache$/, replacement: shim("next-cache.ts") },
-      { find: /^next\/dynamic$/, replacement: shim("next-dynamic.tsx") },
-      { find: /^next\/web-vitals$/, replacement: shim("next-web-vitals.ts") },
-      { find: /^next\/constants$/, replacement: shim("next-constants.ts") },
-      { find: /^next\/dist\/client\/components\/unrecognized-action-error$/, replacement: shim("next-unrecognized-action.ts") },
-      { find: /^node:crypto$/, replacement: shim("node-crypto.ts") },
-      { find: /^node:(fs|path|os|net|tls|zlib|stream|child_process|module)$/, replacement: stub("unavailable") },
-      { find: /^(postgres|sharp)$/, replacement: stub("unavailable") },
-      { find: /^@\//, replacement: `${webSrc}/` },
+export default defineConfig(async (): Promise<UserConfig> => {
+  const web = await webInputs();
+  return {
+    root: here,
+    base: "/",
+    plugins: [
+      platformSwap(SWAPS, { standing: STANDING }),
+      renderCache({ root: webSrc, target: `${platform}/render-cache.ts` }),
+      react(),
+      tailwindcss(),
+      clientBoundaries({ roots: [webSrc, shims], marker: `${platform}/client-marker.ts` }),
+      serverActions({ lists: { callable: web.DESKTOP_ACTIONS, notOnDesktop: web.NOT_ON_DESKTOP }, client: `${platform}/server-actions.ts`, actionsDir }),
+      earlyScripts(web),
     ],
-    dedupe: ["react", "react-dom", "drizzle-orm", "zod", "lucide-react", "clsx", "@electric-sql/pglite"],
-  },
-  define: {
-    // Server code reads its configuration from process.env; the desktop's is fixed at build time.
-    "process.env.NODE_ENV": JSON.stringify("production"),
-    "process.env.NEXT_PHASE": JSON.stringify(""),
-    "process.env.VERCEL": "undefined",
-    "process.env": JSON.stringify({ UNIIVERSE_DESKTOP: "1", UNIIVERSE_SEED_DEMO: "false", UNIIVERSE_BACKGROUND_REFRESH: "false", UNIIVERSE_FIELD_METRICS: "off" }),
-  },
-  server: { fs: { allow: [repo] } },
-  optimizeDeps: { exclude: ["@electric-sql/pglite"] },
-  // The database worker (src/platform/db.worker.ts) is bundled with these plugins alone (the aliases
-  // and `define` above still apply), so no swap applies in it. The build fails if it reaches a
-  // module the desktop replaces, or any module of src/server/actions. The development server runs
-  // the page's plugins on workers too, so only a build shows what a worker's bundle holds.
-  worker: { format: "es", plugins: () => [noSwappedModules(SWAPS), noServerActions({ actionsDir })] },
-  build: {
-    target: "es2022",
-    outDir: "dist",
-    emptyOutDir: true,
-    sourcemap: true,
-    chunkSizeWarningLimit: 4096,
-  },
+    resolve: {
+      alias: [
+        { find: /^next\/link$/, replacement: shim("next-link.tsx") },
+        { find: /^next\/navigation$/, replacement: shim("next-navigation.ts") },
+        { find: /^next\/headers$/, replacement: shim("next-headers.ts") },
+        { find: /^next\/server$/, replacement: shim("next-server.ts") },
+        { find: /^next\/cache$/, replacement: shim("next-cache.ts") },
+        { find: /^next\/dynamic$/, replacement: shim("next-dynamic.tsx") },
+        { find: /^next\/web-vitals$/, replacement: shim("next-web-vitals.ts") },
+        { find: /^next\/constants$/, replacement: shim("next-constants.ts") },
+        { find: /^next\/dist\/client\/components\/unrecognized-action-error$/, replacement: shim("next-unrecognized-action.ts") },
+        { find: /^node:crypto$/, replacement: shim("node-crypto.ts") },
+        { find: /^node:(fs|path|os|net|tls|zlib|stream|child_process|module)$/, replacement: stub("unavailable") },
+        { find: /^(postgres|sharp)$/, replacement: stub("unavailable") },
+        { find: /^@\//, replacement: `${webSrc}/` },
+      ],
+      dedupe: ["react", "react-dom", "drizzle-orm", "zod", "lucide-react", "clsx", "@electric-sql/pglite"],
+    },
+    define: {
+      // Server code reads its configuration from process.env; the desktop's is fixed at build time.
+      "process.env.NODE_ENV": JSON.stringify("production"),
+      "process.env.NEXT_PHASE": JSON.stringify(""),
+      "process.env.VERCEL": "undefined",
+      "process.env": JSON.stringify({ UNIIVERSE_DESKTOP: "1", UNIIVERSE_SEED_DEMO: "false", UNIIVERSE_BACKGROUND_REFRESH: "false", UNIIVERSE_FIELD_METRICS: "off" }),
+    },
+    server: { fs: { allow: [repo] } },
+    optimizeDeps: { exclude: ["@electric-sql/pglite"] },
+    // The database worker (src/platform/db.worker.ts) is bundled with these plugins alone (the aliases
+    // and `define` above still apply), so no swap applies in it. The build fails if it reaches a
+    // module the desktop replaces, or any module of src/server/actions. The development server runs
+    // the page's plugins on workers too, so only a build shows what a worker's bundle holds.
+    worker: { format: "es", plugins: () => [noSwappedModules(SWAPS), noServerActions({ actionsDir })] },
+    build: {
+      target: "es2022",
+      outDir: "dist",
+      emptyOutDir: true,
+      sourcemap: true,
+      chunkSizeWarningLimit: 4096,
+    },
+  };
 });
