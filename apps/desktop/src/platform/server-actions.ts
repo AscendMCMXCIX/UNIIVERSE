@@ -10,10 +10,14 @@
     - an action that revalidated renders the page again (router.refresh());
     - redirect() inside the action navigates (pushed, as Next pushes an action's redirect), then
       rejects the call with a redirect marked as handled, so the router's boundary only remounts the
-      caller (Next's createRedirectErrorForAction);
+      caller (Next's createRedirectErrorForAction). Only to a path of this app: an answer that
+      redirects anywhere else cannot be read;
     - notFound() inside the action rejects with the not-found signal;
     - an action that threw rejects with the error the web's client gets in production: React's
-      message for an error in a server render, and the server's digest, which its log names.
+      message for an error in a server render, and the server's digest, which its log names. So
+      does an action whose result the wire cannot carry, as React's own serialiser fails on the
+      web. Either way the page is rendered again first if the action revalidated before it
+      failed, as Next sends the new tree with the error.
 
   What the web has no counterpart for fails with a DesktopActionError. Its kind says what the caller
   can rely on: only "no-answer" leaves open whether the action ran; every other kind means it did not.
@@ -24,6 +28,7 @@
 */
 import { decodeWire, encodeWire, WireError } from "@/lib/action-wire";
 import { desktopAction } from "@/lib/desktop-actions";
+import { appPath } from "@/lib/return-path";
 import { currentRouter } from "../router/context";
 import { NotFoundSignal, RedirectSignal } from "../router/signals";
 import { NativeError, serverRequest } from "./native";
@@ -105,8 +110,10 @@ function readAnswer(body: unknown): Answer | null {
   if (outcomes[0] === "result") return { kind: "result", result: fields.result, ...common };
   if (outcomes[0] === "notFound") return fields.notFound === true ? { kind: "notFound", ...common } : null;
   const redirect = fields.redirect as { url?: unknown; type?: unknown } | null;
-  if (typeof redirect !== "object" || redirect === null || typeof redirect.url !== "string" || redirect.url === "" || redirect.type !== "push") return null;
-  return { kind: "redirect", url: redirect.url, ...common };
+  if (typeof redirect !== "object" || redirect === null || redirect.type !== "push") return null;
+  // A path of this app, never another origin: the app's own window navigates only within the app.
+  const url = typeof redirect.url === "string" ? appPath(redirect.url) : null;
+  return url === null ? null : { kind: "redirect", url, ...common };
 }
 
 /** What an export of a "use server" module the desktop does not use does when called (NOT_ON_DESKTOP gives each reason). */
@@ -155,10 +162,15 @@ export async function callServerAction(name: string, args: unknown[]): Promise<u
   }
 
   if (status !== 200) {
-    const code = typeof body === "object" && body !== null ? (body as Record<string, unknown>).error : undefined;
-    const digest = typeof body === "object" && body !== null ? (body as Record<string, unknown>).digest : undefined;
+    const fields: Record<string, unknown> = typeof body === "object" && body !== null && !Array.isArray(body) ? (body as Record<string, unknown>) : {};
+    const code = fields.error;
+    const digest = fields.digest;
+    // The action ran, and threw ("failed") or returned what the wire cannot carry ("unanswerable").
+    if (status === 500 && (code === "failed" || code === "unanswerable") && typeof digest === "string" && /^\d{1,20}$/.test(digest)) {
+      if (fields.refresh === true) currentRouter()?.refresh();
+      throw serverError(digest);
+    }
     // Each of the endpoint's own refusals comes before the action runs (src/server/desktop/action-call.ts).
-    if (status === 500 && code === "failed" && typeof digest === "string" && /^\d{1,20}$/.test(digest)) throw serverError(digest);
     if (status === 401) throw fail("signed-out");
     if (status === 404) throw fail("outdated");
     if (status === 413) throw fail("refused", "That is too large to send to the server.");

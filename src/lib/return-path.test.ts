@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { safeReturnPath } from "./return-path";
+import { appPath, safeReturnPath } from "./return-path";
 
 describe("the address to return to after signing in", () => {
   it("keeps paths on this site, with their query and fragment", () => {
@@ -20,5 +20,15 @@ describe("the address to return to after signing in", () => {
 
   it("keeps an encoded backslash as text in the path, which never leaves the site", () => {
     expect(safeReturnPath("/%5Cevil.example")).toBe("/%5Cevil.example");
+  });
+});
+
+describe("a path on this site", () => {
+  it("is resolved, and anything that would leave the site is none", () => {
+    expect(appPath("/overview/../team?x=1#a")).toBe("/team?x=1#a");
+    expect(appPath("/")).toBe("/");
+    for (const next of [null, undefined, "", "team", "https://evil.example/", "javascript:alert(1)", "//evil.example", "/\\evil.example", "/\t/evil.example", "/\u0000/evil.example"]) {
+      expect(appPath(next), JSON.stringify(next)).toBeNull();
+    }
   });
 });

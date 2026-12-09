@@ -8,7 +8,7 @@ import { CAPTURE_IMAGE_ERRORS_SCRIPT } from "../../src/components/ui/image-error
 import { EARLY_TAPS_SCRIPT } from "../../src/components/early-taps";
 import { INPUT_KIND_SCRIPT } from "../../src/components/ui/input-kind";
 import { DESKTOP_ACTIONS, NOT_ON_DESKTOP } from "../../src/lib/desktop-actions";
-import { serverActions } from "./build/server-actions";
+import { noServerActions, serverActions } from "./build/server-actions";
 
 /*
   The desktop client compiles the web app's own src/ (pages, layouts, components, loaders, domain
@@ -153,7 +153,7 @@ export default defineConfig({
     react(),
     tailwindcss(),
     clientBoundaries(),
-    serverActions({ lists: { callable: DESKTOP_ACTIONS, notOnDesktop: NOT_ON_DESKTOP }, client: resolve(platform, "server-actions.ts") }),
+    serverActions({ lists: { callable: DESKTOP_ACTIONS, notOnDesktop: NOT_ON_DESKTOP }, client: resolve(platform, "server-actions.ts"), actionsDir: resolve(webSrc, "server/actions") }),
     earlyScripts(),
   ],
   resolve: {
@@ -183,7 +183,9 @@ export default defineConfig({
   },
   server: { fs: { allow: [repo] } },
   optimizeDeps: { exclude: ["@electric-sql/pglite"] },
-  worker: { format: "es" },
+  // The database worker (src/platform/db.worker.ts) is bundled with these plugins alone: it never
+  // reaches a server action, and noServerActions fails the build if it does.
+  worker: { format: "es", plugins: () => [noServerActions()] },
   build: {
     target: "es2022",
     outDir: "dist",

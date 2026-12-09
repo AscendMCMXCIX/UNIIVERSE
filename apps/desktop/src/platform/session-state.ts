@@ -8,7 +8,7 @@
   operating system's credential store. This module holds only the server's snapshot of the member
   (setDesktopSession): their identity and rights, refreshed with each sync. The snapshot decides
   only what the device shows from what it already holds. Any change it allows is sent to the
-  server, which runs the same guards again with the bearer session (docs/2.0/decisions/0012-action-rpc.md).
+  server, which runs the same guards again with the bearer session (docs/2.0/decisions/0012-desktop-action-call.md).
 
   Accounts are always required: the web's "open" mode (an automatic local owner) never exists here.
 */

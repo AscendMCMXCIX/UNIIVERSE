@@ -100,13 +100,37 @@ describe("the call", () => {
   });
 
   it("rejects an action that threw with the web's production error and the server's digest", async () => {
-    answers({ status: 500, body: { ok: false, error: "failed", digest: "2873921045" } });
+    answers({ status: 500, body: { ok: false, error: "failed", digest: "2873921045", refresh: false } });
     const error = (await failure(WRITE)) as Error & { digest?: string };
     expect(error).not.toBeInstanceOf(DesktopActionError);
     expect(error.message).toBe(SERVER_ERROR_MESSAGE);
     expect(error.digest).toBe("2873921045");
     expect(error.stack).toBe(`Error: ${SERVER_ERROR_MESSAGE}`);
     expect(order).toEqual([]);
+  });
+
+  it("renders the page again before rejecting, when the action revalidated and then threw", async () => {
+    answers({ status: 500, body: { ok: false, error: "failed", digest: "2873921045", refresh: true, cursor: "905.0" } });
+    expect(await failure(WRITE)).toMatchObject({ message: SERVER_ERROR_MESSAGE, digest: "2873921045" });
+    expect(order).toEqual(["refresh"]);
+  });
+
+  it("rejects as the web does when the action's result cannot cross the wire, after any refresh", async () => {
+    answers({ status: 500, body: { ok: false, error: "unanswerable", digest: "771", refresh: true, cursor: "905.0" } });
+    const error = await failure(WRITE);
+    expect(error).not.toBeInstanceOf(DesktopActionError);
+    expect(error).toMatchObject({ message: SERVER_ERROR_MESSAGE, digest: "771" });
+    expect(order).toEqual(["refresh"]);
+    order.length = 0;
+    answers({ status: 500, body: { ok: false, error: "unanswerable", digest: "771", refresh: false } });
+    expect(await failure(READ)).toMatchObject({ digest: "771" });
+    expect(order).toEqual([]);
+  });
+
+  it("follows a redirect to the path it resolves to", async () => {
+    answers(ok({ redirect: { url: "/matches/../teams?x=1#top", type: "push" } }));
+    expect(await failure(WRITE)).toMatchObject({ url: "/teams?x=1#top", handled: true });
+    expect(order).toEqual(["push /teams?x=1#top"]);
   });
 });
 
@@ -130,6 +154,8 @@ describe("the failures the web has no counterpart for", () => {
     ["an answer that is not JSON", new NativeError("badResponse", "not understood"), "no-answer"],
     ["a crashed function", { status: 500, body: null }, "no-answer"],
     ["a 500 without a digest", { status: 500, body: { ok: false, error: "failed" } }, "no-answer"],
+    ["an unanswerable 500 without a digest", { status: 500, body: { ok: false, error: "unanswerable", refresh: true } }, "no-answer"],
+    ["a 500 with a digest that is not the endpoint's", { status: 500, body: { ok: false, error: "failed", digest: "abc", refresh: true } }, "no-answer"],
     ["a gateway's timeout", { status: 504, body: null }, "no-answer"],
     ["a platform's 503", { status: 503, body: null }, "no-answer"],
   ];
@@ -161,6 +187,12 @@ describe("the failures the web has no counterpart for", () => {
     ["no outcome", { ok: true, refresh: false }],
     ["a replaced redirect", { ok: true, refresh: false, redirect: { url: "/", type: "replace" } }],
     ["a redirect with no address", { ok: true, refresh: false, redirect: { url: "", type: "push" } }],
+    ["a redirect to another site", { ok: true, refresh: true, redirect: { url: "https://evil.example/", type: "push" } }],
+    ["a redirect to a protocol-relative address", { ok: true, refresh: false, redirect: { url: "//evil.example", type: "push" } }],
+    ["a redirect a browser reads as another site", { ok: true, refresh: false, redirect: { url: "/\\evil.example", type: "push" } }],
+    ["a redirect with a control character", { ok: true, refresh: false, redirect: { url: "/\t/evil.example", type: "push" } }],
+    ["a redirect to a script", { ok: true, refresh: false, redirect: { url: "javascript:alert(1)", type: "push" } }],
+    ["a redirect to a relative address", { ok: true, refresh: false, redirect: { url: "teams", type: "push" } }],
     ["notFound that is not true", { ok: true, refresh: false, notFound: 1 }],
     ["a result that is not a wire value", { ok: true, refresh: false, result: { $: "nope" } }],
   ];

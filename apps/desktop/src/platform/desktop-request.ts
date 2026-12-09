@@ -2,8 +2,9 @@
   A desktop request is the server's: a request from the desktop client, served with its bearer token
   (src/server/auth/desktop-request.ts, on Node's AsyncLocalStorage). Nothing in the desktop serves
   one, so this stands in for that module there: there is never a desktop request in the desktop
-  itself. The web module is reached through src/server/revalidate.ts, when a build runs the server
-  actions against the local copy (UNIIVERSE_DESKTOP_ACTIONS=local).
+  itself. The modules that ask today (server actions, src/server/revalidate.ts, the web's session
+  state) are stubbed or swapped in the desktop's build; this answers any module that asks later,
+  without Node's AsyncLocalStorage.
 */
 import type * as Web from "../../../../src/server/auth/desktop-request";
 import type * as Self from "./desktop-request";
