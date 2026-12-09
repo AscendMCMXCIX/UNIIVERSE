@@ -5,7 +5,7 @@ import { eq, sql, type SQL } from "drizzle-orm";
 import { testDb } from "./helpers";
 import { createDb, type DbHandle } from "@/server/db/create";
 import type { Db } from "@/server/db/types";
-import { STANDARD_PLAYER, type Session } from "@/server/auth/permissions";
+import { STANDARD_PLAYER, type Capability, type Session } from "@/server/auth/permissions";
 import { accountMatches, players, rankSnapshots, riotAccounts } from "@/server/db/schema";
 import { isShownPublicly } from "@/domain/social-links";
 import { FixtureStaticProvider } from "@/server/riot/static/fixture";
@@ -148,6 +148,8 @@ interface TransportOptions {
   since?: number | null;
   /** Called with each snapshot page before the client sees it (to change the server between pages). */
   onPage?: (page: SnapshotPage) => Promise<void>;
+  /** Called before each pull, before it waits for the server's older transactions (to change the server between a snapshot and its pull). */
+  beforePull?: () => Promise<void>;
   /** Before the sync's first pull, wait for the transactions running then to finish (`settled`); on unless a test holds one open itself. */
   settle?: boolean;
 }
@@ -190,6 +192,7 @@ function transport(server: Db, viewer: () => Session, options: TransportOptions 
       return wire(page);
     },
     pull: async (cursor) => {
+      await options.beforePull?.();
       if (waitBeforePull) {
         waitBeforePull = false;
         await settled(server);
@@ -203,7 +206,7 @@ interface Copy {
   db: Db;
   viewer: Session;
   store: SyncStateStore & { state: SyncState | null };
-  sync(options?: TransportOptions): Promise<SyncReport>;
+  sync(options?: TransportOptions, maxPulls?: number): Promise<SyncReport>;
 }
 
 describe("the desktop sync prototype", () => {
@@ -221,23 +224,48 @@ describe("the desktop sync prototype", () => {
     // every sync write asks to write (src/sync/apply.ts: copyWrite and pruneRetention; src/sync/client.ts:
     // clearCopy, through copyWrite).
     await handle.db.execute(sql`SET default_transaction_read_only = on`);
+    // One run at a time, as the desktop's lock across its windows will (src/sync/client.ts, exclusive).
+    let running: Promise<void> = Promise.resolve();
     const store: Copy["store"] = {
       state: null,
       load: async () => (store.state ? structuredClone(store.state) : null),
       save: async (state) => {
         store.state = state ? structuredClone(state) : null;
       },
+      exclusive: <T,>(run: () => Promise<T>) => {
+        const turn = running.then(run);
+        running = turn.then(
+          () => undefined,
+          () => undefined,
+        );
+        return turn;
+      },
     };
     const copy: Copy = {
       db: handle.db,
       viewer,
       store,
-      sync: (options = {}) => syncNow(handle.db, transport(db, () => copy.viewer, { ...defaults, ...options }), store, { maxPulls: 1000 }),
+      sync: (options = {}, maxPulls = 1000) => syncNow(handle.db, transport(db, () => copy.viewer, { ...defaults, ...options }), store, { maxPulls }),
     };
     return copy;
   }
 
   const logSize = async () => Number(rowsOf<{ n: number }>(await db.execute(sql`SELECT count(*)::int AS n FROM sync_log`))[0]!.n);
+  /** The copy's saved scope is the server's: nothing of it is left to read again at the next pull. */
+  const holdsScope = async (copy: Copy) => expect(copy.store.state!.scope.digest).toBe((await syncScope(db, copy.viewer))!.digest);
+  /** A sync that narrows the copy, then stops before it saves the scope it reached (the app closes). */
+  async function stoppedSync(copy: Copy): Promise<void> {
+    const save = copy.store.save;
+    copy.store.save = async (state) => {
+      if (state?.scope.digest && state.scope.digest !== copy.store.state?.scope.digest) throw new Error("The app closed.");
+      await save(state);
+    };
+    try {
+      await expect(copy.sync()).rejects.toThrow("The app closed.");
+    } finally {
+      copy.store.save = save;
+    }
+  }
 
   beforeAll(async () => {
     server = await testDb();
@@ -309,6 +337,7 @@ describe("the desktop sync prototype", () => {
       const report = await copy.sync();
       expect(report.snapshot).toBe(true);
       await expectCopy(copy.db, db, copy.viewer);
+      await holdsScope(copy);
     }
     // The same facts stated directly, besides the oracle.
     const ids = async (copy: Copy, q: SQL) => rowsOf<{ id: string }>(await copy.db.execute(q)).map((r) => r.id);
@@ -442,6 +471,143 @@ describe("the desktop sync prototype", () => {
       await copy.sync();
       await expectCopy(copy.db, db, copy.viewer);
     }
+  });
+
+  it("reads a teammate in full again who left and returned around a sync that stopped after narrowing the copy", async () => {
+    const copy = await newCopy(member);
+    await copy.sync();
+    await db.update(players).set({ teamMember: false }).where(eq(players.id, jungle));
+    try {
+      await stoppedSync(copy);
+      expect(rowsOf(await copy.db.execute(sql`SELECT 1 FROM player_champion_pools WHERE player_id = ${jungle}`))).toHaveLength(0);
+    } finally {
+      await db.update(players).set({ teamMember: true }).where(eq(players.id, jungle));
+    }
+    // Back before the next sync, which must read them in full: rows that never changed have no log entry to bring them.
+    await copy.sync();
+    await expectCopy(copy.db, db, member);
+    await holdsScope(copy);
+  });
+
+  it("reads in full again a team right, teammates' statistics or the viewer's own player lost and regained around a sync that stopped", async () => {
+    const all: Capability[] = [...STANDARD_PLAYER];
+    const without = (v: Session, right: Capability): Session => ({ ...v, capabilities: v.capabilities!.filter((c) => c !== right) });
+    const cases: Array<{ name: string; viewer: Session; away: (v: Session) => Session }> = [
+      { name: "the team's rows (view-team)", viewer: session({ playerId: mid, capabilities: all }), away: (v) => without(v, "view-team") },
+      { name: "teammates' statistics", viewer: session({ playerId: mid, capabilities: all }), away: (v) => without(v, "view-teammate-stats") },
+      { name: "the viewer's own player", viewer: session({ playerId: mid, capabilities: all }), away: (v) => ({ ...v, playerId: null }) },
+    ];
+    const failures: string[] = [];
+    for (const { name, viewer, away } of cases) {
+      const copy = await newCopy(viewer);
+      await copy.sync();
+      copy.viewer = away(viewer);
+      await stoppedSync(copy);
+      copy.viewer = viewer;
+      await copy.sync();
+      try {
+        await expectCopy(copy.db, db, viewer);
+        await holdsScope(copy);
+      } catch (err) {
+        failures.push(`${name}: ${(err as Error).message.split("\n")[0]}`);
+      }
+    }
+    expect(failures).toEqual([]);
+  });
+
+  it("runs one sync at a time on a copy", async () => {
+    const copy = await newCopy(member);
+    await copy.sync();
+    await db.update(players).set({ teamMember: false }).where(eq(players.id, jungle));
+    let firstDone!: () => void;
+    const first = new Promise<void>((resolve) => (firstDone = resolve));
+    try {
+      // Two runs start at once; the second pulls once the first is done and the teammate is back.
+      const a = copy.sync().finally(firstDone);
+      const b = copy.sync({
+        beforePull: async () => {
+          await first;
+          await db.update(players).set({ teamMember: true }).where(eq(players.id, jungle));
+        },
+      });
+      await Promise.all([a, b]);
+    } finally {
+      await db.update(players).set({ teamMember: true }).where(eq(players.id, jungle));
+    }
+    await copy.sync();
+    await expectCopy(copy.db, db, member);
+    await holdsScope(copy);
+  });
+
+  it("reads a teammate in full again who left while their rows were read, and returned before the next sync", async () => {
+    const copy = await newCopy(member);
+    await copy.sync();
+    await db.update(players).set({ teamMember: false }).where(eq(players.id, jungle));
+    await copy.sync();
+    await db.update(players).set({ teamMember: true }).where(eq(players.id, jungle));
+    let left = false;
+    try {
+      // The pull sees them back; they leave again once the first page of their rows is read.
+      await copy.sync({
+        pageLimit: 1,
+        onPage: async () => {
+          if (left) return;
+          left = true;
+          await db.update(players).set({ teamMember: false }).where(eq(players.id, jungle));
+        },
+      });
+      expect(left).toBe(true);
+    } finally {
+      await db.update(players).set({ teamMember: true }).where(eq(players.id, jungle));
+    }
+    await copy.sync();
+    await expectCopy(copy.db, db, member);
+    await holdsScope(copy);
+  });
+
+  it("reads again what a change of scope hid while a copy started", async () => {
+    const copy = await newCopy(member);
+    let left = false;
+    let back = false;
+    try {
+      // A teammate leaves once the first page is read, and is back before the first pull.
+      await copy.sync({
+        onPage: async () => {
+          if (left) return;
+          left = true;
+          await db.update(players).set({ teamMember: false }).where(eq(players.id, jungle));
+        },
+        beforePull: async () => {
+          if (back || !left) return;
+          back = true;
+          await db.update(players).set({ teamMember: true }).where(eq(players.id, jungle));
+        },
+      });
+      expect(back).toBe(true);
+    } finally {
+      await db.update(players).set({ teamMember: true }).where(eq(players.id, jungle));
+    }
+    await expectCopy(copy.db, db, member);
+    await holdsScope(copy);
+  });
+
+  it("ignores a table a newer server sends that this client does not know", async () => {
+    const copy = await newCopy(member);
+    const base = transport(db, () => member);
+    const digest = async () => (await syncScope(db, member))!.digest;
+    const newer: SyncTransport = {
+      start: async () => {
+        const start = await base.start();
+        return { ...start, tables: [...start.tables, "a_newer_table"] };
+      },
+      snapshot: async (table, after, owners) => (table === "a_newer_table" ? { t: table, cols: ["id"], rows: [["x"]], next: null, digest: await digest() } : base.snapshot(table, after, owners)),
+      pull: async (cursor) => {
+        const result = await base.pull(cursor);
+        return { ...result, changes: [...result.changes, { t: "a_newer_table", cols: ["id"], rows: [["x"]], del: [] }] };
+      },
+    };
+    expect(await syncNow(copy.db, newer, copy.store, { maxPulls: 1000 })).toMatchObject({ snapshot: true, complete: true });
+    await expectCopy(copy.db, db, member);
   });
 
   it("gives teammates' statistics, the rank included, only with view-teammate-stats, and takes them back", async () => {
@@ -609,5 +775,23 @@ describe("the desktop sync prototype", () => {
       expect(report.snapshot).toBe(true);
       await expectCopy(memberCopy.db, db, member);
     }
+  });
+
+  it("says whether a sync caught up, and pulls after a resync met on its last allowed pull", async () => {
+    const copy = await newCopy(member);
+    expect(await copy.sync()).toMatchObject({ snapshot: true, complete: true });
+    // Three changes at one entry a pull: a sync allowed two pulls stops short, and says so.
+    for (const note of ["one", "two", "three"]) await db.execute(sql`UPDATE players SET notes = ${`caught up? ${note}`} WHERE id = ${top}`);
+    let report = await copy.sync({ pullLimit: 1 }, 2);
+    expect(report).toMatchObject({ pulls: 2, complete: false, cursor: copy.store.state!.cursor });
+    report = await copy.sync({ pullLimit: 1 });
+    expect(report).toMatchObject({ snapshot: false, complete: true, cursor: copy.store.state!.cursor });
+    await expectCopy(copy.db, db, member);
+    // The log pruned past the copy's cursor: its one allowed pull meets the resync, and the snapshot still gets its pull.
+    await db.execute(sql`UPDATE players SET notes = 'pruned past the copy' WHERE id = ${top}`);
+    expect(await pruneLog(db, new Date(Date.now() + 60_000))).toBeGreaterThan(0);
+    report = await copy.sync({}, 1);
+    expect(report).toMatchObject({ snapshot: true, pulls: 2, complete: true, cursor: copy.store.state!.cursor });
+    await expectCopy(copy.db, db, member);
   });
 });

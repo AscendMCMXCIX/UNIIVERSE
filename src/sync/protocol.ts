@@ -1,9 +1,11 @@
 /*
   The desktop sync's wire format (docs/2.0/SYNC.md, "Protocol"), shared by the server (pull.ts) and
   the client (apply.ts). Rows travel as arrays in the order of `cols`, keys as arrays in the order
-  of the catalogue's key: compact, and a client ignores any column it does not know (a server
-  ahead of it by a migration), while a column it has that the server did not send keeps its
-  default.
+  of the catalogue's key: compact. A client ignores any table or column it does not know. A column
+  it has that the server did not send gets its default (or NULL) on a new row and keeps its last
+  value on an existing one. So a table or column added on the server is harmless to an older client
+  only while it stays behind; a re-keyed table, or a client ahead of the server, is not
+  (docs/2.0/SYNC.md §14).
 */
 
 export const SYNC_PROTOCOL = 1;
@@ -72,4 +74,9 @@ export interface SnapshotPage {
   rows: unknown[][];
   /** The key to continue after, or null at the end of the table. */
   next: unknown[] | null;
+  /**
+   * The digest of the scope this page was filtered by. The server computes the scope on every call,
+   * so a page read after the scope changed says so, and the client reads it again (client.ts).
+   */
+  digest: string;
 }
