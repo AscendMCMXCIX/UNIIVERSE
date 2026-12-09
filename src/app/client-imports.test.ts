@@ -98,7 +98,11 @@ const packageOf = (spec: string) => (spec.startsWith("@") ? spec.split("/").slic
 /** Code that runs outside the server: where the check starts, and what it may use there. */
 interface Boundary {
   starts: (file: string, sf: ts.SourceFile) => boolean;
-  /** Server-only packages it may reach all the same, because they run where it runs. */
+  /**
+   * Server-only modules it may reach all the same, because they run where it runs: an exact import
+   * specifier, or "<package>/*" for a package and every module in it. A package's other entry
+   * points stay refused (drizzle-orm/postgres-js needs the server's postgres driver).
+   */
   runsThere: readonly string[];
   /** Whether large libraries (HEAVY) must load through import(): a page's download, not a device's files. */
   heavyLazily: boolean;
@@ -110,9 +114,12 @@ const BROWSER: Boundary = { starts: (_file, sf) => directive(sf) === "use client
 /** The sync's shared code, which the desktop runs on the device with its local database. */
 const DEVICE_SYNC: Boundary = {
   starts: (file) => file.startsWith(path.join(SRC, "sync") + path.sep),
-  runsThere: ["drizzle-orm", "@electric-sql/pglite"],
+  runsThere: ["drizzle-orm", "drizzle-orm/pg-core", "drizzle-orm/pglite", "@electric-sql/pglite/*"],
   heavyLazily: false,
 };
+
+/** Whether a boundary may import this server-only module (Boundary.runsThere). */
+const runsThere = (boundary: Boundary, spec: string, pkg: string) => boundary.runsThere.some((allowed) => allowed === spec.replace(/^node:/, "") || allowed === `${pkg}/*`);
 
 /** Each way code outside the server reaches what it should not, as a chain of modules ("⇢" marks an import()). */
 export function serverCodeInClient(files: Map<string, ts.SourceFile>, boundary: Boundary = BROWSER): string[] {
@@ -131,7 +138,7 @@ export function serverCodeInClient(files: Map<string, ts.SourceFile>, boundary: 
       for (const { spec, lazy } of runtimeImports(current)) {
         if (!spec.startsWith(".") && !spec.startsWith("@/")) {
           const pkg = packageOf(spec);
-          if (SERVER_ONLY.includes(pkg) && !boundary.runsThere.includes(pkg)) problems.add(show(spec, lazy));
+          if (SERVER_ONLY.includes(pkg) && !runsThere(boundary, spec, pkg)) problems.add(show(spec, lazy));
           else if (boundary.heavyLazily && pkg in HEAVY && !lazy && !(rel(here) in HEAVY_ALLOWED)) problems.add(show(spec, lazy));
           continue;
         }
@@ -204,7 +211,9 @@ describe("the sync's shared code (src/sync)", () => {
     const at = (name: string) => path.join(SRC, name);
     const files = new Map(
       Object.entries({
-        "sync/client.ts": `import { sql } from "drizzle-orm";\nimport { PGlite } from "@electric-sql/pglite";\nimport type { Db } from "@/server/db/types";\nimport { z } from "zod";\nimport { help } from "../check/helper";\nimport { scope } from "@/server/check/scope";`,
+        "sync/client.ts": `import { sql } from "drizzle-orm";\nimport { pgTable } from "drizzle-orm/pg-core";\nimport { drizzle } from "drizzle-orm/pglite";\nimport { PGlite } from "@electric-sql/pglite";\nimport { worker } from "@electric-sql/pglite/worker";\nimport type { Db } from "@/server/db/types";\nimport { z } from "zod";\nimport { help } from "../check/helper";\nimport { scope } from "@/server/check/scope";`,
+        // The database library's server drivers are not the device's: the postgres driver needs the server's postgres package.
+        "sync/server-driver.ts": `import { drizzle } from "drizzle-orm/postgres-js";\nimport { drizzle as pg } from "drizzle-orm/node-postgres";`,
         "check/helper.ts": `import { readFileSync } from "node:fs";\nimport postgres from "postgres";\nexport const help = 1;`,
         "server/check/scope.ts": `export const scope = {};`,
         "server/db/types.ts": `export type Db = unknown;`,
@@ -212,7 +221,13 @@ describe("the sync's shared code (src/sync)", () => {
       }).map(([name, text]) => [at(name), parse(at(name), text)]),
     );
     expect(serverCodeInClient(files, DEVICE_SYNC).sort()).toEqual(
-      ["src/sync/client.ts → src/check/helper.ts → node:fs", "src/sync/client.ts → src/check/helper.ts → postgres", "src/sync/client.ts → src/server/check/scope.ts"].sort(),
+      [
+        "src/sync/client.ts → src/check/helper.ts → node:fs",
+        "src/sync/client.ts → src/check/helper.ts → postgres",
+        "src/sync/client.ts → src/server/check/scope.ts",
+        "src/sync/server-driver.ts → drizzle-orm/postgres-js",
+        "src/sync/server-driver.ts → drizzle-orm/node-postgres",
+      ].sort(),
     );
     // The browser's rule is unchanged: the database library is server-only there.
     expect(serverCodeInClient(files)).toEqual(["src/check/page.tsx → drizzle-orm"]);
