@@ -5,6 +5,7 @@
 
 mod commands;
 pub mod error;
+pub mod images;
 pub mod secure;
 pub mod server;
 pub mod updates;
