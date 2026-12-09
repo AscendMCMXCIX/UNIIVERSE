@@ -1,8 +1,9 @@
 import "./platform/globals";
 import "./styles.css";
 import { createRoot } from "react-dom/client";
-import { PGlite } from "@electric-sql/pglite";
+import { PGlite, type PGliteInterface } from "@electric-sql/pglite";
 import { openDesktopDb } from "./platform/db-create";
+import { localDatabaseExists, openLocalDatabase } from "./platform/local-db";
 import { setDbHandle } from "./platform/db-client";
 import { sessionFromUser, setDesktopSession } from "./platform/session";
 import DesktopRootLayout, { rootMetadata } from "./platform/root-layout";
@@ -17,11 +18,25 @@ import { DesktopApp, prepareInitial } from "./router/app";
 async function start(): Promise<void> {
   const started = performance.now();
   const marks: Record<string, number> = {};
-  const response = await fetch("/demo-db.tar.gz");
-  if (!response.ok) throw new Error(`demo database not found (${response.status})`);
-  const dump = await response.blob();
+  const fetchSeed = async () => {
+    const response = await fetch("/demo-db.tar.gz");
+    if (!response.ok) throw new Error(`demo database not found (${response.status})`);
+    return response.blob();
+  };
+  // P2: the database in its worker, on disk (OPFS); ?store=memory keeps P1's in-memory copy.
+  const store = new URLSearchParams(window.location.search).get("store") ?? "opfs";
+  let client: PGliteInterface;
+  if (store === "memory") {
+    client = new PGlite({ loadDataDir: await fetchSeed() });
+  } else {
+    const backend = store === "mirror" ? "mirror" : "ahp";
+    const name = `uniiverse-prototype-${backend}`;
+    const exists = await localDatabaseExists(name);
+    marks.existing = exists ? 1 : 0;
+    client = await openLocalDatabase({ name, backend, seed: exists ? undefined : await fetchSeed() });
+  }
   marks.fetched = performance.now() - started;
-  const client = new PGlite({ loadDataDir: dump });
+  (window as unknown as { __desktopDb: PGliteInterface }).__desktopDb = client;
   const handle = openDesktopDb(client, { description: "Local database (prototype: synthetic demo data)" });
   setDbHandle(handle);
   const { db } = await handle;

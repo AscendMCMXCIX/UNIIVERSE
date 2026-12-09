@@ -1,6 +1,10 @@
-# Build output (and the prototype's local copy of the demo database: never commit databases)
+# Build output, and the generated demo database image (never commit databases)
 dist/
 *.tar.gz
+public/demo-db.tar.gz
+# Browser test output
+test-results/
+playwright-report/
 # Tauri build output
 src-tauri/target/
 src-tauri/gen/schemas/

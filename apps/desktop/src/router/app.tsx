@@ -76,6 +76,30 @@ async function prepare(location: Location, dataGeneration: number, renderGenerat
   return { location, match, loadingNodes, notFoundNode, dataGeneration, renderGeneration };
 }
 
+/*
+  Navigation timing: when each render started and when its page was on screen (the probe below sits
+  after the page, inside the same boundaries, so it commits with the page's content). Read by the
+  performance checks (docs/2.0/PERFORMANCE.md).
+*/
+interface NavTiming {
+  generation: number;
+  path: string;
+  startedAt: number;
+  preparedAt?: number;
+  shownAt?: number;
+}
+const navTimings: NavTiming[] = [];
+(globalThis as unknown as { __desktopNavTimings: NavTiming[] }).__desktopNavTimings = navTimings;
+
+function CommitProbe({ generation }: { generation: number }): null {
+  useEffect(() => {
+    const entry = navTimings.find((t) => t.generation === generation);
+    if (entry && entry.shownAt === undefined) requestAnimationFrame(() => (entry.shownAt = performance.now()));
+  }, [generation]);
+  return null;
+}
+markClient(CommitProbe);
+
 const SlotContext = createContext<ReactNode[]>([]);
 
 /** Where a layout's children go: the content currently below that layout. */
@@ -91,11 +115,15 @@ function layoutNode(segment: SegmentFiles, depth: number, match: Match, dataGene
   const Layout = (depth === 0 ? RootLayout : loaded(segment.layout)?.default) as ComponentType<Record<string, unknown>> | undefined;
   if (!Layout) return createElement(Slot, { depth });
   const params = paramsAtDepth(match, depth);
-  const key = `${dataGeneration}|${segment.dir}|${JSON.stringify(params)}`;
-  let node = layoutRenders.get(key);
+  // The React key names the folder address, so a refresh renders the layout again in place (client
+  // state inside it is kept, as router.refresh() keeps it on the web); the cached render is per data
+  // generation.
+  const address = `${segment.dir}|${JSON.stringify(params)}`;
+  const cacheKey = `${dataGeneration}|${address}`;
+  let node = layoutRenders.get(cacheKey);
   if (!node) {
-    node = serverNode(createElement(Layout, { params: Promise.resolve(params) }, createElement(Slot, { depth })), key);
-    layoutRenders.set(key, node);
+    node = serverNode(createElement(Layout, { params: Promise.resolve(params) }, createElement(Slot, { depth })), address);
+    layoutRenders.set(cacheKey, node);
   }
   return node;
 }
@@ -104,14 +132,46 @@ function segmentKey(segment: SegmentFiles, match: Match): string {
   return segment.dir.replace(/\[{1,2}(?:\.\.\.)?([^\]]+)\]{1,2}/g, (_m, name: string) => String(match.params[name] ?? ""));
 }
 
-function buildTree(prepared: Prepared, RootLayout: ComponentType<{ children: ReactNode }>): { root: ReactNode; slots: ReactNode[] } {
+interface Tree {
+  root: ReactNode;
+  slots: ReactNode[];
+}
+
+/*
+  One tree per navigation. The tree's elements carry the promises of their server renders, and a render
+  that suspends before it commits is thrown away by React together with its hook state (useMemo
+  included), so a tree built during render would be built again on every retry, starting new
+  resolutions that suspend in turn, and an update in place would never commit. Keyed by the prepared
+  state object, which React keeps across retries.
+*/
+const trees = new WeakMap<Prepared, Tree>();
+
+function treeFor(prepared: Prepared, RootLayout: ComponentType<{ children: ReactNode }>): Tree {
+  let tree = trees.get(prepared);
+  if (!tree) {
+    tree = buildTree(prepared, RootLayout);
+    trees.set(prepared, tree);
+  }
+  return tree;
+}
+
+function buildTree(prepared: Prepared, RootLayout: ComponentType<{ children: ReactNode }>): Tree {
   const { match, location } = prepared;
   if (!match) {
     return { root: createElement(RootLayout, null, createElement(Slot, { depth: 0 })), slots: [prepared.notFoundNode] };
   }
   const segments = match.route.segments;
   const Page = loaded(match.route.page)!.default as ComponentType<Record<string, unknown>>;
-  const page = serverNode(createElement(Page, { params: Promise.resolve(match.params), searchParams: Promise.resolve(searchParamsObject(location.search)) }), `page|${prepared.renderGeneration}`);
+  const page = createElement(
+    Fragment,
+    null,
+    // Keyed by nothing that changes in place: a new query string or a refresh renders the same page
+    // again (its client state kept, the old content shown until the new is ready), as on the web,
+    // where the page's React key leaves out the search parameters. A different route changes the
+    // slot keys above it, which mounts it fresh.
+    serverNode(createElement(Page, { params: Promise.resolve(match.params), searchParams: Promise.resolve(searchParamsObject(location.search)) }), "page"),
+    createElement(CommitProbe, { generation: prepared.renderGeneration }),
+  );
   const slots: ReactNode[] = new Array(segments.length);
   // Inside out: what sits below each folder's layout.
   let below: ReactNode = page;
@@ -152,7 +212,11 @@ export function DesktopApp({ RootLayout, initial, rootMetadata }: { RootLayout: 
         layoutRenders.clear();
       }
       generations.current.render += 1;
+      navTimings.push({ generation: generations.current.render, path: `${location.pathname}${location.search ? `?${location.search}` : ""}`, startedAt: performance.now() });
+      if (navTimings.length > 200) navTimings.shift();
       const next = await prepare(location, generations.current.data, generations.current.render);
+      const timing = navTimings.find((t) => t.generation === next.renderGeneration);
+      if (timing) timing.preparedAt = performance.now();
       if (ticket !== latest.current) return; // a newer navigation took over
       beginRenderPass();
       startTransition(() => setPrepared(next));
@@ -180,6 +244,7 @@ export function DesktopApp({ RootLayout, initial, rootMetadata }: { RootLayout: 
 
   useEffect(() => {
     registerRouter(router);
+    (window as unknown as { __desktopRouter?: DesktopRouter }).__desktopRouter = router;
     const onPop = () => router.replace(window.location.href, { scroll: false });
     window.addEventListener("popstate", onPop);
     return () => {
@@ -188,7 +253,7 @@ export function DesktopApp({ RootLayout, initial, rootMetadata }: { RootLayout: 
     };
   }, [router]);
 
-  const { root, slots } = useMemo(() => buildTree(prepared, RootLayout), [prepared, RootLayout]);
+  const { root, slots } = treeFor(prepared, RootLayout);
 
   useEffect(() => {
     let cancelled = false;

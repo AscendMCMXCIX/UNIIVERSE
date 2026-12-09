@@ -1,0 +1,29 @@
+/*
+  Opens the desktop's local database: PGlite in its worker (src/platform/db.worker.ts), stored in the
+  app's private file system. The interface thread holds only this client.
+*/
+import { PGliteWorker } from "@electric-sql/pglite/worker";
+import type { LocalDbMeta } from "./db.worker";
+
+export async function localDatabaseExists(name: string): Promise<boolean> {
+  const root = await navigator.storage.getDirectory();
+  try {
+    const dir = await root.getDirectoryHandle(name);
+    for await (const _ of (dir as unknown as { keys(): AsyncIterable<string> }).keys()) return true;
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+export async function openLocalDatabase(meta: LocalDbMeta): Promise<PGliteWorker> {
+  const worker = new Worker(new URL("./db.worker.ts", import.meta.url), { type: "module", name: "uniiverse-db" });
+  const client = await PGliteWorker.create(worker, { meta });
+  return client;
+}
+
+/** Removes an account's local database (sign-out with "remove this computer's copy", or a reset). */
+export async function deleteLocalDatabase(name: string): Promise<void> {
+  const root = await navigator.storage.getDirectory();
+  await root.removeEntry(name, { recursive: true }).catch(() => {});
+}

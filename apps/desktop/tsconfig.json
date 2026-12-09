@@ -1,7 +1,11 @@
 {
   "compilerOptions": {
     "target": "ES2022",
-    "lib": ["dom", "dom.iterable", "esnext"],
+    "lib": [
+      "dom",
+      "dom.iterable",
+      "esnext"
+    ],
     "skipLibCheck": true,
     "strict": true,
     "noUncheckedIndexedAccess": true,
@@ -12,18 +16,45 @@
     "resolveJsonModule": true,
     "isolatedModules": true,
     "jsx": "react-jsx",
-    "types": ["vite/client"],
+    "types": [
+      "vite/client"
+    ],
     "baseUrl": ".",
     "paths": {
-      "@/*": ["../../src/*"],
-      "next/link": ["./src/shims/next-link.tsx"],
-      "next/navigation": ["./src/shims/next-navigation.ts"],
-      "next/headers": ["./src/shims/next-headers.ts"],
-      "next/server": ["./src/shims/next-server.ts"],
-      "next/cache": ["./src/shims/next-cache.ts"],
-      "next/dynamic": ["./src/shims/next-dynamic.tsx"]
+      "@/*": [
+        "../../src/*"
+      ],
+      "next/link": [
+        "./src/shims/next-link.tsx"
+      ],
+      "next/navigation": [
+        "./src/shims/next-navigation.ts"
+      ],
+      "next/headers": [
+        "./src/shims/next-headers.ts"
+      ],
+      "next/server": [
+        "./src/shims/next-server.ts"
+      ],
+      "next/cache": [
+        "./src/shims/next-cache.ts"
+      ],
+      "next/dynamic": [
+        "./src/shims/next-dynamic.tsx"
+      ]
     }
   },
-  "include": ["src/**/*.ts", "src/**/*.tsx", "vite.config.ts", "scripts/**/*.ts"],
-  "exclude": ["node_modules", "dist", "src-tauri"]
+  "include": [
+    "src/**/*.ts",
+    "src/**/*.tsx",
+    "vite.config.ts",
+    "playwright.config.ts",
+    "scripts/**/*.ts",
+    "e2e/**/*.ts"
+  ],
+  "exclude": [
+    "node_modules",
+    "dist",
+    "src-tauri"
+  ]
 }
