@@ -4,20 +4,29 @@ import { dirname, join } from "node:path";
 import { build, createServer, type Plugin, type ViteDevServer } from "vite";
 import { afterAll, describe, expect, it } from "vitest";
 import { idPath, realDir } from "./paths";
-import { platformSwap } from "./platform-swap";
+import { noSwappedModules, platformSwap } from "./platform-swap";
 
 /*
   The platform seams (build/platform-swap.ts): an import of a swapped module gets the desktop's
-  adapter, on Windows as on POSIX, and a swap that cannot apply, or never does, fails the build.
+  adapter, by whatever route and spelling it reaches the file (with Windows' rules, and in real
+  builds on this host), and a swap that cannot apply, or never does, fails the build, as does a build
+  in which a swapped module ships anyway, in the page's modules or a worker's.
 */
 
 type ResolvedId = { id: string; external?: boolean };
 type Resolve = (source: string, importer?: string) => ResolvedId | null;
+/** A module graph at the end of a build: each module's id, with the modules that import it. */
+type Graph = Record<string, { importers?: string[]; dynamicImporters?: string[] }>;
 
-/** The plugin context the hooks use: the build's resolver (here a table) and its error, which throws. */
-function contextFor(resolve: Resolve) {
+/**
+ * The plugin context the hooks use: the build's resolver (here a table), the module graph, and its
+ * error, which throws.
+ */
+function contextFor(resolve: Resolve, graph: Graph = {}) {
   return {
     resolve: async (source: string, importer?: string) => resolve(source, importer),
+    getModuleIds: () => Object.keys(graph).values(),
+    getModuleInfo: (id: string) => (graph[id] ? { importers: graph[id].importers ?? [], dynamicImporters: graph[id].dynamicImporters ?? [] } : null),
     error(message: string): never {
       throw new Error(message);
     },
@@ -49,6 +58,7 @@ const IDS: Record<string, string> = {
   "@/server/db/client": "c:/repo/src/server/db/client.ts",
   "@/lib/platform": "C:/repo/src/lib/platform.ts",
   "./other": "C:/repo/src/server/db/other.ts",
+  "../db/client": "C:\\repo\\src\\server\\db\\client.ts",
 };
 const windowsResolver: Resolve = (source) => (IDS[source] ? { id: IDS[source] } : null);
 
@@ -63,12 +73,15 @@ describe("a swap, on Windows", () => {
     await swap.buildStart.call(context);
     expect(await swap.resolveId.call(context, "./client", "C:/repo/src/server/db/index.ts", {})).toEqual({ id: "C:/repo/apps/desktop/src/platform/db-client.ts" });
     expect(await swap.resolveId.call(context, "@/server/db/client", "C:/repo/src/app/page.tsx", {})).toEqual({ id: "C:/repo/apps/desktop/src/platform/db-client.ts" });
+    expect(await swap.resolveId.call(context, "../db/client", "C:/repo/src/server/jobs/tick.ts", {})).toEqual({ id: "C:/repo/apps/desktop/src/platform/db-client.ts" });
     expect(await swap.resolveId.call(context, "./other", "C:/repo/src/server/db/index.ts", {})).toBeNull();
   });
 
   it("leaves a replacement's own imports alone, whichever way its id is written", async () => {
     const swap = windowsSwap();
     const context = contextFor(windowsResolver);
+    await swap.buildStart.call(context);
+    expect(await swap.resolveId.call(context, "@/server/db/client", "C:/repo/src/app/page.tsx", {})).not.toBeNull();
     expect(await swap.resolveId.call(context, "@/server/db/client", "C:/repo/apps/desktop/src/platform/db-client.ts", {})).toBeNull();
     expect(await swap.resolveId.call(context, "@/server/db/client", "c:\\repo\\apps\\desktop\\src\\platform\\db-client.ts?v=1", {})).toBeNull();
   });
@@ -79,10 +92,26 @@ describe("a swap, on Windows", () => {
     await expect(swap.buildStart.call(context)).rejects.toThrow(/db\\client, which the desktop replaces .* does not resolve/);
   });
 
-  it("fails the build when its module resolves to another path than the swap's", async () => {
+  it("fails the build when its module resolves to no file: one the build made up, or an external", async () => {
+    for (const answer of [{ id: "\0virtual:db" }, { id: "C:/repo/src/server/db/client.ts", external: true }]) {
+      const swap = windowsSwap();
+      const context = contextFor((source) => (source === WEB_DB ? answer : windowsResolver(source)));
+      await expect(swap.buildStart.call(context)).rejects.toThrow(/db\\client, which the desktop replaces .* does not resolve to a file/);
+    }
+  });
+
+  it("swaps the file its module resolves to, wherever that is", async () => {
     const swap = windowsSwap();
-    const context = contextFor((source) => (source === WEB_DB ? { id: "D:/elsewhere/src/server/db/client.ts" } : windowsResolver(source)));
-    await expect(swap.buildStart.call(context)).rejects.toThrow(/resolves to D:\/elsewhere\/src\/server\/db\/client\.ts: the swap's path does not match/);
+    const context = contextFor((source) => (source === WEB_DB ? { id: "D:/elsewhere/src/server/db/client.ts" } : source === "./moved" ? { id: "d:\\elsewhere\\src\\server\\db\\client.ts" } : windowsResolver(source)));
+    await swap.buildStart.call(context);
+    expect(await swap.resolveId.call(context, "./moved", "D:/elsewhere/src/server/db/index.ts", {})).toEqual({ id: "C:/repo/apps/desktop/src/platform/db-client.ts" });
+    expect(await swap.resolveId.call(context, "./client", "C:/repo/src/server/db/index.ts", {})).toBeNull();
+  });
+
+  it("fails the build when two swaps resolve to one file", async () => {
+    const swap = hooks(platformSwap({ [WEB_DB]: DESKTOP_DB, "C:\\repo\\src\\server\\db\\Client": DESKTOP_FLAG }, { windows: true }));
+    const context = contextFor((source) => (source === "C:\\repo\\src\\server\\db\\Client" ? { id: "c:/repo/src/server/db/client.ts" } : windowsResolver(source)));
+    await expect(swap.buildStart.call(context)).rejects.toThrow(/db\\client and .*db\\Client, which the desktop replaces .* resolve to one file/);
   });
 
   it("fails the build when its replacement does not resolve", async () => {
@@ -92,7 +121,7 @@ describe("a swap, on Windows", () => {
   });
 
   it("fails a build in which it matched no import, unless it is standing", async () => {
-    const context = contextFor(windowsResolver);
+    const context = contextFor(windowsResolver, { "C:/repo/apps/desktop/src/platform/db-client.ts": { importers: ["C:/repo/src/server/db/index.ts"] } });
     const swap = windowsSwap();
     swap.configResolved.call(context, { command: "build" });
     await swap.buildStart.call(context);
@@ -117,6 +146,37 @@ describe("a swap, on Windows", () => {
     expect(() => swap.buildEnd.call(context, new Error("an earlier failure"))).not.toThrow();
   });
 
+  /** Runs a build that imported the swapped module once, then the end-of-build check over `graph`. */
+  async function endOfBuild(graph: Graph) {
+    const context = contextFor(windowsResolver, graph);
+    const swap = windowsSwap({ "C:/repo/src/lib/platform": "kept for later importers" });
+    swap.configResolved.call(context, { command: "build" });
+    await swap.buildStart.call(context);
+    await swap.resolveId.call(context, "./client", "C:/repo/src/server/db/index.ts", {});
+    return () => swap.buildEnd.call(context);
+  }
+  const DESKTOP_DB_ID = "C:/repo/apps/desktop/src/platform/db-client.ts";
+  const used = { [DESKTOP_DB_ID]: { importers: ["C:/repo/src/server/db/index.ts"] } };
+
+  it("passes a build whose swapped modules only their replacements import", async () => {
+    expect(await endOfBuild({ ...used, "C:/repo/src/server/db/client.ts": { importers: ["c:\\repo\\apps\\desktop\\src\\platform\\db-client.ts"] } })).not.toThrow();
+  });
+
+  it("fails a build in which a swapped module ships: an import reached it by a route the swap missed", async () => {
+    for (const shipped of [{ importers: ["C:/repo/src/server/db/index.ts"] }, { importers: [DESKTOP_DB_ID], dynamicImporters: ["C:/repo/src/app/page.tsx"] }]) {
+      expect(await endOfBuild({ ...used, "c:\\repo\\src\\server\\db\\client.ts": shipped })).toThrow(/the web's module ships in place of the desktop's: .*db\\client, imported by/);
+    }
+  });
+
+  it("fails a build that holds one file under two ids", async () => {
+    expect(await endOfBuild({ ...used, "C:/repo/src/app/page.tsx": {}, "c:\\repo\\src\\app\\page.tsx?v=1": {} })).toThrow(/one file under two ids/);
+    expect(await endOfBuild({ ...used, "C:/repo/src/app/page.tsx": {}, "C:/repo/src/app/page.tsx?v=1": {}, "\0C:/repo/src/app/page.tsx": {} })).not.toThrow();
+  });
+
+  it("fails a build in whose module graph it cannot find a replacement the build used: it could not see a swapped module ship", async () => {
+    expect(await endOfBuild({ "C:/repo/src/server/db/client.ts": { importers: ["C:/repo/src/app/page.tsx"] } })).toThrow(/do not include \["C:\\\\repo.*db-client\.ts"\], the replacements it used/);
+  });
+
   it("refuses a standing swap that is not a swap", () => {
     expect(() => windowsSwap({ "C:/repo/src/server/jobs/background": "a reason" })).toThrow(/are not swaps/);
   });
@@ -135,23 +195,38 @@ describe("a build with swaps", () => {
   write("src/server/db/index.ts", `export { where } from "./client";\n`);
   write("src/pages/page.ts", `import { where } from "../server/db/client";\nexport const page = where;\n`);
   write("src/main.ts", `import { where } from "./server/db";\nimport { page } from "./pages/page";\nimport { instance } from "../platform/db-client";\nconsole.log(where, page, instance.id);\n`);
+  write("src/server/db/other.ts", `export const other = "one-other-module";\n`);
+  // A route to the same files through a link, which the build keeps as written when it preserves links.
+  symlinkSync(join(root, "src/server/db"), join(root, "src/linked-db"), process.platform === "win32" ? "junction" : "dir");
+  write("src/via-link.ts", `import { where } from "./linked-db/client";\nimport { where as direct } from "./server/db/client";\nconsole.log(where, direct);\n`);
+  write("src/via-link-twice.ts", `import { where } from "./server/db/client";\nimport { other } from "./linked-db/other";\nimport { other as direct } from "./server/db/other";\nconsole.log(where, other, direct);\n`);
+  // A route the swap does not see: a plugin ahead of it resolves this import to the web's module.
+  write("src/missed-route.ts", `import { where } from "web-db-directly";\nimport { page } from "./pages/page";\nconsole.log(where, page);\n`);
+  const missedRoute = (): Plugin => ({ name: "missed-route", enforce: "pre", resolveId: (source) => (source === "web-db-directly" ? join(root, "src/server/db/client.ts") : null) });
+  // Workers: one that reaches the swapped module, one that does not.
+  write("src/workers/reaches-db.ts", `import { where } from "../server/db/client";\nself.postMessage(where);\n`);
+  write("src/workers/plain.ts", `import { other } from "../server/db/other";\nself.postMessage(other);\n`);
+  for (const worker of ["reaches-db", "plain"]) write(`src/starts-${worker}.ts`, `import { where } from "./server/db/client";\nconsole.log(where);\nnew Worker(new URL("./workers/${worker}.ts", import.meta.url), { type: "module" });\n`);
 
-  /** Builds src/main.ts with the given swaps, written from `base` (the build's directory by default). */
-  async function bundle(swaps: Record<string, string>, options: Parameters<typeof platformSwap>[1] = {}) {
+  /** Builds an entry (src/main.ts by default) with the given swaps, and the worker check as vite.config.ts sets it. */
+  async function bundle(swaps: Record<string, string>, options: Parameters<typeof platformSwap>[1] = {}, build_: { entry?: string; preserveSymlinks?: boolean; before?: Plugin[] } = {}) {
     const result = await build({
       root,
       configFile: false,
       logLevel: "silent",
-      plugins: [platformSwap(swaps, options)],
-      build: { write: false, outDir: join(root, "dist"), rolldownOptions: { input: join(root, "src/main.ts") } },
+      plugins: [...(build_.before ?? []), platformSwap(swaps, options)],
+      resolve: { preserveSymlinks: build_.preserveSymlinks ?? false },
+      worker: { format: "es", plugins: () => [noSwappedModules(swaps)] },
+      build: { write: false, outDir: join(root, "dist"), rolldownOptions: { input: join(root, build_.entry ?? "src/main.ts") } },
     });
-    const outputs = (Array.isArray(result) ? result : [result]).flatMap((r) => ("output" in r ? r.output : []));
-    return outputs.flatMap((o) => (o.type === "chunk" ? [o] : []));
+    return (Array.isArray(result) ? result : [result]).flatMap((r) => ("output" in r ? r.output : []));
   }
+  const chunksOf = async (...args: Parameters<typeof bundle>) => (await bundle(...args)).flatMap((o) => (o.type === "chunk" ? [o] : []));
   const at = (path: string) => idPath(join(root, path));
+  const DB_SWAP = () => ({ [at("src/server/db/client")]: at("platform/db-client.ts") });
 
   it("ships the adapter for every import of the swapped module, and one copy of it", async () => {
-    const chunks = await bundle({ [at("src/server/db/client")]: at("platform/db-client.ts") });
+    const chunks = await chunksOf(DB_SWAP());
     const code = chunks.map((c) => c.code).join("\n");
     expect(code).toContain("the-desktop-database");
     expect(code).not.toContain("the-web-database");
@@ -160,16 +235,16 @@ describe("a build with swaps", () => {
   });
 
   it("fails when a swap matches no import", async () => {
-    await expect(bundle({ [at("src/server/db/client")]: at("platform/db-client.ts"), [at("src/server/db/unused")]: at("platform/db-client.ts") })).rejects.toThrow(/db\/unused"\], which the desktop replaces .*the swap is stale/);
+    await expect(chunksOf({ [at("src/server/db/client")]: at("platform/db-client.ts"), [at("src/server/db/unused")]: at("platform/db-client.ts") })).rejects.toThrow(/db\/unused"\], which the desktop replaces .*the swap is stale/);
   });
 
   it("passes when the swap that matches no import is standing", async () => {
-    const chunks = await bundle({ [at("src/server/db/client")]: at("platform/db-client.ts"), [at("src/server/db/unused")]: at("platform/db-client.ts") }, { standing: { [at("src/server/db/unused")]: "for later importers" } });
+    const chunks = await chunksOf({ [at("src/server/db/client")]: at("platform/db-client.ts"), [at("src/server/db/unused")]: at("platform/db-client.ts") }, { standing: { [at("src/server/db/unused")]: "for later importers" } });
     expect(chunks.map((c) => c.code).join("\n")).toContain("the-desktop-database");
   });
 
   it("fails when a swap's module is gone", async () => {
-    await expect(bundle({ [at("src/server/db/client")]: at("platform/db-client.ts"), [at("src/server/db/gone")]: at("platform/db-client.ts") })).rejects.toThrow(/db\/gone, which the desktop replaces .* does not resolve/);
+    await expect(chunksOf({ [at("src/server/db/client")]: at("platform/db-client.ts"), [at("src/server/db/gone")]: at("platform/db-client.ts") })).rejects.toThrow(/db\/gone, which the desktop replaces .* does not resolve/);
   });
 
   /** Starts a development server with the swaps, as `vite` does, and runs `check` with it. */
@@ -204,13 +279,41 @@ describe("a build with swaps", () => {
     );
   });
 
-  it("fails when the swaps are written through a link the build resolves", async () => {
+  it("applies when the swaps are written through a link: a swap is the file its path resolves to", async () => {
     symlinkSync(root, `${root}-link`, process.platform === "win32" ? "junction" : "dir");
     try {
       const linked = (path: string) => idPath(join(`${root}-link`, path));
-      await expect(bundle({ [linked("src/server/db/client")]: linked("platform/db-client.ts") })).rejects.toThrow(/resolves to .*: the swap's path does not match the build's module ids/);
+      const code = (await chunksOf({ [linked("src/server/db/client")]: linked("platform/db-client.ts") })).map((c) => c.code).join("\n");
+      expect(code).toContain("the-desktop-database");
+      expect(code).not.toContain("the-web-database");
     } finally {
       rmSync(`${root}-link`, { force: true });
     }
+  });
+
+  it("swaps an import whose id the build spells through a link, as the same file", async () => {
+    const chunks = await chunksOf(DB_SWAP(), {}, { entry: "src/via-link.ts", preserveSymlinks: true });
+    const code = chunks.map((c) => c.code).join("\n");
+    expect(code).toContain("the-desktop-database");
+    expect(code).not.toContain("the-web-database");
+  });
+
+  it("fails a build that holds one file under two ids", async () => {
+    await expect(chunksOf(DB_SWAP(), {}, { entry: "src/via-link-twice.ts", preserveSymlinks: true })).rejects.toThrow(/linked-db\/other\.ts.*server\/db\/other\.ts|server\/db\/other\.ts.*linked-db\/other\.ts/);
+    await expect(chunksOf(DB_SWAP(), {}, { entry: "src/via-link-twice.ts", preserveSymlinks: true })).rejects.toThrow(/one file under two ids/);
+  });
+
+  it("fails a build in which an import reaches the swapped module by a route the swap misses", async () => {
+    await expect(chunksOf(DB_SWAP(), {}, { entry: "src/missed-route.ts", before: [missedRoute()] })).rejects.toThrow(/the web's module ships in place of the desktop's: .*db\/client, imported by .*missed-route\.ts/);
+  });
+
+  it("fails when a worker reaches a swapped module, which no swap replaces in a worker", async () => {
+    await expect(bundle(DB_SWAP(), {}, { entry: "src/starts-reaches-db.ts" })).rejects.toThrow(/a worker bundle reaches \[".*src\/server\/db\/client\.ts"\], which the desktop replaces/);
+  });
+
+  it("builds a worker that reaches no swapped module", async () => {
+    const outputs = await bundle(DB_SWAP(), {}, { entry: "src/starts-plain.ts" });
+    const assets = outputs.flatMap((o) => (o.type === "asset" ? [typeof o.source === "string" ? o.source : new TextDecoder().decode(o.source)] : []));
+    expect(assets.join("\n")).toContain("one-other-module");
   });
 });

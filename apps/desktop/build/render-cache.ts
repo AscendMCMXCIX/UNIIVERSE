@@ -1,14 +1,14 @@
 import type { Plugin } from "vite";
-import { isInside, WINDOWS } from "./paths";
+import { isInside, realKey, WINDOWS } from "./paths";
 
 /*
   React's `cache()` only memoises inside React's server renderer. In the browser build it is a
   plain pass-through. The desktop renders server components itself, so the web app's `cache()` calls
   are pointed at a per-render cache with the same contract (src/platform/render-cache.ts).
 
-  Paths are compared through build/paths.ts, so the step holds on Windows. A build in which it
-  pointed no module at the render cache fails: either the root it reads does not match the build's
-  module ids, or no module imports `cache` from React any more (then remove the step).
+  A module is placed inside the root by its real path (realKey, build/paths.ts), however the build
+  spells its id. A build in which the step pointed no module at the render cache fails: either it
+  reads the root wrongly, or no module imports `cache` from React any more (then remove the step).
 */
 
 const IMPORT = /import \{ cache \} from "react";/;
@@ -19,6 +19,7 @@ const IMPORT = /import \{ cache \} from "react";/;
  */
 export function renderCache(options: { root: string; target: string; windows?: boolean }): Plugin {
   const windows = options.windows ?? WINDOWS;
+  const root = realKey(options.root, windows);
   let building = false;
   let pointed = 0;
   return {
@@ -32,15 +33,14 @@ export function renderCache(options: { root: string; target: string; windows?: b
     },
     transform(code, id) {
       const file = id.split("?")[0]!;
-      if (!isInside(file, options.root, windows) || !/\.(t|j)sx?$/.test(file)) return null;
-      if (!IMPORT.test(code)) return null;
+      if (!/\.(t|j)sx?$/.test(file) || !IMPORT.test(code) || !isInside(realKey(file, windows), root, windows)) return null;
       pointed += 1;
       return { code: code.replace(IMPORT, `import { cache } from ${JSON.stringify(options.target)};`), map: null };
     },
     buildEnd(error) {
       if (!building || error || pointed > 0) return;
       this.error(
-        `no module inside ${JSON.stringify(options.root)} imports cache from react: if none does any more, remove this step; otherwise its path does not match the build's module ids, and cache() would not memoise within a render`,
+        `no module inside ${JSON.stringify(options.root)} imports cache from react: if none does any more, remove this step; otherwise the step reads its root wrongly, and cache() would not memoise within a render`,
       );
     },
   };

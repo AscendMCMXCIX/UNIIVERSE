@@ -1,16 +1,17 @@
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { absoluteId, idPath, isAbsoluteId, isInside, pathKey, realDir, sourceFile } from "./paths";
+import { absoluteId, idPath, isAbsoluteId, isInside, pathKey, realDir, realKey, realPath, sourceFile, type Realpaths } from "./paths";
 
 /*
-  The path rules of the desktop build (build/paths.ts). Each case runs with Windows' rules (as the
-  build compares paths on Windows, whatever the host the tests run on) and with POSIX's.
+  The path rules of the desktop build (build/paths.ts): paths as written, with Windows' rules (as
+  the build compares them on Windows, whatever the host the tests run on) and with POSIX's; and real
+  paths, on this host and through a stand-in for Windows' calls.
 */
 
-describe("a path written as a module id", () => {
-  it("takes forward slashes on Windows, as Vite writes ids there", () => {
+describe("a path written with forward slashes", () => {
+  it("takes them on Windows, where node:path writes backslashes", () => {
     expect(idPath("C:\\repo\\src\\server\\db\\client.ts", true)).toBe("C:/repo/src/server/db/client.ts");
     expect(idPath("C:/repo\\src/./server/../lib\\platform", true)).toBe("C:/repo/src/lib/platform");
   });
@@ -29,6 +30,8 @@ describe("the key paths are compared by", () => {
 
   it("keeps case and backslashes on POSIX, where they tell files apart", () => {
     expect(pathKey("/repo/Src", false)).not.toBe(pathKey("/repo/src", false));
+    expect(pathKey("/repo/a\\b", false)).toBe("/repo/a\\b");
+    expect(pathKey("/repo/a\\b", false)).not.toBe(pathKey("/repo/a/b", false));
     expect(pathKey("/repo/src/", false)).toBe("/repo/src");
     expect(pathKey("/", false)).toBe("/");
   });
@@ -82,18 +85,57 @@ describe("the file a source map names", () => {
   });
 });
 
-describe("a directory as module ids name it", () => {
-  const root = mkdtempSync(join(tmpdir(), "uniiverse-paths-"));
+describe("a real path", () => {
+  const root = realDir(mkdtempSync(join(tmpdir(), "uniiverse-paths-")));
   afterAll(() => rmSync(root, { recursive: true, force: true }));
+  mkdirSync(join(root, "real", "desktop"), { recursive: true });
+  writeFileSync(join(root, "real", "desktop", "a.ts"), "");
+  symlinkSync(join(root, "real"), join(root, "link"), process.platform === "win32" ? "junction" : "dir");
 
-  it("has its links resolved, as Vite resolves a module's file", () => {
-    mkdirSync(join(root, "real", "desktop"), { recursive: true });
-    symlinkSync(join(root, "real"), join(root, "link"), process.platform === "win32" ? "junction" : "dir");
-    expect(realDir(join(root, "link", "desktop"))).toBe(realDir(join(root, "real", "desktop")));
-    expect(realDir(join(root, "link", "desktop")).endsWith(join("real", "desktop"))).toBe(true);
+  it("is one key for a file however it is reached, links resolved", () => {
+    expect(realKey(join(root, "link", "desktop", "a.ts"))).toBe(realKey(join(root, "real", "desktop", "a.ts")));
+    expect(realKey(join(root, "link", "desktop", "a.ts"))).toBe(pathKey(join(root, "real", "desktop", "a.ts")));
+    expect(isInside(realKey(join(root, "link", "desktop", "a.ts")), realKey(join(root, "real")))).toBe(true);
   });
 
-  it("is left as given when it cannot be resolved", () => {
+  it("is the path's own key where the path does not resolve: a module the build made up, or another host's path", () => {
+    expect(realKey(join(root, "missing.ts"))).toBe(pathKey(join(root, "missing.ts")));
+    expect(realKey("C:\\Repo\\src\\a.ts", true)).toBe("c:/repo/src/a.ts");
+  });
+
+  /** A stand-in for the two real path calls, answering from a table, or failing with the given error. */
+  function calls(native: Record<string, string | Error>, js: Record<string, string | Error> = {}): Realpaths {
+    const answer = (table: Record<string, string | Error>, file: string) => {
+      const found = table[file] ?? new Error(`ENOENT: no such file or directory, realpath '${file}'`);
+      if (found instanceof Error) throw found;
+      return found;
+    };
+    return { native: (file) => answer(native, file), js: (file) => answer(js, file) };
+  }
+  const EISDIR = new Error("EISDIR: illegal operation on a directory, realpath 'R:\\repo'");
+
+  it("is the system's answer, or node's own walk where the system refuses a directory (EISDIR)", () => {
+    expect(realPath("C:\\link\\desktop", calls({ "C:\\link\\desktop": "C:\\real\\desktop" }))).toBe("C:\\real\\desktop");
+    expect(realPath("R:\\repo", calls({ "R:\\repo": EISDIR }, { "R:\\repo": "R:\\real" }))).toBe("R:\\real");
+    expect(realPath("R:\\repo", calls({ "R:\\repo": EISDIR }))).toBeNull();
+    expect(realPath("C:\\missing", calls({}, { "C:\\missing": "C:\\walked" }))).toBeNull();
+  });
+
+  it("names a directory as Vite names its root: a network path by the drive letter it was reached through", () => {
+    const mapped = calls({ "Z:\\repo\\desktop": "\\\\server\\share\\repo\\desktop" }, { "Z:\\repo\\desktop": "Z:\\repo\\desktop" });
+    expect(realDir("Z:\\repo\\desktop", mapped)).toBe("Z:\\repo\\desktop");
+    const linked = calls({ "Z:\\link\\desktop": "\\\\server\\share\\repo\\desktop" }, { "Z:\\link\\desktop": "Z:\\repo\\desktop" });
+    expect(realDir("Z:\\link\\desktop", linked)).toBe("Z:\\repo\\desktop");
+    expect(realDir("Z:\\repo\\desktop", calls({ "Z:\\repo\\desktop": "\\\\server\\share\\repo\\desktop" }))).toBe("Z:\\repo\\desktop");
+    expect(realDir("C:\\link\\desktop", calls({ "C:\\link\\desktop": "C:\\real\\desktop" }))).toBe("C:\\real\\desktop");
+  });
+
+  it("leaves a directory as given when it cannot be resolved", () => {
     expect(realDir(join(root, "missing"))).toBe(join(root, "missing"));
+    expect(realDir("C:\\missing", calls({}))).toBe("C:\\missing");
+  });
+
+  it("resolves a directory's links on this host", () => {
+    expect(realDir(join(root, "link", "desktop"))).toBe(join(root, "real", "desktop"));
   });
 });

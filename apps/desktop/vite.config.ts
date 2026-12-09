@@ -9,7 +9,7 @@ import { INPUT_KIND_SCRIPT } from "../../src/components/ui/input-kind";
 import { DESKTOP_ACTIONS, NOT_ON_DESKTOP } from "../../src/lib/desktop-actions";
 import { clientBoundaries } from "./build/client-boundaries";
 import { idPath, realDir } from "./build/paths";
-import { platformSwap } from "./build/platform-swap";
+import { noSwappedModules, platformSwap } from "./build/platform-swap";
 import { renderCache } from "./build/render-cache";
 import { noServerActions, serverActions } from "./build/server-actions";
 
@@ -28,10 +28,12 @@ import { noServerActions, serverActions } from "./build/server-actions";
     - the web's server components are told from its client components, and its cache() calls
       memoise within a render (build/client-boundaries.ts, build/render-cache.ts).
 
-  Every path here is written as the build writes module ids: forward slashes on Windows too, taken
-  from this directory with its links resolved (build/paths.ts). The steps compare paths only through
-  build/paths.ts. Each step fails the build when it matches nothing it should, so a path that does
-  not match on some host stops the build instead of shipping the web's code in the desktop's place.
+  Every path here is taken from this directory, with its links resolved, and written with forward
+  slashes on Windows too (build/paths.ts). The steps compare files by their real paths, so how the
+  build spells a module's id (its separator, its case, a link, a mapped drive) does not decide
+  whether a step applies. Each step fails the build when it matches nothing it should. At the end of
+  the build, a module the desktop replaces, or an unreplaced module of src/server/actions, in the
+  page's modules or a worker's fails it too.
 */
 
 /** This directory, as the build's module ids name it. */
@@ -42,6 +44,8 @@ const repo = at("../..");
 const webSrc = at("../../src");
 const platform = at("src/platform");
 const shims = at("src/shims");
+/** The web's server actions, which no bundle may hold unreplaced. */
+const actionsDir = `${webSrc}/server/actions`;
 
 /** Web-app modules the desktop replaces, by resolved path (without extension) → replacement. */
 const SWAPS: Record<string, string> = {
@@ -59,7 +63,7 @@ const SWAPS: Record<string, string> = {
 /** Swaps that may match no import, each with its reason. The build fails for any other swap that matches nothing. */
 const STANDING: Record<string, string> = {
   [`${webSrc}/server/auth/desktop-request`]:
-    "the server's request scope, on Node's AsyncLocalStorage. The modules that ask today are stubbed or swapped (server actions, src/server/revalidate.ts, the session state), and a module that asks later gets the stand-in: there is never a desktop request in the desktop",
+    "the server's request scope, on Node's AsyncLocalStorage. No module the desktop bundles asks for it today: the session state is swapped and the server actions are stubbed, src/server/revalidate.ts is reached only from those actions, and src/server/desktop/action-call.ts only from API routes the desktop never bundles. A module that asks later gets the stand-in: there is never a desktop request in the desktop",
 };
 
 /*
@@ -87,7 +91,7 @@ export default defineConfig({
     react(),
     tailwindcss(),
     clientBoundaries({ roots: [webSrc, shims], marker: `${platform}/client-marker.ts` }),
-    serverActions({ lists: { callable: DESKTOP_ACTIONS, notOnDesktop: NOT_ON_DESKTOP }, client: `${platform}/server-actions.ts`, actionsDir: `${webSrc}/server/actions` }),
+    serverActions({ lists: { callable: DESKTOP_ACTIONS, notOnDesktop: NOT_ON_DESKTOP }, client: `${platform}/server-actions.ts`, actionsDir }),
     earlyScripts(),
   ],
   resolve: {
@@ -117,9 +121,11 @@ export default defineConfig({
   },
   server: { fs: { allow: [repo] } },
   optimizeDeps: { exclude: ["@electric-sql/pglite"] },
-  // The database worker (src/platform/db.worker.ts) is bundled with these plugins alone: it never
-  // reaches a server action, and noServerActions fails the build if it does.
-  worker: { format: "es", plugins: () => [noServerActions()] },
+  // The database worker (src/platform/db.worker.ts) is bundled with these plugins alone (the aliases
+  // and `define` above still apply), so no swap applies in it. The build fails if it reaches a
+  // module the desktop replaces, or any module of src/server/actions. The development server runs
+  // the page's plugins on workers too, so only a build shows what a worker's bundle holds.
+  worker: { format: "es", plugins: () => [noSwappedModules(SWAPS), noServerActions({ actionsDir })] },
   build: {
     target: "es2022",
     outDir: "dist",

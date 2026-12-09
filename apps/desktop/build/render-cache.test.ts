@@ -1,10 +1,15 @@
-import type { Plugin } from "vite";
-import { describe, expect, it } from "vitest";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { build, type Plugin } from "vite";
+import { afterAll, describe, expect, it } from "vitest";
+import { realDir } from "./paths";
 import { renderCache } from "./render-cache";
 
 /*
   The render cache (build/render-cache.ts): the web's cache() calls are pointed at the desktop's
-  per-render cache, on Windows as on POSIX, and a build that points none fails.
+  per-render cache, here with Windows' rules (on this host, the desktop's real build holds the step),
+  and a build that points none fails.
 */
 
 const TARGET = "C:/repo/apps/desktop/src/platform/render-cache.ts";
@@ -46,6 +51,9 @@ describe("the render cache, on Windows", () => {
     step.buildStart.call(context);
     step.transform.call(context, USES_CACHE, "D:/elsewhere/src/server/auth/session.ts");
     expect(() => step.buildEnd.call(context)).toThrow(/no module inside .* imports cache from react/);
+    step.transform.call(context, `import { useState } from "react";\nexport const x = 1;\n`, "C:/repo/src/components/card.tsx");
+    step.transform.call(context, `import { cache, Suspense } from "react";\nexport const getUser = cache(async () => null);\n`, "C:/repo/src/server/auth/session.ts");
+    expect(() => step.buildEnd.call(context)).toThrow(/no module inside .* imports cache from react/);
 
     step.transform.call(context, USES_CACHE, "C:/repo/src/server/auth/session.ts");
     expect(() => step.buildEnd.call(context)).not.toThrow();
@@ -53,5 +61,30 @@ describe("the render cache, on Windows", () => {
     const serving = windowsStep();
     serving.configResolved.call(context, { command: "serve" });
     expect(() => serving.buildEnd.call(context)).not.toThrow();
+  });
+});
+
+describe("the render cache in a build", () => {
+  // A module the build reaches through a link from outside the root, and keeps as written.
+  const root = realDir(mkdtempSync(join(tmpdir(), "uniiverse-render-cache-")));
+  afterAll(() => rmSync(root, { recursive: true, force: true }));
+  mkdirSync(join(root, "src", "server"), { recursive: true });
+  writeFileSync(join(root, "src", "server", "user.ts"), `import { cache } from "react";\nexport const getUser = cache(async () => "a-user");\n`);
+  writeFileSync(join(root, "render-cache.ts"), `export function cache<T>(fn: T): T {\n  console.log("the-render-cache");\n  return fn;\n}\n`);
+  writeFileSync(join(root, "main.ts"), `import { getUser } from "./linked-src/server/user";\nvoid getUser();\n`);
+  symlinkSync(join(root, "src"), join(root, "linked-src"), process.platform === "win32" ? "junction" : "dir");
+
+  it("points a module inside the root by its real path, however the build spells its id", async () => {
+    const result = await build({
+      root,
+      configFile: false,
+      logLevel: "silent",
+      plugins: [renderCache({ root: join(root, "src"), target: join(root, "render-cache.ts") })],
+      resolve: { preserveSymlinks: true },
+      build: { write: false, minify: false, outDir: join(root, "dist"), rolldownOptions: { input: join(root, "main.ts") } },
+    });
+    const chunks = (Array.isArray(result) ? result : [result]).flatMap((r) => ("output" in r ? r.output : [])).flatMap((o) => (o.type === "chunk" ? [o] : []));
+    expect(chunks.flatMap((c) => Object.keys(c.modules)).some((m) => m.includes("linked-src"))).toBe(true);
+    expect(chunks.map((c) => c.code).join("\n")).toContain("the-render-cache");
   });
 });

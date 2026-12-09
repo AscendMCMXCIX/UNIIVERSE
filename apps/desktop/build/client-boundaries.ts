@@ -1,5 +1,5 @@
 import type { Plugin } from "vite";
-import { isInside, pathKey, WINDOWS } from "./paths";
+import { isInside, pathKey, realKey, WINDOWS } from "./paths";
 
 /*
   Server components are the web app's components outside "use client" modules. The desktop renders
@@ -8,9 +8,9 @@ import { isInside, pathKey, WINDOWS } from "./paths";
   a client component here (src/platform/client-marker.ts). This is the boundary Next.js draws, read
   from the same directive.
 
-  Paths are compared by pathKey (build/paths.ts), so the step holds on Windows. A build in which it
-  registered no module fails: either the roots it reads do not match the build's module ids, or
-  every client component would render as a server component.
+  A module is placed inside the roots by its real path (realKey, build/paths.ts), however the build
+  spells its id. A build in which the step registered no module fails: either it reads the roots
+  wrongly, or every client component would render as a server component.
 */
 
 /** The few ESTree fields the step reads. */
@@ -35,6 +35,7 @@ const DIRECTIVE = /^(?:\s|\/\/[^\n]*\n|\/\*[\s\S]*?\*\/)*["']use client["']/;
  */
 export function clientBoundaries(options: { roots: readonly string[]; marker: string; windows?: boolean }): Plugin {
   const windows = options.windows ?? WINDOWS;
+  const roots = options.roots.map((root) => realKey(root, windows));
   let building = false;
   let registered = 0;
   return {
@@ -48,9 +49,9 @@ export function clientBoundaries(options: { roots: readonly string[]; marker: st
     },
     transform(code, id) {
       const file = id.split("?")[0]!;
-      if (!/\.(t|j)sx?$/.test(file) || pathKey(file, windows).includes("/node_modules/")) return null;
-      if (!options.roots.some((root) => isInside(file, root, windows))) return null;
-      if (!DIRECTIVE.test(code)) return null;
+      if (!/\.(t|j)sx?$/.test(file) || pathKey(file, windows).includes("/node_modules/") || !DIRECTIVE.test(code)) return null;
+      const real = realKey(file, windows);
+      if (!roots.some((root) => isInside(real, root, windows))) return null;
       const ast = this.parse(code) as unknown as { body: EsNode[] };
       const names: string[] = [];
       let out = code;
@@ -78,7 +79,7 @@ export function clientBoundaries(options: { roots: readonly string[]; marker: st
     buildEnd(error) {
       if (!building || error || registered > 0) return;
       this.error(
-        `no "use client" module inside ${JSON.stringify(options.roots)} was registered: their paths do not match the build's module ids, and every client component would render as a server component`,
+        `no "use client" module inside ${JSON.stringify(options.roots)} was registered: the step reads them wrongly, and every client component would render as a server component`,
       );
     },
   };

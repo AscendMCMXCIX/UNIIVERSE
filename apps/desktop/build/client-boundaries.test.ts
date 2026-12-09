@@ -1,11 +1,15 @@
-import { parseAst, transformWithOxc, type Plugin } from "vite";
-import { describe, expect, it } from "vitest";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { build, parseAst, transformWithOxc, type Plugin } from "vite";
+import { afterAll, describe, expect, it } from "vitest";
 import { clientBoundaries } from "./client-boundaries";
+import { realDir } from "./paths";
 
 /*
   The client boundary (build/client-boundaries.ts): every export of a "use client" module inside
-  the web's src/ or the shims is registered as a client component, on Windows as on POSIX, and a
-  build that registers none fails.
+  the web's src/ or the shims is registered as a client component, here with Windows' rules (on this
+  host, the desktop's real build holds the step), and a build that registers none fails.
 */
 
 const MARKER = "C:/repo/apps/desktop/src/platform/client-marker.ts";
@@ -65,6 +69,9 @@ describe("the client boundary, on Windows", () => {
     step.buildStart.call(context);
     await registered(`"use client";\nexport function Card() { return null; }\n`, "D:/elsewhere/src/components/card.tsx", step);
     expect(() => step.buildEnd.call(context)).toThrow(/no "use client" module inside .* was registered/);
+    await registered(`export function Card() { return null; }\n`, "C:/repo/src/components/card.tsx", step);
+    await registered(`"use client";\nconst Card = () => null;\n`, "C:/repo/src/components/private.tsx", step);
+    expect(() => step.buildEnd.call(context)).toThrow(/no "use client" module inside .* was registered/);
 
     await registered(`"use client";\nexport function Card() { return null; }\n`, "C:/repo/src/components/card.tsx", step);
     expect(() => step.buildEnd.call(context)).not.toThrow();
@@ -80,5 +87,30 @@ describe("the client boundary, on Windows", () => {
     await registered(`"use client";\nexport function Card() { return null; }\n`, "C:/repo/src/components/card.tsx", step);
     step.buildStart.call(context);
     expect(() => step.buildEnd.call(context)).toThrow(/was registered/);
+  });
+});
+
+describe("the client boundary in a build", () => {
+  // A module the build reaches through a link from outside the roots, and keeps as written.
+  const root = realDir(mkdtempSync(join(tmpdir(), "uniiverse-client-boundaries-")));
+  afterAll(() => rmSync(root, { recursive: true, force: true }));
+  mkdirSync(join(root, "src", "components"), { recursive: true });
+  writeFileSync(join(root, "src", "components", "card.ts"), `"use client";\nexport function Card() { return "a-client-card"; }\n`);
+  writeFileSync(join(root, "marker.ts"), `export function markClient(...components: unknown[]) {\n  (globalThis as { marked?: unknown[] }).marked = components.concat("the-client-marker");\n}\n`);
+  writeFileSync(join(root, "main.ts"), `import { Card } from "./linked-src/components/card";\nconsole.log(Card());\n`);
+  symlinkSync(join(root, "src"), join(root, "linked-src"), process.platform === "win32" ? "junction" : "dir");
+
+  it("registers a \"use client\" module inside the roots by its real path, however the build spells its id", async () => {
+    const result = await build({
+      root,
+      configFile: false,
+      logLevel: "silent",
+      plugins: [clientBoundaries({ roots: [join(root, "src")], marker: join(root, "marker.ts") })],
+      resolve: { preserveSymlinks: true },
+      build: { write: false, minify: false, outDir: join(root, "dist"), rolldownOptions: { input: join(root, "main.ts") } },
+    });
+    const chunks = (Array.isArray(result) ? result : [result]).flatMap((r) => ("output" in r ? r.output : [])).flatMap((o) => (o.type === "chunk" ? [o] : []));
+    expect(chunks.flatMap((c) => Object.keys(c.modules)).some((m) => m.includes("linked-src"))).toBe(true);
+    expect(chunks.map((c) => c.code).join("\n")).toContain("the-client-marker");
   });
 });
