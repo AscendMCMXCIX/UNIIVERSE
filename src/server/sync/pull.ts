@@ -89,10 +89,10 @@ export async function snapshotPage(db: Db, scope: SyncScope, tableName: string, 
   if (!table) throw new Error(`Not a replicated table: ${tableName}`);
   const columns = syncedColumns(table, await tableColumns(db, table.table));
   const conditions = rowConditions(table, scope, options.since ?? null);
-  if (!conditions) return { t: table.table, cols: columns, rows: [], next: null };
+  if (!conditions) return { t: table.table, cols: columns, rows: [], next: null, digest: scope.digest };
   if (options.owners) {
     const set = audienceSet(table, scope);
-    if (set === "all" || set === null) return { t: table.table, cols: columns, rows: [], next: null };
+    if (set === "all" || set === null) return { t: table.table, cols: columns, rows: [], next: null, digest: scope.digest };
     conditions.push(sql`t.${sql.raw(ident(set.column))} IN ${ids(options.owners)}`);
   }
   if (after) {
@@ -105,7 +105,7 @@ export async function snapshotPage(db: Db, scope: SyncScope, tableName: string, 
   );
   const parse = (v: unknown[] | string): unknown[] => (typeof v === "string" ? (JSON.parse(v) as unknown[]) : v);
   const rows = result.map((r) => parse(r.r));
-  return { t: table.table, cols: columns, rows, next: result.length === limit ? parse(result[result.length - 1]!.k) : null };
+  return { t: table.table, cols: columns, rows, next: result.length === limit ? parse(result[result.length - 1]!.k) : null, digest: scope.digest };
 }
 
 interface LogEntry {

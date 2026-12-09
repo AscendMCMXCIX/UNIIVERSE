@@ -67,7 +67,9 @@ export interface ApplyStats {
 async function writeRows(db: Db, table: ReplicatedTable, cols: readonly string[], rows: readonly unknown[][]): Promise<number> {
   if (!rows.length) return 0;
   const local = new Set(await tableColumns(db, table.table));
-  // Only columns both sides know: a newer server's extra columns are ignored, a newer client's keep their defaults.
+  // Only columns both sides know: a newer server's extra columns are ignored; a newer client's get their
+  // default on a new row and keep their value on an existing one, and a write fails where that default
+  // (or NULL) breaks a constraint, which is checked before ON CONFLICT (docs/2.0/SYNC.md §14).
   const usable = cols.map((c, i) => [c, i] as const).filter(([c]) => local.has(c));
   const objects = JSON.stringify(rows.map((r) => Object.fromEntries(usable.map(([c, i]) => [c, r[i]]))));
   const t = ident(table.table);
@@ -159,6 +161,25 @@ export async function enforceScope(db: Db, scope: ScopeView): Promise<number> {
     }
   });
   return removed;
+}
+
+/** A scope that holds nothing that depends on the viewer: the next pull reads every such table again. */
+export const NOTHING_HELD: ScopeView = Object.freeze({ self: null, admin: false, rights: [], profile: [], stats: [], accounts: [], digest: "" }) as ScopeView;
+
+/**
+ * What the copy still holds in full of `held` once it is narrowed to `next`: what both scopes hold
+ * (the viewer's own player only if it did not change). The client saves it before it narrows the
+ * copy (client.ts), so a run that stops after removing rows has not claimed to hold them, and they
+ * are read again in full if they return. `held` itself when `next` takes nothing from it.
+ */
+export function heldScope(held: ScopeView, next: ScopeView): ScopeView {
+  const keep = (set: "rights" | "profile" | "stats" | "accounts") => {
+    const allowed = new Set(next[set]);
+    return held[set].filter((id) => allowed.has(id));
+  };
+  const both: ScopeView = { self: held.self === next.self ? held.self : null, admin: held.admin && next.admin, rights: keep("rights"), profile: keep("profile"), stats: keep("stats"), accounts: keep("accounts"), digest: "" };
+  const unchanged = both.self === held.self && both.admin === held.admin && (["rights", "profile", "stats", "accounts"] as const).every((set) => both[set].length === held[set].length);
+  return unchanged ? held : both;
 }
 
 export interface ScopeGrowth {

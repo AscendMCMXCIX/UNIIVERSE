@@ -3,8 +3,9 @@ import type { Db } from "@/server/db/types";
 
 /*
   A table's columns as the database lists them: the server sends rows in that order, and the device
-  writes only the columns both sides know (docs/2.0/SYNC.md §6), so one migration's difference
-  between them is harmless.
+  writes only the columns both sides know (docs/2.0/SYNC.md §6). A column the server has and the
+  device does not is ignored, which is harmless only while the device stays behind; other
+  differences are not (docs/2.0/SYNC.md §14).
 */
 
 /** postgres-js returns the rows; PGlite wraps them in { rows }. */

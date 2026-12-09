@@ -73,22 +73,29 @@ The client applies the same rules again whenever its scope changes (`enforceScop
 Shared by the server and the client (`src/sync/protocol.ts`, version 1):
 
 - **start**: the cursor to continue from after a snapshot (the horizon taken before the snapshot is read), the scope and the tables to read.
-- **snapshot page**: one table's rows for the viewer, in key order after a given key, up to 1,000 at a time (5,000 at most). With an owner list, only those owners' rows, always within the scope.
+- **snapshot page**: one table's rows for the viewer, in key order after a given key, up to 1,000 at a time (5,000 at most). With an owner list, only those owners' rows, always within the scope. Each page carries the digest of the scope it was filtered by: the server computes the scope on every call, so a page read after the scope changed says so (§7).
 - **pull**: from a cursor, up to 2,000 log entries (10,000 at most). The response carries the next cursor, whether there is more, the scope and, per table, the rows to write and the keys to delete. A row that changed but is now outside the viewer's rows (a filter or the retention window) is sent as a delete.
 
-**Rows travel as arrays** in the order of the response's column list, so a server one migration ahead of the client is harmless. The client writes only the columns both sides know, and its own extra columns keep their defaults.
+**Rows travel as arrays** in the order of the response's column list. The client ignores any table or column it does not know. A column the client has and the server did not send gets its default (or NULL) on a new row and keeps its last value on an existing one; where that default or NULL breaks one of its constraints, the write fails (§14). So a table or column that the server has and an older client does not is harmless only while that client stays behind: once it updates past that migration, rows synced before keep the new column empty until they change again, and the new table's earlier rows are never read. A re-keyed table, and a client whose schema or catalogue is ahead of the server's, can fail too (§14).
 
 ## 7. The client
 
 `syncNow` (`src/sync/client.ts`) is to run in the desktop against its own PGlite database (phase 9; today the tests run it in Node):
 
-1. **First start, or a resync:** empty the copy, read every table the viewer receives, and continue from the start cursor.
+1. **First start, or a resync:** empty the copy, read every table the viewer receives (a table the client does not know is skipped), and continue from the start cursor.
 2. **Each pull:**
+   - save the part of the saved scope that the returned scope still holds (`heldScope`), before anything is removed;
    - apply the returned scope (`enforceScope`);
    - apply the changes in one transaction;
-   - read in full whatever the scope gained (`scopeGrowth`);
+   - read in full whatever the returned scope holds beyond the saved one (`scopeGrowth`);
    - save the cursor and the scope;
-   - pull again while the server says there is more below its horizon.
+   - pull again while the server says there is more below its horizon, up to `maxPulls` pulls (50 by default). The report says whether the run caught up (`complete`) and which cursor it reached. A resync always gets at least one pull after its snapshot, which continues from the cursor taken before the snapshot was read.
+
+**The saved scope never claims more than the copy holds in full.** Each pull reads in full whatever the server's scope holds beyond the saved scope. Each write commits on its own, so a run can stop between any two of them (the app closes, the connection drops), and the scope can change while a run reads. So:
+
+- **Before the copy is narrowed** to a pull's scope, the saved scope is narrowed with it: the players, accounts and rights both scopes hold, the administrator flag only if both have it, and the viewer's own player only if it is unchanged. If the run stops after rows were removed, those rows are read again in full when they come back into scope. Rows that never change have no log entry to bring them back, so without this they would be lost for good while the sync reported success.
+- **A read counts only if every page was filtered by the scope it was read for** (the page's digest). Otherwise the saved scope leaves out what the read was for, and the next pull reads it again. On a first start with such a page, the saved scope holds nothing that depends on the viewer, and the first pull reads all of it again.
+- **One run at a time per copy** (the store's `exclusive`). Two runs at once could each save a scope whose rows the other removed. On the desktop the lock must hold across windows, which share one copy through the database worker (`navigator.locks`, as the worker's own election does).
 
 **Applying** (`src/sync/apply.ts`):
 
@@ -145,6 +152,8 @@ The plan before 9 Dec 2026 said that a stored game never changes, so a cached on
 
 ## 11. Status and freshness (**Plan**)
 
+A run reports whether it caught up with the server's horizon (`complete`) and the cursor it reached; one stopped by its pull limit says so. The status is to record when the copy last caught up, saved with the sync state, so that a restart does not show the copy as current.
+
 The interface shows when the copy was last synced, whether a sync is running, and whether the device is offline. Pages that the web marks with a freshness state keep it, computed from the copy's own sync time, not the server's clock. A page never shows cached data as current when the last sync is older than its freshness rule allows.
 
 ## 12. Costs
@@ -196,7 +205,7 @@ The second line is not affordable.
 - Pull on start, on focus, after the device's own writes and when a page asks for fresher data.
 - While a sync the member started is running (a new account's history), pull every 10–30 seconds, as the web's freshness polls do.
 - Otherwise back off to every few minutes while the window is in front.
-- Never while it is minimised or hidden; on focus it catches up in one pull.
+- Never while it is minimised or hidden; on focus it pulls until it has caught up (§7: a run stops at its pull limit and says so).
 
 **The idle fast path (decided).** A pull from a session whose rights are unchanged, with no log entry at all since its cursor, needs neither the scope queries nor the row reads. It answers with the new cursor alone, after the session check.
 
@@ -220,6 +229,11 @@ The second line is not affordable.
   - a Main label that moves within one pull and between snapshot pages;
   - the retention window, with the server's rows untouched;
   - a pruned log, a cursor from another database and a malformed cursor;
+  - a sync that stops after it narrowed the copy (the app closes), for a teammate who leaves and returns, a team right, teammates' statistics and the viewer's own player: each is read in full again when it returns;
+  - a scope that changes while a pull's gain is read, and while a copy starts;
+  - two syncs started at once on one copy;
+  - a table that a newer server sends and the client does not know;
+  - a sync stopped by its pull limit, which says it has not caught up, and a resync met on the last allowed pull, which still pulls after its snapshot;
   - on Postgres only, a transaction still open while a younger one commits, both while a copy pulls and while a new copy starts;
   - each sync write refusing to run inside another transaction.
 - **Mutation checks (9 Dec 2026).** Each of these breaks fails the suite:
@@ -228,7 +242,8 @@ The second line is not affordable.
   - removing the private links' filter;
   - skipping the client's scope enforcement;
   - starting a copy past a transaction still open: the start cursor at a fresh transaction id, or at the snapshot's xmax (phase 6's review);
-  - removing the nested-write refusal (phase 6's review).
+  - removing the nested-write refusal (phase 6's review);
+  - from phase 6's second review round, 12 mutants of the client's recovery: no save before the copy is narrowed; ignoring the pages' scope digest; trusting a first start or a growth read made under another scope; no pull after a resync's snapshot; reading tables the client does not know; never reporting `complete`; the held scope keeping the viewer's own player or the administrator flag; the held scope taken as the next one; no lock per copy; the server sending no digest. The last needed its own assertion, that a sync which caught up saves the server's scope: without it the client stayed correct but read every table again at every pull.
 
 `tests/db/sync-catalogue.test.ts` holds the catalogue against the migrated schema:
 
@@ -241,7 +256,7 @@ The second line is not affordable.
 - owners following real foreign keys;
 - parents listed before children.
 
-Run them with `pnpm vitest run tests/db/sync-protocol.test.ts tests/db/sync-catalogue.test.ts`. Prefix `TEST_DATABASE_URL=postgres://uniiverse:uniiverse@127.0.0.1:5432/uniiverse` to run them on Postgres, which adds the two open-transaction checks. At phase 6's exit: 22 passed and 2 skipped on PGlite, 24 passed on Postgres 16.
+Run them with `pnpm vitest run tests/db/sync-protocol.test.ts tests/db/sync-catalogue.test.ts`. Prefix `TEST_DATABASE_URL=postgres://uniiverse:uniiverse@127.0.0.1:5432/uniiverse` to run them on Postgres, which adds the two open-transaction checks. At phase 6's exit: 22 passed and 2 skipped on PGlite, 24 passed on Postgres 16. After its second review round: 29 passed and 2 skipped on PGlite, 31 passed on Postgres 16.
 
 ## 14. Before the sync ships
 
@@ -253,8 +268,13 @@ Each item is part of the sync implementation phase (`docs/2.0/PLAN.md`), with on
   - The lineup tables reach only members who may see the Team page, but the web shows the current lineup's roles on the Players directory, profile headers and Leaderboards to members who may see players or teammates' statistics. Their copies hold no lineup, so the device shows no roles there. Likely: the current lineup's slots also reach those members, without its substitutes and the saved lineups.
 - **The migration** for `sync_log` and its triggers, with the grants block of `docs/DATABASE_PERMISSIONS.md`. Additive; applied to production only after a fresh verified backup and the owner's approval.
 - **The endpoints** (start, snapshot, pull) with the desktop's bearer session, the idle fast path, request limits and the database identity check.
-- **Version handling.** The protocol number, and a minimum client version the server can require.
+- **Version handling.** The protocol number, and a minimum client version the server can require. A minimum version turns older desktops away, so it is the lever for a key change (below), with a rule for when to raise it, as ADR 0012 has for actions. It says nothing of a desktop ahead of the server, or of one that updated past a migration. The review of phase 6 measured these cases (each reproduced on PGlite and PostgreSQL 16):
+  - **A desktop ahead of production.** Its bundled migrations or catalogue are newer than production's, which waits for a verified backup and the owner's approval. A replicated column that allows no NULL and has no default fails every page of its table and every pull that carries one of its rows, even rows the copy already holds (Postgres checks the proposed row before `ON CONFLICT` makes it an update); a new CHECK fails the pages and pulls that carry a row it refuses; a new unique index over a defaulted column fails when two such rows meet. A pull's changes are one transaction, so a failed pull applies none of them, in any table (rows that left the scope are still removed), and the cursor does not move: the copy stops syncing until production migrates (each run fails; none reports success). A failed first start leaves the copy partly filled, with no saved state. A table the server does not list stays empty, and a scope that grows into it fails every pull. Rule: production applies every migration and catalogue change a desktop build carries before that build reaches anyone, for every candidate and update. Check: the server sends its schema level (its newest migration), and a client ahead of it writes nothing and says why.
+  - **A desktop that updates past a server migration.** Columns it ignored stay empty on rows synced before, until each row changes again, and a newly replicated table's earlier rows are never read. After a local migration or a catalogue change, the client resyncs or reads the affected tables in full again.
+  - **A table whose key moves to other columns** (a surrogate id, say; a primary key over the columns already used changes nothing on the wire). Keys travel in the order of the catalogue's key, so an older desktop's deletes match nothing; an updated desktop's own migration gives the rows it holds local values for the new key, so its deletes miss too. Either way the copy keeps rows the server deleted, and the report still counts them as deleted. Such a key change is a protocol change: older desktops are turned away and every copy resyncs.
+  - **A table the client does not know** is skipped (the first start reads only what the client knows; applying ignores the rest).
+- **Columns the server's build knows (privacy).** The server sends every live column that its running catalogue does not omit. After a rollback below a release that omits a new column, that column would reach devices, and newer desktops would store it. The server sends only the columns its own build knows (its compiled schema or a per-table list), and the client leaves out its own catalogue's omitted columns. Part of the sync's security review.
 - **Tier C**: the change capture on the on-demand tables, the cache and its invalidation (§10), with a test that an erasure on the server leaves no device holding the person's game data after its next pull. Then the outbox and its per-action rules (the action call is built, ADR 0012).
-- **The status interface**, and the copy's protection at rest as the owner decides (ADR 0004). Before its first pull the copy holds no team, and the member pages fail ("The team has not been synced to this device yet."): the first sync's progress shows instead of pages until it is done.
+- **The status interface** (§11: when the copy last caught up, saved with the sync state), the desktop's lock per copy across its windows (§7, `exclusive`), and the copy's protection at rest as the owner decides (ADR 0004). Before its first pull the copy holds no team, and the member pages fail ("The team has not been synced to this device yet."): the first sync's progress shows instead of pages until it is done.
 - **Clearing the read path's caches** after each apply, after emptying the copy (a resync) and at sign-out: the in-memory caches (`cachedFor` in `src/server/observability/cache.ts`, and the modules registered with `registerLocalCache`), so no page shows rows older than its copy. A team cached before the copy was emptied would otherwise hide "not synced" (ADR 0013). (Applying already writes in read-write transactions, §7.)
 - **Log pruning** in the daily maintenance job, with a retention longer than any device is expected to stay offline. A device away longer starts again from a snapshot.
