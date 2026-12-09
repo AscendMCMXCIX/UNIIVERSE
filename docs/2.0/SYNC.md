@@ -1,0 +1,231 @@
+# UNIIVERSE 2.0: the desktop's local copy and its sync
+
+The desktop renders the web app's own pages from a local database (`docs/2.0/FEASIBILITY.md`, P1 and P2). This file describes how that local copy is filled and kept current from the central database, what it may hold, and what the sync costs. The server stays the authority for everything: the copy is a cache the server fills, never a source the server trusts.
+
+**Status (9 Dec 2026).** The read path is a tested prototype (feasibility prototype P3): `src/server/sync/` and `tests/db/sync-protocol.test.ts`, `tests/db/sync-catalogue.test.ts`. Nothing is wired yet: there is no migration, no endpoint and no desktop transport, so production is unchanged. The sections marked **Plan** are designed but not built; they belong to the sync implementation phase (`docs/2.0/PLAN.md`).
+
+## 1. Rules
+
+- **The server decides what a device may hold.** Each request computes the viewer's scope from the stored session, with the same permission functions the web pages use (`src/server/auth/permissions.ts`). The client never says what it may see.
+- **A copy holds exactly what its viewer may see on the web, and no more.** The rules are the web's (`docs/PROFILE_VISIBILITY.md`). Rows, columns and parts of values the web filters on the server are filtered before they leave the server.
+- **Every table has a decision.** `src/server/sync/catalogue.ts` lists each table either as replicated (who receives which rows and columns) or as not replicated (and why). A table in neither list fails `tests/db/sync-catalogue.test.ts`.
+- **The copy never computes shared data.** It applies what the server sent. Writes go to the server (§9).
+- **Nothing implies freshness it does not have.** The copy knows how far it is synced, and the interface says so (§11).
+- **Server changes are additive.** One table, one index and triggers that never fail a write they observe. Changing local retention never deletes anything on the server.
+
+## 2. What is copied
+
+| Tier | Tables | How |
+|---|---|---|
+| A, shared reference | `teams`, `patches`, `champions`, `champion_skins` | Every signed-in account that finished first-time setup |
+| B, roster and statistics | `players`, `users` (linked accounts only), the champion and role pools, `riot_accounts`, `account_matches`, `account_mastery`, `account_champion_history`, `rank_snapshots`, the lineup tables | By scope (§3), redacted (§4) |
+| C, on demand | `match_details`, `match_timelines`, `match_multikills`, `last_known_ranks`, the global builds tables | Read through the server when a page needs them, kept locally once read (§10, **Plan**) |
+| Never | sessions, failed sign-ins, invites, activation codes, erasure records, the server's job and usage tables, images (served by their routes), retired tables | Not copied. Admin pages read server state through the server |
+
+Tier C holds most of the database's live data. Production stored about 45 MB of match records and 40 MB of timelines (`docs/HOSTING_USAGE.md`), several times that as text. Copying them to every device would cost more database egress than the plan allows.
+
+Six tables are still **undecided** and so not copied: `app_settings` (a key allowlist is needed: branding and switches that pages read), `audit_events`, `permission_presets`, `matchup_notes`, `player_tags` and `team_bookmarks`. They are decided in the implementation phase (§14).
+
+## 3. Scope
+
+`syncScope` (`src/server/sync/scope.ts`) computes, for one session:
+
+- **profile**: the players whose profile the viewer may open (`canOpenProfile`), limited to their own unless they hold one of the team workspace's view rights or are an administrator. A personal-use profile (`players.team_member` false) is its own player's and the administrators' only.
+- **stats**: of those, the players whose statistics the viewer may see (`canViewPlayerStats`): their own, or everyone's with "view teammates' statistics". The rank is a statistic.
+- **accounts**: the linked Riot accounts of the stats players. Games, mastery, champion history and rank history follow the account.
+- **rights**: the team permissions the viewer holds (the lineup tables need "view the team"), **admin**, and **self** (the viewer's own player).
+- **digest**: a hash of all of it.
+
+A session that may not sync (none, or one still in first-time setup or owed a password change) gets no scope, as `requirePageAccess` would refuse its pages.
+
+**A scope change reaches the copy on the next pull.** Every pull returns the current scope. The client deletes the rows that left it and reads in full whatever it gained (§7). So revoked rights, a member who leaves the team, or an account that moves to another player all take effect without the log having to describe rows the viewer may no longer see.
+
+## 4. Redaction
+
+Three kinds, each declared per table in the catalogue and applied on the server when rows are read:
+
+- **omit**: columns no device receives. On `users`: the password hash, the forced password change and its expiry, the last sign-in, the onboarding answers, the permission preset, custom capabilities, access groups and the retired Draft Lead flag. On `players`: the two retired public-profile columns. The copy holds NULL or the default.
+- **statsOnly**: columns sent only with the owner's statistics: the rank on `riot_accounts` (tier, division, LP, ranked wins and losses, queue, rank time). NULL for other viewers.
+- **ownerOnly**: columns whose whole value only the row's own player receives. `players.social_links` keeps the links a member has not switched on to "Show publicly". Everyone else, administrators included, receives only the public links, as the web filters them (`src/server/repositories/profile.ts`).
+
+The client applies the same rules again whenever its scope changes (`enforceScope`), so a viewer who loses statistics loses the ranks it held.
+
+**Known limit.** A viewer learns *that* a row it holds changed, from the row's `updated_at` and from the fact that it was sent again, never the hidden values. A teammate without statistics sees a teammate's account row change when their rank changes, but not the rank.
+
+## 5. The change log
+
+`captureStatements` (`src/server/sync/capture.ts`) creates `sync_log` and three statement-level triggers per replicated table:
+
+- An **entry** is: an identity `id`; `xid`, the writing transaction's 64-bit id (`pg_current_xact_id()`); the table; the row's key as a JSON array; `op`, "u" (the row exists now) or "d" (gone); and `owner`, the player or account the row belongs to.
+- **The triggers read the statement's transition tables.** A bulk write logs in one insert.
+- **An update that changes nothing a copy holds logs nothing.** The comparison leaves out omitted columns, so a sign-in, which writes `last_login_at`, logs nothing.
+- **An update that changes a row's owner logs a delete** under the old owner and an upsert under the new one.
+- **The log holds keys, not rows.** A pull reads each changed row's current state, so a row written ten times between two pulls is sent once.
+
+**The cursor and its horizon.** A client's cursor is (xid, id). A pull returns only entries of transactions older than every transaction still running: `xid < pg_snapshot_xmin(pg_current_snapshot())`. Transactions commit in any order, so a younger transaction can commit before an older one that is still running. Without the horizon, a pull could hand out a cursor past the younger one's entries, and the older one's entries would then land below a cursor already given out and be skipped for ever. With it, every entry below a returned cursor belongs to a finished transaction. The open-transaction test (§13) holds this on real Postgres, and fails when the horizon is removed.
+
+**Pruning.** `pruneLog` deletes old entries and records the newest deleted position as a floor in `app_settings`. A cursor below the floor is told to start again from a snapshot (`resync: "floor"`).
+
+**Restores.** A database restored from a backup has transaction ids from an earlier point. A cursor above the server's current `pg_snapshot_xmax` cannot be from this database, so the client starts again (`resync: "foreign"`). **Plan:** a database identity stored at migration time and returned with every response, compared by the client, catches the restore case this check cannot: a restore taken long enough after the cursor.
+
+## 6. Protocol
+
+Shared by the server and the client (`src/server/sync/protocol.ts`, version 1):
+
+- **start**: the cursor to continue from after a snapshot (the horizon taken before the snapshot is read), the scope and the tables to read.
+- **snapshot page**: one table's rows for the viewer, in key order after a given key, up to 1,000 at a time (5,000 at most). With an owner list, only those owners' rows, always within the scope.
+- **pull**: from a cursor, up to 2,000 log entries (10,000 at most). The response carries the next cursor, whether there is more, the scope and, per table, the rows to write and the keys to delete. A row that changed but is now outside the viewer's rows (a filter or the retention window) is sent as a delete.
+
+**Rows travel as arrays** in the order of the response's column list, so a server one migration ahead of the client is harmless. The client writes only the columns both sides know, and its own extra columns keep their defaults.
+
+## 7. The client
+
+`syncNow` (`src/server/sync/client.ts`) runs in the desktop against its own PGlite database:
+
+1. **First start, or a resync:** empty the copy, read every table the viewer receives, and continue from the start cursor.
+2. **Each pull:**
+   - apply the returned scope (`enforceScope`);
+   - apply the changes in one transaction;
+   - read in full whatever the scope gained (`scopeGrowth`);
+   - save the cursor and the scope;
+   - pull again while the server says there is more below its horizon.
+
+**Applying** (`src/server/sync/apply.ts`):
+
+- **Replica mode.** Inside the apply transaction, `session_replication_role = replica` turns off the copy's triggers and foreign-key checks, because rows arrive in any order and a parent may be outside the viewer's scope.
+- **Order.** Deletes go children first, writes parents first.
+- **Unique keys.** These stay enforced. An incoming row whose unique value a local row with another key still holds means that local row is stale, so it is removed; its own change arrives in the same pull or a later one. The case is a Main label moving between two accounts, within one pull or between two snapshot pages.
+- **Sign-out.** Signing out empties the copy (`clearCopy`). **Plan:** the copy is also encrypted at rest with a key from the operating system's credential store (`docs/2.0/decisions/`, desktop auth).
+
+## 8. Retention
+
+The copy keeps the current ranked season by default, and never less than the longest period any page aggregates over. Pages that read the current season must see all of it.
+
+- **Snapshots and pulls take a window start.** Older rows are not sent; an old row that changes is sent as a delete.
+- **Pruning is local.** `pruneRetention` removes older rows from the copy only.
+- **The server keeps everything.** Nothing the client does deletes server data; `tests/db/sync-protocol.test.ts` counts the server's rows before and after.
+
+## 9. Writes and conflicts (**Plan**)
+
+The prototype's pages call server actions against the local database (P1). In the product:
+
+- **Every write is a server action run on the server**, through the generic action RPC: the desktop's action stubs post to the server, which runs the same action with the desktop session. The action guards (`src/server/actions/guards.test.ts`) and the permission checks apply unchanged.
+- **The copy is updated by the pull that follows the write.** The action's response can carry the cursor it wrote at, so the client pulls at once.
+- **Offline, consequential writes are refused with a clear message**, not queued. These are the lineup, the roster, permissions, accounts, admin and anything others rely on. A refused write is not lost: the form keeps its input.
+- **A short list of personal writes may queue offline** in an outbox that survives a crash (PGlite's default durability, P2). Each item carries the version of the row it was based on. The server rejects one whose row changed since, and the interface shows the conflict instead of overwriting either side. No blind last-write-wins for consequential data. The list and each category's rule are decided per action in the implementation phase.
+
+## 10. On-demand data (**Plan**)
+
+Pages that read tier C call the web's own server-side loaders through the action RPC (a game's record, its timeline, cross-game features such as Encounters). The client keeps the answers in local tables keyed by game and evicts the least recently used past a size limit. A game record does not change once stored, so a cached one stays valid. Offline, a page that needs one it does not hold says so rather than showing less as if it were everything.
+
+## 11. Status and freshness (**Plan**)
+
+The interface shows when the copy was last synced, whether a sync is running, and whether the device is offline. Pages that the web marks with a freshness state keep it, computed from the copy's own sync time, not the server's clock. A page never shows cached data as current when the last sync is older than its freshness rule allows.
+
+## 12. Costs
+
+**Measured** on 9 Dec 2026 with `scripts/sync-measure.ts`: local PostgreSQL 16 (production's engine), the demo roster (9 players, 277 stored games), and the server's CPU measured in its own process.
+
+| | Sent | Server CPU (sync code) |
+|---|---|---|
+| First sync, a member who sees everyone | 195 KB in 17 requests, 34 KB gzipped | about 45 ms |
+| Idle pull (nothing changed) | 1.2 KB | about 2 ms |
+| Pull after one account refresh (10 games, 8 mastery rows, a rank reading) | 5.3 KB | about 9 ms |
+
+**Size per row as sent:**
+
+| Table | Size per row |
+|---|---|
+| `account_matches` | 388 B |
+| `riot_accounts` | 443 B |
+| `players` | 339 B |
+| `champions` | 224 B |
+| `rank_snapshots` | 175 B |
+| `account_champion_history` | 117 B |
+| `account_mastery` | 92 B |
+
+A log entry stores in about 280 B with its index.
+
+**What the triggers add to writes:**
+
+| Write | Added |
+|---|---|
+| Inserting 100 games | about 1 ms |
+| Rewriting 48 mastery rows that changed | about 1.5 ms |
+| Rewriting 48 mastery rows that did not change | about 0.5 ms (and nothing logged) |
+
+**At production's volume:**
+
+- **Games.** Production stored 4,951 account games at the audit of 3 Nov 2026. At 388 B a row that table is about 1.9 MB, and a member's whole first sync is estimated at 2.5–4 MB of database egress, about a fifth of that over HTTPS. That is a few percent of the 120 MB daily egress budget per first sync, once per device; a restore that makes every device start again costs it once per device.
+- **Pulls.** Pulls cost little egress, and their CPU follows the cadence. An existing endpoint of the same shape, the freshness poll, costs 7–8 ms of CPU a call on a production-like build (`docs/HOSTING_USAGE.md`, "8–9 Nov 2026"). At about 10 ms a pull:
+
+| Clients, interval, active hours | CPU-seconds a day | Share of the budget |
+|---|---|---|
+| 10 clients, every 60 s, 8 hours a day | about 48 | 10% |
+| 10 clients, every 30 s, always on in the tray | about 290 | 60% |
+
+The second line is not affordable.
+
+**Cadence (decided for the implementation):**
+
+- Pull on start, on focus, after the device's own writes and when a page asks for fresher data.
+- While a sync the member started is running (a new account's history), pull every 10–30 seconds, as the web's freshness polls do.
+- Otherwise back off to every few minutes while the window is in front.
+- Never while it is minimised or hidden; on focus it catches up in one pull.
+
+**The idle fast path (decided).** A pull from a session whose rights are unchanged, with no log entry at all since its cursor, needs neither the scope queries nor the row reads. It answers with the new cursor alone, after the session check.
+
+**Cold starts are the larger risk.** A cold instance costs about 0.6 s of CPU (`docs/HOSTING_USAGE.md`), sixty idle pulls. The sync endpoint gets a small bundle of its own. Its cold and warm costs are measured on a non-production deployment before release, which needs the owner's approval (`docs/2.0/PLAN.md`, owner decisions).
+
+## 13. Tests
+
+`tests/db/sync-protocol.test.ts`:
+
+- **The oracle.** Each check compares a copy with an oracle written in the test from the web's rules, not from the sync code. It covers the profile and statistics sets, the team rows, the rank, private links and omitted columns. The copy must match row for row and value for value.
+- **The copies.** The server has the change log, the demo roster and its games, and a personal-use player with two accounts. Each copy is its own in-memory PGlite database. The transport recomputes the scope on every call and passes every payload through JSON, as the endpoint will.
+- **What it covers:**
+  - a first sync for a member, a member without statistics, a personal-use player and an administrator;
+  - requests for tables, owners and columns outside the scope;
+  - replaying the whole log equals a snapshot;
+  - inserts, updates and deletes;
+  - updates that change nothing log nothing;
+  - a teammate who leaves the team and returns;
+  - statistics granted and revoked;
+  - an account that moves to another player;
+  - a Main label that moves within one pull and between snapshot pages;
+  - the retention window, with the server's rows untouched;
+  - a pruned log, a cursor from another database and a malformed cursor;
+  - on Postgres only, a transaction still open while a younger one commits.
+- **Mutation checks (9 Dec 2026).** Each of these breaks fails the suite:
+  - removing the horizon;
+  - removing the rank's redaction;
+  - removing the private links' filter;
+  - skipping the client's scope enforcement.
+
+`tests/db/sync-catalogue.test.ts` holds the catalogue against the migrated schema:
+
+- every table classified once;
+- every named column real;
+- keys equal to the primary keys;
+- every other unique index declared;
+- omitted columns writable without a value;
+- no secret-looking column sent;
+- owners following real foreign keys;
+- parents listed before children.
+
+Run them with `pnpm vitest run tests/db/sync-protocol.test.ts tests/db/sync-catalogue.test.ts`. Prefix `TEST_DATABASE_URL=postgres://uniiverse:uniiverse@127.0.0.1:5432/uniiverse` to run them on Postgres, which adds the open-transaction check. On 9 Dec 2026: 21 passed and 1 skipped on PGlite, 22 passed on Postgres 16.
+
+## 14. Before the sync ships
+
+Each item is part of the sync implementation phase (`docs/2.0/PLAN.md`), with one independent security review of the whole diff:
+
+- **Classify the six undecided tables**, and review every replicated column against what the web shows each viewer. Known questions:
+  - `riot_accounts.history_backfill` and `sync_cursor` tell how many games an account has collected and when its newest was. For viewers without statistics they should reduce to the status the Riot Accounts tab shows.
+  - Who sees `players.notes`, `users.username`, `users.is_admin` and `users.is_active`.
+- **The migration** for `sync_log` and its triggers, with the grants block of `docs/DATABASE_PERMISSIONS.md`. Additive; applied to production only after a fresh verified backup and the owner's approval.
+- **The endpoints** (start, snapshot, pull) with the desktop's bearer session, the idle fast path, request limits and the database identity check.
+- **Version handling.** The protocol number, and a minimum client version the server can require.
+- **Tier C**, the action RPC, the outbox and its per-action rules.
+- **The status interface**, and the copy's encryption at rest.
+- **Log pruning** in the daily maintenance job, with a retention longer than any device is expected to stay offline. A device away longer starts again from a snapshot.
+- **The shared part of the sync code** (the catalogue, the protocol, applying and the audience rules) moves out of `src/server/` into a module the desktop can import without reaching server-only code.

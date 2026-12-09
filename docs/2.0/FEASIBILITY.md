@@ -77,3 +77,49 @@ The pool's first default size (1,000 handles) was smaller than the database's 1,
   - fewer queries per page (the per-page freshness digests can come from the sync state instead);
   - caching across navigations, invalidated when sync applies changes;
   - no query waterfalls in the desktop's own code.
+
+## P3: keeping the local copy current
+
+**Question.** Can each device's local database be kept current from the central database cheaply enough for the free plans, without ever holding what its viewer may not see, and without losing changes, whatever order transactions commit in?
+
+**Built** (in the web app's `src/server/sync/`, not wired: no migration, no endpoint, so production is unchanged). The design is in `docs/2.0/SYNC.md`:
+
+- **A server-side change log.** `sync_log` holds keys, not rows, and is filled by statement-level triggers. A client's cursor is (transaction id, entry id), and a pull stops at the oldest transaction still running.
+- **A catalogue that classifies every table.** It says what is replicated, to whom, and which columns are left out, sent only with statistics, or sent whole only to their own member.
+- **A scope computed from the session** on every request, with the web's own permission functions.
+- **Server reads** (snapshot pages and pulls), **a client applier** and **a client sync loop.**
+- **Tests:** `tests/db/sync-protocol.test.ts` and `tests/db/sync-catalogue.test.ts`.
+- **A measurement script:** `scripts/sync-measure.ts`.
+
+**Result.**
+
+- **The tests pass.** On 9 Dec 2026: 21 passed and 1 skipped on PGlite; 22 passed on PostgreSQL 16, production's engine, including the open-transaction check.
+- **Every comparison is against an oracle.** The tests compare each desktop copy, row for row and value for value, with an oracle written from the web's rules. They do so after a first sync for four kinds of viewer, after changes, after rights and team membership change, after an account moves, after a unique key moves, within a retention window, after the log is pruned, and after a restore.
+- **Breaking each safeguard fails the suite.** That was checked for the transaction horizon, the rank's redaction, the private links' filter and the client's scope enforcement.
+
+**Found and fixed while building it:**
+
+- **Private social links.** `players.social_links` stores links a member keeps private, and the web filters them on the server. A plain copy of the row would have put them on teammates' devices. The catalogue now sends that column whole only to its own member (`ownerOnly`).
+- **Unique keys.** The catalogue test found two unique keys the first catalogue had not declared (`champions.key`, `rank_snapshots`) and a forced-password-change flag that was being sent. All three are fixed.
+
+**Measured** (local PostgreSQL 16, demo roster; details in `docs/2.0/SYNC.md`, "Costs"):
+
+- **A first sync** is 195 KB (34 KB gzipped) and about 45 ms of server CPU.
+- **An idle pull** is 1.2 KB and about 2 ms of CPU; a pull after one account refresh is 5.3 KB and about 9 ms.
+- **The triggers** add about 1 ms to a bulk write and log nothing for an update that changes nothing.
+- **At production's 4,951 stored games**, a member's first sync is estimated at 2.5–4 MB of database egress, once per device.
+
+**Decisions.**
+
+- **Hybrid replication.** The roster, accounts, game summaries and reference data are copied. Match records, timelines and the other large tables are read through the server on demand and cached (ADR 0005).
+- **The server decides the scope on every request.** Rows, columns and parts of values the web filters are filtered before they leave the server.
+- **The pull cadence is set by the Vercel CPU budget, not by payload size.** Pulls are adaptive: on focus, after the device's own writes, quickly while a sync the member started is running, backing off otherwise, and never while the window is minimised or hidden. An idle fast path answers with the cursor alone. A device polling every 30 seconds around the clock would use most of the Hobby plan's CPU across ten devices.
+- **Before the sync ships:**
+  - the per-column classification of every replicated table;
+  - the six undecided tables;
+  - the migration with its grants block;
+  - the endpoints;
+  - the endpoint's cold-start cost, measured on a non-production deployment;
+  - one independent security review.
+
+  The full list is in `docs/2.0/SYNC.md` §14.

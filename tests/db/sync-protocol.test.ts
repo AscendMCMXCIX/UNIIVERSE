@@ -1,0 +1,501 @@
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
+import { eq, sql, type SQL } from "drizzle-orm";
+import { testDb } from "./helpers";
+import { createDb, type DbHandle } from "@/server/db/create";
+import type { Db } from "@/server/db/types";
+import { STANDARD_PLAYER, type Session } from "@/server/auth/permissions";
+import { accountMatches, players, rankSnapshots, riotAccounts } from "@/server/db/schema";
+import { isShownPublicly } from "@/domain/social-links";
+import { FixtureStaticProvider } from "@/server/riot/static/fixture";
+import { syncStaticData } from "@/server/riot/static/sync";
+import { seedDemoAccounts, seedDemoRoster } from "@/server/demo/seed";
+import { getOrCreateTeam } from "@/server/repositories/team";
+import { installCapture } from "@/server/sync/capture";
+import { REPLICATED, replicatedTable } from "@/server/sync/catalogue";
+import { syncScope } from "@/server/sync/scope";
+import { pruneLog, pullChanges, snapshotPage, startSync } from "@/server/sync/pull";
+import { pruneRetention } from "@/server/sync/apply";
+import { syncNow, type SyncReport, type SyncState, type SyncStateStore, type SyncTransport } from "@/server/sync/client";
+import type { SnapshotPage } from "@/server/sync/protocol";
+
+/*
+  The desktop sync prototype (docs/2.0/SYNC.md) end to end: a server database with the change log's
+  triggers, the demo roster and its games, and desktop copies in their own in-memory PGlite
+  databases, synced through a transport that calls the server's functions as the HTTPS endpoint
+  will (the scope recomputed from the session on every call, every payload through JSON).
+
+  Every check compares a copy with an oracle written here from the web's rules
+  (docs/PROFILE_VISIBILITY.md), not from the sync code: which players' profiles and statistics a
+  viewer may see, the team rows for "view the team", the rank only with statistics, private social
+  links only for their own member, and the account's secrets never. A copy must hold exactly what
+  the oracle lists, row for row and value for value, after a first sync, after changes, after the
+  viewer's rights change, and after the log was pruned or the server restored.
+
+  With TEST_DATABASE_URL set, the server is real Postgres and one more check runs: a transaction
+  still open when a client pulls is never skipped, whatever order transactions commit in.
+*/
+
+const rowsOf = <T,>(result: unknown): T[] => ((result as { rows?: T[] }).rows ?? (result as T[])) as T[];
+const list = (ids: readonly string[]): SQL => sql`(SELECT jsonb_array_elements_text(${JSON.stringify(ids)}::jsonb)::uuid)`;
+const onPostgres = !!process.env.TEST_DATABASE_URL;
+
+/** Fixed ids so that the personal-use player's Main account sorts first (the snapshot-page swap below relies on it). */
+const SOLO_MAIN = "00000000-0000-4000-8000-000000000001";
+const SOLO_ALT = "ffffffff-ffff-4fff-bfff-fffffffffff1";
+const DAY = 86_400_000;
+const RANK = ["tier", "division", "league_points", "ranked_wins", "ranked_losses", "rank_queue", "rank_updated_at"];
+
+function session(fields: Partial<Session>): Session {
+  return { userId: randomUUID(), role: "player", label: "Sync test", playerId: null, username: null, hasPassword: true, mustChangePassword: false, setupComplete: true, teamMember: true, admin: false, ...fields };
+}
+
+/* ---------- The oracle: what a viewer may hold, from the web's rules ---------- */
+
+interface Expectation {
+  self: string | null;
+  profile: string[];
+  stats: string[];
+  team: boolean;
+}
+
+async function expectation(server: Db, viewer: Session): Promise<Expectation> {
+  const all = rowsOf<{ id: string; team_member: boolean }>(await server.execute(sql`SELECT id, team_member FROM players`));
+  const admin = viewer.role === "owner" || viewer.admin === true;
+  const member = viewer.teamMember !== false;
+  const capabilities = new Set<string>(viewer.capabilities ?? STANDARD_PLAYER);
+  // Administrators hold every capability; a personal-use account none of the team workspace's.
+  const has = (capability: string) => admin || (member && capabilities.has(capability));
+  const own = (id: string) => viewer.playerId === id;
+  const teamView = ["view-team", "view-players", "view-teammate-stats", "view-matches"].some(has);
+  // A personal-use profile: its own player and administrators only. A teammate's: anyone in the team workspace.
+  const profile = all.filter((p) => admin || own(p.id) || (teamView && p.team_member)).map((p) => p.id);
+  const stats = profile.filter((id) => own(id) || has("view-teammate-stats"));
+  return { self: all.some((p) => own(p.id)) ? viewer.playerId : null, profile, stats, team: has("view-team") };
+}
+
+const accountsOf = (ids: readonly string[]): SQL => sql`(SELECT id FROM riot_accounts WHERE owner_type = 'player' AND player_id IN ${list(ids)})`;
+
+/** Each replicated table's rows for a viewer, written independently of the catalogue. */
+const ORACLE: Record<string, (e: Expectation, since: number | null) => SQL> = {
+  teams: () => sql`TRUE`,
+  patches: () => sql`TRUE`,
+  champions: () => sql`TRUE`,
+  champion_skins: () => sql`TRUE`,
+  players: (e) => sql`t.id IN ${list(e.profile)}`,
+  users: (e) => sql`t.player_id IN ${list(e.profile)}`,
+  player_champion_pools: (e) => sql`t.player_id IN ${list(e.profile)}`,
+  player_role_pools: (e) => sql`t.player_id IN ${list(e.profile)}`,
+  riot_accounts: (e) => sql`t.owner_type = 'player' AND t.player_id IN ${list(e.profile)}`,
+  account_matches: (e, since) => sql`t.account_id IN ${accountsOf(e.stats)} AND (${since}::bigint IS NULL OR t.game_creation >= ${since}::bigint)`,
+  account_mastery: (e) => sql`t.account_id IN ${accountsOf(e.stats)}`,
+  account_champion_history: (e) => sql`t.account_id IN ${accountsOf(e.stats)}`,
+  rank_snapshots: (e, since) => sql`t.account_id IN ${accountsOf(e.stats)} AND (${since}::bigint IS NULL OR t.captured_at >= to_timestamp(${since}::bigint / 1000.0))`,
+  lineups: (e) => (e.team ? sql`TRUE` : sql`FALSE`),
+  lineup_slots: (e) => (e.team ? sql`TRUE` : sql`FALSE`),
+  lineup_substitutes: (e) => (e.team ? sql`TRUE` : sql`FALSE`),
+};
+
+type Row = Record<string, unknown>;
+
+/** A table's rows as JSON (the columns no viewer receives left out), sorted by key, timestamps in UTC. */
+async function tableRows(db: Db, table: string, where: SQL): Promise<Row[]> {
+  const spec = replicatedTable(table)!;
+  const omit = JSON.stringify(spec.omit ?? []);
+  const rows = await db.transaction(async (tx) => {
+    await tx.execute(sql`SET LOCAL TimeZone = 'UTC'`);
+    return rowsOf<{ r: Row | string }>(await tx.execute(sql`SELECT to_jsonb(t) - ARRAY(SELECT jsonb_array_elements_text(${omit}::jsonb)) AS r FROM ${sql.raw(`"${table}"`)} t WHERE ${where}`));
+  });
+  const keyOf = (r: Row) => JSON.stringify(spec.key.map((c) => r[c]));
+  return rows.map((x) => (typeof x.r === "string" ? (JSON.parse(x.r) as Row) : x.r)).sort((a, b) => (keyOf(a) < keyOf(b) ? -1 : keyOf(a) > keyOf(b) ? 1 : 0));
+}
+
+/** What the viewer may see of a row that the oracle lists: the rank only with statistics, private links only for their own member. */
+function visibleRow(table: string, row: Row, e: Expectation): Row {
+  if (table === "riot_accounts" && !e.stats.includes(row.player_id as string)) return { ...row, ...Object.fromEntries(RANK.map((c) => [c, null])) };
+  if (table === "players" && row.id !== e.self) {
+    const links = row.social_links as Record<string, unknown> | null;
+    const shown = links && typeof links === "object" ? Object.entries(links).filter(([, v]) => isShownPublicly(v)) : [];
+    return { ...row, social_links: shown.length ? Object.fromEntries(shown) : null };
+  }
+  return row;
+}
+
+/** Asserts that a copy holds exactly what the viewer may see on the server now, nothing more, nothing less. */
+async function expectCopy(copy: Db, server: Db, viewer: Session, { since = null }: { since?: number | null } = {}): Promise<void> {
+  const e = await expectation(server, viewer);
+  const mismatched: string[] = [];
+  const first: { table: string; have: Row[]; want: Row[] }[] = [];
+  for (const { table } of REPLICATED) {
+    const want = (await tableRows(server, table, ORACLE[table]!(e, since))).map((r) => visibleRow(table, r, e));
+    const have = await tableRows(copy, table, sql`TRUE`);
+    if (!isDeepStrictEqual(have, want)) {
+      mismatched.push(`${table}: ${have.length} held, ${want.length} expected`);
+      first.push({ table, have, want });
+    }
+  }
+  if (first.length) expect(first[0]!.have, `${first[0]!.table} (all mismatches: ${mismatched.join("; ")})`).toEqual(first[0]!.want);
+}
+
+/* ---------- The desktop side: copies and an in-process transport ---------- */
+
+interface TransportOptions {
+  pageLimit?: number;
+  pullLimit?: number;
+  since?: number | null;
+  /** Called with each snapshot page before the client sees it (to change the server between pages). */
+  onPage?: (page: SnapshotPage) => Promise<void>;
+}
+
+/** As the HTTPS endpoint will: the scope from the session on every call, the payload through JSON. */
+function transport(server: Db, viewer: () => Session, options: TransportOptions = {}): SyncTransport {
+  const wire = <T,>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
+  const scope = async () => {
+    const s = await syncScope(server, viewer());
+    if (!s) throw new Error("This session may not sync.");
+    return s;
+  };
+  return {
+    start: async () => wire(await startSync(server, await scope())),
+    snapshot: async (table, after, owners) => {
+      const page = await snapshotPage(server, await scope(), table, wire(after), { owners: owners ? wire(owners) : undefined, limit: options.pageLimit, since: options.since });
+      await options.onPage?.(page);
+      return wire(page);
+    },
+    pull: async (cursor) => wire(await pullChanges(server, await scope(), cursor, { limit: options.pullLimit, since: options.since })),
+  };
+}
+
+interface Copy {
+  db: Db;
+  viewer: Session;
+  store: SyncStateStore & { state: SyncState | null };
+  sync(options?: TransportOptions): Promise<SyncReport>;
+}
+
+describe("the desktop sync prototype", () => {
+  let server: DbHandle;
+  let db: Db;
+  const copies: DbHandle[] = [];
+  let top: string, mid: string, jungle: string, adc: string, support: string, solo: string;
+  let member: Session, limited: Session, personal: Session, admin: Session;
+  let memberCopy: Copy, limitedCopy: Copy, personalCopy: Copy, adminCopy: Copy;
+
+  async function newCopy(viewer: Session, defaults: TransportOptions = {}): Promise<Copy> {
+    const handle = await createDb({ mode: "pglite-memory" });
+    copies.push(handle);
+    const store: Copy["store"] = {
+      state: null,
+      load: async () => (store.state ? structuredClone(store.state) : null),
+      save: async (state) => {
+        store.state = state ? structuredClone(state) : null;
+      },
+    };
+    const copy: Copy = { db: handle.db, viewer, store, sync: (options = {}) => syncNow(handle.db, transport(db, () => copy.viewer, { ...defaults, ...options }), store, { maxPulls: 1000 }) };
+    return copy;
+  }
+
+  const logSize = async () => Number(rowsOf<{ n: number }>(await db.execute(sql`SELECT count(*)::int AS n FROM sync_log`))[0]!.n);
+
+  beforeAll(async () => {
+    server = await testDb();
+    db = server.db;
+    // The log first: every write of the seed below is captured, as every write after the migration will be.
+    await installCapture(db);
+    await syncStaticData(db, new FixtureStaticProvider(), { fingerprint: false });
+    await seedDemoRoster(db);
+    await seedDemoAccounts(db);
+    // The demo seed starts some inserts without awaiting them: wait until the tables stop changing.
+    for (let last = "", i = 0; ; i++) {
+      const [row] = rowsOf<{ s: string }>(await db.execute(sql`SELECT (SELECT count(*) FROM account_mastery) || '/' || (SELECT count(*) FROM account_champion_history) || '/' || (SELECT count(*) FROM sync_log) AS s`));
+      if (row!.s === last) break;
+      if (i > 100) throw new Error("The demo seed never settled.");
+      last = row!.s;
+      await new Promise((resolve) => setTimeout(resolve, 30));
+    }
+    const roster = rowsOf<{ id: string; display_name: string }>(await db.execute(sql`SELECT id, display_name FROM players`));
+    const id = (name: string) => roster.find((p) => p.display_name === name)!.id;
+    [top, mid, jungle, adc, support] = [id("Demo Top"), id("Demo Mid"), id("Demo Jungle"), id("Demo ADC"), id("Demo Support")];
+
+    // Every demo account ranked, so the rank's redaction shows; a password and a login on a linked account, so their omission shows.
+    await db.execute(sql`UPDATE riot_accounts SET tier = 'PLATINUM', division = 'IV', league_points = 12, ranked_wins = 30, ranked_losses = 25, rank_queue = 'solo', rank_updated_at = now() WHERE tier IS NULL`);
+    await db.execute(sql`UPDATE users SET password_hash = 'not-a-real-hash', last_login_at = now(), must_change_password = true WHERE player_id IS NOT NULL`);
+
+    // A personal-use player (players.team_member false) with two accounts, games of two ages and a rank history.
+    const team = await getOrCreateTeam(db);
+    const [soloRow] = await db.insert(players).values({ teamId: team.id, displayName: "Solo Test", group: "main", teamMember: false, socialLinks: { twitch: { value: "https://www.twitch.tv/solo_test_live", public: false } } }).returning({ id: players.id });
+    solo = soloRow!.id;
+    const rank = { tier: "GOLD", division: "II", leaguePoints: 40, rankedWins: 10, rankedLosses: 8, rankQueue: "solo", rankUpdatedAt: new Date() };
+    await db.insert(riotAccounts).values([
+      { id: SOLO_MAIN, ownerType: "player", playerId: solo, gameName: "Solo One", tagLine: "TEST", platform: "euw1", puuid: "test-solo-one", label: "main", ...rank },
+      { id: SOLO_ALT, ownerType: "player", playerId: solo, gameName: "Solo Two", tagLine: "TEST", platform: "euw1", puuid: "test-solo-two", label: "alt", ...rank },
+    ]);
+    await db.insert(accountMatches).values([
+      { accountId: SOLO_MAIN, matchId: "TEST_RECENT", gameCreation: Date.now() - DAY, queueId: 420, championId: "Ahri", role: "MID", win: true },
+      { accountId: SOLO_MAIN, matchId: "TEST_OLD", gameCreation: Date.now() - 100 * DAY, queueId: 420, championId: "Ahri", role: "MID", win: false },
+    ]);
+    await db.insert(rankSnapshots).values([
+      { accountId: SOLO_MAIN, queue: "solo", tier: "GOLD", division: "II", leaguePoints: 40, wins: 10, losses: 8, capturedAt: new Date(Date.now() - DAY) },
+      { accountId: SOLO_MAIN, queue: "solo", tier: "GOLD", division: "III", leaguePoints: 80, wins: 8, losses: 8, capturedAt: new Date(Date.now() - 100 * DAY) },
+    ]);
+
+    member = session({ playerId: top });
+    limited = session({ playerId: mid, capabilities: ["view-team", "view-players", "view-matches", "edit-own-profile", "manage-own-riot-accounts"] });
+    personal = session({ playerId: solo, teamMember: false });
+    admin = session({ admin: true });
+  });
+
+  afterAll(async () => {
+    for (const handle of copies) await handle.close();
+    await server?.close();
+  });
+
+  it("refuses a session that may not sync: none, or one still in first-time setup", async () => {
+    expect(await syncScope(db, null)).toBeNull();
+    expect(await syncScope(db, session({ userId: null }))).toBeNull();
+    expect(await syncScope(db, session({ playerId: top, mustChangePassword: true }))).toBeNull();
+    expect(await syncScope(db, session({ playerId: top, setupComplete: false }))).toBeNull();
+    expect(await syncScope(db, member)).not.toBeNull();
+  });
+
+  it("copies exactly what each viewer may hold on a first sync", async () => {
+    memberCopy = await newCopy(member);
+    limitedCopy = await newCopy(limited);
+    personalCopy = await newCopy(personal);
+    adminCopy = await newCopy(admin);
+    for (const copy of [memberCopy, limitedCopy, personalCopy, adminCopy]) {
+      const report = await copy.sync();
+      expect(report.snapshot).toBe(true);
+      await expectCopy(copy.db, db, copy.viewer);
+    }
+    // The same facts stated directly, besides the oracle.
+    const ids = async (copy: Copy, q: SQL) => rowsOf<{ id: string }>(await copy.db.execute(q)).map((r) => r.id);
+    expect(await ids(memberCopy, sql`SELECT id FROM players`)).not.toContain(solo);
+    expect(await ids(memberCopy, sql`SELECT id FROM riot_accounts`)).not.toContain(SOLO_MAIN);
+    expect(await ids(adminCopy, sql`SELECT id FROM players`)).toContain(solo);
+    expect(await ids(personalCopy, sql`SELECT id FROM players`)).toEqual([solo]);
+    expect(await ids(personalCopy, sql`SELECT id FROM lineups`)).toEqual([]);
+    expect(await ids(limitedCopy, sql`SELECT id FROM riot_accounts WHERE tier IS NOT NULL`)).toEqual(await ids(limitedCopy, sql`SELECT id FROM riot_accounts WHERE player_id = ${mid}`));
+    expect(await ids(limitedCopy, sql`SELECT DISTINCT a.player_id AS id FROM account_matches m JOIN riot_accounts a ON a.id = m.account_id`)).toEqual([mid]);
+    // The administrator sees the private link's absence like everyone but its member.
+    expect(rowsOf<{ s: unknown }>(await adminCopy.db.execute(sql`SELECT social_links AS s FROM players WHERE id = ${solo}`))[0]!.s).toBeNull();
+    expect(rowsOf<{ s: unknown }>(await personalCopy.db.execute(sql`SELECT social_links AS s FROM players WHERE id = ${solo}`))[0]!.s).toEqual({ twitch: { value: "https://www.twitch.tv/solo_test_live", public: false } });
+    for (const copy of [memberCopy, adminCopy]) {
+      const [secrets] = rowsOf<{ n: number }>(await copy.db.execute(sql`SELECT count(*)::int AS n FROM users WHERE password_hash IS NOT NULL OR last_login_at IS NOT NULL OR must_change_password`));
+      expect(secrets!.n).toBe(0);
+    }
+  });
+
+  it("never sends a column, table or owner the viewer may not hold, whatever the client asks for", async () => {
+    const memberScope = (await syncScope(db, member))!;
+    const personalScope = (await syncScope(db, personal))!;
+    const users = await snapshotPage(db, memberScope, "users", null);
+    expect(users.rows.length).toBeGreaterThan(0);
+    expect(users.cols).not.toEqual(expect.arrayContaining(["password_hash"]));
+    for (const secret of ["password_hash", "must_change_password", "temporary_password_expires_at", "last_login_at", "setup_progress", "custom_capabilities", "access_groups"]) expect(users.cols).not.toContain(secret);
+    expect((await snapshotPage(db, personalScope, "lineups", null)).rows).toEqual([]);
+    expect((await snapshotPage(db, memberScope, "players", null, { owners: [solo] })).rows).toEqual([]);
+    expect((await snapshotPage(db, memberScope, "account_matches", null, { owners: [SOLO_MAIN] })).rows).toEqual([]);
+    await expect(snapshotPage(db, memberScope, "sessions", null)).rejects.toThrow(/Not a replicated table/);
+    await expect(snapshotPage(db, memberScope, "match_details", null)).rejects.toThrow(/Not a replicated table/);
+  });
+
+  it("replays the whole log into the same copy as a snapshot", async () => {
+    // A copy that skips the snapshot and reads the log from its first entry: proves the triggers caught every write of the seed.
+    const replay = await newCopy(member, { pullLimit: 500 });
+    const scope = (await startSync(db, (await syncScope(db, member))!)).scope;
+    replay.store.state = { cursor: "0.0", scope };
+    const report = await replay.sync();
+    expect(report.snapshot).toBe(false);
+    expect(report.pulls).toBeGreaterThan(1);
+    await expectCopy(replay.db, db, member);
+  });
+
+  it("carries inserts, updates and deletes in a pull, and nothing for changes the viewer cannot see", async () => {
+    const adcAccount = rowsOf<{ id: string }>(await db.execute(sql`SELECT id FROM riot_accounts WHERE player_id = ${adc}`))[0]!.id;
+    const supportAccount = rowsOf<{ id: string }>(await db.execute(sql`SELECT id FROM riot_accounts WHERE player_id = ${support}`))[0]!.id;
+    await db.execute(sql`INSERT INTO player_champion_pools (player_id, slot, champion_id, position) VALUES (${jungle}, 'secondary', 'Ahri', 9)`);
+    await db.execute(sql`UPDATE players SET display_name = 'Demo ADC (renamed)', social_links = '{"youtube": {"value": "https://www.youtube.com/@DemoAdc", "public": true}, "discord": {"value": "demo.adc.private", "public": false}}'::jsonb WHERE id = ${adc}`);
+    await db.execute(sql`UPDATE riot_accounts SET tier = 'DIAMOND', division = 'I', league_points = 99 WHERE id = ${adcAccount}`);
+    await db.execute(sql`DELETE FROM lineup_substitutes WHERE role = 'TOP'`);
+    await db.execute(sql`DELETE FROM account_matches WHERE account_id = ${supportAccount} AND match_id = (SELECT max(match_id) FROM account_matches WHERE account_id = ${supportAccount})`);
+    await db.insert(accountMatches).values({ accountId: adcAccount, matchId: "TEST_NEW", gameCreation: Date.now() - 3_600_000, queueId: 420, championId: "Jinx", role: "ADC", win: true });
+    await db.execute(sql`UPDATE riot_accounts SET league_points = 41 WHERE id = ${SOLO_MAIN}`);
+
+    const report = await memberCopy.sync();
+    expect(report.snapshot).toBe(false);
+    expect(report.upserted).toBeGreaterThan(0);
+    expect(report.deleted).toBeGreaterThan(0);
+    for (const copy of [memberCopy, limitedCopy, personalCopy, adminCopy]) {
+      if (copy !== memberCopy) await copy.sync();
+      await expectCopy(copy.db, db, copy.viewer);
+    }
+    // The personal-use player's copy received only its own account's change.
+    const before = await logSize();
+    await db.execute(sql`UPDATE players SET notes = 'changed' WHERE id = ${top}`);
+    expect(await logSize()).toBe(before + 1);
+    const pulled = await pullChanges(db, (await syncScope(db, personal))!, personalCopy.store.state!.cursor);
+    expect(pulled.changes).toEqual([]);
+  });
+
+  it("logs nothing for an update that changes nothing a copy holds", async () => {
+    const before = await logSize();
+    await db.execute(sql`UPDATE players SET display_name = display_name`);
+    await db.execute(sql`UPDATE users SET last_login_at = now(), password_hash = 'another-test-hash' WHERE player_id IS NOT NULL`);
+    await db.execute(sql`UPDATE riot_accounts SET tier = tier`);
+    expect(await logSize()).toBe(before);
+    await db.execute(sql`UPDATE users SET display_name = display_name || '.' WHERE player_id = ${jungle} OR player_id IN (SELECT player_id FROM users WHERE player_id IS NOT NULL LIMIT 1)`);
+    expect(await logSize()).toBeGreaterThan(before);
+  });
+
+  it("removes a teammate who leaves the team and brings them back in full", async () => {
+    await db.update(players).set({ teamMember: false }).where(eq(players.id, jungle));
+    for (const copy of [memberCopy, limitedCopy, adminCopy]) {
+      const report = await copy.sync();
+      expect(report.snapshot).toBe(false);
+      await expectCopy(copy.db, db, copy.viewer);
+    }
+    expect(rowsOf(await memberCopy.db.execute(sql`SELECT 1 FROM players WHERE id = ${jungle}`))).toHaveLength(0);
+    expect(rowsOf(await memberCopy.db.execute(sql`SELECT 1 FROM player_champion_pools WHERE player_id = ${jungle}`))).toHaveLength(0);
+    expect(rowsOf(await memberCopy.db.execute(sql`SELECT 1 FROM account_matches m JOIN riot_accounts a ON a.id = m.account_id WHERE a.player_id = ${jungle}`))).toHaveLength(0);
+    await db.update(players).set({ teamMember: true }).where(eq(players.id, jungle));
+    for (const copy of [memberCopy, limitedCopy, adminCopy]) {
+      await copy.sync();
+      await expectCopy(copy.db, db, copy.viewer);
+    }
+  });
+
+  it("gives teammates' statistics, the rank included, only with view-teammate-stats, and takes them back", async () => {
+    limited.capabilities = [...limited.capabilities!, "view-teammate-stats"];
+    let report = await limitedCopy.sync();
+    expect(report.upserted).toBeGreaterThan(0);
+    await expectCopy(limitedCopy.db, db, limited);
+    expect(rowsOf(await limitedCopy.db.execute(sql`SELECT 1 FROM riot_accounts WHERE tier IS NULL`))).toHaveLength(0);
+    limited.capabilities = limited.capabilities.filter((c) => c !== "view-teammate-stats");
+    report = await limitedCopy.sync();
+    expect(report.removedByScope).toBeGreaterThan(0);
+    await expectCopy(limitedCopy.db, db, limited);
+  });
+
+  it("moves an account's rows with the account when it changes owner", async () => {
+    await db.execute(sql`UPDATE riot_accounts SET player_id = ${solo} WHERE player_id = ${adc}`);
+    for (const copy of [memberCopy, limitedCopy, personalCopy, adminCopy]) {
+      await copy.sync();
+      await expectCopy(copy.db, db, copy.viewer);
+    }
+    expect(rowsOf(await personalCopy.db.execute(sql`SELECT 1 FROM account_matches WHERE match_id = 'TEST_NEW'`))).toHaveLength(1);
+    expect(rowsOf(await memberCopy.db.execute(sql`SELECT 1 FROM account_matches WHERE match_id = 'TEST_NEW'`))).toHaveLength(0);
+    await db.execute(sql`UPDATE riot_accounts SET player_id = ${adc} WHERE player_id = ${solo} AND id NOT IN (${SOLO_MAIN}, ${SOLO_ALT})`);
+    for (const copy of [memberCopy, limitedCopy, personalCopy, adminCopy]) {
+      await copy.sync();
+      await expectCopy(copy.db, db, copy.viewer);
+    }
+  });
+
+  it("applies a Main label that moved between two accounts in one pull", async () => {
+    const swap = async (main: string, alt: string) => {
+      await db.transaction(async (tx) => {
+        await tx.execute(sql`UPDATE riot_accounts SET label = 'alt' WHERE id = ${alt}`);
+        await tx.execute(sql`UPDATE riot_accounts SET label = 'main' WHERE id = ${main}`);
+      });
+    };
+    await swap(SOLO_ALT, SOLO_MAIN);
+    for (const copy of [personalCopy, adminCopy]) {
+      await copy.sync();
+      await expectCopy(copy.db, db, copy.viewer);
+    }
+    await swap(SOLO_MAIN, SOLO_ALT);
+    for (const copy of [personalCopy, adminCopy]) {
+      await copy.sync();
+      await expectCopy(copy.db, db, copy.viewer);
+    }
+  });
+
+  it("applies a Main label that moved between two snapshot pages", async () => {
+    let swapped = false;
+    const copy = await newCopy(personal, {
+      pageLimit: 1,
+      onPage: async (page) => {
+        // The first page holds SOLO_MAIN as the Main; the second will hold SOLO_ALT as the Main, while the copy still has SOLO_MAIN as one.
+        if (page.t !== "riot_accounts" || swapped) return;
+        swapped = true;
+        expect(page.rows[0]![page.cols.indexOf("id")]).toBe(SOLO_MAIN);
+        await db.transaction(async (tx) => {
+          await tx.execute(sql`UPDATE riot_accounts SET label = 'alt' WHERE id = ${SOLO_MAIN}`);
+          await tx.execute(sql`UPDATE riot_accounts SET label = 'main' WHERE id = ${SOLO_ALT}`);
+        });
+      },
+    });
+    await copy.sync();
+    expect(swapped).toBe(true);
+    await expectCopy(copy.db, db, personal);
+  });
+
+  it("keeps the copy within its retention window and never shortens the server's", async () => {
+    const since = Date.now() - 30 * DAY;
+    const windowed = await newCopy(personal, { since });
+    await windowed.sync();
+    await expectCopy(windowed.db, db, personal, { since });
+    expect(rowsOf(await windowed.db.execute(sql`SELECT 1 FROM account_matches WHERE match_id = 'TEST_OLD'`))).toHaveLength(0);
+    // A copy that held everything (brought up to date first) prunes locally; the server keeps every row.
+    await personalCopy.sync();
+    const serverRows = async () => rowsOf<{ n: number }>(await db.execute(sql`SELECT count(*)::int AS n FROM account_matches`))[0]!.n;
+    const before = await serverRows();
+    expect(await pruneRetention(personalCopy.db, since)).toBeGreaterThan(0);
+    expect(await serverRows()).toBe(before);
+    await expectCopy(personalCopy.db, db, personal, { since });
+  });
+
+  it.skipIf(!onPostgres)("never skips a transaction that was still open when a client pulled", async () => {
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    let opened!: () => void;
+    const open = new Promise<void>((resolve) => (opened = resolve));
+    // An older transaction writes and stays open; a younger one writes and commits.
+    const older = db.transaction(async (tx) => {
+      await tx.execute(sql`UPDATE players SET display_name = 'Demo Jungle (older)' WHERE id = ${jungle}`);
+      opened();
+      await held;
+    });
+    await open;
+    const names = async () => Object.fromEntries(rowsOf<{ id: string; display_name: string }>(await memberCopy.db.execute(sql`SELECT id, display_name FROM players`)).map((r) => [r.id, r.display_name]));
+    try {
+      await db.execute(sql`UPDATE players SET display_name = 'Demo Mid (younger)' WHERE id = ${mid}`);
+      await memberCopy.sync();
+      // The younger transaction's change waits too: a cursor past it would skip the older one when it commits.
+      expect((await names())[mid]).not.toBe("Demo Mid (younger)");
+    } finally {
+      release();
+      await older;
+    }
+    await memberCopy.sync();
+    expect((await names())[jungle]).toBe("Demo Jungle (older)");
+    expect((await names())[mid]).toBe("Demo Mid (younger)");
+    await expectCopy(memberCopy.db, db, member);
+  });
+
+  it("starts a copy again from a snapshot when the log was pruned past its cursor, or the cursor is another database's", async () => {
+    const stale = structuredClone(memberCopy.store.state!);
+    await db.execute(sql`UPDATE players SET notes = 'after the stale cursor' WHERE id = ${top}`);
+    await memberCopy.sync();
+    expect(await pruneLog(db, new Date(Date.now() + 60_000))).toBeGreaterThan(0);
+    expect(await logSize()).toBe(0);
+    // A copy at the newest cursor carries on: the pruned entries were all behind it.
+    await db.execute(sql`UPDATE players SET notes = 'after the prune' WHERE id = ${top}`);
+    expect((await memberCopy.sync()).snapshot).toBe(false);
+    await expectCopy(memberCopy.db, db, member);
+    // A copy whose cursor is behind the pruned entries starts again.
+    memberCopy.store.state = stale;
+    let report = await memberCopy.sync();
+    expect(report.snapshot).toBe(true);
+    await expectCopy(memberCopy.db, db, member);
+    // A cursor from another database (a restore from a backup), and one that is not a cursor at all.
+    for (const cursor of ["999999999999.0", "not-a-cursor"]) {
+      memberCopy.store.state = { ...memberCopy.store.state!, cursor };
+      report = await memberCopy.sync();
+      expect(report.snapshot).toBe(true);
+      await expectCopy(memberCopy.db, db, member);
+    }
+  });
+});
