@@ -6,22 +6,32 @@
   - the commands capabilities/main.json grants answer, and every other native command is refused;
   - server calls go through the native side only: signed out nothing is sent, other methods and
     paths are refused, redirects are not followed, a 401 forgets the session;
-  - the session token never reaches the web view: not in a command's answer, not in its storage.
+  - the session token never reaches the web view: not in a command's answer, not in its storage;
+  - the commands travel by Tauri's custom protocol, which the page's policy must let through on each
+    platform, not by the postMessage fallback Tauri switches to for good when that request fails.
 
   It answers as the build's server (UNIIVERSE_SERVER_ORIGIN, by default http://127.0.0.1:3000) with
   a synthetic sign-in service of its own: a made-up user and token, no real account or data.
 
   Needs a release build (pnpm exec tauri build --no-bundle), tauri-driver (cargo install
-  tauri-driver --locked) and the platform's WebDriver: WebKitWebDriver on Linux (webkit2gtk-driver),
-  msedgedriver on Windows. On Linux, under a display and in a session keyring, as a desktop login
-  gives one (without it, each thread's first use of the kernel keyring fails):
-  xvfb-run -a dbus-run-session -- keyctl session - node scripts/native-check.mjs
+  tauri-driver --locked) and the platform's WebDriver:
+  - Linux: WebKitWebDriver (webkit2gtk-driver), under a display and in a session keyring, as a
+    desktop login gives one (without it, each thread's first use of the kernel keyring fails):
+      xvfb-run -a dbus-run-session -- keyctl session - node scripts/native-check.mjs
+  - Windows: msedgedriver of the same version as the WebView2 runtime the app runs on (with another
+    version the session can hang as it starts), which tauri-driver is given; Credential Manager is
+    the real one, and WebView2's origin-private file system holds the app's disk store:
+      node scripts/native-check.mjs --native-driver C:\path\to\msedgedriver.exe
 
-  Usage: node scripts/native-check.mjs [--app <binary>] [--server <origin>] [--screenshot <file.png>]
+  A check this platform cannot run is skipped with its reason printed, and counted apart from the
+  passes. A skip never fails the run; a check the platform can run is never skipped. With
+  GITHUB_STEP_SUMMARY set (GitHub Actions), the results are also written to the job's summary.
+
+  Usage: node scripts/native-check.mjs [--app <binary>] [--server <origin>] [--native-driver <path>] [--screenshot <file.png>]
 */
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -32,22 +42,34 @@ const option = (name, fallback) => {
   return i > 0 && process.argv[i + 1] ? process.argv[i + 1] : fallback;
 };
 const windows = process.platform === "win32";
+const platform = windows ? "Windows (WebView2)" : process.platform === "linux" ? "Linux (WebKitGTK)" : process.platform;
 const app = option("app", join(root, "src-tauri", "target", "release", windows ? "uniiverse.exe" : "uniiverse"));
 const serverOrigin = new URL(option("server", "http://127.0.0.1:3000"));
+const nativeDriver = option("native-driver", null);
 const screenshot = option("screenshot", null);
 const driverPort = 4444;
 
 if (!existsSync(app)) throw new Error(`no build at ${app}: run pnpm exec tauri build --no-bundle first`);
+if (nativeDriver && !existsSync(nativeDriver)) throw new Error(`--native-driver: no file at ${nativeDriver}`);
 if (serverOrigin.protocol !== "http:" || !["127.0.0.1", "localhost", "[::1]"].includes(serverOrigin.hostname)) {
   throw new Error("--server must be a loopback http origin (the check answers as the server itself)");
 }
 
+/** Each check's outcome: pass, fail, or skip (this platform cannot run it, with the reason printed). */
 const results = [];
 function record(name, pass, detail = "") {
-  results.push({ name, pass });
+  results.push({ name, status: pass ? "pass" : "fail", detail });
   console.log(`${pass ? "PASS" : "FAIL"}  ${name}${detail ? `: ${detail}` : ""}`);
 }
-const info = (text) => console.log(`info  ${text}`);
+function skip(name, reason) {
+  results.push({ name, status: "skip", detail: reason });
+  console.log(`SKIP  ${name}: ${reason}`);
+}
+const facts = [];
+const info = (text) => {
+  facts.push(text);
+  console.log(`info  ${text}`);
+};
 
 // ---- The synthetic server ------------------------------------------------------------------
 const TOKEN = `synthetic-session-${randomUUID()}`;
@@ -82,12 +104,28 @@ await new Promise((resolve, reject) => {
 
 // ---- WebDriver -----------------------------------------------------------------------------
 const driverLog = [];
-const driver = spawn(process.env.TAURI_DRIVER ?? "tauri-driver", ["--port", String(driverPort)], { stdio: ["ignore", "pipe", "pipe"] });
+// On Windows the platform's driver is msedgedriver of the WebView2 runtime's version, passed by path
+// (tauri-driver otherwise takes the first msedgedriver.exe on PATH, which may be another version's).
+const driverArgs = ["--port", String(driverPort), ...(nativeDriver ? ["--native-driver", nativeDriver] : [])];
+const driver = spawn(process.env.TAURI_DRIVER ?? "tauri-driver", driverArgs, { stdio: ["ignore", "pipe", "pipe"] });
 driver.stdout.on("data", (d) => driverLog.push(String(d)));
 driver.stderr.on("data", (d) => driverLog.push(String(d)));
+/** Ends tauri-driver, and on Windows the native driver and app it started (no signals there: the whole process tree). */
+function stopDriver() {
+  if (windows && driver.pid) spawnSync("taskkill", ["/pid", String(driver.pid), "/T", "/F"], { stdio: "ignore" });
+  else driver.kill();
+}
 const base = `http://127.0.0.1:${driverPort}`;
-async function wd(method, path, body) {
-  const response = await fetch(`${base}${path}`, { method, headers: { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
+/** A WebDriver call. Each has a deadline, so a driver that hangs (as msedgedriver can at a version mismatch) stops the check with a reason. */
+async function wd(method, path, body, ms = 90_000) {
+  const response = await fetch(`${base}${path}`, {
+    method,
+    headers: { "content-type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+    signal: AbortSignal.timeout(ms),
+  }).catch((error) => {
+    throw new Error(`WebDriver ${method} ${path}: ${error?.name === "TimeoutError" ? `no answer in ${ms / 1000} s` : String(error?.message ?? error)}`);
+  });
   const json = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(`WebDriver ${method} ${path}: ${response.status} ${JSON.stringify(json.value ?? json).slice(0, 400)}`);
   return json.value;
@@ -108,9 +146,18 @@ const until = async (what, test, ms = 15000) => {
 
 let session = null;
 let exitCode = 1;
+let stopped = null;
 try {
   await until("tauri-driver", async () => (await fetch(`${base}/status`)).ok);
-  session = (await wd("POST", "/session", { capabilities: { alwaysMatch: { "tauri:options": { application: app } } } })).sessionId;
+  const started = await wd("POST", "/session", { capabilities: { alwaysMatch: { "tauri:options": { application: app } } } }, 180_000).catch((error) => {
+    throw new Error(`${error.message}${windows ? " (msedgedriver must be the WebView2 runtime's version: --native-driver)" : ""}`);
+  });
+  session = started.sessionId;
+  // The engine the session drives (on Windows, the WebView2 runtime the app runs on) and, where the
+  // driver says, its own version: the two must be the same on Windows.
+  const capabilities = started.capabilities ?? {};
+  const driverVersion = capabilities.msedge?.msedgedriverVersion?.split(" ")[0] ?? null;
+  info(`WebDriver session: ${capabilities.browserName ?? "?"} ${capabilities.browserVersion ?? "?"}${driverVersion ? `, driven by msedgedriver ${driverVersion}` : ""}`);
   await wd("POST", `/session/${session}/timeouts`, { script: 30000 });
 
   // Runs an async function body in the page; returns { ok, value } or { ok: false, error }.
@@ -126,7 +173,7 @@ try {
   const status = async () => (await invoke("session_status")).value;
   const settle = () => inPage("await new Promise((r) => setTimeout(r, 400));");
 
-  await until("the page", async () => (await inPage("return document.readyState === 'complete' && typeof window.__TAURI_INTERNALS__ === 'object';")).value);
+  await until("the page", async () => (await inPage("return document.readyState === 'complete' && typeof window.__TAURI_INTERNALS__ === 'object';")).value, 30_000);
   const page = (await inPage(`return { origin: location.origin, secure: window.isSecureContext, opfs: typeof navigator.storage?.getDirectory === "function", agent: navigator.userAgent };`)).value;
   info(`origin ${page.origin}; secure context ${page.secure}; OPFS ${page.opfs ? "available" : "not available"}`);
   info(`web view ${page.agent}`);
@@ -148,6 +195,61 @@ try {
   await inPage(`window.__check = { violations: [] };
     document.addEventListener("securitypolicyviolation", (e) => window.__check.violations.push({ directive: e.effectiveDirective || e.violatedDirective, blocked: String(e.blockedURI) }));`);
   const violations = async () => (await inPage("return window.__check.violations.splice(0);")).value ?? [];
+
+  // ---- Tauri's IPC transport ----
+  // Tauri's IPC script posts each command to its custom protocol: ipc://localhost/<command> on Linux,
+  // https://ipc.localhost/<command> on Windows (the main window uses the https scheme). If that request
+  // fails (refused by the page's policy, or a blocked scheme), Tauri warns once and sends every later
+  // command by postMessage for the rest of the page's life: the commands still answer, so no other
+  // check would show it. This is the page's first command, watched from inside the page: the request
+  // to the custom protocol and its outcome, Tauri's warning, and any policy refusal.
+  const transport = (
+    await inPage(`const requests = [];
+      const warnings = [];
+      const fetchBefore = window.fetch;
+      const warnBefore = console.warn;
+      window.fetch = function (input, init) {
+        const url = typeof input === "string" ? input : input && typeof input.url === "string" ? input.url : String(input);
+        const answer = fetchBefore.apply(window, arguments);
+        if (/^(ipc:|https?:\\/\\/ipc\\.localhost\\/)/.test(url)) {
+          const request = { url, outcome: "pending" };
+          requests.push(request);
+          answer.then(
+            (response) => { request.outcome = "answered"; request.status = response.status; request.tauri = response.headers.get("Tauri-Response"); },
+            (error) => { request.outcome = "failed"; request.error = String(error && error.message ? error.message : error); });
+        }
+        return answer;
+      };
+      console.warn = function (...args) {
+        warnings.push(args.map((a) => String(a && a.message ? a.message : a)).join(" "));
+        return warnBefore.apply(console, args);
+      };
+      try {
+        const value = await window.__TAURI_INTERNALS__.invoke("session_status", {});
+        return { answered: true, value, requests, warnings };
+      } catch (error) {
+        return { answered: false, error: String(error && error.message ? error.message : error), requests, warnings };
+      } finally {
+        window.fetch = fetchBefore;
+        console.warn = warnBefore;
+      }`)
+  ).value;
+  await settle();
+  const ipcRefusals = (await violations()).filter((v) => /ipc/i.test(v.blocked));
+  const ipcRequests = transport.requests.filter((r) => /\/session_status$/.test(r.url));
+  const fellBack = transport.warnings.some((w) => w.includes("IPC custom protocol failed"));
+  record(
+    "native commands travel by Tauri's custom protocol, not its postMessage fallback",
+    transport.answered && ipcRequests.length === 1 && ipcRequests[0].outcome === "answered" && ipcRequests[0].tauri === "ok" && !fellBack && ipcRefusals.length === 0,
+    [
+      ipcRequests.length
+        ? ipcRequests.map((r) => `${r.url.replace(/\/session_status$/, "")} ${r.outcome}${r.status ? ` (${r.status}, ${r.tauri ?? "no Tauri-Response"})` : ""}${r.error ? ` (${r.error})` : ""}`).join(", ")
+        : "no custom-protocol request (the fallback was already in use)",
+      transport.answered ? "the command answered" : `the command failed: ${transport.error}`,
+      fellBack ? "Tauri warned that the custom protocol failed and switched to postMessage" : "no fallback warning",
+      ipcRefusals.length ? `policy refusals: ${ipcRefusals.map((v) => `${v.directive} ${v.blocked}`).join(", ")}` : "no policy refusal",
+    ].join("; "),
+  );
 
   const before = seen.length;
   const direct = await inPage(`try { await fetch(${JSON.stringify(`${serverOrigin.origin}/api/desktop/echo`)}); return "sent"; } catch (e) { return "refused"; }`);
@@ -262,9 +364,27 @@ try {
   record("the server never received the token from anywhere but the native side", seen.every((c) => !c.body.includes(TOKEN)), `${seen.length} requests`);
 
   // ---- The app itself in the shell ----
-  const launched = (await inPage("return { boot: window.__desktopBoot ?? null, text: document.body.innerText.trim().slice(0, 160) };")).value;
-  if (page.opfs) record("the app starts on its disk store at launch", launched.boot !== null, launched.boot ? `database ready at ${Math.round(launched.boot.opened)} ms` : launched.text);
-  else info(`no OPFS in this web view, so the app could not start on its disk store (${launched.text}); it runs on its in-memory store below`);
+  // Its disk store is the origin-private file system. WebView2 has one, so on Windows the app must
+  // start on it; WebKitGTK has none, so on Linux that check is skipped and the app runs on its
+  // in-memory store below.
+  const diskStore = "the app starts on its disk store at launch";
+  if (page.opfs) {
+    const launched = await until(
+      "the app's start",
+      async () =>
+        (
+          await inPage(`const text = document.body.innerText.trim().slice(0, 160);
+            return window.__desktopBoot || text.startsWith("UNIIVERSE could not start") ? { boot: window.__desktopBoot ?? null, text } : null;`)
+        ).value,
+      60_000,
+    ).catch(() => null);
+    record(diskStore, Boolean(launched?.boot), launched?.boot ? `database ready at ${Math.round(launched.boot.opened)} ms` : (launched?.text ?? "neither started nor failed within 60 s"));
+  } else if (windows) {
+    record(diskStore, false, "this WebView2 offers no origin-private file system, which the app's disk store needs");
+  } else {
+    const text = (await inPage("return document.body.innerText.trim().slice(0, 160);")).value;
+    skip(diskStore, `this web view has no origin-private file system (WebKitGTK has none), so the app could not start on its disk store ("${text}"); it runs on its in-memory store below`);
+  }
   await wd("POST", `/session/${session}/url`, { url: `${page.origin}/team?as=member${page.opfs ? "" : "&store=memory"}` });
   const shown = await until(
     "the Team Hub page",
@@ -275,24 +395,61 @@ try {
       ).value,
     60000,
   ).catch(() => null);
+  const instead = shown ? null : (await inPage(`return { heading: document.querySelector("h1")?.textContent.trim() ?? null, text: document.body.innerText.trim().slice(0, 160) };`).catch(() => null))?.value;
   record(
     "the app's pages render in the shell (the member's Team Hub, with the app's navigation)",
     shown !== null && shown.links > 0,
-    shown ? `${shown.links} navigation links; database ready at ${Math.round(shown.boot.opened)} ms, first page prepared at ${Math.round(shown.boot.prepared)} ms` : "no Team Hub page",
+    shown
+      ? `${shown.links} navigation links; database ready at ${Math.round(shown.boot.opened)} ms, first page prepared at ${Math.round(shown.boot.prepared)} ms`
+      : `no Team Hub page within 60 s (heading ${JSON.stringify(instead?.heading ?? null)}; text "${instead?.text ?? ""}")`,
   );
-  if (screenshot) {
-    await settle();
-    writeFileSync(screenshot, Buffer.from(await wd("GET", `/session/${session}/screenshot`), "base64"));
-    info(`screenshot ${screenshot}`);
-  }
-  exitCode = results.every((r) => r.pass) ? 0 : 1;
+  exitCode = results.length > 0 && results.every((r) => r.status !== "fail") ? 0 : 1;
 } catch (error) {
-  console.error(`check stopped: ${error instanceof Error ? error.message : String(error)}`);
+  stopped = error instanceof Error ? error.message : String(error);
+  console.error(`check stopped: ${stopped}`);
   if (driverLog.length) console.error(driverLog.join("").slice(-2000));
 } finally {
-  if (session) await wd("DELETE", `/session/${session}`).catch(() => {});
-  driver.kill();
+  // The window as the checks left it, failed or not (the app's own synthetic pages only).
+  if (screenshot && session) {
+    await wd("GET", `/session/${session}/screenshot`, undefined, 20_000)
+      .then((png) => {
+        writeFileSync(screenshot, Buffer.from(png, "base64"));
+        info(`screenshot ${screenshot}`);
+      })
+      .catch((error) => info(`no screenshot: ${error.message}`));
+  }
+  if (session) await wd("DELETE", `/session/${session}`, undefined, 30_000).catch(() => {});
+  stopDriver();
   mock.close();
-  console.log(`${results.filter((r) => r.pass).length} of ${results.length} checks passed`);
+  const count = (status) => results.filter((r) => r.status === status).length;
+  const tally = `${count("pass")} passed, ${count("fail")} failed, ${count("skip")} skipped, of ${results.length} checks${stopped ? " (the check stopped early)" : ""}: ${platform}`;
+  console.log(tally);
+  writeSummary(tally);
   process.exit(exitCode);
+}
+
+/** The results in the GitHub Actions job's summary, when it runs there (synthetic data only, as on the console). */
+function writeSummary(tally) {
+  const file = process.env.GITHUB_STEP_SUMMARY;
+  if (!file) return;
+  const cell = (text) => String(text).replace(/\r?\n/g, " ").replace(/\|/g, "\\|").slice(0, 400);
+  const label = { pass: "pass", fail: "**FAIL**", skip: "skip" };
+  const lines = [
+    `### Native check: ${platform}`,
+    "",
+    tally,
+    "",
+    ...facts.map((fact) => `- ${cell(fact)}`),
+    ...(stopped ? [`- **Stopped:** ${cell(stopped)}`] : []),
+    "",
+    "| Check | Result | Detail |",
+    "|---|---|---|",
+    ...results.map((r) => `| ${cell(r.name)} | ${label[r.status]} | ${cell(r.detail)} |`),
+    "",
+  ];
+  try {
+    appendFileSync(file, `${lines.join("\n")}\n`);
+  } catch (error) {
+    console.error(`could not write the job summary: ${error.message}`);
+  }
 }
