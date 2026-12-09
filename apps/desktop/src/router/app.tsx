@@ -79,7 +79,7 @@ async function prepare(location: Location, dataGeneration: number, renderGenerat
 /*
   Navigation timing: when each render started and when its page was on screen (the probe below sits
   after the page, inside the same boundaries, so it commits with the page's content). Read by the
-  performance checks (docs/2.0/PERFORMANCE.md).
+  performance checks (docs/2.0/PERFORMANCE.md), through the test flavor's hook (src/testing/start-inputs.ts).
 */
 interface NavTiming {
   generation: number;
@@ -88,8 +88,7 @@ interface NavTiming {
   preparedAt?: number;
   shownAt?: number;
 }
-const navTimings: NavTiming[] = [];
-(globalThis as unknown as { __desktopNavTimings: NavTiming[] }).__desktopNavTimings = navTimings;
+export const navTimings: NavTiming[] = [];
 
 function CommitProbe({ generation }: { generation: number }): null {
   useEffect(() => {
@@ -244,7 +243,6 @@ export function DesktopApp({ RootLayout, initial, rootMetadata }: { RootLayout: 
 
   useEffect(() => {
     registerRouter(router);
-    (window as unknown as { __desktopRouter?: DesktopRouter }).__desktopRouter = router;
     const onPop = () => router.replace(window.location.href, { scroll: false });
     window.addEventListener("popstate", onPop);
     return () => {
