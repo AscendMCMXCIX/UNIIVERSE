@@ -105,18 +105,18 @@ The copy keeps the current ranked season by default, and never less than the lon
 - **Pruning is local.** `pruneRetention` removes older rows from the copy only.
 - **The server keeps everything.** Nothing the client does deletes server data; `tests/db/sync-protocol.test.ts` counts the server's rows before and after.
 
-## 9. Writes and conflicts (**Plan**)
+## 9. Writes and conflicts (the action call is built; the rest is **Plan**)
 
-The prototype's pages call server actions against the local database (P1). In the product:
+The prototype's pages called server actions against the local database (P1). Since phase 6 the desktop calls them on the server (ADR 0012). In the product:
 
-- **Every write is a server action run on the server**, through the generic action RPC: the desktop's action stubs post to the server, which runs the same action with the desktop session. The action guards (`src/server/actions/guards.test.ts`) and the permission checks apply unchanged.
-- **The copy is updated by the pull that follows the write.** The action's response can carry the cursor it wrote at, so the client pulls at once.
+- **Every write is a server action run on the server** (built, ADR 0012): the build replaces each `"use server"` module with stubs, which post to `POST /api/desktop/actions/run`. The server runs the same action with the desktop session. The action guards (`src/server/actions/guards.test.ts`) and the permission checks apply unchanged.
+- **The copy is updated by the pull that follows the write.** The action's answer carries the cursor it wrote at (built): every change-log entry of the write lies below it. The sync client pulls until it reaches that cursor before the page renders again (phase 9). Until then the page renders again from a copy that does not yet hold the write (`PLAN.md` §8).
 - **Offline, consequential writes are refused with a clear message**, not queued. These are the lineup, the roster, permissions, accounts, admin and anything others rely on. A refused write is not lost: the form keeps its input.
 - **A short list of personal writes may queue offline** in an outbox that survives a crash (PGlite's default durability, P2). Each item carries the version of the row it was based on. The server rejects one whose row changed since, and the interface shows the conflict instead of overwriting either side. No blind last-write-wins for consequential data. The list and each category's rule are decided per action in the implementation phase.
 
 ## 10. On-demand data (**Plan**)
 
-Tier C is too large to copy to every device (§2). The device fetches it when a page needs it, through the read path of the action RPC (`docs/2.0/PLAN.md`, phase 6), and keeps it in two forms:
+Tier C is too large to copy to every device (§2). The device fetches it when a page needs it, through a fetch that repeats the page's own permission check, built with this cache in phase 9 (ADR 0012), and keeps it in two forms:
 
 - **A game's rows** (its record, its timeline and its multikills) go into the local tables of the same name, redacted as §4 says, so the web's own loaders read them together with the rest of the copy. The least recently used are evicted past a size limit.
 - **Cross-game answers** (Encounters and the like) read many games and players, so the server computes them. The device keeps the last answer of each, with the time it was fetched.

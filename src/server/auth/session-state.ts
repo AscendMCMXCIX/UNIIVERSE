@@ -59,6 +59,9 @@ export function missingProductionSetup(): string[] {
  * accounts still names, see account-jar.ts) ends first.
  */
 export async function signIn(db: Db, user: Pick<UserRecord, "id">): Promise<string> {
+  // The desktop signs in through its own endpoint (phase 8) and never holds a browser session: one
+  // started here would send its token to the device in a cookie (docs/2.0/decisions/0012-desktop-action-call.md).
+  if (desktopRequest()) throw new Error("A desktop request cannot start a browser session.");
   await signOutOfAll(db, await readJarState());
   const h = await headers();
   const { token } = await createSession(db, user.id, { userAgent: h.get("user-agent") });

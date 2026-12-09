@@ -15,5 +15,6 @@ Each record states one decision: its context, what was decided, the alternatives
 | [0009](0009-infrastructure-and-budget.md) | No new paid service; the free plans' limits shape the design | Accepted; one premise corrected by 0011 |
 | [0010](0010-website-preservation.md) | The website stays first-class, with one-to-one parity | Accepted |
 | [0011](0011-on-demand-cache-follows-the-log.md) | Cached on-demand data follows the change log | Accepted |
+| [0012](0012-desktop-action-call.md) | The desktop's action call: the web's own actions, run on the server through one endpoint | Accepted |
 
 The plan that ties them together is `docs/2.0/PLAN.md`.

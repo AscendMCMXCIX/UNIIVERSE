@@ -20,7 +20,9 @@ The website's own testing rules stay in `CLAUDE.md` §2 and `docs/CI_USAGE.md`. 
 | Website database tests | `tests/db`: queries, migrations, server logic | PGlite, and PostgreSQL 16 with `TEST_DATABASE_URL`; CI | `CLAUDE.md` §2 |
 | Website browser suite | `e2e/`: phone, tablet and desktop in Chromium, and WebKit; axe; one-screen pages; page budgets | Linux; CI in four shards plus WebKit | `CLAUDE.md` §2 |
 | Sync protocol and catalogue | `tests/db/sync-protocol.test.ts`, `tests/db/sync-catalogue.test.ts`: every copy compared with an oracle written from the web's rules (`SYNC.md` §13) | PGlite and PostgreSQL 16 | `pnpm vitest run tests/db/sync-protocol.test.ts tests/db/sync-catalogue.test.ts` |
-| Desktop client | `apps/desktop/e2e`: the renderer (navigation, refresh in place, history, redirects) and the local database (created, opened, persisted) | The desktop's production build in Chromium | `pnpm --dir apps/desktop test:e2e` |
+| Action call | `tests/db/desktop-actions.test.ts`: the endpoint running real actions, its refusals and its answers; `tests/db/desktop-action-client.test.ts`: the desktop's client call and native wrapper into the real endpoint, through a stand-in shell (ADR 0012) | PGlite and PostgreSQL 16 | `pnpm vitest run tests/db/desktop-actions.test.ts tests/db/desktop-action-client.test.ts` |
+| Desktop platform modules | `apps/desktop`'s unit tests: the build's action stubs (against every `"use server"` module), the native wrapper and the client call | Node | `pnpm --dir apps/desktop test:unit` |
+| Desktop client | `apps/desktop/e2e`: the renderer (navigation, refresh in place, history, redirects), the local database (created, opened, persisted), and the web's components calling actions through a stand-in shell | The desktop's production build in Chromium | `pnpm --dir apps/desktop test:e2e` |
 | Native shell | `apps/desktop/src-tauri`: 20 `cargo test` tests. The server client against a mock server and a mock credential store; update signatures; update configuration rules; the committed configuration | Linux; the Windows-only Credential Manager test on Windows | `cargo test`, `cargo clippy --all-targets -- -D warnings`, `cargo fmt --check` in `apps/desktop/src-tauri` |
 | Native check | `apps/desktop/scripts/native-check.mjs`: 17 checks from inside the real shell, through WebDriver (§4) | Linux with WebKitGTK; Windows with WebView2 once D5 is approved | §4 |
 | Performance | `apps/desktop/scripts/nav-measure.mjs`: navigation and starts on both clients (`PERFORMANCE.md` §1) | Chromium; the Tauri app on Windows later | its header |
@@ -31,12 +33,12 @@ What covers each category now, what is planned and by which phase, and the level
 
 | Category | Now | Planned | Required before the candidate |
 |---|---|---|---|
-| Unit | The website's 2,220; the shell's unit tests | The desktop's platform modules (phases 6, 7) | In CI |
-| Integration | The shell's server client against a mock server; the sync transport through JSON | The desktop against a local server with the real endpoints (phases 8, 9) | In CI |
+| Unit | The website's 2,220; the shell's unit tests; the desktop's action stubs, native wrapper and client call | The desktop's other platform modules (phase 7) | In CI |
+| Integration | The shell's server client against a mock server; the sync transport through JSON; the desktop's client call into the real action endpoint | The desktop against a local server with the sign-in and sync endpoints (phases 8, 9) | In CI |
 | Database | `tests/db` on both engines | The sync table, triggers and endpoints (phase 9) | In CI |
 | Migration | Each database test migrates a fresh database from the first migration; `docs/UNIIVERSE_TECHNICAL_HANDOVER.md` §A3 | 2.0's additive migrations at production-like volume (synthetic data); the desktop's local schema upgrades (phases 7, 9) | In CI; in an isolated environment |
 | Authentication | The website's own sign-in tests; the native check's sign-in against a mock | The sign-in endpoint, bearer sessions, expiry, revocation, throttling (phase 8) | In CI; in an isolated environment |
-| Permission | The action and page guard tests; the sync scope against the oracle for four kinds of viewer | The bearer path in the guard tests; the action RPC refusing what the web refuses (phases 6, 8, 10) | In CI |
+| Permission | The action and page guard tests, for the cookie and the bearer session; the sync scope against the oracle for four kinds of viewer; the action call: bearer only, the catalogue alone, each action's own guard, no browser session started | Desktop sessions told apart from web sessions (phase 8); each page's refusals on the desktop (phase 10) | In CI |
 | Security | The native check (security policy, refused commands, the token's path); the configuration tests; GitHub's secret scanning | Threat-model tests, the release build scan (§6), dependency audits (phase 14) | In CI; on Windows |
 | Synchronisation | The protocol tests (22 on PostgreSQL 16), with mutation checks | Endpoint tests; a desktop syncing end to end; two devices in step (phase 9) | In CI; in an isolated environment |
 | Conflict resolution | None yet | The outbox: a queued write whose row changed is shown as a conflict, never overwritten, for each queued action (phase 12) | In CI |
@@ -57,6 +59,7 @@ What covers each category now, what is planned and by which phase, and the level
 |---|---|
 | The website's suites on `uniiverse-2.0` | Tested locally: `pnpm verify` and the sync tests. Not yet in CI on this branch. |
 | The desktop client (renderer, local database) | Tested locally, in Chromium. |
+| The action call (ADR 0012) | Tested locally: on PGlite and PostgreSQL 16, in the desktop build in Chromium with a stand-in shell, and in the shell's Rust tests. Not yet run in the shell on Windows, nor against a deployed server. |
 | The sync protocol | Tested locally, on PGlite and PostgreSQL 16. |
 | The native shell | Tested locally on Linux (WebKitGTK): 20 Rust tests, 17 native checks. Built for Windows, not run. |
 | The installer | Built by a MinGW cross-build, unsigned. Not run. |
@@ -99,7 +102,7 @@ cd apps/desktop && xvfb-run -a dbus-run-session -- keyctl session - node scripts
 A new workflow, so it needs the owner's approval (`CLAUDE.md` §6). Outline:
 
 - **Triggers:** ready pull requests that change `apps/desktop/`, `src/`, `package.json` or `pnpm-lock.yaml`; and by hand. Never on a schedule.
-- **Linux job:** the desktop client's build and its Playwright specs.
+- **Linux job:** the desktop client's typecheck, unit tests, build and Playwright specs.
 - **Windows job** (`windows-latest`):
   - the shell built with MSVC;
   - `cargo test`, the Credential Manager test included, and `clippy`;

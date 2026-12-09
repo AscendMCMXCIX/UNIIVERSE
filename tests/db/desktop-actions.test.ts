@@ -50,7 +50,8 @@ import { users } from "@/server/db/schema";
 import { POST } from "@/app/api/desktop/actions/run/route";
 import { ACTION_BODY_LIMIT, errorDigest } from "@/server/desktop/action-call";
 import { decodeWire, encodeWire } from "@/lib/action-wire";
-import { SESSION_COOKIE } from "@/server/auth/session";
+import { SESSION_COOKIE, signIn } from "@/server/auth/session";
+import { runAsDesktopRequest } from "@/server/auth/desktop-request";
 import { createSession, findSession, revokeSession } from "@/server/auth/sessions";
 import { createUser, getUser } from "@/server/repositories/users";
 import { installCapture } from "@/server/sync/capture";
@@ -255,5 +256,18 @@ describe("the desktop's action call", () => {
     expect(status).toBe(200);
     expect(decodeWire(body.result)).toMatchObject({ ok: false });
     expect(body.refresh).toBe(false);
+  });
+
+  it("never starts a browser session for the device, whatever an action asks", async () => {
+    // The three actions that sign in are outside the allowlist; this holds for anything else that would.
+    const { token } = await createSession(handle.db, ids.pat!);
+    const rows = async () => {
+      const result = (await handle.db.execute(sql`SELECT count(*)::int AS n FROM sessions WHERE user_id = ${ids.pat}`)) as unknown as { rows?: { n: number }[] } | { n: number }[];
+      return Number((Array.isArray(result) ? result : (result.rows ?? []))[0]?.n);
+    };
+    const before = await rows();
+    await expect(runAsDesktopRequest(token, () => signIn(handle.db, { id: ids.pat! }))).rejects.toThrow("A desktop request cannot start a browser session.");
+    expect(await rows()).toBe(before);
+    expect(state.cookies.has(SESSION_COOKIE)).toBe(false);
   });
 });
