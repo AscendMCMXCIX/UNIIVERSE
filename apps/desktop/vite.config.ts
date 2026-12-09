@@ -30,7 +30,7 @@ const SWAPS: Record<string, string> = {
   [resolve(webSrc, "server/bootstrap")]: resolve(platform, "bootstrap.ts"),
   [resolve(webSrc, "server/db/client")]: resolve(platform, "db-client.ts"),
   [resolve(webSrc, "server/db/create")]: resolve(platform, "db-create.ts"),
-  [resolve(webSrc, "server/auth/session")]: resolve(platform, "session.ts"),
+  [resolve(webSrc, "server/auth/session-state")]: resolve(platform, "session-state.ts"),
   [resolve(webSrc, "server/jobs/background")]: resolve(platform, "background.ts"),
 };
 const REPLACEMENTS = new Set(Object.values(SWAPS));

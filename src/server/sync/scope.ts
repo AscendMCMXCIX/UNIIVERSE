@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { sql } from "drizzle-orm";
 import type { Db } from "@/server/db/types";
 import { canOpenProfile, canViewPlayerStats, hasPermission, isAdmin, type Permission, type Session } from "@/server/auth/permissions";
-import { needsSetup } from "@/server/auth/session";
+import { needsSetup } from "@/server/auth/session-record";
 
 /*
   What one viewer's desktop may hold (docs/2.0/SYNC.md, "Scope"), computed on the server from the

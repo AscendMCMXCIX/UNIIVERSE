@@ -20,7 +20,7 @@ It links to everything else rather than repeating it:
 | `TESTING.md` | The test layers, the verification levels, the release test list |
 | `PERFORMANCE.md` | Baselines, targets and how they are measured |
 
-**Status (9 Dec 2026).** Phases 1 to 5 are done: the audit, the backup verification, the inventory, the architecture and the four prototypes. Phase 6, the shared architecture, comes next and needs no decision from the owner. Eight decisions, seven actions and four questions from the inventory are the owner's (§5); none blocks phase 6, and each says which phase it blocks. Nothing of 2.0 has reached production, and nothing has run on a Windows machine yet.
+**Status (9 Dec 2026).** Phases 1 to 5 are done: the audit, the backup verification, the inventory, the architecture and the four prototypes. Phase 6, the shared architecture, is under way and needs no decision from the owner: its shared session guards are done. Eight decisions, seven actions and four questions from the inventory are the owner's (§5); none blocks phase 6, and each says which phase it blocks. Nothing of 2.0 has reached production, and nothing has run on a Windows machine yet.
 
 ## 1. Verification levels
 
@@ -120,7 +120,7 @@ Each phase ends at a recoverable checkpoint: committed, pushed, its tests passin
   - the desktop's requests to the server: the bearer session (phase 8 issues it);
   - the desktop's local pages: a snapshot of the member's identity and rights, sent by the server with each sync.
 
-  The snapshot only decides what the device shows from what it already holds. Any write it allows still goes to the server, which decides again. The copy in `apps/desktop/src/platform/session.ts` goes.
+  The snapshot only decides what the device shows from what it already holds. Any write it allows still goes to the server, which decides again. The desktop's copy of the guards is gone: it swaps only `src/server/auth/session-state.ts`, the session's source, and a type check holds its exports to the web module's (done).
 
   The snapshot also carries what pages read from the server's environment and the device cannot know: whether Riot access is configured (`riotConfigured`) and whether the public Riot data switch is on. Without them the desktop shows every account as if the server had no Riot key.
 - **The shared sync module.** The catalogue, the protocol, applying and the audience rules move out of `src/server/sync/`. The desktop imports them without reaching server-only code, enforced by `src/app/client-imports.test.ts`.
@@ -413,7 +413,6 @@ Items found and not yet fixed, with the phase that owns each.
 
 | Item | Phase |
 |---|---|
-| The session guards are copied in `apps/desktop/src/platform/session.ts` | 6 |
 | Server actions run against the local copy in the prototype | 6, 10 |
 | The desktop cannot know whether the server has a Riot key, so it hides Refresh, account linking and rank checks (`riotConfigured`, for the session snapshot) | 6, 10 |
 | Writes on read paths: `getOrCreateTeam` and `getCurrentLineup` insert missing rows (`src/server/repositories/team.ts`); the Leaderboards load summarises games; the game window's reads store Riot's answers | 6, 10 |
@@ -441,7 +440,7 @@ Items found and not yet fixed, with the phase that owns each.
 | The shell, Credential Manager, installer, updater and SmartScreen are not yet verified on Windows | 7 (D5), 16 |
 | Six tables are undecided in the sync catalogue; the column review is open | 9 |
 | Admin System Health and Data & Integrations read server internals | 10 |
-| The API routes need desktop counterparts | 10 |
+| The API routes need desktop counterparts. Among them the mode switch (`/api/mode`): Admin Mode's layout sends a non-administrator there, and the desktop shows its "does not exist" page instead of Player Mode (`apps/desktop/e2e/guards.spec.ts`) | 10 |
 | The repository history and Actions logs audit for secrets and personal data | 14 |
 | Dependabot alert 14 (`minimatch`, development only) | 1.0 maintenance on `main`; merged into 2.0 |
 | 1.0 documents that disagree with the code: `docs/ARCHITECTURE.md` line 218 lists the installed app's shortcuts as Team Overview, My Profile, Matches and Leaderboards (the code: My Profile, Team, Champions, Resources); `STATUS.md` line 1216 says six Meta & Trends tables wait to be dropped (migration 0068 dropped them, as its line 328 says); the privacy notice's Resources sentence (Q1) | 1.0 maintenance on `main` |
@@ -483,4 +482,5 @@ The documents the directive lists (§19), where each is or will be, and its stat
 | 9 Dec 2026 | `30cbbe0` | P3: the sync protocol prototype, tested against an oracle on PGlite and PostgreSQL 16. |
 | 9 Dec 2026 | `fa594c8` | P4: the Tauri 2 shell; 20 `cargo test` tests; 17 native checks inside the real shell; an unsigned installer cross-built for Windows. |
 | 9 Dec 2026 | `be98f2e` | Phase 4: decision records 0001–0010; this plan; `TESTING.md` and `PERFORMANCE.md`; the 2.0 section of `CLAUDE.md`. |
-| 9 Dec 2026 | this commit | Phase 3: `FEATURE_PARITY.md`. ADR 0011: kept on-demand data follows the change log, correcting `SYNC.md` §10 and amending ADR 0005 and 0009. |
+| 9 Dec 2026 | `4118bf5` | Phase 3: `FEATURE_PARITY.md`. ADR 0011: kept on-demand data follows the change log, correcting `SYNC.md` §10 and amending ADR 0005 and 0009. |
+| 9 Dec 2026 | this commit | Phase 6, shared session guards: one implementation for the cookie, the desktop's bearer token and the desktop's snapshot. The desktop swaps only the session's source; its copy of the guards is gone. Tested on PGlite, PostgreSQL 16 and in the desktop build. |

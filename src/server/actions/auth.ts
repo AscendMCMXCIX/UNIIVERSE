@@ -7,9 +7,8 @@ import { after } from "next/server";
 import { kickoffAccountSync } from "@/server/accounts/kickoff";
 import { getAppDb } from "@/server/bootstrap";
 import { claimAttempt, clearFailures, throttleKey } from "@/server/auth/throttle";
-import { isProductionDeployment, requireSessionForSetup, SESSION_COOKIE, signIn, signOut } from "@/server/auth/session";
+import { currentSessionToken, isProductionDeployment, requireSessionForSetup, signIn, signOut } from "@/server/auth/session";
 import { revokeOtherSessions } from "@/server/auth/sessions";
-import { cookies } from "next/headers";
 import { verifyPassword } from "@/server/auth/password";
 import { users as usersTable } from "@/server/db/schema";
 import { eq } from "drizzle-orm";
@@ -169,7 +168,7 @@ export async function setPermanentPasswordAction(input: { next: string; confirm:
     if (!user) return { ok: false, error: "Account not found." };
     if (user.passwordHash && (await verifyPassword(input.next, user.passwordHash))) return { ok: false, error: "Choose your own password, not the temporary one." };
     await setPassword(db, user.id, input.next, { keepSessions: true });
-    await revokeOtherSessions(db, user.id, (await cookies()).get(SESSION_COOKIE)?.value);
+    await revokeOtherSessions(db, user.id, await currentSessionToken());
     goTo = !user.setupCompletedAt && user.playerId ? "/welcome" : "/";
   } catch (err) {
     return { ok: false, error: err instanceof UserError || (err as Error).name === "NotAuthorizedError" ? (err as Error).message : "Could not save your password. Please try again." };

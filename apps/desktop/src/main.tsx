@@ -5,7 +5,8 @@ import { PGlite, type PGliteInterface } from "@electric-sql/pglite";
 import { openDesktopDb } from "./platform/db-create";
 import { localDatabaseExists, openLocalDatabase } from "./platform/local-db";
 import { setDbHandle } from "./platform/db-client";
-import { sessionFromUser, setDesktopSession } from "./platform/session";
+import { setDesktopSession } from "./platform/session-state";
+import { sessionFromUser } from "@/server/auth/session-record";
 import DesktopRootLayout, { rootMetadata } from "./platform/root-layout";
 import { DesktopApp, prepareInitial } from "./router/app";
 

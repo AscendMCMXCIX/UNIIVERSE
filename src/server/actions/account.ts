@@ -10,9 +10,8 @@ import { invalidatePublicTeam } from "@/server/public/team";
 import { normaliseSocialLinks, SOCIAL_LABELS, type SocialKind, type SocialLinks } from "@/domain/social-links";
 import { decodeDataUrl } from "@/server/images";
 import { isVerificationAccount } from "@/server/auth/verification-account";
-import { SESSION_COOKIE } from "@/server/auth/session";
+import { currentSessionToken } from "@/server/auth/session";
 import { revokeOtherSessions } from "@/server/auth/sessions";
-import { cookies } from "next/headers";
 
 /** The verification account keeps the name its job gives it (server/jobs/verify-account.ts). */
 const KEPT_BY_JOB = "This account's name and password are kept by the verify-account job; they cannot be changed here.";
@@ -143,7 +142,7 @@ export async function signOutOtherDevicesAction(): Promise<Result> {
   try {
     const session = await requireSession();
     if (!session.userId) return { ok: false, error: "No account session." };
-    const token = (await cookies()).get(SESSION_COOKIE)?.value;
+    const token = await currentSessionToken();
     if (!token) return { ok: false, error: "No account session." };
     await revokeOtherSessions(await getAppDb(), session.userId, token);
     return { ok: true, data: null };
