@@ -7,7 +7,9 @@
 //!   - sends only to the server's desktop endpoints (`/api/desktop/...`), GET or POST;
 //!   - attaches the token from the operating system's credential store, and forgets it when the
 //!     server says the session is over (401);
-//!   - follows no redirects and accepts answers up to a size limit.
+//!   - follows no redirects and accepts answers up to a size limit;
+//!   - tells "nothing was sent" (no connection) apart from "sent, but no answer came back" (the
+//!     server may have acted), so the web view never takes an unanswered change for an unsent one.
 
 use std::time::Duration;
 
@@ -31,6 +33,32 @@ pub fn install_crypto_provider() {
 /// The largest answer accepted (a snapshot page is well under 1 MB).
 pub const MAX_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
 const PREFIX: &str = "/api/desktop/";
+/// The action call (docs/2.0/decisions/0012-desktop-action-call.md).
+const ACTIONS: &str = "/api/desktop/actions/";
+/// How long a request may take, from connecting to the end of the answer.
+pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
+/// An action call may run as long as the server lets an action run (the route's maxDuration,
+/// 300 s, as long as the web's own pages allow), and a little more for the answer to arrive. A
+/// test in the web's suite (src/server/desktop/action-timeout.test.ts) keeps the two in step.
+pub const ACTION_TIMEOUT: Duration = Duration::from_secs(310);
+
+/// The time limit for a request to this path.
+pub fn timeout_for(path: &str) -> Duration {
+    if path.starts_with(ACTIONS) {
+        ACTION_TIMEOUT
+    } else {
+        REQUEST_TIMEOUT
+    }
+}
+
+/// A failed send: before a connection was made nothing was sent; after, the server may have acted.
+fn send_error(error: reqwest::Error) -> Error {
+    if error.is_connect() {
+        Error::Unreachable
+    } else {
+        Error::NoAnswer
+    }
+}
 
 /// The server this build talks to: https, or http on a loopback address for development. An origin
 /// only: no path, query, fragment or credentials.
@@ -99,7 +127,7 @@ impl ServerClient {
         let http = reqwest::Client::builder()
             .redirect(Policy::none())
             .connect_timeout(Duration::from_secs(10))
-            .timeout(Duration::from_secs(60))
+            .timeout(REQUEST_TIMEOUT)
             .https_only(origin.scheme() == "https")
             .user_agent(concat!("UNIIVERSE-Desktop/", env!("CARGO_PKG_VERSION")))
             .build()
@@ -134,7 +162,7 @@ impl ServerClient {
             .json(&json!({ "username": username, "password": password }))
             .send()
             .await
-            .map_err(|_| Error::Unreachable)?;
+            .map_err(send_error)?;
         let status = response.status().as_u16();
         let mut body = read_body(response).await?;
         if status == 200 {
@@ -171,11 +199,15 @@ impl ServerClient {
         };
         let url = endpoint(&self.origin, path)?;
         let token = self.tokens.get()?.ok_or(Error::SignedOut)?;
-        let mut request = self.http.request(method, url).bearer_auth(token);
+        let mut request = self
+            .http
+            .request(method, url)
+            .timeout(timeout_for(path))
+            .bearer_auth(token);
         if let Some(body) = body {
             request = request.json(&body);
         }
-        let response = request.send().await.map_err(|_| Error::Unreachable)?;
+        let response = request.send().await.map_err(send_error)?;
         let status = response.status().as_u16();
         if status == 401 {
             // The server ended or refused the session: the token is no use any more.
@@ -198,7 +230,8 @@ async fn read_body(mut response: reqwest::Response) -> Result<Value> {
         return Err(Error::TooLarge(MAX_RESPONSE_BYTES));
     }
     let mut bytes = Vec::new();
-    while let Some(chunk) = response.chunk().await.map_err(|_| Error::Unreachable)? {
+    // The server has answered by now, so a body cut off on the way is an answer lost, not a request unsent.
+    while let Some(chunk) = response.chunk().await.map_err(|_| Error::NoAnswer)? {
         if bytes.len() + chunk.len() > MAX_RESPONSE_BYTES {
             return Err(Error::TooLarge(MAX_RESPONSE_BYTES));
         }
@@ -277,5 +310,19 @@ mod tests {
         }
         let long = format!("/api/desktop/{}", "a".repeat(2100));
         assert!(endpoint(&origin, &long).is_err());
+    }
+
+    #[test]
+    fn gives_an_action_call_as_long_as_the_server_gives_an_action() {
+        assert_eq!(timeout_for("/api/desktop/actions/run"), ACTION_TIMEOUT);
+        assert!(ACTION_TIMEOUT > Duration::from_secs(300));
+        for other in [
+            "/api/desktop/session",
+            "/api/desktop/sync/pull?cursor=1.0",
+            "/api/desktop/actionsrun",
+            "/api/desktop/action/run",
+        ] {
+            assert_eq!(timeout_for(other), REQUEST_TIMEOUT, "{other}");
+        }
     }
 }

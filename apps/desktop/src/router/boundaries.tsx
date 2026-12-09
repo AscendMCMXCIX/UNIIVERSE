@@ -3,7 +3,7 @@
     - SegmentErrorBoundary: a folder's error.tsx, around everything below that folder's layout. The
       redirect and not-found signals pass through it untouched.
     - SignalBoundary: at the top, turns redirect() into a navigation and notFound() into the not-found
-      page.
+      page. A redirect that has already navigated (a server action's) only remounts what is below it.
 */
 import { Component, createElement, type ComponentType, type ReactNode } from "react";
 import { markClient } from "../platform/client-marker";
@@ -58,6 +58,9 @@ export class SignalBoundary extends Component<SignalProps, { error: unknown; res
   override state = { error: null as unknown, resetKey: this.props.resetKey };
 
   static getDerivedStateFromError(error: unknown) {
+    // Caught, and the children rendered again: React mounts them afresh after an error it caught, so
+    // the component that called the action loses its state, as on the web.
+    if (error instanceof RedirectSignal && error.handled) return { error: null };
     return { error };
   }
 
@@ -67,6 +70,7 @@ export class SignalBoundary extends Component<SignalProps, { error: unknown; res
 
   override componentDidCatch(error: unknown) {
     if (error instanceof RedirectSignal) {
+      if (error.handled) return;
       const router = currentRouter();
       if (error.mode === "push") router?.push(error.url);
       else router?.replace(error.url);

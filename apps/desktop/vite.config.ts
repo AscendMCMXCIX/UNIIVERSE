@@ -7,6 +7,8 @@ import { CAPTURE_INSTALL_SCRIPT } from "../../src/components/install/capture-scr
 import { CAPTURE_IMAGE_ERRORS_SCRIPT } from "../../src/components/ui/image-errors";
 import { EARLY_TAPS_SCRIPT } from "../../src/components/early-taps";
 import { INPUT_KIND_SCRIPT } from "../../src/components/ui/input-kind";
+import { DESKTOP_ACTIONS, NOT_ON_DESKTOP } from "../../src/lib/desktop-actions";
+import { serverActions } from "./build/server-actions";
 
 /*
   The desktop client compiles the web app's own src/ (pages, layouts, components, loaders, domain
@@ -16,7 +18,9 @@ import { INPUT_KIND_SCRIPT } from "../../src/components/ui/input-kind";
       relative import of the same file is swapped too);
     - Next.js runtime modules are replaced by small shims in src/shims (aliases);
     - Node built-ins that only server-side code paths reach are replaced by stubs that throw if
-      called (aliases), so the bundle builds and any unexpected call fails loudly.
+      called (aliases), so the bundle builds and any unexpected call fails loudly;
+    - server actions ("use server" modules) are replaced by calls to the server, so no action's code
+      is bundled and every action runs on the server (build/server-actions.ts, ADR 0012).
 */
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -143,7 +147,15 @@ const stub = (name: string) => resolve(shims, `node/${name}.ts`);
 export default defineConfig({
   root: here,
   base: "/",
-  plugins: [platformSwap(), renderCache(), react(), tailwindcss(), clientBoundaries(), earlyScripts()],
+  plugins: [
+    platformSwap(),
+    renderCache(),
+    react(),
+    tailwindcss(),
+    clientBoundaries(),
+    serverActions({ lists: { callable: DESKTOP_ACTIONS, notOnDesktop: NOT_ON_DESKTOP }, client: resolve(platform, "server-actions.ts") }),
+    earlyScripts(),
+  ],
   resolve: {
     alias: [
       { find: /^next\/link$/, replacement: resolve(shims, "next-link.tsx") },

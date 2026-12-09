@@ -308,3 +308,78 @@ async fn signs_out_locally_even_when_the_server_fails() {
         Some(format!("Bearer {TOKEN}").as_str())
     );
 }
+
+#[tokio::test]
+async fn nothing_is_sent_when_no_connection_can_be_made() {
+    // A port that was just free: nothing listens there now.
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    drop(listener);
+    let store = store();
+    TokenStore::new(store.clone(), "127.0.0.1")
+        .set(TOKEN)
+        .unwrap();
+    let client = client(&origin, &store);
+    let error = client
+        .request(
+            "POST",
+            "/api/desktop/actions/run",
+            Some(serde_json::json!({})),
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(error, Error::Unreachable), "{error:?}");
+    assert_eq!(serde_json::to_value(&error).unwrap()["kind"], "unreachable");
+    assert!(
+        client.signed_in().unwrap(),
+        "an unreachable server ends no session"
+    );
+}
+
+#[tokio::test]
+async fn a_request_that_reached_the_server_without_an_answer_is_not_called_unsent() {
+    // The server reads the whole request, then closes the connection without answering.
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    let received = Arc::new(Mutex::new(Vec::<u8>::new()));
+    let seen = received.clone();
+    tokio::spawn(async move {
+        let Ok((mut socket, _)) = listener.accept().await else {
+            return;
+        };
+        let mut chunk = [0u8; 4096];
+        loop {
+            let n = socket.read(&mut chunk).await.unwrap_or(0);
+            if n == 0 {
+                break;
+            }
+            seen.lock().unwrap().extend_from_slice(&chunk[..n]);
+            let text = String::from_utf8_lossy(&seen.lock().unwrap()).to_string();
+            if text.contains("\r\n\r\n") && text.ends_with('}') {
+                break;
+            }
+        }
+        drop(socket);
+    });
+    let store = store();
+    TokenStore::new(store.clone(), "127.0.0.1")
+        .set(TOKEN)
+        .unwrap();
+    let client = client(&origin, &store);
+    let error = client
+        .request(
+            "POST",
+            "/api/desktop/actions/run",
+            Some(serde_json::json!({ "action": "saveLineupAction", "args": [] })),
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(error, Error::NoAnswer), "{error:?}");
+    assert_eq!(serde_json::to_value(&error).unwrap()["kind"], "noAnswer");
+    let request = String::from_utf8_lossy(&received.lock().unwrap()).to_string();
+    assert!(
+        request.starts_with("POST /api/desktop/actions/run "),
+        "the server received the call"
+    );
+    assert!(client.signed_in().unwrap(), "a lost answer ends no session");
+}

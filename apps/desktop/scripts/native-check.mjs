@@ -119,7 +119,7 @@ try {
       script: `const done = arguments[arguments.length - 1];
         Promise.resolve().then(async () => { ${body} }).then(
           (value) => done({ ok: true, value: value === undefined ? null : value }),
-          (error) => done({ ok: false, error: typeof error === "string" ? error : String(error && error.message ? error.message : error) }));`,
+          (error) => done({ ok: false, kind: error && typeof error === "object" && typeof error.kind === "string" ? error.kind : null, error: typeof error === "string" ? error : String(error && error.message ? error.message : error) }));`,
       args: [],
     });
   const invoke = (command, args = {}) => inPage(`return await window.__TAURI_INTERNALS__.invoke(${JSON.stringify(command)}, ${JSON.stringify(args)});`);
@@ -202,7 +202,7 @@ try {
   }
   record("every command the capability does not grant is refused", answered.length === 0, answered.length ? `answered: ${answered.join(", ")}` : `${refusedCommands.length} refused`);
   const update = await invoke("update_check");
-  record("the update check fails cleanly in a build without an update key", !update.ok && typeof update.error === "string", update.ok ? "answered" : update.error);
+  record("the update check fails cleanly in a build without an update key", !update.ok && update.kind === "update" && typeof update.error === "string", update.ok ? "answered" : `${update.kind}: ${update.error}`);
 
   // ---- Server calls through the native side ----
   const quiet = seen.length;
@@ -211,10 +211,14 @@ try {
   const outside = await invoke("server_request", { method: "GET", path: "/api/auth/session" });
   const elsewhere = await invoke("server_request", { method: "GET", path: "https://example.com/api/desktop/echo" });
   const climbing = await invoke("server_request", { method: "GET", path: "/api/desktop/../auth/session" });
+  // Native errors reach the page as { kind, message } (src-tauri/src/error.rs): the kind for code, the message for people.
   record(
-    "refused server calls send nothing",
-    signedOut.error === "not signed in" && /^method not allowed/.test(method.error ?? "") && [outside, elsewhere, climbing].every((r) => /^not a desktop endpoint/.test(r.error ?? "")) && seen.length === quiet,
-    `signed out: ${signedOut.error}; DELETE: ${method.error}; outside: ${outside.error}; other host: ${elsewhere.error}; "..": ${climbing.error}; requests the server saw ${seen.length - quiet}`,
+    "refused server calls send nothing, and say why by kind",
+    signedOut.kind === "signedOut" && signedOut.error === "not signed in" &&
+      method.kind === "method" && /^method not allowed/.test(method.error ?? "") &&
+      [outside, elsewhere, climbing].every((r) => r.kind === "path" && /^not a desktop endpoint/.test(r.error ?? "")) &&
+      seen.length === quiet,
+    `signed out: ${signedOut.kind}; DELETE: ${method.kind}; outside: ${outside.kind}; other host: ${elsewhere.kind}; "..": ${climbing.kind}; requests the server saw ${seen.length - quiet}`,
   );
 
   const wrong = await invoke("sign_in", { username: USER.username, password: "not-the-password" });
