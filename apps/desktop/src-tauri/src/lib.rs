@@ -18,23 +18,26 @@ pub const SERVER_ORIGIN: &str = match option_env!("UNIIVERSE_SERVER_ORIGIN") {
     None => "http://127.0.0.1:3000",
 };
 
-fn server_client() -> std::result::Result<server::ServerClient, String> {
+fn server_client(version: &str) -> std::result::Result<server::ServerClient, String> {
     let origin = server::parse_origin(SERVER_ORIGIN).map_err(|e| e.to_string())?;
     let host = origin.host_str().unwrap_or_default().to_owned();
     let tokens = secure::platform_token_store(&host).map_err(|e| e.to_string())?;
-    server::ServerClient::new(origin, tokens).map_err(|e| e.to_string())
+    server::ServerClient::new(origin, tokens, version).map_err(|e| e.to_string())
 }
 
 pub fn run() {
     server::install_crypto_provider();
     let context = tauri::generate_context!();
+    // The app's version has one source, apps/desktop/package.json: tauri.conf.json's version
+    // points to it, and Cargo.toml's is a mirror that tests/config.rs holds equal.
+    let version = context.package_info().version.to_string();
     let mut builder = tauri::Builder::default();
     if updates::configured(context.config()) {
         builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
     }
     builder
         .manage(commands::Shell {
-            server: server_client(),
+            server: server_client(&version),
             pending_update: Mutex::new(None),
         })
         .invoke_handler(tauri::generate_handler![
