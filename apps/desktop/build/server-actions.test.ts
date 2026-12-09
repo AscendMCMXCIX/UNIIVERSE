@@ -251,6 +251,58 @@ describe("the check at the end of the build", () => {
   });
 });
 
+describe("the check at the end of the build, on Windows", () => {
+  /*
+    As the build runs there: the step's paths as node:path writes them (backslashes), the module
+    ids as Vite writes them (forward slashes, the drive as given), and source maps relative to the
+    output.
+  */
+  const file = "C:/repo/src/server/actions/example.ts";
+  const client = "C:\\repo\\apps\\desktop\\src\\platform\\server-actions.ts";
+
+  async function check(bundle: Record<string, object>, options: { imports?: string[]; actionsDir?: string; dir?: string } = {}) {
+    const plugin = serverActions({ lists: LISTS, client, actionsDir: options.actionsDir ?? "C:\\repo\\src\\server\\actions", windows: true });
+    (plugin.buildStart as (this: unknown) => void).call(context);
+    await transformed(`"use server";\nexport async function changeDisplayNameAction() {}`, file, plugin);
+    const imports = options.imports ?? ["C:/repo/apps/desktop/src/platform/server-actions.ts"];
+    const withInfo = { ...context, getModuleInfo: (id: string) => (id === file ? { importedIds: imports, dynamicallyImportedIds: [] } : null) };
+    (plugin.generateBundle as (this: unknown, options: object, bundle: object) => void).call(withInfo, { dir: options.dir ?? "C:\\repo\\apps\\desktop\\dist" }, bundle);
+  }
+  const chunk = (fields: object) => ({ "assets/index.js": { type: "chunk", fileName: "assets/index.js", modules: {}, map: null, ...fields } });
+  const clean = { modules: { [file]: {}, "C:/repo/src/app/page.tsx": {} }, map: { sources: ["../../../../src/app/page.tsx"] } };
+
+  it("passes a bundle that holds the stub and no action's source, whichever way the client's id is written", async () => {
+    await expect(check(chunk(clean))).resolves.toBeUndefined();
+    await expect(check(chunk(clean), { imports: ["c:\\repo\\apps\\desktop\\src\\platform\\server-actions.ts"] })).resolves.toBeUndefined();
+  });
+
+  it("fails it when a stub imports more than the client call", async () => {
+    await expect(check(chunk(clean), { imports: ["C:/repo/apps/desktop/src/platform/server-actions.ts", "C:/repo/src/server/db/client.ts"] })).rejects.toThrow(/not the client call alone/);
+  });
+
+  it("fails it when a module of src/server/actions is in the bundle unreplaced, whichever way its id is written", async () => {
+    for (const helper of ["C:/repo/src/server/actions/helpers.ts", "c:\\repo\\src\\server\\actions\\helpers.ts"]) {
+      await expect(check(chunk({ ...clean, modules: { ...clean.modules, [helper]: {} } }))).rejects.toThrow(/unreplaced/);
+    }
+  });
+
+  it("fails it when a source map names a replaced module, with either separator", async () => {
+    for (const source of ["../../../../src/server/actions/example.ts", "..\\..\\..\\..\\src\\server\\actions\\example.ts", "C:\\repo\\src\\server\\actions\\example.ts"]) {
+      await expect(check(chunk({ ...clean, map: { sources: ["../../../../src/app/page.tsx", source] } }))).rejects.toThrow(/source map names/);
+    }
+    const asset = { "assets/index.js.map": { type: "asset", fileName: "assets/index.js.map", source: JSON.stringify({ sources: ["..\\..\\..\\..\\src\\server\\actions\\example.ts"] }) } };
+    await expect(check(asset)).rejects.toThrow(/assets\/index\.js\.map names/);
+  });
+
+  it("fails the build when no replaced module lies in src/server/actions as it is given: the check for unreplaced modules could not fire", async () => {
+    await expect(check(chunk(clean), { actionsDir: "D:\\elsewhere\\src\\server\\actions" })).rejects.toThrow(/none of the bundle's replaced modules .* lies inside/);
+  });
+
+  it("fails the build when no source map names a module of the bundle: the check for a replaced module's source could not fire", async () => {
+    await expect(check(chunk(clean), { dir: "C:\\repo\\apps\\desktop\\dist\\nested\\deeper" })).rejects.toThrow(/no source map of the bundle names one of its modules/);
+  });
+});
+
 describe("a build", () => {
   const root = mkdtempSync(join(tmpdir(), "uniiverse-server-actions-"));
   afterAll(() => rmSync(root, { recursive: true, force: true }));
@@ -264,8 +316,8 @@ describe("a build", () => {
   write("src/main.ts", `import { saveLineupAction } from "./server/actions/lineup";\nvoid saveLineupAction("x").then((r) => console.log(r));\n`);
 
   /** Builds an entry with the desktop's step and its worker check, as vite.config.ts sets them. */
-  async function bundle(entry: string) {
-    const step = serverActions({ lists: { callable: { saveLineupAction: {} }, notOnDesktop: {} }, client: join(root, "src/client.ts"), actionsDir: join(root, "src/server/actions") });
+  async function bundle(entry: string, actionsDir = join(root, "src/server/actions")) {
+    const step = serverActions({ lists: { callable: { saveLineupAction: {} }, notOnDesktop: {} }, client: join(root, "src/client.ts"), actionsDir });
     const result = await build({
       root,
       configFile: false,
@@ -290,6 +342,10 @@ describe("a build", () => {
     expect([code, ...maps.map((m) => JSON.stringify(m)), ...assets].join("\n")).not.toContain(ACTION_BODY);
     expect(maps.flatMap((m) => m.sources).filter((s) => s?.includes("server/actions/"))).toEqual([]);
     expect(maps.flatMap((m) => m.sourcesContent ?? []).filter((s) => s?.includes("use server"))).toEqual([]);
+  });
+
+  it("fails when src/server/actions, as it is given, holds none of the modules it replaced", async () => {
+    await expect(bundle("src/main.ts", join(root, "src/server/elsewhere"))).rejects.toThrow(/none of the bundle's replaced modules .* lies inside/);
   });
 
   it("fails for an inline action", async () => {

@@ -1,5 +1,5 @@
-import path from "node:path";
 import type { Plugin } from "vite";
+import { absoluteId, isInside, pathKey, sourceFile, WINDOWS } from "./paths";
 
 /*
   Server actions in the desktop build (docs/2.0/decisions/0012-desktop-action-call.md).
@@ -23,6 +23,12 @@ import type { Plugin } from "vite";
     - At the end of the build: every stub imports the client call alone, no source map names a
       replaced module, and no module of src/server/actions is in the bundle unreplaced.
     - Worker bundles get noServerActions(), which fails the build if a worker reaches an action.
+
+  Paths are compared through build/paths.ts, as the build writes module ids on every host. On
+  Windows, node:path's backslashes would make the first check at the end of the build fail falsely,
+  and the other two match nothing and pass silently. The last two checks also prove they can see what
+  they look for. The bundle's replaced modules must lie in src/server/actions, and its source maps
+  must name its modules. Otherwise the build fails rather than passing a check that could not fire.
 */
 
 /** The few ESTree fields read here. */
@@ -159,13 +165,21 @@ export function stubModule(names: string[], file: string, lists: ActionLists, cl
 }
 
 const bare = (id: string) => id.split("?")[0]!;
+const inNodeModules = (file: string, windows: boolean) => pathKey(file, windows).includes("/node_modules/");
 const inlineMessage = (file: string) => `${file}: a function that starts with "use server" (an inline server action): the desktop would run it itself, against its own copy. Move it into a module of src/server/actions`;
 
-export function serverActions(options: { lists: ActionLists; client: string; actionsDir?: string }): Plugin {
-  /** The modules replaced, by id (for the module graph) and by file (for source maps and chunks). */
+/**
+ * The step. `client` is the module whose callServerAction the stubs call. `actionsDir` is the web
+ * app's src/server/actions, which no module may leave unreplaced. `windows` defaults to the host's;
+ * the tests pass it.
+ */
+export function serverActions(options: { lists: ActionLists; client: string; actionsDir?: string; windows?: boolean }): Plugin {
+  const windows = options.windows ?? WINDOWS;
+  /** The modules replaced: by id, for the module graph, and by pathKey, for source maps and chunks. */
   const stubbed = new Set<string>();
   const stubbedFiles = new Set<string>();
-  const actionsDir = options.actionsDir ? path.resolve(options.actionsDir) + path.sep : null;
+  const client = pathKey(options.client, windows);
+  const actionsDir = options.actionsDir ?? null;
   return {
     name: "uniiverse:server-actions",
     // After TypeScript is compiled away, so the module parses as JavaScript; before its imports are
@@ -177,11 +191,11 @@ export function serverActions(options: { lists: ActionLists; client: string; act
     },
     transform(code, id) {
       const file = bare(id);
-      if (!SCRIPT.test(file) || file.includes("/node_modules/") || !mayHoldUseServer(code)) return null;
+      if (!SCRIPT.test(file) || inNodeModules(file, windows) || !mayHoldUseServer(code)) return null;
       const program = this.parse(code) as unknown as Program;
       if (isUseServerProgram(program)) {
         stubbed.add(id);
-        stubbedFiles.add(file);
+        stubbedFiles.add(pathKey(file, windows));
         // An empty map. With `map: null` Rolldown keeps the map of the steps before (TypeScript's,
         // which carries the module's source), and the action's source would ship in the bundle's
         // source maps; the check at the end of the build fails if it does.
@@ -195,26 +209,44 @@ export function serverActions(options: { lists: ActionLists; client: string; act
         const info = this.getModuleInfo(id);
         if (!info) continue; // transformed, then left out of the bundle
         const imports = [...info.importedIds, ...info.dynamicallyImportedIds].map(bare);
-        if (imports.length !== 1 || imports[0] !== options.client) {
+        if (imports.length !== 1 || pathKey(imports[0]!, windows) !== client) {
           this.error(`${id}: the stub of a "use server" module imports ${JSON.stringify(imports)}, not the client call alone: action code would ship in the desktop app`);
         }
       }
-      const outDir = outputOptions.dir ? path.resolve(outputOptions.dir) : process.cwd();
-      const named = (sources: readonly (string | null)[], fileName: string) =>
-        sources.flatMap((s) => (typeof s === "string" ? [path.resolve(outDir, path.dirname(fileName), s)] : [])).filter((s) => stubbedFiles.has(s));
+      const outDir = absoluteId(outputOptions.dir ?? ".", windows);
+      /** The files a map's sources name, as module ids. */
+      const files = (sources: readonly (string | null)[], fileName: string) => sources.flatMap((s) => (typeof s === "string" ? [sourceFile(s, fileName, outDir, windows)] : []));
+      const named = (list: string[]) => list.filter((f) => stubbedFiles.has(pathKey(f, windows)));
+      /** The bundle's modules, its replaced modules among them, and the files its chunks' maps name. */
+      const modules = new Set<string>();
+      const replaced: string[] = [];
+      const mapped: string[] = [];
       for (const output of Object.values(bundle)) {
         if (output.type === "chunk") {
+          const ids = Object.keys(output.modules).map(bare);
+          for (const m of ids) {
+            modules.add(pathKey(m, windows));
+            if (stubbedFiles.has(pathKey(m, windows))) replaced.push(m);
+          }
           if (actionsDir) {
-            const unreplaced = Object.keys(output.modules).map(bare).filter((m) => m.startsWith(actionsDir) && !stubbedFiles.has(m));
+            const unreplaced = ids.filter((m) => isInside(m, actionsDir, windows) && !stubbedFiles.has(pathKey(m, windows)));
             if (unreplaced.length) this.error(`${output.fileName} holds ${JSON.stringify(unreplaced)} unreplaced: action code would ship in the desktop app`);
           }
-          const sources = output.map ? named(output.map.sources, output.fileName) : [];
-          if (sources.length) this.error(`${output.fileName}'s source map names ${JSON.stringify(sources)}: the action's source would ship in the desktop app`);
+          const sources = output.map ? files(output.map.sources, output.fileName) : [];
+          mapped.push(...sources);
+          if (named(sources).length) this.error(`${output.fileName}'s source map names ${JSON.stringify(named(sources))}: the action's source would ship in the desktop app`);
         } else if (output.fileName.endsWith(".map")) {
           const map = JSON.parse(typeof output.source === "string" ? output.source : new TextDecoder().decode(output.source)) as { sources?: (string | null)[] };
-          const sources = named(map.sources ?? [], output.fileName);
+          const sources = named(files(map.sources ?? [], output.fileName));
           if (sources.length) this.error(`${output.fileName} names ${JSON.stringify(sources)}: the action's source would ship in the desktop app`);
         }
+      }
+      // The checks above can fire only if they see what they look for.
+      if (actionsDir && replaced.length && !replaced.some((m) => isInside(m, actionsDir, windows))) {
+        this.error(`none of the bundle's replaced modules (${JSON.stringify(replaced)}) lies inside ${actionsDir}: its path does not match the build's module ids, so the check for unreplaced modules there could not fire`);
+      }
+      if (mapped.length && !mapped.some((f) => modules.has(pathKey(f, windows)))) {
+        this.error(`no source map of the bundle names one of its modules (output directory ${outDir}): the maps' paths are read wrongly, so the check for a replaced module's source could not fire`);
       }
     },
   };
@@ -227,7 +259,7 @@ export function noServerActions(): Plugin {
     enforce: "post",
     transform(code, id) {
       const file = bare(id);
-      if (!SCRIPT.test(file) || file.includes("/node_modules/") || !mayHoldUseServer(code)) return null;
+      if (!SCRIPT.test(file) || inNodeModules(file, WINDOWS) || !mayHoldUseServer(code)) return null;
       const program = this.parse(code) as unknown as Program;
       if (isUseServerProgram(program)) this.error(`${file}: a worker bundle reaches a "use server" module: actions run on the server, from the page`);
       if (inlineUseServer(program)) this.error(inlineMessage(file));

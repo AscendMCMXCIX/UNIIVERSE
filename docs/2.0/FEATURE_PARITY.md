@@ -42,7 +42,7 @@ The matrix has one row for each page, route handler and layout: 50, 13 and 8 row
 - **C**: on demand: game records, timelines, multikills, last known ranks, global builds. Read through the server and kept once read (SYNC.md §10, plan).
 - **U**: one of the six undecided tables, not copied until decided: `app_settings` (the rows name its keys), `audit_events`, `permission_presets`, `matchup_notes`, `player_tags`, `team_bookmarks`.
 - **S**: never copied (sessions, job tables, erasure records, images): only the server has it.
-- **env**: a server environment variable. The desktop build replaces `process.env` with four keys of its own, besides `NODE_ENV` (`apps/desktop/vite.config.ts:165-169`), so any other value must come from the server.
+- **env**: a server environment variable. The desktop build replaces `process.env` with four keys of its own, besides `NODE_ENV` (`define` in `apps/desktop/vite.config.ts`), so any other value must come from the server.
 
 Every page also reads the branding (`app_settings` "branding", U) through the shell; that is listed once, under cross-cutting features.
 
