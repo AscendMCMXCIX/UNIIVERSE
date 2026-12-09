@@ -218,7 +218,8 @@ All 94, by module in `src/server/actions/`, with their classes. Components are u
 - `saveSetupProgress` O and `finishSetup` Q are moot: `/welcome` is online only.
 - The uploads (`uploadAvatar`, `uploadCardBanner`) are Q; a queued upload would hold the file in the outbox. Proposal: keep them online only.
 - `setTeamBookmark` is O, but the team sees bookmarks and `manage-matches` removes anyone's, so §9's "anything others rely on" may make it consequential. Phase 12 decides.
-- The game window's reads (`getMatchDetail`, `getMatchTimeline`, `getMatchRanks`) can call Riot and store the answer. On the desktop they run on the server, where they already do.
+- The game window's reads (`getMatchDetail`, `getMatchTimeline`, `getMatchRanks`) can call Riot and store the answer, and storing a game's record also rewrites its summary in `account_matches`, which is synced. On the desktop they run on the server, where they already do. The catalogue marks them `stores`, so their answers carry the cursor that holds what they stored, as a write's does (ADR 0012).
+- `setCardStyle` and `reorderAccounts` are O, but their guards (`requirePlayerEditor`, `requireRiotAccountEditor`) also let an editor act on another member's profile, as on the web. Queued offline, such an edit could replay over that member's newer change, so it queues as Q when the profile is not the caller's own. Phase 12.
 
 ## Cross-cutting features
 

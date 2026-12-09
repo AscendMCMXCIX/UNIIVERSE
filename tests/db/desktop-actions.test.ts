@@ -278,6 +278,8 @@ describe("the desktop's action call", () => {
 
   it("leaves the decision to the action's own guard: a Standard Player's call to an owner's action is refused by it", async () => {
     const { token } = await createSession(handle.db, ids.pat!);
+    // An owner's browser session in the same jar changes nothing: the bearer alone is who asks.
+    state.cookies.set(SESSION_COOKIE, (await createSession(handle.db, ids.olive!)).token);
     const { status, body } = await run(token, "resetPasswordAction", [ids.olive]);
     expect(status).toBe(200);
     expect(decodeWire(body.result)).toMatchObject({ ok: false });

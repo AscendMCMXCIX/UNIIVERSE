@@ -130,6 +130,7 @@ Each phase ends at a recoverable checkpoint: committed, pushed, its tests passin
   - The endpoint accepts the bearer session only, never a cookie, so it cannot be used across sites. Each action's offline class comes from the write inventory.
   - It runs only the actions the interface calls, named in an allowlist by their exported names, not every export: the 82 less the three that start a browser session, 79 (`FEATURE_PARITY.md`, "Writes"). A test fails when an export is in neither the allowlist nor the list of exports the desktop does not use.
   - Reads that the web makes through actions run through the same call. Server components that read on-demand data (Tier C) read the rows the device keeps (ADR 0011). The fetch that fills them, with the page's own permission check, is built with the cache in phase 9 (ADR 0012 replaces the read endpoint planned here).
+  - Reviewed independently by three reviewers (security on each side, permissions and data integrity). Their findings are fixed, each with its regression test, or tracked in §8 (ADR 0012, "Review").
 - **A platform flag** (`web` or `desktop`), swapped by file, for the few differences: Install App hidden (its entries, and the early install-capture script), external links.
 - **No writes on read paths in the copy.** `getOrCreateTeam` and `getCurrentLineup` insert a missing row, and the Leaderboards load summarises games. On the device these are skipped or left to the server (`SYNC.md` §1).
 - **A typed native wrapper**, the only module that calls the shell's commands (`apps/desktop/src/platform/native.ts`) (done). The shell's errors reach it as a kind and a message, and it tells a request that was never sent apart from one that went unanswered.
@@ -414,7 +415,7 @@ Items found and not yet fixed, with the phase that owns each.
 | Item | Phase |
 |---|---|
 | The desktop cannot know whether the server has a Riot key, so it hides Refresh, account linking and rank checks (`riotConfigured`, for the session snapshot) | 6, 10 |
-| Writes on read paths: `getOrCreateTeam` and `getCurrentLineup` insert missing rows (`src/server/repositories/team.ts`); the Leaderboards load summarises games; the game window's reads store Riot's answers | 6, 10 |
+| Writes on read paths: `getOrCreateTeam` and `getCurrentLineup` insert missing rows (`src/server/repositories/team.ts`); the Leaderboards load summarises games. (The game window's reads, which store Riot's answers, are actions and run on the server, with the cursor a write gets: ADR 0012) | 6, 10 |
 | The early scripts still inject the install-capture script (`apps/desktop/vite.config.ts`) | 6, 7 |
 | External links: the prototype's router calls `window.open`, and the shell has no opener yet | 6, 7 |
 | The minimum window (1024×680) is narrower than the one-screen pages' least size (1280×656); 150% scaling may put even a maximised window below it (not measured) | 7, 11 |
@@ -425,6 +426,9 @@ Items found and not yet fixed, with the phase that owns each.
 | The erasure records' download and the clipboard in WebView2 are not verified | 7 |
 | The account guard without the identity cookie (`src/components/account-guard.tsx`); whether sign-out clears the device's cookies and local storage | 8 |
 | The action call accepts any session's token as a bearer until desktop sessions are marked (ADR 0006's column and token prefix) | 8 |
+| `changeOwnPasswordAction` checks the current password with no attempt limit, on the web too; the action call is a second way to reach it (ADR 0012's review) | 8 |
+| Tauri's transport can send a command twice (its custom protocol falls back to `postMessage`), and an action call would then run twice: a call id that the endpoint runs at most once (ADR 0012) | 8, 12 |
+| Inside `unstable_cache`, a desktop request's session would resolve where a web request's `cookies()` throws. No cached callback reads the session today; a guard should make that impossible (ADR 0012's review) | 8 |
 | The sign-in form calls `loginAction`, which the desktop does not run (`NOT_ON_DESKTOP`): it must submit through the shell's `sign_in` | 8 |
 | After a write, the desktop renders the page again from its copy before a pull has brought the write in; the sync client waits for the answer's cursor first | 9 |
 | The action call's answers are not streamed, and Vercel caps an unstreamed answer at 4.5 MB; no action's answer size is measured | 9 |
@@ -434,12 +438,14 @@ Items found and not yet fixed, with the phase that owns each.
 | `/public/leaderboards` reads `UNIIVERSE_PUBLIC_RIOT_DATA`, absent from the desktop build, so it is always not found there | 10 |
 | Admin Previews use frames, which the desktop's policy refuses (`frame-src 'none'`); proposal: render them in place | 10 |
 | The brand images' chunks go to `/api/branding/upload`, which the desktop cannot reach: they need a desktop endpoint (ADR 0012) | 10 |
+| A component that does not catch a failed action leaves its message unshown (`src/components/matches/bookmark-button.tsx`), and on a desktop offline and no-answer are routine: a desktop-wide fallback for `DesktopActionError` (ADR 0012) | 10 |
+| Two actions of class O, `setCardStyleAction` and `reorderAccountsAction`, can act on another member's profile; queued offline, they must queue as Q then (ADR 0012) | 12 |
 | Installed desktops and the server update separately: a change to a catalogued action's name or shapes keeps the old one until the desktops in use have updated (ADR 0012), which needs the update check's minimum version | 7, 18 |
 | `matchup_notes` and `player_tags` are read by nothing but listed as undecided in the catalogue | 9 |
 | Vite warns about `src/components/ui/image-errors` when loading `apps/desktop/vite.config.ts`: an import without a file extension, and ESM syntax in a file loaded as CommonJS (since P1) | 7 |
 | The sidebar's "Install App" shows on the desktop | 7 |
 | Champion images need the network (Data Dragon) | 7 |
-| The development build embeds the demo database (12.6 MB) and 303 source maps | 7 |
+| The development build embeds the demo database (12.6 MB) and its source maps (308; none holds an action's source, ADR 0012); the installer needs neither | 7, 18 |
 | The test hooks (`__desktopDb`, `__desktopRouter`, `__desktopNavTimings`) are always present | 7 |
 | The security policy header is about 17 KB (303 script hashes) | 7, 13 |
 | The shell, Credential Manager, installer, updater and SmartScreen are not yet verified on Windows | 7 (D5), 16 |
@@ -448,6 +454,7 @@ Items found and not yet fixed, with the phase that owns each.
 | The API routes need desktop counterparts. Among them the mode switch (`/api/mode`): Admin Mode's layout sends a non-administrator there, and the desktop shows its "does not exist" page instead of Player Mode (`apps/desktop/e2e/guards.spec.ts`) | 10 |
 | The repository history and Actions logs audit for secrets and personal data | 14 |
 | Dependabot alert 14 (`minimatch`, development only) | 1.0 maintenance on `main`; merged into 2.0 |
+| `tests/db/rank-audit-2027.test.ts` fails on PGlite now and then: under vitest's fake timers, PGlite's `now()` follows the faked clock. CI runs the database tests on PostgreSQL 16 only, where it passes | 1.0 maintenance on `main`; merged into 2.0 |
 | 1.0 documents that disagree with the code: `docs/ARCHITECTURE.md` line 218 lists the installed app's shortcuts as Team Overview, My Profile, Matches and Leaderboards (the code: My Profile, Team, Champions, Resources); `STATUS.md` line 1216 says six Meta & Trends tables wait to be dropped (migration 0068 dropped them, as its line 328 says); the privacy notice's Resources sentence (Q1) | 1.0 maintenance on `main` |
 | Linux development builds: no origin-private file system in WebKitGTK; the kernel keyring needs a login session | Not a target; recorded in `FEASIBILITY.md` |
 
@@ -489,4 +496,5 @@ The documents the directive lists (§19), where each is or will be, and its stat
 | 9 Dec 2026 | `be98f2e` | Phase 4: decision records 0001–0010; this plan; `TESTING.md` and `PERFORMANCE.md`; the 2.0 section of `CLAUDE.md`. |
 | 9 Dec 2026 | `4118bf5` | Phase 3: `FEATURE_PARITY.md`. ADR 0011: kept on-demand data follows the change log, correcting `SYNC.md` §10 and amending ADR 0005 and 0009. |
 | 9 Dec 2026 | `e61d9d4` | Phase 6, shared session guards: one implementation for the cookie, the desktop's bearer token and the desktop's snapshot. The desktop swaps only the session's source; its copy of the guards is gone. Tested on PGlite, PostgreSQL 16 and in the desktop build. |
-| 9 Dec 2026 | `1c736c0`–this commit | Phase 6, the action call (ADR 0012): the wire and the allowlist; the endpoint; the build's stubs, so no action code ships in the desktop; the client call and the typed native wrapper; the shell's errors by kind and its longer wait for actions. Tested on PGlite, PostgreSQL 16, in the desktop build with a stand-in shell, and in the shell's Rust tests. |
+| 9 Dec 2026 | `1c736c0`–`0d3f678` | Phase 6, the action call (ADR 0012): the wire and the allowlist; the endpoint; the build's stubs, so no action code ships in the desktop; the client call and the typed native wrapper; the shell's errors by kind and its longer wait for actions. Tested on PGlite, PostgreSQL 16, in the desktop build with a stand-in shell, and in the shell's Rust tests. |
+| 9 Dec 2026 | `f389d05`–this commit | Phase 6, the action call's independent review (three reviewers) and its fixes: the proxy lets the desktop's bearer calls through, never a cookie; failures carry refresh and the cursor; an unanswerable result, a failure before the action and too many arguments each have their own answer; no cookie is read or written in a desktop request; the reads that store Riot's answers get the cursor. The build reads the directive as Next does and keeps every action's source out of the bundle, its source maps and its workers; the device follows a redirect only within the app. Each fix has a regression test; a production build was checked under `next start`. The rest is tracked (§8). |

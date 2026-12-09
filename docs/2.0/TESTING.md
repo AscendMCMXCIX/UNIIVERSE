@@ -16,14 +16,15 @@ The website's own testing rules stay in `CLAUDE.md` §2 and `docs/CI_USAGE.md`. 
 
 | Layer | What it holds | Runs on | Command |
 |---|---|---|---|
-| Website unit tests | 239 files, 2,220 tests, with the design-token, format, action-guard, page-guard and client-import checks (`CLAUDE.md` §7) | Linux; CI | `pnpm verify` |
+| Website unit tests | 243 files, 2,242 tests (one skipped), with the design-token, format, action-guard, page-guard and client-import checks (`CLAUDE.md` §7) | Linux; CI | `pnpm verify` |
 | Website database tests | `tests/db`: queries, migrations, server logic | PGlite, and PostgreSQL 16 with `TEST_DATABASE_URL`; CI | `CLAUDE.md` §2 |
 | Website browser suite | `e2e/`: phone, tablet and desktop in Chromium, and WebKit; axe; one-screen pages; page budgets | Linux; CI in four shards plus WebKit | `CLAUDE.md` §2 |
 | Sync protocol and catalogue | `tests/db/sync-protocol.test.ts`, `tests/db/sync-catalogue.test.ts`: every copy compared with an oracle written from the web's rules (`SYNC.md` §13) | PGlite and PostgreSQL 16 | `pnpm vitest run tests/db/sync-protocol.test.ts tests/db/sync-catalogue.test.ts` |
 | Action call | `tests/db/desktop-actions.test.ts`: the endpoint running real actions, its refusals and its answers; `tests/db/desktop-action-client.test.ts`: the desktop's client call and native wrapper into the real endpoint, through a stand-in shell (ADR 0012) | PGlite and PostgreSQL 16 | `pnpm vitest run tests/db/desktop-actions.test.ts tests/db/desktop-action-client.test.ts` |
-| Desktop platform modules | `apps/desktop`'s unit tests: the build's action stubs (against every `"use server"` module), the native wrapper and the client call | Node | `pnpm --dir apps/desktop test:unit` |
+| Production-build check | `apps/desktop/scripts/server-check.mjs`: the desktop's action call against `next start` on a production build of the web app, with accounts required: the proxy's gate, a write's cursor and refresh, a read without one, no cookie either way, a revoked session (ADR 0012) | Linux, PostgreSQL 16 | `pnpm build`, then `node --no-warnings apps/desktop/scripts/server-check.mjs` |
+| Desktop platform modules | `apps/desktop`'s unit tests, 83: the build's server-action step (against every module of the web app, and real Vite builds of a fixture: no action code in the bundle, its source maps or its workers), the native wrapper and the client call | Node | `pnpm --dir apps/desktop test:unit` |
 | Desktop client | `apps/desktop/e2e`: the renderer (navigation, refresh in place, history, redirects), the local database (created, opened, persisted), and the web's components calling actions through a stand-in shell | The desktop's production build in Chromium | `pnpm --dir apps/desktop test:e2e` |
-| Native shell | `apps/desktop/src-tauri`: 20 `cargo test` tests. The server client against a mock server and a mock credential store; update signatures; update configuration rules; the committed configuration | Linux; the Windows-only Credential Manager test on Windows | `cargo test`, `cargo clippy --all-targets -- -D warnings`, `cargo fmt --check` in `apps/desktop/src-tauri` |
+| Native shell | `apps/desktop/src-tauri`: 24 `cargo test` tests. The server client against a mock server and a mock credential store, its errors by kind and its timeouts; update signatures; update configuration rules; the committed configuration | Linux; the Windows-only Credential Manager test on Windows | `cargo test`, `cargo clippy --all-targets -- -D warnings`, `cargo fmt --check` in `apps/desktop/src-tauri` |
 | Native check | `apps/desktop/scripts/native-check.mjs`: 17 checks from inside the real shell, through WebDriver (§4) | Linux with WebKitGTK; Windows with WebView2 once D5 is approved | §4 |
 | Performance | `apps/desktop/scripts/nav-measure.mjs`: navigation and starts on both clients (`PERFORMANCE.md` §1) | Chromium; the Tauri app on Windows later | its header |
 
@@ -33,7 +34,7 @@ What covers each category now, what is planned and by which phase, and the level
 
 | Category | Now | Planned | Required before the candidate |
 |---|---|---|---|
-| Unit | The website's 2,220; the shell's unit tests; the desktop's action stubs, native wrapper and client call | The desktop's other platform modules (phase 7) | In CI |
+| Unit | The website's 2,242; the shell's unit tests; the desktop's action stubs, native wrapper and client call | The desktop's other platform modules (phase 7) | In CI |
 | Integration | The shell's server client against a mock server; the sync transport through JSON; the desktop's client call into the real action endpoint | The desktop against a local server with the sign-in and sync endpoints (phases 8, 9) | In CI |
 | Database | `tests/db` on both engines | The sync table, triggers and endpoints (phase 9) | In CI |
 | Migration | Each database test migrates a fresh database from the first migration; `docs/UNIIVERSE_TECHNICAL_HANDOVER.md` §A3 | 2.0's additive migrations at production-like volume (synthetic data); the desktop's local schema upgrades (phases 7, 9) | In CI; in an isolated environment |
