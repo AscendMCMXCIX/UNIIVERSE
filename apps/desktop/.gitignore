@@ -1,7 +1,10 @@
-# Build output, and the generated demo database image (never commit databases)
+# Build output: the release flavor (dist/), the test flavor (dist-test/) and the build's report
 dist/
+dist-test/
+build-report/
+# The generated demo database image (test-data/demo-db.tar.gz): never commit databases
+test-data/
 *.tar.gz
-public/demo-db.tar.gz
 # Browser test output
 test-results/
 playwright-report/

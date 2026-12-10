@@ -1,6 +1,7 @@
 /*
-  The desktop's process-wide database handle, opened once at start-up (src/main.tsx) and handed to
-  every loader through the web app's own getDbHandle()/getDb(). Replaces src/server/db/client.ts.
+  The desktop's process-wide database handle, opened once at start-up (src/platform/start.ts) and
+  handed to every loader through the web app's own getDbHandle()/getDb(). Replaces
+  src/server/db/client.ts.
 */
 import type * as Web from "../../../../src/server/db/client";
 import type { DbHandle } from "./db-create";
