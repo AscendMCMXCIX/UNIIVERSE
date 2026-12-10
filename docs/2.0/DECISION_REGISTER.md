@@ -41,7 +41,7 @@ Otherwise it is routine, reversible engineering within the approved scope, and I
 | D6 | Standing approval to merge into `uniiverse-2.0` | Approve, with five conditions | **Yes** | Now: phase 7's pull request is the first |
 | D7 | A deployment that is not production | A local production build, on the dev container and the Windows runner | Only if you want Vercel previews; you accept three moved tests at phase 18 | Phase 18 |
 | D8 | The server additions on production | One itemised request at phase 14's close; a short "go" at phase 18 | **Yes** | Phases 14 and 18 |
-| D9 | CommunityDragon's art on the desktop | A: a cached copy of the same 15 files the website loads | **Yes**: one word, A or C | Any time; the fallbacks ship until then |
+| D9 | CommunityDragon's art on the desktop | A: a cached copy of the same 15 files the website loads | **Yes**: one word, A or C | Now, or when Riot answers A6; before the release candidate at the latest (C would be a gap you accept at release checklist item 2). The fallbacks ship until then |
 | A1 | Tag the 1.0 baseline | Optional; nothing is lost without it | Only if you want the tag | Any time |
 | A2 | Prove your copy of the backup passphrase | The five-minute check | **Yes** | Now |
 | A3 | Production secrets for Production only | In Vercel, after A4 | **Yes** | Now: it protects 1.0 today |
@@ -50,8 +50,8 @@ Otherwise it is routine, reversible engineering within the approved scope, and I
 | A5-a | Test keys, and what the repository holds | Throwaway keys only; a public-key test; a signature check before publishing | No | Phase 16 |
 | A6 | Riot's Developer Portal | Update the description now, and ask Riot one question | **Yes** | Now; before phase 18 at the latest |
 | A7 | A Windows PC for real-hardware tests | Your PC, agreed now as the reference machine | **Yes** | Its details now; the PC from phase 13 |
-| Q1a | Privacy notice: a paragraph for the desktop | Drafted from the facts by phase 14 for your wording | **Yes** | Draft by phase 14; live before phase 18 |
-| Q1b | Privacy notice: the 1.0 services list | A four-line correction on `main` | **Yes** | Soon |
+| Q1a | Privacy notice: a paragraph for the desktop | Drafted from the facts by phase 14 for your wording | **Yes** | Draft by phase 14, completed after phase 16; live before the candidate goes to anyone (with D8's batch at phase 18, or earlier on its own) |
+| Q1b | Privacy notice: the 1.0 services list | A four-line correction on `main` | **Yes** | Now: the sentence is in draft pull request #388 |
 | Q2 | A signed-out desktop | The sign-in only; the team page opens in the browser | Only if you want the page in the app | — |
 | Q3 | The web-only entries | Web-only by nature, with two small adaptations and a taskbar jump list | No | — |
 | Q4 | The desktop's name | UNIIVERSE, made a build setting | Only if you want another name | Before the first install anyone keeps |
@@ -61,7 +61,7 @@ Otherwise it is routine, reversible engineering within the approved scope, and I
 | AW2 | Text that names server variables | Moved off the desktop in each owning phase | Only if one must stay past phase 14 | Phase 14 |
 | AW3 | Raising the minimum desktop version | A published release first, then the raise | At each raise | From phase 18 |
 | AW4 | Exports saved silently on Windows | The toast says where the file went | No | — |
-| AW5 | Resyncs against the free quotas | Measured, spread out and kept rare | Only if a paid plan would be needed | Phase 16 |
+| AW5 | Resyncs against the free quotas | Measured, spread out and kept rare | Only if a paid plan would be needed | Phases 9 and 13 |
 | AW6 | Two native surfaces that are not named commands | Keep both; one line added to `CLAUDE.md` §9 | **Yes** | Before phase 7 merges |
 
 ## What I need from you
@@ -72,26 +72,28 @@ Nothing is bought, and no secret goes into a chat.
 
 1. **A4.** Record the six production values in your password manager, beside `BACKUP_PASSPHRASE`.
 2. **A3.** In Vercel, leave the six production secrets ticked for Production only.
-3. **A2.** Decrypt the newest backup to nowhere, to prove your passphrase.
-4. **INFO**, while you are in Vercel: note which of `NEXT_PUBLIC_UNIIVERSE_TIME_ZONE`, `RIOT_DEFAULT_PLATFORM` and `DDRAGON_BASE_URL` have values (names only).
+3. **INFO**, optional, straight after A3, while you are still in Vercel: note which of `NEXT_PUBLIC_UNIIVERSE_TIME_ZONE`, `RIOT_DEFAULT_PLATFORM` and `DDRAGON_BASE_URL` have values (names only; if `DDRAGON_BASE_URL` has one, also its host name, which is not secret).
+4. **A2.** Decrypt the newest backup to nowhere, to prove your passphrase.
 5. **A1**, optional: the baseline tag and two rulesets.
+
+Then send one message: "A4 done" (or "A4: `UNIIVERSE_AUTH_SECRET` not recorded"); "A3 done"; "A2 passed" and the date (or "A2 failed"); "INFO:" and the names that have values, with the image host if set; and "A1 done" or "A1 skipped".
 
 ### Now, as replies
 
 6. **D6:** "Approve D6", or "per phase".
 7. **AW6:** "Approve the §9 wording", or "convert".
-8. **D9:** "A" or "C".
-9. **D2:** your answers to its three questions, and the route; **D2.1** only for a signed installer.
+8. **D9:** "A" or "C", now or when Riot answers A6.
+9. **D2:** your answers to its three questions. If any is no, also the signed-installer route (Artifact Signing or a certificate); if all are yes, the route follows my packaging check, which I report first. **D2.1** only for a signed installer. Start no registration, Azure account or certificate order until I ask: Artifact Signing bills its full monthly price from the day its account is created, used or not.
 10. **A7:** your PC's details, and whether it can be the reference machine.
+11. **Q1b:** approve the sentence in #388 (or your edits) and its merge into `main`.
 
 ### When I send the text, this week
 
-11. **A6:** paste the new description into Riot's portal, and send Riot one question.
-12. **Q1b:** approve the corrected sentence and its merge into `main`.
+12. **A6:** paste the new description into Riot's portal, and send Riot one question.
 
 ### Later
 
-- **Q1a**, by phase 14: approve the desktop paragraph.
+- **Q1a**, after phase 16: approve the desktop paragraph; it goes live with D8's batch, or before.
 - **D3 and A5**, late in phase 16, unless D2 is the Store: the releases repository, its token and the update key.
 - **D8**: the itemised list when phase 14 closes; a short "go" at phase 18.
 - **AW1, and D7's three moved tests**: accept them before the release candidate goes to anyone (release checklist item 1).
@@ -157,7 +159,7 @@ Nothing is bought, and no secret goes into a chat.
 - **Signed installer:** about US$120–310 a year, every year. Moving between Artifact Signing and a certificate keeps the installer and the updater; only SmartScreen reputation may start again. Moving to or from the Store means members reinstall.
 - **No answer:** development continues, but no installer reaches a real PC. Phase 13's figures on your PC, phase 16's real-hardware exit and the release candidate wait. Lead times then add to the wait: days for the Store's identity check or a certificate; 1 to 30 business days for an organisation's Artifact Signing validation.
 
-**Your steps, once you choose.** Tell me the route and your three answers. I need no personal details, and this public repository records only the route.
+**Your steps, once you choose.** Start them when I ask, in time for the lead times under "No answer", and not earlier. Before that, tell me your three answers, and the route once it is chosen. I need no personal details, and this public repository records only the route.
 - **Store:** register at storedeveloper.microsoft.com (ID and a selfie for an individual); reserve the app's name in Partner Center; create a private-audience group with the members' Microsoft account emails; approve the privacy wording and a demo account for certification.
 - **Artifact Signing:** a pay-as-you-go Azure subscription in your legal name; an Artifact Signing account (Basic); its identity validation; a Public Trust certificate profile; a budget alert. Signing in CI also needs a protected GitHub environment and a federated credential, set up in phase 16.
 - **Certificate:** order an IV or OV certificate with cloud signing (or a hardware token), pass its identity checks, and renew it every year.
@@ -343,7 +345,7 @@ Neither the app nor WebView2 encrypts them. The sign-in token is not there: it i
 **Recommendation:** the five-minute check, now. Your copy was last proven on 6 November 2026. Every weekly run already proves that the backups restore; this proves that your copy of the passphrase opens them. The full restore check is optional.
 
 **Steps:**
-1. uniiverse-backups → Actions → Database backup → the newest successful run → download and unzip its artifact.
+1. uniiverse-backups → Actions → Database backup → the newest successful run → download the artifact named `database-backup-<run>` (not `database-backup-manifest-<run>`) and unzip it.
 2. Run `gpg --decrypt --output /dev/null uniiverse-<time>.dump.gpg` (on Windows, `--output NUL`) and paste the passphrase. It passes if gpg finishes without "decryption failed". If gpg does not ask for the passphrase, run `gpgconf --reload gpg-agent` and repeat.
 3. Delete the downloads, and tell me "A2 passed" and the date.
 
@@ -440,7 +442,7 @@ Neither the app nor WebView2 encrypts them. The sign-in token is not there: it i
 
 **Needs you:** yes. The notice's wording is yours (22 October 2026), and it is production content.
 
-**Recommendation:** I draft it from the facts by phase 14, each fact with its source, claiming only what is built and verified on Windows. You approve or edit it, and it goes live on `main` (with D8's batch, or on its own) before any member installs. I add it to release checklist item 6 and to phase 18's approvals, so nothing can skip it.
+**Recommendation:** I draft it from the facts by phase 14, each fact with its source, claiming only what is built and verified on Windows, and complete it after phase 16, which decides what uninstalling leaves. You approve or edit it, and it goes live on `main` (with D8's batch at phase 18, or earlier on its own) before the candidate goes to anyone. Release checklist item 6 and phase 18's approvals name it, so nothing can skip it.
 
 **What it must state:**
 - who is affected: members who install the app and sign in;
