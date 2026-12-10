@@ -97,7 +97,8 @@ describe("the runtime watch", () => {
   });
 });
 
-describe("the runtime watch on a real PGlite", () => {
+// A real PGlite takes 2 to 4 seconds to start here, more on a busy or slower runner: beyond the 5 s default.
+describe("the runtime watch on a real PGlite", { timeout: 30_000 }, () => {
   const raise = (code: string, hint?: string) => `DO $$ BEGIN RAISE EXCEPTION 'synthetic %', '${code}' USING ERRCODE = '${code}'${hint ? `, HINT = '${hint}'` : ""}; END $$`;
 
   it("sees the errors of queries, execs and transactions, reports each kind once, and rethrows them", async () => {

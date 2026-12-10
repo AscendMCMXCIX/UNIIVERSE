@@ -1,7 +1,7 @@
 import { messages } from "@electric-sql/pglite";
 import { describe, expect, it } from "vitest";
 import { StageError } from "./db-check";
-import { dbFailure, dbReady, dbStage, isDbFailure, isDbReady, isDbRuntime, isDbStage, reportOnce, type DbRuntime } from "./db-messages";
+import { CopyOpenError, CopyStuckError, dbFailure, dbReady, dbStage, isDbFailure, isDbReady, isDbRuntime, isDbStage, reportOnce, WorkerLoadError, type DbRuntime } from "./db-messages";
 
 /*
   What the database worker tells the window (db-messages.ts): every message with its guard, and a
@@ -91,6 +91,22 @@ describe("a failure as the window hears it", () => {
 
   it("reads anything thrown, even what is not an Error", () => {
     expect(dbFailure("the disk is full", "create")).toEqual({ type: "uniiverse:db-failed", stage: "create", message: "the disk is full" });
+  });
+});
+
+describe("the window's errors for a start that failed", () => {
+  it("carries the worker's failure whole, and says it in the start failure's words", () => {
+    const failure = dbFailure(new StageError("postcheck", databaseError("invalid page in block 0 of relation base/5/16384", { code: "XX001" })), "open");
+    const error = new CopyOpenError(failure);
+    expect(error).toBeInstanceOf(Error);
+    expect(error.name).toBe("CopyOpenError");
+    expect(error.failure).toBe(failure);
+    expect(error.message).toBe("The local database could not be opened: invalid page in block 0 of relation base/5/16384");
+  });
+
+  it("names a worker that did not load and an opening the window stopped waiting for", () => {
+    expect(new WorkerLoadError("the worker failed to load")).toMatchObject({ name: "WorkerLoadError", message: "the worker failed to load" });
+    expect(new CopyStuckError("still opening after 60 s")).toMatchObject({ name: "CopyStuckError", message: "still opening after 60 s" });
   });
 });
 

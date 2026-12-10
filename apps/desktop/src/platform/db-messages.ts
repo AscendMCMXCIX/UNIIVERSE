@@ -168,6 +168,28 @@ export function isDbRuntime(data: unknown): data is DbRuntime {
 }
 
 /**
+ * The worker reported that it could not start or prepare the copy: what the window throws with the
+ * failure, for the copy's recovery to classify (copy-lifecycle.ts). Its message is the one the start
+ * failure shows: "The local database could not be opened: <reason>".
+ */
+export class CopyOpenError extends Error {
+  override readonly name = "CopyOpenError";
+  constructor(readonly failure: DbFailure) {
+    super(`The local database could not be opened: ${failure.message}`);
+  }
+}
+
+/** The worker's script did not load (its error event): this build cannot run its database. */
+export class WorkerLoadError extends Error {
+  override readonly name = "WorkerLoadError";
+}
+
+/** The copy's opening went on for longer than the window waits (its watchdog): it stopped waiting. */
+export class CopyStuckError extends Error {
+  override readonly name = "CopyStuckError";
+}
+
+/**
  * A reporter that posts each kind of runtime message once for the worker's life: the runtime watch
  * and the handle watch share it, so a full disk is said once however many calls meet it.
  */
