@@ -34,7 +34,7 @@ export const dynamic = "force-dynamic";
 const ENV_FLAGS: Array<{ key: string; label: string; required: boolean }> = [
   { key: "DATABASE_URL", label: "Database (Supabase/Postgres)", required: true },
   { key: "UNIIVERSE_ACCESS_PASSWORD", label: "Owner setup & recovery key (/recover)", required: true },
-  { key: "UNIIVERSE_AUTH_SECRET", label: "Session signing secret", required: true },
+  { key: "UNIIVERSE_AUTH_SECRET", label: "Erasure records key", required: true },
   { key: "CRON_SECRET", label: "Scheduler secret", required: true },
   { key: "RIOT_API_KEY", label: "Riot API key (linked accounts)", required: false },
   { key: "RIOT_PLATFORMS", label: "Riot server for the key check (platform id)", required: false },

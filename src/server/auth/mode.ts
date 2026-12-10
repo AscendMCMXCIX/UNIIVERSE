@@ -39,6 +39,11 @@ export function missingProductionSetup(env: ModeEnv = process.env): string[] {
   return missing;
 }
 
+/**
+ * The secret the erasure records' key is derived from (`src/server/privacy/tokens.ts`), with the setup
+ * key as its fallback. Despite the name, sessions use no secret: they are random tokens stored as hashes
+ * (`src/server/auth/sessions.ts`).
+ */
 export function sessionSecretValue(env: ModeEnv = process.env): string {
   return env.UNIIVERSE_AUTH_SECRET || env.UNIIVERSE_ACCESS_PASSWORD || "uniiverse-local-development-secret";
 }

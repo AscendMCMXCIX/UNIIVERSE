@@ -155,7 +155,7 @@ Built, tested and **switched off**. Nothing reads from Riot for it until the las
 18. **18 Nov's `rank-schedule-off` (OD2).** Open Admin Mode → **Audit Logs** → **Data & jobs**, 18 Nov about 09:00 UTC, and see whose entry it is. *Reply:* "18 mine" or "18 not mine". If not yours, reset that account's password at once (Admin → Accounts).
 20. **The setup key's length.**
     1. Open Admin Mode → **System Health** → **Environment**.
-    2. **If "Session signing secret" shows as set:** recommended. In Vercel (Production), replace `UNIIVERSE_ACCESS_PASSWORD` with 32 or more random characters from your password manager, then keep it there. The next deploy carries it.
+    2. **If "Session signing secret" shows as set** (the website's label for `UNIIVERSE_AUTH_SECRET`; from 2.0 it reads "Erasure records key", which is what the secret does): recommended. In Vercel (Production), replace `UNIIVERSE_ACCESS_PASSWORD` with 32 or more random characters from your password manager, then keep it there. The next deploy carries it.
     3. **If it shows as not set:** change neither. The setup key then also keys the erasure records, so a session must prepare that change with you.
 
    *Reply:* "20 checked" (and which case).
