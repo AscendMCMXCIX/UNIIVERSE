@@ -56,7 +56,7 @@ Otherwise it is routine, reversible engineering within the approved scope, and I
 | Q3 | The web-only entries | Web-only by nature, with two small adaptations and a taskbar jump list | No | — |
 | Q4 | The desktop's name | UNIIVERSE, made a build setting | Only if you want another name, or the Store already holds it | Before the first install anyone keeps |
 | Q5 | The window's minimum size | 768 × 520 | No | — |
-| INFO | Vercel's time zone, platform and image address | Nothing is needed: the server sends them | No | — |
+| INFO | Vercel's time zone, platform and image address | Nothing is needed: the server sends its time zone and platform; the image address defaults to Data Dragon's, and another host, if production sets one, goes into the privacy notice and the desktop's build | No | — |
 | AW1 | How phase 7's exit is met | The release flavour passes its own checks; the suite runs on the test flavour | **Yes**, one line at the release candidate | Phase 18 |
 | AW2 | Text that names server variables | Moved off the desktop in each owning phase | Only if one must stay past phase 14 | Phase 14 |
 | AW3 | Raising the minimum desktop version | A published release first, then the raise | **Yes**, at each raise | From phase 18 |
@@ -548,9 +548,9 @@ Web-only rows are not gap rows.
 
 ### INFO · Vercel's time zone, default platform and image address
 
-**Needs you:** no. If you are in Vercel for A3, note which of the three have values (names only).
+**Needs you:** no. If you are in Vercel for A3, note which of the three have values (names only), and `DDRAGON_BASE_URL`'s host name if it has one. The host is not secret: every page's security policy names it. I read it from a Data jobs log first; none that GitHub keeps shows it (Q1b), so for now your note is the fallback that settles Q1b's sentence.
 
-**Resolution:** the server sends its time zone and default platform to the desktop with the session, so Vercel's values need no reading. If neither an old log nor your note shows production's image address, the desktop ships with Data Dragon's default; no check is run against production just to read one header. If `DDRAGON_BASE_URL` names a host other than Data Dragon's, Q1b's sentence names that host beside Riot's image servers, and the desktop is built with it too: AW6's image scheme also fetches from it, and Q1a's paragraph names it. The two optional variables are documented, and the release scan is re-run afterwards.
+**Resolution:** the server sends its time zone and default platform to the desktop with the session, so Vercel's values need no reading. If neither an old log nor your note shows production's image address, the desktop ships with Data Dragon's default; no check is run against production just to read one header. If `DDRAGON_BASE_URL` names a host other than Data Dragon's, Q1b's sentence names that host beside Riot's image servers, and the desktop is built with it too: AW6's image scheme also fetches from it, and Q1a's paragraph names it. `NEXT_PUBLIC_UNIIVERSE_TIME_ZONE` is now listed as optional in `.env.example` and in `docs/DEPLOYMENT.md`'s table (on `2.0/phase-7-settings`). `DDRAGON_BASE_URL` will be added to both, and the release scan is run again afterwards.
 
 ### AW1 · How phase 7's exit is met
 
