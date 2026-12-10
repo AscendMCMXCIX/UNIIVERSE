@@ -24,18 +24,32 @@ import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-/** What wry 0.58 passes to WebView2 when a window sets no arguments of its own (autoplay is on by default). */
+/**
+ * What wry passes to WebView2 when a window sets no arguments of its own, copied from wry WRY_VERSION's
+ * src/webview2/mod.rs: its default features, and the autoplay policy (autoplay is on by default, and
+ * Tauri sets nothing else). The unit test fails when Cargo.lock locks another wry, so these are checked
+ * against that version's source before the WebDriver build can differ from the release build.
+ */
 export const WRY_DEFAULT_ARGS = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --autoplay-policy=no-user-gesture-required";
+/** The wry version WRY_DEFAULT_ARGS was copied from (src-tauri/Cargo.lock). */
+export const WRY_VERSION = "0.58.2";
 /** A DevTools port of the system's choosing, written to the DevToolsActivePort file msedgedriver reads. */
 export const DEVTOOLS_PORT_ARG = "--remote-debugging-port=0";
 
 /**
  * The configuration tauri build merges for the WebDriver build: every window as tauri.conf.json has it,
  * with the DevTools port added to its WebView2 arguments (a merge replaces the whole list of windows).
+ * A window with a proxy and no arguments of its own is refused: wry adds the proxy to its default
+ * arguments, which this build would replace without it.
  */
 export function webdriverConfig(conf) {
   const windows = conf?.app?.windows ?? [];
   if (windows.length === 0) throw new Error("tauri.conf.json has no window to give the DevTools port");
+  for (const window of windows) {
+    if ((window.proxyUrl ?? window["proxy-url"]) && (window.additionalBrowserArgs ?? null) === null) {
+      throw new Error(`window ${window.label ?? "?"} sets a proxy, which wry adds to its default arguments: the WebDriver build would run without it`);
+    }
+  }
   return { app: { windows: windows.map((window) => ({ ...window, additionalBrowserArgs: `${window.additionalBrowserArgs ?? WRY_DEFAULT_ARGS} ${DEVTOOLS_PORT_ARG}` })) } };
 }
 

@@ -3,7 +3,7 @@
   access handles: the browser lets go of them only as that worker ends. On Windows that was a few
   hundred milliseconds after the new worker had begun to open them (Desktop run 48445835574, headless
   Chromium on windows-2025): "NoModificationAllowedError: Access Handles cannot be created if there
-  is another open Access Handle", for up to 306 of the database's files. PGlite's file system
+  is another open Access Handle", for up to 380 of the database's files. PGlite's file system
   (OpfsAhpFS, 0.6) opens every file once as it starts and skips each one it cannot open, so the
   database then failed on the first file it had skipped ("Cannot read properties of undefined
   (reading 'sh')"), and a pool file it could not open left its start waiting for ever.

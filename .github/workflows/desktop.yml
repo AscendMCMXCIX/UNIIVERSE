@@ -11,21 +11,23 @@
 #   real one); the shell built with MSVC (tauri build --no-bundle, which runs the desktop build and
 #   its end-of-build checks); then the native check (apps/desktop/scripts/native-check.mjs) inside
 #   the WebDriver build, through tauri-driver and the Edge driver of the WebView2 runtime's own
-#   version. The WebDriver build (scripts/webdriver-build.mjs) is the release build with WebView2's
-#   DevTools port open: WebView2 leaves out the arguments msedgedriver gives it once the app passes
-#   its own, as wry always does, so no session can start in the release build itself (run
-#   48445835574). The job's summary names the runner image and the WebView2 runtime.
+#   version, all four parts of it. The WebDriver build (scripts/webdriver-build.mjs) is the release
+#   build with WebView2's DevTools port open: WebView2 leaves out the arguments msedgedriver gives it
+#   once the app passes its own, as wry always does, so no session can start in the release build
+#   itself (run 48445835574). The job's summary names the runner image and the WebView2 runtime.
 #
-# When it runs:
-# - ready pull requests that change the desktop, the web code and migrations it compiles, the
-#   install, or this file. Drafts are skipped; marking one "Ready for review" runs it (as CI does).
-# - a push to a branch named 2.0/windows-check/<name>: an opt-in for a lane's commit before its pull
-#   request is ready. CLAUDE.md §3 and §6 otherwise keep workflows to pull requests, but Windows is
-#   the desktop's target and no Linux machine runs WebView2, so a lane needs Windows runs while its
-#   work takes shape; pushing to such a branch is that deliberate request, and nothing else pushes
-#   there. Vercel builds no branch but preview/... ones, so these branches deploy nothing.
-# Never on a schedule, never pull_request_target, no secrets, a read-only token. A newer push cancels
-# the run it supersedes. Every job has a time limit.
+# When it runs, as the owner approved D5 (ready pull requests that touch the desktop or shared code,
+# and by hand):
+# - ready pull requests that change the desktop, the web code and migrations it compiles, the root
+#   files its build and specs read, the install, or this file. Drafts are skipped; marking one
+#   "Ready for review" runs it (as CI does).
+# - by hand (workflow_dispatch), for a branch whose pull request is not ready yet, so a lane's work
+#   can run on Windows while it takes shape: Actions → Desktop → Run workflow once this file is on
+#   main. Before that, GitHub's REST API or CLI, which can dispatch a workflow on any branch once it
+#   has run at least once (this one has): POST .../actions/workflows/desktop.yml/dispatches with the
+#   branch as "ref". Not for a branch whose pull request is ready: its pushes run it already.
+# Never on a push or a schedule, never pull_request_target, no secrets, a read-only token. A newer
+# push cancels the run it supersedes. Every job has a time limit.
 #
 # In each job the cheap checks come first. Once the code type-checks, each later check runs even when
 # another failed (it names what it needs), so one run reports every failure.
@@ -35,27 +37,37 @@
 # first 512 KB). Not Playwright's traces, about 20 MB each with the pages' resources (run 48445835574
 # uploaded 59 MB of them). Never an installer or an executable: anyone can download a public
 # repository's artifacts.
-# Caches share the repository's 10 GB with CI, so this workflow adds almost nothing: Playwright's
-# Chromium on Linux under CI's own key (restored from CI's entry, about 290 MB, no extra space) and
-# tauri-driver's binary on Windows (about 0.6 MB per branch). pnpm's store is not cached: uncached,
-# the install took 5 s on Linux and 14 s on Windows (run 48432989116), against an entry of hundreds of
-# MB per system and branch. Rust's build output is not cached either.
+# Caches share the repository's 10 GB with CI, so this workflow saves one small entry only:
+# tauri-driver's binary on Windows (630,142 bytes per branch or pull request, run 48432989116).
+# Playwright's Chromium on Linux is restored from CI's own entry (the same key and path, about
+# 293 MB) and never saved here: a miss (the desktop's Playwright is not a version CI has cached where
+# this run can read) downloads Chromium and leaves no entry behind. pnpm's store is not cached:
+# uncached, the install took 5 s on Linux and 14 s on Windows (run 48432989116), against an entry of
+# hundreds of MB per system and branch. Rust's build output is not cached either.
 name: Desktop
 
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
+    # Every file outside apps/desktop the jobs read (apps/desktop/scripts/desktop-workflow.test.ts
+    # holds the list): the web code and migrations the desktop compiles; the root PostCSS
+    # configuration, which Vite loads because apps/desktop has none; the root tsconfig.json, which
+    # Vite's transform reads for the web's files; the browser tests' Data Dragon pin, which the demo
+    # database image takes; the install; the line endings of the Windows checkout; this file.
     paths:
       - "apps/desktop/**"
       - "src/**"
       - "drizzle/**"
+      - "postcss.config.mjs"
+      - "tsconfig.json"
+      - "e2e/ddragon-version.ts"
       - "package.json"
       - "pnpm-lock.yaml"
       - "pnpm-workspace.yaml"
+      - ".npmrc"
+      - ".gitattributes"
       - ".github/workflows/desktop.yml"
-  push:
-    branches:
-      - "2.0/windows-check/**"
+  workflow_dispatch:
 
 concurrency:
   group: desktop-${{ github.event.pull_request.number || github.ref }}
@@ -116,13 +128,15 @@ jobs:
         if: ${{ !cancelled() && steps.webkitgtk.outcome == 'success' }}
         working-directory: apps/desktop/src-tauri
         run: cargo test --locked
-      # Playwright's Chromium under the key and path CI uses (the desktop pins the same Playwright as
-      # the web app), so the two share one cache entry. System libraries are installed either way.
+      # Playwright's Chromium from CI's own cache entry (the key and path CI uses, under the desktop's
+      # own Playwright version), restored only: this workflow never saves it, so it adds nothing to
+      # the 10 GB CI shares. On a miss (the desktop pins a Playwright that CI has not cached where this
+      # run can read) Chromium is downloaded. System libraries are installed either way.
       - id: playwright
         if: ${{ !cancelled() && steps.typecheck.outcome == 'success' }}
         working-directory: apps/desktop
         run: echo "version=$(node -p "require('@playwright/test/package.json').version")" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache@v6
+      - uses: actions/cache/restore@v6
         id: browsers
         if: ${{ !cancelled() && steps.playwright.outcome == 'success' }}
         with:
@@ -290,7 +304,9 @@ jobs:
           key: tauri-driver-${{ env.TAURI_DRIVER_VERSION }}-${{ runner.os }}
       # msedgedriver must be the WebView2 runtime's own version, or the WebDriver session can hang as
       # it starts: the image's driver when it is that version, otherwise that version's driver from
-      # Microsoft, its signature checked.
+      # Microsoft, its signature checked. Versions are compared whole, all four parts: 158.0.4370.6 is
+      # not 158.0.4370.61. The native check then compares the two versions its session reports.
+      # apps/desktop/scripts/desktop-workflow.test.ts runs this script with stand-in drivers.
       - id: edge-driver
         name: The Edge driver for the WebView2 runtime
         if: ${{ !cancelled() && steps.webdriver-build.outcome == 'success' }}
@@ -300,8 +316,10 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           if ($env:WEBVIEW2 -notmatch '^\d+\.\d+\.\d+\.\d+$') { throw "No WebView2 version to match ('$env:WEBVIEW2')." }
+          # The four-part version in a driver's --version line ("Microsoft Edge WebDriver 158.0.4370.61 (...)").
+          function Get-DriverVersion([string]$path) { [regex]::Match([string](& $path --version), '\d+\.\d+\.\d+\.\d+').Value }
           $imageDriver = if ($env:EDGEWEBDRIVER) { Join-Path $env:EDGEWEBDRIVER 'msedgedriver.exe' } else { '' }
-          if ($imageDriver -and (Test-Path $imageDriver) -and ((& $imageDriver --version) -match [regex]::Escape($env:WEBVIEW2))) {
+          if ($imageDriver -and (Test-Path $imageDriver) -and ((Get-DriverVersion $imageDriver) -eq $env:WEBVIEW2)) {
             $driver = $imageDriver
             $source = "the image's"
           } else {
@@ -313,11 +331,12 @@ jobs:
             if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notlike '*O=Microsoft Corporation*') { throw "msedgedriver.exe is not signed by Microsoft ($($signature.Status))." }
             $source = "Microsoft's download for that version"
           }
-          $version = & $driver --version
-          if ($version -notmatch [regex]::Escape($env:WEBVIEW2)) { throw "The Edge driver is '$version', not the WebView2 runtime's $env:WEBVIEW2." }
-          Write-Host "$version ($source)"
+          $line = [string](& $driver --version)
+          $version = Get-DriverVersion $driver
+          if ($version -ne $env:WEBVIEW2) { throw "The Edge driver is '$line' (version '$version'), not the WebView2 runtime's $env:WEBVIEW2." }
+          Write-Host "$line ($source)"
           "EDGE_DRIVER=$driver" >> $env:GITHUB_ENV
-          "- Edge driver: $version ($source)" >> $env:GITHUB_STEP_SUMMARY
+          "- Edge driver: $line ($source)" >> $env:GITHUB_STEP_SUMMARY
       # The checks of docs/2.0/TESTING.md §4 inside the WebDriver build, against the check's own
       # synthetic server: no xvfb, D-Bus or keyring session here, and the real Credential Manager.
       # msedgedriver keeps its own log of the launch, which the check quotes if the session does not

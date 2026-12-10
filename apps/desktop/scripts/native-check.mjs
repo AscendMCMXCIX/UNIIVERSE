@@ -20,8 +20,9 @@
       xvfb-run -a dbus-run-session -- keyctl session - node scripts/native-check.mjs
   - Windows: the WebDriver build (node scripts/webdriver-build.mjs: the release build with WebView2's
     DevTools port open, which msedgedriver cannot open in the release build itself), and msedgedriver
-    of the same version as the WebView2 runtime the app runs on (with another version the session can
-    hang as it starts), which tauri-driver is given; Credential Manager is the real one, and
+    of the same version as the WebView2 runtime the app runs on, all four parts (with another version
+    the session can hang as it starts; the launch check fails if the session reports the two apart),
+    which tauri-driver is given; Credential Manager is the real one, and
     WebView2's origin-private file system holds the app's disk store:
       node scripts/native-check.mjs --native-driver C:\path\to\msedgedriver.exe
 
@@ -240,7 +241,6 @@ try {
   let started;
   try {
     started = await wd("POST", "/session", { capabilities: { alwaysMatch: { "tauri:options": { application: app } } } }, 180_000);
-    record(launch, true, `${app.split(/[\\/]/).pop()} started by tauri-driver`);
   } catch (error) {
     // On Windows, the two usual causes: a release build rather than the WebDriver build, whose
     // WebView2 opens no DevTools port (scripts/webdriver-build.mjs), and an msedgedriver of another
@@ -257,10 +257,20 @@ try {
   }
   session = started.sessionId;
   // The engine the session drives (on Windows, the WebView2 runtime the app runs on) and, where the
-  // driver says, its own version: the two must be the same on Windows.
+  // driver says, its own version. On Windows the two must be the same version, all four parts (the
+  // Desktop workflow gives tauri-driver the msedgedriver of the runtime's own version), so the launch
+  // fails there when they differ, or when the session does not say; the checks after it still run.
   const capabilities = started.capabilities ?? {};
+  const browserVersion = capabilities.browserVersion ?? null;
   const driverVersion = capabilities.msedge?.msedgedriverVersion?.split(" ")[0] ?? null;
-  info(`WebDriver session: ${capabilities.browserName ?? "?"} ${capabilities.browserVersion ?? "?"}${driverVersion ? `, driven by msedgedriver ${driverVersion}` : ""}`);
+  const engine = `${capabilities.browserName ?? "?"} ${browserVersion ?? "?"}${driverVersion ? `, driven by msedgedriver ${driverVersion}` : ""}`;
+  info(`WebDriver session: ${engine}`);
+  const sameVersion = !windows || (browserVersion !== null && driverVersion === browserVersion);
+  record(
+    launch,
+    sameVersion,
+    `${app.split(/[\\/]/).pop()} started by tauri-driver; ${engine}${sameVersion ? "" : `: msedgedriver must be the WebView2 runtime's own version (${browserVersion ?? "not reported"}), not ${driverVersion ?? "a version it did not report"}`}`,
+  );
   await wd("POST", `/session/${session}/timeouts`, { script: 30000 });
 
   // Runs an async function body in the page; returns { ok, value } or { ok: false, error }.
