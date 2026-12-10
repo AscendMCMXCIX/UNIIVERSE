@@ -598,7 +598,7 @@ A command would be wider: page script could ask an opener to open any address, a
 
 **Recommendation:** keep both, and amend §9 by one line: "a named command, or a native handler or scheme with a recorded permission-equivalent and tests".
 
-**Your step:** "Approve the §9 wording", or "convert"; both then become commands before phase 7 merges.
+**Your step:** "Approve the §9 wording" (both surfaces stay as built), or "convert" (both become named commands before phase 7 merges).
 
 ## Resolved under your delegation
 
