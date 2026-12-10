@@ -13,8 +13,8 @@ import type { DbHandle } from "@/server/db/create";
     - who asks is the bearer token alone: none, a malformed one, an expired or revoked session or a
       deactivated account's is 401; a cookie never opens the route or changes who asks, and no
       cookie jar is opened inside a desktop request;
-    - a server in locked mode, a deployment missing its production setup and a failing database
-      answer 503.
+    - a server in locked mode, a deployment missing its production setup and a failing database or
+      session lookup answer 503; a failure logs its line and its error, never the token or the id.
   Next.js cookies and the cache are replaced by small fakes, as in desktop-actions.test.ts. The
   pictures are made up for the test.
 */
@@ -25,6 +25,8 @@ const state = vi.hoisted(() => ({
   /** Every call to getAppDb: the refusals that come before the database never make one. */
   dbOpened: 0,
   locked: false,
+  /** The session's lookup fails after the database opened. */
+  authFails: false,
   cookies: new Map<string, string>(),
   /** Every cookie jar opened, inside a desktop request or not. */
   cookieReads: 0,
@@ -57,11 +59,17 @@ vi.mock("next/headers", () => ({
 vi.mock("next/cache", () => ({ revalidatePath: () => undefined, revalidateTag: () => undefined }));
 // Locked mode as the session's lookup reports it. The prelude checks the production setup itself
 // first (the test below), so a server whose state changes between the two is the only way to reach it.
+// And the lookup failing, as a query to a database that stops answering would.
 vi.mock("@/server/auth/session", async (original) => {
   const real = await original<typeof import("@/server/auth/session")>();
-  return { ...real, getAuthState: (db: Parameters<typeof real.getAuthState>[0]) => (state.locked ? Promise.resolve({ mode: "locked" as const, session: null }) : real.getAuthState(db)) };
+  return {
+    ...real,
+    getAuthState: (db: Parameters<typeof real.getAuthState>[0]) =>
+      state.authFails ? Promise.reject(new Error("The session's lookup failed")) : state.locked ? Promise.resolve({ mode: "locked" as const, session: null }) : real.getAuthState(db),
+  };
 });
 
+import { format } from "node:util";
 import { eq } from "drizzle-orm";
 import sharp from "sharp";
 import { playerCardBanners, userAvatars, users } from "@/server/db/schema";
@@ -184,6 +192,7 @@ afterAll(async () => {
 beforeEach(() => {
   state.cookies.clear();
   state.dbFails = false;
+  state.authFails = false;
   state.locked = false;
   state.desktopCookieReads = 0;
 });
@@ -339,19 +348,29 @@ describe("the desktop's member pictures", () => {
     expect((await desktop("avatar", user.ace!, bearer(token.ace!))).status).toBe(200);
   });
 
-  it("say the server is unavailable when the database fails before the picture, and log only the failure with its digest", async () => {
-    state.dbFails = true;
+  it("say the server is unavailable when the database or the session's lookup fails before the picture, and log only the failure with its digest", async () => {
     const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
     try {
-      for (const [kind, id, line] of [["avatar", user.ace!, "[desktop image] the request stopped before its picture (digest "], ["banner", player.ace!, "[desktop image] the request stopped before its banner (digest "]] as const) {
-        logged.mockClear();
-        expectRefusal(await desktop(kind, id, bearer(token.ace!)), 503, kind);
-        expect(logged, kind).toHaveBeenCalledTimes(1);
-        const text = String(logged.mock.calls[0]![0]);
-        expect(text, kind).toMatch(new RegExp(`^${line.replace(/[[\]()]/g, "\\$&")}\\d+\\):$`));
-        // Never the token or the id it asked for.
-        expect(JSON.stringify(logged.mock.calls[0]), kind).not.toContain(token.ace!);
-        expect(JSON.stringify(logged.mock.calls[0]), kind).not.toContain(id);
+      for (const [failing, message] of [["dbFails", "The database is not answering"], ["authFails", "The session's lookup failed"]] as const) {
+        state[failing] = true;
+        for (const [kind, id, line] of [["avatar", user.ace!, "[desktop image] the request stopped before its picture (digest "], ["banner", player.ace!, "[desktop image] the request stopped before its banner (digest "]] as const) {
+          const what = `${kind}: ${message}`;
+          logged.mockClear();
+          expectRefusal(await desktop(kind, id, bearer(token.ace!)), 503, what);
+          expect(logged, what).toHaveBeenCalledTimes(1);
+          const call = logged.mock.calls[0]!;
+          // The line, then the error that stopped the request, and nothing else.
+          expect(call, what).toHaveLength(2);
+          expect(String(call[0]), what).toMatch(new RegExp(`^${line.replace(/[[\]()]/g, "\\$&")}\\d+\\):$`));
+          expect(call[1], what).toBeInstanceOf(Error);
+          expect((call[1] as Error).message, what).toBe(message);
+          // Never the token or the id it asked for, in what console.error prints: there an Error, a
+          // Request or its headers print in full, where JSON.stringify would show each as {}.
+          const printed = format(...call);
+          expect(printed, what).not.toContain(token.ace!);
+          expect(printed, what).not.toContain(id);
+        }
+        state[failing] = false;
       }
     } finally {
       logged.mockRestore();
