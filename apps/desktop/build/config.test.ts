@@ -7,6 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { CAPTURE_IMAGE_ERRORS_SCRIPT } from "../../../src/components/ui/image-errors.ts";
 import { EARLY_TAPS_SCRIPT } from "../../../src/components/early-taps.ts";
 import { INPUT_KIND_SCRIPT } from "../../../src/components/ui/input-kind.ts";
+import { serverEnvDefines } from "./env.ts";
 import { idPath, isInside, realDir, realPath } from "./paths.ts";
 import type { SwapApi } from "./platform-swap.ts";
 import { importMetaReads, valueImports } from "./source-scan.ts";
@@ -26,6 +27,7 @@ import { importMetaReads, valueImports } from "./source-scan.ts";
 const desktop = realDir(resolve(dirname(fileURLToPath(import.meta.url)), ".."));
 const configPath = join(desktop, "vite.config.ts");
 const webSrc = realDir(resolve(desktop, "../../src"));
+const repo = realDir(resolve(desktop, "../.."));
 
 /** A phrase of the native config loader's warning (Vite 8: formatNativeConfigIncompatWarning). */
 const NATIVE_CONFIG_WARNING = "configLoader: 'native'";
@@ -290,6 +292,24 @@ describe("the two flavors", () => {
     const define = config("vite build").define;
     expect(config("vite build --mode desktop-test").define).toEqual(define);
     expect(define?.["process.env.NODE_ENV"]).toBe(JSON.stringify("production"));
+    // The server's environment as build/env.ts works it out, from the web's code and .env.example. A
+    // value of the desktop's own may join the define, but never under process.env.
+    const env = Object.entries(define ?? {}).filter(([key]) => key === "process.env" || key.startsWith("process.env."));
+    expect(Object.fromEntries(env)).toEqual(serverEnvDefines({ srcRoot: webSrc, envExample: join(repo, ".env.example") }));
+  });
+
+  it("leave out the Riot client and the jobs' index, each for its seam, in both", () => {
+    for (const command of ["vite build", "vite build --mode desktop-test"]) {
+      const swaps = swapsOf(plugins(config(command).plugins))[0]!.swaps;
+      expect(swaps[`${idPath(webSrc)}/server/riot/api/client`], command).toBe(`${platformDir}/riot-client.ts`);
+      expect(swaps[`${idPath(webSrc)}/server/jobs/index`], command).toBe(`${platformDir}/jobs.ts`);
+    }
+  });
+
+  it.each(["vite build", "vite build --mode desktop-test"])("%s rewrites the embedded migrations in the page's build and the worker's, before Vite's TypeScript step", async (command) => {
+    const steps = (list: Plugin[]) => list.filter((plugin) => plugin.name === "uniiverse:migration-comments").map((plugin) => plugin.enforce);
+    expect(steps(plugins(config(command).plugins))).toEqual(["pre"]);
+    expect(steps(await workerPlugins(config(command)))).toEqual(["pre"]);
   });
 
   it("swap only files of src/, so an import of a package can never reach a swapped module", () => {

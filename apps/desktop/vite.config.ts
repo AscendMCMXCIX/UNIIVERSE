@@ -5,6 +5,8 @@ import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { clientBoundaries } from "./build/client-boundaries.ts";
 import { demoImage } from "./build/demo-image.ts";
+import { serverEnvDefines } from "./build/env.ts";
+import { migrationComments } from "./build/migration-comments.ts";
 import { idPath, realDir } from "./build/paths.ts";
 import { noSwappedModules, platformSwap } from "./build/platform-swap.ts";
 import { renderCache } from "./build/render-cache.ts";
@@ -16,7 +18,13 @@ import { noServerActions, serverActions } from "./build/server-actions.ts";
     - modules that bind the web app to its host (database connection, cookie session, background
       ticks, the platform flag, what the server's environment says) are replaced by desktop
       adapters in src/platform (SWAPS, build/platform-swap.ts, by resolved file, so a relative
-      import of the same file is swapped too);
+      import of the same file is swapped too). So are two that only the server may run: the Riot
+      client, which calls Riot with the server's key (ADR 0007), and the jobs' index, which brings
+      in every job; their seams keep the web modules' other exports and refuse the rest;
+    - the server's environment is fixed at build time: process.env is empty, and each server
+      variable's name reads as undefined, so a read of one folds away (build/env.ts);
+    - the embedded migrations lose their leading comments, which explain the web's changes and
+      can name its variables (build/migration-comments.ts, in the page's build and the worker's);
     - Next.js runtime modules are replaced by small shims in src/shims (aliases);
     - Node built-ins that only server-side code paths reach are replaced by stubs that throw if
       called (aliases), so the bundle builds and any unexpected call fails loudly;
@@ -71,6 +79,8 @@ const SWAPS: Record<string, string> = {
   [`${webSrc}/lib/platform`]: `${platform}/platform.ts`,
   [`${webSrc}/server/riot/configured`]: `${platform}/riot-configured.ts`,
   [`${webSrc}/server/public/access`]: `${platform}/public-access.ts`,
+  [`${webSrc}/server/riot/api/client`]: `${platform}/riot-client.ts`,
+  [`${webSrc}/server/jobs/index`]: `${platform}/jobs.ts`,
 };
 
 /**
@@ -86,6 +96,8 @@ const TEST_MODE = "desktop-test";
 
 /** Swaps that may match no import, each with its reason. The build fails for any other swap that matches nothing. */
 const STANDING: Record<string, string> = {
+  [`${webSrc}/server/db/create`]:
+    "the server database's connection. Since the jobs' index is swapped, no module the desktop bundles asks for it: src/server/db/client.ts is swapped, and its replacement imports nothing of it; the TLS check (src/server/jobs/db-tls.ts) and the performance probe's import of it (src/server/observability/perf-probe.ts) come only with the jobs. A module that asks later gets the stand-in, which opens no server database",
   [`${webSrc}/server/auth/desktop-request`]:
     "the server's request scope, on Node's AsyncLocalStorage. No module the desktop bundles asks for it today: the session state is swapped and the server actions are stubbed, src/server/revalidate.ts is reached only from those actions, and src/server/desktop/action-call.ts only from API routes the desktop never bundles. A module that asks later gets the stand-in: there is never a desktop request in the desktop",
 };
@@ -120,6 +132,9 @@ function earlyScripts(web: WebInputs): Plugin {
   };
 }
 
+/** The embedded migrations, which the page's build and the worker's each rewrite without their comments. */
+const migrations = `${webSrc}/server/db/migrations.generated.ts`;
+
 const shim = (file: string) => `${shims}/${file}`;
 const stub = (name: string) => shim(`node/${name}.ts`);
 
@@ -135,6 +150,7 @@ export default defineConfig(async ({ command, mode, isPreview }): Promise<UserCo
     publicDir: false,
     plugins: [
       platformSwap(swaps, { standing: STANDING }),
+      migrationComments({ module: migrations }),
       renderCache({ root: webSrc, target: `${platform}/render-cache.ts` }),
       react(),
       tailwindcss(),
@@ -161,20 +177,16 @@ export default defineConfig(async ({ command, mode, isPreview }): Promise<UserCo
       ],
       dedupe: ["react", "react-dom", "drizzle-orm", "zod", "lucide-react", "clsx", "@electric-sql/pglite"],
     },
-    define: {
-      // Server code reads its configuration from process.env; the desktop's is fixed at build time.
-      "process.env.NODE_ENV": JSON.stringify("production"),
-      "process.env.NEXT_PHASE": JSON.stringify(""),
-      "process.env.VERCEL": "undefined",
-      "process.env": JSON.stringify({ UNIIVERSE_DESKTOP: "1", UNIIVERSE_SEED_DEMO: "false", UNIIVERSE_BACKGROUND_REFRESH: "false", UNIIVERSE_FIELD_METRICS: "off" }),
-    },
+    // Server code reads its configuration from process.env; the desktop has none (build/env.ts).
+    define: serverEnvDefines({ srcRoot: webSrc, envExample: `${repo}/.env.example` }),
     server: { fs: { allow: [repo] } },
     optimizeDeps: { exclude: ["@electric-sql/pglite"] },
     // The database worker (src/platform/db.worker.ts) is bundled with these plugins alone (the aliases
     // and `define` above still apply), so no swap applies in it. The build fails if it reaches a
-    // module the desktop replaces, or any module of src/server/actions. The development server runs
+    // module the desktop replaces, or any module of src/server/actions. It migrates the local copy,
+    // so it rewrites the embedded migrations as the page's build does. The development server runs
     // the page's plugins on workers too, so only a build shows what a worker's bundle holds.
-    worker: { format: "es", plugins: () => [noSwappedModules(swaps), noServerActions({ actionsDir })] },
+    worker: { format: "es", plugins: () => [noSwappedModules(swaps), noServerActions({ actionsDir }), migrationComments({ module: migrations })] },
     build: {
       target: "es2022",
       outDir: testFlavor ? "dist-test" : "dist",

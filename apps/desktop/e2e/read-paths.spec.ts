@@ -15,18 +15,26 @@ import { expect, test, type Page } from "@playwright/test";
   goes through the client's execProtocolStream, which the sweep wraps. So a read path that swallows
   its own failure (as the multikill rates' load does) is still caught, whatever the database logs.
 
-  Each page also has to render: a page that fails is listed in NOT_RENDERED with its plan
-  (docs/2.0/FEATURE_PARITY.md), so a failure that could hide a write is never passed over silently.
+  Each page also has to render: a page that fails is listed in NOT_RENDERED, for the viewer it fails
+  for, with its plan (docs/2.0/FEATURE_PARITY.md), so a failure that could hide a write is never
+  passed over silently.
 */
 
 const APP = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../src/app");
 
-/** Pages the desktop does not render from the copy yet, for anyone, and why. */
-const NOT_RENDERED: Record<string, string> = {
-  // Its module cannot load on the desktop: src/server/db/tls-probe.ts reads the server database's
-  // certificates as it loads, before the page's own access check can turn a member away. Nothing
-  // is shown. Admin → Data reads the server's own state: a server snapshot in phase 10.
-  "/admin/data": "a server snapshot in phase 10 (FEATURE_PARITY.md)",
+/** Who the sweep opens the client as (?as=, src/testing/start-inputs.ts). */
+type Viewer = "member" | "local-owner";
+
+/**
+ * Pages the desktop does not render from the copy yet, for each viewer, and why. Admin → Data lists
+ * the jobs, which run only on the server: the desktop's build leaves them out (src/platform/jobs.ts),
+ * and listing them refuses with ServerOnlyError. So a Standard Player is turned away from it as from
+ * every page of Admin Mode, and the administrator gets the jobs' refusal, until the page shows the
+ * server's snapshot of them in phase 10.
+ */
+const NOT_RENDERED: Record<Viewer, Record<string, string>> = {
+  member: {},
+  "local-owner": { "/admin/data": "a server snapshot in phase 10 (FEATURE_PARITY.md)" },
 };
 
 function pagePaths(dir = APP, parts: string[] = []): string[] {
@@ -52,7 +60,7 @@ interface Visit {
 }
 
 /** Opens the client as `as`, then visits every page through its router, as links would. */
-async function sweep(page: Page, as: string): Promise<Visit[]> {
+async function sweep(page: Page, as: Viewer): Promise<Visit[]> {
   const readOnly: string[] = [];
   const failures: string[] = [];
   page.on("console", (message) => {
@@ -142,10 +150,22 @@ function check(visits: Visit[], notRendered: readonly string[]): void {
 
 test("every page renders from the copy without writing to it, for a Standard Player", async ({ page }) => {
   test.setTimeout(300_000);
-  check(await sweep(page, "member"), Object.keys(NOT_RENDERED));
+  const visits = await sweep(page, "member");
+  check(visits, Object.keys(NOT_RENDERED.member));
+  // Admin → Data turns a member away as Admin Mode's other pages do, and nothing fails: its layout
+  // sends them to the mode switch (/api/mode), which has no desktop counterpart until phase 10, so
+  // they land on the "does not exist" page (guards.spec.ts; docs/2.0/PLAN.md §8).
+  const data = visits.find((v) => v.path === "/admin/data")!;
+  expect(data).toMatchObject({ landed: visits.find((v) => v.path === "/admin")!.landed, failures: [] });
+  expect(data.landed.startsWith("/admin")).toBe(false);
 });
 
 test("every page renders from the copy without writing to it, for the administrator", async ({ page }) => {
   test.setTimeout(300_000);
-  check(await sweep(page, "local-owner"), Object.keys(NOT_RENDERED));
+  const visits = await sweep(page, "local-owner");
+  check(visits, Object.keys(NOT_RENDERED["local-owner"]));
+  // What stops Admin → Data is the jobs' refusal (src/platform/jobs.ts), and nothing else.
+  const failures = visits.find((v) => v.path === "/admin/data")?.failures ?? [];
+  expect(failures.length).toBeGreaterThan(0);
+  expect(failures.filter((line) => !line.includes("Server only until phase 10: the jobs run only on the server"))).toEqual([]);
 });
