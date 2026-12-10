@@ -5,6 +5,7 @@
 
 mod commands;
 pub mod error;
+pub mod instance;
 mod links;
 mod opener;
 pub mod secure;

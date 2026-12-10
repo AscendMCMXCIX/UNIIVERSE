@@ -11,6 +11,8 @@
     opens in the system browser instead and no window opens; every other scheme and address is
     refused; the system browser opens five addresses in ten seconds at most, and the same address
     once a second (src-tauri/src/links.rs);
+  - a second launch with the same data folder exits with 0 and leaves the first instance running,
+    and one made while the first instance exits carries on in its place (src-tauri/src/instance.rs);
   - the commands capabilities/main.json grants answer, and every other native command is refused;
   - server calls go through the native side only: signed out nothing is sent, other methods and
     paths are refused, redirects are not followed, a 401 forgets the session;
@@ -182,6 +184,92 @@ async function firstAppearance() {
   } finally {
     child.kill("SIGTERM");
     if ((await Promise.race([exited.then(() => true), sleep(3000).then(() => false)])) === false) child.kill("SIGKILL");
+  }
+  return seen;
+}
+
+/** How long a second launch waits for the first instance at most (src-tauri/src/instance.rs, Wait::SHELL). */
+const SECOND_LAUNCH_WAITS = 5;
+/** By when a second launch must have exited, its wait and its start included. */
+const SECOND_LAUNCH_EXITS_BY = 8;
+/**
+ * Launches the app again, as a member's second double-click would, with the WebDriver session's
+ * data folder (on Windows every launch has the same one), while the session's app runs: its exit
+ * code (null if it was still running at the limit, when it is ended), after how long, and on Linux
+ * how many of the app's processes there were before and after.
+ */
+async function secondLaunch() {
+  const before = windows ? null : processesOfApp().length;
+  const started = Date.now();
+  const child = spawn(app, [], { env: launchEnvironment("session"), stdio: "ignore" });
+  const exited = new Promise((resolve) => child.once("exit", (code) => resolve(code)));
+  const code = await Promise.race([exited, sleep(SECOND_LAUNCH_EXITS_BY * 1000).then(() => "running")]);
+  const seconds = (Date.now() - started) / 1000;
+  if (code === "running") {
+    child.kill("SIGKILL");
+    await Promise.race([exited, sleep(3000)]);
+  }
+  return { code: code === "running" ? null : code, seconds, before, after: windows ? null : processesOfApp().length };
+}
+
+/** How long the second launch is left waiting before the first instance is ended, in the reopen check. */
+const REOPEN_FIRST_ENDS_AFTER = 2500;
+/**
+ * A quick reopen: the app is launched with a data folder of its own; once its window is shown (it
+ * takes the lock before it builds the window) it is launched again with the same folder, and the
+ * first is ended while the second waits for it. The second is to take the lock on a later poll and
+ * carry on as the app's instance rather than give up: no window while the first runs, its window
+ * shown once the first has gone, and still running when its wait would have ended. Ends both.
+ */
+async function reopenWhileTheFirstExits() {
+  const environment = launchEnvironment("reopen");
+  const end = async (child) => {
+    if (!child || child.exitCode !== null || child.signalCode !== null) return;
+    const exited = new Promise((resolve) => child.once("exit", resolve));
+    child.kill("SIGTERM");
+    if ((await Promise.race([exited.then(() => true), sleep(3000).then(() => false)])) === false) child.kill("SIGKILL");
+  };
+  const running = (child) => child.exitCode === null && child.signalCode === null;
+  /** The process's age, or null once it has gone. */
+  const ageOf = (pid) => {
+    try {
+      return processAge(pid);
+    } catch {
+      return null;
+    }
+  };
+  const seen = { firstShown: false, secondShownBefore: null, endedAt: null, secondShownAt: null, secondRunning: null, secondExitCode: null };
+  const first = spawn(app, [], { env: environment, stdio: "ignore" });
+  let second = null;
+  try {
+    const shownBy = Date.now() + 12000;
+    while (Date.now() < shownBy && running(first) && !appWindow(first.pid)?.viewable) await sleep(100);
+    seen.firstShown = running(first) && Boolean(appWindow(first.pid)?.viewable);
+    if (!seen.firstShown) return seen;
+    second = spawn(app, [], { env: environment, stdio: "ignore" });
+    await sleep(REOPEN_FIRST_ENDS_AFTER);
+    if (!running(second)) {
+      seen.secondExitCode = second.exitCode;
+      return seen;
+    }
+    seen.secondShownBefore = Boolean(appWindow(second.pid)?.viewable);
+    seen.endedAt = ageOf(second.pid);
+    if (seen.endedAt === null) {
+      seen.secondExitCode = second.exitCode;
+      return seen;
+    }
+    await end(first);
+    // Watched until its wait would have ended, its launch counted from: SECOND_LAUNCH_EXITS_BY s.
+    const watchUntil = Date.now() + SECOND_LAUNCH_EXITS_BY * 1000 - REOPEN_FIRST_ENDS_AFTER;
+    while (Date.now() < watchUntil && running(second)) {
+      if (seen.secondShownAt === null && appWindow(second.pid)?.viewable) seen.secondShownAt = ageOf(second.pid);
+      await sleep(100);
+    }
+    seen.secondRunning = running(second);
+    seen.secondExitCode = second.exitCode;
+  } finally {
+    await end(first);
+    await end(second);
   }
   return seen;
 }
@@ -577,6 +665,41 @@ try {
     await settle();
     writeFileSync(screenshot, Buffer.from(await wd("GET", `/session/${session}/screenshot`), "base64"));
     info(`screenshot ${screenshot}`);
+  }
+
+  // ---- One instance (src-tauri/src/instance.rs): a second launch while the session's app runs ----
+  // It finds the lock held, and exits with 0: on Windows once it has brought the first window
+  // forward (found by its class, so before its wait is over), on Linux once its wait is over.
+  const secondName = "a second launch exits with 0 and leaves the first instance answering";
+  {
+    const second = await secondLaunch();
+    const after = await invoke("session_status");
+    const at = await where().catch(() => null);
+    const answers = after.ok && at?.origin === page.origin;
+    const inTime = windows ? second.seconds < SECOND_LAUNCH_WAITS : second.seconds >= SECOND_LAUNCH_WAITS && second.seconds < SECOND_LAUNCH_EXITS_BY;
+    record(
+      secondName,
+      second.code === 0 && inTime && answers && second.after === second.before,
+      `exit code ${second.code ?? `none: still running at ${SECOND_LAUNCH_EXITS_BY} s, ended`} after ${second.seconds.toFixed(1)} s (${windows ? `due under ${SECOND_LAUNCH_WAITS} s: finding the first window by its class ends the wait` : `due after its ${SECOND_LAUNCH_WAITS} s wait: there is no window to bring forward here`}); ${windows ? "" : `the app's processes ${second.before} before, ${second.after} after; `}the first instance ${answers ? "answers" : "does not answer"}`,
+    );
+  }
+  // A quick reopen: the first instance ends while a second launch waits for it, which then takes
+  // the lock and carries on. On Windows the first window is shown, so a second launch brings it
+  // forward and exits at once: the wait for an exiting first instance is held there by cargo test.
+  const reopenName = "a second launch made while the first instance exits carries on as the app's instance";
+  if (!x11) skip(reopenName, windows ? "on Windows a second launch brings the first instance's shown window forward and exits; src-tauri/src/instance.rs's tests hold the wait" : noX11);
+  else {
+    const reopen = await reopenWhileTheFirstExits();
+    const at = (age) => (age === null ? "never" : `${age.toFixed(1)} s`);
+    record(
+      reopenName,
+      reopen.firstShown && reopen.secondShownBefore === false && reopen.secondShownAt !== null && reopen.secondShownAt > reopen.endedAt && reopen.secondRunning === true,
+      reopen.firstShown
+        ? reopen.endedAt === null
+          ? `the second launch exited (code ${reopen.secondExitCode}) before the first was ended`
+          : `the second launch had ${reopen.secondShownBefore ? "a window" : "no window"} while the first ran; the first was ended ${at(reopen.endedAt)} into the second's life, whose window was then shown at ${at(reopen.secondShownAt)}, and which was ${reopen.secondRunning ? "still running" : `gone (exit code ${reopen.secondExitCode})`} when its wait would have ended`
+        : "the first launch's window was never shown",
+    );
   }
 
   // ---- The throttle, in a session of its own: a fresh app, so nothing it opened before counts ----

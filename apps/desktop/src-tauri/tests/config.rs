@@ -5,7 +5,9 @@
 //! included, to another origin), and no updater configuration that does not require signed versions.
 //! The main window is the shell's to build and show (docs/2.0/decisions/0016-window-and-shell.md),
 //! its navigation goes through the shell's policy, its native title stays the product's name, and
-//! release builds have no developer tools. The shell prints no address.
+//! release builds have no developer tools. The app keeps to one instance, and a second launch looks
+//! for the app's own window alone, by a class that is the running build's identifier. The shell
+//! prints no address.
 
 use serde_json::Value;
 
@@ -142,8 +144,14 @@ fn the_main_window_is_built_by_the_shell_hidden_on_the_theme_s_background() {
     assert_eq!(window["backgroundColor"], "#0a0b12");
     assert_eq!(window["theme"], "Dark");
     assert_ne!(window["decorations"], false);
-    // Unique to the app (Tauri's default class is shared by every Tauri app).
-    assert_eq!(window["windowClassname"], config["identifier"]);
+    // No class in the configuration: the shell gives the window the running build's identifier as
+    // its class (the_window_s_class_is_the_running_identifier_given_by_the_shell). A class here
+    // would be overridden, and would name the release build's class in a build with another
+    // identifier (the test shell), whose configuration is this one merged with its own keys.
+    assert!(
+        window.get("windowClassname").is_none(),
+        "the window's class comes from the shell, not the configuration"
+    );
     assert_eq!(window["title"], "UNIIVERSE");
     assert_eq!(window["width"], 1440);
     assert_eq!(window["height"], 900);
@@ -161,6 +169,104 @@ fn the_main_window_is_built_by_the_shell_hidden_on_the_theme_s_background() {
 #[test]
 fn the_shell_builds_the_window_in_its_setup() {
     assert!(text("src/lib.rs").contains(".setup(window::setup)"));
+}
+
+/// Where `needle` is in `haystack`, or a failure naming what window.rs should hold.
+fn position(haystack: &str, needle: &str) -> usize {
+    haystack
+        .find(needle)
+        .unwrap_or_else(|| panic!("src/window.rs holds {needle}"))
+}
+
+#[test]
+fn the_window_s_class_is_the_running_identifier_given_by_the_shell() {
+    // A second launch finds the first instance's window by its class (src/instance.rs). The class
+    // is the identifier of the build that runs, so a build with another identifier, as the test
+    // shell's, has a class of its own: neither brings the other's window forward. Tauri's default
+    // class, "Tauri Window", is shared by every Tauri app.
+    let config = read("tauri.conf.json");
+    let identifier = config["identifier"].as_str().unwrap();
+    assert_eq!(identifier, "app.uniiverse.desktop");
+    let running = |identifier: &str| tauri::Config {
+        identifier: identifier.to_owned(),
+        ..Default::default()
+    };
+    let class = uniiverse_desktop::instance::window_class;
+    assert_eq!(class(&running(identifier)), identifier);
+    let test_shell = format!("{identifier}.test");
+    assert_eq!(class(&running(&test_shell)), test_shell);
+    assert_ne!(class(&running(&test_shell)), class(&running(identifier)));
+    // window.rs gives the window that class, from the running app's configuration, once
+    // from_config has applied the configuration (which names no class) and before the window is
+    // built; and it looks for the first instance's window with the same configuration.
+    let window = text("src/window.rs");
+    let configured = position(&window, "let config = app.config();");
+    let built = position(
+        &window,
+        "WebviewWindowBuilder::from_config(app.handle(), window_config)?",
+    );
+    let classed = position(&window, ".window_classname(instance::window_class(config))");
+    let finished = built + position(&window[built..], ".build()?;");
+    assert!(configured < built && built < classed && classed < finished);
+    assert_eq!(window.matches(".window_classname(").count(), 1);
+    assert!(window.contains("|| instance::bring_to_front(config),"));
+}
+
+#[test]
+fn a_second_launch_hands_over_before_anything_is_built() {
+    // The one-instance step comes first in setup: a second launch exits there, having built no
+    // window and no web view. The first instance keeps its lock in Tauri's managed state.
+    let window = text("src/window.rs");
+    let folder = position(
+        &window,
+        "let folder = app.path().app_local_data_dir().ok();",
+    );
+    let launch = position(&window, "match instance::launch(");
+    let built = position(&window, "WebviewWindowBuilder::from_config(");
+    assert!(folder < launch && launch < built);
+    let decided = &window[launch..built];
+    for arm in [
+        "folder.as_deref(),",
+        "Wait::SHELL,",
+        "&SystemClock,",
+        "Launch::Continue(Some(lock)) => {\n            app.manage(lock);",
+        "Launch::Continue(None) => {}",
+        "Launch::Exit => std::process::exit(0),",
+    ] {
+        assert!(
+            decided.contains(arm),
+            "window.rs's one-instance step holds {arm}"
+        );
+    }
+}
+
+#[test]
+fn only_the_app_s_own_window_is_ever_brought_forward() {
+    // The Win32 calls that find a window and bring it forward are in src/instance.rs alone, and its
+    // public bring_to_front looks only for the class window_class gives the app's own configuration
+    // (its Windows unit tests make hidden windows of classes of their own). Nothing takes the focus
+    // with tao's focus call, which can send a synthetic Alt key press to win the foreground.
+    let instance = text("src/instance.rs");
+    assert!(instance.contains(
+        "pub fn bring_to_front(config: &Config) -> bool {\n    system::bring_to_front(window_class(config))\n}"
+    ));
+    for (path, source) in sources() {
+        for call in [
+            "FindWindow",
+            "EnumWindows",
+            "SetForegroundWindow",
+            "ShowWindowAsync",
+            "BringWindowToTop",
+            "SwitchToThisWindow",
+            "AllowSetForegroundWindow",
+        ] {
+            assert!(
+                !source.contains(call) || path.ends_with("instance.rs"),
+                "{path} calls {call}"
+            );
+        }
+        assert!(!source.contains("set_focus"), "{path} calls set_focus");
+    }
 }
 
 #[test]

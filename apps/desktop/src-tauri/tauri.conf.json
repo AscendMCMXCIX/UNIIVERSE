@@ -25,7 +25,6 @@
         "visible": false,
         "backgroundColor": "#0a0b12",
         "theme": "Dark",
-        "windowClassname": "app.uniiverse.desktop",
         "useHttpsScheme": true,
         "dragDropEnabled": false
       }

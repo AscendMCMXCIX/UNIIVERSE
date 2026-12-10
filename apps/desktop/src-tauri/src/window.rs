@@ -5,15 +5,19 @@
 //! in the system browser, and the new-window handler, which never opens a window. It starts hidden,
 //! on the theme's background, and is shown once: when the first document from the app's own origin
 //! has loaded, or after five seconds, whichever comes first.
+//!
+//! Before any of that, the app keeps to one instance (src/instance.rs): a second launch hands over
+//! to the first and exits, having built nothing.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
 use tauri::webview::PageLoadEvent;
-use tauri::{App, Runtime, WebviewWindow, WebviewWindowBuilder};
+use tauri::{App, Manager, Runtime, WebviewWindow, WebviewWindowBuilder};
 use url::Url;
 
+use crate::instance::{self, Launch, SystemClock, Wait};
 use crate::links::{AppOrigins, Policy};
 use crate::opener;
 
@@ -24,10 +28,27 @@ pub const MAIN: &str = "main";
 /// loading still leaves a window to see rather than an app running without one.
 pub const FALLBACK: Duration = Duration::from_secs(5);
 
-/// Builds the main window, hidden, and arranges for it to be shown (`Builder::setup`, which runs
-/// on the main thread once the event loop has started).
+/// Keeps the app to one instance, then builds the main window, hidden, and arranges for it to be
+/// shown (`Builder::setup`, which runs on the main thread once the event loop has started).
 pub fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     let config = app.config();
+    // One instance, first of all. The lock goes in the app's local data folder, where Tauri also
+    // keeps the web view's data; both are named after the build's identifier.
+    let folder = app.path().app_local_data_dir().ok();
+    match instance::launch(
+        folder.as_deref(),
+        Wait::SHELL,
+        || instance::bring_to_front(config),
+        &SystemClock,
+    ) {
+        // Held for the life of the process; the operating system releases it at exit.
+        Launch::Continue(Some(lock)) => {
+            app.manage(lock);
+        }
+        Launch::Continue(None) => {}
+        // Another instance runs: nothing has been built, and there is nothing to report.
+        Launch::Exit => std::process::exit(0),
+    }
     let window_config = config
         .app
         .windows
@@ -40,6 +61,10 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     let shown = Arc::new(ShowOnce::default());
     let first_load = Arc::clone(&shown);
     let window = WebviewWindowBuilder::from_config(app.handle(), window_config)?
+        // The class a second launch finds the window by (src/instance.rs): the running build's
+        // identifier, so that a build with another identifier (the test shell) and this one never
+        // bring each other's window forward. Windows only; elsewhere it changes nothing.
+        .window_classname(instance::window_class(config))
         // Developer tools in debug builds only. Release builds are built without tauri's devtools
         // feature, which leaves them out whatever is asked here; this keeps them out even if that
         // feature were turned on.

@@ -32,8 +32,8 @@ thiserror = "2"
 [target.'cfg(windows)'.dependencies]
 windows-native-keyring-store = "1.1.0"
 # The shell's own Win32 calls (docs/2.0/decisions/0016-window-and-shell.md): ShellExecuteW to open an
-# address in the system browser, after COM is initialised on its thread. 0.61 is already in
-# Cargo.lock through the updater.
+# address in the system browser, after COM is initialised on its thread; FindWindowW and the calls
+# that bring the first instance's window forward. 0.61 is already in Cargo.lock through the updater.
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_UI_Shell", "Win32_System_Com"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
@@ -44,6 +44,13 @@ linux-keyutils-keyring-store = "1.0.0"
 base64 = "0.22"
 minisign-verify = "0.3"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "io-util"] }
+
+[target.'cfg(windows)'.dev-dependencies]
+# The Windows unit tests of src/instance.rs register a window class and make a hidden window of their
+# own (RegisterClassW, GetModuleHandleW). The same crate and version as above; both features are
+# already on in the build through tauri's own dependencies, and are named here so that the tests do
+# not rest on that.
+windows-sys = { version = "0.61", features = ["Win32_Graphics_Gdi", "Win32_System_LibraryLoader"] }
 
 [profile.release]
 codegen-units = 1
