@@ -12,6 +12,8 @@ import { defineConfig } from "@playwright/test";
   is created from the image at the start of every test.
 */
 const port = Number(process.env.DESKTOP_E2E_PORT ?? 4318);
+const host = "127.0.0.1";
+const origin = `http://${host}:${port}`;
 
 export default defineConfig({
   testDir: "./e2e",
@@ -21,15 +23,19 @@ export default defineConfig({
   workers: 1,
   reporter: process.env.CI ? [["list"], ["github"]] : "list",
   use: {
-    baseURL: `http://127.0.0.1:${port}`,
+    baseURL: origin,
     viewport: { width: 1440, height: 900 },
     trace: "retain-on-failure",
     launchOptions: process.env.PW_CHROMIUM_PATH ? { executablePath: process.env.PW_CHROMIUM_PATH } : {},
   },
   projects: [{ name: "desktop-client", use: { browserName: "chromium" } }],
   webServer: {
-    command: `pnpm exec vite preview --port ${port} --strictPort`,
-    port,
+    // Served on the address the tests ask, and waited for there. vite preview's own default,
+    // localhost, is ::1 alone where Node resolves localhost to IPv6 first (Node 24 on GitHub's
+    // ubuntu-latest, 9 Dec 2026), while a port probe accepts either address: every spec then failed
+    // with ERR_CONNECTION_REFUSED at 127.0.0.1 (Desktop run 48432989116).
+    command: `pnpm exec vite preview --host ${host} --port ${port} --strictPort`,
+    url: origin,
     reuseExistingServer: !process.env.CI,
     timeout: 60_000,
     env: { VITE_CONFIG_NATIVE_IGNORE_WARNING: "true" },
