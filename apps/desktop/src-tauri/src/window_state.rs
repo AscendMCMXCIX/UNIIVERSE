@@ -512,15 +512,98 @@ pub fn frame_of(
 /// window's scale then and keeps logical on a later WM_DPICHANGED; then the maximised state, which
 /// tao applies only as the window is shown (before showing it), so it never flashes at its normal
 /// size. A failure leaves the rest of the configuration's placement.
+///
+/// On Windows, tao marks a hidden window maximised by its style alone, and Windows then keeps the
+/// restore rectangle it last took, where un-maximising puts the window: where the window was made
+/// (centred and kept within the work area by Tauri's preventOverflow), not where it was just placed.
+/// Windows run 48666020174 saw it: both maximised placements came out restorable to 1040x728 at
+/// (-8, 0), the made window's bounds, for 922x648 at (51, 36) and 816x599 at (100, 80). So the
+/// placed bounds are read from Windows before tao's call and given back to it after
+/// (`system::normal_bounds`, `system::keep_normal_bounds`).
 fn apply<R: Runtime>(window: &Window<R>, placement: &Placement) -> tauri::Result<()> {
     if let Some(position) = placement.position {
         window.set_position(position)?;
     }
     window.set_size(placement.size)?;
     if placement.maximized {
+        let normal = system::normal_bounds(window);
         window.maximize()?;
+        system::keep_normal_bounds(window, normal);
     }
     Ok(())
+}
+
+/// Windows' restore rectangle of the main window, around tao's maximise of the hidden window
+/// (`apply`). Its calls are made on the main thread, where setup runs, and they never show the window.
+#[cfg(windows)]
+mod system {
+    use tauri::{Runtime, Window};
+    use windows_sys::Win32::Foundation::{HWND, RECT};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetWindowPlacement, IsWindowVisible, SetWindowPlacement, SW_HIDE, WINDOWPLACEMENT,
+    };
+
+    /// The window's normal bounds as Windows holds them: its restore rectangle, in workspace
+    /// coordinates. For a window that is neither maximised nor minimised, its bounds now.
+    pub fn normal_bounds<R: Runtime>(window: &Window<R>) -> Option<RECT> {
+        restore_rectangle(window.hwnd().ok()?.0)
+    }
+
+    /// Gives the hidden window back the normal bounds read before tao maximised it; nothing without
+    /// them. Not reported: a window left restorable elsewhere is still placed and maximised.
+    pub fn keep_normal_bounds<R: Runtime>(window: &Window<R>, normal: Option<RECT>) {
+        if let (Ok(handle), Some(normal)) = (window.hwnd(), normal) {
+            let _ = set_restore_rectangle(handle.0, normal);
+        }
+    }
+
+    fn placement(window: HWND) -> Option<WINDOWPLACEMENT> {
+        let mut placement = WINDOWPLACEMENT {
+            length: std::mem::size_of::<WINDOWPLACEMENT>() as u32,
+            ..Default::default()
+        };
+        // SAFETY: the structure is this function's own, with its length set as the call requires;
+        // a window that has gone makes the call fail, which is reported as None.
+        (unsafe { GetWindowPlacement(window, &mut placement) } != 0).then_some(placement)
+    }
+
+    /// The window's restore rectangle, in workspace coordinates.
+    pub fn restore_rectangle(window: HWND) -> Option<RECT> {
+        placement(window).map(|placement| placement.rcNormalPosition)
+    }
+
+    /// Sets a hidden window's restore rectangle, leaving it hidden and its maximised state as it
+    /// is; whether Windows took it. A shown window is left alone (false): tao maximises a shown
+    /// window with ShowWindow, which keeps its bounds as the restore rectangle itself.
+    pub fn set_restore_rectangle(window: HWND, normal: RECT) -> bool {
+        // SAFETY: the call takes the window's handle alone; a window that has gone reads as hidden,
+        // and the placement below then fails.
+        if unsafe { IsWindowVisible(window) } != 0 {
+            return false;
+        }
+        let Some(mut placement) = placement(window) else {
+            return false;
+        };
+        placement.flags = 0;
+        placement.showCmd = SW_HIDE as u32;
+        placement.rcNormalPosition = normal;
+        // SAFETY: the structure is the one GetWindowPlacement filled, length included, with the
+        // restore rectangle and the hidden state changed; it outlives the call.
+        unsafe { SetWindowPlacement(window, &placement) != 0 }
+    }
+}
+
+/// Elsewhere the window manager keeps a maximised window's normal bounds: there is nothing to read
+/// or give back.
+#[cfg(not(windows))]
+mod system {
+    use tauri::{Runtime, Window};
+
+    pub fn normal_bounds<R: Runtime>(_window: &Window<R>) -> Option<()> {
+        None
+    }
+
+    pub fn keep_normal_bounds<R: Runtime>(_window: &Window<R>, _normal: Option<()>) {}
 }
 
 /// Setup's placement step (src/window.rs), while the window is hidden: reads what was saved, places
@@ -1853,15 +1936,17 @@ mod tests {
 mod windows_tests {
     //! What placing the window while it is hidden relies on, with hidden windows of the tests' own
     //! that are never shown: Windows reports a hidden window's outer rectangle and client area, so
-    //! its frame is measured before it is shown, and a hidden window can be placed anywhere, left
-    //! of the primary monitor included, without being shown.
+    //! its frame is measured before it is shown; a hidden window can be placed anywhere, left of the
+    //! primary monitor included, without being shown; and a hidden window marked maximised as tao
+    //! marks it keeps the restore rectangle `apply` gives back to it.
     use super::*;
     use windows_sys::Win32::Foundation::{HWND, RECT};
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         AdjustWindowRectEx, CreateWindowExW, DefWindowProcW, DestroyWindow, GetClientRect,
-        GetWindowRect, IsWindowVisible, RegisterClassW, SetWindowPos, UnregisterClassW,
-        SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, WNDCLASSW, WS_OVERLAPPEDWINDOW,
+        GetWindowLongW, GetWindowRect, IsWindowVisible, IsZoomed, RegisterClassW, SetWindowLongW,
+        SetWindowPos, UnregisterClassW, GWL_STYLE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE,
+        SWP_NOSIZE, SWP_NOZORDER, WNDCLASSW, WS_MAXIMIZE, WS_OVERLAPPEDWINDOW,
     };
 
     fn wide(text: &str) -> Vec<u16> {
@@ -2013,5 +2098,86 @@ mod windows_tests {
         assert_eq!((outer.left, outer.top), (-1712, 96));
         assert_eq!(size(&outer), PhysicalSize::new(416, 340));
         assert!(!window.visible(), "placing it does not show it");
+    }
+
+    /// As tao marks a hidden window maximised (its apply_diff, when the window is not visible): the
+    /// style alone, then the frame refreshed, without moving, sizing, ordering or activating it.
+    fn mark_maximised_as_tao_does(window: HWND) {
+        // SAFETY: the window is the test's own and still exists.
+        unsafe {
+            let style = GetWindowLongW(window, GWL_STYLE) as u32;
+            SetWindowLongW(window, GWL_STYLE, (style | WS_MAXIMIZE) as i32);
+            SetWindowPos(
+                window,
+                std::ptr::null_mut(),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOZORDER | SWP_NOMOVE | SWP_NOSIZE | SWP_FRAMECHANGED | SWP_NOACTIVATE,
+            );
+        }
+    }
+
+    fn edges(rect: &RECT) -> (i32, i32, i32, i32) {
+        (rect.left, rect.top, rect.right, rect.bottom)
+    }
+
+    #[test]
+    fn a_hidden_window_s_restore_rectangle_is_where_it_was_placed() {
+        let window = HiddenWindow::new("normal-bounds", 0, 0, 416, 340);
+        // SAFETY: the window is this test's own and still exists.
+        let placed = unsafe {
+            SetWindowPos(
+                window.window,
+                std::ptr::null_mut(),
+                40,
+                30,
+                500,
+                400,
+                SWP_NOZORDER | SWP_NOACTIVATE,
+            )
+        };
+        assert_ne!(placed, 0);
+        let normal = system::restore_rectangle(window.window).expect("Windows reports it");
+        assert_eq!(size(&normal), PhysicalSize::new(500, 400));
+        assert!(!window.visible(), "reading it does not show it");
+    }
+
+    /// `apply`'s steps for a maximised placement, with this test's window in tao's place: placed
+    /// while hidden, its bounds read, marked maximised by its style as tao marks it, and the bounds
+    /// given back. Windows run 48666020174 showed the main window restorable to where it was made
+    /// without the last step.
+    #[test]
+    fn a_hidden_window_marked_maximised_keeps_the_bounds_it_was_placed_at() {
+        let window = HiddenWindow::new("keep-normal-bounds", 0, 0, 416, 340);
+        // Where the window was made, taken by Windows as its restore rectangle.
+        let made = system::restore_rectangle(window.window).expect("Windows reports it");
+        // SAFETY: the window is this test's own and still exists.
+        let placed = unsafe {
+            SetWindowPos(
+                window.window,
+                std::ptr::null_mut(),
+                made.left + 40,
+                made.top + 30,
+                500,
+                400,
+                SWP_NOZORDER | SWP_NOACTIVATE,
+            )
+        };
+        assert_ne!(placed, 0);
+        let normal = system::restore_rectangle(window.window).expect("Windows reports it");
+        assert_eq!(size(&normal), PhysicalSize::new(500, 400));
+        mark_maximised_as_tao_does(window.window);
+        assert!(system::set_restore_rectangle(window.window, normal));
+        let kept = system::restore_rectangle(window.window).expect("Windows reports it");
+        assert_eq!(edges(&kept), edges(&normal));
+        // SAFETY: the window is this test's own and still exists.
+        assert_ne!(
+            unsafe { IsZoomed(window.window) },
+            0,
+            "still marked maximised"
+        );
+        assert!(!window.visible(), "giving it back does not show it");
     }
 }

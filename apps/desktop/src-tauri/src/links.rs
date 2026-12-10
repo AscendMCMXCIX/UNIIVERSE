@@ -279,6 +279,122 @@ fn describe(request: &'static str, kind: Kind, opened: bool, url: &Url) -> Strin
     format!("[shell] {request}: {decision} ({class})")
 }
 
+/// Whether the shell answers a request for a document itself, so that it never leaves the
+/// computer: a request for the window's next document, or a frame's, for anything but the app's own
+/// pages (`Kind::App`), or for an address that does not parse.
+///
+/// Refusing the navigation is not enough on Windows: WebView2 may send a navigation's GET request
+/// while NavigationStarting is still being answered (for performance, its documentation of `Cancel`
+/// says), so a navigation the policy refuses can still reach its address. Windows run 48666020174's
+/// native check saw it: the page stayed for each of 13 refused addresses, and the one served by the
+/// check's own server still received its request. So on Windows the shell answers these requests
+/// with an empty 403 of its own (`webview2`); the navigation itself is still decided by
+/// `Policy::navigation`, which refuses it or opens it in the system browser. WebKitGTK decides before
+/// it sends anything, so on Linux the policy alone keeps the request in.
+#[cfg(any(windows, test))]
+pub fn answers_document_request(uri: &str, origins: &AppOrigins) -> bool {
+    !Url::parse(uri).is_ok_and(|url| classify(&url, origins) == Kind::App)
+}
+
+/// The WebView2 side of `answers_document_request`, for the main window (src/window.rs).
+#[cfg(windows)]
+pub mod webview2 {
+    use std::sync::mpsc;
+
+    use tauri::{Runtime, WebviewWindow};
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        ICoreWebView2Controller, ICoreWebView2Environment,
+        ICoreWebView2WebResourceRequestedEventArgs, COREWEBVIEW2_WEB_RESOURCE_CONTEXT,
+        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT,
+    };
+    use webview2_com::{take_pwstr, WebResourceRequestedEventHandler};
+    use windows_core::{HSTRING, PWSTR};
+
+    use super::{answers_document_request, AppOrigins};
+
+    /// The status of the shell's own answer, with no body.
+    const FORBIDDEN: i32 = 403;
+
+    /// Has the window's web view raise WebResourceRequested for every request in the document
+    /// context, whatever its address, and answers those `answers_document_request` names with the
+    /// shell's own empty 403, so that they never reach the network. A request in any other context
+    /// (the app's scripts, styles and images, the IPC) is left to the handlers already there: Tauri's
+    /// custom protocols, and the network under the page's policy. Called in setup, on the main
+    /// thread, before the page has run anything; Tauri runs the attaching there before `with_webview`
+    /// returns. A web view that could not be asked fails the start: it would let these requests out.
+    pub fn answer_document_requests<R: Runtime>(
+        window: &WebviewWindow<R>,
+        origins: AppOrigins,
+    ) -> Result<(), String> {
+        let (sent, attached) = mpsc::channel();
+        window
+            .with_webview(move |webview| {
+                let outcome = attach(&webview.controller(), &webview.environment(), origins);
+                let _ = sent.send(outcome.map_err(|error| error.to_string()));
+            })
+            .map_err(|error| error.to_string())?;
+        attached.try_recv().unwrap_or_else(|_| {
+            Err("the web view was not asked about its document requests in setup".to_owned())
+        })
+    }
+
+    fn attach(
+        controller: &ICoreWebView2Controller,
+        environment: &ICoreWebView2Environment,
+        origins: AppOrigins,
+    ) -> windows_core::Result<()> {
+        let environment = environment.clone();
+        let handler =
+            WebResourceRequestedEventHandler::create(Box::new(move |_, args| match args {
+                Some(args) => answer(&args, &environment, &origins),
+                None => Ok(()),
+            }));
+        // SAFETY: COM calls on the web view's own thread (the main thread, where Tauri runs
+        // `with_webview`), on the controller Tauri hands over, which is alive while it runs; the
+        // filter string outlives its call, and the token is a local the call writes.
+        unsafe {
+            let webview = controller.CoreWebView2()?;
+            webview.AddWebResourceRequestedFilter(
+                &HSTRING::from("*"),
+                COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT,
+            )?;
+            let mut token = 0;
+            webview.add_WebResourceRequested(&handler, &mut token)
+        }
+    }
+
+    /// One WebResourceRequested: a document request `answers_document_request` names gets the
+    /// shell's 403; anything else is left as it is.
+    fn answer(
+        args: &ICoreWebView2WebResourceRequestedEventArgs,
+        environment: &ICoreWebView2Environment,
+        origins: &AppOrigins,
+    ) -> windows_core::Result<()> {
+        // SAFETY: COM calls on the web view's thread, inside the event, with the arguments WebView2
+        // passes to it; the address WebView2 allocates is taken (and freed) by take_pwstr, and the
+        // strings passed in outlive their call.
+        unsafe {
+            let mut context = COREWEBVIEW2_WEB_RESOURCE_CONTEXT::default();
+            args.ResourceContext(&mut context)?;
+            if context != COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT {
+                return Ok(());
+            }
+            let mut uri = PWSTR::null();
+            args.Request()?.Uri(&mut uri)?;
+            if !answers_document_request(&take_pwstr(uri), origins) {
+                return Ok(());
+            }
+            let response = environment.CreateWebResourceResponse(
+                None,
+                FORBIDDEN,
+                &HSTRING::from("Forbidden"),
+                &HSTRING::new(),
+            )?;
+            args.SetResponse(&response)
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -713,6 +829,52 @@ mod tests {
             *opened.lock().unwrap(),
             vec!["https://op.gg/lol/champions".to_owned()]
         );
+    }
+
+    /// The rule behind the shell's own answer to WebView2's document requests (Windows run
+    /// 48666020174: a refused navigation's request still reached the check's server): every request
+    /// for a document but the app's own pages is answered by the shell, the ones the navigation
+    /// handler opens in the system browser included; nothing of the app's own is.
+    #[test]
+    fn the_shell_answers_every_document_request_but_the_app_s_own() {
+        let id = "0f8fad5b-d9cb-469f-a165-70867728950e";
+        let build = windows();
+        for own in [
+            "https://tauri.localhost/".to_owned(),
+            "https://tauri.localhost/team?tab=2#roster".to_owned(),
+            format!("blob:https://tauri.localhost/{id}"),
+        ] {
+            assert!(
+                !answers_document_request(&own, &build),
+                "{own}: the app's own, left to Tauri"
+            );
+        }
+        for refused in [
+            // As the native check asks for them, the check's own server among them.
+            "http://127.0.0.1:3000/native-check-6",
+            "https://127.0.0.1/",
+            "https://localhost./",
+            "http://native-check-6.example.invalid/",
+            "https://ipc.localhost/native-check-6",
+            "https://imagecache.localhost/native-check-6.png",
+            "http://tauri.localhost/",
+            "https://tauri.localhost:8443/",
+            "https://user@tauri.localhost/",
+            // Opened in the system browser by the navigation handler, never fetched here.
+            "https://op.gg/lol/champions",
+            "not an address",
+            "",
+        ] {
+            assert!(
+                answers_document_request(refused, &build),
+                "{refused}: answered by the shell"
+            );
+        }
+        // The development server's pages are the app's in a development build, and stay its own.
+        assert!(!answers_document_request(
+            "http://localhost:5173/team",
+            &development()
+        ));
     }
 
     #[test]

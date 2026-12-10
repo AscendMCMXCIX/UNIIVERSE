@@ -499,7 +499,12 @@ const seen = [];
 const mock = createServer(async (req, res) => {
   let body = "";
   for await (const chunk of req) body += chunk;
-  seen.push({ method: req.method, path: req.url, authorization: req.headers.authorization ?? null, body });
+  // A browser's request says what it is for: a navigation's document, a fetch, a prefetch (the
+  // Fetch Metadata headers, and Chromium's Sec-Purpose). The native client sends none of them.
+  const fetchedAs = ["sec-fetch-dest", "sec-fetch-mode", "sec-fetch-site", "sec-purpose"]
+    .filter((name) => typeof req.headers[name] === "string")
+    .map((name) => `${name.replace(/^sec-/, "")} ${req.headers[name]}`);
+  seen.push({ method: req.method, path: req.url, authorization: req.headers.authorization ?? null, body, fetchedAs });
   const send = (status, value, headers = {}) => {
     res.writeHead(status, { "content-type": "application/json", ...headers });
     res.end(value === undefined ? "" : JSON.stringify(value));
@@ -518,6 +523,11 @@ const mock = createServer(async (req, res) => {
   if (req.url === "/api/desktop/redirect") return send(302, undefined, { location: `${serverOrigin.origin}/api/desktop/echo?followed=1` });
   return send(404, { error: "Not found." });
 });
+/** The requests the server saw since `from` (an index into `seen`): how many, then each one's method, path and what a browser said it was for. Only the check's own synthetic paths reach it, never a token or a password. */
+const sawSince = (from) => {
+  const since = seen.slice(from);
+  return `requests the server saw ${since.length}${since.length ? ` (${since.map((r) => `${r.method} ${r.path}${r.fetchedAs.length ? `, ${r.fetchedAs.join(", ")}` : ""}`).join("; ")})` : ""}`;
+};
 await new Promise((resolve, reject) => {
   mock.once("error", reject);
   mock.listen(Number(serverOrigin.port || 80), serverOrigin.hostname.replace(/^\[|\]$/g, ""), resolve);
@@ -1008,7 +1018,7 @@ try {
   record(
     "the web view cannot reach the server or another host itself",
     direct.value === "refused" && other.value === "refused" && seen.length === before && connect.filter((v) => v.directive.startsWith("connect-src")).length >= 2,
-    `server ${direct.value}, other host ${other.value}, connect-src violations ${connect.filter((v) => v.directive.startsWith("connect-src")).length}, requests the server saw ${seen.length - before}`,
+    `server ${direct.value}, other host ${other.value}, connect-src violations ${connect.filter((v) => v.directive.startsWith("connect-src")).length}, ${sawSince(before)}`,
   );
   // Code from strings, tried in a task of the page's own (a timer). A WebDriver script is a DevTools
   // evaluation, and on Chromium, so in WebView2, eval and new Function run inside one whatever the
@@ -1097,6 +1107,10 @@ try {
   }
 
   const refusedName = "the page cannot go to another scheme, Tauri's own addresses, an http address, an IP address or a local name";
+  // Staying is not enough: no refused address may receive anything. The check's own server is one
+  // of them, so it would see a request that left. WebView2 may send a navigation's GET while the
+  // shell's navigation handler is still answering (Windows run 48666020174: the page stayed for all
+  // 13, and the server saw 1), so on Windows the shell answers such requests itself (src/links.rs).
   {
     const refused = [
       windows ? "file:///C:/Windows/win.ini" : "file:///etc/hostname",
@@ -1131,7 +1145,7 @@ try {
     record(
       refusedName,
       left.length === 0 && added.length === 0 && seen.length === requests,
-      `the page stayed for ${refused.length - left.length} of ${refused.length}${left.length ? ` (it left for ${left.join(", ")})` : ""}; ${opener ? `the opener was asked ${added.length} time(s); ` : ""}requests the server saw ${seen.length - requests}`,
+      `the page stayed for ${refused.length - left.length} of ${refused.length}${left.length ? ` (it left for ${left.join(", ")})` : ""}; ${opener ? `the opener was asked ${added.length} time(s); ` : ""}${sawSince(requests)}`,
     );
   }
 
@@ -1205,7 +1219,7 @@ try {
       method.kind === "method" && /^method not allowed/.test(method.error ?? "") &&
       [outside, elsewhere, climbing].every((r) => r.kind === "path" && /^not a desktop endpoint/.test(r.error ?? "")) &&
       seen.length === quiet,
-    `signed out: ${signedOut.kind}; DELETE: ${method.kind}; outside: ${outside.kind}; other host: ${elsewhere.kind}; "..": ${climbing.kind}; requests the server saw ${seen.length - quiet}`,
+    `signed out: ${signedOut.kind}; DELETE: ${method.kind}; outside: ${outside.kind}; other host: ${elsewhere.kind}; "..": ${climbing.kind}; ${sawSince(quiet)}`,
   );
 
   const wrong = await invoke("sign_in", { username: USER.username, password: "not-the-password" });
