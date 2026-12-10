@@ -209,7 +209,7 @@ The second line is not affordable.
 
 **The idle fast path (decided).** A pull from a session whose rights are unchanged, with no log entry at all since its cursor, needs neither the scope queries nor the row reads. It answers with the new cursor alone, after the session check.
 
-**Cold starts are the larger risk.** A cold instance costs about 0.6 s of CPU (`docs/HOSTING_USAGE.md`), sixty idle pulls. The sync endpoint gets a small bundle of its own. Its cold and warm costs are measured on a non-production deployment before release, which needs the owner's approval (`docs/2.0/PLAN.md`, owner decisions).
+**Cold starts are the larger risk.** A cold instance costs about 0.6 s of CPU (`docs/HOSTING_USAGE.md`), sixty idle pulls. The sync endpoint gets a small bundle of its own. Its cold and warm costs are measured on the local production-build harness, whose figures only estimate Vercel's; Vercel's own figures come from production after D8 (ADR 0019, D7).
 
 ## 13. Tests
 

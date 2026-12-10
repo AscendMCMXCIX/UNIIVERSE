@@ -318,7 +318,7 @@ Reviewers read the whole 2.0 change against `main`: correctness, security, parit
 
 ### Phase 18: private release candidate
 
-1. The owner's approvals: D8, after A2 and a fresh backup that passes; A6; the privacy notice's desktop paragraph (Q1a); and every deviation from an exit of phases 6–17 (release checklist item 1), among them D7's three moved tests and AW1.
+1. The owner's approvals: D8, after A2 and a fresh backup that passes; A6; the privacy notice's desktop paragraph (Q1a); every deviation from an exit of phases 6–17 (release checklist item 1), among them D7's three moved tests and AW1; and how release checklist item 8 is met: local figures the owner accepts, or a short measuring run against production listed in D8's request (D7).
 2. The server additions merge to `main` in batches under the deploy budget, with the Vercel install filter and ignore-script change (ADR 0001).
 3. The Production check passes; `auth-audit` runs after the migration.
 4. The signed installer is published on the chosen channel.

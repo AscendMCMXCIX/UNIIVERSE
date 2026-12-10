@@ -39,7 +39,7 @@ Otherwise it is routine, reversible engineering within the approved scope, and I
 | D4 | The local copy at rest | B: the Windows account and device encryption, as designed, with five additions | Only if you want encryption inside the app, or a PIN at each start | Before members install |
 | D5 | The Windows build-and-test workflow | Finish it on free runners | Decided (9 Dec) | Under way |
 | D6 | Standing approval to merge into `uniiverse-2.0` | Approve, with five conditions | **Yes** | Now: phase 7's pull request is the first |
-| D7 | A deployment that is not production | A local production build, on the dev container and the Windows runner | Only if you want Vercel previews; you accept three moved tests at phase 18 | Phase 18 |
+| D7 | A deployment that is not production | A local production build, on the dev container and the Windows runner | **Yes**: accept three moved tests, and choose how release checklist item 8 is met; previews only if you want them | Phase 18 |
 | D8 | The server additions on production | One itemised request at phase 14's close; a short "go" at phase 18 | **Yes** | Phases 14 and 18; in phase 16, its standing rule for updates that carry a migration |
 | D9 | CommunityDragon's art on the desktop | A: a cached copy of the same 15 files the website loads | **Yes**: one word, A or C | Now, or when Riot answers A6; before the release candidate at the latest (C would be a gap you accept at release checklist item 2). The fallbacks ship until then |
 | A1 | Tag the 1.0 baseline | Optional; nothing is lost without it | Only if you want the tag | Any time |
@@ -59,7 +59,7 @@ Otherwise it is routine, reversible engineering within the approved scope, and I
 | INFO | Vercel's time zone, platform and image address | Nothing is needed: the server sends them | No | — |
 | AW1 | How phase 7's exit is met | The release flavour passes its own checks; the suite runs on the test flavour | **Yes**, one line at the release candidate | Phase 18 |
 | AW2 | Text that names server variables | Moved off the desktop in each owning phase | Only if one must stay past phase 14 | Phase 14 |
-| AW3 | Raising the minimum desktop version | A published release first, then the raise | At each raise | From phase 18 |
+| AW3 | Raising the minimum desktop version | A published release first, then the raise | **Yes**, at each raise | From phase 18 |
 | AW4 | Exports saved silently on Windows | The toast says where the file went | No | — |
 | AW5 | Resyncs against the free quotas | Measured, spread out and kept rare | Only if a paid plan would be needed | Phases 9 and 13 |
 | AW6 | Two native surfaces that are not named commands | Keep both; one line added to `CLAUDE.md` §9 | **Yes** | Before phase 7 merges |
@@ -97,7 +97,7 @@ Then send one message: "A4 done" (or "A4: `UNIIVERSE_AUTH_SECRET` not recorded")
 - **D3 and A5**, late in phase 16, unless D2 is the Store: the releases repository, its token and the update key. The recommended set-up needs GitHub Pro kept (`docs/OWNER_ACTIONS.md` item 31).
 - **Each release:** run the release workflow (D3, step 7), or submit the Store package (D2).
 - **D8**: the itemised list when phase 14 closes; in phase 16, its standing rule for desktop updates that carry a migration, with `RELEASING.md`; a short "go" at phase 18.
-- **AW1, and D7's three moved tests**: accept them before the release candidate goes to anyone (release checklist item 1).
+- **AW1, D7's three moved tests, and how release checklist item 8 is met**, before the release candidate goes to anyone: accept AW1 and the tests (release checklist item 1); for item 8, accept the local figures, or approve the short measuring run against production listed in D8's request.
 - **AW3**: each raise of the minimum desktop version, from phase 18.
 - **D4**, optional: ask for encryption inside the app, or a PIN at each start, before members install.
 
@@ -292,7 +292,7 @@ Neither the app nor WebView2 encrypts them. The sign-in token is not there: it i
 
 ### D7 · A deployment that is not production
 
-**Needs you:** only if you want Vercel previews. Otherwise, your acceptance of three moved tests before the release candidate goes to anyone.
+**Needs you:** yes, before the release candidate goes to anyone: your acceptance of three moved tests, and your choice of how release checklist item 8 is met. Vercel previews only if you want them.
 
 **Recommendation:** (d), a local production-build harness, adopted now. The website's production build runs with accounts required, on its own PostgreSQL, with synthetic data at production scale and at five times it. It runs in the dev container, and as steps in the Windows job with the real app on WebView2, on demand rather than on every pull request. Vercel's own figures come from production after D8. The server will set a minimum pull interval (phase 9), so production can slow every desktop without an update.
 
@@ -302,7 +302,7 @@ Neither the app nor WebView2 encrypts them. The sign-in token is not there: it i
 
 **Consequences:**
 - Local CPU only estimates Vercel's; 1.0 expected Vercel's to be "somewhat higher", but never measured it. So after D8 one device (yours) runs on production for a few days of usage readings before members get the build.
-- Three agreed tests change, and need your acceptance before the candidate goes to anyone (release checklist item 1): phase 9's measurement "deployed with D7"; phase 13's first run with sign-in on your PC; and phase 16's update on real hardware. The last two move to phase 18, after D8. Release checklist item 8 is then met by local figures you accept, or by a short measuring run against production listed in D8's request.
+- Three agreed tests change, and need your acceptance before the candidate goes to anyone (release checklist item 1): phase 9's measurement "deployed with D7"; phase 13's first run with sign-in on your PC; and phase 16's update on real hardware. The last two move to phase 18, after D8. Release checklist item 8 (the endpoints' measured Active CPU and egress) is then met in the way you choose: local figures you accept, or a short measuring run against production listed in D8's request. ADR 0019 amends ADR 0009, which planned that measurement on a deployment that is not production.
 
 **If you want previews:** say so. The steps are A3 first; a second free Supabase organisation and project; Preview variables limited to one branch (no Riot key, no production secret); a protection bypass secret; and a one-branch exception to `CLAUDE.md` §9.
 
@@ -542,7 +542,7 @@ Web-only rows are not gap rows.
 
 ### AW3 · Raising the minimum desktop version
 
-**Needs you:** at each raise, from phase 18: each is a production deployment.
+**Needs you:** yes, at each raise, from phase 18: each is a production deployment.
 
 **Resolution:** the rule goes into `RELEASING.md` in phase 16: raise the minimum only after a release at or above it is published and offered. The gate already lets an outdated desktop reach the update and sign-in endpoints. The first minimum is approved with D8.
 

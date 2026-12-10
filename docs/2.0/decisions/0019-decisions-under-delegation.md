@@ -3,6 +3,7 @@
 - **Status:** Accepted, 10 Dec 2026, under the owner's delegation. Each decision below is reversible, and each says what would bring it back to the owner.
 - **Accepts [ADR 0006](0006-desktop-auth.md) with its option A**, and **amends [ADR 0008](0008-updates-and-signing.md)**: the download path (D3-a), and its signing facts as they stood on 10 Dec 2026.
 - **Amends [ADR 0004](0004-local-database.md)**: its at-rest analysis (D4).
+- **Amends [ADR 0009](0009-infrastructure-and-budget.md)**: its "Measured, not assumed" (D7). With no deployment that is not production, it is met before release by the local harness's figures, if the owner accepts them, or by a short run against production after D8, as the owner chooses.
 
 ## Context
 
@@ -84,7 +85,7 @@ The website's production build runs with accounts required, against its own Post
 - It costs nothing, needs no account, touches nothing in production and changes no rule.
 - Previews with a second Supabase project, or a second Vercel project, would draw on production's Vercel allowance, which ran out on 8 Nov 2026. A paused Hobby team does not resume on its own. Previews would also need an exception to `CLAUDE.md` §9.
 - Local CPU only estimates Vercel's. So after D8, one device (the owner's) runs against production for a few days of usage readings before members get the build.
-- **Not delegated:** three agreed tests change. Phase 9's measurement was to be "deployed with D7", and phase 13's sign-in on the owner's PC and phase 16's update on real hardware move to phase 18, after D8. The owner accepts those changes before the release candidate goes to anyone (release checklist item 1).
+- **Not delegated:** three agreed tests change. Phase 9's measurement was to be "deployed with D7", and phase 13's sign-in on the owner's PC and phase 16's update on real hardware move to phase 18, after D8. The owner accepts those changes before the release candidate goes to anyone (release checklist item 1). The owner also chooses how release checklist item 8 is met: by accepting the local harness's figures, or by a short measuring run against production after D8, listed in D8's request.
 - **Back to the owner** if they want previews.
 
 ### Q2: a signed-out desktop shows the sign-in only
@@ -182,7 +183,7 @@ Each was a factual error found while researching the register. All are fixed on 
 
 - The register's "Needs you" column is the owner's whole list for 2.0. `docs/OWNER_ACTIONS.md` stays the list for 1.0; its item 13 bears on A6, and its item 31 on D3 and A5. Everything else proceeds.
 - A decision here changes only through a new record. A later answer from the owner always wins.
-- The owner's acceptances that remain (D7's three moved tests, AW1, and checklist item 1) are listed in the register's "Later" section.
+- The owner's acceptances that remain are listed in the register's "Later" section: D7's three moved tests and AW1, under release checklist item 1, and how release checklist item 8 is met (D7).
 
 ## Evidence
 

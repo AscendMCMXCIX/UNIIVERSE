@@ -2,6 +2,7 @@
 
 - **Status:** Accepted, 9 Dec 2026. Any move to a paid plan is the owner's decision. This record gives the point at which one would be worth considering, and recommends none.
 - **Corrected in part by [ADR 0011](0011-on-demand-cache-follows-the-log.md)**, 9 Dec 2026: under "Egress is designed for the 5 GB month", "a stored game never changes" is wrong. An erasure and the backfills change stored games. Cached on-demand data is kept until the change log names it, which keeps the egress saving this record counts on.
+- **Amended by [ADR 0019](0019-decisions-under-delegation.md)**, 10 Dec 2026 (D7): there is no deployment that is not production. The endpoints are measured on a local production build, whose figures only estimate Vercel's. Before release, "Measured, not assumed" below is met by those figures, if the owner accepts them, or by a short run against production after D8, as the owner chooses.
 
 ## Context
 
