@@ -60,7 +60,7 @@ const BOARD: MultikillBoardRead = {
     row({ counts: [20, 4, 1, 1, 26], performance: 12.4, figureText: "+12.4", figureValue: 12.4 }),
     row({ place: 2, counts: [10, 2, 0, 0, 12], counted: 30, performance: -3.1, figureText: "−3.1", figureValue: -3.1 }),
     row({ place: null, unplaced: "provisional", status: "provisional", counts: [3, 0, 0, 0, 3], counted: 12, performance: null, figureReason: "provisional", figureText: null, figureValue: null, reasonText: "12 of 20 games" }),
-    row({ place: null, unplaced: "comparison", counts: [9, 1, 0, 0, 10], counted: 25, comparison: "thin", figureReason: "comparison", figureText: null, figureValue: null, reasonText: "Not enough to compare" }),
+    row({ place: null, unplaced: "comparison", counts: [9, 1, 0, 0, 10], counted: 25, comparison: "thin", figureReason: "comparison", figureText: null, figureValue: null, reasonText: "Too little data" }),
   ],
   multipliers: false,
   tips: 0,

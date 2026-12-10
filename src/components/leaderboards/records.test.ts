@@ -288,7 +288,7 @@ describe("multikills", () => {
     expect(ash).toMatch(/text-gold[^"]*" data-testid="multikill-place" data-leader="true"/);
     // Bo: 14 of the 20 counted games a place needs; Cy: too little comparison data; Dee: too few games.
     expect(shownOf(rowHtml(html, "bo"), "multikill-figure-reason")).toBe("14 of 20 games");
-    expect(shownOf(rowHtml(html, "cy"), "multikill-figure-reason")).toBe("Not enough to compare");
+    expect(shownOf(rowHtml(html, "cy"), "multikill-figure-reason")).toBe("Too little data");
     expect(shownOf(rowHtml(html, "dee"), "multikill-figure-reason")).toBe("Too few games");
     expect(rowHtml(html, "cy")).toContain("Not placed: not enough comparison data for these champions and roles");
     for (const id of ["bo", "cy", "dee"]) expect(rowHtml(html, id), id).not.toContain("data-place=");

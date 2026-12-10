@@ -1,5 +1,5 @@
 import { AxeBuilder } from "@axe-core/playwright";
-import { breakdownKeyboardVerdicts, breakdownVerdicts, MULTIKILL_ROLE_LABEL, multikillVerdicts, readBreakdownFocus, readMultikillBoard, readMultikillBreakdown } from "../scripts/multikill-facts.mjs";
+import { MULTIKILL_NO_COMPARISON, multikillVerdicts, readMultikillBoard } from "../scripts/multikill-facts.mjs";
 import { FILL_ROW_MAX_REM, oneScreenInput, oneScreenVerdicts, readOneScreen } from "../scripts/one-screen-facts.mjs";
 import { RECORD_YOURS, RECORD_YOURS_VALUE } from "../src/components/leaderboards/record-yours";
 import { expect, test, type Page } from "./test";
@@ -108,15 +108,17 @@ test("one page, no views: Recent form leads, the season's records and achievemen
   await expect(page.getByTestId("leaderboards-views")).toHaveCount(0);
   await expect(page.getByRole("link", { name: /Records & achievements/ })).toHaveCount(0);
   await expect(page.getByTestId("records-volume-note")).toHaveCount(0);
-  await expect(page.getByTestId("form-footnote")).toHaveAccessibleName("How Recent form counts");
+  // No ⓘ, InfoTip or Peek anywhere on the boards (10 Dec 2026): one concise line where a board needs one.
+  await expect(page.getByTestId("form-footnote")).toHaveCount(0);
+  await expect(page.locator("[data-testid=leaderboards-grid] button[aria-describedby]")).toHaveCount(0);
   // Every board on the one page, in reading order, each under its own h2.
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Leaderboards");
   const order = await page.evaluate(() => ["recent-form", "multikills", "season-records", "milestones"].map((id) => document.getElementById(id)!.getBoundingClientRect().top + window.scrollY));
   expect(order[0]!, "Recent form first").toBeLessThanOrEqual(Math.min(...order.slice(1)));
   await expect(page.locator("main h2")).toHaveText([/^Recent form/, "Multikills", "Season records", "Milestones"]);
-  // Who is shown: the active players, counted in the header, the rule behind its ⓘ; the season beside them.
-  await expect(page.getByTestId("scope-count")).toHaveText(/^\d+ active players?$/);
-  await expect(page.getByTestId("scope-tip")).toHaveAccessibleDescription("Players with a game and a data update in the last 30 days.");
+  // Who is shown: the active players, counted in the header with the rule in its own words; the season beside them.
+  await expect(page.getByTestId("scope-count")).toHaveText(/^\d+ players? active in the last 30 days$/);
+  await expect(page.getByTestId("scope-tip")).toHaveCount(0);
   await expect(page.getByTestId("records-season-label")).toHaveText(/^Season \d{4}$/);
   // Nothing folded or disclosed: no Show all, no expandable section, no inner scrollbar.
   await expect(page.locator("main").getByRole("button", { name: /Show all|\d+ more/ })).toHaveCount(0);
@@ -312,11 +314,11 @@ test("Recent form ranks every full 20-game window by win rate, shared places and
   }
   expect([...groups.values()].some((g) => g.length >= 2), "the demo shows a shared place").toBe(true);
   for (const g of groups.values()) expect(g).toEqual(["start", ...Array(g.length - 2).fill("mid"), "end"]);
-  // The row's tooltip (the tie, the gap's sentence, the role's games) is an aria-hidden layer inside
-  // its link: no list item takes its name from it, and the link is named by the member alone, with no description.
+  // No row link, Peek or explanatory tooltip on a row (10 Dec 2026): the name links to the profile, and no list item takes a name.
   await expect(page.getByTestId("form-rows").getByRole("listitem", { name: /\S/ })).toHaveCount(0);
-  await expect(page.getByTestId("form-row").first().locator("[data-row-link]")).toHaveAccessibleDescription("");
-  await expect(page.getByTestId("form-row").nth(3).locator("[data-row-link] > [title]")).toHaveAttribute("title", /^Tied for 4th\. /);
+  await expect(page.locator("[data-testid=form-row] [data-row-link], [data-testid=form-row] [data-peek-row]")).toHaveCount(0);
+  await expect(page.locator("[data-testid=form-gap][title], [data-testid=form-role][title]")).toHaveCount(0);
+  for (const row of await page.getByTestId("form-row").all()) await expect(row.getByTestId("board-member-profile")).toHaveAttribute("href", /^\/players\/[^/?#]+$/);
   // Each row's bar counts its 20 games, wins first, and is hidden from screen readers (the record says it).
   for (const r of ranked) {
     expect(r.bars).toBe(1);
@@ -335,8 +337,6 @@ test("Recent form ranks every full 20-game window by win rate, shared places and
   await expect(page.getByTestId("form-row").first().getByTestId("form-place")).toHaveAttribute("data-leader", "true");
   await expect(page.getByTestId("form-row").first().getByRole("img", { name: "First place" })).toHaveCount(0);
   expect(await page.locator("[data-testid=form-place][data-leader]").evaluateAll((els) => els.every((e) => e.closest("[data-place='1']")))).toBe(true);
-  // The caveats are behind the ⓘ in the board's title (its description, read without opening it), not a footnote under it.
-  await expect(page.getByTestId("form-footnote")).toHaveAccessibleDescription("20 games is a small sample, so places within 2 wins are close. Bars show wins first, not the order the games were played.");
   await noOverflow(page);
   await axe(page, "[data-testid=form]");
 });
@@ -476,7 +476,7 @@ test("nobody is listed without a place: Recent form lists the full windows of th
   await expect(page.getByTestId("form-not-enough")).toHaveCount(0);
   await expect(page.getByTestId("form-not-enough-member")).toHaveCount(0);
   await expect(page.getByTestId("form-provisional")).toHaveCount(0);
-  await expect(page.getByText(/Not enough recent games|Provisional|Not placed yet|No score yet/)).toHaveCount(0);
+  await expect(page.getByTestId("form-board").getByText(/Not enough recent games|Provisional|Not placed yet|No score yet/)).toHaveCount(0);
   const rows = await page.getByTestId("form-row").evaluateAll((els) => els.map((e) => ({ status: e.getAttribute("data-status"), games: Number(e.getAttribute("data-games")), place: e.getAttribute("data-place") })));
   expect(rows.length).toBeGreaterThan(0);
   for (const r of rows) expect(r, "a full window with a place").toMatchObject({ status: "established", games: 20 });
@@ -512,12 +512,10 @@ test("the data status ends the scope line, and never takes a line of its own", a
       range.selectNodeContents(document.querySelector("[data-testid=scope-count]")!);
       const countLines = range.getClientRects();
       const count = countLines[countLines.length - 1]!;
-      const tip = box("[data-testid=scope-tip]");
       const season = box("[data-testid=records-season-label], [data-testid=records-season]");
       const status = box("[data-testid=leaderboards-status]");
-      const mid = (r: DOMRect) => r.top + r.height / 2;
       return {
-        tipWithCount: Math.abs(mid(tip) - mid(count)) <= 6,
+        countDrawn: count.width > 0,
         // Beside the season (on a line it shares with it), after it, never on a line alone.
         withSeason: status.top < season.bottom && status.bottom > season.top,
         afterSeason: status.left >= season.right - 0.5,
@@ -525,7 +523,7 @@ test("the data status ends the scope line, and never takes a line of its own", a
         sideways: document.documentElement.scrollWidth - document.documentElement.clientWidth,
       };
     });
-    expect(f, at).toEqual({ tipWithCount: true, withSeason: true, afterSeason: true, inside: true, sideways: 0 });
+    expect(f, at).toEqual({ countDrawn: true, withSeason: true, afterSeason: true, inside: true, sideways: 0 });
   }
   await page.evaluate(() => { document.documentElement.style.fontSize = ""; });
 });
@@ -590,7 +588,7 @@ const recordCells = (page: Page) =>
     return cells;
   });
 
-test("the season records: seven cells in one panel, each opening its game; the multikill table ranked by its Score; the milestones", async ({ page }) => {
+test("the season records: seven cells in one panel, each opening its game; the milestones, each name a link to the profile", async ({ page }) => {
   // The cells' games are not prefetched (each would be a server render of its own, on every visit): only a click asks for one.
   const prefetched: string[] = [];
   page.on("request", (r) => {
@@ -608,7 +606,7 @@ test("the season records: seven cells in one panel, each opening its game; the m
   await expect(page.locator("main .surface-lead")).toHaveCount(1);
   await expect(page.getByTestId("form-board")).toHaveClass(/surface-lead/);
   await expect(page.getByTestId("records-scope")).toHaveText(/^[\d,]+ games · ties: first to set it$/);
-  await expect(page.getByTestId("records-tip")).toHaveAccessibleDescription("Records among players active in the last 30 days. Per-minute records need 15+ minute games; the KDA record 10 takedowns.");
+  await expect(page.getByTestId("records-tip")).toHaveCount(0);
   // Each record's qualifier on its row (read out where a narrow two-line cell has no room to draw it).
   await expect(book.locator("[data-record=damage-per-minute] [data-testid=record-qualifier]")).toContainText("to champions · 15+ min games");
   await expect(book.locator("[data-record=kda] [data-testid=record-qualifier]")).toContainText("10+ takedowns");
@@ -622,149 +620,9 @@ test("the season records: seven cells in one panel, each opening its game; the m
     else if (c.rem >= 40) expect(c.rowRem, `${c.id}: a record in a ${c.rem.toFixed(1)}rem cell, two lines`).toBeLessThanOrEqual(4.5);
     else if (c.rem < 36) expect(c.rowRem, `${c.id}: a record in a ${c.rem.toFixed(1)}rem cell, three lines`).toBeLessThanOrEqual(c.ownLine ? (c.rem >= 20 ? 8 : 7) : 6);
   }
-  // The multikill table: the active players with a place, ranked by the Score (as shown), places shared on equal scores, first in
-  // gold; each row's counts each multikill once (Riot's own counters ride along), its multikills made against the average for the
-  // same champions and roles, and its score from those two alone (1 Dec 2026, the owner's request and decision: a score that makes
-  // sense at a glance, fair across champions and roles).
-  const multis = await page.getByTestId("multikill-row").evaluateAll((els) =>
-    els.map((e) => ({
-      status: e.getAttribute("data-status"),
-      place: Number(e.getAttribute("data-place") ?? 0),
-      score: Number(e.getAttribute("data-score") ?? -1),
-      counts: ["data-double", "data-triple", "data-quadra", "data-penta"].map((k) => Number(e.getAttribute(k))),
-      riot: (e.getAttribute("data-riot") ?? "").split(",").map(Number),
-      counted: Number(e.getAttribute("data-counted")),
-      made: Number(e.getAttribute("data-made")),
-      average: Number(e.getAttribute("data-average")),
-      // Each position's games and their rates added up, in thousandths (the champion rates: "MID:60:42060").
-      parts: (e.getAttribute("data-average-parts") ?? "").split(",").map((p) => /^([A-Z]+):(\d+):(\d+)$/.exec(p)!.slice(1)),
-      cells: [...e.querySelectorAll<HTMLElement>("[data-testid=multikill-kind]")].map((k) => [k.dataset.kind, k.firstChild?.textContent]),
-      madeCell: e.querySelector("[data-testid=multikill-made]")?.firstChild?.textContent ?? null,
-      averageCell: e.querySelector("[data-testid=multikill-average]")?.lastChild?.textContent ?? null,
-      games: e.querySelector("[data-testid=multikill-games] [aria-hidden]")?.textContent ?? null,
-      shown: e.querySelector("[data-testid=multikill-score]")?.textContent ?? null,
-      leader: e.querySelector("[data-testid=multikill-place][data-leader]") !== null,
-      crown: !!e.querySelector("[aria-label='First place']"),
-    })),
-  );
-  expect(multis.length).toBeGreaterThan(2);
-  for (let i = 1; i < multis.length; i++) {
-    expect(multis[i]!.score, "ranked by the score").toBeLessThanOrEqual(multis[i - 1]!.score);
-    expect(multis[i]!.place === multis[i - 1]!.place, "a place is shared exactly when the scores read the same").toBe(multis[i]!.score === multis[i - 1]!.score);
-    expect([multis[i - 1]!.place, i + 1], "no place skipped").toContain(multis[i]!.place);
-  }
-  expect(multis[0]!.place).toBe(1);
-  // The demo's stored games give the champion rates (the other players in the members' games): the board is on them, never the fallback.
-  await expect(page.getByTestId("multikill-score-legend")).toHaveAttribute("data-average-basis", "champion");
-  for (const m of multis) {
-    // Ranked only: 20 or more games with counts; the demo's provisional member (12) and the one with 5 are not listed.
-    expect(m.status).toBe("ranked");
-    expect(m.counted).toBeGreaterThanOrEqual(20);
-    expect(m.shown).toBe(String(m.score));
-    expect(m.leader, "first place in gold").toBe(m.place === 1);
-    expect(m.crown, "no crown").toBe(false);
-    // Shown: each multikill once, at its largest (doubles − triples …), never Riot's nested counters as they are.
-    const [d, t, q, p] = m.riot as [number, number, number, number];
-    expect(m.counts, "each multikill once, from Riot's nested counters").toEqual([Math.max(0, d - t), Math.max(0, t - q), Math.max(0, q - p), p]);
-    // Made: the kinds added up, which under nested counting is Riot's doubles counter (the data-riot doubles).
-    expect(m.made, "the multikills made: the kinds added up").toBe(m.counts.reduce((a, c) => a + c, 0));
-    expect(m.made, "Riot's doubles under nested counting").toBe(d);
-    // Avg: each position's games' rates (their champions in that position) added up, over exactly the row's games with counts, one decimal;
-    // each position's rates within a game's range (0 to 3 multikills a game).
-    expect(m.parts.reduce((a, [, g]) => a + Number(g), 0), "the average over the row's games").toBe(m.counted);
-    for (const [role, g, t] of m.parts) expect(Number(t), `${role}'s rates`).toBeLessThanOrEqual(Number(g) * 3000);
-    expect(m.average, "the positions' rates added up").toBe(Math.round(m.parts.reduce((a, [, , t]) => a + Number(t), 0) / 100) / 10);
-    // The score from the row alone: 100 × (made + 20) ÷ (avg + 20).
-    expect(m.score, "100 × (made + 20) ÷ (avg + 20)").toBe(Math.round((100 * (m.made + 20)) / (m.average + 20)));
-    expect(m.cells, "the four kinds' cells, the row's own counts").toEqual(["double", "triple", "quadra", "penta"].map((k, i) => [k, String(m.counts[i])]));
-    expect(m.games).toBe(String(m.counted));
-    expect(m.madeCell).toBe(String(m.made));
-    expect(m.averageCell).toBe(m.average.toFixed(1));
-  }
-  await expect(page.getByTestId("multikill-basis")).toHaveText("Ranked against the average for the same champions and roles.");
-  await expect(page.getByTestId("multikill-explain")).toHaveAccessibleDescription(/^Score = 100 × \(multikills \+ 20\) ÷ \(average \+ 20\), so 100 means as many multikills as an average player on the same champions and roles over as many games, and the \+20 on both sides keeps a short lucky run from topping the board\.\s*Each multikill counts once, at its largest\. Each game's average is its champion's multikills per game in that role among the other players in our games this season \([\d,]+ games\), pulled towards the role's average \(Top 0\.448, Jungle 0\.673, Mid 0\.646, Bottom 0\.960, Support 0\.145\) by 25 games, so a champion seen in few games counts close to its role\. Champions and roles are adjusted for; queues aren't\.$/);
-  await expect(page.getByTestId("multikill-score-legend")).toContainText("100 = the average");
-  await expect(page.getByTestId("multikill-score-legend")).toContainText("Scores within about 10 can swap on luck");
-  await expect(page.getByTestId("multikill-score-legend")).toHaveAttribute("data-counting-rule", "nested");
-  await expect(page.getByTestId("multikill-score-legend")).toHaveAttribute("data-cushion", "20");
-  // No group of unplaced members, no most-of-each tiles.
-  await expect(page.getByTestId("multikill-unplaced")).toHaveCount(0);
-  await expect(page.getByTestId("multikill-most")).toHaveCount(0);
-  // The columns from a 26rem board (sentence case, never label-caps); a phone's rows say the same in words.
-  const tableRem = await page.getByTestId("records-multikills").evaluate((b) => b.clientWidth / parseFloat(getComputedStyle(document.documentElement).fontSize));
-  // On the table (from 26rem) the legend's two parts each whole on one line, side by side where they fit, from the line's start.
-  if (tableRem >= 26) {
-    const parts = await page.getByTestId("multikill-legend-part").evaluateAll((els) => els.map((e) => ({ top: e.getBoundingClientRect().top, left: e.getBoundingClientRect().left, right: e.getBoundingClientRect().right, height: e.getBoundingClientRect().height, line: parseFloat(getComputedStyle(e).lineHeight) })));
-    for (const p of parts) expect(p.height, "each part whole on one line").toBeLessThanOrEqual(p.line + 1);
-    if (Math.max(...parts.map((p) => p.top)) - Math.min(...parts.map((p) => p.top)) <= 1) for (let i = 1; i < parts.length; i++) expect(parts[i]!.left - parts[i - 1]!.right, "packed from the start").toBeLessThanOrEqual(8);
-  }
-  if (tableRem >= 26) {
-    await expect(page.getByTestId("multikill-heads")).toBeVisible();
-    // The headings as drawn (the Avg heading's tip, read out by its own InfoTip, left out).
-    const heads = await page.getByTestId("multikill-heads").evaluate((h) =>
-      [...h.children]
-        .filter((c) => c.getBoundingClientRect().width > 0)
-        .map((c) => {
-          const copy = c.cloneNode(true) as HTMLElement;
-          copy.querySelectorAll(".sr-only").forEach((n) => n.remove());
-          return (copy.textContent ?? "").replace(/\s+/g, " ").trim();
-        }),
-    );
-    expect(heads).toEqual(["#", "Player", "Games", "2×", "3×", "4×", "5×", "Made", "Avg", "Score"]);
-    // The doubles, triples, quadras and pentas: drawn on every table (every desktop window, the owner's decision of 1 Dec 2026),
-    // each figure whole in its own column (no figure wider than its cell), adding up to Made.
-    for (const kind of ["double", "triple", "quadra", "penta"]) await expect(page.locator(`[data-testid=multikill-row] [data-testid=multikill-kind][data-kind=${kind}]`).first()).toBeVisible();
-    const fitted = await page.getByTestId("multikill-row").evaluateAll((rows) =>
-      rows
-        .filter((r) => r.checkVisibility())
-        .flatMap((r) =>
-          [...r.querySelectorAll<HTMLElement>("[data-testid=multikill-kind], [data-testid=multikill-made], [data-testid=multikill-average], [data-testid=multikill-games] [aria-hidden], [data-testid=multikill-score]")].map((c) => {
-            const node = c.dataset.testid === "multikill-average" ? c.lastChild : (c.firstChild ?? c);
-            const range = document.createRange();
-            range.selectNodeContents(node!);
-            const text = range.getBoundingClientRect();
-            const cell = c.getBoundingClientRect();
-            return { cell: c.dataset.testid + (c.dataset.kind ? `:${c.dataset.kind}` : ""), over: Math.round(text.width - cell.width) };
-          }),
-        ),
-    );
-    for (const f of fitted) expect(f.over, `${f.cell}: its figure whole in its cell`).toBeLessThanOrEqual(0);
-    // Each column's cells clear of the next column's: no figure runs into another.
-    const columns = await page.getByTestId("multikill-row").first().evaluate((r) => [...r.querySelectorAll<HTMLElement>("[data-testid=multikill-games], [data-testid=multikill-kind], [data-testid=multikill-made], [data-testid=multikill-average], [data-testid=multikill-score-cell]")].map((c) => c.getBoundingClientRect()).map((b) => [b.left, b.right]));
-    for (let i = 1; i < columns.length; i++) expect(columns[i]![0]!, `column ${i + 1} starts after column ${i} ends`).toBeGreaterThanOrEqual(columns[i - 1]![1]! - 0.5);
-    const sums = await page.getByTestId("multikill-row").evaluateAll((rows) => rows.filter((r) => r.checkVisibility()).map((r) => ({ kinds: [...r.querySelectorAll("[data-testid=multikill-kind]")].reduce((a, k) => a + Number(k.firstChild?.textContent ?? 0), 0), made: Number(r.querySelector("[data-testid=multikill-made]")?.firstChild?.textContent ?? -1) })));
-    for (const x of sums) expect(x.kinds, "2× + 3× + 4× + 5× = Made").toBe(x.made);
-  } else await expect(page.getByTestId("multikill-heads")).toBeHidden();
-  await expect(page.getByTestId("records-multikills").locator(".label-caps")).toHaveCount(0);
-  // The role icon beside each name: the most played position over the score's games, named so, its ⓘ every position's share.
-  for (const role of await page.locator("[data-testid=multikill-row] [data-testid=multikill-role]").all()) {
-    // The Production check's own pattern (a games count of 1,000 or more keeps its thousands separator: "of 1,024 games").
-    await expect(role).toHaveAccessibleName(new RegExp(MULTIKILL_ROLE_LABEL));
-    await expect(role).toHaveAccessibleDescription(/(Top|Jungle|Mid|Bottom|Support|Unknown) — \d+% \([\d,]+ games?\)/);
-  }
-  // A player's name keeps a line's room at every width: whole words, at most two lines, never cut.
-  const names = await page.getByTestId("multikill-row").evaluateAll((rows) =>
-    rows.filter((row) => row.checkVisibility()).map((row) => {
-      const name = row.querySelector<HTMLElement>("[data-testid=card-name]")!;
-      const box = name.getBoundingClientRect();
-      return { name: name.textContent, lines: Math.round(box.height / parseFloat(getComputedStyle(name).lineHeight)), inside: box.right <= row.getBoundingClientRect().right + 0.5, cut: name.scrollWidth > name.clientWidth + 1 };
-    }),
-  );
-  for (const n of names) {
-    expect(n.lines, `${n.name}: at most two lines`).toBeLessThanOrEqual(2);
-    expect(n.inside, `${n.name}: inside its row`).toBe(true);
-    expect(n.cut, `${n.name}: whole`).toBe(false);
-  }
   // Two cells side by side start level: each at its own top padding.
   const tops = await page.getByTestId("season-record").evaluateAll((rows) => rows.map((r) => [Math.round(r.closest("li")!.getBoundingClientRect().top), r.querySelector("[data-testid=record-label]")!.getBoundingClientRect().top - r.getBoundingClientRect().top]));
   for (const [row, offset] of tops) for (const [other, o] of tops) if (row === other) expect(Math.abs(offset! - o!), "level with the cell beside it").toBeLessThanOrEqual(1);
-  // Compact rows: one line (40px, 44px on a touch screen) in the table; on a phone the 44px Score's line and the words under it (two lines where they wrap).
-  // Each at its own height: where the table is the shorter board its rows share the spare room (board-fill.ts), at most 3.5rem each on average.
-  const mkRows = await rowHeights(page, "multikill-row");
-  for (const h of mkRows) expect(h.own, "a multikill row").toBeLessThanOrEqual(tableRem >= 26 ? 50 : 96);
-  const rootRem = await page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).fontSize));
-  const grown = mkRows.filter((h) => h.drawn > h.own + 1);
-  if (grown.length) expect(grown.reduce((sum, h) => sum + h.drawn, 0) / grown.length, "grown rows: 3.5rem at most on average").toBeLessThanOrEqual(FILL_ROW_MAX_REM * rootRem + 1);
   // The milestones: at most eight cells, the most meaningful first, each the champion's portrait, the player over the champion
   // and its figure as format.ts shortens it (486K, 29 games); the rest counted, on the profiles.
   const milestones = page.getByTestId("records-milestones").getByTestId("milestone");
@@ -778,7 +636,10 @@ test("the season records: seven cells in one panel, each opening its game; the m
   expect(new Set(firstRound).size, "each player's best first").toBe(firstRound.length);
   expect(tiers.every((t) => t >= 1 && t <= 3)).toBe(true);
   if (await page.getByTestId("milestones-more").count()) await expect(page.getByTestId("milestones-more")).toHaveText(/^\d+ more on profiles$/);
-  await expect(page.getByTestId("milestones-tip")).toHaveAccessibleDescription(/^25, 50 or 100 games on one champion this season, or 100K, 500K or 1M mastery points on one\./);
+  await expect(page.getByTestId("milestones-tip")).toHaveCount(0);
+  // Each milestone's player a link to the profile, opening no Peek.
+  for (const m of await milestones.all()) await expect(m.getByTestId("board-member-profile")).toHaveAttribute("href", /^\/players\/[^/?#]+$/);
+  await expect(page.locator("[data-testid=records-milestones] [data-peek-row]")).toHaveCount(0);
   await noOverflow(page);
   await axe(page, "[data-testid=leaderboards]");
   // Every cell has been in view (the page scrolled through them), and no game was asked for.
@@ -820,12 +681,13 @@ test("the season records: seven cells in one panel, each opening its game; the m
       .filter((e) => e.getBoundingClientRect().height > 0)
       .map((e) => ({ link: e.getBoundingClientRect().height, inside: e.parentElement!.clientHeight, minimum: parseFloat(getComputedStyle(e.parentElement!).minHeight) || 0, testId: e.parentElement!.dataset.testid ?? "" })),
   );
-  expect(links.length).toBeGreaterThan(10);
+  // The record cells' links (the boards' rows link no more: their names do).
+  expect(links.length).toBeGreaterThanOrEqual(6);
   const touch = await page.evaluate(() => matchMedia("(pointer: coarse)").matches);
   for (const l of links) {
     if (touch) expect(Math.round(l.link), `${l.testId}: its link on a touch screen`).toBeGreaterThanOrEqual(44);
     else expect(Math.round(l.link), `${l.testId}: a mouse's link is the row inside its line`).toBe(Math.round(l.inside));
-    if (l.testId === "multikill-row" || l.testId === "milestone") expect(l.minimum, `${l.testId}: the row's minimum`).toBe(touch ? 44 : l.testId === "multikill-row" ? 40 : 44);
+    if (l.testId === "milestone") expect(l.minimum, `${l.testId}: the row's minimum`).toBe(44);
   }
 });
 
@@ -962,7 +824,7 @@ test("one screen from a 59rem page: a 2 × 2 grid, the rankings side by side and
   }
 });
 
-test("on a phone: one column, the index of the sections below Recent form jumping to each under the top bar, three-line records, two-line multikill rows, milestone cells", async ({ page }, info) => {
+test("on a phone: one column, the index of the sections below Recent form jumping to each under the top bar, three-line records, two-line multikill rows with full labels, milestone cells", async ({ page }, info) => {
   test.skip(info.project.name !== "phone", "the phone's column");
   await page.emulateMedia({ reducedMotion: "reduce" });
   await openRecords(page);
@@ -1016,38 +878,20 @@ test("on a phone: one column, the index of the sections below Recent form jumpin
   const milestone = page.getByTestId("milestone").first();
   const [player, champion] = await Promise.all(["milestone-player", "milestone-champion"].map((id) => milestone.getByTestId(id).boundingBox()));
   expect(champion!.y, "the champion under the player").toBeGreaterThanOrEqual(player!.y + player!.height - 1);
-  // The multikills on a phone: no column headings; each row the place, the name with its role and the Score at the row's end on
-  // the first line, one line of words under it: "280 games · 49 multikills · avg 42.3 · 1 penta" (the penta only with one).
+  // The multikills on a phone (10 Dec 2026): two lines a row, the place, the name with its games under it and the figure on the
+  // first, the four kinds and Total by their full names on the second; the kinds still sortable from the heading row.
   const multikills = page.getByTestId("records-multikills");
-  await expect(multikills.getByTestId("multikill-heads")).toBeHidden();
   await expect(multikills.locator(".label-caps")).toHaveCount(0);
+  await expect(multikills.getByTestId("multikill-sort-penta")).toBeVisible();
+  await expect(multikills.getByTestId("multikill-sort-penta")).toHaveText("Penta");
   for (const row of await page.getByTestId("multikill-row").all()) {
-    type Box = { x: number; y: number; width: number; height: number };
-    const [name, words, score] = (await Promise.all([row.getByTestId("multikill-player"), row.getByTestId("multikill-words"), row.getByTestId("multikill-score-open")].map(async (l) => (await l.boundingBox())!))) as [Box, Box, Box];
-    expect(words.y, "the words under the name and the score").toBeGreaterThanOrEqual(Math.max(name.y + name.height, score.y + score.height) - 2);
-    expect(score.x, "the score at the row's end").toBeGreaterThan(name.x + name.width - 1);
-    expect(score.height, "a 44px Score on a touch screen").toBeGreaterThanOrEqual(44);
-    const [made, average, penta] = await Promise.all(["data-made", "data-average", "data-penta"].map((a) => row.getAttribute(a)));
-    const games = await row.getAttribute("data-counted");
-    await expect(row.getByTestId("multikill-words")).toHaveText(new RegExp(`^${games} games\\s?·\\s?${made} multikills?\\s?·\\s?avg ${average!.replace(".", "\\.")}${Number(penta) ? `\\s?·\\s?${penta} pentas?` : ""}$`));
-    // One line at a phone's width (the owner's line: games, multikills, the average, any penta).
-    const lines = await row.getByTestId("multikill-words").evaluate((e) => new Set([...e.querySelectorAll("[data-word]")].map((w) => Math.round(w.getBoundingClientRect().top))).size);
-    expect(lines, "the words on one line").toBe(1);
-    // The line wraps between its items only (at a large text size), each whole, and no line starts with "·": each "·" ends the item
-    // before it ("· 2 pentas" started a line until the owner's review of 25 Nov 2026).
-    const items = await row.locator("[data-testid=multikill-words] [data-word]").evaluateAll((els) => els.map((e) => ({ text: (e.textContent ?? "").replace(/\s+/g, " ").trim(), lines: new Set([...e.getClientRects()].map((r) => Math.round(r.top))).size })));
-    for (const [i, w] of items.entries()) {
-      expect(w.lines, `"${w.text}" whole on one line`).toBe(1);
-      expect(w.text, "no item starts with a separator").not.toMatch(/^·/);
-      if (i < items.length - 1) expect(w.text, "its separator at its end").toMatch(/·$/);
-    }
-    // The table's cells are not drawn on a phone.
-    await expect(row.getByTestId("multikill-kind").first()).toBeHidden();
-    await expect(row.getByTestId("multikill-made")).toBeHidden();
+    const [player, kinds, figure] = await Promise.all(["multikill-player", "multikill-kinds", "multikill-figure"].map(async (id) => (await row.getByTestId(id).boundingBox())!));
+    expect(kinds!.y, "the kinds under the name").toBeGreaterThanOrEqual(player!.y + player!.height - 1);
+    expect(figure!.x, "the figure at the row's end").toBeGreaterThan(player!.x + player!.width - 1);
+    await expect(row.getByTestId("multikill-kind-label")).toHaveText(["Double", "Triple", "Quadra", "Penta", "Total"]);
+    await expect(row.getByTestId("multikill-games")).toHaveText(/^\d+( of \d+)? games?( with multikill counts)?$/);
   }
-  // The score legend's two parts, each whole, its "·" ending the first part (never starting a line); the games counted after them.
-  const parts = await page.getByTestId("multikill-legend-part").evaluateAll((els) => els.map((e) => ({ text: (e.textContent ?? "").replace(/\s+/g, " ").trim(), top: e.getBoundingClientRect().top, left: e.getBoundingClientRect().left, right: e.getBoundingClientRect().right })));
-  expect(parts.map((p) => p.text)).toEqual(["100 = the average ·", "Scores within about 10 can swap on luck"]);
+  await expect(multikills).not.toContainText("×");
   await noOverflow(page);
 });
 
@@ -1070,363 +914,137 @@ test("tablet: one column, the season records two to a row, the streak a cell lik
   expect(f.multikills.top).toBeGreaterThanOrEqual(f.form.bottom);
   expect(f.records.top).toBeGreaterThanOrEqual(f.multikills.bottom);
   expect(f.milestones.top).toBeGreaterThanOrEqual(f.records.bottom);
-  // The multikill table at its widest (a 36rem board and more): the four kinds at the table's own size, then Made and Avg.
-  await expect(page.getByTestId("multikill-heads")).toContainText("Made");
-  await expect(page.getByTestId("multikill-heads")).toContainText("Avg");
+  // The multikill table at its widest (a 36rem board and more): the four kinds and Total by their full names, one row each.
+  expect(await shownHeads(page)).toEqual(["#", "Player", "Double", "Triple", "Quadra", "Penta", "Total", "Extra"]);
   await expect(page.locator("[data-testid=multikill-row] [data-testid=multikill-kind][data-kind=double]").first()).toBeVisible();
   await expect(page.locator("[data-testid=multikill-row] [data-testid=multikill-kind][data-kind=double]").first()).toHaveCSS("font-size", "14px");
   await noOverflow(page);
 });
 
-test("tablet and desktop: one Peek giving way to the other (a player, then a record's game, and back again) keeps one entry, so Back after closing leaves the board for the page before", async ({ page }, info) => {
-  test.skip(info.project.name !== "desktop", "the docked Peeks: one project's time (the history rule is the same on a tablet)");
-  // The docked Peeks: a desktop window outside the one-screen workspace (under 80rem wide). In the workspace a record's game is
-  // the game window, below.
-  await page.setViewportSize({ width: 1200, height: 800 });
-  await page.goto("/matches");
-  await page.goto("/leaderboards");
-  await expect(page.getByTestId("leaderboards")).toHaveAttribute("data-ready", "true");
-  const before = await page.evaluate(() => history.length);
-  for (const order of [["player", "record"], ["record", "player"]] as const) {
-    for (const what of order) {
-      if (what === "player") await page.getByTestId("board-peek-open").first().click();
-      // The records are in the column the docked player Peek lies over (Release 16): the record opened from the keyboard there.
-      else {
-        await page.locator('[data-testid=season-record][data-record="kills"] [data-row-link]').focus();
-        await page.keyboard.press("Enter");
-      }
-      await expect(page).toHaveURL(what === "player" ? /\/leaderboards\?player=/ : /\/leaderboards\?match=/);
-    }
-    expect(await page.evaluate(() => history.length), `${order.join(" then ")}: one entry for the Peek`).toBe(before + 1);
-    await page.keyboard.press("Escape");
-    await expect(page).toHaveURL(/\/leaderboards$/);
-  }
-  await page.goBack();
-  await expect(page).toHaveURL(/\/matches$/);
-  // In the workspace (the desktop's 1440 × 900) the record's game is Match History's game window, over the page (modal, so
-  // nothing under it opens a Peek): the player Peek gives way to it, its entry taken over, and Escape then Back leave the
-  // board for the page before, as above.
-  const entry = () => page.evaluate(() => (window as unknown as { navigation: { currentEntry: { index: number } } }).navigation.currentEntry.index);
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto("/resources");
-  await page.goto("/leaderboards");
-  await expect(page.getByTestId("leaderboards")).toHaveAttribute("data-ready", "true");
-  const at = await entry();
-  await page.getByTestId("board-peek-open").first().click();
-  await expect(page).toHaveURL(/\/leaderboards\?player=/);
-  await page.locator('[data-testid=season-record][data-record="kills"] [data-row-link]').focus();
-  await page.keyboard.press("Enter");
-  await expect(page).toHaveURL(/\/leaderboards\?match=/);
-  await expect(page.locator("dialog[open][data-testid=match-detail]")).toBeVisible();
-  await expect(page.getByTestId("player-peek")).toHaveCount(0);
-  expect(await entry(), "the player Peek, then the record's game window: one entry").toBe(at + 1);
-  await page.keyboard.press("Escape");
-  await expect(page).toHaveURL(/\/leaderboards$/);
-  await page.goBack();
-  await expect(page).toHaveURL(/\/resources$/);
-});
-
-test("a multikill row opens the player Peek led by the player's Score in short: the breakdown's first three lines, the made, the average and the score (tap or click, the same on every device)", async ({ page }) => {
-  await openRecords(page);
-  const row = page.locator("[data-testid=multikill-row][data-status=ranked]").first();
-  const [score, made, average] = await Promise.all(["data-score", "data-made", "data-average"].map((a) => row.getAttribute(a)));
-  await row.evaluate((e) => e.scrollIntoView({ block: "center" }));
-  await page.waitForTimeout(300);
-  const opener = row.getByTestId("board-peek-open");
-  // On the place, clear of the name, the role and the Score (each a press of its own, above the row's).
-  if (test.info().project.name === "phone") await opener.tap({ position: { x: 12, y: 12 } });
-  else await opener.click({ position: { x: 12, y: 12 } });
-  await expect(page).toHaveURL(/\/leaderboards\?player=/);
-  const detail = page.getByTestId("peek-multikills");
-  await expect(detail).toBeVisible();
-  // The first line: the row's multikills made in its games; the second: its average for the same champions and roles; the third: the
-  // score from those two.
-  await expect(detail.getByTestId("breakdown-made")).toHaveAttribute("data-made", made!);
-  await expect(detail.getByTestId("breakdown-made")).toContainText(new RegExp(`^${made} multikills? in [\\d,]+ games?`));
-  await expect(detail.getByTestId("breakdown-average")).toHaveAttribute("data-average", average!);
-  await expect(detail.getByTestId("breakdown-average")).toContainText(/^Average for the same champions and roles: [\d,.]+/);
-  const calc = detail.getByTestId("breakdown-calculation");
-  await expect(calc).toContainText(`100 × (${made} + 20) ÷ (${average} + 20) = ${score}`);
-  await expect(detail.getByTestId("breakdown-score")).toHaveText(score!);
-  // Not the fourth line: luck and the counting rule stay in the Score's own breakdown.
-  await expect(detail.getByTestId("breakdown-luck")).toHaveCount(0);
-  const box = (await detail.boundingBox())!;
-  expect(box.x).toBeGreaterThanOrEqual(0);
-  expect(box.x + box.width).toBeLessThanOrEqual(page.viewportSize()!.width + 1);
-  await noOverflow(page);
-  await page.keyboard.press("Escape");
-  await expect(page).toHaveURL(/\/leaderboards$/);
-});
-
-test("the Score opens its breakdown, by mouse, keyboard and touch: its four lines, the made, the average per position, the arithmetic giving the score shown, and luck; it closes on Escape and a press outside", async ({ page }, info) => {
-  await openRecords(page);
-  const rows = page.locator("[data-testid=multikill-row]");
-  const row = rows.nth(1);
-  const button = row.getByTestId("multikill-score-open");
-  const score = (await row.getAttribute("data-score"))!;
-  const [made, average, counted, parts] = await Promise.all(["data-made", "data-average", "data-counted", "data-average-parts"].map((a) => row.getAttribute(a)));
-  await expect(button).toHaveAccessibleName(`Score ${score}: how it was worked out`);
-  await expect(button).toHaveAttribute("aria-haspopup", "dialog");
-  await expect(button).toHaveAttribute("aria-expanded", "false");
-  await row.evaluate((e) => e.scrollIntoView({ block: "center" }));
-  const breakdown = page.getByTestId("multikill-breakdown");
-  /** The open breakdown's facts: its four lines agree with the row and with themselves, nothing scrolling inside it. */
-  const check = async () => {
-    await expect(breakdown).toBeVisible();
-    // 1. The multikills made in the games with counts, each kind adding up to them.
-    await expect(breakdown.getByTestId("breakdown-made")).toContainText(new RegExp(`^${made} multikills? in ${Number(counted).toLocaleString("en")} games?`));
-    const kinds = await breakdown.getByTestId("breakdown-kind").allTextContents();
-    expect(kinds.reduce((a, k) => a + Number(/^(\d+)/.exec(k.trim())![1]), 0), "the kinds add up to the made").toBe(Number(made));
-    // 2. The average for the same champions and roles: a line per position ("280 Support games on these champions: 42.3, 0.151 a
-    // game"), adding up to the total the score uses.
-    await expect(breakdown.getByTestId("breakdown-average")).toHaveAttribute("data-average", average!);
-    await expect(breakdown.getByTestId("breakdown-average")).toContainText(`Average for the same champions and roles: ${average}`);
-    const lines = await breakdown.getByTestId("breakdown-average-line").allTextContents();
-    expect(lines).toHaveLength(parts!.split(",").length);
-    let thousandths = 0;
-    for (const line of lines) {
-      const [, games, figure, rate] = /^([\d,]+) .*? on these champions: ([\d.,]+), ([\d.]+) a game$/.exec(line.replace(/\s+/g, " ").trim())!;
-      const digits = (figure!.split(".")[1] ?? "").length;
-      // The rate a game is three decimals of the line's own sum: the figure is games × rate within the rounding of both.
-      expect(Math.abs(Number(games!.replace(/,/g, "")) * Number(rate) - Number(figure)), `${line}: games × rate`).toBeLessThanOrEqual(0.5 * 10 ** -digits + Number(games!.replace(/,/g, "")) * 0.0005 + 1e-9);
-      thousandths += Math.round(Number(figure) * 1000);
-    }
-    expect(Math.round(thousandths / 100) / 10, "the lines add up to the total").toBe(Number(average));
-    // 3. The arithmetic: the row's own terms, the score shown.
-    const calc = breakdown.getByTestId("breakdown-calculation");
-    const [cMade, cAverage, cushion, shown] = await Promise.all(["data-made", "data-average", "data-cushion", "data-score"].map((a) => calc.getAttribute(a)));
-    expect([cMade, cAverage, cushion, shown]).toEqual([made, average, "20", score]);
-    expect(Math.round((100 * (Number(made) + 20)) / (Number(average) + 20)), "the third line gives the score").toBe(Number(score));
-    await expect(calc).toContainText(`100 × (${made} + 20) ÷ (${average} + 20) = ${score}`);
-    await expect(breakdown.getByTestId("breakdown-score")).toHaveText(score);
-    // 4. Luck at these games, and how Riot's counters are read.
-    await expect(breakdown.getByTestId("breakdown-luck")).toContainText(/^Luck: about ±\d+ at this many games/);
-    await expect(breakdown.getByTestId("breakdown-rule")).toContainText("Each multikill counts once, at its largest");
-    // Nothing of the retired score.
-    await expect(breakdown).not.toContainText(/typical|points/i);
-    // No scrollbar inside it at this size: it opens whole (beside the Score, up to the window's height, or as a phone's sheet).
-    const inner = await breakdown.evaluate((el) => [el, ...el.querySelectorAll<HTMLElement>("*")].filter((e) => /(auto|scroll)/.test(getComputedStyle(e).overflowY) && e.scrollHeight > e.clientHeight + 1).length);
-    if (info.project.name === "desktop") expect(inner, "no scrollbar inside the breakdown").toBe(0);
-    const box = (await breakdown.boundingBox())!;
-    expect(box.x).toBeGreaterThanOrEqual(0);
-    expect(box.x + box.width).toBeLessThanOrEqual(page.viewportSize()!.width + 1);
-    await noOverflow(page);
-  };
-  const before = await page.evaluate(() => history.length);
-  if (info.project.name === "phone") {
-    // Touch: a tap opens the sheet; its ✕ closes it.
-    await button.tap();
-    await check();
-    await expect(page).toHaveURL(/\/leaderboards$/);
-    await page.getByTestId("multikill-breakdown-close").tap();
-    await expect(breakdown).toBeHidden();
-  } else {
-    // A click opens it beside the Score (no Peek: the row's own press is not taken), Escape closes it with the focus back.
-    await button.click();
-    await check();
-    await expect(button).toHaveAttribute("aria-expanded", "true");
-    await expect(page).toHaveURL(/\/leaderboards$/);
-    await axe(page, "[data-testid=multikill-breakdown]");
-    await page.keyboard.press("Escape");
-    await expect(breakdown).toBeHidden();
-    await expect(button).toBeFocused();
-    // The keyboard: Enter on the focused Score opens it, the focus inside; a press outside closes it.
-    await page.keyboard.press("Enter");
-    await check();
-    await expect.poll(() => breakdown.evaluate((el) => el.contains(document.activeElement))).toBe(true);
-    await page.mouse.click(5, (page.viewportSize()!.height * 3) / 4);
-    await expect(breakdown).toBeHidden();
-  }
-  // No history entry of its own.
-  expect(await page.evaluate(() => history.length)).toBe(before);
-  // The role icon's ⓘ: hover or focus shows every position's share; its name says the most played role.
-  const role = rows.first().getByTestId("multikill-role");
-  if ((await role.getAttribute("data-role-kind")) !== "unknown") {
-    if (info.project.name === "phone") await role.tap();
-    else await role.focus();
-    await expect(page.getByTestId("multikill-role-bubble")).toContainText(/(Top|Jungle|Mid|Bottom|Support) — \d+% \([\d,]+ games?\)/);
-  }
-});
-
-test("the Score breakdown keeps the keyboard's place: Tab past its end closes it and goes on to the next row, Shift+Tab closes it back on the Score", async ({ page }, info) => {
-  // Drawn at the page's end (a portal, above the rows), the beside form is still read as if it came right after its Score
-  // (WCAG 2.4.3; the review of 25 Nov 2026: Tab left the page with it open, and Shift+Tab landed on the page's last control).
-  test.skip(info.project.name === "phone", "a phone's sheet keeps the focus inside it until it closes, as every sheet does");
-  await openRecords(page);
-  const rows = page.locator("[data-testid=multikill-row]");
-  const button = rows.nth(1).getByTestId("multikill-score-open");
-  const breakdown = page.getByTestId("multikill-breakdown");
-  await rows.nth(1).evaluate((e) => e.scrollIntoView({ block: "center" }));
-  const openByKey = async () => {
-    await button.focus();
-    await page.keyboard.press("Enter");
-    await expect(breakdown).toBeVisible();
-    await expect.poll(() => breakdown.evaluate((el) => el.contains(document.activeElement))).toBe(true);
-  };
-  // Tab: its ✕ (its one control), then out of it: closed, the focus on the next row (its first control), as Tab from the Score goes.
-  await openByKey();
-  await page.keyboard.press("Tab");
-  await expect(page.getByTestId("multikill-breakdown-close")).toBeFocused();
-  await page.keyboard.press("Tab");
-  await expect(breakdown).toBeHidden();
-  await expect(button).toHaveAttribute("aria-expanded", "false");
-  await expect.poll(() => rows.nth(2).evaluate((r) => r.contains(document.activeElement))).toBe(true);
-  // From there Shift+Tab is the page's own order again: back to the Score.
-  await page.keyboard.press("Shift+Tab");
-  await expect(button).toBeFocused();
-  await expect(breakdown).toBeHidden();
-  // Shift+Tab out of the panel itself: closed, the focus back on the Score.
-  await openByKey();
-  await page.keyboard.press("Shift+Tab");
-  await expect(breakdown).toBeHidden();
-  await expect(button).toBeFocused();
-  // Shift+Tab from its ✕ as well.
-  await openByKey();
-  await page.keyboard.press("Tab");
-  await expect(page.getByTestId("multikill-breakdown-close")).toBeFocused();
-  await page.keyboard.press("Shift+Tab");
-  await expect(breakdown).toBeHidden();
-  await expect(button).toBeFocused();
-  // Escape closes it wherever the focus is on the page, the focus back on the Score.
-  await openByKey();
-  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
-  await page.keyboard.press("Escape");
-  await expect(breakdown).toBeHidden();
-  await expect(button).toBeFocused();
-});
-
-/*
-  The test below this one failed 2 of 4 runs alone on a loaded machine (28 Nov 2026; once in 20 here under four busy
-  browser pages): its reading after Shift+Tab out of the breakdown found it closed and the focus on nothing (the page's
-  body), neither the Score nor what follows it. BreakdownPopover gave the focus back on the next frame, after the panel
-  holding it had left the page, so until that frame it was nowhere, and the reading came first whenever the frame came
-  late. Here the page's frames come 300ms late (requestAnimationFrame waits that long once asked to), and every close that
-  gives the focus back must have given it by the time the panel leaves the page (read in that same step, by a
-  MutationObserver) and by the time the key's press is over (read at once, with no waiting, as the check reads it).
-*/
-test("the Score breakdown gives the focus back to its Score in the same step as it closes, never a frame later (Shift+Tab, Escape and its ✕, the page's frames held back)", async ({ page }, info) => {
-  test.skip(info.project.name === "phone", "a phone's sheet keeps the focus inside it until it closes, as every sheet does");
-  await page.addInitScript(() => {
-    const w = window as unknown as { frameLate: number; panelLeft: string[] };
-    w.frameLate = 0;
-    w.panelLeft = [];
-    const raf = window.requestAnimationFrame.bind(window);
-    const caf = window.cancelAnimationFrame.bind(window);
-    const late = new Map<number, { timer: number; frame: number }>();
-    let nextId = 2 ** 30;
-    window.requestAnimationFrame = (run) => {
-      if (w.frameLate <= 0) return raf(run);
-      const id = nextId++;
-      const held = { timer: 0, frame: 0 };
-      held.timer = window.setTimeout(() => {
-        held.frame = raf((t) => {
-          late.delete(id);
-          run(t);
-        });
-      }, w.frameLate);
-      late.set(id, held);
-      return id;
-    };
-    window.cancelAnimationFrame = (id) => {
-      const held = late.get(id);
-      if (!held) return caf(id);
-      window.clearTimeout(held.timer);
-      if (held.frame) caf(held.frame);
-      late.delete(id);
-    };
-    // Where the focus is in the very step the panel leaves the page (a MutationObserver's records come before any frame).
-    let open = false;
-    const watch = () =>
-      new MutationObserver(() => {
-        const now = !!document.querySelector("[data-testid=multikill-breakdown]");
-        if (open && !now) {
-          const score = document.querySelector("[data-testid=multikill-row] [data-testid=multikill-score-open]");
-          const at = document.activeElement;
-          w.panelLeft.push(at === score ? "score" : at === document.body ? "body" : (at?.getAttribute("data-testid") ?? at?.tagName ?? "none"));
-        }
-        open = now;
-      }).observe(document.documentElement, { childList: true, subtree: true });
-    if (document.documentElement) watch();
-    else document.addEventListener("DOMContentLoaded", watch);
-  });
-  await openRecords(page);
-  const score = page.locator("[data-testid=multikill-row] [data-testid=multikill-score-open]").first();
-  const panel = page.getByTestId("multikill-breakdown");
-  const close = page.getByTestId("multikill-breakdown-close");
-  await score.scrollIntoViewIfNeeded();
-  const openByKey = async () => {
-    await page.evaluate(() => void ((window as unknown as { frameLate: number }).frameLate = 0));
-    await score.focus();
-    await page.keyboard.press("Enter");
-    await expect.poll(() => panel.evaluate((el) => el.contains(document.activeElement)).catch(() => false)).toBe(true);
-  };
-  const holdFrames = async () => {
-    await page.evaluate(() => void ((window as unknown as { frameLate: number }).frameLate = 300));
-    // The page's frames do come late now: a frame asked for is 300ms away.
-    const wait = await page.evaluate(() => new Promise<number>((done) => {
-      const from = performance.now();
-      requestAnimationFrame(() => done(performance.now() - from));
-    }));
-    expect(wait, "the page's frames held back").toBeGreaterThanOrEqual(250);
-  };
-  const ways: Array<[string, () => Promise<void>]> = [
-    ["Shift+Tab from the panel", () => page.keyboard.press("Shift+Tab")],
-    ["Shift+Tab from its ✕", () => page.keyboard.press("Shift+Tab")],
-    ["Escape inside it", () => page.keyboard.press("Escape")],
-    ["Escape with the focus elsewhere", () => page.keyboard.press("Escape")],
-    ["its ✕ by Enter", () => page.keyboard.press("Enter")],
-  ];
-  for (const [way, press] of ways) {
-    await openByKey();
-    if (way.includes("✕")) {
-      await page.keyboard.press("Tab");
-      await expect(close).toBeFocused();
-    }
-    if (way === "Escape with the focus elsewhere") await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
-    await holdFrames();
-    const before = await page.evaluate(() => (window as unknown as { panelLeft: string[] }).panelLeft.length);
-    await press();
-    // Read at once, as the Production check reads it: closed, the focus on the Score.
-    const read = await page.evaluate(readBreakdownFocus);
-    expect(read, `${way}: closed, the focus on the Score as the press ends`).toEqual({ open: false, onTrigger: true, afterTrigger: false });
-    const left = await page.evaluate((from) => (window as unknown as { panelLeft: string[] }).panelLeft.slice(from), before);
-    expect(left, `${way}: the focus on the Score as the panel left the page`).toEqual(["score"]);
-  }
-});
-
-test("the Production check's multikill readers pass on the demo's page: the table, the first Score's breakdown and its keyboard way out", async ({ page }, info) => {
-  // The check's own code (scripts/multikill-facts.mjs) on a real page, so a reader that cannot match the page fails here first
-  // (the review of 25 Nov 2026: the legend's words, read as one run of text, never matched, so the fact failed on every page).
+test("the Production check's multikill readers pass on the demo's page, sorted by Penta and in Rate mode too", async ({ page }, info) => {
+  // The check's own code (scripts/multikill-facts.mjs) on a real page, so a reader that cannot match the page fails here first.
   await openRecords(page);
   const kind = info.project.name;
-  const read = await page.evaluate(readMultikillBoard, MULTIKILL_ROLE_LABEL);
+  const read = await page.evaluate(readMultikillBoard);
   expect(multikillVerdicts({ kind, read }).filter((v) => v.status !== "PASS")).toEqual([]);
-  if (kind === "phone") return;
-  const first = page.locator("[data-testid=multikill-row] [data-testid=multikill-score-open]").first();
-  await first.scrollIntoViewIfNeeded();
-  await first.click();
-  await expect(page.getByTestId("breakdown-calculation")).toBeVisible();
-  const breakdown = await page.evaluate(readMultikillBreakdown);
-  const top = read.rows![0]!;
-  expect(breakdownVerdicts({ kind, read: breakdown, row: { score: top.score, made: top.made, average: top.average } }).filter((v) => v.status !== "PASS")).toEqual([]);
-  await page.keyboard.press("Escape");
-  const panel = page.getByTestId("multikill-breakdown");
-  await expect(panel).toBeHidden();
-  const openByKey = async () => {
-    await first.focus();
-    await page.keyboard.press("Enter");
-    await expect.poll(() => panel.evaluate((el) => el.contains(document.activeElement)).catch(() => false)).toBe(true);
-  };
-  await openByKey();
-  for (let i = 0; i < 12 && (await panel.count()); i++) await page.keyboard.press("Tab");
-  const forward = await page.evaluate(readBreakdownFocus);
-  await openByKey();
-  await page.keyboard.press("Shift+Tab");
-  const back = await page.evaluate(readBreakdownFocus);
-  expect(breakdownKeyboardVerdicts({ kind, forward, back }).map((v) => v.status)).toEqual(["PASS"]);
+  await page.getByTestId("multikill-sort-penta").click();
+  await expect(page.getByTestId("multikills")).toHaveAttribute("data-sort", "penta");
+  expect(multikillVerdicts({ kind, read: await page.evaluate(readMultikillBoard) }).filter((v) => v.status !== "PASS")).toEqual([]);
+  await page.getByTestId("multikill-mode-rate").click();
+  await expect(page.getByTestId("multikills")).toHaveAttribute("data-sort", "rate");
+  expect(multikillVerdicts({ kind, read: await page.evaluate(readMultikillBoard) }).filter((v) => v.status !== "PASS")).toEqual([]);
 });
 
-test("the shorter board of each grid row spreads its spare room over its rows: no blank band, the multikills' legend right under their last row", async ({ page }, info) => {
+/** The Multikills headings as drawn: each heading's visible words (its words read out only left out). */
+const shownHeads = (page: Page) =>
+  page.getByTestId("multikill-head").evaluateAll((els) =>
+    els
+      .filter((h) => h.getBoundingClientRect().width > 1)
+      .map((h) => {
+        // The text drawn: each text node in a rendered element outside a visually hidden (1px, clipped) box, wherever the sr-only class is undone by a width.
+        const clipped = (e: Element | null): boolean => { for (; e; e = e.parentElement) { const r = e.getBoundingClientRect(); if (r.width <= 1 && r.height <= 1 && getComputedStyle(e).overflow === "hidden") return true; } return false; };
+        const walker = document.createTreeWalker(h, NodeFilter.SHOW_TEXT);
+        let text = "";
+        for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+          const el = n.parentElement!;
+          if (clipped(el) || !el.checkVisibility()) continue;
+          text += n.textContent;
+        }
+        return text.replace(/\s+/g, " ").trim();
+      }),
+  );
+
+/** Each Multikills row's place, figures and figure cell, in the order shown. */
+const multikillRows = (page: Page) =>
+  page.getByTestId("multikill-row").evaluateAll((els) =>
+    els.map((e) => ({
+      place: e.getAttribute("data-place") === null ? null : Number(e.getAttribute("data-place")),
+      unplaced: e.getAttribute("data-unplaced"),
+      kinds: ["double", "triple", "quadra", "penta", "total"].map((k) => Number(e.getAttribute(`data-${k}`))),
+      counted: Number(e.getAttribute("data-counted")),
+      rate: e.getAttribute("data-rate") === null ? null : Number(e.getAttribute("data-rate")),
+      performance: e.getAttribute("data-performance") === null ? null : Number(e.getAttribute("data-performance")),
+      comparison: e.getAttribute("data-comparison"),
+      figure: e.querySelector("[data-testid=multikill-figure-value]")?.firstChild?.textContent?.trim() ?? null,
+      reason: e.querySelector("[data-testid=multikill-figure-reason] [aria-hidden]")?.textContent?.trim() ?? null,
+    })),
+  );
+
+test("the Multikills board: full headings, three modes, sorting by every kind (keyboard too), games under the name, the name a link, no Peek, the unplaced below with their reason", async ({ page }, info) => {
+  await openRecords(page);
+  const board = page.getByTestId("multikills");
+  const phone = info.project.name === "phone";
+  // Full labels, never "2×"; the headings where drawn: the place, the player, the four kinds, Total and the figure.
+  await expect(board).not.toContainText("×");
+  if (!phone) expect(await shownHeads(page)).toEqual(["#", "Player", "Double", "Triple", "Quadra", "Penta", "Total", "Extra"]);
+  for (const [k, label] of [["double", "Double"], ["triple", "Triple"], ["quadra", "Quadra"], ["penta", "Penta"], ["total", "Total"]] as const) {
+    await expect(board.getByTestId(`multikill-sort-${k}`)).toHaveText(label);
+    await expect(board.locator(`[data-testid=multikill-head][data-col=${k}]`)).toHaveAttribute("aria-sort", "none");
+  }
+  // Performance by default: its line, its mode chosen; the figure column sorted.
+  await expect(board).toHaveAttribute("data-mode", "performance");
+  await expect(board.getByTestId("multikill-mode-performance")).toHaveAttribute("aria-checked", "true");
+  await expect(board.locator("[data-testid=multikill-head][data-col=figure]")).toHaveAttribute("aria-sort", "descending");
+  const comparison = await board.getAttribute("data-comparison");
+  await expect(board.getByTestId("multikill-line")).toHaveText(comparison === "none" ? MULTIKILL_NO_COMPARISON : "Extra multikills per 100 games compared with other players on the same champions and roles.");
+  let rows = await multikillRows(page);
+  expect(rows.length).toBeGreaterThan(2);
+  for (const r of rows) {
+    expect(r.kinds[4], "Total: the four kinds added up").toBe(r.kinds.slice(0, 4).reduce((a, b) => a + b, 0));
+    if (r.counted > 0) expect(r.rate, "rate: 100 × Total ÷ counted games").toBe(Math.round((1000 * r.kinds[4]!) / r.counted) / 10);
+    if (r.place !== null) expect(r.figure, "a placed row's signed figure").toMatch(/^[+−]?\d+\.\d$/);
+    else expect(r.reason, "an unplaced row says why in words").toMatch(/^(\d+ of \d+ games|Too few games|No counts|Too little data|—)$/);
+  }
+  // The unplaced below the placed; the demo's thin comparison (its other players rarely on the members' champions in their roles) said plainly.
+  const firstUnplaced = rows.findIndex((r) => r.place === null);
+  if (firstUnplaced >= 0) expect(rows.slice(firstUnplaced).every((r) => r.place === null)).toBe(true);
+  if (rows.some((r) => r.comparison === "thin" && r.unplaced === "comparison")) await expect(board.locator("[data-unplaced=comparison] [data-testid=multikill-figure-reason]").first()).toContainText("Too little data");
+  // Games under each name; each name a link to the profile; nothing on a row opens a Peek or a dialog.
+  for (const row of await board.getByTestId("multikill-row").all()) {
+    await expect(row.getByTestId("multikill-games")).toHaveText(/^\d+( of \d+)? games?( with multikill counts)?$/);
+    await expect(row.getByTestId("board-member-profile")).toHaveAttribute("href", /^\/players\/[^/?#]+$/);
+  }
+  await expect(board.locator("[data-peek-row], [aria-haspopup=dialog], [data-row-link]")).toHaveCount(0);
+  await board.getByTestId("multikill-row").first().getByTestId("multikill-figure").click();
+  await expect(page.getByTestId("player-peek")).toHaveCount(0);
+  await expect(page.locator("dialog[open]")).toHaveCount(0);
+  expect(new URL(page.url()).search).toBe("");
+  // Sorting by a kind, by the keyboard: Penta, highest first, the heading marked; the mode keeps its figure.
+  await board.getByTestId("multikill-sort-penta").focus();
+  await page.keyboard.press("Enter");
+  await expect(board).toHaveAttribute("data-sort", "penta");
+  await expect(board.locator("[data-testid=multikill-head][data-col=penta]")).toHaveAttribute("aria-sort", "descending");
+  await expect(board.locator("[data-testid=multikill-head][data-col=figure]")).toHaveAttribute("aria-sort", "none");
+  rows = await multikillRows(page);
+  const pentas = rows.filter((r) => r.place !== null).map((r) => r.kinds[3]!);
+  expect(pentas, "by pentas, highest first").toEqual([...pentas].sort((a, b) => b - a));
+  // Total mode: sorted by Total, the figure column Performance's; Rate mode: sorted by rate, the figure the rate. A mode resets the sort.
+  await board.getByTestId("multikill-mode-total").click();
+  await expect(board).toHaveAttribute("data-sort", "total");
+  await expect(board.getByTestId("multikill-line")).toHaveText("Every multikill this season, each counted once at its largest.");
+  rows = await multikillRows(page);
+  const totals = rows.filter((r) => r.place !== null).map((r) => r.kinds[4]!);
+  expect(totals.length, "Total places every member with counts").toBe(rows.filter((r) => r.counted > 0).length);
+  expect(totals).toEqual([...totals].sort((a, b) => b - a));
+  await board.getByTestId("multikill-mode-rate").focus();
+  await page.keyboard.press("Space");
+  await expect(board).toHaveAttribute("data-mode", "rate");
+  await expect(board).toHaveAttribute("data-sort", "rate");
+  await expect(board.getByTestId("multikill-line")).toHaveText("Multikills per 100 games.");
+  rows = await multikillRows(page);
+  const placed = rows.filter((r) => r.place !== null);
+  expect(placed.length).toBeGreaterThan(0);
+  for (const r of placed) expect(Number(r.figure!.replace(/,/g, "")), "the rate as the figure").toBe(r.rate);
+  expect(placed.map((r) => r.rate)).toEqual([...placed.map((r) => r.rate)].sort((a, b) => b! - a!));
+  // The record game window stays: a record's cell still opens its game.
+  await page.locator('[data-testid=season-record][data-record="kills"] [data-row-link]').click();
+  await expect(page).toHaveURL(/\/leaderboards\?match=/);
+  await page.keyboard.press("Escape");
+  await expect(page).toHaveURL(/\/leaderboards$/);
+  await axe(page, "[data-testid=multikills]");
+});
+
+test("the shorter board of each grid row spreads its spare room over its rows: no blank band, the multikills' foot right under their last row", async ({ page }, info) => {
   // The review of 25 Nov 2026: the 2 × 2 grid's rows stretch both boards to one height, and the shorter one's spare room sat as one
   // band (about 95px above the multikills' legend at 1920 × 1080 with the demo's five ranked players beside seven Recent form rows).
   test.skip(info.project.name !== "desktop", "the 2 × 2 grid is the desktop's");
@@ -1435,25 +1053,32 @@ test("the shorter board of each grid row spreads its spare room over its rows: n
     await page.setViewportSize({ width, height });
     await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
     // The Production check's own reading and fact (scripts/one-screen-facts.mjs): each board's last line within 24px of its end,
-    // unless its rows have grown to their cap (3.5rem a row on average); the legend within 4px of the last row.
+    // unless its rows have grown to their cap (3.5rem a row on average) or it is in pages; the legend within 4px of the last row.
     const read = await page.evaluate(readOneScreen, oneScreenInput("leaderboards"));
     for (const b of read.spare!) {
       expect(b.present && (b.rows ?? 0) > 0, `${width}: ${b.board} has rows`).toBe(true);
-      expect(b.spare! <= 24 || b.grown, `${width}: ${b.board} leaves ${b.spare}px under its last line`).toBe(true);
+      // A board in pages may leave less than its tallest row above its pager (whole rows a page).
+      expect(b.spare! <= 24 || b.grown || (b.paged && b.room! < b.row!), `${width}: ${b.board} leaves ${b.spare}px under its last line`).toBe(true);
     }
-    expect(read.spare!.find((b) => b.board === "records-multikills")!.footGap!, `${width}: the legend right under the last row`).toBeLessThanOrEqual(4);
+    const foot = read.spare!.find((b) => b.board === "records-multikills")!.footGap;
+    if (foot !== null && foot !== undefined) expect(foot, `${width}: the foot right under the last row`).toBeLessThanOrEqual(4);
     expect(oneScreenVerdicts({ page: "leaderboards", size: `${width} × ${height}`, read }).filter((v) => v.status !== "PASS")).toEqual([]);
     // The multikills, the shorter board here: every row taller than its own content by one share (within a pixel), none past 3.5rem on average.
     const rem = await page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).fontSize));
     const mk = await rowHeights(page, "multikill-row");
     // Each row's share over its content (a name and its role icon on two lines at 1366, the four kinds' columns beside it, grows by the
     // same share as a one-line row).
+    // Where the multikills are the shorter board (their rows grown), each row grows by one share.
     const shares = mk.map((h) => h.drawn - h.content);
-    expect(Math.min(...shares), `${width}: each multikill row has its share of the spare room`).toBeGreaterThan(1);
-    expect(Math.max(...shares) - Math.min(...shares), `${width}: equal shares`).toBeLessThanOrEqual(1.5);
+    // In pages the rows are not grown (each at the page's row height, its content centred), so no shares to compare.
+    const mkPaged = !!read.spare!.find((b) => b.board === "records-multikills")!.paged;
+    if (!mkPaged && Math.max(...shares) > 1) expect(Math.max(...shares) - Math.min(...shares), `${width}: equal shares`).toBeLessThanOrEqual(1.5);
     expect(mk.reduce((sum, h) => sum + h.drawn, 0) / mk.length, `${width}: 3.5rem at most on average`).toBeLessThanOrEqual(FILL_ROW_MAX_REM * rem + 1);
-    // Recent form, the taller board, keeps its rows at their own height.
-    for (const h of await rowHeights(page, "form-row")) expect(h.drawn - h.own, `${width}: a Recent form row at its own height`).toBeLessThanOrEqual(1);
+    // At most one board of the pair grows its rows: the taller keeps its rows at their own height.
+    const formGrown = (await rowHeights(page, "form-row")).some((h) => h.drawn - h.own > 1);
+    // Grown: drawn taller than at its own height (its least height kept); a one-line row under that least height has not grown.
+    const mkGrown = mk.some((h) => h.drawn - h.own > 1);
+    expect(formGrown && mkGrown, `${width}: one board of the pair grown, not both`).toBe(false);
   }
 });
 

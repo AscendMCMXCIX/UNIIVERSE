@@ -57,7 +57,7 @@ describe("one screen", () => {
       "1440 × 900: Multikills: every row shown, no Show all",
       "1440 × 900: Milestones: every row shown, no Show all",
       "1440 × 900: names whole: no word broken across two lines",
-      "1440 × 900: no blank band in a board: the shorter board's rows share its spare room (its last line within 24px of its end, or its rows grown to 3.5rem on average), the multikills' foot right under their last row",
+      "1440 × 900: no blank band in a board: the shorter board's rows share its spare room (its last line within 24px of its end, its rows grown to 3.5rem on average, or in pages less than a row above its pager), the multikills' foot right under their last row",
     ]);
     expect(statuses(lb)).toEqual(["PASS", "PASS", "PASS", "PASS", "PASS"]);
     const pr = oneScreenVerdicts({ page: "profile", size: "1440 × 900", read: PROFILE_1440 });
@@ -171,6 +171,11 @@ describe("one screen", () => {
     // Three ranked multikill players beside eight Recent form rows: the rows grown to their cap, the rest under the legend. Passes.
     const few = { ...LEADERBOARDS_1440, spare: spare.map((b) => (b.board === "records-multikills" ? { ...b, rows: 3, spare: 140, grown: true } : b)) };
     expect(oneScreenVerdicts({ page: "leaderboards", size: "1920 × 1080", read: few })[4]!.status).toBe("PASS");
+    // A board in pages (10 Dec 2026: the multikills' rows of two-line names at 1366 × 768): less than its tallest row free above its
+    // pager's footer is no band (whole rows a page); a row's room or more is.
+    const paged = (room: number) => ({ ...LEADERBOARDS_1440, spare: spare.map((b) => (b.board === "records-multikills" ? { ...b, rows: 3, spare: 76, paged: true, room, row: 58 } : b)) });
+    expect(oneScreenVerdicts({ page: "leaderboards", size: "1366 × 768", read: paged(40) })[4]!.status).toBe("PASS");
+    expect(oneScreenVerdicts({ page: "leaderboards", size: "1366 × 768", read: paged(60) })[4]!).toMatchObject({ status: "FAIL", detail: { banded: ["Multikills 76px"] } });
     // An empty board (it says so in a line) and a board not drawn are left to the other facts.
     const empty = { ...LEADERBOARDS_1440, spare: spare.map((b) => (b.board === "records-multikills" ? { board: b.board, present: true, rows: 0 } : b.board === "records-milestones" ? { board: b.board, present: false } : b)) };
     expect(oneScreenVerdicts({ page: "leaderboards", size: "1920 × 1080", read: empty })[4]!.status).toBe("PASS");

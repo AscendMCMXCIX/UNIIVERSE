@@ -26,7 +26,7 @@ export const MULTIKILL_MODE_NAMES = { performance: "Performance", total: "Total"
 export const MULTIKILL_NO_COMPARISON = "The comparison data couldn't be read just now, so nobody is placed on Performance.";
 
 /** What a row's figure cell says where it has no figure (multikills.tsx, unplacedWords): the short words only. */
-export const MULTIKILL_REASONS = [/^\d{1,3}(,\d{3})* of \d+ games$/, /^Too few games$/, /^No counts$/, /^Not enough to compare$/, /^—$/];
+export const MULTIKILL_REASONS = [/^\d{1,3}(,\d{3})* of \d+ games$/, /^Too few games$/, /^No counts$/, /^Too little data$/, /^—$/];
 
 /** The board as the page shows it (self-contained, for evaluate). */
 export function readMultikillBoard() {
@@ -34,11 +34,18 @@ export function readMultikillBoard() {
   if (!board) return { present: false };
   const num = (v) => (v === null || v === undefined || v === "" ? null : Number(String(v).replace(/,/g, "").replace("−", "-").replace(/^\+/, "")));
   const drawn = (el) => !!el && el.getBoundingClientRect().width > 0 && el.getBoundingClientRect().height > 0 && getComputedStyle(el).visibility !== "hidden";
+  // The words drawn: each text node in a rendered element outside a visually hidden (1px, clipped) box, wherever the sr-only class is undone by a width.
   const words = (el) => {
     if (!el) return "";
-    const copy = el.cloneNode(true);
-    copy.querySelectorAll(".sr-only").forEach((n) => n.remove());
-    return (copy.textContent ?? "").replace(/\s+/g, " ").trim();
+    const clipped = (e) => { for (; e; e = e.parentElement) { const r = e.getBoundingClientRect(); if (r.width <= 1 && r.height <= 1 && getComputedStyle(e).overflow === "hidden") return true; } return false; };
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    let text = "";
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+      const p = n.parentElement;
+      if (!p || clipped(p) || (p.checkVisibility ? !p.checkVisibility() : getComputedStyle(p).display === "none")) continue;
+      text += n.textContent;
+    }
+    return text.replace(/\s+/g, " ").trim();
   };
   const KINDS = ["double", "triple", "quadra", "penta", "total"];
   const rows = [...board.querySelectorAll("[data-testid=multikill-row]")].map((r) => {
@@ -101,7 +108,8 @@ export function readMultikillBoard() {
     multipliers: /\b[2-5]\s?×/.test(board.textContent ?? ""),
     // No InfoTip, no ⓘ and no Peek anywhere on the boards (the season select and the record game's window stay).
     tips: grid.querySelectorAll("button[aria-describedby]").length + [...grid.querySelectorAll("button")].filter((b) => (b.textContent ?? "").trim() === "ⓘ").length,
-    peeks: document.querySelectorAll("[data-peek-panel], [data-testid=leaderboards] [data-peek-row]").length,
+    // The record game's window keeps its own (its cells are data-peek-row); the player Peek is gone from the boards.
+    peeks: document.querySelectorAll("[data-testid=player-peek], [data-testid=form-row] [data-peek-row], [data-testid=multikill-row] [data-peek-row], [data-testid=milestone] [data-peek-row]").length,
     // On the public page the names are not links (no profile there).
     publicPage: location.pathname.startsWith("/public/"),
     empty: !!board.querySelector("[data-testid=multikills-empty]"),
@@ -179,7 +187,8 @@ export function multikillVerdicts({ kind, read }) {
     const full = rows.every((r) => JSON.stringify(r.labels) === JSON.stringify(Object.values(MULTIKILL_COLUMNS)) && r.twoLines);
     fact("phone rows: two lines, the kinds under the name by their full names", full, { rows: rows.length, different: rows.filter((r) => !r.twoLines || r.labels.length !== 5).length });
   }
-  const limit = kind === "phone" ? 80 : 56;
+  // A row may grow into its board's spare room up to 3.5rem (board-fill.ts) and its line: 60px on a table.
+  const limit = kind === "phone" ? 80 : 60;
   const tallest = Math.max(...rows.map((r) => r.height));
   fact(`compact rows: none taller than ${limit}px`, tallest <= limit, { rows: rows.length, tallest });
   return out;

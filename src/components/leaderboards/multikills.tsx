@@ -30,7 +30,7 @@ import { SECTIONS } from "./sections";
 
   Members without a place under the sort sit below the placed ones, their figure cell saying why in
   a few words: "14 of 20 games" (Rate and Performance need 20 counted games), "Too few games" (under
-  10), "Not enough to compare" (Performance: too few of their games have enough comparison games).
+  10), "Too little data" (Performance: too few of their games have enough comparison games).
   No pop-out, no tip, no Peek: the name opens the profile; nothing else on a row is pressed.
 
   By the board's own width:
@@ -65,9 +65,11 @@ type Counted = (typeof COUNTED)[number];
 /** The columns: one template for the narrow board's two lines, a table's from 27rem, roomier from 36rem. */
 const MK_COLS =
   "flex h-full flex-col [--dl-cols:1.75rem_minmax(0,1fr)_auto] " +
-  "@min-[27rem]/list:[--dl-cols:1.5rem_minmax(0,1fr)_2.5rem_2.25rem_2.5rem_2.25rem_2.25rem_4rem] " +
+  "@min-[27rem]/list:[--dl-cols:1.25rem_minmax(0,1fr)_repeat(5,2.625rem)_3.25rem] " +
   "@min-[36rem]/list:[--dl-cols:2rem_minmax(0,1fr)_repeat(5,3rem)_4.5rem]";
 /** The table's column gap: 6px (the rows' and the headings' alike), 8px from 36rem. */
+/** Under 15rem (a 320px phone at 125% text and more): the name takes the row's width, the figure (or its reason) a line of its own under the kinds, level with them. */
+const NARROW_FIGURE = "@max-[15rem]/list:col-[1/-1] @max-[15rem]/list:row-[3/4] @max-[15rem]/list:justify-start @max-[15rem]/list:pt-0.5 @max-[15rem]/list:text-left";
 const TABLE_GAP = "@min-[27rem]/list:gap-x-1.5! @min-[36rem]/list:gap-x-2!";
 const COL: Record<Counted | "figure", string> = {
   double: "@min-[27rem]/list:col-[3/4]",
@@ -168,7 +170,7 @@ export function Multikills({ records, players, className, cap }: { records: Reco
 /** The three modes, the shared segmented control (a radio group of text-led choices). */
 function ModeControl({ mode, onPick }: { mode: MultikillMode; onPick: (m: MultikillMode) => void }) {
   return (
-    <div role="radiogroup" aria-label="Rank the multikills by" className={segmentedGroupClass("-my-1.5 flex-nowrap")} data-testid="multikill-modes">
+    <div role="radiogroup" aria-label="Rank the multikills by" className={segmentedGroupClass("-my-1.5 flex-nowrap max-sm:flex-wrap")} data-testid="multikill-modes">
       {MULTIKILL_MODES.map((m) => (
         <button key={m} type="button" role="radio" aria-checked={mode === m} onClick={() => onPick(m)} className={segmentClass(mode === m, { className: "px-2" })} data-value={m} data-testid={`multikill-mode-${m}`}>
           {MODE_LABEL[m]}
@@ -233,7 +235,7 @@ function unplacedWords(r: MultikillRow, why: ReturnType<typeof unplacedReason>, 
   if (why === "not-enough") return { short: "Too few games", spoken: `Not placed: too few games (a place needs ${formatCount(rankedFrom)})` };
   if (why === "no-games") return { short: "No counts", spoken: "Not placed: no game with multikill counts" };
   if (comparison === "none") return { short: "—", spoken: "Not placed: the comparison data couldn't be read just now" };
-  return { short: "Not enough to compare", spoken: "Not placed: not enough comparison data for these champions and roles" };
+  return { short: "Too little data", spoken: "Not placed: not enough comparison data for these champions and roles" };
 }
 
 /**
@@ -311,7 +313,7 @@ function MultikillRowItem({ r, p, tie, mode, sort, comparison, rankedFrom }: { r
               </span>
             ))}
           </span>
-          <span role="cell" className={cn("row-[1/2] flex min-w-0 justify-end self-center text-right", COL.figure)} data-testid="multikill-figure" data-figure={figure} data-unplaced-reason={why ?? undefined}>
+          <span role="cell" className={cn("row-[1/2] flex min-w-0 justify-end self-center text-right", NARROW_FIGURE, COL.figure)} data-testid="multikill-figure" data-figure={figure} data-unplaced-reason={why ?? undefined}>
             {shown !== null ? (
               <span className={cn("text-base font-semibold leading-6 tabular-nums", sort === figure ? "text-fg" : "text-fg-muted")} data-testid="multikill-figure-value">
                 {shown}
@@ -328,7 +330,7 @@ function MultikillRowItem({ r, p, tie, mode, sort, comparison, rankedFrom }: { r
       }
     >
       {/* The player as their card names them (the name opens the profile on the members' page), and the games behind the figures under it. */}
-      <span role="cell" className="col-[2/3] row-[1/2] flex min-w-0 flex-col self-center" data-testid="multikill-player">
+      <span role="cell" className="col-[2/3] row-[1/2] flex min-w-0 flex-col self-center @max-[15rem]/list:col-[2/-1]" data-testid="multikill-player">
         <MemberCell look={p.look} name={p.name} avatar={false} you={r.you} nameHref={p.profileHref ?? undefined} nameTestId="board-member-name" nameClassName="*:wrap-break-word" className="min-w-0 leading-5" />
         <span className="text-xs leading-4 tabular-nums text-fg-muted" data-testid="multikill-games">
           {gamesText}
