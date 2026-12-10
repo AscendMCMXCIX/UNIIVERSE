@@ -239,7 +239,7 @@ function unplacedWords(r: MultikillRow, why: ReturnType<typeof unplacedReason>, 
   if (why === "provisional") return { short: `${formatCount(r.counted)} of ${formatCount(rankedFrom)} games`, spoken: `Not placed yet: ${formatCount(r.counted)} of the ${formatCount(rankedFrom)} games a place needs` };
   if (why === "not-enough") return { short: `${formatCount(r.counted)} of ${formatCount(rankedFrom)} games`, spoken: `Not placed: too few games (a place needs ${formatCount(rankedFrom)})` };
   if (why === "no-games") return { short: "No counts", spoken: "Not placed: no game with multikill counts" };
-  if (comparison === "none") return { short: "—", spoken: "Not placed: the comparison data couldn't be read just now" };
+  if (comparison === "none") return { short: "No data", spoken: "Not placed: the comparison data couldn't be read just now" };
   return { short: "Too little data", spoken: "Not placed: not enough comparison data for these champions and roles" };
 }
 

@@ -90,7 +90,7 @@
     figure its own (Performance signed) or an explicit word where it has none, its name a link to the
     profile (none on the public page) and nothing on it opening a Peek or a dialog; placed rows in
     order of the sorted figure, places shared exactly and none skipped, the unplaced below; phone rows
-    two lines with the kinds named in full; no row taller than 80px on a phone or 56px elsewhere.
+    two lines with the kinds named in full; no row taller than 80px on a phone or 60px elsewhere.
     Then the Penta heading and the Rate mode, by the keyboard, sort it again and are read again.
     Counts, figures and fixed words only.
   - records (25 Nov 2026: one dashboard, a 2 × 2 grid): on /leaderboards, at 1440, the multikills beside

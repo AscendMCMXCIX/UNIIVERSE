@@ -340,7 +340,8 @@ describe("multikills", () => {
     const none = render({ records: { multikills: { ...MULTIKILLS, comparison: "none", lines: { ...MULTIKILLS.lines, performance: "The comparison data couldn't be read just now, so nobody is placed on Performance." }, rows: MULTIKILLS.rows.map((r) => ({ ...r, expected: null, performance: null, compared: 0, comparison: "none" as const })) } } });
     expect(shownOf(none, "multikill-line")).toBe("The comparison data couldn't be read just now, so nobody is placed on Performance.");
     expect(none).not.toContain("data-place=");
-    expect(shownOf(rowHtml(none, "ash"), "multikill-figure-reason")).toBe("—");
+    // Insufficient comparison data marked plainly in the cell itself, not a bare dash (review M2).
+    expect(shownOf(rowHtml(none, "ash"), "multikill-figure-reason")).toBe("No data");
     expect(none).toContain("Not placed: the comparison data couldn&#x27;t be read just now");
   });
 

@@ -146,7 +146,7 @@ describe("the Production check's Multikills board facts", () => {
   });
 
   it("warn, not fail, where the comparison data couldn't be read (the line saying so) or no member has a game with counts", () => {
-    const none: MultikillBoardRead = { ...withRows(() => ({ comparison: "none", performance: null, place: null, unplaced: "comparison", figureReason: "comparison", figureText: null, figureValue: null, reasonText: "—" })), comparison: "none", line: MULTIKILL_NO_COMPARISON };
+    const none: MultikillBoardRead = { ...withRows(() => ({ comparison: "none", performance: null, place: null, unplaced: "comparison", figureReason: "comparison", figureText: null, figureValue: null, reasonText: "No data" })), comparison: "none", line: MULTIKILL_NO_COMPARISON };
     expect(failed(none)).toEqual([]);
     expect(verdicts(none).filter((v) => v.status === "WARN")).toHaveLength(1);
     // Without the words saying so, it fails.

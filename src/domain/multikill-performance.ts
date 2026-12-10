@@ -154,7 +154,7 @@ export function rankMultikills(rows: readonly MemberMultikills[], sort: Multikil
     (b.value ?? -Infinity) - (a.value ?? -Infinity) ||
     b.m.counted - a.m.counted ||
     b.m.games - a.m.games ||
-    nameOf(a.m.playerId).localeCompare(nameOf(b.m.playerId));
+    nameOf(a.m.playerId).localeCompare(nameOf(b.m.playerId), "en");
   const sorted = withReason.sort(order);
   const placed = sorted.filter((x) => x.reason === null);
   return sorted.map((x) => {

@@ -993,7 +993,7 @@ test("the Multikills board: full headings, three modes, sorting by every kind (k
     expect(r.kinds[4], "Total: the four kinds added up").toBe(r.kinds.slice(0, 4).reduce((a, b) => a + b, 0));
     if (r.counted > 0) expect(r.rate, "rate: 100 × Total ÷ counted games").toBe(Math.round((1000 * r.kinds[4]!) / r.counted) / 10);
     if (r.place !== null) expect(r.figure, "a placed row's signed figure").toMatch(/^[+−]?\d+\.\d$/);
-    else expect(r.reason, "an unplaced row says why in words").toMatch(/^(\d+ of \d+ games|Too few games|No counts|Too little data|—)$/);
+    else expect(r.reason, "an unplaced row says why in words").toMatch(/^(\d+ of \d+ games|Too few games|No counts|Too little data|No data|—)$/);
   }
   // Performance places most of the demo's members (its other players on the members' champions in their positions), each with
   // its signed figure as the row's own, highest first; the substitutes stay below, unplaced on their games.

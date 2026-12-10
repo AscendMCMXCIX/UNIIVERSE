@@ -123,6 +123,26 @@ describe("rankMultikills", () => {
     expect(rankMultikills(rows, "performance", names).map((r) => r.playerId)).toEqual(["c", "d", "a", "b"]);
   });
 
+  it("orders names on an exact tie under one fixed locale, so the server and the browser draw the same order (review M1)", () => {
+    // Under Swedish collation "Ä" follows "Z"; under English it sorts with "A". The board ranks in a client component, so a
+    // locale left to the runtime could order the server's HTML and the browser's render differently (a hydration mismatch).
+    const seen: unknown[] = [];
+    const real = String.prototype.localeCompare;
+    String.prototype.localeCompare = function (this: string, that: string, locales?: Intl.LocalesArgument, options?: Intl.CollatorOptions) {
+      seen.push(locales);
+      return real.call(this, that, locales, options);
+    };
+    try {
+      const nameOf = (id: string) => ({ z: "Zed", a: "Äsa" })[id]!;
+      const rows = [row("z", { performance: 5, counted: 30, games: 30 }), row("a", { performance: 5, counted: 30, games: 30 })];
+      expect(rankMultikills(rows, "performance", nameOf).map((r) => r.playerId)).toEqual(["a", "z"]);
+    } finally {
+      String.prototype.localeCompare = real;
+    }
+    expect(seen.length).toBeGreaterThan(0);
+    expect(seen.every((l) => l === "en")).toBe(true);
+  });
+
   it("lists the unplaced after the placed: provisional, then too little comparison data, then too few games, then none counted", () => {
     const rows = [
       row("none", { counted: 0, games: 3, rate: null, performance: null, total: 0, status: "not-enough" }),

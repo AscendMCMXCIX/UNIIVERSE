@@ -26,7 +26,7 @@ export const MULTIKILL_MODE_NAMES = { performance: "Performance", total: "Total"
 export const MULTIKILL_NO_COMPARISON = "The comparison data couldn't be read just now, so nobody is placed on Performance.";
 
 /** What a row's figure cell says where it has no figure (multikills.tsx, unplacedWords): the short words only. */
-export const MULTIKILL_REASONS = [/^\d{1,3}(,\d{3})* of \d+ games$/, /^Too few games$/, /^No counts$/, /^Too little data$/, /^—$/];
+export const MULTIKILL_REASONS = [/^\d{1,3}(,\d{3})* of \d+ games$/, /^Too few games$/, /^No counts$/, /^Too little data$/, /^No data$/, /^—$/];
 
 /** The board as the page shows it (self-contained, for evaluate). */
 export function readMultikillBoard() {

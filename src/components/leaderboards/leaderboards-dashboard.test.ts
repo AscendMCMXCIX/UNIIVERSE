@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -156,6 +158,11 @@ describe("Leaderboards, one page", () => {
     expect(html).not.toMatch(/data-testid="[\w-]*-tip"/);
     expect(html).toMatch(/data-testid="board-member-profile" href="\/players\/ash"/);
     expect(html).toContain('href="/leaderboards?match=OC1_001"');
+  });
+
+  it("leaves the player Peek's address alone: the record game no longer clears ?player= (no player Peek since 10 Dec 2026; review M6)", () => {
+    const source = readFileSync(join(__dirname, "record-game.tsx"), "utf8");
+    expect(source).not.toMatch(/dropOtherPeek|closeInPlace|"player"/);
   });
 
   it("nests nothing a browser would rearrange: no block inside a paragraph, only li in a list, no link in a link", () => {
