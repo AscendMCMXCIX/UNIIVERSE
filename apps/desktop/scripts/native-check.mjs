@@ -308,7 +308,11 @@ try {
   // to the custom protocol and its outcome, Tauri's warning, and any policy refusal. Then a request
   // of the page's own to the same origin (without Tauri's invoke key, so Tauri refuses it with a 500
   // and runs nothing) shows whether the policy lets the origin through even if the app's own first
-  // command had already switched to the fallback before the check began.
+  // command had already switched to the fallback before the check began. On Windows the policy's
+  // http://ipc.localhost is what lets https://ipc.localhost through (CSP 3 lets an http source match
+  // the same host over https; nothing else in connect-src matches it): Desktop run 48451022675
+  // (WebView2 158.0.4370.45) had the command answered by the custom protocol, with no fallback and no
+  // refusal, so the policy needs no https entry and must keep that one.
   const transport = (
     await inPage(`const requests = [];
       const warnings = [];
@@ -373,9 +377,25 @@ try {
     direct.value === "refused" && other.value === "refused" && seen.length === before && connect.filter((v) => v.directive.startsWith("connect-src")).length >= 2,
     `server ${direct.value}, other host ${other.value}, connect-src violations ${connect.filter((v) => v.directive.startsWith("connect-src")).length}, requests the server saw ${seen.length - before}`,
   );
-  const evaluated = await inPage(`try { eval("1 + 1"); return "ran"; } catch (e) { return e.name; }`);
-  const constructed = await inPage(`try { new Function("return 1")(); return "ran"; } catch (e) { return e.name; }`);
-  record("the page cannot evaluate strings as code", evaluated.value === "EvalError" && constructed.value === "EvalError", `eval ${evaluated.value}, Function ${constructed.value}`);
+  // Code from strings, tried in a task of the page's own (a timer). A WebDriver script is a DevTools
+  // evaluation, and on Chromium, so in WebView2, eval and new Function run inside one whatever the
+  // page's policy says: in Desktop run 48451022675 both ran inside the script, and Chromium 158 gave
+  // the same locally, with EvalError from a timer under the same policy. So the script's own attempt
+  // tests the driver, not the page: it is shown, not judged.
+  const fromTimer = (code) => `return await new Promise((resolve) => setTimeout(() => { try { ${code}; resolve("ran"); } catch (e) { resolve(e.name); } }, 0));`;
+  const inScript = (code) => `try { ${code}; return "ran"; } catch (e) { return e.name; }`;
+  const evaluated = (await inPage(fromTimer(`eval("1 + 1")`))).value;
+  const constructed = (await inPage(fromTimer(`new Function("return 1")()`))).value;
+  await settle();
+  const evalRefusals = (await violations()).filter((v) => v.blocked === "eval").length;
+  const scripted = [(await inPage(inScript(`eval("1 + 1")`))).value, (await inPage(inScript(`new Function("return 1")()`))).value];
+  await settle();
+  await violations();
+  record(
+    "the page cannot evaluate strings as code",
+    evaluated === "EvalError" && constructed === "EvalError",
+    `in the page's own task: eval ${evaluated}, Function ${constructed}, policy refusals of eval ${evalRefusals}; inside the WebDriver script itself: eval ${scripted[0]}, Function ${scripted[1]}`,
+  );
   await inPage(`const inline = document.createElement("script"); inline.textContent = "window.__inlineRan = true"; document.head.append(inline);
     const remote = document.createElement("script"); remote.src = "https://example.com/x.js"; document.head.append(remote);
     const frame = document.createElement("iframe"); frame.src = "https://example.com/"; document.body.append(frame);
