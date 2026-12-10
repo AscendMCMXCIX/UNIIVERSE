@@ -34,13 +34,13 @@ Otherwise it is routine, reversible engineering within the approved scope, and I
 | D1 | The desktop session's lifetime | 24 hours from sign-in, as on the web | Only if you want longer | — |
 | D2 | Windows code signing | The Microsoft Store (free, private audience) if you accept its three conditions and both my free packaging check and Microsoft's certification pass; otherwise a signed installer (about US$120–310 a year) | **Yes** | Before phase 13 if possible; before phase 16 at the latest |
 | D2.1 | SmartScreen's prompt on a signed installer | Allow, in writing, one step after a publisher check: an exception to your own rule | **Yes**, if D2 is a signed installer | With D2 |
-| D3 | Where installers and updates are hosted | A private releases repository, with downloads through the UNIIVERSE server | **Yes**, unless D2 is the Store | Late in phase 16 |
+| D3 | Where installers and updates are hosted | A private releases repository, with downloads through the UNIIVERSE server | **Yes**, unless D2 is the Store | Late in phase 16; then each release |
 | D3-a | How the app downloads under D3 | A fresh redirect from the server; the member's token never leaves it | No | Phase 16 |
 | D4 | The local copy at rest | B: the Windows account and device encryption, as designed, with five additions | Only if you want encryption inside the app, or a PIN at each start | Before members install |
 | D5 | The Windows build-and-test workflow | Finish it on free runners | Decided (9 Dec) | Under way |
 | D6 | Standing approval to merge into `uniiverse-2.0` | Approve, with five conditions | **Yes** | Now: phase 7's pull request is the first |
 | D7 | A deployment that is not production | A local production build, on the dev container and the Windows runner | Only if you want Vercel previews; you accept three moved tests at phase 18 | Phase 18 |
-| D8 | The server additions on production | One itemised request at phase 14's close; a short "go" at phase 18 | **Yes** | Phases 14 and 18 |
+| D8 | The server additions on production | One itemised request at phase 14's close; a short "go" at phase 18 | **Yes** | Phases 14 and 18; in phase 16, its standing rule for updates that carry a migration |
 | D9 | CommunityDragon's art on the desktop | A: a cached copy of the same 15 files the website loads | **Yes**: one word, A or C | Now, or when Riot answers A6; before the release candidate at the latest (C would be a gap you accept at release checklist item 2). The fallbacks ship until then |
 | A1 | Tag the 1.0 baseline | Optional; nothing is lost without it | Only if you want the tag | Any time |
 | A2 | Prove your copy of the backup passphrase | The five-minute check | **Yes** | Now |
@@ -94,8 +94,9 @@ Then send one message: "A4 done" (or "A4: `UNIIVERSE_AUTH_SECRET` not recorded")
 ### Later
 
 - **Q1a**, after phase 16: approve the desktop paragraph; it goes live with D8's batch, or before.
-- **D3 and A5**, late in phase 16, unless D2 is the Store: the releases repository, its token and the update key.
-- **D8**: the itemised list when phase 14 closes; a short "go" at phase 18.
+- **D3 and A5**, late in phase 16, unless D2 is the Store: the releases repository, its token and the update key. The recommended set-up needs GitHub Pro kept (`docs/OWNER_ACTIONS.md` item 31).
+- **Each release:** run the release workflow (D3, step 7), or submit the Store package (D2).
+- **D8**: the itemised list when phase 14 closes; in phase 16, its standing rule for desktop updates that carry a migration, with `RELEASING.md`; a short "go" at phase 18.
 - **AW1, and D7's three moved tests**: accept them before the release candidate goes to anyone (release checklist item 1).
 - **AW3**: each raise of the minimum desktop version, from phase 18.
 - **D4**, optional: ask for encryption inside the app, or a PIN at each start, before members install.
@@ -162,7 +163,7 @@ So the Store is not certain until a first certification passes, and a signed ins
 **Before you choose, at no cost.** I package the app as MSIX on the Windows runner, then install and run it there. This runs in CI only, with a throwaway certificate trusted only on that disposable machine. It tests WebView2, the data folders and Credential Manager inside a package. If it fails, a signed installer is the answer. Meanwhile CI keeps building and testing unsigned builds on Windows, and no unsigned build goes on anyone's PC.
 
 **Consequences:**
-- **Store:** no cost. An individual developer account may list the app under your own name. Raising the minimum desktop version waits for Store delivery. The privacy notice must mention Microsoft's testers and the members' Microsoft accounts (Q1a); its promise that no email address is asked for or stored (`src/app/privacy/page.tsx`) would no longer hold. If certification asks for consent under policy 10.5.2 or 10.5.3, the app needs a consent step that each member accepts and can withdraw. That is new scope, and it comes back to you. The release checklist's checks of a signed installer become checks of the Store package.
+- **Store:** no cost. An individual developer account may list the app under your own name. Each release is a submission you make in Partner Center, or, after the first, one sent through Microsoft's submission API with a key you create, which is a secret. Raising the minimum desktop version waits for Store delivery. The privacy notice must mention Microsoft's testers and the members' Microsoft accounts (Q1a); its promise that no email address is asked for or stored (`src/app/privacy/page.tsx`) would no longer hold. If certification asks for consent under policy 10.5.2 or 10.5.3, the app needs a consent step that each member accepts and can withdraw. That is new scope, and it comes back to you. The release checklist's checks of a signed installer become checks of the Store package.
 - **Signed installer:** about US$120–310 a year, every year. Moving between Artifact Signing and a certificate keeps the installer and the updater; only SmartScreen reputation may start again. Moving to or from the Store means members reinstall.
 - **No answer:** development continues, but no installer reaches a real PC. Phase 13's figures on your PC, phase 16's real-hardware exit and the release candidate wait. Lead times then add to the wait: days for the Store's identity check or a certificate; 1 to 30 business days for an organisation's Artifact Signing validation.
 
@@ -191,25 +192,27 @@ So the Store is not certain until a first certification passes, and a signed ins
 
 **Why:**
 - **Private.** UNIIVERSE runs on a Riot Personal key, which is "for … a small private community"; public consumption "includes open alpha/beta tests". The public repository's releases (C) can be downloaded by anyone.
-- **Free, and inside the budget.** GitHub states no size or bandwidth limit for releases. The file goes from GitHub straight to the member, past Vercel's 4.5 MB response limit and Supabase's shared egress, which went over its allowance in October 2026. Supabase Storage (B) and Vercel Blob (E) would draw on production's allowances.
+- **Free, and inside the budget.** GitHub sets no limit on a release's total size or on bandwidth; each file must be under 2 GiB. The file goes from GitHub straight to the member, past Vercel's 4.5 MB response limit and Supabase's shared egress, which went over its allowance in October 2026. Supabase Storage (B) and Vercel Blob (E) would draw on production's allowances.
 - **A safe build.** Anyone signed in to GitHub can read a public repository's logs and artifacts, and anyone with write access can read its secrets. So release builds run in the private repository.
-- **A safer key.** The build job holds no secret. A separate signing job, tied to a protected "release" environment, runs only the pinned Tauri command-line tool to sign, verify and publish. Build scripts run with their job's environment, so a key in the build job would be within reach of every dependency's build script.
+- **A safer key.** The build job holds no secret. A separate signing job, tied to a "release" environment that only `main` may use (on Pro, a private repository cannot require a reviewer), runs none of the project's code: only the pinned Tauri command-line tool to sign, a pinned verifier (for example minisign) to check the signature against the committed public key, and GitHub's own command-line tool to publish. Build scripts run with their job's environment, so a key in the build job would be within reach of every dependency's build script.
 
 **Consequences:**
 - About 20 minutes of your steps. The endpoint reaches production only with D8, and the token is a production secret.
-- Builds share GitHub Pro's included Actions minutes with the backups: an estimated US$0.25–0.50 of the US$18 monthly allowance per build (not yet measured). An Actions budget of US$0 with "stop usage" makes billing impossible.
+- Every release, fixes included, waits for you to run the release workflow (step 7): sessions cannot reach that repository (step 1).
+- D3 and A5 need GitHub Pro to stay (`docs/OWNER_ACTIONS.md` item 31, still open). On GitHub Free a private repository can have no environments, so step 2 cannot be done and the key could not be limited to `main`: it would be a repository secret that a workflow on any branch could use. The fallback is A5's alternative: signing each release on your own PC.
+- Builds share GitHub Pro's included Actions minutes with the backups: an estimated US$0.25–0.50 of the US$18 monthly allowance per build (not yet measured). An Actions budget of US$0 with "stop usage" on the whole account stops Actions billing from the day it is set (usage earlier that month does not count against it). But if builds and backups use up the US$18 in a month, it stops every Actions job in your private repositories until the next month, or until you raise the budget. That includes the weekly backup in `uniiverse-backups`, and the daily Backup age check that would report it missing. Using up the allowance would take dozens of builds in a month, and GitHub emails you at 90% and 100% of it (step 6): from the 90% email, releases wait for the next month. A budget on the releases repository alone would let the backups be billed instead.
 - A failing or expired token means "no update offered", shown on System Health, never a broken app.
 - Withdrawing a bad release means publishing a higher version; deleting a release only stops new downloads.
 - **No answer:** the endpoint, the workflow and their tests are still built, with mocks and throwaway keys. But nothing can be given to members privately, and phase 19's update from one candidate to the next cannot run.
 
 **Your steps**, late in phase 16, when I tell you:
-1. Create a private repository (for example, `uniiverse-releases`). Make sure the GitHub app that sessions use does not reach it: Settings → Applications → Installed GitHub Apps → that app → Repository access → only selected repositories, leaving it out.
-2. In it: Settings → Environments → a new environment "release", limited to `main`. A5's secrets go there.
+1. Create a private repository (for example, `uniiverse-releases`). Make sure the GitHub app that sessions use does not reach it: your account's Settings → Applications → Installed GitHub Apps → Configure beside that app (I name it when I send the steps) → Repository access. If it reads "All repositories", choose "Only select repositories", select UNIIVERSE and any other repository sessions should keep reaching, but not the new one → Save. If it already reads "Only select repositories", leave it.
+2. In it: Settings → Environments → New environment → name `release` → Configure environment → Deployment branches → Selected branches and tags → Add deployment branch or tag rule → Ref type Branch, name pattern `main` → Add rule. A5's secrets go there.
 3. Copy the release workflow into it when I report it ready. Copying it is your approval of the new workflow.
-4. Create a fine-grained token for that repository only, with Contents read-only and an expiry of up to 366 days. Record it in your password manager; never paste it into a chat.
-5. With D8: add the token and the repository's name in Vercel, for Production only.
-6. Recommended: an Actions budget of US$0 with "stop usage".
-7. For each release: Actions → Release → Run workflow, on a tag that passed CI.
+4. Create a fine-grained token for that repository only, with Contents read-only and an expiry of up to 366 days. Record it in your password manager; never paste it into a chat. Put a reminder in your calendar a fortnight before it expires, to make a new one.
+5. With D8: add the token, as type Secret, and the repository's name, in Vercel, for Production only.
+6. Recommended: an Actions budget of US$0 with "stop usage" on the whole account, and GitHub's included-usage alerts turned on (github.com/settings/billing → Budgets and alerts).
+7. For each release, in it: Actions → Release → Run workflow, with the branch left on `main` (the only branch the "release" environment accepts) and the commit I name (one that passed CI) in its box → Run workflow.
 
 ### D3-a · How the app downloads under D3's option A
 
@@ -318,7 +321,7 @@ Neither the app nor WebView2 encrypts them. The sign-in token is not there: it i
 
 **Rollback:** Hobby rolls back only to the previous deployment, and additive tables stay after a code rollback. So the plan is one step back, then a revert merge with your approval. Migrations set a short lock wait, as 0074 and 0076 do.
 
-**Later:** every desktop update that carries a migration needs a production deploy first. A standing rule for those will come to you as a separate decision.
+**Later:** every desktop update that carries a migration needs a production deploy first. A standing rule for those will come to you as a separate decision, with `RELEASING.md` in phase 16.
 
 ### D9 · CommunityDragon's rank crests and role icons on the desktop
 
