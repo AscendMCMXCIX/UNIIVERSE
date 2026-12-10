@@ -29,9 +29,11 @@
 #
 # Artifacts: only on failure, only test traces, logs and screenshots of the synthetic data, kept 7
 # days. Never an installer or an executable: anyone can download a public repository's artifacts.
-# Caches share the repository's 10 GB with CI, so they stay small: pnpm's store (setup-node, as CI),
-# Playwright's Chromium on Linux under CI's own key (shared with CI, no extra space) and tauri-driver's
-# binary. Rust's build output is not cached.
+# Caches share the repository's 10 GB with CI, so this workflow adds almost nothing: Playwright's
+# Chromium on Linux under CI's own key (restored from CI's entry, about 290 MB, no extra space) and
+# tauri-driver's binary on Windows (about 0.6 MB per branch). pnpm's store is not cached: uncached,
+# the install took 5 s on Linux and 14 s on Windows (run 48432989116), against an entry of hundreds of
+# MB per system and branch. Rust's build output is not cached either.
 name: Desktop
 
 on:
@@ -78,7 +80,6 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 24
-          cache: pnpm
       - run: pnpm install --frozen-lockfile
       - id: typecheck
         name: Desktop typecheck
@@ -209,7 +210,6 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 24
-          cache: pnpm
       - run: pnpm install --frozen-lockfile
       - id: typecheck
         name: Desktop typecheck
@@ -247,7 +247,7 @@ jobs:
         name: The shell, built with MSVC (tauri build --no-bundle)
         if: ${{ !cancelled() && steps.demo.outcome == 'success' }}
         run: pnpm --dir apps/desktop exec tauri build --no-bundle
-      # tauri-driver at its pinned version, built once and kept in the cache (about 5 MB). Restored and
+      # tauri-driver at its pinned version, built once and kept in the cache (about 0.6 MB). Restored and
       # saved apart, so a failed check later in the job does not throw the build away.
       - id: tauri-driver-cache
         if: ${{ !cancelled() && steps.shell.outcome == 'success' }}
@@ -304,12 +304,13 @@ jobs:
           "EDGE_DRIVER=$driver" >> $env:GITHUB_ENV
           "- Edge driver: $version ($source)" >> $env:GITHUB_STEP_SUMMARY
       # The checks of docs/2.0/TESTING.md §4 inside the built app, against the check's own synthetic
-      # server: no xvfb, D-Bus or keyring session here, and the real Credential Manager.
+      # server: no xvfb, D-Bus or keyring session here, and the real Credential Manager. msedgedriver
+      # keeps its own log of the launch, which the check quotes if the session does not start.
       - name: Native check (tauri-driver, WebView2)
         if: ${{ !cancelled() && steps.shell.outcome == 'success' && steps.tauri-driver.outcome == 'success' && steps.edge-driver.outcome == 'success' }}
         working-directory: apps/desktop
         shell: pwsh
-        run: node scripts/native-check.mjs --native-driver "$env:EDGE_DRIVER" --screenshot "$env:RUNNER_TEMP\native-check.png"
+        run: node scripts/native-check.mjs --native-driver "$env:EDGE_DRIVER" --driver-log "$env:RUNNER_TEMP\msedgedriver.log" --screenshot "$env:RUNNER_TEMP\native-check.png"
       - uses: actions/upload-artifact@v7
         if: failure()
         with:
@@ -317,5 +318,6 @@ jobs:
           path: |
             apps/desktop/test-results
             ${{ runner.temp }}/native-check.png
+            ${{ runner.temp }}/msedgedriver.log
           retention-days: 7
           if-no-files-found: ignore

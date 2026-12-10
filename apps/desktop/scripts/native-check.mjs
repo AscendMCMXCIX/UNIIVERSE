@@ -27,12 +27,21 @@
   passes. A skip never fails the run; a check the platform can run is never skipped. With
   GITHUB_STEP_SUMMARY set (GitHub Actions), the results are also written to the job's summary.
 
-  Usage: node scripts/native-check.mjs [--app <binary>] [--server <origin>] [--native-driver <path>] [--screenshot <file.png>]
+  When tauri-driver cannot start the app on Windows, the check says why it could not, as far as the
+  machine shows it: the app's, WebView2's and the drivers' processes with their command lines while
+  the session was starting, any DevToolsActivePort file, the Edge and WebView2 policies, and (with
+  --driver-log) msedgedriver's own log of the launch. It then starts the app itself, its WebView2
+  told to serve DevTools on a port as msedgedriver's launch would, and attaches a session to it
+  through tauri-driver (msedgedriver's attach mode): the launch stays a failed check, and the other
+  checks still run in the same build.
+
+  Usage: node scripts/native-check.mjs [--app <binary>] [--server <origin>] [--native-driver <path>] [--driver-log <file>] [--screenshot <file.png>]
 */
 import { spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { appendFileSync, existsSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -46,6 +55,7 @@ const platform = windows ? "Windows (WebView2)" : process.platform === "linux" ?
 const app = option("app", join(root, "src-tauri", "target", "release", windows ? "uniiverse.exe" : "uniiverse"));
 const serverOrigin = new URL(option("server", "http://127.0.0.1:3000"));
 const nativeDriver = option("native-driver", null);
+const driverLog = option("driver-log", null);
 const screenshot = option("screenshot", null);
 const driverPort = 4444;
 
@@ -103,13 +113,20 @@ await new Promise((resolve, reject) => {
 });
 
 // ---- WebDriver -----------------------------------------------------------------------------
-const driverLog = [];
+const driverOutput = [];
 // On Windows the platform's driver is msedgedriver of the WebView2 runtime's version, passed by path
 // (tauri-driver otherwise takes the first msedgedriver.exe on PATH, which may be another version's).
-const driverArgs = ["--port", String(driverPort), ...(nativeDriver ? ["--native-driver", nativeDriver] : [])];
+// With --driver-log, tauri-driver starts it through a one-line wrapper that adds msedgedriver's own
+// verbose log: what it launched, how it set up WebView2, and where it looked for the DevTools port.
+let platformDriver = nativeDriver;
+if (windows && nativeDriver && driverLog) {
+  platformDriver = join(mkdtempSync(join(tmpdir(), "uniiverse-native-check-")), "msedgedriver-with-log.cmd");
+  writeFileSync(platformDriver, `@"${nativeDriver}" %* --verbose "--log-path=${driverLog}"\r\n`);
+}
+const driverArgs = ["--port", String(driverPort), ...(platformDriver ? ["--native-driver", platformDriver] : [])];
 const driver = spawn(process.env.TAURI_DRIVER ?? "tauri-driver", driverArgs, { stdio: ["ignore", "pipe", "pipe"] });
-driver.stdout.on("data", (d) => driverLog.push(String(d)));
-driver.stderr.on("data", (d) => driverLog.push(String(d)));
+driver.stdout.on("data", (d) => driverOutput.push(String(d)));
+driver.stderr.on("data", (d) => driverOutput.push(String(d)));
 /** Ends tauri-driver, and on Windows the native driver and app it started (no signals there: the whole process tree). */
 function stopDriver() {
   if (windows && driver.pid) spawnSync("taskkill", ["/pid", String(driver.pid), "/T", "/F"], { stdio: "ignore" });
@@ -144,14 +161,145 @@ const until = async (what, test, ms = 15000) => {
   }
 };
 
+// ---- Windows: why a session did not start ---------------------------------------------------
+/**
+ * The machine as it stands: the app's, WebView2's and the drivers' processes with their command lines,
+ * any DevToolsActivePort file WebView2 wrote, and the Edge and WebView2 policies. Runner paths and
+ * settings only.
+ */
+function windowsSnapshot(label) {
+  const script = String.raw`
+$ErrorActionPreference = 'SilentlyContinue'
+$names = @('uniiverse.exe', 'msedgewebview2.exe', 'msedgedriver.exe', 'tauri-driver.exe')
+$processes = @(Get-CimInstance Win32_Process | Where-Object { $names -contains $_.Name })
+if ($processes.Count -eq 0) { 'no process named ' + ($names -join ', ') }
+foreach ($p in $processes) {
+  $line = [string]$p.CommandLine
+  if ($line.Length -gt 900) { $line = $line.Substring(0, 900) + ' ...' }
+  'process {0} {1} (parent {2}): {3}' -f $p.Name, $p.ProcessId, $p.ParentProcessId, $line
+}
+$roots = @($env:TEMP, (Join-Path $env:LOCALAPPDATA 'app.uniiverse.desktop')) | Where-Object { $_ -and (Test-Path $_) }
+$files = @(Get-ChildItem -Path $roots -Recurse -Depth 4 -Filter 'DevToolsActivePort' -File -Force)
+if ($files.Count -eq 0) { 'no DevToolsActivePort file under ' + ($roots -join ', ') }
+foreach ($f in $files) { 'DevToolsActivePort {0}: {1}' -f $f.FullName, ((Get-Content -LiteralPath $f.FullName -TotalCount 1) -join '') }
+foreach ($root in 'HKLM:\SOFTWARE\Policies\Microsoft\Edge', 'HKCU:\SOFTWARE\Policies\Microsoft\Edge') {
+  if (-not (Test-Path $root)) { "no policy key $root"; continue }
+  foreach ($key in @(Get-Item -Path $root) + @(Get-ChildItem -Path $root -Recurse)) {
+    $values = @($key.GetValueNames() | ForEach-Object { '{0}={1}' -f $_, $key.GetValue($_) })
+    'policy {0}: {1}' -f $key.Name, ($(if ($values.Count) { $values -join '; ' } else { '(no values)' }))
+  }
+}
+`;
+  const result = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")], {
+    encoding: "utf8",
+    timeout: 30_000,
+    windowsHide: true,
+  });
+  const text = [result.stdout, result.stderr, result.error ? `(${result.error.message})` : ""].filter(Boolean).join("\n").trim();
+  return `${label}:\n${text.split(/\r?\n/).map((line) => `  ${line}`).join("\n")}`;
+}
+
+/** msedgedriver's own account of the launch (--driver-log): the lines about it, not its DevTools traffic. */
+function printDriverLog() {
+  if (!driverLog || !existsSync(driverLog)) return;
+  const lines = readFileSync(driverLog, "utf8").split(/\r?\n/);
+  const about = /launch|DevToolsActivePort|WEBVIEW2|webview|binary|user.?data|remote.?debugging|error|severe|warning|starting|timed? ?out|session not created|exited|crash/i;
+  const picked = lines.filter((line) => about.test(line)).slice(0, 80).map((line) => `  ${line.slice(0, 500)}`);
+  console.log(`msedgedriver's log, ${lines.length} lines; those about the launch:\n${picked.join("\n")}`);
+}
+
+/**
+ * msedgedriver's log cut to its first 512 KB once the check is over, so a failed run's artifact stays
+ * small: the launch comes first, then the DevTools traffic of the checks, screenshots included.
+ */
+function capDriverLog() {
+  if (!driverLog || !existsSync(driverLog)) return;
+  const limit = 512 * 1024;
+  try {
+    const size = statSync(driverLog).size;
+    if (size <= limit) return;
+    const head = readFileSync(driverLog).subarray(0, limit);
+    writeFileSync(driverLog, Buffer.concat([head, Buffer.from(`\n[the native check kept the first ${limit} of ${size} bytes]\n`)]));
+    console.log(`msedgedriver's log: the first ${limit} of ${size} bytes kept`);
+  } catch (error) {
+    console.log(`msedgedriver's log left as it was: ${error.message}`);
+  }
+}
+
+let appAlone = null;
+/**
+ * Windows only, once tauri-driver could not start the app: the app started by the check itself, its
+ * WebView2 told to serve DevTools on a port and to use a fresh data folder (what msedgedriver's
+ * launch sets up), then a session attached to it through tauri-driver. Shows whether this build's
+ * WebView2 serves DevTools at all, and lets the other checks run in the same build either way.
+ */
+async function attachToAppAlone() {
+  const port = 4446;
+  const output = [];
+  let exited = null;
+  appAlone = spawn(app, [], {
+    env: {
+      ...process.env,
+      WEBVIEW2_USER_DATA_FOLDER: mkdtempSync(join(tmpdir(), "uniiverse-native-check-webview2-")),
+      WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}`,
+    },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  appAlone.stdout.on("data", (d) => output.push(String(d)));
+  appAlone.stderr.on("data", (d) => output.push(String(d)));
+  appAlone.on("exit", (code, signal) => (exited = `exited (${code ?? signal})`));
+  appAlone.on("error", (error) => (exited = `did not start (${error.message})`));
+  let version = null;
+  for (const end = Date.now() + 30_000; Date.now() < end && exited === null && version === null; ) {
+    version = await fetch(`http://127.0.0.1:${port}/json/version`, { signal: AbortSignal.timeout(2_000) })
+      .then((response) => (response.ok ? response.json() : null))
+      .catch(() => null);
+    if (version === null) await new Promise((r) => setTimeout(r, 500));
+  }
+  const targets = version
+    ? await fetch(`http://127.0.0.1:${port}/json/list`, { signal: AbortSignal.timeout(5_000) })
+        .then((response) => response.json())
+        .catch(() => [])
+    : [];
+  console.log(windowsSnapshot("with the app started by the check itself"));
+  info(
+    `the app started by the check itself: ${exited ?? "running"}; its WebView2 ${version ? `serves DevTools on port ${port} (${version.Browser ?? "?"})` : `served no DevTools on port ${port} within 30 s`}; targets: ${targets.map((t) => `${t.type} ${t.url}`).join(", ") || "none"}`,
+  );
+  const said = output.join("").trim();
+  if (said) info(`the app's own output: ${said.slice(-800)}`);
+  if (!version) throw new Error("the app's WebView2 serves no DevTools endpoint, so no WebDriver session can attach to it either");
+  const attached = await wd("POST", "/session", { capabilities: { alwaysMatch: { browserName: "webview2", "ms:edgeOptions": { debuggerAddress: `127.0.0.1:${port}` } } } }, 90_000);
+  info("the checks below run in the app started by the check itself, attached to through tauri-driver (msedgedriver's attach mode)");
+  return attached;
+}
+function stopAppAlone() {
+  if (appAlone?.pid) spawnSync("taskkill", ["/pid", String(appAlone.pid), "/T", "/F"], { stdio: "ignore" });
+}
+
 let session = null;
 let exitCode = 1;
 let stopped = null;
 try {
   await until("tauri-driver", async () => (await fetch(`${base}/status`)).ok);
-  const started = await wd("POST", "/session", { capabilities: { alwaysMatch: { "tauri:options": { application: app } } } }, 180_000).catch((error) => {
-    throw new Error(`${error.message}${windows ? " (msedgedriver must be the WebView2 runtime's version: --native-driver)" : ""}`);
-  });
+  // tauri-driver starts the app and the platform's driver opens a session in its web view. On Windows
+  // the machine is looked at twice while that runs, so a session that does not start can be explained.
+  const launch = "tauri-driver starts the app and opens a WebDriver session in its web view";
+  const snapshots = [];
+  const looks = windows ? [20, 50].map((s) => setTimeout(() => snapshots.push(windowsSnapshot(`${s} s into the session's start`)), s * 1000)) : [];
+  let started;
+  try {
+    started = await wd("POST", "/session", { capabilities: { alwaysMatch: { "tauri:options": { application: app } } } }, 180_000);
+    record(launch, true, `${app.split(/[\\/]/).pop()} started by tauri-driver`);
+  } catch (error) {
+    const reason = `${error.message}${windows ? " (msedgedriver must be the WebView2 runtime's version: --native-driver)" : ""}`;
+    record(launch, false, reason);
+    if (!windows) throw new Error(reason);
+    for (const snapshot of snapshots) console.log(snapshot);
+    printDriverLog();
+    started = await attachToAppAlone();
+  } finally {
+    looks.forEach(clearTimeout);
+  }
   session = started.sessionId;
   // The engine the session drives (on Windows, the WebView2 runtime the app runs on) and, where the
   // driver says, its own version: the two must be the same on Windows.
@@ -202,7 +350,10 @@ try {
   // fails (refused by the page's policy, or a blocked scheme), Tauri warns once and sends every later
   // command by postMessage for the rest of the page's life: the commands still answer, so no other
   // check would show it. This is the page's first command, watched from inside the page: the request
-  // to the custom protocol and its outcome, Tauri's warning, and any policy refusal.
+  // to the custom protocol and its outcome, Tauri's warning, and any policy refusal. Then a request
+  // of the page's own to the same origin (without Tauri's invoke key, so Tauri refuses it with a 500
+  // and runs nothing) shows whether the policy lets the origin through even if the app's own first
+  // command had already switched to the fallback before the check began.
   const transport = (
     await inPage(`const requests = [];
       const warnings = [];
@@ -224,15 +375,20 @@ try {
         warnings.push(args.map((a) => String(a && a.message ? a.message : a)).join(" "));
         return warnBefore.apply(console, args);
       };
+      let outcome;
       try {
-        const value = await window.__TAURI_INTERNALS__.invoke("session_status", {});
-        return { answered: true, value, requests, warnings };
+        outcome = { answered: true, value: await window.__TAURI_INTERNALS__.invoke("session_status", {}) };
       } catch (error) {
-        return { answered: false, error: String(error && error.message ? error.message : error), requests, warnings };
+        outcome = { answered: false, error: String(error && error.message ? error.message : error) };
       } finally {
         window.fetch = fetchBefore;
         console.warn = warnBefore;
-      }`)
+      }
+      const probeUrl = window.__TAURI_INTERNALS__.convertFileSrc("native_check_probe", "ipc");
+      const probe = await fetchBefore.call(window, probeUrl, { method: "POST", body: "{}", headers: { "Content-Type": "application/json" } }).then(
+        (response) => ({ url: probeUrl, outcome: "answered", status: response.status }),
+        (error) => ({ url: probeUrl, outcome: "failed", error: String(error && error.message ? error.message : error) }));
+      return { ...outcome, requests, warnings, probe };`)
   ).value;
   await settle();
   const ipcRefusals = (await violations()).filter((v) => /ipc/i.test(v.blocked));
@@ -240,7 +396,7 @@ try {
   const fellBack = transport.warnings.some((w) => w.includes("IPC custom protocol failed"));
   record(
     "native commands travel by Tauri's custom protocol, not its postMessage fallback",
-    transport.answered && ipcRequests.length === 1 && ipcRequests[0].outcome === "answered" && ipcRequests[0].tauri === "ok" && !fellBack && ipcRefusals.length === 0,
+    transport.answered && ipcRequests.length === 1 && ipcRequests[0].outcome === "answered" && ipcRequests[0].tauri === "ok" && !fellBack && ipcRefusals.length === 0 && transport.probe.outcome === "answered",
     [
       ipcRequests.length
         ? ipcRequests.map((r) => `${r.url.replace(/\/session_status$/, "")} ${r.outcome}${r.status ? ` (${r.status}, ${r.tauri ?? "no Tauri-Response"})` : ""}${r.error ? ` (${r.error})` : ""}`).join(", ")
@@ -248,6 +404,7 @@ try {
       transport.answered ? "the command answered" : `the command failed: ${transport.error}`,
       fellBack ? "Tauri warned that the custom protocol failed and switched to postMessage" : "no fallback warning",
       ipcRefusals.length ? `policy refusals: ${ipcRefusals.map((v) => `${v.directive} ${v.blocked}`).join(", ")}` : "no policy refusal",
+      `the page's own request to ${transport.probe.url.replace(/\/native_check_probe$/, "")} ${transport.probe.outcome}${transport.probe.status ? ` (${transport.probe.status})` : ""}${transport.probe.error ? ` (${transport.probe.error})` : ""}`,
     ].join("; "),
   );
 
@@ -407,7 +564,7 @@ try {
 } catch (error) {
   stopped = error instanceof Error ? error.message : String(error);
   console.error(`check stopped: ${stopped}`);
-  if (driverLog.length) console.error(driverLog.join("").slice(-2000));
+  if (driverOutput.length) console.error(driverOutput.join("").slice(-2000));
 } finally {
   // The window as the checks left it, failed or not (the app's own synthetic pages only).
   if (screenshot && session) {
@@ -420,6 +577,8 @@ try {
   }
   if (session) await wd("DELETE", `/session/${session}`, undefined, 30_000).catch(() => {});
   stopDriver();
+  stopAppAlone();
+  capDriverLog();
   mock.close();
   const count = (status) => results.filter((r) => r.status === status).length;
   const tally = `${count("pass")} passed, ${count("fail")} failed, ${count("skip")} skipped, of ${results.length} checks${stopped ? " (the check stopped early)" : ""}: ${platform}`;
