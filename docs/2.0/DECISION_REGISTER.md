@@ -504,7 +504,7 @@ Phase 7's image work has built A, switched off (tested locally, on Linux only): 
 - name CommunityDragon beside Riot's image servers. Browsers load rank crests and role icons from it, including signed-out visitors on the public team page, and it is served through Cloudflare;
 - update `PRIVACY_UPDATED`, the page's date and `docs/PRIVACY.md`.
 
-Proposed sentence, for your wording: "Champion and item pictures load from Riot's image servers, and rank crests and role icons from CommunityDragon, a community-run copy of the game's art; each sees your browser's address, as any website does." Before writing "Riot's image servers", I confirm production's image address (INFO).
+Proposed sentence, for your wording: "Champion and item pictures load from Riot's image servers, and rank crests and role icons from CommunityDragon, a community-run copy of the game's art; each sees your browser's address, as any website does." Before writing "Riot's image servers", I read production's image hosts from the security policy its pages send, which a Data jobs "web" log prints (INFO). None of the logs GitHub keeps shows it (checked 10 December 2026), so for now your INFO note settles it: if `DDRAGON_BASE_URL` names another host, the sentence names that host beside Riot's image servers.
 
 **Why now:** leaving CommunityDragon out understates who sees visitors' addresses.
 
@@ -550,7 +550,7 @@ Web-only rows are not gap rows.
 
 **Needs you:** no. If you are in Vercel for A3, note which of the three have values (names only).
 
-**Resolution:** the server sends its time zone and default platform to the desktop with the session, so Vercel's values need no reading. If no old log shows production's image address, the desktop ships with Data Dragon's default; no check is run against production just to read one header. The two optional variables are documented, and the release scan is re-run afterwards.
+**Resolution:** the server sends its time zone and default platform to the desktop with the session, so Vercel's values need no reading. If neither an old log nor your note shows production's image address, the desktop ships with Data Dragon's default; no check is run against production just to read one header. If `DDRAGON_BASE_URL` names a host other than Data Dragon's, Q1b's sentence names that host beside Riot's image servers, and the desktop is built with it too: AW6's image scheme also fetches from it, and Q1a's paragraph names it. The two optional variables are documented, and the release scan is re-run afterwards.
 
 ### AW1 · How phase 7's exit is met
 
