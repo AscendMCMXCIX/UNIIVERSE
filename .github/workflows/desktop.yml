@@ -10,8 +10,11 @@
 #   run on Windows' own paths; the specs; clippy and cargo test with MSVC (Credential Manager is the
 #   real one); the shell built with MSVC (tauri build --no-bundle, which runs the desktop build and
 #   its end-of-build checks); then the native check (apps/desktop/scripts/native-check.mjs) inside
-#   the built app, through tauri-driver and the Edge driver of the WebView2 runtime's own version.
-#   Its summary names the runner image and the WebView2 runtime.
+#   the WebDriver build, through tauri-driver and the Edge driver of the WebView2 runtime's own
+#   version. The WebDriver build (scripts/webdriver-build.mjs) is the release build with WebView2's
+#   DevTools port open: WebView2 leaves out the arguments msedgedriver gives it once the app passes
+#   its own, as wry always does, so no session can start in the release build itself (run
+#   48445835574). The job's summary names the runner image and the WebView2 runtime.
 #
 # When it runs:
 # - ready pull requests that change the desktop, the web code and migrations it compiles, the
@@ -27,8 +30,11 @@
 # In each job the cheap checks come first. Once the code type-checks, each later check runs even when
 # another failed (it names what it needs), so one run reports every failure.
 #
-# Artifacts: only on failure, only test traces, logs and screenshots of the synthetic data, kept 7
-# days. Never an installer or an executable: anyone can download a public repository's artifacts.
+# Artifacts: only on failure, only small files of the synthetic data, kept 7 days: the failed specs'
+# page snapshots and screenshots, the native check's screenshot and msedgedriver's log (cut to its
+# first 512 KB). Not Playwright's traces, about 20 MB each with the pages' resources (run 48445835574
+# uploaded 59 MB of them). Never an installer or an executable: anyone can download a public
+# repository's artifacts.
 # Caches share the repository's 10 GB with CI, so this workflow adds almost nothing: Playwright's
 # Chromium on Linux under CI's own key (restored from CI's entry, about 290 MB, no extra space) and
 # tauri-driver's binary on Windows (about 0.6 MB per branch). pnpm's store is not cached: uncached,
@@ -139,8 +145,10 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: failure()
         with:
-          name: desktop-linux-traces
-          path: apps/desktop/test-results
+          name: desktop-linux-failures
+          path: |
+            apps/desktop/test-results/**/*.md
+            apps/desktop/test-results/**/*.png
           retention-days: 7
           if-no-files-found: ignore
 
@@ -247,17 +255,24 @@ jobs:
         name: The shell, built with MSVC (tauri build --no-bundle)
         if: ${{ !cancelled() && steps.demo.outcome == 'success' }}
         run: pnpm --dir apps/desktop exec tauri build --no-bundle
+      # The same build with WebView2's DevTools port open, for the native check only: it replaces the
+      # release build in target/release, and nothing of it is uploaded.
+      - id: webdriver-build
+        name: The WebDriver build (the release build with a DevTools port)
+        if: ${{ !cancelled() && steps.shell.outcome == 'success' }}
+        working-directory: apps/desktop
+        run: node scripts/webdriver-build.mjs
       # tauri-driver at its pinned version, built once and kept in the cache (about 0.6 MB). Restored and
       # saved apart, so a failed check later in the job does not throw the build away.
       - id: tauri-driver-cache
-        if: ${{ !cancelled() && steps.shell.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.webdriver-build.outcome == 'success' }}
         uses: actions/cache/restore@v6
         with:
           path: ~/tauri-driver
           key: tauri-driver-${{ env.TAURI_DRIVER_VERSION }}-${{ runner.os }}
       - id: tauri-driver
         name: tauri-driver
-        if: ${{ !cancelled() && steps.shell.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.webdriver-build.outcome == 'success' }}
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -278,7 +293,7 @@ jobs:
       # Microsoft, its signature checked.
       - id: edge-driver
         name: The Edge driver for the WebView2 runtime
-        if: ${{ !cancelled() && steps.shell.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.webdriver-build.outcome == 'success' }}
         shell: pwsh
         env:
           WEBVIEW2: ${{ steps.runner.outputs.webview2 }}
@@ -303,20 +318,22 @@ jobs:
           Write-Host "$version ($source)"
           "EDGE_DRIVER=$driver" >> $env:GITHUB_ENV
           "- Edge driver: $version ($source)" >> $env:GITHUB_STEP_SUMMARY
-      # The checks of docs/2.0/TESTING.md §4 inside the built app, against the check's own synthetic
-      # server: no xvfb, D-Bus or keyring session here, and the real Credential Manager. msedgedriver
-      # keeps its own log of the launch, which the check quotes if the session does not start.
+      # The checks of docs/2.0/TESTING.md §4 inside the WebDriver build, against the check's own
+      # synthetic server: no xvfb, D-Bus or keyring session here, and the real Credential Manager.
+      # msedgedriver keeps its own log of the launch, which the check quotes if the session does not
+      # start.
       - name: Native check (tauri-driver, WebView2)
-        if: ${{ !cancelled() && steps.shell.outcome == 'success' && steps.tauri-driver.outcome == 'success' && steps.edge-driver.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.webdriver-build.outcome == 'success' && steps.tauri-driver.outcome == 'success' && steps.edge-driver.outcome == 'success' }}
         working-directory: apps/desktop
         shell: pwsh
         run: node scripts/native-check.mjs --native-driver "$env:EDGE_DRIVER" --driver-log "$env:RUNNER_TEMP\msedgedriver.log" --screenshot "$env:RUNNER_TEMP\native-check.png"
       - uses: actions/upload-artifact@v7
         if: failure()
         with:
-          name: desktop-windows-traces
+          name: desktop-windows-failures
           path: |
-            apps/desktop/test-results
+            apps/desktop/test-results/**/*.md
+            apps/desktop/test-results/**/*.png
             ${{ runner.temp }}/native-check.png
             ${{ runner.temp }}/msedgedriver.log
           retention-days: 7

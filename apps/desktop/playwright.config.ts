@@ -26,6 +26,9 @@ export default defineConfig({
     baseURL: origin,
     viewport: { width: 1440, height: 900 },
     trace: "retain-on-failure",
+    // What the Desktop workflow uploads of a failure, with the page snapshot: its traces stay on the
+    // runner, about 20 MB each with the pages' resources.
+    screenshot: "only-on-failure",
     launchOptions: process.env.PW_CHROMIUM_PATH ? { executablePath: process.env.PW_CHROMIUM_PATH } : {},
   },
   projects: [{ name: "desktop-client", use: { browserName: "chromium" } }],

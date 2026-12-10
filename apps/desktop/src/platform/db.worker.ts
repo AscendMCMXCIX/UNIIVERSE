@@ -11,6 +11,11 @@ import { Memfs2OpfsFS } from "@electric-sql/pglite/memfs2opfs";
 import { worker } from "@electric-sql/pglite/worker";
 import { dbFailure } from "./db-messages";
 import { prepareLocalDatabase } from "./db-prepare";
+import { retryHeldAccessHandles } from "./opfs-handles";
+
+// After a reload, the old page's worker may still hold the database's files for a moment: each is
+// asked for again until it is free, rather than skipped by PGlite's file system (opfs-handles.ts).
+retryHeldAccessHandles((globalThis as { FileSystemFileHandle?: { prototype: object } }).FileSystemFileHandle?.prototype);
 
 export interface LocalDbMeta {
   /** OPFS directory name: one per signed-in account, so accounts on one computer never share data. */

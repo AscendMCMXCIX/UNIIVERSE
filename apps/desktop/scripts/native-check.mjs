@@ -18,9 +18,11 @@
   - Linux: WebKitWebDriver (webkit2gtk-driver), under a display and in a session keyring, as a
     desktop login gives one (without it, each thread's first use of the kernel keyring fails):
       xvfb-run -a dbus-run-session -- keyctl session - node scripts/native-check.mjs
-  - Windows: msedgedriver of the same version as the WebView2 runtime the app runs on (with another
-    version the session can hang as it starts), which tauri-driver is given; Credential Manager is
-    the real one, and WebView2's origin-private file system holds the app's disk store:
+  - Windows: the WebDriver build (node scripts/webdriver-build.mjs: the release build with WebView2's
+    DevTools port open, which msedgedriver cannot open in the release build itself), and msedgedriver
+    of the same version as the WebView2 runtime the app runs on (with another version the session can
+    hang as it starts), which tauri-driver is given; Credential Manager is the real one, and
+    WebView2's origin-private file system holds the app's disk store:
       node scripts/native-check.mjs --native-driver C:\path\to\msedgedriver.exe
 
   A check this platform cannot run is skipped with its reason printed, and counted apart from the
@@ -29,11 +31,9 @@
 
   When tauri-driver cannot start the app on Windows, the check says why it could not, as far as the
   machine shows it: the app's, WebView2's and the drivers' processes with their command lines while
-  the session was starting, any DevToolsActivePort file, the Edge and WebView2 policies, and (with
-  --driver-log) msedgedriver's own log of the launch. It then starts the app itself, its WebView2
-  told to serve DevTools on a port as msedgedriver's launch would, and attaches a session to it
-  through tauri-driver (msedgedriver's attach mode): the launch stays a failed check, and the other
-  checks still run in the same build.
+  the session was starting (the browser process's arguments show whether the DevTools port was
+  asked for), any DevToolsActivePort file, the Edge and WebView2 policies, and (with --driver-log)
+  msedgedriver's own log of the launch.
 
   Usage: node scripts/native-check.mjs [--app <binary>] [--server <origin>] [--native-driver <path>] [--driver-log <file>] [--screenshot <file.png>]
 */
@@ -170,6 +170,7 @@ const until = async (what, test, ms = 15000) => {
 function windowsSnapshot(label) {
   const script = String.raw`
 $ErrorActionPreference = 'SilentlyContinue'
+$ProgressPreference = 'SilentlyContinue'
 $names = @('uniiverse.exe', 'msedgewebview2.exe', 'msedgedriver.exe', 'tauri-driver.exe')
 $processes = @(Get-CimInstance Win32_Process | Where-Object { $names -contains $_.Name })
 if ($processes.Count -eq 0) { 'no process named ' + ($names -join ', ') }
@@ -178,7 +179,7 @@ foreach ($p in $processes) {
   if ($line.Length -gt 900) { $line = $line.Substring(0, 900) + ' ...' }
   'process {0} {1} (parent {2}): {3}' -f $p.Name, $p.ProcessId, $p.ParentProcessId, $line
 }
-$roots = @($env:TEMP, (Join-Path $env:LOCALAPPDATA 'app.uniiverse.desktop')) | Where-Object { $_ -and (Test-Path $_) }
+$roots = @($env:TEMP, (Join-Path $env:SystemRoot 'SystemTemp'), (Join-Path $env:LOCALAPPDATA 'app.uniiverse.desktop')) | Where-Object { $_ -and (Test-Path $_) }
 $files = @(Get-ChildItem -Path $roots -Recurse -Depth 4 -Filter 'DevToolsActivePort' -File -Force)
 if ($files.Count -eq 0) { 'no DevToolsActivePort file under ' + ($roots -join ', ') }
 foreach ($f in $files) { 'DevToolsActivePort {0}: {1}' -f $f.FullName, ((Get-Content -LiteralPath $f.FullName -TotalCount 1) -join '') }
@@ -204,7 +205,7 @@ function printDriverLog() {
   if (!driverLog || !existsSync(driverLog)) return;
   const lines = readFileSync(driverLog, "utf8").split(/\r?\n/);
   const about = /launch|DevToolsActivePort|WEBVIEW2|webview|binary|user.?data|remote.?debugging|error|severe|warning|starting|timed? ?out|session not created|exited|crash/i;
-  const picked = lines.filter((line) => about.test(line)).slice(0, 80).map((line) => `  ${line.slice(0, 500)}`);
+  const picked = lines.filter((line) => about.test(line)).slice(0, 80).map((line) => `  ${line.slice(0, 1200)}`);
   console.log(`msedgedriver's log, ${lines.length} lines; those about the launch:\n${picked.join("\n")}`);
 }
 
@@ -226,56 +227,6 @@ function capDriverLog() {
   }
 }
 
-let appAlone = null;
-/**
- * Windows only, once tauri-driver could not start the app: the app started by the check itself, its
- * WebView2 told to serve DevTools on a port and to use a fresh data folder (what msedgedriver's
- * launch sets up), then a session attached to it through tauri-driver. Shows whether this build's
- * WebView2 serves DevTools at all, and lets the other checks run in the same build either way.
- */
-async function attachToAppAlone() {
-  const port = 4446;
-  const output = [];
-  let exited = null;
-  appAlone = spawn(app, [], {
-    env: {
-      ...process.env,
-      WEBVIEW2_USER_DATA_FOLDER: mkdtempSync(join(tmpdir(), "uniiverse-native-check-webview2-")),
-      WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}`,
-    },
-    stdio: ["ignore", "pipe", "pipe"],
-  });
-  appAlone.stdout.on("data", (d) => output.push(String(d)));
-  appAlone.stderr.on("data", (d) => output.push(String(d)));
-  appAlone.on("exit", (code, signal) => (exited = `exited (${code ?? signal})`));
-  appAlone.on("error", (error) => (exited = `did not start (${error.message})`));
-  let version = null;
-  for (const end = Date.now() + 30_000; Date.now() < end && exited === null && version === null; ) {
-    version = await fetch(`http://127.0.0.1:${port}/json/version`, { signal: AbortSignal.timeout(2_000) })
-      .then((response) => (response.ok ? response.json() : null))
-      .catch(() => null);
-    if (version === null) await new Promise((r) => setTimeout(r, 500));
-  }
-  const targets = version
-    ? await fetch(`http://127.0.0.1:${port}/json/list`, { signal: AbortSignal.timeout(5_000) })
-        .then((response) => response.json())
-        .catch(() => [])
-    : [];
-  console.log(windowsSnapshot("with the app started by the check itself"));
-  info(
-    `the app started by the check itself: ${exited ?? "running"}; its WebView2 ${version ? `serves DevTools on port ${port} (${version.Browser ?? "?"})` : `served no DevTools on port ${port} within 30 s`}; targets: ${targets.map((t) => `${t.type} ${t.url}`).join(", ") || "none"}`,
-  );
-  const said = output.join("").trim();
-  if (said) info(`the app's own output: ${said.slice(-800)}`);
-  if (!version) throw new Error("the app's WebView2 serves no DevTools endpoint, so no WebDriver session can attach to it either");
-  const attached = await wd("POST", "/session", { capabilities: { alwaysMatch: { browserName: "webview2", "ms:edgeOptions": { debuggerAddress: `127.0.0.1:${port}` } } } }, 90_000);
-  info("the checks below run in the app started by the check itself, attached to through tauri-driver (msedgedriver's attach mode)");
-  return attached;
-}
-function stopAppAlone() {
-  if (appAlone?.pid) spawnSync("taskkill", ["/pid", String(appAlone.pid), "/T", "/F"], { stdio: "ignore" });
-}
-
 let session = null;
 let exitCode = 1;
 let stopped = null;
@@ -291,12 +242,16 @@ try {
     started = await wd("POST", "/session", { capabilities: { alwaysMatch: { "tauri:options": { application: app } } } }, 180_000);
     record(launch, true, `${app.split(/[\\/]/).pop()} started by tauri-driver`);
   } catch (error) {
-    const reason = `${error.message}${windows ? " (msedgedriver must be the WebView2 runtime's version: --native-driver)" : ""}`;
+    // On Windows, the two usual causes: a release build rather than the WebDriver build, whose
+    // WebView2 opens no DevTools port (scripts/webdriver-build.mjs), and an msedgedriver of another
+    // version than the WebView2 runtime. What the machine showed while the session started says which.
+    const reason = `${error.message}${windows ? " (the app must be the WebDriver build, node scripts/webdriver-build.mjs, and msedgedriver the WebView2 runtime's version, --native-driver)" : ""}`;
     record(launch, false, reason);
-    if (!windows) throw new Error(reason);
-    for (const snapshot of snapshots) console.log(snapshot);
-    printDriverLog();
-    started = await attachToAppAlone();
+    if (windows) {
+      for (const snapshot of snapshots) console.log(snapshot);
+      printDriverLog();
+    }
+    throw new Error(reason);
   } finally {
     looks.forEach(clearTimeout);
   }
@@ -577,7 +532,6 @@ try {
   }
   if (session) await wd("DELETE", `/session/${session}`, undefined, 30_000).catch(() => {});
   stopDriver();
-  stopAppAlone();
   capDriverLog();
   mock.close();
   const count = (status) => results.filter((r) => r.status === status).length;
