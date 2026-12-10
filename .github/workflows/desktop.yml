@@ -27,7 +27,7 @@
 #   has run at least once (this one has): POST .../actions/workflows/desktop.yml/dispatches with the
 #   branch as "ref". Not for a branch whose pull request is ready: its pushes run it already.
 # Never on a push or a schedule, never pull_request_target, no secrets, a read-only token. A newer
-# push cancels the run it supersedes. Every job has a time limit.
+# push cancels the run it supersedes. Every job has a time limit, and the native check one of its own.
 #
 # In each job the cheap checks come first. Once the code type-checks, each later check runs even when
 # another failed (it names what it needs), so one run reports every failure.
@@ -342,9 +342,11 @@ jobs:
       # The app's window is read, moved and closed from outside through Win32, by a small tool the
       # check compiles as it starts with the .NET Framework's own csc.exe (scripts/native-check-win32.cs).
       # msedgedriver keeps its own log of the launch, which the check quotes if the session does not
-      # start.
+      # start. Every wait of the check has a deadline of its own; the step's limit ends whatever still
+      # hangs in minutes (it takes a few), not at the job's (run 48483374917 waited 50 minutes on one).
       - name: Native check (tauri-driver, WebView2)
         if: ${{ !cancelled() && steps.webdriver-build.outcome == 'success' && steps.tauri-driver.outcome == 'success' && steps.edge-driver.outcome == 'success' }}
+        timeout-minutes: 15
         working-directory: apps/desktop
         shell: pwsh
         run: node scripts/native-check.mjs --native-driver "$env:EDGE_DRIVER" --driver-log "$env:RUNNER_TEMP\msedgedriver.log" --screenshot "$env:RUNNER_TEMP\native-check.png"

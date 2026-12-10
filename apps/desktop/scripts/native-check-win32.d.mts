@@ -50,7 +50,13 @@ export interface Placed {
 export declare const WIN32_SOURCE: string;
 export declare function frameworkCompiler(env?: Record<string, string | undefined>, exists?: (path: string) => boolean): string | null;
 export declare function buildWin32Tool(folder: string): { tool: string | null; problem: string | null };
-export declare function runWin32Tool(tool: string | null, args: Array<string | number>, options?: { env?: Record<string, string | undefined>; timeout?: number }): Promise<unknown>;
+export declare const OUTPUT_ENDS_WITHIN: number;
+export declare function endProcessTree(pid: number | undefined, windows?: boolean): void;
+export declare function runWin32Tool(
+  tool: string | null,
+  args: Array<string | number>,
+  options?: { env?: Record<string, string | undefined>; timeout?: number; note?: (text: string) => void },
+): Promise<unknown>;
 export declare function parseToolAnswer(command: string, code: number | null, out: string, err?: string): unknown;
 export declare function primaryMonitor(monitors: Array<Omit<Monitor, "scale">>): Monitor | null;
 export declare function placedFromWin32(window: Win32Window | null): Placed | null;

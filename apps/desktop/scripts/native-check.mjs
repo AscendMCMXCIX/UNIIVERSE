@@ -68,6 +68,14 @@
   tally names every check under its outcome. With GITHUB_STEP_SUMMARY set (GitHub Actions), the
   results are also written to the job's summary.
 
+  Every wait on an outside process or on the WebDriver has a deadline, at which the step waiting
+  fails, saying what it waited for: each WebDriver call (its answer's body included), each call of
+  the Win32 tool (which is then ended with every process it started; scripts/native-check-win32.mjs,
+  runWin32Tool), each launch the check makes, each poll (until), and each command it runs. A process
+  the check starts and leaves running is never handed the check's output pipes, so no wait depends on
+  its end (Desktop run 48483374917 hung for 50 minutes on the app that the Win32 tool's watch had
+  started with them).
+
   When tauri-driver cannot start the app on Windows, the check says why it could not, as far as the
   machine shows it: the app's, WebView2's and the drivers' processes with their command lines while
   the session was starting (the browser process's arguments show whether the DevTools port was
@@ -83,7 +91,7 @@ import { createServer } from "node:http";
 import { homedir, tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { buildWin32Tool, centreOn, defaultPlacement, fitOn, normalOnScreen, outerRect, placedFromWin32, primaryMonitor, runWin32Tool } from "./native-check-win32.mjs";
+import { buildWin32Tool, centreOn, defaultPlacement, endProcessTree, fitOn, normalOnScreen, outerRect, placedFromWin32, primaryMonitor, runWin32Tool } from "./native-check-win32.mjs";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const option = (name, fallback) => {
@@ -169,7 +177,7 @@ const output = (command, args) => {
   const result = spawnSync(command, args, { encoding: "utf8", timeout: 10000 });
   return result.status === 0 ? result.stdout : "";
 };
-const installed = (command) => !windows && spawnSync("sh", ["-c", `command -v ${command}`], { stdio: "ignore" }).status === 0;
+const installed = (command) => !windows && spawnSync("sh", ["-c", `command -v ${command}`], { stdio: "ignore", timeout: 10000 }).status === 0;
 const x11 = !windows && Boolean(process.env.DISPLAY) && installed("xwininfo") && installed("xprop");
 /** Why a window check is skipped on Linux: the X server's tools are missing. Windows reads the window through Win32. */
 const noX11 = "needs a display, and xwininfo and xprop (x11-utils)";
@@ -267,7 +275,9 @@ async function secondLaunch(count) {
   const code = await Promise.race([exited, sleep(SECOND_LAUNCH_EXITS_BY * 1000).then(() => "running")]);
   const seconds = (Date.now() - started) / 1000;
   if (code === "running") {
-    child.kill("SIGKILL");
+    // On Windows with the processes it started (its web view's), as the check ends every launch there.
+    if (windows) await endTreeOnWindows(child.pid);
+    else child.kill("SIGKILL");
     await Promise.race([exited, sleep(3000)]);
   }
   return { code: code === "running" ? null : code, seconds, before, after: await count() };
@@ -455,18 +465,22 @@ async function allExited(pids) {
 /** The check's Win32 tool (scripts/native-check-win32.cs), built as the check starts on Windows. */
 const win32 = windows ? buildWin32Tool(scratch) : { tool: null, problem: null };
 const noWin32 = `the check's Win32 tool could not be built: ${win32.problem}`;
-/** Asks the Win32 tool; `env` is the environment of any launch it makes. */
-const win = (args, { env, timeout } = {}) => runWin32Tool(win32.tool, args, { env, timeout });
+/**
+ * Asks the Win32 tool; `env` is the environment of any launch it makes. Each call has a deadline
+ * (runWin32Tool: 30 s unless given), at which the tool is ended with every process it started and
+ * the call fails, saying so; output a process the tool started still holds is noted, not waited for.
+ */
+const win = (args, { env, timeout } = {}) => runWin32Tool(win32.tool, args, { env, timeout, note: info });
 /** The processes of the build under test, youngest first. */
 const appProcessesOnWindows = async () => (await win(["processes", app])).sort((a, b) => (a.age ?? Number.POSITIVE_INFINITY) - (b.age ?? Number.POSITIVE_INFINITY));
 /** The youngest process of the build under test: the one the last launch started. */
 const youngestAppOnWindows = async () => (await appProcessesOnWindows())[0]?.pid ?? null;
 /** The app's window of process `pid` (by its class, the build's identifier), as Win32 describes it; null if it has none. */
 const win32Window = async (pid) => (pid === null ? null : ((await win(["windows", pid, IDENTIFIER]).catch(() => []))[0] ?? null));
-/** Ends `pid` and the processes it started, theirs included (taskkill /T /F): whether all had exited within ENDED_WITHIN. */
+/** Ends `pid` and the processes it started, theirs included (taskkill /T /F, 30 s at most): whether all had exited within ENDED_WITHIN. */
 async function endTreeOnWindows(pid) {
   const tree = await win(["tree", pid]).catch(() => []);
-  spawnSync("taskkill", ["/pid", String(pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
+  endProcessTree(pid, true);
   const waited = await win(["wait-exit", ENDED_WITHIN, pid, ...tree], { timeout: ENDED_WITHIN + 15_000 }).catch(() => ({ exited: false }));
   return waited.exited === true;
 }
@@ -527,42 +541,74 @@ const driverArgs = ["--port", String(driverPort), ...(platformDriver ? ["--nativ
 const driver = spawn(process.env.TAURI_DRIVER ?? "tauri-driver", driverArgs, { stdio: ["ignore", "pipe", "pipe"], env: windows ? { ...process.env } : launchEnvironment("session") });
 driver.stdout.on("data", (d) => driverOutput.push(String(d)));
 driver.stderr.on("data", (d) => driverOutput.push(String(d)));
-/** Ends tauri-driver, and on Windows the native driver and app it started (no signals there: the whole process tree). */
+/** Ends tauri-driver, and on Windows the native driver and app it started (no signals there: the whole process tree, 30 s at most). */
 function stopDriver() {
-  if (windows && driver.pid) spawnSync("taskkill", ["/pid", String(driver.pid), "/T", "/F"], { stdio: "ignore" });
+  if (windows && driver.pid) endProcessTree(driver.pid, true);
   else driver.kill();
 }
 const base = `http://127.0.0.1:${driverPort}`;
 /** The key of an element reference in WebDriver's answers. */
 const ELEMENT = "element-6066-11e4-a52e-4f735466cecf";
-/** A WebDriver call. Each has a deadline, so a driver that hangs (as msedgedriver can at a version mismatch) stops the check with a reason. */
+/**
+ * A WebDriver call. Each has a deadline, its answer's body included, so a driver that hangs (as
+ * msedgedriver can at a version mismatch), or sends its headers and then stalls, stops the check
+ * with a reason.
+ */
 async function wd(method, path, body, ms = 90_000) {
+  const failed = (error) => new Error(`WebDriver ${method} ${path}: ${error?.name === "TimeoutError" ? `no answer in ${ms / 1000} s` : String(error?.message ?? error)}`);
+  const signal = AbortSignal.timeout(ms);
   const response = await fetch(`${base}${path}`, {
     method,
     headers: { "content-type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),
-    signal: AbortSignal.timeout(ms),
+    signal,
   }).catch((error) => {
-    throw new Error(`WebDriver ${method} ${path}: ${error?.name === "TimeoutError" ? `no answer in ${ms / 1000} s` : String(error?.message ?? error)}`);
+    throw failed(error);
   });
-  const json = await response.json().catch(() => ({}));
+  const text = await response.text().catch((error) => {
+    throw failed(error);
+  });
+  let json = {};
+  try {
+    const parsed = JSON.parse(text);
+    if (parsed && typeof parsed === "object") json = parsed;
+  } catch {
+    // Not JSON: its status says what went wrong, below.
+  }
   if (!response.ok) throw new Error(`WebDriver ${method} ${path}: ${response.status} ${JSON.stringify(json.value ?? json).slice(0, 400)}`);
   return json.value;
 }
 /** Asks tauri-driver for a session in a new launch of the app: the answer (sessionId, capabilities). */
 const SESSION_STARTS_WITHIN = 180_000;
 const startSession = () => wd("POST", "/session", { capabilities: { alwaysMatch: { "tauri:options": { application: app } } } }, SESSION_STARTS_WITHIN);
+/** `promise`'s value, or `fallback` once `ms` have passed (the promise is then left to settle unread). */
+function within(promise, ms, fallback) {
+  let timer;
+  const late = new Promise((resolve) => {
+    timer = setTimeout(() => resolve(fallback), Math.max(0, ms));
+  });
+  return Promise.race([promise, late]).finally(() => clearTimeout(timer));
+}
+/** The least time one attempt of `until` is given, so that a slow answer near the end of a wait still counts. */
+const ATTEMPT_GETS_AT_LEAST = 5000;
+/**
+ * Waits for `test` to give a truthy value, `ms` at most, and fails saying what it waited for. Each
+ * attempt is bounded by what is left of the wait (ATTEMPT_GETS_AT_LEAST at least): one that never
+ * answers (a driver or a tool that hangs) cannot hold the check more than that past it.
+ */
 const until = async (what, test, ms = 15000) => {
   const end = Date.now() + ms;
   for (;;) {
-    try {
-      const value = await test();
-      if (value) return value;
-    } catch {
-      /* not yet */
-    }
-    if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
-    await new Promise((r) => setTimeout(r, 250));
+    const value = await within(
+      Promise.resolve()
+        .then(test)
+        .catch(() => null),
+      Math.max(end - Date.now(), ATTEMPT_GETS_AT_LEAST),
+      null,
+    );
+    if (value) return value;
+    if (Date.now() >= end) throw new Error(`timed out waiting for ${what} (${ms / 1000} s)`);
+    await sleep(250);
   }
 };
 
@@ -761,10 +807,13 @@ try {
     );
   }
 
-  await until("tauri-driver", async () => (await fetch(`${base}/status`)).ok);
   // tauri-driver starts the app and the platform's driver opens a session in its web view. On Windows
   // the machine is looked at twice while that runs, so a session that does not start can be explained.
   const launch = "tauri-driver starts the app and opens a WebDriver session in its web view";
+  await until("tauri-driver to answer on its port", async () => (await fetch(`${base}/status`, { signal: AbortSignal.timeout(5000) })).ok).catch((error) => {
+    record(launch, false, `${error.message}${driverOutput.length ? `; tauri-driver said: ${driverOutput.join("").replace(/\s+/g, " ").trim().slice(-400)}` : ""}`);
+    throw error;
+  });
   const snapshots = [];
   const looks = windows ? [20, 50].map((s) => setTimeout(() => snapshots.push(windowsSnapshot(`${s} s into the session's start`)), s * 1000)) : [];
   let started;

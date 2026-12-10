@@ -1,7 +1,7 @@
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadConfigFromFile, type Alias, type ConfigEnv, type HtmlTagDescriptor, type Logger, type Plugin, type PluginOption, type Rolldown, type UserConfig } from "vite";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -11,7 +11,7 @@ import { INPUT_KIND_SCRIPT } from "../../../src/components/ui/input-kind.ts";
 import { BUILD_REPORT, type BuildReportApi } from "./build-report.ts";
 import { GROUP_MAX_SIZE } from "./chunks.ts";
 import { serverEnvDefines } from "./env.ts";
-import { idPath, isInside, realDir, realPath } from "./paths.ts";
+import { idPath, isInside, pathKey, realDir, realPath, WINDOWS } from "./paths.ts";
 import type { SwapApi } from "./platform-swap.ts";
 import { PREVIEW_POLICY, type PreviewPolicyApi } from "./preview-policy.ts";
 import { defaultPaths } from "./release-scan.mjs";
@@ -252,6 +252,21 @@ function resolveImport(specifier: string, importer: string, aliases: readonly Al
 }
 
 /**
+ * The replacement `swaps` gives the module at `file` (its path without extension, written as
+ * node:path writes it or as a module id). The swaps' keys are module ids, with forward slashes on
+ * every host (vite.config.ts), and this file's folders are node:path's, with backslashes on Windows:
+ * so the module is found by the build's own rule for paths as written (pathKey, build/paths.ts),
+ * never by spelling. A module no swap names fails the lookup, which then hands no test an undefined
+ * replacement.
+ */
+function swapFor(swaps: Readonly<Record<string, string>>, file: string, windows = WINDOWS): string {
+  const key = pathKey(file, windows);
+  const found = Object.entries(swaps).filter(([original]) => pathKey(original, windows) === key);
+  if (found.length !== 1) throw new Error(`no swap names ${file}${found.length ? ` alone (${found.length} do)` : ""}: the swaps are ${JSON.stringify(Object.keys(swaps))}`);
+  return found[0]![1];
+}
+
+/**
  * The imports of a replacement that reach a module the desktop replaces. A replacement's own imports
  * are never swapped (build/platform-swap.ts), so such an import would load the web's module in place
  * of the desktop's. A seam may build on the module it replaces; the test inputs may not, since the
@@ -259,8 +274,10 @@ function resolveImport(specifier: string, importer: string, aliases: readonly Al
  */
 function swappedImports(text: string, replacement: string, swaps: Readonly<Record<string, string>>, aliases: readonly Alias[]): string[] {
   const originals = new Map(Object.keys(swaps).map((original) => [resolveImport(original, configPath, []), original] as const));
-  const own = Object.entries(swaps).find(([, file]) => (realPath(file) ?? file) === (realPath(replacement) ?? replacement))?.[0];
-  const ownFile = own === undefined || (realPath(replacement) ?? replacement) === (realPath(TEST_INPUTS) ?? TEST_INPUTS) ? null : resolveImport(own, configPath, []);
+  const own = typeof replacement === "string" ? Object.entries(swaps).find(([, file]) => (realPath(file) ?? file) === (realPath(replacement) ?? replacement))?.[0] : undefined;
+  // Read without a replacement of the swaps, no import would count as its own module's.
+  if (own === undefined) throw new Error(`${String(replacement)} is none of the swaps' replacements: ${JSON.stringify(Object.values(swaps))}`);
+  const ownFile = (realPath(replacement) ?? replacement) === (realPath(TEST_INPUTS) ?? TEST_INPUTS) ? null : resolveImport(own, configPath, []);
   return valueImports(text).filter((specifier) => {
     const file = resolveImport(specifier, replacement, aliases);
     return file !== null && originals.has(file) && file !== ownFile;
@@ -322,8 +339,8 @@ describe("the two flavors", () => {
   it("leave out the Riot client and the jobs' index, each for its seam, in both", () => {
     for (const command of ["vite build", "vite build --mode desktop-test"]) {
       const swaps = swapsOf(plugins(config(command).plugins))[0]!.swaps;
-      expect(swaps[`${idPath(webSrc)}/server/riot/api/client`], command).toBe(`${platformDir}/riot-client.ts`);
-      expect(swaps[`${idPath(webSrc)}/server/jobs/index`], command).toBe(`${platformDir}/jobs.ts`);
+      expect(swapFor(swaps, join(webSrc, "server", "riot", "api", "client")), command).toBe(`${platformDir}/riot-client.ts`);
+      expect(swapFor(swaps, join(webSrc, "server", "jobs", "index")), command).toBe(`${platformDir}/jobs.ts`);
     }
   });
 
@@ -399,8 +416,58 @@ describe("the two flavors", () => {
     const planted = ['import { getDb } from "@/server/db/client";', 'import { isDesktop } from "../../../../src/lib/platform";', 'import { startInputs } from "../platform/start-inputs";', 'import type { Db } from "@/server/db/types";'].join("\n");
     expect(swappedImports(planted, TEST_INPUTS, swaps, aliases)).toEqual(["@/server/db/client", "../../../../src/lib/platform", "../platform/start-inputs"]);
     // A seam may build on the module it replaces, but not on another's.
-    const seam = swaps[`${webSrc}/server/db/client`]!;
+    const seam = swapFor(swaps, join(webSrc, "server", "db", "client"));
     expect(swappedImports('import { getDb } from "@/server/db/client";\nimport { createDb } from "@/server/db/create";', seam, swaps, aliases)).toEqual(["@/server/db/create"]);
+  });
+
+  it("the check above refuses a replacement that is none of the swaps', so a seam looked up wrongly cannot pass it (Windows run 48483374917)", () => {
+    const test = config("vite build --mode desktop-test");
+    const swaps = swapsOf(plugins(test.plugins))[0]!.swaps;
+    const aliases = test.resolve!.alias as Alias[];
+    const text = 'import { getDb } from "@/server/db/client";\nimport { createDb } from "@/server/db/create";';
+    // What line 402 handed on under Windows' path form: no replacement at all.
+    expect(() => swappedImports(text, undefined as unknown as string, swaps, aliases)).toThrow("is none of the swaps' replacements");
+    // A module the desktop replaces is not a replacement either.
+    expect(() => swappedImports(text, join(webSrc, "server", "db", "client.ts"), swaps, aliases)).toThrow("is none of the swaps' replacements");
+  });
+});
+
+/*
+  How these tests find a swap, on Windows' paths, wherever they run. The config writes its swaps'
+  keys as module ids (vite.config.ts: forward slashes on every host), and node:path writes this
+  file's folders with backslashes on Windows. Windows run 48483374917 looked up the database seam as
+  `${webSrc}/server/db/client` and found nothing there: the check of the seam's own imports then ran
+  without a seam, and failed on the import the seam is allowed. The lookup takes the build's own rule
+  for paths as written (pathKey: either separator and any case on Windows), and fails when no swap
+  names the module.
+*/
+describe("how these tests find a swap, on Windows' paths too", () => {
+  // The repository where the Windows runner checks it out, and the config's keys as it writes them there.
+  const desktopOnWindows = "D:\\a\\UNIIVERSE\\UNIIVERSE\\apps\\desktop";
+  const at = (...parts: string[]) => idPath(win32.resolve(desktopOnWindows, ...parts), true);
+  const swaps = {
+    [`${at("../../src")}/server/db/client`]: `${at("src/platform")}/db-client.ts`,
+    [`${at("../../src")}/server/db/create`]: `${at("src/platform")}/db-create.ts`,
+  };
+  // This file's webSrc there: realDir(resolve(desktop, "../../src")), node:path's form.
+  const webSrcOnWindows = win32.resolve(desktopOnWindows, "../../src");
+
+  it("finds the seam from the web's folder as node:path writes it on Windows, however the module's path is joined", () => {
+    expect(webSrcOnWindows).toBe("D:\\a\\UNIIVERSE\\UNIIVERSE\\src");
+    expect(Object.keys(swaps)[0]).toBe("D:/a/UNIIVERSE/UNIIVERSE/src/server/db/client");
+    const seam = `${at("src/platform")}/db-client.ts`;
+    expect(swapFor(swaps, win32.join(webSrcOnWindows, "server", "db", "client"), true)).toBe(seam);
+    // The lookup of run 48483374917: the folder as node:path writes it, then forward slashes.
+    expect(swapFor(swaps, `${webSrcOnWindows}/server/db/client`, true)).toBe(seam);
+    // Windows' paths compare in any case: the drive letter as another tool may write it.
+    expect(swapFor(swaps, win32.join(webSrcOnWindows.toLowerCase(), "server", "db", "client"), true)).toBe(seam);
+  });
+
+  it("fails when no swap names the module, rather than handing the checks no replacement", () => {
+    expect(() => swapFor(swaps, win32.join(webSrcOnWindows, "server", "db", "types"), true)).toThrow("no swap names");
+    // On a POSIX host a path's case is its own: another case is another module.
+    expect(() => swapFor({ "/r/src/server/db/client": "/r/apps/desktop/src/platform/db-client.ts" }, "/r/src/server/db/Client", false)).toThrow("no swap names");
+    expect(swapFor({ "/r/src/server/db/client": "/r/apps/desktop/src/platform/db-client.ts" }, "/r/src/server/db/client", false)).toBe("/r/apps/desktop/src/platform/db-client.ts");
   });
 });
 

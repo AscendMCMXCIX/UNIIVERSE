@@ -11,7 +11,9 @@
 //
 //   native-check-win32.exe windows <pid> <class>          the process's windows of that class
 //                                                          (pid 0: any process's)
-//   native-check-win32.exe watch <exe> <class> <ms> <poll> launches <exe>, watches its window appear
+//   native-check-win32.exe watch <exe> <class> <ms> <poll> launches <exe>, watches its window appear;
+//                                                          the app is left running, holding none of
+//                                                          this tool's handles
 //   native-check-win32.exe set-rect <pid> <class> <x> <y> <width> <height> [close]
 //                                                          restores the window if maximised or
 //                                                          minimised, sets its outer rectangle, and
@@ -84,6 +86,38 @@ public static class NativeCheckWin32
         public string szExeFile;
     }
 
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    public struct STARTUPINFOW
+    {
+        public int cb;
+        public string lpReserved;
+        public string lpDesktop;
+        public string lpTitle;
+        public int dwX;
+        public int dwY;
+        public int dwXSize;
+        public int dwYSize;
+        public int dwXCountChars;
+        public int dwYCountChars;
+        public int dwFillAttribute;
+        public int dwFlags;
+        public short wShowWindow;
+        public short cbReserved2;
+        public IntPtr lpReserved2;
+        public IntPtr hStdInput;
+        public IntPtr hStdOutput;
+        public IntPtr hStdError;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct PROCESS_INFORMATION
+    {
+        public IntPtr hProcess;
+        public IntPtr hThread;
+        public int dwProcessId;
+        public int dwThreadId;
+    }
+
     public delegate bool EnumWindowsProc(IntPtr hwnd, IntPtr lParam);
     public delegate bool MonitorEnumProc(IntPtr monitor, IntPtr hdc, ref RECT rect, IntPtr data);
 
@@ -139,6 +173,12 @@ public static class NativeCheckWin32
     static extern bool GetExitCodeProcess(IntPtr process, out uint code);
     [DllImport("kernel32.dll")]
     static extern bool CloseHandle(IntPtr handle);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern bool CreateProcessW(string applicationName, StringBuilder commandLine, IntPtr processAttributes, IntPtr threadAttributes, bool inheritHandles, uint creationFlags, IntPtr environment, string currentDirectory, ref STARTUPINFOW startupInfo, out PROCESS_INFORMATION processInformation);
+    [DllImport("kernel32.dll")]
+    static extern uint WaitForSingleObject(IntPtr handle, uint milliseconds);
+    [DllImport("kernel32.dll")]
+    static extern bool GetProcessTimes(IntPtr process, out long creation, out long exit, out long kernel, out long user);
 
     const uint SWP_NOZORDER = 0x0004;
     const uint SWP_NOACTIVATE = 0x0010;
@@ -268,37 +308,67 @@ public static class NativeCheckWin32
         return "[" + string.Join(",", items.ToArray()) + "]";
     }
 
-    /// Launches `exe` (in this tool's environment, which the check sets) and watches for its window
-    /// of class `cls` to become visible, every `poll` ms for `timeoutMs` at most: the process's age
-    /// when it was last seen hidden and when first seen shown, in seconds. The app is left running.
+    /// Starts `exe` in its own folder and in this tool's environment (which the check sets), as
+    /// Explorer would: with none of this tool's handles. Process.Start without the shell starts a
+    /// process with handle inheritance on, so the app got this tool's output pipes and held them for
+    /// as long as it ran; the check, which reads this tool's answer until those pipes close, then
+    /// waited for the app, which the check leaves running (Desktop run 48483374917 hung there).
+    static PROCESS_INFORMATION Launch(string exe)
+    {
+        STARTUPINFOW startup = new STARTUPINFOW();
+        startup.cb = Marshal.SizeOf(typeof(STARTUPINFOW));
+        // The command line as Windows passes it: the executable's own path, quoted, and nothing more.
+        StringBuilder commandLine = new StringBuilder("\"" + exe + "\"");
+        PROCESS_INFORMATION launched;
+        if (!CreateProcessW(exe, commandLine, IntPtr.Zero, IntPtr.Zero, false, 0, IntPtr.Zero, Path.GetDirectoryName(exe), ref startup, out launched))
+            throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(), "CreateProcessW could not start " + exe);
+        return launched;
+    }
+
+    static bool HasExited(IntPtr process)
+    {
+        return WaitForSingleObject(process, 0) == 0 /* WAIT_OBJECT_0 */;
+    }
+
+    /// Launches `exe` (Launch: in this tool's environment, with none of its handles) and watches for
+    /// its window of class `cls` to become visible, every `poll` ms for `timeoutMs` at most: the
+    /// process's age when it was last seen hidden and when first seen shown, in seconds. The app is
+    /// left running.
     static string Watch(string exe, string cls, int timeoutMs, int poll)
     {
-        ProcessStartInfo info = new ProcessStartInfo(exe);
-        info.UseShellExecute = false;
-        info.WorkingDirectory = Path.GetDirectoryName(exe);
-        Process process = Process.Start(info);
-        DateTime started = process.StartTime;
-        double lastHidden = -1;
-        double shown = -1;
-        Stopwatch clock = Stopwatch.StartNew();
-        while (clock.ElapsedMilliseconds < timeoutMs && !process.HasExited)
+        PROCESS_INFORMATION launched = Launch(exe);
+        try
         {
-            double before = (DateTime.Now - started).TotalSeconds;
-            List<IntPtr> found = TopLevel((uint)process.Id, cls);
-            if (found.Count > 0 && IsWindowVisible(found[0]))
+            long created, exitedAt, kernel, user;
+            DateTime started = GetProcessTimes(launched.hProcess, out created, out exitedAt, out kernel, out user) ? DateTime.FromFileTimeUtc(created) : DateTime.UtcNow;
+            double lastHidden = -1;
+            double shown = -1;
+            Stopwatch clock = Stopwatch.StartNew();
+            while (clock.ElapsedMilliseconds < timeoutMs && !HasExited(launched.hProcess))
             {
-                shown = (DateTime.Now - started).TotalSeconds;
-                break;
+                double before = (DateTime.UtcNow - started).TotalSeconds;
+                List<IntPtr> found = TopLevel((uint)launched.dwProcessId, cls);
+                if (found.Count > 0 && IsWindowVisible(found[0]))
+                {
+                    shown = (DateTime.UtcNow - started).TotalSeconds;
+                    break;
+                }
+                lastHidden = before;
+                Thread.Sleep(poll);
             }
-            lastHidden = before;
-            Thread.Sleep(poll);
+            uint code;
+            string exitCode = HasExited(launched.hProcess) && GetExitCodeProcess(launched.hProcess, out code) ? Long(code) : "null";
+            return "{\"pid\":" + I(launched.dwProcessId)
+                + ",\"lastHidden\":" + (lastHidden < 0 ? "null" : Num(lastHidden))
+                + ",\"shown\":" + (shown < 0 ? "null" : Num(shown))
+                + ",\"exitCode\":" + exitCode
+                + "}";
         }
-        bool exited = process.HasExited;
-        return "{\"pid\":" + I(process.Id)
-            + ",\"lastHidden\":" + (lastHidden < 0 ? "null" : Num(lastHidden))
-            + ",\"shown\":" + (shown < 0 ? "null" : Num(shown))
-            + ",\"exitCode\":" + (exited ? I(process.ExitCode) : "null")
-            + "}";
+        finally
+        {
+            CloseHandle(launched.hThread);
+            CloseHandle(launched.hProcess);
+        }
     }
 
     /// Sets the window's outer rectangle as a member's move and resize would leave it: a maximised or

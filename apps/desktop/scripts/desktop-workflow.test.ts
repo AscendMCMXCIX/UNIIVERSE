@@ -12,6 +12,7 @@ import { describe, expect, it } from "vitest";
   - its pull requests' path filter holds every file outside apps/desktop that its jobs read;
   - it saves no cache entry of Playwright's Chromium: it restores CI's, so it adds nothing to the
     10 GB the repository's caches share;
+  - the native check has a time limit of its own, minutes long, well inside its job's;
   - its Edge driver step takes a driver only of the WebView2 runtime's whole version. The step's own
     script runs here with stand-in drivers wherever PowerShell does, except on Windows, where a
     stand-in msedgedriver.exe cannot be a script (there the native check compares the two versions
@@ -117,6 +118,19 @@ describe("the Desktop workflow", () => {
       expect(PATHS.some((pattern) => filterMatches(pattern, file)), `${file}: ${why}`).toBe(true);
     }
     for (const file of NOT_INPUTS) expect(PATHS.some((pattern) => filterMatches(pattern, file)), file).toBe(false);
+  });
+
+  it("ends a native check that hangs within minutes, not at its job's limit (run 48483374917 waited 50 minutes on one)", () => {
+    const windows = lineOf("  windows:", JOBS);
+    const step = lineOf("      - name: Native check (tauri-driver, WebView2)", windows);
+    /** The timeout-minutes of a job's or a step's own lines. */
+    const limit = (lines: string[], indent: string) => Number(lines.find((line) => line.startsWith(`${indent}timeout-minutes: `))?.slice(indent.length + "timeout-minutes: ".length));
+    const job = limit(under(windows), "    ");
+    const check = limit(under(step), "        ");
+    expect(under(step).join("\n")).toContain("run: node scripts/native-check.mjs ");
+    expect(job).toBe(75);
+    expect(check).toBeGreaterThan(0);
+    expect(check).toBeLessThanOrEqual(15);
   });
 
   it("restores CI's entry of Playwright's Chromium and saves none of its own; its one saved entry is tauri-driver's", () => {

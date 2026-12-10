@@ -32,36 +32,99 @@ export function buildWin32Tool(folder) {
   const built = spawnSync(csc, ["/nologo", "/target:exe", "/optimize+", `/out:${tool}`, WIN32_SOURCE], { encoding: "utf8", timeout: 120_000, windowsHide: true });
   if (built.status === 0 && existsSync(tool)) return { tool, problem: null };
   const said = [built.error?.message, built.stdout, built.stderr].filter(Boolean).join(" ").replace(/\s+/g, " ").trim();
-  return { tool: null, problem: `csc.exe could not build the check's Win32 tool (exit ${built.status}): ${said.slice(0, 600)}` };
+  const how = built.error?.code === "ETIMEDOUT" ? "it did not finish within 120 s" : `exit ${built.status}`;
+  return { tool: null, problem: `csc.exe could not build the check's Win32 tool (${how}): ${said.slice(0, 600)}` };
+}
+
+/**
+ * How long the tool's output may stay open once the tool has exited. Its pipes close when every
+ * process holding them has: a process the tool started with handle inheritance would keep them open
+ * for as long as it runs (Desktop run 48483374917: the app its `watch` launched, which the check
+ * leaves running, held them, and the check waited for an end of output that never came).
+ */
+export const OUTPUT_ENDS_WITHIN = 2000;
+
+/**
+ * Ends process `pid` and every process it started, theirs included: on Windows with taskkill /T /F
+ * (bounded: 30 s), elsewhere by its process group, which runWin32Tool's child leads there.
+ */
+export function endProcessTree(pid, windows = process.platform === "win32") {
+  if (!pid) return;
+  if (windows) {
+    spawnSync("taskkill", ["/pid", String(pid), "/T", "/F"], { stdio: "ignore", windowsHide: true, timeout: 30_000 });
+    return;
+  }
+  try {
+    process.kill(-pid, "SIGKILL");
+  } catch {
+    // The group has gone.
+  }
 }
 
 /**
  * Runs the tool with `args` (in `env`, which a launch it makes inherits): the one line of JSON it
- * prints, parsed. An error it reports, an answer that is not JSON, or no answer within `timeout` ms
- * rejects, with what it said.
+ * prints, parsed. An error it reports or an answer that is not JSON rejects, with what it said. It
+ * settles whatever the tool's pipes do:
+ *   - when its output ends, with its answer;
+ *   - once it has exited and its output has stayed open for OUTPUT_ENDS_WITHIN ms more (a process it
+ *     started holds its pipes), with the answer it wrote, which `note` is told of;
+ *   - at `timeout` ms if it is still running then: it is ended with every process it started, and
+ *     the call rejects, saying so.
  */
-export function runWin32Tool(tool, args, { env = process.env, timeout = 30_000 } = {}) {
+export function runWin32Tool(tool, args, { env = process.env, timeout = 30_000, note = () => {} } = {}) {
   return new Promise((resolve, reject) => {
+    const command = String(args[0]);
     if (!tool) {
       reject(new Error("the check's Win32 tool was not built"));
       return;
     }
+    const windows = process.platform === "win32";
     // windowsHide for the tool's own console only: an app the tool launches gets the default show state.
-    const child = spawn(tool, args.map(String), { env, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
+    // Elsewhere (a stand-in tool in the tests) the child leads a process group, so that its tree can be ended.
+    const child = spawn(tool, args.map(String), { env, windowsHide: true, stdio: ["ignore", "pipe", "pipe"], detached: !windows });
     let out = "";
     let err = "";
+    let exitCode = null;
+    let exited = false;
+    let settled = false;
+    let lingering = null;
     child.stdout.on("data", (d) => (out += d));
     child.stderr.on("data", (d) => (err += d));
-    const timer = setTimeout(() => child.kill(), timeout);
-    child.once("error", (error) => {
-      clearTimeout(timer);
-      reject(error);
+    const settle = (outcome) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(deadline);
+      clearTimeout(lingering);
+      // This end of the pipes, whoever else still holds theirs.
+      child.stdout.destroy();
+      child.stderr.destroy();
+      if (outcome instanceof Error) reject(outcome);
+      else resolve(outcome);
+    };
+    const answer = () => parseToolAnswer(command, exitCode, out, err);
+    /** Once the tool has exited, what it wrote is all it will write, however long its pipes stay open. */
+    const heldOpen = (after) => {
+      note(`the Win32 tool's ${command} exited, but a process it started still held its output ${after} later: its answer was read as the tool left it`);
+      settle(answer());
+    };
+    const deadline = setTimeout(() => {
+      if (exited) {
+        heldOpen("at the call's deadline");
+        return;
+      }
+      endProcessTree(child.pid, windows);
+      const said = `${out}${err}`.replace(/\s+/g, " ").trim().slice(0, 300);
+      settle(new Error(`the Win32 tool's ${command} gave no answer within ${timeout / 1000} s, and was ended with every process it started${said ? `; it had said: ${said}` : ""}`));
+    }, timeout);
+    child.once("error", (error) => settle(new Error(`the Win32 tool's ${command} could not run: ${error.message}`)));
+    child.once("exit", (code) => {
+      exited = true;
+      exitCode = code;
+      lingering = setTimeout(() => heldOpen(`${OUTPUT_ENDS_WITHIN / 1000} s`), OUTPUT_ENDS_WITHIN);
     });
     child.once("close", (code) => {
-      clearTimeout(timer);
-      const answer = parseToolAnswer(args[0], code, out, err);
-      if (answer instanceof Error) reject(answer);
-      else resolve(answer);
+      exitCode = code ?? exitCode;
+      settle(answer());
     });
   });
 }
