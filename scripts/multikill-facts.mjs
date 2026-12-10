@@ -170,7 +170,7 @@ export function multikillVerdicts({ kind, read }) {
     const v = r.figureKind === "performance" ? r.performance : r.rate;
     return v === null || r.figureValue !== v || (r.figureKind === "performance" && v > 0 && !r.figureText?.startsWith("+"));
   }).length;
-  fact("each row's figure is its own (Performance signed, Rate per 100 games), or an explicit word where it has none (too few games, not enough to compare)", figureWrong === 0, { rows: rows.length, different: figureWrong, unplaced: rows.filter((r) => r.figureReason).length });
+  fact("each row's figure is its own (Performance signed, Rate per 100 games), or an explicit word where it has none (too few games, too little data)", figureWrong === 0, { rows: rows.length, different: figureWrong, unplaced: rows.filter((r) => r.figureReason).length });
   // The order under the sort: placed rows first, highest first, places shared exactly on equal figures and none skipped; then the rest.
   const placed = rows.filter((r) => r.place !== null);
   const firstUnplaced = rows.findIndex((r) => r.place === null);
