@@ -339,6 +339,8 @@ jobs:
           "- Edge driver: $line ($source)" >> $env:GITHUB_STEP_SUMMARY
       # The checks of docs/2.0/TESTING.md §4 inside the WebDriver build, against the check's own
       # synthetic server: no xvfb, D-Bus or keyring session here, and the real Credential Manager.
+      # The app's window is read, moved and closed from outside through Win32, by a small tool the
+      # check compiles as it starts with the .NET Framework's own csc.exe (scripts/native-check-win32.cs).
       # msedgedriver keeps its own log of the launch, which the check quotes if the session does not
       # start.
       - name: Native check (tauri-driver, WebView2)
