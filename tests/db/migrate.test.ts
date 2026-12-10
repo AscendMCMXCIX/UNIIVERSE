@@ -1,11 +1,11 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
-import { testDb } from "./helpers";
+import { recording, testDb } from "./helpers";
 import type { DbHandle } from "@/server/db/create";
 import { sql } from "drizzle-orm";
 import { players, teams, users } from "@/server/db/schema";
-import { runMigrations } from "@/server/db/migrator";
-import { EMBEDDED_MIGRATIONS } from "@/server/db/migrations.generated";
+import { ledgerState, runMigrations } from "@/server/db/migrator";
+import { EMBEDDED_MIGRATIONS, type EmbeddedMigration } from "@/server/db/migrations.generated";
 import { createDb } from "@/server/db/create";
 import { hashPassword } from "@/server/auth/password";
 import { authenticate } from "@/server/repositories/users";
@@ -109,7 +109,7 @@ describe("database migrations", () => {
     const retired = ["champion_ban_stats", "champion_matchups", "champion_role_stats", "champion_synergies", "match_fetch_queue", "pro_game_bans", "pro_game_picks", "pro_games", "pro_pick_slot_stats", "ranked_bans", "ranked_matches", "ranked_participants"];
     try {
       await db.execute(sql`CREATE TABLE IF NOT EXISTS uniiverse_migrations (tag text PRIMARY KEY, hash text NOT NULL, applied_at timestamptz NOT NULL DEFAULT now())`);
-      // One transaction per migration, as the migrator does (0022 locks a table, which needs one).
+      // One transaction per migration (0022 locks a table, which needs one).
       for (const m of EMBEDDED_MIGRATIONS.filter((m) => m.tag < drop.tag)) {
         await db.transaction(async (tx) => {
           for (const statement of m.statements) await tx.execute(sql.raw(statement));
@@ -405,7 +405,7 @@ describe("database migrations", () => {
     const drop = EMBEDDED_MIGRATIONS.find((m) => m.tag.endsWith("_retire_clash_scouts"))!;
     try {
       await db.execute(sql`CREATE TABLE IF NOT EXISTS uniiverse_migrations (tag text PRIMARY KEY, hash text NOT NULL, applied_at timestamptz NOT NULL DEFAULT now())`);
-      // One transaction per migration, as the migrator does.
+      // One transaction per migration.
       for (const m of EMBEDDED_MIGRATIONS.filter((m) => m.tag < drop.tag)) {
         await db.transaction(async (tx) => {
           for (const statement of m.statements) await tx.execute(sql.raw(statement));
@@ -433,6 +433,128 @@ describe("database migrations", () => {
       expect(await count("users")).toBe(1);
       // Once applied, it never runs again.
       expect((await runMigrations(db, { useAdvisoryLock: false })).applied).toEqual([]);
+    } finally {
+      await fresh.close();
+    }
+  });
+});
+
+/*
+  The migrator's transactions, on this run's engine: PGlite by default, PostgreSQL with
+  TEST_DATABASE_URL (CI's database job runs 16). The branch without the lock serves embedded PGlite
+  (the web's demo and test databases, the desktop's copy) and a caller's own transaction
+  (tests/db/data-api-grants.test.ts): every pending migration with its ledger row in one
+  transaction, none at all when the ledger lists every one, and the ledger read only once
+  to_regclass finds it. Synthetic migrations after the embedded ones.
+*/
+describe("the migrator's transactions", () => {
+  type Database = DbHandle["db"];
+  const probe = (idx: number, tag: string, statements: string[]): EmbeddedMigration => ({ idx, tag, hash: `sha-${tag}`, statements });
+  const rows = (r: unknown) => (r as { rows?: Array<Record<string, unknown>> }).rows ?? (r as Array<Record<string, unknown>>);
+  const ledger = async (db: Database) => rows(await db.execute(sql`SELECT tag, hash FROM uniiverse_migrations ORDER BY tag`)).map((r) => ({ tag: String(r.tag), hash: String(r.hash) }));
+  const columns = async (db: Database, table: string) => rows(await db.execute(sql`SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = ${table} ORDER BY ordinal_position`)).map((r) => String(r.column_name));
+  const sqlState = (err: unknown) => (err as { cause?: { code?: string } } | null)?.cause?.code ?? (err as { code?: string } | null)?.code;
+  const READ_LEDGER = "SELECT to_regclass('uniiverse_migrations') IS NOT NULL AS present";
+  const CREATE_LEDGER = expect.stringMatching(/^CREATE TABLE IF NOT EXISTS uniiverse_migrations \(/);
+  const RECORD = "INSERT INTO uniiverse_migrations (tag, hash) VALUES ($1, $2)";
+
+  it.each([false, true])("applies none of a failing batch (useAdvisoryLock %s): no column, no ledger row, the SQLSTATE kept", async (useAdvisoryLock) => {
+    const fresh = await testDb();
+    try {
+      const before = await ledger(fresh.db);
+      const reported: string[] = [];
+      const batch = [
+        ...EMBEDDED_MIGRATIONS,
+        probe(1001, "9001_probe_column", ["ALTER TABLE teams ADD COLUMN migrate_probe text"]),
+        probe(1002, "9002_probe_again", ["ALTER TABLE teams ADD COLUMN migrate_probe text"]),
+      ];
+      const failure = await runMigrations(fresh.db, { useAdvisoryLock, onMigration: (tag) => reported.push(tag) }, batch).then(
+        () => null,
+        (err: unknown) => err,
+      );
+      // duplicate_column: the second migration saw the first one's column, in the same transaction.
+      expect(sqlState(failure)).toBe("42701");
+      // The last tag reported names the migration that failed.
+      expect(reported).toEqual(["9001_probe_column", "9002_probe_again"]);
+      expect(await columns(fresh.db, "teams")).not.toContain("migrate_probe");
+      expect(await ledger(fresh.db)).toEqual(before);
+    } finally {
+      await fresh.close();
+    }
+  });
+
+  it("opens no transaction when nothing is pending: a to_regclass read and a ledger read, no BEGIN", async () => {
+    const { db, statements } = recording(handle.db);
+    const reported: string[] = [];
+    expect((await runMigrations(db, { useAdvisoryLock: false, onMigration: (tag) => reported.push(tag) })).applied).toEqual([]);
+    expect(statements).toEqual([READ_LEDGER, "SELECT tag FROM uniiverse_migrations"]);
+    expect(reported).toEqual([]);
+  });
+
+  it.each([false, true])("leaves the ledger on an empty database even with nothing to apply (useAdvisoryLock %s)", async (useAdvisoryLock) => {
+    const empty = await testDb({ migrate: false });
+    try {
+      expect((await runMigrations(empty.db, { useAdvisoryLock }, [])).applied).toEqual([]);
+      // Created, and empty: a run that succeeds always leaves the ledger, in both branches.
+      expect(await ledger(empty.db)).toEqual([]);
+    } finally {
+      await empty.close();
+    }
+  });
+
+  it("reads a missing ledger without an error inside a caller's transaction, which still commits", async () => {
+    const empty = await testDb({ migrate: false });
+    try {
+      const { db, statements } = recording(empty.db);
+      const batch = [probe(1, "9001_probe_table", ["CREATE TABLE migrate_probe (id integer PRIMARY KEY)"]), probe(2, "9002_probe_column", ["ALTER TABLE migrate_probe ADD COLUMN note text"])];
+      const reported: string[] = [];
+      const applied = await db.transaction(async (tx) => {
+        const { applied } = await runMigrations(tx, { useAdvisoryLock: false, onMigration: (tag) => reported.push(tag) }, batch);
+        // The caller's transaction goes on: reading the absent ledger aborted nothing.
+        await tx.execute(sql`INSERT INTO migrate_probe (id, note) VALUES (1, 'kept')`);
+        return applied;
+      });
+      expect(applied).toEqual(["9001_probe_table", "9002_probe_column"]);
+      expect(reported).toEqual(applied);
+      // Read through to_regclass, never by selecting from the missing table; the batch in one savepoint.
+      expect(statements).toEqual([
+        "BEGIN",
+        READ_LEDGER,
+        "SAVEPOINT",
+        CREATE_LEDGER,
+        "SELECT tag FROM uniiverse_migrations",
+        "CREATE TABLE migrate_probe (id integer PRIMARY KEY)",
+        RECORD,
+        "ALTER TABLE migrate_probe ADD COLUMN note text",
+        RECORD,
+        "INSERT INTO migrate_probe (id, note) VALUES (1, 'kept')",
+      ]);
+      // Committed: the ledger, the migrations' table and the caller's own row.
+      expect(await ledger(empty.db)).toEqual(batch.map((m) => ({ tag: m.tag, hash: m.hash })));
+      expect(rows(await empty.db.execute(sql`SELECT id, note FROM migrate_probe`))).toEqual([{ id: 1, note: "kept" }]);
+    } finally {
+      await empty.close();
+    }
+  });
+
+  it("applies migrations that land after a later-numbered one (out of order), in journal order, in one transaction", async () => {
+    const fresh = await testDb();
+    try {
+      // 9067 merged first and ran; 9066, held back, lands after it in the journal, and 9065, which
+      // renames 9066's column, after that: lower numbers both, and neither is skipped.
+      const later = probe(1000, "9067_probe_later", ["CREATE TABLE migrate_probe (id integer)"]);
+      const held = probe(1001, "9066_probe_held", ["ALTER TABLE migrate_probe ADD COLUMN held text"]);
+      const fix = probe(1002, "9065_probe_fix", ["ALTER TABLE migrate_probe RENAME COLUMN held TO held_fixed"]);
+      expect((await runMigrations(fresh.db, { useAdvisoryLock: false }, [...EMBEDDED_MIGRATIONS, later])).applied).toEqual([later.tag]);
+      const journal = [...EMBEDDED_MIGRATIONS, later, held, fix];
+      // The same answer as ledgerState, which the desktop's opening check is to use: journal order, never tag order.
+      const state = ledgerState(await ledger(fresh.db), journal);
+      expect(state).toEqual({ pending: [held.tag, fix.tag], unknown: [], changed: [] });
+      const { db, statements } = recording(fresh.db);
+      expect((await runMigrations(db, { useAdvisoryLock: false }, journal)).applied).toEqual(state.pending);
+      expect(statements.filter((s) => s === "BEGIN" || s === "SAVEPOINT")).toEqual(["BEGIN"]);
+      expect(await columns(fresh.db, "migrate_probe")).toEqual(["id", "held_fixed"]);
+      expect(ledgerState(await ledger(fresh.db), journal)).toEqual({ pending: [], unknown: [], changed: [] });
     } finally {
       await fresh.close();
     }
