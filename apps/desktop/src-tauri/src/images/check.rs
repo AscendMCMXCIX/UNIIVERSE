@@ -15,7 +15,9 @@ pub const MAX_CAP: usize = 24 * MIB;
 pub fn cap(source: Source) -> usize {
     match source {
         Source::DataDragon => 4 * MIB,
-        // Pictures are 256×256, banners at most 450 KB (src/server/repositories/card-banners.ts).
+        // Pictures are at most 400 KB as uploaded (AVATAR_MAX_BYTES, src/server/repositories/
+        // profile.ts), served as a WebP copy at most 288 px on a side or as the original; banners
+        // at most 450 KB (src/server/repositories/card-banners.ts).
         Source::Member | Source::Public => MIB,
         // Uploads go up to 20 MB (BRAND_LIMITS, src/domain/branding.ts).
         Source::Branding => MAX_CAP,

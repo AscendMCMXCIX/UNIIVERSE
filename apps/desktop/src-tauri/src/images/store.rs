@@ -197,15 +197,34 @@ struct Found {
     len: u64,
 }
 
+/// The bytes of the entries on disk, and how many changes to them were counted.
+#[derive(Debug)]
+struct Count {
+    bytes: u64,
+    changes: u64,
+}
+
+impl Count {
+    /// One change to the entries on disk: `added` bytes written, `removed` bytes gone.
+    fn change(&mut self, added: u64, removed: u64) {
+        self.bytes = self.bytes.saturating_add(added).saturating_sub(removed);
+        self.changes = self.changes.wrapping_add(1);
+    }
+}
+
 pub struct Store {
     /// The `image-cache` folder; None when it could not be created or written.
     root: Option<PathBuf>,
     limits: Limits,
     /// One lock for a member picture's write and for the moves into trash: a write either lands
-    /// before a sign-in or sign-out moves its folder, or is dropped.
+    /// before a sign-in or sign-out moves its folder, or is dropped. Taken before `count` when
+    /// both are held.
     partition: Mutex<Partition>,
-    /// The bytes of the entries on disk, counted at first use and kept up to date.
-    total: Mutex<u64>,
+    /// The bytes of the entries on disk: counted at first use, then kept by every change the store
+    /// makes, each measured, made and counted under this lock, so no two changes miss each other.
+    /// An eviction counts the disk again, and keeps its count only if nothing else changed the
+    /// disk meanwhile.
+    count: Mutex<Count>,
     /// Held while an eviction runs, so only one does.
     evicting: Mutex<()>,
 }
@@ -229,7 +248,10 @@ impl Store {
             root,
             limits,
             partition: Mutex::default(),
-            total: Mutex::new(total),
+            count: Mutex::new(Count {
+                bytes: total,
+                changes: 0,
+            }),
             evicting: Mutex::new(()),
         };
         store.evict_if_needed();
@@ -247,8 +269,8 @@ impl Store {
             .unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn total(&self) -> MutexGuard<'_, u64> {
-        self.total.lock().unwrap_or_else(PoisonError::into_inner)
+    fn count(&self) -> MutexGuard<'_, Count> {
+        self.count.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// A member picture's fetch notes the partition as it begins. None when the session was
@@ -297,32 +319,32 @@ impl Store {
     }
 
     /// Moves the private folders, but `keep`, into trash; one that cannot be moved is deleted
-    /// where it is. Called with the partition's lock held.
+    /// where it is. Called with the partition's lock held; each folder is measured, moved and
+    /// counted under the count's.
     fn trash(&self, keep: Option<&str>) {
         let Some(root) = &self.root else { return };
         let Ok(folders) = fs::read_dir(root.join(LAYOUT).join(PRIVATE)) else {
             return;
         };
-        let mut moved = 0;
         for folder in folders.flatten() {
             let name = folder.file_name();
             if keep.is_some_and(|keep| name == keep) {
                 continue;
             }
             let path = folder.path();
-            let len = size(&path);
             let to = root
                 .join(TRASH)
                 .join(format!("{}.{}", name.to_string_lossy(), next()));
-            let gone = fs::rename(&path, &to).is_ok()
-                || folder
-                    .file_type()
-                    .is_ok_and(|kind| remove(&path, kind).is_ok());
-            if gone {
-                moved += len;
+            let mut count = self.count();
+            let before = size(&path);
+            if fs::rename(&path, &to).is_err() {
+                if let Ok(kind) = folder.file_type() {
+                    let _ = remove(&path, kind);
+                }
             }
+            // Whatever is still where it was (nothing, once moved or deleted) is still counted.
+            count.change(0, before.saturating_sub(size(&path)));
         }
-        self.subtract(moved);
     }
 
     /// Deletes what is in trash.
@@ -368,10 +390,23 @@ impl Store {
         } else {
             None
         };
-        if entry.is_none() && remove(path, meta.file_type()).is_ok() && meta.is_file() {
-            self.subtract(meta.len());
+        if entry.is_none() {
+            self.remove_counted(path);
         }
         entry
+    }
+
+    /// Removes `path` without following it, and counts the entry it held: measured, removed and
+    /// counted under the count's lock, so the length counted is the length removed. The length
+    /// removed (0 for what is not an entry's file), or None when nothing was there or it would
+    /// not go.
+    fn remove_counted(&self, path: &Path) -> Option<u64> {
+        let mut count = self.count();
+        let meta = fs::symlink_metadata(path).ok()?;
+        remove(path, meta.file_type()).ok()?;
+        let len = if meta.is_file() { meta.len() } else { 0 };
+        count.change(0, len);
+        Some(len)
     }
 
     /// Keeps `entry` for `target` at `key`: written whole in tmp/, then renamed into place, with
@@ -412,7 +447,7 @@ impl Store {
         let mut delays = self.limits.retry_delays.iter();
         loop {
             let placed = match private {
-                None => place(&part, &layout.join(PUBLIC), &file),
+                None => self.place(&part, &layout.join(PUBLIC), &file, entry),
                 Some(ticket) => {
                     let partition = self.partition();
                     if outdated(&partition, ticket) {
@@ -420,12 +455,12 @@ impl Store {
                         let _ = fs::remove_file(&part);
                         return Written::Dropped;
                     }
-                    place(&part, &layout.join(PRIVATE).join(&ticket.session), &file)
+                    let session = layout.join(PRIVATE).join(&ticket.session);
+                    self.place(&part, &session, &file, entry)
                 }
             };
             match placed {
-                Ok(replaced) => {
-                    self.add(entry.file_len(), replaced);
+                Ok(()) => {
                     self.evict_if_needed();
                     return Written::Stored;
                 }
@@ -440,25 +475,33 @@ impl Store {
         }
     }
 
-    fn add(&self, len: u64, replaced: u64) {
-        let mut total = self.total();
-        *total = total.saturating_add(len).saturating_sub(replaced);
-    }
-
-    fn subtract(&self, len: u64) {
-        let mut total = self.total();
-        *total = total.saturating_sub(len);
+    /// Renames the finished `part` to `dir/file`, counting `entry` in and the entry it replaces
+    /// out: measured, renamed and counted under the count's lock, so no other change comes
+    /// between.
+    fn place(&self, part: &Path, dir: &Path, file: &str, entry: &Entry) -> io::Result<()> {
+        fs::create_dir_all(dir)?;
+        let to = dir.join(file);
+        let mut count = self.count();
+        let replaced = fs::symlink_metadata(&to)
+            .map(|meta| if meta.is_file() { meta.len() } else { 0 })
+            .unwrap_or(0);
+        fs::rename(part, &to)?;
+        count.change(entry.file_len(), replaced);
+        Ok(())
     }
 
     fn evict_if_needed(&self) {
-        let over = *self.total() > self.limits.cap;
+        let over = self.count().bytes > self.limits.cap;
         if over {
             self.evict();
         }
     }
 
     /// Above the cap, deletes the least recently used entries (by modification time, which a hit
-    /// renews) until the total is at most the target.
+    /// renews) until the total is at most the target, counting each deletion as it is made. The
+    /// disk is counted again by the scan, and that count is kept only if nothing else changed the
+    /// disk meanwhile: an entry written or moved during the scan may or may not have been found,
+    /// while every change already counted is exact.
     fn evict(&self) {
         let Some(root) = &self.root else { return };
         let _evicting = match self.evicting.try_lock() {
@@ -466,20 +509,26 @@ impl Store {
             Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
             Err(TryLockError::WouldBlock) => return,
         };
+        let before = self.count().changes;
         let mut found = entries(root);
         let mut total: u64 = found.iter().map(|f| f.len).sum();
+        let mut own: u64 = 0;
         if total > self.limits.cap {
             found.sort_by_key(|f| f.used);
             for file in &found {
                 if total <= self.limits.target {
                     break;
                 }
-                if fs::remove_file(&file.path).is_ok() {
-                    total -= file.len;
+                if let Some(len) = self.remove_counted(&file.path) {
+                    total = total.saturating_sub(len);
+                    own += 1;
                 }
             }
         }
-        *self.total() = total;
+        let mut count = self.count();
+        if count.changes == before.wrapping_add(own) {
+            count.bytes = total;
+        }
     }
 }
 
@@ -510,8 +559,12 @@ fn prepare(root: &Path) -> io::Result<u64> {
     retain(&private, |name, kind| {
         kind.is_dir() && is_hex(name, SESSION_CHARS)
     })?;
+    // Only a real folder is gone into: a link or a file that would not go above stays, and is
+    // never followed.
     for session in fs::read_dir(&private)?.flatten() {
-        retain(&session.path(), is_entry)?;
+        if session.file_type().is_ok_and(|kind| kind.is_dir()) {
+            retain(&session.path(), is_entry)?;
+        }
     }
     // Writable: a file can be made in tmp/.
     let probe = root.join(TMP).join(format!("probe.{}.part", next()));
@@ -621,17 +674,6 @@ fn write_new(path: &Path, entry: &Entry) -> io::Result<()> {
     let mut file = OpenOptions::new().write(true).create_new(true).open(path)?;
     file.write_all(&entry.header())?;
     file.write_all(&entry.body)
-}
-
-/// Renames the finished `part` to `dir/file`; the length of the entry it replaced, if any.
-fn place(part: &Path, dir: &Path, file: &str) -> io::Result<u64> {
-    fs::create_dir_all(dir)?;
-    let to = dir.join(file);
-    let replaced = fs::symlink_metadata(&to)
-        .map(|meta| if meta.is_file() { meta.len() } else { 0 })
-        .unwrap_or(0);
-    fs::rename(part, &to)?;
-    Ok(replaced)
 }
 
 /// Marks an entry used now if it was last used over a day ago.
@@ -953,7 +995,7 @@ mod tests {
                 1000 - 100 * i as u64,
             );
         }
-        assert_eq!(*store.total(), 5 * entry_len, "at the cap, nothing goes");
+        assert_eq!(store.counted(), 5 * entry_len, "at the cap, nothing goes");
         let newest = ddragon("Champion5.png");
         assert_eq!(
             store.write(&newest, &key_of(&newest), &png(1), None),
@@ -965,7 +1007,7 @@ mod tests {
             .map(|t| public_file(dir.path(), &key_of(t)).exists())
             .collect();
         assert_eq!(kept, [false, false, false, true, true, true]);
-        assert_eq!(*store.total(), 3 * entry_len);
+        assert_eq!(store.counted(), 3 * entry_len);
     }
 
     #[test]
@@ -997,7 +1039,7 @@ mod tests {
             .map(|t| public_file(dir.path(), &key_of(t)).exists())
             .collect();
         assert_eq!(kept, [false, false, true, true]);
-        assert_eq!(*again.total(), 2 * entry_len);
+        assert_eq!(again.counted(), 2 * entry_len);
     }
 
     #[test]
@@ -1058,7 +1100,7 @@ mod tests {
         // Nothing outside image-cache is touched.
         assert_eq!(fs::read(sibling.join("keep.txt")).unwrap(), b"x");
         assert!(dir.path().join("image-cache.txt").exists());
-        assert_eq!(*store.total(), 2 * sound.len() as u64);
+        assert_eq!(store.counted(), 2 * sound.len() as u64);
     }
 
     #[cfg(unix)]
@@ -1135,11 +1177,11 @@ mod tests {
             );
         }
         let one = (HEADER + samples::png().len()) as u64;
-        assert_eq!(*store.total(), 3 * one);
+        assert_eq!(store.counted(), 3 * one);
         store.trash_others(SESSION);
         assert_eq!(files_in(&private), [SESSION]);
         assert_eq!(files_in(&root(dir.path()).join("trash")).len(), 2);
-        assert_eq!(*store.total(), one);
+        assert_eq!(store.counted(), one);
         store.empty_trash();
         assert_eq!(
             files_in(&root(dir.path()).join("trash")),
@@ -1147,7 +1189,7 @@ mod tests {
         );
         store.trash_all();
         assert_eq!(files_in(&private), Vec::<String>::new());
-        assert_eq!(*store.total(), 0);
+        assert_eq!(store.counted(), 0);
         store.empty_trash();
         assert_eq!(
             files_in(&root(dir.path()).join("trash")),
@@ -1378,10 +1420,280 @@ mod tests {
         );
     }
 
+    /// The bytes of the entries on disk, as an eviction finds them.
+    fn on_disk(dir: &Path) -> u64 {
+        entries(&root(dir)).iter().map(|f| f.len).sum()
+    }
+
+    /// Makes `dir` refuse new names and removals until the guard is dropped, as a folder the
+    /// user's own account cannot change: by its mode for an ordinary account, or, for root, whom
+    /// no mode stops, by the immutable attribute where the file system has it. None when neither
+    /// works here: the test then says so and checks nothing.
+    #[cfg(unix)]
+    fn refuse_changes(dir: &Path) -> Option<Refusing> {
+        use std::os::unix::fs::PermissionsExt;
+        let refuses = |dir: &Path| {
+            let probe = dir.join("probe");
+            let made = File::create(&probe).is_ok();
+            if made {
+                let _ = fs::remove_file(&probe);
+            }
+            !made
+        };
+        fs::set_permissions(dir, fs::Permissions::from_mode(0o555)).ok()?;
+        let refusing = Refusing {
+            dir: dir.to_path_buf(),
+            immutable: false,
+        };
+        if refuses(dir) {
+            return Some(refusing);
+        }
+        drop(refusing);
+        let refusing = Refusing {
+            dir: dir.to_path_buf(),
+            immutable: chattr("+i", dir),
+        };
+        (refusing.immutable && refuses(dir)).then_some(refusing)
+    }
+
+    #[cfg(unix)]
+    fn chattr(flag: &str, dir: &Path) -> bool {
+        use std::process::{Command, Stdio};
+        Command::new("chattr")
+            .arg(flag)
+            .arg(dir)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|status| status.success())
+    }
+
+    /// A folder made to refuse changes, given back its mode and attributes when dropped.
+    #[cfg(unix)]
+    struct Refusing {
+        dir: PathBuf,
+        immutable: bool,
+    }
+
+    #[cfg(unix)]
+    impl Drop for Refusing {
+        fn drop(&mut self) {
+            use std::os::unix::fs::PermissionsExt;
+            if self.immutable {
+                chattr("-i", &self.dir);
+            }
+            let _ = fs::set_permissions(&self.dir, fs::Permissions::from_mode(0o755));
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_first_use_scan_goes_into_no_link_it_cannot_remove() {
+        use std::os::unix::fs::symlink;
+        let dir = tempfile::tempdir().unwrap();
+        let cache = root(dir.path());
+        // A folder outside image-cache, as a member's documents.
+        let outside = dir.path().join("Documents");
+        let entry_named = format!("{}.img", "b".repeat(40));
+        fs::create_dir_all(outside.join("sub")).unwrap();
+        for file in ["precious.txt", "sub/also.txt", &entry_named] {
+            fs::write(outside.join(file), b"x").unwrap();
+        }
+        for folder in ["v1/public", "v1/private", "tmp", "trash"] {
+            fs::create_dir_all(cache.join(folder)).unwrap();
+        }
+        // Links to it in a private folder whose names cannot be removed: one named like a
+        // session's folder, one like nothing the store uses.
+        let private = cache.join("v1/private");
+        let links = [private.join(SESSION), private.join("Documents-link")];
+        for link in &links {
+            symlink(&outside, link).unwrap();
+        }
+        let Some(_refusing) = refuse_changes(&private) else {
+            eprintln!("skipped: no folder here refuses removals to this account");
+            return;
+        };
+        let store = open(dir.path());
+        for link in &links {
+            assert!(
+                fs::symlink_metadata(link).unwrap().is_symlink(),
+                "the link could not be removed"
+            );
+        }
+        assert_eq!(
+            files_in(&outside),
+            [entry_named.as_str(), "precious.txt", "sub"]
+        );
+        assert_eq!(files_in(&outside.join("sub")), ["also.txt"]);
+        assert!(store.usable());
+        assert_eq!(store.counted(), 0, "nothing behind a link is counted");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_name_the_first_use_scan_cannot_remove_does_not_stop_the_store() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = root(dir.path());
+        let private = cache.join("v1/private");
+        let session = private.join(SESSION);
+        for folder in [
+            cache.join("v1/public"),
+            session.clone(),
+            cache.join("tmp"),
+            cache.join("trash"),
+        ] {
+            fs::create_dir_all(folder).unwrap();
+        }
+        fs::write(private.join("a-file"), b"x").unwrap();
+        fs::write(session.join("stray.part"), b"x").unwrap();
+        let Some(_refusing) = refuse_changes(&private) else {
+            eprintln!("skipped: no folder here refuses removals to this account");
+            return;
+        };
+        let store = open(dir.path());
+        assert!(private.join("a-file").exists(), "it could not be removed");
+        assert!(store.usable());
+        // The session's folder is still scanned.
+        assert_eq!(files_in(&session), Vec::<String>::new());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_whose_tmp_refuses_new_files_passes_images_through() {
+        let dir = tempfile::tempdir().unwrap();
+        // An earlier run made every folder; now tmp/ refuses new files.
+        drop(open(dir.path()));
+        let tmp = root(dir.path()).join("tmp");
+        let Some(_refusing) = refuse_changes(&tmp) else {
+            eprintln!("skipped: no folder here refuses new files to this account");
+            return;
+        };
+        let store = open(dir.path());
+        assert!(!store.usable());
+        let target = ddragon("Aatrox.png");
+        let key = key_of(&target);
+        assert_eq!(
+            store.write(&target, &key, &png(1), None),
+            Written::PassThrough
+        );
+        assert_eq!(store.read(&target, &key, None), None);
+    }
+
+    #[test]
+    fn the_count_is_what_is_on_disk_after_concurrent_writes_evictions_and_moves() {
+        let dir = tempfile::tempdir().unwrap();
+        // Entries of 54 to 150 bytes against a cap of 4,000: an eviction every score of writes.
+        let store = Store::open(
+            Some(dir.path().to_path_buf()),
+            Limits {
+                cap: 4_000,
+                target: 2_000,
+                ..limits()
+            },
+        );
+        let entry = |n: usize| Entry {
+            kind: Kind::Png,
+            fetched_at: 1,
+            body: samples::padded(samples::png(), samples::png().len() + n % 97),
+        };
+        let store = &store;
+        for round in 0..8 {
+            thread::scope(|scope| {
+                // Writers of Data Dragon entries; one key in two is shared, so writes replace
+                // each other's entries, and evicted ones.
+                for writer in 0..6 {
+                    scope.spawn(move || {
+                        for i in 0..150 {
+                            let name = if i % 2 == 0 {
+                                format!("Shared{}.png", i % 11)
+                            } else {
+                                format!("Writer{writer}x{round}x{i}.png")
+                            };
+                            let target = ddragon(&name);
+                            store.write(&target, &key_of(&target), &entry(writer * 7 + i), None);
+                        }
+                    });
+                }
+                // A member's pictures, with sign-ins and sign-outs moving their folders into trash.
+                scope.spawn(move || {
+                    for i in 0..30 {
+                        let session = format!("{:032x}", round * 100 + i);
+                        store.signed_in(&session);
+                        let ticket = store.ticket(&session).unwrap();
+                        for version in 0..4 {
+                            let target = Target::Member {
+                                picture: Picture::Avatar,
+                                id: UUID.into(),
+                                version: version.to_string(),
+                            };
+                            store.write(
+                                &target,
+                                &key_of(&target),
+                                &entry(i + version),
+                                Some(&ticket),
+                            );
+                        }
+                        if i % 5 == 4 {
+                            store.signed_out();
+                        }
+                        store.empty_trash();
+                    }
+                });
+            });
+            assert_eq!(store.counted(), on_disk(dir.path()), "round {round}");
+        }
+    }
+
+    #[test]
+    fn an_eviction_counts_the_disk_again_when_nothing_else_changed_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let entry_len = (HEADER + samples::png().len()) as u64;
+        let store = Store::open(
+            Some(dir.path().to_path_buf()),
+            Limits {
+                cap: 5 * entry_len,
+                target: 3 * entry_len,
+                ..limits()
+            },
+        );
+        let targets: Vec<Target> = (0..7)
+            .map(|i| ddragon(&format!("Champion{i}.png")))
+            .collect();
+        for target in &targets[..5] {
+            store.write(target, &key_of(target), &png(1), None);
+        }
+        // Two entries deleted behind the store's back (by the member, say): still counted.
+        for target in &targets[..2] {
+            fs::remove_file(public_file(dir.path(), &key_of(target))).unwrap();
+        }
+        assert_eq!(store.counted(), 5 * entry_len);
+        // The next write passes the cap. The eviction finds four entries, under the cap: none
+        // goes, and the count is the disk's again.
+        store.write(&targets[5], &key_of(&targets[5]), &png(1), None);
+        assert_eq!(store.counted(), 4 * entry_len);
+        assert_eq!(on_disk(dir.path()), 4 * entry_len);
+        // Once more, with an eviction that deletes: another entry goes behind the store's back,
+        // then one three entries long passes the cap. The eviction's own deletions are no other
+        // change, so the count is the disk's again.
+        fs::remove_file(public_file(dir.path(), &key_of(&targets[2]))).unwrap();
+        let long = Entry {
+            body: samples::padded(samples::png(), 3 * entry_len as usize - HEADER),
+            ..png(1)
+        };
+        store.write(&targets[6], &key_of(&targets[6]), &long, None);
+        assert_eq!(on_disk(dir.path()), 3 * entry_len);
+        assert_eq!(store.counted(), 3 * entry_len);
+    }
+
     impl Store {
         /// The number of entries on disk (for the tests).
         fn entries_on_disk(&self) -> usize {
             self.root.as_ref().map_or(0, |root| entries(root).len())
+        }
+
+        /// The bytes the store counts on disk.
+        fn counted(&self) -> u64 {
+            self.count().bytes
         }
     }
 }
