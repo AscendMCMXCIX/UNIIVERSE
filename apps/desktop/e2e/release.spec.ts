@@ -1,4 +1,8 @@
+import { readFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { expect, test, type Page } from "@playwright/test";
+import { RELEASE_BUDGET, samePolicy, servedPolicy } from "../build/policy.mjs";
 
 /*
   The release flavor (vite.config.ts): dist/, the folder the shell embeds, served by vite preview
@@ -10,7 +14,16 @@ import { expect, test, type Page } from "@playwright/test";
   Every test here carries @release in its title: the release project runs the tests so tagged, in
   this spec and in any other (playwright.config.ts). This spec's checks hold only for the release
   flavor, so the test flavor's project leaves it out.
+
+  vite preview serves dist/ with the policy the shell would serve it with (build/preview-policy.ts),
+  so the page runs here under the shell's policy; the last check holds the policy to the release
+  budget and to dist/ as it was built.
 */
+
+/** The folder the release project serves (playwright.config.ts), and the shell's configuration, whose app.security.csp is the committed policy. */
+const desktop = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const DIST = join(desktop, "dist");
+const TAURI_CONFIG = join(desktop, "src-tauri", "tauri.conf.json");
 
 /** The test flavor's hooks, which the release build must not have. */
 const HOOKS = ["__desktopDb", "__desktopRouter", "__desktopNavTimings", "__desktopBoot"];
@@ -78,4 +91,53 @@ test("a start at / goes to /public, which shows the router's alert on the empty 
   expect(await hooks(page)).toEqual([]);
   expect(await originPrivateRoot(page)).toEqual(["uniiverse-copy"]);
   expectOwnRequestsOnly(seen.requests, new URL(baseURL!).origin);
+});
+
+/** A content security policy violation, as the page heard it. */
+interface Violation {
+  directive: string;
+  blocked: string;
+  source: string;
+}
+
+test("the page comes with the shell's policy for dist/, within the release budget: at most 24 script files load, and nothing breaks the policy @release", async ({ page }) => {
+  // Before any of the page's own scripts run, so every violation is heard, the start's included.
+  await page.addInitScript(() => {
+    const heard: Violation[] = [];
+    (window as unknown as { __policyViolations: Violation[] }).__policyViolations = heard;
+    document.addEventListener("securitypolicyviolation", (event) => heard.push({ directive: event.effectiveDirective, blocked: event.blockedURI, source: event.sourceFile }), true);
+  });
+  const seen = watch(page);
+  const policies: string[] = [];
+  page.on("response", (response) => {
+    if (response.request().isNavigationRequest() && response.request().frame() === page.mainFrame()) policies.push(response.headers()["content-security-policy"] ?? "(none)");
+  });
+  const violations = () => page.evaluate(() => (window as unknown as { __policyViolations: Violation[] }).__policyViolations);
+
+  await page.goto("/team");
+  await expect(page.getByRole("heading", { level: 1, name: "Sign in" })).toBeVisible({ timeout: 60_000 });
+  await page.waitForLoadState("networkidle");
+  expect(await violations()).toEqual([]);
+  // A second start, at /: a new document, which goes to /public.
+  await page.goto("/");
+  await expect(page.getByRole("alert")).toHaveText("Something went wrong while opening this page.", { timeout: 60_000 });
+  await page.waitForLoadState("networkidle");
+  expect(await violations()).toEqual([]);
+
+  // The policy the shell would serve with dist/ as it was built, from tauri.conf.json as it stands, on each document.
+  const csp = (JSON.parse(readFileSync(TAURI_CONFIG, "utf8")) as { app: { security: { csp: unknown } } }).app.security.csp;
+  const expected = servedPolicy(DIST, csp);
+  expect(policies).toHaveLength(2);
+  for (const policy of policies) {
+    expect(samePolicy(policy, expected.header), policy).toBe(true);
+    expect(Buffer.byteLength(policy, "utf8")).toBeLessThanOrEqual(RELEASE_BUDGET.policyBytes);
+  }
+  expect(expected.scripts).toBeLessThanOrEqual(RELEASE_BUDGET.scripts);
+
+  // Every script file the page and its worker loaded, once each.
+  const scripts = new Set(seen.requests.filter((url) => /\.m?js$/.test(url.pathname)).map((url) => url.pathname));
+  expect(scripts.size).toBeLessThanOrEqual(RELEASE_BUDGET.scripts);
+  expect(scripts.size).toBeGreaterThan(1);
+  expect([...scripts].some((path) => /\/assets\/db\.worker-[\w-]+\.js$/.test(path))).toBe(true);
+  expect(seen.errors.filter((text) => /content security policy/i.test(text))).toEqual([]);
 });

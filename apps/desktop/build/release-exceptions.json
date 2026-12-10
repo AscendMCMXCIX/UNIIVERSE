@@ -1,5 +1,5 @@
 {
-  "$comment": "The release scan's exceptions (build/release-scan.mjs). deferred: the modules of the release build that may still hold server variable names, each with the names, the phase (or owner's question) that removes them, and how. A name read through a parameter (env = process.env) keeps its name although the desktop's process.env is empty, so it reads as undefined; guidance text names a variable outright. budget: the release build may be over the policy budget until the step named. Every commit that changes what the bundle holds updates this file in the same commit: the scan fails on a stale entry, and --strict (phase 14's security review, any release candidate) fails on any entry.",
+  "$comment": "The release scan's exceptions (build/release-scan.mjs). deferred: the modules of the release build that may still hold server variable names, each with the names, the phase (or owner's question) that removes them, and how. A name read through a parameter (env = process.env) keeps its name although the desktop's process.env is empty, so it reads as undefined; guidance text names a variable outright. budget (none since release build step 6, which grouped the scripts): an allowance { phase, step, resolution } for the release build to be over the policy budget until the step named. Every commit that changes what the bundle holds updates this file in the same commit: the scan fails on a stale entry, and --strict (phase 14's security review, any release candidate) fails on any entry.",
   "deferred": [
     {
       "module": "src/app/(admin)/admin/system/page.tsx",
@@ -73,10 +73,5 @@
       "phase": 10,
       "resolution": "The Riot key's state and advice for the admin pages and account sync (src/server/ops/status.ts, src/server/accounts/sync.ts), read through env = process.env. Phase 10's status snapshot carries the key's state from the server, and no desktop module reads it."
     }
-  ],
-  "budget": {
-    "phase": 7,
-    "step": "release build step 6 (sub-step 7e)",
-    "resolution": "Step 6 groups the chunks (strictExecutionOrder and codeSplitting groups) until dist holds at most 24 script files and the served policy at most 2,048 bytes; this allowance is then stale and step 6 removes it. If the budget cannot hold, step 6 stops and proposes the recorded alternative through its own record."
-  }
+  ]
 }

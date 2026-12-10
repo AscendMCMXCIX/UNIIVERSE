@@ -1,16 +1,19 @@
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { loadConfigFromFile, type Alias, type ConfigEnv, type HtmlTagDescriptor, type Logger, type Plugin, type PluginOption, type UserConfig } from "vite";
+import { loadConfigFromFile, type Alias, type ConfigEnv, type HtmlTagDescriptor, type Logger, type Plugin, type PluginOption, type Rolldown, type UserConfig } from "vite";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { CAPTURE_IMAGE_ERRORS_SCRIPT } from "../../../src/components/ui/image-errors.ts";
 import { EARLY_TAPS_SCRIPT } from "../../../src/components/early-taps.ts";
 import { INPUT_KIND_SCRIPT } from "../../../src/components/ui/input-kind.ts";
 import { BUILD_REPORT, type BuildReportApi } from "./build-report.ts";
+import { GROUP_MAX_SIZE } from "./chunks.ts";
 import { serverEnvDefines } from "./env.ts";
 import { idPath, isInside, realDir, realPath } from "./paths.ts";
 import type { SwapApi } from "./platform-swap.ts";
+import { PREVIEW_POLICY, type PreviewPolicyApi } from "./preview-policy.ts";
 import { importMetaReads, valueImports } from "./source-scan.ts";
 
 /*
@@ -327,6 +330,48 @@ describe("the two flavors", () => {
     const steps = (list: Plugin[]) => list.filter((plugin) => plugin.name === "uniiverse:migration-comments").map((plugin) => plugin.enforce);
     expect(steps(plugins(config(command).plugins))).toEqual(["pre"]);
     expect(steps(await workerPlugins(config(command)))).toEqual(["pre"]);
+  });
+
+  it("group the page's scripts the same way in both, run them in the source's order, and build the worker as one file", () => {
+    // Real files of each kind, as the build's module ids name them (build/chunks.ts).
+    const ids = {
+      adminPage: join(webSrc, "app/(admin)/admin/page.tsx"),
+      adminPart: join(webSrc, "components/admin/access-dialog.tsx"),
+      memberPage: join(webSrc, "app/(app)/team/page.tsx"),
+      desktopModule: join(desktop, "src/platform/start.ts"),
+      installedPackage: createRequire(join(desktop, "package.json")).resolve("@electric-sql/pglite"),
+    };
+    for (const file of Object.values(ids)) expect(existsSync(file), file).toBe(true);
+    for (const command of ["vite build", "vite build --mode desktop-test"]) {
+      const output = config(command).build?.rolldownOptions?.output as Rolldown.OutputOptions;
+      expect(output.strictExecutionOrder, command).toBe(true);
+      const groups = (output.codeSplitting as { groups: Rolldown.CodeSplittingGroup[] }).groups;
+      expect(
+        groups.map(({ name, priority, tags, maxSize, includeDependenciesRecursively }) => ({ name, priority, tags, maxSize, includeDependenciesRecursively })),
+        command,
+      ).toEqual([
+        { name: "app", priority: 40, tags: ["$initial"], maxSize: undefined, includeDependenciesRecursively: undefined },
+        { name: "admin", priority: 30, tags: undefined, maxSize: GROUP_MAX_SIZE, includeDependenciesRecursively: false },
+        { name: "pages", priority: 20, tags: undefined, maxSize: GROUP_MAX_SIZE, includeDependenciesRecursively: undefined },
+        { name: "lazy-vendor", priority: 10, tags: undefined, maxSize: GROUP_MAX_SIZE, includeDependenciesRecursively: undefined },
+      ]);
+      const takers = (file: string) => groups.filter((group) => typeof group.test === "function" && group.test(idPath(realPath(file) ?? file))).map((group) => group.name);
+      expect(Object.fromEntries(Object.entries(ids).map(([kind, file]) => [kind, takers(file)])), command).toEqual({
+        adminPage: ["admin", "pages"],
+        adminPart: ["admin", "pages"],
+        memberPage: ["pages"],
+        desktopModule: ["pages"],
+        installedPackage: ["lazy-vendor"],
+      });
+      expect(config(command).worker?.rolldownOptions?.output, command).toEqual({ codeSplitting: false });
+    }
+  });
+
+  it.each(COMMANDS)("%s, in vite preview, serves its folder with the shell's policy worked out from tauri.conf.json, never through preview.headers", (command) => {
+    const policy = plugins(config(command).plugins).filter((plugin) => plugin.name === PREVIEW_POLICY);
+    expect(policy.map((plugin) => idPath((plugin.api as PreviewPolicyApi).tauriConfig))).toEqual([idPath(join(desktop, "src-tauri", "tauri.conf.json"))]);
+    expect(typeof policy[0]!.configurePreviewServer).toBe("function");
+    expect(config(command).preview?.headers).toBeUndefined();
   });
 
   it("swap only files of src/, so an import of a package can never reach a swapped module", () => {

@@ -4,12 +4,14 @@ import { defineConfig, runnerImport, type Plugin, type UserConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { buildReport } from "./build/build-report.ts";
+import { pageChunking, workerChunking } from "./build/chunks.ts";
 import { clientBoundaries } from "./build/client-boundaries.ts";
 import { demoImage } from "./build/demo-image.ts";
 import { serverEnvDefines } from "./build/env.ts";
 import { migrationComments } from "./build/migration-comments.ts";
 import { idPath, realDir } from "./build/paths.ts";
 import { noSwappedModules, platformSwap } from "./build/platform-swap.ts";
+import { previewPolicy } from "./build/preview-policy.ts";
 import { renderCache } from "./build/render-cache.ts";
 import { noServerActions, serverActions } from "./build/server-actions.ts";
 
@@ -35,7 +37,11 @@ import { noServerActions, serverActions } from "./build/server-actions.ts";
       memoise within a render (build/client-boundaries.ts, build/render-cache.ts);
     - each build reports what it put in its folder, module by module, with the server variable
       names each module still holds, beside the folder (build/build-report.ts, build-report/); the
-      release scan reads it (scripts/release-scan.mjs, which `pnpm build` runs).
+      release scan reads it (scripts/release-scan.mjs, which `pnpm build` runs);
+    - the scripts are grouped into a few files, run in the source's order, and the worker is one
+      file, so the policy the shell serves, which hashes every script file, keeps to the release
+      budget (build/chunks.ts); vite preview serves each flavor's folder with that policy, on its
+      HTML responses alone, as the shell does (build/preview-policy.ts).
 
   Every path here is taken from this directory, with its links resolved, and written with forward
   slashes on Windows too (build/paths.ts). The steps compare files by their real paths, so how the
@@ -164,6 +170,7 @@ export default defineConfig(async ({ command, mode, isPreview }): Promise<UserCo
       serverActions({ lists: { callable: web.DESKTOP_ACTIONS, notOnDesktop: web.NOT_ON_DESKTOP }, client: `${platform}/server-actions.ts`, actionsDir }),
       earlyScripts(web),
       report.page,
+      previewPolicy({ tauriConfig: at("src-tauri/tauri.conf.json") }),
       ...(testFlavor ? [demoImage({ file: at("test-data/demo-db.tar.gz") })] : []),
     ],
     resolve: {
@@ -193,13 +200,14 @@ export default defineConfig(async ({ command, mode, isPreview }): Promise<UserCo
     // module the desktop replaces, or any module of src/server/actions. It migrates the local copy,
     // so it rewrites the embedded migrations as the page's build does. The development server runs
     // the page's plugins on workers too, so only a build shows what a worker's bundle holds.
-    worker: { format: "es", plugins: () => [noSwappedModules(swaps), noServerActions({ actionsDir }), migrationComments({ module: migrations }), report.worker()] },
+    worker: { format: "es", plugins: () => [noSwappedModules(swaps), noServerActions({ actionsDir }), migrationComments({ module: migrations }), report.worker()], rolldownOptions: { output: workerChunking() } },
     build: {
       target: "es2022",
       outDir: testFlavor ? "dist-test" : "dist",
       emptyOutDir: true,
       sourcemap: testFlavor,
       chunkSizeWarningLimit: 4096,
+      rolldownOptions: { output: pageChunking({ webSrc, desktopSrc: at("src") }) },
     },
   };
 });
