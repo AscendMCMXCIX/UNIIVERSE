@@ -437,6 +437,8 @@ Proposed sentence, for your wording: "Champion and item pictures load from Riot'
 
 **Why now:** leaving CommunityDragon out understates who sees visitors' addresses.
 
+**Ready:** draft pull request #388 (branch `privacy-communitydragon`), with two regression checks in `e2e/privacy.spec.ts`. Its unit tests pass; the build and the privacy and Resources specs run before it is marked ready.
+
 **Your step:** one reply, approving the sentence (or your edits) and the merge into `main`. It deploys once, within the daily budget.
 
 ### Q2 · A signed-out desktop
