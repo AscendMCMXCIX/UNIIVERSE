@@ -199,6 +199,10 @@ describe("the multikill method audit", () => {
     // The checks: counts only.
     const checks = await readMethodChecks(db, matchIds, members, ids);
     expect(checks.rawAccountRows - checks.playerMatchPairs).toBe(LINKED);
+    expect(checks.poolRowsWhereRecordHasNoMember).toBe(0);
+    // A member whose PUUID is not on a linked account would sit in their own pool: the check finds their matches' rows (Bo alone in 80 games: Bo and 9 others in each).
+    const withoutBo = await readMethodChecks(db, matchIds, members.filter((p) => p !== "puuid-bo"), ids);
+    expect(withoutBo.poolRowsWhereRecordHasNoMember).toBe(80 * 10);
     expect(await readPoolCells(db, [], members)).toEqual({ nested: [], separate: [] });
   });
 

@@ -74,10 +74,11 @@ export async function readMethodChecks(db: Db, matchIds: readonly string[], memb
         (SELECT count(DISTINCT (player_id, match_id)) FROM own)::int AS pairs,
         (SELECT count(*) FROM rows WHERE NOT member AND puuid = '')::int AS empty,
         (SELECT count(*) FROM rows WHERE NOT member AND NOT has_member)::int AS without_member,
-        (SELECT count(*) FROM match_multikills mm JOIN match_details md ON md.match_id = mm.match_id
-          WHERE mm.match_id IN (SELECT match_id FROM m) AND NOT (mm.puuid = ANY (string_to_array(${members}, ',')))
+        (SELECT count(*) FROM match_multikills mm WHERE NOT (mm.puuid = ANY (string_to_array(${members}, ','))) AND mm.match_id IN (
+          -- Each record read once: the season's matches whose players hold no member PUUID.
+          SELECT md.match_id FROM match_details md WHERE md.match_id IN (SELECT match_id FROM m)
             AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(md.participants) = 'array' THEN md.participants ELSE '[]'::jsonb END) e
-              WHERE e->>'puuid' = ANY (string_to_array(${members}, ','))))::int AS record_without_member,
+              WHERE e->>'puuid' = ANY (string_to_array(${members}, ',')))))::int AS record_without_member,
         (SELECT count(*) FROM m WHERE NOT EXISTS (SELECT 1 FROM match_multikills mm WHERE mm.match_id = m.match_id))::int AS no_counters`),
   );
   const [r] = rowsOf<Record<string, unknown>>(result);

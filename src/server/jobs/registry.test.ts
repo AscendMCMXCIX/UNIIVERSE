@@ -67,6 +67,12 @@ describe("job registry", () => {
     expect(job?.description).toMatch(/Changes nothing/);
   });
 
+  it("registers the multikill method audit as a read-only check, run by hand only", () => {
+    const job = listJobs().find((j) => j.key === "multikill-method");
+    expect(job).toMatchObject({ kind: "check", defaultIntervalMinutes: null, allowConcurrent: true });
+    expect(job?.description).toMatch(/Changes nothing/);
+  });
+
   it("registers the stored lane opponents' repair, run by hand only (never by the scheduler)", () => {
     const job = listJobs().find((j) => j.key === "lane-opponent-recompute");
     expect(job?.defaultIntervalMinutes).toBeNull();
