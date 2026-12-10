@@ -199,7 +199,7 @@ Nothing of phase 6 has run on Windows.
   - Sign-out deletes the copy, after offering any pending changes.
   - A different member signing in on the device deletes the previous copy first.
   - After expiry the copy stays on disk but is not shown.
-- **At rest:** as the owner acknowledges or chooses (D4).
+- **At rest:** ADR 0019's D4: members told how to turn on device encryption before the first sync; WebView2's autofill off; `players.notes` out of the copy; a copy hidden longer than the change log's retention deleted at the next start; a Windows test of what sign-out leaves.
 - **Security review:** several reviewers (`CLAUDE.md` §8).
 
 **Exit:**

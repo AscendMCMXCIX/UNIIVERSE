@@ -2,7 +2,7 @@
 
 - **Status:** Accepted, 10 Dec 2026, under the owner's delegation. Each decision below is reversible, and each says what would bring it back to the owner.
 - **Accepts [ADR 0006](0006-desktop-auth.md) with its option A**, and **amends [ADR 0008](0008-updates-and-signing.md)**: the download path (D3-a), and its signing facts as they stood on 10 Dec 2026.
-<!-- D4-STATUS -->
+- **Amends [ADR 0004](0004-local-database.md)**: its at-rest analysis (D4).
 
 ## Context
 
@@ -22,6 +22,40 @@ ADR 0006's option A, which its own text says "needs no approval and is what the 
 - Phase 12 keeps queued changes across an expiry and sends them after the same member signs in again. What happens to a queue when a different member signs in is settled in phase 12.
 - ADR 0006's mechanism is accepted with it. Its security review, with several reviewers, still comes before any of it reaches production, and its server side reaches production only through decision D8.
 - **Back to the owner** if they want longer sessions. That takes a new record and phase 8 work (a desktop rule in the session check, and a devices list), but no data migration.
+
+### D4: the copy at rest keeps the Windows account and device encryption, with five additions
+
+ADR 0004 rests the copy's protection on the member's Windows account and on device encryption, with no encryption inside the app, and put that to the owner for acknowledgement. The owner's directive asks for "appropriate protections for locally stored private information, including account separation, sign-out behaviour and permission changes", and for protection against insecure local storage; it does not ask for encryption inside the app. This decision keeps ADR 0004's design and adds to it, so it removes no protection.
+
+**What is at rest.** Under `%LOCALAPPDATA%\app.uniiverse.desktop`: the copy (PGlite in the web view's origin-private file system), the queue of unsent changes (phase 12), WebView2's other storage, and the image cache (art, and members' pictures for the session). Neither the app nor WebView2 encrypts them. The token is in Credential Manager, on that PC only.
+
+**How each threat stands:**
+
+| Threat | Without device encryption | With device encryption | What encryption inside the app (D) would add |
+|---|---|---|---|
+| A lost or stolen PC, its disk read offline | Readable: file permissions do not apply offline. A drive encrypted with its key in the clear (Home, local account) counts as unencrypted | Unreadable without a Windows sign-in or the recovery key. TPM-only protection can be bypassed on some hardware; a start-up PIN and hibernation close most of that | Protection to the strength of the Windows password |
+| Someone using the member's Windows account | Sees what the app shows, and can read the files | The same | Nothing: the key opens for that account. Only a secret typed at each start (E) helps |
+| Another account on the same PC | A standard account cannot open the member's profile; an administrator can | The same | Stops an administrator who only copies files |
+| A program running as the member | Reads everything, the token included | The same | Nothing: it can ask for the key as the app does |
+| Copies of the profile (a disk image, a migrated profile) | Unencrypted | Unencrypted, if made from a running Windows | Copies stay encrypted, to the strength of the password |
+| What deleted files leave on the disk | Recoverable until overwritten | Encrypted with the drive | Unreadable once the key is deleted |
+
+**Decided (option B):**
+1. Members are told how to check that device encryption or BitLocker is on, and to turn it on for the whole drive (not only its used space) if it is not: in the install instructions, and in the app before the first sync on each PC.
+2. WebView2's general autofill is turned off (`generalAutofillEnabled`, a configuration setting).
+3. `players.notes` leaves the copy: the website keeps it from other members (`src/app/(app)/players/page.tsx`), and the catalogue copied it to them. The other open scope questions (`docs/2.0/SYNC.md` §14) stay with the sync's security review.
+4. A copy left hidden longer than the server keeps its change log is deleted at the next start, before anything is shown. It would need a fresh snapshot anyway, so this costs no download, and an abandoned PC cannot keep data that later erasures never reached.
+5. A Windows test signs a synthetic member in and out, and checks that the copy's folder is gone, the folders of members' pictures are empty, and none of the member's text remains in the app's folder.
+
+All five are built in phase 8, with their tests, and reviewed with phase 8's security review. The privacy paragraph (Q1a) states the remaining limits: the copy is readable to anyone using the member's Windows account, to the PC's administrators and to programs running as the member; protection against theft depends on the PC's device encryption; and Windows' restore points and backups, and WebView2's crash reports, may keep earlier states after sign-out.
+
+**Not chosen:**
+- D (encryption inside the app): an estimated 3–5 weeks, for protection that device encryption gives free in the main case, with the risks of a custom layer under a pinned PGlite;
+- E (a PIN at each start): D's cost, plus a step at every start;
+- C (Windows' file encryption, EFS, on the app's folder): Pro and above only, untested with WebView2, and an administrator's password reset makes the folder unreadable;
+- F (no copy on an unprotected PC): it would leave out offline use on those PCs, and no documented check reads a drive's state without administrator rights.
+
+**Back to the owner** if they ask for D or E (scope, and for E a daily step for members), or reject the remaining risk when they approve Q1a. Asking before members install matters: whatever was written before encryption can stay recoverable on the disk.
 
 ### D3-a: the app downloads an update through a fresh redirect from its own server
 
@@ -120,6 +154,8 @@ A build that the ignore step cancels still counts as a full deployment, against 
 Each was a factual error found while researching the register. All are fixed on this branch:
 - `UNIIVERSE_AUTH_SECRET` keys the erasure records. It does not sign sessions, which are random tokens stored as hashes. `.env.example`, `docs/DEPLOYMENT.md` and System Health's label said otherwise. System Health's label now reads "Erasure records key", and reaches production only with an approved merge. Regression test: `src/server/auth/mode.test.ts`.
 - Instant Rollback on Hobby reaches only the immediately previous production deployment, and after it new production deployments stay off the domain until another is promoted. `PRESERVATION.md`, `docs/HOSTING_USAGE.md` and the ignore script's comment said that any older commit could be put back this way.
+- ADR 0004's at-rest analysis. A key kept in the member's own account "would protect against little" was too strong: it would protect a disk read offline, copies of the profile and files an administrator only copies, each to the strength of the Windows password. Its example, "shared Windows accounts", was wrong: such a key opens for anyone using the account. Device encryption protects the members' PCs, not "the owner's machines", and only once armed. And "a copy never outlives the session" holds for sign-out only: after an expiry the copy stays hidden until the next sign-in (ADR 0006), or until addition 4 above deletes it.
+- `docs/2.0/SYNC.md` said sign-out empties the copy with SQL (`clearCopy`), which leaves old rows in PGlite's files. Sign-out deletes the copy's folder (phase 7's lifecycle).
 - The product-name migration is `0045`, not `0043` (`src/domain/branding.ts`) or `0044` (`docs/ARCHITECTURE.md`).
 - A ruleset covers branches or tags, not both, so protecting the baseline takes two (`PRESERVATION.md` §7).
 - `PLAN.md` §5's tables and `FEATURE_PARITY.md`'s open questions now point to the register. The register corrects their earlier errors: D1's recommendation, D6's fallback, A7's timing, what D3 and A5 block, and Q4's "new command".

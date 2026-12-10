@@ -104,7 +104,7 @@ Shared by the server and the client (`src/sync/protocol.ts`, version 1):
 - **Replica mode.** Inside the apply transaction, `session_replication_role = replica` turns off the copy's triggers and foreign-key checks, because rows arrive in any order and a parent may be outside the viewer's scope.
 - **Order.** Deletes go children first, writes parents first.
 - **Unique keys.** These stay enforced. An incoming row whose unique value a local row with another key still holds means that local row is stale, so it is removed; its own change arrives in the same pull or a later one. The case is a Main label moving between two accounts, within one pull or between two snapshot pages.
-- **Sign-out.** Signing out empties the copy (`clearCopy`). **At rest**, the copy is protected by the Windows account and device encryption, with no application-level encryption. The owner is asked to acknowledge that, or to choose encryption at its cost (ADR 0004; `docs/2.0/PLAN.md`, D4).
+- **Sign-out.** Signing out deletes the copy's folder (phase 7's lifecycle). `clearCopy` only empties the tables with SQL, which leaves old rows in PGlite's files until they are overwritten, so sign-out does not rely on it. **At rest**, the copy is protected by the Windows account and device encryption, with no encryption inside the app, and five additions (ADR 0019, D4).
 
 ## 8. Retention
 

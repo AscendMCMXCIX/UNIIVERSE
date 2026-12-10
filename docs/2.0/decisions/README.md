@@ -7,7 +7,7 @@ Each record states one decision: its context, what was decided, the alternatives
 | [0001](0001-monorepo-and-branch.md) | One repository; 2.0 on the `uniiverse-2.0` branch | Accepted |
 | [0002](0002-desktop-shell.md) | Tauri 2 as the desktop shell, with a narrow native surface | Accepted |
 | [0003](0003-renderer.md) | The desktop renders the web app's own pages | Accepted; amended by 0013 |
-| [0004](0004-local-database.md) | PGlite in a worker, on the origin-private file system | Accepted |
+| [0004](0004-local-database.md) | PGlite in a worker, on the origin-private file system | Accepted; amended by 0019 |
 | [0005](0005-sync.md) | Hybrid replication, scope decided by the server | Accepted (open items in `docs/2.0/SYNC.md` §14); amended by 0011 |
 | [0006](0006-desktop-auth.md) | Desktop sign-in: device sessions, token in the OS store | Accepted with option A by 0019 |
 | [0007](0007-riot-server-only.md) | Riot's key and Riot's API stay on the server | Accepted; the Riot registration update is the owner's |

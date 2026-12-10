@@ -36,7 +36,7 @@ Otherwise it is routine, reversible engineering within the approved scope, and I
 | D2.1 | SmartScreen's prompt on a signed installer | Allowed on installs from a download, after a publisher check | Only if D2 is a signed installer | With D2 |
 | D3 | Where installers and updates are hosted | A private releases repository, with downloads through the UNIIVERSE server | **Yes**, unless D2 is the Store | Late in phase 16 |
 | D3-a | How the app downloads under D3 | A fresh redirect from the server; the member's token never leaves it | No | Phase 16 |
-| D4 | The local copy at rest | <!-- D4-SUMMARY --> | <!-- D4-NEEDS --> | Before the release candidate |
+| D4 | The local copy at rest | B: the Windows account and device encryption, as designed, with five additions | Only if you want encryption inside the app, or a PIN at each start | Before members install |
 | D5 | The Windows build-and-test workflow | Finish it on free runners | Decided (9 Dec) | Under way |
 | D6 | Standing approval to merge into `uniiverse-2.0` | Approve, with five conditions | **Yes** | Now: phase 7's pull request is the first |
 | D7 | A deployment that is not production | A local production build, on the dev container and the Windows runner | Only if you want Vercel previews; you accept three moved tests at phase 18 | Phase 18 |
@@ -83,12 +83,11 @@ Nothing is bought, and no secret goes into a chat.
 8. **D9:** "A" or "C".
 9. **D2:** your answers to its three questions, and the route; **D2.1** only for a signed installer.
 10. **A7:** your PC's details, and whether it can be the reference machine.
-<!-- D4-NOW -->
 
 ### When I send the text, this week
 
-12. **A6:** paste the new description into Riot's portal, and send Riot one question.
-13. **Q1b:** approve the corrected sentence and its merge into `main`.
+11. **A6:** paste the new description into Riot's portal, and send Riot one question.
+12. **Q1b:** approve the corrected sentence and its merge into `main`.
 
 ### Later
 
@@ -97,6 +96,7 @@ Nothing is bought, and no secret goes into a chat.
 - **D8**: the itemised list when phase 14 closes; a short "go" at phase 18.
 - **AW1, and D7's three moved tests**: accept them before the release candidate goes to anyone (release checklist item 1).
 - **AW3**: each raise of the minimum desktop version, from phase 18.
+- **D4**, optional: ask for encryption inside the app, or a PIN at each start, before members install.
 
 ## The decisions
 
@@ -212,7 +212,38 @@ Nothing is bought, and no secret goes into a chat.
 
 ### D4 · The local copy at rest (ADR 0004)
 
-<!-- D4-ENTRY -->
+**Needs you:** only if you want encryption inside the app (option D, weeks of work) or a PIN typed at each start (option E). If you say nothing, B stands. Ask before members install: whatever is written to a disk before it is encrypted can stay recoverable there.
+
+**Recommendation:** B, adopted under your delegation (ADR 0019). The copy stays protected by the member's Windows account and the PC's device encryption, as ADR 0004 designed, with five additions in phase 8:
+1. Members are told how to check that device encryption or BitLocker is on, and to turn it on for the whole drive if it is not: in the install instructions, and in the app before its first sync on each PC.
+2. WebView2's general autofill is turned off, so text typed into the app's forms is not kept after sign-out.
+3. `players.notes`, which the website keeps from other members ("a profile's notes are nobody else's to receive"), leaves the copy. The other open scope questions (`SYNC.md` §14) stay with the sync's security review.
+4. A copy left hidden longer than the server keeps its change log is deleted at the next start: it would need a fresh download anyway, and an abandoned PC then cannot keep data that later erasures never reached.
+5. A Windows test checks that sign-out deletes the copy's folder and empties the folders of members' pictures.
+
+**What is stored, and where.** In `%LOCALAPPDATA%\app.uniiverse.desktop`:
+- the copy (PGlite, in the web view's own storage);
+- the queue of changes not yet sent (phase 12);
+- the image cache: art, and members' pictures for the session, within 300 MiB.
+
+Neither the app nor WebView2 encrypts them. The sign-in token is not there: it is in Windows Credential Manager, on that PC only. The copy holds what its member may see: names, usernames, Riot IDs, roles, champion pools, lineups, pictures, social links, ranks and games. It never holds passwords, sessions, emails or phone numbers. An administrator's copy holds more.
+
+**Why:**
+- **A lost or stolen PC:** device encryption makes the files unreadable without the Windows sign-in or the recovery key. Microsoft and Chromium both rely on full-disk encryption for this case; Chromium encrypts only a few items, such as saved passwords and cookies, never a site's storage.
+- **Encryption inside the app (D)** adds protection in a few cases only: a stolen PC whose drive is not encrypted, an administrator who only copies files, and copies of the profile. Each is only as strong as the member's Windows password. It does nothing against someone using the member's Windows account, or a program running as the member. It would take an estimated 3–5 weeks: an encrypting layer under PGlite's files, safe through crashes, a named command for the key, and a review by several reviewers. On an unencrypted drive, Windows' paging file, hibernation file and crash dumps would still hold plain text.
+- **A PIN at each start (E)** is the only option that also covers someone using the member's Windows account. It adds a step to every start, and a program running as the member can still capture it.
+- **ADR 0004 overstated its case:** a key in the member's own account would help more than it said, and its example ("shared Windows accounts") was wrong, because such a key opens for anyone using that account. ADR 0019 corrects it.
+
+**Consequences:**
+- **Protection against theft depends on the PC.** Device encryption needs a TPM and Secure Boot. On Windows Home with a local account, the drive is encrypted but its key is left in the clear until someone signs in with a Microsoft account; BitLocker on Pro is the other route; turning either on needs an administrator. Some PCs, self-built ones especially, have no option at all.
+- **Even when encrypted,** a PC that is asleep or locked rests on its lock screen. Microsoft says TPM-only protection, the default, can be bypassed on some hardware by a skilled attacker. A start-up PIN (BitLocker on Pro) and hibernating instead of sleeping close most of that.
+- **The copy is readable** to anyone using the member's Windows account, to the PC's administrators, and to any program running as the member. That is true of any desktop app; the privacy paragraph (Q1a) says so.
+- **"Deleted at sign-out" means the app's folder.** Windows' own restore points and backups, and WebView2's crash reports, may keep earlier states for a time. Q1a says so.
+- **Members type their username** at each sign-in.
+- **The cost** is an estimated 2 days in phase 8. No money, no production change, and no new native command: the app advises, and does not detect the drive's state, because no documented check works without administrator rights.
+- **Reversible, with one limit:** encryption can be added later with one fresh download per PC, but data written before then can stay recoverable on the disk. Hence "before members install".
+
+**If you want more:** reply "D4: D" or "D4: E", before phase 8 closes if you can.
 
 ### D5 · The Windows build-and-test workflow
 
@@ -414,14 +445,15 @@ Nothing is bought, and no secret goes into a chat.
 **What it must state:**
 - who is affected: members who install the app and sign in;
 - the copy holds what that member may see on the website, and never more;
-- where it sits and how it is protected (D4);
+- where it sits and how it is protected (D4): readable to anyone using the member's Windows account, to the PC's administrators and to programs running as the member, and protected against theft only by the PC's device encryption;
 - the sign-in token is kept in Windows Credential Manager, and lasts D1's lifetime;
 - pictures and art are kept (the whole image cache is capped at 300 MiB), and members' pictures are deleted at sign-out or when another member signs in;
 - changes made offline are queued on the PC until sent;
-- a session that ends without sign-out leaves the copy hidden on the PC until the next sign-in;
+- a session that ends without sign-out leaves the copy hidden on the PC until the next sign-in, or until a later start deletes it (D4);
+- sign-out deletes the app's copy, but Windows' own restore points and backups, and WebView2's crash reports, may keep earlier states for a time;
 - removals and Riot deletion requests reach each PC at its next sync;
 - which hosts the app contacts: the UNIIVERSE server, Data Dragon, CommunityDragon if D9 is A, and the update host or Microsoft's Store;
-- Microsoft's part: WebView2 sends diagnostic data to Microsoft under Windows' own settings;
+- Microsoft's part: WebView2 sends diagnostic data and crash reports to Microsoft under Windows' own settings;
 - what uninstalling leaves unless the member signs out first. Phase 16 decides whether uninstalling also signs out and deletes the copy.
 
 ### Q1b · Privacy notice: correct the 1.0 services list
@@ -527,7 +559,7 @@ A command would be wider: page script could ask an opener to open any address, a
 
 ## Resolved under your delegation
 
-[ADR 0019](decisions/0019-decisions-under-delegation.md) records each, with why it is reversible and what would bring it back to you: D1 (A), D3-a, A5-a, D7 (d), Q2, Q3, Q4, Q5, INFO, AW2, AW4, AW5, D2's free packaging check, <!-- D4-DELEGATED -->and two safeguards:
+[ADR 0019](decisions/0019-decisions-under-delegation.md) records each, with why it is reversible and what would bring it back to you: D1 (A), D3-a, A5-a, D7 (d), Q2, Q3, Q4, Q5, INFO, AW2, AW4, AW5, D2's free packaging check, D4 (B), and two safeguards:
 - **No Vercel deployment for 2.0 branches.** Vercel counts a build that the ignore step cancels as a full deployment, against Hobby's 100 a day and its single build slot, which production shares. Every 2.0 push created one. `vercel.json` now turns deployments off for `uniiverse-2.0` and `2.0/**` only; `main` and every other branch are unchanged.
 - **Corrections** to the documents, listed below.
 
@@ -535,7 +567,8 @@ A command would be wider: page script could ask an opener to open any address, a
 
 Fixed under delegation, unless marked as yours:
 - **ADR 0008 is out of date:** Artifact Signing has been generally available since January 2026; organisations qualify in 12 regions; Store registration is free for individuals and companies; Store listings can have a private audience; certificates last at most 460 days. Its option A, as written, would have sent members' session tokens to GitHub (D3-a). An amending record follows.
-- <!-- D4-CORRECTION -->
+- **ADR 0004's at-rest analysis:** a key kept in the member's own account would protect more than it said, and less than its example claimed (D4). `SYNC.md` described sign-out as emptying the copy with SQL; it deletes the copy's folder.
+- **The copy's scope:** `players.notes`, which the website keeps from other members, reached their copies. It leaves the copy (D4), and the other open scope questions stay with the sync's security review.
 - **Rollback claims** (A1).
 - **"Signs sessions"** for `UNIIVERSE_AUTH_SECRET` (A4).
 - **`PLAN.md` §5:** D1's recommendation; D6's fallback (committing straight to `uniiverse-2.0` would skip CI's gate); A7's timing; what D3 and A5 block; Q4's "new command". §5 now points here.
