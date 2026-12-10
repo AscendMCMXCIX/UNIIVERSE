@@ -29,8 +29,9 @@ import { SECTIONS } from "./sections";
   browser: every row's figures came with the page, so sorting asks for nothing).
 
   Members without a place under the sort sit below the placed ones, their figure cell saying why in
-  a few words: "14 of 20 games" (Rate and Performance need 20 counted games), "Too few games" (under
-  10), "Too little data" (Performance: too few of their games have enough comparison games).
+  a few words: "14 of 20 games" (Rate and Performance need 20 counted games; under 10 the same, "5 of 20
+  games": beside the games played, "Too few games" read as a contradiction), "Too little data"
+  (Performance: too few of their games have enough comparison games).
   No pop-out, no tip, no Peek: the name opens the profile; nothing else on a row is pressed.
 
   By the board's own width:
@@ -236,7 +237,7 @@ const DASH = { short: "—", spoken: "No extra figure" };
 function unplacedWords(r: MultikillRow, why: ReturnType<typeof unplacedReason>, rankedFrom: number, comparison: MultikillsView["comparison"]): { short: string; spoken: string } | null {
   if (why === null) return null;
   if (why === "provisional") return { short: `${formatCount(r.counted)} of ${formatCount(rankedFrom)} games`, spoken: `Not placed yet: ${formatCount(r.counted)} of the ${formatCount(rankedFrom)} games a place needs` };
-  if (why === "not-enough") return { short: "Too few games", spoken: `Not placed: too few games (a place needs ${formatCount(rankedFrom)})` };
+  if (why === "not-enough") return { short: `${formatCount(r.counted)} of ${formatCount(rankedFrom)} games`, spoken: `Not placed: too few games (a place needs ${formatCount(rankedFrom)})` };
   if (why === "no-games") return { short: "No counts", spoken: "Not placed: no game with multikill counts" };
   if (comparison === "none") return { short: "—", spoken: "Not placed: the comparison data couldn't be read just now" };
   return { short: "Too little data", spoken: "Not placed: not enough comparison data for these champions and roles" };

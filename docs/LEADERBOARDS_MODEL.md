@@ -202,7 +202,7 @@ expected of a record.
     players' games. Queues are not adjusted for.
   - **Places:** Total and each kind place everyone with a counted game (they are counts, not
     estimates). Rate and Performance need 20 counted games (10–19 are listed without a place, as
-    "14 of 20 games"; fewer as "Too few games"). Performance also needs enough comparison data: a
+    "14 of 20 games"; fewer the same, "5 of 20 games"). Performance also needs enough comparison data: a
     game counts as compared when its champion in its position has 25 pool games or more, and a
     member is placed only when 80% of their counted games are (`COMPARISON_MIN_POOL`,
     `COMPARISON_MIN_SHARE`); below that the row reads "Too little data" rather than a precise-looking

@@ -286,10 +286,10 @@ describe("multikills", () => {
     expect(ash).toContain('data-place="1"');
     expect(shownOf(ash, "multikill-figure-value")).toBe("+12.4");
     expect(ash).toMatch(/text-gold[^"]*" data-testid="multikill-place" data-leader="true"/);
-    // Bo: 14 of the 20 counted games a place needs; Cy: too little comparison data; Dee: too few games.
+    // Bo: 14 of the 20 counted games a place needs; Cy: too little comparison data; Dee: 5 of the 20 (fewer than 10, said the same way).
     expect(shownOf(rowHtml(html, "bo"), "multikill-figure-reason")).toBe("14 of 20 games");
     expect(shownOf(rowHtml(html, "cy"), "multikill-figure-reason")).toBe("Too little data");
-    expect(shownOf(rowHtml(html, "dee"), "multikill-figure-reason")).toBe("Too few games");
+    expect(shownOf(rowHtml(html, "dee"), "multikill-figure-reason")).toBe("5 of 20 games");
     expect(rowHtml(html, "cy")).toContain("Not placed: not enough comparison data for these champions and roles");
     for (const id of ["bo", "cy", "dee"]) expect(rowHtml(html, id), id).not.toContain("data-place=");
     // The sorted column is marked: aria-sort on the figure's heading, no other.
@@ -350,7 +350,7 @@ describe("multikills", () => {
     expect(figureCell(ash!, "performance", 20, "champion")).toMatchObject({ figure: "performance", shown: "+12.4", words: null });
     expect(figureCell(cy!, "performance", 20, "champion").words?.short).toBe("Too little data");
     expect(figureCell(bo!, "performance", 20, "champion").words?.short).toBe("14 of 20 games");
-    expect(figureCell(dee!, "performance", 20, "champion").words?.short).toBe("Too few games");
+    expect(figureCell(dee!, "performance", 20, "champion").words?.short).toBe("5 of 20 games");
     // Total: the rows Total places show the Extra figure where Performance has one, a plain dash otherwise; never a reason.
     expect(figureCell(ash!, "total", 20, "champion")).toMatchObject({ figure: "performance", shown: "+12.4", words: null });
     for (const r of [cy!, bo!, dee!]) expect(figureCell(r, "total", 20, "champion"), r.playerId).toMatchObject({ shown: null, words: { short: "—" } });
@@ -358,7 +358,7 @@ describe("multikills", () => {
     // Rate: Cy's rate stands (20 counted games, no comparison needed); Bo and Dee say why.
     expect(figureCell(cy!, "rate", 20, "champion")).toMatchObject({ figure: "rate", shown: "19.0", words: null });
     expect(figureCell(bo!, "rate", 20, "champion").words?.short).toBe("14 of 20 games");
-    expect(figureCell(dee!, "rate", 20, "champion").words?.short).toBe("Too few games");
+    expect(figureCell(dee!, "rate", 20, "champion").words?.short).toBe("5 of 20 games");
   });
 
   it("on the public board, name nobody's profile", () => {
