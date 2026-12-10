@@ -76,7 +76,7 @@ Nothing is bought, and no secret goes into a chat.
 4. **A2.** Decrypt the newest backup to nowhere, to prove your passphrase.
 5. **A1**, optional: the baseline tag and two rulesets.
 
-Then send one message: "A4 done" (or "A4: `UNIIVERSE_AUTH_SECRET` not recorded"); "A3 done"; "A2 passed" and the date (or "A2 failed"); "INFO:" and the names that have values, with the image host if set; and "A1 done" or "A1 skipped".
+Then send one message: "A4 done" (or "A4: `UNIIVERSE_AUTH_SECRET` not recorded"); "A3 done" (or "A3:" and the variables you left as they were); "A2 passed" and the date (or "A2 failed"); "INFO:" and the names that have values, with the image host if set; and "A1 done" or "A1 skipped".
 
 ### Now, as replies
 
@@ -385,10 +385,10 @@ Phase 7's image work has built A, switched off (tested locally, on Linux only): 
 
 **Steps:**
 1. Vercel → UNIIVERSE → Settings → Environment Variables.
-2. For each of `DATABASE_URL`, `CRON_SECRET`, `RIOT_API_KEY`, `UNIIVERSE_AUTH_SECRET`, `UNIIVERSE_ACCESS_PASSWORD` and `VERIFY_ACCOUNT_SECRET`: ⋯ → Edit → leave only Production ticked → Save. Remove any separate Preview entry.
+2. For each of `DATABASE_URL`, `CRON_SECRET`, `RIOT_API_KEY`, `UNIIVERSE_AUTH_SECRET`, `UNIIVERSE_ACCESS_PASSWORD` and `VERIFY_ACCOUNT_SECRET`: ⋯ → Edit → leave only Production ticked → Save. Leave the value box as it is: Vercel hides a Secret-type value, and anything typed there replaces it. If Vercel will not save without a value, paste the one you recorded in A4; if you have none, or are not sure it is still current, cancel, leave that variable as it is, and tell me. Then remove any separate Preview entry.
 3. Check that, filtered by Preview, no production credential of any name appears.
-4. Optional: delete old preview deployments built before this.
-5. Tell me "A3 done" (names only).
+4. Optional: in Deployments, filtered by Preview, delete the preview deployments built before this. Never delete a Production deployment: on Hobby, a rollback reaches only the previous one (A1).
+5. Tell me "A3 done", or "A3:" and the variables you left as they were (names only).
 
 **Risk:** unticking Production by mistake would show the setup page after the next production deploy. The Production check would catch it.
 
