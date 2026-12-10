@@ -77,7 +77,8 @@ export interface MigrateOptions {
  * lacks is applied, in the embedded (journal) order, wherever it sits. So a migration that lands
  * after a later-numbered one was applied (a held 0066 merged after 0067) is still applied, never
  * skipped; drizzle's journal `when` is not read (tests/db/migrate.test.ts, "out of order").
- * `migrations` is for that test; the app always applies the embedded list.
+ * `migrations` is for tests (that one, and the desktop copy's: tests/db/desktop-local-copy.test.ts);
+ * the app always applies the embedded list.
  */
 export async function runMigrations(db: Db, options: MigrateOptions, migrations: readonly EmbeddedMigration[] = EMBEDDED_MIGRATIONS): Promise<{ applied: string[] }> {
   const applied: string[] = [];
