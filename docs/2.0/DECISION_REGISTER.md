@@ -32,8 +32,8 @@ Otherwise it is routine, reversible engineering within the approved scope, and I
 | # | Decision | Recommendation | Needs you | By when |
 |---|---|---|---|---|
 | D1 | The desktop session's lifetime | 24 hours from sign-in, as on the web | Only if you want longer | — |
-| D2 | Windows code signing | The Microsoft Store (free, private audience) if you accept its three conditions and my free packaging check passes; otherwise a signed installer (about US$120–310 a year) | **Yes** | Before phase 13 if possible; before phase 16 at the latest |
-| D2.1 | SmartScreen's prompt on a signed installer | Allowed on installs from a download, after a publisher check | Only if D2 is a signed installer | With D2 |
+| D2 | Windows code signing | The Microsoft Store (free, private audience) if you accept its three conditions and both my free packaging check and Microsoft's certification pass; otherwise a signed installer (about US$120–310 a year) | **Yes** | Before phase 13 if possible; before phase 16 at the latest |
+| D2.1 | SmartScreen's prompt on a signed installer | Allow, in writing, one step after a publisher check: an exception to your own rule | **Yes**, if D2 is a signed installer | With D2 |
 | D3 | Where installers and updates are hosted | A private releases repository, with downloads through the UNIIVERSE server | **Yes**, unless D2 is the Store | Late in phase 16 |
 | D3-a | How the app downloads under D3 | A fresh redirect from the server; the member's token never leaves it | No | Phase 16 |
 | D4 | The local copy at rest | B: the Windows account and device encryption, as designed, with five additions | Only if you want encryption inside the app, or a PIN at each start | Before members install |
@@ -54,7 +54,7 @@ Otherwise it is routine, reversible engineering within the approved scope, and I
 | Q1b | Privacy notice: the 1.0 services list | A four-line correction on `main` | **Yes** | Now: the sentence is in draft pull request #388 |
 | Q2 | A signed-out desktop | The sign-in only; the team page opens in the browser | Only if you want the page in the app | — |
 | Q3 | The web-only entries | Web-only by nature, with two small adaptations and a taskbar jump list | No | — |
-| Q4 | The desktop's name | UNIIVERSE, made a build setting | Only if you want another name | Before the first install anyone keeps |
+| Q4 | The desktop's name | UNIIVERSE, made a build setting | Only if you want another name, or the Store already holds it | Before the first install anyone keeps |
 | Q5 | The window's minimum size | 768 × 520 | No | — |
 | INFO | Vercel's time zone, platform and image address | Nothing is needed: the server sends them | No | — |
 | AW1 | How phase 7's exit is met | The release flavour passes its own checks; the suite runs on the test flavour | **Yes**, one line at the release candidate | Phase 18 |
@@ -83,7 +83,7 @@ Then send one message: "A4 done" (or "A4: `UNIIVERSE_AUTH_SECRET` not recorded")
 6. **D6:** "Approve D6", or "per phase".
 7. **AW6:** "Approve the §9 wording", or "convert".
 8. **D9:** "A" or "C", now or when Riot answers A6.
-9. **D2:** your answers to its three questions. If any is no, also the signed-installer route (Artifact Signing or a certificate); if all are yes, the route follows my packaging check, which I report first. **D2.1** only for a signed installer. Start no registration, Azure account or certificate order until I ask: Artifact Signing bills its full monthly price from the day its account is created, used or not.
+9. **D2:** your answers to its three questions. If any is no, also the signed-installer route (Artifact Signing or a certificate); if all are yes, the route follows my packaging check, which I report first, and then Microsoft's first certification. **D2.1** only for a signed installer. Start no registration, Azure account or certificate order until I ask: Artifact Signing bills its full monthly price from the day its account is created, used or not.
 10. **A7:** your PC's details, and whether it can be the reference machine.
 11. **Q1b:** approve the sentence in #388 (or your edits) and its merge into `main`.
 
@@ -128,13 +128,20 @@ Then send one message: "A4 done" (or "A4: `UNIIVERSE_AUTH_SECRET` not recorded")
 
 **What Windows does.** An unsigned or self-signed installer gets SmartScreen's "Windows protected your PC". Smart App Control, which new Windows 11 installations turn on, blocks it outright, with no way to allow a single app. A signed installer passes Smart App Control. But SmartScreen still warns about a new publisher until it builds reputation, which Microsoft says can take weeks and hundreds of installs; about 11 members will probably never build it. Apps from the Microsoft Store get no download warning.
 
-**Recommendation.** Two routes meet your directive. Three questions decide between them:
+**Recommendation.** Two routes can meet your directive: the Store as it stands, and a signed installer only with your D2.1 exception. Three questions decide between them:
 
 1. Are you content for Microsoft's certification testers to sign in with a demo account that sees what a member sees (Store policy 10.3.1), with members told in the privacy notice?
-2. Are you content for each member to use a personal Microsoft account, whose email you enter in Partner Center?
+2. Are you content to collect each member's personal Microsoft account email and enter it in Partner Center? The privacy notice's sentence "No email address or phone number is asked for or stored" would then change, in your wording (Q1a).
 3. Can each release wait for certification, which takes up to three business days, with no same-day fixes?
 
-**If you answer yes to all three: the Microsoft Store**, as an MSIX package with a private audience.
+Certification may also apply policies that only a real submission can test:
+- Policy 10.5.3 asks for express written consent, which the person can withdraw at any time, whenever an app gives one person access to another's personal information. UNIIVERSE does that with members' and players' names, Riot IDs, pictures and games. A mention in the privacy notice is not that consent.
+- Policy 10.5.2 may also count the testers' demo account as sharing members' details with a third party, which needs each member's consent in the app, with a way to withdraw it.
+- Policy 11.2 asks that third-party content, here Riot's art, be licensed or used as the rights holder permits (A6).
+
+So the Store is not certain until a first certification passes, and a signed installer stays the fallback.
+
+**If you answer yes to all three, and certification passes: the Microsoft Store**, as an MSIX package with a private audience.
 - It is free. Registration costs nothing for individuals (since September 2025) and for companies (since May 2026).
 - Microsoft signs every package, no member ever sees a security prompt, and updates arrive through the Store. Only the accounts you list can see or install the app.
 - It is the only route that spends nothing and needs no exception to your rule on security warnings.
@@ -155,24 +162,24 @@ Then send one message: "A4 done" (or "A4: `UNIIVERSE_AUTH_SECRET` not recorded")
 **Before you choose, at no cost.** I package the app as MSIX on the Windows runner, then install and run it there. This runs in CI only, with a throwaway certificate trusted only on that disposable machine. It tests WebView2, the data folders and Credential Manager inside a package. If it fails, a signed installer is the answer. Meanwhile CI keeps building and testing unsigned builds on Windows, and no unsigned build goes on anyone's PC.
 
 **Consequences:**
-- **Store:** no cost. An individual developer account may list the app under your own name. Raising the minimum desktop version waits for Store delivery. The privacy notice must mention Microsoft's testers and the members' Microsoft accounts (Q1a). The release checklist's checks of a signed installer become checks of the Store package.
+- **Store:** no cost. An individual developer account may list the app under your own name. Raising the minimum desktop version waits for Store delivery. The privacy notice must mention Microsoft's testers and the members' Microsoft accounts (Q1a); its promise that no email address is asked for or stored (`src/app/privacy/page.tsx`) would no longer hold. If certification asks for consent under policy 10.5.2 or 10.5.3, the app needs a consent step that each member accepts and can withdraw. That is new scope, and it comes back to you. The release checklist's checks of a signed installer become checks of the Store package.
 - **Signed installer:** about US$120–310 a year, every year. Moving between Artifact Signing and a certificate keeps the installer and the updater; only SmartScreen reputation may start again. Moving to or from the Store means members reinstall.
 - **No answer:** development continues, but no installer reaches a real PC. Phase 13's figures on your PC, phase 16's real-hardware exit and the release candidate wait. Lead times then add to the wait: days for the Store's identity check or a certificate; 1 to 30 business days for an organisation's Artifact Signing validation.
 
 **Your steps, once you choose.** Start them when I ask, in time for the lead times under "No answer", and not earlier. Before that, tell me your three answers, and the route once it is chosen. I need no personal details, and this public repository records only the route.
-- **Store:** register at storedeveloper.microsoft.com (ID and a selfie for an individual); reserve the app's name in Partner Center; create a private-audience group with the members' Microsoft account emails; approve the privacy wording and a demo account for certification.
-- **Artifact Signing:** a pay-as-you-go Azure subscription in your legal name; an Artifact Signing account (Basic); its identity validation; a Public Trust certificate profile; a budget alert. Signing in CI also needs a protected GitHub environment and a federated credential, set up in phase 16.
+- **Store:** register at storedeveloper.microsoft.com (ID and a selfie for an individual); check in Partner Center that the name is free (if not, Q4), and reserve it no more than three months before the first submission, because a reservation not used within three months is removed; create a private-audience group with the members' Microsoft account emails, and set the audience to Private before the very first submission: once a product has been submitted with a public audience, it can never be made private; approve the privacy wording and a demo account for certification. The demo account is a member account made for Microsoft alone, with no admin rights and no player profile, and never the verification account; its password is changed after each certification.
+- **Artifact Signing:** a pay-as-you-go Azure subscription (for an individual, a billing account of type Individual, with your legal name and address exactly as on your ID); register the `Microsoft.CodeSigning` resource provider (Subscriptions → your subscription → Resource providers); an Artifact Signing account (Basic); give yourself the Artifact Signing Identity Verifier role; the identity validation (Public), finished on your phone with Microsoft Authenticator; a Public Trust certificate profile; a budget alert. Signing in CI also needs a protected GitHub environment and a federated credential, set up in phase 16.
 - **Certificate:** order an IV or OV certificate with cloud signing (or a hardware token), pass its identity checks, and renew it every year.
 
 **Needed by:** before phase 13 if possible, because your PC is the performance reference machine (A7); before phase 16 at the latest.
 
 ### D2.1 · SmartScreen's prompt on a signed installer
 
-**Needs you:** only if D2 is a signed installer. It interprets your own rule: "Do not … instruct users to ignore legitimate security warnings."
+**Needs you:** yes, if D2 is a signed installer. It is an exception to your own rule: "Do not … instruct users to ignore legitimate security warnings." Until you reply "D2.1: allow", no instruction to choose "Run anyway" is written.
 
-**Recommendation:** allow, in writing, one step on installs from a download (the first install, a new PC, a reinstall). Before choosing "More info", then "Run anyway", the member checks two things: that Windows names exactly your publisher name, and that the file came from the agreed private channel. Never when it says "Unknown publisher", or names anyone else. Expect this to be permanent with about 11 members. Updates through the app are expected not to prompt, because they carry no download mark; phase 16 verifies that on Windows.
+**Recommendation:** allow, in writing, one step on installs from a download (the first install, a new PC, a reinstall). Before choosing "More info", then "Run anyway", the member checks two things: that Windows names exactly your publisher name, and that the file came from the agreed private channel. Never when it says "Unknown publisher", or names anyone else. Members get the exact name privately, with the download: the install instructions (`INSTALL.md`) say only "the publisher name you were given", and the publisher build setting stays "UNIIVERSE" in this repository. Expect this to be permanent with about 11 members. Updates through the app are expected not to prompt, because they carry no download mark; phase 16 verifies that on Windows.
 
-**Why:** this is Microsoft's own advice for new apps: check the publisher and the source. Submitting each release to Microsoft is no remedy; Microsoft says manual submission does nothing for consumer PCs.
+**Why:** this is Microsoft's own advice for new apps: check the publisher and the source. Reputation builds from download volume, which about 11 members will not reach. Microsoft's SmartScreen page says there is no need or mechanism to submit a file for consumer PCs, but its Artifact Signing FAQ suggests submitting a signed file to Microsoft Security Intelligence if prompts continue. Submitting the first signed release costs nothing; plan for the prompt to stay all the same.
 
 **Your step:** reply "D2.1: allow", or "no prompt", which means the Store.
 
@@ -456,6 +463,7 @@ Neither the app nor WebView2 encrypts them. The sign-in token is not there: it i
 - removals and Riot deletion requests reach each PC at its next sync;
 - which hosts the app contacts: the UNIIVERSE server, Data Dragon, CommunityDragon if D9 is A, and the update host or Microsoft's Store;
 - Microsoft's part: WebView2 sends diagnostic data and crash reports to Microsoft under Windows' own settings;
+- under the Store route: Microsoft's certification testers sign in with a demo account that sees what a member sees (Store policy 10.3.1), and each member's Microsoft account email is entered in Partner Center for the private audience, so the notice's "No email address or phone number is asked for or stored" and its list of services change too;
 - what uninstalling leaves unless the member signs out first. Phase 16 decides whether uninstalling also signs out and deletes the copy.
 
 ### Q1b · Privacy notice: correct the 1.0 services list
@@ -499,7 +507,7 @@ Web-only rows are not gap rows.
 
 ### Q4 · The desktop's name
 
-**Needs you:** only if you want a name other than UNIIVERSE; then before the first install anyone keeps, because the installer keys the install folder and the uninstall entry by name.
+**Needs you:** only if you want a name other than UNIIVERSE, or if D2 is the Store and the Store already holds that name (every Store app needs a unique name); then before the first install anyone keeps, because the installer keys the install folder and the uninstall entry by name.
 
 **Resolution:** UNIIVERSE, made a build setting in phase 16, with the publisher and the descriptions, so no file hard-codes it, as the white-label rule asks. Inside the window, Branding shows its names as on the web once Branding reaches the desktop's copy. On a signed installer, Windows shows the certificate's legal name as the publisher, not "UNIIVERSE" (D2). A window title that follows Branding would need only Rust code and a record, not a new command.
 

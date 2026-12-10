@@ -105,7 +105,7 @@ Web-only rows are not gap rows. The installed web app's four shortcuts (My Profi
 
 ### Q4: the desktop's name is UNIIVERSE, made a build setting
 
-The name, the publisher and the descriptions become build settings in phase 16, so that no file hard-codes them, as the white-label rule asks. Inside the window, Branding shows its names as on the web. On a signed installer, Windows shows the certificate's legal name as the publisher. **Back to the owner** if they want another name, before the first install anyone keeps, because the installer keys the install folder and the uninstall entry by name.
+The name, the publisher and the descriptions become build settings in phase 16, so that no file hard-codes them, as the white-label rule asks. Inside the window, Branding shows its names as on the web. On a signed installer, Windows shows the certificate's legal name as the publisher. That name is never committed: the publisher setting stays "UNIIVERSE" in this repository, and members get the exact name privately, with the download (the register's D2.1). **Back to the owner** if they want another name, or if D2 is the Store and the Store already holds the name (every Store app needs a unique name), before the first install anyone keeps, because the installer keys the install folder and the uninstall entry by name.
 
 ### Q5: the window's minimum size is 768 × 520
 
