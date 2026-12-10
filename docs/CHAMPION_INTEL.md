@@ -1040,7 +1040,10 @@ word for word (`src/server/riot/registration-description.test.ts` keeps the copi
 
 Pasting it is the owner's action (docs/GLOBAL_BUILDS.md, "For the owner", step 2). Where a part
 does not ship before the paste, RIOT_COMPLIANCE.md lists the exact clause to delete. If the portal's
-field refuses the whole text's length, tell the session the limit.
+field refuses the whole text's length, apply the edits RIOT_COMPLIANCE.md lists ("If the portal's
+field refuses the proposed text") in order until it fits (every copy, this one included, then
+follows what was pasted); only if even the shortest text they reach is refused, tell a session the
+field's limit.
 
 **What to expect from the builds while the collection is off**: every champion's Summoner's Rift,
 Arena and ARAM builds say "not collected yet" in one line, ARAM: Mayhem says Riot keeps its matches private,

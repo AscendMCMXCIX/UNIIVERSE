@@ -2,8 +2,10 @@ import { describe, expect, it } from "vitest";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { ARAM_GAME_MODE, ARAM_MAP_ID, ARAM_QUEUE, categoryOf, COLLECTED_CATEGORIES, FRAME_FLOOR, LADDER_STRATA, MASTER_PLUS_BOOST, OPTIONS_PER_PART, RANK_GROUP_TIERS, RANK_GROUPS, RIFT_QUEUES, WINDOW_PATCHES, WIN_RATE_GAMES } from "@/domain/global-builds";
+import { COMPONENT_ORDER, COUNTERPART_SHARE, laneValue } from "@/domain/performance-score";
 import { RESOURCE_ICON_ASSETS } from "@/domain/resource-entry";
 import { LADDER_SHARE, LADDER_SHARE_OC1, PLAYERS_PER_DRAW, REGION_SHARE } from "@/server/global-builds/collector/run";
+import { GLOBAL_BUILDS_REGISTERED } from "@/server/global-builds/switch";
 
 /*
   The product's description in Riot's Developer Portal must describe every use: "Any new features
@@ -23,10 +25,12 @@ import { LADDER_SHARE, LADDER_SHARE_OC1, PLAYERS_PER_DRAW, REGION_SHARE } from "
   CommunityDragon's rank crests, role icons (the public page's too) and stat shards' names; the site
   icons of Riot's two sites on the members' Resources page; and the five Riot APIs the website's
   server calls. Every other sentence of the registered text is kept word for word, or corrected where
-  it said too little (rank history, the public page's role icons, Riot API data and the game client).
-  The second paragraph is the desktop app UNIIVERSE 2.0 adds for the same members (its ADR 0007 and
-  decision A6): it holds no key, makes no Riot API calls, is installed privately and deletes its copy
-  at sign-out.
+  it said too little (rank history, the public page's role icons, Riot API data and the game client),
+  and nothing else is added. The second paragraph is the desktop app UNIIVERSE 2.0 adds for the same
+  members (its ADR 0007 and decision A6): it holds no key, makes no Riot API calls, is installed
+  privately and deletes its copy at sign-out. The desktop paragraph, and the website's outside its
+  Champions part, are checked whole, sentence by sentence; the Champions part is held to its copy in
+  CHAMPION_INTEL.md.
 
   Its builds sentences are the text of 1 Dec 2026 (the owner's request: "average out across the last
   3 patches with all Riot players and ranks": players of every rank, the ladders of every tier from
@@ -45,10 +49,20 @@ import { LADDER_SHARE, LADDER_SHARE_OC1, PLAYERS_PER_DRAW, REGION_SHARE } from "
   docs/MATCHUP_INTEL.md) are not in it. docs/GLOBAL_BUILDS.md ("For the owner") repeats its builds
   sentences and docs/CHAMPION_INTEL.md ("For the owner") the whole Champions part, word for word, so
   the copies never drift apart and all keep saying what Riot needs to know.
+
+  The ticket the owner sends Riot after the paste (A6: one question, in its own ticket) asks about
+  the desktop app and CommunityDragon's art, and says what the desktop paragraph says. The builds
+  collector's question is a ticket of its own, with one text (docs/OWNER_ACTIONS.md, item 13, step
+  3), and the collector stays off until Riot confirms in writing that a Personal key covers it (the
+  owner's decision of 1 Dec 2026). UNIIVERSE 2.0's open decision D2 can change both texts (on its
+  Microsoft Store route, Microsoft's certification testers see what a member sees): RIOT_COMPLIANCE.md
+  says how, under the text, and its edits must apply to the text and the ticket as they are.
 */
 
 const ROOT = path.resolve(__dirname, "../../..");
 const read = (file: string) => readFileSync(path.join(ROOT, file), "utf8");
+/** A hard-wrapped document's words, each run of white space one space. */
+const flat = (text: string) => text.replace(/\s+/g, " ");
 
 /** The text of the first quoted line ("> …") after `marker`. */
 function quoteAfter(doc: string, marker: string): string {
@@ -75,20 +89,42 @@ function quotedParagraphsAfter(doc: string, marker: string): string[] {
     .map((l) => l.slice(2).trim());
 }
 
+/** The first fenced `text` block after `marker`, without the indentation of the list item that holds it. */
+function textBlockAfter(doc: string, marker: string): string {
+  const from = doc.indexOf(marker);
+  if (from < 0) return "";
+  const block = /^( *)```text\n([\s\S]*?)\n\1```$/m.exec(doc.slice(from));
+  if (!block) return "";
+  const indent = block[1] ?? "";
+  return (block[2] ?? "")
+    .split("\n")
+    .map((l) => (l.startsWith(indent) ? l.slice(indent.length) : l))
+    .join("\n");
+}
+
 const compliance = read("docs/RIOT_COMPLIANCE.md");
+const championIntel = read("docs/CHAMPION_INTEL.md");
+const globalBuildsMd = read("docs/GLOBAL_BUILDS.md");
+const ownerActions = read("docs/OWNER_ACTIONS.md");
 const registration = quoteAfter(compliance, "**Description for the registration**");
 const proposedParagraphs = quotedParagraphsAfter(compliance, "**Proposed description for the registration**");
 /** The proposed description as the owner pastes it: the website's paragraph, a blank line, the desktop app's. */
 const proposed = proposedParagraphs.join("\n\n");
 const [website = "", desktop = ""] = proposedParagraphs;
-const championsDoc = quoteAfter(read("docs/CHAMPION_INTEL.md"), "## For the owner");
+const championsDoc = quoteAfter(championIntel, "## For the owner");
 /** The proposed description's Champions part: from its name to the end of its own sentence about timers. */
 const proposedChampions = /Champions \(the champion lookup\), for signed-in accounts[\s\S]*?no timers or tracking\./.exec(proposed)?.[0] ?? "";
 /** Its global builds' sentences: from "It also shows the builds and runes" to the sentence about CommunityDragon. */
 const globalBuilds = /It also shows the builds and runes[\s\S]*?Arena augment names come from CommunityDragon\./.exec(proposed)?.[0] ?? "";
-const globalBuildsDoc = quoteAfter(read("docs/GLOBAL_BUILDS.md"), "## For the owner");
+const globalBuildsDoc = quoteAfter(globalBuildsMd, "## For the owner");
 /** The registered description's Matchup Intel part: from its name to the end of its own sentence about timers. */
 const matchupIntel = /Matchup Intel, [\s\S]*?no timers or tracking\./.exec(registration)?.[0] ?? "";
+/** The ticket the owner sends Riot after the paste: the text block under "The question for Riot, with the next update". */
+const ticket = textBlockAfter(compliance, "### The question for Riot, with the next update");
+/** The owner's item 13 in OWNER_ACTIONS.md: the paste, then the collector's question. */
+const ownerItem13 = /^13\. \*\*Riot Developer Portal[\s\S]*?(?=^14\. )/m.exec(ownerActions)?.[0] ?? "";
+/** The collector's question, a ticket of its own: the text block of item 13's step 3. */
+const buildsTicket = textBlockAfter(ownerItem13, "3. **Required (your decision of 1 Dec 2026):**");
 
 /**
  * The Riot APIs the website's server calls, as RIOT_COMPLIANCE.md's "Endpoints used" line names
@@ -98,8 +134,26 @@ const serverApis = [...new Set([...(compliance.split("\n").find((l) => l.startsW
 /** The APIs a description says the website's server calls. */
 const apisNamedIn = (text: string) => [...(/All the website's Riot API calls are made by its server: ([^.]*)\./.exec(text)?.[1] ?? "").matchAll(/[A-Z][A-Z-]*-V\d+/g)].map((m) => m[0]).sort();
 
+/**
+ * The website paragraph's sentences of 10 Dec 2026 outside its Champions part, whole and in order:
+ * they follow the registered text's sentence about ranks and come before its sentence about the
+ * public page.
+ */
+const WEBSITE_SENTENCES = [
+  // The post-game score, the team leaderboards, the lineup suggestions, the players met, possible groups and OP.GG links, all from stored data.
+  "From stored data alone, members also see each game's ten players scored 0 to 10 and ranked (MVP and ACE), team leaderboards and lineup suggestions from members' own games and mastery, the players they met, possible groups of other players who often shared a team, and links to players' public OP.GG profiles.",
+  // The APIs of "Endpoints used" (checked against it below).
+  "All the website's Riot API calls are made by its server: ACCOUNT-V1, MATCH-V5, LEAGUE-V4, CHAMPION-MASTERY-V4 and LOL-STATUS-V4 (a key check).",
+  // CommunityDragon: the rank crests and role icons browsers load, and the stat shards' names the server reads.
+  "Game art comes from Data Dragon, except rank crests and role icons, which browsers load from CommunityDragon (raw.communitydragon.org, a community copy of the game client's art); once a patch, the server also reads the stat shards' names for rune pages from CommunityDragon.",
+  // The copies of the two site icons (public/resource-icons; RESOURCE_ICON_ASSETS below).
+  "The members' Resources page shows copies of the site icons of leagueoflegends.com and lolesports.com beside links to those sites.",
+];
+
 /** What members see from stored data and where the art comes from, as the website's paragraph says it (10 Dec 2026). */
 const WEBSITE_USES = [
+  // The score, leaderboards, suggestions, encounters, groups and links are worked out from stored data, with no Riot request (docs/PERFORMANCE_SCORE.md: "Nothing is fetched to score a game").
+  "From stored data alone, members also see",
   // The post-game score (Release 16, 23 Nov 2026; docs/PERFORMANCE_SCORE.md): every player of a stored game, other players included.
   "each game's ten players scored 0 to 10 and ranked (MVP and ACE)",
   // The team leaderboards (docs/TEAM_LEADERBOARDS.md) and the lineup suggestions (src/domain/team-advice.ts).
@@ -112,6 +166,24 @@ const WEBSITE_USES = [
   "with Data Dragon art and CommunityDragon role icons, and no Riot API data",
   // The site icons of Riot's two sites, copies shipped with the app (public/resource-icons).
   "The members' Resources page shows copies of the site icons of leagueoflegends.com and lolesports.com beside links to those sites.",
+];
+
+/** The desktop app's paragraph (UNIIVERSE 2.0), whole and in order, each sentence with where the plan says it. */
+const DESKTOP_SENTENCES = [
+  // A6: a Windows app for the same members, installed privately, with no public download or listing.
+  "Desktop app (being added): a Windows app for the same members, installed privately, with no public download or listing.",
+  // ADR 0007: the key exists only in the server's environment; nothing in the desktop app holds or requests it.
+  "Same product and key: the app holds no key and makes no Riot API calls.",
+  // ADR 0007 (by sync, or read on demand) and ADR 0012: the action call runs the web's own server actions, linking an account among them.
+  "Its Riot API data comes only from the UNIIVERSE server, by sync or when a page needs it; what the app asks the server to fetch from Riot (such as opening a game, a refresh or linking an account) goes through the website's own server actions, with their existing limits, so the server's Riot jobs, Riot endpoints and rate limits are unchanged.",
+  // ADR 0006 (sign-out, another member, an expired session), D4's addition 4 (deleted at a later start) and ADR 0007 (erasure reaches devices).
+  "Each PC keeps a copy of only what its member may see on the website, deleted at sign-out or when another member signs in (hidden if a session expires; deleted at a later start if left too long); removals and Riot deletion requests reach it at its next sync.",
+  // A6: Data Dragon and CommunityDragon art cached on each PC (CommunityDragon's only under D9's A), and the fallbacks until then.
+  "Data Dragon art, and CommunityDragon's rank crests and role icons if we enable them, are cached on each PC for display only; without them it shows built-in stand-ins (tier-coloured dots, and our own role shapes drawn after Riot's position icons).",
+  // PLAN.md: the shipped resource icons (public/resource-icons) go into the desktop build.
+  "The two site icons ship with the app.",
+  // A6 and ADR 0007: the website's rules, unchanged.
+  "The website's rules apply unchanged: match data only after games end; no live-game or champion-select features, overlay, game-client access or automation; Riot's notice shown; no monetisation.",
 ];
 
 describe("the registration's description", () => {
@@ -127,7 +199,7 @@ describe("the registration's description", () => {
     expect(desktop).toMatch(/^Desktop app \(being added\): a Windows app for the same members/);
   });
 
-  it("the proposed one names Champions in Matchup Intel's place, and keeps or corrects every other sentence of the registered one", () => {
+  it("the proposed one names Champions in Matchup Intel's place, keeps or corrects every other sentence of the registered one, and adds only the sentences of 10 Dec 2026", () => {
     expect(proposedChampions).toMatch(/^Champions \(the champion lookup\), /);
     // The page's name since 1 Dec 2026 (the owner's request: "Rename "Champion Intel" to "Champions"").
     expect(proposed).not.toContain("Champion Intel");
@@ -152,6 +224,10 @@ describe("the registration's description", () => {
     const sentences = kept.split(/(?<=\.) +/);
     expect(sentences).toHaveLength(5);
     for (const sentence of sentences) expect(website, sentence).toContain(sentence);
+    // Outside its Champions part the website's paragraph is exactly those sentences, with the sentences of
+    // 10 Dec 2026 before the public page's, in order, and nothing else (the 1 Dec check's exact comparison).
+    expect(kept.split(" A public team page")).toHaveLength(2);
+    expect(website.replace(proposedChampions, "")).toBe(kept.replace(" A public team page", ` ${WEBSITE_SENTENCES.join(" ")} A public team page`));
   });
 
   it("names the post-game score, the team leaderboards and the lineup suggestions, and CommunityDragon for the crests, role icons and shard names", () => {
@@ -171,19 +247,141 @@ describe("the registration's description", () => {
     expect(proposed.replace(globalBuilds, "")).not.toContain("LEAGUE-EXP-V4");
   });
 
-  it("the desktop app's paragraph says what Riot needs to know", () => {
+  it("the desktop app's paragraph says what Riot needs to know, and nothing else", () => {
+    // Whole and in order: no disclosure can drop out, and no sentence can slip in, without this list changing too.
+    expect(desktop).toBe(DESKTOP_SENTENCES.join(" "));
+  });
+
+  it("the ticket for Riot asks two things, about the desktop app and CommunityDragon's art, and tells Riot what the desktop paragraph says", () => {
+    expect(ticket).toMatch(/^Subject: Personal product UNIIVERSE: a desktop app for the same private members, and CommunityDragon art\n\nHello,\n\n/);
+    expect(ticket).toMatch(/\n\nThank you\.$/);
+    // A6: one question, in its own ticket, on the desktop app and CommunityDragon's art (on both clients) with the image caches on each PC.
+    expect(ticket.match(/^\d+\. /gm)).toEqual(["1. ", "2. "]);
+    expect(ticket).toContain("We would like to check two things.");
     for (const words of [
-      "a Windows app for the same members, installed privately, with no public download or listing",
-      "Same product and key: the app holds no key and makes no Riot API calls",
-      "Its Riot API data comes only from the UNIIVERSE server",
-      "goes through the website's own server actions, with their existing limits, so the server's Riot jobs, Riot endpoints and rate limits are unchanged",
-      "Each PC keeps a copy of only what its member may see on the website, deleted at sign-out or when another member signs in",
-      "removals and Riot deletion requests reach it at its next sync",
-      "are cached on each PC for display only",
-      "The website's rules apply unchanged: match data only after games end; no live-game or champion-select features, overlay, game-client access or automation; Riot's notice shown; no monetisation.",
-    ]) {
-      expect(desktop, words).toContain(words);
+      // Sent after the paste (RIOT_COMPLIANCE.md, Registering step 2), so it can say the description is updated.
+      "We have updated its description in the Developer Portal to cover a Windows desktop app we are adding for the same members.",
+      // A6 and ADR 0007: members get the app once the description is submitted, unless Riot says otherwise.
+      "Unless you tell us otherwise, members may start using the app before you reply.",
+      // Item 1, as the desktop paragraph says it.
+      "1. The desktop app is installed privately, with no public download or listing, and uses the same product and key.",
+      "The app holds no key: it makes no Riot API calls and gets Riot API data only from our server.",
+      "(such as opening a game, a refresh or linking an account) runs the website's own server actions, so the app changes none of our Riot jobs, the Riot endpoints we call or our rate limits.",
+      "deleted at sign-out or when another member signs in; after an expired session it stays hidden until the next sign-in, or is deleted at a later start if left too long.",
+      "Removals and Riot deletion requests reach it at its next sync.",
+      "Data Dragon art is cached on each PC for display only.",
+      // Item 2 (A6 and D9: CommunityDragon's art on both clients, and its copies on each PC), with the stand-ins, the shards' names and the site icons.
+      "2. Our website shows rank crests and role icons that browsers load from CommunityDragon (raw.communitydragon.org)",
+      "signed-out visitors see the role icons on our public team page",
+      "The desktop app would keep copies of the same 15 small files on each PC, for display only.",
+      // The desktop paragraph's stand-ins (tier-coloured dots, and our own role shapes drawn after Riot's position icons).
+      "For now it shows stand-ins instead, as the website does when the files cannot be loaded: a dot in the tier's colour, and simple role shapes of our own, drawn after Riot's position icons.",
+      "Is showing CommunityDragon's copies acceptable, on the website and cached on each PC, and are our role shapes acceptable as stand-ins?",
+      "our server reads the rune stat shards' names from CommunityDragon once a patch",
+      "shows copies of the site icons of leagueoflegends.com and lolesports.com beside links to those sites, which the desktop app would ship too",
+    ])
+      expect(ticket, words).toContain(words);
+    // The collector's question is a ticket of its own (OWNER_ACTIONS.md, item 13, step 3): nothing of it here.
+    for (const gone of ["collector", "builds", "LEAGUE-EXP-V4", "Production key"]) expect(ticket, gone).not.toContain(gone);
+  });
+
+  it("the collector's question is a ticket of its own, with one text, and switching the collector on waits for Riot's written confirmation", () => {
+    expect(buildsTicket).toMatch(/^Subject: Personal product UNIIVERSE: an anonymous builds sample\n\nHello,\n\nUNIIVERSE is our registered Personal product: /);
+    expect(buildsTicket).toMatch(/\n\nThank you\.$/);
+    for (const words of [
+      "We have built a collector for the builds and runes on our Champions page.",
+      // The workflow's one daily schedule, and the app's own key as a secret of its Actions environment (switch.test.ts holds the environment).
+      "Once a day, a scheduled job on GitHub Actions would use the same key as our website, kept as a GitHub Actions secret,",
+      // Pending: not in "Endpoints used", and the client refuses it while GLOBAL_BUILDS_REGISTERED is false.
+      "(LEAGUE-EXP-V4, which we do not use today)",
+      // One player a drawn page (PLAYERS_PER_DRAW), as the description's builds sentences say.
+      "the match ids of randomly chosen players on those pages for one day (MATCH-V5)",
+      "leave out our members' accounts and their games, store no player identifier, name, Riot ID or match id and send none to our app",
+      "It would also read Arena augment names from CommunityDragon once a patch.",
+      "May a Personal product sample non-members' public matches for anonymous aggregates shown to a small private group like ours, or does this need a Production key?",
+      "The collector is switched off, and it stays off until you answer and our other steps are done.",
+    ])
+      expect(buildsTicket, words).toContain(words);
+    expect(globalBuilds).toContain("once a day a scheduled job on GitHub Actions");
+    expect(read(".github/workflows/global-builds.yml").match(/cron: "\d+ \d+ \* \* \*"/g)).toHaveLength(1);
+    expect(serverApis).not.toContain("LEAGUE-EXP-V4");
+    expect(GLOBAL_BUILDS_REGISTERED).toBe(false);
+    // One text: no other document carries it or the older wording, and the documents that send the owner to it name it.
+    const count = (words: string) => [compliance, championIntel, globalBuildsMd, ownerActions].reduce((n, doc) => n + doc.split(words).length - 1, 0);
+    expect(count("Personal product UNIIVERSE: an anonymous builds sample")).toBe(1);
+    expect(count("Is this permitted under a Personal key")).toBe(0);
+    expect(compliance).toContain("it goes in a ticket of its own, OWNER_ACTIONS.md, item 13, step 3");
+    expect(flat(globalBuildsMd)).toContain("the question in docs/OWNER_ACTIONS.md, item 13, step 3");
+    // The owner's decision of 1 Dec 2026 (OWNER_ACTIONS.md, items 13 and 14; STATUS.md), in every document that says what the switch-on waits for.
+    expect(ownerItem13).toContain("Collection is not switched on without Riot's written confirmation that a Personal key covers it.");
+    expect(ownerActions).toContain("14. **Switch on (last).** Only after items 10, 11 and 13 (with Riot's written confirmation):");
+    expect(compliance).toContain("Riot's written confirmation that a Personal key may run it, which the owner's decision of 1 Dec 2026 requires");
+    expect(compliance).toContain("the collector stays off until Riot confirms in writing that a Personal key covers it");
+    expect(flat(globalBuildsMd)).toContain("the collector stays off until Riot confirms in writing that a Personal key covers it");
+    expect(flat(globalBuildsMd)).toContain(`6. **Say "go"** (never before Riot's written confirmation, step 2,`);
+    for (const optional of ["optionally Riot's confirmation", "Optionally (recommended) ask Riot", "should ask Riot"]) {
+      expect(compliance, optional).not.toContain(optional);
+      expect(flat(globalBuildsMd), optional).not.toContain(optional);
     }
+  });
+
+  it("D2's condition stands under the text, and its edits apply to the text and the ticket as they are", () => {
+    const d2 = /\*\*Before the paste: D2\.\*\*[\s\S]*?(?=\n\n\*\*If the portal's field refuses the proposed text\*\*)/.exec(compliance)?.[0] ?? "";
+    // UNIIVERSE 2.0's D2 (still open): on the Store route Microsoft's testers see what a member sees, which "no Riot API data shared outside the team" would not cover.
+    expect(d2).toContain("Microsoft's certification testers sign in with a demo account that sees what a member sees (Store policy 10.3.1)");
+    expect(d2).toContain("So the owner answers D2's questions before pasting:");
+    const [, was = "", now = ""] = /replaces `([^`]+)` with `([^`]+)`/.exec(d2) ?? [];
+    const [, sentence = "", after = ""] = /adds `([^`]+)` after `([^`]+)`/.exec(d2) ?? [];
+    const [, item = ""] = /adds to the ticket, as its item 3, `([^`]+)`/.exec(d2) ?? [];
+    const occurrences = (text: string, words: string) => (words ? text.split(words).length - 1 : 0);
+    expect([occurrences(website, was), occurrences(desktop, after), occurrences(ticket, "two things"), occurrences(ticket, "\n\nThank you.")]).toEqual([1, 1, 1, 1]);
+    const storeText = proposed.replace(was, now).replace(after, `${after} ${sentence}`);
+    const storeTicket = ticket.replace("two things", "three things").replace("\n\nThank you.", `\n\n3. ${item}\n\nThank you.`);
+    expect(storeText).toContain("no Riot API data shared outside the team except with Microsoft's certification testers (below).");
+    expect(storeText).toContain("with no public download or listing. On the Microsoft Store route, Microsoft's certification testers sign in with a test account that sees what a member sees. Same product and key:");
+    expect(storeTicket.match(/^\d+\. /gm)).toEqual(["1. ", "2. ", "3. "]);
+    expect(storeTicket).toContain("3. We may distribute the app through the Microsoft Store to a private audience of our members.");
+    // As they stand, the text and the ticket say nothing of the Store: that comes only with D2's yes.
+    for (const text of [proposed, ticket]) expect(text).not.toContain("Microsoft");
+    // Every step that sends the owner to paste, or to send the ticket, sends them to the condition first: Registering
+    // step 2, the ticket's own lead-in, the owner's item 13 and GLOBAL_BUILDS.md's step 2.
+    expect(compliance).toContain(`with the proposed description (Compliance review above; first "Before the paste: D2", under it)`);
+    expect(compliance).toContain(`sent once the proposed description above is pasted (after "Before the paste: D2", above;`);
+    expect(ownerItem13).toContain(`unless "Before the paste: D2", under it, changes it`);
+    expect(flat(globalBuildsMd)).toContain(`paste the proposed description (docs/RIOT_COMPLIANCE.md, "Proposed description for the registration"; first "Before the paste: D2", under it)`);
+  });
+
+  it("keeps the shortening rules beside the text, under its heading, and the ticket after them", () => {
+    const order = ["**Proposed description for the registration**", "**Before the paste: D2.**", "**If the portal's field refuses the proposed text**", "**If a part does not ship before the paste**", "### The question for Riot, with the next update", "### Checked without the portal"].map((marker) => compliance.indexOf(marker));
+    expect(order.every((at) => at >= 0)).toBe(true);
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
+    // No heading between the text and its rules: OWNER_ACTIONS.md's item 13 finds them in "the same section".
+    expect(compliance.slice(order[0], order[4])).not.toMatch(/^#/m);
+    expect(ownerItem13).toContain("the same section lists which clauses to drop first if the field refuses its length");
+    // CHAMPION_INTEL.md sends the owner to those edits too, and to a session only past the last of them, as RIOT_COMPLIANCE.md does.
+    expect(flat(championIntel)).toContain(`If the portal's field refuses the whole text's length, apply the edits RIOT_COMPLIANCE.md lists ("If the portal's field refuses the proposed text") in order until it fits`);
+    expect(flat(championIntel)).not.toContain("refuses the whole text's length, tell the session the limit");
+    expect(compliance).toContain("Below that every cut removes a disclosure: stop and tell a session the field's limit.");
+  });
+
+  it("RIOT_COMPLIANCE.md says the post-game score is made from the same kinds of within-game comparison as Match History's", () => {
+    const paragraph = flat(/\*\*Match History 2\.0 \(29 October 2026\)\.\*\*[\s\S]*?(?=\n\n)/.exec(compliance)?.[0] ?? "");
+    // Its clause of 29 Oct 2026 went stale with Release 16: the score is "a comparison within one game" (docs/PERFORMANCE_SCORE.md).
+    expect(paragraph).not.toContain("never turned into a score");
+    for (const words of [
+      "the post-game score makes the same kinds of within-game comparison into a score",
+      "their shares of the team and their gold and experience ahead of their lane opponent at 10:00 and 15:00 (the same lane opponent rule)",
+      "in a game with a winner, names an MVP and an ACE",
+      "The comparison with the member's own earlier games is never part of it.",
+    ])
+      expect(paragraph, words).toContain(words);
+    // As the code has it: team shares and the lane among the components, 40% of each other component against the lane
+    // opponent where known, and the lane as gold plus experience ahead at 10:00 and 15:00 (700 and 1,000 here), nothing later.
+    expect(COMPONENT_ORDER).toEqual(expect.arrayContaining(["kp", "damage", "gold", "objectives", "lane"]));
+    expect(COUNTERPART_SHARE).toBe(0.4);
+    const frames = [0, 600_000, 900_000, 1_200_000];
+    expect(laneValue(frames, { g: [0, 4000, 6500, 9000], x: [0, 4500, 7500, 10_000] }, { g: [0, 3500, 6000, 9000], x: [0, 4300, 7000, 10_000] }, Number.POSITIVE_INFINITY)).toBe(850);
+    expect(flat(read("docs/PERFORMANCE_SCORE.md"))).toContain("Nothing outside the game is read: no history");
   });
 
   it("GLOBAL_BUILDS.md repeats the collector's sentences word for word", () => {

@@ -58,8 +58,9 @@ compact "not collected yet" state, and nothing is read from Riot for this featur
 - Riot's documents list "Aggregate player stats (no specific players)" among Production-key uses and say Personal keys
   are for "just the developer or a small private community". They do not say whether a Personal product may sample
   non-members' matches for anonymous aggregates shown to a small private group. So the registration must describe the
-  sampler exactly (Riot: "keep its description and metadata up to date"), and the owner should ask Riot Developer
-  Relations to confirm (owner step 2).
+  sampler exactly (Riot: "keep its description and metadata up to date"), and the owner asks Riot Developer Relations
+  to confirm: by the owner's decision of 1 Dec 2026, nothing is collected without Riot's written confirmation that a
+  Personal key covers it (owner step 2).
 - Static data: Data Dragon for champions, items, runes and spells (as everywhere else). Arena augment names come from
   CommunityDragon's `cherry-augments.json`, read by the collector once per patch and stored with the counts (names only,
   no icons, so pages make no request to CommunityDragon); this widens CommunityDragon's use beyond crests and role icons
@@ -807,10 +808,14 @@ copies the same):
    enabling pull request is when `.github/workflows/global-builds.yml` starts to matter, but it merges with this work,
    skipped until step 6.
 2. **Riot Developer Portal:** paste the proposed description (docs/RIOT_COMPLIANCE.md, "Proposed description for the
-   registration"), which describes this collector, its endpoints, its share of the limits and that it keeps no
-   identifier. Keep the same application and key. Optionally (recommended) ask Riot Developer Relations
-   (support-developer.riotgames.com) whether a Personal product may sample non-members' public matches for anonymous
-   aggregates shown to a small private group; if Riot says it needs a Production key, stop and decide.
+   registration"; first "Before the paste: D2", under it), which describes this collector, its endpoints, its share of
+   the limits and that it keeps no identifier. Keep the same application and key. Then ask Riot Developer Relations
+   (support-developer.riotgames.com), in a ticket of its own, whether a Personal product may sample non-members' public
+   matches for anonymous aggregates shown to a small private group: the question in docs/OWNER_ACTIONS.md, item 13,
+   step 3 (the desktop app's ticket, docs/RIOT_COMPLIANCE.md, "The question for Riot, with the next update", does not
+   ask it). Required (the owner's decision of 1 Dec 2026; OWNER_ACTIONS.md, items 13 and 14): the collector stays off
+   until Riot confirms in writing that a Personal key covers it; if Riot says it needs a Production key, stop and
+   decide.
 3. **Approve the privacy row** prepared in docs/PRIVACY.md ("Global builds").
 4. **The key, after step 6's enabling deploy (either order is safe): `RIOT_API_KEY` as a secret of the Actions environment
    `global-builds`, limited to `main`** (GitHub → Settings → Environments → `global-builds` (open it if GitHub already lists it; otherwise New environment `global-builds` → Configure environment) → first Deployment branches and tags: Selected branches and tags → Add deployment branch or tag rule → Ref type **Branch**, name pattern `main` → Add rule; then Environment secrets → `RIOT_API_KEY`, the same key as Vercel's; docs/OWNER_ACTIONS.md, item 14). If `RIOT_API_KEY` is listed under Settings →
@@ -819,7 +824,8 @@ copies the same):
    (`switch.test.ts` holds both). `APP_URL` and `CRON_SECRET` stay repository secrets (Data jobs uses them).
 5. **CommunityDragon for Arena augment names: accepted by the owner on 1 Dec 2026** (names only, read by the collector
    once per patch; the stat shards' names were accepted too and are read by the static sync).
-6. **Say "go":** the enabling PR sets `GLOBAL_BUILDS_REGISTERED = true`, moves the ladder request from `PENDING` to
+6. **Say "go"** (never before Riot's written confirmation, step 2, and the other steps OWNER_ACTIONS.md, item 14,
+   waits for): the enabling PR sets `GLOBAL_BUILDS_REGISTERED = true`, moves the ladder request from `PENDING` to
    `REGISTERED` in `endpoints.test.ts` and into "Endpoints used", adds the privacy row (with `PRIVACY_UPDATED` and
    `e2e/privacy.spec.ts`), and updates Admin → System Health's Riot-compliance panel
    (`src/app/(admin)/admin/system/page.tsx`, its "game data is read only for accounts a player linked on purpose"
