@@ -159,7 +159,7 @@ export default async function PrivacyPage() {
         {name} is a private app for one League of Legends team. Administrators create every account; there is no public sign-up. This notice explains what it stores about members, why, who can see it, how long it stays, and how to reach us about it.
       </p>
       <p className="mt-1 text-xs text-fg-subtle">
-        Updated <time dateTime="2026-12-01">{PRIVACY_UPDATED}</time>
+        Updated <time dateTime="2026-12-10">{PRIVACY_UPDATED}</time>
       </p>
 
       <div className="lg:mt-6 lg:grid lg:grid-cols-[13rem_minmax(0,1fr)] lg:gap-8">
@@ -264,8 +264,7 @@ export default async function PrivacyPage() {
       <Section id="services">
         <ul className={LIST}>
           <li>The app runs on Vercel and its database on Supabase, in the regions chosen when the app was set up. Each keeps its own short-lived request logs under its own policy.</li>
-          <li>Game data comes from Riot Games&apos; API. Champion and item pictures load from Riot&apos;s image servers, which see your browser&apos;s address as any website does.</li>
-          <li>On Resources, your browser loads each listed site&apos;s small icon from that site, which sees your browser&apos;s address in the same way (without the address of the page you are on).</li>
+          <li>Game data comes from Riot Games&apos; API. Champion and item pictures load from Riot&apos;s image servers, and rank crests and role icons from CommunityDragon, a community-run copy of the game&apos;s art; each sees your browser&apos;s address, as any website does.</li>
           <li>The encrypted backups are kept by GitHub, in a private repository of the project (see Backups).</li>
           <li>Privacy requests are made on Discord, which handles the messages under its own policy.</li>
           <li>Nothing is sold, and nothing is shared beyond these services.</li>

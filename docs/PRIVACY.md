@@ -184,7 +184,11 @@ with a lane (docs/MATCHUP_INTEL.md). Two uses, said in the notice (`PRIVACY_UPDA
 
 ## Static game data from outside sources (1 Dec 2026)
 
-The server reads static game data, never anything about a person, from two outside sources: Riot's Data Dragon (champions, items, runes, summoner spells, their icons) and, since the owner's decision of 1 Dec 2026 (OD7), CommunityDragon, a community copy of the game client's data that is not Riot, for the stat shards' names (`perks.json`, once a patch; docs/DATA_PIPELINES.md, "Stat shards' names"). Each request is a plain GET with no key, cookie, account, Riot ID or other personal data in it, and only the shards' ids and names are stored. The pages never ask CommunityDragon for the names: they come from the database with the item and rune names. Rank crests and role icons load in the browser from CommunityDragon as before. Nothing here changes the public notice.
+The server reads static game data, never anything about a person, from two outside sources: Riot's Data Dragon (champions, items, runes, summoner spells, their icons) and, since the owner's decision of 1 Dec 2026 (OD7), CommunityDragon, a community copy of the game client's data that is not Riot, for the stat shards' names (`perks.json`, once a patch; docs/DATA_PIPELINES.md, "Stat shards' names"). Each request is a plain GET with no key, cookie, account, Riot ID or other personal data in it, and only the shards' ids and names are stored. The pages never ask CommunityDragon for the names: they come from the database with the item and rune names. Rank crests and role icons load in the browser from CommunityDragon as before (`src/components/players/rank-emblem.tsx`, `src/domain/role-icons.ts`), on member pages and on the public team page.
+
+## The notice's services list corrected (10 Dec 2026)
+
+The services list did not name CommunityDragon, although browsers load the rank crests and role icons from it, signed-out visitors' included, so it understated who sees a visitor's address. It now names it beside Riot's image servers. The list also said that Resources loads each site's icon from that site. It does not: the icons ship with the app (`public/resource-icons`), and `e2e/resources.spec.ts` holds that Resources loads no image from another site. That item is gone. `PRIVACY_UPDATED` is 10 December 2026.
 
 ## Prepared, not active: global builds (30 Nov 2026)
 
