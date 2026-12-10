@@ -13,6 +13,9 @@
     once a second (src-tauri/src/links.rs);
   - a second launch with the same data folder exits with 0 and leaves the first instance running,
     and one made while the first instance exits carries on in its place (src-tauri/src/instance.rs);
+  - the window opens where its saved state puts it, centred when that state is damaged or off every
+    screen; a new size and position is saved within a second, and the next launch opens there
+    (src-tauri/src/window_state.rs);
   - the commands capabilities/main.json grants answer, and every other native command is refused;
   - server calls go through the native side only: signed out nothing is sent, other methods and
     paths are refused, redirects are not followed, a 401 forgets the session;
@@ -272,6 +275,117 @@ async function reopenWhileTheFirstExits() {
     await end(second);
   }
   return seen;
+}
+
+// ---- The window's size and position (src-tauri/src/window_state.rs) ----
+/** The build's identifier (tauri.conf.json): the app's data folder in a launch's XDG_DATA_HOME is named after it. */
+const IDENTIFIER = JSON.parse(readFileSync(join(root, "src-tauri", "tauri.conf.json"), "utf8")).identifier;
+/** Where a launch with the data folder `name` keeps its window's size and position. */
+const windowStateFile = (name) => join(scratch, name, IDENTIFIER, "window-state.json");
+/** How far a window may be from where it is expected, in pixels. */
+const PLACED_WITHIN = 2;
+/** By when a new size and position must be in the file: the shell saves them once they have been quiet for 500 ms. */
+const SAVED_WITHIN = 1000;
+const noWindowState =
+  "on Windows every launch has the member's own data folder, so a state file cannot be given to one launch, and the expected placements are an X display's without a window manager (no frame, the whole screen to work in); src-tauri/src/window_state.rs's tests hold the placement, and docs/2.0/TESTING.md's Windows checks the window";
+/** The app's window as the X server has it: its position on the screen, its size and whether it is shown; null if there is none. */
+function placedWindow(pid) {
+  const window = pid === null ? null : appWindow(pid);
+  if (!window) return null;
+  const geometry = output("xwininfo", ["-id", window.id]);
+  const number = (name) => Number(geometry.match(new RegExp(`${name}:\\s+(-?\\d+)`))?.[1] ?? Number.NaN);
+  return { viewable: window.viewable, x: number("Absolute upper-left X"), y: number("Absolute upper-left Y"), width: number("Width"), height: number("Height") };
+}
+/** Whether `rect` is `expected`, within PLACED_WITHIN pixels. */
+const placedAt = (rect, expected) => Boolean(rect) && ["x", "y", "width", "height"].every((key) => Math.abs(rect[key] - expected[key]) <= PLACED_WITHIN);
+const describeRect = (rect) => (rect ? `${rect.width}x${rect.height} at (${rect.x}, ${rect.y})` : "no window");
+/** The window the file of the data folder `name` holds, or null if there is no file or it is not JSON. */
+function savedWindow(name) {
+  try {
+    return JSON.parse(readFileSync(windowStateFile(name), "utf8"));
+  } catch {
+    return null;
+  }
+}
+/** Where a window of `width` x `height` opens when it is centred on the screen. */
+function centredOnScreen(width, height) {
+  const screen = output("xwininfo", ["-root"]);
+  const [screenWidth, screenHeight] = ["Width", "Height"].map((name) => Number(screen.match(new RegExp(`${name}:\\s+(\\d+)`))?.[1] ?? 0));
+  return { x: Math.floor((screenWidth - width) / 2), y: Math.floor((screenHeight - height) / 2), width, height };
+}
+/**
+ * Launches the app by itself, with a data folder of its own whose window state file holds
+ * `contents` before the launch, and reads where its window opens: once it is shown, until it is at
+ * `expected` or two seconds have passed. Ends the app.
+ */
+async function openedWith(name, contents, expected) {
+  const environment = launchEnvironment(name);
+  mkdirSync(dirname(windowStateFile(name)), { recursive: true });
+  writeFileSync(windowStateFile(name), contents);
+  const child = spawn(app, [], { env: environment, stdio: "ignore" });
+  const exited = new Promise((resolve) => child.once("exit", resolve));
+  let rect = null;
+  try {
+    const shownBy = Date.now() + 12000;
+    while (Date.now() < shownBy && child.exitCode === null && !placedWindow(child.pid)?.viewable) await sleep(100);
+    const settledBy = Date.now() + 2000;
+    for (;;) {
+      rect = child.exitCode === null ? placedWindow(child.pid) : null;
+      if (!rect?.viewable || placedAt(rect, expected) || Date.now() > settledBy) break;
+      await sleep(100);
+    }
+  } finally {
+    if (child.exitCode === null && child.signalCode === null) {
+      child.kill("SIGTERM");
+      if ((await Promise.race([exited.then(() => true), sleep(3000).then(() => false)])) === false) child.kill("SIGKILL");
+    }
+  }
+  return rect?.viewable ? rect : null;
+}
+/** By when a session's app, and the processes it started, must have exited once the session is deleted. */
+const ENDED_WITHIN = 10000;
+/** The processes `pid` started, and theirs: on Linux the app's web view runs in processes of its own. */
+function startedBy(pid) {
+  const parents = new Map();
+  for (const entry of readdirSync("/proc").filter((name) => /^\d+$/.test(name))) {
+    try {
+      const stat = readFileSync(`/proc/${entry}/stat`, "utf8");
+      parents.set(Number(entry), Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[1]));
+    } catch {
+      /* gone */
+    }
+  }
+  const found = [];
+  const queue = [pid];
+  while (queue.length) {
+    const parent = queue.shift();
+    for (const [child, of] of parents) {
+      if (of === parent) {
+        found.push(child);
+        queue.push(child);
+      }
+    }
+  }
+  return found;
+}
+/** Whether a process still runs: one that has gone, or is a zombie, writes nothing more. */
+function running(pid) {
+  try {
+    const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+    return !["Z", "X"].includes(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[0]);
+  } catch {
+    return false;
+  }
+}
+/**
+ * Waits until none of `pids` runs, ENDED_WITHIN at most: whether none does. WebDriver ends a
+ * session's app at once, and its web view's processes live on for a moment, in which they may still
+ * write in its data folder (WebKit's storage of the app's origin), which the check removes as it ends.
+ */
+async function allExited(pids) {
+  const by = Date.now() + ENDED_WITHIN;
+  while (pids.some(running) && Date.now() < by) await sleep(50);
+  return !pids.some(running);
 }
 
 // ---- The synthetic server ------------------------------------------------------------------
@@ -731,6 +845,83 @@ try {
       fromBurst.length === 5 && fromBurst.every((address) => firstFive.has(address)) && new Set(fromBurst).size === 5 && fromAgain.length === 1 && fromAgain[0] === again,
       `six at once: ${asked(fromBurst, burst.slice(0, 5))}; ten seconds on, one address twice: ${asked(fromAgain, [again])}`,
     );
+  }
+
+  // ---- The window's size and position (src-tauri/src/window_state.rs) ----
+  // Launches of their own, each with a data folder whose window state file is written first.
+  const placementName = "the window opens where its saved state puts it, and centred at its own size when that state is damaged or off every screen";
+  if (!x11) skip(placementName, windows ? noWindowState : noX11);
+  else {
+    const state = (fields) => JSON.stringify({ version: 1, x: 100, y: 80, width: 1000, height: 700, scale: 1, maximized: false, ...fields });
+    const cases = [
+      { name: "a saved window", contents: state({}), expected: { x: 100, y: 80, width: 1000, height: 700 } },
+      { name: "a damaged file", contents: '{"version":1,"x":100,"y":', expected: centredOnScreen(1440, 900) },
+      { name: "a window saved off every screen", contents: state({ x: -5000 }), expected: centredOnScreen(1000, 700) },
+    ];
+    const opened = [];
+    for (const [i, c] of cases.entries()) opened.push({ ...c, rect: await openedWith(`window-state-${i + 1}`, c.contents, c.expected) });
+    record(
+      placementName,
+      opened.every((o) => placedAt(o.rect, o.expected)),
+      opened.map((o) => `${o.name}: ${o.rect ? describeRect(o.rect) : "never shown"}${placedAt(o.rect, o.expected) ? "" : `, expected ${describeRect(o.expected)}`}`).join("; "),
+    );
+  }
+  // Moved and resized through WebDriver in the session's app; then a new session launches the app
+  // again on the same data folder, and is ended once read.
+  const roundTripName = "a new size and position are saved within a second, and the next launch opens there";
+  if (!x11 || session === null) skip(roundTripName, windows ? noWindowState : noX11);
+  else {
+    const target = { x: 300, y: 200, width: 1100, height: 760 };
+    const moved = await wd("POST", `/session/${session}/window/rect`, target).then(
+      () => null,
+      (error) => (error instanceof Error ? error.message : String(error)),
+    );
+    if (moved !== null) skip(roundTripName, `WebKitWebDriver did not move this window: ${moved}`);
+    else {
+      const movedAt = Date.now();
+      let savedAfter = null;
+      while (savedAfter === null && Date.now() - movedAt < 3000) {
+        const saved = savedWindow("session");
+        if (placedAt(saved, target) && saved.maximized === false) savedAfter = Date.now() - movedAt;
+        else await sleep(25);
+      }
+      await wd("DELETE", `/session/${session}`);
+      session = null;
+      session = (await wd("POST", "/session", { capabilities: { alwaysMatch: { "tauri:options": { application: app } } } })).sessionId;
+      let reopened = null;
+      try {
+        await wd("POST", `/session/${session}/timeouts`, { script: 30000 });
+        await until("the page", async () => (await inPage("return document.readyState === 'complete' && typeof window.__TAURI_INTERNALS__ === 'object';")).value);
+        reopened = youngestApp();
+        const read = async () => ({
+          outside: placedWindow(reopened),
+          driver: await wd("GET", `/session/${session}/window/rect`).catch(() => null),
+          page: (await inPage("return { width: innerWidth, height: innerHeight };")).value,
+        });
+        const pageAt = (page) => Boolean(page) && Math.abs(page.width - target.width) <= PLACED_WITHIN && Math.abs(page.height - target.height) <= PLACED_WITHIN;
+        let restored = await read();
+        const settledBy = Date.now() + 3000;
+        while (!(placedAt(restored.outside, target) && placedAt(restored.driver, target) && pageAt(restored.page)) && Date.now() < settledBy) {
+          await sleep(100);
+          restored = await read();
+        }
+        record(
+          roundTripName,
+          savedAfter !== null && savedAfter <= SAVED_WITHIN && placedAt(restored.outside, target) && placedAt(restored.driver, target) && pageAt(restored.page),
+          `moved to ${describeRect(target)}: in the file after ${savedAfter === null ? "more than 3000" : savedAfter} ms (due within ${SAVED_WITHIN}); the next launch's window ${describeRect(restored.outside)} on the X server, ${describeRect(restored.driver)} to WebDriver, its page ${restored.page ? `${restored.page.width}x${restored.page.height}` : "unread"}`,
+        );
+      } finally {
+        // This session's app is seconds old, its page still starting, when the checks end: it is ended
+        // here, and the check goes on once it and the processes it started have exited. Ended by the
+        // check's last step instead, its web view's network process once wrote WebKit's storage back
+        // into the session's data folder while that step removed it, and the run failed.
+        const pid = reopened ?? youngestApp();
+        const processes = pid === null ? [] : [pid, ...startedBy(pid)];
+        await wd("DELETE", `/session/${session}`).catch(() => {});
+        session = null;
+        if (!(await allExited(processes))) info(`the round trip's app or its web view still ran ${ENDED_WITHIN / 1000} s after its session ended`);
+      }
+    }
   }
   exitCode = results.every((r) => r.pass !== false) ? 0 : 1;
 } catch (error) {

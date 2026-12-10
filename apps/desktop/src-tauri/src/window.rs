@@ -7,7 +7,9 @@
 //! has loaded, or after five seconds, whichever comes first.
 //!
 //! Before any of that, the app keeps to one instance (src/instance.rs): a second launch hands over
-//! to the first and exits, having built nothing.
+//! to the first and exits, having built nothing. Once built, and still hidden, the window is placed
+//! where it was last left (src/window_state.rs), and its size and position are recorded from its
+//! first show on.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -20,6 +22,7 @@ use url::Url;
 use crate::instance::{self, Launch, SystemClock, Wait};
 use crate::links::{AppOrigins, Policy};
 use crate::opener;
+use crate::window_state::{self, Recorder, Sizes};
 
 /// The one window's label, as in tauri.conf.json and capabilities/main.json.
 pub const MAIN: &str = "main";
@@ -60,6 +63,10 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     let new_window = Arc::clone(&navigation);
     let shown = Arc::new(ShowOnce::default());
     let first_load = Arc::clone(&shown);
+    // The window's size and position, saved in the same folder (src/window_state.rs).
+    let (recorder, changes) = Recorder::new(folder);
+    let recorder = Arc::new(recorder);
+    let first_show = Arc::clone(&recorder);
     let window = WebviewWindowBuilder::from_config(app.handle(), window_config)?
         // The class a second launch finds the window by (src/instance.rs): the running build's
         // identifier, so that a build with another identifier (the test shell) and this one never
@@ -76,15 +83,22 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
         .on_new_window(move |url, _features| new_window.new_window(&url))
         .on_page_load(move |window, page| {
             if should_show(page.event(), page.url(), &origins) && first_load.fire() {
-                show(&window);
+                show(&window, &first_show);
             }
         })
         .build()?;
+    // Placed while hidden, with its frame measured on the built window: where it was last left, or
+    // centred. From its first show on, its changes are saved once quiet, at close and before an
+    // update (the app's window events, in src/lib.rs, and update_install).
+    let main = window.as_ref().window();
+    window_state::restore(&main, &recorder, Sizes::of(window_config));
+    window_state::spawn_writer(main, Arc::clone(&recorder), changes);
+    app.manage(Arc::clone(&recorder));
     // The fallback. Window calls from another thread are sent to the main thread's event loop.
     std::thread::spawn(move || {
         std::thread::sleep(FALLBACK);
         if shown.fire() {
-            show(&window);
+            show(&window, &recorder);
         }
     });
     Ok(())
@@ -113,8 +127,11 @@ pub fn should_show(event: PageLoadEvent, url: &Url, origins: &AppOrigins) -> boo
 
 /// Shows the window, and nothing more: no call to take the focus. On Windows, tao's focus call can
 /// send a synthetic Alt key press to win the foreground (over a full-screen game, say); Windows' own
-/// rules decide between giving the new window the focus and flashing its taskbar button.
-fn show<R: Runtime>(window: &WebviewWindow<R>) {
+/// rules decide between giving the new window the focus and flashing its taskbar button. Recording
+/// its size and position starts here, so that the show's own changes (a maximised window maximises
+/// as it is shown) are recorded, and the placement before it is not taken for the member's.
+fn show<R: Runtime>(window: &WebviewWindow<R>, recorder: &Recorder) {
+    recorder.start();
     // A window that is already gone cannot be shown, and there is nothing else to do.
     let _ = window.show();
 }

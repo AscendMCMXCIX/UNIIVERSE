@@ -6,8 +6,9 @@
 //! The main window is the shell's to build and show (docs/2.0/decisions/0016-window-and-shell.md),
 //! its navigation goes through the shell's policy, its native title stays the product's name, and
 //! release builds have no developer tools. The app keeps to one instance, and a second launch looks
-//! for the app's own window alone, by a class that is the running build's identifier. The shell
-//! prints no address.
+//! for the app's own window alone, by a class that is the running build's identifier. The window is
+//! placed while hidden, where it was last left, its size and position are recorded from its first
+//! show on, and they are saved before an update's installer starts. The shell prints no address.
 
 use serde_json::Value;
 
@@ -171,11 +172,11 @@ fn the_shell_builds_the_window_in_its_setup() {
     assert!(text("src/lib.rs").contains(".setup(window::setup)"));
 }
 
-/// Where `needle` is in `haystack`, or a failure naming what window.rs should hold.
+/// Where `needle` is in `haystack`, or a failure naming what the source should hold.
 fn position(haystack: &str, needle: &str) -> usize {
     haystack
         .find(needle)
-        .unwrap_or_else(|| panic!("src/window.rs holds {needle}"))
+        .unwrap_or_else(|| panic!("the source holds {needle}"))
 }
 
 #[test]
@@ -277,6 +278,69 @@ fn the_window_s_navigation_and_new_windows_go_through_the_shell_s_policy() {
     assert!(window.contains(".on_navigation(move |url| navigation.navigation(url))"));
     assert!(window.contains(".on_new_window(move |url, _features| new_window.new_window(&url))"));
     assert!(window.contains("Policy::new(origins.clone(), opener::open)"));
+}
+
+#[test]
+fn the_window_is_placed_while_hidden_and_recorded_from_its_first_show() {
+    // src/window_state.rs places the built window while it is hidden: after build, and before the
+    // fallback's thread starts. (A page load is handled once setup has returned; if one showed the
+    // window first, recording would still start from the placement.) Its recorder is in the app's
+    // state for the window events and the update's save.
+    let window = text("src/window.rs");
+    let built = position(&window, ".build()?;");
+    let placed = position(
+        &window,
+        "window_state::restore(&main, &recorder, Sizes::of(window_config));",
+    );
+    let writer = position(
+        &window,
+        "window_state::spawn_writer(main, Arc::clone(&recorder), changes);",
+    );
+    let managed = position(&window, "app.manage(Arc::clone(&recorder));");
+    let fallback = position(&window, "std::thread::spawn(move || {");
+    assert!(built < placed && placed < writer && writer < managed && managed < fallback);
+    assert!(window.contains("let (recorder, changes) = Recorder::new(folder);"));
+    // Both paths that show the window start the recording, before showing it, so that the show's
+    // own changes are recorded and the placement is not taken for the member's.
+    assert!(window.contains(
+        "fn show<R: Runtime>(window: &WebviewWindow<R>, recorder: &Recorder) {\n    recorder.start();\n"
+    ));
+    assert!(window.contains("show(&window, &first_show);"));
+    assert!(window.contains("show(&window, &recorder);"));
+    assert_eq!(window.matches("show(&window").count(), 2);
+}
+
+#[test]
+fn the_window_s_size_and_position_are_recorded_from_the_main_window_s_events() {
+    assert!(text("src/lib.rs").contains(".on_window_event(window_state::on_window_event)"));
+    let state = text("src/window_state.rs");
+    let handler = position(
+        &state,
+        "pub fn on_window_event<R: Runtime>(window: &Window<R>, event: &WindowEvent) {",
+    );
+    let handler = &state[handler..];
+    let handler = &handler[..position(handler, "\n}\n")];
+    for arm in [
+        "if window.label() != MAIN {\n        return;\n    }",
+        "WindowEvent::Moved(_)\n        | WindowEvent::Resized(_)\n        | WindowEvent::ScaleFactorChanged { .. } => recorder.changed(),",
+        "WindowEvent::CloseRequested { .. } => {\n            if let Some(snapshot) = snapshot(window) {\n                recorder.record(&snapshot);\n            }\n            let _ = recorder.save();\n        }",
+        "WindowEvent::Destroyed => {\n            let _ = recorder.save();\n        }",
+    ] {
+        assert!(handler.contains(arm), "on_window_event holds {arm}");
+    }
+}
+
+#[test]
+fn the_window_s_size_and_position_are_saved_before_an_update_installs() {
+    // On Windows the updater starts the installer and exits the process inside
+    // download_and_install: no window event or exit handler runs after it.
+    let commands = text("src/commands.rs");
+    let install = position(&commands, "pub async fn update_install(");
+    let install = &commands[install..];
+    let saved = position(install, "window_state::save_now(&app);");
+    let downloaded = position(install, ".download_and_install(");
+    assert!(saved < downloaded, "the save comes before the installer");
+    assert_eq!(commands.matches("window_state::save_now(").count(), 1);
 }
 
 #[test]
