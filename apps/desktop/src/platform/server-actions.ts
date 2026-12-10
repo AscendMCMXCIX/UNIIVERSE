@@ -44,7 +44,10 @@ export type ActionFailure =
   | "signed-out"
   /** The server is not set up for sign-ins (its production setup is missing). */
   | "unavailable"
-  /** The server does not know this action: the app and the server are from different versions. */
+  /**
+   * The app and the server are from different versions: the server does not know this action, or
+   * no longer answers this version of the app (its minimum version, 426 "outdated").
+   */
   | "outdated"
   /** The server or this build would not take the call as made (malformed, too large, not an action). */
   | "refused";
@@ -175,6 +178,9 @@ export async function callServerAction(name: string, args: unknown[]): Promise<u
     if (status === 404) throw fail("outdated");
     if (status === 413) throw fail("refused", "That is too large to send to the server.");
     if (status === 503 && code === "unavailable") throw fail("unavailable");
+    // The server's minimum desktop version (src/proxy.ts), whose answer is a contract with installed
+    // desktops: only that answer says so; any other 426 is a refusal like the rest.
+    if (status === 426 && code === "outdated") throw fail("outdated");
     if (status === 400) throw fail("refused");
     // Not the endpoint's answer (a gateway's timeout, a crashed function): the action may have run.
     if (status >= 500) throw fail("no-answer");

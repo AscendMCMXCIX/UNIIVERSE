@@ -15,6 +15,7 @@ import { idPath, isInside, realDir, realPath } from "./paths.ts";
 import type { SwapApi } from "./platform-swap.ts";
 import { PREVIEW_POLICY, type PreviewPolicyApi } from "./preview-policy.ts";
 import { defaultPaths } from "./release-scan.mjs";
+import { serverOrigin } from "./server-origin.ts";
 import { importMetaReads, valueImports } from "./source-scan.ts";
 
 /*
@@ -317,13 +318,43 @@ describe("the two flavors", () => {
     // value of the desktop's own may join the define, but never under process.env.
     const env = Object.entries(define ?? {}).filter(([key]) => key === "process.env" || key.startsWith("process.env."));
     expect(Object.fromEntries(env)).toEqual(serverEnvDefines({ srcRoot: webSrc, envExample: join(repo, ".env.example") }));
+    // The desktop's one value of its own: the website's origin, the server the shell talks to.
+    expect(Object.keys(define ?? {}).filter((key) => !env.some(([name]) => name === key))).toEqual(["__UNIIVERSE_SERVER_ORIGIN__"]);
+    expect(define?.__UNIIVERSE_SERVER_ORIGIN__).toBe(JSON.stringify(serverOrigin()));
   });
+
+  it("take the website's origin from UNIIVERSE_SERVER_ORIGIN, as the shell does, and do not load with one the shell would refuse", async () => {
+    const saved = process.env.UNIIVERSE_SERVER_ORIGIN;
+    try {
+      process.env.UNIIVERSE_SERVER_ORIGIN = "https://uniiverse.example/";
+      for (const env of [RELEASE_BUILD, TEST_BUILD]) {
+        const { loaded } = await loadConfig(configPath, desktop, env);
+        expect(loaded?.config.define?.__UNIIVERSE_SERVER_ORIGIN__).toBe(JSON.stringify("https://uniiverse.example"));
+      }
+      process.env.UNIIVERSE_SERVER_ORIGIN = "http://uniiverse.example";
+      await expect(loadConfig(configPath, desktop)).rejects.toThrow('UNIIVERSE_SERVER_ORIGIN "http://uniiverse.example" is not a server the desktop app can talk to');
+    } finally {
+      if (saved === undefined) delete process.env.UNIIVERSE_SERVER_ORIGIN;
+      else process.env.UNIIVERSE_SERVER_ORIGIN = saved;
+    }
+  }, 120_000);
 
   it("leave out the Riot client and the jobs' index, each for its seam, in both", () => {
     for (const command of ["vite build", "vite build --mode desktop-test"]) {
       const swaps = swapsOf(plugins(config(command).plugins))[0]!.swaps;
       expect(swaps[`${idPath(webSrc)}/server/riot/api/client`], command).toBe(`${platformDir}/riot-client.ts`);
       expect(swaps[`${idPath(webSrc)}/server/jobs/index`], command).toBe(`${platformDir}/jobs.ts`);
+    }
+  });
+
+  // Without these two the build still passes its scan: the define turns the web module's time zone
+  // read into undefined (the default zone), and the web's window.location.origin runs there too,
+  // naming the app's own origin. Only the swaps give the server's zone and the website's address.
+  it("swap the time zone setting and the website's address, each for its seam, in both", () => {
+    for (const command of ["vite build", "vite build --mode desktop-test"]) {
+      const swaps = swapsOf(plugins(config(command).plugins))[0]!.swaps;
+      expect(swaps[`${idPath(webSrc)}/lib/time-zone-setting`], command).toBe(`${platformDir}/time-zone-setting.ts`);
+      expect(swaps[`${idPath(webSrc)}/lib/website-address`], command).toBe(`${platformDir}/website-address.ts`);
     }
   });
 

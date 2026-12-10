@@ -43,3 +43,56 @@ export async function routerPush(page: Page, path: string, method: "push" | "rep
     { path, method },
   );
 }
+
+/*
+  A stand-in for the shell's internals (window.__TAURI_INTERNALS__), installed before the page's
+  first script: it answers the action call (server_request) as the server's endpoint would, with the
+  answer a test set for the action (answer()), and an unknown action's 404 otherwise; any other
+  command is refused as the shell's permissions would refuse it. It records every call and every
+  unhandled rejection (shellState()). The real endpoint is tested in tests/db/desktop-actions.test.ts
+  and tests/db/desktop-action-client.test.ts.
+*/
+
+export interface ShellCall {
+  command: string;
+  args: { method?: string; path?: string; body?: { action?: string; args?: unknown[] } };
+}
+export interface Rejection {
+  name?: string;
+  failure?: string;
+  message: string;
+}
+export interface Shell {
+  calls: ShellCall[];
+  answers: Record<string, { reply?: { status: number; body: unknown }; error?: unknown }>;
+  rejections: Rejection[];
+}
+
+/** Installs the stand-in shell in the page, before its first script runs. */
+export async function withShell(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    const shell: Shell = { calls: [], answers: {}, rejections: [] };
+    (window as unknown as { __shell: Shell }).__shell = shell;
+    (window as unknown as { __TAURI_INTERNALS__: unknown }).__TAURI_INTERNALS__ = {
+      invoke: async (command: string, args: ShellCall["args"]) => {
+        shell.calls.push({ command, args: JSON.parse(JSON.stringify(args ?? {})) as ShellCall["args"] });
+        if (command !== "server_request") throw `Command ${command} not allowed by ACL`;
+        const answer = shell.answers[args.body?.action ?? ""];
+        if (!answer) return { status: 404, body: { ok: false, error: "unknown-action" } };
+        if (answer.error) throw answer.error;
+        return answer.reply;
+      },
+    };
+    window.addEventListener("unhandledrejection", (e) => {
+      const reason = e.reason as { name?: string; failure?: string; message?: string } | undefined;
+      shell.rejections.push({ name: reason?.name, failure: reason?.failure, message: String(reason?.message ?? reason) });
+    });
+  });
+}
+
+/** What the stand-in shell has recorded so far. */
+export const shellState = (page: Page) => page.evaluate(() => (window as unknown as { __shell: Shell }).__shell);
+
+/** Sets how the stand-in shell answers an action from now on. */
+export const answer = (page: Page, action: string, value: Shell["answers"][string]) =>
+  page.evaluate(([name, v]) => void ((window as unknown as { __shell: Shell }).__shell.answers[name] = v), [action, value] as const);

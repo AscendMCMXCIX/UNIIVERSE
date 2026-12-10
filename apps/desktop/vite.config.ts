@@ -14,6 +14,7 @@ import { noSwappedModules, platformSwap } from "./build/platform-swap.ts";
 import { previewPolicy } from "./build/preview-policy.ts";
 import { renderCache } from "./build/render-cache.ts";
 import { noServerActions, serverActions } from "./build/server-actions.ts";
+import { serverOrigin } from "./build/server-origin.ts";
 
 /*
   The desktop client compiles the web app's own src/ (pages, layouts, components, loaders, domain
@@ -90,6 +91,7 @@ const SWAPS: Record<string, string> = {
   [`${webSrc}/server/riot/configured`]: `${platform}/riot-configured.ts`,
   [`${webSrc}/server/public/access`]: `${platform}/public-access.ts`,
   [`${webSrc}/lib/time-zone-setting`]: `${platform}/time-zone-setting.ts`,
+  [`${webSrc}/lib/website-address`]: `${platform}/website-address.ts`,
   [`${webSrc}/server/riot/api/client`]: `${platform}/riot-client.ts`,
   [`${webSrc}/server/jobs/index`]: `${platform}/jobs.ts`,
 };
@@ -192,8 +194,10 @@ export default defineConfig(async ({ command, mode, isPreview }): Promise<UserCo
       ],
       dedupe: ["react", "react-dom", "drizzle-orm", "zod", "lucide-react", "clsx", "@electric-sql/pglite"],
     },
-    // Server code reads its configuration from process.env; the desktop has none (build/env.ts).
-    define: serverEnvDefines({ srcRoot: webSrc, envExample: `${repo}/.env.example` }),
+    // Server code reads its configuration from process.env; the desktop has none (build/env.ts). The
+    // one value of the desktop's own: the website's public origin, the server the shell talks to,
+    // checked by the shell's rule (build/server-origin.ts; a value the shell would refuse stops here).
+    define: { ...serverEnvDefines({ srcRoot: webSrc, envExample: `${repo}/.env.example` }), __UNIIVERSE_SERVER_ORIGIN__: JSON.stringify(serverOrigin()) },
     server: { fs: { allow: [repo] } },
     optimizeDeps: { exclude: ["@electric-sql/pglite"] },
     // The database worker (src/platform/db.worker.ts) is bundled with these plugins alone (the aliases

@@ -221,7 +221,11 @@ test("consecutive account creations always copy the details of the account just 
   await expect(created).toContainText("personal use");
   const firstPassword = (await password.innerText()).trim();
   await page.getByTestId("copy-details").click();
-  expect(await clipboard()).toContain(`Username: ${first}\nTemporary password: ${firstPassword}`);
+  const firstCopy = await clipboard();
+  expect(firstCopy).toContain(`Username: ${first}\nTemporary password: ${firstPassword}`);
+  // Where to sign in: on the website, the page's own origin (src/lib/website-address.ts).
+  const [where] = firstCopy.split("\n");
+  expect(where!.endsWith(`: ${new URL(page.url()).origin}`), where).toBe(true);
 
   const second = unique("Bravo");
   await createAccount(page, second, "team");
