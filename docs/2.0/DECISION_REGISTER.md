@@ -312,16 +312,22 @@ Neither the app nor WebView2 encrypts them. The sign-in token is not there: it i
 
 **Recommendation:** one itemised request with a rollback plan, sent for conditional approval when phase 14 closes. At phase 18 it then needs only a short "go", after a backup run you start by hand just before the merge. Nothing deploys earlier, and production stays exactly 1.0 until then.
 
-**The list,** final at phase 14:
-- the endpoints under `/api/desktop/`: the action call, sign-in and sign-out, sync, images, on-demand reads, Admin snapshots and the update check;
+**The list,** sent when phase 14 closes. Anything built or changed after that, such as the update check and Q1a's final text, is marked as new when I ask for the "go":
+- the endpoints under `/api/desktop/`: the action call, sign-in and sign-out, sync, images, on-demand reads, Admin snapshots and the update check (D3-a, built in phase 16; not under the Store route);
 - shared server changes the web also runs: the bearer check, the platform branches, and the version gate (426);
 - additive migrations: a nullable column on sessions, and the sync log with its triggers and its pruning;
-- configuration: the install filter, the ignore script, and D3's token if D3 is A;
-- the privacy paragraph (Q1a).
+- the backup script (`scripts/backup-db.sh`, which the weekly backup runs from `main`): the sync log joins `CHURN`, its list of tables whose row counts can rise and fall while the dump runs, in the same merge as the migration that creates the log (its test refuses a listed table that no migration creates: `src/server/ops/backup-script.test.ts`). Without it, a backup run that meets the log's daily pruning can fail its restore check;
+- configuration: the install filter, the ignore script, the `vercel.json` setting that turns off deployments for the 2.0 branches (`git.deploymentEnabled`; it changes nothing for `main`), and D3's token if D3 is A;
+- the privacy paragraph (Q1a);
+- a short measuring run against production, if you choose it for release checklist item 8 (D7).
 
 **Gates:** A2; a fresh backup run that passes, with none running when a migration merges; phases 14 and 17 closed with no critical or high finding; full CI green.
 
-**Rollback:** Hobby rolls back only to the previous deployment, and additive tables stay after a code rollback. So the plan is one step back, then a revert merge with your approval. Migrations set a short lock wait, as 0074 and 0076 do.
+**Rollback:** Hobby rolls back only to the previous deployment. Additive database changes stay after a code rollback, the sync log and its triggers among them: the triggers keep logging changes to the synced tables, and 1.0's daily job prunes nothing, so the log grows until 2.0 returns. Stopping the triggers, or dropping the table, needs a production migration and so your approval; dropping the table is also destructive. So the plan has three steps: you step back once in Vercel (the project's production tile → Instant Rollback); a revert merge follows, with your approval; then you promote the revert's deployment (the production tile → Manage → that deployment → Confirm), which turns automatic production deployments back on. Until a deployment is promoted, Vercel puts no new production deployment on the domain, fixes included. Meanwhile, I watch the log's size with the `db-usage` job. Migrations set a short lock wait. Unlike 0074 and 0076, which keep a table they cannot lock and still record themselves as applied, an additive migration fails when the wait runs out: every pending migration rolls back with it, the request that opened the database fails, and the next one tries again. `auth-audit` after the merge shows that it applied.
+
+**Consequences:**
+- From the "go", production serves every desktop as well as the website, from the same free allowances. Each desktop's sign-ins, syncs, images and update checks use Vercel's Active CPU and Supabase's egress, and 1.0 already went over both this autumn: egress in October, Active CPU on 8 November (ADR 0009). Going over Vercel's limit pauses the whole team, production included, so the website stops too. A paused Hobby team usually waits 30 days, and even then does not resume on its own: it needs Vercel Support, or a move to a paid plan. AW5's local measurements come with the request.
+- **No answer:** no desktop can sign in or sync, so no candidate goes to anyone (release checklist item 7).
 
 **Later:** every desktop update that carries a migration needs a production deploy first. A standing rule for those will come to you as a separate decision, with `RELEASING.md` in phase 16.
 
