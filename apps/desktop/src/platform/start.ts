@@ -9,6 +9,7 @@
 import { createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { DesktopApp, prepareInitial } from "../router/app";
+import { reportCaught } from "../router/boundaries";
 import { setDbHandle } from "./db-client";
 import { openDesktopDb } from "./db-create";
 import DesktopRootLayout, { rootMetadata } from "./root-layout";
@@ -34,7 +35,8 @@ export async function start(): Promise<void> {
 
   const initial = await prepareInitial();
   marks.prepared = performance.now() - begun;
-  createRoot(document.getElementById("app")!).render(createElement(DesktopApp, { RootLayout: DesktopRootLayout, initial, rootMetadata }));
+  // What a boundary catches is logged once, by reportCaught; React's defaults stay for the rest.
+  createRoot(document.getElementById("app")!, { onCaughtError: reportCaught }).render(createElement(DesktopApp, { RootLayout: DesktopRootLayout, initial, rootMetadata }));
   startInputs.started?.(marks);
 }
 

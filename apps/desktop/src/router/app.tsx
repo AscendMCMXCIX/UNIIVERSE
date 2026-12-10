@@ -13,26 +13,10 @@ import { markClient } from "../platform/client-marker";
 import { beginRenderPass } from "../platform/render-cache";
 import { SegmentErrorBoundary, SignalBoundary } from "./boundaries";
 import { RouterContext, registerRouter, type DesktopRouter, type Location, type NavigateOptions } from "./context";
-import { resolveNode, serverNode } from "./resolve";
-import { matchRoute, notFoundFor, paramsAtDepth, type Match, type SegmentFiles } from "./routes";
+import { Failure, loaded, prepareOrFailure, type Prepared } from "./prepare";
+import { serverNode } from "./resolve";
+import { paramsAtDepth, type Match, type SegmentFiles } from "./routes";
 import { applyMetadata, collectMetadata, type MetadataSource } from "./metadata";
-
-type Module = Record<string, unknown>;
-
-const modules = new Map<() => Promise<Module>, Module>();
-
-async function load(loader: (() => Promise<Module>) | undefined): Promise<Module | undefined> {
-  if (!loader) return undefined;
-  const cached = modules.get(loader);
-  if (cached) return cached;
-  const mod = await loader();
-  modules.set(loader, mod);
-  return mod;
-}
-
-function loaded(loader: (() => Promise<Module>) | undefined): Module | undefined {
-  return loader ? modules.get(loader) : undefined;
-}
 
 function readLocation(): Location {
   return { pathname: window.location.pathname, search: window.location.search.replace(/^\?/, "") };
@@ -45,35 +29,6 @@ function searchParamsObject(search: string): Record<string, string | string[]> {
     out[key] = existing === undefined ? value : Array.isArray(existing) ? [...existing, value] : [existing, value];
   }
   return out;
-}
-
-/** What one render needs, prepared before it is shown: the matched route with its modules loaded. */
-interface Prepared {
-  location: Location;
-  match: Match | null;
-  /** loading.tsx and not-found.tsx, rendered ahead (they read no data). */
-  loadingNodes: Map<string, ReactNode>;
-  notFoundNode: ReactNode;
-  /** Bumped by refresh(): layouts render again. */
-  dataGeneration: number;
-  /** Bumped by every navigation and refresh: the page renders again. */
-  renderGeneration: number;
-}
-
-async function prepare(location: Location, dataGeneration: number, renderGeneration: number): Promise<Prepared> {
-  const match = matchRoute(location.pathname);
-  const segments = match?.route.segments ?? [];
-  await Promise.all([load(match?.route.page), ...segments.flatMap((s) => [load(s.layout), load(s.loading), load(s.error)]), load(notFoundFor(segments))]);
-  const loadingNodes = new Map<string, ReactNode>();
-  await Promise.all(
-    segments.map(async (s) => {
-      const Loading = loaded(s.loading)?.default as ComponentType | undefined;
-      if (Loading) loadingNodes.set(s.dir, await resolveNode(createElement(Loading)));
-    }),
-  );
-  const NotFound = loaded(notFoundFor(segments))?.default as ComponentType | undefined;
-  const notFoundNode = NotFound ? await resolveNode(createElement(NotFound)) : null;
-  return { location, match, loadingNodes, notFoundNode, dataGeneration, renderGeneration };
 }
 
 /*
@@ -101,8 +56,8 @@ markClient(CommitProbe);
 
 const SlotContext = createContext<ReactNode[]>([]);
 
-/** Where a layout's children go: the content currently below that layout. */
-function Slot({ depth }: { depth: number }): ReactNode {
+/** Where a layout's children go: the content currently below that layout. Exported for app.test.ts. */
+export function Slot({ depth }: { depth: number }): ReactNode {
   return useContext(SlotContext)[depth] ?? null;
 }
 markClient(Slot);
@@ -110,15 +65,21 @@ markClient(Slot);
 /** Layout renders, kept per folder address until the next refresh, so a layout stays put below it. */
 const layoutRenders = new Map<string, ReactNode>();
 
-function layoutNode(segment: SegmentFiles, depth: number, match: Match, dataGeneration: number, RootLayout: ComponentType<{ children: ReactNode }>): ReactNode {
+function layoutNode(segment: SegmentFiles, depth: number, match: Match, prepared: Prepared, RootLayout: ComponentType<{ children: ReactNode }>): ReactNode {
+  // A layout file whose import failed: Failure in the layout's place, for the error page of the level
+  // above, as in Next. Never kept with the layouts' renders, so the next navigation renders the
+  // layout itself once its file loads (prepare.ts imports it again).
+  const failure = depth === 0 || !segment.layout ? undefined : prepared.failed.get(segment.layout);
+  if (failure) return createElement(Failure, { error: failure });
   const Layout = (depth === 0 ? RootLayout : loaded(segment.layout)?.default) as ComponentType<Record<string, unknown>> | undefined;
+  // No layout file at this level: what is below it, as it is.
   if (!Layout) return createElement(Slot, { depth });
   const params = paramsAtDepth(match, depth);
   // The React key names the folder address, so a refresh renders the layout again in place (client
   // state inside it is kept, as router.refresh() keeps it on the web); the cached render is per data
   // generation.
   const address = `${segment.dir}|${JSON.stringify(params)}`;
-  const cacheKey = `${dataGeneration}|${address}`;
+  const cacheKey = `${prepared.dataGeneration}|${address}`;
   let node = layoutRenders.get(cacheKey);
   if (!node) {
     node = serverNode(createElement(Layout, { params: Promise.resolve(params) }, createElement(Slot, { depth })), address);
@@ -154,13 +115,19 @@ function treeFor(prepared: Prepared, RootLayout: ComponentType<{ children: React
   return tree;
 }
 
-function buildTree(prepared: Prepared, RootLayout: ComponentType<{ children: ReactNode }>): Tree {
+/** The elements of one render: the root, and what each folder level's Slot shows. Exported for app.test.ts. */
+export function buildTree(prepared: Prepared, RootLayout: ComponentType<{ children: ReactNode }>): Tree {
   const { match, location } = prepared;
+  // The navigation itself failed: the last resort, at its address.
+  if (prepared.failure) return { root: createElement(Failure, { error: prepared.failure.error }), slots: [] };
   if (!match) {
     return { root: createElement(RootLayout, null, createElement(Slot, { depth: 0 })), slots: [prepared.notFoundNode] };
   }
   const segments = match.route.segments;
-  const Page = loaded(match.route.page)!.default as ComponentType<Record<string, unknown>>;
+  // A page whose import failed: Failure in its place, inside its level's boundaries, so the nearest
+  // error page shows inside the layouts above, as for a page that throws.
+  const pageFailure = prepared.failed.get(match.route.page);
+  const Page = pageFailure ? null : (loaded(match.route.page)!.default as ComponentType<Record<string, unknown>>);
   const page = createElement(
     Fragment,
     null,
@@ -168,7 +135,9 @@ function buildTree(prepared: Prepared, RootLayout: ComponentType<{ children: Rea
     // again (its client state kept, the old content shown until the new is ready), as on the web,
     // where the page's React key leaves out the search parameters. A different route changes the
     // slot keys above it, which mounts it fresh.
-    serverNode(createElement(Page, { params: Promise.resolve(match.params), searchParams: Promise.resolve(searchParamsObject(location.search)) }), "page"),
+    Page
+      ? serverNode(createElement(Page, { params: Promise.resolve(match.params), searchParams: Promise.resolve(searchParamsObject(location.search)) }), "page")
+      : createElement(Failure, { key: "page", error: pageFailure }),
     createElement(CommitProbe, { generation: prepared.renderGeneration }),
   );
   const slots: ReactNode[] = new Array(segments.length);
@@ -183,7 +152,7 @@ function buildTree(prepared: Prepared, RootLayout: ComponentType<{ children: Rea
     const ErrorComponent = loaded(segment.error)?.default as ComponentType<{ error: Error; reset: () => void }> | undefined;
     if (ErrorComponent) content = createElement(SegmentErrorBoundary, { fallback: ErrorComponent, resetKey: `${location.pathname}?${location.search}` }, content);
     slots[depth] = createElement(Fragment, { key: childKey }, content);
-    below = layoutNode(segment, depth, match, prepared.dataGeneration, RootLayout);
+    below = layoutNode(segment, depth, match, prepared, RootLayout);
   }
   return { root: below, slots };
 }
@@ -213,7 +182,9 @@ export function DesktopApp({ RootLayout, initial, rootMetadata }: { RootLayout: 
       generations.current.render += 1;
       navTimings.push({ generation: generations.current.render, path: `${location.pathname}${location.search ? `?${location.search}` : ""}`, startedAt: performance.now() });
       if (navTimings.length > 200) navTimings.shift();
-      const next = await prepare(location, generations.current.data, generations.current.render);
+      // Never rejects: a navigation that fails renders its failure at the new address, so the address
+      // and the screen agree, and no navigation leaves an unhandled rejection.
+      const next = await prepareOrFailure(location, generations.current.data, generations.current.render);
       const timing = navTimings.find((t) => t.generation === next.renderGeneration);
       if (timing) timing.preparedAt = performance.now();
       if (ticket !== latest.current) return; // a newer navigation took over
@@ -274,7 +245,8 @@ export function DesktopApp({ RootLayout, initial, rootMetadata }: { RootLayout: 
   );
 }
 
+/** The first page, for the start (src/platform/start.ts): a module that fails shows its error in place, and never stops the start. */
 export async function prepareInitial(): Promise<Prepared> {
   beginRenderPass();
-  return prepare(readLocation(), 0, 0);
+  return prepareOrFailure(readLocation(), 0, 0);
 }

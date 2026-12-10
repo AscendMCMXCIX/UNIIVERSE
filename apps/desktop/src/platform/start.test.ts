@@ -8,9 +8,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
   rendered. The browser tests run it on both flavors' real inputs (e2e/).
 */
 
-const { log, inputs, element, held } = vi.hoisted(() => {
+const { log, inputs, element, held, reportCaught } = vi.hoisted(() => {
   const log: unknown[][] = [];
   const element = { id: "app" };
+  /** The router's caught-error logger (boundaries.tsx), which the root must be given. */
+  const reportCaught = () => {};
   /** A first page still being prepared, while a test holds it. */
   const held: { page: Promise<unknown> | null } = { page: null };
   const inputs = {
@@ -20,7 +22,7 @@ const { log, inputs, element, held } = vi.hoisted(() => {
     opened: (client: unknown) => void log.push(["opened", client]),
     started: (marks: Record<string, number>) => void log.push(["started", Object.keys(marks)]),
   } as Record<string, unknown>;
-  return { log, inputs, element, held };
+  return { log, inputs, element, held, reportCaught };
 });
 
 vi.mock("./start-inputs", () => ({ startInputs: inputs }));
@@ -30,8 +32,9 @@ vi.mock("./session-state", () => ({ setDesktopSession: (session: unknown) => voi
 vi.mock("./server-facts", () => ({ setServerFacts: (facts: unknown) => void log.push(["setServerFacts", facts]) }));
 vi.mock("./root-layout", () => ({ default: function RootLayout() {}, rootMetadata: async () => ({}) }));
 vi.mock("../router/app", () => ({ DesktopApp: function DesktopApp() {}, prepareInitial: async () => (log.push(["prepareInitial"]), (await held.page) ?? "initial") }));
+vi.mock("../router/boundaries", () => ({ reportCaught }));
 vi.mock("react-dom/client", () => ({
-  createRoot: (at: unknown) => (log.push(["createRoot", at]), { render: (node: { type: { name: string }; props: Record<string, unknown> }) => void log.push(["render", node.type.name, Object.keys(node.props).sort(), node.props.initial]) }),
+  createRoot: (at: unknown, options: unknown) => (log.push(["createRoot", at, options]), { render: (node: { type: { name: string }; props: Record<string, unknown> }) => void log.push(["render", node.type.name, Object.keys(node.props).sort(), node.props.initial]) }),
 }));
 
 const { start, showStartFailure } = await import("./start");
@@ -49,7 +52,7 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("the start", () => {
-  it("opens the database, makes it the app's, sets the session and the server's facts, then renders the first page", async () => {
+  it("opens the database, makes it the app's, sets the session and the server's facts, then renders the first page, its caught errors logged by the router", async () => {
     await start();
     expect(log).toEqual([
       ["openDatabase"],
@@ -61,7 +64,7 @@ describe("the start", () => {
       ["serverFacts"],
       ["setServerFacts", "facts"],
       ["prepareInitial"],
-      ["createRoot", element],
+      ["createRoot", element, { onCaughtError: reportCaught }],
       ["render", "DesktopApp", ["RootLayout", "initial", "rootMetadata"], "initial"],
       ["started", ["fetched", "opened", "prepared"]],
     ]);
@@ -85,7 +88,7 @@ describe("the start", () => {
     ready("initial");
     await started;
     expect(log.filter(([step]) => step === "createRoot" || step === "render")).toEqual([
-      ["createRoot", element],
+      ["createRoot", element, { onCaughtError: reportCaught }],
       ["render", "DesktopApp", ["RootLayout", "initial", "rootMetadata"], "initial"],
     ]);
   });

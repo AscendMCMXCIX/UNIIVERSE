@@ -4,10 +4,16 @@
       redirect and not-found signals pass through it untouched.
     - SignalBoundary: at the top, turns redirect() into a navigation and notFound() into the not-found
       page. A redirect that has already navigated (a server action's) only remounts what is below it.
+      Any other error that reaches it shows the last resort.
+
+  What React caught is logged once, by reportCaught (the root's onCaughtError, src/platform/start.ts),
+  not by the boundaries themselves: the signals not at all, an error a boundary of the router's caught
+  with its prefix, any other with React's own line.
 */
 import { Component, createElement, type ComponentType, type ReactNode } from "react";
 import { markClient } from "../platform/client-marker";
 import { currentRouter } from "./context";
+import { lastResort } from "./prepare";
 import { isControlSignal, NotFoundSignal, RedirectSignal } from "./signals";
 
 interface ErrorProps {
@@ -27,10 +33,6 @@ export class SegmentErrorBoundary extends Component<ErrorProps, { error: unknown
 
   static getDerivedStateFromProps(props: ErrorProps, state: { error: unknown; resetKey: string }) {
     return props.resetKey !== state.resetKey ? { error: null, resetKey: props.resetKey } : null;
-  }
-
-  override componentDidCatch(error: unknown) {
-    if (!isControlSignal(error)) console.error("[desktop] page error:", error);
   }
 
   override render() {
@@ -69,14 +71,10 @@ export class SignalBoundary extends Component<SignalProps, { error: unknown; res
   }
 
   override componentDidCatch(error: unknown) {
-    if (error instanceof RedirectSignal) {
-      if (error.handled) return;
-      const router = currentRouter();
-      if (error.mode === "push") router?.push(error.url);
-      else router?.replace(error.url);
-    } else if (!isControlSignal(error)) {
-      console.error("[desktop] unhandled render error:", error);
-    }
+    if (!(error instanceof RedirectSignal) || error.handled) return;
+    const router = currentRouter();
+    if (error.mode === "push") router?.push(error.url);
+    else router?.replace(error.url);
   }
 
   override render() {
@@ -85,8 +83,30 @@ export class SignalBoundary extends Component<SignalProps, { error: unknown; res
     if (error instanceof NotFoundSignal) return this.props.notFound;
     if (error instanceof RedirectSignal) return null;
     // Outside every error.tsx (there is no app-wide one): the App Router's own last-resort screen.
-    return createElement("main", { role: "alert", className: "grid min-h-screen place-items-center p-8 text-center text-fg" }, "Something went wrong while opening this page.");
+    return lastResort();
   }
 }
 
 markClient(SegmentErrorBoundary, SignalBoundary);
+
+/** What React passes the root's onCaughtError: the component stack, and the boundary that caught. */
+export interface CaughtErrorInfo {
+  componentStack?: string | null;
+  errorBoundary?: unknown;
+}
+
+/**
+ * The root's onCaughtError (src/platform/start.ts), called by React once for each error a boundary
+ * catches, before its componentDidCatch. One line for each error, never two:
+ *   - a redirect or a not-found signal is control flow, not an error: nothing;
+ *   - caught by a folder's error page: "[desktop] page error:", with the component stack;
+ *   - caught by SignalBoundary, outside every error page: "[desktop] unhandled render error:";
+ *   - caught by any other boundary (the web's own): React's default line.
+ * A page's or a layout's module that failed to load is logged here, as the error its Failure throws.
+ */
+export function reportCaught(error: unknown, info: CaughtErrorInfo): void {
+  if (isControlSignal(error)) return;
+  if (info.errorBoundary instanceof SegmentErrorBoundary) console.error("[desktop] page error:", error, info.componentStack);
+  else if (info.errorBoundary instanceof SignalBoundary) console.error("[desktop] unhandled render error:", error, info.componentStack);
+  else console.error(error);
+}

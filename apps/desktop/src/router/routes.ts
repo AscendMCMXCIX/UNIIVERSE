@@ -7,7 +7,7 @@
   Every module loads on demand, so opening one page loads only its own code.
 */
 
-type Loader = () => Promise<Record<string, unknown>>;
+export type Loader = () => Promise<Record<string, unknown>>;
 
 const APP_PREFIX = "../../../../src/app";
 
@@ -46,6 +46,15 @@ function index(modules: Record<string, Loader>, file: string): Map<string, Loade
   const map = new Map<string, Loader>();
   for (const [path, load] of Object.entries(modules)) map.set(path === `${APP_PREFIX}/${file}` ? "" : dirOf(path, file), load);
   return map;
+}
+
+/** Each module's file below src/app, e.g. "(app)/team/page.tsx": what a log line names, never the address. */
+const fileByLoader = new Map<Loader, string>();
+for (const modules of [pages, layouts, loadings, errors, notFounds]) for (const [path, load] of Object.entries(modules)) fileByLoader.set(load, path.slice(APP_PREFIX.length + 1));
+
+/** A module's file below src/app, from its loader. */
+export function moduleFile(loader: Loader): string {
+  return fileByLoader.get(loader) ?? "(a module outside src/app)";
 }
 
 const layoutByDir = index(layouts, "layout.tsx");
