@@ -9,7 +9,12 @@ import { start } from "./helpers";
 */
 
 test("the database is created on the first start and opened, with its data, on the next", async ({ page }) => {
+  // index.html's first frame (docs/2.0/decisions/0016-window-and-shell.md) shows while the database
+  // opens, and the app's first render replaces it.
+  const framed = page.waitForEvent("domcontentloaded").then(() => page.getByTestId("first-frame").isVisible());
   await start(page, "/team", "Team Hub");
+  expect(await framed).toBe(true);
+  await expect(page.getByTestId("first-frame")).toHaveCount(0);
   expect(await page.evaluate(() => (window as unknown as { __desktopBoot: { existing: number } }).__desktopBoot.existing)).toBe(0);
   await page.evaluate(async () => {
     const db = (window as unknown as { __desktopDb: { exec(sql: string): Promise<unknown> } }).__desktopDb;

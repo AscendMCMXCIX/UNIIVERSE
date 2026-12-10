@@ -12,8 +12,8 @@
 
   It runs where the session is created: in the database worker (db.worker.ts) whenever it starts a
   database, so every window of the app, and any later one that takes the database over, works on a
-  session already migrated and read-only; and on the interface thread for the in-memory prototype
-  (?store=memory, src/main.tsx).
+  session already migrated and read-only; and on the interface thread for the test flavor's
+  in-memory copy (?store=memory, src/testing/start-inputs.ts).
 */
 import type { PGliteInterface } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";

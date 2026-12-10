@@ -1,34 +1,61 @@
 /*
-  Checks the desktop shell from inside its own web view, through WebDriver (tauri-driver):
+  Checks the desktop shell from inside its own web view, through WebDriver (tauri-driver), and its
+  window from outside, through the X server:
 
+  - the window starts hidden and is shown when its first page has loaded, before the shell's 5 s
+    fallback; its native title stays the product's name whatever the page's title
+    (docs/2.0/decisions/0016-window-and-shell.md);
   - the page runs from the app's own origin, under the content security policy of tauri.conf.json:
     no request to another host or straight to the server, no eval, no inline or remote script, no frames;
+  - the commands travel by Tauri's custom protocol, which the page's policy must let through on each
+    platform, not by the postMessage fallback Tauri switches to for good when that request fails;
+  - the page cannot leave the app's origin: an https address it goes to, or opens in a new window,
+    opens in the system browser instead and no window opens; every other scheme and address is
+    refused; the system browser opens five addresses in ten seconds at most, and the same address
+    once a second (src-tauri/src/links.rs);
+  - a second launch with the same data folder exits with 0 and leaves the first instance running,
+    and one made while the first instance exits carries on in its place (src-tauri/src/instance.rs);
+  - the window opens where its saved state puts it, centred when that state is damaged or off every
+    screen; a new size and position is saved within a second, and the next launch opens there
+    (src-tauri/src/window_state.rs);
   - the commands capabilities/main.json grants answer, and every other native command is refused;
   - server calls go through the native side only: signed out nothing is sent, other methods and
     paths are refused, redirects are not followed, a 401 forgets the session;
   - the session token never reaches the web view: not in a command's answer, not in its storage;
-  - the commands travel by Tauri's custom protocol, which the page's policy must let through on each
-    platform, not by the postMessage fallback Tauri switches to for good when that request fails.
+  - the shell runs the release build: none of the test flavor's hooks, and a start that opens the
+    local copy with nobody signed in, or stops with its reason where the web view has no OPFS.
 
   It answers as the build's server (UNIIVERSE_SERVER_ORIGIN, by default http://127.0.0.1:3000) with
   a synthetic sign-in service of its own: a made-up user and token, no real account or data.
 
   Needs a release build (pnpm exec tauri build --no-bundle), tauri-driver (cargo install
   tauri-driver --locked) and the platform's WebDriver:
-  - Linux: WebKitWebDriver (webkit2gtk-driver), under a display and in a session keyring, as a
-    desktop login gives one (without it, each thread's first use of the kernel keyring fails):
-      xvfb-run -a dbus-run-session -- keyctl session - node scripts/native-check.mjs
+  - Linux: WebKitWebDriver (webkit2gtk-driver), under a display large enough for the 1440x900
+    window (xvfb-run's own screen is 1280x1024) and in a session keyring, as a desktop login gives
+    one (without it, each thread's first use of the kernel keyring fails):
+      xvfb-run -a -s "-screen 0 1920x1080x24" dbus-run-session -- keyctl session - node scripts/native-check.mjs
   - Windows: the WebDriver build (node scripts/webdriver-build.mjs: the release build with WebView2's
     DevTools port open, which msedgedriver cannot open in the release build itself), and msedgedriver
     of the same version as the WebView2 runtime the app runs on, all four parts (with another version
     the session can hang as it starts; the launch check fails if the session reports the two apart),
     which tauri-driver is given; Credential Manager is the real one, and
-    WebView2's origin-private file system holds the app's disk store:
+    WebView2's origin-private file system holds the app's local copy:
       node scripts/native-check.mjs --native-driver C:\path\to\msedgedriver.exe
 
+  The window checks find the app's window by its process (_NET_WM_PID) and read it with xwininfo
+  and xprop (x11-utils); without them, and on Windows, those checks are skipped, never passed. Each
+  launch gets a fresh data folder (a temporary XDG_DATA_HOME: the app keeps its web view's profile
+  in dirs::data_local_dir()/<identifier>), and a stand-in xdg-open first on PATH logs what the shell
+  asks the system browser to open, and opens nothing. The app holds no test hook for any of this:
+  tauri-driver and WebKitWebDriver pass their environment on to it. The checks that read the
+  stand-in's log are skipped on Windows, where the opener is ShellExecuteW (the Windows checks of
+  docs/2.0/TESTING.md). Each check uses addresses of its own under example.invalid, which never
+  resolves, and the output gives counts, never what was opened.
+
   A check this platform cannot run is skipped with its reason printed, and counted apart from the
-  passes. A skip never fails the run; a check the platform can run is never skipped. With
-  GITHUB_STEP_SUMMARY set (GitHub Actions), the results are also written to the job's summary.
+  passes. A skip never fails the run; a check the platform can run is never skipped. The closing
+  tally names every check under its outcome. With GITHUB_STEP_SUMMARY set (GitHub Actions), the
+  results are also written to the job's summary.
 
   When tauri-driver cannot start the app on Windows, the check says why it could not, as far as the
   machine shows it: the app's, WebView2's and the drivers' processes with their command lines while
@@ -40,10 +67,10 @@
 */
 import { spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { appendFileSync, existsSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -72,6 +99,7 @@ function record(name, pass, detail = "") {
   results.push({ name, status: pass ? "pass" : "fail", detail });
   console.log(`${pass ? "PASS" : "FAIL"}  ${name}${detail ? `: ${detail}` : ""}`);
 }
+/** A check that cannot run here: reported, and counted neither as passed nor as failed. */
 function skip(name, reason) {
   results.push({ name, status: "skip", detail: reason });
   console.log(`SKIP  ${name}: ${reason}`);
@@ -81,6 +109,315 @@ const info = (text) => {
   facts.push(text);
   console.log(`info  ${text}`);
 };
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// ---- The harness: each launch's data folder, the stand-in opener, the window from outside ----
+const scratch = mkdtempSync(join(tmpdir(), "uniiverse-native-check-"));
+const openerLog = join(scratch, "xdg-open.log");
+const stubs = join(scratch, "bin");
+mkdirSync(stubs);
+writeFileSync(openerLog, "");
+writeFileSync(join(stubs, "xdg-open"), `#!/bin/sh\nprintf '%s\\n' "$1" >> '${openerLog}'\n`, { mode: 0o755 });
+/** The environment of one launch: a data folder of its own, and the stand-in opener first on PATH. */
+function launchEnvironment(name) {
+  const data = join(scratch, name);
+  mkdirSync(data, { recursive: true });
+  return { ...process.env, XDG_DATA_HOME: data, PATH: `${stubs}${delimiter}${process.env.PATH ?? ""}` };
+}
+const openedAddresses = () => readFileSync(openerLog, "utf8").split("\n").filter(Boolean);
+/** Whether what the shell opens can be seen here: the stand-in is Linux's xdg-open. */
+const opener = !windows;
+const noOpener = "the stand-in opener is Linux's xdg-open; on Windows the opener is ShellExecuteW, for docs/2.0/TESTING.md's Windows checks";
+/** The opener's lines after `mark`, once `count` have come or `ms` have passed, and a moment more for any extra one. */
+async function openedSince(mark, count, ms = 3000) {
+  const end = Date.now() + ms;
+  while (Date.now() < end && openedAddresses().length - mark < count) await sleep(100);
+  await sleep(400);
+  return openedAddresses().slice(mark);
+}
+/** What the opener was asked, in counts: never the addresses themselves. */
+const asked = (added, expected) =>
+  `the opener was asked ${added.length} time(s)${added.length ? `, ${added.filter((address) => expected.includes(address)).length} of them with the check's own address` : ""}`;
+
+const output = (command, args) => {
+  const result = spawnSync(command, args, { encoding: "utf8", timeout: 10000 });
+  return result.status === 0 ? result.stdout : "";
+};
+const installed = (command) => !windows && spawnSync("sh", ["-c", `command -v ${command}`], { stdio: "ignore" }).status === 0;
+const x11 = !windows && Boolean(process.env.DISPLAY) && installed("xwininfo") && installed("xprop");
+const noX11 = windows ? "the window checks read X11; on Windows they are docs/2.0/TESTING.md's Windows checks" : "needs a display, and xwininfo and xprop (x11-utils)";
+const clockTicks = windows ? 100 : Number(output("getconf", ["CLK_TCK"]).trim()) || 100;
+/** The window's minimum size (tauri.conf.json): what the app's own window is at least. */
+const MIN = { width: 768, height: 520 };
+
+/** How long ago a process started, in seconds: /proc/<pid>/stat's start time against /proc/uptime. */
+function processAge(pid) {
+  const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+  // The fields after "pid (name)", from the third (the state); the start time is the 22nd.
+  const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+  const uptime = Number(readFileSync("/proc/uptime", "utf8").split(" ")[0]);
+  return uptime - Number(fields[19]) / clockTicks;
+}
+/** The running processes of the built app, found by their executable. */
+function processesOfApp() {
+  const binary = realpathSync(app);
+  return readdirSync("/proc")
+    .filter((entry) => /^\d+$/.test(entry))
+    .map(Number)
+    .filter((pid) => {
+      try {
+        return readlinkSync(`/proc/${pid}/exe`) === binary;
+      } catch {
+        return false;
+      }
+    });
+}
+/** The X windows a process has made (by _NET_WM_PID): whether each is viewable, its size and its title. */
+function windowsOf(pid) {
+  const ids = [...output("xwininfo", ["-root", "-tree"]).matchAll(/^\s+(0x[0-9a-f]+)\s/gm)].map((m) => m[1]);
+  return ids.flatMap((id) => {
+    const properties = output("xprop", ["-id", id, "_NET_WM_PID", "_NET_WM_NAME"]);
+    if (Number(properties.match(/_NET_WM_PID\(CARDINAL\) = (\d+)/)?.[1]) !== pid) return [];
+    const geometry = output("xwininfo", ["-id", id]);
+    const title = properties.match(/_NET_WM_NAME\(UTF8_STRING\) = "((?:[^"\\]|\\.)*)"/)?.[1]?.replace(/\\(.)/g, "$1") ?? null;
+    const size = (name) => Number(geometry.match(new RegExp(`${name}:\\s+(\\d+)`))?.[1] ?? 0);
+    return [{ id, viewable: /Map State:\s+IsViewable/.test(geometry), width: size("Width"), height: size("Height"), title }];
+  });
+}
+/** The app's own window among a process's windows: the largest, at least the minimum size. */
+const appWindow = (pid) =>
+  windowsOf(pid)
+    .filter((w) => w.width >= MIN.width && w.height >= MIN.height)
+    .sort((a, b) => b.width * b.height - a.width * a.height)[0] ?? null;
+/** The youngest running process of the app: the one the last launch started. */
+const youngestApp = () => processesOfApp().sort((a, b) => processAge(a) - processAge(b))[0] ?? null;
+
+/** By when the first page load must have shown the window: the shell's fallback shows it at 5 s. */
+const SHOWN_BY = 4;
+/**
+ * Launches the app by itself, as a member would (no WebDriver), and watches its window from
+ * outside until it is viewable: the process's age when it was last seen hidden and first seen shown.
+ */
+async function firstAppearance() {
+  const child = spawn(app, [], { env: launchEnvironment("first-launch"), stdio: "ignore" });
+  const exited = new Promise((resolve) => child.once("exit", resolve));
+  const seen = { lastHidden: null, shown: null, exitCode: null };
+  const deadline = Date.now() + 12000;
+  try {
+    while (Date.now() < deadline && child.exitCode === null) {
+      const before = processAge(child.pid);
+      const window = appWindow(child.pid);
+      if (window?.viewable) {
+        seen.shown = processAge(child.pid);
+        break;
+      }
+      seen.lastHidden = before;
+      await sleep(40);
+    }
+    seen.exitCode = child.exitCode;
+  } finally {
+    child.kill("SIGTERM");
+    if ((await Promise.race([exited.then(() => true), sleep(3000).then(() => false)])) === false) child.kill("SIGKILL");
+  }
+  return seen;
+}
+
+/** How long a second launch waits for the first instance at most (src-tauri/src/instance.rs, Wait::SHELL). */
+const SECOND_LAUNCH_WAITS = 5;
+/** By when a second launch must have exited, its wait and its start included. */
+const SECOND_LAUNCH_EXITS_BY = 8;
+/**
+ * Launches the app again, as a member's second double-click would, with the WebDriver session's
+ * data folder (on Windows every launch has the same one), while the session's app runs: its exit
+ * code (null if it was still running at the limit, when it is ended), after how long, and on Linux
+ * how many of the app's processes there were before and after.
+ */
+async function secondLaunch() {
+  const before = windows ? null : processesOfApp().length;
+  const started = Date.now();
+  const child = spawn(app, [], { env: launchEnvironment("session"), stdio: "ignore" });
+  const exited = new Promise((resolve) => child.once("exit", (code) => resolve(code)));
+  const code = await Promise.race([exited, sleep(SECOND_LAUNCH_EXITS_BY * 1000).then(() => "running")]);
+  const seconds = (Date.now() - started) / 1000;
+  if (code === "running") {
+    child.kill("SIGKILL");
+    await Promise.race([exited, sleep(3000)]);
+  }
+  return { code: code === "running" ? null : code, seconds, before, after: windows ? null : processesOfApp().length };
+}
+
+/** How long the second launch is left waiting before the first instance is ended, in the reopen check. */
+const REOPEN_FIRST_ENDS_AFTER = 2500;
+/**
+ * A quick reopen: the app is launched with a data folder of its own; once its window is shown (it
+ * takes the lock before it builds the window) it is launched again with the same folder, and the
+ * first is ended while the second waits for it. The second is to take the lock on a later poll and
+ * carry on as the app's instance rather than give up: no window while the first runs, its window
+ * shown once the first has gone, and still running when its wait would have ended. Ends both.
+ */
+async function reopenWhileTheFirstExits() {
+  const environment = launchEnvironment("reopen");
+  const end = async (child) => {
+    if (!child || child.exitCode !== null || child.signalCode !== null) return;
+    const exited = new Promise((resolve) => child.once("exit", resolve));
+    child.kill("SIGTERM");
+    if ((await Promise.race([exited.then(() => true), sleep(3000).then(() => false)])) === false) child.kill("SIGKILL");
+  };
+  const running = (child) => child.exitCode === null && child.signalCode === null;
+  /** The process's age, or null once it has gone. */
+  const ageOf = (pid) => {
+    try {
+      return processAge(pid);
+    } catch {
+      return null;
+    }
+  };
+  const seen = { firstShown: false, secondShownBefore: null, endedAt: null, secondShownAt: null, secondRunning: null, secondExitCode: null };
+  const first = spawn(app, [], { env: environment, stdio: "ignore" });
+  let second = null;
+  try {
+    const shownBy = Date.now() + 12000;
+    while (Date.now() < shownBy && running(first) && !appWindow(first.pid)?.viewable) await sleep(100);
+    seen.firstShown = running(first) && Boolean(appWindow(first.pid)?.viewable);
+    if (!seen.firstShown) return seen;
+    second = spawn(app, [], { env: environment, stdio: "ignore" });
+    await sleep(REOPEN_FIRST_ENDS_AFTER);
+    if (!running(second)) {
+      seen.secondExitCode = second.exitCode;
+      return seen;
+    }
+    seen.secondShownBefore = Boolean(appWindow(second.pid)?.viewable);
+    seen.endedAt = ageOf(second.pid);
+    if (seen.endedAt === null) {
+      seen.secondExitCode = second.exitCode;
+      return seen;
+    }
+    await end(first);
+    // Watched until its wait would have ended, its launch counted from: SECOND_LAUNCH_EXITS_BY s.
+    const watchUntil = Date.now() + SECOND_LAUNCH_EXITS_BY * 1000 - REOPEN_FIRST_ENDS_AFTER;
+    while (Date.now() < watchUntil && running(second)) {
+      if (seen.secondShownAt === null && appWindow(second.pid)?.viewable) seen.secondShownAt = ageOf(second.pid);
+      await sleep(100);
+    }
+    seen.secondRunning = running(second);
+    seen.secondExitCode = second.exitCode;
+  } finally {
+    await end(first);
+    await end(second);
+  }
+  return seen;
+}
+
+// ---- The window's size and position (src-tauri/src/window_state.rs) ----
+/** The build's identifier (tauri.conf.json): the app's data folder in a launch's XDG_DATA_HOME is named after it. */
+const IDENTIFIER = JSON.parse(readFileSync(join(root, "src-tauri", "tauri.conf.json"), "utf8")).identifier;
+/** Where a launch with the data folder `name` keeps its window's size and position. */
+const windowStateFile = (name) => join(scratch, name, IDENTIFIER, "window-state.json");
+/** How far a window may be from where it is expected, in pixels. */
+const PLACED_WITHIN = 2;
+/** By when a new size and position must be in the file: the shell saves them once they have been quiet for 500 ms. */
+const SAVED_WITHIN = 1000;
+const noWindowState =
+  "on Windows every launch has the member's own data folder, so a state file cannot be given to one launch, and the expected placements are an X display's without a window manager (no frame, the whole screen to work in); src-tauri/src/window_state.rs's tests hold the placement, and docs/2.0/TESTING.md's Windows checks the window";
+/** The app's window as the X server has it: its position on the screen, its size and whether it is shown; null if there is none. */
+function placedWindow(pid) {
+  const window = pid === null ? null : appWindow(pid);
+  if (!window) return null;
+  const geometry = output("xwininfo", ["-id", window.id]);
+  const number = (name) => Number(geometry.match(new RegExp(`${name}:\\s+(-?\\d+)`))?.[1] ?? Number.NaN);
+  return { viewable: window.viewable, x: number("Absolute upper-left X"), y: number("Absolute upper-left Y"), width: number("Width"), height: number("Height") };
+}
+/** Whether `rect` is `expected`, within PLACED_WITHIN pixels. */
+const placedAt = (rect, expected) => Boolean(rect) && ["x", "y", "width", "height"].every((key) => Math.abs(rect[key] - expected[key]) <= PLACED_WITHIN);
+const describeRect = (rect) => (rect ? `${rect.width}x${rect.height} at (${rect.x}, ${rect.y})` : "no window");
+/** The window the file of the data folder `name` holds, or null if there is no file or it is not JSON. */
+function savedWindow(name) {
+  try {
+    return JSON.parse(readFileSync(windowStateFile(name), "utf8"));
+  } catch {
+    return null;
+  }
+}
+/** Where a window of `width` x `height` opens when it is centred on the screen. */
+function centredOnScreen(width, height) {
+  const screen = output("xwininfo", ["-root"]);
+  const [screenWidth, screenHeight] = ["Width", "Height"].map((name) => Number(screen.match(new RegExp(`${name}:\\s+(\\d+)`))?.[1] ?? 0));
+  return { x: Math.floor((screenWidth - width) / 2), y: Math.floor((screenHeight - height) / 2), width, height };
+}
+/**
+ * Launches the app by itself, with a data folder of its own whose window state file holds
+ * `contents` before the launch, and reads where its window opens: once it is shown, until it is at
+ * `expected` or two seconds have passed. Ends the app.
+ */
+async function openedWith(name, contents, expected) {
+  const environment = launchEnvironment(name);
+  mkdirSync(dirname(windowStateFile(name)), { recursive: true });
+  writeFileSync(windowStateFile(name), contents);
+  const child = spawn(app, [], { env: environment, stdio: "ignore" });
+  const exited = new Promise((resolve) => child.once("exit", resolve));
+  let rect = null;
+  try {
+    const shownBy = Date.now() + 12000;
+    while (Date.now() < shownBy && child.exitCode === null && !placedWindow(child.pid)?.viewable) await sleep(100);
+    const settledBy = Date.now() + 2000;
+    for (;;) {
+      rect = child.exitCode === null ? placedWindow(child.pid) : null;
+      if (!rect?.viewable || placedAt(rect, expected) || Date.now() > settledBy) break;
+      await sleep(100);
+    }
+  } finally {
+    if (child.exitCode === null && child.signalCode === null) {
+      child.kill("SIGTERM");
+      if ((await Promise.race([exited.then(() => true), sleep(3000).then(() => false)])) === false) child.kill("SIGKILL");
+    }
+  }
+  return rect?.viewable ? rect : null;
+}
+/** By when a session's app, and the processes it started, must have exited once the session is deleted. */
+const ENDED_WITHIN = 10000;
+/** The processes `pid` started, and theirs: on Linux the app's web view runs in processes of its own. */
+function startedBy(pid) {
+  const parents = new Map();
+  for (const entry of readdirSync("/proc").filter((name) => /^\d+$/.test(name))) {
+    try {
+      const stat = readFileSync(`/proc/${entry}/stat`, "utf8");
+      parents.set(Number(entry), Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[1]));
+    } catch {
+      /* gone */
+    }
+  }
+  const found = [];
+  const queue = [pid];
+  while (queue.length) {
+    const parent = queue.shift();
+    for (const [child, of] of parents) {
+      if (of === parent) {
+        found.push(child);
+        queue.push(child);
+      }
+    }
+  }
+  return found;
+}
+/** Whether a process still runs: one that has gone, or is a zombie, writes nothing more. */
+function running(pid) {
+  try {
+    const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+    return !["Z", "X"].includes(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[0]);
+  } catch {
+    return false;
+  }
+}
+/**
+ * Waits until none of `pids` runs, ENDED_WITHIN at most: whether none does. WebDriver ends a
+ * session's app at once, and its web view's processes live on for a moment, in which they may still
+ * write in its data folder (WebKit's storage of the app's origin), which the check removes as it ends.
+ */
+async function allExited(pids) {
+  const by = Date.now() + ENDED_WITHIN;
+  while (pids.some(running) && Date.now() < by) await sleep(50);
+  return !pids.some(running);
+}
 
 // ---- The synthetic server ------------------------------------------------------------------
 const TOKEN = `synthetic-session-${randomUUID()}`;
@@ -121,11 +458,12 @@ const driverOutput = [];
 // verbose log: what it launched, how it set up WebView2, and where it looked for the DevTools port.
 let platformDriver = nativeDriver;
 if (windows && nativeDriver && driverLog) {
-  platformDriver = join(mkdtempSync(join(tmpdir(), "uniiverse-native-check-")), "msedgedriver-with-log.cmd");
+  platformDriver = join(scratch, "msedgedriver-with-log.cmd");
   writeFileSync(platformDriver, `@"${nativeDriver}" %* --verbose "--log-path=${driverLog}"\r\n`);
 }
 const driverArgs = ["--port", String(driverPort), ...(platformDriver ? ["--native-driver", platformDriver] : [])];
-const driver = spawn(process.env.TAURI_DRIVER ?? "tauri-driver", driverArgs, { stdio: ["ignore", "pipe", "pipe"] });
+// The driver's environment reaches the app it starts: the session's own data folder and the stand-in opener.
+const driver = spawn(process.env.TAURI_DRIVER ?? "tauri-driver", driverArgs, { stdio: ["ignore", "pipe", "pipe"], env: launchEnvironment("session") });
 driver.stdout.on("data", (d) => driverOutput.push(String(d)));
 driver.stderr.on("data", (d) => driverOutput.push(String(d)));
 /** Ends tauri-driver, and on Windows the native driver and app it started (no signals there: the whole process tree). */
@@ -134,6 +472,8 @@ function stopDriver() {
   else driver.kill();
 }
 const base = `http://127.0.0.1:${driverPort}`;
+/** The key of an element reference in WebDriver's answers. */
+const ELEMENT = "element-6066-11e4-a52e-4f735466cecf";
 /** A WebDriver call. Each has a deadline, so a driver that hangs (as msedgedriver can at a version mismatch) stops the check with a reason. */
 async function wd(method, path, body, ms = 90_000) {
   const response = await fetch(`${base}${path}`, {
@@ -148,6 +488,9 @@ async function wd(method, path, body, ms = 90_000) {
   if (!response.ok) throw new Error(`WebDriver ${method} ${path}: ${response.status} ${JSON.stringify(json.value ?? json).slice(0, 400)}`);
   return json.value;
 }
+/** Asks tauri-driver for a session in a new launch of the app: the answer (sessionId, capabilities). */
+const SESSION_STARTS_WITHIN = 180_000;
+const startSession = () => wd("POST", "/session", { capabilities: { alwaysMatch: { "tauri:options": { application: app } } } }, SESSION_STARTS_WITHIN);
 const until = async (what, test, ms = 15000) => {
   const end = Date.now() + ms;
   for (;;) {
@@ -231,7 +574,47 @@ function capDriverLog() {
 let session = null;
 let exitCode = 1;
 let stopped = null;
+let screenshotTaken = false;
+/** The window as the checks left it (the app's own synthetic pages only), once. */
+async function takeScreenshot() {
+  if (!screenshot || !session || screenshotTaken) return;
+  screenshotTaken = true;
+  await wd("GET", `/session/${session}/screenshot`, undefined, 20_000)
+    .then((png) => {
+      writeFileSync(screenshot, Buffer.from(png, "base64"));
+      info(`screenshot ${screenshot}`);
+    })
+    .catch((error) => info(`no screenshot: ${error.message}`));
+}
+/**
+ * Ends the current session, and waits until its app and the processes it started have exited
+ * (ENDED_WITHIN at most): WebDriver ends a session's app at once, and its web view's processes live
+ * on for a moment, in which they may still write in its data folder, which the check removes as it
+ * ends, and in which a new launch would find the instance lock still held.
+ */
+async function endSession() {
+  if (!session) return;
+  const pid = windows ? null : youngestApp();
+  const processes = pid === null ? [] : [pid, ...startedBy(pid)];
+  await wd("DELETE", `/session/${session}`, undefined, 30_000).catch(() => {});
+  session = null;
+  if (processes.length && !(await allExited(processes))) info(`a session's app or its web view still ran ${ENDED_WITHIN / 1000} s after its session ended`);
+}
 try {
+  // ---- The window's first appearance ----
+  const shownName = "the window starts hidden and is shown by its first page load, before the 5 s fallback";
+  if (!x11) skip(shownName, noX11);
+  else {
+    const screen = output("xwininfo", ["-root"]);
+    const [width, height] = ["Width", "Height"].map((name) => Number(screen.match(new RegExp(`${name}:\\s+(\\d+)`))?.[1] ?? 0));
+    info(`screen ${width}x${height}${width < 1440 || height < 900 ? ": smaller than the 1440x900 window (see the command above)" : ""}`);
+    const first = await firstAppearance();
+    const at = (age) => (age === null ? "never" : `${age.toFixed(2)} s`);
+    if (first.shown === null) record(shownName, false, `not shown within 12 s${first.exitCode === null ? "" : `; the app exited with ${first.exitCode}`}`);
+    else if (first.lastHidden === null && first.shown >= SHOWN_BY) skip(shownName, `inconclusive: already shown when first looked at, at ${at(first.shown)}`);
+    else record(shownName, first.shown < SHOWN_BY, `hidden at ${at(first.lastHidden)}, shown at ${at(first.shown)} of the process's life`);
+  }
+
   await until("tauri-driver", async () => (await fetch(`${base}/status`)).ok);
   // tauri-driver starts the app and the platform's driver opens a session in its web view. On Windows
   // the machine is looked at twice while that runs, so a session that does not start can be explained.
@@ -240,7 +623,7 @@ try {
   const looks = windows ? [20, 50].map((s) => setTimeout(() => snapshots.push(windowsSnapshot(`${s} s into the session's start`)), s * 1000)) : [];
   let started;
   try {
-    started = await wd("POST", "/session", { capabilities: { alwaysMatch: { "tauri:options": { application: app } } } }, 180_000);
+    started = await startSession();
   } catch (error) {
     // On Windows, the two usual causes: a release build rather than the WebDriver build, whose
     // WebView2 opens no DevTools port (scripts/webdriver-build.mjs), and an msedgedriver of another
@@ -282,17 +665,45 @@ try {
           (error) => done({ ok: false, kind: error && typeof error === "object" && typeof error.kind === "string" ? error.kind : null, error: typeof error === "string" ? error : String(error && error.message ? error.message : error) }));`,
       args: [],
     });
+  const where = async () => (await inPage("return { origin: location.origin, path: location.pathname };")).value;
   const invoke = (command, args = {}) => inPage(`return await window.__TAURI_INTERNALS__.invoke(${JSON.stringify(command)}, ${JSON.stringify(args)});`);
   const status = async () => (await invoke("session_status")).value;
   const settle = () => inPage("await new Promise((r) => setTimeout(r, 400));");
+  const pageReady = () => until("the page", async () => (await inPage("return document.readyState === 'complete' && typeof window.__TAURI_INTERNALS__ === 'object';")).value, 30_000);
 
-  await until("the page", async () => (await inPage("return document.readyState === 'complete' && typeof window.__TAURI_INTERNALS__ === 'object';")).value, 30_000);
+  await pageReady();
   const page = (await inPage(`return { origin: location.origin, secure: window.isSecureContext, opfs: typeof navigator.storage?.getDirectory === "function", agent: navigator.userAgent };`)).value;
   info(`origin ${page.origin}; secure context ${page.secure}; OPFS ${page.opfs ? "available" : "not available"}`);
   info(`web view ${page.agent}`);
 
   // ---- The page and its security policy ----
-  record("the page runs from the app's own origin", ["tauri://localhost", "https://tauri.localhost", "http://tauri.localhost"].includes(page.origin), page.origin);
+  // The app protocol's origin: https on Windows (useHttpsScheme), tauri: elsewhere.
+  record("the page runs from the app's own origin", page.origin === (windows ? "https://tauri.localhost" : "tauri://localhost"), page.origin);
+
+  // ---- The native title ----
+  const sessionApp = windows ? null : youngestApp();
+  if (sessionApp !== null) {
+    const environment = readFileSync(`/proc/${sessionApp}/environ`, "utf8").split("\0");
+    info(`the app runs with the check's own data folder: ${environment.includes(`XDG_DATA_HOME=${join(scratch, "session")}`)}`);
+  }
+  const titleName = "the native title stays the product's name while the page's title changes";
+  if (!x11 || sessionApp === null) skip(titleName, noX11);
+  else {
+    // The window is read once it is shown (by the fallback at the latest), so this checks the title alone.
+    await until("the app's window", async () => appWindow(sessionApp)?.viewable, 10000);
+    const titles = ["Native check: one page title", "Native check: another page title"];
+    const seenTitles = [];
+    for (const title of titles) {
+      await inPage(`document.title = ${JSON.stringify(title)};`);
+      await settle();
+      seenTitles.push({ page: (await inPage("return document.title;")).value, native: appWindow(sessionApp)?.title ?? null });
+    }
+    record(
+      titleName,
+      seenTitles.every((seen, i) => seen.page === titles[i] && seen.native === "UNIIVERSE"),
+      seenTitles.map((seen) => `page "${seen.page}", window "${seen.native}"`).join("; "),
+    );
+  }
   const policy = (await inPage(`const r = await fetch(location.href); return r.headers.get("content-security-policy") ?? document.querySelector('meta[http-equiv="Content-Security-Policy"]')?.content ?? "";`)).value ?? "";
   const directives = Object.fromEntries(policy.split(";").map((d) => d.trim().split(/\s+/)).filter((d) => d[0]).map(([name, ...sources]) => [name, sources]));
   const scriptSources = directives["script-src"] ?? [];
@@ -406,19 +817,122 @@ try {
     evaluated === "EvalError" && constructed === "EvalError",
     `in the page's own task: eval ${evaluated}, Function ${constructed}, policy refusals of eval ${evalRefusals}; inside the WebDriver script itself: eval ${scripted[0]}, Function ${scripted[1]}`,
   );
+  // A frame is refused by the policy's frame-src, or by the shell: WebKitGTK asks the navigation
+  // handler about frames too, so on Linux a frame's https address could reach the opener. Either
+  // way no document loads in it; which one refused it is recorded.
+  const frameMark = openedAddresses().length;
   await inPage(`const inline = document.createElement("script"); inline.textContent = "window.__inlineRan = true"; document.head.append(inline);
     const remote = document.createElement("script"); remote.src = "https://example.com/x.js"; document.head.append(remote);
-    const frame = document.createElement("iframe"); frame.src = "https://example.com/"; document.body.append(frame);
+    const frame = document.createElement("iframe"); frame.id = "native-check-8"; frame.src = "https://native-check-8.example.invalid/frame"; document.body.append(frame);
     const image = document.createElement("img"); image.setAttribute("onerror", "window.__handlerRan = true"); image.src = "data:image/png;base64,AAAA"; document.body.append(image);`);
   await settle();
+  await sleep(300);
   const injected = await violations();
-  const ran = (await inPage(`const ran = { inline: window.__inlineRan === true, handler: window.__handlerRan === true }; document.querySelectorAll("iframe, img[onerror]").forEach((e) => e.remove()); return ran;`)).value;
+  const ran = (
+    await inPage(`const ran = { inline: window.__inlineRan === true, handler: window.__handlerRan === true, frame: document.getElementById("native-check-8")?.contentDocument?.URL ?? null };
+      document.querySelectorAll("iframe, img[onerror]").forEach((e) => e.remove()); return ran;`)
+  ).value;
   const kinds = new Set(injected.map((v) => v.directive.replace(/-(elem|attr)$/, "")));
+  const frameOpened = opener ? openedAddresses().length - frameMark : 0;
+  const frameRefusedBy = [kinds.has("frame-src") && "the policy's frame-src", frameOpened > 0 && "the shell, which handed its address to the opener"].filter(Boolean);
   record(
     "injected inline scripts, handlers, remote scripts and frames are refused",
-    !ran.inline && !ran.handler && kinds.has("script-src") && kinds.has("frame-src"),
-    `inline ran ${ran.inline}, handler ran ${ran.handler}, violations ${[...new Set(injected.map((v) => v.directive))].join(", ")}`,
+    !ran.inline && !ran.handler && kinds.has("script-src") && frameRefusedBy.length > 0 && ran.frame === "about:blank",
+    `inline ran ${ran.inline}, handler ran ${ran.handler}, violations ${[...new Set(injected.map((v) => v.directive))].join(", ")}; the frame ${ran.frame === "about:blank" ? "loaded no document" : `holds ${ran.frame === null ? "an unreadable document" : "a document"}`}, refused by ${frameRefusedBy.join(" and ") || "nothing"}${opener ? `; the opener was asked ${frameOpened} time(s)` : ""}`,
   );
+  // The shell refuses about:blank but lets a frame the app writes itself load: WebKitGTK asks about frames too.
+  const written = (
+    await inPage(`const frame = document.createElement("iframe"); frame.srcdoc = '<!doctype html><html><head><meta charset="utf-8"></head><body><p id="native-check">written</p></body></html>'; document.body.append(frame);
+      for (let i = 0; i < 40 && !frame.contentDocument?.getElementById("native-check"); i++) await new Promise((r) => setTimeout(r, 50));
+      const seen = { url: frame.contentDocument?.URL ?? null, text: frame.contentDocument?.getElementById("native-check")?.textContent ?? null }; frame.remove(); return seen;`)
+  ).value;
+  record(
+    "a frame the app writes itself (srcdoc, as Card Studio's previews) still loads",
+    written?.url === "about:srcdoc" && written?.text === "written",
+    `the frame's document ${written?.url ?? "unreadable"}, its content ${written?.text === "written" ? "there" : "missing"}`,
+  );
+
+  // ---- Navigation and new windows: the shell's policy (src-tauri/src/links.rs) ----
+  const home = await where();
+  const stayed = (at) => at?.origin === home.origin && at?.path === home.path;
+  /** Back to the page the checks started from if a navigation took the web view elsewhere (a failed check), so the checks after it still run in the app. */
+  const backHome = async () => {
+    if (stayed(await where().catch(() => null))) return;
+    await wd("POST", `/session/${session}/url`, { url: `${home.origin}${home.path}` });
+    await until("the app's page again", async () => (await inPage("return document.readyState === 'complete' && typeof window.__TAURI_INTERNALS__ === 'object';")).value);
+  };
+  const windowCount = async () => (await wd("GET", `/session/${session}/window/handles`)).length;
+
+  const externalName = "an https address the page goes to opens in the system browser instead, and the page stays";
+  if (!opener) skip(externalName, noOpener);
+  else {
+    const address = "https://native-check-4.example.invalid/a/page?q=1";
+    const mark = openedAddresses().length;
+    await inPage(`location.href = ${JSON.stringify(address)};`);
+    const added = await openedSince(mark, 1);
+    const at = await where().catch(() => null);
+    const count = await windowCount();
+    record(externalName, added.length === 1 && added[0] === address && stayed(at) && count === 1, `${asked(added, [address])}; the page ${stayed(at) ? "stayed" : "left"}; ${count} window(s)`);
+    await backHome();
+  }
+
+  const refusedName = "the page cannot go to another scheme, Tauri's own addresses, an http address, an IP address or a local name";
+  {
+    const refused = [
+      windows ? "file:///C:/Windows/win.ini" : "file:///etc/hostname",
+      "mailto:native-check-6@example.invalid",
+      "data:text/plain,x",
+      "http://native-check-6.example.invalid/",
+      "https://127.0.0.1/",
+      "https://localhost./",
+      `${serverOrigin.origin}/native-check-6`,
+      "ms-settings:display",
+      "about:blank",
+      // Tauri counts pages of its own schemes as the app's for IPC: the IPC and the image scheme,
+      // as Linux and as Windows address them.
+      "ipc://localhost/native-check-6",
+      "https://ipc.localhost/native-check-6",
+      "imagecache://localhost/native-check-6.png",
+      "https://imagecache.localhost/native-check-6.png",
+    ];
+    const mark = openedAddresses().length;
+    const requests = seen.length;
+    const left = [];
+    for (const address of refused) {
+      await inPage(`location.href = ${JSON.stringify(address)};`);
+      await sleep(600);
+      if (!stayed(await where().catch(() => null))) {
+        left.push(address);
+        await backHome();
+      }
+    }
+    await sleep(400);
+    const added = openedAddresses().slice(mark);
+    record(
+      refusedName,
+      left.length === 0 && added.length === 0 && seen.length === requests,
+      `the page stayed for ${refused.length - left.length} of ${refused.length}${left.length ? ` (it left for ${left.join(", ")})` : ""}; ${opener ? `the opener was asked ${added.length} time(s); ` : ""}requests the server saw ${seen.length - requests}`,
+    );
+  }
+
+  const newWindowName = "a link that asks for a new window opens its https address in the system browser, and no window opens";
+  if (!opener) skip(newWindowName, noOpener);
+  else {
+    // A real click (WebDriver's Element Click), as a member's: WebKitGTK opens windows from a
+    // script only during a user's gesture.
+    const address = "https://native-check-5.example.invalid/new-window";
+    await inPage(`const link = document.createElement("a"); link.id = "native-check-5"; link.href = ${JSON.stringify(address)}; link.target = "_blank"; link.rel = "noopener noreferrer"; link.textContent = "Native check 5";
+      link.style.cssText = "position:fixed;left:8px;top:8px;z-index:2147483647;display:block;padding:12px 16px;background:#fff;color:#000"; document.body.append(link);`);
+    const element = await wd("POST", `/session/${session}/element`, { using: "css selector", value: "#native-check-5" });
+    const mark = openedAddresses().length;
+    await wd("POST", `/session/${session}/element/${element[ELEMENT]}/click`, {});
+    const added = await openedSince(mark, 1);
+    const at = await where().catch(() => null);
+    const count = await windowCount();
+    await inPage(`document.getElementById("native-check-5")?.remove();`).catch(() => {});
+    record(newWindowName, added.length === 1 && added[0] === address && stayed(at) && count === 1, `${asked(added, [address])}; the page ${stayed(at) ? "stayed" : "left"}; ${count} window(s)`);
+    await backHome();
+  }
 
   // ---- Native commands ----
   const first = await invoke("session_status");
@@ -429,6 +943,15 @@ try {
   );
   const refusedCommands = [
     ["plugin:window|set_title", { label: "main", value: "changed" }],
+    // The window is the shell's: the page can neither show, move, resize nor focus it, open
+    // another, or reach the plugins the shell does without (opener, window state).
+    ["plugin:window|show", { label: "main" }],
+    ["plugin:window|set_size", { label: "main", value: { Logical: { width: 800, height: 600 } } }],
+    ["plugin:window|set_position", { label: "main", value: { Logical: { x: 0, y: 0 } } }],
+    ["plugin:window|set_focus", { label: "main" }],
+    ["plugin:webview|create_webview_window", { options: { label: "second", url: "https://example.com/" } }],
+    ["plugin:opener|open_url", { url: "https://example.com/" }],
+    ["plugin:window-state|restore_state", { label: "main", flags: 63 }],
     ["plugin:webview|set_webview_zoom", { label: "main", value: 2 }],
     ["plugin:path|resolve_directory", { directory: 1 }],
     ["plugin:app|version", {}],
@@ -506,66 +1029,203 @@ try {
   record("the server never received the token from anywhere but the native side", seen.every((c) => !c.body.includes(TOKEN)), `${seen.length} requests`);
 
   // ---- The app itself in the shell ----
-  // Its disk store is the origin-private file system. WebView2 has one, so on Windows the app must
-  // start on it; WebKitGTK has none, so on Linux that check is skipped and the app runs on its
-  // in-memory store below.
-  const diskStore = "the app starts on its disk store at launch";
-  if (page.opfs) {
-    const launched = await until(
-      "the app's start",
-      async () =>
-        (
-          await inPage(`const text = document.body.innerText.trim().slice(0, 160);
-            return window.__desktopBoot || text.startsWith("UNIIVERSE could not start") ? { boot: window.__desktopBoot ?? null, text } : null;`)
-        ).value,
-      60_000,
-    ).catch(() => null);
-    record(diskStore, Boolean(launched?.boot), launched?.boot ? `database ready at ${Math.round(launched.boot.opened)} ms` : (launched?.text ?? "neither started nor failed within 60 s"));
-  } else if (windows) {
-    record(diskStore, false, "this WebView2 offers no origin-private file system, which the app's disk store needs");
-  } else {
-    const text = (await inPage("return document.body.innerText.trim().slice(0, 160);")).value;
-    skip(diskStore, `this web view has no origin-private file system (WebKitGTK has none), so the app could not start on its disk store ("${text}"); it runs on its in-memory store below`);
-  }
-  await wd("POST", `/session/${session}/url`, { url: `${page.origin}/team?as=member${page.opfs ? "" : "&store=memory"}` });
-  const shown = await until(
-    "the Team Hub page",
-    async () =>
-      (
-        await inPage(`const heading = document.querySelector("h1");
-          return window.__desktopBoot && heading?.textContent.trim() === "Team Hub" ? { boot: window.__desktopBoot, links: document.querySelectorAll("nav a[href]").length } : null;`)
-      ).value,
+  // The shell embeds the release build (vite.config.ts's release flavor): no test hooks, the local
+  // copy, nobody signed in (src/platform/start-inputs.ts). Without OPFS (WebKitGTK) its start stops
+  // with its reason; with OPFS it opens the empty copy, and "/" goes to /public, which shows the
+  // router's alert until the first sync, as e2e/release.spec.ts holds in Chromium. WebView2 has an
+  // origin-private file system, so on Windows the start must open the copy on it: a WebView2 without
+  // one fails there. The member's pages need the test flavor's hooks and demo copy, which only the
+  // test shell has: the native check's test mode (the release build's step 7) renders them.
+  const hookNames = ["__desktopDb", "__desktopRouter", "__desktopNavTimings", "__desktopBoot"];
+  const hooks = (await inPage(`return ${JSON.stringify(hookNames)}.filter((name) => name in window);`)).value ?? [];
+  record("the shell's build has none of the test flavor's hooks", hooks.length === 0, hooks.length ? `found ${hooks.join(", ")}` : `none of ${hookNames.length}`);
+  const outcome = await until(
+    "the start's outcome",
+    async () => {
+      const now = (
+        await inPage(`const text = document.body.innerText.trim();
+          return { path: location.pathname, failed: text.startsWith("UNIIVERSE could not start"), text: text.slice(0, 160), alert: document.querySelector('[role="alert"]')?.textContent.trim() ?? null };`)
+      ).value;
+      return now && (now.failed || now.alert !== null) ? now : null;
+    },
     60000,
   ).catch(() => null);
-  const instead = shown ? null : (await inPage(`return { heading: document.querySelector("h1")?.textContent.trim() ?? null, text: document.body.innerText.trim().slice(0, 160) };`).catch(() => null))?.value;
-  record(
-    "the app's pages render in the shell (the member's Team Hub, with the app's navigation)",
-    shown !== null && shown.links > 0,
-    shown
-      ? `${shown.links} navigation links; database ready at ${Math.round(shown.boot.opened)} ms, first page prepared at ${Math.round(shown.boot.prepared)} ms`
-      : `no Team Hub page within 60 s (heading ${JSON.stringify(instead?.heading ?? null)}; text "${instead?.text ?? ""}")`,
-  );
+  const describeOutcome = (seen) => (seen ? `at ${seen.path}: ${seen.failed ? seen.text : `alert "${seen.alert}"`}` : "neither a start failure nor an alert within 60 s");
+  const openedCopy = "the release build opens the empty copy with nobody signed in: / goes to /public, whose router alert shows until the first sync";
+  if (page.opfs) {
+    record(openedCopy, outcome?.path === "/public" && outcome.alert === "Something went wrong while opening this page.", describeOutcome(outcome));
+  } else if (windows) {
+    record(openedCopy, false, `this WebView2 offers no origin-private file system, which the app's local copy needs (${describeOutcome(outcome)})`);
+  } else {
+    record("without OPFS the release build's start stops with its reason, rather than leaving the window empty", outcome?.failed === true, describeOutcome(outcome));
+  }
+  skip("the app's pages render in the shell (the member's Team Hub, with the app's navigation)", "the member's pages need the test flavor's hooks and demo copy: the test shell's mode (the release build's step 7) renders them");
+  await takeScreenshot();
+
+  // ---- One instance (src-tauri/src/instance.rs): a second launch while the session's app runs ----
+  // It finds the lock held, and exits with 0: on Windows once it has brought the first window
+  // forward (found by its class, so before its wait is over), on Linux once its wait is over.
+  const secondName = "a second launch exits with 0 and leaves the first instance answering";
+  {
+    const second = await secondLaunch();
+    const after = await invoke("session_status");
+    const at = await where().catch(() => null);
+    const answers = after.ok && at?.origin === page.origin;
+    const inTime = windows ? second.seconds < SECOND_LAUNCH_WAITS : second.seconds >= SECOND_LAUNCH_WAITS && second.seconds < SECOND_LAUNCH_EXITS_BY;
+    record(
+      secondName,
+      second.code === 0 && inTime && answers && second.after === second.before,
+      `exit code ${second.code ?? `none: still running at ${SECOND_LAUNCH_EXITS_BY} s, ended`} after ${second.seconds.toFixed(1)} s (${windows ? `due under ${SECOND_LAUNCH_WAITS} s: finding the first window by its class ends the wait` : `due after its ${SECOND_LAUNCH_WAITS} s wait: there is no window to bring forward here`}); ${windows ? "" : `the app's processes ${second.before} before, ${second.after} after; `}the first instance ${answers ? "answers" : "does not answer"}`,
+    );
+  }
+  // A quick reopen: the first instance ends while a second launch waits for it, which then takes
+  // the lock and carries on. On Windows the first window is shown, so a second launch brings it
+  // forward and exits at once: the wait for an exiting first instance is held there by cargo test.
+  const reopenName = "a second launch made while the first instance exits carries on as the app's instance";
+  if (!x11) skip(reopenName, windows ? "on Windows a second launch brings the first instance's shown window forward and exits; src-tauri/src/instance.rs's tests hold the wait" : noX11);
+  else {
+    const reopen = await reopenWhileTheFirstExits();
+    const at = (age) => (age === null ? "never" : `${age.toFixed(1)} s`);
+    record(
+      reopenName,
+      reopen.firstShown && reopen.secondShownBefore === false && reopen.secondShownAt !== null && reopen.secondShownAt > reopen.endedAt && reopen.secondRunning === true,
+      reopen.firstShown
+        ? reopen.endedAt === null
+          ? `the second launch exited (code ${reopen.secondExitCode}) before the first was ended`
+          : `the second launch had ${reopen.secondShownBefore ? "a window" : "no window"} while the first ran; the first was ended ${at(reopen.endedAt)} into the second's life, whose window was then shown at ${at(reopen.secondShownAt)}, and which was ${reopen.secondRunning ? "still running" : `gone (exit code ${reopen.secondExitCode})`} when its wait would have ended`
+        : "the first launch's window was never shown",
+    );
+  }
+
+  // ---- The throttle, in a session of its own: a fresh app, so nothing it opened before counts ----
+  const throttleName = "the system browser opens five addresses in ten seconds at most, and the same address once a second";
+  if (!opener) skip(throttleName, noOpener);
+  else {
+    await endSession();
+    session = (await startSession()).sessionId;
+    await wd("POST", `/session/${session}/timeouts`, { script: 30000 });
+    await pageReady();
+    const goTo = (addresses, gap) =>
+      inPage(`for (const [i, address] of ${JSON.stringify(addresses)}.entries()) { if (i) await new Promise((r) => setTimeout(r, ${gap})); location.href = address; }`);
+    // Six addresses at once (100 ms apart, so each is its own navigation): five open.
+    const burst = Array.from({ length: 6 }, (_, i) => `https://native-check-9.example.invalid/burst/${i + 1}`);
+    let mark = openedAddresses().length;
+    const startedAt = Date.now();
+    await goTo(burst, 100).catch(() => null);
+    const fromBurst = await openedSince(mark, 6, 2500);
+    // Once ten seconds have passed, the same address twice, 100 ms apart: it opens once.
+    await sleep(Math.max(0, startedAt + 10500 - Date.now()));
+    const again = "https://native-check-9.example.invalid/again";
+    mark = openedAddresses().length;
+    await goTo([again, again], 100).catch(() => null);
+    const fromAgain = await openedSince(mark, 2, 2500);
+    const firstFive = new Set(burst.slice(0, 5));
+    record(
+      throttleName,
+      fromBurst.length === 5 && fromBurst.every((address) => firstFive.has(address)) && new Set(fromBurst).size === 5 && fromAgain.length === 1 && fromAgain[0] === again,
+      `six at once: ${asked(fromBurst, burst.slice(0, 5))}; ten seconds on, one address twice: ${asked(fromAgain, [again])}`,
+    );
+  }
+
+  // ---- The window's size and position (src-tauri/src/window_state.rs) ----
+  // Launches of their own, each with a data folder whose window state file is written first.
+  const placementName = "the window opens where its saved state puts it, and centred at its own size when that state is damaged or off every screen";
+  if (!x11) skip(placementName, windows ? noWindowState : noX11);
+  else {
+    const state = (fields) => JSON.stringify({ version: 1, x: 100, y: 80, width: 1000, height: 700, scale: 1, maximized: false, ...fields });
+    const cases = [
+      { name: "a saved window", contents: state({}), expected: { x: 100, y: 80, width: 1000, height: 700 } },
+      { name: "a damaged file", contents: '{"version":1,"x":100,"y":', expected: centredOnScreen(1440, 900) },
+      { name: "a window saved off every screen", contents: state({ x: -5000 }), expected: centredOnScreen(1000, 700) },
+    ];
+    const opened = [];
+    for (const [i, c] of cases.entries()) opened.push({ ...c, rect: await openedWith(`window-state-${i + 1}`, c.contents, c.expected) });
+    record(
+      placementName,
+      opened.every((o) => placedAt(o.rect, o.expected)),
+      opened.map((o) => `${o.name}: ${o.rect ? describeRect(o.rect) : "never shown"}${placedAt(o.rect, o.expected) ? "" : `, expected ${describeRect(o.expected)}`}`).join("; "),
+    );
+  }
+  // Moved and resized through WebDriver in the session's app; then a new session launches the app
+  // again on the same data folder, and is ended once read.
+  const roundTripName = "a new size and position are saved within a second, and the next launch opens there";
+  if (!x11 || session === null) skip(roundTripName, windows ? noWindowState : noX11);
+  else {
+    const target = { x: 300, y: 200, width: 1100, height: 760 };
+    const moved = await wd("POST", `/session/${session}/window/rect`, target).then(
+      () => null,
+      (error) => (error instanceof Error ? error.message : String(error)),
+    );
+    if (moved !== null) skip(roundTripName, `WebKitWebDriver did not move this window: ${moved}`);
+    else {
+      const movedAt = Date.now();
+      let savedAfter = null;
+      while (savedAfter === null && Date.now() - movedAt < 3000) {
+        const saved = savedWindow("session");
+        if (placedAt(saved, target) && saved.maximized === false) savedAfter = Date.now() - movedAt;
+        else await sleep(25);
+      }
+      await endSession();
+      session = (await startSession()).sessionId;
+      let reopened = null;
+      try {
+        await wd("POST", `/session/${session}/timeouts`, { script: 30000 });
+        await pageReady();
+        reopened = youngestApp();
+        const read = async () => ({
+          outside: placedWindow(reopened),
+          driver: await wd("GET", `/session/${session}/window/rect`).catch(() => null),
+          page: (await inPage("return { width: innerWidth, height: innerHeight };")).value,
+        });
+        const pageAt = (page) => Boolean(page) && Math.abs(page.width - target.width) <= PLACED_WITHIN && Math.abs(page.height - target.height) <= PLACED_WITHIN;
+        let restored = await read();
+        const settledBy = Date.now() + 3000;
+        while (!(placedAt(restored.outside, target) && placedAt(restored.driver, target) && pageAt(restored.page)) && Date.now() < settledBy) {
+          await sleep(100);
+          restored = await read();
+        }
+        record(
+          roundTripName,
+          savedAfter !== null && savedAfter <= SAVED_WITHIN && placedAt(restored.outside, target) && placedAt(restored.driver, target) && pageAt(restored.page),
+          `moved to ${describeRect(target)}: in the file after ${savedAfter === null ? "more than 3000" : savedAfter} ms (due within ${SAVED_WITHIN}); the next launch's window ${describeRect(restored.outside)} on the X server, ${describeRect(restored.driver)} to WebDriver, its page ${restored.page ? `${restored.page.width}x${restored.page.height}` : "unread"}`,
+        );
+      } finally {
+        // This session's app is seconds old, its page still starting, when the checks end: it is ended
+        // here, and the check goes on once it and the processes it started have exited. Ended by the
+        // check's last step instead, its web view's network process once wrote WebKit's storage back
+        // into the session's data folder while that step removed it, and the run failed.
+        await endSession();
+      }
+    }
+  }
   exitCode = results.length > 0 && results.every((r) => r.status !== "fail") ? 0 : 1;
 } catch (error) {
   stopped = error instanceof Error ? error.message : String(error);
   console.error(`check stopped: ${stopped}`);
   if (driverOutput.length) console.error(driverOutput.join("").slice(-2000));
 } finally {
-  // The window as the checks left it, failed or not (the app's own synthetic pages only).
-  if (screenshot && session) {
-    await wd("GET", `/session/${session}/screenshot`, undefined, 20_000)
-      .then((png) => {
-        writeFileSync(screenshot, Buffer.from(png, "base64"));
-        info(`screenshot ${screenshot}`);
-      })
-      .catch((error) => info(`no screenshot: ${error.message}`));
-  }
-  if (session) await wd("DELETE", `/session/${session}`, undefined, 30_000).catch(() => {});
+  // The window as the checks left it, if the check stopped before its own screenshot.
+  await takeScreenshot();
+  await endSession();
   stopDriver();
   capDriverLog();
   mock.close();
-  const count = (status) => results.filter((r) => r.status === status).length;
-  const tally = `${count("pass")} passed, ${count("fail")} failed, ${count("skip")} skipped, of ${results.length} checks${stopped ? " (the check stopped early)" : ""}: ${platform}`;
+  info(`the stand-in opener was asked to open ${openedAddresses().length} addresses`);
+  try {
+    rmSync(scratch, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  } catch (error) {
+    // The check's own temporary folder: its outcome stands, and the folder is left for the system.
+    info(`the check's temporary folder was not removed: ${error.message}`);
+  }
+  const named = (status) => results.filter((r) => r.status === status);
+  for (const [status, label] of [
+    ["pass", "passed "],
+    ["fail", "failed "],
+    ["skip", "skipped"],
+  ]) {
+    for (const r of named(status)) console.log(`${label}  ${r.name}`);
+  }
+  const tally = `${named("pass").length} passed, ${named("fail").length} failed, ${named("skip").length} skipped, of ${results.length} checks${stopped ? " (the check stopped early)" : ""}: ${platform}`;
   console.log(tally);
   writeSummary(tally);
   process.exit(exitCode);

@@ -1,6 +1,6 @@
 import { statSync } from "node:fs";
 import type { Plugin } from "vite";
-import { absoluteId, isInside, pathKey, realKey, sourceFile, WINDOWS } from "./paths";
+import { absoluteId, isInside, pathKey, realKey, sourceFile, WINDOWS } from "./paths.ts";
 
 /*
   Server actions in the desktop build (docs/2.0/decisions/0012-desktop-action-call.md).

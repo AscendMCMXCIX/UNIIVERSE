@@ -1,6 +1,7 @@
 //! The server client against a local mock server: the session token goes to the credential store
 //! and out only as a bearer header to the build's own server, never back to the web view; nothing
-//! is sent for a refused request; redirects are not followed; a 401 forgets the token.
+//! is sent for a refused request; redirects are not followed; a 401 forgets the token; every
+//! request names the app's version in its User-Agent.
 
 use std::sync::{Arc, Mutex};
 
@@ -16,6 +17,7 @@ struct Recorded {
     method: String,
     path: String,
     authorization: Option<String>,
+    user_agent: Option<String>,
     body: String,
 }
 
@@ -74,6 +76,7 @@ async fn mock(responses: Vec<Canned>) -> Mock {
                 method: first.next().unwrap_or_default().to_owned(),
                 path: first.next().unwrap_or_default().to_owned(),
                 authorization: header("authorization"),
+                user_agent: header("user-agent"),
                 body: String::from_utf8_lossy(&buffer[head_end..]).to_string(),
             });
             let mut response = format!(
@@ -100,12 +103,21 @@ fn store() -> Arc<CredentialStore> {
     keyring_core::mock::Store::new().unwrap()
 }
 
-fn client(origin: &str, store: &Arc<CredentialStore>) -> ServerClient {
+/// The version the clients here are made with. It is not the package's own, so a client that put
+/// a version of its own in its User-Agent (a constant, or Cargo's) is caught.
+const VERSION: &str = "9.8.7-test.1";
+
+fn client_with_version(origin: &str, store: &Arc<CredentialStore>, version: &str) -> ServerClient {
     ServerClient::new(
         parse_origin(origin).unwrap(),
         TokenStore::new(store.clone(), "127.0.0.1"),
+        version,
     )
     .unwrap()
+}
+
+fn client(origin: &str, store: &Arc<CredentialStore>) -> ServerClient {
+    client_with_version(origin, store, VERSION)
 }
 
 const TOKEN: &str = "test-token-never-in-the-web-view";
@@ -164,6 +176,53 @@ async fn signs_in_keeps_the_token_from_the_web_view_and_sends_it_only_as_a_beare
     assert_eq!(
         requests[1].authorization.as_deref(),
         Some(format!("Bearer {TOKEN}").as_str())
+    );
+}
+
+#[tokio::test]
+async fn every_request_names_the_version_it_was_made_with() {
+    // Sign-in, a request with the session and sign-out: each carries UNIIVERSE-Desktop/<version>,
+    // with the version the shell passed in (its package version, from package.json).
+    let server = mock(vec![
+        (200, vec![], format!(r#"{{"token":"{TOKEN}"}}"#)),
+        (200, vec![], "{}".into()),
+        (200, vec![], "{}".into()),
+    ])
+    .await;
+    let store = store();
+    let client = client(&server.origin, &store);
+    client.sign_in("demo", "a password").await.unwrap();
+    client
+        .request("GET", "/api/desktop/sync/pull", None)
+        .await
+        .unwrap();
+    client.sign_out().await.unwrap();
+    let agents: Vec<Option<String>> = server
+        .requests
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|r| r.user_agent.clone())
+        .collect();
+    assert_eq!(
+        agents,
+        vec![Some(format!("UNIIVERSE-Desktop/{VERSION}")); 3]
+    );
+
+    // Another version, another agent: no constant can pass both.
+    let server = mock(vec![(200, vec![], "{}".into())]).await;
+    TokenStore::new(store.clone(), "127.0.0.1")
+        .set(TOKEN)
+        .unwrap();
+    let client = client_with_version(&server.origin, &store, "2.1.0");
+    client
+        .request("GET", "/api/desktop/sync/pull", None)
+        .await
+        .unwrap();
+    let requests = server.requests.lock().unwrap().clone();
+    assert_eq!(
+        requests[0].user_agent.as_deref(),
+        Some("UNIIVERSE-Desktop/2.1.0")
     );
 }
 

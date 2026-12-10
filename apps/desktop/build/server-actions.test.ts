@@ -3,9 +3,9 @@ import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { build, parseAst, transformWithOxc, type Plugin } from "vite";
 import { afterAll, describe, expect, it } from "vitest";
-import { DESKTOP_ACTIONS, NOT_ON_DESKTOP } from "../../../src/lib/desktop-actions";
-import { realDir } from "./paths";
-import { exportedNames, inlineUseServer, isUseServerProgram, mayHoldUseServer, noServerActions, serverActions, stubModule, type ActionLists } from "./server-actions";
+import { DESKTOP_ACTIONS, NOT_ON_DESKTOP } from "../../../src/lib/desktop-actions.ts";
+import { realDir } from "./paths.ts";
+import { exportedNames, inlineUseServer, isUseServerProgram, mayHoldUseServer, noServerActions, serverActions, stubModule, type ActionLists } from "./server-actions.ts";
 
 /*
   The build's server-action step (build/server-actions.ts): every "use server" module of the web app

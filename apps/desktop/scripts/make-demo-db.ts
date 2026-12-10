@@ -2,9 +2,9 @@
  * The desktop's demo database image (scripts/ensure-demo-image.mjs runs it). It builds the web app's
  * demo database in a throw-away PGlite directory: the same bootstrap `pnpm dev` runs, with Data
  * Dragon's champions, the demo roster, linked accounts and synthetic games. Then it writes it as a
- * gzipped data-directory dump that the desktop build can load in the browser. It never touches a
- * real database. The image's directory is created if it is missing: public/ is not in the
- * repository, because the image is its only file.
+ * gzipped data-directory dump that the desktop's test flavor can load in the browser. It never
+ * touches a real database. The image's directory is created if it is missing: test-data/ is not in
+ * the repository, because it holds only generated files.
  *
  *   pnpm --dir apps/desktop exec tsx scripts/make-demo-db.ts <out.tar.gz>
  */
