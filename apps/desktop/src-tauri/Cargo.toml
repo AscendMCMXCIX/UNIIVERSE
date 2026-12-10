@@ -1,5 +1,7 @@
 [package]
 name = "uniiverse-desktop"
+# A mirror: the app's version has one source, apps/desktop/package.json, which tauri.conf.json
+# points to. tests/config.rs holds this one equal to it.
 version = "2.0.0-alpha.0"
 description = "UNIIVERSE desktop client: the web app's pages on a local database, in a native shell"
 edition = "2021"

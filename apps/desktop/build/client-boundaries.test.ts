@@ -3,8 +3,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { build, parseAst, transformWithOxc, type Plugin } from "vite";
 import { afterAll, describe, expect, it } from "vitest";
-import { clientBoundaries } from "./client-boundaries";
-import { realDir } from "./paths";
+import { clientBoundaries } from "./client-boundaries.ts";
+import { realDir } from "./paths.ts";
 
 /*
   The client boundary (build/client-boundaries.ts): every export of a "use client" module inside

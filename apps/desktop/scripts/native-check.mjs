@@ -19,7 +19,9 @@
   - the commands capabilities/main.json grants answer, and every other native command is refused;
   - server calls go through the native side only: signed out nothing is sent, other methods and
     paths are refused, redirects are not followed, a 401 forgets the session;
-  - the session token never reaches the web view: not in a command's answer, not in its storage.
+  - the session token never reaches the web view: not in a command's answer, not in its storage;
+  - the shell runs the release build: none of the test flavor's hooks, and a start that opens the
+    local copy with nobody signed in, or stops with its reason where the web view has no OPFS.
 
   It answers as the build's server (UNIIVERSE_SERVER_ORIGIN, by default http://127.0.0.1:3000) with
   a synthetic sign-in service of its own: a made-up user and token, no real account or data.
@@ -757,24 +759,37 @@ try {
   record("the server never received the token from anywhere but the native side", seen.every((c) => !c.body.includes(TOKEN)), `${seen.length} requests`);
 
   // ---- The app itself in the shell ----
-  const launched = (await inPage("return { boot: window.__desktopBoot ?? null, text: document.body.innerText.trim().slice(0, 160) };")).value;
-  if (page.opfs) record("the app starts on its disk store at launch", launched.boot !== null, launched.boot ? `database ready at ${Math.round(launched.boot.opened)} ms` : launched.text);
-  else info(`no OPFS in this web view, so the app could not start on its disk store (${launched.text}); it runs on its in-memory store below`);
-  await wd("POST", `/session/${session}/url`, { url: `${page.origin}/team?as=member${page.opfs ? "" : "&store=memory"}` });
-  const shown = await until(
-    "the Team Hub page",
-    async () =>
-      (
-        await inPage(`const heading = document.querySelector("h1");
-          return window.__desktopBoot && heading?.textContent.trim() === "Team Hub" ? { boot: window.__desktopBoot, links: document.querySelectorAll("nav a[href]").length } : null;`)
-      ).value,
+  // The shell embeds the release build (vite.config.ts's release flavor): no test hooks, the local
+  // copy, nobody signed in (src/platform/start-inputs.ts). Without OPFS (WebKitGTK) its start stops
+  // with its reason; with OPFS it opens the empty copy, and "/" goes to /public, which shows the
+  // router's alert until the first sync, as e2e/release.spec.ts holds in Chromium. The member's pages
+  // need the test flavor's hooks and demo copy, which only the test shell has: the native check's
+  // test mode (the release build's step 7) renders them.
+  const hookNames = ["__desktopDb", "__desktopRouter", "__desktopNavTimings", "__desktopBoot"];
+  const hooks = (await inPage(`return ${JSON.stringify(hookNames)}.filter((name) => name in window);`)).value ?? [];
+  record("the shell's build has none of the test flavor's hooks", hooks.length === 0, hooks.length ? `found ${hooks.join(", ")}` : `none of ${hookNames.length}`);
+  const outcome = await until(
+    "the start's outcome",
+    async () => {
+      const now = (
+        await inPage(`const text = document.body.innerText.trim();
+          return { path: location.pathname, failed: text.startsWith("UNIIVERSE could not start"), text: text.slice(0, 160), alert: document.querySelector('[role="alert"]')?.textContent.trim() ?? null };`)
+      ).value;
+      return now && (now.failed || now.alert !== null) ? now : null;
+    },
     60000,
   ).catch(() => null);
-  record(
-    "the app's pages render in the shell (the member's Team Hub, with the app's navigation)",
-    shown !== null && shown.links > 0,
-    shown ? `${shown.links} navigation links; database ready at ${Math.round(shown.boot.opened)} ms, first page prepared at ${Math.round(shown.boot.prepared)} ms` : "no Team Hub page",
-  );
+  const describeOutcome = (seen) => (seen ? `at ${seen.path}: ${seen.failed ? seen.text : `alert "${seen.alert}"`}` : "neither a start failure nor an alert within 60 s");
+  if (page.opfs) {
+    record(
+      "the release build opens the empty copy with nobody signed in: / goes to /public, whose router alert shows until the first sync",
+      outcome?.path === "/public" && outcome.alert === "Something went wrong while opening this page.",
+      describeOutcome(outcome),
+    );
+  } else {
+    record("without OPFS the release build's start stops with its reason, rather than leaving the window empty", outcome?.failed === true, describeOutcome(outcome));
+  }
+  skip("the app's pages render in the shell (the member's Team Hub, with the app's navigation)", "the member's pages need the test flavor's hooks and demo copy: the test shell's mode (the release build's step 7) renders them");
   if (screenshot) {
     await settle();
     writeFileSync(screenshot, Buffer.from(await wd("GET", `/session/${session}/screenshot`), "base64"));

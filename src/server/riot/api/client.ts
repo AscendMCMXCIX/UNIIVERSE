@@ -1,98 +1,24 @@
 import type { z } from "zod";
 import { DEFAULT_RATE_LIMITS, parseRateLimits, processRiotLimiters, RateLimiterPool, sameLimits, type Limiter } from "./rate-limiter";
 import { accountSchema, activeRegionSchema, championMasterySchema, ladderEntriesSchema, leagueEntriesSchema, matchIdsSchema, matchSchema, matchTimelineSchema, platformStatusSchema, type ChampionMastery, type LadderEntry, type LeagueEntry, type RiotAccount, type RiotMatch, type RiotMatchTimeline } from "./schemas";
-import { accountRegionFor, DEFAULT_RIOT_PLATFORM, parsePlatforms as parsePlatformList, regionFor as regionForPlatform, type RiotRegion } from "@/domain/riot-platforms";
+import { accountRegionFor } from "@/domain/riot-platforms";
 import { GLOBAL_BUILDS_REGISTERED } from "@/server/global-builds/switch";
 import { APEX_TIERS, isFrameTier, LADDER_DIVISIONS, type LadderDivision, type LadderTier } from "@/domain/global-builds";
+import { RIOT_REQUEST_TIMEOUT_MS, RiotApiError, RiotDeadlineError, RiotNotRegisteredError, routeLabel, type MatchListType } from "./errors";
+import { normaliseRiotKey, riotKeyFingerprint, riotKeyWarning } from "./key";
+import { regionFor } from "./routing";
 
-export type Region = RiotRegion;
-
-/** Regional routing host for a platform (see src/domain/riot-platforms.ts for the registry). */
-export function regionFor(platform: string): Region {
-  return regionForPlatform(platform);
-}
-
-/** RIOT_PLATFORMS parser (list, "all" or regional shorthands); defaults to the OCE server. */
-export function parsePlatforms(spec: string | undefined, fallback: string[] = [DEFAULT_RIOT_PLATFORM]): string[] {
-  return parsePlatformList(spec, fallback);
-}
-
-/** How long one Riot request may take before it is abandoned (and retried, when there is time). */
-export const RIOT_REQUEST_TIMEOUT_MS = 15_000;
-
-/**
- * A request's path with the identifiers it names elided (a PUUID, a Riot ID), so an error message
- * names nobody: the messages reach job logs, run summaries, the Data health page and the host's
- * logs, which no erasure reaches. A match id stays: it names no one.
- */
-export function routeLabel(path: string): string {
-  return path
-    .replace(/\/by-puuid\/[^/?]+/g, "/by-puuid/…")
-    .replace(/\/by-riot-id\/[^/?]+\/[^/?]+/g, "/by-riot-id/…")
-    .replace(/\?.*$/, "");
-}
-
-export class RiotApiError extends Error {
-  constructor(
-    message: string,
-    public readonly status: number,
-    public readonly retryable: boolean,
-  ) {
-    super(message);
-    this.name = "RiotApiError";
-  }
-}
-
-/**
- * A Riot request given up because of the caller's deadline (the client's `deadline`): it has
- * passed, or Riot's rate limits (a full window, or a 429's Retry-After) would have kept the request
- * waiting beyond it. It is a run out of time, not a failure: nothing is wrong with the key or the
- * account, so callers stop as they do when their time budget runs out and the next run carries
- * on; it is never recorded as a failed sync or as a problem with the key. Code that does not know
- * it sees a retryable 429, which is what leaves no time. (A retry after a network error or a 5xx
- * whose back-off would end past the deadline is not this error: the client throws the failure
- * itself, because Riot did fail.)
- */
-export class RiotDeadlineError extends RiotApiError {
-  constructor(host: string, waitingFor: string) {
-    super(`Riot request to ${host} given up: ${waitingFor} would end after this run's deadline`, 429, true);
-    this.name = "RiotDeadlineError";
-  }
-}
-
-/**
- * A request this build may not make yet: its endpoint is pending Riot's registration (the ladder
- * pages of Champion Intel's global builds while GLOBAL_BUILDS_REGISTERED is false,
- * server/global-builds/switch.ts). Thrown before any request is sent or counted.
- */
-export class RiotNotRegisteredError extends RiotApiError {
-  constructor(what: string) {
-    super(`${what} is not registered with Riot yet: this build makes no such request`, 0, false);
-    this.name = "RiotNotRegisteredError";
-  }
-}
-
-/** MATCH-V5's match-list types (its `type` filter). */
-export type MatchListType = "ranked" | "normal" | "tourney" | "tutorial";
-
-/** Plain-language cause of a failed Riot request, for job summaries and the Data health panel. */
-export function explainRiotError(err: unknown): string {
-  if (!(err instanceof RiotApiError)) return (err as Error)?.message ?? String(err);
-  switch (err.status) {
-    case 401:
-      return "Riot API 401: Riot does not recognise the key that was sent. Compare the key in use (below) with the one shown on developer.riotgames.com; a changed variable applies only after a redeploy and must be set for the Production environment.";
-    case 403:
-      return "Riot API 403: the key was rejected. Development keys expire after 24 hours; regenerate it at developer.riotgames.com and update RIOT_API_KEY.";
-    case 404:
-      return "Riot API 404: nothing at that route; check RIOT_PLATFORMS (platform ids such as oc1, euw1, kr, na1, or \"all\").";
-    case 429:
-      return "Riot API 429: rate limited; the job slows down automatically.";
-    case 0:
-      return `Riot API unreachable: ${err.message}`;
-    default:
-      return err.message;
-  }
-}
+/*
+  The Riot client, which builds Riot's requests with the server's key. Its pure parts live beside it
+  and are re-exported here, so every module that imports them from this one is unchanged: the
+  routing (routing.ts), the errors and what they mean for a run (errors.ts), and the key's shape
+  (key.ts). The desktop's build swaps this module for apps/desktop/src/platform/riot-client.ts,
+  which keeps those three and leaves the client out: the device never holds the key or calls Riot
+  (docs/2.0/decisions/0007-riot-server-only.md).
+*/
+export * from "./routing";
+export * from "./errors";
+export * from "./key";
 
 export interface RiotClientOptions {
   apiKey: string;
@@ -349,42 +275,6 @@ export class RiotApiClient {
 }
 
 /**
- * How a run that reads one record at a time (the figures and timeline backfills, the account
- * sync's catch-up of older games) treats a failed request for one record:
- * - "stop": the run must stop, because every further request would fail the same way: the key
- *   was refused (401, 403), the rate limit is full (429), Riot could not be reached (0) or the
- *   run's deadline passed (RiotDeadlineError);
- * - "unavailable": Riot no longer serves the record (404); it is marked so and never asked for again;
- * - "skip": this one record could not be read: Riot answers 5xx for some games for good (a
- *   corrupted game), or 400, or a body of an unexpected shape. The run goes on to the next record,
- *   so one unreadable game never holds up every game behind it (newest first, it would stop every
- *   run at the same place), and asks for it again on a later run. MAX_SKIPPED_RECORDS bounds how
- *   many such requests a run spends, so an outage that fails every record stops the run as before.
- */
-export function recordFailure(err: unknown): "stop" | "unavailable" | "skip" {
-  if (!(err instanceof RiotApiError) || err instanceof RiotDeadlineError) return "stop";
-  if (err.status === 401 || err.status === 403 || err.status === 429 || err.status === 0) return "stop";
-  if (err.status === 404) return "unavailable";
-  return "skip";
-}
-
-/** Records a run skips before it stops (see recordFailure). */
-export const MAX_SKIPPED_RECORDS = 3;
-
-/** Trims whitespace and stray quotes that sometimes come along when a key is pasted into a dashboard. */
-export function normaliseRiotKey(raw: string | undefined): string | null {
-  const key = (raw ?? "").trim().replace(/^["']+|["']+$/g, "").trim();
-  return key || null;
-}
-
-export const RIOT_KEY_PATTERN = /^RGAPI-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-/** Riot keys (development, personal and production alike) are "RGAPI-" followed by a UUID. */
-export function riotKeyWarning(key: string): string | undefined {
-  return RIOT_KEY_PATTERN.test(key) ? undefined : "RIOT_API_KEY does not look like a Riot key (expected RGAPI-xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx); check the value in the host's environment variables.";
-}
-
-/**
  * The key's tier from the application limits Riot states for it. Development and Personal keys
  * share Riot's default limits (20 per second, 100 per 2 minutes), so only expiry tells those two
  * apart (a Development key stops working 24 hours after it is issued); a Production key has more.
@@ -395,11 +285,6 @@ export function riotKeyTier(reported: string | undefined): "development or perso
   if (!limits.length) return "unknown";
   if (sameLimits(limits, DEFAULT_RATE_LIMITS)) return "development or personal";
   return limits.some((l) => l.requests / l.seconds > 20) ? "production" : "unknown";
-}
-
-/** The key's last four characters, enough to tell which key a deployment is using without revealing it. */
-export function riotKeyFingerprint(key: string): string {
-  return `…${key.slice(-4)}`;
 }
 
 export function createRiotClient(overrides: Pick<RiotClientOptions, "maxRetries" | "timeoutMs" | "limitShare" | "noWait" | "deadline"> = {}): RiotApiClient | null {
