@@ -102,7 +102,7 @@ These nine are web-only by nature, each recorded with its reason:
 - the old-address redirects;
 - `/api/global-builds`, `/api/health` and `/api/jobs/[job]`.
 
-Web-only rows are not gap rows. The installed web app's four shortcuts (My Profile, Team, Champions, Resources) are a feature members can see. The desktop gets them as a taskbar jump list in phase 11: a new native power, with its own permission, test and record. **Back to the owner** if the jump list is ever dropped: that would be an omission for them to accept.
+Web-only rows are not gap rows. The installed web app's four shortcuts (My Profile, Team, Champions, Resources) are a feature members can see. The desktop gets them as a taskbar jump list in phase 11: a new native power, with its own permission, test and record. While the app runs, a jump-list entry starts it a second time, and the one-instance lock of ADR 0016 (`docs/2.0/decisions/0016-window-and-shell.md`, on branch `2.0/phase-7-window-shell`) turns that into bringing the window forward, passing nothing on. So the jump list's record also amends ADR 0016: a second launch may hand the running app one of the four pages, and nothing else. If that cannot be done safely, the jump list is dropped. **Back to the owner** if the jump list is ever dropped: that would be an omission for them to accept.
 
 ### Q4: the desktop's name is UNIIVERSE, made a build setting
 

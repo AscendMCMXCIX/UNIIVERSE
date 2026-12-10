@@ -532,7 +532,7 @@ Proposed sentence, for your wording: "Champion and item pictures load from Riot'
 
 Web-only rows are not gap rows.
 
-**One feature members can see:** the installed web app has four shortcuts (My Profile, Team, Champions, Resources). The desktop gets them as a taskbar jump list in phase 11: a new native power, with its own permission, test and record.
+**One feature members can see:** the installed web app has four shortcuts (My Profile, Team, Champions, Resources). The desktop gets them as a taskbar jump list in phase 11: a new native power, with its own permission, test and record. While the app runs, a jump-list entry starts it a second time, and the one-instance lock of ADR 0016 (`docs/2.0/decisions/0016-window-and-shell.md`, on branch `2.0/phase-7-window-shell`) turns that into bringing the window forward, passing nothing on. So the jump list's record also amends ADR 0016: a second launch may hand the running app one of the four pages, and nothing else. If that cannot be done safely, the jump list is dropped and comes back to you as an omission.
 
 ### Q4 · The desktop's name
 
