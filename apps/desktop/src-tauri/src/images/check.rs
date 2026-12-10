@@ -11,6 +11,13 @@ const MIB: usize = 1024 * 1024;
 /// The largest cap of any source: no entry on disk is larger.
 pub const MAX_CAP: usize = 24 * MIB;
 
+/// CommunityDragon's cap: zero, so its 15 files are refused with nothing fetched or kept, and the
+/// desktop shows the web's own fallbacks (D9, docs/2.0/decisions/0019-decisions-under-delegation.md:
+/// option A built switched off). The owner's choice of A is this one constant set to `64 * 1024`:
+/// the files are then fetched from CommunityDragon's origin with the Data Dragon client (no
+/// cookie, no credential), checked, kept and refreshed as Data Dragon's unversioned images are.
+pub const COMMUNITY_DRAGON_CAP: usize = 0;
+
 /// The largest body accepted from a source, in bytes.
 pub fn cap(source: Source) -> usize {
     match source {
@@ -21,8 +28,8 @@ pub fn cap(source: Source) -> usize {
         Source::Member | Source::Public => MIB,
         // Uploads go up to 20 MB (BRAND_LIMITS, src/domain/branding.ts).
         Source::Branding => MAX_CAP,
-        // Refused until D9: nothing is accepted from it.
-        Source::CommunityDragon => 0,
+        // Zero until the owner chooses D9's option A: nothing is accepted from it.
+        Source::CommunityDragon => COMMUNITY_DRAGON_CAP,
     }
 }
 
@@ -79,12 +86,24 @@ pub enum Refusal {
     NotAnImage,
 }
 
-/// The answer's image type, or why it is refused.
+/// The answer's image type, or why it is refused, within its source's cap.
 pub fn check(
     target: &Target,
     status: u16,
     declared: Option<&str>,
     body: &[u8],
+) -> Result<Kind, Refusal> {
+    check_within(target, status, declared, body, cap(target.source()))
+}
+
+/// `check` within a cap of `cap` bytes: the scheme handler passes `Limits::body_cap`, which is the
+/// source's own cap but for CommunityDragon's in tests.
+pub fn check_within(
+    target: &Target,
+    status: u16,
+    declared: Option<&str>,
+    body: &[u8],
+    cap: usize,
 ) -> Result<Kind, Refusal> {
     if status != 200 {
         return Err(Refusal::Status);
@@ -92,7 +111,7 @@ pub fn check(
     if !declared.is_some_and(declared_image) {
         return Err(Refusal::Declared);
     }
-    if body.len() > cap(target.source()) {
+    if body.len() > cap {
         return Err(Refusal::TooLarge);
     }
     sniff(body, target.svg_allowed()).ok_or(Refusal::NotAnImage)
@@ -401,9 +420,59 @@ mod tests {
     #[test]
     fn nothing_is_accepted_from_community_dragon_until_d9() {
         let crest = Target::CommunityDragon { path: "x" };
+        assert_eq!(COMMUNITY_DRAGON_CAP, 0);
         assert_eq!(cap(Source::CommunityDragon), 0);
         assert_eq!(
             check(&crest, 200, Some("image/png"), &png()),
+            Err(Refusal::TooLarge)
+        );
+    }
+
+    #[test]
+    fn with_a_cap_community_dragon_s_crests_pass_as_svg_and_its_icons_as_png() {
+        // The cap option A would set: 64 KiB a file.
+        let lifted = 64 * 1024;
+        let crest = Target::CommunityDragon {
+            path: "latest/plugins/rcp-fe-lol-static-assets/global/default/images/ranked-mini-crests/gold.svg",
+        };
+        let icon = Target::CommunityDragon {
+            path: "latest/plugins/rcp-fe-lol-clash/global/default/assets/images/position-selector/positions/icon-position-top.png",
+        };
+        assert_eq!(
+            check_within(&crest, 200, Some("image/svg+xml"), &svg(), lifted),
+            Ok(Kind::Svg)
+        );
+        assert_eq!(
+            check_within(&icon, 200, Some("image/png"), &png(), lifted),
+            Ok(Kind::Png)
+        );
+        assert_eq!(
+            check_within(&icon, 200, Some("image/svg+xml"), &svg(), lifted),
+            Err(Refusal::NotAnImage)
+        );
+        assert_eq!(
+            check_within(
+                &icon,
+                200,
+                Some("image/png"),
+                &padded(png(), lifted),
+                lifted
+            ),
+            Ok(Kind::Png)
+        );
+        assert_eq!(
+            check_within(
+                &icon,
+                200,
+                Some("image/png"),
+                &padded(png(), lifted + 1),
+                lifted
+            ),
+            Err(Refusal::TooLarge)
+        );
+        // A cap given here is the only cap: the source's own is not consulted.
+        assert_eq!(
+            check_within(&ddragon(), 200, Some("image/png"), &padded(png(), 100), 99),
             Err(Refusal::TooLarge)
         );
     }

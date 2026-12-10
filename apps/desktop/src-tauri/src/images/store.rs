@@ -179,7 +179,8 @@ fn outdated(partition: &Partition, ticket: &Ticket) -> bool {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Written {
     Stored,
-    /// Public lineup pictures (and CommunityDragon's files) are never kept.
+    /// Public lineup pictures are never kept, nor CommunityDragon's files while D9's cap is zero
+    /// (Limits::kept).
     NotKept,
     /// A member picture with no ticket, or whose session was signed out of, replaced by another
     /// sign-in or refused since its fetch began.
@@ -358,10 +359,13 @@ impl Store {
     /// the target is never kept, the store passes through, or the picture has no ticket.
     fn folder(&self, target: &Target, ticket: Option<&Ticket>) -> Option<PathBuf> {
         let layout = self.root.as_ref()?.join(LAYOUT);
-        match target.source() {
-            Source::DataDragon | Source::Branding => Some(layout.join(PUBLIC)),
+        let source = target.source();
+        if !self.limits.kept(source) {
+            return None;
+        }
+        match source {
             Source::Member => Some(layout.join(PRIVATE).join(&ticket?.session)),
-            Source::Public | Source::CommunityDragon => None,
+            _ => Some(layout.join(PUBLIC)),
         }
     }
 
@@ -419,13 +423,16 @@ impl Store {
         entry: &Entry,
         ticket: Option<&Ticket>,
     ) -> Written {
-        let private = match target.source() {
-            Source::Public | Source::CommunityDragon => return Written::NotKept,
+        let source = target.source();
+        if !self.limits.kept(source) {
+            return Written::NotKept;
+        }
+        let private = match source {
             Source::Member => match ticket {
                 Some(ticket) => Some(ticket),
                 None => return Written::Dropped,
             },
-            Source::DataDragon | Source::Branding => None,
+            _ => None,
         };
         let Some(root) = &self.root else {
             // Nothing is kept either way, but the partition's answer comes first, so a write from
@@ -1336,7 +1343,31 @@ mod tests {
             store.write(&crest, &crest_key, &png(1), None),
             Written::NotKept
         );
+        assert_eq!(store.read(&crest, &crest_key, None), None);
         assert_eq!(store.entries_on_disk(), 0);
+    }
+
+    #[test]
+    fn community_dragon_s_files_are_kept_once_its_cap_is_above_zero() {
+        // What lifting D9's refusal does to the store: its files go with Data Dragon's.
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(
+            Some(dir.path().to_path_buf()),
+            Limits {
+                community_dragon_cap: 64 * 1024,
+                ..limits()
+            },
+        );
+        let crest = Target::CommunityDragon { path: "x" };
+        let crest_key = Key::of(Source::CommunityDragon, &server());
+        assert_eq!(
+            store.write(&crest, &crest_key, &png(1), None),
+            Written::Stored
+        );
+        assert_eq!(store.read(&crest, &crest_key, None), Some(png(1)));
+        assert!(public_file(dir.path(), &crest_key).is_file());
+        // Unversioned: fetched again after the refresh age, as Data Dragon's art is.
+        assert!(!png(1).fresh(&crest, 1 + limits().refresh_age.as_secs(), &limits()));
     }
 
     #[test]

@@ -3,27 +3,38 @@
 //!
 //! The web view loads no image from another host itself. The desktop's image seam (7r) rewrites
 //! the addresses of Data Dragon's images and of the server's image routes onto this scheme, and
-//! the shell answers them from its cache, or fetches them:
+//! the shell answers them from its cache, or fetches them (`Images::serve`, registered in lib.rs):
 //!   - `route` parses a request's address against a fixed allowlist, decoding each segment once,
 //!     into a `Target`, and rebuilds the upstream address from the parsed parts on a fixed origin;
 //!   - `check` accepts an upstream answer only if it is a 200 declared as an image, within its
-//!     source's cap, whose bytes sniff as PNG, JPEG, GIF or WebP (SVG only for the branding logo);
+//!     source's cap, whose bytes sniff as PNG, JPEG, GIF or WebP (SVG only for the branding logo,
+//!     and CommunityDragon's crests once D9 lets them through);
 //!   - `store` keeps answers on disk in `image-cache/` under the app's cache folder, and nowhere
-//!     else, with members' pictures in a folder named after a hash of the session's token.
+//!     else, with members' pictures in a folder named after a hash of the session's token;
+//!   - `fetch` holds Data Dragon's client (no credential ever), the capped body read, and the
+//!     breaker, miss memory, single flight and permits. Members' pictures, the branding and public
+//!     pictures are fetched by server.rs, the only module that holds the token: members' through
+//!     the server's bearer routes, the others through their public routes with no credential.
 //!
-//! This step (7p) builds the module and tests it alone: no network, no scheme registration, no
-//! command and no capability. 7q adds the fetches, `Images::serve`, the scheme's registration in
-//! lib.rs and the sign-in and sign-out hooks in commands.rs.
+//! The sign-in and sign-out commands (commands.rs) move the members' pictures of other sessions
+//! into trash (`Images::signed_in`, `Images::signed_out`).
 
 pub mod check;
+pub mod fetch;
 pub mod route;
 pub mod store;
 
 use std::path::PathBuf;
-use std::sync::OnceLock;
-use std::time::Duration;
+use std::sync::{Arc, OnceLock};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use tauri::http::{header, HeaderValue, Response, StatusCode};
+use tauri::http::{header, HeaderValue, Method, Request, Response, StatusCode};
+
+use crate::error::Error;
+use crate::server::ServerClient;
+use fetch::{Breakers, Failure, Flights, InFlight, Misses, Permits, ReadError, Sent, Slot};
+use route::Origins;
+use store::{Entry, Key, Ticket, Written};
 
 pub use store::Store;
 
@@ -39,6 +50,21 @@ pub const AUTHORITY: &str = "localhost";
 /// Every answer carries this policy, errors included: an answer is never a document that could
 /// run anything (Tauri counts pages from any registered scheme as local, webview/mod.rs).
 pub const SANDBOX: &str = "default-src 'none'; style-src 'unsafe-inline'; sandbox";
+
+/// The only window whose image requests are answered: Tauri attaches every registered scheme to
+/// every web view, with no permission of its own (manager/webview.rs).
+pub const MAIN_WINDOW: &str = crate::window::MAIN;
+
+/// The app's own origin, as its pages are served: by WebView2 with useHttpsScheme at
+/// https://tauri.localhost, by the other web views at tauri://localhost. Only CommunityDragon's
+/// answers name it, in Access-Control-Allow-Origin, for the role icons the web draws as CSS masks
+/// (src/components/role-icon.tsx asks for them with crossOrigin), and only once D9 lets them
+/// through: while its cap is zero, no answer carries it.
+pub const APP_ORIGIN: &str = if cfg!(windows) {
+    "https://tauri.localhost"
+} else {
+    "tauri://localhost"
+};
 
 /// Where an image comes from. Logs name it (with the status, never an address, an id or a token),
 /// caps and keys depend on it.
@@ -141,17 +167,16 @@ impl Target {
         }
     }
 
-    /// Whether an SVG answer is accepted: only for the branding logo and its still frame, by the
+    /// Whether an SVG answer is accepted: for the branding logo and its still frame, by the
     /// server's own rule (src/server/branding/upload.ts allows only logos to be SVG, and a still
-    /// frame the server does not hold is answered with its logo).
+    /// frame the server does not hold is answered with its logo), and for the ten ranked crests,
+    /// which CommunityDragon has only as SVG (D9: refused while its cap is zero).
     pub fn svg_allowed(&self) -> bool {
-        matches!(
-            self,
-            Target::Branding {
-                asset: "logo" | "logo-static",
-                ..
-            }
-        )
+        match self {
+            Target::Branding { asset, .. } => matches!(*asset, "logo" | "logo-static"),
+            Target::CommunityDragon { path } => path.ends_with(".svg"),
+            _ => false,
+        }
     }
 }
 
@@ -180,8 +205,20 @@ pub struct Limits {
     /// The waits before each new attempt to rename a finished entry into place: Windows refuses a
     /// rename while another process (an antivirus, the indexer) has the file open.
     pub retry_delays: [Duration; 3],
-    /// How long a source stays closed after three failures in a row (7q's breaker).
+    /// How long a source stays closed after three failures in a row (fetch::Breakers).
     pub breaker_interval: Duration,
+    /// How long a 404 or a refused answer is remembered, so the same request goes out again no
+    /// sooner (fetch::Misses).
+    pub miss_age: Duration,
+    /// The longest a request may take, from its arrival to its answer, waits for a permit or for
+    /// another request's fetch of the same image included: past it, 504.
+    pub deadline: Duration,
+    /// The same for the team's branding, whose files go up to 20 MB.
+    pub branding_deadline: Duration,
+    /// The largest body accepted from CommunityDragon: `check::COMMUNITY_DRAGON_CAP` in a build.
+    /// While it is zero, its files are refused with nothing fetched or kept (D9). Tests set it to
+    /// try the fetch that the owner's choice of option A would switch on.
+    pub community_dragon_cap: usize,
 }
 
 const MIB: u64 = 1024 * 1024;
@@ -198,30 +235,82 @@ impl Default for Limits {
                 Duration::from_millis(200),
             ],
             breaker_interval: Duration::from_secs(30),
+            miss_age: Duration::from_secs(10 * 60),
+            deadline: Duration::from_secs(45),
+            branding_deadline: Duration::from_secs(150),
+            community_dragon_cap: check::COMMUNITY_DRAGON_CAP,
         }
     }
 }
 
-/// The image scheme's state, kept by the app (7q: `.manage(Images::new(version))`).
+impl Limits {
+    /// The largest body accepted from `source`, in bytes: its cap (check::cap), CommunityDragon's
+    /// from these limits. A source whose cap is zero is refused before any fetch.
+    pub fn body_cap(&self, source: Source) -> usize {
+        match source {
+            Source::CommunityDragon => self.community_dragon_cap,
+            other => check::cap(other),
+        }
+    }
+
+    /// Whether `source`'s images are kept on disk: never a public lineup's (the web serves them
+    /// for five minutes), and CommunityDragon's only once its cap is above zero.
+    pub fn kept(&self, source: Source) -> bool {
+        match source {
+            Source::Public => false,
+            Source::CommunityDragon => self.community_dragon_cap > 0,
+            Source::DataDragon | Source::Member | Source::Branding => true,
+        }
+    }
+
+    /// The deadline of a request for `source`.
+    pub fn deadline_for(&self, source: Source) -> Duration {
+        match source {
+            Source::Branding => self.branding_deadline,
+            _ => self.deadline,
+        }
+    }
+}
+
+/// The image scheme's state, kept by the app (lib.rs: `.manage(images::Images::new(&version))`).
 pub struct Images {
     user_agent: String,
     limits: Limits,
-    store: OnceLock<Store>,
+    origins: Origins,
+    /// Data Dragon's and CommunityDragon's client; None if it could not be built (503 then).
+    third_party: Option<reqwest::Client>,
+    store: Arc<OnceLock<Store>>,
+    breakers: Breakers,
+    misses: Misses,
+    flights: Flights,
+    permits: Permits,
 }
 
 impl Images {
-    /// `version` is the app's own, from its package information (K11), as the server client's
-    /// is: 7q's Data Dragon client sends it in its User-Agent. No disk work: the store opens at
-    /// its first use.
+    /// `version` is the app's own, from its package information (K11): the Data Dragon client
+    /// sends it in its User-Agent. No disk work: the store opens at its first use.
     pub fn new(version: &str) -> Self {
         Self::with_limits(version, Limits::default())
     }
 
     pub fn with_limits(version: &str, limits: Limits) -> Self {
+        Self::with_origins(version, limits, Origins::release())
+    }
+
+    /// With Data Dragon and CommunityDragon at other origins: the tests' local servers. A build
+    /// has `new`, with the release origins: nothing settable changes them.
+    pub fn with_origins(version: &str, limits: Limits, origins: Origins) -> Self {
+        let user_agent = format!("UNIIVERSE-Desktop/{version}");
         Images {
-            user_agent: format!("UNIIVERSE-Desktop/{version}"),
+            third_party: fetch::third_party_client(&user_agent, origins.https()),
+            breakers: Breakers::new(limits.breaker_interval),
+            misses: Misses::new(limits.miss_age),
+            flights: Flights::default(),
+            permits: Permits::default(),
+            store: Arc::default(),
+            user_agent,
             limits,
-            store: OnceLock::new(),
+            origins,
         }
     }
 
@@ -242,6 +331,431 @@ impl Images {
         self.store
             .get_or_init(|| Store::open(cache_dir(), self.limits.clone()))
     }
+
+    /// Opens the store at its first use, on a blocking thread: the first-use scan reads the disk.
+    /// False only if that thread failed.
+    async fn open_store(
+        &self,
+        cache_dir: impl FnOnce() -> Option<PathBuf> + Send + 'static,
+    ) -> bool {
+        if self.store.get().is_some() {
+            return true;
+        }
+        let cell = self.store.clone();
+        let limits = self.limits.clone();
+        tokio::task::spawn_blocking(move || {
+            cell.get_or_init(|| Store::open(cache_dir(), limits));
+        })
+        .await
+        .is_ok()
+    }
+
+    /// Runs `work` on the opened store, on a blocking thread. None if the store is not open or the
+    /// work failed.
+    async fn on_store<T: Send + 'static>(
+        &self,
+        work: impl FnOnce(&Store) -> T + Send + 'static,
+    ) -> Option<T> {
+        let cell = self.store.clone();
+        tokio::task::spawn_blocking(move || cell.get().map(work))
+            .await
+            .ok()
+            .flatten()
+    }
+
+    /// Answers one request of the image scheme, from the window labelled `label`, with the server
+    /// client (None when this build's server or credential store is unusable) and the app's cache
+    /// folder (asked for at the store's first use). Refused with nothing fetched: another window
+    /// (403), another method (405), an address the allowlist does not parse or a source whose cap
+    /// is zero (404, CommunityDragon until D9). Past the deadline, 504. The image is answered
+    /// first; what is left (keeping it on disk) is in the `Pending`, which the handler runs after
+    /// answering.
+    pub async fn serve(
+        &self,
+        server: Option<&ServerClient>,
+        label: &str,
+        request: &Request<Vec<u8>>,
+        cache_dir: impl FnOnce() -> Option<PathBuf> + Send + 'static,
+    ) -> (Response<Vec<u8>>, Pending) {
+        if label != MAIN_WINDOW {
+            return refused(StatusCode::FORBIDDEN);
+        }
+        if request.method() != Method::GET {
+            return refused(StatusCode::METHOD_NOT_ALLOWED);
+        }
+        let Some(target) = route::parse(request.uri()) else {
+            return refused(StatusCode::NOT_FOUND);
+        };
+        let source = target.source();
+        if self.limits.body_cap(source) == 0 {
+            return refused(StatusCode::NOT_FOUND);
+        }
+        let deadline = self.limits.deadline_for(source);
+        match tokio::time::timeout(deadline, self.answer(server, target, cache_dir)).await {
+            Ok(answered) => answered,
+            Err(_) => {
+                note(source, StatusCode::GATEWAY_TIMEOUT, "deadline");
+                refused(StatusCode::GATEWAY_TIMEOUT)
+            }
+        }
+    }
+
+    /// `serve` for an address the allowlist accepted, within its deadline.
+    async fn answer(
+        &self,
+        server: Option<&ServerClient>,
+        target: Target,
+        cache_dir: impl FnOnce() -> Option<PathBuf> + Send + 'static,
+    ) -> (Response<Vec<u8>>, Pending) {
+        let source = target.source();
+        let third_party = matches!(source, Source::DataDragon | Source::CommunityDragon);
+        let server = match server {
+            Some(server) => Some(server),
+            None if third_party => None,
+            None => return refused(StatusCode::SERVICE_UNAVAILABLE),
+        };
+        let origin = server.filter(|_| !third_party).map(ServerClient::origin);
+        let Some(upstream) = target.upstream_on(origin, &self.origins) else {
+            return refused(StatusCode::NOT_FOUND);
+        };
+        let key = Key::of(source, &upstream);
+        // A member's picture belongs to the session of the stored token, named by its hash.
+        let session = match (source, server) {
+            (Source::Member, Some(server)) => match server.image_session() {
+                Ok(Some(session)) => Some(session),
+                Ok(None) => return refused(StatusCode::UNAUTHORIZED),
+                Err(_) => return refused(StatusCode::SERVICE_UNAVAILABLE),
+            },
+            _ => None,
+        };
+        if !self.open_store(cache_dir).await {
+            return refused(StatusCode::INTERNAL_SERVER_ERROR);
+        }
+        let looked = self
+            .on_store({
+                let (target, key) = (target.clone(), key.clone());
+                move |store| {
+                    let ticket = match session {
+                        Some(session) => Some(store.ticket(&session).ok_or(())?),
+                        None => None,
+                    };
+                    let entry = store.read(&target, &key, ticket.as_ref());
+                    Ok((ticket, entry))
+                }
+            })
+            .await;
+        let (ticket, mut cached) = match looked {
+            Some(Ok(found)) => found,
+            // Its session was refused: no request goes out for it, and its folder is not read.
+            Some(Err(())) => return refused(StatusCode::UNAUTHORIZED),
+            None => return refused(StatusCode::INTERNAL_SERVER_ERROR),
+        };
+        if let Some(entry) = cached
+            .as_ref()
+            .filter(|e| e.fresh(&target, now(), &self.limits))
+        {
+            return (image(&target, entry), Pending::default());
+        }
+        let slot = Slot {
+            session: ticket.as_ref().map(|ticket| ticket.session().to_owned()),
+            key: key.clone(),
+        };
+        // One fetch at a time for an image that is kept: a request that waited reads the disk
+        // again, where the one it waited for may have kept it.
+        let mut flight = None;
+        if self.limits.kept(source) {
+            let (held, waited) = self.flights.enter(slot.clone()).await;
+            flight = Some(held);
+            if waited {
+                let again = self
+                    .on_store({
+                        let (target, key, ticket) = (target.clone(), key.clone(), ticket.clone());
+                        move |store| store.read(&target, &key, ticket.as_ref())
+                    })
+                    .await
+                    .flatten();
+                if let Some(entry) = again
+                    .as_ref()
+                    .filter(|e| e.fresh(&target, now(), &self.limits))
+                {
+                    return (image(&target, entry), Pending::default());
+                }
+                cached = again.or(cached);
+            }
+        }
+        if let Some(status) = self.misses.remembered(&slot, Instant::now()) {
+            return (
+                fallback(&target, cached, status_of(status)),
+                Pending::default(),
+            );
+        }
+        if !self.breakers.allows(source, Instant::now()) {
+            note(source, StatusCode::SERVICE_UNAVAILABLE, "breaker open");
+            return (
+                fallback(&target, cached, StatusCode::SERVICE_UNAVAILABLE),
+                Pending::default(),
+            );
+        }
+        let Some(_permit) = self.permits.acquire(source).await else {
+            return (
+                fallback(&target, cached, StatusCode::SERVICE_UNAVAILABLE),
+                Pending::default(),
+            );
+        };
+        let (used, sent) = match (source, server) {
+            (Source::DataDragon | Source::CommunityDragon, _) => {
+                let Some(client) = &self.third_party else {
+                    return (
+                        fallback(&target, cached, StatusCode::SERVICE_UNAVAILABLE),
+                        Pending::default(),
+                    );
+                };
+                (None, Sent::from(client.get(upstream).send().await))
+            }
+            (Source::Member, Some(server)) => match server.fetch_member_image(&target).await {
+                Ok((used, sent)) => (Some(used), sent),
+                Err(Error::SignedOut) => return refused(StatusCode::UNAUTHORIZED),
+                Err(_) => return refused(StatusCode::SERVICE_UNAVAILABLE),
+            },
+            (Source::Branding | Source::Public, Some(server)) => {
+                match server.fetch_public_image(&target).await {
+                    Ok(sent) => (None, sent),
+                    Err(_) => return refused(StatusCode::NOT_FOUND),
+                }
+            }
+            (_, None) => return refused(StatusCode::SERVICE_UNAVAILABLE),
+        };
+        let response = match sent {
+            Sent::Answer(response) => response,
+            Sent::Failed(failure) => {
+                self.breakers.failed(source, Instant::now());
+                let status = failed_status(failure);
+                note(source, status, "no answer");
+                return (fallback(&target, cached, status), Pending::default());
+            }
+        };
+        let status = response.status();
+        if status.is_server_error() {
+            self.breakers.failed(source, Instant::now());
+            note(source, status, "server error");
+            return (
+                fallback(&target, cached, StatusCode::BAD_GATEWAY),
+                Pending::default(),
+            );
+        }
+        self.breakers.answered(source);
+        match status.as_u16() {
+            200 => {}
+            // The server refused this session's picture: its session's pictures are asked for no
+            // more and its folder is not served. The token is left alone (server.rs).
+            401 if source == Source::Member => {
+                if let Some(used) = used {
+                    self.on_store(move |store| store.refuse(&used)).await;
+                }
+                note(source, status, "session refused");
+                return refused(StatusCode::UNAUTHORIZED);
+            }
+            // K17: the server's version gate. Neither the session's fault nor the image's: nothing
+            // is refused, kept or remembered, and the next request asks again.
+            426 => {
+                note(source, status, "version refused");
+                return (
+                    fallback(&target, cached, StatusCode::BAD_GATEWAY),
+                    Pending::default(),
+                );
+            }
+            404 => {
+                return (
+                    self.missed(&target, slot, cached, StatusCode::NOT_FOUND),
+                    Pending::default(),
+                )
+            }
+            _ => {
+                note(source, status, "refused answer");
+                return (
+                    self.missed(&target, slot, cached, StatusCode::BAD_GATEWAY),
+                    Pending::default(),
+                );
+            }
+        }
+        let declared = response
+            .headers()
+            .get(header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+            .map(str::to_owned);
+        let cap = self.limits.body_cap(source);
+        let body = match fetch::read_capped(response, cap).await {
+            Ok(body) => body,
+            Err(ReadError::TooLarge) => {
+                note(source, StatusCode::BAD_GATEWAY, "too large");
+                return (
+                    self.missed(&target, slot, cached, StatusCode::BAD_GATEWAY),
+                    Pending::default(),
+                );
+            }
+            Err(ReadError::Failed(failure)) => {
+                self.breakers.failed(source, Instant::now());
+                let status = failed_status(failure);
+                note(source, status, "answer cut off");
+                return (fallback(&target, cached, status), Pending::default());
+            }
+        };
+        let kind = match check::check_within(&target, 200, declared.as_deref(), &body, cap) {
+            Ok(kind) => kind,
+            Err(_) => {
+                note(source, StatusCode::BAD_GATEWAY, "not an image");
+                return (
+                    self.missed(&target, slot, cached, StatusCode::BAD_GATEWAY),
+                    Pending::default(),
+                );
+            }
+        };
+        let entry = Entry {
+            kind,
+            fetched_at: now(),
+            body,
+        };
+        let answer = image(&target, &entry);
+        let keep = self.limits.kept(source) && same_session(ticket.as_ref(), used.as_deref());
+        let write = keep.then(|| Write {
+            store: self.store.clone(),
+            target,
+            key,
+            entry,
+            ticket,
+        });
+        (answer, Pending { write, flight })
+    }
+
+    /// A 404 or a refused answer: remembered (but never a public lineup's, whose pictures change
+    /// within minutes), then answered with the entry on disk if there is one, else `status`.
+    fn missed(
+        &self,
+        target: &Target,
+        slot: Slot,
+        cached: Option<Entry>,
+        status: StatusCode,
+    ) -> Response<Vec<u8>> {
+        if target.source() != Source::Public {
+            self.misses.remember(slot, status.as_u16(), Instant::now());
+        }
+        fallback(target, cached, status)
+    }
+}
+
+/// What is left once a request is answered: keeping the image on disk, then letting the next
+/// request for it in. The handler answers first, then runs `keep`.
+#[derive(Default)]
+pub struct Pending {
+    write: Option<Write>,
+    flight: Option<InFlight>,
+}
+
+struct Write {
+    store: Arc<OnceLock<Store>>,
+    target: Target,
+    key: Key,
+    entry: Entry,
+    ticket: Option<Ticket>,
+}
+
+impl Pending {
+    /// Keeps the image (on a blocking thread), then lets the next request for it in. What became
+    /// of the write, or None when there was nothing to keep.
+    pub async fn keep(self) -> Option<Written> {
+        let Pending { write, flight } = self;
+        let written = match write {
+            Some(write) => tokio::task::spawn_blocking(move || {
+                write.store.get().map(|store| {
+                    store.write(
+                        &write.target,
+                        &write.key,
+                        &write.entry,
+                        write.ticket.as_ref(),
+                    )
+                })
+            })
+            .await
+            .ok()
+            .flatten(),
+            None => None,
+        };
+        drop(flight);
+        written
+    }
+}
+
+/// Whether a fetched image may be kept under `ticket`: a member's picture only in the folder of
+/// the session whose token fetched it (`used`, that token's session key), since a sign-in may have
+/// come between the ticket and the fetch.
+fn same_session(ticket: Option<&Ticket>, used: Option<&str>) -> bool {
+    match (ticket, used) {
+        (Some(ticket), Some(used)) => ticket.session() == used,
+        _ => true,
+    }
+}
+
+/// Seconds since 1970, as entries are dated.
+fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs())
+}
+
+fn refused(status: StatusCode) -> (Response<Vec<u8>>, Pending) {
+    (empty(status), Pending::default())
+}
+
+fn status_of(code: u16) -> StatusCode {
+    StatusCode::from_u16(code).unwrap_or(StatusCode::BAD_GATEWAY)
+}
+
+/// No answer: 504 when it took too long, 502 otherwise.
+fn failed_status(failure: Failure) -> StatusCode {
+    match failure {
+        Failure::Timeout => StatusCode::GATEWAY_TIMEOUT,
+        Failure::Connect | Failure::Broken => StatusCode::BAD_GATEWAY,
+    }
+}
+
+/// The entry on disk, stale as it may be, rather than nothing; else an empty `status`.
+fn fallback(target: &Target, cached: Option<Entry>, status: StatusCode) -> Response<Vec<u8>> {
+    match cached {
+        Some(entry) => image(target, &entry),
+        None => empty(status),
+    }
+}
+
+/// An image: its bytes, the type they sniffed as, and the headers every answer carries. Only a
+/// CommunityDragon file names the app's origin as one that may read it (`APP_ORIGIN`).
+fn image(target: &Target, entry: &Entry) -> Response<Vec<u8>> {
+    let mut response = empty(StatusCode::OK);
+    let headers = response.headers_mut();
+    headers.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static(entry.kind.content_type()),
+    );
+    headers.insert(header::CONTENT_LENGTH, HeaderValue::from(entry.body.len()));
+    if target.source() == Source::CommunityDragon {
+        headers.insert(
+            header::ACCESS_CONTROL_ALLOW_ORIGIN,
+            HeaderValue::from_static(APP_ORIGIN),
+        );
+    }
+    *response.body_mut() = entry.body.clone();
+    response
+}
+
+/// In development builds, a line about an answer that was not an image: the source, the status
+/// and a fixed reason, never an address, an id or a token.
+fn note(source: Source, status: StatusCode, why: &'static str) {
+    if cfg!(debug_assertions) {
+        eprintln!("{}", describe(source, status, why));
+    }
+}
+
+fn describe(source: Source, status: StatusCode, why: &'static str) -> String {
+    format!("[images] {}: {} ({why})", source.name(), status.as_u16())
 }
 
 /// How a scheme request is answered: wry's responder (a boxed `FnOnce`, tauri-2.13.0/src/app.rs).
@@ -340,6 +854,40 @@ mod tests {
         assert_eq!(limits.refresh_age, Duration::from_secs(604_800));
         assert_eq!(limits.retry_delays.map(|d| d.as_millis()), [50, 100, 200]);
         assert_eq!(limits.breaker_interval, Duration::from_secs(30));
+        assert_eq!(limits.miss_age, Duration::from_secs(600));
+        assert_eq!(limits.deadline, Duration::from_secs(45));
+        assert_eq!(limits.branding_deadline, Duration::from_secs(150));
+        // D9: CommunityDragon refused, its cap zero, until the owner chooses option A.
+        assert_eq!(limits.community_dragon_cap, 0);
+        assert_eq!(limits.community_dragon_cap, check::COMMUNITY_DRAGON_CAP);
+    }
+
+    #[test]
+    fn each_source_has_its_cap_its_deadline_and_its_keeping() {
+        let limits = Limits::default();
+        for (source, cap, deadline, kept) in [
+            (Source::DataDragon, 4 * 1024 * 1024, 45, true),
+            (Source::CommunityDragon, 0, 45, false),
+            (Source::Member, 1024 * 1024, 45, true),
+            (Source::Branding, 24 * 1024 * 1024, 150, true),
+            (Source::Public, 1024 * 1024, 45, false),
+        ] {
+            assert_eq!(limits.body_cap(source), cap, "{source:?}");
+            assert_eq!(
+                limits.deadline_for(source),
+                Duration::from_secs(deadline),
+                "{source:?}"
+            );
+            assert_eq!(limits.kept(source), kept, "{source:?}");
+        }
+        // Lifting D9's refusal: CommunityDragon fetched within its cap, and kept.
+        let lifted = Limits {
+            community_dragon_cap: 64 * 1024,
+            ..Limits::default()
+        };
+        assert_eq!(lifted.body_cap(Source::CommunityDragon), 64 * 1024);
+        assert!(lifted.kept(Source::CommunityDragon));
+        assert!(!lifted.kept(Source::Public));
     }
 
     /// The answers a test responder was given.
@@ -417,7 +965,85 @@ mod tests {
     }
 
     #[test]
-    fn only_the_branding_logo_may_be_svg() {
+    fn a_member_s_picture_is_kept_only_for_the_session_whose_token_fetched_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(Some(dir.path().to_path_buf()), Limits::default());
+        let session = "0123456789abcdef0123456789abcdef";
+        let ticket = store.ticket(session).unwrap();
+        assert!(same_session(Some(&ticket), Some(session)));
+        assert!(!same_session(
+            Some(&ticket),
+            Some("fedcba9876543210fedcba9876543210")
+        ));
+        // Images that belong to no session.
+        assert!(same_session(None, None));
+    }
+
+    #[test]
+    fn a_note_names_the_source_and_the_status_only() {
+        assert_eq!(
+            describe(Source::Member, StatusCode::UNAUTHORIZED, "session refused"),
+            "[images] member: 401 (session refused)"
+        );
+        assert_eq!(
+            describe(Source::DataDragon, StatusCode::GATEWAY_TIMEOUT, "deadline"),
+            "[images] ddragon: 504 (deadline)"
+        );
+    }
+
+    #[test]
+    fn only_community_dragon_s_answers_name_the_app_s_origin() {
+        let entry = Entry {
+            kind: check::Kind::Png,
+            fetched_at: 1,
+            body: check::samples::png(),
+        };
+        let id = || "00000000-0000-4000-8000-000000000001".to_owned();
+        for target in [
+            Target::DataDragon {
+                segments: vec![],
+                versioned: true,
+            },
+            Target::Member {
+                picture: Picture::Avatar,
+                id: id(),
+                version: "1".into(),
+            },
+            Target::Branding {
+                asset: "logo",
+                version: "1".into(),
+            },
+            Target::Public {
+                picture: Picture::Avatar,
+                id: id(),
+                version: "1".into(),
+            },
+        ] {
+            let response = image(&target, &entry);
+            assert!(
+                response
+                    .headers()
+                    .get(header::ACCESS_CONTROL_ALLOW_ORIGIN)
+                    .is_none(),
+                "{target:?}"
+            );
+        }
+        let crest = image(&Target::CommunityDragon { path: "x" }, &entry);
+        assert_eq!(
+            crest.headers()[header::ACCESS_CONTROL_ALLOW_ORIGIN],
+            APP_ORIGIN
+        );
+        // The origin the app's pages are served from: https://tauri.localhost by WebView2 with
+        // useHttpsScheme, tauri://localhost by the other web views.
+        if cfg!(windows) {
+            assert_eq!(APP_ORIGIN, "https://tauri.localhost");
+        } else {
+            assert_eq!(APP_ORIGIN, "tauri://localhost");
+        }
+    }
+
+    #[test]
+    fn only_the_branding_logo_and_the_ranked_crests_may_be_svg() {
         let branding = |asset| Target::Branding {
             asset,
             version: "1".into(),
@@ -438,6 +1064,16 @@ mod tests {
             version: "1".into(),
         };
         assert!(!member.svg_allowed());
+        assert!(!Target::DataDragon {
+            segments: vec!["cdn".into(), "x.svg".into()],
+            versioned: false
+        }
+        .svg_allowed());
+        // The crests are SVG files; the position icons are PNG.
+        let crest = "latest/plugins/rcp-fe-lol-static-assets/global/default/images/ranked-mini-crests/iron.svg";
+        let icon = "latest/plugins/rcp-fe-lol-clash/global/default/assets/images/position-selector/positions/icon-position-top.png";
+        assert!(Target::CommunityDragon { path: crest }.svg_allowed());
+        assert!(!Target::CommunityDragon { path: icon }.svg_allowed());
     }
 
     #[test]

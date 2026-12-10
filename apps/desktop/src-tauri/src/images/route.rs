@@ -16,6 +16,8 @@ use tauri::http::Uri;
 use url::Url;
 
 use super::{Picture, Target, AUTHORITY, SCHEME};
+use crate::error::Result;
+use crate::server::parse_origin;
 
 /// The longest path accepted, in bytes as it arrives (the longest the web builds is about 100).
 pub const MAX_PATH: usize = 512;
@@ -23,11 +25,14 @@ pub const MAX_PATH: usize = 512;
 /// Data Dragon's origin, the only one its images are fetched from.
 pub const DATA_DRAGON: &str = "https://ddragon.leagueoflegends.com/";
 
-/// The CommunityDragon files the app builds, under https://raw.communitydragon.org/: the five
-/// position icons (src/domain/role-icons.ts) and the ten ranked-mini-crests
-/// (src/components/players/rank-emblem.tsx). Parsed, so they can be refused on purpose until the
-/// owner decides D9.
-const COMMUNITY_DRAGON: [&str; 15] = [
+/// CommunityDragon's origin, the only one its files are fetched from, once the owner lifts D9's
+/// refusal (check::COMMUNITY_DRAGON_CAP).
+pub const COMMUNITY_DRAGON: &str = "https://raw.communitydragon.org/";
+
+/// The CommunityDragon files the app builds, under its origin: the five position icons
+/// (src/domain/role-icons.ts) and the ten ranked-mini-crests (src/components/players/
+/// rank-emblem.tsx). Parsed, and refused with nothing fetched while D9's cap is zero.
+const COMMUNITY_DRAGON_FILES: [&str; 15] = [
     "latest/plugins/rcp-fe-lol-clash/global/default/assets/images/position-selector/positions/icon-position-top.png",
     "latest/plugins/rcp-fe-lol-clash/global/default/assets/images/position-selector/positions/icon-position-jungle.png",
     "latest/plugins/rcp-fe-lol-clash/global/default/assets/images/position-selector/positions/icon-position-middle.png",
@@ -123,7 +128,7 @@ fn data_dragon(rest: &[&str]) -> Option<Target> {
 
 fn community_dragon(rest: &[&str]) -> Option<Target> {
     let path = rest.join("/");
-    COMMUNITY_DRAGON
+    COMMUNITY_DRAGON_FILES
         .iter()
         .find(|known| **known == path)
         .map(|known| Target::CommunityDragon { path: known })
@@ -217,30 +222,69 @@ fn is_uuid(id: &str) -> bool {
         })
 }
 
+/// Where the images that are not the server's come from: Data Dragon's origin and
+/// CommunityDragon's. A build has `Origins::release()`, the two constants above: no environment
+/// variable, setting or flag changes them. Tests point them at local servers (`Origins::new`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Origins {
+    data_dragon: Url,
+    community_dragon: Url,
+}
+
+impl Origins {
+    /// A build's origins.
+    pub fn release() -> Origins {
+        Origins {
+            data_dragon: Url::parse(DATA_DRAGON).expect("Data Dragon's origin is a valid URL"),
+            community_dragon: Url::parse(COMMUNITY_DRAGON)
+                .expect("CommunityDragon's origin is a valid URL"),
+        }
+    }
+
+    /// Other origins, for tests: each https, or http on a loopback address, as the server's may be
+    /// (server::parse_origin), and an origin only.
+    pub fn new(data_dragon: &str, community_dragon: &str) -> Result<Origins> {
+        Ok(Origins {
+            data_dragon: parse_origin(data_dragon)?,
+            community_dragon: parse_origin(community_dragon)?,
+        })
+    }
+
+    /// Whether both are https, as a build's are: their client then refuses any other scheme.
+    pub fn https(&self) -> bool {
+        self.data_dragon.scheme() == "https" && self.community_dragon.scheme() == "https"
+    }
+}
+
 impl Target {
-    /// The address the image is fetched from, rebuilt from the parsed parts: on Data Dragon's
-    /// origin, or on `server`, the build's own (members' pictures through the bearer routes under
-    /// /api/desktop/images/, branding and public pictures through their public routes). None for
-    /// CommunityDragon until D9: nothing can fetch it.
-    pub fn upstream(&self, server: &Url) -> Option<Url> {
+    /// The address the image is fetched from, rebuilt from the parsed parts: Data Dragon's and
+    /// CommunityDragon's images on their origins in `origins`, the server's on `server`, the
+    /// build's own (members' pictures through the bearer routes under /api/desktop/images/,
+    /// branding and public pictures through their public routes). None for a server image when
+    /// there is no server.
+    pub fn upstream_on(&self, server: Option<&Url>, origins: &Origins) -> Option<Url> {
         let (mut url, path, version): (Url, Vec<&str>, Option<&str>) = match self {
             Target::DataDragon { segments, .. } => (
-                Url::parse(DATA_DRAGON).ok()?,
+                origins.data_dragon.clone(),
                 segments.iter().map(String::as_str).collect(),
                 None,
             ),
-            Target::CommunityDragon { .. } => return None,
+            Target::CommunityDragon { path } => (
+                origins.community_dragon.clone(),
+                path.split('/').collect(),
+                None,
+            ),
             Target::Member {
                 picture,
                 id,
                 version,
             } => (
-                server.clone(),
+                server?.clone(),
                 vec!["api", "desktop", "images", picture.folder(), id.as_str()],
                 Some(version.as_str()),
             ),
             Target::Branding { asset, version } => (
-                server.clone(),
+                server?.clone(),
                 vec!["api", "branding", *asset],
                 Some(version.as_str()),
             ),
@@ -249,7 +293,7 @@ impl Target {
                 id,
                 version,
             } => (
-                server.clone(),
+                server?.clone(),
                 vec!["api", "public", picture.folder(), id.as_str()],
                 Some(version.as_str()),
             ),
@@ -261,6 +305,11 @@ impl Target {
             url.set_query(Some(&format!("v={version}")));
         }
         Some(url)
+    }
+
+    /// The address the image is fetched from in a build: `upstream_on` with the release origins.
+    pub fn upstream(&self, server: &Url) -> Option<Url> {
+        self.upstream_on(Some(server), &Origins::release())
     }
 }
 
@@ -473,12 +522,16 @@ mod tests {
     }
 
     #[test]
-    fn parses_the_fifteen_community_dragon_files_and_fetches_none() {
+    fn parses_the_fifteen_community_dragon_files_on_their_origin() {
         let mut parsed = 0;
-        for path in COMMUNITY_DRAGON {
+        for path in COMMUNITY_DRAGON_FILES {
             let target = at(&format!("cdragon/{path}")).unwrap_or_else(|| panic!("{path}"));
             assert_eq!(target, Target::CommunityDragon { path });
-            assert_eq!(target.upstream(&server()), None, "refused until D9");
+            // The address the web uses; the scheme handler refuses it while D9's cap is zero.
+            assert_eq!(
+                target.upstream(&server()).map(String::from),
+                Some(format!("{COMMUNITY_DRAGON}{path}"))
+            );
             parsed += 1;
         }
         assert_eq!(parsed, 15);
@@ -939,6 +992,113 @@ mod tests {
             Some(1)
         );
         assert_eq!(segments(&format!("/{}", "a".repeat(MAX_PATH))), None);
+    }
+
+    /// The fifteen files are the website's own: its builders give exactly these addresses, so a
+    /// change there fails here until the list follows it.
+    #[test]
+    fn the_fifteen_files_are_the_ones_the_website_builds() {
+        let web = |parts: &[&str]| {
+            let mut path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+            for part in ["..", "..", ".."].iter().chain(parts) {
+                path.push(part);
+            }
+            std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+        };
+        let between = |text: &str, start: &str, end: &str| -> String {
+            let from = text.find(start).unwrap_or_else(|| panic!("{start}")) + start.len();
+            let to = text[from..].find(end).unwrap_or_else(|| panic!("{end}")) + from;
+            text[from..to].to_string()
+        };
+        let mut built = Vec::new();
+        // src/domain/role-icons.ts: const BASE = "<address>", then `${BASE}/<file>` per role.
+        let icons = web(&["src", "domain", "role-icons.ts"]);
+        let base = between(&icons, "const BASE = \"", "\"");
+        for line in icons.lines().filter(|line| line.contains("`${BASE}/")) {
+            built.push(format!("{base}/{}", between(line, "`${BASE}/", "`")));
+        }
+        assert_eq!(built.len(), 5, "five position icons");
+        // src/components/players/rank-emblem.tsx: TIERS, and rankEmblemUrl's template.
+        let emblem = web(&["src", "components", "players", "rank-emblem.tsx"]);
+        let tiers = between(&emblem, "const TIERS = [", "]");
+        let builder = &emblem[emblem
+            .find("function rankEmblemUrl")
+            .expect("rankEmblemUrl")..];
+        let template = between(builder, "return `", "`");
+        let (before, after) = template
+            .split_once("${tier.toLowerCase()}")
+            .expect("the tier in the template");
+        for tier in tiers.split(',') {
+            let tier = tier.trim().trim_matches('"').to_lowercase();
+            built.push(format!("{before}{tier}{after}"));
+        }
+        assert_eq!(built.len(), 15, "and ten crests");
+        let mut paths: Vec<&str> = built
+            .iter()
+            .map(|address| {
+                address
+                    .strip_prefix(COMMUNITY_DRAGON)
+                    .unwrap_or_else(|| panic!("not on CommunityDragon's origin: {address}"))
+            })
+            .collect();
+        paths.sort_unstable();
+        let mut listed = COMMUNITY_DRAGON_FILES.to_vec();
+        listed.sort_unstable();
+        assert_eq!(paths, listed);
+    }
+
+    #[test]
+    fn a_build_fetches_from_two_fixed_origins_and_tests_may_point_elsewhere() {
+        let release = Origins::release();
+        assert!(release.https());
+        let crest = at(&format!("cdragon/{}", COMMUNITY_DRAGON_FILES[5])).unwrap();
+        let art = at("ddragon/cdn/img/champion/tiles/Aatrox_0.jpg").unwrap();
+        assert_eq!(
+            crest.upstream_on(None, &release).unwrap().as_str(),
+            format!("{COMMUNITY_DRAGON}{}", COMMUNITY_DRAGON_FILES[5])
+        );
+        assert_eq!(
+            art.upstream_on(None, &release).unwrap().as_str(),
+            format!("{DATA_DRAGON}cdn/img/champion/tiles/Aatrox_0.jpg")
+        );
+        // Tests point them at local servers.
+        let local = Origins::new("http://127.0.0.1:4001", "http://127.0.0.1:4002").unwrap();
+        assert!(!local.https());
+        assert_eq!(
+            crest.upstream_on(None, &local).unwrap().as_str(),
+            format!("http://127.0.0.1:4002/{}", COMMUNITY_DRAGON_FILES[5])
+        );
+        assert_eq!(
+            art.upstream_on(None, &local).unwrap().as_str(),
+            "http://127.0.0.1:4001/cdn/img/champion/tiles/Aatrox_0.jpg"
+        );
+        assert!(Origins::new("https://a.example", "http://127.0.0.1:4002")
+            .is_ok_and(|origins| !origins.https()));
+        // The server's images have no address without a server, whatever the origins.
+        for path in [
+            format!("server/api/avatars/{UUID}?v=5"),
+            format!("server/api/public/avatars/{UUID}?v=5"),
+            "server/api/branding/logo?v=5".to_string(),
+        ] {
+            assert_eq!(
+                at(&path).unwrap().upstream_on(None, &release),
+                None,
+                "{path}"
+            );
+        }
+        // Only origins: https, or http on a loopback address.
+        for bad in [
+            "http://example.com",
+            "https://example.com/images",
+            "https://example.com/?a=1",
+            "https://user@example.com",
+            "ftp://127.0.0.1",
+            "imagecache://localhost",
+            "",
+        ] {
+            assert!(Origins::new(bad, COMMUNITY_DRAGON).is_err(), "{bad}");
+            assert!(Origins::new(DATA_DRAGON, bad).is_err(), "{bad}");
+        }
     }
 
     #[test]

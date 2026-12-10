@@ -345,12 +345,19 @@ fn the_window_s_size_and_position_are_saved_before_an_update_installs() {
 
 /// Every print in the shell: the file under src/, the line, and why it holds no address. A print
 /// that is not here fails the_shell_prints_no_address until it is listed with its reason.
-const PRINTS: [(&str, &str, &str); 4] = [
+const PRINTS: [(&str, &str, &str); 5] = [
     (
         "links.rs",
         "eprintln!(\"{}\", describe(request, kind, opened, url));",
         "the navigation policy's note in development builds: the decision and the scheme's class \
          only (src/links.rs, describe, and its test the_note_never_holds_the_address)",
+    ),
+    (
+        "images/mod.rs",
+        "eprintln!(\"{}\", describe(source, status, why));",
+        "the image scheme's note in development builds: the source's name, a status and a fixed \
+         reason, never an address, an id or a token (src/images/mod.rs, describe, and its test \
+         a_note_names_the_source_and_the_status_only)",
     ),
     (
         "images/store.rs",
@@ -409,6 +416,47 @@ fn the_shell_prints_no_address() {
         .collect();
     listed.sort();
     assert_eq!(prints, listed);
+}
+
+#[test]
+fn the_image_scheme_is_registered_with_the_app_s_version_and_the_release_origins() {
+    let lib = text("src/lib.rs");
+    let run = &lib[position(&lib, "pub fn run()")..];
+    // K11: the version the image sources name is the app's own, from its package information.
+    let version = position(
+        run,
+        "let version = context.package_info().version.to_string();",
+    );
+    let managed = position(run, ".manage(images::Images::new(&version))");
+    assert!(version < managed);
+    assert!(
+        run.contains(".register_asynchronous_uri_scheme_protocol(images::SCHEME, image_request)")
+    );
+    assert_eq!(
+        lib.matches("register_asynchronous_uri_scheme_protocol")
+            .count(),
+        1
+    );
+    assert_eq!(lib.matches("register_uri_scheme_protocol").count(), 0);
+    // Each request is answered behind the guard, and the image kept after its answer.
+    let handler = &lib[position(&lib, "fn image_request")..position(&lib, "pub fn run()")];
+    let guarded = position(handler, "images::ResponderGuard::new(");
+    let served = position(
+        handler,
+        ".serve(shell.server.as_ref().ok(), &label, &request, cache_dir)",
+    );
+    let answered = position(handler, "guard.respond(response);");
+    let kept = position(handler, "pending.keep().await;");
+    assert!(guarded < served && served < answered && answered < kept);
+    // No build path sets other origins for Data Dragon or CommunityDragon: only tests do.
+    for (path, source) in sources() {
+        let file = path.replace('\\', "/");
+        let defining = file.ends_with("src/images/mod.rs") || file.ends_with("src/images/route.rs");
+        if !defining {
+            assert!(!source.contains("with_origins("), "{file}");
+            assert!(!source.contains("Origins::new("), "{file}");
+        }
+    }
 }
 
 #[test]

@@ -29,11 +29,12 @@ rustls = { version = "0.23", default-features = false, features = ["ring"] }
 url = "2"
 thiserror = "2"
 # The image cache (src/images): SHA-256 for its file names, the one percent-decoding of the paths
-# it allows (url re-exports only form decoding, which reads '+' as a space), and, from 7q, the
-# fetches' single flight, permits and deadlines. All three are already in the lock.
+# it allows (url re-exports only form decoding, which reads '+' as a space), and the fetches'
+# single flight, permits and deadlines, with its disk work on tokio's blocking threads (rt: Tauri's
+# own runtime is tokio's, and already has the feature). All three are already in the lock.
 ring = "0.17"
 percent-encoding = "2.3"
-tokio = { version = "1", features = ["sync", "time"] }
+tokio = { version = "1", features = ["rt", "sync", "time"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-native-keyring-store = "1.1.0"
