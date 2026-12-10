@@ -116,11 +116,11 @@ Then send one message: "A4 done" (or "A4: `UNIIVERSE_AUTH_SECRET` not recorded")
 **Consequences:**
 - Members sign in once a day on each PC. Offline reading lasts until 24 hours after that PC's sign-in. After that the copy stays on disk, hidden, until the member reconnects and signs in.
 - Phase 12 keeps changes queued when a session expires, and sends them after the same member signs in again. What happens to a queue when a different member signs in is settled in phase 12.
-- The acceptance check "use it offline" reads "within 24 hours of sign-in" (`TESTING.md` §7).
+- The acceptance check "Go offline" (`TESTING.md` §7, item 4) reads "within 24 hours of signing in on that PC".
 - Accepting ADR 0006 accepts the whole desktop sign-in design. Its server side still reaches production only under D8.
 - Choosing B or C later needs a new record and phase 8 work (a desktop rule in the session check, and a devices list on both clients), but no data migration.
 
-**If you want longer:** reply "D1: B" (or C), and say whether the devices list should also go on the website.
+**If you want longer:** reply "D1: B" (or C). Its devices list goes in Settings on both the website and the desktop (ADR 0006), so the website changes too, and that reaches production only under D8.
 
 ### D2 · Windows code signing (ADR 0008)
 
@@ -574,7 +574,7 @@ Fixed under delegation, unless marked as yours:
 - **Rollback claims** (A1).
 - **"Signs sessions"** for `UNIIVERSE_AUTH_SECRET` (A4).
 - **`PLAN.md` §5:** D1's recommendation; D6's fallback (committing straight to `uniiverse-2.0` would skip CI's gate); A7's timing; what D3 and A5 block; Q4's "new command". §5 now points here.
-- **`TESTING.md` §5:** the push prefix instead of "by hand".
+- **`TESTING.md` §5:** the Desktop workflow's real path filters and Windows runner (`windows-2025`), in place of the outline's.
 - **A migration number:** `ARCHITECTURE.md` names 0044 and `src/domain/branding.ts` names 0043, but the file is `drizzle/0045_keep_product_name.sql`.
 - **The privacy notice's services list** (Q1b): yours.
 - **Riot's registration texts:** "Data Dragon art" on the public page (A6): yours.

@@ -21,7 +21,7 @@ ADR 0006's option A, which its own text says "needs no approval and is what the 
 - Offline reading lasts until 24 hours after that device's sign-in. After that the copy stays on disk, hidden, until the member signs in again.
 - Phase 12 keeps queued changes across an expiry and sends them after the same member signs in again. What happens to a queue when a different member signs in is settled in phase 12.
 - ADR 0006's mechanism is accepted with it. Its security review, with several reviewers, still comes before any of it reaches production, and its server side reaches production only through decision D8.
-- **Back to the owner** if they want longer sessions. That takes a new record and phase 8 work (a desktop rule in the session check, and a devices list), but no data migration.
+- **Back to the owner** if they want longer sessions. That takes a new record and phase 8 work (a desktop rule in the session check, and a devices list on both clients, so the website changes too), but no data migration.
 
 ### D4: the copy at rest keeps the Windows account and device encryption, with five additions
 
@@ -159,6 +159,7 @@ Each was a factual error found while researching the register. All are fixed on 
 - The product-name migration is `0045`, not `0043` (`src/domain/branding.ts`) or `0044` (`docs/ARCHITECTURE.md`).
 - A ruleset covers branches or tags, not both, so protecting the baseline takes two (`PRESERVATION.md` §7).
 - `PLAN.md` §5's tables and `FEATURE_PARITY.md`'s open questions now point to the register. The register corrects their earlier errors: D1's recommendation, D6's fallback, A7's timing, what D3 and A5 block, and Q4's "new command".
+- `docs/2.0/TESTING.md` §5 gave the Desktop workflow's outline, not the workflow as built. It now names the real path filters and the Windows runner (`windows-2025`).
 - ADR 0008's facts, as they stood on 10 Dec 2026:
   - Microsoft's Artifact Signing has been generally available since January 2026;
   - organisations qualify in 12 regions, and individuals in the USA and Canada;

@@ -103,9 +103,9 @@ cd apps/desktop && xvfb-run -a dbus-run-session -- keyctl session - node scripts
 
 A new workflow, so it needs the owner's approval (`CLAUDE.md` §6). Outline:
 
-- **Triggers:** ready pull requests that change `apps/desktop/`, `src/`, `package.json` or `pnpm-lock.yaml`; and by hand. Never on a schedule.
+- **Triggers:** ready pull requests that change `apps/desktop/`, `src/`, `drizzle/`, the workflow, or another file the jobs read (`package.json`, `pnpm-lock.yaml`, `pnpm-workspace.yaml`, `.npmrc`, `.gitattributes`, `postcss.config.mjs`, `tsconfig.json`, `e2e/ddragon-version.ts`); and by hand. Never on a schedule.
 - **Linux job:** the desktop client's typecheck, unit tests, build and Playwright specs.
-- **Windows job** (`windows-latest`):
+- **Windows job** (`windows-2025`):
   - the desktop's unit tests, so the build's path rules and its real builds of fixtures run on Windows' own paths;
   - the shell built with MSVC, which runs the desktop build with its end-of-build checks;
   - `cargo test`, the Credential Manager test included, and `clippy`;
@@ -136,7 +136,7 @@ Before the candidate is given to anyone (with `PLAN.md` §6):
 1. Install from the chosen channel: the installer is signed, needs no administrator rights, and puts UNIIVERSE in the Start menu.
 2. Sign in; the first sync finishes; the pages show your team's data.
 3. Close and reopen: it opens on the last page, within the start target.
-4. Go offline:
+4. Go offline, within 24 hours of signing in on that PC:
    - pages still open, and say how fresh they are;
    - a lineup change is refused, with its input kept;
    - a queued personal change is sent when you reconnect.
