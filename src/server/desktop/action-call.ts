@@ -1,18 +1,16 @@
 import { decodeWire, encodeWire, type Wire } from "@/lib/action-wire";
 import { DESKTOP_ACTIONS, desktopAction, mayWrite, type DesktopAction } from "@/lib/desktop-actions";
-import { getAppDb } from "@/server/bootstrap";
-import { bearerToken, desktopRequest, runAsDesktopRequest } from "@/server/auth/desktop-request";
-import { missingProductionSetup } from "@/server/auth/mode";
-import { getAuthState } from "@/server/auth/session";
-import type { Db } from "@/server/db/types";
+import { desktopRequest } from "@/server/auth/desktop-request";
 import { cursorAfterWrites } from "@/server/sync/pull";
+import { errorDigest, runDesktopSessionCall, type DesktopRefusal } from "./session-call";
 
 /*
   The desktop's action call: POST /api/desktop/actions/run (docs/2.0/decisions/0012-desktop-action-call.md).
 
   The desktop's build turns every server action into a call here. This runs the same action, as
   the web's server would, with the desktop's session:
-    - who: the bearer token alone, inside a desktop request (auth/desktop-request.ts): no cookie
+    - who: the bearer token alone, inside a desktop request (auth/desktop-request.ts), through the
+      prelude every desktop session endpoint shares (src/server/desktop/session-call.ts): no cookie
       decides who is asking, and nothing run here reads or sets one (session-state.ts refuses to
       start or end a browser session inside one). No session: 401, and the device forgets its
       token. A server missing its production setup, or failing before the action runs: 503, and
@@ -142,29 +140,18 @@ function controlFlow(error: unknown): { redirect: { url: string; type: "push" } 
   return null;
 }
 
-/** As Next digests an error in production: a hash of its message and stack, never the text itself. */
-export function errorDigest(error: unknown): string {
-  const text = error instanceof Error ? error.message + (error.stack ?? "") : String(error);
-  let hash = 5381;
-  for (let i = text.length; i > 0; ) hash = (hash * 33) ^ text.charCodeAt(--i);
-  return String(hash >>> 0);
-}
+// The digest moved with the prelude, which logs one too; still exported from here, where the call's own tests read it.
+export { errorDigest };
 
 interface Prepared {
-  db: Db;
   name: string;
   entry: DesktopAction;
   action: (...args: unknown[]) => Promise<unknown>;
   args: unknown[];
 }
 
-/** Everything before the action runs: the session, the body, the allowlist and the arguments. An answer when the call stops here. */
+/** Everything before the action runs, once the prelude has the session: the body, the allowlist and the arguments. An answer when the call stops here. */
 async function prepare(request: Request): Promise<Prepared | Response> {
-  const db = await getAppDb();
-  const auth = await getAuthState(db);
-  if (auth.mode === "locked") return answer(503, { ok: false, error: "unavailable" });
-  if (!auth.session) return answer(401, { ok: false, error: "signed-out" });
-
   const text = await readBody(request, ACTION_BODY_LIMIT);
   if (text === TOO_LARGE) return answer(413, { ok: false, error: "too-large" });
   const call = text === null ? null : readCall(text);
@@ -179,26 +166,30 @@ async function prepare(request: Request): Promise<Prepared | Response> {
   }
   const action = (await MODULES[entry.module as ModuleWithActions]())[call.action as keyof object] as unknown;
   if (typeof action !== "function") return answer(404, { ok: false, error: "unknown-action" });
-  return { db, name: call.action, entry, action: action as Prepared["action"], args };
+  return { name: call.action, entry, action: action as Prepared["action"], args };
+}
+
+/** The line logged when the call stops before its action, by the prelude (the database, the session's lookup) or here (the body, the action's module). */
+const STOPPED = "[desktop action] the call stopped before its action";
+
+/** The prelude's refusals, as the call has always worded them. */
+function refusal(status: DesktopRefusal): Response {
+  return status === 401 ? answer(401, { ok: false, error: "signed-out" }) : answer(503, { ok: false, error: "unavailable" });
 }
 
 export async function runDesktopActionCall(request: Request): Promise<Response> {
-  const token = bearerToken(request.headers.get("authorization"));
-  if (!token) return answer(401, { ok: false, error: "signed-out" });
-  // A deployment missing its production setup answers before it opens any database (auth/mode.ts).
-  if (missingProductionSetup().length > 0) return answer(503, { ok: false, error: "unavailable" });
-  return runAsDesktopRequest(token, async () => {
+  return runDesktopSessionCall(request, async (db) => {
     let prepared: Prepared | Response;
     try {
       prepared = await prepare(request);
     } catch (error) {
-      // The database, the session's lookup or the action's module failed: nothing ran, and the device keeps its token.
+      // The body or the action's module failed: nothing ran, and the device keeps its token.
       const digest = errorDigest(error);
-      console.error(`[desktop action] the call stopped before its action (digest ${digest}):`, error);
+      console.error(`${STOPPED} (digest ${digest}):`, error);
       return answer(503, { ok: false, error: "unavailable" });
     }
     if (prepared instanceof Response) return prepared;
-    const { db, name, entry, action, args } = prepared;
+    const { name, entry, action, args } = prepared;
 
     let returned: { value: unknown } | null = null;
     let control: Exclude<Outcome, { result: Wire }> | null = null;
@@ -232,5 +223,5 @@ export async function runDesktopActionCall(request: Request): Promise<Response> 
       }
     }
     return answer(200, { ok: true, ...outcome, ...after });
-  });
+  }, refusal, STOPPED);
 }

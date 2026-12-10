@@ -82,6 +82,27 @@ describe("route protection", () => {
     expect((await desktop("/api/desktop/actions/run")).status).toBe(401);
     expect((await visit("/team")).headers.get("location")).toBe("https://team.example/setup");
   });
+  // Added 10 Dec 2026 (UNIIVERSE 2.0, phase 7 images): the shell fetches members' pictures from /api/desktop/images/ with the device's bearer
+  // token, and branding and the public pages' pictures from their public routes with no credentials at all.
+  it("passes the desktop's member pictures on a session-shaped bearer token alone, and leaves branding and the public pictures open", async () => {
+    const get = (path: string, headers: Record<string, string> = {}) => proxy(new NextRequest(`https://team.example${path}`, { headers }));
+    const bearer = { authorization: `Bearer s1.${"x".repeat(40)}` };
+    const id = "00000000-0000-4000-8000-000000000000";
+    const matched = (path: string) => config.matcher.some((m) => new RegExp(`^${m}$`).test(path));
+    for (const path of [`/api/desktop/images/avatars/${id}?v=1`, `/api/desktop/images/card-banners/${id}?v=1`]) {
+      expect(matched(path.split("?")[0]!), path).toBe(true);
+      expect((await get(path, bearer)).headers.get("x-middleware-next"), path).toBe("1");
+      const refused: Record<string, string>[] = [{}, { authorization: "Bearer abc" }, { authorization: `Basic s1.${"x".repeat(40)}` }, { cookie: `uniiverse_session=s1.${"x".repeat(40)}` }];
+      for (const headers of refused) {
+        const res = await get(path, headers);
+        expect(res.status, `${path} ${JSON.stringify(headers)}`).toBe(401);
+        expect(await res.json()).toEqual({ error: "Unauthorised" });
+      }
+    }
+    for (const path of ["/api/branding/logo?v=1", "/api/branding/background-static?v=1", `/api/public/avatars/${id}?v=1`, `/api/public/card-banners/${id}?v=1`]) {
+      expect((await get(path)).headers.get("x-middleware-next"), path).toBe("1");
+    }
+  });
   it("keeps Riot's ownership file to the code alone (no newline, nothing else)", () => {
     expect(readFileSync("public/riot.txt", "utf8")).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
   });
