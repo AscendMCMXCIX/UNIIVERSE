@@ -304,6 +304,18 @@ mod tests {
         origins(&["tauri://localhost", "http://localhost:5173"]).with_srcdoc_frames()
     }
 
+    /// This build's own origins, from tauri.conf.json's main window (`for_app`).
+    fn this_build() -> AppOrigins {
+        let config: Config = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        let window = config
+            .app
+            .windows
+            .iter()
+            .find(|w| w.label == "main")
+            .unwrap();
+        AppOrigins::for_app(&config, window)
+    }
+
     /// A policy whose opener records what it is handed.
     fn recording(origins: AppOrigins) -> (Policy, Arc<Mutex<Vec<String>>>) {
         let opened = Arc::new(Mutex::new(Vec::new()));
@@ -340,6 +352,8 @@ mod tests {
             "https://evil.example/tauri.localhost",
             "https://user:secret@tauri.localhost/",
             "https://user@tauri.localhost/",
+            // A password with no username: the url crate gives an empty username.
+            "https://:secret@tauri.localhost/",
             "tauri://localhost/",
             "about:blank",
             "data:text/html,x",
@@ -351,6 +365,9 @@ mod tests {
             "https://tauri.localhost/",
             "tauri://localhost:1/",
             "tauri://example.com/",
+            "tauri://user:secret@localhost/",
+            "tauri://user@localhost/",
+            "tauri://:secret@localhost/",
             "about:blank",
         ] {
             assert!(!linux.contains(&url(outside)), "{outside}");
@@ -363,18 +380,13 @@ mod tests {
         assert!(dev.contains(&url("http://localhost:5173/team")));
         assert!(!dev.contains(&url("http://localhost:5174/")));
         assert!(!dev.contains(&url("http://127.0.0.1:5173/")));
+        assert!(!dev.contains(&url("http://user@localhost:5173/")));
+        assert!(!dev.contains(&url("http://:secret@localhost:5173/")));
     }
 
     #[test]
     fn the_build_s_own_origins_come_from_its_configuration() {
-        let config: Config = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
-        let window = config
-            .app
-            .windows
-            .iter()
-            .find(|w| w.label == "main")
-            .unwrap();
-        let app = AppOrigins::for_app(&config, window);
+        let app = this_build();
         let protocol = if cfg!(windows) {
             "https://tauri.localhost/"
         } else {
@@ -393,6 +405,30 @@ mod tests {
             !cfg!(windows),
             "the app's srcdoc frames, outside Windows only"
         );
+    }
+
+    #[test]
+    fn the_build_s_own_origin_refuses_a_password_and_every_scheme_but_blob_around_it() {
+        // The password and other-scheme rows of the tables, against this build's own origins
+        // (`for_app`): Windows' https://tauri.localhost when built for Windows, tauri://localhost
+        // elsewhere.
+        let app = this_build();
+        let page = if cfg!(windows) {
+            "https://tauri.localhost/x"
+        } else {
+            "tauri://localhost/x"
+        };
+        assert_eq!(classify(&url(page), &app), Kind::App);
+        let with_password = page.replacen("://", "://:secret@", 1);
+        assert_eq!(classify(&url(&with_password), &app), Kind::Refuse);
+        // The development server's origin, which unit tests build in (cfg(dev)).
+        let development = url("http://:secret@localhost:5173/x");
+        assert_eq!(classify(&development, &app), Kind::Refuse);
+        assert_eq!(classify(&url(&format!("blob:{page}")), &app), Kind::App);
+        for scheme in ["javascript", "data", "view-source"] {
+            let inside = format!("{scheme}:{page}");
+            assert_eq!(classify(&url(&inside), &app), Kind::Refuse, "{inside}");
+        }
     }
 
     #[test]
@@ -432,6 +468,7 @@ mod tests {
             format!("blob:tauri://localhost/{id}"),
             format!("blob:http://tauri.localhost/{id}"),
             format!("blob:https://user@tauri.localhost/{id}"),
+            format!("blob:https://:secret@tauri.localhost/{id}"),
             format!("blob:blob:https://tauri.localhost/{id}"),
             "blob:".to_owned(),
         ] {
@@ -445,6 +482,33 @@ mod tests {
             classify(&url(&format!("blob:https://tauri.localhost/{id}")), &linux),
             Kind::Refuse
         );
+    }
+
+    #[test]
+    fn only_a_blob_address_is_the_app_s_by_the_address_inside_it() {
+        // The url crate gives every opaque address its inner text as its path, a blob's and a
+        // script's alike: only blob: is read for the app's address inside it.
+        let cases = [
+            (windows(), "https://tauri.localhost/x"),
+            (linux(), "tauri://localhost/x"),
+            (development(), "tauri://localhost/x"),
+            (development(), "http://localhost:5173/x"),
+        ];
+        for (origins, page) in cases {
+            assert_eq!(classify(&url(&format!("blob:{page}")), &origins), Kind::App);
+            for inside in [
+                format!("javascript:{page}%0Aalert(1)"),
+                format!("data:{page}"),
+                format!("about:{page}"),
+                format!("view-source:{page}"),
+                format!("filesystem:{page}"),
+            ] {
+                let inside = url(&inside);
+                let inner = url(inside.path());
+                assert!(origins.contains(&inner), "{inside}: the app's own address");
+                assert_eq!(classify(&inside, &origins), Kind::Refuse, "{inside}");
+            }
+        }
     }
 
     #[test]
@@ -547,6 +611,7 @@ mod tests {
             "https://example.com:8443/",
             "https://user:pass@example.com/",
             "https://user@example.com/",
+            "https://:secret@example.com/",
             // Local and single-label names, trailing dots dropped.
             "https://localhost/",
             "https://localhost./",
@@ -572,6 +637,37 @@ mod tests {
             classify(&url("http://localhost:5173/"), &development()),
             Kind::App
         );
+    }
+
+    #[test]
+    fn a_password_with_no_username_is_refused_and_never_opened() {
+        // The url crate gives https://:secret@host/ an empty username and the password: the shell
+        // checks both, for an external address and for each build's own origins.
+        let addresses = [
+            "https://:secret@example.com/",
+            "https://:secret@tauri.localhost/",
+            "tauri://:secret@localhost/",
+            "http://:secret@localhost:5173/",
+        ]
+        .map(url);
+        for address in &addresses {
+            assert_eq!(
+                (address.username(), address.password()),
+                ("", Some("secret"))
+            );
+        }
+        for origins in [windows(), linux(), development()] {
+            let (policy, opened) = recording(origins.clone());
+            for address in &addresses {
+                assert_eq!(classify(address, &origins), Kind::Refuse, "{address}");
+                assert!(!policy.navigation(address), "{address}");
+                assert!(matches!(
+                    policy.new_window::<tauri::Wry>(address),
+                    NewWindowResponse::Deny
+                ));
+            }
+            assert!(opened.lock().unwrap().is_empty(), "nothing opened");
+        }
     }
 
     #[test]

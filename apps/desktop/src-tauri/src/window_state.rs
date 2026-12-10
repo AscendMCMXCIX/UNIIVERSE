@@ -800,6 +800,8 @@ pub fn save_now<R: Runtime>(app: &AppHandle<R>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Barrier;
     use std::time::Instant;
 
     /// A folder of the test's own in the system's temporary folder, removed when dropped.
@@ -1677,6 +1679,130 @@ mod tests {
         assert_eq!(recorder.recorded(), None);
         assert!(changes.try_recv().is_err());
         assert!(recorder.save().is_ok());
+    }
+
+    #[test]
+    fn saves_from_several_threads_never_interleave_and_the_last_holds_the_latest() {
+        // The writer thread's flush, a close on the main thread and update_install's save on an
+        // async worker can save at the same moment, through one recorder and one temporary file.
+        // Each save holds the file's lock, and takes what has been recorded once it holds it: every
+        // save succeeds, a reader never finds half a save, and once the saves are over the file
+        // holds what was recorded last. Without the lock, one save truncates or renames away
+        // another's temporary file; with what it writes taken before the lock, an older window can
+        // be written last.
+        const THREADS: u32 = 4;
+        const ROUNDS: u32 = 100;
+        const SAVES: u32 = 2;
+        // A window of each save's own: thread t's save n records (1000t + n, 80), 1000+t × 700+n.
+        let window = |thread: u32, save: u32| {
+            let x = i32::try_from(thread * 1000 + save).unwrap();
+            (x, 1000 + thread, 700 + save)
+        };
+        let scratch = Scratch::new("overlapping");
+        let (recorder, _changes) = Recorder::new(Some(scratch.0.clone()));
+        recorder.placed(saved(232, 46, 1440.0, 900.0, 1.0, false));
+        recorder.start();
+        recorder.save().unwrap();
+        let recorder = Arc::new(recorder);
+        let saving = Arc::new(AtomicBool::new(true));
+        let reader = {
+            let (folder, saving) = (scratch.0.clone(), Arc::clone(&saving));
+            std::thread::spawn(move || {
+                let (mut reads, mut missing) = (0_u32, 0_u32);
+                while saving.load(Ordering::Acquire) {
+                    reads += 1;
+                    missing += u32::from(read(&folder, MINIMUM).is_none());
+                }
+                (reads, missing)
+            })
+        };
+        let (mut failed, mut stale) = (Vec::new(), Vec::new());
+        for round in 0..ROUNDS {
+            let start = Arc::new(Barrier::new(THREADS as usize));
+            let savers: Vec<_> = (0..THREADS)
+                .map(|thread| {
+                    let (recorder, start) = (Arc::clone(&recorder), Arc::clone(&start));
+                    std::thread::spawn(move || {
+                        start.wait();
+                        let mut failed = Vec::new();
+                        for save in round * SAVES..(round + 1) * SAVES {
+                            let (x, width, height) = window(thread, save);
+                            recorder.record(&shot(x, 80, width, height, 1.0));
+                            if let Err(error) = recorder.save() {
+                                failed.push(error.to_string());
+                            }
+                        }
+                        failed
+                    })
+                })
+                .collect();
+            for saver in savers {
+                // A saver that panicked counts as failed, and the reader is still stopped.
+                failed.extend(saver.join().unwrap_or_else(|_| vec!["panicked".to_owned()]));
+            }
+            // The round's saves are over: the file holds what was recorded last.
+            let (found, latest) = (read(&scratch.0, MINIMUM), recorder.recorded());
+            if found != latest {
+                stale.push((round, found, latest));
+            }
+        }
+        saving.store(false, Ordering::Release);
+        let (reads, missing) = reader.join().unwrap();
+        assert!(
+            failed.is_empty(),
+            "{} of {} saves failed, the first: {:?}",
+            failed.len(),
+            THREADS * ROUNDS * SAVES,
+            failed.first()
+        );
+        assert_eq!(missing, 0, "no save found in {missing} of {reads} reads");
+        assert!(
+            stale.is_empty(),
+            "after {} of {ROUNDS} rounds the file did not hold the latest, the first: {:?}",
+            stale.len(),
+            stale.first()
+        );
+        // What was recorded last is one thread's last window.
+        let last_of = |thread: u32| {
+            let (x, width, height) = window(thread, ROUNDS * SAVES - 1);
+            Some(saved(x, 80, width.into(), height.into(), 1.0, false))
+        };
+        let latest = recorder.recorded();
+        assert!(
+            (0..THREADS).any(|thread| latest == last_of(thread)),
+            "{latest:?}"
+        );
+        assert!(!scratch.0.join(TEMPORARY_FILE).exists());
+    }
+
+    #[test]
+    fn a_save_waits_for_the_one_writing_and_then_writes_what_is_recorded_by_then() {
+        // The test holds the file's lock, as a save that is writing does. Another save waits for
+        // it, and then writes what has been recorded by the time it holds the lock, not what was
+        // recorded when it began to wait.
+        let scratch = Scratch::new("waiting");
+        let (recorder, _changes) = Recorder::new(Some(scratch.0.clone()));
+        recorder.placed(saved(232, 46, 1440.0, 900.0, 1.0, false));
+        recorder.start();
+        let recorder = Arc::new(recorder);
+        let writing = recorder.file.lock().unwrap();
+        recorder.record(&shot(300, 200, 1100, 760, 1.0));
+        let waiting = {
+            let recorder = Arc::clone(&recorder);
+            std::thread::spawn(move || recorder.save())
+        };
+        // Time for the waiting save to reach the lock (and to read the recorder, were it to read
+        // it before the lock). Nothing is written meanwhile.
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(
+            !scratch.file().exists(),
+            "written while another save held the lock"
+        );
+        recorder.record(&shot(500, 300, 1200, 800, 1.0));
+        drop(writing);
+        waiting.join().unwrap().unwrap();
+        let latest = saved(500, 300, 1200.0, 800.0, 1.0, false);
+        assert_eq!(read(&scratch.0, MINIMUM), Some(latest));
     }
 
     // ---- the writer ----
