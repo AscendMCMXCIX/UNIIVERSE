@@ -288,7 +288,7 @@ Neither the app nor WebView2 encrypts them. The sign-in token is not there: it i
 
 **Consequences:** each phase lands when it is green, and the next starts from a reviewed base. Without it nothing stalls: phases stack as ready pull requests, with CI. But each later pull request then carries the earlier phases' changes. Nothing deploys either way, because Vercel builds production only from `main`.
 
-**Your step:** reply "Approve D6", or "per phase". Optional: a ruleset on `uniiverse-2.0` that requires a pull request and the "CI gate" check. Do not require the path-filtered Desktop checks: they would block pull requests they never run on.
+**Your step:** reply "Approve D6", or "per phase". Optional: a branch ruleset on `uniiverse-2.0`, with Enforcement status Active, that requires a pull request and the "CI gate" check. Do not require the path-filtered Desktop checks: they would block pull requests they never run on.
 
 ### D7 · A deployment that is not production
 
@@ -359,7 +359,10 @@ Phase 7's image work has built A, switched off (tested locally, on Linux only): 
 
 **Corrected under delegation:** several documents say production can go back to 1.0 by Instant Rollback, with no build (`PRESERVATION.md`, `scripts/vercel-ignore-build.sh:34`, `docs/HOSTING_USAGE.md:410`). On Hobby, a rollback reaches only the previous production deployment. Once anything else is deployed, going back is a revert merge.
 
-**Steps, if you want it:** Releases → Draft a new release → a new tag `uniiverse-1.0-baseline` on `baseline/uniiverse-1.0-production` → Publish (or push the tag from your own clone). Then two rulesets, one for the tag and one for `baseline/*` branches, each with Restrict updates, Restrict deletions and Block force pushes.
+**Steps, if you want it:**
+1. Releases → Draft a new release (with no release yet, the button may read "Create a new release") → Choose a tag → type `uniiverse-1.0-baseline` → Create new tag → Target → `baseline/uniiverse-1.0-production` → Publish release (or push the tag from your own clone).
+2. Settings → Rulesets → New ruleset → New tag ruleset. Type a name. Set Enforcement status to **Active**: GitHub starts a ruleset as Disabled, and a Disabled ruleset protects nothing. Add a target, and include the pattern `uniiverse-1.0-baseline`. Tick Restrict updates, and leave Restrict deletions and Block force pushes ticked (GitHub ticks those two for you). Then Create.
+3. Repeat step 2 with New branch ruleset and the pattern `baseline/*`.
 
 ### A2 · Prove your copy of the backup passphrase
 

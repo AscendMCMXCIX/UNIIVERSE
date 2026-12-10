@@ -116,7 +116,7 @@ So the backups are proven restorable by the automated restore check, not merely 
 
 ## 7. Owner actions (none blocks development)
 
-1. **Protect the baseline.** Optional but recommended, 3 minutes. GitHub → Releases → Draft a new release → tag `uniiverse-1.0-baseline`, target branch `baseline/uniiverse-1.0-production` → Publish. Then two rulesets, since a ruleset covers either branches or tags: Settings → Rules → New branch ruleset for `baseline/*`, and New tag ruleset for `uniiverse-1.0-baseline`, each with Restrict updates, Restrict deletions and Block force pushes. A session cannot create tags or rulesets.
+1. **Protect the baseline.** Optional but recommended, 3 minutes. GitHub → Releases → Draft a new release → tag `uniiverse-1.0-baseline`, target branch `baseline/uniiverse-1.0-production` → Publish. Then two rulesets, since a ruleset covers either branches or tags: Settings → Rulesets → New ruleset → New branch ruleset for `baseline/*`, and New tag ruleset for `uniiverse-1.0-baseline`, each set to Active (GitHub creates a ruleset Disabled, which protects nothing) and with Restrict updates, Restrict deletions and Block force pushes. A session cannot create tags or rulesets.
 2. **Prove your copy of the backup passphrase** before any 2.0 change reaches production (not needed before then). `docs/BACKUPS.md`, "Open and check a backup", with the newest backup.
 3. **Production secrets for Production only** (`docs/OWNER_ACTIONS.md`, item 7). It already matters for 1.0, and it closes the preview path to production's database for 2.0's whole life.
 4. **Keep the environment variable values** (`UNIIVERSE_AUTH_SECRET` above all) in your password manager next to `BACKUP_PASSPHRASE`.
