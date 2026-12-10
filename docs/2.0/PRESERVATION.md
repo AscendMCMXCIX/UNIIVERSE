@@ -73,7 +73,7 @@ What this session verified on 9 Dec 2026 (read access to the private repository,
 | Backup age | Passed daily up to 8 Dec 2026 (run `48109514631`) |
 | Copies kept | 7 Dec (until 4 Jan 2027), 30 Nov (until 28 Dec), 23 Nov (until 21 Dec), 20 Nov (until 18 Dec), 17 Nov (until 15 Dec); manifests kept 90 days |
 
-So the backups are proven restorable by the automated restore check, not merely created. Two things this session cannot and should not do: decrypt a backup (only the owner holds `BACKUP_PASSPHRASE`), and handle production personal data. The owner's own copy of the passphrase was last proven on 6 Nov 2026 (`docs/BACKUPS.md`, one-time setup step 4); owner action 2 repeats that proof before any 2.0 change reaches production.
+So the backups are proven restorable by the automated restore check, not merely created. Two things this session cannot and should not do: decrypt a backup (only the owner holds `BACKUP_PASSPHRASE`), and handle production personal data. The owner's own copy of the passphrase was last recorded as proven on 4 Nov 2026, before the private repository's passphrase was set on 6 Nov (`docs/BACKUPS.md`); owner action 2 repeats that proof before any 2.0 change reaches production.
 
 **What a backup does not hold**, and where it is re-created from (`docs/BACKUPS.md`, "Restoring production", step 5):
 - Supabase `pg_cron` schedules (the ten-minute tick and the five-minute rank watch) and the Vault secret they send: Data jobs `rank-schedule`, and `docs/DEPLOYMENT.md` §4c.

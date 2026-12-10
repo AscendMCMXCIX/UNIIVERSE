@@ -164,6 +164,7 @@ Each was a factual error found while researching the register. All are fixed on 
 - `docs/2.0/SYNC.md` said sign-out empties the copy with SQL (`clearCopy`), which leaves old rows in PGlite's files. Sign-out deletes the copy's folder (phase 7's lifecycle).
 - The product-name migration is `0045`, not `0043` (`src/domain/branding.ts`) or `0044` (`docs/ARCHITECTURE.md`).
 - A ruleset covers branches or tags, not both, so protecting the baseline takes two (`PRESERVATION.md` §7). Each must also be set to Active: GitHub creates a ruleset Disabled, and a Disabled ruleset protects nothing (GitHub's rulesets documentation, read 10 Dec 2026). `PRESERVATION.md` §7, the register's A1 and the optional ruleset in its D6 now say so.
+- `PRESERVATION.md` §3 said the owner's copy of the backup passphrase was last proven on 6 Nov 2026, citing a setup instruction. The last record is the owner's decryption of 4 Nov, before the private backup repository's passphrase was set on 6 Nov (`docs/BACKUPS.md`). `PRESERVATION.md` and the register's A2 now say so.
 - `PLAN.md` §5's tables and `FEATURE_PARITY.md`'s open questions now point to the register. The register corrects their earlier errors: D1's recommendation, D6's fallback, A7's timing, what D3 and A5 block, and Q4's "new command".
 - `docs/2.0/TESTING.md` §5 gave the Desktop workflow's outline, not the workflow as built. It now names the real path filters and the Windows runner (`windows-2025`).
 - ADR 0008's facts, as they stood on 10 Dec 2026:

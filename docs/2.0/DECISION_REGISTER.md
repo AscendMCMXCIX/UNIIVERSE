@@ -368,7 +368,7 @@ Phase 7's image work has built A, switched off (tested locally, on Linux only): 
 
 **Needs you:** yes. Only you hold it, and a decrypted backup holds production personal data that a session must not handle.
 
-**Recommendation:** the five-minute check, now. Your copy was last proven on 6 November 2026. Every weekly run already proves that the backups restore; this proves that your copy of the passphrase opens them. The full restore check is optional.
+**Recommendation:** the five-minute check, now. No record shows your copy opening a backup made since you set the passphrase in `uniiverse-backups` on 6 November 2026; your last recorded decryption was on 4 November (`docs/BACKUPS.md`). Every weekly run already proves that the backups restore; this proves that your copy of the passphrase opens them. The full restore check is optional.
 
 **Steps:**
 1. uniiverse-backups → Actions → Database backup → the newest successful run → download the artifact named `database-backup-<run>` (not `database-backup-manifest-<run>`) and unzip it.
@@ -599,6 +599,7 @@ Fixed under delegation, unless marked as yours:
 - **ADR 0004's at-rest analysis:** a key kept in the member's own account would protect more than it said, and less than its example claimed (D4). `SYNC.md` described sign-out as emptying the copy with SQL; it deletes the copy's folder.
 - **The copy's scope:** `players.notes`, which the website keeps from other members, reached their copies. It leaves the copy (D4), and the other open scope questions stay with the sync's security review.
 - **Rollback claims** (A1).
+- **When your copy of the backup passphrase was last proven** (A2): `PRESERVATION.md` said 6 November; the last record is 4 November.
 - **"Signs sessions"** for `UNIIVERSE_AUTH_SECRET` (A4).
 - **`PLAN.md` §5:** D1's recommendation; D6's fallback (committing straight to `uniiverse-2.0` would skip CI's gate); A7's timing; what D3 and A5 block; Q4's "new command". §5 now points here.
 - **`TESTING.md` §5:** the Desktop workflow's real path filters and Windows runner (`windows-2025`), in place of the outline's.
