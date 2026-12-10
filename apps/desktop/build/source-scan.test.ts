@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { importMetaReads, pageReads, valueImports } from "./source-scan.ts";
+import { addressReads, codeNames, importMetaReads, pageReads, valueImports } from "./source-scan.ts";
 
 /*
   The source checks fire on what they look for, and only on code: the tests that use them
@@ -76,6 +76,68 @@ describe("pageReads", () => {
       "performance.now();",
     ].join("\n");
     expect(pageReads(text)).toEqual([]);
+  });
+});
+
+describe("addressReads", () => {
+  it("finds the page's address and its history, read as globals, through the window or document, by property or by quoted name", () => {
+    const text = [
+      'const a = new URLSearchParams(typeof location === "undefined" ? "" : location.search);',
+      "const b = window.location.search + self.location.href + globalThis.location.hash;",
+      "const c = document.location.pathname + document.URL + document.documentURI + document.baseURI + document.referrer;",
+      'const d = window["location"].search + top.location.href;',
+      "history.back(); window.history.state; navigation.currentEntry;",
+      "const { location: where } = window;",
+      "const e = { location };",
+    ].join("\n");
+    expect(addressReads(text)).toEqual([
+      "location (line 1)",
+      "location (line 1)",
+      "window.location (line 2)",
+      "self.location (line 2)",
+      "globalThis.location (line 2)",
+      "document.location (line 3)",
+      "document.URL (line 3)",
+      "document.documentURI (line 3)",
+      "document.baseURI (line 3)",
+      "document.referrer (line 3)",
+      "window.location (line 4)",
+      "top.location (line 4)",
+      "history (line 5)",
+      "window.history (line 5)",
+      "navigation (line 5)",
+      "location (line 6)",
+      "location (line 7)",
+    ]);
+  });
+
+  it("passes the window's and document's other properties, names of the code's own, comments and strings", () => {
+    const text = [
+      "// window.location and location.search, in a comment",
+      'const text = "location.search and document.URL, in a string";',
+      "const bridge = typeof window !== 'undefined' && (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;",
+      "const g = globalThis as { Buffer?: unknown }; g.Buffer ??= 1; globalThis.crypto.getRandomValues(new Uint8Array(1));",
+      "const cookies = document.cookie; document.getElementById('app'); const parts = new URLSearchParams('a=1');",
+      "const routed = { location: 1 }; const read = routed.location + router.value.location.search;",
+      "interface Shape { location: string; history(): void }",
+      "const worker = new URL('./w.ts', import.meta.url);",
+    ].join("\n");
+    expect(addressReads(text)).toEqual([]);
+  });
+});
+
+describe("codeNames", () => {
+  it("names what the code uses, however it is written, and nothing from comments or strings", () => {
+    const text = [
+      'import { setDesktopSession } from "./session-state";',
+      "import * as facts from './server-facts';",
+      "facts.setServerFacts(null);",
+      "// signIn, in a comment",
+      'const text = "signOut, in a string";',
+    ].join("\n");
+    const names = codeNames(text);
+    expect(["setDesktopSession", "facts", "setServerFacts", "text"].filter((name) => !names.has(name))).toEqual([]);
+    expect(["signIn", "signOut"].filter((name) => names.has(name))).toEqual([]);
   });
 });
 
