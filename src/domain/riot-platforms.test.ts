@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { accountRegionFor, DEFAULT_RIOT_PLATFORM, normaliseRiotRegionAnswer, parsePlatformSpec, parsePlatforms, platformsInRegion, regionFor, RIOT_PLATFORM_IDS, RIOT_PLATFORMS } from "./riot-platforms";
+import { accountRegionFor, DEFAULT_RIOT_PLATFORM, normaliseRiotRegionAnswer, parsePlatformSpec, parsePlatforms, platformsInRegion, regionFor, RIOT_PLATFORM_IDS, RIOT_PLATFORM_LIST } from "./riot-platforms";
 
 describe("Riot platform registry", () => {
   it("lists every public League of Legends platform exactly once, with a region each", () => {
     const required = ["br1", "eun1", "euw1", "jp1", "kr", "la1", "la2", "na1", "oc1", "tr1", "ru", "ph2", "sg2", "th2", "tw2", "vn2"];
     for (const id of required) expect(RIOT_PLATFORM_IDS).toContain(id);
     expect(new Set(RIOT_PLATFORM_IDS).size).toBe(RIOT_PLATFORM_IDS.length);
-    for (const p of RIOT_PLATFORMS) expect(["americas", "europe", "asia", "sea"]).toContain(p.region);
+    for (const p of RIOT_PLATFORM_LIST) expect(["americas", "europe", "asia", "sea"]).toContain(p.region);
     expect(RIOT_PLATFORM_IDS.some((id) => id.startsWith("cn"))).toBe(false);
   });
 

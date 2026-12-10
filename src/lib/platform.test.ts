@@ -49,6 +49,6 @@ describe("the platform flag", () => {
     expect(IMPORTS_THE_FLAG.test("import { PLATFORM } from '../lib/platform';")).toBe(true);
     expect(IMPORTS_THE_FLAG.test('import { PLATFORM } from "./platform";')).toBe(true);
     expect(IMPORTS_THE_FLAG.test('import { PLATFORMS } from "@/domain/platforms";')).toBe(false);
-    expect(IMPORTS_THE_FLAG.test('import { RIOT_PLATFORMS } from "@/domain/riot-platforms";')).toBe(false);
+    expect(IMPORTS_THE_FLAG.test('import { RIOT_PLATFORM_LIST } from "@/domain/riot-platforms";')).toBe(false);
   });
 });

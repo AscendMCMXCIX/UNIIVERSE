@@ -19,7 +19,14 @@ export interface RiotPlatform {
   region: RiotRegion;
 }
 
-export const RIOT_PLATFORMS: readonly RiotPlatform[] = [
+/**
+ * Every platform, in selector order. Not called RIOT_PLATFORMS, the server variable that names the
+ * server the Riot key check asks (.env.example): the desktop's release build keeps the names of the
+ * modules its start loads as written (that file holds PGlite, whose direct eval stops the minifier
+ * renaming them), and its release scan refuses a server variable's name anywhere in the build
+ * (apps/desktop/build/release-scan.mjs).
+ */
+export const RIOT_PLATFORM_LIST: readonly RiotPlatform[] = [
   { id: "oc1", label: "OCE", name: "Oceania", region: "sea" },
   { id: "euw1", label: "EUW", name: "Europe West", region: "europe" },
   { id: "eun1", label: "EUNE", name: "Europe Nordic & East", region: "europe" },
@@ -39,9 +46,9 @@ export const RIOT_PLATFORMS: readonly RiotPlatform[] = [
   { id: "vn2", label: "VN", name: "Vietnam", region: "sea" },
 ] as const;
 
-const BY_ID: ReadonlyMap<string, RiotPlatform> = new Map(RIOT_PLATFORMS.map((p) => [p.id, p]));
+const BY_ID: ReadonlyMap<string, RiotPlatform> = new Map(RIOT_PLATFORM_LIST.map((p) => [p.id, p]));
 
-export const RIOT_PLATFORM_IDS: readonly string[] = RIOT_PLATFORMS.map((p) => p.id);
+export const RIOT_PLATFORM_IDS: readonly string[] = RIOT_PLATFORM_LIST.map((p) => p.id);
 export const RIOT_REGIONS: readonly RiotRegion[] = ["americas", "europe", "asia", "sea"];
 
 /** Players new to the app most often come from this server; the signup region selector starts here. */
@@ -81,7 +88,7 @@ export function platformName(id: string): string {
 
 /** Platforms served by a regional host, in list order. */
 export function platformsInRegion(region: RiotRegion): string[] {
-  return RIOT_PLATFORMS.filter((p) => p.region === region).map((p) => p.id);
+  return RIOT_PLATFORM_LIST.filter((p) => p.region === region).map((p) => p.id);
 }
 
 /**

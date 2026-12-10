@@ -34,6 +34,7 @@ This guide assumes no prior deployment experience. The whole setup takes about 3
    | `RIOT_API_KEY` | your Riot key | for linked accounts |
    | `RIOT_PLATFORMS` | the server the Riot key check asks, e.g. `oc1` | optional (default `oc1`) |
    | `RIOT_DEFAULT_PLATFORM` | server the sign-up region selector starts on (default `oc1`; Riot confirms each account's real server) | optional |
+   | `NEXT_PUBLIC_UNIIVERSE_TIME_ZONE` | the time zone every date and time is written in, an IANA name such as `Europe/London` (default `Australia/Sydney`; a name the runtime does not know gives UTC). Written into the build, so a change needs a redeploy. The desktop app's build never holds it: the app is to use the zone the server reports | optional |
 
    Generate random strings with `openssl rand -hex 32` or any password manager. Enter them only in Vercel's Environment Variables screen (or `.env.local` locally) — never in chat, commits or the repository.
 4. Click **Deploy**. On first start the app creates its tables and syncs champions. Open the URL: the **setup page** asks for the setup key, a username, your Riot ID, your main role and a password, and creates the owner account together with its player profile. From then on everyone signs in at `/login` with username + password.

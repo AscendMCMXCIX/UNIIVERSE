@@ -9,7 +9,9 @@
       on this thread), and ?store=mirror uses PGlite's memory-mirrored backend;
     - who is signed in: ?as=<username>, the local owner by default; ?as=member is the web demo's
       member (src/server/auth/demo-viewer.ts);
-    - what the server says: ?riot=on stands for a server that holds a Riot API key;
+    - what the server says: ?riot=on stands for a server that holds a Riot API key, and
+      ?zone=<name> for one whose pages write dates in that time zone; both are read as the server's
+      own answer is (readServerFacts), so a zone in no zone's shape is dropped;
     - the hooks that the browser tests, the native check and the performance checks read:
       __desktopDb (the database client, once open), __desktopBoot (the start's timings, once the
       first page is rendered), __desktopNavTimings and __desktopRouter (the router's timings and the
@@ -25,6 +27,7 @@ import type { Session } from "@/server/auth/permissions";
 import { players } from "@/server/db/schema";
 import type { Db } from "@/server/db/types";
 import { localDatabaseExists, openLocalDatabase } from "../platform/local-db";
+import { readServerFacts } from "../platform/server-facts";
 import type * as Release from "../platform/start-inputs";
 import type { StartInputs } from "../platform/start-inputs";
 import { navTimings } from "../router/app";
@@ -76,8 +79,14 @@ export const startInputs: StartInputs = {
     return user && user.isActive ? sessionFromUser(user) : null;
   },
 
-  // The prototype has no server; ?riot=on stands for one that holds a Riot API key.
-  serverFacts: () => (param("riot") === "on" ? { riotConfigured: true, publicRiotData: false } : null),
+  // The prototype has no server; ?riot=on stands for one that holds a Riot API key, and ?zone= for
+  // the time zone its pages use. Neither: the server has not said.
+  serverFacts() {
+    const riot = param("riot") === "on";
+    const zone = param("zone");
+    if (!riot && zone === null) return null;
+    return readServerFacts({ riotConfigured: riot, publicRiotData: false, ...(zone === null ? {} : { timeZone: zone }) });
+  },
 
   opened(client) {
     (window as unknown as { __desktopDb: unknown }).__desktopDb = client;

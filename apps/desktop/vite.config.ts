@@ -89,6 +89,7 @@ const SWAPS: Record<string, string> = {
   [`${webSrc}/lib/platform`]: `${platform}/platform.ts`,
   [`${webSrc}/server/riot/configured`]: `${platform}/riot-configured.ts`,
   [`${webSrc}/server/public/access`]: `${platform}/public-access.ts`,
+  [`${webSrc}/lib/time-zone-setting`]: `${platform}/time-zone-setting.ts`,
   [`${webSrc}/server/riot/api/client`]: `${platform}/riot-client.ts`,
   [`${webSrc}/server/jobs/index`]: `${platform}/jobs.ts`,
 };
