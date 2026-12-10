@@ -98,6 +98,14 @@ describe("Vercel ignored build step", () => {
       }
     });
   });
+  // A build the ignore step cancels still counts as a full deployment against Hobby's 100 a day,
+  // and takes the one build slot (vercel.com/docs/project-configuration/project-settings), so the
+  // 2.0 branches, which never deploy (CLAUDE.md §9), create no deployment at all. Every other
+  // branch keeps Vercel's default, so main deploys and a preview/ branch can still be asked for.
+  it("creates no deployment for the 2.0 branches, and leaves every other branch to the ignore step", () => {
+    const config = JSON.parse(readFileSync(path.join(root, "vercel.json"), "utf8")) as { git?: { deploymentEnabled?: Record<string, boolean> } };
+    expect(config.git?.deploymentEnabled).toEqual({ "uniiverse-2.0": false, "2.0/**": false });
+  });
   // A production deployment costs Vercel Active CPU (cold starts, and the Production check runs
   // against it): a merge of tests or tooling alone does not deploy (docs/HOSTING_USAGE.md).
   const appFiles = (names: string[]) =>
