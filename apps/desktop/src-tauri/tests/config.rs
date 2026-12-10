@@ -3,6 +3,12 @@
 //! remote server, no asset protocol, no global Tauri object, the https scheme on Windows
 //! (fixed for good: changing it later would move the web view's storage, the local database
 //! included, to another origin), and no updater configuration that does not require signed versions.
+//! The main window is the shell's to build and show (docs/2.0/decisions/0016-window-and-shell.md),
+//! its navigation goes through the shell's policy, its native title stays the product's name, and
+//! release builds have no developer tools. The app keeps to one instance, and a second launch looks
+//! for the app's own window alone, by a class that is the running build's identifier. The window is
+//! placed while hidden, where it was last left, its size and position are recorded from its first
+//! show on, and they are saved before an update's installer starts. The shell prints no address.
 
 use serde_json::Value;
 
@@ -10,6 +16,33 @@ fn read(path: &str) -> Value {
     let full = format!("{}/{path}", env!("CARGO_MANIFEST_DIR"));
     serde_json::from_str(&std::fs::read_to_string(&full).unwrap_or_else(|e| panic!("{full}: {e}")))
         .unwrap()
+}
+
+fn text(path: &str) -> String {
+    let full = format!("{}/{path}", env!("CARGO_MANIFEST_DIR"));
+    std::fs::read_to_string(&full).unwrap_or_else(|e| panic!("{full}: {e}"))
+}
+
+/// Every Rust source file under src/, with its path, however deep.
+fn sources() -> Vec<(String, String)> {
+    fn walk(dir: &std::path::Path, out: &mut Vec<(String, String)>) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                walk(&path, out);
+            } else if path.extension().is_some_and(|e| e == "rs") {
+                let source = std::fs::read_to_string(&path).unwrap();
+                out.push((path.display().to_string(), source));
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(
+        &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
+        &mut out,
+    );
+    assert!(out.len() > 1, "the sources were found");
+    out
 }
 
 const COMMANDS: [&str; 6] = [
@@ -95,6 +128,314 @@ fn the_main_window_uses_the_https_scheme() {
     assert_eq!(windows.len(), 1);
     assert_eq!(windows[0]["label"], "main");
     assert_eq!(windows[0]["useHttpsScheme"], true);
+}
+
+#[test]
+fn the_main_window_is_built_by_the_shell_hidden_on_the_theme_s_background() {
+    let config = read("tauri.conf.json");
+    let window = &config["app"]["windows"][0];
+    assert_eq!(window["label"], "main");
+    // Built in the shell's setup with its handlers (src/window.rs), not by Tauri before it, and
+    // shown by the shell once the first page has loaded.
+    assert_eq!(window["create"], false);
+    assert_eq!(window["visible"], false);
+    // The theme's background (src/platform/shell-config.test.ts holds it equal to the web's) under
+    // a dark native title bar, which is kept: no frameless window, so Windows' snap layouts and the
+    // system's accessibility stay.
+    assert_eq!(window["backgroundColor"], "#0a0b12");
+    assert_eq!(window["theme"], "Dark");
+    assert_ne!(window["decorations"], false);
+    // No class in the configuration: the shell gives the window the running build's identifier as
+    // its class (the_window_s_class_is_the_running_identifier_given_by_the_shell). A class here
+    // would be overridden, and would name the release build's class in a build with another
+    // identifier (the test shell), whose configuration is this one merged with its own keys.
+    assert!(
+        window.get("windowClassname").is_none(),
+        "the window's class comes from the shell, not the configuration"
+    );
+    assert_eq!(window["title"], "UNIIVERSE");
+    assert_eq!(window["width"], 1440);
+    assert_eq!(window["height"], 900);
+    assert_eq!(window["minWidth"], 768);
+    assert_eq!(window["minHeight"], 520);
+    assert_eq!(window["center"], true);
+    assert_eq!(window["preventOverflow"], true);
+    assert!(
+        window.get("devtools").is_none(),
+        "no devtools setting in the configuration"
+    );
+    assert_eq!(window["useHttpsScheme"], true);
+}
+
+#[test]
+fn the_shell_builds_the_window_in_its_setup() {
+    assert!(text("src/lib.rs").contains(".setup(window::setup)"));
+}
+
+/// Where `needle` is in `haystack`, or a failure naming what the source should hold.
+fn position(haystack: &str, needle: &str) -> usize {
+    haystack
+        .find(needle)
+        .unwrap_or_else(|| panic!("the source holds {needle}"))
+}
+
+#[test]
+fn the_window_s_class_is_the_running_identifier_given_by_the_shell() {
+    // A second launch finds the first instance's window by its class (src/instance.rs). The class
+    // is the identifier of the build that runs, so a build with another identifier, as the test
+    // shell's, has a class of its own: neither brings the other's window forward. Tauri's default
+    // class, "Tauri Window", is shared by every Tauri app.
+    let config = read("tauri.conf.json");
+    let identifier = config["identifier"].as_str().unwrap();
+    assert_eq!(identifier, "app.uniiverse.desktop");
+    let running = |identifier: &str| tauri::Config {
+        identifier: identifier.to_owned(),
+        ..Default::default()
+    };
+    let class = uniiverse_desktop::instance::window_class;
+    assert_eq!(class(&running(identifier)), identifier);
+    let test_shell = format!("{identifier}.test");
+    assert_eq!(class(&running(&test_shell)), test_shell);
+    assert_ne!(class(&running(&test_shell)), class(&running(identifier)));
+    // window.rs gives the window that class, from the running app's configuration, once
+    // from_config has applied the configuration (which names no class) and before the window is
+    // built; and it looks for the first instance's window with the same configuration.
+    let window = text("src/window.rs");
+    let configured = position(&window, "let config = app.config();");
+    let built = position(
+        &window,
+        "WebviewWindowBuilder::from_config(app.handle(), window_config)?",
+    );
+    let classed = position(&window, ".window_classname(instance::window_class(config))");
+    let finished = built + position(&window[built..], ".build()?;");
+    assert!(configured < built && built < classed && classed < finished);
+    assert_eq!(window.matches(".window_classname(").count(), 1);
+    assert!(window.contains("|| instance::bring_to_front(config),"));
+}
+
+#[test]
+fn a_second_launch_hands_over_before_anything_is_built() {
+    // The one-instance step comes first in setup: a second launch exits there, having built no
+    // window and no web view. The first instance keeps its lock in Tauri's managed state.
+    let window = text("src/window.rs");
+    let folder = position(
+        &window,
+        "let folder = app.path().app_local_data_dir().ok();",
+    );
+    let launch = position(&window, "match instance::launch(");
+    let built = position(&window, "WebviewWindowBuilder::from_config(");
+    assert!(folder < launch && launch < built);
+    let decided = &window[launch..built];
+    for arm in [
+        "folder.as_deref(),",
+        "Wait::SHELL,",
+        "&SystemClock,",
+        "Launch::Continue(Some(lock)) => {\n            app.manage(lock);",
+        "Launch::Continue(None) => {}",
+        "Launch::Exit => std::process::exit(0),",
+    ] {
+        assert!(
+            decided.contains(arm),
+            "window.rs's one-instance step holds {arm}"
+        );
+    }
+}
+
+#[test]
+fn only_the_app_s_own_window_is_ever_brought_forward() {
+    // The Win32 calls that find a window and bring it forward are in src/instance.rs alone, and its
+    // public bring_to_front looks only for the class window_class gives the app's own configuration
+    // (its Windows unit tests make hidden windows of classes of their own). Nothing takes the focus
+    // with tao's focus call, which can send a synthetic Alt key press to win the foreground.
+    let instance = text("src/instance.rs");
+    assert!(instance.contains(
+        "pub fn bring_to_front(config: &Config) -> bool {\n    system::bring_to_front(window_class(config))\n}"
+    ));
+    for (path, source) in sources() {
+        for call in [
+            "FindWindow",
+            "EnumWindows",
+            "SetForegroundWindow",
+            "ShowWindowAsync",
+            "BringWindowToTop",
+            "SwitchToThisWindow",
+            "AllowSetForegroundWindow",
+        ] {
+            assert!(
+                !source.contains(call) || path.ends_with("instance.rs"),
+                "{path} calls {call}"
+            );
+        }
+        assert!(!source.contains("set_focus"), "{path} calls set_focus");
+    }
+}
+
+#[test]
+fn the_window_s_navigation_and_new_windows_go_through_the_shell_s_policy() {
+    // The handlers src/links.rs decides for (its tests hold the decisions; the native check holds
+    // them in the running shell).
+    let window = text("src/window.rs");
+    assert!(window.contains(".on_navigation(move |url| navigation.navigation(url))"));
+    assert!(window.contains(".on_new_window(move |url, _features| new_window.new_window(&url))"));
+    assert!(window.contains("Policy::new(origins.clone(), opener::open)"));
+}
+
+#[test]
+fn the_window_is_placed_while_hidden_and_recorded_from_its_first_show() {
+    // src/window_state.rs places the built window while it is hidden: after build, and before the
+    // fallback's thread starts. (A page load is handled once setup has returned; if one showed the
+    // window first, recording would still start from the placement.) Its recorder is in the app's
+    // state for the window events and the update's save.
+    let window = text("src/window.rs");
+    let built = position(&window, ".build()?;");
+    let placed = position(
+        &window,
+        "window_state::restore(&main, &recorder, Sizes::of(window_config));",
+    );
+    let writer = position(
+        &window,
+        "window_state::spawn_writer(main, Arc::clone(&recorder), changes);",
+    );
+    let managed = position(&window, "app.manage(Arc::clone(&recorder));");
+    let fallback = position(&window, "std::thread::spawn(move || {");
+    assert!(built < placed && placed < writer && writer < managed && managed < fallback);
+    assert!(window.contains("let (recorder, changes) = Recorder::new(folder);"));
+    // Both paths that show the window start the recording, before showing it, so that the show's
+    // own changes are recorded and the placement is not taken for the member's.
+    assert!(window.contains(
+        "fn show<R: Runtime>(window: &WebviewWindow<R>, recorder: &Recorder) {\n    recorder.start();\n"
+    ));
+    assert!(window.contains("show(&window, &first_show);"));
+    assert!(window.contains("show(&window, &recorder);"));
+    assert_eq!(window.matches("show(&window").count(), 2);
+}
+
+#[test]
+fn the_window_s_size_and_position_are_recorded_from_the_main_window_s_events() {
+    assert!(text("src/lib.rs").contains(".on_window_event(window_state::on_window_event)"));
+    let state = text("src/window_state.rs");
+    let handler = position(
+        &state,
+        "pub fn on_window_event<R: Runtime>(window: &Window<R>, event: &WindowEvent) {",
+    );
+    let handler = &state[handler..];
+    let handler = &handler[..position(handler, "\n}\n")];
+    for arm in [
+        "if window.label() != MAIN {\n        return;\n    }",
+        "WindowEvent::Moved(_)\n        | WindowEvent::Resized(_)\n        | WindowEvent::ScaleFactorChanged { .. } => recorder.changed(),",
+        "WindowEvent::CloseRequested { .. } => {\n            if let Some(snapshot) = snapshot(window) {\n                recorder.record(&snapshot);\n            }\n            let _ = recorder.save();\n        }",
+        "WindowEvent::Destroyed => {\n            let _ = recorder.save();\n        }",
+    ] {
+        assert!(handler.contains(arm), "on_window_event holds {arm}");
+    }
+}
+
+#[test]
+fn the_window_s_size_and_position_are_saved_before_an_update_installs() {
+    // On Windows the updater starts the installer and exits the process inside
+    // download_and_install: no window event or exit handler runs after it.
+    let commands = text("src/commands.rs");
+    let install = position(&commands, "pub async fn update_install(");
+    let install = &commands[install..];
+    let saved = position(install, "window_state::save_now(&app);");
+    let downloaded = position(install, ".download_and_install(");
+    assert!(saved < downloaded, "the save comes before the installer");
+    assert_eq!(commands.matches("window_state::save_now(").count(), 1);
+}
+
+/// Every print in the shell: the file under src/, the line, and why it holds no address. A print
+/// that is not here fails the_shell_prints_no_address until it is listed with its reason.
+const PRINTS: [(&str, &str, &str); 4] = [
+    (
+        "links.rs",
+        "eprintln!(\"{}\", describe(request, kind, opened, url));",
+        "the navigation policy's note in development builds: the decision and the scheme's class \
+         only (src/links.rs, describe, and its test the_note_never_holds_the_address)",
+    ),
+    (
+        "images/store.rs",
+        "eprintln!(\"skipped: no folder here refuses removals to this account\");",
+        "a unit test's fixed note that this account could not make a folder refuse removals",
+    ),
+    (
+        "images/store.rs",
+        "eprintln!(\"skipped: no folder here refuses removals to this account\");",
+        "the same note in a second unit test",
+    ),
+    (
+        "images/store.rs",
+        "eprintln!(\"skipped: no folder here refuses new files to this account\");",
+        "a unit test's fixed note that this account could not make a folder refuse new files",
+    ),
+];
+
+#[test]
+fn the_shell_prints_no_address() {
+    // OP.GG addresses carry Riot IDs, and the repository's logs are public: every print is listed
+    // in PRINTS with the reason it holds no address.
+    let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut prints = Vec::new();
+    for (path, source) in sources() {
+        let file = std::path::Path::new(&path)
+            .strip_prefix(&src)
+            .unwrap()
+            .to_string_lossy()
+            .replace('\\', "/");
+        for line in source.lines() {
+            let code = line.trim();
+            if code.starts_with("//") {
+                continue;
+            }
+            let printing = [
+                "print!(",
+                "println!(",
+                "dbg!(",
+                "log::",
+                "tracing::",
+                "io::stdout",
+                "io::stderr",
+            ]
+            .iter()
+            .any(|call| code.contains(call));
+            if printing {
+                prints.push((file.clone(), code.to_owned()));
+            }
+        }
+    }
+    prints.sort();
+    let mut listed: Vec<(String, String)> = PRINTS
+        .iter()
+        .map(|(file, code, _reason)| ((*file).to_owned(), (*code).to_owned()))
+        .collect();
+    listed.sort();
+    assert_eq!(prints, listed);
+}
+
+#[test]
+fn release_builds_have_no_developer_tools() {
+    // Tauri leaves the web view's developer tools out of a release build unless its devtools
+    // feature is on. The release scan is to hold it too, with `cargo tree -e features -i tauri
+    // --target all` (docs/2.0/decisions/0016-window-and-shell.md).
+    assert!(
+        !text("Cargo.toml").contains("devtools"),
+        "Cargo.toml names devtools: tauri's devtools feature must stay off"
+    );
+    for (path, source) in sources() {
+        for call in ["open_devtools", ".devtools(true)"] {
+            assert!(!source.contains(call), "{path} calls {call}");
+        }
+    }
+}
+
+#[test]
+fn the_native_title_stays_the_configured_one() {
+    // The pages' titles change for assistive technology, inside the page; the native title bar and
+    // the taskbar keep the product's name.
+    for (path, source) in sources() {
+        for call in ["on_document_title_changed", "set_title"] {
+            assert!(!source.contains(call), "{path} calls {call}");
+        }
+    }
 }
 
 #[test]

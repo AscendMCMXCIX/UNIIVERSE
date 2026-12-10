@@ -8,7 +8,13 @@
     <title>UNIIVERSE</title>
   </head>
   <body class="min-h-full bg-bg text-fg">
-    <div id="app"></div>
+    <!--
+      The first frame: drawn on the theme's background from the window's first paint, and replaced
+      by the app's first render (docs/2.0/decisions/0016-window-and-shell.md). Styled by the design
+      tokens' classes only, with no style element here: Tauri gives each one a nonce, and a nonce in
+      style-src turns off 'unsafe-inline' for the style attributes and elements the pages render.
+    -->
+    <div id="app"><p role="status" data-testid="first-frame" class="fixed inset-0 grid place-items-center text-sm text-fg-muted">Opening UNIIVERSE…</p></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

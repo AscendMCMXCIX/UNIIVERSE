@@ -1,0 +1,192 @@
+//! The main window (docs/2.0/decisions/0016-window-and-shell.md). The shell builds it in setup
+//! (`create: false` in tauri.conf.json) rather than letting Tauri build it from the configuration
+//! first, so that its handlers are in place before its first navigation: the navigation policy
+//! (src/links.rs), which keeps the web view on the app's own pages and opens public https addresses
+//! in the system browser, and the new-window handler, which never opens a window. It starts hidden,
+//! on the theme's background, and is shown once: when the first document from the app's own origin
+//! has loaded, or after five seconds, whichever comes first.
+//!
+//! Before any of that, the app keeps to one instance (src/instance.rs): a second launch hands over
+//! to the first and exits, having built nothing. Once built, and still hidden, the window is placed
+//! where it was last left (src/window_state.rs), and its size and position are recorded from its
+//! first show on.
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::Duration;
+
+use tauri::webview::PageLoadEvent;
+use tauri::{App, Manager, Runtime, WebviewWindow, WebviewWindowBuilder};
+use url::Url;
+
+use crate::instance::{self, Launch, SystemClock, Wait};
+use crate::links::{AppOrigins, Policy};
+use crate::opener;
+use crate::window_state::{self, Recorder, Sizes};
+
+/// The one window's label, as in tauri.conf.json and capabilities/main.json.
+pub const MAIN: &str = "main";
+
+/// When the window is shown if no page load has shown it, so that a page that never finishes
+/// loading still leaves a window to see rather than an app running without one.
+pub const FALLBACK: Duration = Duration::from_secs(5);
+
+/// Keeps the app to one instance, then builds the main window, hidden, and arranges for it to be
+/// shown (`Builder::setup`, which runs on the main thread once the event loop has started).
+pub fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
+    let config = app.config();
+    // One instance, first of all. The lock goes in the app's local data folder, where Tauri also
+    // keeps the web view's data; both are named after the build's identifier.
+    let folder = app.path().app_local_data_dir().ok();
+    match instance::launch(
+        folder.as_deref(),
+        Wait::SHELL,
+        || instance::bring_to_front(config),
+        &SystemClock,
+    ) {
+        // Held for the life of the process; the operating system releases it at exit.
+        Launch::Continue(Some(lock)) => {
+            app.manage(lock);
+        }
+        Launch::Continue(None) => {}
+        // Another instance runs: nothing has been built, and there is nothing to report.
+        Launch::Exit => std::process::exit(0),
+    }
+    let window_config = config
+        .app
+        .windows
+        .iter()
+        .find(|window| window.label == MAIN)
+        .ok_or("tauri.conf.json has no main window")?;
+    let origins = AppOrigins::for_app(config, window_config);
+    let navigation = Arc::new(Policy::new(origins.clone(), opener::open));
+    let new_window = Arc::clone(&navigation);
+    let shown = Arc::new(ShowOnce::default());
+    let first_load = Arc::clone(&shown);
+    // The window's size and position, saved in the same folder (src/window_state.rs).
+    let (recorder, changes) = Recorder::new(folder);
+    let recorder = Arc::new(recorder);
+    let first_show = Arc::clone(&recorder);
+    let window = WebviewWindowBuilder::from_config(app.handle(), window_config)?
+        // The class a second launch finds the window by (src/instance.rs): the running build's
+        // identifier, so that a build with another identifier (the test shell) and this one never
+        // bring each other's window forward. Windows only; elsewhere it changes nothing.
+        .window_classname(instance::window_class(config))
+        // Developer tools in debug builds only. Release builds are built without tauri's devtools
+        // feature, which leaves them out whatever is asked here; this keeps them out even if that
+        // feature were turned on.
+        .devtools(cfg!(debug_assertions))
+        // Both handlers are in place before the web view's first navigation (wry attaches them
+        // before it navigates). The new-window handler replaces the one from_config takes from the
+        // configuration, and answers every request with no window.
+        .on_navigation(move |url| navigation.navigation(url))
+        .on_new_window(move |url, _features| new_window.new_window(&url))
+        .on_page_load(move |window, page| {
+            if should_show(page.event(), page.url(), &origins) && first_load.fire() {
+                show(&window, &first_show);
+            }
+        })
+        .build()?;
+    // Placed while hidden, with its frame measured on the built window: where it was last left, or
+    // centred. From its first show on, its changes are saved once quiet, at close and before an
+    // update (the app's window events, in src/lib.rs, and update_install).
+    let main = window.as_ref().window();
+    window_state::restore(&main, &recorder, Sizes::of(window_config));
+    window_state::spawn_writer(main, Arc::clone(&recorder), changes);
+    app.manage(Arc::clone(&recorder));
+    // The fallback. Window calls from another thread are sent to the main thread's event loop.
+    std::thread::spawn(move || {
+        std::thread::sleep(FALLBACK);
+        if shown.fire() {
+            show(&window, &recorder);
+        }
+    });
+    Ok(())
+}
+
+/// Lets exactly one of the two paths that may show the window, the first page load and the
+/// fallback, show it. A later load (a reload, a navigation) changes nothing, so a window the member
+/// has minimised stays minimised.
+#[derive(Debug, Default)]
+pub struct ShowOnce(AtomicBool);
+
+impl ShowOnce {
+    /// True for the first call only, whichever thread makes it.
+    pub fn fire(&self) -> bool {
+        !self.0.swap(true, Ordering::AcqRel)
+    }
+}
+
+/// Whether a page load shows the window: a document from the app's own origin has finished
+/// loading (WebView2's NavigationCompleted, WebKitGTK's load-changed Finished). By then its HTML,
+/// its stylesheet and its module scripts are in, so index.html's first frame is drawn on the
+/// theme's background. A load that fails also finishes, so an error shows rather than no window.
+pub fn should_show(event: PageLoadEvent, url: &Url, origins: &AppOrigins) -> bool {
+    event == PageLoadEvent::Finished && origins.contains(url)
+}
+
+/// Shows the window, and nothing more: no call to take the focus. On Windows, tao's focus call can
+/// send a synthetic Alt key press to win the foreground (over a full-screen game, say); Windows' own
+/// rules decide between giving the new window the focus and flashing its taskbar button. Recording
+/// its size and position starts here, so that the show's own changes (a maximised window maximises
+/// as it is shown) are recorded, and the placement before it is not taken for the member's.
+fn show<R: Runtime>(window: &WebviewWindow<R>, recorder: &Recorder) {
+    recorder.start();
+    // A window that is already gone cannot be shown, and there is nothing else to do.
+    let _ = window.show();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Barrier;
+
+    #[test]
+    fn the_window_is_shown_once_when_the_page_load_and_the_fallback_race() {
+        for _ in 0..500 {
+            let once = Arc::new(ShowOnce::default());
+            let start = Arc::new(Barrier::new(2));
+            let racers: Vec<_> = (0..2)
+                .map(|_| {
+                    let (once, start) = (Arc::clone(&once), Arc::clone(&start));
+                    std::thread::spawn(move || {
+                        start.wait();
+                        once.fire()
+                    })
+                })
+                .collect();
+            let fired = racers
+                .into_iter()
+                .map(|racer| racer.join().unwrap())
+                .filter(|&fired| fired)
+                .count();
+            assert_eq!(fired, 1);
+            assert!(!once.fire(), "and never again afterwards");
+        }
+    }
+
+    #[test]
+    fn only_a_finished_load_from_the_app_s_origin_shows_the_window() {
+        let url = |s: &str| Url::parse(s).unwrap();
+        let app = [url("tauri://localhost")];
+        let origins = AppOrigins::from_urls(&app);
+        let page = url("tauri://localhost/");
+        assert!(should_show(PageLoadEvent::Finished, &page, &origins));
+        assert!(should_show(
+            PageLoadEvent::Finished,
+            &url("tauri://localhost/team?tab=roster"),
+            &origins
+        ));
+        assert!(!should_show(PageLoadEvent::Started, &page, &origins));
+        for other in [
+            "https://example.com/",
+            "https://tauri.localhost/",
+            "about:blank",
+        ] {
+            assert!(
+                !should_show(PageLoadEvent::Finished, &url(other), &origins),
+                "{other}"
+            );
+        }
+    }
+}

@@ -6,9 +6,14 @@
 mod commands;
 pub mod error;
 pub mod images;
+pub mod instance;
+mod links;
+mod opener;
 pub mod secure;
 pub mod server;
 pub mod updates;
+mod window;
+mod window_state;
 
 use std::sync::Mutex;
 
@@ -34,6 +39,10 @@ pub fn run() {
         builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
     }
     builder
+        .setup(window::setup)
+        // The main window's size and position are saved as it moves, resizes and closes
+        // (src/window_state.rs).
+        .on_window_event(window_state::on_window_event)
         .manage(commands::Shell {
             server: server_client(),
             pending_update: Mutex::new(None),

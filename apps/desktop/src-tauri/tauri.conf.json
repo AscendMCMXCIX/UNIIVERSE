@@ -14,12 +14,17 @@
     "windows": [
       {
         "label": "main",
+        "create": false,
         "title": "UNIIVERSE",
         "width": 1440,
         "height": 900,
-        "minWidth": 1024,
-        "minHeight": 680,
+        "minWidth": 768,
+        "minHeight": 520,
         "center": true,
+        "preventOverflow": true,
+        "visible": false,
+        "backgroundColor": "#0a0b12",
+        "theme": "Dark",
         "useHttpsScheme": true,
         "dragDropEnabled": false
       }
