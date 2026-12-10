@@ -584,7 +584,7 @@ A test holds that the release configuration opens no DevTools port (D5), and no 
 
 **Needs you:** only if measurements show a paid plan would be needed.
 
-**Resolution:** first syncs, rebuilds and resyncs are measured in phases 9 and 13 against Supabase's egress (5 GB a month; production went over it in October, and a repeat gets no further grace period) and Vercel's Active CPU (4 CPU-hours a month; over a limit, a 30-day wait). Resyncs happen only when a schema change needs one, spread over hours or days.
+**Resolution:** first syncs, rebuilds and resyncs are measured in phases 9 and 13 against Supabase's egress (5 GB a month; production went over it in October, and a repeat gets no further grace period) and Vercel's Active CPU (4 CPU-hours in 30 days; going over it pauses the whole team, production included. A paused Hobby team usually waits 30 days, and even then does not resume on its own: it needs Vercel Support, or a move to a paid plan, as D7 says). Resyncs happen only when a schema change needs one, spread over hours or days.
 
 ### AW6 · Two native surfaces that are not named commands
 
