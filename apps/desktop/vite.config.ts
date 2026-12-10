@@ -3,6 +3,7 @@ import { fileURLToPath } from "node:url";
 import { defineConfig, runnerImport, type Plugin, type UserConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
+import { buildReport } from "./build/build-report.ts";
 import { clientBoundaries } from "./build/client-boundaries.ts";
 import { demoImage } from "./build/demo-image.ts";
 import { serverEnvDefines } from "./build/env.ts";
@@ -31,7 +32,10 @@ import { noServerActions, serverActions } from "./build/server-actions.ts";
     - server actions ("use server" modules) are replaced by calls to the server, so no action's code
       is bundled and every action runs on the server (build/server-actions.ts, ADR 0012);
     - the web's server components are told from its client components, and its cache() calls
-      memoise within a render (build/client-boundaries.ts, build/render-cache.ts).
+      memoise within a render (build/client-boundaries.ts, build/render-cache.ts);
+    - each build reports what it put in its folder, module by module, with the server variable
+      names each module still holds, beside the folder (build/build-report.ts, build-report/); the
+      release scan reads it (scripts/release-scan.mjs, which `pnpm build` runs).
 
   Every path here is taken from this directory, with its links resolved, and written with forward
   slashes on Windows too (build/paths.ts). The steps compare files by their real paths, so how the
@@ -142,6 +146,8 @@ export default defineConfig(async ({ command, mode, isPreview }): Promise<UserCo
   const testFlavor = mode === TEST_MODE || (command === "serve" && !isPreview);
   const swaps = testFlavor ? { ...SWAPS, ...TEST_SWAPS } : SWAPS;
   const web = await webInputs();
+  // What each build put in its folder, for the release scan and the parity check (scripts/release-scan.mjs).
+  const report = buildReport({ flavor: testFlavor ? TEST_MODE : "release", dir: at("build-report"), root: repo, envExample: `${repo}/.env.example`, swaps });
   return {
     root: here,
     base: "/",
@@ -157,6 +163,7 @@ export default defineConfig(async ({ command, mode, isPreview }): Promise<UserCo
       clientBoundaries({ roots: [webSrc, shims], marker: `${platform}/client-marker.ts` }),
       serverActions({ lists: { callable: web.DESKTOP_ACTIONS, notOnDesktop: web.NOT_ON_DESKTOP }, client: `${platform}/server-actions.ts`, actionsDir }),
       earlyScripts(web),
+      report.page,
       ...(testFlavor ? [demoImage({ file: at("test-data/demo-db.tar.gz") })] : []),
     ],
     resolve: {
@@ -186,7 +193,7 @@ export default defineConfig(async ({ command, mode, isPreview }): Promise<UserCo
     // module the desktop replaces, or any module of src/server/actions. It migrates the local copy,
     // so it rewrites the embedded migrations as the page's build does. The development server runs
     // the page's plugins on workers too, so only a build shows what a worker's bundle holds.
-    worker: { format: "es", plugins: () => [noSwappedModules(swaps), noServerActions({ actionsDir }), migrationComments({ module: migrations })] },
+    worker: { format: "es", plugins: () => [noSwappedModules(swaps), noServerActions({ actionsDir }), migrationComments({ module: migrations }), report.worker()] },
     build: {
       target: "es2022",
       outDir: testFlavor ? "dist-test" : "dist",

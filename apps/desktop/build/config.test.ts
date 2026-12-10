@@ -7,6 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { CAPTURE_IMAGE_ERRORS_SCRIPT } from "../../../src/components/ui/image-errors.ts";
 import { EARLY_TAPS_SCRIPT } from "../../../src/components/early-taps.ts";
 import { INPUT_KIND_SCRIPT } from "../../../src/components/ui/input-kind.ts";
+import { BUILD_REPORT, type BuildReportApi } from "./build-report.ts";
 import { serverEnvDefines } from "./env.ts";
 import { idPath, isInside, realDir, realPath } from "./paths.ts";
 import type { SwapApi } from "./platform-swap.ts";
@@ -160,6 +161,14 @@ function swapsOf(list: readonly Plugin[]): { plugin: string; swaps: Readonly<Rec
   });
 }
 
+/** The build report plugins of a list (build/build-report.ts), each with the flavor it labels its report with. */
+function reportsOf(list: readonly Plugin[]): { plugin: string; kind: string; flavor: string }[] {
+  return list.flatMap((plugin) => {
+    const api = plugin.api as Partial<BuildReportApi> | undefined;
+    return api?.flavor !== undefined && api.kind ? [{ plugin: plugin.name, kind: api.kind, flavor: api.flavor }] : [];
+  });
+}
+
 async function workerPlugins(config: UserConfig): Promise<Plugin[]> {
   const option = config.worker?.plugins;
   return plugins(typeof option === "function" ? await option() : []);
@@ -188,15 +197,17 @@ function plain(value: unknown): unknown {
 }
 
 type SwapList = ReturnType<typeof swapsOf>;
+type ReportList = ReturnType<typeof reportsOf>;
 /** A config as plain data, with these parts named. */
 interface Shape {
   [key: string]: unknown;
   plugins: string[];
   swaps: SwapList;
-  worker: { [key: string]: unknown; swaps: SwapList };
+  reports: ReportList;
+  worker: { [key: string]: unknown; swaps: SwapList; reports: ReportList };
 }
 
-/** A config as plain data: its plugins by name, with the swaps each was given; the worker's likewise. */
+/** A config as plain data: its plugins by name, with the swaps each was given and the flavor each report is labelled with; the worker's likewise. */
 async function shape(config: UserConfig): Promise<Shape> {
   const all = plugins(config.plugins);
   const worker = await workerPlugins(config);
@@ -204,7 +215,8 @@ async function shape(config: UserConfig): Promise<Shape> {
     ...config,
     plugins: all.map((plugin) => plugin.name),
     swaps: swapsOf(all),
-    worker: { ...config.worker, plugins: worker.map((plugin) => plugin.name), swaps: swapsOf(worker) },
+    reports: reportsOf(all),
+    worker: { ...config.worker, plugins: worker.map((plugin) => plugin.name), swaps: swapsOf(worker), reports: reportsOf(worker) },
   }) as Shape;
 }
 
@@ -271,11 +283,16 @@ describe("the two flavors", () => {
     expect(flavorMarks(config(command))).toEqual(flavor);
   });
 
-  it("differ only in their folder, their source maps, the test inputs' swap and the demo image", async () => {
+  it("differ only in their folder, their source maps, the test inputs' swap, the demo image and the build report's flavor label", async () => {
     const release = await shape(config("vite build"));
     const test = await shape(config("vite build --mode desktop-test"));
-    expect(differences(release, test)).toEqual(["build.outDir", "build.sourcemap", "plugins", "swaps", "worker.swaps"]);
+    expect(differences(release, test)).toEqual(["build.outDir", "build.sourcemap", "plugins", "reports", "swaps", "worker.reports", "worker.swaps"]);
     expect(test.plugins).toEqual([...release.plugins, "uniiverse:demo-image"]);
+    // One build report in the page's build and one in the worker's, in both flavors, told apart only by their label.
+    expect(release.reports).toEqual([{ plugin: BUILD_REPORT, kind: "page", flavor: "release" }]);
+    expect(test.reports).toEqual([{ plugin: BUILD_REPORT, kind: "page", flavor: "desktop-test" }]);
+    expect(release.worker.reports).toEqual([{ plugin: BUILD_REPORT, kind: "worker", flavor: "release" }]);
+    expect(test.worker.reports).toEqual([{ plugin: BUILD_REPORT, kind: "worker", flavor: "desktop-test" }]);
     const withTestInputs = ({ plugin, swaps }: SwapList[number]) => ({ plugin, swaps: { ...swaps, [START_INPUTS]: TEST_INPUTS } });
     expect(release.swaps).toHaveLength(1);
     expect(test.swaps).toEqual(release.swaps.map(withTestInputs));

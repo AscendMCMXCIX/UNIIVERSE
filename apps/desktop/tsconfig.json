@@ -11,6 +11,7 @@
     "noUncheckedIndexedAccess": true,
     "noEmit": true,
     "allowImportingTsExtensions": true,
+    "allowJs": true,
     "esModuleInterop": true,
     "module": "esnext",
     "moduleResolution": "bundler",
@@ -51,6 +52,8 @@
     "vite.config.ts",
     "vitest.config.ts",
     "build/**/*.ts",
+    "build/**/*.mjs",
+    "scripts/release-scan.mjs",
     "playwright.config.ts",
     "scripts/**/*.ts",
     "e2e/**/*.ts"

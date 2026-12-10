@@ -1,5 +1,8 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { envExampleNames, NAME } from "./server-names.mjs";
+
+export { envExampleNames };
 
 /*
   The server's environment, as the desktop build sees it (vite.config.ts, define). The web's server
@@ -32,17 +35,8 @@ export const FIXED_ENV: Readonly<Record<string, string | undefined>> = Object.fr
   VERCEL: undefined,
 });
 
-/** A variable's name, as .env.example and the code write it. */
-const NAME = "[A-Za-z_][A-Za-z0-9_]*";
-/** A line of .env.example that names a variable, commented out or not: `NAME=` or `# NAME=`. */
-const ENV_LINE = new RegExp(`^[ \\t]*(?:#[ \\t]*)?(?:export[ \\t]+)?(${NAME})[ \\t]*=`, "gm");
 /** A direct read in code: process.env.NAME, process.env?.NAME, or process.env["NAME"]; not a call of process.env's own methods. */
 const READ = new RegExp(`\\bprocess\\.env(?:\\??\\.(${NAME})\\b(?!\\s*\\()|\\s*\\[\\s*(["'\`])(${NAME})\\2\\s*\\])`, "g");
-
-/** The variable names .env.example lists, in its order, commented out or not. */
-export function envExampleNames(text: string): string[] {
-  return [...new Set([...text.matchAll(ENV_LINE)].map((match) => match[1]!))];
-}
 
 /** The variable names a module's text reads directly from process.env. */
 export function processEnvReads(text: string): string[] {
