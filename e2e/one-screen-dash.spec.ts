@@ -442,10 +442,11 @@ test("Leaderboards' Multikills table on every desktop window: Double, Triple, Qu
           const box = r.getBoundingClientRect();
           const cells = [...r.querySelectorAll<HTMLElement>("[data-testid=multikill-kind], [data-testid=multikill-figure]")];
           const figure = (c: HTMLElement) => {
-            // The words drawn: a reason's short word (its read-out words sit in a 1px clipped box).
+            // The words drawn: a figure's or a count's own text, a reason's short word (the read-out words sit in a 1px clipped box,
+            // whose text still lays out at its full width: a range over it would measure it).
             const node = c.querySelector("[data-testid=multikill-kind-value], [data-testid=multikill-figure-value], [data-testid=multikill-figure-reason] > [aria-hidden]") ?? c;
             const range = document.createRange();
-            range.selectNodeContents(node);
+            range.selectNodeContents(node.querySelector(".sr-only") ? node.firstChild! : node);
             return range.getBoundingClientRect();
           };
           const kinds = [...r.querySelectorAll<HTMLElement>("[data-testid=multikill-kind]")];

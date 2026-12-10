@@ -133,9 +133,12 @@ export function readOneScreen(input) {
     const end = el.getBoundingClientRect().bottom - (parseFloat(getComputedStyle(el).borderBottomWidth) || 0);
     const list = items[0].parentElement;
     const cap = list ? parseFloat(getComputedStyle(list).maxHeight) : NaN;
-    // In pages (data-ws-paged: FILL_LIST stops growing its rows), said so: a browser test compares the grown rows' shares only.
+    // In pages (data-ws-paged: FILL_LIST stops growing its rows), the board ends at its pager's footer (data-ws-foot): the room is
+    // measured above it, held to the same 24px (a browser test compares the grown rows' shares only where not in pages).
     const paged = !!list && list.dataset.wsPaged !== undefined;
-    return { board, present: true, rows: rows.length, spare: round(end - (f ? f.getBoundingClientRect().bottom : last)), footGap: f ? round(f.getBoundingClientRect().top - last) : null, grown: !!list && Number.isFinite(cap) && list.getBoundingClientRect().height >= cap - 1, ...(paged ? { paged: true } : {}) };
+    const pager = paged ? el.querySelector("[data-ws-foot]") : null;
+    const until = pager ? pager.getBoundingClientRect().top : end;
+    return { board, present: true, rows: rows.length, spare: round(until - (f ? f.getBoundingClientRect().bottom : last)), footGap: f ? round(f.getBoundingClientRect().top - last) : null, grown: !!list && Number.isFinite(cap) && list.getBoundingClientRect().height >= cap - 1, ...(paged ? { paged: true } : {}) };
   });
   // The page's own bottom padding (#content's): the room under the sections is measured above it (Release 19, ROOM_MIN).
   const content = document.getElementById("content");

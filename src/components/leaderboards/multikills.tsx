@@ -66,7 +66,7 @@ type Counted = (typeof COUNTED)[number];
 /** The columns: one template for the narrow board's two lines, a table's from 27rem (each kind as wide as its heading in semibold: Double 42px, Triple 34, Quadra 44, Penta 34, Total 32), roomier from 36rem. */
 const MK_COLS =
   "flex h-full flex-col [--dl-cols:1.75rem_minmax(0,1fr)_auto] " +
-  "@min-[27rem]/list:[--dl-cols:1.25rem_minmax(0,1fr)_2.625rem_2.125rem_2.75rem_2.125rem_2rem_3rem] " +
+  "@min-[27rem]/list:[--dl-cols:1.25rem_minmax(0,1fr)_2.625rem_2.125rem_2.75rem_2.125rem_2rem_3.125rem] " +
   "@min-[36rem]/list:[--dl-cols:2rem_minmax(0,1fr)_repeat(5,3rem)_4.5rem]";
 /** The table's column gap: 4px (the rows' and the headings' alike), 8px from 36rem. */
 /** Under 15rem (a 320px phone at 125% text and more): the name takes the row's width, the figure (or its reason) a line of its own under the kinds, level with them. */
