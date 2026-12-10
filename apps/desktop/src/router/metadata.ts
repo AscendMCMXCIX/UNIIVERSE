@@ -1,7 +1,9 @@
 /*
   Page titles, from the same metadata exports the web app gives Next.js: the root's title (with its
   "%s · <name>" template), then each layout's and the page's `metadata` or generateMetadata(), the
-  deepest title winning. The desktop shows the title in its window and task bar.
+  deepest title winning. The document's title follows the page, as on the web (assistive technology
+  reads it); the window's own title bar and task bar keep the product's name, from the shell's config
+  (Q4 (a), docs/2.0/decisions/0016-window-and-shell.md).
 */
 import type { Match } from "./routes";
 

@@ -13,6 +13,7 @@ import { markClient } from "../platform/client-marker";
 import { beginRenderPass } from "../platform/render-cache";
 import { SegmentErrorBoundary, SignalBoundary } from "./boundaries";
 import { RouterContext, registerRouter, type DesktopRouter, type Location, type NavigateOptions } from "./context";
+import { inAppTarget, sameApp } from "./link-target";
 import { Failure, loaded, prepareOrFailure, type Prepared } from "./prepare";
 import { serverNode } from "./resolve";
 import { paramsAtDepth, type Match, type SegmentFiles } from "./routes";
@@ -193,8 +194,12 @@ export function DesktopApp({ RootLayout, initial, rootMetadata }: { RootLayout: 
       after?.();
     };
     const navigate = (href: string, mode: "push" | "replace", options?: NavigateOptions) => {
-      const url = new URL(href, window.location.href);
-      if (url.origin !== window.location.origin) {
+      const page = new URL(window.location.href);
+      const url = new URL(href, page);
+      // Only the app's own pages open in place (link-target.ts's rule, also for the link listeners
+      // below). Any other address asks for a new window, which the shell refuses or hands to the
+      // system browser (src-tauri/src/links.rs): the window never leaves the app through the router.
+      if (!sameApp(url, page)) {
         window.open(url.href, "_blank", "noopener,noreferrer");
         return;
       }
@@ -215,9 +220,23 @@ export function DesktopApp({ RootLayout, initial, rootMetadata }: { RootLayout: 
   useEffect(() => {
     registerRouter(router);
     const onPop = () => router.replace(window.location.href, { scroll: false });
+    // A link to one of the app's own pages that asks for a new window (a target, Ctrl, Meta or
+    // Shift, the middle button) opens in this window, the one window there is (link-target.ts).
+    // Every other click keeps the browser's default: a link anywhere else reaches the shell, which
+    // refuses it or hands it to the system browser (src-tauri/src/links.rs).
+    const onClick = (event: MouseEvent) => {
+      const url = inAppTarget(event, window.location.href);
+      if (!url) return;
+      event.preventDefault();
+      router.push(`${url.pathname}${url.search}${url.hash}`);
+    };
     window.addEventListener("popstate", onPop);
+    document.addEventListener("click", onClick);
+    document.addEventListener("auxclick", onClick);
     return () => {
       window.removeEventListener("popstate", onPop);
+      document.removeEventListener("click", onClick);
+      document.removeEventListener("auxclick", onClick);
       registerRouter(null);
     };
   }, [router]);
