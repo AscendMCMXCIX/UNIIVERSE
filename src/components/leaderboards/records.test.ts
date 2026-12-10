@@ -5,7 +5,7 @@ import { cardLookFor } from "@/domain/card-style";
 import type { BoardPlayer, MultikillRow, MultikillsView, RecordHolder, RecordsView, RecordView } from "@/server/leaderboards/recent-view";
 import { RECORD_SHORT } from "@/server/leaderboards/recent-view";
 import { Milestones, SeasonRecords } from "./records";
-import { Multikills } from "./multikills";
+import { figureCell, Multikills } from "./multikills";
 
 // The season's choice (a client component) asks for the router, which a markup test has none of.
 vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: () => {} }) }));
@@ -54,7 +54,7 @@ const MULTIKILLS: MultikillsView = {
   ],
   comparison: "champion",
   lines: {
-    performance: "Extra multikills per 100 games compared with other players on the same champions and roles.",
+    performance: "Extra multikills per 100 games vs. others on the same champion and role.",
     total: "Every multikill this season, each counted once at its largest.",
     rate: "Multikills per 100 games.",
   },
@@ -88,7 +88,7 @@ function view(profiles: boolean, o: Partial<RecordsView> = {}): RecordsView {
     ],
     multikills: MULTIKILLS,
     multikillNote: "Counted from 31 of 32 games this season; the rest are left out, never counted as zero.",
-    multikillShort: "From 31 of 32 games",
+    multikillShort: "Counted in 31 of 32 games (the rest have no counts)",
     milestones: {
       items: [
         { playerId: "ash", kind: "mastery", championId: "Riven", short: "1.2M", unit: "mastery", value: "1.2M mastery points", milestone: "1M+", tier: 3 },
@@ -305,9 +305,9 @@ describe("multikills", () => {
     expect([...ash.matchAll(/data-testid="multikill-kind-label">([^<]*)</g)].map((m) => m[1]!.trim())).toEqual(["Double", "Triple", "Quadra", "Penta", "Total"]);
     expect(ash).toMatch(/class="[^"]*@min-\[27rem\]\/list:contents" data-testid="multikill-kinds"/);
     expect(shownOf(ash, "multikill-games")).toBe("40 games");
-    // Games without counts say so: the figures come from the games that carry them.
-    expect(shownOf(rowHtml(html, "cy"), "multikill-games")).toBe("21 of 25 games");
-    expect(rowHtml(html, "cy")).toContain('<span class="sr-only"> with multikill counts</span>');
+    // The games played (the owner's "games played underneath"), never "21 of 25": the foot says once how many games carry counts.
+    expect(shownOf(rowHtml(html, "cy"), "multikill-games")).toBe("25 games");
+    expect(rowHtml(html, "cy")).not.toContain("with multikill counts");
     expect(ash).toContain('<span class="sr-only"> pentakill</span>');
   });
 
@@ -329,11 +329,11 @@ describe("multikills", () => {
     const modes = innerOf(html, "multikill-modes")!;
     expect([...modes.matchAll(/role="radio" aria-checked="(true|false)"[^>]*data-value="(\w+)"/g)].map((m) => [m[2], m[1]])).toEqual([["performance", "true"], ["total", "false"], ["rate", "false"]]);
     expect(html).toMatch(/<div role="radiogroup" aria-label="Rank the multikills by" class="ui-segmented/);
-    expect(shownOf(html, "multikill-line")).toBe("Extra multikills per 100 games compared with other players on the same champions and roles.");
+    expect(shownOf(html, "multikill-line")).toBe("Extra multikills per 100 games vs. others on the same champion and role.");
     // The kinds', Total's and the figure's headings are buttons (the sort).
     for (const k of ["double", "triple", "quadra", "penta", "total", "figure"]) expect(html, k).toContain(`data-testid="multikill-sort-${k}"`);
     // How many games the counts come from, at the foot.
-    expect(shownOf(html, "multikill-foot")).toBe("From 31 of 32 games");
+    expect(shownOf(html, "multikill-foot")).toBe("Counted in 31 of 32 games (the rest have no counts)");
   });
 
   it("without comparison data, say so and place nobody on Performance (Total and Rate still rank)", () => {
@@ -342,6 +342,23 @@ describe("multikills", () => {
     expect(none).not.toContain("data-place=");
     expect(shownOf(rowHtml(none, "ash"), "multikill-figure-reason")).toBe("—");
     expect(none).toContain("Not placed: the comparison data couldn&#x27;t be read just now");
+  });
+
+  it("show each mode's own figure in the last column: a reason only where that mode cannot place the row; Total's Extra column a figure or a plain dash, never a reason", () => {
+    const [ash, cy, bo, dee] = ["ash", "cy", "bo", "dee"].map((id) => MULTIKILLS.rows.find((r) => r.playerId === id)!);
+    // Performance: Ash placed (+12.4); Cy too little comparison data, Bo provisional, Dee too few games: each says why.
+    expect(figureCell(ash!, "performance", 20, "champion")).toMatchObject({ figure: "performance", shown: "+12.4", words: null });
+    expect(figureCell(cy!, "performance", 20, "champion").words?.short).toBe("Too little data");
+    expect(figureCell(bo!, "performance", 20, "champion").words?.short).toBe("14 of 20 games");
+    expect(figureCell(dee!, "performance", 20, "champion").words?.short).toBe("Too few games");
+    // Total: the rows Total places show the Extra figure where Performance has one, a plain dash otherwise; never a reason.
+    expect(figureCell(ash!, "total", 20, "champion")).toMatchObject({ figure: "performance", shown: "+12.4", words: null });
+    for (const r of [cy!, bo!, dee!]) expect(figureCell(r, "total", 20, "champion"), r.playerId).toMatchObject({ shown: null, words: { short: "—" } });
+    expect(figureCell({ ...ash!, performance: null, expected: null, comparison: "none" }, "total", 20, "none").words?.short).toBe("—");
+    // Rate: Cy's rate stands (20 counted games, no comparison needed); Bo and Dee say why.
+    expect(figureCell(cy!, "rate", 20, "champion")).toMatchObject({ figure: "rate", shown: "19.0", words: null });
+    expect(figureCell(bo!, "rate", 20, "champion").words?.short).toBe("14 of 20 games");
+    expect(figureCell(dee!, "rate", 20, "champion").words?.short).toBe("Too few games");
   });
 
   it("on the public board, name nobody's profile", () => {
@@ -410,7 +427,7 @@ describe("the sections", () => {
     expect(html).not.toContain("records-volume-note");
     expect(html).not.toContain("How members are doing lately is on Recent form");
     // The multikills' coverage stays in words at their foot (which games the counts come from).
-    expect(shownOf(html, "multikill-foot")).toBe("From 31 of 32 games");
+    expect(shownOf(html, "multikill-foot")).toBe("Counted in 31 of 32 games (the rest have no counts)");
   });
 
   it("links nowhere on the public boards: no link, no profile or game address, the names read", () => {

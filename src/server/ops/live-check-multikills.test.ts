@@ -53,7 +53,7 @@ const BOARD: MultikillBoardRead = {
   sort: "performance",
   comparison: "champion",
   rule: "nested",
-  line: "Extra multikills per 100 games compared with other players on the same champions and roles.",
+  line: "Extra multikills per 100 games vs. others on the same champion and role.",
   modes: MULTIKILL_MODES.map((m) => ({ value: m, name: MULTIKILL_MODE_NAMES[m], checked: m === "performance" })),
   heads: heads("figure"),
   rows: [

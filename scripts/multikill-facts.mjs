@@ -65,7 +65,8 @@ export function readMultikillBoard() {
       labels: [...r.querySelectorAll("[data-testid=multikill-kind-label]")].filter(drawn).map((l) => (l.textContent ?? "").trim()),
       games: num(r.getAttribute("data-games")),
       counted: num(r.getAttribute("data-counted")),
-      gamesShown: drawn(r.querySelector("[data-testid=multikill-games]")) && /^\d{1,3}(,\d{3})*( of \d{1,3}(,\d{3})*)? games?$/.test(words(r.querySelector("[data-testid=multikill-games]"))),
+      // The games played, as the row's own (never "21 of 43": the board's foot says once how many games carry counts).
+      gamesShown: drawn(r.querySelector("[data-testid=multikill-games]")) && /^\d{1,3}(,\d{3})* games?$/.test(words(r.querySelector("[data-testid=multikill-games]"))) && num(words(r.querySelector("[data-testid=multikill-games]")).split(" ")[0]) === num(r.getAttribute("data-games")),
       rate: num(r.getAttribute("data-rate")),
       performance: num(r.getAttribute("data-performance")),
       comparison: r.getAttribute("data-comparison"),
@@ -163,7 +164,7 @@ export function multikillVerdicts({ kind, read }) {
   fact("each row draws its four kinds and Total, as its own figures", cellsWrong === 0, { rows: rows.length, different: cellsWrong });
   const rateWrong = rows.filter((r) => (r.counted > 0 ? r.rate !== shownFigure((100 * r.counts[4]) / r.counted) : r.rate !== null)).length;
   fact("each row's rate is 100 × Total ÷ its counted games, to one decimal", rateWrong === 0, { rows: rows.length, different: rateWrong });
-  fact("each row shows its games under the name", rows.every((r) => r.gamesShown && r.counted <= r.games), { rows: rows.length, without: rows.filter((r) => !r.gamesShown).length });
+  fact("each row shows its games played under the name", rows.every((r) => r.gamesShown && r.counted <= r.games), { rows: rows.length, without: rows.filter((r) => !r.gamesShown).length });
   // The figure: the mode's figure where the row is placed by it, an explicit word where it is not.
   const figureWrong = rows.filter((r) => {
     if (r.figureReason) return r.figureText !== null || !MULTIKILL_REASONS.some((re) => re.test(r.reasonText ?? ""));

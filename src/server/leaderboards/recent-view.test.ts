@@ -237,7 +237,7 @@ describe("the multikill board on the fixed team", () => {
     expect(ash.comparison).toBe("ok");
     expect(ash.performance).not.toBeNull();
     expect(ash.total - ash.expected!).toBeCloseTo((ash.performance! * ash.counted) / 100, 6);
-    expect(m.lines.performance).toBe("Extra multikills per 100 games compared with other players on the same champions and roles.");
+    expect(m.lines.performance).toBe("Extra multikills per 100 games vs. others on the same champion and role.");
     expect(m.lines.rate).toBe("Multikills per 100 games.");
     expect(m.lines.total).toBe("Every multikill this season, each counted once at its largest.");
     expect([m.comparisonPool, m.comparisonShare, m.rankedFrom, m.provisionalFrom]).toEqual([25, 0.8, 20, 10]);

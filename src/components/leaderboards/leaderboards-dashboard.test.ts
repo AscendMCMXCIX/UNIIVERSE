@@ -45,7 +45,7 @@ function view(o: Partial<LeaderboardsView> = {}): LeaderboardsView {
       multikills: {
         rows: [{ playerId: "ash", games: 41, counted: 41, events: { double: 9, triple: 2, quadra: 1, penta: 0 }, total: 12, rate: 29.27, expected: 10.1, performance: 4.63, compared: 41, comparison: "ok", status: "ranked", you: false }],
         comparison: "champion",
-        lines: { performance: "Extra multikills per 100 games compared with other players on the same champions and roles.", total: "Every multikill this season, each counted once at its largest.", rate: "Multikills per 100 games." },
+        lines: { performance: "Extra multikills per 100 games vs. others on the same champion and role.", total: "Every multikill this season, each counted once at its largest.", rate: "Multikills per 100 games." },
         rule: "nested",
         ruleShown: true,
         rankedFrom: 20,

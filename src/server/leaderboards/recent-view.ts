@@ -113,7 +113,7 @@ export interface RecordsView {
   multikills: MultikillsView;
   /** Which games the multikills come from, when not every game carries them. */
   multikillNote: string | null;
-  /** The same in a few words, shown on the board's foot: "From 255 of 277 games". */
+  /** The same in a few words, shown once on the board's foot (the rows show each player's games played): "Counted in 255 of 277 games (the rest have no counts)". */
   multikillShort: string | null;
   /** The milestones the board shows: the most meaningful first, each shown player's best before anyone's second (MILESTONES_SHOWN at most). */
   milestones: MilestonesView;
@@ -422,7 +422,7 @@ function recordsView(data: LeaderboardData, requested: string | number | null, c
   });
   const multikills = multikillsView(data, season, ctx);
   const multikillNote = result.games === 0 ? null : result.multikillGames === 0 ? "No multikill counts yet for this season's games; a game without them is never counted as zero." : result.multikillGames < result.games ? `Counted from ${formatCount(result.multikillGames)} of ${formatCount(result.games)} games this season; the rest are left out, never counted as zero.` : null;
-  const multikillShort = !multikillNote ? null : result.multikillGames === 0 ? "None of this season's games yet" : `From ${formatCount(result.multikillGames)} of ${formatCount(result.games)} games`;
+  const multikillShort = !multikillNote ? null : result.multikillGames === 0 ? "None of this season's games yet" : `Counted in ${formatCount(result.multikillGames)} of ${formatCount(result.games)} games (the rest have no counts)`;
   return {
     season,
     seasonLabel: seasonLabel(season),
@@ -438,7 +438,7 @@ function recordsView(data: LeaderboardData, requested: string | number | null, c
 
 /** Each mode's line under the board's title (one short line: a board between friends, not a statistics dashboard). */
 const MULTIKILL_LINES: Record<MultikillMode, string> = {
-  performance: "Extra multikills per 100 games compared with other players on the same champions and roles.",
+  performance: "Extra multikills per 100 games vs. others on the same champion and role.",
   total: "Every multikill this season, each counted once at its largest.",
   rate: "Multikills per 100 games.",
 };

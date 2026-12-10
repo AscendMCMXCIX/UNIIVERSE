@@ -133,12 +133,9 @@ export function readOneScreen(input) {
     const end = el.getBoundingClientRect().bottom - (parseFloat(getComputedStyle(el).borderBottomWidth) || 0);
     const list = items[0].parentElement;
     const cap = list ? parseFloat(getComputedStyle(list).maxHeight) : NaN;
-    // A board in pages (its rows at their own height, whole rows a page: FILL_LIST stops growing them) may leave less than its
-    // tallest row above its pager's footer (data-ws-foot), as every paged list may.
-    const below = f ? f.getBoundingClientRect().bottom : last;
-    const pager = el.querySelector("[data-ws-foot]");
+    // In pages (data-ws-paged: FILL_LIST stops growing its rows), said so: a browser test compares the grown rows' shares only.
     const paged = !!list && list.dataset.wsPaged !== undefined;
-    return { board, present: true, rows: rows.length, spare: round(end - below), footGap: f ? round(f.getBoundingClientRect().top - last) : null, grown: !!list && Number.isFinite(cap) && list.getBoundingClientRect().height >= cap - 1, ...(paged && pager ? { paged: true, room: round(pager.getBoundingClientRect().top - below), row: round(Math.max(...rows.map((r) => r.height))) } : {}) };
+    return { board, present: true, rows: rows.length, spare: round(end - (f ? f.getBoundingClientRect().bottom : last)), footGap: f ? round(f.getBoundingClientRect().top - last) : null, grown: !!list && Number.isFinite(cap) && list.getBoundingClientRect().height >= cap - 1, ...(paged ? { paged: true } : {}) };
   });
   // The page's own bottom padding (#content's): the room under the sections is measured above it (Release 19, ROOM_MIN).
   const content = document.getElementById("content");
@@ -408,11 +405,10 @@ export function oneScreenVerdicts({ page, size, read }) {
     // A board with rows (an empty one says so in a line): its last line within 24px of its end, unless its rows have grown as far as
     // they may (then the rest is under the last line, by design); a foot right under the last row (its hairline between them).
     const boards = read.spare.filter((b) => b.present && b.rows > 0);
-    // A paged board: less than its tallest row free above its pager's footer (whole rows a page) is no band.
-    const banded = boards.filter((b) => b.spare > FILL_SPARE_MAX && !b.grown && !(b.paged && b.room < b.row));
+    const banded = boards.filter((b) => b.spare > FILL_SPARE_MAX && !b.grown);
     const footApart = boards.filter((b) => b.footGap !== null && b.footGap !== undefined && (b.footGap > 4 || b.footGap < -1));
     fact(
-      "no blank band in a board: the shorter board's rows share its spare room (its last line within 24px of its end, its rows grown to 3.5rem on average, or in pages less than a row above its pager), the multikills' foot right under their last row",
+      "no blank band in a board: the shorter board's rows share its spare room (its last line within 24px of its end, or its rows grown to 3.5rem on average), the multikills' foot right under their last row",
       banded.length === 0 && footApart.length === 0,
       { boards: boards.length, banded: banded.map((b) => `${names[b.board]} ${b.spare}px`), footApart: footApart.map((b) => `${names[b.board]} ${b.footGap}px`), spare: Object.fromEntries(boards.map((b) => [names[b.board], b.spare])) },
     );

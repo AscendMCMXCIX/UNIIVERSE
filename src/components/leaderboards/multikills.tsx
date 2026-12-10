@@ -36,7 +36,8 @@ import { SECTIONS } from "./sections";
   By the board's own width:
     table   (from 27rem: a desktop's board from 1366, a tablet's) one row each: place · player and
             games · Double · Triple · Quadra · Penta · Total · figure, the kinds in narrow fixed
-            columns so the name keeps about 6.75rem at 1366;
+            columns each as wide as its heading (Quadra the widest), 4px apart, so a typical name ("Demo Sub
+            (Support)") keeps one line at 1366;
     wide    (from 36rem) the same, roomier;
     narrow  (a phone, 1280's board) two lines: the place, the player with their games and the
             figure; under them "Double 3 · Triple 1 · Quadra 0 · Penta 0 · Total 4", full words,
@@ -62,15 +63,15 @@ const FIGURE: Record<"performance" | "rate", { head: string; spoken: string }> =
 const COUNTED = [...MULTIKILL_KEYS, "total"] as const;
 type Counted = (typeof COUNTED)[number];
 
-/** The columns: one template for the narrow board's two lines, a table's from 27rem, roomier from 36rem. */
+/** The columns: one template for the narrow board's two lines, a table's from 27rem (each kind as wide as its heading in semibold: Double 42px, Triple 34, Quadra 44, Penta 34, Total 32), roomier from 36rem. */
 const MK_COLS =
   "flex h-full flex-col [--dl-cols:1.75rem_minmax(0,1fr)_auto] " +
-  "@min-[27rem]/list:[--dl-cols:1.25rem_minmax(0,1fr)_repeat(5,2.625rem)_3.25rem] " +
+  "@min-[27rem]/list:[--dl-cols:1.25rem_minmax(0,1fr)_2.625rem_2.125rem_2.75rem_2.125rem_2rem_3rem] " +
   "@min-[36rem]/list:[--dl-cols:2rem_minmax(0,1fr)_repeat(5,3rem)_4.5rem]";
-/** The table's column gap: 6px (the rows' and the headings' alike), 8px from 36rem. */
+/** The table's column gap: 4px (the rows' and the headings' alike), 8px from 36rem. */
 /** Under 15rem (a 320px phone at 125% text and more): the name takes the row's width, the figure (or its reason) a line of its own under the kinds, level with them. */
 const NARROW_FIGURE = "@max-[15rem]/list:col-[1/-1] @max-[15rem]/list:row-[3/4] @max-[15rem]/list:justify-start @max-[15rem]/list:pt-0.5 @max-[15rem]/list:text-left";
-const TABLE_GAP = "@min-[27rem]/list:gap-x-1.5! @min-[36rem]/list:gap-x-2!";
+const TABLE_GAP = "@min-[27rem]/list:gap-x-1! @min-[36rem]/list:gap-x-2!";
 const COL: Record<Counted | "figure", string> = {
   double: "@min-[27rem]/list:col-[3/4]",
   triple: "@min-[27rem]/list:col-[4/5]",
@@ -96,7 +97,7 @@ export function Multikills({ records, players, className, cap }: { records: Reco
   const hasRows = board.rows.length > 0;
   const head = <MultikillHeads sort={sort} figure={figure} onSort={pickSort} onFigure={() => pickMode(figure)} />;
   const foot = records.multikillShort ? (
-    <p className={cn(FOOT_NEXT, "py-1.5 text-right text-xs text-fg-subtle", ROW_PAD_X)} data-testid="multikill-foot" data-ws-legend="">
+    <p className={cn(FOOT_NEXT, "py-1 text-right text-xs text-fg-subtle", ROW_PAD_X)} data-testid="multikill-foot" data-ws-legend="">
       {records.multikillShort}
     </p>
   ) : null;
@@ -185,7 +186,7 @@ const sortButtonClass = (on: boolean) =>
   cn(
     "inline-flex shrink-0 items-center whitespace-nowrap rounded-sm focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent",
     // A phone's strip: a segment's height (44px on touch screens); a table's heading: its line, 44px tall on touch screens.
-    "min-h-9 px-1.5 text-xs pointer-coarse:min-h-11 @min-[27rem]/list:min-h-6 @min-[27rem]/list:px-0 @min-[27rem]/list:text-2xs @min-[27rem]/list:pointer-coarse:min-h-11",
+    "min-h-9 px-1.5 text-xs pointer-coarse:min-h-11 @min-[27rem]/list:min-h-5 @min-[27rem]/list:px-0 @min-[27rem]/list:text-2xs @min-[27rem]/list:pointer-coarse:min-h-11",
     on ? "font-semibold" : "font-medium",
     choiceIndicatorClass(on, { inset: "after:inset-x-1.5 @min-[27rem]/list:after:inset-x-0 @min-[27rem]/list:after:bottom-0.5" }),
   );
@@ -228,6 +229,9 @@ function MultikillHeads({ sort, figure, onSort, onFigure }: { sort: MultikillSor
   );
 }
 
+/** Total mode's Extra cell where the row has no Performance figure: a plain dash. */
+const DASH = { short: "—", spoken: "No extra figure" };
+
 /** Why a row has no figure under its mode, in a few words (the figure cell), and in a sentence (read out). */
 function unplacedWords(r: MultikillRow, why: ReturnType<typeof unplacedReason>, rankedFrom: number, comparison: MultikillsView["comparison"]): { short: string; spoken: string } | null {
   if (why === null) return null;
@@ -239,17 +243,28 @@ function unplacedWords(r: MultikillRow, why: ReturnType<typeof unplacedReason>, 
 }
 
 /**
+ * A row's figure cell under a mode: the mode's figure where the row has one, else a few words. Performance and Rate say why a row
+ * has no figure (the reason it has no place). Total mode ranks on counts, so its Extra column shows Performance's figure where
+ * there is one and a plain dash otherwise, never a reason (the row is placed; why it has no Performance figure is Performance
+ * mode's to say).
+ */
+export function figureCell(r: MultikillRow, mode: MultikillMode, rankedFrom: number, comparison: MultikillsView["comparison"]) {
+  const figure = figureOf(mode);
+  const value = figure === "performance" ? r.performance : r.rate;
+  const why = unplacedReason(r, figure);
+  const words = mode === "total" ? (why === null ? null : DASH) : unplacedWords(r, why, rankedFrom, comparison);
+  const shown = value === null || words ? null : figure === "performance" ? formatSigned(shownFigure(value), 1) : formatNumber(shownFigure(value), 1);
+  return { figure, why, words, shown };
+}
+
+/**
  * One member's row (a table row): the place under the sort, the name (a link to the profile) with the games under it, the
  * four kinds and Total, and the mode's figure, or why there is none.
  */
 function MultikillRowItem({ r, p, tie, mode, sort, comparison, rankedFrom }: { r: PlacedMultikills & MultikillRow; p: BoardPlayer; tie: TiePosition | null; mode: MultikillMode; sort: MultikillSort; comparison: MultikillsView["comparison"]; rankedFrom: number }) {
-  const figure = figureOf(mode);
-  const value = figure === "performance" ? r.performance : r.rate;
-  const why = unplacedReason(r, figure);
-  const words = unplacedWords(r, why, rankedFrom, comparison);
-  const shown = value === null || words ? null : figure === "performance" ? formatSigned(shownFigure(value), 1) : formatNumber(shownFigure(value), 1);
-  const partial = r.counted !== r.games;
-  const gamesText = partial ? `${formatCount(r.counted)} of ${formatCount(r.games)} games` : `${formatCount(r.counted)} ${r.counted === 1 ? "game" : "games"}`;
+  const { figure, why, words, shown } = figureCell(r, mode, rankedFrom, comparison);
+  // The games played this season (the owner's "games played underneath"); the board's foot says once how many of the season's games carry counts.
+  const gamesText = `${formatCount(r.games)} ${r.games === 1 ? "game" : "games"}`;
   const count = (k: Counted) => (k === "total" ? r.total : r.events[k]);
   return (
     <DataRow
@@ -334,7 +349,6 @@ function MultikillRowItem({ r, p, tie, mode, sort, comparison, rankedFrom }: { r
         <MemberCell look={p.look} name={p.name} avatar={false} you={r.you} nameHref={p.profileHref ?? undefined} nameTestId="board-member-name" nameClassName="*:wrap-break-word" className="min-w-0 leading-5" />
         <span className="text-xs leading-4 tabular-nums text-fg-muted" data-testid="multikill-games">
           {gamesText}
-          {partial ? <span className="sr-only"> with multikill counts</span> : null}
         </span>
       </span>
     </DataRow>

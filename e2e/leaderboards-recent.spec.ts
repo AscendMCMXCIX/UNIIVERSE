@@ -889,7 +889,7 @@ test("on a phone: one column, the index of the sections below Recent form jumpin
     expect(kinds!.y, "the kinds under the name").toBeGreaterThanOrEqual(player!.y + player!.height - 1);
     expect(figure!.x, "the figure at the row's end").toBeGreaterThan(player!.x + player!.width - 1);
     await expect(row.getByTestId("multikill-kind-label")).toHaveText(["Double", "Triple", "Quadra", "Penta", "Total"]);
-    await expect(row.getByTestId("multikill-games")).toHaveText(/^\d+( of \d+)? games?( with multikill counts)?$/);
+    await expect(row.getByTestId("multikill-games")).toHaveText(/^\d+ games?$/);
   }
   await expect(multikills).not.toContainText("×");
   await noOverflow(page);
@@ -986,7 +986,7 @@ test("the Multikills board: full headings, three modes, sorting by every kind (k
   await expect(board.getByTestId("multikill-mode-performance")).toHaveAttribute("aria-checked", "true");
   await expect(board.locator("[data-testid=multikill-head][data-col=figure]")).toHaveAttribute("aria-sort", "descending");
   const comparison = await board.getAttribute("data-comparison");
-  await expect(board.getByTestId("multikill-line")).toHaveText(comparison === "none" ? MULTIKILL_NO_COMPARISON : "Extra multikills per 100 games compared with other players on the same champions and roles.");
+  await expect(board.getByTestId("multikill-line")).toHaveText(comparison === "none" ? MULTIKILL_NO_COMPARISON : "Extra multikills per 100 games vs. others on the same champion and role.");
   let rows = await multikillRows(page);
   expect(rows.length).toBeGreaterThan(2);
   for (const r of rows) {
@@ -995,13 +995,26 @@ test("the Multikills board: full headings, three modes, sorting by every kind (k
     if (r.place !== null) expect(r.figure, "a placed row's signed figure").toMatch(/^[+−]?\d+\.\d$/);
     else expect(r.reason, "an unplaced row says why in words").toMatch(/^(\d+ of \d+ games|Too few games|No counts|Too little data|—)$/);
   }
-  // The unplaced below the placed; the demo's thin comparison (its other players rarely on the members' champions in their roles) said plainly.
+  // Performance places most of the demo's members (its other players on the members' champions in their positions), each with
+  // its signed figure as the row's own, highest first; the substitutes stay below, unplaced on their games.
+  if (comparison !== "none") {
+    const onPerformance = rows.filter((r) => r.place !== null);
+    expect(onPerformance.length, "most members placed on Performance").toBeGreaterThanOrEqual(Math.ceil(rows.length / 2));
+    for (const r of onPerformance) {
+      expect(r.figure, "a signed figure").toMatch(/^([+−]\d+\.\d|0\.0)$/);
+      expect(Number(r.figure!.replace("−", "-")), "the row's own figure").toBe(r.performance);
+    }
+    const figures = onPerformance.map((r) => r.performance!);
+    expect(figures, "by the figure, highest first").toEqual([...figures].sort((a, b) => b - a));
+    expect(onPerformance.map((r) => r.place)[0]).toBe(1);
+  }
+  // The unplaced below the placed; a thin comparison said plainly.
   const firstUnplaced = rows.findIndex((r) => r.place === null);
   if (firstUnplaced >= 0) expect(rows.slice(firstUnplaced).every((r) => r.place === null)).toBe(true);
   if (rows.some((r) => r.comparison === "thin" && r.unplaced === "comparison")) await expect(board.locator("[data-unplaced=comparison] [data-testid=multikill-figure-reason]").first()).toContainText("Too little data");
   // Games under each name; each name a link to the profile; nothing on a row opens a Peek or a dialog.
   for (const row of await board.getByTestId("multikill-row").all()) {
-    await expect(row.getByTestId("multikill-games")).toHaveText(/^\d+( of \d+)? games?( with multikill counts)?$/);
+    await expect(row.getByTestId("multikill-games")).toHaveText(/^\d+ games?$/);
     await expect(row.getByTestId("board-member-profile")).toHaveAttribute("href", /^\/players\/[^/?#]+$/);
   }
   await expect(board.locator("[data-peek-row], [aria-haspopup=dialog], [data-row-link]")).toHaveCount(0);
@@ -1026,6 +1039,11 @@ test("the Multikills board: full headings, three modes, sorting by every kind (k
   const totals = rows.filter((r) => r.place !== null).map((r) => r.kinds[4]!);
   expect(totals.length, "Total places every member with counts").toBe(rows.filter((r) => r.counted > 0).length);
   expect(totals).toEqual([...totals].sort((a, b) => b - a));
+  // Total's last column: the Extra figure where the row has one, a plain dash otherwise; never a reason (Total places the row).
+  for (const r of rows) {
+    if (r.figure !== null) expect(Number(r.figure.replace("−", "-")), "the Extra figure, the row's own").toBe(r.performance);
+    else expect(r.reason, "a plain dash, never a reason").toBe("—");
+  }
   await board.getByTestId("multikill-mode-rate").focus();
   await page.keyboard.press("Space");
   await expect(board).toHaveAttribute("data-mode", "rate");
@@ -1057,8 +1075,7 @@ test("the shorter board of each grid row spreads its spare room over its rows: n
     const read = await page.evaluate(readOneScreen, oneScreenInput("leaderboards"));
     for (const b of read.spare!) {
       expect(b.present && (b.rows ?? 0) > 0, `${width}: ${b.board} has rows`).toBe(true);
-      // A board in pages may leave less than its tallest row above its pager (whole rows a page).
-      expect(b.spare! <= 24 || b.grown || (b.paged && b.room! < b.row!), `${width}: ${b.board} leaves ${b.spare}px under its last line`).toBe(true);
+      expect(b.spare! <= 24 || b.grown, `${width}: ${b.board} leaves ${b.spare}px under its last line`).toBe(true);
     }
     const foot = read.spare!.find((b) => b.board === "records-multikills")!.footGap;
     if (foot !== null && foot !== undefined) expect(foot, `${width}: the foot right under the last row`).toBeLessThanOrEqual(4);
