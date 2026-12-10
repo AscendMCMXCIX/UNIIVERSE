@@ -560,14 +560,15 @@ export function scan(options) {
 }
 
 /**
- * The command line: options, defaults (from apps/desktop), the scan, and what it prints.
- * @param {{ argv: readonly string[], desktop: string, env: Record<string, string | undefined>, print: (line: string) => void, windows: boolean, cwd?: string }} input
- * @returns {number} the exit code: 0 when the scan passes, 1 when it fails, 2 on a usage error
+ * The paths the scan reads when the command line names none: apps/desktop's own. So `pnpm build`
+ * scans dist/, the folder `vite build` writes and `tauri build` embeds (build/config.test.ts holds
+ * the three to one folder).
+ * @param {string} desktop apps/desktop
+ * @returns {Pick<ScanOptions, "dist" | "reports" | "exceptions" | "tauriConfig" | "envExample" | "envDir" | "testDist">}
  */
-export function run({ argv, desktop, env, print, windows, cwd = process.cwd() }) {
+export function defaultPaths(desktop) {
   const repo = resolve(desktop, "../..");
-  /** @type {ScanOptions} */
-  const options = {
+  return {
     dist: join(desktop, "dist"),
     reports: join(desktop, "build-report"),
     exceptions: join(desktop, "build", "release-exceptions.json"),
@@ -575,6 +576,18 @@ export function run({ argv, desktop, env, print, windows, cwd = process.cwd() })
     envExample: join(repo, ".env.example"),
     envDir: repo,
     testDist: join(desktop, "dist-test"),
+  };
+}
+
+/**
+ * The command line: options, defaults (from apps/desktop), the scan, and what it prints.
+ * @param {{ argv: readonly string[], desktop: string, env: Record<string, string | undefined>, print: (line: string) => void, windows: boolean, cwd?: string }} input
+ * @returns {number} the exit code: 0 when the scan passes, 1 when it fails, 2 on a usage error
+ */
+export function run({ argv, desktop, env, print, windows, cwd = process.cwd() }) {
+  /** @type {ScanOptions} */
+  const options = {
+    ...defaultPaths(desktop),
     parity: false,
     binary: null,
     strict: false,

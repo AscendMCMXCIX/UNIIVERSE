@@ -14,6 +14,7 @@ import { serverEnvDefines } from "./env.ts";
 import { idPath, isInside, realDir, realPath } from "./paths.ts";
 import type { SwapApi } from "./platform-swap.ts";
 import { PREVIEW_POLICY, type PreviewPolicyApi } from "./preview-policy.ts";
+import { defaultPaths } from "./release-scan.mjs";
 import { importMetaReads, valueImports } from "./source-scan.ts";
 
 /*
@@ -427,5 +428,47 @@ describe("what a mode could change", () => {
         .map((property) => `${idPath(relative(desktop, file))}: import.meta ${property}`);
     });
     expect(reads).toEqual([]);
+  });
+});
+
+/*
+  What `tauri build` puts in the shell: the release flavor, as the release scan passed it. Its
+  beforeBuildCommand is `pnpm build`: the release flavor's `vite build`, then the scan, whose failure
+  fails the command (build/release-scan.test.ts: it exits 1) and with it tauri build. The scan reads
+  the folder that build writes, and the shell embeds that folder. Each link is held here. One link
+  changed (the scan dropped from the build script, another command run first, another folder
+  embedded, or a platform's own configuration changing any of them on that platform alone) would
+  let tauri build embed a folder no scan has passed, or the test flavor's, while every other test
+  still passes (review R1, finding F2).
+*/
+describe("what tauri build embeds", () => {
+  const tauriDir = join(desktop, "src-tauri");
+  const shell = JSON.parse(readFileSync(join(tauriDir, "tauri.conf.json"), "utf8")) as { build: { frontendDist?: unknown; beforeBuildCommand?: unknown } };
+  const scripts = (JSON.parse(readFileSync(join(desktop, "package.json"), "utf8")) as { scripts: Record<string, string> }).scripts;
+  let release: UserConfig;
+  beforeAll(async () => {
+    release = (await loadConfig(configPath, desktop, RELEASE_BUILD)).loaded!.config;
+  }, 60_000);
+
+  it("runs `pnpm build` first, which is the release flavor's build and then the release scan", () => {
+    expect(shell.build.beforeBuildCommand).toBe("pnpm build");
+    // No --mode, so `vite build` builds the release flavor (the two flavors, above); no option on the scan, so it reads its default folder.
+    expect(scripts.build).toBe("vite build && node scripts/release-scan.mjs");
+  });
+
+  it("embeds the one folder the release build writes and the scan reads, dist/, and never the test flavor's", () => {
+    expect(shell.build.frontendDist).toBe("../dist");
+    const embedded = idPath(resolve(tauriDir, String(shell.build.frontendDist)));
+    expect(embedded).toBe(idPath(resolve(desktop, String(release.build?.outDir))));
+    expect(idPath(defaultPaths(desktop).dist)).toBe(embedded);
+    expect(embedded).not.toBe(idPath(defaultPaths(desktop).testDist));
+  });
+
+  it("and no platform's own configuration changes that: Tauri merges tauri.<platform>.conf.json over tauri.conf.json on its platform", () => {
+    // tauri-utils' config::parse::read_from (JSON Merge Patch), for these names in JSON, JSON5 or TOML.
+    const platformFiles = readdirSync(tauriDir).filter((name) => /^(?:tauri\.(?:macos|windows|linux|android|ios)\.conf\.json5?|Tauri\.(?:macos|windows|linux|android|ios)\.toml)$/i.test(name));
+    // A JSON one may set what it likes but the build section; a JSON5 or TOML one cannot be read here, so it may not be there.
+    const overriding = platformFiles.filter((name) => !/\.json$/i.test(name) || "build" in (JSON.parse(readFileSync(join(tauriDir, name), "utf8")) as object));
+    expect(overriding).toEqual([]);
   });
 });
