@@ -345,7 +345,7 @@ fn the_window_s_size_and_position_are_saved_before_an_update_installs() {
 
 /// Every print in the shell: the file under src/, the line, and why it holds no address. A print
 /// that is not here fails the_shell_prints_no_address until it is listed with its reason.
-const PRINTS: [(&str, &str, &str); 5] = [
+const PRINTS: [(&str, &str, &str); 6] = [
     (
         "links.rs",
         "eprintln!(\"{}\", describe(request, kind, opened, url));",
@@ -358,6 +358,12 @@ const PRINTS: [(&str, &str, &str); 5] = [
         "the image scheme's note in development builds: the source's name, a status and a fixed \
          reason, never an address, an id or a token (src/images/mod.rs, describe, and its test \
          a_note_names_the_source_and_the_status_only)",
+    ),
+    (
+        "images/mod.rs",
+        "eprintln!(\"[images] {step}: the members' pictures could not be moved\");",
+        "a sign-in's or a sign-out's note in development builds when the members' pictures could \
+         not be moved: fixed text only (src/images/mod.rs, lifecycle_note)",
     ),
     (
         "images/store.rs",
@@ -457,6 +463,38 @@ fn the_image_scheme_is_registered_with_the_app_s_version_and_the_release_origins
             assert!(!source.contains("Origins::new("), "{file}");
         }
     }
+}
+
+#[test]
+fn a_sign_in_and_a_sign_out_move_the_members_pictures_and_never_fail_on_it() {
+    let commands = text("src/commands.rs");
+    let sign_in = &commands[position(&commands, "pub async fn sign_in(")
+        ..position(&commands, "pub async fn sign_out(")];
+    // After a sign-in the server accepted, and only then.
+    let signed = position(
+        sign_in,
+        "let reply = server.sign_in(&username, &password).await?;",
+    );
+    let accepted = position(sign_in, "if reply.status == 200 {");
+    let session = position(
+        sign_in,
+        "let session = server.image_session().ok().flatten();",
+    );
+    let moved = position(sign_in, "images.signed_in(session, cache_dir(&app)).await;");
+    assert!(signed < accepted && accepted < session && session < moved);
+    assert!(
+        !sign_in[moved..].contains('?'),
+        "the move never fails the sign-in"
+    );
+    // After a sign-out, whatever the server or the credential store answered: nothing returns
+    // before the move.
+    let sign_out = &commands[position(&commands, "pub async fn sign_out(")
+        ..position(&commands, "pub async fn server_request(")];
+    let out = position(sign_out, "Ok(server) => server.sign_out().await,");
+    let moved = position(sign_out, "images.signed_out(cache_dir(&app)).await;");
+    assert!(out < moved);
+    assert!(!sign_out[..moved].contains('?'));
+    assert!(!sign_out[..moved].contains("return"));
 }
 
 #[test]

@@ -363,6 +363,64 @@ impl Images {
             .flatten()
     }
 
+    /// After a sign-in the server accepted: a new generation (a fetch that began before is not
+    /// kept), nothing refused, and every other session's folder of members' pictures moved into
+    /// trash, then deleted in the background. `session` is the new token's session key
+    /// (`ServerClient::image_session`); None when it could not be read back, and then no folder is
+    /// kept. False if the change could not be made; it never fails the sign-in.
+    pub async fn signed_in(
+        &self,
+        session: Option<String>,
+        cache_dir: impl FnOnce() -> Option<PathBuf> + Send + 'static,
+    ) -> bool {
+        let changed = self
+            .change_partition(cache_dir, move |store| match &session {
+                Some(session) => store.signed_in(session),
+                None => store.signed_out(),
+            })
+            .await;
+        if !changed {
+            lifecycle_note("sign-in");
+        }
+        changed
+    }
+
+    /// After a sign-out, whatever the server answered: a new generation, nothing refused, and every
+    /// session's folder of members' pictures moved into trash, then deleted in the background.
+    /// False if the change could not be made; it never fails the sign-out.
+    pub async fn signed_out(
+        &self,
+        cache_dir: impl FnOnce() -> Option<PathBuf> + Send + 'static,
+    ) -> bool {
+        let changed = self.change_partition(cache_dir, Store::signed_out).await;
+        if !changed {
+            lifecycle_note("sign-out");
+        }
+        changed
+    }
+
+    /// Opens the store if this is its first use (so folders left by an earlier run are found),
+    /// makes `change` under the partition's lock on a blocking thread and waits for it, so the
+    /// folders are out of v1/private when the command answers, then empties trash in the
+    /// background.
+    async fn change_partition(
+        &self,
+        cache_dir: impl FnOnce() -> Option<PathBuf> + Send + 'static,
+        change: impl FnOnce(&Store) + Send + 'static,
+    ) -> bool {
+        if !self.open_store(cache_dir).await {
+            return false;
+        }
+        let changed = self.on_store(change).await.is_some();
+        let cell = self.store.clone();
+        tokio::task::spawn_blocking(move || {
+            if let Some(store) = cell.get() {
+                store.empty_trash();
+            }
+        });
+        changed
+    }
+
     /// Answers one request of the image scheme, from the window labelled `label`, with the server
     /// client (None when this build's server or credential store is unusable) and the app's cache
     /// folder (asked for at the store's first use). Refused with nothing fetched: another window
@@ -744,6 +802,14 @@ fn image(target: &Target, entry: &Entry) -> Response<Vec<u8>> {
     }
     *response.body_mut() = entry.body.clone();
     response
+}
+
+/// In development builds, a line when a sign-in's or a sign-out's change to the members'
+/// pictures could not be made: `step` is fixed text.
+fn lifecycle_note(step: &'static str) {
+    if cfg!(debug_assertions) {
+        eprintln!("[images] {step}: the members' pictures could not be moved");
+    }
 }
 
 /// In development builds, a line about an answer that was not an image: the source, the status

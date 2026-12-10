@@ -180,6 +180,30 @@ impl Shell {
     fn private(&self, token: &str) -> Vec<String> {
         names(&self.layout().join("private").join(session_key(token)))
     }
+
+    /// The session folders of members' pictures.
+    fn private_folders(&self) -> Vec<String> {
+        let mut found: Vec<String> = fs::read_dir(self.layout().join("private"))
+            .map(|entries| {
+                entries
+                    .flatten()
+                    .map(|entry| entry.file_name().to_string_lossy().into_owned())
+                    .collect()
+            })
+            .unwrap_or_default();
+        found.sort();
+        found
+    }
+
+    fn trash(&self) -> Vec<PathBuf> {
+        files(&self.cache.path().join("image-cache").join("trash"))
+    }
+
+    /// The cache folder, as the commands give it.
+    fn dir(&self) -> impl FnOnce() -> Option<PathBuf> + Send + 'static {
+        let dir = self.cache.path().to_path_buf();
+        move || Some(dir)
+    }
 }
 
 fn files(dir: &Path) -> Vec<PathBuf> {
@@ -991,4 +1015,122 @@ fn a_responder_dropped_unanswered_answers_an_empty_500() {
     let answers = answers.lock().unwrap();
     assert_eq!(answers.len(), 1);
     assert_refused(&answers[0], StatusCode::INTERNAL_SERVER_ERROR);
+}
+
+#[tokio::test]
+async fn a_sign_in_moves_every_other_session_s_pictures_out_and_deletes_them() {
+    let up = upstreams(
+        vec![
+            Answer::new(200, "image/png", png()),
+            Answer::new(200, "image/png", padded(64)),
+        ],
+        vec![Answer::new(200, "image/png", png())],
+        vec![],
+    )
+    .await;
+    let shell = Shell::new(&up, limits());
+    let avatar = format!("server/api/avatars/{UUID}?v=1");
+    shell.sign_in(TOKEN);
+    assert_image(&shell.get(&avatar).await.0, &png(), "image/png");
+    assert_image(&shell.get(&item("3078.png")).await.0, &png(), "image/png");
+    shell.sign_in(OTHER_TOKEN);
+    assert_image(&shell.get(&avatar).await.0, &padded(64), "image/png");
+    let mut both = vec![session_key(TOKEN), session_key(OTHER_TOKEN)];
+    both.sort();
+    assert_eq!(shell.private_folders(), both);
+    assert!(
+        shell
+            .images
+            .signed_in(Some(session_key(OTHER_TOKEN)), shell.dir())
+            .await
+    );
+    // The new session's folder alone is left; the others are out at once, and deleted.
+    assert_eq!(shell.private_folders(), vec![session_key(OTHER_TOKEN)]);
+    wait_until(|| shell.trash().is_empty()).await;
+    // Data Dragon's art stays, and the new session's pictures are still answered from disk.
+    assert_eq!(shell.public().len(), 1);
+    assert_image(&shell.get(&avatar).await.0, &padded(64), "image/png");
+    assert_eq!(up.connections(), (2, 1, 0));
+}
+
+#[tokio::test]
+async fn a_sign_out_moves_every_session_s_pictures_out_and_deletes_them() {
+    let up = upstreams(
+        vec![
+            Answer::new(200, "image/png", png()),
+            Answer::new(200, "image/png", png()),
+        ],
+        vec![Answer::new(200, "image/png", png())],
+        vec![],
+    )
+    .await;
+    let shell = Shell::new(&up, limits());
+    let avatar = format!("server/api/avatars/{UUID}?v=1");
+    for token in [TOKEN, OTHER_TOKEN] {
+        shell.sign_in(token);
+        assert_image(&shell.get(&avatar).await.0, &png(), "image/png");
+    }
+    assert_image(&shell.get(&item("3078.png")).await.0, &png(), "image/png");
+    assert_eq!(shell.private_folders().len(), 2);
+    shell.tokens().delete().unwrap();
+    assert!(shell.images.signed_out(shell.dir()).await);
+    // v1/private is empty when the sign-out answers; trash is emptied after.
+    assert!(shell.private_folders().is_empty());
+    wait_until(|| shell.trash().is_empty()).await;
+    assert_eq!(shell.public().len(), 1, "Data Dragon's art stays");
+    // Signed out: no picture, and no request.
+    assert_refused(&shell.get(&avatar).await.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(up.connections(), (2, 1, 0));
+}
+
+#[tokio::test]
+async fn a_picture_fetched_across_a_sign_out_is_not_kept() {
+    let gate = Arc::new(Semaphore::new(0));
+    let up = upstreams(
+        vec![Answer::new(200, "image/png", png()).gated(gate.clone())],
+        vec![],
+        vec![],
+    )
+    .await;
+    let shell = Shell::new(&up, limits());
+    shell.sign_in(TOKEN);
+    let avatar = format!("server/api/avatars/{UUID}?v=1");
+    let fetch = shell.get(&avatar);
+    let sign_out = async {
+        wait_until(|| up.server.recorded().len() == 1).await;
+        shell.tokens().delete().unwrap();
+        assert!(shell.images.signed_out(shell.dir()).await);
+        gate.add_permits(1);
+    };
+    let ((response, written), ()) = tokio::join!(fetch, sign_out);
+    // Answered to the page that asked, but not kept: the sign-out came between.
+    assert_image(&response, &png(), "image/png");
+    assert_eq!(written, Some(Written::Dropped));
+    assert!(shell.private_folders().is_empty());
+    assert!(shell.kept().is_empty());
+}
+
+#[tokio::test]
+async fn a_sign_in_whose_session_cannot_be_read_back_keeps_no_folder() {
+    let up = upstreams(vec![Answer::new(200, "image/png", png())], vec![], vec![]).await;
+    let shell = Shell::new(&up, limits());
+    shell.sign_in(TOKEN);
+    let avatar = format!("server/api/avatars/{UUID}?v=1");
+    assert_image(&shell.get(&avatar).await.0, &png(), "image/png");
+    assert!(shell.images.signed_in(None, shell.dir()).await);
+    assert!(shell.private_folders().is_empty());
+}
+
+#[tokio::test]
+async fn a_sign_out_finds_the_folders_an_earlier_run_left() {
+    let up = upstreams(vec![], vec![], vec![]).await;
+    let shell = Shell::new(&up, limits());
+    // A session folder from an earlier run, before this run's first image.
+    let folder = shell.layout().join("private").join(session_key(TOKEN));
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(folder.join(format!("{}.img", "a".repeat(40))), png()).unwrap();
+    assert!(shell.images.signed_out(shell.dir()).await);
+    assert!(!folder.exists());
+    assert!(shell.private_folders().is_empty());
+    wait_until(|| shell.trash().is_empty()).await;
 }
