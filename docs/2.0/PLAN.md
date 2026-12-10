@@ -318,7 +318,7 @@ Reviewers read the whole 2.0 change against `main`: correctness, security, parit
 
 ### Phase 18: private release candidate
 
-1. The owner's approvals: D8, after A2 and a fresh backup that passes; A6.
+1. The owner's approvals: D8, after A2 and a fresh backup that passes; A6; the privacy notice's desktop paragraph (Q1a); and every deviation from an exit of phases 6–17 (release checklist item 1), among them D7's three moved tests and AW1.
 2. The server additions merge to `main` in batches under the deploy budget, with the Vercel install filter and ignore-script change (ADR 0001).
 3. The Production check passes; `auth-audit` runs after the migration.
 4. The signed installer is published on the chosen channel.
@@ -369,7 +369,7 @@ Work continues on everything a decision does not block.
 3. The security review has no critical or high finding open.
 4. `TESTING.md`: every category is at its required level, including the shell, installer and updater "tested on Windows", and installing and updating "tested on real hardware".
 5. The release build holds no server variable name or value (`RIOT_API_KEY` among them), no source maps, no demo database and no test hooks; its security policy is the committed one.
-6. Signing is in place (D2), the update key exists (A5), hosting is set up (D3), and Riot's registration is updated (A6).
+6. Signing is in place (D2), the update key exists (A5) and hosting is set up (D3), or the Store route replaces all three; Riot's registration is updated (A6); and the privacy notice's desktop paragraph (Q1a) is approved by the owner and live on production (`DECISION_REGISTER.md`).
 7. The server additions are on production: A2; a fresh backup run that passes; D8; batches within the deploy budget; the Production check passing; `auth-audit` after the migration. For this candidate and every later one, production already holds every migration and sync catalogue change the build carries (`SYNC.md` §14).
 8. The endpoints' measured Active CPU and egress are recorded against ADR 0009.
 9. The handover report is written.
