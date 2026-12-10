@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { build, parseAst, transformWithOxc, type Plugin } from "vite";
@@ -263,6 +263,29 @@ describe("the check at the end of the build", () => {
 
   it("fails it when a replaced module is in the module graph under a second id, whose module is not the stub: ?raw, its source as text", async () => {
     await expect(check(chunk({ modules: { [file]: {} } }), [CLIENT], [`${file}?raw`])).rejects.toThrow(/\["\/repo\/src\/server\/actions\/example\.ts\?raw"\] unreplaced/);
+  });
+
+  it("looks up each file's real path once a build, though several checks read it", async () => {
+    const page = "/repo/src/app/page.tsx";
+    const bundle = chunk({ modules: { [file]: {}, [page]: {} }, map: { sources: ["../../../../src/app/page.tsx"] } });
+    const plugin = serverActions({ lists: LISTS, client: CLIENT, actionsDir: "/repo/src/server/actions" });
+    const native = realpathSync.native;
+    const looked: string[] = [];
+    realpathSync.native = ((path: string) => {
+      looked.push(path);
+      return native(path);
+    }) as typeof realpathSync.native;
+    try {
+      for (const build of ["the first build", "the next"]) {
+        looked.length = 0;
+        (plugin.buildStart as (this: unknown) => void).call(context);
+        await transformed(`"use server";\nexport async function changeDisplayNameAction() {}`, file, plugin);
+        (plugin.generateBundle as (this: unknown, options: object, bundle: object) => void).call(withGraph(bundle, [CLIENT]), { dir: "/repo/apps/desktop/dist" }, bundle);
+        expect(looked.filter((path) => path === page), build).toHaveLength(1);
+      }
+    } finally {
+      realpathSync.native = native;
+    }
   });
 
   it("fails a build whose src/server/actions is not a directory: its check for unreplaced modules could not fire", () => {

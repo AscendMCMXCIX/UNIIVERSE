@@ -28,8 +28,8 @@ import { absoluteId, isInside, pathKey, realKey, sourceFile, WINDOWS } from "./p
       module whose exports were inlined is in no chunk's list. Its modules, not only its files: a
       second id of a stubbed file (its source as text, with ?raw) is not the stub.
     - No script is inlined as a data URL (assetsInlineLimit), so a file of src/server/actions that
-      the code references stays a file of the bundle, unless its URL asks for that with ?inline,
-      which no check here sees.
+      the code references stays a file of the bundle. The one route left: a URL that asks for
+      inlining with ?inline, which no check here sees.
     - Worker bundles get noServerActions(), which fails the build if a worker reaches an action, or
       any module of src/server/actions, or holds one of its files.
 

@@ -113,9 +113,13 @@ describe("a real path", () => {
   });
 
   it("keeps a '#' that is part of a directory's or a file's name, where the path resolves as it is", () => {
-    mkdirSync(join(root, "C#work"), { recursive: true });
-    writeFileSync(join(root, "C#work", "b#c.ts"), "");
-    expect(realKey(join(root, "C#work", "b#c.ts"))).toBe(pathKey(join(root, "C#work", "b#c.ts")));
+    mkdirSync(join(root, "real", "C#work"), { recursive: true });
+    writeFileSync(join(root, "real", "C#work", "b#c.ts"), "");
+    // A file named as the path up to the first '#', which the path as it is must win over.
+    writeFileSync(join(root, "real", "C"), "");
+    const file = join(root, "real", "C#work", "b#c.ts");
+    expect(realKey(file)).toBe(pathKey(file));
+    expect(realKey(join(root, "link", "C#work", "b#c.ts"))).toBe(pathKey(file));
   });
 
   /** A stand-in for the two real path calls, answering from a table, or failing with the given error. */
@@ -137,9 +141,9 @@ describe("a real path", () => {
   });
 
   it("drops a module id's fragment only where the path resolves without it and not with it, on Windows too", () => {
-    const resolved = calls({ "C:/repo/src/a.ts": "C:\\repo\\src\\a.ts", "C:/C#work/b.ts": "C:\\C#work\\b.ts" });
+    const resolved = calls({ "C:/repo/src/a.ts": "C:\\repo\\src\\a.ts", "C:/link/C#work/b.ts": "D:\\real\\C#work\\b.ts", "C:/link/C": "D:\\real\\C" });
     expect(realKey("C:/repo/src/a.ts#frag", true, resolved)).toBe("c:/repo/src/a.ts");
-    expect(realKey("C:/C#work/b.ts", true, resolved)).toBe("c:/c#work/b.ts");
+    expect(realKey("C:/link/C#work/b.ts", true, resolved)).toBe("d:/real/c#work/b.ts");
     expect(realKey("C:/repo/src/gone.ts#frag", true, resolved)).toBe("c:/repo/src/gone.ts#frag");
   });
 

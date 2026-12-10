@@ -449,6 +449,33 @@ describe("a build with swaps", () => {
     await expect(bundle(swaps, {}, { entry: "src/starts-reaches-db-via-link.ts", preserveSymlinks: true })).rejects.toThrow(/a worker bundle reaches \[".*src\/linked-db\/client\.ts"\], which the desktop replaces/);
   });
 
+  it("swaps in a project under a folder whose name holds a '#', which Vite builds as it is", async () => {
+    const hashed = join(root, "C#work");
+    const put = (path: string, text: string) => {
+      mkdirSync(dirname(join(hashed, path)), { recursive: true });
+      writeFileSync(join(hashed, path), text);
+    };
+    put("src/server/db/client.ts", `export const where = "the-web-database";\n`);
+    put("src/lib/platform.ts", `export const PLATFORM = "web-platform-module";\n`);
+    put("platform/db-client.ts", `export const where = "the-desktop-database";\n`);
+    put("platform/platform.ts", `export const PLATFORM = "desktop-platform-module";\n`);
+    put("src/main.ts", `import { where } from "./server/db/client";\nimport { PLATFORM } from "./lib/platform";\nconsole.log(where, PLATFORM);\n`);
+    const of = (path: string) => idPath(join(hashed, path));
+    const swaps = { [of("src/server/db/client")]: of("platform/db-client.ts"), [of("src/lib/platform")]: of("platform/platform.ts") };
+    const result = await build({
+      root: hashed,
+      configFile: false,
+      logLevel: "silent",
+      plugins: [platformSwap(swaps)],
+      build: { write: false, outDir: join(hashed, "dist"), rolldownOptions: { input: join(hashed, "src/main.ts") } },
+    });
+    const code = (Array.isArray(result) ? result : [result]).flatMap((r) => ("output" in r ? r.output : [])).flatMap((o) => (o.type === "chunk" ? [o.code] : [])).join("\n");
+    expect(code).toContain("the-desktop-database");
+    expect(code).toContain("desktop-platform-module");
+    expect(code).not.toContain("the-web-database");
+    expect(code).not.toContain("web-platform-module");
+  });
+
   it("fails the build when two swaps, one written through a link, resolve to one file", async () => {
     await expect(chunksOf({ ...DB_SWAP(), [at("src/linked-db/client")]: at("platform/platform.ts") })).rejects.toThrow(/db\/client and .*linked-db\/client, which the desktop replaces .* resolve to one file/);
   });
