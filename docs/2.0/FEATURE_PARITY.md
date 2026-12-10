@@ -317,9 +317,11 @@ All 94, by module in `src/server/actions/`, with their classes. Components are u
 
 ## Open questions for the owner
 
-Decisions already with the owner (PLAN.md §5) are not repeated here: the session's lifetime (D1), the copy at rest (D4) and Riot's registration (A6).
+Since 10 Dec 2026 they are in [`DECISION_REGISTER.md`](DECISION_REGISTER.md):
+- the privacy notice: Q1a, the desktop's paragraph, and Q1b, the 1.0 services list;
+- a signed-out desktop: Q2;
+- the web-only entries: Q3;
+- the desktop's name: Q4;
+- the window's minimum size: Q5.
 
-1. **The privacy notice for the desktop.** It does not yet say that a member's computer keeps a copy of what they may see, that signing out deletes it, or that an erasure reaches every device. Its contact, removal and backup paragraphs are your approved wording (22 Oct 2026, `src/app/privacy/page.tsx`), so the new paragraph needs your approval too. Separately, its list of services says Resources loads each site's icon from that site (line 268). The code ships those icons with the app and loads nothing from the sites (`src/components/resources/resource-icon.tsx`). May the sentence be corrected?
-2. **A signed-out desktop.** Does it show only the sign-in, or also the public team page? The public page would need a public read from the server, since a signed-out device holds no copy.
-3. **The web-only entries.** Do you accept these as web only: `/setup`, `/recover`, Install App and the installed web app, field metrics, the old-address redirects, and the server endpoints `/api/global-builds`, `/api/health`, `/api/jobs/[job]` and `/api/vitals`?
-4. **The desktop's name.** The window title, the installer and the Start menu entry are "UNIIVERSE", fixed at build, while the web's product name follows Branding. Keep the fixed name, or follow Branding where it can (the window title at run time, through a new named command under ADR 0002; the installer's name stays fixed at build)?
+Q2 to Q5 are resolved under the owner's delegation ([ADR 0019](decisions/0019-decisions-under-delegation.md)). Q1a and Q1b are the owner's.

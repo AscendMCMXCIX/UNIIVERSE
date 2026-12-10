@@ -354,43 +354,9 @@ The owner's checklist: install, sign in, use it offline, two devices in step, th
 
 ## 5. The owner's decisions and actions
 
-Each decision gives the options, the recommendation, the reasons and the consequences. The details are in the record named. Work continues on everything a decision does not block.
+Since 10 Dec 2026 they are in one list: [`DECISION_REGISTER.md`](DECISION_REGISTER.md). It holds D1–D9, A1–A7, Q1–Q5 and the questions that arose in phase 7, each with its recommendation, reasons, consequences, and whether it needs the owner. The decisions taken under the owner's delegation of 9 Dec 2026 are in [ADR 0019](decisions/0019-decisions-under-delegation.md). The register replaces the tables that were here, and corrects some of their entries; git history keeps the old tables.
 
-### Decisions
-
-| # | Decision | Recommendation | Blocks |
-|---|---|---|---|
-| D1 | **The desktop session's lifetime** (ADR 0006). A: 24 hours, as the web. B: 7 days, absolute. C: 30 days. | **B**, with a "signed-in devices" list on both clients so a member can end any device's session. B brings back a form of "remember this device", which the web retired, so it needs explicit approval. Without an answer the app uses A. | Phase 8's setting (built with A meanwhile) |
-| D2 | **Windows code signing** (ADR 0008): Azure Artifact Signing (about $9.99 a month; individuals in the USA and Canada only), an OV certificate (about $150–300 a year), SignPath (free, needs an open-source licence; SignPath is named as publisher), or the Microsoft Store. | **Artifact Signing** if you are an individual in the USA or Canada, or an organisation in the USA, Canada, the EU or the UK. **Otherwise an OV certificate** with cloud signing. Unsigned is not acceptable for anyone's machine. Nothing will be bought without your approval. | Distributing the release candidate (phases 16, 18) |
-| D3 | **Where installers and updates are hosted** (ADR 0008). A: a private GitHub repository's releases, with short-lived download addresses from the server. B: Supabase Storage. C: the public repository's releases. D: by hand. | **A**, with D for the first candidate if A is not ready. A needs a private repository and a read-only token set as a server secret, both your steps. | Phase 16 |
-| D4 | **The local copy at rest** (ADR 0004). Protected by the Windows account and device encryption, holding only what its member may see, or application-level encryption on top. | **The Windows account and device encryption** (BitLocker or Device Encryption where your machines have it). Application-level encryption means a different storage layer: weeks of work for little gain while the key stays in the same account. | Nothing now. Needed before the release candidate |
-| D5 | **A desktop build-and-test workflow**: a new workflow, so your approval (`CLAUDE.md` §6; outline in `TESTING.md` §5). On ready pull requests that touch `apps/desktop/` or shared code, and by hand: a Linux job runs the desktop client's specs. A Windows job builds the shell with MSVC, runs `cargo test` (Credential Manager included) and runs the native check in WebView2. | **Approve.** Standard runners, Windows included, cost no Actions minutes on this public repository. Without it, nothing is "tested on Windows" until your PC is used. | "Tested on Windows" for phases 7 onwards |
-| D6 | **A standing approval to merge 2.0 pull requests into `uniiverse-2.0`** once their full CI is green. Never into `main`. | **Approve.** `CLAUDE.md` §4 asks for your approval of each merge; this gives it for the 2.0 branch only. Without it, work is committed straight to `uniiverse-2.0`, and CI runs only when a pull request is opened for a batch. | The flow of 2.0 work through CI |
-| D7 | **A deployment that is not production**, to measure the desktop endpoints' cold starts and test the server additions. (a) Vercel preview deployments of the 2.0 branch, with Preview-only variables pointing at a second, free Supabase project holding synthetic data, after A3. (b) A second Vercel project and database. (c) None: measure locally and accept the cold-start risk until production. | **(a).** No new paid service. A3 must come first, or a preview could reach production's database (`PRESERVATION.md` §6). Previews are started only by hand for these measurements. Their function use probably counts against the same Hobby allowances, so a measurement is a few dozen requests. | Phase 9's deployed measurement; "tested in an isolated environment" |
-| D8 | **Deploying the server additions to production** (phase 18, asked then): the sync table and triggers, the sessions column, the `/api/desktop/` endpoints, the Vercel install filter and ignore-script change. | Asked at phase 18, after A2 and a fresh backup run that passes. | Phase 18 |
-
-### Actions
-
-| # | Action | When | Where |
-|---|---|---|---|
-| A1 | Protect the baseline with a tag and a ruleset (optional) | Any time | `PRESERVATION.md` §7, item 1 |
-| A2 | Prove your copy of the backup passphrase | Before D8 | `docs/BACKUPS.md`, "Open and check a backup" |
-| A3 | Production secrets for Production only | Before D7 (a); it also protects 1.0 today | `docs/OWNER_ACTIONS.md`, item 7 |
-| A4 | Keep the environment variable values, `UNIIVERSE_AUTH_SECRET` above all, beside `BACKUP_PASSPHRASE` | Any time | Your password manager |
-| A5 | Generate the update signing key pair, and keep the private key in two places | Phase 16 | `pnpm --dir apps/desktop exec tauri signer generate` (ADR 0008) |
-| A6 | Update UNIIVERSE's product page in Riot's Developer Portal for the desktop client, and submit it for audit. Or first ask Riot whether a new client needs one | Before distribution; asking early avoids a wait | ADR 0007 |
-| A7 | A Windows PC for acceptance: yours, and ideally one with Windows 10 | Phase 19 | ADR 0002 |
-
-### Questions from the inventory
-
-From `FEATURE_PARITY.md`, "Open questions for the owner". Each has a default, used until you answer.
-
-| # | Question | Recommendation | Blocks |
-|---|---|---|---|
-| Q1 | **The privacy notice.** (a) A new paragraph for the desktop: a member's computer keeps a copy of what they may see; signing out deletes it; an erasure reaches every device. The notice's wording is yours (22 Oct 2026), so the paragraph is drafted for your approval. (b) Separately, a 1.0 error: the notice says Resources loads each site's icon from that site (`src/app/privacy/page.tsx`, line 268), but the icons ship with the app and nothing is loaded from the sites (`src/components/resources/resource-icon.tsx`). | **(a)** drafted in phase 18 and shown to you before the release candidate. **(b)** corrected now, on `main` through a pull request, with your approval of the sentence. Until then the notice overstates what is shared, which errs on the safe side. | (a) the release candidate; (b) nothing |
-| Q2 | **A signed-out desktop.** Only the sign-in, or also the public team page? The public page would need a public read from the server, since a signed-out device holds no copy. | **The sign-in only.** The public page stays the web's; a signed-out desktop then needs no server read without a session. | Nothing: built as the sign-in only |
-| Q3 | **The web-only entries.** Accept as web only: `/setup` and `/recover` (the first setup, and the owner's recovery with the setup key), Install App and the installed web app, field metrics, the old-address redirects, and the server endpoints `/api/global-builds`, `/api/health`, `/api/jobs/[job]` and `/api/vitals`. | **Accept.** Each is the server's or the browser's: the desktop is itself installed, measures its own speed in phase 13, and has no address bar. | Phase 10's "no gap row" |
-| Q4 | **The desktop's name.** The window title, the installer and the Start menu entry are "UNIIVERSE", fixed at build, while the web's product name follows Branding. (a) Keep the fixed name. (b) Follow Branding where it can: the window title at run time, through a new named command (ADR 0002); the installer's name stays fixed. | **(a)**, for one name across the window, the installer and the Start menu, and no new native command. Branding still shows inside the app. | Nothing: built as (a) |
+Work continues on everything a decision does not block.
 
 1.0's own owner checklist (`docs/OWNER_ACTIONS.md`) stays separate and unchanged.
 

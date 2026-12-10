@@ -1,5 +1,6 @@
 # ADR 0008: signed updates; code-signing and distribution options
 
+- **Amended by [ADR 0019](0019-decisions-under-delegation.md)**, 10 Dec 2026. Option A's download goes through a fresh redirect from the UNIIVERSE server, so the member's token never reaches GitHub (D3-a). The signing facts below are out of date: Artifact Signing has been generally available since January 2026, organisations qualify in 12 regions, Store registration is free, a Store listing can have a private audience, certificates last at most 460 days, and EV certificates no longer bring SmartScreen reputation. The current options and prices are in `docs/2.0/DECISION_REGISTER.md`, D2.
 - **Status:** Proposed, 9 Dec 2026.
   - **Settled**: the update mechanism and its safeguards.
   - **The owner's to decide**, because each costs money, creates a key only the owner should hold, or changes production configuration: the code-signing option, the update signing key and the distribution channel.
