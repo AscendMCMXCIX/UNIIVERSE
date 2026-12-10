@@ -62,7 +62,7 @@ Otherwise it is routine, reversible engineering within the approved scope, and I
 | AW3 | Raising the minimum desktop version | A published release first, then the raise | **Yes**, at each raise | From phase 18 |
 | AW4 | Exports saved silently on Windows | The toast says where the file went | No | — |
 | AW5 | Resyncs against the free quotas | Measured, spread out and kept rare | Only if a paid plan would be needed | Phases 9 and 13 |
-| AW6 | Two native surfaces that are not named commands | Keep both; one line added to `CLAUDE.md` §9 | **Yes** | Before phase 7 merges |
+| AW6 | Two native surfaces that are not named commands | Keep both; two lines of `CLAUDE.md` §9 amended | **Yes** | Before phase 7 merges |
 
 ## What I need from you
 
@@ -403,7 +403,7 @@ Phase 7's image work has built A, switched off (tested locally, on Linux only): 
 
 **Steps:** open the password manager entry that holds `BACKUP_PASSPHRASE`. For each of the six values, copy it if Vercel shows it, or confirm the entry already holds it. If `UNIIVERSE_AUTH_SECRET` is hidden and unrecorded, tell me before anything is rotated. (`RIOT_API_KEY` can be regenerated safely only for the same registered product: a key from another application changes every stored player id.)
 
-**Corrected under delegation:** `docs/DEPLOYMENT.md`, `.env.example` and Admin → System Health say this secret signs sessions. It does not: sessions are random tokens stored as hashes. Fixed on `uniiverse-2.0`; the website's label reaches production only with an approved merge.
+**Corrected under delegation:** `docs/DEPLOYMENT.md`, `.env.example` and Admin → System Health say this secret signs sessions. It does not: sessions are random tokens stored as hashes. Fixed on this branch; it reaches `uniiverse-2.0` with phase 7's merge, and the website's label reaches production only with an approved merge into `main`.
 
 ### A5 · The update signing key
 
@@ -596,22 +596,26 @@ A test holds that the release configuration opens no DevTools port (D5), and no 
 
 A command would be wider: page script could ask an opener to open any address, and images would cross the IPC bridge.
 
-**Recommendation:** keep both, and amend §9 by one line: "a named command, or a native handler or scheme with a recorded permission-equivalent and tests".
+**Recommendation:** keep both, and amend two lines of §9:
+- a new native power is "a named command, or a native handler or scheme with a recorded permission-equivalent and tests";
+- unrelated to the surfaces, the line on the plan, which still says `PLAN.md` holds your decisions, becomes: "It holds the phases, the release checklist, the tracked items and the progress log; the owner's open decisions are in `docs/2.0/DECISION_REGISTER.md`."
 
-**Your step:** "Approve the §9 wording" (both surfaces stay as built), or "convert" (both become named commands before phase 7 merges).
+**Your step:** "Approve the §9 wording" (both surfaces stay as built), or "convert" (both become named commands before phase 7 merges). Either reply approves the second line.
 
 ## Resolved under your delegation
 
-[ADR 0019](decisions/0019-decisions-under-delegation.md) records each, with why it is reversible and what would bring it back to you: D1 (A), D3-a, A5-a, D7 (d), Q2, Q3, Q4, Q5, INFO, AW2, AW4, AW5, D2's free packaging check, D4 (B), and two safeguards:
-- **No Vercel deployment for 2.0 branches.** Vercel counts a build that the ignore step cancels as a full deployment, against Hobby's 100 a day and its single build slot, which production shares. Every 2.0 push created one. `vercel.json` now turns deployments off for `uniiverse-2.0` and `2.0/**` only; `main` and every other branch are unchanged.
+[ADR 0019](decisions/0019-decisions-under-delegation.md) records each, with why it is reversible and what would bring it back to you: D1 (A), D3-a, A5-a, D7 (d), Q2, Q3, Q4, Q5, INFO, AW2, AW3's rule, AW4, AW5, D9's interim arrangement (the fallbacks until you answer), the free checks for D2 and A7, D4 (B), and two safeguards:
+- **No Vercel deployment for 2.0 branches.** Vercel counts a build that the ignore step cancels as a full deployment, against Hobby's 100 a day and its single build slot, which production shares. Every 2.0 push created one. Commit `ced1bdc` turns deployments off in `vercel.json` for `uniiverse-2.0` and `2.0/**` only; `main` is unchanged. Vercel reads `vercel.json` from the pushed commit, so only a branch that holds `ced1bdc` is covered:
+  - today, only this branch (re-check with `git branch -r --contains ced1bdc`): pushes to other 2.0 branches after it still created cancelled deployments;
+  - `uniiverse-2.0` once phase 7 merges, and each other 2.0 branch, `2.0/windows-check/**` included, once it takes the commit. Until then, their pushes still count.
 - **Corrections** to the documents, listed below.
 
 ## Corrections found while researching
 
-Fixed under delegation, unless marked as yours:
-- **ADR 0008 is out of date:** Artifact Signing has been generally available since January 2026; organisations qualify in 12 regions; Store registration is free for individuals and companies; Store listings can have a private audience; certificates last at most 460 days. Its option A, as written, would have sent members' session tokens to GitHub (D3-a). An amending record follows.
+Fixed under delegation on this branch, unless marked otherwise:
+- **ADR 0008 is out of date:** Artifact Signing has been generally available since January 2026; organisations qualify in 12 regions; Store registration is free for individuals and companies; Store listings can have a private audience; certificates last at most 460 days. Its option A, as written, would have sent members' session tokens to GitHub (D3-a). ADR 0019 amends it, and ADR 0008 now says so at the top.
 - **ADR 0004's at-rest analysis:** a key kept in the member's own account would protect more than it said, and less than its example claimed (D4). `SYNC.md` described sign-out as emptying the copy with SQL; it deletes the copy's folder.
-- **The copy's scope:** `players.notes`, which the website keeps from other members, reached their copies. It leaves the copy (D4), and the other open scope questions stay with the sync's security review.
+- **The copy's scope:** `players.notes`, which the website keeps from other members, is still in the catalogue, the list of what the copy holds. Decided under D4: it leaves the copy in phase 8, before any copy reaches a member's PC. The other open scope questions stay with the sync's security review.
 - **Rollback claims** (A1).
 - **When your copy of the backup passphrase was last proven** (A2): `PRESERVATION.md` said 6 November; the last record is 4 November.
 - **"Signs sessions"** for `UNIIVERSE_AUTH_SECRET` (A4).

@@ -3,7 +3,7 @@
 The owner's directive of 9 Dec 2026 asks for one authoritative development plan and progress record (§17). This is it. It holds:
 
 - the phases, each with its exit criteria and status;
-- the owner's decisions and actions;
+- a link to the owner's decisions and actions, which are in `DECISION_REGISTER.md` (§5);
 - the release checklist;
 - the risks, and the items found but not yet fixed;
 - a dated log of what was done.
@@ -20,7 +20,7 @@ It links to everything else rather than repeating it:
 | `TESTING.md` | The test layers, the verification levels, the release test list |
 | `PERFORMANCE.md` | Baselines, targets and how they are measured |
 
-**Status (9 Dec 2026).** Phases 1 to 6 are done: the audit, the backup verification, the inventory, the architecture, the four prototypes and the shared application architecture (tested locally; its pull request runs the web's CI). Phase 7, the desktop application foundation, is under way. Eight decisions, seven actions and four questions from the inventory are the owner's (§5). Each says which phase it blocks; the first needed is D5, for phase 7's checks on Windows. Nothing of 2.0 has reached production, and nothing has run on a Windows machine yet.
+**Status (9 Dec 2026).** Phases 1 to 6 are done: the audit, the backup verification, the inventory, the architecture, the four prototypes and the shared application architecture (tested locally; its pull request runs the web's CI). Phase 7, the desktop application foundation, is under way. Since 10 Dec, the owner's open decisions are in `DECISION_REGISTER.md` (§5), each with when it is needed. Nothing of 2.0 has reached production, and nothing has run on a Windows machine yet.
 
 ## 1. Verification levels
 

@@ -9,7 +9,7 @@
 
 The owner's message of 9 Dec 2026 asked for every open decision to be gathered in one register, with a recommendation, its reasons and consequences, and whether it truly needs the owner. It added: "Where decisions are routine, reversible engineering matters within the approved project scope, resolve them independently rather than waiting for me."
 
-The register is `docs/2.0/DECISION_REGISTER.md`. It applies nine criteria. A decision stays with the owner when it spends money or starts a billable service; needs the owner's accounts, identity or secrets; touches production; is security-sensitive production configuration or lowers agreed security; changes scope or restores something retired; cannot be undone; needs Riot; is the privacy notice's wording; or changes the owner's standing rules. This record holds the decisions that meet none of them.
+The register is `docs/2.0/DECISION_REGISTER.md`. It applies nine criteria. A decision stays with the owner when it spends money or starts a billable service; needs the owner's accounts, identity or secrets; touches production; is security-sensitive production configuration or lowers agreed security; changes scope, restores something retired or leaves out existing functionality; cannot be undone; needs Riot, or a Riot policy question; is the privacy notice's wording; or changes the owner's standing rules or who may merge what. This record holds the decisions that meet none of them.
 
 Each was researched against the repository and against vendors' current documentation, read on 10 Dec 2026, and then challenged by an independent reviewer. The reviewers' corrections are part of each decision.
 
@@ -44,7 +44,7 @@ ADR 0004 rests the copy's protection on the member's Windows account and on devi
 **Decided (option B):**
 1. Members are told how to check that device encryption or BitLocker is on, and to turn it on for the whole drive (not only its used space) if it is not: in the install instructions, and in the app before the first sync on each PC.
 2. WebView2's general autofill is turned off (`generalAutofillEnabled`, a configuration setting).
-3. `players.notes` leaves the copy: the website keeps it from other members (`src/app/(app)/players/page.tsx`), and the catalogue copied it to them. The other open scope questions (`docs/2.0/SYNC.md` §14) stay with the sync's security review.
+3. `players.notes` leaves the copy: the website keeps it from other members (`src/app/(app)/players/page.tsx`), and the catalogue still copies it to them. The other open scope questions (`docs/2.0/SYNC.md` §14) stay with the sync's security review.
 4. A copy left hidden longer than the server keeps its change log is deleted at the next start, before anything is shown. It would need a fresh snapshot anyway, so this costs no download, and an abandoned PC cannot keep data that later erasures never reached.
 5. A Windows test signs a synthetic member in and out, and checks that the copy's folder is gone, the folders of members' pictures are empty, and none of the member's text remains in the app's folder.
 
@@ -151,9 +151,9 @@ Both will be added to the approved Desktop workflow, with no secrets. Neither is
 
 ### No Vercel deployment for the 2.0 branches
 
-A build that the ignore step cancels still counts as a full deployment, against Hobby's 100 a day, and it takes the single build slot that production shares (Vercel's project settings documentation, read 10 Dec 2026). Every 2.0 push created one: lane commits carried "Canceled by Ignored Build Step". `vercel.json` now sets `git.deploymentEnabled` to false for `uniiverse-2.0` and `2.0/**` only. `main`, and every branch that has not taken this commit, are unchanged.
+A build that the ignore step cancels still counts as a full deployment, against Hobby's 100 a day, and it takes the single build slot that production shares (Vercel's project settings documentation, read 10 Dec 2026). Every 2.0 push created one: lane commits carried "Canceled by Ignored Build Step". `vercel.json` now sets `git.deploymentEnabled` to false for `uniiverse-2.0` and `2.0/**` only. Vercel reads it from the pushed commit, so it takes effect on a branch only once that branch holds commit `ced1bdc`. Until then, that branch's pushes still count: lane commits pushed after it still carried that status. `main` is unchanged.
 
-`src/server/ops/hosting-budget.test.ts` holds the setting, and fails without it. On GitHub, commit `ced1bdc` on a 2.0 branch got no Vercel status, where its parent got one. It reaches `main` only with 2.0, with the owner's approval, and it changes nothing there. **Back to the owner** if they ever want a 2.0 preview (D7).
+`src/server/ops/hosting-budget.test.ts` holds the setting, and fails without it. On GitHub, commit `ced1bdc` on a 2.0 branch got no Vercel status, where its parent got one. It reaches `uniiverse-2.0` with phase 7's merge, and `main` only with 2.0, with the owner's approval; it changes nothing there. **Back to the owner** if they ever want a 2.0 preview (D7).
 
 ### Corrections to the documents
 
