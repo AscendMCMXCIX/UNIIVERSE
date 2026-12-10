@@ -2,10 +2,11 @@ import { expect, test } from "@playwright/test";
 import { start } from "./helpers";
 
 /*
-  The local database (src/platform/db.worker.ts, src/platform/local-db.ts): PGlite in a worker, in the
-  origin-private file system. Created from the image on the first start, opened on the next, and what
-  is written survives a restart. Its session is read-only once it is ready (src/platform/db-prepare.ts):
-  a write has to ask for it, as the sync's apply will.
+  The local database (src/platform/db-worker-body.ts, in the test flavor's worker, and
+  src/platform/local-db.ts): PGlite in a worker, in the origin-private file system. Created from the
+  image on the first start, opened on the next, and what is written survives a restart. Its session
+  is read-only once it is ready (src/platform/db-prepare.ts): a write has to ask for it, as the
+  sync's apply will.
 */
 
 test("the database is created on the first start and opened, with its data, on the next", async ({ page }) => {
@@ -58,13 +59,14 @@ test("the copy is read-only: a write that does not ask to write is refused, and 
 
 test("a copy that cannot be prepared stops the start with its reason, rather than leaving the window empty", async ({ page }) => {
   await start(page, "/team", "Team Hub");
-  // A damaged copy: the ledger of applied migrations is lost, so the next start runs every migration
-  // again, and the first fails on the tables already there. The worker prepares the copy as it starts
-  // (db.worker.ts), and PGlite's worker tells no window that its start failed (db-connect.ts).
+  // A damaged copy: the ledger of applied migrations is lost. The next start opens the copy that is
+  // on disk, and the check before its migrations finds no ledger (db-check.ts), rather than running
+  // every migration again over the tables already there. The worker checks the copy as it starts
+  // (db-worker-body.ts), and PGlite's worker tells no window that its start failed (db-connect.ts).
   await page.evaluate(async () => {
     const db = (window as unknown as { __desktopDb: { exec(sql: string): Promise<unknown> } }).__desktopDb;
     await db.exec("begin read write; drop table uniiverse_migrations; commit;");
   });
   await page.reload();
-  await expect(page.locator("body")).toHaveText(/^UNIIVERSE could not start: The local database could not be opened: (type|relation) "[a-z_]+" already exists$/, { timeout: 60_000 });
+  await expect(page.locator("body")).toHaveText(/^UNIIVERSE could not start: The local database could not be opened: the local copy has lost its migration ledger$/, { timeout: 60_000 });
 });

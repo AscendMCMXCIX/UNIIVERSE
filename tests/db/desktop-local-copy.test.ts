@@ -7,6 +7,7 @@ import { EMBEDDED_MIGRATIONS, type EmbeddedMigration } from "@/server/db/migrati
 import { COPY_PG_MAJOR } from "../../apps/desktop/src/platform/copy-files";
 import { StageError } from "../../apps/desktop/src/platform/db-check";
 import { prepareLocalDatabase } from "../../apps/desktop/src/platform/db-prepare";
+import { TEST_FIXTURES } from "../../apps/desktop/src/testing/test-migrations";
 
 /*
   The desktop's local copy (apps/desktop/src/platform), on real PGlite over real files: each copy is
@@ -20,11 +21,10 @@ import { prepareLocalDatabase } from "../../apps/desktop/src/platform/db-prepare
 
 const last = EMBEDDED_MIGRATIONS[EMBEDDED_MIGRATIONS.length - 1] as EmbeddedMigration;
 
-/** Test migrations, as the test flavor's are: tagged e2e_, with fixed hashes. */
-const fixture = (idx: number, tag: string, statements: string[]): EmbeddedMigration => ({ idx, tag, hash: `${tag}-hash`, statements });
-const E2E_TABLE = fixture(9001, "e2e_table", ["CREATE TABLE e2e_t (x int)"]);
-const E2E_SIDE = fixture(9002, "e2e_side", ["CREATE TABLE e2e_side (y int)"]);
-const E2E_NOT_NULL = fixture(9003, "e2e_not_null", ["ALTER TABLE e2e_t ALTER x SET NOT NULL"]);
+/** The test flavor's own test migrations (apps/desktop/src/testing/test-migrations.ts), and one more of this file's. */
+const E2E_TABLE = TEST_FIXTURES["e2e-table"] as EmbeddedMigration;
+const E2E_NOT_NULL = TEST_FIXTURES["e2e-not-null"] as EmbeddedMigration;
+const E2E_SIDE: EmbeddedMigration = { idx: 9100, tag: "e2e_side", hash: "e2e_side-hash", statements: ["CREATE TABLE e2e_side (y int)"] };
 
 const folders: string[] = [];
 const clients: PGlite[] = [];

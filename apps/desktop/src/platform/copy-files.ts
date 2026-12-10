@@ -18,3 +18,22 @@ export const COPY_FORMAT = 1;
  * initialize properly"). tests/db/desktop-local-copy.test.ts holds it equal to the running PGlite's.
  */
 export const COPY_PG_MAJOR = 19;
+
+/**
+ * Whether the app's private file system holds a copy under this name: its directory, with something
+ * in it. The start chooses to open or to create by it, until the copy's seal decides. An empty
+ * directory, which a start that failed before writing anything leaves, is no copy. Only
+ * NotFoundError means there is none: any other refusal (the storage cannot be read, a file of that
+ * name) is thrown, never taken for "none".
+ */
+export async function copyOnDisk(root: { getDirectoryHandle(name: string): Promise<unknown> }, name: string): Promise<boolean> {
+  let directory: unknown;
+  try {
+    directory = await root.getDirectoryHandle(name);
+  } catch (error) {
+    if ((error as { name?: unknown } | null)?.name === "NotFoundError") return false;
+    throw error;
+  }
+  for await (const _ of (directory as { keys(): AsyncIterable<string> }).keys()) return true;
+  return false;
+}

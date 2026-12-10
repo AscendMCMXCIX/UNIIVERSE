@@ -5,8 +5,9 @@
   own start (src/platform/start.ts) on these inputs, and the release build holds none of them:
     - the database: the web app's synthetic demo database, from its image (test-data/, served at
       /demo-db.tar.gz by build/demo-image.ts), copied into the origin-private file system on the
-      first start and opened on the next. ?store=memory keeps the copy in memory instead (prepared
-      on this thread), and ?store=mirror uses PGlite's memory-mirrored backend;
+      first start and opened on the next, in the test flavor's database worker (db.worker.ts here),
+      which also applies the test migrations ?migrations= asks for (test-migrations.ts).
+      ?store=memory keeps the copy in memory instead (prepared on this thread);
     - who is signed in: ?as=<username>, the local owner by default; ?as=member is the web demo's
       member (src/server/auth/demo-viewer.ts);
     - what the server says: ?riot=on stands for a server that holds a Riot API key;
@@ -24,14 +25,22 @@ import { sessionFromUser } from "@/server/auth/session-record";
 import type { Session } from "@/server/auth/permissions";
 import { players } from "@/server/db/schema";
 import type { Db } from "@/server/db/types";
-import { localDatabaseExists, openLocalDatabase } from "../platform/local-db";
+import { copyOnDisk } from "../platform/copy-files";
+import { openLocalDatabase } from "../platform/local-db";
 import type * as Release from "../platform/start-inputs";
 import type { StartInputs } from "../platform/start-inputs";
 import { navTimings } from "../router/app";
 import { currentRouter } from "../router/context";
 import type * as Self from "./start-inputs";
+import { parseMigrations } from "./test-migrations";
 
 const param = (name: string) => new URLSearchParams(window.location.search).get(name);
+
+/** The test flavor's database worker: the release worker's body, with the test migrations. */
+const startWorker = () => new Worker(new URL("./db.worker.ts", import.meta.url), { type: "module", name: "uniiverse-db" });
+
+/** The test flavor's copy, never the release build's: a test build sharing a profile leaves the release copy alone. */
+const TEST_COPY = "uniiverse-prototype-ahp";
 
 /** Whether the on-disk copy was there before this start (1) or made from the image (0); unset for ?store=memory. */
 let existing: number | undefined;
@@ -54,17 +63,15 @@ async function demoMember(db: Db): Promise<Session | null> {
 
 export const startInputs: StartInputs = {
   async openDatabase() {
-    const store = param("store") ?? "opfs";
-    if (store === "memory") {
+    if (param("store") === "memory") {
       const memory = new PGlite({ loadDataDir: await fetchSeed() });
       await (await import("../platform/db-prepare")).prepareLocalDatabase(memory);
       return memory;
     }
-    const backend = store === "mirror" ? "mirror" : "ahp";
-    const name = `uniiverse-prototype-${backend}`;
-    const exists = await localDatabaseExists(name);
+    const migrations = parseMigrations(param("migrations"));
+    const exists = await copyOnDisk(await navigator.storage.getDirectory(), TEST_COPY);
     existing = exists ? 1 : 0;
-    return openLocalDatabase({ name, backend, seed: exists ? undefined : await fetchSeed() });
+    return openLocalDatabase(startWorker, { mode: exists ? "open" : "create", name: TEST_COPY, ...(exists ? {} : { seed: await fetchSeed() }), ...(migrations ? { migrations } : {}) });
   },
 
   async session(db) {

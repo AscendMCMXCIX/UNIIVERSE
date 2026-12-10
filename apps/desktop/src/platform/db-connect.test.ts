@@ -41,7 +41,7 @@ describe("waiting for the local database", () => {
     ready();
     await expect(opened).resolves.toBe(client);
     // A report after the start changes nothing: no unhandled rejection, no close.
-    worker.post(dbFailure(new Error("late")));
+    worker.post(dbFailure(new Error("late"), "migrate"));
     worker.fail("late");
     await tick();
     expect(client.close).not.toHaveBeenCalled();
@@ -53,7 +53,7 @@ describe("waiting for the local database", () => {
     const { client } = standInClient();
     const opened = connectLocalDatabase(worker, async () => client);
     await tick();
-    worker.post(dbFailure(new Error('relation "players" already exists')));
+    worker.post(dbFailure(new Error('relation "players" already exists'), "migrate"));
     await expect(opened).rejects.toThrow('The local database could not be opened: relation "players" already exists');
     expect(client.close).toHaveBeenCalledTimes(1);
   });
@@ -71,14 +71,14 @@ describe("waiting for the local database", () => {
     const { client } = standInClient();
     const opened = connectLocalDatabase(worker, async () => client);
     await tick();
-    worker.post(dbFailure(new Error("Failed query: CREATE TYPE ...", { cause: new Error('type "player_group" already exists') })));
+    worker.post(dbFailure(new Error("Failed query: CREATE TYPE ...", { cause: new Error('type "player_group" already exists') }), "migrate"));
     await expect(opened).rejects.toThrow('The local database could not be opened: type "player_group" already exists');
   });
 
   it("fails when the worker reports before the client has started", async () => {
     const worker = new StandInWorker();
     const opened = connectLocalDatabase(worker, () => new Promise<never>(() => {}));
-    worker.post(dbFailure("the disk is full"));
+    worker.post(dbFailure("the disk is full", "open"));
     await expect(opened).rejects.toThrow("The local database could not be opened: the disk is full");
     expect(worker.terminated).toBe(true);
   });
@@ -88,7 +88,7 @@ describe("waiting for the local database", () => {
     const { client } = standInClient();
     let started!: (c: typeof client) => void;
     const opened = connectLocalDatabase(worker, () => new Promise<typeof client>((resolve) => (started = resolve)));
-    worker.post(dbFailure("the disk is full"));
+    worker.post(dbFailure("the disk is full", "open"));
     await expect(opened).rejects.toThrow("the disk is full");
     expect(client.close).not.toHaveBeenCalled();
     started(client);
