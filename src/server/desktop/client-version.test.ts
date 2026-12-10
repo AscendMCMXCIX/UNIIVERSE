@@ -18,7 +18,12 @@ const version = (text: string): Version => {
   if (!parsed) throw new Error(`not a version: ${text}`);
   return parsed;
 };
-/** The desktop this tree builds: its one version source (apps/desktop/package.json, which tauri.conf.json points to). */
+/**
+ * The desktop's version, from apps/desktop/package.json. The shell's User-Agent carries it where
+ * tauri.conf.json points to package.json and the agent takes package_info()'s version, but carries
+ * Cargo.toml's [package] version where server.rs writes env!("CARGO_PKG_VERSION"). So "the minimum
+ * version" also holds Cargo.toml's version equal to this one.
+ */
 const DESKTOP_VERSION: string = JSON.parse(read("apps/desktop/package.json")).version;
 
 const OLD = `${DESKTOP_AGENT}/1.0.0`;
@@ -171,11 +176,29 @@ describe("desktopVersionRefused", () => {
   });
 });
 
+/** A Cargo manifest's [package] version, read line by line: enough for the shell's Cargo.toml. */
+function cargoPackageVersion(manifest: string): string | undefined {
+  let inPackage = false;
+  for (const line of manifest.split(/\r?\n/)) {
+    if (/^\s*\[/.test(line)) {
+      inPackage = /^\s*\[package\]\s*(?:#.*)?$/.test(line);
+      continue;
+    }
+    const value = inPackage ? /^\s*version\s*=\s*"([^"]*)"\s*(?:#.*)?$/.exec(line)?.[1] : undefined;
+    if (value !== undefined) return value;
+  }
+  return undefined;
+}
+
 describe("the minimum version", () => {
-  it("parses, and is at or below the version of the desktop this tree builds (apps/desktop/package.json)", () => {
+  it("parses, and is at or below the desktop's version (apps/desktop/package.json)", () => {
     expect(parseVersion(MIN_DESKTOP_VERSION)).not.toBeNull();
     expect(compareVersions(version(MIN_DESKTOP_VERSION), version(DESKTOP_VERSION))).toBeLessThanOrEqual(0);
     expect(desktopVersionRefused("POST", "/api/desktop/actions/run", `${DESKTOP_AGENT}/${DESKTOP_VERSION}`)).toBe(false);
+  });
+
+  it("holds against the version in the shell's User-Agent too: Cargo.toml's [package] version is package.json's", () => {
+    expect(cargoPackageVersion(read("apps/desktop/src-tauri/Cargo.toml"))).toBe(DESKTOP_VERSION);
   });
 });
 
