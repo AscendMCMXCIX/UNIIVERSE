@@ -1,13 +1,14 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { readServerFacts, serverFacts, setServerFacts } from "./server-facts";
-import { riotKeyConfigured } from "./riot-configured";
+import { defaultPlatform, riotKeyConfigured } from "./riot-configured";
 import { publicRiotDataAllowed } from "./public-access";
 import { PLATFORM } from "./platform";
 
 /*
   What the web reads from the server's environment, the desktop reads from what the server said
-  (server-facts.ts): whether it holds a Riot key, and whether its public pages may show Riot data.
-  Until it has said, both are off. What the server sends is read strictly (readServerFacts): the two
+  (server-facts.ts): whether it holds a Riot key, whether its public pages may show Riot data, and
+  the server the sign-up region selector starts on. Until it has said, both switches are off and the
+  platform is the web's default, oc1. What the server sends is read strictly (readServerFacts): the two
   switches are required, the optional facts are kept only in their shape, and nothing else is copied.
   And the build's platform flag says "desktop".
 */
@@ -110,6 +111,28 @@ describe("what the server sent, as the device reads it", () => {
     }
   });
 
+  it("gives the device's swaps the answers the server's own rules give (src/server/riot/configured.ts)", async () => {
+    const { desktopServerFacts } = await import("@/server/desktop/server-facts");
+    const web = await import("@/server/riot/configured");
+    const cases: Record<string, string | undefined>[] = [
+      { RIOT_API_KEY: "RGAPI-00000000-0000-0000-0000-000000000000", RIOT_DEFAULT_PLATFORM: " EUW1 " },
+      { RIOT_API_KEY: undefined, RIOT_DEFAULT_PLATFORM: "kr" },
+      { RIOT_API_KEY: "  ", RIOT_DEFAULT_PLATFORM: "xx" },
+      { RIOT_API_KEY: undefined, RIOT_DEFAULT_PLATFORM: undefined },
+    ];
+    try {
+      for (const values of cases) {
+        for (const [name, value] of Object.entries(values)) vi.stubEnv(name, value);
+        setServerFacts(readServerFacts(JSON.parse(JSON.stringify(desktopServerFacts()))));
+        expect(riotKeyConfigured(), JSON.stringify(values)).toBe(web.riotKeyConfigured());
+        expect(defaultPlatform(), JSON.stringify(values)).toBe(web.defaultPlatform());
+      }
+    } finally {
+      vi.unstubAllEnvs();
+      setServerFacts(null);
+    }
+  });
+
   it("keeps a default platform only if it is a Riot platform, as its id", () => {
     expect(readServerFacts({ ...BASE, defaultRiotPlatform: "euw1" })).toStrictEqual({ ...BASE, defaultRiotPlatform: "euw1" });
     expect(readServerFacts({ ...BASE, defaultRiotPlatform: "KR" })).toStrictEqual({ ...BASE, defaultRiotPlatform: "kr" });
@@ -139,6 +162,20 @@ describe("the server's facts on the device", () => {
     expect(serverFacts()).toBeNull();
     expect(riotKeyConfigured()).toBe(false);
     expect(publicRiotDataAllowed()).toBe(false);
+    expect(defaultPlatform()).toBe("oc1");
+  });
+
+  it("give the server's default platform, and oc1 when it named none or no Riot platform", () => {
+    setServerFacts({ riotConfigured: false, publicRiotData: false, defaultRiotPlatform: "euw1" });
+    expect(defaultPlatform()).toBe("euw1");
+    setServerFacts({ riotConfigured: true, publicRiotData: true });
+    expect(defaultPlatform()).toBe("oc1");
+    // Facts are read with readServerFacts before they are set; the swap holds to the rule even for
+    // facts that were not.
+    setServerFacts({ riotConfigured: false, publicRiotData: false, defaultRiotPlatform: "KR" });
+    expect(defaultPlatform()).toBe("kr");
+    setServerFacts({ riotConfigured: false, publicRiotData: false, defaultRiotPlatform: "xx" });
+    expect(defaultPlatform()).toBe("oc1");
   });
 
   it("answer as the server said, each on its own", () => {
@@ -156,13 +193,23 @@ describe("the server's facts on the device", () => {
     expect(publicRiotDataAllowed({ UNIIVERSE_PUBLIC_RIOT_DATA: "true" })).toBe(false);
     setServerFacts({ riotConfigured: false, publicRiotData: false });
     expect(publicRiotDataAllowed({ UNIIVERSE_PUBLIC_RIOT_DATA: "true" })).toBe(false);
+    // So does the default platform: neither the process's environment nor one passed as the web's
+    // defaultPlatform(env) takes it.
+    try {
+      vi.stubEnv("RIOT_DEFAULT_PLATFORM", "euw1");
+      expect(defaultPlatform()).toBe("oc1");
+      expect((defaultPlatform as (env?: Record<string, string>) => string)({ RIOT_DEFAULT_PLATFORM: "na1" })).toBe("oc1");
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it("forget what the server said when cleared (sign-out)", () => {
-    setServerFacts({ riotConfigured: true, publicRiotData: true });
+    setServerFacts({ riotConfigured: true, publicRiotData: true, defaultRiotPlatform: "euw1" });
     setServerFacts(null);
     expect(riotKeyConfigured()).toBe(false);
     expect(publicRiotDataAllowed()).toBe(false);
+    expect(defaultPlatform()).toBe("oc1");
   });
 });
 

@@ -2,7 +2,7 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import ts from "typescript";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { riotKeyConfigured } from "./configured";
+import { defaultPlatform, riotKeyConfigured } from "./configured";
 
 /*
   One rule says whether the server holds a Riot API key (configured.ts), and every page, loader and
@@ -13,6 +13,8 @@ import { riotKeyConfigured } from "./configured";
   so is the installation's time zone setting, read only by src/lib/time-zone-setting.ts, which
   format.ts asks each time it writes a date: the desktop is to take that zone from the server's word
   too, and a module that read the setting itself would write dates in a zone the server never said.
+  So is the server the sign-up region selector starts on (RIOT_DEFAULT_PLATFORM), read only by
+  configured.ts's defaultPlatform(), which the desktop's swap answers from the server's word.
 */
 
 const SRC = join(__dirname, "../..");
@@ -32,6 +34,11 @@ const READS_THE_KEY: Record<string, string> = {
 /** The modules that read the public Riot data switch itself. */
 const READS_THE_SWITCH: Record<string, string> = {
   "server/public/access.ts": "the rule itself, publicRiotDataAllowed(), which the desktop swaps for the server's word",
+};
+
+/** The modules that read the default Riot platform setting itself. */
+const READS_THE_DEFAULT_PLATFORM: Record<string, string> = {
+  "server/riot/configured.ts": "the rule itself, defaultPlatform(), which the desktop swaps for the server's word",
 };
 
 /** The modules that read the installation's time zone setting itself. */
@@ -89,7 +96,33 @@ describe("riotKeyConfigured", () => {
   });
 });
 
-describe("who reads the settings the desktop takes from the server's word: the Riot key, the public Riot data switch and the time zone", () => {
+describe("defaultPlatform", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it("is the setting's platform, as its id, when it names a Riot platform", () => {
+    for (const value of ["euw1", " EUW1 ", "Kr"]) {
+      vi.stubEnv("RIOT_DEFAULT_PLATFORM", value);
+      expect(defaultPlatform(), JSON.stringify(value)).toBe(value.trim().toLowerCase());
+    }
+  });
+
+  it("is oc1 when the setting is unset, blank or names no Riot platform", () => {
+    for (const value of [undefined, "", "   ", "xx", "euw", "oc1x"]) {
+      vi.stubEnv("RIOT_DEFAULT_PLATFORM", value);
+      expect(defaultPlatform(), JSON.stringify(value)).toBe("oc1");
+    }
+  });
+
+  it("reads the environment it is given, not the process's, when given one", () => {
+    vi.stubEnv("RIOT_DEFAULT_PLATFORM", "euw1");
+    expect(defaultPlatform({ NODE_ENV: "test", RIOT_DEFAULT_PLATFORM: "na1" })).toBe("na1");
+    expect(defaultPlatform({ NODE_ENV: "test" })).toBe("oc1");
+  });
+});
+
+describe("who reads the settings the desktop takes from the server's word: the Riot key, the public Riot data switch, the default platform and the time zone", () => {
   const readersOf = (name: string) =>
     sources(SRC)
       .filter((file) => readsVariable(readFileSync(file, "utf8"), name))
@@ -102,6 +135,10 @@ describe("who reads the settings the desktop takes from the server's word: the R
 
   it("only the switch's rule reads it; everything else asks publicRiotDataAllowed()", () => {
     expect(readersOf("UNIIVERSE_PUBLIC_RIOT_DATA")).toEqual(Object.keys(READS_THE_SWITCH).sort());
+  });
+
+  it("only the default platform's rule reads it; everything else asks defaultPlatform()", () => {
+    expect(readersOf("RIOT_DEFAULT_PLATFORM")).toEqual(Object.keys(READS_THE_DEFAULT_PLATFORM).sort());
   });
 
   it("only the setting's one read reads the time zone; format.ts asks timeZoneSetting()", () => {

@@ -1,7 +1,6 @@
 import { displayTimeZone } from "@/lib/format";
-import { defaultPlatform } from "@/server/auth/signup";
 import { publicRiotDataAllowed } from "@/server/public/access";
-import { riotKeyConfigured } from "@/server/riot/configured";
+import { defaultPlatform, riotKeyConfigured } from "@/server/riot/configured";
 
 /*
   What this server tells an installed desktop about itself: the answers its own pages get from its

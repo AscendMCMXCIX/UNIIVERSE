@@ -9,7 +9,8 @@ import { validatePasswordStrength, verifyPassword } from "@/server/auth/password
 import { getUser, setPassword, UserError, type UserRecord } from "@/server/repositories/users";
 import { groupsOf, levelOf } from "@/server/auth/member-admin";
 import { sanitiseAccessGroups } from "@/server/auth/permissions";
-import { completeLegacyProfile, defaultPlatform, type RiotIdInput } from "@/server/auth/signup";
+import { completeLegacyProfile, type RiotIdInput } from "@/server/auth/signup";
+import { defaultPlatform } from "@/server/riot/configured";
 import { createVerifiedPlayerAccount, deleteAccount, deleteProfile, guardProfileAccount, reactivateWithTemporaryPassword, resetPasswordToTemporary, setAccountActive, setAccountRole, setAdministrator, withdrawTemporaryPassword } from "@/server/auth/account-admin";
 import { revokeOtherSessions } from "@/server/auth/sessions";
 import { createVerificationClient, verifyRiotIdentity, type IdentityCheck } from "@/server/riot/verify-identity";

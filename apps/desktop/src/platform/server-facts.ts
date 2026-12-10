@@ -32,7 +32,7 @@ export interface ServerFacts {
    * know gives UTC, as on the server. Absent: the web's default zone.
    */
   timeZone?: string;
-  /** The server the sign-up region selector starts on (defaultPlatform(), src/server/auth/signup.ts). Absent: oc1. */
+  /** The server the sign-up region selector starts on (defaultPlatform(), src/server/riot/configured.ts). Absent: oc1. */
   defaultRiotPlatform?: string;
 }
 
