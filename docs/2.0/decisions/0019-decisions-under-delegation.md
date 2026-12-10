@@ -143,9 +143,9 @@ Until the owner answers D9, the desktop shows the fallbacks (option C). Phase 7 
 
 ### Free checks on the Windows runner
 
-Both run under the approved Desktop workflow, with no secrets:
+Both will be added to the approved Desktop workflow, with no secrets. Neither is built yet, and neither has run:
 - **D2's packaging check:** the app is packaged as MSIX with a throwaway certificate, trusted only on the disposable runner, then installed and run. It tests WebView2, the data folders and Credential Manager inside a package, before the owner chooses between the Store and a signed installer.
-- **A7's install check:** the app is installed and run as a newly created standard user, with Defender's real-time protection turned on.
+- **A7's install check:** the app is installed and run as a newly created standard user, with Defender scanning: the runner image's exclusions of `C:\` and `D:\` removed; real-time protection, behaviour monitoring, and download and script scanning turned back on; and Defender in normal, not passive, mode. It passes only if Defender also catches the standard antivirus test file (EICAR), and reports, rather than passes, if Defender cannot be turned on.
 
 **Back to the owner** if either needs a paid runner or a real certificate.
 
@@ -189,7 +189,7 @@ Each was a factual error found while researching the register. All are fixed on 
 
 - The register's "Needs you" column is the owner's whole list for 2.0. `docs/OWNER_ACTIONS.md` stays the list for 1.0; its item 13 bears on A6, and its item 31 on D3 and A5. Everything else proceeds.
 - A decision here changes only through a new record. A later answer from the owner always wins.
-- The owner's acceptances that remain are listed in the register's "Later" section: D7's three moved tests and AW1, under release checklist item 1, and how release checklist item 8 is met (D7).
+- The owner's acceptances that remain are listed in the register's "Later" section: D7's three moved tests, AW1 and, under the Store route, phase 16's real-hardware checks moved to phase 18, all under release checklist item 1; and how release checklist item 8 is met (D7).
 
 ## Evidence
 

@@ -32,7 +32,7 @@ Otherwise it is routine, reversible engineering within the approved scope, and I
 | # | Decision | Recommendation | Needs you | By when |
 |---|---|---|---|---|
 | D1 | The desktop session's lifetime | 24 hours from sign-in, as on the web | Only if you want longer | — |
-| D2 | Windows code signing | The Microsoft Store (free, private audience) if you accept its three conditions and both my free packaging check and Microsoft's certification pass; otherwise a signed installer (about US$120–310 a year) | **Yes** | Before phase 13 if possible; before phase 16 at the latest |
+| D2 | Windows code signing | The Microsoft Store (free, private audience) if you accept its three conditions and both my free packaging check and Microsoft's certification pass; otherwise a signed installer (about US$120–310 a year) | **Yes** | Before phase 16; answer early if you can |
 | D2.1 | SmartScreen's prompt on a signed installer | Allow, in writing, one step after a publisher check: an exception to your own rule | **Yes**, if D2 is a signed installer | With D2 |
 | D3 | Where installers and updates are hosted | A private releases repository, with downloads through the UNIIVERSE server | **Yes**, unless D2 is the Store | Late in phase 16; then each release |
 | D3-a | How the app downloads under D3 | A fresh redirect from the server; the member's token never leaves it | No | Phase 16 |
@@ -49,7 +49,7 @@ Otherwise it is routine, reversible engineering within the approved scope, and I
 | A5 | The update signing key | You generate it; CI holds it only in a signing job that runs no project code | **Yes**, unless D2 is the Store | Before the first installer anyone keeps (phase 18) |
 | A5-a | Test keys, and what the repository holds | Throwaway keys only; a public-key test; a signature check before publishing | No | Phase 16 |
 | A6 | Riot's Developer Portal | Update the description now, and ask Riot one question | **Yes** | Now; before phase 18 at the latest |
-| A7 | A Windows PC for real-hardware tests | Your PC, agreed now as the reference machine | **Yes** | Its details now; the PC from phase 13 |
+| A7 | A Windows PC for real-hardware tests | Your PC, and the reference machine if it is mid-range like the members' | **Yes** | Its details now; the PC from phase 16 (signed installer) or phase 18 (Store) |
 | Q1a | Privacy notice: a paragraph for the desktop | Drafted from the facts by phase 14 for your wording | **Yes** | Draft by phase 14, completed after phase 16; live before the candidate goes to anyone (with D8's batch at phase 18, or earlier on its own) |
 | Q1b | Privacy notice: the 1.0 services list | A four-line correction on `main` | **Yes** | Now: the sentence is in draft pull request #388 |
 | Q2 | A signed-out desktop | The sign-in only; the team page opens in the browser | Only if you want the page in the app | — |
@@ -83,8 +83,8 @@ Then send one message: "A4 done" (or "A4: `UNIIVERSE_AUTH_SECRET` not recorded")
 6. **D6:** "Approve D6", or "per phase".
 7. **AW6:** "Approve the §9 wording", or "convert".
 8. **D9:** "A" or "C", now or when Riot answers A6.
-9. **D2:** your answers to its three questions. If any is no, also the signed-installer route (Artifact Signing or a certificate); if all are yes, the route follows my packaging check, which I report first, and then Microsoft's first certification. **D2.1** only for a signed installer. Start no registration, Azure account or certificate order until I ask: Artifact Signing bills its full monthly price from the day its account is created, used or not.
-10. **A7:** your PC's details, and whether it can be the reference machine.
+9. **D2:** your answers to its three questions. If any is no, also the signed-installer route (Artifact Signing or a certificate); if all are yes, the route follows my packaging check, which I report first, and then Microsoft's first certification, at phase 18. **D2.1** only for a signed installer. Start no registration, Azure account or certificate order until I ask: Artifact Signing bills its full monthly price from the day its account is created, used or not.
+10. **A7:** your PC's details, and whether it is mid-range like the members' PCs, which the reference machine must be.
 11. **Q1b:** approve the sentence in #388 (or your edits) and its merge into `main`.
 
 ### When I send the text, this week
@@ -95,9 +95,10 @@ Then send one message: "A4 done" (or "A4: `UNIIVERSE_AUTH_SECRET` not recorded")
 
 - **Q1a**, after phase 16: approve the desktop paragraph; it goes live with D8's batch, or before.
 - **D3 and A5**, late in phase 16, unless D2 is the Store: the releases repository, its token and the update key. The recommended set-up needs GitHub Pro kept (`docs/OWNER_ACTIONS.md` item 31).
+- **A7**, from phase 16 with a signed installer, or phase 18 with the Store: the install checks on your PC; at phase 18, phase 13's measurements and the update (D7); then phase 19's acceptance list.
 - **Each release:** run the release workflow (D3, step 7), or submit the Store package (D2).
 - **D8**: the itemised list when phase 14 closes; in phase 16, its standing rule for desktop updates that carry a migration, with `RELEASING.md`; a short "go" at phase 18.
-- **AW1, D7's three moved tests, and how release checklist item 8 is met**, before the release candidate goes to anyone: accept AW1 and the tests (release checklist item 1); for item 8, accept the local figures, or approve the short measuring run against production listed in D8's request.
+- **AW1, D7's three moved tests, and how release checklist item 8 is met**, before the release candidate goes to anyone: accept AW1 and the tests, and, with the Store, phase 16's real-hardware checks moved to phase 18 (release checklist item 1); for item 8, accept the local figures, or approve the short measuring run against production listed in D8's request.
 - **AW3**: each raise of the minimum desktop version, from phase 18.
 - **D4**, optional: ask for encryption inside the app, or a PIN at each start, before members install.
 
@@ -140,7 +141,7 @@ Certification may also apply policies that only a real submission can test:
 - Policy 10.5.2 may also count the testers' demo account as sharing members' details with a third party, which needs each member's consent in the app, with a way to withdraw it.
 - Policy 11.2 asks that third-party content, here Riot's art, be licensed or used as the rights holder permits (A6).
 
-So the Store is not certain until a first certification passes, and a signed installer stays the fallback.
+So the Store is not certain until a first certification passes, and that is known only at phase 18 (Consequences, below). A signed installer stays the fallback.
 
 **If you answer yes to all three, and certification passes: the Microsoft Store**, as an MSIX package with a private audience.
 - It is free. Registration costs nothing for individuals (since September 2025) and for companies (since May 2026).
@@ -160,19 +161,19 @@ So the Store is not certain until a first certification passes, and a signed ins
 - SignPath Foundation or Certum Open Source: both need the code published as open source. The repository has no licence, and a licence cannot be withdrawn from code released under it. SignPath also names itself as the publisher;
 - unsigned or self-signed: never.
 
-**Before you choose, at no cost.** I package the app as MSIX on the Windows runner, then install and run it there. This runs in CI only, with a throwaway certificate trusted only on that disposable machine. It tests WebView2, the data folders and Credential Manager inside a package. If it fails, a signed installer is the answer. Meanwhile CI keeps building and testing unsigned builds on Windows, and no unsigned build goes on anyone's PC.
+**Before you choose, at no cost.** I package the app as MSIX on the Windows runner, then install and run it there. This will run in CI only, with a throwaway certificate trusted only on that disposable machine. It tests WebView2, the data folders and Credential Manager inside a package. If it fails, a signed installer is the answer. Meanwhile CI keeps building and testing unsigned builds on Windows, and no unsigned build goes on anyone's PC.
 
 **Consequences:**
-- **Store:** no cost. An individual developer account may list the app under your own name. Each release is a submission you make in Partner Center, or, after the first, one sent through Microsoft's submission API with a key you create, which is a secret. Raising the minimum desktop version waits for Store delivery. The privacy notice must mention Microsoft's testers and the members' Microsoft accounts (Q1a); its promise that no email address is asked for or stored (`src/app/privacy/page.tsx`) would no longer hold. If certification asks for consent under policy 10.5.2 or 10.5.3, the app needs a consent step that each member accepts and can withdraw. That is new scope, and it comes back to you. The release checklist's checks of a signed installer become checks of the Store package.
+- **Store:** no cost. An individual developer account may list the app under your own name. Each release is a submission you make in Partner Center, or, after the first, one sent through Microsoft's submission API with a key you create, which is a secret. Certification needs a working demo account and a working server (Store policies 10.3.1 and 10.3.2), so the first submission waits for D8, at phase 18. No Store build reaches any PC before then, yours included: phase 16's real-hardware checks move to phase 18, a deviation you would accept with D7's moved tests (release checklist item 1). If that first certification fails, the candidate waits for a fix, or for the signed installer's steps and their lead times. Raising the minimum desktop version waits for Store delivery. The privacy notice must mention Microsoft's testers and the members' Microsoft accounts (Q1a); its promise that no email address is asked for or stored (`src/app/privacy/page.tsx`) would no longer hold. If certification asks for consent under policy 10.5.2 or 10.5.3, the app needs a consent step that each member accepts and can withdraw. That is new scope, and it comes back to you. The release checklist's checks of a signed installer become checks of the Store package.
 - **Signed installer:** about US$120–310 a year, every year. Moving between Artifact Signing and a certificate keeps the installer and the updater; only SmartScreen reputation may start again. Moving to or from the Store means members reinstall.
-- **No answer:** development continues, but no installer reaches a real PC. Phase 13's figures on your PC, phase 16's real-hardware exit and the release candidate wait. Lead times then add to the wait: days for the Store's identity check or a certificate; 1 to 30 business days for an organisation's Artifact Signing validation.
+- **No answer:** development continues, but no installer reaches a real PC. Phase 16's real-hardware exit and the release candidate wait. Lead times then add to the wait: days for the Store's identity check or a certificate; 1 to 30 business days for an organisation's Artifact Signing validation.
 
 **Your steps, once you choose.** Start them when I ask, in time for the lead times under "No answer", and not earlier. Before that, tell me your three answers, and the route once it is chosen. I need no personal details, and this public repository records only the route.
 - **Store:** register at storedeveloper.microsoft.com (ID and a selfie for an individual); check in Partner Center that the name is free (if not, Q4), and reserve it no more than three months before the first submission, because a reservation not used within three months is removed; create a private-audience group with the members' Microsoft account emails, and set the audience to Private before the very first submission: once a product has been submitted with a public audience, it can never be made private; approve the privacy wording and a demo account for certification. The demo account is a member account made for Microsoft alone, with no admin rights and no player profile, and never the verification account; its password is changed after each certification.
 - **Artifact Signing:** a pay-as-you-go Azure subscription (for an individual, a billing account of type Individual, with your legal name and address exactly as on your ID); register the `Microsoft.CodeSigning` resource provider (Subscriptions → your subscription → Resource providers); an Artifact Signing account (Basic); give yourself the Artifact Signing Identity Verifier role; the identity validation (Public), finished on your phone with Microsoft Authenticator; a Public Trust certificate profile; a budget alert. Signing in CI also needs a protected GitHub environment and a federated credential, set up in phase 16.
 - **Certificate:** order an IV or OV certificate with cloud signing (or a hardware token), pass its identity checks, and renew it every year.
 
-**Needed by:** before phase 13 if possible, because your PC is the performance reference machine (A7); before phase 16 at the latest.
+**Needed by:** before phase 16, because phase 16's installer, update and release work depends on the route. Answer early if you can, because of the lead times under "No answer". Whichever route you choose, phase 13's figures on a real PC wait for sign-in on production at phase 18 (D7, A7).
 
 ### D2.1 · SmartScreen's prompt on a signed installer
 
@@ -181,6 +182,8 @@ So the Store is not certain until a first certification passes, and a signed ins
 **Recommendation:** allow, in writing, one step on installs from a download (the first install, a new PC, a reinstall). Before choosing "More info", then "Run anyway", the member checks two things: that Windows names exactly your publisher name, and that the file came from the agreed private channel. Never when it says "Unknown publisher", or names anyone else. Members get the exact name privately, with the download: the install instructions (`INSTALL.md`) say only "the publisher name you were given", and the publisher build setting stays "UNIIVERSE" in this repository. Expect this to be permanent with about 11 members. Updates through the app are expected not to prompt, because they carry no download mark; phase 16 verifies that on Windows.
 
 **Why:** this is Microsoft's own advice for new apps: check the publisher and the source. Reputation builds from download volume, which about 11 members will not reach. Microsoft's SmartScreen page says there is no need or mechanism to submit a file for consumer PCs, but its Artifact Signing FAQ suggests submitting a signed file to Microsoft Security Intelligence if prompts continue. Submitting the first signed release costs nothing; plan for the prompt to stay all the same.
+
+**No answer,** if D2 is a signed installer: no instruction to choose "Run anyway" is written, so the install instructions cannot take a member through an install from a download, and the candidate waits.
 
 **Your step:** reply "D2.1: allow", or "no prompt", which means the Store.
 
@@ -457,21 +460,25 @@ Phase 7's image work has built A, switched off (tested locally, on Linux only): 
 
 **Needs you:** yes. Only you have the PC, and acceptance is yours.
 
-**Recommendation:** your PC, agreed now as the reference machine for phase 13's performance targets (`PERFORMANCE.md`) and used from phase 13. If possible, also borrow a Windows 10 22H2 PC for an afternoon.
+**Recommendation:** your PC as the reference machine for phase 13's performance targets, if it is a mid-range Windows 11 PC of the kind the members use, as `PERFORMANCE.md` defines it; the targets are measured on it once it can sign in to production, at phase 18 (D7). If it is much faster than the members' PCs, it still runs those measurements, but a borrowed mid-range PC, such as a member's or a friend's, decides whether the targets are met. If possible, also borrow a Windows 10 22H2 PC for an afternoon.
 
 **Why:** the Windows runner is Windows Server 2025 Datacenter, run as an administrator with UAC off and Defender's real-time monitoring off. It cannot show SmartScreen, Smart App Control, an install by a standard user, real displays and scaling, sleep, Wi-Fi or Narrator. Some members may still use Windows 10, where WebView2 keeps getting updates until at least October 2028.
 
-**Your steps now:** send the edition, version, OS build and system type (Settings → System → About); the display's resolution and scale; whether Smart App Control is on (Windows Security → App & browser control); and whether a Windows 10 PC can be borrowed.
+**No answer:** phase 13's targets have no reference machine, and the real-hardware checks of phases 16, 18 and 19 wait (release checklist item 4).
 
-**Later:** phase 13 runs on your PC (it needs D2's route, or a copy you build yourself). In phase 16 you install, update, uninstall and reinstall as a standard user (Settings → Accounts → Other users → Add account). Phase 19 is the acceptance list.
+**Your steps now:** send the edition, version, OS build, system type, processor and installed RAM (Settings → System → About); whether the C: drive is an SSD (Task Manager → Performance shows each disk's type); the display's resolution and scale; whether Smart App Control shows On, Evaluation or Off (Windows Security → App & browser control → Smart App Control settings); and whether a Windows 10 PC can be borrowed.
 
-**Meanwhile, at no cost:** the Windows job installs and runs the app as a newly created standard user, with Defender's real-time protection turned on.
+**Later:** with a signed installer, in phase 16 you install, uninstall and reinstall as a standard user (Settings → Accounts → Other users → Add account); with the Store, that waits for phase 18 (D2). At phase 18, after D8, your PC runs phase 13's measurements and the update (D7). Phase 19 is the acceptance list. Nothing unsigned goes on your PC, a copy built from source included: D2 rules it out, and where Smart App Control is on, it blocks such a copy, since it checks every program, not only downloads, and cannot allow a single app. You will never be asked to turn Smart App Control off.
+
+**Meanwhile, at no cost:** the Windows job will install and run the app as a newly created standard user, with Defender scanning. The runner image turns Defender's scanning off, so the job will first remove the image's exclusions of `C:\` and `D:\`; turn real-time protection, behaviour monitoring, and download and script scanning back on; and require Defender's normal, not passive, mode. The check will pass only if Defender then catches the standard antivirus test file (EICAR); if Defender cannot be turned on, it will report that rather than pass. It is not built yet and has never run: today the job builds the shell without an installer.
 
 ### Q1a · Privacy notice: a paragraph for the desktop
 
 **Needs you:** yes. The notice's wording is yours (22 October 2026), and it is production content.
 
 **Recommendation:** I draft it from the facts by phase 14, each fact with its source, claiming only what is built and verified on Windows, and complete it after phase 16, which decides what uninstalling leaves. You approve or edit it, and it goes live on `main` (with D8's batch at phase 18, or earlier on its own) before the candidate goes to anyone. Release checklist item 6 and phase 18's approvals name it, so nothing can skip it.
+
+**No answer:** the paragraph cannot go live, so the candidate goes to no one (release checklist item 6).
 
 **What it must state:**
 - who is affected: members who install the app and sign in;
