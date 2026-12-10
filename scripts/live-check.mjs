@@ -81,23 +81,18 @@
     starts at one x: the visual review of 25 Nov 2026), and on Team Matches every member row shows its score and badge (or
     the dash), each place once in a game, MVP only on a won game and ACE only on a lost one. States,
     scores, places, colours compared in the page and positions only.
-  - multikills (25 Nov 2026; the score of 1 Dec 2026, scripts/multikill-facts.mjs): at every width, the
-    multikill table says what its score is ranked by (the role average), explains it behind its ⓘ and
-    shows how to read a score (100 = role average; scores within about 10 can swap on luck); nothing on
-    Leaderboards folds (no Show all) and nothing scrolls inside the page; its columns (place, player,
-    games, the pentas, Made, Avg, Score; the four kinds, Multikills and Role avg from 40rem) where
-    drawn; ranked players only, in score order, a place shared exactly on equal scores and none
-    skipped, first in gold with no crown; each row's Score a button that opens its breakdown; each
-    row's counts each multikill once (its Riot counters read by the rule the board states as data), its
-    multikills made the kinds added up (Riot's doubles under nested counting), its role average its
-    games on each position × that role's rate, and its score 100 × (made + 20) ÷ (avg + 20) from those
-    two (the cushion the board states); its cells its own; each role icon named by the most-played
-    position (or split, or unknown); no row taller than 72px. On the desktop and the tablet the first
-    Score is opened: its third line is the row's and gives the score shown, its first line's kinds add
-    up to the made, its role average's lines are games × rate and add up to the total, it says luck
-    and the counting rule, opens whole with no scrollbar of its own and says nothing of the retired
-    score; opened by Enter, Tab past its end closes it and goes on after the Score, Shift+Tab closes
-    it back on the Score. Counts, scores, rates and fixed words only.
+  - multikills (10 Dec 2026, scripts/multikill-facts.mjs): at every width, the Multikills board
+    offers Performance, Total and Rate (one chosen), its line says what the mode ranks by (or that
+    the comparison data couldn't be read: a warning, Performance then places nobody); no InfoTip, ⓘ
+    or Peek on the boards and no "2×" anywhere; the headings Double, Triple, Quadra, Penta and Total
+    in full, each a sort button with aria-sort; each row's Total its four kinds added up, its rate
+    100 × Total ÷ counted games to one decimal, its cells its own, its games under the name, its
+    figure its own (Performance signed) or an explicit word where it has none, its name a link to the
+    profile (none on the public page) and nothing on it opening a Peek or a dialog; placed rows in
+    order of the sorted figure, places shared exactly and none skipped, the unplaced below; phone rows
+    two lines with the kinds named in full; no row taller than 80px on a phone or 56px elsewhere.
+    Then the Penta heading and the Rate mode, by the keyboard, sort it again and are read again.
+    Counts, figures and fixed words only.
   - records (25 Nov 2026: one dashboard, a 2 × 2 grid): on /leaderboards, at 1440, the multikills beside
     Recent form (tops within 1px, one height), the season records under Recent form with the milestones
     beside them (one height), and every record cell, at its own height (not the taller neighbour's its
@@ -109,7 +104,7 @@
     records, Milestones) and a profile's Overview (Season performance and the pools, with Ranked
     progress and Recent form where drawn) end within the window; Leaderboards' multikills and milestones
     show every row with no Show all, and no board leaves a blank band (its last line within 24px of its
-    end unless its rows have grown to their cap, 3.5rem a row on average; the multikills' legend right
+    end unless its rows have grown to their cap, 3.5rem a row on average; the multikills' foot right
     under their last row); a profile's pool showing fewer rows than it has says so in its Show all;
     and (Release 19) the lowest section ends at least 12px above the page's own bottom padding (a
     warning with less, the window being the hard limit). Positions, counts and the Show all's words
@@ -196,7 +191,7 @@ import { championLookupVerdicts, readChampionLookup, readChampionWindow } from "
 import { buildsPath, buildsPlan, buildsVerdicts, readBuildsColumns } from "./builds-facts.mjs";
 import { fitVerdicts, gameDrawn, postGameVerdicts, readFit, readInspection, readPostGame, switchVerdicts } from "./post-game-facts.mjs";
 import { championPreviewVerdicts, firstWithGames, readChampionPreview, readChampionRows, targetRow } from "./champion-preview-facts.mjs";
-import { breakdownKeyboardVerdicts, breakdownVerdicts, MULTIKILL_ROLE_LABEL, multikillVerdicts, readBreakdownFocus, readMultikillBoard, readMultikillBreakdown } from "./multikill-facts.mjs";
+import { multikillVerdicts, readMultikillBoard } from "./multikill-facts.mjs";
 import { cardScoreVerdicts, firstScored, readCardScores, readOpenedScore, readTogetherScores, togetherScoreVerdicts } from "./card-score-facts.mjs";
 import { holeVerdicts, holesInput, oneScreenInput, oneScreenVerdicts, readHoles, readOneScreen, workspaceRegionVerdicts } from "./one-screen-facts.mjs";
 import { emptyChampionList, readPage, readWorkspace, walkSummary, workspaceVerdicts } from "./all-champions-workspace-facts.mjs";
@@ -1107,59 +1102,36 @@ async function recordsFacts(page, kind) {
 }
 
 /**
- * The multikill table (25 Nov 2026; scripts/multikill-facts.mjs), at every width, counts, scores and
- * the board's fixed words only (no name leaves the page): what the score is ranked by and how to read
- * it, nothing folded or scrolling inside the page, the columns, the ranking of the active players
- * with a place (none skipped, first in gold), each row's counts and its role icon's name, compact
- * rows, and each row's arithmetic redone from what it shows (made, role average, score). On the
- * desktop and the tablet (the beside form; a phone's sheet may scroll, as a sheet does) the first Score
- * is opened and its breakdown read: its four lines (the made, the role average per position, the
- * score's arithmetic, luck) agree with the row and with themselves, it opens whole; then closed with
- * Escape, and opened by Enter to check the keyboard's way out (Tab past its end goes on after the
- * Score, Shift+Tab back to it). A team with no ranked player is a warning.
+ * The Multikills board (10 Dec 2026; scripts/multikill-facts.mjs), at every width: the mode control,
+ * the headings in full with their sort buttons, each row's Total, rate, figure (or an explicit word),
+ * games under the name and profile link, the order under the sort, no Peek or InfoTip. Then, by the
+ * keyboard, the Penta heading sorts the board by pentas and the Rate mode resets the sort to Rate, both
+ * read again; the board is put back on Performance. Counts and fixed words only.
  */
 async function multikillFacts(page, kind) {
-  const read = await page.evaluate(readMultikillBoard, MULTIKILL_ROLE_LABEL);
+  const read = await page.evaluate(readMultikillBoard);
   for (const v of multikillVerdicts({ kind, read })) check("leaderboards", v.name, v.status, v.detail);
-  if (kind === "phone") return;
-  const first = page.locator("[data-testid=multikill-row] [data-testid=multikill-score-open]").first();
-  const top = read?.rows?.[0] ?? null;
-  const row = top ? { score: top.score, made: top.made, average: top.average } : null;
-  const rowScore = row?.score ?? null;
-  let breakdown = { present: false };
-  let forward = null;
-  let back = null;
-  if (rowScore !== null && (await first.count())) {
-    await first.scrollIntoViewIfNeeded();
-    await first.click();
-    breakdown = await page
-      .waitForSelector("[data-testid=multikill-breakdown] [data-testid=breakdown-calculation]", { timeout: 10_000 })
-      .then(() => page.evaluate(readMultikillBreakdown), () => ({ present: false }));
-    await page.keyboard.press("Escape");
-    await page.waitForTimeout(200);
-    // The keyboard's way out (it is drawn at the page's end): opened by Enter, Tab until it closes (its ✕ is its one control), then
-    // opened again and left by Shift+Tab. Read as true or false only.
-    const panel = "[data-testid=multikill-breakdown]";
-    const openByKey = async () => {
-      await first.focus();
-      await page.keyboard.press("Enter");
-      return page.waitForFunction((s) => !!document.querySelector(s)?.contains(document.activeElement), panel, { timeout: 5_000 }).then(() => true, () => false);
-    };
-    if (breakdown.present && (await openByKey())) {
-      for (let i = 0; i < 12 && (await page.locator(panel).count()); i++) await page.keyboard.press("Tab");
-      await page.waitForTimeout(150);
-      forward = await page.evaluate(readBreakdownFocus);
-      if (await openByKey()) {
-        await page.keyboard.press("Shift+Tab");
-        await page.waitForTimeout(150);
-        back = await page.evaluate(readBreakdownFocus);
-      }
-    }
-    if (await page.locator(panel).count()) await page.keyboard.press("Escape");
+  if (!read.present || !read.rows?.length) return;
+  const penta = page.locator("[data-testid=multikill-sort-penta]");
+  const rate = page.locator("[data-testid=multikill-mode-rate]");
+  const performance = page.locator("[data-testid=multikill-mode-performance]");
+  try {
+    await penta.focus();
+    await page.keyboard.press("Enter");
+    await page.waitForSelector("[data-testid=multikills][data-sort=penta]", { timeout: 5_000 });
+    const byPenta = await page.evaluate(readMultikillBoard);
+    for (const v of multikillVerdicts({ kind: `${kind} (sorted by Penta, by the keyboard)`, read: byPenta })) if (/order under the sort|headings/.test(v.name)) check("leaderboards", v.name, v.status, v.detail);
+    await rate.focus();
+    await page.keyboard.press("Enter");
+    await page.waitForSelector("[data-testid=multikills][data-mode=rate][data-sort=rate]", { timeout: 5_000 });
+    const byRate = await page.evaluate(readMultikillBoard);
+    for (const v of multikillVerdicts({ kind: `${kind} (Rate mode, by the keyboard)`, read: byRate })) if (/order under the sort|figure is its own|mode control/.test(v.name)) check("leaderboards", v.name, v.status, v.detail);
+  } catch (e) {
+    check("leaderboards", `${kind}: the Multikills board sorts by the keyboard (the Penta heading, then the Rate mode)`, "FAIL", String(e?.message ?? e).slice(0, 200));
+  } finally {
+    if (await performance.count()) await performance.click().catch(() => {});
     await page.evaluate(() => window.scrollTo(0, 0));
   }
-  for (const v of breakdownVerdicts({ kind, read: breakdown, row })) check("leaderboards", v.name, v.status, v.detail);
-  if (breakdown.present) for (const v of breakdownKeyboardVerdicts({ kind, forward, back })) check("leaderboards", v.name, v.status, v.detail);
 }
 
 /**
