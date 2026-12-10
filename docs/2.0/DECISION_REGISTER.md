@@ -408,15 +408,18 @@ Phase 7's image work has built A, switched off (tested locally, on Linux only): 
 
 **Recommendation:** you generate it on your PC. CI holds it only in the private repository's "release" environment, used by a signing job that runs no project code (D3). If you want it never on GitHub, sign each release on your own PC instead; releases then wait for your PC.
 
-**Why:** lose the key, and installed apps can never be updated again: members reinstall by hand. A leaked key alone is not enough to attack members. An attacker must also control the update answer, and the app asks only its own server, over TLS, and refuses older versions.
+**Why:**
+- Lose the key, and installed apps can never be updated again: members reinstall by hand.
+- A leaked key alone cannot reach members: an attacker must also control the update answer, and the app asks only its own server, over TLS, and refuses older versions.
+- But under D3 the server builds that answer from the private releases repository, and CI's copy of the key sits in that same repository's "release" environment. Whoever gains write access to that repository, or takes over your GitHub account, gets both. On GitHub Pro a private repository's environment can be limited to `main`, but it cannot require a reviewer.
+- Signing on your own PC keeps the key off GitHub. Two-factor sign-in on GitHub matters either way.
 
-**Steps,** with D3's, in one sitting of about 30 minutes:
-1. On your PC, in a checkout of the repository: `pnpm --dir apps/desktop exec tauri signer generate -w <key file>`. Write the file straight to an encrypted drive, or to a folder OneDrive does not sync. Type a long password at the prompt; do not use `-p`, which stays in the shell's history.
-2. Save the key's text, its password and the public key in your password manager.
-3. Make a second, independent copy of the key and the password. Then delete the key file, and empty the Recycle Bin.
-4. Prove the copy: sign a small test file with the second copy (`tauri signer sign --app-version …`), and give me the `.sig` and `.pub` files, which are not secret. I verify them.
-5. Add `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` to the "release" environment.
-6. Give me the public key; it is committed. Never paste the private key or its password anywhere.
+**Steps,** with D3's, in one sitting of about 30 minutes, plus installing Node.js if your PC has none. Have a USB stick ready:
+1. On your PC, with Node.js installed, plug in a USB stick that will be the second copy, and run `npx --yes @tauri-apps/cli@2.13.0 signer generate -w E:\uniiverse-update.key` (with your stick's letter). It fetches only the pinned Tauri tool; no copy of the repository is needed. Type a long password at the prompt; never use `-p`, which stays in the shell's history. If the command fails, or does not ask for a password, stop and tell me. The key file is encrypted with that password, and a `.pub` file is written beside it.
+2. Save the key file's text, its password and the `.pub` file's text in your password manager. Keep a second copy of the password apart from the stick, for example on paper. No copy of the key stays on the PC.
+3. Prove the stick's copy: save the small test file I send you, run `npx --yes @tauri-apps/cli@2.13.0 signer sign -f E:\uniiverse-update.key --app-version 0.0.0 <test file>`, and type the password when asked. On your PC, never give the key with `-k` or `TAURI_SIGNING_PRIVATE_KEY`, or the password with `-p`. Send me the `.sig` file it writes beside the test file, and the `.pub` file. Neither is secret. I verify them, and the public key is committed. Then unplug the stick and keep it away from the PC. Never delete the key file on it: it is the second copy.
+4. In the releases repository: Settings → Environments → release → Environment secrets → Add environment secret, once for `TAURI_SIGNING_PRIVATE_KEY` (the key file's text) and once for `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` (the password). Never as environment variables, which are for values that are not secret.
+5. Put the private key and its password nowhere else: never in a chat, an issue, a pull request or an email.
 
 **Needed by:** before the first installer anyone keeps (phase 18).
 
