@@ -134,7 +134,12 @@ They are measured in phases 9 and 13 against Supabase's egress (5 GB a month, wi
 
 ### D9: the fallbacks ship until the owner answers, and A is built switched off
 
-Until the owner answers D9, the desktop shows the fallbacks (option C). Phase 7 builds option A switched off. The image cache already knows the website's 15 CommunityDragon files, and refuses them: their size cap is zero, so nothing is fetched or kept. If the owner chooses A, a small change lifts the refusal, with a cap of 64 KiB a file, and the files are fetched without cookies or credentials. **The choice itself is the owner's** (a Riot policy question).
+Until the owner answers D9, the desktop shows the fallbacks (option C). Phase 7 builds option A switched off, and its image work has done so (step 7q on `2.0/phase-7-images`: tested locally on Linux; nothing of it has run on Windows). The image cache knows the website's 15 CommunityDragon files. Once switched on, it fetches them from raw.communitydragon.org without cookies or credentials, accepts SVG for the ten crests, keeps them with the 7-day refetch it already applies to unversioned images, and answers them with Access-Control-Allow-Origin for the app's own origin, because the role icons load with crossOrigin as CSS masks. Until then their size cap is zero: nothing is fetched or kept, and no answer carries that header. If the owner chooses A, the cap becomes 64 KiB a file. That change also needs:
+- its own security review (`CLAUDE.md` §8), since it accepts SVG from a third party;
+- a check on Windows that the role icons show: WebKitGTK cannot check that header, because wry does not make custom schemes CORS-enabled there;
+- the image scheme's recorded reach (the register's AW6) widened to those 15 files.
+
+**The choice itself is the owner's** (a Riot policy question).
 
 ### Free checks on the Windows runner
 

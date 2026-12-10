@@ -337,7 +337,12 @@ Neither the app nor WebView2 encrypts them. The sign-in token is not there: it i
 
 **What it is:** the website loads 15 small files (10 rank crests and 5 role icons, 23 KB in all) from raw.communitydragon.org, straight into members' browsers, and into visitors' browsers on the public team page. The desktop refuses them today and shows fallbacks: a dot in the tier's colour, and built-in role shapes.
 
-**Recommendation:** A. The shell fetches the same 15 fixed files, without cookies or credentials, checks them, keeps each for 7 days for offline use, and shows them as the web does. Until you answer, C (the fallbacks) ships. Phase 7 builds A switched off: the image cache already refuses those 15 files, so your "A" becomes a small change.
+**Recommendation:** A. The shell fetches the same 15 fixed files from raw.communitydragon.org, without cookies or credentials, checks them, and shows them as the web does. It keeps them for offline use, fetches each again after 7 days, and shows the kept copy if that fails. Until you answer, C (the fallbacks) ships.
+
+Phase 7's image work has built A, switched off (tested locally, on Linux only): an address for those 15 files only; SVG accepted for the ten crests (otherwise only the team's logo may be SVG); keeping, with the 7-day refetch; and an Access-Control-Allow-Origin answer naming the app's own origin, which the role icons need because they load with crossOrigin as CSS masks. A size cap of zero holds all of it off: nothing is fetched or kept. Your "A" sets that cap to 64 KiB a file, and the change then needs:
+- its own security review (`CLAUDE.md` §8), since it accepts SVG from a third party;
+- a check on Windows that the role icons show, which the Linux checks cannot test;
+- the image scheme's reach in AW6 widened to those 15 files.
 
 **Why it is yours:** Riot's League page allows only the Press kit and game-specific static data as Riot assets. CommunityDragon publishes no terms, and Riot has never said that its copies of the game client's art are allowed. A also turns art that is "linked, not copied" into a copy on each PC. The website's own use was never put to Riot either: both registration texts say "Data Dragon art". So A6's question asks Riot outright, for both clients.
 
