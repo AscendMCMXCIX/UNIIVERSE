@@ -57,7 +57,7 @@ Otherwise it is routine, reversible engineering within the approved scope, and I
 | Q4 | The desktop's name | UNIIVERSE, made a build setting | Only if you want another name, or the Store already holds it | Before the first install anyone keeps |
 | Q5 | The window's minimum size | 768 × 520 | No | — |
 | INFO | Vercel's time zone, platform and image address | Nothing is needed: the server sends its time zone and platform; the image address defaults to Data Dragon's, and another host, if production sets one, goes into the privacy notice and the desktop's build | No | — |
-| AW1 | How phase 7's exit is met | The release flavour passes its own checks; the suite runs on the test flavour | **Yes**, one line at the release candidate | Phase 18 |
+| AW1 | How phase 7's exit is met | The release flavour passes its own checks; the suite runs on the test flavour, and the Windows native check on the WebDriver build | **Yes**, one line for both deviations, at the release candidate | Phase 18 |
 | AW2 | Text that names server variables | Moved off the desktop in each owning phase | Only if one must stay past phase 14 | Phase 14 |
 | AW3 | Raising the minimum desktop version | A published release first, then the raise | **Yes**, at each raise | From phase 18 |
 | AW4 | Exports saved silently on Windows | The toast says where the file went | No | — |
@@ -98,7 +98,7 @@ Then send one message: "A4 done" (or "A4: `UNIIVERSE_AUTH_SECRET` not recorded")
 - **A7**, from phase 16 with a signed installer, or phase 18 with the Store: the install checks on your PC; at phase 18, phase 13's measurements and the update (D7); then phase 19's acceptance list.
 - **Each release:** run the release workflow (D3, step 7), or submit the Store package (D2).
 - **D8**: the itemised list when phase 14 closes; in phase 16, its standing rule for desktop updates that carry a migration, with `RELEASING.md`; a short "go" at phase 18.
-- **AW1, D7's three moved tests, and how release checklist item 8 is met**, before the release candidate goes to anyone: accept AW1 and the tests, and, with the Store, phase 16's real-hardware checks moved to phase 18 (release checklist item 1); for item 8, accept the local figures, or approve the short measuring run against production listed in D8's request.
+- **AW1, D7's three moved tests, and how release checklist item 8 is met**, before the release candidate goes to anyone: accept AW1's two deviations and the tests, and, with the Store, phase 16's real-hardware checks moved to phase 18 (release checklist item 1); for item 8, accept the local figures, or approve the short measuring run against production listed in D8's request.
 - **AW3**: each raise of the minimum desktop version, from phase 18.
 - **D4**, optional: ask for encryption inside the app, or a PIN at each start, before members install.
 
@@ -554,9 +554,13 @@ Web-only rows are not gap rows.
 
 ### AW1 · How phase 7's exit is met
 
-**Needs you:** yes, as one line to accept before the release candidate (release checklist item 1). Nothing waits now.
+**Needs you:** yes, one line before the release candidate that accepts both deviations below (release checklist item 1). Nothing waits now.
 
-**What:** phase 7's exit says the release build passes the desktop suite. The suite needs test hooks, which the release build must not hold (release checklist item 5). So the release build passes its own spec, the release scan and the release-mode native check. The suite runs on the test flavour, which a parity check proves is the release build plus the declared test inputs. If the release-mode native check cannot run on Windows, that is a second deviation, and it is never solved by turning on DevTools in members' builds.
+**What:** phase 7's exit says the release build passes the desktop suite and the native check. It is met with two deviations:
+- **The suite:** it needs test hooks, which the release build must not hold (release checklist item 5). So the release build passes its own spec and the release scan, and the suite runs on the test flavour, which a parity check proves is the release build plus the declared test inputs.
+- **The native check on Windows:** no WebDriver session starts in the release build itself (run 48445835574). So there the release-mode check runs in the WebDriver build, which never ships: the release build with WebView2's DevTools port open. On Linux the release build itself passes that check, locally, not in CI.
+
+A test holds that the release configuration opens no DevTools port (D5), and no fix ever turns on DevTools in members' builds.
 
 ### AW2 · Text that names server variables
 

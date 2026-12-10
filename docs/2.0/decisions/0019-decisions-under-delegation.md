@@ -189,7 +189,7 @@ Each was a factual error found while researching the register. All are fixed on 
 
 - The register's "Needs you" column is the owner's whole list for 2.0. `docs/OWNER_ACTIONS.md` stays the list for 1.0; its item 13 bears on A6, and its item 31 on D3 and A5. Everything else proceeds.
 - A decision here changes only through a new record. A later answer from the owner always wins.
-- The owner's acceptances that remain are listed in the register's "Later" section: D7's three moved tests, AW1 and, under the Store route, phase 16's real-hardware checks moved to phase 18, all under release checklist item 1; and how release checklist item 8 is met (D7).
+- The owner's acceptances that remain are listed in the register's "Later" section: D7's three moved tests, AW1's two deviations and, under the Store route, phase 16's real-hardware checks moved to phase 18, all under release checklist item 1; and how release checklist item 8 is met (D7).
 
 ## Evidence
 
