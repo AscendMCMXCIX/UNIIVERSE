@@ -116,6 +116,210 @@ fn every_granted_command_is_one_the_app_registers() {
     }
 }
 
+// The version has one source, apps/desktop/package.json, and the icons are the files the build
+// uses and no others (apps/desktop/README.md).
+
+fn read_bytes(path: &str) -> Vec<u8> {
+    let full = format!("{}/{path}", env!("CARGO_MANIFEST_DIR"));
+    std::fs::read(&full).unwrap_or_else(|e| panic!("{full}: {e}"))
+}
+
+#[test]
+fn the_version_has_one_source_package_json() {
+    let config = read("tauri.conf.json");
+    assert_eq!(
+        config["version"], "../package.json",
+        "tauri.conf.json takes the version from apps/desktop/package.json"
+    );
+    let package = read("../package.json");
+    let version = package["version"]
+        .as_str()
+        .expect("package.json has a version");
+    // Tauri resolves the path from the configuration's folder: codegen sets the working directory
+    // there before it parses the configuration, and cargo runs tauri-build's build script there.
+    // Its parser reads the file and requires a semver version, which it writes back canonically.
+    std::env::set_current_dir(env!("CARGO_MANIFEST_DIR")).unwrap();
+    let parsed: tauri::utils::config::Config = serde_json::from_value(config)
+        .unwrap_or_else(|e| panic!("Tauri's parser refuses tauri.conf.json: {e}"));
+    assert_eq!(parsed.version.as_deref(), Some(version));
+    assert_eq!(
+        env!("CARGO_PKG_VERSION"),
+        version,
+        "Cargo.toml's version mirrors package.json's"
+    );
+}
+
+#[test]
+fn the_server_client_is_given_the_app_s_package_version() {
+    // run() starts the event loop, so no test calls it: its wiring is held by text, as
+    // every_granted_command_is_one_the_app_registers holds the command list. The User-Agent built
+    // from the version is tested in tests/server_client.rs.
+    let lib =
+        std::fs::read_to_string(format!("{}/src/lib.rs", env!("CARGO_MANIFEST_DIR"))).unwrap();
+    assert!(lib.contains("let version = context.package_info().version.to_string();"));
+    assert!(lib.contains("server: server_client(&version),"));
+}
+
+#[test]
+fn a_version_bump_in_package_json_alone_rebuilds_the_app() {
+    // tauri-build watches the configuration files and TAURI_CONFIG, not the file the version
+    // points to.
+    let build =
+        std::fs::read_to_string(format!("{}/build.rs", env!("CARGO_MANIFEST_DIR"))).unwrap();
+    assert!(build.contains(r#"println!("cargo:rerun-if-changed=../package.json");"#));
+}
+
+/// A PNG's width, height, bit depth and colour type, from its IHDR chunk, which comes first.
+fn png_header(bytes: &[u8]) -> Option<(u32, u32, u8, u8)> {
+    if bytes.len() < 29
+        || !bytes.starts_with(b"\x89PNG\r\n\x1a\n")
+        || &bytes[8..16] != b"\0\0\0\x0dIHDR"
+    {
+        return None;
+    }
+    let be32 = |i: usize| u32::from_be_bytes(bytes[i..i + 4].try_into().unwrap());
+    Some((be32(16), be32(20), bytes[24], bytes[25]))
+}
+
+/// RGBA with 8 bits a channel: what Tauri's icon loading takes (codegen panics on a PNG that is
+/// not RGBA, and `tauri::image::Image` holds 4 bytes a pixel).
+const RGBA8: (u8, u8) = (8, 6);
+
+/// The size a PNG icon's name declares: `WxH.png`, or `WxH@Nx.png` for N times as many pixels.
+fn declared_size(name: &str) -> (u32, u32) {
+    let parse = || {
+        let stem = name.strip_prefix("icons/")?.strip_suffix(".png")?;
+        let (dimensions, scale) = match stem.split_once('@') {
+            Some((dimensions, scale)) => (dimensions, scale.strip_suffix('x')?.parse().ok()?),
+            None => (stem, 1),
+        };
+        let (width, height) = dimensions.split_once('x')?;
+        Some((
+            width.parse::<u32>().ok()? * scale,
+            height.parse::<u32>().ok()? * scale,
+        ))
+    };
+    parse().unwrap_or_else(|| panic!("{name}: a PNG icon is named WxH.png or WxH@Nx.png"))
+}
+
+/// The layers of an ICO file: the size its directory gives each (0 means 256), and the image's
+/// own width, height and whether it is 32-bit (a PNG layer: RGBA, 8 bits a channel; a bitmap
+/// layer: 32 bits a pixel, its height doubled for the mask).
+fn ico_layers(bytes: &[u8]) -> Vec<(u32, u32, u32, bool)> {
+    let le16 = |i: usize| u16::from_le_bytes(bytes[i..i + 2].try_into().unwrap());
+    let le32 = |i: usize| u32::from_le_bytes(bytes[i..i + 4].try_into().unwrap());
+    assert_eq!(
+        (le16(0), le16(2)),
+        (0, 1),
+        "an icon file: reserved 0, type 1"
+    );
+    (0..usize::from(le16(4)))
+        .map(|n| {
+            let entry = 6 + 16 * n;
+            let (width, height) = (u32::from(bytes[entry]), u32::from(bytes[entry + 1]));
+            assert_eq!(width, height, "layer {n} is square");
+            let size = if width == 0 { 256 } else { width };
+            let (length, offset) = (le32(entry + 8) as usize, le32(entry + 12) as usize);
+            let image = bytes
+                .get(offset..offset + length)
+                .unwrap_or_else(|| panic!("layer {n} lies inside the file"));
+            if let Some((w, h, depth, colour)) = png_header(image) {
+                (size, w, h, (depth, colour) == RGBA8)
+            } else {
+                assert!(image.len() >= 40, "layer {n} has a bitmap header");
+                let i32_at = |i: usize| i32::from_le_bytes(image[i..i + 4].try_into().unwrap());
+                let bits = u16::from_le_bytes(image[14..16].try_into().unwrap());
+                (
+                    size,
+                    i32_at(4).unsigned_abs(),
+                    i32_at(8).unsigned_abs() / 2,
+                    bits == 32,
+                )
+            }
+        })
+        .collect()
+}
+
+fn bundle_icons(config: &Value) -> Vec<String> {
+    config["bundle"]["icon"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i.as_str().unwrap().to_owned())
+        .collect()
+}
+
+/// The files in icons/, as the configuration names them (`icons/<name>`); it holds no folder.
+fn icon_files() -> std::collections::BTreeSet<String> {
+    std::fs::read_dir(format!("{}/icons", env!("CARGO_MANIFEST_DIR")))
+        .unwrap()
+        .map(|e| {
+            let e = e.unwrap();
+            assert!(e.file_type().unwrap().is_file(), "{:?} is a file", e.path());
+            format!("icons/{}", e.file_name().to_string_lossy())
+        })
+        .collect()
+}
+
+#[test]
+fn every_bundle_icon_exists_and_each_png_is_rgba_at_its_declared_size() {
+    let config = read("tauri.conf.json");
+    let icons = bundle_icons(&config);
+    assert!(!icons.is_empty());
+    for icon in &icons {
+        let bytes = read_bytes(icon);
+        if icon.ends_with(".png") {
+            let (width, height, depth, colour) =
+                png_header(&bytes).unwrap_or_else(|| panic!("{icon} is a PNG"));
+            assert_eq!((width, height), declared_size(icon), "{icon}");
+            assert_eq!((depth, colour), RGBA8, "{icon} is RGBA, 8 bits a channel");
+        }
+    }
+}
+
+#[test]
+fn icon_ico_is_the_only_ico_and_holds_the_windows_sizes() {
+    // Windows takes the exe's icon, which is also the window's, from the first .ico in bundle.icon
+    // (tauri-build), and the installer's from installerIcon.
+    let config = read("tauri.conf.json");
+    let icons = bundle_icons(&config);
+    let icos: Vec<&String> = icons.iter().filter(|i| i.ends_with(".ico")).collect();
+    assert_eq!(icos, ["icons/icon.ico"]);
+    let present: Vec<String> = icon_files()
+        .into_iter()
+        .filter(|f| f.ends_with(".ico"))
+        .collect();
+    assert_eq!(present, ["icons/icon.ico"], "the only .ico in icons/");
+    assert_eq!(
+        config["bundle"]["windows"]["nsis"]["installerIcon"],
+        "icons/icon.ico"
+    );
+    let mut sizes = Vec::new();
+    for (size, width, height, rgba) in ico_layers(&read_bytes("icons/icon.ico")) {
+        assert_eq!((width, height), (size, size), "the {size} px layer's image");
+        assert!(rgba, "the {size} px layer is 32-bit");
+        sizes.push(size);
+    }
+    sizes.sort_unstable();
+    assert_eq!(sizes, [16, 24, 32, 48, 64, 256]);
+}
+
+#[test]
+fn no_file_in_icons_goes_unreferenced() {
+    // Regenerating the set (apps/desktop/README.md) writes many more files than the build uses:
+    // only the referenced ones are kept.
+    let config = read("tauri.conf.json");
+    let mut referenced: std::collections::BTreeSet<String> =
+        bundle_icons(&config).into_iter().collect();
+    referenced.insert(
+        config["bundle"]["windows"]["nsis"]["installerIcon"]
+            .as_str()
+            .unwrap()
+            .to_owned(),
+    );
+    assert_eq!(icon_files(), referenced);
+}
+
 #[test]
 fn an_updater_configuration_if_any_requires_signed_versions() {
     // A development configuration has no updater. One with an update key must also require

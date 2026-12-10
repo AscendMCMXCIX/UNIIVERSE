@@ -1,5 +1,5 @@
 import type { Plugin } from "vite";
-import { pathKey, realKey, WINDOWS } from "./paths";
+import { pathKey, realKey, WINDOWS } from "./paths.ts";
 
 /*
   The platform seams (vite.config.ts, SWAPS). The desktop replaces some web-app modules with its own
@@ -34,6 +34,11 @@ const bare = (id: string) => id.split("?")[0]!;
 /** A module the build made up, which is no file. */
 const virtual = (id: string) => id.startsWith("\0");
 
+/** What the plugins tell a reader (build/config.test.ts): the swaps they were given. */
+export interface SwapApi {
+  swaps: Readonly<Record<string, string>>;
+}
+
 export interface SwapOptions {
   /** Swaps (by the module's path, as in `swaps`) that may match no import, each with its reason. */
   standing?: Readonly<Record<string, string>>;
@@ -47,7 +52,7 @@ interface Swap {
 }
 
 /** Replaces each module that `swaps` names (by path, without extension) with its replacement (by path). */
-export function platformSwap(swaps: Readonly<Record<string, string>>, options: SwapOptions = {}): Plugin {
+export function platformSwap(swaps: Readonly<Record<string, string>>, options: SwapOptions = {}): Plugin<SwapApi> {
   const windows = options.windows ?? WINDOWS;
   /** A swap's path as written, which the standing list names. */
   const key = (file: string) => pathKey(bare(file), windows).replace(EXTENSION, "");
@@ -72,6 +77,7 @@ export function platformSwap(swaps: Readonly<Record<string, string>>, options: S
   let building = false;
   return {
     name: "uniiverse:platform-swap",
+    api: { swaps: Object.freeze({ ...swaps }) },
     enforce: "pre",
     configResolved(config) {
       building = config.command === "build";
@@ -149,13 +155,14 @@ export function platformSwap(swaps: Readonly<Record<string, string>>, options: S
  * the build fails if a worker reaches a module the desktop replaces. Modules are found by real path,
  * as in the page's build.
  */
-export function noSwappedModules(swaps: Readonly<Record<string, string>>, options: { windows?: boolean } = {}): Plugin {
+export function noSwappedModules(swaps: Readonly<Record<string, string>>, options: { windows?: boolean } = {}): Plugin<SwapApi> {
   const windows = options.windows ?? WINDOWS;
   /** The swapped modules' real files, found at the start of each worker's build. */
   const originals = new Set<string>();
   let building = false;
   return {
     name: "uniiverse:no-swapped-modules",
+    api: { swaps: Object.freeze({ ...swaps }) },
     configResolved(config) {
       building = config.command === "build";
     },
