@@ -4,7 +4,8 @@
 //! read, written or deleted, and no link is followed inside it.
 //!
 //! Layout:
-//!   - v1/public/<key>.img: Data Dragon's images and the team's branding;
+//!   - v1/public/<key>.img: Data Dragon's images and the team's branding (and CommunityDragon's
+//!     files, once D9 lifts their refusal: Limits::kept);
 //!   - v1/private/<session key>/<key>.img: members' pictures, one folder per session, named after
 //!     a hash of its token (computed in server.rs from 7q, so the token never leaves it);
 //!   - tmp/: entries being written; trash/: folders being deleted.

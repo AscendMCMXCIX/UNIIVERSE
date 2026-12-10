@@ -1,6 +1,7 @@
 //! The shell's configuration stays narrow: one capability for the main window granting the app's
 //! own six commands and nothing else, a content security policy that lets the web view reach no
-//! remote server, no asset protocol, no global Tauri object, the https scheme on Windows
+//! remote server and load no image from another host but through the shell's image scheme, no
+//! asset protocol, no global Tauri object, the https scheme on Windows
 //! (fixed for good: changing it later would move the web view's storage, the local database
 //! included, to another origin), and no updater configuration that does not require signed versions.
 //! The main window is the shell's to build and show (docs/2.0/decisions/0016-window-and-shell.md),
@@ -103,6 +104,15 @@ fn the_web_view_reaches_no_remote_server_and_runs_no_injected_script() {
             "connect-src {source}"
         );
     }
+    // Images: the app's own, data and blob URLs, and the image scheme in both its forms
+    // (imagecache://localhost on Linux, https://imagecache.localhost from WebView2 with
+    // useHttpsScheme); no remote host, Data Dragon's included: the shell fetches them (src/images).
+    assert_eq!(
+        directive("img-src"),
+        "'self' data: blob: imagecache: https://imagecache.localhost"
+    );
+    // fetch() cannot read the image scheme: connect-src names neither form.
+    assert!(!directive("connect-src").contains("imagecache"));
     // Scripts: the app's own only. 'wasm-unsafe-eval' lets the database's WebAssembly compile; it
     // does not allow eval or inline scripts.
     for name in ["script-src", "default-src"] {
