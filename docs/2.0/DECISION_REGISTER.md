@@ -222,7 +222,7 @@ Nothing is bought, and no secret goes into a chat.
 - **Run 1** (48432989116): the MSVC build, clippy and `cargo test` with the real Credential Manager passed. Unit tests failed on Windows paths, and the browser specs failed on both systems.
 - **Run 2** (48445835574): Linux passed in full. On Windows the client's 161 unit tests, clippy, `cargo test` and the shell build passed. It found a real defect (the local database after a reload, now fixed), and the native check could not start a WebDriver session.
 - **Run 3** (48451022675): Linux passed in full. On Windows every step passed except the native check: the typecheck, the client's unit tests, clippy, `cargo test`, the browser specs, and the shell and WebDriver builds with MSVC.
-- **Run 4** (48454856098), with the native check's fixes: <!-- D5-RUN4 -->
+- **Run 4** (48454856098, commit `f60bf1b`), with the native check's fixes: **both jobs passed.** On Windows that includes the native check, which drives the real shell on WebView2 through tauri-driver; the Windows job took about 19 minutes. The lane's own review comes next, then the workflow merges with phase 7.
 
 **What you should know:**
 - Manual runs need the file on `main`, so pushes to the opt-in prefix stand in for "by hand". This departs from `CLAUDE.md` §6's "PR-only triggers"; I read your approval as covering it.
