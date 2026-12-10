@@ -363,8 +363,11 @@ export function factorCheck(groups: readonly FactorGroup[], base: { deviance: nu
     }
     return m;
   };
-  const ratios = (keyOf: (g: FactorGroup) => string) => Object.fromEntries(Object.entries(tally(keyOf, (g) => g.expectedOut)).map(([k, x]) => [k, ratio(x.games, x.o, x.e)]));
-  const factors = (keyOf: (g: FactorGroup) => string) => Object.fromEntries(Object.entries(tally(keyOf, (g) => g.expectedFull)).map(([k, x]) => [k, x.e > 0 && x.o > 0 ? x.o / x.e : 1]));
+  // Queues by number, lengths shortest first, "none" last.
+  const rank = (k: string) => (k === "none" ? Infinity : DURATION_BANDS.includes(k as never) ? DURATION_BANDS.indexOf(k as never) : Number(k));
+  const ordered = <T,>(rec: Record<string, T>) => Object.entries(rec).sort((a, b) => rank(a[0]) - rank(b[0]));
+  const ratios = (keyOf: (g: FactorGroup) => string) => Object.fromEntries(ordered(tally(keyOf, (g) => g.expectedOut)).map(([k, x]) => [k, ratio(x.games, x.o, x.e)]));
+  const factors = (keyOf: (g: FactorGroup) => string) => Object.fromEntries(ordered(tally(keyOf, (g) => g.expectedFull)).map(([k, x]) => [k, x.e > 0 && x.o > 0 ? x.o / x.e : 1]));
   return {
     byQueue: ratios(byQ),
     byBand: ratios(byB),
@@ -517,8 +520,32 @@ export interface MethodAuditInput {
   variance: (g: { role: GameRole | null; championId?: string | null }) => number;
   cells: readonly PoolCell[];
   factorGroups: readonly FactorGroup[];
-  availability: Record<string, unknown>;
+  availability: MethodAvailability;
   cost: Record<string, number>;
+}
+
+/** A. What the board reads and what is missing or doubled (counts only). */
+export interface MethodAvailability {
+  /** The board's members' season games, one per match per player. */
+  seasonGames: number;
+  /** Every member's (the pool's matches). */
+  allMembersSeasonGames: number;
+  withCounters: number;
+  withoutCounters: number;
+  noPosition: number;
+  matchesWithTwoOrMoreMembers: number;
+  /** A (player, match) the board reads twice (should be 0). */
+  duplicatePlayerMatchOnBoard: number;
+  /** Member account rows for the season's matches, and the distinct (player, match) pairs among them. */
+  rawAccountRows: number;
+  playerMatchPairs: number;
+  /** The rows two linked accounts of one member hold for the same match (counted once). */
+  linkedAccountDuplicates: number;
+  /** Pool rows with no PUUID (an unknown player: counted in the pool). */
+  emptyPuuidRows: number;
+  poolRowsWithoutMemberRow: number;
+  poolRowsWhereRecordHasNoMember: number;
+  matchesWithoutCounters: number;
 }
 
 const perf = (games: MethodAuditMember["games"], rule: CountingRule, baseline: Baseline | null) => memberMultikills("x", games, rule, baseline).performance;

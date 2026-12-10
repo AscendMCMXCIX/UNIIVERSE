@@ -20,8 +20,9 @@ import { readLeaderboardSnapshot } from "./service";
 
     checks      duplicates and missing data: the members' raw account rows for their season
                 matches against distinct (player, match) pairs, pool rows with no PUUID, pool rows in
-                a match where no member's row was found (a member could then sit in their own pool),
-                and season matches with no counters at all;
+                a match with no member row (the member's counters missing), pool rows in a match
+                whose record holds no member PUUID at all (a member could then sit in their own
+                pool), and season matches with no counters at all;
     cells       the pool by stored position, champion and half (hashtext of the match id), with
                 games, multikills under both readings, their squares and y·ln y;
     factors     the pool by queue, length band and half, with each row's K 25 prediction (fitted on
@@ -55,7 +56,7 @@ export async function readMethodChecks(db: Db, matchIds: readonly string[], memb
   const ids = list(matchIds);
   const members = list(memberPuuids);
   const players = list(playerIds);
-  if (!ids) return { rawAccountRows: 0, playerMatchPairs: 0, emptyPuuidRows: 0, poolRowsWithoutMember: 0, matchesWithoutCounters: 0 };
+  if (!ids) return { rawAccountRows: 0, playerMatchPairs: 0, emptyPuuidRows: 0, poolRowsWithoutMemberRow: 0, poolRowsWhereRecordHasNoMember: 0, matchesWithoutCounters: 0 };
   const result = await readOnly(db, (tx) =>
     tx.execute(sql`
       WITH m AS (SELECT unnest(string_to_array(${ids}, ',')) AS match_id),
@@ -73,6 +74,10 @@ export async function readMethodChecks(db: Db, matchIds: readonly string[], memb
         (SELECT count(DISTINCT (player_id, match_id)) FROM own)::int AS pairs,
         (SELECT count(*) FROM rows WHERE NOT member AND puuid = '')::int AS empty,
         (SELECT count(*) FROM rows WHERE NOT member AND NOT has_member)::int AS without_member,
+        (SELECT count(*) FROM match_multikills mm JOIN match_details md ON md.match_id = mm.match_id
+          WHERE mm.match_id IN (SELECT match_id FROM m) AND NOT (mm.puuid = ANY (string_to_array(${members}, ',')))
+            AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(md.participants) = 'array' THEN md.participants ELSE '[]'::jsonb END) e
+              WHERE e->>'puuid' = ANY (string_to_array(${members}, ','))))::int AS record_without_member,
         (SELECT count(*) FROM m WHERE NOT EXISTS (SELECT 1 FROM match_multikills mm WHERE mm.match_id = m.match_id))::int AS no_counters`),
   );
   const [r] = rowsOf<Record<string, unknown>>(result);
@@ -80,7 +85,10 @@ export async function readMethodChecks(db: Db, matchIds: readonly string[], memb
     rawAccountRows: Number(r?.raw ?? 0),
     playerMatchPairs: Number(r?.pairs ?? 0),
     emptyPuuidRows: Number(r?.empty ?? 0),
-    poolRowsWithoutMember: Number(r?.without_member ?? 0),
+    // A member's own row can be missing (their counters were not in the record): their match's other rows count here, harmlessly.
+    poolRowsWithoutMemberRow: Number(r?.without_member ?? 0),
+    // The record itself holds no member PUUID: a member there under an unlinked PUUID would sit in their own pool (should be 0).
+    poolRowsWhereRecordHasNoMember: Number(r?.record_without_member ?? 0),
     matchesWithoutCounters: Number(r?.no_counters ?? 0),
   };
 }
