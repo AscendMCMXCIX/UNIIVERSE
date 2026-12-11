@@ -44,7 +44,7 @@ test("is public, linked from sign-in, and lists what is stored, who sees it and 
   await expect(guest.getByText("It never shows usernames, Riot IDs, ranks or statistics.")).toBeVisible();
   // The browser's storage: also a tab's note of when it last reloaded itself for a new version (components/new-version.tsx; a time, in that tab only).
   await expect(guest.locator("#browser")).toContainText("whether Card Studio shows its preview and, for an open tab only, when it last reloaded itself for a new version of the app.");
-  // The services list names every outside host a visitor's browser loads from (10 Dec 2026): Riot's image
+  // The services list names every outside host a visitor's browser loads from (11 Dec 2026): Riot's image
   // servers, and CommunityDragon for the rank crests and role icons. Resources loads nothing from the sites it
   // lists (their icons ship with the app: resources.spec.ts), so the notice no longer says it does.
   const services = guest.locator("#services");
