@@ -19,7 +19,7 @@ export interface Shell {
 export declare const MODES: readonly ["release", "test"];
 export declare function buildMode(argv: readonly string[]): Mode;
 export declare function mergePatch(target: unknown, patch: unknown): Json;
-export declare function shellOf(mode: Mode, options: { root: string; windows: boolean; conf?: unknown; testConf?: unknown }): Shell;
+export declare function shellOf(mode: Mode, options: { root: string; windows: boolean; targetDir: string; conf?: unknown; testConf?: unknown }): Shell;
 export declare function copyNames(root: string): { copy: string; testCopy: string };
 export declare const CHECKS: Readonly<Record<string, Readonly<Check>>>;
 export declare const CHECK: Readonly<Record<string, string>>;

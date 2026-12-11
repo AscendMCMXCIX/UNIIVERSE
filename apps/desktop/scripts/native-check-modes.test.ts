@@ -12,7 +12,9 @@ import { buildMode, CHECK, CHECKS, checksOf, MODES, mergePatch, requestKind, run
 */
 
 const desktop = join(dirname(fileURLToPath(import.meta.url)), "..");
-const release = join(desktop, "src-tauri", "target", "release");
+/** Cargo's target directory where nothing moves it, as cargo metadata reports it (build-shells.mjs, targetDirectory). */
+const targetDir = join(desktop, "src-tauri", "target");
+const release = join(targetDir, "release");
 const nativeCheck = readFileSync(join(desktop, "scripts", "native-check.mjs"), "utf8");
 
 describe("the mode", () => {
@@ -57,26 +59,35 @@ describe("the configuration a shell is built with", () => {
 
 describe("the shell each mode checks", () => {
   it("release: the shell people install, its identifier, its binary and dist/", () => {
-    const shell = shellOf("release", { root: desktop, windows: false });
+    const shell = shellOf("release", { root: desktop, windows: false, targetDir });
     expect(shell).toMatchObject({ mode: "release", identifier: "app.uniiverse.desktop", otherIdentifier: "app.uniiverse.desktop.test", productName: "UNIIVERSE", app: join(release, "uniiverse") });
     expect(shell.dist).toBe(defaultPaths(desktop).dist);
   });
 
   it("test: the test shell, its own identifier, its own binary and dist-test/, the rest as the release shell's", () => {
-    const shell = shellOf("test", { root: desktop, windows: false });
+    const shell = shellOf("test", { root: desktop, windows: false, targetDir });
     expect(shell).toMatchObject({ mode: "test", identifier: "app.uniiverse.desktop.test", otherIdentifier: "app.uniiverse.desktop", productName: "UNIIVERSE Test", app: join(release, "uniiverse-test") });
     expect(shell.dist).toBe(defaultPaths(desktop).testDist);
-    expect(shell.config.app).toEqual(shellOf("release", { root: desktop, windows: false }).config.app);
+    expect(shell.config.app).toEqual(shellOf("release", { root: desktop, windows: false, targetDir }).config.app);
   });
 
   it("names the binaries with .exe on Windows", () => {
-    expect(shellOf("release", { root: desktop, windows: true }).app).toBe(join(release, "uniiverse.exe"));
-    expect(shellOf("test", { root: desktop, windows: true }).app).toBe(join(release, "uniiverse-test.exe"));
+    expect(shellOf("release", { root: desktop, windows: true, targetDir }).app).toBe(join(release, "uniiverse.exe"));
+    expect(shellOf("test", { root: desktop, windows: true, targetDir }).app).toBe(join(release, "uniiverse-test.exe"));
+  });
+
+  it("looks for each shell's binary in cargo's target directory, wherever CARGO_TARGET_DIR or build.target-dir puts it", () => {
+    const elsewhere = join(desktop, "..", "another-target");
+    expect(shellOf("release", { root: desktop, windows: false, targetDir: elsewhere }).app).toBe(join(elsewhere, "release", "uniiverse"));
+    expect(shellOf("test", { root: desktop, windows: true, targetDir: elsewhere }).app).toBe(join(elsewhere, "release", "uniiverse-test.exe"));
+    // native-check.mjs asks cargo for it, as scripts/build-shells.mjs does when it builds the shells there.
+    expect(nativeCheck).toContain('const shell = shellOf(mode, { root, windows, targetDir: targetDirectory(join(root, "src-tauri")) });');
+    expect(nativeCheck).toMatch(/^import \{[^}]*\btargetDirectory\b[^}]*\} from "\.\/build-shells\.mjs";$/m);
   });
 
   it("works from the configurations it is given", () => {
     const conf = { identifier: "a.b", productName: "A", build: { frontendDist: "../one" }, app: { windows: [] } };
-    const shell = shellOf("test", { root: desktop, windows: false, conf, testConf: { identifier: "a.b.test", build: { frontendDist: "../two" } } });
+    const shell = shellOf("test", { root: desktop, windows: false, targetDir, conf, testConf: { identifier: "a.b.test", build: { frontendDist: "../two" } } });
     expect(shell).toMatchObject({ identifier: "a.b.test", otherIdentifier: "a.b", productName: "A", dist: join(desktop, "two") });
   });
 });

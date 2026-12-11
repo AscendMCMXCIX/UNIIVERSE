@@ -55,8 +55,9 @@
   As it ends, whatever ended it, it signs the session's app out (best effort), since the platform's
   credential store outlives the run: a run stopped while signed in leaves the build no session.
 
-  Needs the mode's shell (node scripts/build-shells.mjs builds both: the test shell first, kept as
-  src-tauri/target/release/uniiverse-test, then the release shell, uniiverse), tauri-driver (cargo
+  Needs the mode's shell (node scripts/build-shells.mjs builds both in cargo's target directory,
+  src-tauri/target unless CARGO_TARGET_DIR or build.target-dir moves it: the test shell first, kept
+  as release/uniiverse-test, then the release shell, release/uniiverse), tauri-driver (cargo
   install tauri-driver --locked) and the platform's WebDriver:
   - Linux: WebKitWebDriver (webkit2gtk-driver), under a display large enough for the 1440x900
     window (xvfb-run's own screen is 1280x1024) and in a session keyring, as a desktop login gives
@@ -129,6 +130,7 @@ import { homedir, tmpdir } from "node:os";
 import { basename, delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { connectSrcProblems, parsePolicy, RELEASE_BUDGET, samePolicy, servedPolicy, withinBudget } from "../build/policy.mjs";
+import { targetDirectory } from "./build-shells.mjs";
 import { buildMode, CHECK, CHECKS, copyNames, requestKind, runsIn, shellOf, undecided, userAgentOf, userAgentProblems } from "./native-check-modes.mjs";
 import { buildWin32Tool, centreOn, defaultPlacement, describeEnd, endProcessTree, fitOn, identity, normalOnScreen, outerRect, placedFromWin32, primaryMonitor, processTree, runWin32Tool } from "./native-check-win32.mjs";
 import { judgeFirstAppearance, noteLook, notSeenYet, onInterrupt, pageStayed, putBack, setAside } from "./native-check-window.mjs";
@@ -140,9 +142,12 @@ const option = (name, fallback) => {
 };
 const windows = process.platform === "win32";
 const platform = windows ? "Windows (WebView2)" : process.platform === "linux" ? "Linux (WebKitGTK)" : process.platform;
-/** The mode, and the shell it checks (scripts/native-check-modes.mjs): the release shell unless --build test. */
+/**
+ * The mode, and the shell it checks (scripts/native-check-modes.mjs): the release shell unless --build
+ * test, by default in cargo's target directory, where scripts/build-shells.mjs builds it.
+ */
 const mode = buildMode(process.argv);
-const shell = shellOf(mode, { root, windows });
+const shell = shellOf(mode, { root, windows, targetDir: targetDirectory(join(root, "src-tauri")) });
 const app = option("app", shell.app);
 const serverOrigin = new URL(option("server", "http://127.0.0.1:3000"));
 const nativeDriver = option("native-driver", null);

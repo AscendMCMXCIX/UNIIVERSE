@@ -59,17 +59,17 @@ export function mergePatch(target, patch) {
  * @property {string} identifier its identifier: its data folder's name, and on Windows its window's class
  * @property {string} otherIdentifier the other shell's, which the shell under test must never use
  * @property {string} productName
- * @property {string} app its binary's default path, in src-tauri/target/release
+ * @property {string} app its binary's default path, in release/ in cargo's target directory, where scripts/build-shells.mjs builds it
  * @property {string} dist the folder it embeds, whose policy it serves
  */
 
 /**
  * The shell a mode checks, read from the configuration files as they stand.
  * @param {"release" | "test"} mode
- * @param {{ root: string, windows: boolean, conf?: unknown, testConf?: unknown }} options the desktop app's folder; the configurations, read from src-tauri when not given
+ * @param {{ root: string, windows: boolean, targetDir: string, conf?: unknown, testConf?: unknown }} options the desktop app's folder; cargo's target directory (scripts/build-shells.mjs, targetDirectory: src-tauri/target unless CARGO_TARGET_DIR or build.target-dir moves it); the configurations, read from src-tauri when not given
  * @returns {Shell}
  */
-export function shellOf(mode, { root, windows, conf, testConf }) {
+export function shellOf(mode, { root, windows, targetDir, conf, testConf }) {
   const tauriDir = join(root, "src-tauri");
   const release = conf ?? JSON.parse(readFileSync(join(tauriDir, "tauri.conf.json"), "utf8"));
   const test = mergePatch(release, testConf ?? JSON.parse(readFileSync(join(tauriDir, SHELLS.test.config), "utf8")));
@@ -80,7 +80,7 @@ export function shellOf(mode, { root, windows, conf, testConf }) {
     identifier: own.identifier,
     otherIdentifier: other.identifier,
     productName: own.productName,
-    app: join(tauriDir, "target", "release", shellBinary(mode, windows)),
+    app: join(targetDir, "release", shellBinary(mode, windows)),
     dist: resolve(tauriDir, own.build.frontendDist),
   };
 }
