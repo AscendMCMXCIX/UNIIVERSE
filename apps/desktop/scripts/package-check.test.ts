@@ -3,7 +3,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { type CheckResult, EXIT, anonymize, commandMessage, summaryCell, verdict } from "./package-check-verdict.mjs";
+import { type CheckResult, EXIT, actionAnswer, anonymize, commandMessage, summaryCell, verdict } from "./package-check-verdict.mjs";
 
 /*
   The package checks (D2's MSIX check and A7's standard-user install; .github/workflows/desktop.yml
@@ -104,6 +104,31 @@ describe("what the package checks print", () => {
     // Names under 4 characters are left alone, and a name is matched as it is, not as a pattern.
     expect(anonymize("abc a.b+c axb+c", names)).toBe("abc <the runner's account> axb+c");
     expect(anonymize(undefined, names)).toBe("");
+  });
+
+  it("prints, anonymised, every line an action writes before its answer, and reads its answer from the last JSON line", () => {
+    // Add-AppxPackage's refusal as the Install action reports it: the error and the deployment log's lines, then its JSON.
+    const stdout = [
+      "Add-AppxPackage failed: Deployment failed with HRESULT: 0x80073CF3, for C:\\Users\\runneradmin\\AppData\\Local\\x on FV-AZ123-456",
+      "  603 The package could not be registered for S-1-5-21-1004336348-1177238915-682003330-1001",
+      "",
+      '{"installed":false,"error":"Deployment failed"}',
+      "",
+    ].join("\r\n");
+    const printed: string[] = [];
+    const answer = actionAnswer(stdout, (line) => printed.push(line), names);
+    expect(answer).toBe('{"installed":false,"error":"Deployment failed"}');
+    expect(printed).toEqual([
+      "Add-AppxPackage failed: Deployment failed with HRESULT: 0x80073CF3, for %USERPROFILE%\\AppData\\Local\\x on <this machine>",
+      "  603 The package could not be registered for <SID>",
+    ]);
+    // An action that writes only its answer prints nothing; one without an answer has none.
+    const quiet: string[] = [];
+    expect(actionAnswer('{"started":true}\n', (line) => quiet.push(line), names)).toBe('{"started":true}');
+    expect(quiet).toEqual([]);
+    expect(actionAnswer("no answer here", () => {}, names)).toBeUndefined();
+    // D2's helper prints them through the check's own names, beside the action's name.
+    expect(readFileSync(join(here, "package-check.mjs"), "utf8")).toContain("const answer = actionAnswer(run.stdout, (line) => console.log(`  [${action}] ${line}`), NAMES);");
   });
 
   it("escapes a workflow command's message and keeps a summary cell to one line of 400 characters", () => {
@@ -245,6 +270,25 @@ foreach ($name in $env:FUNCTIONS.Split(',')) {
   . ([ScriptBlock]::Create($definition.Extent.Text))
 }`;
 
+/** Defines every top-level function of a script, its main code left unrun. */
+const DEFINE_ALL = `$tokens = $null; $errors = $null
+$ast = [System.Management.Automation.Language.Parser]::ParseFile($env:SCRIPT_FILE, [ref] $tokens, [ref] $errors)
+foreach ($statement in $ast.EndBlock.Statements) {
+  if ($statement -is [System.Management.Automation.Language.FunctionDefinitionAst]) { . ([ScriptBlock]::Create($statement.Extent.Text)) }
+}`;
+/** The BitLocker probe's script-wide values, as its first lines set them, for a run of its functions. */
+const PROBE_STATE = `$Property = 'System.Volume.BitLockerProtection'
+$RequiresAdminProperty = 'System.Volume.BitLockerRequiresAdmin'
+$Work = [IO.Path]::GetTempPath()
+$TaskName = 'blprobe-test'
+$Minutes = 20; $SkipInstall = $false; $SkipVhd = $false
+$script:Secrets = New-Object 'System.Collections.Generic.List[string]'
+$script:PublicGuids = @()
+$script:Native = $false; $script:NativeError = 'not loaded'
+$script:User = $null; $script:VhdFile = $null
+$script:Clock = [Diagnostics.Stopwatch]::StartNew()
+$script:Hung = @()`;
+
 describe.skipIf(!powershell)(`the package checks' PowerShell (${windows ? "Windows PowerShell" : "pwsh"})`, () => {
   it(
     "parses, with no syntax Windows PowerShell 5.1 lacks",
@@ -324,6 +368,56 @@ ConvertTo-Json -InputObject @($answers) -Depth 4 -Compress`;
   );
 
   it(
+    "passes A7.8 only when every place was scanned, the installer and the package among them, with nothing found (Test-Scans)",
+    () => {
+      // Stand-ins for Defender's cmdlets: a scan that completes or throws, its detections, its state.
+      const script = `${DEFINE}
+function Start-MpScan { [CmdletBinding()] param([string] $ScanType, [string] $ScanPath) if ($env:SCAN_THROWS -eq '1') { throw 'Start-MpScan: the scan could not start (0x800106ba)' } }
+function Get-MpThreatDetection { [CmdletBinding()] param() if ($env:DETECTION -eq '1') { [pscustomobject]@{ ThreatID = 7; InitialDetectionTime = Get-Date; Resources = 'file:_C:\\x\\setup.exe' } } }
+function Get-MpThreat { [CmdletBinding()] param() [pscustomobject]@{ ThreatID = 7; ThreatName = 'Test:Win32/Sample' } }
+function Get-DefenderState { [ordered]@{ realTime = $true } }
+function Info([string] $Text) { }
+$installer = [IO.Path]::GetTempFileName(); $package = [IO.Path]::GetTempFileName()
+$answers = [ordered]@{}
+foreach ($case in @('clean', 'throws', 'empty', 'detected', 'no package', 'gone')) {
+  $env:SCAN_THROWS = ''; $env:DETECTION = ''
+  $required = @($installer, $package)
+  if ($case -eq 'throws') { $env:SCAN_THROWS = '1' }
+  if ($case -eq 'detected') { $env:DETECTION = '1' }
+  if ($case -eq 'empty') { $required = @() }
+  if ($case -eq 'no package') { $required = @($installer, $null) }
+  if ($case -eq 'gone') { $required = @($installer, ($package + '.gone')) }
+  $answers[$case] = Test-Scans $required @() (Get-Date).AddMinutes(-5)
+}
+Remove-Item -LiteralPath $installer, $package
+ConvertTo-Json -InputObject $answers -Depth 4 -Compress`;
+      const run = runPowerShell(script, { SCRIPT_FILE: join(here, "standard-user-check.ps1"), FUNCTIONS: "Test-Scans" });
+      expect(run.status, run.output).toBe(0);
+      const answers = JSON.parse(run.stdout.split("\n").at(-1)!) as Record<string, { outcome: string; detail: string }>;
+      expect(answers.clean!.outcome).toBe("pass");
+      expect(answers.clean!.detail).toContain("2 of 2 place(s) scanned");
+      // Every scan threw: Defender did not scan, so A7.8 cannot pass; the runner kept it from deciding.
+      expect(answers.throws!.outcome).toBe("inconclusive");
+      expect(answers.throws!.detail).toContain("0 of 2 place(s) scanned");
+      expect(answers.throws!.detail).toContain("the scan could not start");
+      // Nothing to scan, not even the installer and the package: no pass.
+      expect(answers.empty!.outcome).toBe("fail");
+      expect(answers.empty!.detail).toContain("0 of 0 place(s) scanned");
+      expect(answers.empty!.detail).toContain("nothing required to scan");
+      expect(answers.detected!.outcome).toBe("fail");
+      expect(answers.detected!.detail).toContain("1 detection(s): Test:Win32/Sample");
+      // No package made in this run (D2's packing step made none): the evidence is short, not bad.
+      expect(answers["no package"]!.outcome).toBe("inconclusive");
+      expect(answers["no package"]!.detail).toContain("1 of 1 place(s) scanned");
+      expect(answers["no package"]!.detail).toContain("the installer and the package must both be scanned: 1 of 2 there");
+      // A package given but gone before its scan (Defender may have quarantined it): no pass, and no benefit of the doubt.
+      expect(answers.gone!.outcome).toBe("fail");
+      expect(answers.gone!.detail).toContain("the installer and the package must both be scanned: 1 of 2 there");
+    },
+    120_000,
+  );
+
+  it(
     "hides profile paths, SIDs, the test user, this machine and the accounts in A7's and the package actions' output",
     () => {
       const sample = "Add-AppxPackage C:\\Users\\uvcheck1a2b3c\\AppData\\Local\\x failed for uvcheck1a2b3c on FV-AZ123-456 (runneradmin, S-1-5-21-1004336348-1177238915-682003330-1001); D:/Users/runneradmin/x";
@@ -349,6 +443,231 @@ Hide $env:SAMPLE`;
       const run = runPowerShell(script, { SCRIPT_FILE: join(here, "bitlocker-probe.ps1"), FUNCTIONS: "Hide", SAMPLE: sample });
       expect(run.output).toBe(
         "Access denied on <hidden> for C:\\Users\\<hidden>\\x as <hidden>; protector <guid>, key {2D15A9A1-A556-4189-91AD-027458F11A07}; <sid> and S-1-5-32-545; pw <recovery password>; x <hidden> y",
+      );
+    },
+    120_000,
+  );
+
+  it(
+    "stops and removes a BitLocker feature install that outlasts its limit, and reads nothing that needs it (Invoke-FeatureAndVhd)",
+    () => {
+      // A job that is still running when its wait ends: the install did not finish.
+      const script = `${DEFINE_ALL}
+${PROBE_STATE}
+$script:calls = @()
+function Start-Job { [CmdletBinding()] param([scriptblock] $ScriptBlock) $script:calls += 'Start-Job'; [pscustomobject]@{ State = 'Running' } }
+function Wait-Job { [CmdletBinding()] param($Job, [int] $Timeout) $script:calls += "Wait-Job $Timeout" }
+function Stop-Job { [CmdletBinding()] param($Job) $script:calls += 'Stop-Job'; $Job.State = 'Stopped' }
+function Remove-Job { [CmdletBinding()] param($Job, [switch] $Force) $script:calls += "Remove-Job $Force" }
+function Receive-Job { [CmdletBinding()] param($Job) throw 'Receive-Job on a job that did not finish' }
+function Get-Tools { [ordered]@{ feature = 'InstallPending' } }
+function Read-Fixed { $script:calls += 'Read-Fixed' }
+function Invoke-Vhd { $script:calls += 'Invoke-Vhd'; [ordered]@{ steps = @([ordered]@{ step = 'made'; actions = '' }); letter = 'Q' } }
+$report = [ordered]@{ facts = [ordered]@{ tools = [ordered]@{ feature = 'Available' } } }
+Invoke-FeatureAndVhd $report 6>$null
+$text = (Write-Report $report 6>&1 | Out-String)
+ConvertTo-Json -Compress -Depth 4 -InputObject ([ordered]@{ calls = @($script:calls); vhd = [string]$report.vhd.error; steps = @($report.vhd.steps | Where-Object { $_ }).Count; text = $text })`;
+      const run = runPowerShell(script, { SCRIPT_FILE: join(here, "bitlocker-probe.ps1") });
+      expect(run.status, run.output).toBe(0);
+      const answer = JSON.parse(run.stdout.split("\n").at(-1)!) as { calls: string[]; vhd: string; steps: number; text: string };
+      expect(answer.calls).toEqual(["Start-Job", "Wait-Job 480", "Stop-Job", "Remove-Job True"]);
+      expect(answer.vhd).toBe("not reached: the feature's install did not finish within 480 s");
+      expect(answer.steps).toBe(0);
+      expect(answer.text).toContain("not reached: the feature's install did not finish within 480 s");
+      expect(answer.text).not.toContain("| Step | fveapi before |");
+    },
+    120_000,
+  );
+
+  it(
+    "shows each reader's own fveapi state beside its value, and marks a VHDX state that changed during its readings (Add-Snapshot, Write-Report)",
+    () => {
+      // Encryption ends between the readings: fveapi says encrypting before them and on after them,
+      // and the task reader, the last, reads 1 beside its own fveapi state of on.
+      const script = `${DEFINE_ALL}
+${PROBE_STATE}
+$encrypting = [ordered]@{ flags = '0x00042121'; percent = 40; state = 'encrypting' }
+$on = [ordered]@{ flags = '0x00041109'; percent = 100; state = 'on' }
+$script:fveReads = 0
+function Read-Fve([string] $Letter) { $script:fveReads++; if ($script:fveReads -eq 1) { $encrypting } else { $on } }
+function Read-Drive([string] $Letter, [switch] $Full) {
+  [ordered]@{ shell = [ordered]@{ step = 'done'; hr = '0x00000000'; vt = 19; value = 3 }; shellApp = [ordered]@{ how = 'This PC'; type = 'UInt32'; value = 3 }; fve = $encrypting
+    manageBde = [ordered]@{ conversion = 'Encryption in Progress'; protection = 'Protection Off'; lock = 'Unlocked'; protectors = 'Password' }; wmi = [ordered]@{ protection = 0; conversion = 2; lock = 0 } }
+}
+function Invoke-Reader([string] $How, [string[]] $Letters, [switch] $Full) {
+  $value = 3; $fve = $encrypting
+  if ($How -eq 'task') { $value = 1; $fve = $on }
+  [ordered]@{ drives = [ordered]@{ Q = [ordered]@{ shell = [ordered]@{ step = 'done'; hr = '0x00000000'; vt = 19; value = $value }; fve = $fve } } }
+}
+$steps = New-Object System.Collections.ArrayList
+$line = (Add-Snapshot $steps 'encrypting' 'Q' @('Enable-BitLocker') 6>&1 | Out-String)
+$text = (Write-Report ([ordered]@{ vhd = [ordered]@{ letter = 'Q'; steps = $steps } }) 6>&1 | Out-String)
+ConvertTo-Json -Compress -InputObject ([ordered]@{ line = $line.Trim(); text = $text })`;
+      const run = runPowerShell(script, { SCRIPT_FILE: join(here, "bitlocker-probe.ps1") });
+      expect(run.status, run.output).toBe(0);
+      const answer = JSON.parse(run.stdout.split("\n").at(-1)!) as { line: string; text: string };
+      const lines = answer.text.split("\n");
+      const cells = (line: string | undefined) => (line ?? "").split(" | ").map((cell) => cell.replace(/^\| /, "").replace(/ \|$/, ""));
+      const header = cells(lines.find((line) => line.startsWith("| Step |")));
+      const row = cells(lines.find((line) => line.startsWith("| encrypting")));
+      const column = (name: string) => header.findIndex((cell) => cell.includes(name));
+      // Each reader's value beside the fveapi state it read itself.
+      expect(row[column("standard user, task")]).toBe("1 (fveapi on)");
+      expect(row[column("standard user, logon")]).toBe("3 (fveapi encrypting)");
+      expect(row[column("administrator, new process")]).toBe("3 (fveapi encrypting)");
+      expect(row[column("administrator, same process")]).toBe("3 (fveapi encrypting)");
+      // The row's own state moved while it was read.
+      expect(row[0]).toBe("encrypting (changed during the readings)");
+      // The log line, printed as the state is read, says the same.
+      expect(answer.line).toContain("standard user (logon) 3 (fveapi encrypting), (task) 1 (fveapi on)");
+      expect(answer.line).toContain("changed during the readings (fveapi encrypting before, on after)");
+    },
+    120_000,
+  );
+
+  it(
+    "keeps the BitLocker probe within its budget: no reader with under 20 s left, no second try of a way that hung, no VHDX state with under 90 s left, capped waits",
+    () => {
+      // The budget is whatever $script:left says; the readers' launches and BitLocker are stand-ins.
+      const script = `${DEFINE}
+${PROBE_STATE}
+$result = [ordered]@{}
+$Minutes = 2
+$result.left = Get-SecondsLeft
+$Minutes = 20
+function Get-SecondsLeft { $script:left }
+$WindowsPowerShell = 'powershell.exe'
+$script:User = [pscustomobject]@{ Name = 'blptest'; Secure = (New-Object System.Security.SecureString); Plain = 'x'; Sid = [pscustomobject]@{ Value = 'S-1-5-21-1-2-3-1001' } }
+$script:launches = @(); $script:waits = @(); $script:exits = $true; $script:taskResult = 0
+function Start-ReaderProcess([string] $How, [string[]] $Argv) {
+  $script:launches += $How
+  $p = New-Object psobject -Property @{ ExitCode = 0; Exits = $script:exits }
+  $p | Add-Member -MemberType ScriptMethod -Name WaitForExit -Value { param($ms) $script:waits += @($ms / 1000); return $this.Exits }
+  $p | Add-Member -MemberType ScriptMethod -Name Kill -Value { }
+  return $p
+}
+function Invoke-TaskReader([string[]] $Argv, [string] $OutFile, [int] $Seconds) { $script:launches += 'task'; $script:waits += @($Seconds); return $script:taskResult }
+$ways = @('admin', 'logon', 'task')
+
+# Under 20 s left: no reader starts. 20 s: each starts, waiting 20 s; with more, never over 120 s.
+$script:left = 19
+$result.at19 = [ordered]@{ errors = @($ways | ForEach-Object { [string](Invoke-Reader $_ @('Q')).error }); launches = @($script:launches) }
+$script:left = 20
+foreach ($way in $ways) { $null = Invoke-Reader $way @('Q') }
+$script:left = 1000
+foreach ($way in $ways) { $null = Invoke-Reader $way @('Q') }
+$result.started = [ordered]@{ launches = @($script:launches); waits = @($script:waits) }
+
+# A way that got no answer in time is not tried again; the others still are.
+$script:launches = @()
+$script:exits = $false
+$tries = [ordered]@{ logon = [string](Invoke-Reader 'logon' @('Q')).error }
+$script:exits = $true
+$tries.logonAgain = [string](Invoke-Reader 'logon' @('Q')).error
+$script:taskResult = 0x41301
+$tries.task = [string](Invoke-Reader 'task' @('Q')).error
+$script:taskResult = 0
+$tries.taskAgain = [string](Invoke-Reader 'task' @('Q')).error
+$null = Invoke-Reader 'admin' @('Q')
+$tries.launches = @($script:launches)
+$tries.hung = @($script:Hung)
+$result.hung = $tries
+
+# Wait-Conversion: never past the budget, less a minute for the state's reading.
+$script:polls = 0
+function Get-BitLockerVolume { [CmdletBinding()] param($MountPoint) $script:polls++; [pscustomobject]@{ VolumeStatus = 'EncryptionInProgress' } }
+function Start-Sleep { [CmdletBinding()] param([int] $Seconds, [int] $Milliseconds) [System.Threading.Thread]::Sleep(200) }
+$script:left = 60
+$conversion = [ordered]@{ at60 = (Wait-Conversion 'Q' 'FullyEncrypted' 300); polls60 = $script:polls }
+$script:left = 62
+$conversion.at62 = Wait-Conversion 'Q' 'FullyEncrypted' 300
+$result.conversion = $conversion
+
+# Install-BitLockerFeature: up to 8 minutes, leaving 4 for the VHDX, and at least 30 s.
+$script:timeouts = @()
+function Start-Job { [CmdletBinding()] param([scriptblock] $ScriptBlock) [pscustomobject]@{ State = 'Completed' } }
+function Wait-Job { [CmdletBinding()] param($Job, [int] $Timeout) $script:timeouts += @($Timeout) }
+function Receive-Job { [CmdletBinding()] param($Job) [pscustomobject]@{ Success = $true; RestartNeeded = 'Yes'; ExitCode = 'SuccessRestartRequired'; FeatureResult = @() } }
+function Stop-Job { [CmdletBinding()] param($Job) }
+function Remove-Job { [CmdletBinding()] param($Job, [switch] $Force) }
+function Get-Tools { [ordered]@{} }
+foreach ($budget in @(100000, 400, 200)) { $script:left = $budget; $null = Install-BitLockerFeature }
+$result.installTimeouts = @($script:timeouts)
+
+# Invoke-Vhd: the budget runs out after state k; the next state is not read.
+function Get-FreeLetter { 'Q' }
+function Set-Content { [CmdletBinding()] param($LiteralPath, $Encoding, $Value) }
+function Invoke-Native([string] $File, [string[]] $Arguments) { [pscustomobject]@{ Code = 0; Lines = @() } }
+function Test-Path { [CmdletBinding()] param($LiteralPath) $true }
+function New-Password { 'x' }
+function ConvertTo-SecureString { [CmdletBinding()] param($String, [switch] $AsPlainText, [switch] $Force) New-Object System.Security.SecureString }
+function Act([scriptblock] $Block) { $null }
+function Invoke-Bde([string[]] $Arguments) { $null }
+function Wait-Conversion([string] $Letter, [string] $Until, [int] $Seconds) { 'waited' }
+function Add-Snapshot($Steps, [string] $Name, [string] $Letter, [object[]] $Actions) {
+  [void]$Steps.Add([ordered]@{ step = $Name })
+  $script:left = 1000
+  if ($Steps.Count -ge $script:stopAfter) { $script:left = 89 }
+}
+$result.vhd = @(1..13 | ForEach-Object {
+  $script:stopAfter = $_
+  $v = Invoke-Vhd 6>$null
+  [ordered]@{ steps = @($v.steps | ForEach-Object { $_.step }); error = [string]$v.error }
+})
+ConvertTo-Json -Compress -Depth 5 -InputObject $result`;
+      const run = runPowerShell(script, {
+        SCRIPT_FILE: join(here, "bitlocker-probe.ps1"),
+        FUNCTIONS: "Get-SecondsLeft,Invoke-Reader,Wait-Conversion,Install-BitLockerFeature,Test-Budget,Invoke-Vhd,Hex,Fail",
+      });
+      expect(run.status, run.output).toBe(0);
+      const answer = JSON.parse(run.stdout.split("\n").at(-1)!) as {
+        left: number;
+        at19: { errors: string[]; launches: string[] };
+        started: { launches: string[]; waits: number[] };
+        hung: { logon: string; logonAgain: string; task: string; taskAgain: string; launches: string[]; hung: string[] };
+        conversion: { at60: string; polls60: number; at62: string };
+        installTimeouts: number[];
+        vhd: { steps: string[]; error: string }[];
+      };
+      // The budget: two minutes, just started.
+      expect(answer.left).toBeGreaterThan(100);
+      expect(answer.left).toBeLessThanOrEqual(120);
+      const spent = "not read: the probe's time budget is spent";
+      expect(answer.at19).toEqual({ errors: [spent, spent, spent], launches: [] });
+      expect(answer.started).toEqual({ launches: ["admin", "logon", "task", "admin", "logon", "task"], waits: [20, 20, 20, 120, 120, 120] });
+      const again = "not read: an earlier reading this way got no answer in time";
+      expect(answer.hung).toEqual({
+        logon: "no answer within 120 s",
+        logonAgain: again,
+        task: "no answer within 120 s",
+        taskAgain: again,
+        launches: ["logon", "task", "admin"],
+        hung: ["logon", "task"],
+      });
+      expect(answer.conversion.at60).toBe("not waited for FullyEncrypted: the probe's time budget is spent");
+      expect(answer.conversion.polls60).toBe(0);
+      expect(answer.conversion.at62).toBe("not FullyEncrypted within 2 s");
+      expect(answer.installTimeouts).toEqual([480, 160, 30]);
+      const states = [
+        "off (a new NTFS volume)",
+        "encryption paused",
+        "encrypting",
+        "on",
+        "suspended",
+        "clear key, no key protector",
+        "on (password protector added, resumed)",
+        "locked",
+        "on (unlocked)",
+        "decryption paused",
+        "decrypting",
+        "off (decrypted)",
+        "on (used space only)",
+      ];
+      expect(answer.vhd).toEqual(
+        states.map((_, k) => ({
+          steps: states.slice(0, k + 1),
+          error: k + 1 < states.length ? `stopped before "${states[k + 1]}": the probe's time budget (20 minutes) is spent` : "",
+        })),
       );
     },
     120_000,

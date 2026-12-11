@@ -58,6 +58,19 @@ export function anonymize(text, { machines = [], accounts = [] } = {}) {
   return out;
 }
 
+/**
+ * An action's answer in its standard output (scripts/package-check.ps1 writes its JSON last): the last
+ * line that starts with "{", or undefined when there is none. Every other line the action wrote (such
+ * as Add-AppxPackage's refusal and its deployment log's lines, which Install reports and does not
+ * throw) goes to `print`, anonymised with `names`, so that the caller's log keeps it.
+ */
+export function actionAnswer(stdout, print, names = {}) {
+  const lines = String(stdout ?? "").trim().split(/\r?\n/);
+  const answer = lines.filter((line) => line.trimStart().startsWith("{")).at(-1);
+  for (const line of lines) if (line.trim() !== "" && line !== answer) print(anonymize(line, names));
+  return answer;
+}
+
 /** A message for a workflow command (::warning::): GitHub's escapes for %, CR and LF. */
 export const commandMessage = (text) => String(text).replace(/%/g, "%25").replace(/\r/g, "%0D").replace(/\n/g, "%0A");
 

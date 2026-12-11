@@ -624,6 +624,25 @@ function Invoke-TaskReader([string[]] $Argv, [string] $OutFile, [int] $Seconds) 
   }
 }
 
+# A reader's process, the 'admin' and 'logon' ways (the logon through CreateProcessWithLogonW, with
+# the standard user's profile): a function of its own, so that the probe's tests can stand in for it.
+function Start-ReaderProcess([string] $How, [string[]] $Argv) {
+  $start = New-Object System.Diagnostics.ProcessStartInfo
+  $start.FileName = $WindowsPowerShell
+  $start.Arguments = $Argv -join ' '
+  $start.UseShellExecute = $false
+  $start.WorkingDirectory = $Work
+  if ($How -eq 'logon') {
+    $start.UserName = $script:User.Name
+    $start.Domain = '.'
+    $start.Password = $script:User.Secure
+    $start.LoadUserProfile = $true
+  } else {
+    $start.CreateNoWindow = $true
+  }
+  return [System.Diagnostics.Process]::Start($start)
+}
+
 # A reading in a new process: 'admin' (this account), 'logon' (the standard user through
 # CreateProcessWithLogonW: interactive logon, its profile and its own environment) or 'task'.
 function Invoke-Reader([string] $How, [string[]] $Letters, [switch] $Full) {
@@ -645,20 +664,7 @@ function Invoke-Reader([string] $How, [string[]] $Letters, [switch] $Full) {
         return [ordered]@{ error = 'no answer within {0} s' -f $wait }
       }
     } else {
-      $start = New-Object System.Diagnostics.ProcessStartInfo
-      $start.FileName = $WindowsPowerShell
-      $start.Arguments = $argv -join ' '
-      $start.UseShellExecute = $false
-      $start.WorkingDirectory = $Work
-      if ($How -eq 'logon') {
-        $start.UserName = $script:User.Name
-        $start.Domain = '.'
-        $start.Password = $script:User.Secure
-        $start.LoadUserProfile = $true
-      } else {
-        $start.CreateNoWindow = $true
-      }
-      $process = [System.Diagnostics.Process]::Start($start)
+      $process = Start-ReaderProcess $How $argv
       if (-not $process.WaitForExit($wait * 1000)) {
         try { $process.Kill() } catch { }
         $script:Hung += $How
@@ -686,27 +692,57 @@ function Read-Fixed([string[]] $Letters, [string] $When = '') {
   return $r
 }
 
+# The feature's install in a job of its own, within its limit. One that has not finished by then is
+# stopped, and finished says so: what needs the feature (C: read again, the VHDX's states) is then
+# not read, since a half-made install would pass for one that needs its restart. The job is removed
+# either way.
 function Install-BitLockerFeature {
-  $r = [ordered]@{}
+  $r = [ordered]@{ finished = $false }
   $watch = [Diagnostics.Stopwatch]::StartNew()
   # Up to 8 minutes, and at least 4 of the budget left for the VHDX's states after it.
   $limit = [math]::Max(30, [math]::Min(480, (Get-SecondsLeft) - 240))
+  $r.limit = $limit
   $job = Start-Job -ScriptBlock { Install-WindowsFeature -Name 'BitLocker' -IncludeManagementTools -ErrorAction Stop }
-  $null = Wait-Job -Job $job -Timeout $limit
-  if ($job.State -eq 'Completed' -or $job.State -eq 'Failed') {
-    try {
-      $x = Receive-Job -Job $job -ErrorAction Stop
-      $r.success = [string]$x.Success
-      $r.restartNeeded = [string]$x.RestartNeeded
-      $r.exitCode = [string]$x.ExitCode
-      $r.features = (@($x.FeatureResult) | ForEach-Object { [string]$_.Name }) -join ', '
-    } catch { $r.error = Fail $_ }
-  } else {
-    $r.error = 'not finished within ' + $limit + ' s (state ' + $job.State + ')'
+  try {
+    $null = Wait-Job -Job $job -Timeout $limit
+    if ($job.State -eq 'Completed' -or $job.State -eq 'Failed') {
+      $r.finished = $true
+      try {
+        $x = Receive-Job -Job $job -ErrorAction Stop
+        $r.success = [string]$x.Success
+        $r.restartNeeded = [string]$x.RestartNeeded
+        $r.exitCode = [string]$x.ExitCode
+        $r.features = (@($x.FeatureResult) | ForEach-Object { [string]$_.Name }) -join ', '
+      } catch { $r.error = Fail $_ }
+    } else {
+      $r.error = 'not finished within ' + $limit + ' s (state ' + $job.State + '); stopped'
+      try { Stop-Job -Job $job -ErrorAction Stop } catch { $r.error += ' (Stop-Job: ' + (Fail $_) + ')' }
+    }
+  } finally {
+    try { Remove-Job -Job $job -Force -ErrorAction Stop } catch { }
   }
   $r.seconds = [math]::Round($watch.Elapsed.TotalSeconds)
   $r.tools = Get-Tools
   return $r
+}
+
+# Steps 2 and 3: on Windows Server without BitLocker, the feature's install and C: read again; then
+# the VHDX's states. Neither runs on an install that did not finish within its limit.
+function Invoke-FeatureAndVhd($Report) {
+  $notReached = $null
+  if (-not $SkipInstall -and $Report.facts.tools.feature -match '^(Available|Removed)$') {
+    Write-Host 'BitLocker probe: Install-WindowsFeature BitLocker'
+    $Report.install = Install-BitLockerFeature
+    if ($Report.install.finished) { $Report.fixedAfterInstall = Read-Fixed @('C') ' (after the install)' }
+    else {
+      $notReached = 'not reached: the feature''s install did not finish within {0} s' -f $Report.install.limit
+      Write-Host ('BitLocker probe: ' + $notReached)
+    }
+  }
+  if (-not $SkipVhd) {
+    if ($notReached) { $Report.vhd = [ordered]@{ error = $notReached } }
+    else { $Report.vhd = $(try { Invoke-Vhd } catch { [ordered]@{ error = Fail $_ } }) }
+  }
 }
 
 function Get-FreeLetter {
@@ -750,7 +786,7 @@ function Add-Snapshot($Steps, [string] $Name, [string] $Letter, [object[]] $Acti
   $s.userTask = Invoke-Reader 'task' @($Letter)
   $s.fveAfter = Read-Fve $Letter
   [void]$Steps.Add($s)
-  Write-Reading ('VHDX step "{0}"' -f $Name) $s.admin (Get-ReaderDrive $s.adminProcess $Letter) (Get-ReaderDrive $s.userLogon $Letter) (Get-ReaderDrive $s.userTask $Letter)
+  Write-Reading ('VHDX step "{0}"' -f $Name) $s.admin (Get-ReaderDrive $s.adminProcess $Letter) (Get-ReaderDrive $s.userLogon $Letter) (Get-ReaderDrive $s.userTask $Letter) $s.fveBefore $s.fveAfter
 }
 
 # Whether there is time for the VHDX's next state; if not, the table stops before it, saying why.
@@ -921,17 +957,24 @@ function Show-Account($R) {
   return $t
 }
 
-# A reader's drive (or why there is none), as one cell.
-function Show-DriveShell($D) {
+# A reader's drive (or why there is none) as one cell: its IShellItem2 value beside the fveapi state
+# that reader read itself, just after it. A state can change between one reader and the next, so
+# each value is judged against its own reader's state, not against the row's name (section 7.4).
+function Show-Own($D) {
   if ($null -eq $D) { return '-' }
   if ($D.error) { return 'error: ' + $D.error }
-  return Show-Shell $D.shell
+  $t = Show-Shell $D.shell
+  $f = $D.fve
+  if ($null -eq $f) { return $t }
+  if ($f.error) { return '{0} (fveapi: {1})' -f $t, $f.error }
+  return '{0} (fveapi {1})' -f $t, $f.state
 }
 
-function Show-DriveFve($D) {
-  if ($null -eq $D) { return '-' }
-  if ($D.error) { return 'error: ' + $D.error }
-  return Show-Fve $D.fve
+# Whether fveapi's state differs before and after a row's readings: the readers in between may then
+# each have met a different state.
+function Test-Changed($Before, $After) {
+  if ($null -eq $Before -or $null -eq $After -or $Before.error -or $After.error) { return $false }
+  return [string]$Before.state -ne [string]$After.state
 }
 
 # A reader's drive, or why there is none.
@@ -944,12 +987,12 @@ function Get-ReaderDrive($R, [string] $Letter) {
 
 # One drive's reading as one line of the log, printed as it is taken: the report at the end has it
 # all, but a probe stopped by the step's limit never gets there.
-function Write-Reading([string] $What, $Admin, $Process, $Logon, $Task) {
+function Write-Reading([string] $What, $Admin, $Process, $Logon, $Task, $Before, $After) {
   $parts = @(
-    ('IShellItem2: administrator {0}, new process {1}, standard user (logon) {2}, (task) {3}' -f (Cell (Show-Shell $Admin.shell)), (Cell (Show-DriveShell $Process)), (Cell (Show-DriveShell $Logon)), (Cell (Show-DriveShell $Task))),
-    ('fveapi: administrator {0}, standard user (logon) {1}' -f (Cell (Show-Fve $Admin.fve)), (Cell (Show-DriveFve $Logon))),
+    ('IShellItem2 (each reader''s own fveapi state): administrator {0}, new process {1}, standard user (logon) {2}, (task) {3}' -f (Cell (Show-Own $Admin)), (Cell (Show-Own $Process)), (Cell (Show-Own $Logon)), (Cell (Show-Own $Task))),
     ('manage-bde {0}; WMI P/C/L {1}' -f (Cell (Show-Bde $Admin.manageBde)), (Cell (Show-Wmi $Admin.wmi)))
   )
+  if (Test-Changed $Before $After) { $parts += ('changed during the readings (fveapi {0} before, {1} after)' -f $Before.state, $After.state) }
   Write-Host (Hide ('{0}: {1}' -f $What, ($parts -join '; ')))
 }
 
@@ -1021,23 +1064,34 @@ function Write-Report($Report) {
     if ($null -ne $Report.fixedAfterInstall) {
       [void]$lines.Add('')
       Add-FixedTable $lines $Report.fixedAfterInstall
+    } elseif (-not $i.finished) {
+      [void]$lines.Add(('- C: read again: not reached: the install did not finish within {0} s' -f $i.limit))
     }
   }
   if ($null -ne $Report.vhd) {
     $v = $Report.vhd
     [void]$lines.Add('')
-    [void]$lines.Add(('#### A 2 GB VHDX ({0}:), NTFS, password protector, through BitLocker''s states' -f $v.letter))
+    $where = ''
+    if ($v.letter) { $where = ' ({0}:)' -f $v.letter }
+    [void]$lines.Add(('#### A 2 GB VHDX{0}, NTFS, password protector, through BitLocker''s states' -f $where))
     [void]$lines.Add('')
     if ($v.error) { [void]$lines.Add('- Stopped: ' + (Cell $v.error)) }
-    [void]$lines.Add('| Step | fveapi before | IShellItem2, administrator, same process | Shell.Application, administrator | IShellItem2, administrator, new process | IShellItem2, standard user, logon | IShellItem2, standard user, task | fveapi, standard user (logon) | manage-bde | WMI P/C/L | fveapi after | Actions |')
-    [void]$lines.Add('|---|---|---|---|---|---|---|---|---|---|---|---|')
+  }
+  if ($null -ne $Report.vhd -and @($Report.vhd.steps | Where-Object { $_ }).Count -gt 0) {
+    $v = $Report.vhd
+    [void]$lines.Add('Each IShellItem2 value has its own reader''s fveapi state beside it; manage-bde and WMI are read once, at the row''s start. A row whose fveapi state differs before and after its readings is marked "changed during the readings": judge each value against its own reader''s state.')
+    [void]$lines.Add('')
+    [void]$lines.Add('| Step | fveapi before | IShellItem2, administrator, same process | Shell.Application, administrator | IShellItem2, administrator, new process | IShellItem2, standard user, logon | IShellItem2, standard user, task | manage-bde, at the start | WMI P/C/L, at the start | fveapi after | Actions |')
+    [void]$lines.Add('|---|---|---|---|---|---|---|---|---|---|---|')
     foreach ($s in @($v.steps | Where-Object { $_ })) {
       $logon = Get-ReaderDrive $s.userLogon $v.letter
       $task = Get-ReaderDrive $s.userTask $v.letter
       $process = Get-ReaderDrive $s.adminProcess $v.letter
+      $step = $s.step
+      if (Test-Changed $s.fveBefore $s.fveAfter) { $step = '{0} (changed during the readings)' -f $step }
       $cells = @(
-        $s.step, (Show-Fve $s.fveBefore), (Show-Shell $s.admin.shell), (Show-ShellApp $s.admin.shellApp),
-        (Show-DriveShell $process), (Show-DriveShell $logon), (Show-DriveShell $task), (Show-DriveFve $logon),
+        $step, (Show-Fve $s.fveBefore), (Show-Own $s.admin), (Show-ShellApp $s.admin.shellApp),
+        (Show-Own $process), (Show-Own $logon), (Show-Own $task),
         (Show-Bde $s.admin.manageBde), (Show-Wmi $s.admin.wmi), (Show-Fve $s.fveAfter), $s.actions
       )
       [void]$lines.Add('| ' + ((@($cells | ForEach-Object { Cell $_ })) -join ' | ') + ' |')
@@ -1069,12 +1123,7 @@ try {
   $report.user = $(try { New-ProbeUser } catch { [ordered]@{ error = Fail $_ } })
   $report.fixed = Read-Fixed $letters
   Write-Host ('BitLocker probe: fixed drives read ({0})' -f ($letters -join ', '))
-  if (-not $SkipInstall -and $report.facts.tools.feature -match '^(Available|Removed)$') {
-    Write-Host 'BitLocker probe: Install-WindowsFeature BitLocker'
-    $report.install = Install-BitLockerFeature
-    $report.fixedAfterInstall = Read-Fixed @('C') ' (after the install)'
-  }
-  if (-not $SkipVhd) { $report.vhd = $(try { Invoke-Vhd } catch { [ordered]@{ error = Fail $_ } }) }
+  Invoke-FeatureAndVhd $report
 } catch {
   $report.error = Fail $_
 } finally {

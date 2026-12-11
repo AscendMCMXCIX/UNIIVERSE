@@ -51,7 +51,7 @@ import { hostname, userInfo } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "@playwright/test";
-import { anonymize, commandMessage, summaryCell, verdict } from "./package-check-verdict.mjs";
+import { actionAnswer, anonymize, commandMessage, summaryCell, verdict } from "./package-check-verdict.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -156,7 +156,7 @@ function helper(action, args = {}) {
   for (const [key, value] of Object.entries(args)) if (value !== undefined && value !== null && value !== "") argv.push(`-${key}`, String(value));
   const run = spawnSync("powershell.exe", argv, { encoding: "utf8", timeout: 180_000, windowsHide: true, env: windowsPowerShellEnv });
   const lines = (run.stdout ?? "").trim().split(/\r?\n/);
-  const answer = lines.filter((line) => line.trimStart().startsWith("{")).at(-1);
+  const answer = actionAnswer(run.stdout, (line) => console.log(`  [${action}] ${line}`), NAMES);
   if (run.status !== 0 || !answer) {
     const why = [run.error?.message, ...lines.slice(-8), (run.stderr ?? "").trim().slice(-800)].filter(Boolean).join(" | ");
     throw new Error(`${action}: ${anonymous(why)}`);

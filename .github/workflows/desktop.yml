@@ -49,13 +49,13 @@
 #
 # The BitLocker probe (D4 of docs/2.0/PLAN.md: whether the app can confirm that member data would
 # land on a drive BitLocker protects) runs the same way, only with its own input bitlocker_probe
-# ticked, as the Windows job's last step before the upload (scripts/bitlocker-probe.ps1). It reads
-# every way of telling a drive's BitLocker state, as the runner's administrator and as a new standard
-# user (a random name and password, both masked), on the fixed drives and on a 2 GB VHDX taken
-# through BitLocker's states. It installs the BitLocker feature (no restart) and removes everything
-# else it made; it prints states and values only, keeps to a budget of its own (20 minutes inside
-# the step's 25) and never fails the job. Both inputs at once can outlast the job's 75 minutes, so
-# they are best run apart.
+# ticked, as the Windows job's last step, after the failure upload (scripts/bitlocker-probe.ps1). It
+# reads every way of telling a drive's BitLocker state, as the runner's administrator and as a new
+# standard user (a random name and password, both masked), on the fixed drives and on a 2 GB VHDX
+# taken through BitLocker's states. It installs the BitLocker feature (no restart) and removes
+# everything else it made; it prints states and values only, keeps to a budget of its own (20
+# minutes inside the step's 25) and never fails the job. Both inputs at once can outlast the job's
+# 75 minutes, so they are best run apart.
 #
 # In each job the cheap checks come first. Once the code type-checks, each later check runs even when
 # another failed (it names what it needs), so one run reports every failure.
@@ -471,19 +471,6 @@ jobs:
         timeout-minutes: 5
         shell: pwsh
         run: powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File apps\desktop\scripts\package-check.ps1 -Action Cleanup -Out "$env:RUNNER_TEMP\package-check"
-      # D4 (only when BITLOCKER_PROBE is true): every way of telling whether a drive is protected by
-      # BitLocker, read as the runner's administrator and as a new standard user, on the fixed drives
-      # and on a 2 GB VHDX taken through BitLocker's states; the report goes to the log and the
-      # summary. It needs nothing the build made, so it runs after a failed step too. Last but the
-      # upload: it installs the BitLocker feature and makes a user and a disk, so no check runs after
-      # it. It never fails the job; its own budget (20 minutes) ends it before this limit.
-      - id: bitlocker-probe
-        name: "BitLocker probe (D4, by hand only)"
-        if: ${{ !cancelled() && env.BITLOCKER_PROBE == 'true' }}
-        continue-on-error: true
-        timeout-minutes: 25
-        shell: pwsh
-        run: powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File apps\desktop\scripts\bitlocker-probe.ps1
       - uses: actions/upload-artifact@v7
         if: failure()
         with:
@@ -497,3 +484,18 @@ jobs:
             ${{ runner.temp }}/package-check/*.log
           retention-days: 7
           if-no-files-found: ignore
+      # D4 (only when BITLOCKER_PROBE is true): every way of telling whether a drive is protected by
+      # BitLocker, read as the runner's administrator and as a new standard user, on the fixed drives
+      # and on a 2 GB VHDX taken through BitLocker's states; the report goes to the log and the
+      # summary. It needs nothing the build made, so it runs after a failed step too. Last, after the
+      # failure upload: it installs the BitLocker feature and makes a user and a disk, so no check runs
+      # after it, and if the job's limit ends it, the upload of the checks' evidence has already run
+      # (it uploads nothing itself). It never fails the job; its own budget (20 minutes) ends it
+      # before this limit.
+      - id: bitlocker-probe
+        name: "BitLocker probe (D4, by hand only)"
+        if: ${{ !cancelled() && env.BITLOCKER_PROBE == 'true' }}
+        continue-on-error: true
+        timeout-minutes: 25
+        shell: pwsh
+        run: powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File apps\desktop\scripts\bitlocker-probe.ps1

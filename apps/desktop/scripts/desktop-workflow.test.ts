@@ -17,7 +17,7 @@ import { describe, expect, it } from "vitest";
     and the BitLocker probe (D4) only with its bitlocker_probe input: every step of theirs is gated
     on the Windows job's variable that only its input sets (PACKAGE_CHECKS, BITLOCKER_PROBE), so a
     pull request's run never has them; each has a time limit of its own; a package check that fails
-    fails the run, the probe never does and runs last but the upload; and the failure upload takes
+    fails the run, the probe never does and runs last, after the failure upload; and that upload takes
     the package checks' screenshots and logs only, never a package, an installer or a certificate;
   - its Edge driver step takes a driver only of the WebView2 runtime's whole version. The step's own
     script runs here with stand-in drivers wherever PowerShell does, except on Windows, where a
@@ -222,7 +222,8 @@ describe("the Desktop workflow", () => {
     expect(order.indexOf("      - id: release-kept")).toBe(order.indexOf("      - id: shell") + 1);
     expect(order.indexOf("      - id: webdriver-build")).toBe(order.indexOf("      - id: release-kept") + 1);
     expect(order.indexOf("      - id: msix-pack")).toBe(order.indexOf("      - name: Native check (tauri-driver, WebView2)") + 1);
-    expect(order.at(-1)).toBe("      - uses: actions/upload-artifact@v7");
+    // The failure upload comes after every package step, so it keeps their evidence.
+    expect(order.indexOf("      - uses: actions/upload-artifact@v7")).toBeGreaterThan(order.indexOf("      - id: package-cleanup"));
     // A package check that fails fails the run: none of their steps carries on past an error.
     for (const id of PACKAGE_STEPS) {
       const step = steps.find((candidate) => candidate.first === `      - id: ${id}`)!;
@@ -239,11 +240,13 @@ describe("the Desktop workflow", () => {
     for (const path of paths) expect(path).not.toMatch(/\.msix|\.exe|\.cer|\.pfx|\.p12|\.json|installer|release/i);
   });
 
-  it("runs the BitLocker probe last but the upload, on its gate alone, never failing the job, and ends it by its own budget before the step's limit", () => {
+  it("runs the BitLocker probe last, after the failure upload, on its gate alone, never failing the job, and ends it by its own budget before the step's limit", () => {
     const steps = stepsOf(lineOf("  windows:", JOBS));
-    // Last but the upload: it installs the BitLocker feature and makes a user and a disk, so no check runs after it.
-    expect(steps.map((step) => step.first).slice(-2)).toEqual(["      - id: bitlocker-probe", "      - uses: actions/upload-artifact@v7"]);
-    const probe = steps.at(-2)!.lines;
+    // Last: it installs the BitLocker feature and makes a user and a disk, so no check runs after it;
+    // and after the failure upload, so that the job's limit, if it ends the probe, does not take the
+    // package checks' evidence with it (the probe uploads nothing).
+    expect(steps.map((step) => step.first).slice(-2)).toEqual(["      - uses: actions/upload-artifact@v7", "      - id: bitlocker-probe"]);
+    const probe = steps.at(-1)!.lines;
     // It needs nothing the build made: its gate is its whole condition, and a failed step before it does not skip it.
     expect(probe).toContain("        if: ${{ !cancelled() && env.BITLOCKER_PROBE == 'true' }}");
     expect(probe).toContain("        continue-on-error: true");

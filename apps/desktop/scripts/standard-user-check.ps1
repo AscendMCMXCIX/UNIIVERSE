@@ -133,6 +133,41 @@ function Info([string] $Text) {
   [void] $facts.Add($Text)
   Write-Host "info  $Text"
 }
+# A7.8's scans: a custom scan of each place, the required ones (the installer, the package) first,
+# then Defender's detections since the check started (the EICAR file of A7.1 aside). It passes only
+# when every place was scanned, every required one among them, with nothing found and real-time
+# protection still on. It fails on a detection, on real-time protection off, on nothing required,
+# or on a required place given but gone before its scan (Defender may have quarantined it). It is
+# inconclusive when a required place was not made in this run (no package from D2's packing step)
+# or a scan did not complete, with Defender's answer. The detail counts the scans that completed of
+# the places there were.
+function Test-Scans([string[]] $Required, [string[]] $Optional, [datetime] $Since) {
+  $given = @(@($Required) | Where-Object { $_ })
+  $requiredThere = @($given | Where-Object { Test-Path -LiteralPath $_ })
+  $targets = @($requiredThere + @(@($Optional) | Where-Object { $_ -and (Test-Path -LiteralPath $_) }))
+  $completed = 0
+  $problems = @()
+  foreach ($path in $targets) {
+    try {
+      Start-MpScan -ScanType CustomScan -ScanPath $path -ErrorAction Stop
+      $completed++
+    } catch { $problems += $_.Exception.Message }
+  }
+  $found = @(Get-MpThreatDetection -ErrorAction SilentlyContinue | Where-Object { $_.InitialDetectionTime -ge $Since.AddMinutes(-1) -and -not ($_.Resources -match 'defender-probe') })
+  $names = ''
+  if ($found.Count -gt 0) {
+    $ids = @($found | ForEach-Object { $_.ThreatID })
+    $names = ': ' + ((@(Get-MpThreat -ErrorAction SilentlyContinue | Where-Object { $ids -contains $_.ThreatID } | ForEach-Object { $_.ThreatName }) | Sort-Object -Unique) -join ', ')
+  }
+  $still = Get-DefenderState
+  $detail = "{0} of {1} place(s) scanned; {2} detection(s){3}; real-time protection still on: {4}" -f $completed, $targets.Count, $found.Count, $names, $still.realTime
+  if ($problems.Count -gt 0) { $detail += "; {0} scan(s) not completed, the first: {1}" -f $problems.Count, $problems[0] }
+  if ($requiredThere.Count -lt @($Required).Count) { $detail += "; the installer and the package must both be scanned: {0} of {1} there" -f $requiredThere.Count, @($Required).Count }
+  if (@($Required).Count -eq 0) { $detail += '; nothing required to scan (the installer and the package)' }
+  if ($found.Count -gt 0 -or -not $still.realTime -or @($Required).Count -eq 0 -or $requiredThere.Count -lt $given.Count) { return [ordered]@{ outcome = 'fail'; detail = $detail } }
+  if ($given.Count -lt @($Required).Count -or $completed -lt $targets.Count) { return [ordered]@{ outcome = 'inconclusive'; detail = $detail } }
+  return [ordered]@{ outcome = 'pass'; detail = $detail }
+}
 function Set-Policy([string] $Name, [int] $Value) {
   if (-not $restore.ContainsKey($Name)) { $restore[$Name] = (Get-ItemProperty -Path $system -ErrorAction SilentlyContinue).$Name }
   Set-ItemProperty -Path $system -Name $Name -Value $Value -Type DWord
@@ -547,19 +582,8 @@ try {
       $scanned += Join-Path $userProfile.LocalPath 'AppData\Local\UNIIVERSE'
       $scanned += Join-Path $userProfile.LocalPath 'AppData\Local\app.uniiverse.desktop'
     }
-    $targets = @(@($setupCopy, $msixCopy) + $scanned | Where-Object { $_ -and (Test-Path -LiteralPath $_) })
-    foreach ($path in $targets) {
-      try { Start-MpScan -ScanType CustomScan -ScanPath $path } catch { Info "a custom scan failed: $($_.Exception.Message)" }
-    }
-    $found = @(Get-MpThreatDetection -ErrorAction SilentlyContinue | Where-Object { $_.InitialDetectionTime -ge $started.AddMinutes(-1) -and -not ($_.Resources -match 'defender-probe') })
-    $names = ''
-    if ($found.Count -gt 0) {
-      $ids = @($found | ForEach-Object { $_.ThreatID })
-      $names = ': ' + ((@(Get-MpThreat -ErrorAction SilentlyContinue | Where-Object { $ids -contains $_.ThreatID } | ForEach-Object { $_.ThreatName }) | Sort-Object -Unique) -join ', ')
-    }
-    $still = Get-DefenderState
-    Record $a78 ($found.Count -eq 0 -and $still.realTime) `
-      ("{0} place(s) scanned; {1} detection(s){2}; real-time protection still on: {3}" -f $targets.Count, $found.Count, $names, $still.realTime)
+    $scan = Test-Scans @($setupCopy, $msixCopy) $scanned $started
+    Add-Result $a78 $scan.outcome '' $scan.detail
   } else {
     Skip $a78 'Defender''s scanning was not proven in this run (A7.1)' 'inconclusive'
   }
