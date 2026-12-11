@@ -1,4 +1,4 @@
-import { Component } from "react";
+import { Component, type ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { reportCaught, SegmentErrorBoundary, SignalBoundary } from "./boundaries";
 import { registerRouter, type DesktopRouter } from "./context";
@@ -10,9 +10,13 @@ import { NotFoundSignal, RedirectSignal } from "./signals";
   one line for each error, never two, and nothing for the redirect and not-found signals, which are
   control flow. The browser tests hold the lines a real page gives (e2e/router-errors.spec.ts,
   e2e/read-paths.spec.ts).
+
+  And what an error page's Try again does: it asks the router for a new render, and the error page
+  stays until that render's reset key clears it. The browser test holds the page it then shows, at
+  the first click, with nothing more logged (e2e/router-errors.spec.ts).
 */
 
-const segment = new SegmentErrorBoundary({ fallback: () => null, resetKey: "/team?" });
+const segment = new SegmentErrorBoundary({ fallback: () => null, resetKey: "/team?|0" });
 const signal = new SignalBoundary({ notFound: null, resetKey: "/team?|0" });
 class OtherBoundary extends Component {
   override render() {
@@ -65,6 +69,30 @@ describe("the boundaries themselves", () => {
     signal.componentDidCatch(new Error("the root layout threw"));
     signal.componentDidCatch(new NotFoundSignal());
     expect(logged).not.toHaveBeenCalled();
+  });
+
+  it("an error page's Try again asks the router for a new render, and never renders the tree that failed again: the new render's reset key clears the error", () => {
+    const router = { refresh: vi.fn() } as unknown as DesktopRouter;
+    registerRouter(router);
+    const props = { fallback: () => null, resetKey: "/leaderboards?|3", children: "the page" };
+    const boundary = new SegmentErrorBoundary(props);
+    // The page threw: React hands the boundary the error, and it renders the folder's error page.
+    boundary.state = { ...boundary.state, ...SegmentErrorBoundary.getDerivedStateFromError(new Error("a read failed")) };
+    const errorPage = boundary.render() as ReactElement<{ reset: () => void }>;
+    expect(errorPage.type).toBe(props.fallback);
+    const setState = vi.spyOn(boundary, "setState");
+    const forceUpdate = vi.spyOn(boundary, "forceUpdate");
+
+    errorPage.props.reset();
+    expect(vi.mocked(router.refresh)).toHaveBeenCalledTimes(1);
+    // Clearing the error here would render the same children again at once (the same stand-in, the
+    // same rejected server render), which throw the same error, before the refresh's render arrives.
+    expect(setState).not.toHaveBeenCalled();
+    expect(forceUpdate).not.toHaveBeenCalled();
+    expect(boundary.render()).toMatchObject({ type: props.fallback });
+    // The error goes when the router's next render arrives, with a reset key of its own; not before.
+    expect(SegmentErrorBoundary.getDerivedStateFromProps(props, boundary.state)).toBeNull();
+    expect(SegmentErrorBoundary.getDerivedStateFromProps({ ...props, resetKey: "/leaderboards?|4" }, boundary.state)).toEqual({ error: null, resetKey: "/leaderboards?|4" });
   });
 
   it("SignalBoundary turns a redirect into a navigation, unless it has already navigated", () => {

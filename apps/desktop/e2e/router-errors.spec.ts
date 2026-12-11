@@ -13,6 +13,10 @@ import { start } from "./helpers";
     - A failure is never kept: once the file can be read, the next navigation imports it again.
     - The first page's failure shows in place: it never stops the start.
     - What React caught is said once (reportCaught), the router's signals not at all.
+    - An error page's Try again renders the page at the first click once the cause has gone, and so
+      does the next navigation, to the same address too: the render that failed is never rendered
+      again, so nothing more is logged. In today's chunks no page's module can fail below an error
+      page that still loads (below), so this is held on a page whose first database read fails once.
 
   Which page fails is read from the build, not assumed (K26): its chunks are grouped
   (build/chunks.ts), so a page whose code /team already loaded could not fail. The test takes the first
@@ -192,6 +196,48 @@ async function pathname(page: Page): Promise<string> {
   return page.evaluate(() => location.pathname);
 }
 
+/** The generation of the router's latest render (a navigation's or a refresh's). */
+async function lastGeneration(page: Page): Promise<number> {
+  return page.evaluate(() => (window as unknown as Hooks).__desktopNavTimings.at(-1)?.generation ?? -1);
+}
+
+type Refusals = { __desktopDb: { query(...args: unknown[]): Promise<unknown> }; __refuseReads: { next: number; refused: number } };
+
+/**
+ * Puts a switch on the app's database reads, through the test flavor's hook (__desktopDb): a read
+ * can be refused, as a read that fails for a moment would be, while the page's modules all load.
+ */
+async function controlReads(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    const w = window as unknown as Refusals;
+    const db = w.__desktopDb;
+    const query = db.query.bind(db);
+    w.__refuseReads = { next: 0, refused: 0 };
+    db.query = (...args: unknown[]) => {
+      if (w.__refuseReads.next === 0) return query(...args);
+      w.__refuseReads.next -= 1;
+      w.__refuseReads.refused += 1;
+      return Promise.reject(new Error("e2e: this read was refused, once"));
+    };
+  });
+}
+
+/** Opens `to` through the router with the next database read refused, once: the page's first. Returns the generation before. */
+async function pushWithItsFirstReadRefused(page: Page, to: string): Promise<number> {
+  return page.evaluate((to) => {
+    const w = window as unknown as Hooks & Refusals;
+    const before = w.__desktopNavTimings.at(-1)?.generation ?? -1;
+    w.__refuseReads.next = 1;
+    w.__desktopRouter.push(to);
+    return before;
+  }, to);
+}
+
+/** How many reads have been refused, and whether one is still to be. */
+async function refusals(page: Page): Promise<{ next: number; refused: number }> {
+  return page.evaluate(() => ({ ...(window as unknown as Refusals).__refuseReads }));
+}
+
 async function expectScreen(page: Page, screen: Expected["screen"], timeout?: number): Promise<void> {
   if (screen === "page-error") await expect(page.getByTestId("page-error")).toBeVisible({ timeout });
   else await expect(page.getByRole("alert").filter({ hasText: LAST_RESORT })).toHaveText(LAST_RESORT, { timeout });
@@ -298,6 +344,64 @@ test("a first page whose module fails to load shows its failure in place: the ap
   await page.waitForTimeout(500);
   expect(log.seen.desktop).toEqual([]);
   expect(log.seen.uncaught).toEqual([]);
+  expect(log.seen.documents).toEqual([]);
+});
+
+test("an error page's Try again renders the page at the first click once the cause has gone, and so does a navigation to the same address: nothing more is logged", async ({ page }) => {
+  const log = watch(page);
+  await start(page, "/team", "Team Hub");
+  await page.waitForLoadState("networkidle");
+  await controlReads(page);
+  const route = routeAt("/leaderboards");
+  expect(route.levels.map((level) => level.error).filter(Boolean), "Leaderboards sits below (app)'s error page alone").toEqual(["(app)/error.tsx"]);
+  const errorPage = page.getByTestId("page-error");
+  const leaderboards = page.getByRole("heading", { level: 1, name: "Leaderboards" });
+  // The screen and the [desktop] lines, read together: what one Try again must leave.
+  const outcome = async () => ({ errorPage: await errorPage.count(), lines: log.seen.desktop.length });
+
+  // The page's first read is refused: (app)'s error page shows, inside the app's shell, at the
+  // page's address, and says it once.
+  log.clear();
+  await pushWithItsFirstReadRefused(page, route.address);
+  await expect(errorPage).toBeVisible();
+  expect(await pathname(page)).toBe(route.address);
+  await expect(page.getByRole("button", { name: "Try again" })).toBeVisible();
+  await page.waitForTimeout(500);
+  expect(await refusals(page), "the page's first read was refused, and only that one").toEqual({ next: 0, refused: 1 });
+  expect(log.seen.desktop).toHaveLength(1);
+  expect(log.seen.desktop[0]).toMatch(/^\[desktop\] page error:/);
+  const firstFailure = [...log.seen.desktop];
+
+  // One Try again, the cause gone: the page renders, and the failure is not said again.
+  let before = await lastGeneration(page);
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect.poll(outcome, { message: "one Try again: the error page is gone and no line is added" }).toEqual({ errorPage: 0, lines: 1 });
+  await expectRendered(page, route, before);
+  await expect(leaderboards).toBeVisible();
+  await page.waitForTimeout(500);
+  expect(log.seen.desktop).toEqual(firstFailure);
+  expect(await refusals(page)).toEqual({ next: 0, refused: 1 });
+  expect(log.seen.uncaught).toEqual([]);
+  expect(log.seen.documents).toEqual([]);
+
+  // Once more, from the page itself: a navigation to the address it is at fails the same way, and
+  // the next navigation there, rather than Try again, renders the page.
+  log.clear();
+  await pushWithItsFirstReadRefused(page, route.address);
+  await expect(errorPage).toBeVisible();
+  await page.waitForTimeout(500);
+  expect(await refusals(page)).toEqual({ next: 0, refused: 2 });
+  expect(log.seen.desktop).toHaveLength(1);
+  expect(log.seen.desktop[0]).toMatch(/^\[desktop\] page error:/);
+  const secondFailure = [...log.seen.desktop];
+  before = await push(page, route.address);
+  await expect.poll(outcome, { message: "the next navigation to the same address: the error page is gone and no line is added" }).toEqual({ errorPage: 0, lines: 1 });
+  await expectRendered(page, route, before);
+  await expect(leaderboards).toBeVisible();
+  await page.waitForTimeout(500);
+  expect(log.seen.desktop).toEqual(secondFailure);
+  expect(log.seen.uncaught).toEqual([]);
+  // In place throughout: no reload.
   expect(log.seen.documents).toEqual([]);
 });
 

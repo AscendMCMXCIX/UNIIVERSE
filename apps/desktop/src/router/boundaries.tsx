@@ -1,7 +1,8 @@
 /*
   The boundaries a route renders inside, as the App Router places them:
     - SegmentErrorBoundary: a folder's error.tsx, around everything below that folder's layout. The
-      redirect and not-found signals pass through it untouched.
+      redirect and not-found signals pass through it untouched. Its Try again asks the router for a
+      new render, which clears the error when it arrives.
     - SignalBoundary: at the top, turns redirect() into a navigation and notFound() into the not-found
       page. A redirect that has already navigated (a server action's) only remounts what is below it.
       Any other error that reaches it shows the last resort.
@@ -19,7 +20,10 @@ import { isControlSignal, NotFoundSignal, RedirectSignal } from "./signals";
 interface ErrorProps {
   /** The folder's error.tsx component. */
   fallback: ComponentType<{ error: Error & { digest?: string }; reset: () => void }>;
-  /** Changes on every navigation: an error shown for one address is cleared on the next. */
+  /**
+   * New for every render the router makes (app.tsx's renderKey): a navigation, or a refresh, Try
+   * again's among them. An error caught in one render is cleared by the next, whose children show.
+   */
   resetKey: string;
   children?: ReactNode;
 }
@@ -35,18 +39,21 @@ export class SegmentErrorBoundary extends Component<ErrorProps, { error: unknown
     return props.resetKey !== state.resetKey ? { error: null, resetKey: props.resetKey } : null;
   }
 
+  /**
+   * The error page's Try again (its reset): the router's refresh, which reads the data again and
+   * imports again any module that failed. Its render brings a new reset key, which clears the error;
+   * until it arrives the error page stays. Clearing the error here would render the children that
+   * failed again at once (the same stand-in, or the same rejected server render), so the same error,
+   * said a second time, while the refresh's render stayed hidden behind it.
+   */
+  private readonly tryAgain = () => currentRouter()?.refresh();
+
   override render() {
     const { error } = this.state;
     if (error === null) return this.props.children;
     // Not an error: a redirect or not-found for the boundary above.
     if (isControlSignal(error)) throw error;
-    return createElement(this.props.fallback, {
-      error: error instanceof Error ? error : new Error(String(error)),
-      reset: () => {
-        this.setState({ error: null });
-        currentRouter()?.refresh();
-      },
-    });
+    return createElement(this.props.fallback, { error: error instanceof Error ? error : new Error(String(error)), reset: this.tryAgain });
   }
 }
 

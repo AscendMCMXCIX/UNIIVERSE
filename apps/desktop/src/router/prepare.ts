@@ -3,8 +3,10 @@
   route with its modules loaded, the loading and not-found nodes rendered ahead, and what failed.
 
   A module that fails to load (a rejected import: the desktop's files are its own, so a damaged
-  install or a defect) never fails the navigation, and is never cached: the next navigation, or the
-  error page's Try again, imports it again. Where each failure lands:
+  install or a defect) never fails the navigation, and is never cached: the next navigation imports
+  it again, and so does Try again on an error page above it, which is a refresh (boundaries.tsx).
+  Each render the router makes clears what an earlier one caught (app.tsx's renderKey), so the page
+  shows at that first attempt once its file loads. Where each failure lands:
     - a page or a layout: Failure takes its place (app.tsx), and the nearest error page above it shows,
       as for a page that throws; with none above it, the last resort (boundaries.tsx);
     - a loading module: no fallback at its level;

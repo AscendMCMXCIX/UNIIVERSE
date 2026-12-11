@@ -93,6 +93,18 @@ function segmentKey(segment: SegmentFiles, match: Match): string {
   return segment.dir.replace(/\[{1,2}(?:\.\.\.)?([^\]]+)\]{1,2}/g, (_m, name: string) => String(match.params[name] ?? ""));
 }
 
+/**
+ * The boundaries' reset key (the error pages' and SignalBoundary's): new for every render the router
+ * makes, a navigation or a refresh, so each render clears what an earlier one caught. Try again is a
+ * refresh (boundaries.tsx): its render shows the page, not the error it replaces. So does a
+ * navigation to the address already shown, which renders the page again too: with a key that stayed
+ * (the address alone, or the data generation alone, which only a refresh bumps), that render would
+ * run, its reads included, behind the error page it never cleared.
+ */
+function renderKey(prepared: Prepared): string {
+  return `${prepared.location.pathname}?${prepared.location.search}|${prepared.renderGeneration}`;
+}
+
 interface Tree {
   root: ReactNode;
   slots: ReactNode[];
@@ -151,7 +163,7 @@ export function buildTree(prepared: Prepared, RootLayout: ComponentType<{ childr
     const loading = prepared.loadingNodes.get(segment.dir);
     if (loading !== undefined) content = createElement(Suspense, { fallback: loading }, content);
     const ErrorComponent = loaded(segment.error)?.default as ComponentType<{ error: Error; reset: () => void }> | undefined;
-    if (ErrorComponent) content = createElement(SegmentErrorBoundary, { fallback: ErrorComponent, resetKey: `${location.pathname}?${location.search}` }, content);
+    if (ErrorComponent) content = createElement(SegmentErrorBoundary, { fallback: ErrorComponent, resetKey: renderKey(prepared) }, content);
     slots[depth] = createElement(Fragment, { key: childKey }, content);
     below = layoutNode(segment, depth, match, prepared, RootLayout);
   }
@@ -254,11 +266,10 @@ export function DesktopApp({ RootLayout, initial, rootMetadata }: { RootLayout: 
   }, [prepared, rootMetadata]);
 
   const value = useMemo(() => ({ location: prepared.location, params: prepared.match?.params ?? {}, router }), [prepared, router]);
-  const resetKey = `${prepared.location.pathname}?${prepared.location.search}|${prepared.renderGeneration}`;
   return (
     <RouterContext value={value}>
       <SlotContext value={slots}>
-        <SignalBoundary notFound={prepared.notFoundNode} resetKey={resetKey}>
+        <SignalBoundary notFound={prepared.notFoundNode} resetKey={renderKey(prepared)}>
           <Suspense fallback={null}>{root}</Suspense>
         </SignalBoundary>
       </SlotContext>

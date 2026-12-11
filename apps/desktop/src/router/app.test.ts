@@ -19,6 +19,9 @@ import type { Loader, Match, SegmentFiles } from "./routes";
       module that fails to load is prepared as its failure, to show in place; a preparation that
       throws becomes a render of its failure. "UNIIVERSE could not start" stays for the start's own
       failures (src/platform/start.ts).
+    - the error pages' reset key: new for every render the router makes, so that render clears an
+      error page an earlier one showed, as an error page's Try again (a refresh) needs. The browser
+      test holds the page Try again then shows (e2e/router-errors.spec.ts).
 */
 
 const { routes } = vi.hoisted(() => ({ routes: { match: null as null | ((pathname: string) => unknown) } }));
@@ -165,6 +168,44 @@ describe("a render with a module that failed to load", () => {
     const { root, slots } = buildTree(failurePrepared({ pathname: "/x", search: "" }, new Error("the route table broke"), 0, 1), RootLayout);
     expect(slots).toEqual([]);
     expect(await shown(root, slots)).toBe("Failure(Error: the route table broke)");
+  });
+});
+
+/** The reset keys of a render's error pages, outermost first: each sits directly in its level's slot. */
+function resetKeys({ slots }: { slots: ReactNode[] }): string[] {
+  return slots.flatMap((slot) => {
+    const content = isValidElement(slot) ? (slot.props as { children?: ReactNode }).children : null;
+    return isValidElement(content) && content.type === SegmentErrorBoundary ? [(content.props as { resetKey: string }).resetKey] : [];
+  });
+}
+
+describe("the error pages' reset key", () => {
+  it("is new for every render the router makes, so the next render clears an error page: a refresh (Try again), a navigation to the same address or another query", async () => {
+    const segments = [
+      { dir: "", urlPart: "", error: module({ default: RootError }) },
+      { dir: "(t6)", urlPart: "", layout: module(layout("group layout")), error: module({ default: GroupError }) },
+      { dir: "(t6)/x", urlPart: "x" },
+    ];
+    const routeTable = table(module(page), segments);
+    const keysOf = async (dataGeneration: number, renderGeneration: number, search = "") => {
+      const prepared = await prepare({ pathname: "/x", search }, dataGeneration, renderGeneration, routeTable);
+      const keys = resetKeys(buildTree(prepared, RootLayout));
+      // One render keeps its keys: built again from the same preparation (as React retries a render
+      // that suspended), the same.
+      expect(resetKeys(buildTree(prepared, RootLayout))).toEqual(keys);
+      return keys;
+    };
+    const before = await keysOf(4, 7);
+    expect(before, "both levels' error pages").toHaveLength(2);
+    const expectNew = (keys: string[], what: string) => {
+      expect(keys, what).toHaveLength(2);
+      for (const key of keys) expect(before, what).not.toContain(key);
+    };
+    // router.refresh(): a new data generation and a new render generation, at the same address.
+    expectNew(await keysOf(5, 8), "a refresh, which Try again asks for");
+    // router.push() or replace() to the address shown, or Back and Forward over a fragment.
+    expectNew(await keysOf(4, 8), "a navigation to the same address");
+    expectNew(await keysOf(4, 8, "tab=roles"), "a navigation to another query");
   });
 });
 
