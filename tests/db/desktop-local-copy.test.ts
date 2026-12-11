@@ -437,7 +437,7 @@ describe("what a start does with the copy it finds (part 2)", { timeout: 60_000 
 
     d.faults.push(held(), held(), held(), held());
     const stop = await d.stop(testBuild());
-    expect(stop).toMatchObject({ reason: "busy", copyId: seal.copyId, failure: { stage: "open", name: "NoModificationAllowedError" } });
+    expect(stop).toMatchObject({ reason: "busy", copyId: seal.copyId, copy: "kept", failure: { stage: "open", name: "NoModificationAllowedError" } });
     expect(d.workers).toEqual(["open", "open", "open", "open"]);
     expect(d.waited).toEqual([500, 1000, 1500]);
     expect(d.root.removals()).toEqual([]);
@@ -603,6 +603,32 @@ describe("what a start does with the copy it finds (part 2)", { timeout: 60_000 
     expect(screenFor(stop.reason, stop.copy).body).toBe("Free up some space, then try again. UNIIVERSE will set up your local copy again.");
   });
 
+  it("still says the copy was removed when the rebuild's new copy is made once more after a held file, and then meets a full disk or the file held again (7O-UNCHANGED)", async () => {
+    // A worker that had not let go of the new copy's files: its unsealed directory is removed, and the
+    // copy made once more (create's busy retry), still after the rebuild deleted the old one.
+    const { device: d, seal } = await sealedDevice();
+    d.log.markDamaged(seal.copyId, "XX001");
+    d.faults.push(held(), new DOMException("The quota has been exceeded.", "QuotaExceededError"));
+    const full = await d.stop(testBuild());
+    expect(full).toMatchObject({ reason: "storage-full", copyId: null, copy: "removed", failure: { stage: "create", name: "QuotaExceededError" } });
+    expect(d.workers).toEqual(["control", "create", "create"]);
+    expect(d.root.removals()).toEqual([...REMOVED, ...REMOVED]);
+    expect(d.root.entries()).toEqual([]);
+    expect(screenFor(full.reason, full.copy).body).toBe("Free up some space, then try again. UNIIVERSE will set up your local copy again.");
+
+    // The same rebuild on another device, its new copy held on the try after too: a busy stop, after
+    // the deletion all the same.
+    const { device: again, seal: againSeal } = await sealedDevice();
+    again.log.markDamaged(againSeal.copyId, "XX001");
+    again.faults.push(held(), held());
+    const busy = await again.stop(testBuild());
+    expect(busy).toMatchObject({ reason: "busy", copyId: null, copy: "removed", failure: { stage: "create", name: "NoModificationAllowedError" } });
+    expect(again.workers).toEqual(["control", "create", "create"]);
+    expect(again.root.removals()).toEqual([...REMOVED, ...REMOVED]);
+    expect(again.root.entries()).toEqual([]);
+    expect(again.stored().rebuilds).toEqual([again.now]);
+  });
+
   it("names what the start did with the copy wherever a new one fails: none on a first start, removed after an unfinished one, kept when the control check fails on a seal with no id (7O-UNCHANGED)", async () => {
     // A first start: there was no copy.
     const first = await device();
@@ -666,7 +692,7 @@ describe("what a start does with the copy it finds (part 2)", { timeout: 60_000 
     d.log.recordRebuild();
     d.log.requestRepair(seal.copyId);
     const stop = await d.stop(brokenBuild());
-    expect(stop).toMatchObject({ reason: "app-broken", copyId: seal.copyId, failure: { stage: "control" } });
+    expect(stop).toMatchObject({ reason: "app-broken", copyId: seal.copyId, copy: "kept", failure: { stage: "control" } });
     expect(d.workers).toEqual(["control"]);
     expect(d.stages).toEqual([{ replacing: "member" }]);
     expect(d.root.removals()).toEqual([]);
@@ -773,7 +799,7 @@ describe("what a start does with the copy it finds (part 2)", { timeout: 60_000 
     // Made and checked, but its seal cannot be written: closed, and left unfinished.
     d.root.refuse.set(`getFileHandle ${SEAL_NAME} create`, () => new DOMException("The requested file could not be read", "NotReadableError"));
     const unsealed = await d.stop(testBuild());
-    expect(unsealed).toMatchObject({ reason: "storage-unavailable", copyId: null, failure: { stage: "seal", name: "NotReadableError" } });
+    expect(unsealed).toMatchObject({ reason: "storage-unavailable", copyId: null, copy: "none", failure: { stage: "seal", name: "NotReadableError" } });
     expect(d.workers).toEqual(["create"]);
     expect(d.databases.map((client) => client.closed)).toEqual([true]);
     expect(d.root.entries()).toEqual([COPY_NAME]);
