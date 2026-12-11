@@ -1,5 +1,6 @@
 # ADR 0019: decisions taken under the owner's delegation of 9 Dec 2026
 
+- **Amended by [ADR 0020](0020-risk-scaled-review-and-merge-approval.md)**, 11 Dec 2026: review depth follows risk, and D6, the standing approval to merge into `uniiverse-2.0`, is approved by the owner.
 - **Status:** Accepted, 10 Dec 2026, under the owner's delegation. Each decision below is reversible, and each says what would bring it back to the owner.
 - **Accepts [ADR 0006](0006-desktop-auth.md) with its option A**, and **amends [ADR 0008](0008-updates-and-signing.md)**: the download path (D3-a), and its signing facts as they stood on 10 Dec 2026.
 - **Amends [ADR 0004](0004-local-database.md)**: its at-rest analysis (D4).

@@ -38,7 +38,7 @@ Otherwise it is routine, reversible engineering within the approved scope, and I
 | D3-a | How the app downloads under D3 | A fresh redirect from the server; the member's token never leaves it | No | Phase 16 |
 | D4 | The local copy at rest | B: the Windows account and device encryption, as designed, with five additions | Only if you want encryption inside the app, or a PIN at each start | Before members install |
 | D5 | The Windows build-and-test workflow | Finish it on free runners | Decided (9 Dec) | Under way |
-| D6 | Standing approval to merge into `uniiverse-2.0` | Approve, with five conditions | **Yes** | Now: phase 7's pull request is the first |
+| D6 | Standing approval to merge into `uniiverse-2.0` | Merge once every required check has passed and review is settled; never into `main` | Decided (11 Dec, ADR 0020) | In force |
 | D7 | A deployment that is not production | A local production build, on the dev container and the Windows runner | **Yes**: accept three moved tests, and choose how release checklist item 8 is met; previews only if you want them | Phase 18 |
 | D8 | The server additions on production | One itemised request at phase 14's close; a short "go" at phase 18 | **Yes** | Phases 14 and 18; in phase 16, its standing rule for updates that carry a migration |
 | D9 | CommunityDragon's art on the desktop | A: a cached copy of the same 15 files the website loads | **Yes**: one word, A or C | Now, or when Riot answers A6; before the release candidate at the latest |
@@ -80,16 +80,15 @@ Then send one message: "A4 done" (or "A4: `UNIIVERSE_AUTH_SECRET` not recorded")
 
 ### Now, as replies
 
-6. **D6:** "Approve D6", or "per phase".
-7. **AW6:** "Approve the §9 wording", or "convert". Either reply also approves AW6's second line, which points §9 to this register for your open decisions, unless you add "not the plan line".
-8. **D9:** "A" or "C", now or when Riot answers A6, and before the release candidate at the latest.
-9. **D2:** your answers to its three questions. If any is no, also the signed-installer route (Artifact Signing or a certificate); if all are yes, the route follows my packaging check, which I report first, and then Microsoft's first certification, at phase 18. **D2.1** only for a signed installer. If all three are yes, register for the Store straight away (D2, Your steps). Start no Azure account or certificate order until I ask: Artifact Signing bills its full monthly price from the day its account is created, used or not.
-10. **A7:** your PC's details, whether it is mid-range like the members' PCs (the reference machine must be), and whether a Windows 10 PC can be borrowed.
-11. **Q1b:** approve the sentence in #388 (or your edits) and its merge into `main`.
+6. **AW6:** "Approve the §9 wording", or "convert". Either reply also approves AW6's second line, which points §9 to this register for your open decisions, unless you add "not the plan line".
+7. **D9:** "A" or "C", now or when Riot answers A6, and before the release candidate at the latest.
+8. **D2:** your answers to its three questions. If any is no, also the signed-installer route (Artifact Signing or a certificate); if all are yes, the route follows my packaging check, which I report first, and then Microsoft's first certification, at phase 18. **D2.1** only for a signed installer. If all three are yes, register for the Store straight away (D2, Your steps). Start no Azure account or certificate order until I ask: Artifact Signing bills its full monthly price from the day its account is created, used or not.
+9. **A7:** your PC's details, whether it is mid-range like the members' PCs (the reference machine must be), and whether a Windows 10 PC can be borrowed.
+10. **Q1b:** approve the sentence in #388 (or your edits) and its merge into `main`.
 
 ### When I send the text, this week
 
-12. **A6:** paste the new description into Riot's portal, and send Riot one question.
+11. **A6:** paste the new description into Riot's portal, and send Riot one question.
 
 ### Later
 
@@ -283,18 +282,11 @@ Neither the app nor WebView2 encrypts them. The sign-in token is not there: it i
 
 ### D6 · Standing approval to merge 2.0 pull requests into `uniiverse-2.0`
 
-**Needs you:** yes. Who may merge what is yours (`CLAUDE.md` §4). Your message approved one merge, #386, done as 1ef901d.
+**Needs you:** decided. You approved it on 11 December 2026 ([ADR 0020](decisions/0020-risk-scaled-review-and-merge-approval.md)); before that, your message had approved one merge, #386, done as 1ef901d.
 
-**Recommendation:** approve, with these conditions, all checked before each merge:
-1. into `uniiverse-2.0` only, never `main`;
-2. every check on the latest commit has passed: CI and its gate, and Desktop on Linux and Windows when they run;
-3. the pull request is up to date with `uniiverse-2.0` (nothing runs CI on a push to that branch, so a stale merge would go untested);
-4. the phase's review fixes, regression tests and integration checks are done, as you asked on 9 December;
-5. the merge method, with the expected head commit. Nothing is pushed straight to `uniiverse-2.0`; merges of `main` into it go through a pull request too.
+**What applies:** a pull request merges into `uniiverse-2.0` without asking you once every required check on its latest commit has passed (CI and its gate, and Desktop on Linux and Windows when they run), its review at its risk tier is settled (ADR 0020), and it is up to date with `uniiverse-2.0`, since nothing runs CI on a push to that branch. It merges with the merge method and the expected head commit. Nothing is pushed straight to `uniiverse-2.0`, merges of `main` into it go through a pull request too, and nothing merges into `main` under D6.
 
-**Consequences:** each phase lands when it is green, and the next starts from a reviewed base. Without it nothing stalls: phases stack as ready pull requests, with CI. But each later pull request then carries the earlier phases' changes. Nothing deploys either way, because Vercel builds production only from `main`.
-
-**Your step:** reply "Approve D6", or "per phase". Optional: a branch ruleset on `uniiverse-2.0`, with Enforcement status Active, that requires a pull request and the "CI gate" check. Do not require the path-filtered Desktop checks: they would block pull requests they never run on.
+**Optional, yours:** a branch ruleset on `uniiverse-2.0`, with Enforcement status Active, that requires a pull request and the "CI gate" check. Do not require the path-filtered Desktop checks: they would block pull requests they never run on.
 
 ### D7 · A deployment that is not production
 
