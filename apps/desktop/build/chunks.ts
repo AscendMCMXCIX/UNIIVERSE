@@ -21,7 +21,9 @@ import { isInside, pathKey, WINDOWS } from "./paths.ts";
       the packages they import, in files of about 1 MiB of module source each (maxSize);
     - lazy-vendor: the packages that load later and that no group above took (PGlite's file systems,
       which PGlite imports on demand).
-  The worker (src/platform/db.worker.ts) is one file: its build writes no chunk of its own.
+  Each flavor's database worker is one file: its build writes no chunk of its own. There are two
+  worker entries over one shared body (src/platform/db-worker-body.ts): the release build's
+  (src/platform/db.worker.ts) and the test flavor's (src/testing/db.worker.ts).
 
   Grouped this way, a file holds modules that load at different times, so the output keeps the
   source's execution order (strictExecutionOrder): each module's body runs when it is first imported,

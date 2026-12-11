@@ -4,6 +4,7 @@ import * as React from "react";
 import { ROLE_LABELS, type Role } from "@/domain/roles";
 import { ROLE_ICON_URLS } from "@/domain/role-icons";
 import { cn } from "@/lib/cn";
+import { imageSrc } from "@/lib/image-src";
 
 /*
   Position icons. Riot's own position icons (the ones League's client shows in champion select)
@@ -96,10 +97,11 @@ function useOfficialIcon(url: string): boolean {
 /** `decorative`: the role's name is written beside the icon, so the icon has no name of its own (no second "Top" for screen readers, tooltips or the text). */
 export function RoleIcon({ role, className, title, decorative = false }: { role: Role; className?: string; title?: string; decorative?: boolean }) {
   const label = title ?? ROLE_LABELS[role];
-  const official = useOfficialIcon(ROLE_ICON_URLS[role]);
+  // Mapped once (src/lib/image-src.ts): the test load and the mask ask for the same address.
+  const url = imageSrc(ROLE_ICON_URLS[role]);
+  const official = useOfficialIcon(url);
   const named = decorative ? { "aria-hidden": true } : { role: "img", "aria-label": label };
   if (official) {
-    const url = ROLE_ICON_URLS[role];
     return <span {...named} title={decorative ? undefined : label} data-role-icon={role} className={cn("inline-block h-4 w-4 shrink-0 bg-current", className)} style={{ maskImage: `url(${url})`, WebkitMaskImage: `url(${url})`, maskSize: "contain", WebkitMaskSize: "contain", maskRepeat: "no-repeat", WebkitMaskRepeat: "no-repeat", maskPosition: "center", WebkitMaskPosition: "center" }} />;
   }
   return (

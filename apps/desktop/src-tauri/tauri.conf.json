@@ -34,7 +34,7 @@
         "default-src": "'self'",
         "script-src": "'self' 'wasm-unsafe-eval'",
         "style-src": "'self' 'unsafe-inline'",
-        "img-src": "'self' data: blob: https://ddragon.leagueoflegends.com",
+        "img-src": "'self' data: blob: imagecache: https://imagecache.localhost",
         "font-src": "'self' data:",
         "connect-src": "'self' ipc: http://ipc.localhost",
         "worker-src": "'self' blob:",

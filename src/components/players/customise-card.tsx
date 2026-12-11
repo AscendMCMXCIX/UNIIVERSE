@@ -52,6 +52,7 @@ import { tabIndicatorClass } from "@/components/ui/tab-bar";
 import { toast } from "@/components/ui/toast";
 import { segmentClass, segmentedGroupClass } from "@/components/ui/segmented";
 import { cn } from "@/lib/cn";
+import { imageSrc } from "@/lib/image-src";
 import { deviceBase } from "@/components/device-storage";
 import { CardArtLayer } from "./card-art";
 import { CardFrame, cardShellStyle, EMBLEM_ICONS } from "./card-look";
@@ -1255,7 +1256,7 @@ function SkinChooser({ championId, skins, value, onChange }: { championId: strin
                   {/* Loading-screen art is small (a few dozen KB): fine as a thumbnail. */}
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img
-                    src={championArtUrl({ championId, skinNum: s.num }, "loading")}
+                    src={imageSrc(championArtUrl({ championId, skinNum: s.num }, "loading"))}
                     alt=""
                     loading="lazy"
                     decoding="async"

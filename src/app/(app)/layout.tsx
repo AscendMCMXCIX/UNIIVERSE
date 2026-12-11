@@ -11,7 +11,7 @@ import { getAppDb } from "@/server/bootstrap";
 import { getShellStatus } from "@/server/ops/shell";
 import { shellMetadata } from "@/server/ops/shell-metadata";
 import { runTickIfDue } from "@/server/jobs/background";
-import { DATA_DRAGON_ORIGIN } from "@/domain/player-card";
+import { IMAGE_PRECONNECT } from "@/lib/image-src";
 
 export const dynamic = "force-dynamic";
 /** Room for the background refresh a visit may start after the page is sent (see runTickIfDue). */
@@ -37,10 +37,11 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   // page's own data is still on its way (docs/PERFORMANCE.md, "Team Overview's first card"). A
   // rendered <link>, which React puts in the shell's <head>: a preconnect() call here reached the
   // page only as a hint inside the page's data once the response streamed (the layout waits on the
-  // database), which the browser acts on only after the app's code has loaded.
+  // database), which the browser acts on only after the app's code has loaded. None where there is
+  // no such host to connect to (the desktop, whose images come from its own shell: image-src.ts).
   return (
     <>
-      <link rel="preconnect" href={DATA_DRAGON_ORIGIN} />
+      {IMAGE_PRECONNECT ? <link rel="preconnect" href={IMAGE_PRECONNECT} /> : null}
       <AppShell status={status}>{children}</AppShell>
       {fieldMetricsEnabled() ? <WebVitals /> : null}
     </>

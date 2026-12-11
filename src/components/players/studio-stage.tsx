@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import { cn } from "@/lib/cn";
+import { imageSrc } from "@/lib/image-src";
 import { artBoxOf, CONTEXT_LABEL, CONTEXT_PLACE, PreviewContent, PreviewFrame, previewScreen, type ArtBox, type PreviewContext, type PreviewDevice, type PreviewScreen, type PreviewSubject } from "./studio-preview";
 
 /*
@@ -238,8 +239,9 @@ export function ArtSurface({ box, scale, placement, blur, label, own, onChange }
       </span>
       {moving && box.src ? (
         // The rest of the picture, faintly, outside the crop while it moves (the preview's own picture, already loaded).
+        // Its address is the preview picture's own, read back: already mapped, which imageSrc leaves as it is.
         // eslint-disable-next-line @next/next/no-img-element
-        <img src={box.src} alt="" aria-hidden className="pointer-events-none absolute max-w-none object-cover opacity-30" style={{ ...ghost, clipPath: `path(evenodd, "M0 0H${ghost.width}V${ghost.height}H0Z M${-ghost.left} ${-ghost.top}h${bw}v${bh}h${-bw}Z")` }} data-testid="art-ghost" />
+        <img src={imageSrc(box.src)} alt="" aria-hidden className="pointer-events-none absolute max-w-none object-cover opacity-30" style={{ ...ghost, clipPath: `path(evenodd, "M0 0H${ghost.width}V${ghost.height}H0Z M${-ghost.left} ${-ghost.top}h${bw}v${bh}h${-bw}Z")` }} data-testid="art-ghost" />
       ) : null}
       {/* The crop: what the page shows of the picture. */}
       <span aria-hidden className={cn("pointer-events-none absolute inset-0 rounded-[inherit] outline-dashed outline-1 -outline-offset-1 transition-opacity", moving ? "opacity-100 outline-accent" : "opacity-60 outline-fg/40 group-hover/surface:opacity-100 group-focus-visible/surface:opacity-100 group-focus-visible/surface:outline-2 group-focus-visible/surface:outline-accent")} data-testid="art-crop" />

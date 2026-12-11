@@ -1,10 +1,13 @@
 //! The UNIIVERSE desktop shell (docs/2.0/decisions/0002-desktop-shell.md): a native window around
 //! the desktop client (apps/desktop, the web app's own pages on a local database), the session's
-//! credential, the requests to the server, and updates. Narrow by design: the web view reaches
-//! only the commands in `commands`, each granted by name in capabilities/main.json.
+//! credential, the requests to the server, the images from other hosts (`images`, one URI scheme
+//! in front of a disk cache), and updates. Narrow by design: the web view reaches only the
+//! commands in `commands`, each granted by name in capabilities/main.json, and the image scheme,
+//! which answers the main window's image requests alone.
 
 mod commands;
 pub mod error;
+pub mod images;
 pub mod instance;
 mod links;
 mod opener;
@@ -15,6 +18,9 @@ mod window;
 mod window_state;
 
 use std::sync::Mutex;
+
+use tauri::http::Request;
+use tauri::{Manager, Runtime, UriSchemeContext, UriSchemeResponder};
 
 /// The server this build talks to, fixed when it is built (`UNIIVERSE_SERVER_ORIGIN`); a local
 /// development server when unset.
@@ -30,11 +36,37 @@ fn server_client(version: &str) -> std::result::Result<server::ServerClient, Str
     server::ServerClient::new(origin, tokens, version).map_err(|e| e.to_string())
 }
 
+/// The image scheme's handler: each request is answered on Tauri's async runtime by
+/// `images::Images::serve`, behind a guard that answers an empty 500 if nothing else does (a
+/// request whose responder is dropped unanswered would never finish), and the image is kept on
+/// disk after its answer.
+fn image_request<R: Runtime>(
+    context: UriSchemeContext<'_, R>,
+    request: Request<Vec<u8>>,
+    responder: UriSchemeResponder,
+) {
+    let app = context.app_handle().clone();
+    let label = context.webview_label().to_owned();
+    let guard = images::ResponderGuard::new(Box::new(move |response| responder.respond(response)));
+    tauri::async_runtime::spawn(async move {
+        let images = app.state::<images::Images>();
+        let shell = app.state::<commands::Shell>();
+        let paths = app.clone();
+        let cache_dir = move || paths.path().app_cache_dir().ok();
+        let (response, pending) = images
+            .serve(shell.server.as_ref().ok(), &label, &request, cache_dir)
+            .await;
+        guard.respond(response);
+        pending.keep().await;
+    });
+}
+
 pub fn run() {
     server::install_crypto_provider();
     let context = tauri::generate_context!();
     // The app's version has one source, apps/desktop/package.json: tauri.conf.json's version
-    // points to it, and Cargo.toml's is a mirror that tests/config.rs holds equal.
+    // points to it, and Cargo.toml's is a mirror that tests/config.rs holds equal. The server's
+    // requests and the image sources' User-Agent name it (K11).
     let version = context.package_info().version.to_string();
     let mut builder = tauri::Builder::default();
     if updates::configured(context.config()) {
@@ -49,6 +81,10 @@ pub fn run() {
             server: server_client(&version),
             pending_update: Mutex::new(None),
         })
+        // Images from other hosts, through one scheme in front of a disk cache (src/images). Tauri
+        // attaches it to every web view; `serve` answers the main window alone.
+        .manage(images::Images::new(&version))
+        .register_asynchronous_uri_scheme_protocol(images::SCHEME, image_request)
         .invoke_handler(tauri::generate_handler![
             commands::session_status,
             commands::sign_in,

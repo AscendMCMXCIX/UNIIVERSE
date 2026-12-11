@@ -3,101 +3,17 @@
 //! is sent for a refused request; redirects are not followed; a 401 forgets the token, and the
 //! minimum version's 426 does not; every request names the app's version in its User-Agent.
 
+mod common;
+
 use std::sync::{Arc, Mutex};
 
+use common::mock;
 use keyring_core::CredentialStore;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::AsyncReadExt;
 use tokio::net::TcpListener;
 use uniiverse_desktop::error::Error;
 use uniiverse_desktop::secure::TokenStore;
 use uniiverse_desktop::server::{parse_origin, ServerClient};
-
-#[derive(Debug, Clone)]
-struct Recorded {
-    method: String,
-    path: String,
-    authorization: Option<String>,
-    user_agent: Option<String>,
-    body: String,
-}
-
-struct Mock {
-    origin: String,
-    requests: Arc<Mutex<Vec<Recorded>>>,
-}
-
-/// A canned response: status, extra headers, body.
-type Canned = (u16, Vec<(&'static str, String)>, String);
-
-/// A server that answers each connection with the next canned response.
-async fn mock(responses: Vec<Canned>) -> Mock {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let origin = format!("http://{}", listener.local_addr().unwrap());
-    let requests = Arc::new(Mutex::new(Vec::new()));
-    let recorded = requests.clone();
-    tokio::spawn(async move {
-        for (status, headers, body) in responses {
-            let Ok((mut socket, _)) = listener.accept().await else {
-                return;
-            };
-            let mut buffer = Vec::new();
-            let mut chunk = [0u8; 4096];
-            let head_end = loop {
-                let n = socket.read(&mut chunk).await.unwrap();
-                if n == 0 {
-                    break None;
-                }
-                buffer.extend_from_slice(&chunk[..n]);
-                if let Some(i) = buffer.windows(4).position(|w| w == b"\r\n\r\n") {
-                    break Some(i + 4);
-                }
-            };
-            let Some(head_end) = head_end else { continue };
-            let head = String::from_utf8_lossy(&buffer[..head_end]).to_string();
-            let header = |name: &str| {
-                head.lines().find_map(|l| {
-                    l.split_once(':')
-                        .filter(|(k, _)| k.eq_ignore_ascii_case(name))
-                        .map(|(_, v)| v.trim().to_owned())
-                })
-            };
-            let length: usize = header("content-length")
-                .and_then(|v| v.parse().ok())
-                .unwrap_or(0);
-            while buffer.len() < head_end + length {
-                let n = socket.read(&mut chunk).await.unwrap();
-                if n == 0 {
-                    break;
-                }
-                buffer.extend_from_slice(&chunk[..n]);
-            }
-            let mut first = head.lines().next().unwrap_or_default().split(' ');
-            recorded.lock().unwrap().push(Recorded {
-                method: first.next().unwrap_or_default().to_owned(),
-                path: first.next().unwrap_or_default().to_owned(),
-                authorization: header("authorization"),
-                user_agent: header("user-agent"),
-                body: String::from_utf8_lossy(&buffer[head_end..]).to_string(),
-            });
-            let mut response = format!(
-                "HTTP/1.1 {status} X\r\nConnection: close\r\nContent-Type: application/json\r\n"
-            );
-            let mut has_length = false;
-            for (name, value) in &headers {
-                has_length |= name.eq_ignore_ascii_case("content-length");
-                response.push_str(&format!("{name}: {value}\r\n"));
-            }
-            if !has_length {
-                response.push_str(&format!("Content-Length: {}\r\n", body.len()));
-            }
-            response.push_str("\r\n");
-            response.push_str(&body);
-            let _ = socket.write_all(response.as_bytes()).await;
-            let _ = socket.shutdown().await;
-        }
-    });
-    Mock { origin, requests }
-}
 
 fn store() -> Arc<CredentialStore> {
     keyring_core::mock::Store::new().unwrap()

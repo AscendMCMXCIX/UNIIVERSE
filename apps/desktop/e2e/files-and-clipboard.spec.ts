@@ -48,7 +48,10 @@ test("the account details an administrator copies name the website the app talks
 
   await issued.getByTestId("copy-details").click();
   await expect(issued.getByTestId("copy-details")).toContainText("Copied");
-  const lines = (await page.evaluate(() => navigator.clipboard.readText())).split("\n");
+  // The app writes its lines with "\n". Chromium on Windows writes text to the system clipboard with
+  // Windows' line ends and reads it back as stored, so the lines come back with "\r\n" there
+  // (Desktop run 48700089912), and as written elsewhere. Either way each line is checked whole below.
+  const lines = (await page.evaluate(() => navigator.clipboard.readText())).split(/\r?\n/);
   expect(lines).toHaveLength(3);
   // "<product>: <the website>", the product's name first.
   expect(lines[0]!.endsWith(`: ${website}`), lines[0]).toBe(true);

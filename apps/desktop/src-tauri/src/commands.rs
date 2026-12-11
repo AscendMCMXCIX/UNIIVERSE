@@ -2,14 +2,16 @@
 //! else of the native side is reachable from it: no file system, shell, process, HTTP or updater
 //! plugin permissions are granted.
 
+use std::path::PathBuf;
 use std::sync::Mutex;
 
 use serde::Serialize;
 use serde_json::Value;
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Manager, State};
 use tauri_plugin_updater::Update;
 
 use crate::error::{Error, Result};
+use crate::images::Images;
 use crate::server::{Reply, ServerClient};
 use crate::updates::{self, UpdateInfo};
 use crate::window_state;
@@ -47,14 +49,45 @@ pub fn session_status(app: AppHandle, shell: State<'_, Shell>) -> Result<Session
     })
 }
 
-#[tauri::command]
-pub async fn sign_in(shell: State<'_, Shell>, username: String, password: String) -> Result<Reply> {
-    shell.server()?.sign_in(&username, &password).await
+/// The app's cache folder, asked for when the image store first needs it.
+fn cache_dir(app: &AppHandle) -> impl FnOnce() -> Option<PathBuf> + Send + 'static {
+    let app = app.clone();
+    move || app.path().app_cache_dir().ok()
 }
 
+/// Signs in. After a sign-in the server accepted, the members' pictures of every other session go
+/// (src/images): the image store keeps the new session's alone. That step never fails the sign-in.
 #[tauri::command]
-pub async fn sign_out(shell: State<'_, Shell>) -> Result<()> {
-    shell.server()?.sign_out().await
+pub async fn sign_in(
+    app: AppHandle,
+    shell: State<'_, Shell>,
+    images: State<'_, Images>,
+    username: String,
+    password: String,
+) -> Result<Reply> {
+    let server = shell.server()?;
+    let reply = server.sign_in(&username, &password).await?;
+    if reply.status == 200 {
+        let session = server.image_session().ok().flatten();
+        images.signed_in(session, cache_dir(&app)).await;
+    }
+    Ok(reply)
+}
+
+/// Signs out, then the members' pictures of every session go, whatever the server or the
+/// credential store answered: the sign-out's own result is returned after.
+#[tauri::command]
+pub async fn sign_out(
+    app: AppHandle,
+    shell: State<'_, Shell>,
+    images: State<'_, Images>,
+) -> Result<()> {
+    let signed_out = match shell.server() {
+        Ok(server) => server.sign_out().await,
+        Err(error) => Err(error),
+    };
+    images.signed_out(cache_dir(&app)).await;
+    signed_out
 }
 
 #[tauri::command]

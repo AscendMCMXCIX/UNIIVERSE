@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { start } from "./helpers";
 
 /*
@@ -21,26 +21,40 @@ import { start } from "./helpers";
   Which page fails is read from the build, not assumed (K26): its chunks are grouped
   (build/chunks.ts), so a page whose code /team already loaded could not fail. The test takes the first
   page, from a list the demo member can open in place, whose chunk /team did not load, and fails if
-  there is none. What the screen must show then follows from the build report: which of the route's
-  files fail, and whether an error page above them still loads. In today's chunks an error page
-  shares its chunk with every page below it, so the screen is the last resort; where a failure lands
-  under an error page that loads is held without a browser (src/router/app.test.ts).
+  there is none. The first page's test takes the first whose chunk the start itself never loads
+  (scriptsOf's start), and fails if there is none: were the start to need the refused chunk, the
+  start would fail, not the page. The start loads more than its entry's static imports: the test
+  flavor's start inputs import the session's modules with import() (src/testing/start-inputs.ts).
+  Which modules share a chunk depends on the checkout, since the groups' 1 MiB boundaries follow
+  the modules' order, which follows the packages' real paths: on GitHub's runners those modules
+  shared a chunk with the member's pages (Desktop run 48700089912), in a checkout whose
+  node_modules is a link they did not. What the screen must show then follows from the build
+  report: which of the route's files fail, and whether an error page above them still loads. In
+  today's chunks an error page shares its chunk with every page below it, so the screen is the last
+  resort; where a failure lands under an error page that loads is held without a browser
+  (src/router/app.test.ts).
 */
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const APP = path.resolve(here, "../../../src/app");
-/** The test flavor's build report: each chunk's modules, and what each module imports. */
+/** The test flavor's build report: its entries, each chunk's modules, and what each module imports, statically and with import(). */
 const REPORT = path.resolve(here, "../build-report/desktop-test.json");
 
 /** Pages the demo member opens in place, in the order they are tried. */
 const CANDIDATES = ["/players", "/leaderboards", "/matches", "/lookup", "/overview", "/resources", "/settings", "/privacy", "/public", "/public/leaderboards"];
 
 const LAST_RESORT = "Something went wrong while opening this page.";
+/** What the window says in place of the app when the start fails (src/platform/start.ts, showStartFailure). */
+const START_FAILED = "UNIIVERSE could not start";
 
 interface Report {
+  entries: string[];
   chunks: Array<{ file: string; isEntry: boolean; modules: string[] }>;
-  modules: Record<string, { importedIds?: string[] }>;
+  modules: Record<string, { importedIds?: string[]; dynamicallyImportedIds?: string[] }>;
 }
+
+/** src/app's route files, which the router imports on demand (src/router/routes.ts), as the build report names them. */
+const ROUTE_FILE = /^src\/app\/(?:.+\/)?(?:page|layout|loading|error|not-found)\.tsx$/;
 
 /** One folder level of a route, as src/router/routes.ts reads them: files named below src/app. */
 interface Level {
@@ -123,8 +137,27 @@ function scriptsOf(report: Report) {
     chunk,
     /** Every script a file of src/app needs before it runs. */
     needs: (file: string) => closure([chunk(file)]),
-    /** Every script the start itself needs: the entry's chunks and what they import. */
-    start: () => closure(report.chunks.filter((c) => c.isEntry).map((c) => `/${c.file}`)),
+    /**
+     * Every script the start itself loads, whatever its first page: the entry's chunks, and the
+     * chunks that hold a module the start runs, with every chunk those import. The start runs the
+     * entry's modules, every module they import, statically or with import() (the test flavor's
+     * start inputs import the session's modules and the database's preparation that way:
+     * src/testing/start-inputs.ts), and so on; all but src/app's route files, which the router
+     * imports on demand, and the start only the first page's: the files under test.
+     */
+    start: () => {
+      const modules = new Set<string>();
+      const queue = [...report.entries];
+      while (queue.length) {
+        const id = queue.pop()!;
+        if (modules.has(id)) continue;
+        modules.add(id);
+        const record = report.modules[id];
+        queue.push(...(record?.importedIds ?? []), ...(record?.dynamicallyImportedIds ?? []).filter((dep) => !ROUTE_FILE.test(dep)));
+      }
+      const entries = report.chunks.filter((c) => c.isEntry).map((c) => `/${c.file}`);
+      return closure([...entries, ...[...modules].flatMap((id) => (chunkOf.has(id) ? [chunkOf.get(id)!] : []))]);
+    },
   };
 }
 
@@ -238,9 +271,14 @@ async function refusals(page: Page): Promise<{ next: number; refused: number }> 
   return page.evaluate(() => ({ ...(window as unknown as Refusals).__refuseReads }));
 }
 
+/** Where a failure shows: the nearest error page (PageError), or SignalBoundary's alert. */
+function failureScreen(page: Page, screen: Expected["screen"]): Locator {
+  return screen === "page-error" ? page.getByTestId("page-error") : page.getByRole("alert").filter({ hasText: LAST_RESORT });
+}
+
 async function expectScreen(page: Page, screen: Expected["screen"], timeout?: number): Promise<void> {
-  if (screen === "page-error") await expect(page.getByTestId("page-error")).toBeVisible({ timeout });
-  else await expect(page.getByRole("alert").filter({ hasText: LAST_RESORT })).toHaveText(LAST_RESORT, { timeout });
+  if (screen === "page-error") await expect(failureScreen(page, screen)).toBeVisible({ timeout });
+  else await expect(failureScreen(page, screen)).toHaveText(LAST_RESORT, { timeout });
 }
 
 /** The route's page is on screen: a render for its address committed (the router's probe), with no failure shown. */
@@ -312,10 +350,15 @@ test("a page whose module fails to load shows its failure at its address, and lo
 test("a first page whose module fails to load shows its failure in place: the app still starts", async ({ page }) => {
   const log = watch(page);
   const scripts = scriptsOf(JSON.parse(readFileSync(REPORT, "utf8")) as Report);
-  // A page whose chunk the start itself does not need, so only the page's own files fail.
+  // A page whose chunk the start itself never loads, so only the page's own files fail. Refusing a
+  // chunk the start loads would stop the start, before any page: the scenario could not happen.
   const startScripts = scripts.start();
-  const route = CANDIDATES.map(routeAt).find((r) => !startScripts.has(scripts.chunk(r.page)));
-  expect(route, `a page whose chunk the start does not need, among ${CANDIDATES.join(" ")}`).toBeDefined();
+  const routes = CANDIDATES.map(routeAt);
+  const route = routes.find((r) => !startScripts.has(scripts.chunk(r.page)));
+  expect(
+    route,
+    `a page whose chunk the start never loads, among ${routes.map((r) => `${r.address} (${scripts.chunk(r.page)})`).join(", ")}; the start loads ${[...startScripts].sort().join(", ")}`,
+  ).toBeDefined();
   test.info().annotations.push({ type: "target", description: route!.address });
   const refused = scripts.chunk(route!.page);
   const expected = expectedFailure(route!, (file) => scripts.needs(file).has(refused));
@@ -328,8 +371,11 @@ test("a first page whose module fails to load shows its failure in place: the ap
   });
   await page.goto(`${route!.address}?as=member`);
   // A first start creates the local database before it prepares the page: the wait start() allows.
-  await expectScreen(page, expected.screen, 60_000);
-  await expect(page.locator("body")).not.toContainText("UNIIVERSE could not start");
+  // Had the start needed the refused chunk after all, the window says so in place of the app: that
+  // ends the wait too, and the test fails on the reason the window gives, not on a missing screen.
+  await expect(failureScreen(page, expected.screen).or(page.locator("body", { hasText: START_FAILED }))).toBeVisible({ timeout: 60_000 });
+  await expect(page.locator("body"), "the start loads nothing of the refused chunk").not.toContainText(START_FAILED);
+  await expectScreen(page, expected.screen);
   expect(await pathname(page)).toBe(route!.address);
   await page.waitForTimeout(500);
   expect(aborted, "the page's chunk was requested, and refused").toBeGreaterThan(0);
