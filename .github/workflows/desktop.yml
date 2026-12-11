@@ -9,12 +9,14 @@
 # - Windows (windows-2025): the same unit tests, so the build's path rules and their fixture builds
 #   run on Windows' own paths; the specs; clippy and cargo test with MSVC (Credential Manager is the
 #   real one); the shell built with MSVC (tauri build --no-bundle, which runs the desktop build and
-#   its end-of-build checks); then the native check (apps/desktop/scripts/native-check.mjs) inside
-#   the WebDriver build, through tauri-driver and the Edge driver of the WebView2 runtime's own
-#   version, all four parts of it. The WebDriver build (scripts/webdriver-build.mjs) is the release
-#   build with WebView2's DevTools port open: WebView2 leaves out the arguments msedgedriver gives it
-#   once the app passes its own, as wry always does, so no session can start in the release build
-#   itself (run 48445835574). The job's summary names the runner image and the WebView2 runtime.
+#   its end-of-build checks); then the native check (apps/desktop/scripts/native-check.mjs) in both
+#   of its modes, each inside its shell's WebDriver build: the test shell's (--build test:
+#   src-tauri/tauri.test.conf.json's identifier and the test flavor), then the release shell's,
+#   through tauri-driver and the Edge driver of the WebView2 runtime's own version, all four parts
+#   of it. The WebDriver builds (scripts/build-shells.mjs --webdriver) are the two shells with
+#   WebView2's DevTools port open: WebView2 leaves out the arguments msedgedriver gives it once the
+#   app passes its own, as wry always does, so no session can start in a release build itself (run
+#   48445835574). The job's summary names the runner image and the WebView2 runtime.
 #
 # When it runs, as the owner approved D5 (ready pull requests that touch the desktop or shared code,
 # and by hand):
@@ -27,13 +29,13 @@
 #   has run at least once (this one has): POST .../actions/workflows/desktop.yml/dispatches with the
 #   branch as "ref". Not for a branch whose pull request is ready: its pushes run it already.
 # Never on a push or a schedule, never pull_request_target, no secrets, a read-only token. A newer
-# push cancels the run it supersedes. Every job has a time limit, and the native check one of its own.
+# push cancels the run it supersedes. Every job has a time limit, and each native check one of its own.
 #
 # In each job the cheap checks come first. Once the code type-checks, each later check runs even when
 # another failed (it names what it needs), so one run reports every failure.
 #
 # Artifacts: only on failure, only small files of the synthetic data, kept 7 days: the failed specs'
-# page snapshots and screenshots, the native check's screenshot and msedgedriver's log (cut to its
+# page snapshots and screenshots, each native check's screenshot and msedgedriver's log (cut to its
 # first 512 KB). Not Playwright's traces, about 20 MB each with the pages' resources (run 48445835574
 # uploaded 59 MB of them). Never an installer or an executable: anyone can download a public
 # repository's artifacts.
@@ -275,12 +277,13 @@ jobs:
         if: ${{ !cancelled() && steps.demo.outcome == 'success' }}
         run: pnpm --dir apps/desktop exec tauri build --no-bundle
       # The same build with WebView2's DevTools port open, for the native check only: it replaces the
-      # release build in target/release, and nothing of it is uploaded.
+      # release build in target/release, after the test shell's, which is kept beside it as
+      # uniiverse-test.exe (scripts/build-shells.mjs --webdriver). Nothing of either is uploaded.
       - id: webdriver-build
-        name: The WebDriver build (the release build with a DevTools port)
+        name: The WebDriver builds (both shells with a DevTools port)
         if: ${{ !cancelled() && steps.shell.outcome == 'success' }}
         working-directory: apps/desktop
-        run: node scripts/webdriver-build.mjs
+        run: node scripts/build-shells.mjs --webdriver
       # tauri-driver at its pinned version, built once and kept in the cache (about 0.6 MB). Restored and
       # saved apart, so a failed check later in the job does not throw the build away.
       - id: tauri-driver-cache
@@ -342,8 +345,20 @@ jobs:
           Write-Host "$line ($source)"
           "EDGE_DRIVER=$driver" >> $env:GITHUB_ENV
           "- Edge driver: $line ($source)" >> $env:GITHUB_STEP_SUMMARY
-      # The checks of docs/2.0/TESTING.md §4 inside the WebDriver build, against the check's own
-      # synthetic server: no xvfb, D-Bus or keyring session here, and the real Credential Manager.
+      # The native check's test mode inside the test shell's WebDriver build (uniiverse-test.exe): the
+      # shell's own checks again, under the test shell's identifier (its window's class, its data folder
+      # and lock) and with dist-test/'s policy, and the app itself with the test flavor's hooks: its disk
+      # store on WebView2's origin-private file system, and the member's Team Hub. Its own driver log
+      # and screenshot, and a limit of its own; whether it passes or not, the release shell's check runs.
+      - name: Native check of the test shell (tauri-driver, WebView2)
+        if: ${{ !cancelled() && steps.webdriver-build.outcome == 'success' && steps.tauri-driver.outcome == 'success' && steps.edge-driver.outcome == 'success' }}
+        timeout-minutes: 15
+        working-directory: apps/desktop
+        shell: pwsh
+        run: node scripts/native-check.mjs --build test --native-driver "$env:EDGE_DRIVER" --driver-log "$env:RUNNER_TEMP\msedgedriver-test.log" --screenshot "$env:RUNNER_TEMP\native-check-test.png"
+      # The checks of docs/2.0/TESTING.md §4 inside the release shell's WebDriver build (the check's
+      # default mode, --build release), against the check's own synthetic server: no xvfb, D-Bus or
+      # keyring session here, and the real Credential Manager.
       # The app's window is read, moved and closed from outside through Win32, by a small tool the
       # check compiles as it starts with the .NET Framework's own csc.exe (scripts/native-check-win32.cs).
       # msedgedriver keeps its own log of the launch, which the check quotes if the session does not
@@ -362,6 +377,8 @@ jobs:
           path: |
             apps/desktop/test-results/**/*.md
             apps/desktop/test-results/**/*.png
+            ${{ runner.temp }}/native-check-test.png
+            ${{ runner.temp }}/msedgedriver-test.log
             ${{ runner.temp }}/native-check.png
             ${{ runner.temp }}/msedgedriver.log
           retention-days: 7
