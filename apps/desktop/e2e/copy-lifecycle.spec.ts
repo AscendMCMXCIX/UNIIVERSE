@@ -40,6 +40,17 @@ const START_LIMIT = 90_000;
 /** The first page of either flavor at /team: the member's Team Hub in the test flavor; Sign in in the release build, where nobody is signed in. */
 const FIRST_PAGE = /^(Team Hub|Sign in)$/;
 const REPLACED = "Your local copy was replaced";
+/** How soon a start finds a copy whose files are gone and begins replacing it (case 7): the handle watch's work, far from the watchdog's stop 60 s after the worker said it was opening. */
+const FIND_LIMIT = 15_000;
+/*
+  How long a replacement may take, from the stage that says it began to the notice that it is done
+  (case 7). It makes two databases on disk, the control check's and then the copy, each with a pool
+  of 3,000 files, and removes the damaged copy and the control check's database (ADR 0024). On
+  Windows every one of those files is created or removed on NTFS under Defender's scan: in Desktop
+  run 48829656594 the first replacement took 47 s from the start to the notice on GitHub's
+  windows-2025 runner, where its Linux runner passed the whole case, both replacements, in 32.4 s.
+*/
+const REPLACE_LIMIT = process.platform === "win32" ? 75_000 : 30_000;
 
 interface Boot {
   existing?: number;
@@ -197,6 +208,24 @@ const replacedToast = (page: Page) => page.getByTestId("toast").filter({ hasText
 /** The toast after a rebuild, with the sentence that says why. */
 async function expectReplaced(page: Page, sentence: string, timeout = START_LIMIT): Promise<void> {
   await expect(replacedToast(page)).toContainText(sentence, { timeout });
+}
+
+/** When this page's start began replacing the copy, and when it showed the notice with the sentence: ms from the page's start (watchStart). */
+async function replacementTimes(page: Page, sentence: string): Promise<{ began: number; done: number }> {
+  const log = await seen(page);
+  const began = log.find((entry) => entry.kind === "start-stage" && entry.detail?.startsWith("replacing"))?.at;
+  const done = log.find((entry) => entry.kind === "toast" && (entry.detail ?? "").includes(REPLACED) && (entry.detail ?? "").includes(sentence))?.at;
+  expect(began, "the start's replacing stage").toBeDefined();
+  expect(done, "the notice that the copy was replaced").toBeDefined();
+  return { began: began!, done: done! };
+}
+
+/** Case 7's two bounds on a replacement: found within seconds (the handle watch), and made within REPLACE_LIMIT; the times go to the log as numbers. */
+async function expectPromptReplacement(page: Page, what: string): Promise<void> {
+  const { began, done } = await replacementTimes(page, "It was damaged.");
+  console.log(`copy-lifecycle case 7, ${what}: replacing began ${Math.round(began)} ms after the page's start; replaced ${Math.round(done - began)} ms later`);
+  expect(began, "the replacement begins within seconds of the start").toBeLessThan(FIND_LIMIT);
+  expect(done - began, "the replacement is done within its limit").toBeLessThan(REPLACE_LIMIT);
 }
 
 const boot = (page: Page) => page.evaluate(() => (window as unknown as { __desktopBoot: Boot }).__desktopBoot);
@@ -622,12 +651,11 @@ test.describe("the local copy's lifecycle", () => {
       expect(first).toBeTruthy();
       const { pool } = ahpState((await onDisk(page)).state ?? "");
       expect(await removeData(page, pool)).toBeGreaterThan(0);
-      let started = Date.now();
       await openApp(page);
       // Without the handle watch, PGlite's file system waits for ever on a pool file it cannot open:
-      // the start would stop as stuck after 60 s instead.
-      await expectReplaced(page, "It was damaged.", 30_000);
-      expect(Date.now() - started).toBeLessThan(30_000);
+      // the start would stop as stuck 60 s after the worker said it was opening, and never replace it.
+      await expectReplaced(page, "It was damaged.");
+      await expectPromptReplacement(page, "pool files gone");
       const second = await boot(page);
       expect(second).toMatchObject({ repaired: "damaged" });
       expect(second.copyId).not.toBe(first);
@@ -638,10 +666,9 @@ test.describe("the local copy's lifecycle", () => {
       // The control check's directory went with the start that made it (M1-LC-1): the copy and its seal alone.
       expect(rebuilt.root).toEqual([COPY, SEAL]);
       expect(await removeData(page, [treeFile(rebuilt.state ?? "")])).toBe(1);
-      started = Date.now();
       await openApp(page);
-      await expectReplaced(page, "It was damaged.", 30_000);
-      expect(Date.now() - started).toBeLessThan(30_000);
+      await expectReplaced(page, "It was damaged.");
+      await expectPromptReplacement(page, "a file of its tree gone");
       expect((await boot(page)).copyId).not.toBe(second.copyId);
     }, { from: made });
   });
