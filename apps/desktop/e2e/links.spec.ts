@@ -4,7 +4,9 @@ import { expect, test, type Page } from "@playwright/test";
   Links in the desktop's one window (docs/2.0/decisions/0016-window-and-shell.md).
     - A link to one of the app's own pages that asks for a new window (target=_blank, Ctrl, Meta or
       Shift, the middle button) opens its page in this window, through the router
-      (src/router/link-target.ts and app.tsx's listeners), as Admin Mode's three such links do.
+      (src/router/link-target.ts and app.tsx's listeners), as Admin Mode's three such links do. The
+      router opens the very address the listeners judged to be the app's, whole: an address whose
+      path begins with "//" stays on the app's origin.
     - Nothing takes the window itself anywhere else. The router asks for a new window for any other
       address (window.open, which the shell refuses or hands to the system browser:
       src-tauri/src/links.rs), and the listeners leave every other link to the browser's default,
@@ -220,6 +222,54 @@ test("the router never takes the window away from the app: any other address ask
   const before = await generation(page);
   await page.evaluate(() => (window as unknown as Hooks).__desktopRouter.push("/players"));
   await expectShown(page, "/players", before);
+});
+
+test("a link to the app's own page whose path begins with // opens that very address in this window, never another host", async ({ page, baseURL }) => {
+  await page.addInitScript(() => {
+    const opened: string[][] = [];
+    (window as unknown as { __opened: string[][] }).__opened = opened;
+    window.open = (...args: unknown[]) => (opened.push(args.map(String)), null);
+  });
+  await open(page, "/team", "member", (p) => expect(p.getByRole("heading", { level: 1, name: "Team Hub" })).toBeVisible({ timeout: 60_000 }));
+  const seen = await guard(page, baseURL!);
+  const app = new URL(baseURL!);
+  // Dot segments resolve these to the app's own addresses, whose paths begin with "//". The path
+  // alone, read again against the page, would name another host ("//players" is http://players/):
+  // the listener opens the address it decided on, whole.
+  const links: Array<{ href: string; target?: string; click: Parameters<Page["click"]>[1]; address: string; heading: string }> = [
+    { href: "/.//players", target: "_blank", click: {}, address: "//players", heading: "Players" },
+    { href: "/team/..//example.invalid/team", target: "_blank", click: {}, address: "//example.invalid/team", heading: "This page does not exist" },
+    { href: "/.//example.invalid/team", click: { modifiers: ["Control"] }, address: "//example.invalid/team", heading: "This page does not exist" },
+    { href: "/.//example.invalid/team", click: { button: "middle" }, address: "//example.invalid/team", heading: "This page does not exist" },
+  ];
+  for (const [index, link] of links.entries()) {
+    const id = `probe-slashes-${index}`;
+    await page.evaluate(({ id, href, target }) => {
+      const a = document.createElement("a");
+      a.id = id;
+      a.href = href;
+      if (target) a.target = target;
+      a.textContent = `slashes ${id}`;
+      a.style.cssText = "position:fixed;left:8px;top:8px;z-index:2147483647;padding:8px;background:white";
+      document.body.append(a);
+    }, { id, href: link.href, target: link.target });
+    const before = await generation(page);
+    await page.click(`#${id}`, link.click);
+    const what = `${link.href} ${JSON.stringify(link.click)}${link.target ? ` target=${link.target}` : ""}`;
+    // Where the window is, and what was asked of window.open, until the click has had its effect.
+    await expect
+      .poll(() => page.evaluate(() => ({ origin: location.origin, address: `${location.pathname}${location.search}`, opened: (window as unknown as { __opened: string[][] }).__opened })), { message: what })
+      .toEqual({ origin: app.origin, address: link.address, opened: [] });
+    await expect(page.getByRole("heading", { level: 1, name: link.heading }), what).toBeVisible();
+    // A page that answers the address is rendered there, by the router.
+    if (link.heading === "Players") await expectShown(page, link.address, before);
+    await page.evaluate((id) => document.getElementById(id)?.remove(), id);
+    const back = await generation(page);
+    await page.evaluate(() => (window as unknown as Hooks).__desktopRouter.push("/team"));
+    await expectShown(page, "/team", back);
+  }
+  expect(seen.windows, "new windows opened").toEqual([]);
+  expectStayed(seen);
 });
 
 test("the link listeners leave every link outside the app to the browser, whatever the click asks", async ({ page, baseURL }) => {

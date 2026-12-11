@@ -228,7 +228,9 @@ export function DesktopApp({ RootLayout, initial, rootMetadata }: { RootLayout: 
       const url = inAppTarget(event, window.location.href);
       if (!url) return;
       event.preventDefault();
-      router.push(`${url.pathname}${url.search}${url.hash}`);
+      // The whole address that was judged to be the app's, never its path alone: a path that
+      // begins with "//" (left by dot segments, "/.//host/x") would be read as another host.
+      router.push(url.href);
     };
     window.addEventListener("popstate", onPop);
     document.addEventListener("click", onClick);
