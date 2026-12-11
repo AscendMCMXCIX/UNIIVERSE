@@ -641,4 +641,5 @@ Fixed under delegation on this branch, unless marked otherwise:
 - **`TESTING.md` §5:** the Desktop workflow's real path filters and Windows runner (`windows-2025`), in place of the outline's.
 - **A migration number:** `ARCHITECTURE.md` named 0044 and `src/domain/branding.ts` named 0043 for the product-name migration; the file is `drizzle/0045_keep_product_name.sql`.
 - **The privacy notice's services list** (Q1b): yours.
+- **Where Riot's key lives** (A6): ADR 0007 said only in the server's environment, on Vercel. With the global builds switched on it is also in a protected GitHub Actions environment (`docs/GLOBAL_BUILDS.md`, step 4). ADR 0019 corrects it, and ADR 0007 says so at the top.
 - **Riot's registration texts** (A6): "Data Dragon art" on the public page, and no desktop paragraph. Draft pull request #389 corrects both on `main` once you approve its merge (yours).

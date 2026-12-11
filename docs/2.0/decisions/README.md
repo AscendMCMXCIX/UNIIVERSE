@@ -10,7 +10,7 @@ Each record states one decision: its context, what was decided, the alternatives
 | [0004](0004-local-database.md) | PGlite in a worker, on the origin-private file system | Accepted; amended by 0019 |
 | [0005](0005-sync.md) | Hybrid replication, scope decided by the server | Accepted (open items in `docs/2.0/SYNC.md` §14); amended by 0011 |
 | [0006](0006-desktop-auth.md) | Desktop sign-in: device sessions, token in the OS store | Accepted with option A by 0019 |
-| [0007](0007-riot-server-only.md) | Riot's key and Riot's API stay on the server | Accepted; the Riot registration update is the owner's |
+| [0007](0007-riot-server-only.md) | Riot's key and Riot's API stay on the server | Accepted; the Riot registration update is the owner's; where the key lives corrected by 0019 |
 | [0008](0008-updates-and-signing.md) | Signed updates; code-signing and distribution options | Proposed: signing and distribution are the owner's; amended by 0019 |
 | [0009](0009-infrastructure-and-budget.md) | No new paid service; the free plans' limits shape the design | Accepted; one premise corrected by 0011 |
 | [0010](0010-website-preservation.md) | The website stays first-class, with one-to-one parity | Accepted |
