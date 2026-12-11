@@ -1,6 +1,7 @@
 //! The shell's configuration stays narrow: one capability for the main window granting the app's
-//! own six commands and nothing else, a content security policy that lets the web view reach no
-//! remote server and load no image from another host but through the shell's image scheme, no
+//! own six commands and nothing else, a content security policy that lets the web view's commands
+//! through Tauri's IPC protocol and reach no remote server, and load no image from another host but
+//! through the shell's image scheme, no
 //! asset protocol, no global Tauri object, the https scheme on Windows
 //! (fixed for good: changing it later would move the web view's storage, the local database
 //! included, to another origin), and no updater configuration that does not require signed versions.
@@ -84,6 +85,62 @@ fn one_capability_grants_the_app_s_commands_and_nothing_else() {
     );
 }
 
+/// The IPC sources connect-src must hold: every native command travels by Tauri's custom protocol,
+/// ipc://localhost on Linux and http://ipc.localhost from WebView2, whose https form (the main window
+/// uses the https scheme) the http source lets through too (CSP 3; Desktop run 48451022675). Without
+/// them Tauri falls back to postMessage for good. build/policy.mjs (CONNECT_SRC) holds the same rule.
+const CONNECT_SRC_REQUIRED: [&str; 2] = ["ipc:", "http://ipc.localhost"];
+/// All connect-src may hold: the IPC sources and the app's own origin, so that the page's fetch()
+/// reaches no server the native side does not mediate.
+const CONNECT_SRC_ALLOWED: [&str; 3] = ["'self'", "ipc:", "http://ipc.localhost"];
+
+/// What breaks the connect-src rule: each IPC source the directive lacks (all of them when there is
+/// none, and default-src would rule), then each source beyond the allowed ones.
+fn connect_src_problems(sources: Option<&str>) -> Vec<String> {
+    let sources: Vec<&str> = sources.unwrap_or_default().split_whitespace().collect();
+    let lacks = CONNECT_SRC_REQUIRED
+        .iter()
+        .filter(|source| !sources.contains(source))
+        .map(|source| format!("connect-src lacks {source}"));
+    let holds = sources
+        .iter()
+        .filter(|source| !CONNECT_SRC_ALLOWED.contains(source))
+        .map(|source| format!("connect-src holds {source}"));
+    lacks.chain(holds).collect()
+}
+
+#[test]
+fn the_connect_src_rule_requires_the_ipc_sources_and_allows_nothing_else() {
+    let both_lacking = vec![
+        "connect-src lacks ipc:".to_owned(),
+        "connect-src lacks http://ipc.localhost".to_owned(),
+    ];
+    // No connect-src at all: default-src would rule, which lets no IPC request through.
+    assert_eq!(connect_src_problems(None), both_lacking);
+    // The app's own origin alone.
+    assert_eq!(connect_src_problems(Some("'self'")), both_lacking);
+    assert_eq!(
+        connect_src_problems(Some("'self' ipc:")),
+        vec!["connect-src lacks http://ipc.localhost".to_owned()]
+    );
+    assert_eq!(
+        connect_src_problems(Some("'self' http://ipc.localhost")),
+        vec!["connect-src lacks ipc:".to_owned()]
+    );
+    assert_eq!(
+        connect_src_problems(Some(
+            "'self' ipc: http://ipc.localhost https://ipc.localhost https://example.com"
+        )),
+        vec![
+            "connect-src holds https://ipc.localhost".to_owned(),
+            "connect-src holds https://example.com".to_owned(),
+        ]
+    );
+    // 'self' is allowed, not required.
+    assert!(connect_src_problems(Some("ipc:  http://ipc.localhost")).is_empty());
+    assert!(connect_src_problems(Some("'self' ipc: http://ipc.localhost")).is_empty());
+}
+
 #[test]
 fn the_web_view_reaches_no_remote_server_and_runs_no_injected_script() {
     let config = read("tauri.conf.json");
@@ -98,12 +155,10 @@ fn the_web_view_reaches_no_remote_server_and_runs_no_injected_script() {
             .unwrap_or_default()
             .to_owned()
     };
-    for source in directive("connect-src").split_whitespace() {
-        assert!(
-            ["'self'", "ipc:", "http://ipc.localhost"].contains(&source),
-            "connect-src {source}"
-        );
-    }
+    assert_eq!(
+        connect_src_problems(csp.get("connect-src").and_then(Value::as_str)),
+        Vec::<String>::new()
+    );
     // Images: the app's own, data and blob URLs, and the image scheme in both its forms
     // (imagecache://localhost on Linux, https://imagecache.localhost from WebView2 with
     // useHttpsScheme); no remote host, Data Dragon's included: the shell fetches them (src/images).
@@ -204,7 +259,11 @@ fn the_window_s_class_is_the_running_identifier_given_by_the_shell() {
     };
     let class = uniiverse_desktop::instance::window_class;
     assert_eq!(class(&running(identifier)), identifier);
-    let test_shell = format!("{identifier}.test");
+    // The test shell's own identifier (tauri.test.conf.json, which scripts/build-shells.mjs merges).
+    let test_shell = read("tauri.test.conf.json")["identifier"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     assert_eq!(class(&running(&test_shell)), test_shell);
     assert_ne!(class(&running(&test_shell)), class(&running(identifier)));
     // window.rs gives the window that class, from the running app's configuration, once
@@ -586,6 +645,112 @@ fn the_version_has_one_source_package_json() {
     );
 }
 
+/// A JSON Merge Patch (RFC 7396), as `tauri build --config <file>` merges a file over
+/// tauri.conf.json (tauri-codegen's get_config, json_patch::merge): an object merges key by key,
+/// null removes a key, anything else replaces what was there.
+fn merge_patch(target: &mut Value, patch: &Value) {
+    let Value::Object(patch) = patch else {
+        *target = patch.clone();
+        return;
+    };
+    if !target.is_object() {
+        *target = Value::Object(serde_json::Map::new());
+    }
+    let map = target.as_object_mut().unwrap();
+    for (key, value) in patch {
+        if value.is_null() {
+            map.remove(key);
+        } else {
+            merge_patch(map.entry(key.clone()).or_insert(Value::Null), value);
+        }
+    }
+}
+
+/// Every leaf of a JSON object, as a dotted path to its value.
+fn leaves(value: &Value, prefix: &str, out: &mut Vec<(String, Value)>) {
+    match value {
+        Value::Object(map) if !map.is_empty() => {
+            for (key, value) in map {
+                let path = if prefix.is_empty() {
+                    key.clone()
+                } else {
+                    format!("{prefix}.{key}")
+                };
+                leaves(value, &path, out);
+            }
+        }
+        _ => out.push((prefix.to_owned(), value.clone())),
+    }
+}
+
+#[test]
+fn the_merge_patch_is_rfc_7396() {
+    let mut target = serde_json::json!({ "a": { "b": 1, "c": [1, 2] }, "d": "e", "f": 1 });
+    merge_patch(
+        &mut target,
+        &serde_json::json!({ "a": { "c": [3], "g": { "h": true } }, "d": null, "i": 2 }),
+    );
+    assert_eq!(
+        target,
+        serde_json::json!({ "a": { "b": 1, "c": [3], "g": { "h": true } }, "f": 1, "i": 2 })
+    );
+}
+
+#[test]
+fn the_test_shell_overrides_five_keys_and_nothing_else() {
+    // scripts/build-shells.mjs builds the test shell with this file merged over tauri.conf.json:
+    // the test flavor's folder and build, an identifier of its own, a name of its own, no bundle.
+    let test = read("tauri.test.conf.json");
+    let mut found = Vec::new();
+    leaves(&test, "", &mut found);
+    found.sort_by(|a, b| a.0.cmp(&b.0));
+    let expected: Vec<(String, Value)> = [
+        ("build.beforeBuildCommand", Value::from("pnpm build:test")),
+        ("build.frontendDist", Value::from("../dist-test")),
+        ("bundle.active", Value::from(false)),
+        ("identifier", Value::from("app.uniiverse.desktop.test")),
+        ("productName", Value::from("UNIIVERSE Test")),
+    ]
+    .into_iter()
+    .map(|(path, value)| (path.to_owned(), value))
+    .collect();
+    assert_eq!(found, expected);
+    // No app key: the window, its security policy and its capabilities are the release shell's.
+    assert!(
+        test.get("app").is_none(),
+        "the test shell changes nothing of the app"
+    );
+    assert!(test.get("$schema").is_none());
+
+    let release = read("tauri.conf.json");
+    let shipped = release["identifier"].as_str().unwrap();
+    let identifier = test["identifier"].as_str().unwrap();
+    assert!(identifier.ends_with(".test"), "{identifier}");
+    assert_ne!(identifier, shipped);
+    assert_eq!(identifier, format!("{shipped}.test"));
+
+    // Merged as the CLI merges it, the configuration is one Tauri accepts, with the test shell's
+    // identifier, name and folder, and the release shell's app section, unchanged.
+    let mut merged = release.clone();
+    merge_patch(&mut merged, &test);
+    assert_eq!(merged["app"], release["app"]);
+    assert_eq!(merged["bundle"]["active"], false);
+    std::env::set_current_dir(env!("CARGO_MANIFEST_DIR")).unwrap();
+    let parse = |config: &Value| -> tauri::utils::config::Config {
+        serde_json::from_value(config.clone())
+            .unwrap_or_else(|e| panic!("Tauri's parser refuses the configuration: {e}"))
+    };
+    let (test_shell, release_shell) = (parse(&merged), parse(&release));
+    assert_eq!(test_shell.identifier, identifier);
+    assert_eq!(test_shell.product_name.as_deref(), Some("UNIIVERSE Test"));
+    assert!(!test_shell.bundle.active);
+    assert_eq!(test_shell.version, release_shell.version);
+    // Its own window class, so neither shell brings the other's window forward (K24).
+    let class = uniiverse_desktop::instance::window_class;
+    assert_eq!(class(&test_shell), identifier);
+    assert_ne!(class(&test_shell), class(&release_shell));
+}
+
 #[test]
 fn the_server_client_is_given_the_app_s_package_version() {
     // run() starts the event loop, so no test calls it: its wiring is held by text, as
@@ -594,7 +759,21 @@ fn the_server_client_is_given_the_app_s_package_version() {
     let lib =
         std::fs::read_to_string(format!("{}/src/lib.rs", env!("CARGO_MANIFEST_DIR"))).unwrap();
     assert!(lib.contains("let version = context.package_info().version.to_string();"));
-    assert!(lib.contains("server: server_client(&version),"));
+    assert!(lib.contains("server: server_client(&identifier, &version),"));
+}
+
+#[test]
+fn the_session_is_stored_under_the_running_build_s_identifier() {
+    // Each build keeps its own session token (src/secure.rs): the release shell's identifier, or the
+    // test shell's own from tauri.test.conf.json, names its entry in the credential store, as it
+    // names its data folder, lock and window class (K24). So the two shells never share a session
+    // on a machine that runs both against one server, as the Desktop workflow's Windows job does.
+    // run() is held by text, as above; the entries themselves are tested in src/secure.rs.
+    let lib =
+        std::fs::read_to_string(format!("{}/src/lib.rs", env!("CARGO_MANIFEST_DIR"))).unwrap();
+    assert!(lib.contains("let identifier = context.config().identifier.clone();"));
+    assert!(lib.contains("server: server_client(&identifier, &version),"));
+    assert!(lib.contains("secure::platform_token_store(identifier, &host)"));
 }
 
 #[test]

@@ -67,7 +67,7 @@ const DATA_FOLDER = "app.uniiverse.desktop";
 // page is looked for under any of Tauri's origins, so that a different one is reported, not missed.
 const APP_ORIGIN = "https://tauri.localhost";
 const ORIGINS = [APP_ORIGIN, "http://tauri.localhost", "tauri://localhost"];
-const SESSION_TARGET = "desktop-session@127.0.0.1.UNIIVERSE";
+const SESSION_TARGET = "desktop-session@127.0.0.1.app.uniiverse.desktop";
 // Kept in step with native-check.mjs (the release start's outcome) and src/testing/start-inputs.ts.
 const HOOK_NAMES = ["__desktopDb", "__desktopRouter", "__desktopNavTimings", "__desktopBoot"];
 const RELEASE_ALERT = "Something went wrong while opening this page.";

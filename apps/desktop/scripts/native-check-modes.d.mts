@@ -1,0 +1,31 @@
+/** Types of scripts/native-check-modes.mjs, for its unit test. */
+export type Mode = "release" | "test";
+/** A JSON value, as the configuration files hold. */
+export type Json = string | number | boolean | null | Json[] | { [key: string]: Json };
+export interface Check {
+  name: string;
+  mode: Mode | "both";
+  hooks: boolean;
+}
+export interface Shell {
+  mode: Mode;
+  config: { [key: string]: Json };
+  identifier: string;
+  otherIdentifier: string;
+  productName: string;
+  app: string;
+  dist: string;
+}
+export declare const MODES: readonly ["release", "test"];
+export declare function buildMode(argv: readonly string[]): Mode;
+export declare function mergePatch(target: unknown, patch: unknown): Json;
+export declare function shellOf(mode: Mode, options: { root: string; windows: boolean; targetDir: string; conf?: unknown; testConf?: unknown }): Shell;
+export declare function copyNames(root: string): { copy: string; testCopy: string };
+export declare const CHECKS: Readonly<Record<string, Readonly<Check>>>;
+export declare const CHECK: Readonly<Record<string, string>>;
+export declare function runsIn(check: Readonly<Check>, mode: Mode): boolean;
+export declare function checksOf(mode: Mode): string[];
+export declare function undecided(mode: Mode, results: ReadonlyArray<{ name: string }>): string[];
+export declare function requestKind(request: { method: string; path: string }): "sign_in" | "sign_out" | "server_request" | null;
+export declare function userAgentOf(version: string): string;
+export declare function userAgentProblems(requests: ReadonlyArray<{ method: string; path: string; userAgent: string | null }>, version: string): string[];

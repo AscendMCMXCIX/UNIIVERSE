@@ -22,7 +22,11 @@ import { describe, expect, it } from "vitest";
   - its Edge driver step takes a driver only of the WebView2 runtime's whole version. The step's own
     script runs here with stand-in drivers wherever PowerShell does, except on Windows, where a
     stand-in msedgedriver.exe cannot be a script (there the native check compares the two versions
-    its WebDriver session reports).
+    its WebDriver session reports);
+  - the native check runs in both of its modes, each in a step of its own with its own limit, driver
+    log and screenshot (which the failure upload takes), on the same condition, so that neither's
+    failure skips the other: the test shell's (--build test), then the release shell's (its default
+    mode), inside the WebDriver builds of both shells (one step, scripts/build-shells.mjs --webdriver).
 */
 
 const repo = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
@@ -90,6 +94,8 @@ const PATHS = under(lineOf("    paths:", PULL_REQUEST))
   .filter(isContent)
   .map((line) => line.trim().replace(/^- /, "").replace(/^"(.*)"$/, "$1"));
 const JOBS = lineOf("jobs:");
+/** The Windows job's native checks, in order: the test shell's (--build test), then the release shell's (its default mode). */
+const NATIVE_CHECKS = ["Native check of the test shell (tauri-driver, WebView2)", "Native check (tauri-driver, WebView2)"] as const;
 
 /** Files outside apps/desktop that the Desktop jobs read, each with what reads it. */
 const INPUTS: Record<string, string> = {
@@ -168,15 +174,57 @@ describe("the Desktop workflow", () => {
 
   it("ends a native check that hangs within minutes, not at its job's limit (run 48483374917 waited 50 minutes on one)", () => {
     const windows = lineOf("  windows:", JOBS);
-    const step = lineOf("      - name: Native check (tauri-driver, WebView2)", windows);
     /** The timeout-minutes of a job's or a step's own lines. */
     const limit = (lines: string[], indent: string) => Number(lines.find((line) => line.startsWith(`${indent}timeout-minutes: `))?.slice(indent.length + "timeout-minutes: ".length));
-    const job = limit(under(windows), "    ");
-    const check = limit(under(step), "        ");
-    expect(under(step).join("\n")).toContain("run: node scripts/native-check.mjs ");
-    expect(job).toBe(75);
-    expect(check).toBeGreaterThan(0);
-    expect(check).toBeLessThanOrEqual(15);
+    expect(limit(under(windows), "    ")).toBe(75);
+    for (const name of NATIVE_CHECKS) {
+      const step = lineOf(`      - name: ${name}`, windows);
+      const check = limit(under(step), "        ");
+      expect(under(step).join("\n"), name).toContain("run: node scripts/native-check.mjs ");
+      expect(check, name).toBeGreaterThan(0);
+      expect(check, name).toBeLessThanOrEqual(15);
+    }
+  });
+
+  it("runs the native check in both of its modes, each in its own shell's WebDriver build, each whatever the other's outcome", () => {
+    const windows = lineOf("  windows:", JOBS);
+    /** A step's own lines, comments left out. */
+    const stepLines = (first: string) => under(lineOf(first, windows)).filter(isContent);
+    // One step builds both shells' WebDriver builds: the test shell first, then the release shell,
+    // which then is target/release/uniiverse.exe as before (scripts/build-shells.mjs, its own tests).
+    const build = stepLines("      - id: webdriver-build");
+    expect(build).toContain("        working-directory: apps/desktop");
+    expect(build).toContain("        run: node scripts/build-shells.mjs --webdriver");
+    expect(WORKFLOW).not.toContain("scripts/webdriver-build.mjs");
+    // Each mode in its own step: the test shell's (--build test), then the release shell's (the default
+    // mode, with no --build or --build release), on the same condition, so one's failure skips neither.
+    const [testCheck, releaseCheck] = NATIVE_CHECKS.map((name) => stepLines(`      - name: ${name}`));
+    expect(lineOf(`      - name: ${NATIVE_CHECKS[0]}`, windows)).toBeLessThan(lineOf(`      - name: ${NATIVE_CHECKS[1]}`, windows));
+    const condition = "        if: ${{ !cancelled() && steps.webdriver-build.outcome == 'success' && steps.tauri-driver.outcome == 'success' && steps.edge-driver.outcome == 'success' }}";
+    const runOf = (lines: string[]) => lines.find((line) => line.startsWith("        run: "))!;
+    for (const lines of [testCheck!, releaseCheck!]) {
+      expect(lines).toContain(condition);
+      expect(lines).toContain("        working-directory: apps/desktop");
+      expect(lines).toContain("        shell: pwsh");
+      expect(lines.filter((line) => line.startsWith("        run: "))).toHaveLength(1);
+    }
+    expect(runOf(testCheck!)).toContain("run: node scripts/native-check.mjs --build test ");
+    expect(runOf(releaseCheck!)).not.toMatch(/--build (?!release\b)/);
+    // Each its own driver log and screenshot, both taken by the failure upload.
+    const files = [
+      ["msedgedriver-test.log", "native-check-test.png"],
+      ["msedgedriver.log", "native-check.png"],
+    ] as const;
+    const paths = under(lineOf("          path: |", lineOf("      - uses: actions/upload-artifact@v7", windows)))
+      .filter(isContent)
+      .map((line) => line.trim());
+    for (const [i, lines] of [testCheck!, releaseCheck!].entries()) {
+      const [log, screenshot] = files[i]!;
+      expect(runOf(lines)).toContain(`--driver-log "$env:RUNNER_TEMP\\${log}"`);
+      expect(runOf(lines)).toContain(`--screenshot "$env:RUNNER_TEMP\\${screenshot}"`);
+      expect(paths).toContain(`\${{ runner.temp }}/${log}`);
+      expect(paths).toContain(`\${{ runner.temp }}/${screenshot}`);
+    }
   });
 
   it("runs the package checks and the BitLocker probe only by hand, each with its own input ticked, never on a pull request", () => {

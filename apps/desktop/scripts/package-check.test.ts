@@ -242,11 +242,15 @@ describe("the package checks' files, as text", () => {
     expect(rust("window_state.rs")).toContain('pub const STATE_FILE: &str = "window-state.json";');
     expect(mjs).toContain('const MARKERS = { shell: "instance.lock", windowState: "window-state.json", webview: join("EBWebView", "Local State") };');
     expect(ps1).toContain("$Markers = [ordered]@{ shell = 'instance.lock'; windowState = 'window-state.json'; webview = 'EBWebView\\Local State' }");
-    // windows-native-keyring-store names a credential <user>.<service>.
-    expect(rust("secure.rs")).toContain('const SERVICE: &str = "UNIIVERSE";');
+    // windows-native-keyring-store names a credential <user>.<service>. The service is the running
+    // build's identifier (secure.rs, from lib.rs's config), so the packaged release build's is tauri.conf.json's.
+    const identifier = (JSON.parse(text(join(desktop, "src-tauri", "tauri.conf.json"))) as { identifier: string }).identifier;
+    expect(identifier).toBe("app.uniiverse.desktop");
+    expect(rust("lib.rs")).toContain("let identifier = context.config().identifier.clone();");
+    expect(rust("secure.rs")).toContain("service: identifier.to_owned(),");
     expect(rust("secure.rs")).toContain('format!("desktop-session@{host}")');
-    expect(mjs).toContain('const SESSION_TARGET = "desktop-session@127.0.0.1.UNIIVERSE";');
-    expect(ps1).toContain("[string] $Target = 'desktop-session@127.0.0.1.UNIIVERSE'");
+    expect(mjs).toContain(`const SESSION_TARGET = "desktop-session@127.0.0.1.${identifier}";`);
+    expect(ps1).toContain(`[string] $Target = 'desktop-session@127.0.0.1.${identifier}'`);
     expect(rust("updates.rs")).toContain("this build has no safe update configuration");
     expect(mjs).toContain("/no safe update configuration/");
     // PGlite's pool: its sizes in the verdict module (POOL, pinned to the app's own below), and A7's hint.
@@ -257,7 +261,7 @@ describe("the package checks' files, as text", () => {
     const native = text(join(here, "native-check.mjs"));
     for (const name of ["__desktopDb", "__desktopRouter", "__desktopNavTimings", "__desktopBoot"]) expect(native).toContain(`"${name}"`);
     expect(mjs).toContain('const HOOK_NAMES = ["__desktopDb", "__desktopRouter", "__desktopNavTimings", "__desktopBoot"];');
-    expect(native).toContain('outcome.alert === "Something went wrong while opening this page."');
+    expect(native).toContain('launched.alert === "Something went wrong while opening this page."');
     expect(mjs).toContain('const RELEASE_ALERT = "Something went wrong while opening this page.";');
     expect(native).toContain('text.startsWith("UNIIVERSE could not start")');
     expect(mjs).toContain('text.startsWith("UNIIVERSE could not start")');

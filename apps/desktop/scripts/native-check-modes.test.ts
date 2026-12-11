@@ -1,0 +1,227 @@
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { describe, expect, it } from "vitest";
+import { defaultPaths } from "../build/release-scan.mjs";
+import { buildMode, CHECK, CHECKS, checksOf, MODES, mergePatch, requestKind, runsIn, shellOf, undecided, userAgentOf, userAgentProblems } from "./native-check-modes.mjs";
+
+/*
+  The native check's two modes (native-check-modes.mjs): which shell each checks, which checks each
+  runs, and the User-Agent rule both apply. The checks themselves run against the built shells, under
+  WebDriver (docs/2.0/TESTING.md §4).
+*/
+
+const desktop = join(dirname(fileURLToPath(import.meta.url)), "..");
+/** Cargo's target directory where nothing moves it, as cargo metadata reports it (build-shells.mjs, targetDirectory). */
+const targetDir = join(desktop, "src-tauri", "target");
+const release = join(targetDir, "release");
+const nativeCheck = readFileSync(join(desktop, "scripts", "native-check.mjs"), "utf8");
+
+describe("the mode", () => {
+  it("is --build release or --build test, release when not given", () => {
+    expect(buildMode([])).toBe("release");
+    expect(buildMode(["--app", "x"])).toBe("release");
+    expect(buildMode(["--build", "test"])).toBe("test");
+    expect(buildMode(["--app", "x", "--build", "release"])).toBe("release");
+    expect(MODES).toEqual(["release", "test"]);
+  });
+
+  it("refuses any other value, or none", () => {
+    expect(() => buildMode(["--build", "debug"])).toThrow(/--build is release or test, not "debug"/);
+    expect(() => buildMode(["--build"])).toThrow(/not nothing/);
+  });
+});
+
+describe("the configuration a shell is built with", () => {
+  it("merges as RFC 7396's JSON Merge Patch does (its appendix A)", () => {
+    expect(mergePatch({ a: "b" }, { a: "c" })).toEqual({ a: "c" });
+    expect(mergePatch({ a: "b" }, { b: "c" })).toEqual({ a: "b", b: "c" });
+    expect(mergePatch({ a: "b" }, { a: null })).toEqual({});
+    expect(mergePatch({ a: "b", b: "c" }, { a: null })).toEqual({ b: "c" });
+    expect(mergePatch({ a: ["b"] }, { a: "c" })).toEqual({ a: "c" });
+    expect(mergePatch({ a: "c" }, { a: ["b"] })).toEqual({ a: ["b"] });
+    expect(mergePatch({ a: { b: "c" } }, { a: { b: "d", c: null } })).toEqual({ a: { b: "d" } });
+    expect(mergePatch({ a: [{ b: "c" }] }, { a: [1] })).toEqual({ a: [1] });
+    expect(mergePatch(["a", "b"], ["c", "d"])).toEqual(["c", "d"]);
+    expect(mergePatch({ a: "b" }, ["c"])).toEqual(["c"]);
+    expect(mergePatch({ a: "foo" }, null)).toBeNull();
+    expect(mergePatch({ e: null }, { a: 1 })).toEqual({ e: null, a: 1 });
+    expect(mergePatch([1, 2], { a: "b", c: null })).toEqual({ a: "b" });
+    expect(mergePatch({}, { a: { bb: { ccc: null } } })).toEqual({ a: { bb: {} } });
+  });
+
+  it("leaves what it merges into unchanged", () => {
+    const target = { a: { b: 1 } };
+    mergePatch(target, { a: { b: 2 } });
+    expect(target).toEqual({ a: { b: 1 } });
+  });
+});
+
+describe("the shell each mode checks", () => {
+  it("release: the shell people install, its identifier, its binary and dist/", () => {
+    const shell = shellOf("release", { root: desktop, windows: false, targetDir });
+    expect(shell).toMatchObject({ mode: "release", identifier: "app.uniiverse.desktop", otherIdentifier: "app.uniiverse.desktop.test", productName: "UNIIVERSE", app: join(release, "uniiverse") });
+    expect(shell.dist).toBe(defaultPaths(desktop).dist);
+  });
+
+  it("test: the test shell, its own identifier, its own binary and dist-test/, the rest as the release shell's", () => {
+    const shell = shellOf("test", { root: desktop, windows: false, targetDir });
+    expect(shell).toMatchObject({ mode: "test", identifier: "app.uniiverse.desktop.test", otherIdentifier: "app.uniiverse.desktop", productName: "UNIIVERSE Test", app: join(release, "uniiverse-test") });
+    expect(shell.dist).toBe(defaultPaths(desktop).testDist);
+    expect(shell.config.app).toEqual(shellOf("release", { root: desktop, windows: false, targetDir }).config.app);
+  });
+
+  it("names the binaries with .exe on Windows", () => {
+    expect(shellOf("release", { root: desktop, windows: true, targetDir }).app).toBe(join(release, "uniiverse.exe"));
+    expect(shellOf("test", { root: desktop, windows: true, targetDir }).app).toBe(join(release, "uniiverse-test.exe"));
+  });
+
+  it("looks for each shell's binary in cargo's target directory, wherever CARGO_TARGET_DIR or build.target-dir puts it", () => {
+    const elsewhere = join(desktop, "..", "another-target");
+    expect(shellOf("release", { root: desktop, windows: false, targetDir: elsewhere }).app).toBe(join(elsewhere, "release", "uniiverse"));
+    expect(shellOf("test", { root: desktop, windows: true, targetDir: elsewhere }).app).toBe(join(elsewhere, "release", "uniiverse-test.exe"));
+    // native-check.mjs asks cargo for it, as scripts/build-shells.mjs does when it builds the shells there.
+    expect(nativeCheck).toContain('const shell = shellOf(mode, { root, windows, targetDir: targetDirectory(join(root, "src-tauri")) });');
+    expect(nativeCheck).toMatch(/^import \{[^}]*\btargetDirectory\b[^}]*\} from "\.\/build-shells\.mjs";$/m);
+  });
+
+  it("works from the configurations it is given", () => {
+    const conf = { identifier: "a.b", productName: "A", build: { frontendDist: "../one" }, app: { windows: [] } };
+    const shell = shellOf("test", { root: desktop, windows: false, targetDir, conf, testConf: { identifier: "a.b.test", build: { frontendDist: "../two" } } });
+    expect(shell).toMatchObject({ identifier: "a.b.test", otherIdentifier: "a.b", productName: "A", dist: join(desktop, "two") });
+  });
+});
+
+describe("the checks each mode runs", () => {
+  const ids = Object.keys(CHECKS);
+  const byMode = (mode: string) => ids.filter((id) => CHECKS[id]?.mode === mode);
+
+  it("each has a name of its own and declares a mode, release, test or both", () => {
+    const names = Object.values(CHECKS).map((check) => check.name);
+    expect(new Set(names).size).toBe(names.length);
+    expect(Object.values(CHECKS).every((check) => ["release", "test", "both"].includes(check.mode))).toBe(true);
+    expect(CHECK).toEqual(Object.fromEntries(ids.map((id) => [id, CHECKS[id]?.name])));
+  });
+
+  it("a check that needs the test flavor's hooks runs in test mode alone: the release build has none", () => {
+    expect(ids.filter((id) => CHECKS[id]?.hooks)).toEqual(["hooks", "diskStore", "teamHub"]);
+    expect(ids.filter((id) => CHECKS[id]?.hooks && CHECKS[id]?.mode !== "test")).toEqual([]);
+    expect(byMode("test")).toEqual(["hooks", "diskStore", "teamHub"]);
+  });
+
+  it("the window's checks, driven by script, and the release build's own run in release mode (K14)", () => {
+    expect(byMode("release")).toEqual(["shown", "close", "title", "external", "refused", "newWindow", "noHooks", "start", "addressParameters", "noDemoImage", "copy", "second", "reopen", "throttle", "placement", "roundTrip"]);
+  });
+
+  it("the shell's own checks run in both: the session, the policy, the IPC, the commands, the server calls and the User-Agent", () => {
+    expect(byMode("both")).toEqual([
+      "launch",
+      "origin",
+      "identity",
+      "policy",
+      "transport",
+      "isolation",
+      "evaluation",
+      "injected",
+      "srcdoc",
+      "granted",
+      "refusedCommands",
+      "updateCheck",
+      "refusedCalls",
+      "wrongSignIn",
+      "signIn",
+      "bearer",
+      "redirect",
+      "expired",
+      "signOut",
+      "tokenNativeOnly",
+      "userAgent",
+    ]);
+  });
+
+  it("a mode runs its own checks and both modes', never the other mode's", () => {
+    expect(checksOf("release")).toEqual(ids.filter((id) => CHECKS[id]?.mode !== "test").map((id) => CHECKS[id]?.name));
+    expect(checksOf("test")).toEqual(ids.filter((id) => CHECKS[id]?.mode !== "release").map((id) => CHECKS[id]?.name));
+    expect(runsIn({ name: "x", mode: "both", hooks: false }, "test")).toBe(true);
+    expect(runsIn({ name: "x", mode: "release", hooks: false }, "test")).toBe(false);
+  });
+
+  it("a check of the mode with no outcome is undecided, and only those", () => {
+    const decided = checksOf("test").slice(1).map((name) => ({ name }));
+    expect(undecided("test", decided)).toEqual([CHECK.launch]);
+    expect(undecided("test", [...decided, { name: CHECK.launch! }, { name: CHECK.shown! }])).toEqual([]);
+    expect(undecided("release", [])).toEqual(checksOf("release"));
+  });
+
+  it("native-check.mjs records and skips every check by its declared name, and runs each one", () => {
+    // No name written out where a check is recorded or skipped: each comes from CHECK.
+    expect(nativeCheck.match(/\b(?:record|skip)\(\s*["'`]/g) ?? []).toEqual([]);
+    expect(ids.filter((id) => !new RegExp(`\\bCHECK\\.${id}\\b`).test(nativeCheck))).toEqual([]);
+    const used = [...nativeCheck.matchAll(/\bCHECK\.(\w+)/g)].map((match) => match[1]);
+    expect(used.filter((id) => !ids.includes(id!))).toEqual([]);
+  });
+});
+
+describe("the end of a run", () => {
+  /** A top-level block of native-check.mjs, from the line that opens it to its closing brace at the margin. */
+  const blockFrom = (opening: string) => {
+    const from = nativeCheck.indexOf(opening);
+    if (from < 0) throw new Error(`native-check.mjs has no ${JSON.stringify(opening)}`);
+    return nativeCheck.slice(from, nativeCheck.indexOf("\n}\n", from));
+  };
+
+  it("signs the session's app out before it ends the session, so a run that stopped signed in leaves no session stored", () => {
+    // The platform's credential store outlives the run (Credential Manager; on Linux the user's
+    // persistent keyring): a run stopped between a sign-in and its sign-out would leave the build's
+    // next run starting signed in.
+    const end = blockFrom("\n} finally {\n");
+    const steps = ["await takeScreenshot();", "await signOutAtEnd();", "await endSession();"].map((step) => end.indexOf(step));
+    expect(steps.every((at) => at >= 0)).toBe(true);
+    expect(steps).toEqual([...steps].sort((a, b) => a - b));
+    // Through the app itself, in the session's page: the shell's own sign_out command, with a deadline.
+    const signOut = blockFrom("\nasync function signOutAtEnd() {\n");
+    expect(signOut).toContain('invoke("sign_out", {})');
+    expect(signOut).toMatch(/\bwd\("POST", `\/session\/\$\{session\}\/execute\/async`, [^\n]*, \d+_000\)/);
+  });
+});
+
+describe("the User-Agent rule", () => {
+  const version = "2.0.0-alpha.0";
+  const agent = userAgentOf(version);
+  const requests = [
+    { method: "POST", path: "/api/desktop/session", userAgent: agent },
+    { method: "GET", path: "/api/desktop/echo", userAgent: agent },
+    { method: "POST", path: "/api/desktop/echo", userAgent: agent },
+    { method: "POST", path: "/api/desktop/session/end", userAgent: agent },
+  ];
+
+  it("is UNIIVERSE-Desktop/<the version in package.json>", () => {
+    expect(agent).toBe("UNIIVERSE-Desktop/2.0.0-alpha.0");
+    const pkg = JSON.parse(readFileSync(join(desktop, "package.json"), "utf8")) as { version: string };
+    expect(userAgentOf(pkg.version)).toBe(`UNIIVERSE-Desktop/${pkg.version}`);
+  });
+
+  it("names each request by what it was for: sign_in, sign_out or a server request", () => {
+    expect(requests.map(requestKind)).toEqual(["sign_in", "server_request", "server_request", "sign_out"]);
+    expect(requestKind({ method: "GET", path: "/api/desktop/session" })).toBe("server_request");
+    expect(requestKind({ method: "GET", path: "/api/desktop/echo?followed=1" })).toBe("server_request");
+    expect(requestKind({ method: "GET", path: "/native-check-6" })).toBeNull();
+  });
+
+  it("holds when every request carries it and sign-in, a server call and sign-out each came", () => {
+    expect(userAgentProblems(requests, version)).toEqual([]);
+  });
+
+  it("fails when one of sign_in, server_request or sign_out carries another User-Agent, an empty one or none", () => {
+    expect(userAgentProblems(requests.map((r, i) => (i === 3 ? { ...r, userAgent: "" } : r)), version)).toEqual(["sign_out (POST) carried an empty User-Agent"]);
+    expect(userAgentProblems(requests.map((r, i) => (i === 0 ? { ...r, userAgent: null } : r)), version)).toEqual(["sign_in (POST) carried no User-Agent"]);
+    expect(userAgentProblems(requests.map((r, i) => (i === 1 ? { ...r, userAgent: "UNIIVERSE-Desktop/0.0.0" } : r)), version)).toEqual(['server_request (GET) carried the User-Agent "UNIIVERSE-Desktop/0.0.0"']);
+    // A web view's navigation that reached the server would carry its engine's User-Agent.
+    expect(userAgentProblems([...requests, { method: "GET", path: "/native-check-6", userAgent: "Mozilla/5.0" }], version)).toEqual(['another request (GET) carried the User-Agent "Mozilla/5.0"']);
+  });
+
+  it("fails when one of the three never came, so that it cannot pass on no request", () => {
+    expect(userAgentProblems(requests.slice(0, 3), version)).toEqual(["no sign_out request was seen"]);
+    expect(userAgentProblems([], version)).toEqual(["no sign_in request was seen", "no server_request request was seen", "no sign_out request was seen"]);
+  });
+});

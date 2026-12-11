@@ -39,7 +39,7 @@ param(
   [string] $Family,
   [string] $AliasName,
   [int] $ProcessId,
-  [string] $Target = 'desktop-session@127.0.0.1.UNIIVERSE'
+  [string] $Target = 'desktop-session@127.0.0.1.app.uniiverse.desktop'
 )
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'

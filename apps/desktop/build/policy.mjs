@@ -249,6 +249,51 @@ export function samePolicy(a, b) {
 }
 
 /**
+ * What the served policy's connect-src must hold, and all it may hold. Every native command travels
+ * by Tauri's IPC custom protocol: ipc://localhost on Linux, which `ipc:` lets through, and
+ * http://ipc.localhost from WebView2, whose https://ipc.localhost (the main window uses the https
+ * scheme) the same source lets through too, since CSP 3 lets an http source match its host over
+ * https (Desktop run 48451022675): no https entry is needed. Without them Tauri falls back to
+ * postMessage for the rest of the page's life, which no command's answer would show. Besides them
+ * only the app's own origin; any other source would let the page's fetch() reach a server the native
+ * side does not mediate.
+ */
+export const CONNECT_SRC = Object.freeze({
+  required: Object.freeze(["ipc:", "http://ipc.localhost"]),
+  allowed: Object.freeze(["'self'", "ipc:", "http://ipc.localhost"]),
+});
+
+/**
+ * A directive's sources as a browser reads the policy: those of its first directive of that name (a
+ * repeated one is ignored), or null when it has none.
+ * @param {string} header
+ * @param {string} name a directive's name, in lower case
+ * @returns {string[] | null}
+ */
+export function directiveSources(header, name) {
+  for (const part of header.split(";")) {
+    const [directive, ...sources] = part.trim().split(/\s+/).filter(Boolean);
+    if (directive?.toLowerCase() === name) return sources;
+  }
+  return null;
+}
+
+/**
+ * What breaks the connect-src rule (CONNECT_SRC) in a policy: each IPC source its connect-src lacks
+ * (all of them when it has none, and default-src would rule), then each source it holds beyond the
+ * allowed ones. Empty when the policy keeps the rule.
+ * @param {string} header a Content-Security-Policy header
+ * @returns {string[]}
+ */
+export function connectSrcProblems(header) {
+  const sources = directiveSources(header, "connect-src") ?? [];
+  return [
+    ...CONNECT_SRC.required.filter((source) => !sources.includes(source)).map((source) => `connect-src lacks ${source}`),
+    ...sources.filter((source) => !CONNECT_SRC.allowed.includes(source)).map((source) => `connect-src holds ${source}`),
+  ];
+}
+
+/**
  * @typedef {object} ServedPolicy
  * @property {string} header the Content-Security-Policy header, its directives in tauri.conf.json's order
  * @property {Record<string, string[]>} directives each directive's sources, in the order Tauri writes them

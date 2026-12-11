@@ -575,3 +575,38 @@ describe("what tauri build embeds", () => {
     expect(overriding).toEqual([]);
   });
 });
+
+/*
+  What the test shell embeds (src-tauri/tauri.test.conf.json, merged over tauri.conf.json by
+  scripts/build-shells.mjs): the test flavor, its hooks and its demo copy, for the native check's
+  test mode alone. Its beforeBuildCommand builds the test flavor, and the folder it embeds is the one
+  that build writes; neither is the release build's, so the release shell, built last from
+  tauri.conf.json alone, still embeds dist/ (above). src-tauri/tests/config.rs holds the file to
+  these five keys and its identifier to one of its own.
+*/
+describe("what tauri build embeds in the test shell", () => {
+  const tauriDir = join(desktop, "src-tauri");
+  const testShell = JSON.parse(readFileSync(join(tauriDir, "tauri.test.conf.json"), "utf8")) as { build: { frontendDist?: unknown; beforeBuildCommand?: unknown } };
+  const scripts = (JSON.parse(readFileSync(join(desktop, "package.json"), "utf8")) as { scripts: Record<string, string> }).scripts;
+  let testFlavor: UserConfig;
+  beforeAll(async () => {
+    testFlavor = (await loadConfig(configPath, desktop, TEST_BUILD)).loaded!.config;
+  }, 60_000);
+
+  it("runs `pnpm build:test` first, the test flavor's build", () => {
+    expect(testShell.build.beforeBuildCommand).toBe("pnpm build:test");
+    expect(scripts["build:test"]).toMatch(/(?:^|&& )vite build --mode desktop-test$/);
+  });
+
+  it("embeds the folder the test flavor's build writes, dist-test/, never the release build's", () => {
+    expect(testShell.build.frontendDist).toBe("../dist-test");
+    const embedded = idPath(resolve(tauriDir, String(testShell.build.frontendDist)));
+    expect(embedded).toBe(idPath(resolve(desktop, String(testFlavor.build?.outDir))));
+    expect(embedded).toBe(idPath(defaultPaths(desktop).testDist));
+    expect(embedded).not.toBe(idPath(defaultPaths(desktop).dist));
+  });
+
+  it("is built by `pnpm shells`, which builds the release shell last", () => {
+    expect(scripts.shells).toBe("node scripts/build-shells.mjs");
+  });
+});

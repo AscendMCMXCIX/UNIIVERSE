@@ -26,6 +26,8 @@ use url::Url;
 /// The version the image state is made with. It is not the package's own, so a client that named
 /// a version of its own (a constant, or Cargo's) is caught.
 const VERSION: &str = "9.8.7-test.1";
+/// The build whose session the shell here keeps: the store keeps each build's apart (src/secure.rs).
+const IDENTIFIER: &str = "app.uniiverse.desktop";
 const TOKEN: &str = "synthetic-session-token";
 const OTHER_TOKEN: &str = "another-synthetic-session-token";
 const UUID: &str = "3f2a6c1e-9b4d-4e8f-a1b2-c3d4e5f60718";
@@ -110,7 +112,7 @@ impl Upstreams {
 fn server_client(origin: &str, credentials: &Arc<CredentialStore>, version: &str) -> ServerClient {
     ServerClient::new(
         parse_origin(origin).unwrap(),
-        TokenStore::new(credentials.clone(), "127.0.0.1"),
+        TokenStore::new(credentials.clone(), IDENTIFIER, "127.0.0.1"),
         version,
     )
     .unwrap()
@@ -141,7 +143,7 @@ impl Shell {
     }
 
     fn tokens(&self) -> TokenStore {
-        TokenStore::new(self.credentials.clone(), "127.0.0.1")
+        TokenStore::new(self.credentials.clone(), IDENTIFIER, "127.0.0.1")
     }
 
     /// The credential store holds `token`, as after a sign-in.

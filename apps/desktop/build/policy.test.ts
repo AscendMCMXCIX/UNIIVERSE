@@ -4,7 +4,23 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, describe, expect, it } from "vitest";
-import { cspDirectives, extension, folderFiles, htmlElements, isHashedScript, normalizeScriptForCsp, parsePolicy, RELEASE_BUDGET, samePolicy, scriptHash, servedPolicy, withinBudget } from "./policy.mjs";
+import {
+  CONNECT_SRC,
+  connectSrcProblems,
+  cspDirectives,
+  directiveSources,
+  extension,
+  folderFiles,
+  htmlElements,
+  isHashedScript,
+  normalizeScriptForCsp,
+  parsePolicy,
+  RELEASE_BUDGET,
+  samePolicy,
+  scriptHash,
+  servedPolicy,
+  withinBudget,
+} from "./policy.mjs";
 
 /*
   The policy the shell serves with the app's page (build/policy.mjs), worked out as Tauri 2 works it
@@ -151,6 +167,46 @@ describe("the served policy", () => {
     expect(samePolicy(shuffled.join("; "), header)).toBe(true);
     expect(samePolicy(header.replace(inline, hashOf("other")), header)).toBe(false);
     expect(parsePolicy("Script-Src a b;  img-src  c ;")).toEqual({ "img-src": ["c"], "script-src": ["a", "b"] });
+  });
+});
+
+describe("the connect-src rule: the IPC sources are required, and nothing else but the app's own origin is allowed", () => {
+  const committed = JSON.parse(readFileSync(join(desktop, "src-tauri", "tauri.conf.json"), "utf8")).app.security.csp;
+
+  it("is ipc: and http://ipc.localhost, with 'self' allowed beside them", () => {
+    expect(CONNECT_SRC).toEqual({ required: ["ipc:", "http://ipc.localhost"], allowed: ["'self'", "ipc:", "http://ipc.localhost"] });
+  });
+
+  it("holds for the policy the shell serves from tauri.conf.json as it stands", () => {
+    const { header } = servedPolicy(folder("connect-committed", { "index.html": "<script>early()</script>" }), committed);
+    expect(connectSrcProblems(header)).toEqual([]);
+  });
+
+  it("refuses a policy without connect-src, where default-src would rule", () => {
+    expect(connectSrcProblems("default-src 'self'; script-src 'self'")).toEqual(["connect-src lacks ipc:", "connect-src lacks http://ipc.localhost"]);
+    expect(connectSrcProblems("")).toEqual(["connect-src lacks ipc:", "connect-src lacks http://ipc.localhost"]);
+  });
+
+  it("refuses a connect-src of 'self' alone, or without one of the IPC sources", () => {
+    expect(connectSrcProblems("default-src 'self'; connect-src 'self'")).toEqual(["connect-src lacks ipc:", "connect-src lacks http://ipc.localhost"]);
+    expect(connectSrcProblems("connect-src 'self' ipc:")).toEqual(["connect-src lacks http://ipc.localhost"]);
+    expect(connectSrcProblems("connect-src 'self' http://ipc.localhost")).toEqual(["connect-src lacks ipc:"]);
+  });
+
+  it("refuses any source beyond the allowed ones, an https form of the IPC host included", () => {
+    expect(connectSrcProblems("connect-src 'self' ipc: http://ipc.localhost https://example.com")).toEqual(["connect-src holds https://example.com"]);
+    expect(connectSrcProblems("connect-src ipc: http://ipc.localhost https://ipc.localhost *")).toEqual(["connect-src holds https://ipc.localhost", "connect-src holds *"]);
+  });
+
+  it("allows the IPC sources without 'self', in any order and spacing", () => {
+    expect(connectSrcProblems("img-src 'self';  Connect-Src  http://ipc.localhost   ipc: ;")).toEqual([]);
+  });
+
+  it("reads the first connect-src only, as a browser does", () => {
+    expect(directiveSources("connect-src 'self'; connect-src ipc: http://ipc.localhost", "connect-src")).toEqual(["'self'"]);
+    expect(connectSrcProblems("connect-src 'self'; connect-src ipc: http://ipc.localhost")).toEqual(["connect-src lacks ipc:", "connect-src lacks http://ipc.localhost"]);
+    expect(directiveSources("default-src 'self'", "connect-src")).toBeNull();
+    expect(directiveSources("connect-src", "connect-src")).toEqual([]);
   });
 });
 
