@@ -17,7 +17,8 @@ import { countNames, scannedNames } from "./server-names.mjs";
       (RenderedModule.code), where the minified file can still hold it: in a string, a template, a
       regular expression or a property's name, not in a comment or a variable's name, which
       minification removes or renames (keptTexts). The scan holds every name it finds in a file to
-      these counts, so a name is always traced to the module it comes from.
+      these counts, so a name is always traced to the module it comes from: both count a name the
+      same way (server-names.mjs, countNames), after an escape or beside a `$` too.
     - build-report/<flavor>-worker.json, from each worker's build (Vite builds a worker with
       worker.plugins alone, during the page's build): the same for each worker, and which of the
       page's modules start it. A worker's entry is named in the page's code by its file, so the
@@ -162,8 +163,9 @@ const KEPT_KEYS: Readonly<Record<string, string>> = {
 
 /**
  * The texts of a module's code that its chunk's minified file still holds as written: string
- * values (as the code means them, escapes read), template text, regular expressions, and the names
- * of properties (`env.NAME`, `{ NAME }`, `{ NAME: … }`, a class member). Not comments, and not the
+ * values (as the code means them, escapes read), template text, regular expressions (as written:
+ * countNames reads a name after an escape, as in /\bNAME/), and the names of properties
+ * (`env.NAME`, `{ NAME }`, `{ NAME: … }`, a class member). Not comments, and not the
  * names of variables, functions and parameters, which the minifier renames. Except in the file the
  * start loads, which holds PGlite: its direct eval stops the minifier renaming that file's
  * top-level names, so a module there whose top-level name is a server variable's is not counted,

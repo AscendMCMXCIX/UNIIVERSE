@@ -10,7 +10,8 @@
       §6, item 3): .env.example's, the backup's passphrase, which .env.example does not list, and the
       two variables that switch on the web's test hooks;
     - countNames: how often each of them occurs in a text, as a whole name. The build report counts
-      them in each module's code and the scan in each file, the same way.
+      them in each module's code and the scan in each file, the same way, so a file never holds a
+      name its modules' counts miss.
 */
 
 /** A variable's name, as .env.example and the code write it. */
@@ -52,8 +53,18 @@ export function scannedNames(envExampleText) {
 const escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /**
+ * What may stand before a whole name: no letter, digit or underscore, or else the end of an escape,
+ * which minified code keeps as it is written: a backslash and a letter (`\n` in a template, `\b` in
+ * a regular expression), `\xHH`, `\uHHHH`, `\cX`, or digits (`\0`, a back-reference). A `$` is no
+ * part of a name: "Bearer $NAME" holds the name.
+ */
+const BEFORE_NAME = String.raw`(?:(?<![A-Za-z0-9_])|(?<=\\(?:[A-Za-z]|x[0-9A-Fa-f]{2}|u[0-9A-Fa-f]{4}|c[A-Za-z]|[0-9]+)))`;
+/** What may follow a whole name: no letter, digit or underscore (a `$`, as in /^NAME$/, may). */
+const AFTER_NAME = "(?![A-Za-z0-9_])";
+
+/**
  * How often each name occurs in a text as a whole name, never inside a longer one (TEST_DATABASE_URL
- * is not DATABASE_URL): only the names that occur.
+ * is not DATABASE_URL), but after an escape or beside a `$` (BEFORE_NAME): only the names that occur.
  * @param {string} text
  * @param {readonly string[]} names
  * @returns {Record<string, number>}
@@ -62,7 +73,7 @@ export function countNames(text, names) {
   /** @type {Record<string, number>} */
   const counts = {};
   if (!names.length) return counts;
-  const pattern = new RegExp(`(?<![A-Za-z0-9_$])(?:${names.map(escape).join("|")})(?![A-Za-z0-9_$])`, "g");
+  const pattern = new RegExp(`${BEFORE_NAME}(?:${names.map(escape).join("|")})${AFTER_NAME}`, "g");
   for (const [name] of text.matchAll(pattern)) counts[name] = (counts[name] ?? 0) + 1;
   return counts;
 }

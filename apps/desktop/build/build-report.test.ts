@@ -7,7 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { buildReport, keptTexts, moduleLabel, moduleNames, reportFiles, type PageReport, type WorkerReport } from "./build-report.ts";
 import { idPath, realDir, type Realpaths } from "./paths.ts";
 import { folderFiles } from "./policy.mjs";
-import { folderMismatch } from "./release-scan.mjs";
+import { folderMismatch, nameFindings } from "./release-scan.mjs";
 import { scannedNames } from "./server-names.mjs";
 
 /*
@@ -36,8 +36,9 @@ write(
   [
     'import { help } from "./help";',
     'import { readKey } from "./reads";',
+    'import { forms } from "./forms";',
     "const FIXTURE_SECRET = Math.random();",
-    "console.log(help, readKey((globalThis as { env?: Record<string, string> }).env ?? {}), FIXTURE_SECRET);",
+    "console.log(help, readKey((globalThis as { env?: Record<string, string> }).env ?? {}), FIXTURE_SECRET, forms);",
     'const worker = new Worker(new URL("./db.worker.ts", import.meta.url), { type: "module" });',
     "worker.postMessage(1);",
     'void import("./lazy").then((m) => console.log(m.lazy));',
@@ -47,6 +48,8 @@ write(
 write("src/help.ts", 'export const help = "Set FIXTURE_SECRET on the server"; // FIXTURE_TOKEN, in a comment\n');
 write("src/reads.ts", 'export function readKey(env: Record<string, string | undefined>) {\n  const FIXTURE_TOKEN = env.FIXTURE_SECRET;\n  return FIXTURE_TOKEN ?? "none";\n}\n');
 write("src/lazy.ts", "export const lazy = `line one\\nFIXTURE_TOKEN=x ${Math.random()}`;\n");
+// Names beside a `$` or after an escape, which minified code keeps: the scan must count them in the file as the report does.
+write("src/forms.ts", String.raw`export const forms = ["Bearer $FIXTURE_SECRET", /\bFIXTURE_TOKEN\b/, "tab:\tFIXTURE_SECRET", "nul:\0FIXTURE_TOKEN", /^FIXTURE_SECRET$/];` + "\n");
 write("src/db.worker.ts", 'import { shared } from "./shared";\nself.onmessage = () => postMessage(shared);\n');
 write("src/shared.ts", 'export const shared = { FIXTURE_TOKEN: "worker" };\n');
 
@@ -102,7 +105,16 @@ describe("the build report of a real build", () => {
 
   it("counts each name where the minified file can hold it: guidance, a property read, template text; not a comment or a constant's name", () => {
     const names = Object.assign({}, ...page.chunks.map((chunk) => chunk.names));
-    expect(names).toEqual({ "src/help.ts": { FIXTURE_SECRET: 1 }, "src/reads.ts": { FIXTURE_SECRET: 1 }, "src/lazy.ts": { FIXTURE_TOKEN: 1 } });
+    expect(names).toEqual({ "src/help.ts": { FIXTURE_SECRET: 1 }, "src/reads.ts": { FIXTURE_SECRET: 1 }, "src/lazy.ts": { FIXTURE_TOKEN: 1 }, "src/forms.ts": { FIXTURE_SECRET: 3, FIXTURE_TOKEN: 2 } });
+  });
+
+  it("traces every name the minified files hold to its module, a name beside a `$` or after an escape among them: the scan's check (g) on the real build", () => {
+    const files = new Map(folderFiles(dist).map((file) => [file, readFileSync(join(dist, file))]));
+    const chunks = [...page.chunks, ...worker.builds.flatMap((build) => build.chunks)];
+    const deferred = chunks.flatMap((chunk) => Object.entries(chunk.names)).map(([module, counts]) => ({ module, names: Object.keys(counts).sort(), phase: 10, resolution: "The fixture's modules, each listed." }));
+    const { findings, notes } = nameFindings(files, { page, worker, deferred, strict: false, windows: false });
+    expect(findings).toEqual([]);
+    expect(notes).toEqual(["names: 5 modules hold server variable names; 5 DEFERRED entries (phase 10: 5)"]);
   });
 
   it("reports the worker's build: its entry, its chunk, its modules and names, and the page module that starts it", () => {
@@ -174,6 +186,12 @@ describe("what a minified file keeps of a module's code", () => {
     expect(moduleNames('const FIXTURE_SECRET = env.FIXTURE_SECRET; const s = "x\\nFIXTURE_TOKEN"; // FIXTURE_TOKEN', names)).toEqual({ FIXTURE_SECRET: 1, FIXTURE_TOKEN: 1 });
     expect(keptTexts("const = ;")).toBeNull();
     expect(moduleNames("const = FIXTURE_SECRET; // FIXTURE_SECRET", names)).toEqual({ FIXTURE_SECRET: 2 });
+  });
+
+  it("counts a name beside a `$` or after an escape in what is kept: a string's $NAME, a regular expression's \\b and $, as the scan counts the file", () => {
+    const names = ["FIXTURE_SECRET", "FIXTURE_TOKEN"];
+    expect(moduleNames('const r = /\\bFIXTURE_SECRET\\b/; const s = "Bearer $FIXTURE_TOKEN"; const t = `$FIXTURE_TOKEN`;', names)).toEqual({ FIXTURE_SECRET: 1, FIXTURE_TOKEN: 2 });
+    expect(moduleNames("const r = /^FIXTURE_SECRET$/;", names)).toEqual({ FIXTURE_SECRET: 1 });
   });
 
   it("does not parse code that holds no name as written, so a name written only with escapes is not counted (the scan then fails on the file)", () => {

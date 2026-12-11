@@ -330,6 +330,23 @@ describe("(g) server variable names", () => {
   it("fails on a name the report counts in no module of its chunk, as when a module writes it only with escapes", () => {
     expectFinding(scanFixture(withChunk(`const h="Set DATABASE_URL";`, ["src/app/page.tsx"])), "g", "assets/page-H8.js holds DATABASE_URL 1 time, and its modules account for 0");
   });
+  it("fails on a name beside a `$` or after an escape, in a module no entry lists: $NAME in a string, a regular expression's \\b and $, a kept escape", () => {
+    // The report gives the module the count it gives these forms (build/server-names.mjs, countNames).
+    for (const code of ['const h="Bearer $DATABASE_URL";', String.raw`const r=/\bDATABASE_URL\b/;`, "const r=/^DATABASE_URL$/;", String.raw`const h="Set these:\tDATABASE_URL=";`, String.raw`const h="x\nDATABASE_URL";`, String.raw`const h="\x01DATABASE_URL";`]) {
+      expectFinding(scanFixture(withChunk(code, ["src/app/page.tsx"], { "src/app/page.tsx": { DATABASE_URL: 1 } })), "g", "src/app/page.tsx holds DATABASE_URL, and no DEFERRED entry lists the module");
+    }
+  });
+  it("fails on such a name that the report counts in no module: a file never counts fewer than the report", () => {
+    expectFinding(scanFixture(withChunk('const h="Bearer $DATABASE_URL";')), "g", "assets/page-H8.js holds DATABASE_URL 1 time, and its modules account for 0");
+    expectFinding(scanFixture(withChunk(String.raw`const r=/\bDATABASE_URL\b/;`)), "g", "assets/page-H8.js holds DATABASE_URL 1 time, and its modules account for 0");
+  });
+  it("keeps a listed module's entry while its one occurrence is after an escape: the entry is not stale", () => {
+    const fixture = base();
+    const admin = { file: "assets/admin-D4.js", code: String.raw`export const help="Set these:\tFIXTURE_SECRET=";`, modules: [ADMIN], names: { [ADMIN]: { FIXTURE_SECRET: 1 } } };
+    const result = scanFixture({ ...fixture, chunks: [fixture.chunks[0]!, admin] });
+    expect(result.code, result.output).toBe(0);
+    expect(result.output).toContain("names: 1 module holds server variable names; 1 DEFERRED entry (phase 10: 1)");
+  });
   it("fails on a name in a file no module accounts for: the page, a style sheet", () => {
     const fixture = base();
     expectFinding(scanFixture({ ...fixture, files: { ...fixture.files, "assets/index-C3.css": "/* FIXTURE_TOKEN */body{}" } }), "g", "assets/index-C3.css holds FIXTURE_TOKEN, which no module accounts for");
