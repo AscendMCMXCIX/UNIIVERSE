@@ -1,6 +1,7 @@
 # ADR 0015: the desktop's release build
 
 - **Status:** Accepted, 11 Dec 2026 (phase 7). It amends [ADR 0003](0003-renderer.md) (the test hooks), [ADR 0012](0012-desktop-action-call.md) (source maps) and [ADR 0013](0013-platform-differences.md) (the seams), which say so at the top.
+- **Amended by [ADR 0026](0026-owner-only-account-migrations-left-out.md)**, 11 Dec 2026, after phase 7's exit review (M1-BLD-2). The migration rewrite also replaces each statement of migrations 9 and 55, which change the production deployment's own accounts, with a no-op, in both flavors, keeping each one's idx, tag, hash and number of statements. So the SQL is unchanged except for those two, and a copy's ledger is the same. 0055's tag, which names an account, stays (`PLAN.md` §8).
 - **Risk:** medium under [ADR 0020](0020-risk-scaled-review-and-merge-approval.md): it removes the test hooks and the address parameters, whose default signed any local user in as the owner, and it decides what the installed build holds. One independent review (R1), with a fix round.
 
 ## Context

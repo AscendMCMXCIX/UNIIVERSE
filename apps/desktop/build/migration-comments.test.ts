@@ -2,18 +2,23 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { PGlite } from "@electric-sql/pglite";
 import { build, type Plugin } from "vite";
 import { afterAll, describe, expect, it } from "vitest";
 import { envExampleNames } from "./env.ts";
 import { migrationComments, MIGRATIONS_EXPORT, parseMigrationsModule, withoutLeadingComments, withoutMigrationComments } from "./migration-comments.ts";
 import { realDir } from "./paths.ts";
+import { EMBEDDED_MIGRATIONS, type EmbeddedMigration } from "../../../src/server/db/migrations.generated";
+import { prepareLocalDatabase } from "../src/platform/db-prepare";
 
 /*
   The embedded migrations without their leading comments, in the desktop's build only
   (build/migration-comments.ts), held on the real generated module: only the statements' leading
   full-line comments go, every other character stays, and a module of any other shape stops the
   build. A real build shows the rewrite runs on the module's own text, before Vite's TypeScript
-  step would change it.
+  step would change it. The two owner-only account migrations (9 and 55) ship a no-op in place of
+  each statement, and a new copy prepared with the list the build ships is the one the web's list
+  makes (ADR 0026).
 */
 
 const desktop = realDir(resolve(dirname(fileURLToPath(import.meta.url)), ".."));
@@ -195,4 +200,79 @@ describe("the step in a build", () => {
     expect(code).toContain("SELECT 1;");
     expect(code).not.toContain("FIXTURE_SECRET_NAME");
   }, 60_000);
+});
+
+describe("the owner-only account migrations, as the desktop's builds ship them", () => {
+  // What the build's transform makes of the real module (both flavors run it), against the module.
+  const shipped = hooks(migrationComments({ module: modulePath })).transform.call({}, real, modulePath)!.code;
+  const before = parseMigrationsModule(real);
+  const after = parseMigrationsModule(shipped);
+  const commentsOnly = parseMigrationsModule(withoutMigrationComments(real));
+  /** A statement that picks an account by its name, written into the SQL (M1-BLD-2's reviewer's pattern). */
+  const NAMED_ACCOUNT = /lower\((?:\w+\.)?"username"\) = '[^']+'/g;
+  const named = (entries: { statements: string[] }[]) => entries.flatMap((entry) => entry.statements.flatMap((statement) => statement.match(NAMED_ACCOUNT) ?? [])).length;
+  const OWNER_ONLY = [9, 55];
+
+  it("leave no statement that picks an account by a name written into it (the module itself holds 6)", () => {
+    expect(named(before.entries)).toBe(6);
+    expect(named(after.entries)).toBe(0);
+  });
+
+  // These assertions compare without printing the statements or the tags: a failure's output, in a
+  // public job's log too, names no account.
+  it("run a no-op in place of each statement of migrations 9 and 55, whose idx, tag, hash and number of statements stay", () => {
+    for (const idx of OWNER_ONLY) {
+      const was = before.entries.find((entry) => entry.idx === idx)!;
+      const now = after.entries.find((entry) => entry.idx === idx)!;
+      expect(now.statements.length, `migration ${idx}: its number of statements`).toBe(was.statements.length);
+      expect(now.statements.every((statement) => statement === "SELECT 1;"), `migration ${idx}: every statement is the no-op`).toBe(true);
+      expect(now.tag === was.tag && now.hash === was.hash, `migration ${idx}: its tag and hash stay`).toBe(true);
+    }
+  });
+
+  it("leave every other migration as the comment rewrite leaves it, and the module's lines, and rewrite their own output to itself", () => {
+    expect(after.entries.filter((entry) => !OWNER_ONLY.includes(entry.idx))).toEqual(commentsOnly.entries.filter((entry) => !OWNER_ONLY.includes(entry.idx)));
+    expect(after.entries).toHaveLength(before.entries.length);
+    expect(after.head).toBe(before.head);
+    expect(shipped.split("\n")).toHaveLength(real.split("\n").length);
+    expect(hooks(migrationComments({ module: modulePath })).transform.call({}, shipped, modulePath)!.code).toBe(shipped);
+  });
+
+  it("make, through the copy's own preparation, the copy the web's list makes: its ledger, schema and rows", async () => {
+    // What a copy holds after each list, on a fresh in-memory PGlite: compared as text, so a failure
+    // prints no tag.
+    const made = async (migrations: readonly EmbeddedMigration[]) => {
+      const pg = new PGlite();
+      try {
+        const { applied } = await prepareLocalDatabase(pg, { migrations });
+        const rows = async (query: string) => JSON.stringify((await pg.query(query)).rows);
+        const tables = (await pg.query<{ name: string }>("SELECT tablename AS name FROM pg_tables WHERE schemaname = 'public' ORDER BY 1")).rows.map((row) => row.name);
+        const counts: number[] = [];
+        for (const table of tables) counts.push((await pg.query<{ n: number }>(`SELECT count(*)::int AS n FROM public."${table}"`)).rows[0]!.n);
+        return {
+          applied: applied.length,
+          ledger: await rows("SELECT tag, hash FROM uniiverse_migrations ORDER BY tag"),
+          columns: await rows("SELECT table_name, column_name, data_type, is_nullable, column_default FROM information_schema.columns WHERE table_schema = 'public' ORDER BY 1, 2"),
+          indexes: await rows("SELECT indexname, indexdef FROM pg_indexes WHERE schemaname = 'public' ORDER BY 1"),
+          constraints: await rows("SELECT conrelid::regclass::text AS on_table, conname, pg_get_constraintdef(oid) AS def FROM pg_constraint WHERE connamespace = 'public'::regnamespace ORDER BY 1, 2"),
+          rows: JSON.stringify(tables.map((table, i) => [table, counts[i]])),
+        };
+      } finally {
+        await pg.close();
+      }
+    };
+    const web = await made(EMBEDDED_MIGRATIONS);
+    const desktop = await made(after.entries);
+    expect(web.applied).toBe(before.entries.length);
+    expect(desktop.applied).toBe(before.entries.length);
+    for (const part of ["ledger", "columns", "indexes", "constraints", "rows"] as const) expect(desktop[part] === web[part], `the copy's ${part}`).toBe(true);
+  }, 120_000);
+
+  it("stop the build when migration 9 or 55 is not the file whose statements are left out: its hash changed", () => {
+    const step = hooks(migrationComments({ module: modulePath }));
+    for (const idx of OWNER_ONLY) {
+      const changed = `${MIGRATIONS_EXPORT}${JSON.stringify([{ idx, tag: "0000_test", hash: "b".repeat(64), statements: ["SELECT 1;"] }], null, 2)};\n`;
+      expect(() => step.transform.call({}, changed, modulePath), `migration ${idx}`).toThrow(new RegExp(`^unexpected migrations module shape: migration ${idx} is not the owner-only account migration`));
+    }
+  });
 });

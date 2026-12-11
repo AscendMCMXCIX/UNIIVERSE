@@ -19,7 +19,17 @@ import { idPath, realKey, WINDOWS } from "./paths.ts";
       anywhere else stays, since inside a dollar-quoted body it is part of a function's stored text;
     - nothing else changes: each entry's idx, tag and hash, its number of statements, and every
       other character of each statement. A statement that is all comment stops the build, since it
-      would become empty.
+      would become empty;
+    - but the two migrations that change the production deployment's own accounts, picked by the
+      names written into their SQL (0009, a separate administrator account; 0055, the owner's
+      account restored), run a no-op in each statement's place (ADR 0026). A copy runs them only
+      when it is made, before any sync, and holds no account then, so on a copy their statements
+      change nothing, and the package no longer carries the names their statements hold.
+      Their idx, tag, hash and number of statements stay, so a copy's ledger is the one the web
+      would record, and the module keeps its lines. Each is known by its idx and its file's hash:
+      an entry at that idx with another hash stops the build. 0055's tag, which names an account,
+      stays (ADR 0026: the test flavor's copy, made from the web's demo image, is held to the
+      build's tags).
   The hash is the migration file's (the generator hashes the raw file), so a copy migrated by either
   build, or by the web, records the same ledger. The web's own migrator reads the module unchanged.
 */
@@ -97,8 +107,41 @@ export function parseMigrationsModule(code: string): { head: string; entries: En
 /** The module with each statement's leading full-line comments removed, written as the generator writes it. */
 export function withoutMigrationComments(code: string): string {
   const { head, entries } = parseMigrationsModule(code);
-  const stripped = entries.map((entry) => ({ ...entry, statements: entry.statements.map((statement) => withoutLeadingComments(statement, entry.tag)) }));
-  return `${head}${MIGRATIONS_EXPORT}${JSON.stringify(stripped, null, 2)};\n`;
+  return `${head}${MIGRATIONS_EXPORT}${JSON.stringify(withoutComments(entries), null, 2)};\n`;
+}
+
+const withoutComments = (entries: Entry[]): Entry[] => entries.map((entry) => ({ ...entry, statements: entry.statements.map((statement) => withoutLeadingComments(statement, entry.tag)) }));
+
+/**
+ * The migrations that change the production deployment's own accounts, picked by names written into
+ * their SQL: idx → the SHA-256 of the migration's file, as the module records it.
+ */
+export const OWNER_ACCOUNT_MIGRATIONS: Readonly<Record<number, string>> = Object.freeze({
+  9: "95f8e116f59255f81da6efa7dd74a907140a3c5c52789050c98f36ed124230e9",
+  55: "23acb851d8aaef73d1f6458f2433bb3e10c70f9aac8cac0cd9e088775754b64f",
+});
+
+/** What the desktop runs in place of each of their statements. */
+export const OWNER_ACCOUNT_NO_OP = "SELECT 1;";
+
+/**
+ * The entries with a no-op in place of each statement of the owner-only account migrations, their
+ * idx, tag, hash and number of statements kept. Throws, naming the idx alone (never the tag, which
+ * can name an account), when an entry at one of their idx has another file's hash.
+ */
+export function withoutOwnerAccountMigrations(entries: readonly Entry[]): Entry[] {
+  return entries.map((entry) => {
+    const hash = OWNER_ACCOUNT_MIGRATIONS[entry.idx];
+    if (hash === undefined) return entry;
+    if (entry.hash !== hash) unexpected(`migration ${entry.idx} is not the owner-only account migration whose statements the desktop leaves out: its file's hash changed`);
+    return { ...entry, statements: entry.statements.map(() => OWNER_ACCOUNT_NO_OP) };
+  });
+}
+
+/** The module as the desktop's builds ship it: without its leading comments and without the owner-only account migrations' statements. */
+export function desktopMigrations(code: string): string {
+  const { head, entries } = parseMigrationsModule(code);
+  return `${head}${MIGRATIONS_EXPORT}${JSON.stringify(withoutOwnerAccountMigrations(withoutComments(entries)), null, 2)};\n`;
 }
 
 const bare = (id: string) => id.split("?")[0]!;
@@ -113,9 +156,10 @@ export interface MigrationCommentsOptions {
 }
 
 /**
- * Rewrites the embedded migrations module without its statements' leading comments. The build fails
- * if the module is missing, and, at its end, if a module of that file name is in the build's graph
- * unrewritten (its id spelled so that the rewrite missed it).
+ * Rewrites the embedded migrations module without its statements' leading comments and without the
+ * owner-only account migrations' statements (desktopMigrations). The build fails if the module is
+ * missing, and, at its end, if a module of that file name is in the build's graph unrewritten (its
+ * id spelled so that the rewrite missed it).
  */
 export function migrationComments(options: MigrationCommentsOptions): Plugin {
   const windows = options.windows ?? WINDOWS;
@@ -140,7 +184,7 @@ export function migrationComments(options: MigrationCommentsOptions): Plugin {
       rewritten.add(bare(id));
       // Only characters inside the statements' strings change, never a line: the module keeps its
       // lines, so the source map's lines stay right.
-      return { code: withoutMigrationComments(code), map: null };
+      return { code: desktopMigrations(code), map: null };
     },
     buildEnd(error) {
       if (!building || error) return;

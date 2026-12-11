@@ -371,7 +371,7 @@ Runs as part of M4 (§3, "How the remaining phases run").
 
 - **A threat model of the desktop:** the commands, the token, the copy, the updater, the sync scope, the action RPC, the security policy, navigation.
 - **Several independent reviewers** of authentication, the sync scope, the RPC and the updater.
-- **An exposure audit** of the public repository's history and its Actions logs, for secrets and personal data, reported as counts only. GitHub's secret scanning and push protection are already on (`SECURITY.md`).
+- **An exposure audit** of the public repository's history, its Actions logs and the built package (the release bundle and its MSIX), for secrets and personal data, reported as counts only. GitHub's secret scanning and push protection are already on (`SECURITY.md`).
 - **Dependency audits:** `pnpm audit` and `cargo audit`.
 - **A scan of the release build** for server variable names and values, source maps, the demo database and test hooks.
 
@@ -542,7 +542,8 @@ Items found and not yet fixed, with the phase that owns each.
 | The Desktop workflow (D5) has run only by hand: it runs on ready pull requests, and phase 7's (#387) is still a draft, so nothing of phase 7 is tested in CI yet | 7 |
 | Admin System Health and Data & Integrations read server internals | 10 |
 | The API routes need desktop counterparts. Among them the mode switch (`/api/mode`): Admin Mode's layout sends a non-administrator there, and the desktop shows its "does not exist" page instead of Player Mode (`apps/desktop/e2e/guards.spec.ts`) | 10 |
-| The repository history and Actions logs audit for secrets and personal data | 14 |
+| The audit for secrets and personal data: the repository's history, its Actions logs and the built package (the release bundle and its MSIX) | 14 |
+| Migration 0055's tag names an account, the owner's public handle, which the app's own pages also show, and the desktop's builds embed it: their migration rewrite leaves out the statements of 0009 and 0055, but keeps every tag (ADR 0026). The test flavor's copy comes from the web's demo image, whose ledger the web's migrator writes with the server's tags, and the copy's precheck holds every ledger to the build's tags, so a neutral tag would make the test flavor refuse its own copy (1 pending and 1 unknown). Renaming it takes the image's ledger, or the precheck, renaming it too | 14 |
 | The action call's own line for an action that threw (`[desktop action] <name> failed`, `src/server/desktop/action-call.ts`) logs the action's error in full, as ADR 0012 says: a failed query inside an action logs the values it was given (drizzle's error carries its parameters), which can name a member or hold what the member wrote. The prelude's lines log a failure by its code alone (ADR 0025) | 14 |
 | Dependabot alert 14 (`minimatch`, development only) | 1.0 maintenance on `main`; merged into 2.0 |
 | `tests/db/rank-audit-2027.test.ts` fails on PGlite now and then: under vitest's fake timers, PGlite's `now()` follows the faked clock. CI runs the database tests on PostgreSQL 16 only, where it passes | 1.0 maintenance on `main`; merged into 2.0 |

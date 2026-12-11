@@ -18,7 +18,7 @@ Each record states one decision: its context, what was decided, the alternatives
 | [0012](0012-desktop-action-call.md) | The desktop's action call: the web's own actions, run on the server through one endpoint | Accepted; amended by 0015, 0018 and 0022 |
 | [0013](0013-platform-differences.md) | Where the desktop differs inside shared code: one platform flag, the server's facts, nine seams | Accepted; amended by 0014, 0015 and 0018 |
 | [0014](0014-desktop-images.md) | Images on the desktop: one URI scheme in front of a disk cache, with no remote image host in the page's policy | Accepted; amended by 0023 and 0025 |
-| [0015](0015-release-build.md) | The desktop's release build: none of the test flavor's hooks, data or source maps, a scan that refuses them, and a policy within budget | Accepted |
+| [0015](0015-release-build.md) | The desktop's release build: none of the test flavor's hooks, data or source maps, a scan that refuses them, and a policy within budget | Accepted; amended by 0026 |
 | [0016](0016-window-and-shell.md) | The window and shell: native, with nothing new the web view can call | Accepted; amended by 0022 |
 | [0017](0017-local-copy-lifecycle.md) | The local copy's lifecycle: one sealed copy, migrated, checked, and replaced when it cannot be used | Accepted; amended by 0024 |
 | [0018](0018-build-settings-and-version-gate.md) | Build-time settings from the server's word, and the server's minimum desktop version | Accepted; where the minimum version lives corrected by 0025 |
@@ -29,5 +29,6 @@ Each record states one decision: its context, what was decided, the alternatives
 | [0023](0023-image-loads-only-and-sign-out-clean-up.md) | The image scheme answers image loads only, and sign-out's clean-up works when the store cannot write, tries again and says what it left | Accepted |
 | [0024](0024-control-check-on-disk-and-repairs-counted.md) | The control check makes a copy on disk and opens it again before any deletion, and a Repair counts toward the daily limit | Accepted |
 | [0025](0025-desktop-endpoint-failures-and-the-minimum-version.md) | The desktop's endpoints answer a failure 503 and log it by its code alone, and the minimum version lives in `src/server/desktop/client-version.ts` | Accepted |
+| [0026](0026-owner-only-account-migrations-left-out.md) | The desktop's builds leave out the statements of the two owner-only account migrations | Accepted |
 
 The plan that ties them together is `docs/2.0/PLAN.md`. The open decisions are in `docs/2.0/DECISION_REGISTER.md`.
