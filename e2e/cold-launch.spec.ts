@@ -98,7 +98,7 @@ test("slow, warm and with a smaller phone: the first frame is the final layout",
     expectSteady("slow /team", frames, { upright: true, bottom: 34 });
     await context.close();
   }
-  // Warm: the same context launched again, the service worker installed and the files cached.
+  // Warm: the same context launched again, the service worker installed and answering the navigation.
   {
     const context = await launchContext(browser, baseURL!, "installed", UPRIGHT, "allow");
     const first = await context.newPage();
@@ -145,6 +145,7 @@ test("held sideways and turned: no tab bar sideways, and a turn before the scrip
     });
     // From the turn back on, every frame is the final layout.
     const back = frames.findLastIndex((f) => f.width !== UPRIGHT.width);
+    expect(back, "frames were recorded while sideways").toBeGreaterThanOrEqual(0);
     expectSteady("turned /team", frames.slice(back + 1), { upright: true, bottom: 34 });
     await context.close();
   }

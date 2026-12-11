@@ -491,10 +491,10 @@ Reports from other installed apps describe the same shortfall, equal to the top 
 shorter than the screen (frappe-ui #1289, in the iOS 26.2 Simulator). UNIIVERSE's root was exactly
 `height: 100%` of the short box, so it was never taller.
 
-**What it was not** (checked in the code and in the browser tests): React hydration (the frame's
+**What it was not:** React hydration (shown by the browser tests: the frame's
 vertical layout is CSS alone; `e2e/cold-launch.spec.ts` records every frame from the server's first
-to the hydrated page, the scripts held back, and none differs, in Chromium before the fix as after);
-the service worker (network first, it caches only the offline page, so it never draws an old
+to the hydrated page, the scripts held back, and none differs, in Chromium before the fix as after).
+Read from the code: the service worker (network first, it caches only the offline page, so it never draws an old
 shell); the posture queries (no iPhone's short viewport crosses their 480px and 700px lines);
 `ScrollOnNavigate` (it skips the first render); the font swap (it can move a line break, not a bar).
 
@@ -504,9 +504,14 @@ shell); the posture queries (no iPhone's short viewport crosses their 480px and 
 html { min-height: min(100lvh, calc(100% + env(safe-area-inset-top))); }
 ```
 
-The root is at least its usual height plus the status bar's inset, so WebKit lays the page out in
-the whole screen from the first layout, before any script has run: the tab bar sits on the screen's
-foot in the first frame and stays there. It is capped at `100lvh`, the whole screen: where the
+The root is at least its usual height plus the status bar's inset, so WebKit is expected to lay the
+page out in the whole screen from the first layout, before any script has run, and the tab bar to sit
+on the screen's foot in the first frame and stay there. This is the rule frappe-ui verified in the
+iOS 26.2 Simulator as a Home Screen app (#1289); on a real iPhone it is for item 8 of
+docs/OWNER_CHECKLIST.md to confirm. It relies on `100lvh` being the whole screen at launch, as the
+reports find it where `dvh` and `100%` are short; were `lvh` short too (this file lists `lvh` among
+the readings iOS 26.1 got wrong, 301994), `min()` would pick it and the rule would change nothing,
+no worse than before. It is capped at `100lvh`, the whole screen: where the
 viewport is already right (a warm launch, after WebKit has measured again, an Android or desktop
 install) `100%` is the screen and the root is exactly the screen, so nothing scrolls. A Safari tab
 is not an installed display mode and is untouched. Nothing else changed: the tab bar, the shell and
@@ -519,11 +524,15 @@ and an iPhone's safe areas told to Chromium), cold, warm, slow, smaller, sideway
 the scripts are held: every frame, held and hydrated, is the same layout, the tab bar on the
 viewport's foot with the home indicator's padding, the root never taller than the screen, and the
 installed app's rule present in the first frame's styles. `e2e/webkit.spec.ts` checks the same
-first frame against the hydrated page in Safari's engine. Neither Chromium nor Playwright's WebKit
+first frame against the hydrated page in Safari's engine, in its tab and with the installed app's
+display mode answered in the stylesheet, where the rule must leave the root the screen's height
+(WebKit's own `lvh`). These hold the layout where the viewport is right and catch a shift after
+hydration or the rule's loss; they cannot fail on iOS's short viewport itself. Neither Chromium nor Playwright's WebKit
 lays a launch out in a short viewport, so whether iOS now gives the full viewport on a cold launch
 is for an iPhone: docs/OWNER_CHECKLIST.md, item 8.
 
-**If an iPhone still shows the band:** the remaining lever is the status bar's style (`black` or
+**If an iPhone still shows the band:** first, if a short page now scrolls by about a status bar,
+WebKit kept the short viewport and the root outgrew it; either way the remaining lever is the status bar's style (`black` or
 `default` instead of `black-translucent`): WebKit then lays the page out below the status bar, and
 the shortfall has nothing to come from. It changes the approved full-bleed look and needs the app
 added to the Home Screen again, so it is the owner's decision, not a quiet change.

@@ -2547,8 +2547,8 @@ Three levels, each saying what it proves:
     80px, the bar sliding away while reading;
   - the Home Screen metadata: `apple-mobile-web-app-*`, the touch icon, the manifest and `viewport-fit=cover`.
   - a cold launch, with the scripts held back: every frame from the server's first to the hydrated
-    page is the same layout, the tab bar on the viewport's foot, with `navigator.standalone` answered
-    both ways (MOBILE.md, "The installed app's cold launch"; a launch in a viewport short of the
+    page is the same layout, the tab bar on the viewport's foot, in Safari's tab and with the
+    installed app's display mode answered in the stylesheet (the root then still the screen's height) (MOBILE.md, "The installed app's cold launch"; a launch in a viewport short of the
     screen is for an iPhone).
 
   None of these tests signs a member in. One that does must keep the session itself: WebKit keeps

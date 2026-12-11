@@ -183,10 +183,13 @@ html, body {
   every fixed element is placed in all end a status bar above the screen's foot. Then the tab bar
   (fixed to the bottom, mobile-nav.tsx) floats that far up with an empty band under it, and the
   shell's `min-h-dvh` column ends short, until WebKit measures again and it all drops into place.
-  WebKit keeps the short viewport only while the document is shorter than the screen: with the root
-  at least the screen's height it lays the page out in the whole screen, so the bar sits on the
-  screen's foot from the first layout, before any script has run. The root is therefore at least
-  its usual 100% plus the status bar's inset, and never more than 100lvh, the whole screen: where
+  WebKit keeps the short viewport only while the document is shorter than the screen (frappe-ui
+  #1289, this same rule, in the iOS 26.2 Simulator): with the root at least the screen's height it
+  lays the page out in the whole screen, so the bar is expected on the screen's foot from the first
+  layout, before any script has run (an iPhone confirms it: docs/OWNER_CHECKLIST.md, item 8). The
+  root is therefore at least its usual 100% plus the status bar's inset, and never more than 100lvh,
+  the whole screen. It relies on 100lvh being the whole screen at launch, as reported where dvh and
+  100% are short; were lvh short too the rule would change nothing (no worse than before). Where
   the viewport is already right (a warm start, after WebKit has measured again, Android, a desktop
   install, any browser tab, where this does not apply at all) 100% is the screen and the root is
   exactly the screen, so nothing scrolls. CSS only, read with the page, so the first frame and the

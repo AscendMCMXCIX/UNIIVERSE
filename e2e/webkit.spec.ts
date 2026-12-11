@@ -2,7 +2,7 @@ import { devices, expect, test, type Locator, type Page } from "./test";
 import { lineupAtRest } from "./lineup";
 import { emulateKeyboard, keyboard } from "./keyboard";
 import { untilStill } from "./modal-corner";
-import { expectSteady, launch, RECORD } from "./launch-frames";
+import { expectSteady, INSTALLED_CSS, INSTALLED_SCRIPT, launch, RECORD } from "./launch-frames";
 import { openMatchWindow, showGamePage } from "./match-history";
 import { bubbleFacts, NOT_A_PICTURE, NOT_A_PICTURE_ERROR, openPictureEditor, placedRight, toastFacts } from "./popups";
 import { pullDown } from "./pull";
@@ -1015,19 +1015,28 @@ test("Players held sideways: rows two up, level with each other, every portrait 
 });
 
 test("a cold launch draws the final layout from its first frame: the tab bar on the screen's foot before and after the scripts run, in Safari and as the Home Screen app", async ({ browser, baseURL }) => {
-  // e2e/cold-launch.spec.ts in Chromium, with an iPhone's safe areas and the installed app's display
-  // mode; here Safari's engine, which takes neither: what it can hold is that the server's first
-  // frame and the hydrated page are the same layout, the bar on the viewport's foot, with iOS's own
-  // navigator.standalone answered both ways (the scripts' view of the Home Screen app).
+  // e2e/cold-launch.spec.ts in Chromium, with an iPhone's safe areas too; here Safari's engine, which
+  // takes no safe areas: the server's first frame and the hydrated page are the same layout, the bar
+  // on the viewport's foot, in Safari's tab and as the Home Screen app (its display mode answered in
+  // the stylesheet, navigator.standalone and matchMedia as iOS answers them), where the installed
+  // app's rule (globals.css) applies and must leave the root the screen's height (WebKit's own lvh).
   for (const standalone of [false, true]) {
     const context = await browser.newContext({ ...devices["iPhone 15"], serviceWorkers: "block" });
     await context.addCookies([{ name: "uniiverse_view", value: "player", url: baseURL! }]);
     await context.addInitScript(RECORD);
-    if (standalone) await context.addInitScript(() => Object.defineProperty(Navigator.prototype, "standalone", { get: () => true }));
+    if (standalone) {
+      await context.addInitScript(INSTALLED_SCRIPT);
+      await context.route(/\/_next\/static\/.+\.css(\?.*)?$/, async (route) => {
+        const res = await route.fetch();
+        await route.fulfill({ response: res, body: INSTALLED_CSS(await res.text()) });
+      });
+    }
     const page = await context.newPage();
     for (const route of ["/team", "/settings"]) {
       const { frames } = await launch(page, route);
       expectSteady(`${standalone ? "Home Screen" : "Safari"} ${route}`, frames, { upright: true, bottom: 0 });
+      // The installed app's rule in the first frame's styles there, and in Safari's tab not at all.
+      expect(await page.evaluate(() => getComputedStyle(document.documentElement).minHeight), route).toMatch(standalone ? /^(?!0px$|auto$)/ : /^(0px|auto)$/);
       await page.unrouteAll({ behavior: "ignoreErrors" });
     }
     await context.close();
