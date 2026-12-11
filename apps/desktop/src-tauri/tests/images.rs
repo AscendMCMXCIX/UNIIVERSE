@@ -106,11 +106,12 @@ impl Upstreams {
     }
 }
 
-/// The server client as lib.rs makes it, on `origin`.
-fn server_client(origin: &str, credentials: &Arc<CredentialStore>) -> ServerClient {
+/// The server client as lib.rs makes it, on `origin`, with the version the image state has.
+fn server_client(origin: &str, credentials: &Arc<CredentialStore>, version: &str) -> ServerClient {
     ServerClient::new(
         parse_origin(origin).unwrap(),
         TokenStore::new(credentials.clone(), "127.0.0.1"),
+        version,
     )
     .unwrap()
 }
@@ -133,7 +134,7 @@ impl Shell {
         let origins = Origins::new(&up.ddragon.origin, &up.cdragon.origin).unwrap();
         Shell {
             images: Images::with_origins(version, limits, origins),
-            server: Some(server_client(&up.server.origin, &credentials)),
+            server: Some(server_client(&up.server.origin, &credentials, version)),
             credentials,
             cache: tempfile::tempdir().unwrap(),
         }

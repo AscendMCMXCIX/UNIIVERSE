@@ -2,9 +2,11 @@
 //! (`create: false` in tauri.conf.json) rather than letting Tauri build it from the configuration
 //! first, so that its handlers are in place before its first navigation: the navigation policy
 //! (src/links.rs), which keeps the web view on the app's own pages and opens public https addresses
-//! in the system browser, and the new-window handler, which never opens a window. It starts hidden,
-//! on the theme's background, and is shown once: when the first document from the app's own origin
-//! has loaded, or after five seconds, whichever comes first.
+//! in the system browser, and the new-window handler, which never opens a window. On Windows the
+//! shell also answers the web view's requests for documents off the app's own pages itself, since
+//! WebView2 may send a refused navigation's request while it waits for the policy's answer. It
+//! starts hidden, on the theme's background, and is shown once: when the first document from the
+//! app's own origin has loaded, or after five seconds, whichever comes first.
 //!
 //! Before any of that, the app keeps to one instance (src/instance.rs): a second launch hands over
 //! to the first and exits, having built nothing. Once built, and still hidden, the window is placed
@@ -59,6 +61,8 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
         .find(|window| window.label == MAIN)
         .ok_or("tauri.conf.json has no main window")?;
     let origins = AppOrigins::for_app(config, window_config);
+    #[cfg(windows)]
+    let document_origins = origins.clone();
     let navigation = Arc::new(Policy::new(origins.clone(), opener::open));
     let new_window = Arc::clone(&navigation);
     let shown = Arc::new(ShowOnce::default());
@@ -87,6 +91,12 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
             }
         })
         .build()?;
+    // On Windows the shell answers the web view's requests for documents off the app's own pages
+    // itself, so that a navigation the policy refuses never reaches its address while WebView2 waits
+    // for the navigation handler's answer (src/links.rs, `answers_document_request`). Before the page
+    // has run anything: its first document is still loading, and runs only once setup returns.
+    #[cfg(windows)]
+    crate::links::webview2::answer_document_requests(&window, document_origins)?;
     // Placed while hidden, with its frame measured on the built window: where it was last left, or
     // centred. From its first show on, its changes are saved once quiet, at close and before an
     // update (the app's window events, in src/lib.rs, and update_install).

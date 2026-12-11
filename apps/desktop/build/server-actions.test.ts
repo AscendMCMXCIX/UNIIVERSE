@@ -1,11 +1,11 @@
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, relative, resolve, sep } from "node:path";
 import { build, parseAst, transformWithOxc, type Plugin } from "vite";
 import { afterAll, describe, expect, it } from "vitest";
-import { DESKTOP_ACTIONS, NOT_ON_DESKTOP } from "../../../src/lib/desktop-actions";
-import { realDir } from "./paths";
-import { exportedNames, inlineUseServer, isUseServerProgram, mayHoldUseServer, noServerActions, serverActions, stubModule, type ActionLists } from "./server-actions";
+import { DESKTOP_ACTIONS, NOT_ON_DESKTOP } from "../../../src/lib/desktop-actions.ts";
+import { realDir } from "./paths.ts";
+import { exportedNames, inlineUseServer, isUseServerProgram, mayHoldUseServer, noServerActions, serverActions, stubModule, type ActionLists } from "./server-actions.ts";
 
 /*
   The build's server-action step (build/server-actions.ts): every "use server" module of the web app
@@ -43,6 +43,10 @@ async function program(source: string, file = "/repo/src/m.ts"): Promise<Program
 }
 
 const useServer = async (source: string) => isUseServerProgram(await program(source));
+
+const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+/** The build's refusal of an actions folder that is not a directory, naming the folder exactly as it was given. */
+const notADirectory = (dir: string) => new RegExp(`${escapeRegExp(dir)}, the web's src/server/actions, is not a directory`);
 
 let webModules: Promise<{ file: string; program: Program }[]> | undefined;
 /** Every module of the web app, read as the step reads it (once for the file). */
@@ -113,7 +117,8 @@ describe("the directive", () => {
   });
 
   it("finds the modules in src/server/actions, every one the catalogue names, and none elsewhere", async () => {
-    const found = (await parsedWebModules()).filter((m) => isUseServerProgram(m.program)).map((m) => m.file.slice(SRC.length + 1));
+    // Named from src/ with "/" on every host (the files are listed with the host's own separator).
+    const found = (await parsedWebModules()).filter((m) => isUseServerProgram(m.program)).map((m) => relative(SRC, m.file).split(sep).join("/"));
     const actionsDir = join(SRC, "server/actions");
     const inActionsDir = await Promise.all(
       readdirSync(actionsDir)
@@ -267,7 +272,8 @@ describe("the check at the end of the build", () => {
       (plugin.configResolved as (this: unknown, config: object) => void).call(context, { command: "build" });
       return () => (plugin.buildStart as (this: unknown) => void).call(context);
     };
-    expect(step(join(SRC, "server/action"))).toThrow(/server\/action, the web's src\/server\/actions, is not a directory/);
+    // The message names the folder as it was given: with the host's own separator.
+    expect(step(join(SRC, "server/action"))).toThrow(notADirectory(join(SRC, "server/action")));
     expect(step(join(SRC, "server/actions/audit.ts"))).toThrow(/is not a directory/);
     expect(step(join(SRC, "server/actions"))).not.toThrow();
   });
@@ -395,7 +401,7 @@ describe("a build", () => {
   });
 
   it("fails when src/server/actions, as it is given, is not a directory", async () => {
-    await expect(bundle("src/main.ts", join(root, "src/server/gone"))).rejects.toThrow(/server\/gone, the web's src\/server\/actions, is not a directory/);
+    await expect(bundle("src/main.ts", join(root, "src/server/gone"))).rejects.toThrow(notADirectory(join(root, "src/server/gone")));
   });
 
   it("fails for an inline action", async () => {

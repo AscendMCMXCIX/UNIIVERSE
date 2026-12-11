@@ -8,8 +8,9 @@
         RIOT_API_KEY= pnpm start -p 3311
       node apps/desktop/scripts/nav-measure.mjs --target web --base http://127.0.0.1:3311
 
-    Desktop client (its production build, served by vite preview, on the demo database image):
-      pnpm --dir apps/desktop build && pnpm --dir apps/desktop exec vite preview --port 4318
+    Desktop client (its test flavor: the release build's code, plus the demo database image and the
+    ?as=member sign-in this script uses; served by vite preview):
+      pnpm --dir apps/desktop build:test && pnpm --dir apps/desktop exec vite preview --mode desktop-test --port 4318
       node apps/desktop/scripts/nav-measure.mjs --target desktop --base http://127.0.0.1:4318
 
   Each navigation clicks the page's own link and is timed from the click:

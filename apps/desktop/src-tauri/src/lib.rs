@@ -29,11 +29,11 @@ pub const SERVER_ORIGIN: &str = match option_env!("UNIIVERSE_SERVER_ORIGIN") {
     None => "http://127.0.0.1:3000",
 };
 
-fn server_client() -> std::result::Result<server::ServerClient, String> {
+fn server_client(version: &str) -> std::result::Result<server::ServerClient, String> {
     let origin = server::parse_origin(SERVER_ORIGIN).map_err(|e| e.to_string())?;
     let host = origin.host_str().unwrap_or_default().to_owned();
     let tokens = secure::platform_token_store(&host).map_err(|e| e.to_string())?;
-    server::ServerClient::new(origin, tokens).map_err(|e| e.to_string())
+    server::ServerClient::new(origin, tokens, version).map_err(|e| e.to_string())
 }
 
 /// The image scheme's handler: each request is answered on Tauri's async runtime by
@@ -64,8 +64,9 @@ fn image_request<R: Runtime>(
 pub fn run() {
     server::install_crypto_provider();
     let context = tauri::generate_context!();
-    // The app's own version, from its package information (tauri.conf.json): the image sources'
-    // User-Agent names it (K11).
+    // The app's version has one source, apps/desktop/package.json: tauri.conf.json's version
+    // points to it, and Cargo.toml's is a mirror that tests/config.rs holds equal. The server's
+    // requests and the image sources' User-Agent name it (K11).
     let version = context.package_info().version.to_string();
     let mut builder = tauri::Builder::default();
     if updates::configured(context.config()) {
@@ -77,7 +78,7 @@ pub fn run() {
         // (src/window_state.rs).
         .on_window_event(window_state::on_window_event)
         .manage(commands::Shell {
-            server: server_client(),
+            server: server_client(&version),
             pending_update: Mutex::new(None),
         })
         // Images from other hosts, through one scheme in front of a disk cache (src/images). Tauri

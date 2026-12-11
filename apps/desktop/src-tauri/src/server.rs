@@ -176,14 +176,18 @@ pub struct ServerClient {
 }
 
 impl ServerClient {
-    pub fn new(origin: Url, tokens: TokenStore) -> Result<Self> {
+    /// A client for the build's server. `version` is the app's own version, which every request
+    /// names in its User-Agent (`UNIIVERSE-Desktop/<version>`): the shell passes its package
+    /// version, read from apps/desktop/package.json through tauri.conf.json, so the server sees the
+    /// version the build was made from.
+    pub fn new(origin: Url, tokens: TokenStore, version: &str) -> Result<Self> {
         install_crypto_provider();
         let http = reqwest::Client::builder()
             .redirect(Policy::none())
             .connect_timeout(Duration::from_secs(10))
             .timeout(REQUEST_TIMEOUT)
             .https_only(origin.scheme() == "https")
-            .user_agent(concat!("UNIIVERSE-Desktop/", env!("CARGO_PKG_VERSION")))
+            .user_agent(format!("UNIIVERSE-Desktop/{version}"))
             .build()
             .map_err(|_| Error::Unreachable)?;
         Ok(Self {

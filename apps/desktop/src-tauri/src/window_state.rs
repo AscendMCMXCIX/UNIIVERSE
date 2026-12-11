@@ -512,15 +512,98 @@ pub fn frame_of(
 /// window's scale then and keeps logical on a later WM_DPICHANGED; then the maximised state, which
 /// tao applies only as the window is shown (before showing it), so it never flashes at its normal
 /// size. A failure leaves the rest of the configuration's placement.
+///
+/// On Windows, tao marks a hidden window maximised by its style alone, and Windows then keeps the
+/// restore rectangle it last took, where un-maximising puts the window: where the window was made
+/// (centred and kept within the work area by Tauri's preventOverflow), not where it was just placed.
+/// Windows run 48666020174 saw it: both maximised placements came out restorable to 1040x728 at
+/// (-8, 0), the made window's bounds, for 922x648 at (51, 36) and 816x599 at (100, 80). So the
+/// placed bounds are read from Windows before tao's call and given back to it after
+/// (`system::normal_bounds`, `system::keep_normal_bounds`).
 fn apply<R: Runtime>(window: &Window<R>, placement: &Placement) -> tauri::Result<()> {
     if let Some(position) = placement.position {
         window.set_position(position)?;
     }
     window.set_size(placement.size)?;
     if placement.maximized {
+        let normal = system::normal_bounds(window);
         window.maximize()?;
+        system::keep_normal_bounds(window, normal);
     }
     Ok(())
+}
+
+/// Windows' restore rectangle of the main window, around tao's maximise of the hidden window
+/// (`apply`). Its calls are made on the main thread, where setup runs, and they never show the window.
+#[cfg(windows)]
+mod system {
+    use tauri::{Runtime, Window};
+    use windows_sys::Win32::Foundation::{HWND, RECT};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetWindowPlacement, IsWindowVisible, SetWindowPlacement, SW_HIDE, WINDOWPLACEMENT,
+    };
+
+    /// The window's normal bounds as Windows holds them: its restore rectangle, in workspace
+    /// coordinates. For a window that is neither maximised nor minimised, its bounds now.
+    pub fn normal_bounds<R: Runtime>(window: &Window<R>) -> Option<RECT> {
+        restore_rectangle(window.hwnd().ok()?.0)
+    }
+
+    /// Gives the hidden window back the normal bounds read before tao maximised it; nothing without
+    /// them. Not reported: a window left restorable elsewhere is still placed and maximised.
+    pub fn keep_normal_bounds<R: Runtime>(window: &Window<R>, normal: Option<RECT>) {
+        if let (Ok(handle), Some(normal)) = (window.hwnd(), normal) {
+            let _ = set_restore_rectangle(handle.0, normal);
+        }
+    }
+
+    fn placement(window: HWND) -> Option<WINDOWPLACEMENT> {
+        let mut placement = WINDOWPLACEMENT {
+            length: std::mem::size_of::<WINDOWPLACEMENT>() as u32,
+            ..Default::default()
+        };
+        // SAFETY: the structure is this function's own, with its length set as the call requires;
+        // a window that has gone makes the call fail, which is reported as None.
+        (unsafe { GetWindowPlacement(window, &mut placement) } != 0).then_some(placement)
+    }
+
+    /// The window's restore rectangle, in workspace coordinates.
+    pub fn restore_rectangle(window: HWND) -> Option<RECT> {
+        placement(window).map(|placement| placement.rcNormalPosition)
+    }
+
+    /// Sets a hidden window's restore rectangle, leaving it hidden and its maximised state as it
+    /// is; whether Windows took it. A shown window is left alone (false): tao maximises a shown
+    /// window with ShowWindow, which keeps its bounds as the restore rectangle itself.
+    pub fn set_restore_rectangle(window: HWND, normal: RECT) -> bool {
+        // SAFETY: the call takes the window's handle alone; a window that has gone reads as hidden,
+        // and the placement below then fails.
+        if unsafe { IsWindowVisible(window) } != 0 {
+            return false;
+        }
+        let Some(mut placement) = placement(window) else {
+            return false;
+        };
+        placement.flags = 0;
+        placement.showCmd = SW_HIDE as u32;
+        placement.rcNormalPosition = normal;
+        // SAFETY: the structure is the one GetWindowPlacement filled, length included, with the
+        // restore rectangle and the hidden state changed; it outlives the call.
+        unsafe { SetWindowPlacement(window, &placement) != 0 }
+    }
+}
+
+/// Elsewhere the window manager keeps a maximised window's normal bounds: there is nothing to read
+/// or give back.
+#[cfg(not(windows))]
+mod system {
+    use tauri::{Runtime, Window};
+
+    pub fn normal_bounds<R: Runtime>(_window: &Window<R>) -> Option<()> {
+        None
+    }
+
+    pub fn keep_normal_bounds<R: Runtime>(_window: &Window<R>, _normal: Option<()>) {}
 }
 
 /// Setup's placement step (src/window.rs), while the window is hidden: reads what was saved, places
@@ -800,6 +883,8 @@ pub fn save_now<R: Runtime>(app: &AppHandle<R>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Barrier;
     use std::time::Instant;
 
     /// A folder of the test's own in the system's temporary folder, removed when dropped.
@@ -1679,6 +1764,130 @@ mod tests {
         assert!(recorder.save().is_ok());
     }
 
+    #[test]
+    fn saves_from_several_threads_never_interleave_and_the_last_holds_the_latest() {
+        // The writer thread's flush, a close on the main thread and update_install's save on an
+        // async worker can save at the same moment, through one recorder and one temporary file.
+        // Each save holds the file's lock, and takes what has been recorded once it holds it: every
+        // save succeeds, a reader never finds half a save, and once the saves are over the file
+        // holds what was recorded last. Without the lock, one save truncates or renames away
+        // another's temporary file; with what it writes taken before the lock, an older window can
+        // be written last.
+        const THREADS: u32 = 4;
+        const ROUNDS: u32 = 100;
+        const SAVES: u32 = 2;
+        // A window of each save's own: thread t's save n records (1000t + n, 80), 1000+t × 700+n.
+        let window = |thread: u32, save: u32| {
+            let x = i32::try_from(thread * 1000 + save).unwrap();
+            (x, 1000 + thread, 700 + save)
+        };
+        let scratch = Scratch::new("overlapping");
+        let (recorder, _changes) = Recorder::new(Some(scratch.0.clone()));
+        recorder.placed(saved(232, 46, 1440.0, 900.0, 1.0, false));
+        recorder.start();
+        recorder.save().unwrap();
+        let recorder = Arc::new(recorder);
+        let saving = Arc::new(AtomicBool::new(true));
+        let reader = {
+            let (folder, saving) = (scratch.0.clone(), Arc::clone(&saving));
+            std::thread::spawn(move || {
+                let (mut reads, mut missing) = (0_u32, 0_u32);
+                while saving.load(Ordering::Acquire) {
+                    reads += 1;
+                    missing += u32::from(read(&folder, MINIMUM).is_none());
+                }
+                (reads, missing)
+            })
+        };
+        let (mut failed, mut stale) = (Vec::new(), Vec::new());
+        for round in 0..ROUNDS {
+            let start = Arc::new(Barrier::new(THREADS as usize));
+            let savers: Vec<_> = (0..THREADS)
+                .map(|thread| {
+                    let (recorder, start) = (Arc::clone(&recorder), Arc::clone(&start));
+                    std::thread::spawn(move || {
+                        start.wait();
+                        let mut failed = Vec::new();
+                        for save in round * SAVES..(round + 1) * SAVES {
+                            let (x, width, height) = window(thread, save);
+                            recorder.record(&shot(x, 80, width, height, 1.0));
+                            if let Err(error) = recorder.save() {
+                                failed.push(error.to_string());
+                            }
+                        }
+                        failed
+                    })
+                })
+                .collect();
+            for saver in savers {
+                // A saver that panicked counts as failed, and the reader is still stopped.
+                failed.extend(saver.join().unwrap_or_else(|_| vec!["panicked".to_owned()]));
+            }
+            // The round's saves are over: the file holds what was recorded last.
+            let (found, latest) = (read(&scratch.0, MINIMUM), recorder.recorded());
+            if found != latest {
+                stale.push((round, found, latest));
+            }
+        }
+        saving.store(false, Ordering::Release);
+        let (reads, missing) = reader.join().unwrap();
+        assert!(
+            failed.is_empty(),
+            "{} of {} saves failed, the first: {:?}",
+            failed.len(),
+            THREADS * ROUNDS * SAVES,
+            failed.first()
+        );
+        assert_eq!(missing, 0, "no save found in {missing} of {reads} reads");
+        assert!(
+            stale.is_empty(),
+            "after {} of {ROUNDS} rounds the file did not hold the latest, the first: {:?}",
+            stale.len(),
+            stale.first()
+        );
+        // What was recorded last is one thread's last window.
+        let last_of = |thread: u32| {
+            let (x, width, height) = window(thread, ROUNDS * SAVES - 1);
+            Some(saved(x, 80, width.into(), height.into(), 1.0, false))
+        };
+        let latest = recorder.recorded();
+        assert!(
+            (0..THREADS).any(|thread| latest == last_of(thread)),
+            "{latest:?}"
+        );
+        assert!(!scratch.0.join(TEMPORARY_FILE).exists());
+    }
+
+    #[test]
+    fn a_save_waits_for_the_one_writing_and_then_writes_what_is_recorded_by_then() {
+        // The test holds the file's lock, as a save that is writing does. Another save waits for
+        // it, and then writes what has been recorded by the time it holds the lock, not what was
+        // recorded when it began to wait.
+        let scratch = Scratch::new("waiting");
+        let (recorder, _changes) = Recorder::new(Some(scratch.0.clone()));
+        recorder.placed(saved(232, 46, 1440.0, 900.0, 1.0, false));
+        recorder.start();
+        let recorder = Arc::new(recorder);
+        let writing = recorder.file.lock().unwrap();
+        recorder.record(&shot(300, 200, 1100, 760, 1.0));
+        let waiting = {
+            let recorder = Arc::clone(&recorder);
+            std::thread::spawn(move || recorder.save())
+        };
+        // Time for the waiting save to reach the lock (and to read the recorder, were it to read
+        // it before the lock). Nothing is written meanwhile.
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(
+            !scratch.file().exists(),
+            "written while another save held the lock"
+        );
+        recorder.record(&shot(500, 300, 1200, 800, 1.0));
+        drop(writing);
+        waiting.join().unwrap().unwrap();
+        let latest = saved(500, 300, 1200.0, 800.0, 1.0, false);
+        assert_eq!(read(&scratch.0, MINIMUM), Some(latest));
+    }
+
     // ---- the writer ----
 
     #[test]
@@ -1727,15 +1936,17 @@ mod tests {
 mod windows_tests {
     //! What placing the window while it is hidden relies on, with hidden windows of the tests' own
     //! that are never shown: Windows reports a hidden window's outer rectangle and client area, so
-    //! its frame is measured before it is shown, and a hidden window can be placed anywhere, left
-    //! of the primary monitor included, without being shown.
+    //! its frame is measured before it is shown; a hidden window can be placed anywhere, left of the
+    //! primary monitor included, without being shown; and a hidden window marked maximised as tao
+    //! marks it keeps the restore rectangle `apply` gives back to it.
     use super::*;
     use windows_sys::Win32::Foundation::{HWND, RECT};
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         AdjustWindowRectEx, CreateWindowExW, DefWindowProcW, DestroyWindow, GetClientRect,
-        GetWindowRect, IsWindowVisible, RegisterClassW, SetWindowPos, UnregisterClassW,
-        SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, WNDCLASSW, WS_OVERLAPPEDWINDOW,
+        GetWindowLongW, GetWindowRect, IsWindowVisible, IsZoomed, RegisterClassW, SetWindowLongW,
+        SetWindowPos, UnregisterClassW, GWL_STYLE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE,
+        SWP_NOSIZE, SWP_NOZORDER, WNDCLASSW, WS_MAXIMIZE, WS_OVERLAPPEDWINDOW,
     };
 
     fn wide(text: &str) -> Vec<u16> {
@@ -1887,5 +2098,86 @@ mod windows_tests {
         assert_eq!((outer.left, outer.top), (-1712, 96));
         assert_eq!(size(&outer), PhysicalSize::new(416, 340));
         assert!(!window.visible(), "placing it does not show it");
+    }
+
+    /// As tao marks a hidden window maximised (its apply_diff, when the window is not visible): the
+    /// style alone, then the frame refreshed, without moving, sizing, ordering or activating it.
+    fn mark_maximised_as_tao_does(window: HWND) {
+        // SAFETY: the window is the test's own and still exists.
+        unsafe {
+            let style = GetWindowLongW(window, GWL_STYLE) as u32;
+            SetWindowLongW(window, GWL_STYLE, (style | WS_MAXIMIZE) as i32);
+            SetWindowPos(
+                window,
+                std::ptr::null_mut(),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOZORDER | SWP_NOMOVE | SWP_NOSIZE | SWP_FRAMECHANGED | SWP_NOACTIVATE,
+            );
+        }
+    }
+
+    fn edges(rect: &RECT) -> (i32, i32, i32, i32) {
+        (rect.left, rect.top, rect.right, rect.bottom)
+    }
+
+    #[test]
+    fn a_hidden_window_s_restore_rectangle_is_where_it_was_placed() {
+        let window = HiddenWindow::new("normal-bounds", 0, 0, 416, 340);
+        // SAFETY: the window is this test's own and still exists.
+        let placed = unsafe {
+            SetWindowPos(
+                window.window,
+                std::ptr::null_mut(),
+                40,
+                30,
+                500,
+                400,
+                SWP_NOZORDER | SWP_NOACTIVATE,
+            )
+        };
+        assert_ne!(placed, 0);
+        let normal = system::restore_rectangle(window.window).expect("Windows reports it");
+        assert_eq!(size(&normal), PhysicalSize::new(500, 400));
+        assert!(!window.visible(), "reading it does not show it");
+    }
+
+    /// `apply`'s steps for a maximised placement, with this test's window in tao's place: placed
+    /// while hidden, its bounds read, marked maximised by its style as tao marks it, and the bounds
+    /// given back. Windows run 48666020174 showed the main window restorable to where it was made
+    /// without the last step.
+    #[test]
+    fn a_hidden_window_marked_maximised_keeps_the_bounds_it_was_placed_at() {
+        let window = HiddenWindow::new("keep-normal-bounds", 0, 0, 416, 340);
+        // Where the window was made, taken by Windows as its restore rectangle.
+        let made = system::restore_rectangle(window.window).expect("Windows reports it");
+        // SAFETY: the window is this test's own and still exists.
+        let placed = unsafe {
+            SetWindowPos(
+                window.window,
+                std::ptr::null_mut(),
+                made.left + 40,
+                made.top + 30,
+                500,
+                400,
+                SWP_NOZORDER | SWP_NOACTIVATE,
+            )
+        };
+        assert_ne!(placed, 0);
+        let normal = system::restore_rectangle(window.window).expect("Windows reports it");
+        assert_eq!(size(&normal), PhysicalSize::new(500, 400));
+        mark_maximised_as_tao_does(window.window);
+        assert!(system::set_restore_rectangle(window.window, normal));
+        let kept = system::restore_rectangle(window.window).expect("Windows reports it");
+        assert_eq!(edges(&kept), edges(&normal));
+        // SAFETY: the window is this test's own and still exists.
+        assert_ne!(
+            unsafe { IsZoomed(window.window) },
+            0,
+            "still marked maximised"
+        );
+        assert!(!window.visible(), "giving it back does not show it");
     }
 }
