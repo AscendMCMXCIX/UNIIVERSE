@@ -196,11 +196,6 @@ html, body {
   hydrated page are the same layout; no measuring, no waiting. Every display mode the `standalone`
   variant names (below), in the block form for the same reason.
 */
-@media (display-mode: standalone), (display-mode: fullscreen), (display-mode: minimal-ui), (display-mode: window-controls-overlay) {
-  html {
-    min-height: min(100lvh, calc(100% + env(safe-area-inset-top)));
-  }
-}
 
 /*
   Breakpoints (Tailwind defaults, used consistently across the app; see docs/RESPONSIVE.md):
