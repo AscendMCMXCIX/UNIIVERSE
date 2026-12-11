@@ -109,16 +109,17 @@ afterAll(async () => {
 });
 
 describe("the multikill role averages check", () => {
-  it("reads exactly the page's board, measures every role's rate, and its guard finds the board's scores the formula's", async () => {
+  it("reads the page's members and multikills, measures every role's rate, and its guard finds the retired score's board the formula's", async () => {
     const db = handle.db;
     const data = await loadLeaderboardData(db, teamId);
     const board = buildLeaderboardsView(data, {}, null, { multikillCounting: await loadCountingReading(db), now: new Date(NOW) }).records.multikills;
     const ranked = board.rows.filter((r) => r.status === "ranked");
     expect(ranked).toHaveLength(5);
     const run = await runMultikillAudit(db, { now: new Date(NOW) });
-    // The same members, in the board's order, with the board's scores.
-    expect(run.rankedIds).toEqual(ranked.map((r) => r.playerId));
-    expect(run.summary.order.board.map((b) => b.score)).toEqual(ranked.map((r) => Number(r.score)));
+    // The same members as the page ranks (the page shows Performance, Total and Rate; the audit keeps the retired score for its check),
+    // each with the page's multikills, each counted once.
+    expect([...run.rankedIds].sort()).toEqual(ranked.map((r) => r.playerId).sort());
+    for (const r of ranked) expect(run.board.rows.find((b) => b.playerId === r.playerId)!.made).toBe(r.total);
     expect(run.summary.order.board.map((b) => b.label)).toEqual(["A", "B", "C", "D", "E"]);
     expect(run.summary.guard).toEqual({ matches: true, checked: 5, different: 0 });
     // Every role measured from the other players: 300 games, 8 others each less a teammate member now and then and a removed player.

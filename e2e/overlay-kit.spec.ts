@@ -294,7 +294,6 @@ test("desktop: a choice in the Filters popover stays when it closes (Done, Escap
 const WINDOWS: { name: string; view: "player" | "admin"; path: (page: Page) => Promise<string>; opener: string; win: string; address?: RegExp }[] = [
   { name: "Team player", view: "player", path: async () => "/team", opener: "[data-testid=lineup-row-TOP] [data-testid=open-player-detail]", win: "player-detail", address: /player=/ },
   { name: "Players Peek", view: "player", path: async () => "/players", opener: "[data-testid=player-peek-open] >> nth=1", win: "player-peek", address: /player=/ },
-  { name: "Leaderboards Peek", view: "player", path: async () => "/leaderboards", opener: "[data-testid=board-peek-open] >> nth=1", win: "player-peek", address: /player=/ },
   { name: "game", view: "player", path: async (page) => `${await teammate(page)}/matches`, opener: "[data-testid=match-row] >> nth=1", win: "match-detail", address: /match=/ },
   { name: "Champion Intel's All champions", view: "player", path: async () => "/lookup?champion=Ahri", opener: "[data-testid=lookup-change]", win: "lookup-picker" },
   { name: "Admin person", view: "admin", path: async () => "/admin/people", opener: "[data-person] >> nth=1", win: "person-view", address: /person=/ },
@@ -393,10 +392,10 @@ test("phone 320 × 568, 375 × 667 and sideways 568 × 320 at 100, 150 and 200% 
   is on the screen, the frame's controls 44px on touch, nothing scrolls sideways, and the pool's
   experience labels are whole (the name's column was 0px wide at 200%, the label 23px past the edge).
 */
-test("phone: the player Peek on Players and Leaderboards, and the Team player window, keep every control on a 320px screen at 125–200% text, upright and sideways, with every pool row whole", async ({ page }) => {
+test("phone: the player Peek on Players, and the Team player window, keep every control on a 320px screen at 125–200% text, upright and sideways, with every pool row whole", async ({ page }) => {
   test.skip(!isPhone(page), "the Peek's phone window");
   test.setTimeout(240_000);
-  for (const [path, opener, id] of [["/players", "[data-testid=player-peek-open] >> nth=1", "player-peek"], ["/leaderboards", "[data-testid=board-peek-open] >> nth=1", "player-peek"], ["/team", "[data-testid=lineup-row-TOP] [data-testid=open-player-detail]", "player-detail"]] as const) {
+  for (const [path, opener, id] of [["/players", "[data-testid=player-peek-open] >> nth=1", "player-peek"], ["/team", "[data-testid=lineup-row-TOP] [data-testid=open-player-detail]", "player-detail"]] as const) {
     for (const [width, height] of [[320, 568], [375, 667], [568, 320]] as const) {
       await page.setViewportSize({ width, height });
       await page.goto(path);
