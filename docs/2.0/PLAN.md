@@ -254,7 +254,7 @@ The client side:
 - retries with backoff;
 - recovery after a long absence.
 
-**From D4** (ADR 0019): the copy compacted or rebuilt after a narrowing, with a test that the removed values are gone from its files; teammates' usernames out of members' copies; the change log's retention, and a copy hidden longer deleted at the next start, from a last-use time the app records.
+**From D4** (ADR 0019): the copy compacted or rebuilt after a narrowing and after a pull that carries an erasure, with a test that the removed values are gone from its files; teammates' usernames out of members' copies; the change log's retention, and a copy hidden longer deleted at the next start, from a last-use time the app records.
 
 **Exit:**
 
