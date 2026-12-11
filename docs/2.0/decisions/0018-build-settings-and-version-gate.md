@@ -1,6 +1,7 @@
 # ADR 0018: build-time settings and the desktop's version gate
 
 - **Status:** Accepted, 11 Dec 2026 (phase 7). It amends [ADR 0002](0002-desktop-shell.md), [ADR 0008](0008-updates-and-signing.md), [ADR 0012](0012-desktop-action-call.md) and [ADR 0013](0013-platform-differences.md), which say so at the top.
+- **Corrected by [ADR 0025](0025-desktop-endpoint-failures-and-the-minimum-version.md)**, 11 Dec 2026, after phase 7's exit review (M1-SRV-2): `MIN_DESKTOP_VERSION` is a reviewed constant in `src/server/desktop/client-version.ts`, beside the rule for changing it, not in `src/proxy.ts`. The proxy asks that module's `desktopVersionRefused` about each request. Its first bullet under "The minimum version" is read with that.
 - **Risk:** medium under [ADR 0020](0020-risk-scaled-review-and-merge-approval.md): the gate is a server change in front of every desktop endpoint, and the facts are a permanent contract with installed desktops. One independent review (R3), with fix rounds.
 - **Needs the owner:** nothing now. Each raise of the minimum version will (AW3), and the gate reaches production only with D8.
 

@@ -543,6 +543,7 @@ Items found and not yet fixed, with the phase that owns each.
 | Admin System Health and Data & Integrations read server internals | 10 |
 | The API routes need desktop counterparts. Among them the mode switch (`/api/mode`): Admin Mode's layout sends a non-administrator there, and the desktop shows its "does not exist" page instead of Player Mode (`apps/desktop/e2e/guards.spec.ts`) | 10 |
 | The repository history and Actions logs audit for secrets and personal data | 14 |
+| The action call's own line for an action that threw (`[desktop action] <name> failed`, `src/server/desktop/action-call.ts`) logs the action's error in full, as ADR 0012 says: a failed query inside an action logs the values it was given (drizzle's error carries its parameters), which can name a member or hold what the member wrote. The prelude's lines log a failure by its code alone (ADR 0025) | 14 |
 | Dependabot alert 14 (`minimatch`, development only) | 1.0 maintenance on `main`; merged into 2.0 |
 | `tests/db/rank-audit-2027.test.ts` fails on PGlite now and then: under vitest's fake timers, PGlite's `now()` follows the faked clock. CI runs the database tests on PostgreSQL 16 only, where it passes | 1.0 maintenance on `main`; merged into 2.0 |
 | 1.0 documents that disagree with the code: `docs/ARCHITECTURE.md` line 218 lists the installed app's shortcuts as Team Overview, My Profile, Matches and Leaderboards (the code: My Profile, Team, Champions, Resources); `STATUS.md` line 1216 says six Meta & Trends tables wait to be dropped (migration 0068 dropped them, as its line 328 says); the privacy notice's Resources sentence (Q1) | 1.0 maintenance on `main` |
@@ -582,7 +583,7 @@ Items found and not yet fixed, with the phase that owns each.
 | The desktop's server additions of phase 7, the two members' picture routes and the minimum version's gate in `src/proxy.ts`, reach production only with D8 | 18 |
 | `docs/RIOT_COMPLIANCE.md`'s desktop section is to describe the per-device image cache | 20 |
 | The web's `checkResourceUrl` accepts `localhost.`, `printer.local.` and `intranet.`, which the shell refuses (ADR 0016) | 1.0 maintenance on `main` |
-| A 36-character id that is not a UUID gets Next's 500, with the id logged, from the members' picture routes (web and desktop alike) and from player-peek, champion-preview and match-history (pre-existing): one canonical id check | 1.0 maintenance on `main`; the desktop's routes with it |
+| A 36-character id that is not a UUID fails in the database (`22P02`). The website's members' picture routes, player-peek, champion-preview and match-history (pre-existing) answer it with Next's 500 and log the error in full, the id with it, as the picture routes log any failed query (drizzle's error carries its parameters): one canonical id check, and their failures logged by their code alone, as on the desktop. The desktop's picture routes answer it 503, logged as `22P02` without the id (ADR 0025) | 1.0 maintenance on `main`; the desktop's routes with it |
 
 ## 9. Documentation map
 
@@ -608,7 +609,7 @@ The documents the directive lists (§19), where each is or will be, and its stat
 | Incident recovery | `PRESERVATION.md` §5, `SECURITY.md`; the desktop's (revoking sessions, withdrawing an update) | Phases 16 and 18 |
 | Infrastructure and costs | ADR 0009, `docs/HOSTING_USAGE.md` | Limits checked; measured costs in phases 9 and 18 |
 | Known limitations, outstanding work | This plan, §7 and §8 | Kept current |
-| Decision records | `decisions/` | 0001–0023 |
+| Decision records | `decisions/` | 0001–0025 |
 
 ## 10. Progress log
 
