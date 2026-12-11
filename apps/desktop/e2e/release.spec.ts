@@ -10,8 +10,8 @@ import { IMAGE_BASE } from "./helpers";
   The release flavor (vite.config.ts): dist/, the folder the shell embeds, served by vite preview
   (playwright.config.ts, project "release"). It starts on the local copy with nobody signed in
   (src/platform/start-inputs.ts), through the same start as the test flavor (src/platform/start.ts).
-  The demo database, the address parameters (?as=, ?store=, ?riot=) and the test hooks are the test
-  flavor's alone (src/testing/start-inputs.ts), so here they change nothing.
+  The demo database, the address parameters (?as=, ?store=, ?riot=, ?migrations=) and the test
+  hooks are the test flavor's alone (src/testing/start-inputs.ts), so here they change nothing.
 
   Every test here carries @release in its title: the release project runs the tests so tagged, in
   this spec and in any other (playwright.config.ts). This spec's checks hold only for the release
@@ -55,6 +55,13 @@ const originPrivateRoot = (page: Page) =>
     return names.sort();
   });
 
+/** The seal beside the local copy (src/platform/copy-files.ts). */
+const seal = (page: Page) =>
+  page.evaluate(async () => {
+    const root = await navigator.storage.getDirectory();
+    return JSON.parse(await (await (await root.getFileHandle("uniiverse-copy.json")).getFile()).text()) as Record<string, unknown>;
+  });
+
 /**
  * No demo image and no source map was asked for, and every request went to the app's own origin, or
  * to the image scheme, at its address outside the shell (an image the page shows: K9).
@@ -78,11 +85,23 @@ for (const address of ["/team", "/team?as=local-owner", "/team?as=member&store=m
     await page.waitForLoadState("networkidle");
 
     expect(await hooks(page)).toEqual([]);
-    // The local copy, made empty: never one of the prototype's demo copies.
-    expect(await originPrivateRoot(page)).toEqual(["uniiverse-copy"]);
+    // The local copy, made empty, and its seal: never one of the prototype's demo copies.
+    expect(await originPrivateRoot(page)).toEqual(["uniiverse-copy", "uniiverse-copy.json"]);
+    expect(await seal(page)).toMatchObject({ format: 1, createdBy: "empty", pgMajor: 19 });
     expectOwnRequestsOnly(seen.requests, new URL(baseURL!).origin);
   });
 }
+
+test("the test migrations an address asks for change nothing: a migration that fails on any database is not run @release", async ({ page }) => {
+  await page.goto("/team?migrations=extra:e2e-broken");
+  await expect(page.getByRole("heading", { level: 1, name: "Sign in" })).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByTestId("start-stop")).toHaveCount(0);
+  const made = await seal(page);
+  await page.goto("/team?migrations=extra:e2e-broken");
+  await expect(page.getByRole("heading", { level: 1, name: "Sign in" })).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByTestId("start-stop")).toHaveCount(0);
+  expect(await seal(page)).toEqual(made);
+});
 
 test("a start at / goes to /public, which shows the router's alert on the empty copy until the first sync (tracked: phases 8 and 9) @release", async ({ page, baseURL }) => {
   const seen = watch(page);
@@ -94,7 +113,7 @@ test("a start at / goes to /public, which shows the router's alert on the empty 
   expect(seen.errors.some((text) => text.includes(TEAM_NOT_SYNCED))).toBe(true);
 
   expect(await hooks(page)).toEqual([]);
-  expect(await originPrivateRoot(page)).toEqual(["uniiverse-copy"]);
+  expect(await originPrivateRoot(page)).toEqual(["uniiverse-copy", "uniiverse-copy.json"]);
   expectOwnRequestsOnly(seen.requests, new URL(baseURL!).origin);
 });
 

@@ -92,6 +92,18 @@ describe("a failure as the window hears it", () => {
   it("reads anything thrown, even what is not an Error", () => {
     expect(dbFailure("the disk is full", "create")).toEqual({ type: "uniiverse:db-failed", stage: "create", message: "the disk is full" });
   });
+
+  it("says Emscripten's file system error by its errno, never '[object Object]', alone or under a StageError", () => {
+    // As PGlite's file system throws it (FS.ErrnoError, 0.6.1): not an Error, a name and an errno.
+    class ErrnoError {
+      name = "ErrnoError";
+      constructor(readonly errno: number) {}
+    }
+    expect(dbFailure(new StageError("create", new ErrnoError(22)), "create")).toEqual({ type: "uniiverse:db-failed", stage: "create", name: "ErrnoError", message: "file system error 22" });
+    expect(dbFailure(new ErrnoError(44), "open")).toEqual({ type: "uniiverse:db-failed", stage: "open", name: "ErrnoError", message: "file system error 44" });
+    // An object of that name without an errno is read as before.
+    expect(dbFailure({ name: "ErrnoError" }, "open")).toEqual({ type: "uniiverse:db-failed", stage: "open", name: "ErrnoError", message: "[object Object]" });
+  });
 });
 
 describe("the window's errors for a start that failed", () => {

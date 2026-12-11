@@ -56,7 +56,7 @@ export interface CopyDatabase extends PGlite {
 export interface DbWorkerDeps {
   /** The worker's postMessage. */
   post(message: unknown): void;
-  /** FileSystemDirectoryHandle's and FileSystemFileHandle's prototypes, which the handle watch wraps. */
+  /** FileSystemDirectoryHandle's, FileSystemFileHandle's and FileSystemSyncAccessHandle's prototypes, which the handle watch wraps. */
   prototypes: HandlePrototypes;
   /** The copy's database over the private file system (open and create). */
   copy(meta: LocalDbMeta): CopyDatabase;
@@ -76,8 +76,8 @@ const AHP_POOL = { initialPoolSize: 3000, maintainedPoolSize: 600 };
 
 /** The OPFS prototypes, where this scope has them (a dedicated worker does; Node does not). */
 function opfsPrototypes(): HandlePrototypes {
-  const scope = globalThis as { FileSystemDirectoryHandle?: { prototype: object }; FileSystemFileHandle?: { prototype: object } };
-  return { directory: scope.FileSystemDirectoryHandle?.prototype, file: scope.FileSystemFileHandle?.prototype };
+  const scope = globalThis as { FileSystemDirectoryHandle?: { prototype: object }; FileSystemFileHandle?: { prototype: object }; FileSystemSyncAccessHandle?: { prototype: object } };
+  return { directory: scope.FileSystemDirectoryHandle?.prototype, file: scope.FileSystemFileHandle?.prototype, access: scope.FileSystemSyncAccessHandle?.prototype };
 }
 
 /** The worker's dependencies: the real ones. */
@@ -129,29 +129,37 @@ async function copy(meta: LocalDbMeta, migrations: readonly EmbeddedMigration[],
   }
   const report = reportOnce((message) => deps.post(message));
   const watch = watchHandles(deps.prototypes, report);
-  const pg = deps.copy(meta);
-  const started = (async () => {
+  try {
+    const pg = deps.copy(meta);
+    const started = (async () => {
+      try {
+        await pg.waitReady;
+      } catch (error) {
+        throw new StageError(stage, error);
+      }
+      return deps.prepare(pg, { sealed: meta.mode === "open", migrations, onStage: (next) => deps.post(dbStage(next)) });
+    })();
+    // A file that cannot be opened ends the start at once, rather than leaving it waiting for ever.
+    const handleFailure = watch.failed.catch((error: unknown) => {
+      throw new StageError(stage, error);
+    });
+    const prepared = await Promise.race([started, handleFailure]);
+    // A file refused before this point still ends the start, even one the preparation got past.
     try {
-      await pg.waitReady;
+      watch.arm();
     } catch (error) {
       throw new StageError(stage, error);
     }
-    return deps.prepare(pg, { sealed: meta.mode === "open", migrations, onStage: (next) => deps.post(dbStage(next)) });
-  })();
-  // A file that cannot be opened ends the start at once, rather than leaving it waiting for ever.
-  const handleFailure = watch.failed.catch((error: unknown) => {
-    throw new StageError(stage, error);
-  });
-  const prepared = await Promise.race([started, handleFailure]);
-  // A file refused before this point still ends the start, even one the preparation got past.
-  try {
-    watch.arm();
+    deps.post(dbReady(meta.mode, prepared));
+    pg.armRuntimeWatch(report);
+    return pg;
   } catch (error) {
-    throw new StageError(stage, error);
+    // A write the disk refused before, whatever PGlite and PostgreSQL made of it: the start failed for
+    // the full disk, at the stage it ended in (handle-watch.ts).
+    const refused = watch.refusedWrite();
+    if (refused === undefined) throw error;
+    throw new StageError(error instanceof StageError ? error.stage : stage, refused);
   }
-  deps.post(dbReady(meta.mode, prepared));
-  pg.armRuntimeWatch(report);
-  return pg;
 }
 
 async function control(migrations: readonly EmbeddedMigration[], deps: DbWorkerDeps): Promise<PGlite> {

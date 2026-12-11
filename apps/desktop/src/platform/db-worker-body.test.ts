@@ -17,9 +17,16 @@ type Prepare = DbWorkerDeps["prepare"];
 
 const held = () => new DOMException("Access Handles cannot be created if there is another open Access Handle", "NoModificationAllowedError");
 
-/** Stand-ins for FileSystemDirectoryHandle.prototype and FileSystemFileHandle.prototype, refusing what `refuse` says. */
-function prototypes(refuse: { file?: () => Error | null; handle?: () => Error | null } = {}) {
+/** Stand-ins for FileSystemDirectoryHandle.prototype, FileSystemFileHandle.prototype and FileSystemSyncAccessHandle.prototype, refusing what `refuse` says. */
+function prototypes(refuse: { file?: () => Error | null; handle?: () => Error | null; write?: () => Error | null } = {}) {
   return {
+    access: {
+      write(buffer: Uint8Array): number {
+        const error = refuse.write?.();
+        if (error) throw error;
+        return buffer.length;
+      },
+    },
     directory: {
       async getFileHandle(name: string) {
         const error = refuse.file?.();
@@ -139,6 +146,67 @@ describe("the database worker's start", () => {
     startDbWorker(deps, async (options) => void (init = options.init as typeof init));
     await expect(init?.({ meta: OPEN })).resolves.toBeDefined();
     expect(refusals).toBe(-1);
+    expect(posted.map((message) => message.type)).toEqual(["uniiverse:db-stage", "uniiverse:db-ready"]);
+  });
+
+  it("a start that fails after the disk refused a write fails for the full disk, at the stage it ended in, whatever PGlite made of it", async () => {
+    const quota = new DOMException("The quota has been exceeded", "QuotaExceededError");
+    // PGlite's file system turns the refusal into an Emscripten error that names nothing (FS.ErrnoError).
+    const errno = { name: "ErrnoError", errno: 22 };
+    const writeRefused = (files: ReturnType<typeof prototypes>) => {
+      try {
+        files.access.write(new Uint8Array(8192));
+      } catch {
+        throw errno;
+      }
+    };
+    const atStart = prototypes({ write: () => quota });
+    const failing = () => {
+      // As PostgreSQL meets the refused write while it starts, and PGlite then gives up.
+      const waitReady = Promise.resolve().then(() => {
+        try {
+          writeRefused(atStart);
+        } catch {
+          throw new Error("PGlite failed to initialize properly");
+        }
+      });
+      return standInDb(waitReady).db as never;
+    };
+    const opening = setUp({ prototypes: atStart, copy: failing });
+    await expect(startDatabase(OPEN, opening.deps)).rejects.toMatchObject({ stage: "open" });
+    expect(opening.posted).toEqual([stage("opening"), { type: "uniiverse:db-failed", stage: "open", name: "QuotaExceededError", message: "The quota has been exceeded" }]);
+
+    // While the image loads into a new copy: the Emscripten error itself.
+    const loading = prototypes({ write: () => quota });
+    const creating = setUp({ prototypes: loading, copy: () => standInDb(Promise.resolve().then(() => writeRefused(loading))).db as never });
+    await expect(startDatabase(CREATE, creating.deps)).rejects.toMatchObject({ stage: "create" });
+    expect(creating.posted.at(-1)).toEqual({ type: "uniiverse:db-failed", stage: "create", name: "QuotaExceededError", message: "The quota has been exceeded" });
+
+    // In a migration: its stage kept.
+    const migrating = prototypes({ write: () => quota });
+    const upgrade = setUp({ prototypes: migrating });
+    upgrade.prepare.mockImplementation(async () => {
+      try {
+        writeRefused(migrating);
+      } catch (error) {
+        throw new StageError("migrate", error, undefined, "e2e_table");
+      }
+      return { applied: [], checkMs: 1 };
+    });
+    await expect(startDatabase(OPEN, upgrade.deps)).rejects.toMatchObject({ stage: "migrate" });
+    expect(upgrade.posted.at(-1)).toEqual({ type: "uniiverse:db-failed", stage: "migrate", name: "QuotaExceededError", message: "The quota has been exceeded" });
+  });
+
+  it("a write refused while the start goes on changes nothing: the copy opens", async () => {
+    const quota = new DOMException("The quota has been exceeded", "QuotaExceededError");
+    const files = prototypes({ write: () => quota });
+    const { deps, posted, prepare } = setUp({ prototypes: files });
+    prepare.mockImplementation(async () => {
+      // As PostgreSQL does without a file it could not write (its relation cache's, say).
+      expect(() => files.access.write(new Uint8Array(8))).toThrow(quota);
+      return { applied: [], checkMs: 1 };
+    });
+    await expect(startDatabase(OPEN, deps)).resolves.toBeDefined();
     expect(posted.map((message) => message.type)).toEqual(["uniiverse:db-stage", "uniiverse:db-ready"]);
   });
 

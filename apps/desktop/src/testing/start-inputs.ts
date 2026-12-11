@@ -8,6 +8,9 @@
       /demo-db.tar.gz by build/demo-image.ts) is fetched only when a copy is made, in the test
       flavor's database worker (db.worker.ts here), which also applies the test migrations
       ?migrations= asks for (test-migrations.ts), to the copy and the control check alike.
+      ?migrations=upto:<n> makes the copy an older release would have made: empty, as a release
+      build makes one, at that release's schema (the image is this build's, whose ledger an older
+      list would refuse).
       ?store=memory asks for the copy in memory instead (copy-store.ts decides), made from the
       image and prepared on this thread, as a web view without the private file system needs (the
       native check's test mode on WebKitGTK); ?migrations= does not apply to it;
@@ -83,7 +86,9 @@ async function demoMember(db: Db): Promise<Session | null> {
 export const startInputs: StartInputs = {
   copy() {
     const migrations = parseMigrations(param("migrations"));
-    return { release: false, startWorker, image: fetchSeed, ...(migrations ? { migrations } : {}), ...(param("store") === "memory" ? { store: "memory" as const } : {}), openMemory };
+    // An older release's copy (upto) is made empty: the image holds every migration of this build.
+    const image = migrations?.upto === undefined ? { image: fetchSeed } : {};
+    return { release: false, startWorker, ...image, ...(migrations ? { migrations } : {}), ...(param("store") === "memory" ? { store: "memory" as const } : {}), openMemory };
   },
 
   async session(db) {
