@@ -1,3 +1,4 @@
+import { unstable_rethrow } from "next/navigation";
 import { getAppDb } from "@/server/bootstrap";
 import { bearerToken, runAsDesktopRequest } from "@/server/auth/desktop-request";
 import { missingProductionSetup } from "@/server/auth/mode";
@@ -13,11 +14,21 @@ import type { Db } from "@/server/db/types";
     - then, inside a desktop request (auth/desktop-request.ts), where the bearer token alone decides
       who is asking and nothing reads or sets a cookie: the server in locked mode, 503; no live
       session for the token (none, expired, revoked, or a deactivated account's), 401;
-    - the database or the session's lookup failing: 503, and the server logs the error with its
-      digest. The token and the request are never logged.
+    - the database or the session's lookup failing: 503.
   A 401 says the session is over; a 503 says the server cannot answer now, so a device keeps its
   token. Then the endpoint's work, with the database and the session, still inside the desktop
   request. Each endpoint words its own refusals: the action call's JSON, the pictures' empty answers.
+  Work that fails is answered 503 too: a picture's read with the database failing under it, say.
+  So work that may change something answers its own failures, as the action call does before its
+  action and after it, since a 503 tells the device that nothing ran. Next's own control flow
+  thrown in the work (notFound(), redirect()) is no failure, and goes on to Next.
+
+  A failure, before the work or in it, is logged as one line: `stopped`, the error's digest and
+  its code (failureCode), nothing else of it. Never its message, query, parameters or stack: a
+  failed query's error (drizzle's DrizzleQueryError, "Failed query: … params: …", with the
+  driver's error as its cause) carries the values the query was given: the token's hash or the
+  member's account id when the session's lookup fails, the picture's id when its read does. The
+  host's logs are out of any erasure's reach. The token and the request are never logged.
 */
 
 /** The prelude's refusals: no session asks (401), or the server cannot answer (503). */
@@ -31,10 +42,45 @@ export function errorDigest(error: unknown): string {
   return String(hash >>> 0);
 }
 
+/** A database's SQLSTATE (42P01) or a system's or driver's code (ECONNRESET, CONNECTION_CLOSED). */
+const CODE = /^[A-Z0-9_]{2,40}$/;
+/** An error's kind, as a class names it (TypeError, DrizzleQueryError). */
+const KIND = /^[A-Za-z][A-Za-z0-9_]{0,39}$/;
+
+/**
+ * What a failure was, in words that name nobody: the first code found on the error or on what
+ * caused it (a SQLSTATE such as 42P01, a code such as ECONNRESET), or else the kind of the deepest
+ * error in that chain ("TypeError"; a plain error's own, "Error"). Never its message, query,
+ * parameters or stack, which can name a member. Anything else thrown is named by its type alone
+ * ("string").
+ */
+export function failureCode(error: unknown): string {
+  try {
+    if (typeof error !== "object" || error === null) return error === null ? "null" : typeof error;
+    let kind = "unknown";
+    let at: unknown = error;
+    for (let depth = 0; depth < 5 && typeof at === "object" && at !== null; depth++) {
+      const { code, name } = at as { code?: unknown; name?: unknown };
+      if (typeof code === "string" && CODE.test(code)) return code;
+      if (typeof name === "string" && KIND.test(name)) kind = name;
+      at = (at as { cause?: unknown }).cause;
+    }
+    return kind;
+  } catch {
+    // An error whose fields cannot be read is still answered and logged.
+    return "unknown";
+  }
+}
+
+/** The one line a stopped request logs: `stopped`, the error's digest and its code, nothing else of it. */
+function logStopped(stopped: string, error: unknown): void {
+  console.error(`${stopped} (digest ${errorDigest(error)}): ${failureCode(error)}`);
+}
+
 /**
  * Runs `work` for the member the request's bearer token names, or answers `refusal(status)` before
- * it. `stopped` begins the line logged when the database or the session's lookup fails, e.g.
- * "[desktop action] the call stopped before its action".
+ * it, or `refusal(503)` when `work` fails. `stopped` begins the line logged when the database, the
+ * session's lookup or `work` fails, e.g. "[desktop action] the call stopped before its action".
  */
 export async function runDesktopSessionCall(request: Request, work: (db: Db, session: Session) => Promise<Response>, refusal: (status: DesktopRefusal) => Response, stopped: string): Promise<Response> {
   const token = bearerToken(request.headers.get("authorization"));
@@ -52,10 +98,17 @@ export async function runDesktopSessionCall(request: Request, work: (db: Db, ses
       session = auth.session;
     } catch (error) {
       // The database or the session's lookup failed: nothing ran, and the device keeps its token.
-      const digest = errorDigest(error);
-      console.error(`${stopped} (digest ${digest}):`, error);
+      logStopped(stopped, error);
       return refusal(503);
     }
-    return work(db, session);
+    try {
+      return await work(db, session);
+    } catch (error) {
+      // Next's own control flow (notFound(), redirect()) is not a failure: Next answers it, as before.
+      unstable_rethrow(error);
+      // The endpoint's own work failed, a picture's read say: answered as the server's, not Next's 500.
+      logStopped(stopped, error);
+      return refusal(503);
+    }
   });
 }

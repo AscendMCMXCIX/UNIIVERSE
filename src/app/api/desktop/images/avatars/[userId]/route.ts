@@ -12,7 +12,8 @@ export const dynamic = "force-dynamic";
 
   Every refusal is its status alone, with an empty body: 401 (no bearer token, or no live session
   for it), 404 (no such picture, or not this member's to see) or 503 (a deployment missing its
-  production setup, or a server that cannot answer). The shell never shows a refusal: it answers
+  production setup, or a server that cannot answer: its database failing in the session's lookup
+  or as the picture is read, logged by its code alone). The shell never shows a refusal: it answers
   the page with its own, and the picture's fallback shows.
 */
 

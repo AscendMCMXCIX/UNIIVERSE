@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 import { testDb } from "./helpers";
 import type { DbHandle } from "@/server/db/create";
 
@@ -13,8 +13,11 @@ import type { DbHandle } from "@/server/db/create";
     - who asks is the bearer token alone: none, a malformed one, an expired or revoked session or a
       deactivated account's is 401; a cookie never opens the route or changes who asks, and no
       cookie jar is opened inside a desktop request;
-    - a server in locked mode, a deployment missing its production setup and a failing database or
-      session lookup answer 503; a failure logs its line and its error, never the token or the id.
+    - a server in locked mode, a deployment missing its production setup, and the database failing,
+      in the session's lookup or as the picture is read, answer 503. A failure logs one line, with
+      its digest and its code (a SQLSTATE, or the error's kind), never its message: the tests make
+      the driver fail for real (drizzle's own errors, whose message carries the query's ids) and
+      check what console.error prints for the token, its hash and every member's id.
   Next.js cookies and the cache are replaced by small fakes, as in desktop-actions.test.ts. The
   pictures are made up for the test.
 */
@@ -70,7 +73,7 @@ vi.mock("@/server/auth/session", async (original) => {
 });
 
 import { format } from "node:util";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import sharp from "sharp";
 import { playerCardBanners, userAvatars, users } from "@/server/db/schema";
 import * as desktopAvatarRoute from "@/app/api/desktop/images/avatars/[userId]/route";
@@ -79,9 +82,11 @@ import { GET as cookieAvatarGet } from "@/app/api/avatars/[userId]/route";
 import { GET as cookieBannerGet } from "@/app/api/card-banners/[playerId]/route";
 import { SESSION_COOKIE } from "@/server/auth/session";
 import { SESSION_MAX_AGE_MS } from "@/server/auth/config";
-import { createSession, revokeSession } from "@/server/auth/sessions";
+import { createSession, hashSessionToken, revokeSession } from "@/server/auth/sessions";
 import { createPlayer, getOrCreateTeam, setTeamMember } from "@/server/repositories/team";
 import { makeServedCopy } from "@/server/avatars/served-avatar";
+import { runDesktopSessionCall } from "@/server/desktop/session-call";
+import { notFound, redirect } from "next/navigation";
 
 type Kind = "avatar" | "banner";
 type Viewer = "ace" | "mate" | "solo" | "owner" | "admin";
@@ -137,6 +142,64 @@ function expectRefusal(answer: Answer, status: number, what: string) {
   expect(answer.status, what).toBe(status);
   expect(answer.bytes.length, `${what}: an empty body`).toBe(0);
   expect(answer.headers.find(([name]) => name === "content-type"), `${what}: no content type`).toBeUndefined();
+}
+
+/**
+ * desktop(), as Next serves the route: a handler that throws is answered with an empty 500, and
+ * Next logs what it threw in full, with console.error (onRequestError in
+ * next/dist/server/route-modules/route-module.js, called from next/dist/build/templates/app-route.js).
+ */
+async function servedByNext(kind: Kind, id: string, headers: Record<string, string>): Promise<Answer> {
+  const request = new Request(`http://localhost/api/desktop/images/${path(kind, id, "?v=1")}`, { headers });
+  const before = state.cookieReads;
+  const handler = kind === "avatar" ? desktopAvatarRoute.GET : desktopBannerRoute.GET;
+  const response = await handler(request, params(id)).catch((error: unknown) => {
+    console.error(error);
+    return new Response(null, { status: 500 });
+  });
+  expect(state.cookieReads, "cookie jars opened by the desktop's route").toBe(before);
+  return read(response);
+}
+
+/**
+ * Runs `check` with a table or a column of the real database renamed, so the query that reads it
+ * fails in the driver as a real failure does (drizzle's DrizzleQueryError, whose message is the
+ * query and its parameters, with the driver's error as its cause), and renames it back afterwards,
+ * whatever happened.
+ */
+async function withRenamed<T>(rename: string, back: string, check: () => Promise<T>): Promise<T> {
+  await handle.db.execute(sql.raw(rename));
+  try {
+    return await check();
+  } finally {
+    await handle.db.execute(sql.raw(back));
+  }
+}
+
+/** Which of the made-up members' tokens, token hashes and ids `printed` holds, by label. */
+function namedIn(printed: string): string[] {
+  const names: Array<[string, string]> = [];
+  for (const [who, value] of Object.entries(token)) names.push([`${who}'s token`, value], [`${who}'s token hash`, hashSessionToken(value)]);
+  for (const [who, value] of Object.entries(user)) names.push([`${who}'s account id`, value]);
+  for (const [who, value] of Object.entries(player)) names.push([`${who}'s player id`, value]);
+  return names.filter(([, value]) => printed.includes(value)).map(([label]) => label);
+}
+
+const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/**
+ * A request that stopped: 503 with an empty body, and one line logged, `line` with the error's
+ * digest and `code`, the failure's code, and nothing of the error besides. What is checked is what
+ * console.error prints, where an Error, a Request or its headers print in full (JSON.stringify
+ * would show each as {}): no token, no token's hash, and no member's id.
+ */
+function expectStopped(answer: Answer, logged: MockInstance<typeof console.error>, line: string, code: string, what: string) {
+  const printed = logged.mock.calls.map((call) => format(...call));
+  // The status and what the log names, side by side, so a failure shows both.
+  expect({ status: answer.status, named: namedIn(printed.join("\n")) }, what).toEqual({ status: 503, named: [] });
+  expectRefusal(answer, 503, what);
+  expect(logged.mock.calls.map((call) => call.length), `${what}: one line, one argument`).toEqual([1]);
+  expect(printed[0], what).toMatch(new RegExp(`^${escaped(line)} \\(digest \\d+\\): ${code}$`));
 }
 
 beforeAll(async () => {
@@ -348,30 +411,83 @@ describe("the desktop's member pictures", () => {
     expect((await desktop("avatar", user.ace!, bearer(token.ace!))).status).toBe(200);
   });
 
-  it("say the server is unavailable when the database or the session's lookup fails before the picture, and log only the failure with its digest", async () => {
+  it("say the server is unavailable when the database or the session's lookup fails before the picture, and log one line: its digest and the error's kind, never its message", async () => {
     const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
     try {
       for (const [failing, message] of [["dbFails", "The database is not answering"], ["authFails", "The session's lookup failed"]] as const) {
         state[failing] = true;
-        for (const [kind, id, line] of [["avatar", user.ace!, "[desktop image] the request stopped before its picture (digest "], ["banner", player.ace!, "[desktop image] the request stopped before its banner (digest "]] as const) {
+        for (const [kind, id, line] of [["avatar", user.ace!, "[desktop image] the request stopped before its picture"], ["banner", player.ace!, "[desktop image] the request stopped before its banner"]] as const) {
           const what = `${kind}: ${message}`;
           logged.mockClear();
-          expectRefusal(await desktop(kind, id, bearer(token.ace!)), 503, what);
-          expect(logged, what).toHaveBeenCalledTimes(1);
-          const call = logged.mock.calls[0]!;
-          // The line, then the error that stopped the request, and nothing else.
-          expect(call, what).toHaveLength(2);
-          expect(String(call[0]), what).toMatch(new RegExp(`^${line.replace(/[[\]()]/g, "\\$&")}\\d+\\):$`));
-          expect(call[1], what).toBeInstanceOf(Error);
-          expect((call[1] as Error).message, what).toBe(message);
-          // Never the token or the id it asked for, in what console.error prints: there an Error, a
-          // Request or its headers print in full, where JSON.stringify would show each as {}.
-          const printed = format(...call);
-          expect(printed, what).not.toContain(token.ace!);
-          expect(printed, what).not.toContain(id);
+          // An error with no code is logged by its kind: its message, which a real failure fills
+          // with the query and its parameters, never (the next two tests).
+          expectStopped(await desktop(kind, id, bearer(token.ace!)), logged, line, "Error", what);
+          expect(format(...logged.mock.calls[0]!), what).not.toContain(message);
         }
         state[failing] = false;
       }
+    } finally {
+      logged.mockRestore();
+    }
+  });
+
+  it("say the server is unavailable when the session's lookup fails in the database, and log its code alone, never the member's id the query was given", async () => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      // The session is found by its token's hash (the sessions table), then the account's row
+      // cannot be read (getUser, by the member's id): a column of it renamed. The failure is the
+      // driver's, and its query's parameter is Ace's account id, the id Ace asks for their own
+      // picture by, the commonest request; the banner's request fails the same way.
+      for (const [kind, id, line] of [["avatar", user.ace!, "[desktop image] the request stopped before its picture"], ["banner", player.ace!, "[desktop image] the request stopped before its banner"]] as const) {
+        const what = `${kind}: the account's row unreadable`;
+        logged.mockClear();
+        const answer = await withRenamed("alter table users rename column display_name to display_name_gone", "alter table users rename column display_name_gone to display_name", () => servedByNext(kind, id, bearer(token.ace!)));
+        // 42703: undefined_column.
+        expectStopped(answer, logged, line, "42703", what);
+      }
+    } finally {
+      logged.mockRestore();
+    }
+    // Renamed back, Ace is answered again.
+    expect((await desktop("avatar", user.ace!, bearer(token.ace!))).status).toBe(200);
+  });
+
+  it("say the server is unavailable when the database fails as the picture is read, and log its code alone, never the id the query was given", async () => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      // Ace asks for their own picture and their own banner. The session's lookup passes; then the
+      // picture's own read fails in the driver, its table renamed, with the requested id among the
+      // query's parameters: the picture is read by the account's id, the banner by the player's.
+      for (const [kind, id, table, line] of [
+        ["avatar", user.ace!, "user_avatars", "[desktop image] the request stopped before its picture"],
+        ["banner", player.ace!, "player_card_banners", "[desktop image] the request stopped before its banner"],
+      ] as const) {
+        const what = `${kind}: ${table} unreadable`;
+        logged.mockClear();
+        const answer = await withRenamed(`alter table ${table} rename to ${table}_gone`, `alter table ${table}_gone rename to ${table}`, () => servedByNext(kind, id, bearer(token.ace!)));
+        // 42P01: undefined_table.
+        expectStopped(answer, logged, line, "42P01", what);
+      }
+    } finally {
+      logged.mockRestore();
+    }
+    // Renamed back, both are served again.
+    for (const [kind, id] of [["avatar", user.ace!], ["banner", player.ace!]] as const) expect((await desktop(kind, id, bearer(token.ace!))).status, kind).toBe(200);
+  });
+
+  it("leave Next's own control flow in the work to Next: the prelude answers failures, not a notFound() or a redirect()", async () => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      for (const [what, work, digest] of [
+        ["notFound()", () => notFound(), /^NEXT_HTTP_ERROR_FALLBACK;404$/],
+        ["redirect()", () => redirect("/players"), /^NEXT_REDIRECT;/],
+      ] as const) {
+        const request = new Request("http://localhost/api/desktop/images/avatars/x", { headers: bearer(token.ace!) });
+        const call = runDesktopSessionCall(request, async () => work(), (status) => new Response(null, { status }), "[desktop image] the request stopped before its picture");
+        // Rejected with Next's own error, which Next answers (404, or the redirect), as it did before the prelude caught failures.
+        await expect(call, what).rejects.toMatchObject({ digest: expect.stringMatching(digest) });
+      }
+      expect(logged).not.toHaveBeenCalled();
     } finally {
       logged.mockRestore();
     }
