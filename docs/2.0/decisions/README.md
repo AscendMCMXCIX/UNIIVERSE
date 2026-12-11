@@ -26,9 +26,10 @@ Each record states one decision: its context, what was decided, the alternatives
 | [0020](0020-risk-scaled-review-and-merge-approval.md) | Review scaled to risk, and the standing approval to merge into `uniiverse-2.0` (D6) | Accepted, by the owner |
 | [0021](0021-owner-decisions-11-december.md) | The owner's decisions of 11 Dec 2026: the Store, D4 with protection before download, D7, D8's approach, AW6, D9 for now, and the connectivity requirement | Accepted, by the owner |
 | [0022](0022-connectivity-required.md) | The desktop requires the internet; its local data serves performance | Accepted, under the owner's requirement (0021) |
-| [0023](0023-image-loads-only-and-sign-out-clean-up.md) | The image scheme answers image loads only, and sign-out's clean-up works when the store cannot write, tries again and says what it left | Accepted |
+| [0023](0023-image-loads-only-and-sign-out-clean-up.md) | The image scheme answers image loads only, and sign-out's clean-up works when the store cannot write, tries again and says what it left | Accepted; one sentence of its Consequences corrected by 0027 |
 | [0024](0024-control-check-on-disk-and-repairs-counted.md) | The control check makes a copy on disk and opens it again before any deletion, and a Repair counts toward the daily limit | Accepted |
-| [0025](0025-desktop-endpoint-failures-and-the-minimum-version.md) | The desktop's endpoints answer a failure 503 and log it by its code alone, and the minimum version lives in `src/server/desktop/client-version.ts` | Accepted |
+| [0025](0025-desktop-endpoint-failures-and-the-minimum-version.md) | The desktop's endpoints answer a failure 503 and log it by its code alone, and the minimum version lives in `src/server/desktop/client-version.ts` | Accepted; one sentence of its Decision corrected by 0027 |
 | [0026](0026-owner-only-account-migrations-left-out.md) | The desktop's builds leave out the statements of the two owner-only account migrations, and the release scan refuses a data: URL that is not an image or a font | Accepted |
+| [0027](0027-two-sentences-restated-after-the-fixes-review.md) | Two sentences restated as the runs and the code bear them out: what the Windows runs show of a navigation to an image address (ADR 0023), and what the failure code's shapes keep out (ADR 0025) | Accepted |
 
 The plan that ties them together is `docs/2.0/PLAN.md`. The open decisions are in `docs/2.0/DECISION_REGISTER.md`.

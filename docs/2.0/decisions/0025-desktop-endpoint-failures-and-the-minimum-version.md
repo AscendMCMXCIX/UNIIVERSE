@@ -1,6 +1,7 @@
 # ADR 0025: the desktop's endpoints answer a failure 503 and log it by its code alone, and where the minimum version lives
 
 - **Status:** Accepted, 11 Dec 2026 (phase 7, the fix stage after its exit review). It amends [ADR 0014](0014-desktop-images.md) and corrects [ADR 0018](0018-build-settings-and-version-gate.md), which say so at the top.
+- **Corrected by [ADR 0027](0027-two-sentences-restated-after-the-fixes-review.md)**, 11 Dec 2026, after the review of phase 7's exit fixes (M1-SRV-1-R2): the third sentence of Decision 1's second bullet is read as ADR 0027's Decision 2 restates it. The shapes keep out every value that is not of a code's or a kind's shape; a value of that shape in an error's `code` or `name`, or in a cause's, is logged whoever set it.
 - **Risk:** high under [ADR 0020](0020-risk-scaled-review-and-merge-approval.md): privacy. A failed query's error carries the values the query was given, a member's account id among them, and the host's logs are out of any erasure's reach.
 - **Settles** two findings of phase 7's exit review: M1-SRV-1, a database failure in the picture routes' own read left to Next, which answered 500 and logged the picture's id, while the prelude's own log named the member's account id when the session's lookup failed; and M1-SRV-2, three records that put the minimum version's constant in `src/proxy.ts`.
 

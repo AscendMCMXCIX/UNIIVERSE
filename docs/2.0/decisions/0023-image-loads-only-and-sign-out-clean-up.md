@@ -1,6 +1,7 @@
 # ADR 0023: the image scheme answers image loads only, and sign-out's clean-up says what it left
 
 - **Status:** Accepted, 11 Dec 2026 (phase 7, the fix stage after its exit check). It amends [ADR 0014](0014-desktop-images.md), which says so at the top.
+- **Corrected by [ADR 0027](0027-two-sentences-restated-after-the-fixes-review.md)**, 11 Dec 2026, after the review of phase 7's exit fixes (M1-EXIT-1-R1): the second bullet of its Consequences is read as ADR 0027's Decision 1 restates it. The handler refuses a navigation's request if WebView2 gives it one; the Windows runs show that neither the check's server nor the network was asked, not whether the handler was.
 - **Risk:** high under [ADR 0020](0020-risk-scaled-review-and-merge-approval.md). The scheme is one of the native surfaces the owner approved as AW6 ([ADR 0021](0021-owner-decisions-11-december.md)). A member's picture fetched for a navigation carries the session's bearer, and members' pictures left on disk after a sign-out are personal data.
 - **Settles** two findings of phase 7's exit review: M1-EXIT-1, the defect the exit check found in WebView2 (`docs/2.0/TESTING.md` §4), and M1-NAT-1, a sign-out that left members' pictures in place and said it had moved them.
 
