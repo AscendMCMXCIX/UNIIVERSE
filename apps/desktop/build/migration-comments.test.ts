@@ -2,10 +2,12 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { isDeepStrictEqual } from "node:util";
 import { PGlite } from "@electric-sql/pglite";
 import { build, type Plugin } from "vite";
 import { afterAll, describe, expect, it } from "vitest";
 import { envExampleNames } from "./env.ts";
+import { printed } from "./migration-checks.ts";
 import { migrationComments, MIGRATIONS_EXPORT, parseMigrationsModule, withoutLeadingComments, withoutMigrationComments } from "./migration-comments.ts";
 import { realDir } from "./paths.ts";
 import { EMBEDDED_MIGRATIONS, type EmbeddedMigration } from "../../../src/server/db/migrations.generated";
@@ -29,6 +31,105 @@ const real = readFileSync(modulePath, "utf8");
 /** A line of a statement's leading comment, judged on its own: a full-line `--` comment, or blank. */
 const isCommentLine = (line: string) => /^\s*(--.*)?$/.test(line);
 
+type Entries = readonly EmbeddedMigration[];
+
+/*
+  The comment rewrite's checks on a whole list. A failure names a migration by its idx alone, never
+  by its tag or a statement: CI's logs are public, and 0009's and 0055's tags and statements name
+  accounts (ADR 0026). "a failure of the rewrite's checks" below makes each fail and reads what it
+  prints.
+*/
+
+/** Each migration keeps its idx, tag and hash, and its number of statements. */
+function expectEntriesKept(before: Entries, after: Entries): void {
+  expect(after.length, "the number of migrations").toBe(before.length);
+  const changed = before.filter((was, i) => {
+    const now = after[i];
+    return !now || now.idx !== was.idx || now.tag !== was.tag || now.hash !== was.hash || now.statements.length !== was.statements.length;
+  });
+  expect(changed.map((was) => was.idx), "the migrations whose idx, tag, hash or number of statements changed").toEqual([]);
+}
+
+/** Only each statement's leading full-line comments went: every other character stays. Returns how many statements lost a comment. */
+function expectOnlyLeadingCommentsRemoved(before: Entries, after: Entries): number {
+  let changed = 0;
+  before.forEach((entry, i) =>
+    entry.statements.forEach((statement, j) => {
+      const kept = after[i]!.statements[j]!;
+      const label = `migration ${entry.idx}, statement ${j}`;
+      // What was kept is the statement's end, unchanged; what went is its first lines, all comment.
+      expect(statement.endsWith(kept), label).toBe(true);
+      const removed = statement.slice(0, statement.length - kept.length);
+      expect(removed === "" || removed.endsWith("\n"), label).toBe(true);
+      expect(removed.split("\n").slice(0, -1).every(isCommentLine), label).toBe(true);
+      // What starts the kept text is SQL, not one more comment line.
+      expect(isCommentLine(kept.split("\n")[0]!), label).toBe(false);
+      if (removed) changed += 1;
+    }),
+  );
+  return changed;
+}
+
+/** Every line from a statement's first line of SQL on stays, a comment among them too. Returns how many such comment lines there are. */
+function expectLinesFromTheSqlKept(before: Entries, after: Entries): number {
+  let inner = 0;
+  before.forEach((entry, i) =>
+    entry.statements.forEach((statement, j) => {
+      const lines = statement.split("\n");
+      const first = lines.findIndex((line) => !isCommentLine(line));
+      inner += lines.slice(first).filter((line) => /^\s*--/.test(line)).length;
+      const same = JSON.stringify(after[i]!.statements[j]!.split("\n")) === JSON.stringify(lines.slice(first));
+      expect(same, `migration ${entry.idx}, statement ${j}: its lines from the first line of SQL on`).toBe(true);
+    }),
+  );
+  return inner;
+}
+
+/** No statement is left empty. */
+function expectNoStatementEmpty(after: Entries): void {
+  expect(after.filter((entry) => entry.statements.some((statement) => statement.trim() === "")).map((entry) => entry.idx), "the migrations with an empty statement").toEqual([]);
+}
+
+/*
+  The checks on a whole module. A failure prints what it names, never the module, which holds every
+  tag and statement: toContain would print it whole, and toBe the lines around the difference.
+*/
+
+/** The module names `name`. */
+function expectModuleNames(code: string, name: string): void {
+  expect(code.includes(name), `the module names ${name}`).toBe(true);
+}
+
+/**
+ * What a step changed in a module, by the part alone: its shape, its head, the first migration that
+ * differs (by idx) or the number of migrations. Never their text.
+ */
+function whatChanged(was: string, now: string): string {
+  const read = (code: string) => {
+    try {
+      return parseMigrationsModule(code);
+    } catch {
+      // Not passed on: a message about a module of another shape can quote it (JSON.parse's does).
+      return null;
+    }
+  };
+  const before = read(was);
+  const after = read(now);
+  if (!before || !after) return "left a module of another shape";
+  if (after.head !== before.head) return "changed the module's head";
+  const at = before.entries.findIndex((entry, i) => i < after.entries.length && !isDeepStrictEqual(entry, after.entries[i]));
+  if (at >= 0) return `changed migration ${before.entries[at]!.idx}`;
+  if (after.entries.length !== before.entries.length) return `changed the number of migrations from ${before.entries.length} to ${after.entries.length}`;
+  return "changed the module's text";
+}
+
+/** The step leaves the module as it was. */
+function expectStepKeeps(step: (code: string) => string, code: string, what: string): void {
+  const again = step(code);
+  const same = again === code;
+  expect(same, same ? what : `${what}: it ${whatChanged(code, again)}`).toBe(true);
+}
+
 describe("the real embedded migrations, rewritten", () => {
   const before = parseMigrationsModule(real);
   const rewritten = withoutMigrationComments(real);
@@ -36,53 +137,27 @@ describe("the real embedded migrations, rewritten", () => {
 
   it("keeps every migration's idx, tag and hash, and its number of statements", () => {
     expect(before.entries.length).toBeGreaterThanOrEqual(76);
-    expect(after.entries.map(({ idx, tag, hash, statements }) => ({ idx, tag, hash, count: statements.length }))).toEqual(
-      before.entries.map(({ idx, tag, hash, statements }) => ({ idx, tag, hash, count: statements.length })),
-    );
+    expectEntriesKept(before.entries, after.entries);
   });
 
   it("removes only each statement's leading full-line comments: every other character stays", () => {
-    let changed = 0;
-    before.entries.forEach((entry, i) =>
-      entry.statements.forEach((statement, j) => {
-        const kept = after.entries[i]!.statements[j]!;
-        const label = `${entry.tag} #${j}`;
-        // What was kept is the statement's end, unchanged; what went is its first lines, all comment.
-        expect(statement.endsWith(kept), label).toBe(true);
-        const removed = statement.slice(0, statement.length - kept.length);
-        expect(removed === "" || removed.endsWith("\n"), label).toBe(true);
-        expect(removed.split("\n").slice(0, -1).every(isCommentLine), label).toBe(true);
-        // What starts the kept text is SQL, not one more comment line.
-        expect(isCommentLine(kept.split("\n")[0]!), label).toBe(false);
-        if (removed) changed += 1;
-      }),
-    );
     // Today 54 statements open with comments; the count may grow, never fall to none.
-    expect(changed).toBeGreaterThanOrEqual(50);
+    expect(expectOnlyLeadingCommentsRemoved(before.entries, after.entries)).toBeGreaterThanOrEqual(50);
   });
 
   it("keeps every line from the first line of SQL on, a comment among them too, as inside a function's body, where it is part of the stored text", () => {
-    let inner = 0;
-    before.entries.forEach((entry, i) =>
-      entry.statements.forEach((statement, j) => {
-        const lines = statement.split("\n");
-        const first = lines.findIndex((line) => !isCommentLine(line));
-        inner += lines.slice(first).filter((line) => /^\s*--/.test(line)).length;
-        expect(after.entries[i]!.statements[j]!.split("\n"), `${entry.tag} #${j}`).toEqual(lines.slice(first));
-      }),
-    );
     // 0055's DO block holds such comments.
-    expect(inner).toBeGreaterThanOrEqual(1);
+    expect(expectLinesFromTheSqlKept(before.entries, after.entries)).toBeGreaterThanOrEqual(1);
   });
 
   it("leaves no statement empty", () => {
-    expect(after.entries.flatMap((entry) => entry.statements.filter((statement) => statement.trim() === "").map(() => entry.tag))).toEqual([]);
+    expectNoStatementEmpty(after.entries);
   });
 
   it("leaves no name of .env.example in the module (0056's comment named UNIIVERSE_AUTH_SECRET)", () => {
     const names = envExampleNames(readFileSync(join(repo, ".env.example"), "utf8"));
     expect(names).toContain("UNIIVERSE_AUTH_SECRET");
-    expect(real).toContain("UNIIVERSE_AUTH_SECRET");
+    expectModuleNames(real, "UNIIVERSE_AUTH_SECRET");
     expect(names.filter((name) => rewritten.includes(name))).toEqual([]);
   });
 
@@ -90,7 +165,45 @@ describe("the real embedded migrations, rewritten", () => {
     expect(after.head).toBe(before.head);
     expect(rewritten.split("\n")).toHaveLength(real.split("\n").length);
     expect(rewritten.endsWith("];\n")).toBe(true);
-    expect(withoutMigrationComments(rewritten)).toBe(rewritten);
+    expectStepKeeps(withoutMigrationComments, rewritten, "the comment rewrite, run on its own output");
+  });
+});
+
+describe("a failure of the rewrite's checks", () => {
+  // CI's logs are public, and 0009's and 0055's tags and statements name accounts: a failure names a
+  // migration by its idx alone. Each check is made to fail on a list whose tag and statement carry
+  // a mark, and what it would print must not hold the mark.
+  const MARK = "MARKED_NAME";
+  const was: Entries = [{ idx: 7, tag: `0007_${MARK}`, hash: "a".repeat(64), statements: [`-- why\nSELECT '${MARK}';`] }];
+  const broken: Entries = [{ idx: 7, tag: `0007_${MARK}_x`, hash: "b".repeat(64), statements: [`-- ${MARK}\nSELECT '${MARK}' ;`] }];
+
+  it.each([
+    ["each migration's idx, tag, hash and count", () => expectEntriesKept(was, broken)],
+    ["only leading comments removed", () => expectOnlyLeadingCommentsRemoved(was, broken)],
+    ["the lines from the first line of SQL kept", () => expectLinesFromTheSqlKept(was, broken)],
+    ["no statement empty", () => expectNoStatementEmpty([{ ...was[0]!, statements: ["  "] }])],
+  ])("prints the migration's idx, never its tag or a statement: %s", (_, check) => {
+    const text = printed(check);
+    expect(text, "the check fails on this list").not.toBeNull();
+    expect(text!.includes(MARK), "the failure prints a tag or a statement").toBe(false);
+    expect(text).toContain("7");
+  });
+
+  // The checks on a whole module, on a module of the marked list: it names no server variable, and
+  // each step changes it.
+  const moduleOf = (entries: Entries) => `// GENERATED FILE\nexport interface EmbeddedMigration {}\n\n${MIGRATIONS_EXPORT}${JSON.stringify(entries, null, 2)};\n`;
+  const marked = moduleOf(was);
+  const statement = `SELECT '${MARK}';`;
+  it.each([
+    ["the module names UNIIVERSE_AUTH_SECRET", () => expectModuleNames(marked, "UNIIVERSE_AUTH_SECRET"), "UNIIVERSE_AUTH_SECRET"],
+    ["a step that changes the marked statement", () => expectStepKeeps((code) => code.replace(statement, `SELECT '${MARK}' ;`), marked, "the step"), "migration 7"],
+    ["a step that adds a migration", () => expectStepKeeps(() => moduleOf([...was, { ...was[0]!, idx: 8, tag: `0008_${MARK}` }]), marked, "the step"), "the number of migrations"],
+    ["a step that leaves a module of another shape", () => expectStepKeeps((code) => code.replace(statement, `SELECT "${MARK}";`), marked, "the step"), "another shape"],
+  ])("prints what the check names, never the module: %s", (_, check, names) => {
+    const text = printed(check);
+    expect(text, "the check fails on this module").not.toBeNull();
+    expect(text!.includes(MARK), "the failure prints the module").toBe(false);
+    expect(text).toContain(names);
   });
 });
 
@@ -121,8 +234,15 @@ describe("a module of another shape", () => {
     expect(() => withoutMigrationComments(change(generated([entry(["SELECT 1;"])])))).toThrow(/^unexpected migrations module shape/);
   });
 
-  it("stops the build when a statement is all comment, which would be left empty", () => {
-    expect(() => withoutMigrationComments(generated([entry(["SELECT 1;", "-- nothing but this\n-- and this"])]))).toThrow(/0000_test is all comment/);
+  it("stops the build when a statement is all comment, which would be left empty, naming its migration by idx, never by tag", () => {
+    let message = "";
+    try {
+      withoutMigrationComments(generated([{ ...entry(["SELECT 1;", "-- nothing but this\n-- and this"]), tag: "0000_MARKED_NAME" }]));
+    } catch (error) {
+      message = (error as Error).message;
+    }
+    expect(message).toMatch(/^unexpected migrations module shape: a statement of migration 0 is all comment/);
+    expect(message.includes("MARKED_NAME"), "the message names the tag").toBe(false);
   });
 });
 
@@ -235,7 +355,8 @@ describe("the owner-only account migrations, as the desktop's builds ship them",
     expect(after.entries).toHaveLength(before.entries.length);
     expect(after.head).toBe(before.head);
     expect(shipped.split("\n")).toHaveLength(real.split("\n").length);
-    expect(hooks(migrationComments({ module: modulePath })).transform.call({}, shipped, modulePath)!.code).toBe(shipped);
+    const step = hooks(migrationComments({ module: modulePath }));
+    expectStepKeeps((code) => step.transform.call({}, code, modulePath)!.code, shipped, "the build's step, run on its own output");
   });
 
   it("make, through the copy's own preparation, the copy the web's list makes: its ledger, schema and rows", async () => {

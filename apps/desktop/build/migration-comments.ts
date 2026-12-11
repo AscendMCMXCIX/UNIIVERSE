@@ -70,16 +70,17 @@ const LEADING_LINE = /^[ \t\r]*(?:--[^\n]*)?(?:\n|$)/;
 
 /**
  * A statement without its leading full-line comments: the lines before its first line of SQL. Throws
- * when nothing is left.
+ * when nothing is left, naming the statement's migration as `of` says (by idx, never by tag: a tag
+ * can name an account, and the build's output is public).
  */
-export function withoutLeadingComments(statement: string, tag = "a migration"): string {
+export function withoutLeadingComments(statement: string, of = "a migration"): string {
   let rest = statement;
   for (;;) {
     const line = LEADING_LINE.exec(rest);
     if (!line || line[0] === "") break;
     rest = rest.slice(line[0].length);
   }
-  if (rest.trim() === "") unexpected(`a statement of ${tag} is all comment, and would be left empty`);
+  if (rest.trim() === "") unexpected(`a statement of ${of} is all comment, and would be left empty`);
   return rest;
 }
 
@@ -110,7 +111,7 @@ export function withoutMigrationComments(code: string): string {
   return `${head}${MIGRATIONS_EXPORT}${JSON.stringify(withoutComments(entries), null, 2)};\n`;
 }
 
-const withoutComments = (entries: Entry[]): Entry[] => entries.map((entry) => ({ ...entry, statements: entry.statements.map((statement) => withoutLeadingComments(statement, entry.tag)) }));
+const withoutComments = (entries: Entry[]): Entry[] => entries.map((entry) => ({ ...entry, statements: entry.statements.map((statement) => withoutLeadingComments(statement, `migration ${entry.idx}`)) }));
 
 /**
  * The migrations that change the production deployment's own accounts, picked by names written into

@@ -4,7 +4,9 @@
 //! - **Read once, at start, as untrusted input** (`read`, `parse`): only a regular file of at most
 //!   4096 bytes is read; unknown fields are refused and every number is range-checked. Anything
 //!   else counts as no save: the defaults apply, and the next save replaces the file. Reading never
-//!   fails the start.
+//!   fails the start; a read Windows refuses for a moment (a save's rename replacing the file,
+//!   Defender or the indexer holding it) is tried again, with 37 ms of waiting at most
+//!   (`READ_RETRY_DELAYS`).
 //! - **Placed while the window is hidden** (`place`, then `apply`): a saved window whose title strip
 //!   can be reached keeps its position, even partly off the screen; anything else is centred on the
 //!   primary monitor, keeping its maximised state; with nothing saved, the default size, centred
@@ -42,6 +44,17 @@ pub const STATE_FILE: &str = "window-state.json";
 const TEMPORARY_FILE: &str = "window-state.json.tmp";
 /// The largest file read; a larger one counts as no save, and is not read.
 pub const MAX_BYTES: u64 = 4096;
+/// The waits before each new attempt to read the file after an error other than NotFound. On
+/// Windows a read can be refused for a moment: while a save's rename replaces the file, or while
+/// Defender or the search indexer holds a file just written without sharing reads, as at a start
+/// right after a close. Five attempts and 37 ms of waiting at most, and only after an error: a
+/// start that reads the file at once, or finds none, waits for nothing.
+const READ_RETRY_DELAYS: [Duration; 4] = [
+    Duration::from_millis(2),
+    Duration::from_millis(5),
+    Duration::from_millis(10),
+    Duration::from_millis(20),
+];
 /// The file's format.
 pub const VERSION: u32 = 1;
 /// How far a saved position may be from the desktop's origin, in physical pixels.
@@ -143,22 +156,53 @@ fn length(value: f64, minimum: f64) -> Option<f64> {
 }
 
 /// The saved window in `folder`, if its file is a valid save (`parse`). Only a regular file is read,
-/// and only if it is no larger than `MAX_BYTES`: never a pipe or a device, never a large read. Any
-/// failure counts as no save.
+/// and only if it is no larger than `MAX_BYTES`: never a pipe or a device, never a large read. A
+/// read failing with an error other than NotFound is tried again (`READ_RETRY_DELAYS`); a failure
+/// that remains counts as no save, as does a file that is not there.
 pub fn read(folder: &Path, minimum: LogicalSize<f64>) -> Option<Saved> {
-    let path = folder.join(STATE_FILE);
-    let metadata = std::fs::metadata(&path).ok()?;
+    read_with(&folder.join(STATE_FILE), minimum, read_bytes)
+        .ok()
+        .flatten()
+}
+
+/// `read`'s work on the file at `path`, with `attempt` as its step that reads the file (tests make
+/// it fail): the save, None for a file that is no save, or the error that kept the file from being
+/// read. After an error other than NotFound, `attempt` is called again after each of
+/// `READ_RETRY_DELAYS`, and the last error is given if none succeeds. NotFound is given at once,
+/// and a file that is no save (not a regular file, over `MAX_BYTES`, not a valid save) is never
+/// tried again.
+fn read_with(
+    path: &Path,
+    minimum: LogicalSize<f64>,
+    mut attempt: impl FnMut(&Path) -> std::io::Result<Option<Vec<u8>>>,
+) -> std::io::Result<Option<Saved>> {
+    let mut delays = READ_RETRY_DELAYS.iter();
+    loop {
+        match attempt(path) {
+            Ok(bytes) => return Ok(bytes.and_then(|bytes| parse(&bytes, minimum))),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Err(error),
+            Err(error) => match delays.next() {
+                Some(delay) => std::thread::sleep(*delay),
+                None => return Err(error),
+            },
+        }
+    }
+}
+
+/// One attempt at reading the file at `path`: its bytes; None, unopened, if it is not a regular
+/// file or is larger than `MAX_BYTES` (never a pipe or a device, never a large read); or the error
+/// that stopped the metadata, the open or the read.
+fn read_bytes(path: &Path) -> std::io::Result<Option<Vec<u8>>> {
+    let metadata = std::fs::metadata(path)?;
     if !metadata.is_file() || metadata.len() > MAX_BYTES {
-        return None;
+        return Ok(None);
     }
     let mut bytes = Vec::new();
     // One byte more than the limit at most, in case the file grew since: parse refuses it then.
-    File::open(&path)
-        .ok()?
+    File::open(path)?
         .take(MAX_BYTES + 1)
-        .read_to_end(&mut bytes)
-        .ok()?;
-    parse(&bytes, minimum)
+        .read_to_end(&mut bytes)?;
+    Ok(Some(bytes))
 }
 
 /// Writes `saved` to `folder`'s file atomically: a temporary file in the same folder, flushed to
@@ -883,6 +927,7 @@ pub fn save_now<R: Runtime>(app: &AppHandle<R>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::BTreeMap;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Barrier;
     use std::time::Instant;
@@ -1178,6 +1223,174 @@ mod tests {
         assert!(made.success());
         // Opening a pipe to read it waits for a writer: a read that opened it would never return.
         assert_eq!(read(&scratch.0, MINIMUM), None);
+    }
+
+    /// `read`'s work on the file at `path`, its first `refused` attempts refused with an error of
+    /// `kind`, the rest left to the real read: what it found (an error as its kind), and how many
+    /// attempts it made.
+    fn read_refused(
+        path: &Path,
+        refused: usize,
+        kind: std::io::ErrorKind,
+    ) -> (Result<Option<Saved>, std::io::ErrorKind>, usize) {
+        let mut attempts = 0;
+        let found = read_with(path, MINIMUM, |path| {
+            attempts += 1;
+            if attempts <= refused {
+                Err(std::io::Error::from(kind))
+            } else {
+                read_bytes(path)
+            }
+        });
+        (found.map_err(|error| error.kind()), attempts)
+    }
+
+    #[test]
+    fn a_read_refused_for_a_moment_is_tried_again_and_finds_the_save() {
+        // On Windows a save's rename replacing the file, or Defender or the indexer holding a file
+        // just written without sharing reads, refuses a read for a moment: access denied, or a
+        // sharing violation, which has no error kind of its own (Other stands in for it here).
+        let scratch = Scratch::new("refused");
+        let window = saved(100, 80, 1000.0, 700.0, 1.0, false);
+        write(&scratch.0, &window).unwrap();
+        for kind in [
+            std::io::ErrorKind::PermissionDenied,
+            std::io::ErrorKind::Other,
+        ] {
+            assert_eq!(
+                read_refused(&scratch.file(), 2, kind),
+                (Ok(Some(window)), 3),
+                "{kind:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_missing_file_or_one_that_is_no_save_is_not_tried_again() {
+        // Nothing that waiting could change is waited for: a file or folder that is not there is
+        // NotFound at once, even after a refusal; a file that is not a regular one, is over the
+        // limit or is not a valid save is no save at once.
+        use std::io::ErrorKind::{NotFound, PermissionDenied};
+        let scratch = Scratch::new("at-once");
+        let file = scratch.file();
+        assert_eq!(read_refused(&file, 0, PermissionDenied), (Err(NotFound), 1));
+        assert_eq!(read_refused(&file, 1, PermissionDenied), (Err(NotFound), 2));
+        let no_folder = scratch.0.join("missing").join(STATE_FILE);
+        assert_eq!(
+            read_refused(&no_folder, 0, PermissionDenied),
+            (Err(NotFound), 1)
+        );
+        std::fs::create_dir(&file).unwrap();
+        assert_eq!(read_refused(&file, 0, PermissionDenied), (Ok(None), 1));
+        std::fs::remove_dir(&file).unwrap();
+        let valid = json(100, 80, 1000.0, 700.0, 1.0, false);
+        for no_save in [format!("{valid:<5000}"), valid.replace('}', "")] {
+            std::fs::write(&file, no_save).unwrap();
+            assert_eq!(read_refused(&file, 0, PermissionDenied), (Ok(None), 1));
+        }
+    }
+
+    #[test]
+    fn a_read_refused_every_time_is_no_save_after_the_bounded_attempts() {
+        use std::io::ErrorKind::PermissionDenied;
+        let scratch = Scratch::new("refused-always");
+        write(&scratch.0, &saved(100, 80, 1000.0, 700.0, 1.0, false)).unwrap();
+        let waits: Duration = READ_RETRY_DELAYS.iter().sum();
+        assert!(
+            waits < Duration::from_millis(100),
+            "a start would wait {waits:?}"
+        );
+        let started = Instant::now();
+        let attempts = READ_RETRY_DELAYS.len() + 1;
+        assert_eq!(
+            read_refused(&scratch.file(), usize::MAX, PermissionDenied),
+            (Err(PermissionDenied), attempts)
+        );
+        // Half the waits at least: Windows can end a sleep a little early.
+        assert!(started.elapsed() >= waits / 2, "it waited between attempts");
+    }
+
+    /// Windows' answer to an open that another handle's sharing refuses (ERROR_SHARING_VIOLATION),
+    /// as std gives it: the system's own code, with no error kind of its own.
+    #[cfg(windows)]
+    const SHARING_VIOLATION: Option<i32> =
+        Some(windows_sys::Win32::Foundation::ERROR_SHARING_VIOLATION as i32);
+
+    /// The file at `path` held as Defender or the search indexer can hold a file just written: open,
+    /// and sharing nothing (share mode 0), so that Windows refuses every other open of it for as
+    /// long as the handle is held. Its metadata can still be read: `read_bytes` is refused at its
+    /// open, with a sharing violation, as checked here before the handle is handed back.
+    #[cfg(windows)]
+    fn hold_without_sharing(path: &Path) -> File {
+        use std::os::windows::fs::OpenOptionsExt;
+        let held = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(path)
+            .unwrap();
+        assert!(std::fs::metadata(path).is_ok(), "the metadata is read");
+        let refused = read_bytes(path).unwrap_err();
+        assert_eq!(
+            refused.raw_os_error(),
+            SHARING_VIOLATION,
+            "{}",
+            described(&refused)
+        );
+        held
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_file_held_without_sharing_for_a_moment_is_tried_again_and_its_save_found() {
+        // The refusal the retry is for, from the system itself: the file is held from before the
+        // read starts, and another thread lets it go about 10 ms later, while the read waits. The
+        // fourth attempt, at 17 ms, finds the save, and a thread that runs late still has until
+        // the fifth, at 37 ms at the soonest. Read only once, the file would be no save.
+        let scratch = Scratch::new("held-for-a-moment");
+        let window = saved(100, 80, 1000.0, 700.0, 1.0, false);
+        write(&scratch.0, &window).unwrap();
+        let held = hold_without_sharing(&scratch.file());
+        let letting_go = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(10));
+            drop(held);
+        });
+        let found = read(&scratch.0, MINIMUM);
+        letting_go.join().unwrap();
+        assert_eq!(found, Some(window));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_file_held_without_sharing_throughout_is_no_save_after_the_bounded_attempts() {
+        // The file is held until the reads are over, longer than all the waits however late they
+        // run: every attempt meets the sharing violation, and the read gives up after the bounded
+        // attempts. Once it is let go, the same file is read.
+        let scratch = Scratch::new("held-throughout");
+        let window = saved(100, 80, 1000.0, 700.0, 1.0, false);
+        write(&scratch.0, &window).unwrap();
+        let held = hold_without_sharing(&scratch.file());
+        let waits: Duration = READ_RETRY_DELAYS.iter().sum();
+        let mut met = Vec::new();
+        let started = Instant::now();
+        let found = read_with(&scratch.file(), MINIMUM, |path| {
+            read_bytes(path).inspect_err(|error| met.push(error.raw_os_error()))
+        });
+        let took = started.elapsed();
+        let attempts = READ_RETRY_DELAYS.len() + 1;
+        assert_eq!(
+            met,
+            vec![SHARING_VIOLATION; attempts],
+            "each attempt's error"
+        );
+        assert_eq!(
+            found.map_err(|error| error.raw_os_error()),
+            Err(SHARING_VIOLATION)
+        );
+        // Half the waits at least, as above.
+        assert!(took >= waits / 2, "it waited between attempts");
+        assert_eq!(read(&scratch.0, MINIMUM), None, "while it is held");
+        drop(held);
+        assert_eq!(read(&scratch.0, MINIMUM), Some(window), "once it is let go");
     }
 
     // ---- write ----
@@ -1764,6 +1977,15 @@ mod tests {
         assert!(recorder.save().is_ok());
     }
 
+    /// An error as the race test counts it: its kind, and the system's own code where it has one
+    /// (Windows' sharing violation, for one, has no kind of its own).
+    fn described(error: &std::io::Error) -> String {
+        match error.raw_os_error() {
+            Some(code) => format!("{:?} (OS error {code})", error.kind()),
+            None => format!("{:?}", error.kind()),
+        }
+    }
+
     #[test]
     fn saves_from_several_threads_never_interleave_and_the_last_holds_the_latest() {
         // The writer thread's flush, a close on the main thread and update_install's save on an
@@ -1789,14 +2011,27 @@ mod tests {
         let recorder = Arc::new(recorder);
         let saving = Arc::new(AtomicBool::new(true));
         let reader = {
-            let (folder, saving) = (scratch.0.clone(), Arc::clone(&saving));
+            let (file, saving) = (scratch.file(), Arc::clone(&saving));
             std::thread::spawn(move || {
-                let (mut reads, mut missing) = (0_u32, 0_u32);
+                // `read`'s own work, keeping why a read found no save (its last error, or none for
+                // a file that is no save), and every error met on the way, those a new attempt got
+                // past included: a failure then says what the system answered.
+                let (mut reads, mut misses, mut errors) = (0_u32, BTreeMap::new(), BTreeMap::new());
                 while saving.load(Ordering::Acquire) {
                     reads += 1;
-                    missing += u32::from(read(&folder, MINIMUM).is_none());
+                    let found = read_with(&file, MINIMUM, |path| {
+                        read_bytes(path).inspect_err(|error| {
+                            *errors.entry(described(error)).or_insert(0_u32) += 1;
+                        })
+                    });
+                    let missed = match found {
+                        Ok(Some(_)) => continue,
+                        Ok(None) => "no save in the file".to_owned(),
+                        Err(error) => described(&error),
+                    };
+                    *misses.entry(missed).or_insert(0_u32) += 1;
                 }
-                (reads, missing)
+                (reads, misses, errors)
             })
         };
         let (mut failed, mut stale) = (Vec::new(), Vec::new());
@@ -1830,7 +2065,7 @@ mod tests {
             }
         }
         saving.store(false, Ordering::Release);
-        let (reads, missing) = reader.join().unwrap();
+        let (reads, misses, errors) = reader.join().unwrap();
         assert!(
             failed.is_empty(),
             "{} of {} saves failed, the first: {:?}",
@@ -1838,7 +2073,12 @@ mod tests {
             THREADS * ROUNDS * SAVES,
             failed.first()
         );
-        assert_eq!(missing, 0, "no save found in {missing} of {reads} reads");
+        let missing: u32 = misses.values().sum();
+        assert_eq!(
+            missing, 0,
+            "no save found in {missing} of {reads} reads; the misses, by their last error: \
+             {misses:?}; every error met, tried again or not: {errors:?}"
+        );
         assert!(
             stale.is_empty(),
             "after {} of {ROUNDS} rounds the file did not hold the latest, the first: {:?}",
