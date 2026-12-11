@@ -1,3 +1,4 @@
+import * as nodeFs from "node:fs";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -18,8 +19,10 @@ import {
   imageSession,
   listable,
   nameOf,
+  pictureVerdict,
   png,
   removeFiles,
+  type Unread,
   userDirs,
 } from "./native-check-files.mjs";
 
@@ -133,6 +136,7 @@ describe("the scan for a member's picture, wherever the app or its web view coul
     expect(scan.holding).toEqual([entry, publicCopy, webViewCache].sort());
     expect(scan.files).toBe(5);
     expect(scan.unreadable).toBe(0);
+    expect(scan.unread).toEqual([]);
   });
 
   it("finds a copy that straddles two of the pieces it reads a large file in", () => {
@@ -141,7 +145,7 @@ describe("the scan for a member's picture, wherever the app or its web view coul
     const at = (1 << 20) - 10;
     writeFileSync(join(root, "data_1"), Buffer.concat([Buffer.alloc(at, 0), picture, Buffer.alloc(5000, 0)]));
     writeFileSync(join(root, "data_2"), Buffer.concat([Buffer.alloc(3 << 20, 0), picture.subarray(0, picture.length - 1)]));
-    expect(filesHolding([root], picture)).toEqual({ holding: [join(root, "data_1")], files: 2, unreadable: 0 });
+    expect(filesHolding([root], picture)).toEqual({ holding: [join(root, "data_1")], files: 2, unreadable: 0, unread: [] });
   });
 
   it("follows no link, reads each file once however the roots nest, and finds nothing where a root is not", () => {
@@ -152,8 +156,8 @@ describe("the scan for a member's picture, wherever the app or its web view coul
     symlinkSync(elsewhere, join(root, "a-folder-link"));
     mkdirSync(join(root, "inner"));
     writeFileSync(join(root, "inner", "copy"), picture);
-    expect(filesHolding([root, join(root, "inner"), join(root, "not-there")], picture)).toEqual({ holding: [join(root, "inner", "copy")], files: 1, unreadable: 0 });
-    expect(filesHolding([join(root, "not-there")], picture)).toEqual({ holding: [], files: 0, unreadable: 0 });
+    expect(filesHolding([root, join(root, "inner"), join(root, "not-there")], picture)).toEqual({ holding: [join(root, "inner", "copy")], files: 1, unreadable: 0, unread: [] });
+    expect(filesHolding([join(root, "not-there")], picture)).toEqual({ holding: [], files: 0, unreadable: 0, unread: [] });
     expect(() => filesHolding([root], new Uint8Array())).toThrow(/bytes to look for/);
   });
 
@@ -194,6 +198,113 @@ describe("the scan for a member's picture, wherever the app or its web view coul
     // On Windows a scan with no profile, or one it could not list, is not scoped, and says why.
     expect(nativeCheck).toContain("const scoped = !windows || (found.length > 0 && found.every(listable));");
     expect(nativeCheck).toMatch(/found\.length === 0 \? "was not found[^"]*" : "could not be listed"/);
+  });
+});
+
+/*
+  What the scans could not read, and the one verdict imageAvatar and imageSignOut take from a scan
+  (M1-VER-2). A running WebView2 keeps some of its profile's files open without read sharing, which
+  node then cannot open (EBUSY), and a folder can refuse its listing (EPERM): the scan reports each,
+  and only a scan that read every file and listed every folder may say that no file holds the picture.
+*/
+describe("what the picture scan could not read, and the verdict both image checks take from it (M1-VER-2)", () => {
+  const picture = png(3, 3, [7, 99, 201]);
+  const noKinds = { entry: 0, imageCache: 0, webView: 0, other: 0 };
+  /** An error as node:fs throws one: its code, and the path it was about. */
+  const fsError = (code: string, syscall: string, path: string) => Object.assign(new Error(`${code}: ${syscall} '${path}'`), { code, syscall, path });
+
+  it("reports a file it could not read with its size, and a folder it could not list, each by its path under its root", () => {
+    const appFolder = folder();
+    const profile = folder();
+    const cookies = join(profile, "Default", "Network", "Cookies");
+    const sessionStorage = join(profile, "Default", "Session Storage");
+    mkdirSync(dirname(cookies), { recursive: true });
+    mkdirSync(sessionStorage);
+    // A store at least the picture's size, that even holds it, open with no read sharing: EBUSY at open.
+    writeFileSync(cookies, Buffer.concat([Buffer.alloc(4096, 3), picture]));
+    // A folder whose listing is refused, and in it a copy of the picture the scan cannot reach.
+    writeFileSync(join(sessionStorage, "000003.log"), picture);
+    writeFileSync(join(profile, "Default", "Preferences"), "{}");
+    writeFileSync(join(appFolder, "window-state.json"), "{}");
+    const lockedOut = {
+      ...nodeFs,
+      openSync: (path: string, flags: string) => {
+        if (path === cookies) throw fsError("EBUSY", "open", path);
+        return nodeFs.openSync(path, flags);
+      },
+      readdirSync: (path: string, options: { withFileTypes: true }) => {
+        if (path === sessionStorage) throw fsError("EPERM", "scandir", path);
+        return nodeFs.readdirSync(path, options);
+      },
+    };
+    const scan = filesHolding([appFolder, profile], picture, lockedOut as never);
+    expect(scan.holding).toEqual([]);
+    expect(scan.files).toBe(2);
+    expect(scan.unreadable).toBe(2);
+    expect(scan.unread).toEqual([
+      { root: 1, path: "Default/Network/Cookies", kind: "file", size: 4096 + picture.length, code: "EBUSY" },
+      { root: 1, path: "Default/Session Storage", kind: "folder", size: null, code: "EPERM" },
+    ]);
+  });
+
+  it("fails imageSignOut's last scan, once the app has exited, unless it read every file and listed every folder", () => {
+    const none = { scoped: true, holding: [], files: 3344, unreadable: 0, unread: [], kinds: noKinds };
+    expect(pictureVerdict(none, { holders: "none", complete: true })).toBe(true);
+    // The finding's case: nothing found among the files read, and one file not read. Today's rule passes it.
+    const oneFile = { ...none, unreadable: 1, unread: [{ root: 1, path: "Default/Network/Cookies", kind: "file", size: 20480, code: "EBUSY" }] };
+    expect(pictureVerdict(oneFile, { holders: "none", complete: true })).toBe(false);
+    // A folder it could not list is no complete scan either, nor is one that missed a file smaller than the picture.
+    const oneFolder = { ...none, unreadable: 1, unread: [{ root: 1, path: "Default/Session Storage", kind: "folder", size: null, code: "EPERM" }] };
+    expect(pictureVerdict(oneFolder, { holders: "none", complete: true })).toBe(false);
+    const oneSmall = { ...none, unreadable: 1, unread: [{ root: 1, path: "Default/LOCK", kind: "file", size: 0, code: "EBUSY" }] };
+    expect(pictureVerdict(oneSmall, { holders: "none", complete: true })).toBe(false);
+    // Nor one that did not look everywhere, or found a holder.
+    expect(pictureVerdict({ ...none, scoped: false }, { holders: "none", complete: true })).toBe(false);
+    expect(pictureVerdict({ ...none, holding: ["/p/Default/Cache/Cache_Data/data_1"], kinds: { ...noKinds, webView: 1 } }, { holders: "none", complete: true })).toBe(false);
+  });
+
+  it("judges imageAvatar's scan, and imageSignOut's while the app runs, on the files they could read, and never a scan that did not look everywhere", () => {
+    const unread = [{ root: 1, path: "Default/Network/Cookies", kind: "file", size: 20480, code: "EBUSY" }];
+    const kept = { scoped: true, holding: ["/c/image-cache/v1/private/s/k.img"], files: 1913, unreadable: 1, unread, kinds: { ...noKinds, entry: 1 } };
+    expect(pictureVerdict(kept, { holders: "entry" })).toBe(true);
+    expect(pictureVerdict({ ...kept, scoped: false }, { holders: "entry" })).toBe(false);
+    expect(pictureVerdict({ ...kept, holding: [...kept.holding, "/p/Default/Cache/Cache_Data/data_1"], kinds: { ...noKinds, entry: 1, webView: 1 } }, { holders: "entry" })).toBe(false);
+    expect(pictureVerdict({ ...kept, kinds: { ...noKinds, imageCache: 1 } }, { holders: "entry" })).toBe(false);
+    expect(pictureVerdict({ ...kept, holding: [], kinds: noKinds }, { holders: "entry" })).toBe(false);
+    const left = { scoped: true, holding: [], files: 3344, unreadable: 1, unread, kinds: noKinds };
+    expect(pictureVerdict(left, { holders: "none" })).toBe(true);
+    expect(pictureVerdict({ ...left, scoped: false }, { holders: "none" })).toBe(false);
+    expect(pictureVerdict({ ...left, holding: ["/c/image-cache/trash/1/k.img"], kinds: { ...noKinds, imageCache: 1 } }, { holders: "none" })).toBe(false);
+    expect(() => pictureVerdict(left, { holders: "some" as never })).toThrow(/holders/);
+  });
+
+  it("says how many it could not read, each one's size and path under its place, and whether each is smaller than the picture, never a folder above a root", () => {
+    const places = ["the app's folder", "the web view's profile", "the run's folder"];
+    const unread: Unread[] = [
+      { root: 1, path: "Default/Network/Cookies", kind: "file", size: 20480, code: "EBUSY" },
+      { root: 1, path: "Default/Session Storage", kind: "folder", size: null, code: "EPERM" },
+      { root: 0, path: "image-cache/v1/private/0123456789abcdef0123456789abcdef/LOCK", kind: "file", size: 0, code: "EBUSY" },
+    ];
+    const said = describeHolders({ holding: [], files: 40, unreadable: 3, unread }, noKinds, { pictureLength: picture.length, places });
+    expect(said).toBe(
+      "none of 40 file(s) holds the picture; 3 more could not be read, 2 of them a folder or a file at least the picture's size, which may hold it: " +
+        "in the app's folder image-cache/v1/private/<hex>/LOCK (0 bytes, EBUSY); in the web view's profile Default/Network/Cookies (20480 bytes, EBUSY), Default/Session Storage (a folder, EPERM)",
+    );
+    // Each smaller than the picture: none of them can hold its bytes.
+    const small: Unread[] = [{ root: 1, path: "Default/LOCK", kind: "file", size: 0, code: "EBUSY" }];
+    expect(describeHolders({ holding: ["/e"], files: 12, unreadable: 1, unread: small }, { ...noKinds, entry: 1 }, { pictureLength: picture.length, places })).toBe(
+      "1 of 12 file(s) hold the picture: 1 the session's own entry; 1 more could not be read, each a file smaller than the picture, which none of them can hold: in the web view's profile Default/LOCK (0 bytes, EBUSY)",
+    );
+    // Twenty at most by name, those that may hold the picture first, the rest counted.
+    const many: Unread[] = [
+      ...Array.from({ length: 23 }, (_, i): Unread => ({ root: 2, path: `f${String(i).padStart(2, "0")}`, kind: "file", size: 1, code: "EBUSY" })),
+      { root: 2, path: "z-store", kind: "file", size: 5000, code: "EBUSY" },
+    ];
+    const manySaid = describeHolders({ holding: [], files: 5, unreadable: 24, unread: many }, noKinds, { pictureLength: picture.length, places });
+    expect(manySaid).toContain("24 more could not be read, 1 of them a folder or a file at least the picture's size, which may hold it: in the run's folder f00 (1 bytes, EBUSY)");
+    expect(manySaid).toContain("f18 (1 bytes, EBUSY), z-store (5000 bytes, EBUSY), and 4 more");
+    expect(manySaid).not.toContain("f19");
+    for (const text of [said, manySaid]) expect(text).not.toMatch(/[A-Za-z]:\\|\/home\/|\/tmp\/|\/Users\//);
   });
 });
 

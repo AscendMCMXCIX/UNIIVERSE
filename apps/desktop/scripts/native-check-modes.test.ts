@@ -363,19 +363,30 @@ describe("the image checks", () => {
   };
 
   it("imageAvatar and imageSignOut name the places their scan looks in, and imageSignOut the document its picture is drawn in", () => {
-    expect(CHECK.imageAvatar).toMatch(/kept in its session's private folder alone: no other file in the app's, the web view's or the run's folders holds it/);
-    expect(CHECK.imageSignOut).toMatch(/within 10 s no file in the app's, the web view's or the run's folders holds the member's picture/);
+    expect(CHECK.imageAvatar).toMatch(/kept in its session's private folder alone: no other file the scan could read in the app's, the web view's or the run's folders holds it/);
+    expect(CHECK.imageSignOut).toMatch(/within 10 s no file the scan could read in the app's, the web view's or the run's folders holds the member's picture/);
     expect(CHECK.imageSignOut).toMatch(/in a new document \(the check's own reload: phase 7's sign-out makes none\)/);
     // Its old claim, "leaves no copy of the member's picture", looked at two paths only.
     expect(CHECK.imageSignOut).not.toMatch(/leaves no copy/);
   });
 
-  it("imageAvatar requires the scan to find the picture in its session's entry and nowhere else", () => {
+  it("claim no more of a running app than the files the scan could read, and imageSignOut the whole of its folders only once it has exited (M1-VER-2)", () => {
+    // A running web view keeps some files open with no read sharing: no scan reads them while it runs.
+    expect(CHECK.imageAvatar).not.toMatch(/no other file in the app's/);
+    expect(CHECK.imageSignOut).not.toMatch(/within 10 s no file in the app's/);
+    expect(CHECK.imageSignOut).toMatch(/once the app and its web view have exited, a scan that reads every file and lists every folder there finds none holding it/);
+  });
+
+  it("imageAvatar requires the scan to find the picture in its session's entry and nowhere else, by the verdict it shares with imageSignOut", () => {
     const avatar = step("// A member's picture: through its bearer route");
-    order(avatar, ["drawImage(`${base}${avatarAt}`)", "const keptScan = pictureScan();", "CHECK.imageAvatar"]);
-    expect(avatar).toContain("keptScan.scoped &&");
-    expect(avatar).toContain("keptScan.holding.length === 1 &&");
-    expect(avatar).toContain("keptScan.kinds.entry === 1 &&");
+    order(avatar, ["drawImage(`${base}${avatarAt}`)", "const keptScan = pictureScan();", "CHECK.imageAvatar", 'pictureVerdict(keptScan, { holders: "entry" }) &&']);
+  });
+
+  it("both records take their verdict from native-check-files.mjs's pictureVerdict, and hold no rule of their own (M1-VER-2)", () => {
+    expect(nativeCheck).toMatch(/import \{[^}]*\bpictureVerdict\b[^}]*\} from "\.\/native-check-files\.mjs";/);
+    expect(nativeCheck.match(/pictureVerdict\(/g)).toHaveLength(3);
+    expect(nativeCheck).not.toMatch(/Scan\.holding\.length === [01]/);
+    expect(nativeCheck).not.toMatch(/Scan\.scoped &&/);
   });
 
   it("imageSignOut draws the picture in the document the sign-out left and reports it, scans, and judges the shell in a new document", () => {
@@ -388,13 +399,41 @@ describe("the image checks", () => {
       "let leftScan = pictureScan();",
       "const newDocument = await reloadPage();",
       "const afterSignOut = await drawImage(`${base}${avatarAt}`);",
+      "const askedNothing = seen.length === mark && proxied.length === network;",
+      "const exitedScan = await scanOnceExited();",
       "CHECK.imageSignOut",
+      'pictureVerdict(leftScan, { holders: "none" }) &&',
+      'pictureVerdict(exitedScan, { holders: "none", complete: true })',
     ]);
-    for (const required of ["leftScan.scoped &&", "leftScan.holding.length === 0 &&", "newDocument &&", 'afterSignOut?.outcome === "error" &&']) expect(signOut).toContain(required);
+    for (const required of ["newDocument &&", 'afterSignOut?.outcome === "error" &&', "askedNothing &&"]) expect(signOut).toContain(required);
     // The document the sign-out left is reported, never judged: phase 7 has no reload to judge.
     expect(signOut.slice(0, signOut.lastIndexOf("record(", signOut.indexOf("CHECK.imageSignOut")))).not.toMatch(/record\(/);
     // The app's own sign-out reloads nothing in phase 7: no comment may say it does.
     expect(nativeCheck).not.toMatch(/as the app's own sign-out reloads/);
+  });
+
+  it("imageSignOut's last scan comes once the app and its web view's processes have exited, and on Windows before the session goes, with its profile (M1-VER-2)", () => {
+    const at = nativeCheck.indexOf("const scanOnceExited = async () => {");
+    expect(at, "native-check.mjs has scanOnceExited").toBeGreaterThan(0);
+    const body = nativeCheck.slice(at, nativeCheck.indexOf("\n  };\n", at));
+    // Windows: the window closed as its close button does, the app's processes and those it started
+    // waited for and ended if still running, the scan, and only then the session's end, at which
+    // msedgedriver removes the profile it gave the web view.
+    order(body, ["if (windows) {", 'win(["close", sessionApp, IDENTIFIER, ENDED_WITHIN]', '"wait-exit"', "endOnWindows(", "let scan = pictureScan();", 'wd("DELETE", `/session/${session}`']);
+    // Linux: WebKitWebDriver ends the app and the check waits for its processes (endSession); the profile is the run's own.
+    order(body, ["await endSession()", "let scan = pictureScan();"]);
+    // Scanned again while a file could not be read, within the same bound as the scans while it ran.
+    expect(body).toContain("while (scan.unreadable > 0 && Date.now() - from < LEFT_WITHIN)");
+  });
+
+  it("the image checks after imageSignOut run in the next session, a new launch whose app and document the checks then read (M1-VER-2)", () => {
+    order(nativeCheck, ["CHECK.imageSignOut,", "await nextSession();", "CHECK.imageSeeded"]);
+    const at = nativeCheck.indexOf("const nextSession = async () => {");
+    expect(at, "native-check.mjs has nextSession").toBeGreaterThan(0);
+    const body = nativeCheck.slice(at, nativeCheck.indexOf("\n  };\n", at));
+    order(body, ["session = (await startSession()).sessionId;", "await pageReady();", "await watchViolations();", "Object.assign(home, await where(), { document: await markDocument() });"]);
+    expect(body).toContain("sessionApp = windows ? await youngestAppOnWindows().catch(() => null) : youngestApp();");
+    expect(nativeCheck).toMatch(/\n  let sessionApp = windows \? await youngestAppOnWindows\(\)\.catch\(\(\) => null\) : youngestApp\(\);/);
   });
 
   it("a reload counts only when it made a new document: imageFromDisk's too", () => {

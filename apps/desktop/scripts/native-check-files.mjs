@@ -1,7 +1,7 @@
 // @ts-check
 import { createHash } from "node:crypto";
 import { closeSync, lstatSync, openSync, readdirSync, readSync, rmSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { join, relative, resolve, sep } from "node:path";
 import { deflateSync } from "node:zlib";
 
 /*
@@ -138,6 +138,11 @@ export function userDirs(folder) {
 // ---- Copies of a picture, wherever the app or its web view keeps files ----
 /** How much of a file is read at a time while looking for a picture's bytes in it. */
 const PIECE = 1 << 20;
+/**
+ * The file system filesHolding reads: node:fs's own functions unless it is given others (a test's,
+ * which fail as a running web view's files do on Windows).
+ */
+const FILE_SYSTEM = Object.freeze({ lstatSync, readdirSync, openSync, readSync, closeSync });
 
 /**
  * Whether the file at `path` holds `needle`'s bytes anywhere: read in pieces of PIECE bytes, each
@@ -146,13 +151,13 @@ const PIECE = 1 << 20;
  * @param {string} path
  * @param {Uint8Array} needle
  */
-function holds(path, needle) {
-  const fd = openSync(path, "r");
+function holds(path, needle, fs = FILE_SYSTEM) {
+  const fd = fs.openSync(path, "r");
   try {
     const buffer = Buffer.alloc(PIECE + needle.length - 1);
     let kept = 0;
     for (;;) {
-      const read = readSync(fd, buffer, kept, PIECE, null);
+      const read = fs.readSync(fd, buffer, kept, PIECE, null);
       if (read === 0) return false;
       const end = kept + read;
       if (buffer.subarray(0, end).indexOf(needle) >= 0) return true;
@@ -160,7 +165,7 @@ function holds(path, needle) {
       buffer.copy(buffer, 0, end - kept, end);
     }
   } finally {
-    closeSync(fd);
+    fs.closeSync(fd);
   }
 }
 
@@ -171,35 +176,65 @@ const codeOf = (error) => {
 };
 
 /**
+ * A file or folder the scan could not read (M1-VER-2): the root it was found under (its index in the
+ * roots), its path under that root, by "/" ("" for the root itself), whether it is a file or a
+ * folder (null when not even its kind could be read), a file's size (lstat reads it even while
+ * another process holds the file open; null when it cannot), and the error's code.
+ * @typedef {{ root: number, path: string, kind: "file" | "folder" | null, size: number | null, code: string }} Unread
+ */
+
+/**
  * Every file under `roots` whose bytes hold `needle` (a picture's whole file, as a web view's cache
  * or a copy would keep it): each regular file in each folder, never through a link (a link may
  * point anywhere on the device), each once however the roots nest. A root that is not there holds
- * nothing. A file or folder that cannot be read (a running web view's locked files on Windows) is
- * counted in `unreadable`, never taken as holding nothing; one that went while the scan ran is not
- * counted. `files` is how many files were read.
+ * nothing. A file or folder that cannot be read (a running web view's locked files on Windows: open
+ * fails with EBUSY; a folder that refuses its listing) is reported in `unread`, with its size and
+ * its path under its root, and counted in `unreadable`: never taken as holding nothing. One that
+ * went while the scan ran is not counted. `files` is how many files were read. `fs` is the file
+ * system read, node:fs's own unless given.
  * @param {readonly string[]} roots
  * @param {Uint8Array} needle
- * @returns {{ holding: string[], files: number, unreadable: number }}
+ * @param {Pick<typeof import("node:fs"), "lstatSync" | "readdirSync" | "openSync" | "readSync" | "closeSync">} [fs]
+ * @returns {{ holding: string[], files: number, unreadable: number, unread: Unread[] }}
  */
-export function filesHolding(roots, needle) {
+export function filesHolding(roots, needle, fs = FILE_SYSTEM) {
   if (needle.length === 0) throw new Error("filesHolding needs bytes to look for");
   /** @type {string[]} */
   const holding = [];
+  /** @type {Unread[]} */
+  const unread = [];
   const visited = new Set();
   let files = 0;
-  let unreadable = 0;
-  /** @param {string} path @param {"folder" | "file" | null} known */
-  const visit = (path, known) => {
+  /**
+   * @param {number} root the index of the root it was found under
+   * @param {string} path
+   * @param {"folder" | "file" | null} known
+   */
+  const visit = (root, path, known) => {
     const key = resolve(path);
     if (visited.has(key)) return;
     visited.add(key);
+    /** @param {unknown} error @param {"file" | "folder" | null} kind */
+    const notRead = (error, kind) => {
+      const code = codeOf(error);
+      if (code === "ENOENT") return;
+      let size = null;
+      if (kind === "file") {
+        try {
+          size = fs.lstatSync(path).size;
+        } catch {
+          // Gone, or not even its size can be read.
+        }
+      }
+      unread.push({ root, path: relative(roots[root], path).split(sep).join("/"), kind, size, code });
+    };
     let kind = known;
     if (kind === null) {
       try {
-        const stat = lstatSync(path);
+        const stat = fs.lstatSync(path);
         kind = stat.isDirectory() ? "folder" : stat.isFile() ? "file" : null;
       } catch (error) {
-        if (codeOf(error) !== "ENOENT") unreadable += 1;
+        notRead(error, null);
         return;
       }
       if (kind === null) return;
@@ -207,26 +242,27 @@ export function filesHolding(roots, needle) {
     if (kind === "folder") {
       let entries;
       try {
-        entries = readdirSync(path, { withFileTypes: true });
+        entries = fs.readdirSync(path, { withFileTypes: true });
       } catch (error) {
-        if (codeOf(error) !== "ENOENT") unreadable += 1;
+        notRead(error, "folder");
         return;
       }
       for (const entry of entries) {
         if (entry.isSymbolicLink()) continue;
-        visit(join(path, entry.name), entry.isDirectory() ? "folder" : entry.isFile() ? "file" : null);
+        visit(root, join(path, entry.name), entry.isDirectory() ? "folder" : entry.isFile() ? "file" : null);
       }
       return;
     }
     try {
-      if (holds(path, needle)) holding.push(path);
+      if (holds(path, needle, fs)) holding.push(path);
       files += 1;
     } catch (error) {
-      if (codeOf(error) !== "ENOENT") unreadable += 1;
+      notRead(error, "file");
     }
   };
-  for (const root of roots) visit(root, null);
-  return { holding: holding.sort(), files, unreadable };
+  roots.forEach((root, i) => visit(i, root, null));
+  unread.sort((a, b) => a.root - b.root || (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  return { holding: holding.sort(), files, unreadable: unread.length, unread };
 }
 
 /** The kinds of place a file that holds the picture can be in, as the output names them: never its path. */
@@ -268,18 +304,81 @@ export function holderKinds(holding, { entry, imageCache, webViews = [] }, { cas
   return counts;
 }
 
+/** How many of the files and folders the scan could not read its account names; the rest it counts. */
+export const UNREAD_NAMED = 20;
+
 /**
- * The scan's account for the output: how many files it read (and could not), and how many hold the
- * picture, by kind of place. Counts and kinds only, never a path.
- * @param {{ holding: readonly string[], files: number, unreadable: number }} scan
- * @param {Record<keyof typeof HOLDER_KINDS, number>} kinds
+ * Whether what the scan could not read might hold the picture: a folder it could not list, a file
+ * at least the picture's length, or one whose size or kind is unknown. A file smaller than the
+ * picture cannot hold its bytes.
+ * @param {Unread} entry
+ * @param {number} pictureLength
  */
-export function describeHolders(scan, kinds) {
+export const mightHold = (entry, pictureLength) => !(entry.kind === "file" && entry.size !== null && entry.size < pictureLength);
+
+/**
+ * A path under a root as the output gives it: its runs of 16 or more hexadecimal characters (a
+ * session's folder of pictures, named after its token's digest; a cache's own key) as <hex>.
+ * @param {string} path
+ */
+const anonymous = (path) => (path === "" ? "(the folder itself)" : path.replace(/[0-9a-f]{16,}/gi, "<hex>"));
+
+/**
+ * The scan's account for the output: how many files it read, how many hold the picture, by kind of
+ * place, and what it could not read (M1-VER-2): how many, whether each is a file smaller than the
+ * picture, which none of them can hold, and UNREAD_NAMED of them at most (those that may hold it
+ * first), each by its place (`places`, the roots' names), its path under its root (Chromium's own
+ * stores, the image cache's folders, the check's files; never a folder above the root, which on
+ * Windows names the account), its size and its error's code.
+ * @param {{ holding: readonly string[], files: number, unreadable: number, unread?: readonly Unread[] }} scan
+ * @param {Record<keyof typeof HOLDER_KINDS, number>} kinds
+ * @param {{ pictureLength?: number, places?: readonly string[] }} [about]
+ */
+export function describeHolders(scan, kinds, { pictureLength = 0, places = [] } = {}) {
   const where = /** @type {(keyof typeof HOLDER_KINDS)[]} */ (Object.keys(HOLDER_KINDS))
     .filter((kind) => kinds[kind] > 0)
     .map((kind) => `${kinds[kind]} ${HOLDER_KINDS[kind]}`);
-  const unread = scan.unreadable ? `; ${scan.unreadable} more could not be read` : "";
-  return scan.holding.length === 0 ? `none of ${scan.files} file(s) holds the picture${unread}` : `${scan.holding.length} of ${scan.files} file(s) hold the picture: ${where.join(", ")}${unread}`;
+  const found = scan.holding.length === 0 ? `none of ${scan.files} file(s) holds the picture` : `${scan.holding.length} of ${scan.files} file(s) hold the picture: ${where.join(", ")}`;
+  if (!scan.unreadable) return found;
+  const entries = scan.unread ?? [];
+  if (entries.length === 0) return `${found}; ${scan.unreadable} more could not be read`;
+  const might = entries.filter((entry) => mightHold(entry, pictureLength)).length;
+  const verdict = might === 0 ? "each a file smaller than the picture, which none of them can hold" : `${might} of them a folder or a file at least the picture's size, which may hold it`;
+  /** @param {Unread} a @param {Unread} b */
+  const byPlaceAndPath = (a, b) => a.root - b.root || (a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
+  // Those that may hold the picture are named first, then the rest, each place's in the order of its paths.
+  const chosen = [...entries]
+    .sort((a, b) => Number(mightHold(b, pictureLength)) - Number(mightHold(a, pictureLength)) || byPlaceAndPath(a, b))
+    .slice(0, UNREAD_NAMED)
+    .sort(byPlaceAndPath);
+  /** @type {Map<number, string[]>} */
+  const byPlace = new Map();
+  for (const entry of chosen) {
+    const what = entry.kind === "folder" ? "a folder" : entry.size === null ? "size unknown" : `${entry.size} bytes`;
+    byPlace.set(entry.root, [...(byPlace.get(entry.root) ?? []), `${anonymous(entry.path)} (${what}, ${entry.code})`]);
+  }
+  const named = [...byPlace].map(([root, items]) => `in ${places[root] ?? "a root of the scan"} ${items.join(", ")}`).join("; ");
+  const rest = entries.length > UNREAD_NAMED ? `, and ${entries.length - UNREAD_NAMED} more` : "";
+  return `${found}; ${scan.unreadable} more could not be read, ${verdict}: ${named}${rest}`;
+}
+
+/**
+ * The one verdict imageAvatar and imageSignOut take from a scan for the member's picture (M1-VER-2).
+ * The scan must have looked in every place (`scoped`: on Windows the web view's profile was found
+ * and listed) and found the picture where the check expects it: `holders` "entry", in the session's
+ * own entry and no other file (imageAvatar); "none", in no file (imageSignOut). With `complete`, it
+ * must also have read every file and listed every folder (imageSignOut's scan once the app has
+ * exited, when nothing holds a file open). Without it, a file the scan could not read leaves the
+ * verdict as it is: the check's name then claims no more than the files the scan could read, and its
+ * detail names what it could not (describeHolders).
+ * @param {{ scoped: boolean, holding: readonly string[], unreadable: number, kinds: Record<keyof typeof HOLDER_KINDS, number> }} scan
+ * @param {{ holders: "entry" | "none", complete?: boolean }} expected
+ * @returns {boolean}
+ */
+export function pictureVerdict(scan, { holders, complete = false }) {
+  if (holders !== "entry" && holders !== "none") throw new Error(`pictureVerdict's holders is "entry" or "none", not ${JSON.stringify(holders)}`);
+  const found = holders === "entry" ? scan.holding.length === 1 && scan.kinds.entry === 1 : scan.holding.length === 0;
+  return scan.scoped && found && (!complete || scan.unreadable === 0);
 }
 
 /**

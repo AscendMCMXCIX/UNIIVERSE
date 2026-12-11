@@ -11,17 +11,38 @@ export declare function imageEntryPath(cacheFolder: string, key: string, session
 export declare function imageEntry(kind: ImageKind, body: Uint8Array, fetchedAt: number): Buffer;
 export declare function png(width: number, height: number, rgb?: readonly [number, number, number]): Buffer;
 export declare function userDirs(folder: string): string;
+/** A file or folder the scan could not read: its root's index, its path under that root, its kind, a file's size and the error's code. */
+export interface Unread {
+  root: number;
+  path: string;
+  kind: "file" | "folder" | null;
+  size: number | null;
+  code: string;
+}
 export interface Scan {
   holding: string[];
   files: number;
   unreadable: number;
+  unread: Unread[];
 }
-export declare function filesHolding(roots: readonly string[], needle: Uint8Array): Scan;
+/** The file system filesHolding reads: node:fs's own unless given. */
+export type ScanFileSystem = Pick<typeof import("node:fs"), "lstatSync" | "readdirSync" | "openSync" | "readSync" | "closeSync">;
+export declare function filesHolding(roots: readonly string[], needle: Uint8Array, fs?: ScanFileSystem): Scan;
 export declare const HOLDER_KINDS: Readonly<{ entry: string; imageCache: string; webView: string; other: string }>;
 export type HolderKind = keyof typeof HOLDER_KINDS;
 export declare function holderKinds(holding: readonly string[], places: { entry: string; imageCache: string; webViews?: readonly string[] }, options?: { caseless?: boolean }): Record<HolderKind, number>;
 export declare function listable(folder: string): boolean;
-export declare function describeHolders(scan: { holding: readonly string[]; files: number; unreadable: number }, kinds: Record<HolderKind, number>): string;
+export declare const UNREAD_NAMED: number;
+export declare function mightHold(entry: Unread, pictureLength: number): boolean;
+export declare function describeHolders(
+  scan: { holding: readonly string[]; files: number; unreadable: number; unread?: readonly Unread[] },
+  kinds: Record<HolderKind, number>,
+  about?: { pictureLength?: number; places?: readonly string[] },
+): string;
+export declare function pictureVerdict(
+  scan: { scoped: boolean; holding: readonly string[]; unreadable: number; kinds: Record<HolderKind, number> },
+  expected: { holders: "entry" | "none"; complete?: boolean },
+): boolean;
 export declare function nameOf(path: string): string;
 export declare function fileError(error: unknown): string;
 export declare function removeFiles(files: readonly string[], options?: { remove?: (file: string) => void; tries?: number; delay?: number }): Promise<{ name: string; code: string }[]>;

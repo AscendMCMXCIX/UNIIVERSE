@@ -182,7 +182,7 @@ export const CHECKS = Object.freeze({
   // The image scheme (src-tauri/src/images, ADR 0014), driven by script: release mode.
   imageBranding: { name: "the team's branding loads through the image scheme, and the server received no Authorization for it", mode: "release", hooks: false },
   imageAvatar: {
-    name: "a member's picture loads through the image scheme with the session's bearer, and is kept in its session's private folder alone: no other file in the app's, the web view's or the run's folders holds it",
+    name: "a member's picture loads through the image scheme with the session's bearer, and is kept in its session's private folder alone: no other file the scan could read in the app's, the web view's or the run's folders holds it (the detail names each file it could not read, by its size and its path under its folder)",
     mode: "release",
     hooks: false,
   },
@@ -191,7 +191,7 @@ export const CHECKS = Object.freeze({
   imageFetch: { name: "the page's fetch() of an image address is refused, and sends nothing", mode: "release", hooks: false },
   imageNavigation: { name: "the page cannot go to an image address: it stays, and nothing is sent", mode: "release", hooks: false },
   imageSignOut: {
-    name: "sign-out empties the private folder, and within 10 s no file in the app's, the web view's or the run's folders holds the member's picture; in a new document (the check's own reload: phase 7's sign-out makes none) the picture then fires 'error' without a request",
+    name: "sign-out empties the private folder, and within 10 s no file the scan could read in the app's, the web view's or the run's folders holds the member's picture; in a new document (the check's own reload: phase 7's sign-out makes none) the picture then fires 'error' without a request; and once the app and its web view have exited, a scan that reads every file and lists every folder there finds none holding it",
     mode: "release",
     hooks: false,
   },

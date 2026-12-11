@@ -39,17 +39,21 @@
   - images go through the image scheme (src-tauri/src/images, ADR 0014), drawn by img elements the
     check makes in the page with the base convertFileSrc('', 'imagecache') gives: the team's
     branding with no Authorization, a member's picture with the session's bearer and kept in that
-    session's private folder alone, no other file in the app's, the web view's or the run's folders
-    holding its bytes; both again from the disk after a reload (a new document, which keeps no image
-    of the old one) while the server answers 500, with nothing asked of it; addresses the allowlist
-    refuses fire 'error' and send nothing, each named with the layer that refused it (the page's
-    policy, or past it); the page can neither fetch() nor go to an image address; sign-out empties
-    the private folder and soon leaves no file holding the picture, which then fails without a
-    request in a new document (the check's own reload: phase 7's sign-out reloads nothing, and the
-    document it leaves may still draw the picture from memory, which the check reports; phase 8
-    adds the reload at sign-out and sign-in, PLAN.md §8); a Data Dragon image the check seeded in the
-    cache loads from it with no network request, and one not in the cache fails within 10 s when
-    the network refuses it (ADR 0022: the cache serves what it holds without asking the network);
+    session's private folder alone, no other file the scan could read in the app's, the web view's or
+    the run's folders holding its bytes (a running web view keeps some files open without read
+    sharing: the detail names each by its size and its path under its folder); both again from the
+    disk after a reload (a new document, which keeps no image of the old one) while the server
+    answers 500, with nothing asked of it; addresses the allowlist refuses fire 'error' and send
+    nothing, each named with the layer that refused it (the page's policy, or past it); the page can
+    neither fetch() nor go to an image address; sign-out empties the private folder and soon leaves
+    no file the scan can read holding the picture, which then fails without a request in a new
+    document (the check's own reload: phase 7's sign-out reloads nothing, and the document it leaves
+    may still draw the picture from memory, which the check reports; phase 8 adds the reload at
+    sign-out and sign-in, PLAN.md §8); and once the app and its web view have exited, a scan that
+    reads every file and lists every folder finds none holding it (M1-VER-2: the checks after it run
+    in a new launch); a Data Dragon image the check seeded in the cache loads from it with no network
+    request, and one not in the cache fails within 10 s when the network refuses it (ADR 0022: the
+    cache serves what it holds without asking the network);
   - the page's own download (a Blob, a detached <a download>, a click without a gesture, as the
     erasure records' export does it) saves the same bytes in the download folder, and the page stays
     on the app's origin (the window shell's blob rule); text the page writes to the clipboard on a
@@ -144,7 +148,10 @@
   sent, not that the shell refused the address rather than hand it on, and say so. The image checks'
   scans for the member's picture there read the app's own folder (%LOCALAPPDATA%\<identifier>,
   EBWebView included), the run's, and the profile msedgedriver gives the session's web view, found
-  by its browser process's command line (scripts/native-check-win32.mjs, webViewDataFolders).
+  by its browser process's command line (scripts/native-check-win32.mjs, webViewDataFolders). The
+  running WebView2 keeps some of those files open without read sharing, so imageSignOut's last scan
+  comes after the app's window has been closed and its processes, WebView2's among them, have
+  exited, and before its session is deleted, when msedgedriver removes that profile.
 
   A check this platform cannot run is skipped with its reason printed, and counted apart from the
   passes. A skip never fails the run; a check the platform can run is never skipped. The closing
@@ -176,7 +183,23 @@ import { basename, delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { connectSrcProblems, parsePolicy, RELEASE_BUDGET, samePolicy, servedPolicy, withinBudget } from "../build/policy.mjs";
 import { targetDirectory } from "./build-shells.mjs";
-import { describeHolders, fileError, filesHolding, holderKinds, IMAGE_CACHE, IMAGE_LAYOUT, imageEntry, imageEntryPath, imageKey, imageSession, listable, png, removeFiles, userDirs } from "./native-check-files.mjs";
+import {
+  describeHolders,
+  fileError,
+  filesHolding,
+  holderKinds,
+  IMAGE_CACHE,
+  IMAGE_LAYOUT,
+  imageEntry,
+  imageEntryPath,
+  imageKey,
+  imageSession,
+  listable,
+  pictureVerdict,
+  png,
+  removeFiles,
+  userDirs,
+} from "./native-check-files.mjs";
 import { buildMode, CHECK, CHECKS, copyNames, diskStoreWithoutOpfs, ownCopy, refusalLayer, requestKind, runsIn, shellOf, undecided, userAgentOf, userAgentProblems } from "./native-check-modes.mjs";
 import { buildWin32Tool, centreOn, defaultPlacement, describeEnd, endProcessTree, fitOn, identity, normalOnScreen, outerRect, placedFromWin32, primaryMonitor, processTree, runWin32Tool, webViewDataFolders } from "./native-check-win32.mjs";
 import { describeHandOff, judgeFirstAppearance, noteLook, notSeenYet, onInterrupt, pageStayed, putBack, setAside } from "./native-check-window.mjs";
@@ -854,18 +877,22 @@ let webViewFolders = null;
  * cache, and WebKitGTK's storage and caches); on Windows the app's own folder (%LOCALAPPDATA%\<identifier>:
  * its image cache, window state and EBWebView), the profile msedgedriver gave the session's web view
  * and the run's root. `scoped` says whether every place was looked in: on Windows only once the
- * session's web view profile was found and could be listed. A file a running web view keeps locked
- * cannot be read: the scan counts it, and the detail gives the count.
+ * session's web view profile was found and could be listed. A file a running web view keeps open
+ * without read sharing cannot be read, nor a folder that refuses its listing: the scan reports each
+ * (M1-VER-2), and the detail gives how many, each one's size and its path under its place, never a
+ * folder above it. pictureVerdict judges the scan.
  */
 function pictureScan() {
   if (windows && webViewFolders === null) webViewFolders = webViewDataFolders(webViewCommandLines(), basename(app));
   const roots = windows ? [memberDataFolder, ...webViewFolders, scratch] : [scratch];
+  const places = windows ? ["the app's folder", ...webViewFolders.map(() => "the web view's profile"), "the run's folder"] : ["the run's folder"];
   const scan = filesHolding(roots, PICTURES.avatar);
   const kinds = holderKinds(scan.holding, { entry: kept.avatar, imageCache: join(cacheFolder, IMAGE_CACHE), webViews: webViewFolders ?? [] }, { caseless: windows });
   const found = webViewFolders ?? [];
   const scoped = !windows || (found.length > 0 && found.every(listable));
   const unscanned = found.length === 0 ? "was not found (no msedgewebview2.exe of the app's named one)" : "could not be listed";
-  return { ...scan, kinds, scoped, said: `${describeHolders(scan, kinds)}${scoped ? "" : `; the web view's profile ${unscanned}, so it was not scanned`}` };
+  const said = describeHolders(scan, kinds, { pictureLength: PICTURES.avatar.length, places });
+  return { ...scan, kinds, scoped, said: `${said}${scoped ? "" : `; the web view's profile ${unscanned}, so it was not scanned`}` };
 }
 /** How long after sign-out the last file holding the member's picture may take to go: sign-out moves the session's folder into the image cache's trash, which the shell then empties in the background. */
 const LEFT_WITHIN = 10_000;
@@ -1119,10 +1146,11 @@ async function signOutAtEnd() {
  * Ends the current session, and waits until its app and the processes it started have exited
  * (ENDED_WITHIN at most): WebDriver ends a session's app at once, and its web view's processes live
  * on for a moment, in which they may still write in its data folder, which the check removes as it
- * ends, and in which a new launch would find the instance lock still held.
+ * ends, and in which a new launch would find the instance lock still held. Whether they all exited
+ * within that time (on Windows the check then ends what still runs).
  */
 async function endSession() {
-  if (!session) return;
+  if (!session) return true;
   if (windows) {
     // The app's every launch shares one instance lock there: the next launch must not find it held.
     // Its processes and those they started, each named by its id and creation time before the session ends.
@@ -1131,18 +1159,20 @@ async function endSession() {
     const asked = Date.now();
     await wd("DELETE", `/session/${session}`, undefined, 30_000).catch(() => {});
     session = null;
-    if (!captured.length) return;
+    if (!captured.length) return true;
     const waited = await win(["wait-exit", ENDED_WITHIN, ...captured.map(identity)], { timeout: ENDED_WITHIN + 15_000 }).catch(() => ({ exited: false }));
-    if (waited.exited) return;
+    if (waited.exited) return true;
     const ended = await endOnWindows(apps, captured).then(describeEnd, (error) => `the check could not end it: ${error.message}`);
     info(`a session's app or its web view still ran ${((Date.now() - asked) / 1000).toFixed(1)} s after its session ended: ${ended}`);
-    return;
+    return false;
   }
   const pid = youngestApp();
   const processes = pid === null ? [] : [pid, ...startedBy(pid)];
   await wd("DELETE", `/session/${session}`, undefined, 30_000).catch(() => {});
   session = null;
-  if (processes.length && !(await allExited(processes))) info(`a session's app or its web view still ran ${ENDED_WITHIN / 1000} s after its session ended`);
+  if (processes.length === 0 || (await allExited(processes))) return true;
+  info(`a session's app or its web view still ran ${ENDED_WITHIN / 1000} s after its session ended`);
+  return false;
 }
 /** The primary monitor on Windows (the Win32 tool's monitors), once the check has asked. */
 let primary = null;
@@ -1314,7 +1344,8 @@ try {
 
   // ---- The native title ----
   // The session's app: on Windows the youngest process of the build under test (msedgedriver launched it).
-  const sessionApp = windows ? await youngestAppOnWindows().catch(() => null) : youngestApp();
+  // Read again when a later session starts (nextSession, after imageSignOut ends this one).
+  let sessionApp = windows ? await youngestAppOnWindows().catch(() => null) : youngestApp();
   if (sessionApp !== null && !windows) {
     const environment = readFileSync(`/proc/${sessionApp}/environ`, "utf8").split("\0");
     info(`the app runs with the check's own data folder: ${environment.includes(`XDG_DATA_HOME=${join(scratch, "session")}`)}`);
@@ -1832,6 +1863,68 @@ try {
     !drawn ? "not drawn" : drawn.outcome === "load" ? `loaded, ${drawn.width}x${drawn.height}, in ${drawn.ms} ms` : drawn.outcome === "error" ? `'error' after ${drawn.ms} ms` : `no load or error within ${drawn.ms} ms`;
   /** Whether `drawn` loaded the picture of `width` x `height`: which one it was. */
   const loaded = (drawn, width, height) => drawn?.outcome === "load" && drawn.width === width && drawn.height === height;
+  /**
+   * imageSignOut's last scan (M1-VER-2). While the app runs, its web view keeps some of its files
+   * open without read sharing (WebView2: 14 in run 48780772937), which no scan can read. So the
+   * session's app is ended, and once it and the processes it started have exited, when nothing holds
+   * a file open, the app's, the web view's and the run's folders are scanned again: scanned again
+   * while a file could not be read, LEFT_WITHIN at most. On Windows the app's window is asked to close
+   * (WM_CLOSE, as its close button does), its processes and those it started (WebView2's) are waited
+   * for, ENDED_WITHIN at most, and ended if still running; and the scan comes before the session is
+   * deleted, since msedgedriver then removes the profile it gave the session's web view. On Linux
+   * WebKitWebDriver ends the app (endSession: the check cannot close its window, as the close check
+   * says) and the profile is in the run's own folders. The session is over once it returns: the next
+   * checks run in the next one (nextSession).
+   */
+  const scanOnceExited = async () => {
+    let ended;
+    if (windows) {
+      const apps = await appProcessesOnWindows().catch(() => []);
+      const captured = apps.length ? processTree(await win(["snapshot", app]).catch(() => []), apps) : [];
+      const closed = sessionApp === null ? null : await win(["close", sessionApp, IDENTIFIER, ENDED_WITHIN], { timeout: ENDED_WITHIN + 15_000 }).catch(() => null);
+      const waited = captured.length ? await win(["wait-exit", ENDED_WITHIN, ...captured.map(identity)], { timeout: ENDED_WITHIN + 15_000 }).catch(() => ({ exited: false })) : { exited: true };
+      const closing =
+        closed === null
+          ? "its window could not be asked to close"
+          : closed.exited
+            ? `its window was closed and the app exited after ${closed.exitMs} ms`
+            : `the app had not exited ${ENDED_WITHIN / 1000} s after its window was asked to close`;
+      const rest = waited.exited
+        ? `all ${captured.length} of its processes, WebView2's among them, had exited`
+        : `some of its ${captured.length} processes still ran ${ENDED_WITHIN / 1000} s on: ${await endOnWindows(apps, captured).then(describeEnd, (error) => `the check could not end them: ${error.message}`)}`;
+      ended = `${closing}; ${rest}`;
+    } else {
+      ended = (await endSession()) ? "WebKitWebDriver ended the app, and its web view's processes exited" : `the app or its web view still ran ${ENDED_WITHIN / 1000} s after WebKitWebDriver ended it`;
+    }
+    const from = Date.now();
+    let scan = pictureScan();
+    let scans = 1;
+    while (scan.unreadable > 0 && Date.now() - from < LEFT_WITHIN) {
+      await sleep(500);
+      scan = pictureScan();
+      scans += 1;
+    }
+    if (windows) {
+      await wd("DELETE", `/session/${session}`, undefined, 30_000).catch(() => {});
+      session = null;
+    }
+    return { ...scan, ended: `${ended}${scans > 1 ? `; ${scans} scans, ${Date.now() - from} ms` : ""}` };
+  };
+  /**
+   * The next session, once imageSignOut's last scan has ended the last: a new launch of the app, its
+   * page ready, the policy's refusals watched and its document the checks' home; the session's app
+   * read again, whose window the second launch's check reads on Windows; and there the web view's
+   * profile looked for again, since each session's is its own.
+   */
+  const nextSession = async () => {
+    session = (await startSession()).sessionId;
+    await wd("POST", `/session/${session}/timeouts`, { script: 30000 });
+    await pageReady();
+    await watchViolations();
+    Object.assign(home, await where(), { document: await markDocument() });
+    sessionApp = windows ? await youngestAppOnWindows().catch(() => null) : youngestApp();
+    webViewFolders = null;
+  };
   if (runs("imageBranding")) {
     try {
       const base = (await inPage(`return window.__TAURI_INTERNALS__.convertFileSrc("", "imagecache");`)).value;
@@ -1883,9 +1976,7 @@ try {
           inSession.length === 1 &&
           inSession[0] === basename(kept.avatar) &&
           !avatarInPublic &&
-          keptScan.scoped &&
-          keptScan.holding.length === 1 &&
-          keptScan.kinds.entry === 1 &&
+          pictureVerdict(keptScan, { holders: "entry" }) &&
           proxied.length === network,
         `${describeDrawn(avatar)}; ${sawSince(mark)}, ${avatarAsked.filter((r) => r.authorization === `Bearer ${TOKEN}`).length} of them with the session's bearer; the private folder holds ${sessions.length} session folder(s)${sessions.length ? (sessions.includes(sessionFolder) ? ", this session's among them" : ", none of them this session's") : ""}; this session's holds ${inSession.length} entr${inSession.length === 1 ? "y" : "ies"}${inSession.length === 1 && inSession[0] === basename(kept.avatar) ? ", the picture's" : ""}; ${avatarInPublic ? "a copy among the public images" : "none among the public images"}; the app's, the web view's and the run's folders: ${keptScan.said}; ${askedNetworkSince(network)}`,
       );
@@ -2007,8 +2098,9 @@ try {
       );
 
       // Sign-out empties the private folder before the command answers, and the shell empties the
-      // trash it moved the session's folder into soon after: then no file in the app's, the web
-      // view's or the run's folders holds the picture. Phase 7's sign-out reloads nothing
+      // trash it moved the session's folder into soon after: then no file the scan can read in the
+      // app's, the web view's or the run's folders holds the picture, and once the app has exited,
+      // when it can read every file, none at all (scanOnceExited). Phase 7's sign-out reloads nothing
       // (src/platform/native.ts signs out and reports it, and no page of phase 7 calls it), and a
       // document may keep the images it drew whatever their headers, so the document the sign-out
       // leaves may still draw the picture from memory, asking no one: the check reports what it drew
@@ -2036,19 +2128,23 @@ try {
       mark = seen.length;
       network = proxied.length;
       const afterSignOut = await drawImage(`${base}${avatarAt}`);
+      const askedNothing = seen.length === mark && proxied.length === network;
+      const askedSaid = `${sawSince(mark)}; ${askedNetworkSince(network)}`;
+      const exitedScan = await scanOnceExited();
       record(
         CHECK.imageSignOut,
         signedOutForImages.ok &&
           leftInPrivate.length === 0 &&
           !leftInPublic &&
-          leftScan.scoped &&
-          leftScan.holding.length === 0 &&
+          pictureVerdict(leftScan, { holders: "none" }) &&
           newDocument &&
           afterSignOut?.outcome === "error" &&
-          seen.length === mark &&
-          proxied.length === network,
-        `sign-out ${signedOutForImages.ok ? "answered" : `failed (${signedOutForImages.error})`}; the private folder then held ${leftInPrivate.length} session folder(s), and the public images ${leftInPublic ? "a copy of the member's picture" : "none of it"}; the app's, the web view's and the run's folders${scans > 1 ? ` (${scans} scans, ${scannedFor} ms)` : ""}: ${leftScan.said}; ${newDocument ? "in a new document (the check's own reload)" : "after a reload that left the same document"} the member's picture ${describeDrawn(afterSignOut)}; ${sawSince(mark)}; ${askedNetworkSince(network)}`,
+          askedNothing &&
+          pictureVerdict(exitedScan, { holders: "none", complete: true }),
+        `sign-out ${signedOutForImages.ok ? "answered" : `failed (${signedOutForImages.error})`}; the private folder then held ${leftInPrivate.length} session folder(s), and the public images ${leftInPublic ? "a copy of the member's picture" : "none of it"}; the app's, the web view's and the run's folders${scans > 1 ? ` (${scans} scans, ${scannedFor} ms)` : ""}: ${leftScan.said}; ${newDocument ? "in a new document (the check's own reload)" : "after a reload that left the same document"} the member's picture ${describeDrawn(afterSignOut)}; ${askedSaid}; once the app had exited (${exitedScan.ended}): ${exitedScan.said}`,
       );
+      // The checks after it run in a new launch of the app: imageSignOut's last scan ended this one.
+      await nextSession();
 
       // Data Dragon (ADR 0022: the cache serves what it holds): the seeded entry from the disk with no
       // request, and an image no cache holds failing within 10 s when the network refuses it.
