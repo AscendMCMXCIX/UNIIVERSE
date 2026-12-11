@@ -1,6 +1,7 @@
 //! The shell's configuration stays narrow: one capability for the main window granting the app's
-//! own six commands and nothing else, a content security policy that lets the web view reach no
-//! remote server and load no image from another host but through the shell's image scheme, no
+//! own six commands and nothing else, a content security policy that lets the web view's commands
+//! through Tauri's IPC protocol and reach no remote server, and load no image from another host but
+//! through the shell's image scheme, no
 //! asset protocol, no global Tauri object, the https scheme on Windows
 //! (fixed for good: changing it later would move the web view's storage, the local database
 //! included, to another origin), and no updater configuration that does not require signed versions.
@@ -84,6 +85,62 @@ fn one_capability_grants_the_app_s_commands_and_nothing_else() {
     );
 }
 
+/// The IPC sources connect-src must hold: every native command travels by Tauri's custom protocol,
+/// ipc://localhost on Linux and http://ipc.localhost from WebView2, whose https form (the main window
+/// uses the https scheme) the http source lets through too (CSP 3; Desktop run 48451022675). Without
+/// them Tauri falls back to postMessage for good. build/policy.mjs (CONNECT_SRC) holds the same rule.
+const CONNECT_SRC_REQUIRED: [&str; 2] = ["ipc:", "http://ipc.localhost"];
+/// All connect-src may hold: the IPC sources and the app's own origin, so that the page's fetch()
+/// reaches no server the native side does not mediate.
+const CONNECT_SRC_ALLOWED: [&str; 3] = ["'self'", "ipc:", "http://ipc.localhost"];
+
+/// What breaks the connect-src rule: each IPC source the directive lacks (all of them when there is
+/// none, and default-src would rule), then each source beyond the allowed ones.
+fn connect_src_problems(sources: Option<&str>) -> Vec<String> {
+    let sources: Vec<&str> = sources.unwrap_or_default().split_whitespace().collect();
+    let lacks = CONNECT_SRC_REQUIRED
+        .iter()
+        .filter(|source| !sources.contains(source))
+        .map(|source| format!("connect-src lacks {source}"));
+    let holds = sources
+        .iter()
+        .filter(|source| !CONNECT_SRC_ALLOWED.contains(source))
+        .map(|source| format!("connect-src holds {source}"));
+    lacks.chain(holds).collect()
+}
+
+#[test]
+fn the_connect_src_rule_requires_the_ipc_sources_and_allows_nothing_else() {
+    let both_lacking = vec![
+        "connect-src lacks ipc:".to_owned(),
+        "connect-src lacks http://ipc.localhost".to_owned(),
+    ];
+    // No connect-src at all: default-src would rule, which lets no IPC request through.
+    assert_eq!(connect_src_problems(None), both_lacking);
+    // The app's own origin alone.
+    assert_eq!(connect_src_problems(Some("'self'")), both_lacking);
+    assert_eq!(
+        connect_src_problems(Some("'self' ipc:")),
+        vec!["connect-src lacks http://ipc.localhost".to_owned()]
+    );
+    assert_eq!(
+        connect_src_problems(Some("'self' http://ipc.localhost")),
+        vec!["connect-src lacks ipc:".to_owned()]
+    );
+    assert_eq!(
+        connect_src_problems(Some(
+            "'self' ipc: http://ipc.localhost https://ipc.localhost https://example.com"
+        )),
+        vec![
+            "connect-src holds https://ipc.localhost".to_owned(),
+            "connect-src holds https://example.com".to_owned(),
+        ]
+    );
+    // 'self' is allowed, not required.
+    assert!(connect_src_problems(Some("ipc:  http://ipc.localhost")).is_empty());
+    assert!(connect_src_problems(Some("'self' ipc: http://ipc.localhost")).is_empty());
+}
+
 #[test]
 fn the_web_view_reaches_no_remote_server_and_runs_no_injected_script() {
     let config = read("tauri.conf.json");
@@ -98,12 +155,10 @@ fn the_web_view_reaches_no_remote_server_and_runs_no_injected_script() {
             .unwrap_or_default()
             .to_owned()
     };
-    for source in directive("connect-src").split_whitespace() {
-        assert!(
-            ["'self'", "ipc:", "http://ipc.localhost"].contains(&source),
-            "connect-src {source}"
-        );
-    }
+    assert_eq!(
+        connect_src_problems(csp.get("connect-src").and_then(Value::as_str)),
+        Vec::<String>::new()
+    );
     // Images: the app's own, data and blob URLs, and the image scheme in both its forms
     // (imagecache://localhost on Linux, https://imagecache.localhost from WebView2 with
     // useHttpsScheme); no remote host, Data Dragon's included: the shell fetches them (src/images).

@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test, type Page } from "@playwright/test";
-import { RELEASE_BUDGET, samePolicy, servedPolicy } from "../build/policy.mjs";
+import { connectSrcProblems, RELEASE_BUDGET, samePolicy, servedPolicy } from "../build/policy.mjs";
 import { RESOURCE_ICON_ASSETS } from "../../../src/domain/resource-entry.ts";
 import { IMAGE_BASE } from "./helpers";
 
@@ -19,7 +19,7 @@ import { IMAGE_BASE } from "./helpers";
 
   vite preview serves dist/ with the policy the shell would serve it with (build/preview-policy.ts),
   so the page runs here under the shell's policy; the last check holds the policy to the release
-  budget and to dist/ as it was built.
+  budget, to dist/ as it was built, and its connect-src to the IPC sources (build/policy.mjs).
 */
 
 /** The folder the release project serves (playwright.config.ts), and the shell's configuration, whose app.security.csp is the committed policy. */
@@ -132,7 +132,7 @@ interface Violation {
   source: string;
 }
 
-test("the page comes with the shell's policy for dist/, within the release budget: at most 24 script files load, and nothing breaks the policy @release", async ({ page }) => {
+test("the page comes with the shell's policy for dist/, within the release budget, its connect-src the IPC sources: at most 24 script files load, and nothing breaks the policy @release", async ({ page }) => {
   // Before any of the page's own scripts run, so every violation is heard, the start's included.
   await page.addInitScript(() => {
     const heard: Violation[] = [];
@@ -163,6 +163,9 @@ test("the page comes with the shell's policy for dist/, within the release budge
   for (const policy of policies) {
     expect(samePolicy(policy, expected.header), policy).toBe(true);
     expect(Buffer.byteLength(policy, "utf8")).toBeLessThanOrEqual(RELEASE_BUDGET.policyBytes);
+    // The IPC sources required, not only allowed (build/policy.mjs, CONNECT_SRC): a policy the
+    // committed configuration gives without them would still equal the expected one.
+    expect(connectSrcProblems(policy), policy).toEqual([]);
   }
   expect(expected.scripts).toBeLessThanOrEqual(RELEASE_BUDGET.scripts);
 

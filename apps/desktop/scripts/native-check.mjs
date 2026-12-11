@@ -98,6 +98,7 @@ import { createServer } from "node:http";
 import { homedir, tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { connectSrcProblems } from "../build/policy.mjs";
 import { buildWin32Tool, centreOn, defaultPlacement, describeEnd, endProcessTree, fitOn, identity, normalOnScreen, outerRect, placedFromWin32, primaryMonitor, processTree, runWin32Tool } from "./native-check-win32.mjs";
 import { judgeFirstAppearance, noteLook, notSeenYet, onInterrupt, pageStayed, putBack, setAside } from "./native-check-window.mjs";
 
@@ -999,14 +1000,16 @@ try {
   const policy = (await inPage(`const r = await fetch(location.href); return r.headers.get("content-security-policy") ?? document.querySelector('meta[http-equiv="Content-Security-Policy"]')?.content ?? "";`)).value ?? "";
   const directives = Object.fromEntries(policy.split(";").map((d) => d.trim().split(/\s+/)).filter((d) => d[0]).map(([name, ...sources]) => [name, sources]));
   const scriptSources = directives["script-src"] ?? [];
+  // connect-src must hold the IPC sources, and nothing else but 'self' (build/policy.mjs, CONNECT_SRC).
+  const connectProblems = connectSrcProblems(policy);
   record(
     "the page is served with the build's content security policy",
-    (directives["connect-src"] ?? []).every((s) => ["'self'", "ipc:", "http://ipc.localhost"].includes(s)) &&
+    connectProblems.length === 0 &&
       scriptSources.length > 0 &&
       scriptSources.every((s) => ["'self'", "'wasm-unsafe-eval'"].includes(s) || /^'(sha256|sha384|sha512|nonce)-/.test(s)) &&
       (directives["object-src"] ?? []).join(" ") === "'none'" &&
       (directives["frame-src"] ?? []).join(" ") === "'none'",
-    `script-src ${scriptSources.filter((s) => !s.startsWith("'sha")).join(" ")} and ${scriptSources.filter((s) => s.startsWith("'sha")).length} hashes of the app's own scripts; connect-src ${(directives["connect-src"] ?? []).join(" ")}`,
+    `script-src ${scriptSources.filter((s) => !s.startsWith("'sha")).join(" ")} and ${scriptSources.filter((s) => s.startsWith("'sha")).length} hashes of the app's own scripts; connect-src ${(directives["connect-src"] ?? []).join(" ")}${connectProblems.length ? ` (${connectProblems.join(", ")})` : ""}`,
   );
   await inPage(`window.__check = { violations: [] };
     document.addEventListener("securitypolicyviolation", (e) => window.__check.violations.push({ directive: e.effectiveDirective || e.violatedDirective, blocked: String(e.blockedURI) }));`);
