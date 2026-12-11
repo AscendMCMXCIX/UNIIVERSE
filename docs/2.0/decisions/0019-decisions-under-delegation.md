@@ -209,4 +209,11 @@ Each was a factual error found while researching the register. All are fixed on 
 
 ## Review
 
-<!-- REVIEW -->
+| Review | Findings | Outcome |
+|---|---|---|
+| The register, 10 Dec 2026: five lenses (repository facts 15, vendor facts 13, completeness 17, constraints and security 17, owner steps 15), each finding checked by a skeptic | 77, 3 blockers | The first fix round settled 68 (13 as found, 55 as the skeptics corrected them), deferred 9 to the final pass and refuted none. Its consistency check raised 11 issues: 10 settled, 1 left to the A6 revision |
+| The D4 entry: two lenses (faithful, security) | 24, 1 blocker | 1 refuted |
+| The facts D4 needs: five questions | — | Each answer checked by a skeptic |
+| The final pass, 11 Dec 2026: the deferred findings, with the A6 and D4 revisions (7 and 4 commits), then one independent check | 12 issues | 10 applied, 2 adapted, none left |
+
+The blockers: D2 is needed by phase 16, not 13, and the Store's first submission waits for D8 at phase 18; A7 offered an unsigned self-built copy; the Store's consent and Riot-art policies are certification risks, with the signed installer as the fallback; and, in D4, what happens to a PC's data when its member loses access. Under ADR 0020, later reviews follow risk.
