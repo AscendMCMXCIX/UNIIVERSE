@@ -129,6 +129,66 @@ export function runWin32Tool(tool, args, { env = process.env, timeout = 30_000, 
   });
 }
 
+// ---- The app's processes, by id and creation time ----
+/** How the check names a process to the tool: its id and its creation time (Windows reuses ids). */
+export const identity = (process) => `${process.pid}:${process.created}`;
+
+/**
+ * The processes the check is to end for `roots` (processes of the build under test, each { pid,
+ * created } as the tool gave them), from one snapshot of the system's (the tool's `snapshot`): each
+ * root that still runs as itself, every process one of them started, and theirs. Windows records a
+ * process's parent by id when it is created and never updates it, and reuses ids, so a recorded
+ * parent counts only for a process created no earlier than that parent, and, where the parent's id
+ * has since passed to a newer process (the parent has exited), created before that newer process:
+ * the processes the newer one started are not the parent's. A process the tool could not open (no
+ * creation time) is never in a tree. A root's leftover processes count after it has exited.
+ */
+export function processTree(snapshot, roots) {
+  const createdOf = (process) => (process.created === null || process.created === undefined ? null : BigInt(process.created));
+  const holderOf = new Map(snapshot.map((process) => [process.pid, process]));
+  const found = new Map();
+  const queue = [];
+  for (const root of roots) {
+    const created = BigInt(root.created);
+    const holder = holderOf.get(root.pid);
+    const held = holder ? createdOf(holder) : null;
+    if (held === created) found.set(identity(holder), holder);
+    // Once the root has exited and its id passed on, what the newer process started is its own.
+    queue.push({ pid: root.pid, created, before: held !== null && held !== created ? held : null });
+  }
+  while (queue.length) {
+    const parent = queue.shift();
+    for (const process of snapshot) {
+      const created = createdOf(process);
+      if (created === null || process.parent !== parent.pid || process.pid === parent.pid) continue;
+      if (created < parent.created || (parent.before !== null && created >= parent.before)) continue;
+      if (found.has(identity(process))) continue;
+      found.set(identity(process), process);
+      queue.push({ pid: process.pid, created, before: null });
+    }
+  }
+  return [...found.values()];
+}
+
+/**
+ * What the tool's `end` did, for the check's notes: counts by image, and each process it refused or
+ * that still ran, by id and image file name (the tool never gives a path). Never says a process was
+ * ended that was not.
+ */
+export function describeEnd(result) {
+  const byImage = (processes) => {
+    const counts = new Map();
+    for (const { image } of processes) counts.set(image ?? "unreadable", (counts.get(image ?? "unreadable") ?? 0) + 1);
+    return [...counts].map(([image, count]) => `${count} ${image}`).join(", ");
+  };
+  const each = (processes) => processes.map(({ pid, image }) => `${pid} (${image ?? "image unreadable"})`).join(", ");
+  const parts = [result.ended.length ? `ended ${byImage(result.ended)}` : "ended none"];
+  if (result.gone.length) parts.push(`${result.gone.length} had exited already`);
+  if (result.refused.length) parts.push(`left ${each(result.refused)}: neither the build under test nor WebView2, or not the check's to end`);
+  if (result.survived.length) parts.push(`still running ${(result.ms / 1000).toFixed(1)} s after being ended: ${each(result.survived)}`);
+  return parts.join("; ");
+}
+
 /** The tool's answer to `command`: its last line as JSON, or an Error saying what came instead. */
 export function parseToolAnswer(command, code, out, err = "") {
   const line = String(out).trim().split(/\r?\n/).pop() ?? "";

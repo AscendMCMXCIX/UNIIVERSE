@@ -3,8 +3,9 @@
   window from outside: through the X server on Linux, through Win32 on Windows:
 
   - the window starts hidden and is shown when its first page has loaded, before the shell's 5 s
-    fallback; its native title stays the product's name whatever the page's title
-    (docs/2.0/decisions/0016-window-and-shell.md);
+    fallback could show it: seen hidden from when it is first found, and shown less than 4.5 s after
+    (scripts/native-check-window.mjs); its native title stays the product's name whatever the page's
+    title (docs/2.0/decisions/0016-window-and-shell.md);
   - the page runs from the app's own origin, under the content security policy of tauri.conf.json:
     no request to another host or straight to the server, no eval, no inline or remote script, no frames;
   - the commands travel by Tauri's custom protocol, which the page's policy must let through on each
@@ -43,7 +44,9 @@
       node scripts/native-check.mjs --native-driver C:\path\to\msedgedriver.exe
 
   On Linux the window checks find the app's window by its process (_NET_WM_PID) and read it with
-  xwininfo and xprop (x11-utils); without them those checks are skipped, never passed. Each launch
+  xwininfo and xprop (x11-utils); without them those checks are skipped, never passed. GTK makes the
+  window's X window only when it shows it, so its hidden start cannot be seen there: that check is
+  skipped on Linux (with when the window appeared) and runs on Windows. Each launch
   gets a fresh data folder (a temporary XDG_DATA_HOME: the app keeps its web view's profile in
   dirs::data_local_dir()/<identifier>), and a stand-in xdg-open first on PATH logs what the shell
   asks the system browser to open, and opens nothing. The app holds no test hook for any of this:
@@ -55,8 +58,12 @@
   starts (scripts/native-check-win32.cs, by the .NET Framework's own csc.exe). The app's data folder
   there is the member's own, %LOCALAPPDATA%\<identifier>: dirs::data_local_dir() is the known folder,
   which no environment variable moves. So every launch shares its instance lock and window-state.json:
-  the check runs one app at a time, ends each one with its whole process tree and waits for it to
-  exit, and puts back any window-state.json it found there. Each launch it makes itself gets a web
+  the check runs one app at a time, and ends each one with the processes it started and waits for
+  them to exit. It names each process by its id and its creation time, since Windows reuses ids and
+  never updates a recorded parent's id, and the tool ends only those still running as themselves
+  that run the build under test or WebView2. The member's window-state.json is set aside on disk,
+  beside itself, and put back as the check ends or is interrupted (Ctrl+C, Ctrl+Break, a closed
+  console); after a run that was killed, the next one puts it back first. Each launch it makes itself gets a web
   view profile of its own (WEBVIEW2_USER_DATA_FOLDER, which WebView2 takes over the app's own folder).
   The checks of what the shell hands the system browser are skipped on Windows: the opener there is
   ShellExecuteW, which would start the runner's real browser, and no stand-in for the default browser
@@ -91,7 +98,8 @@ import { createServer } from "node:http";
 import { homedir, tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { buildWin32Tool, centreOn, defaultPlacement, endProcessTree, fitOn, normalOnScreen, outerRect, placedFromWin32, primaryMonitor, runWin32Tool } from "./native-check-win32.mjs";
+import { buildWin32Tool, centreOn, defaultPlacement, describeEnd, endProcessTree, fitOn, identity, normalOnScreen, outerRect, placedFromWin32, primaryMonitor, processTree, runWin32Tool } from "./native-check-win32.mjs";
+import { judgeFirstAppearance, noteLook, notSeenYet, onInterrupt, putBack, setAside } from "./native-check-window.mjs";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const option = (name, fallback) => {
@@ -227,26 +235,30 @@ const appWindow = (pid) =>
 /** The youngest running process of the app: the one the last launch started. */
 const youngestApp = () => processesOfApp().sort((a, b) => processAge(a) - processAge(b))[0] ?? null;
 
-/** By when the first page load must have shown the window: the shell's fallback shows it at 5 s. */
-const SHOWN_BY = 4;
+/** How long the first launch's window is watched for, in seconds. */
+const FIRST_APPEARANCE_WATCH = 12;
 /**
- * Launches the app by itself, as a member would (no WebDriver), and watches its window from
- * outside until it is viewable: the process's age when it was last seen hidden and first seen shown.
+ * Why Linux cannot see the window start hidden: GTK makes a window's X window when it first shows
+ * it, and tao does not make it before (the probe of 11 Dec 2026: the app's process had only GDK's
+ * 10x10 leader window until its 1440x900 window appeared, already viewable).
+ */
+const noHiddenX11 = "on Linux the app's X window is made only when GTK shows it (tao does not realise a hidden window), so the X server never sees it hidden; the check runs on Windows, where Win32 sees the window from its creation";
+/**
+ * Launches the app by itself, as a member would (no WebDriver), and looks at its window from outside
+ * until it is viewable (scripts/native-check-window.mjs, noteLook): the process's age when the app's
+ * window was first found, last found hidden and first found shown, and how many looks found it hidden.
+ * A look that finds no window of the app's says nothing about it.
  */
 async function firstAppearance() {
   const child = spawn(app, [], { env: launchEnvironment("first-launch"), stdio: "ignore" });
   const exited = new Promise((resolve) => child.once("exit", resolve));
-  const seen = { lastHidden: null, shown: null, exitCode: null };
-  const deadline = Date.now() + 12000;
+  const seen = { ...notSeenYet(), exitCode: null };
+  const deadline = Date.now() + FIRST_APPEARANCE_WATCH * 1000;
   try {
     while (Date.now() < deadline && child.exitCode === null) {
-      const before = processAge(child.pid);
+      const at = processAge(child.pid);
       const window = appWindow(child.pid);
-      if (window?.viewable) {
-        seen.shown = processAge(child.pid);
-        break;
-      }
-      seen.lastHidden = before;
+      if (noteLook(seen, { at, window: window ? (window.viewable ? "shown" : "hidden") : null, shownAt: window?.viewable ? processAge(child.pid) : at })) break;
       await sleep(40);
     }
     seen.exitCode = child.exitCode;
@@ -272,11 +284,13 @@ async function secondLaunch(count) {
   const started = Date.now();
   const child = spawn(app, [], { env: launchEnvironment("session"), stdio: "ignore" });
   const exited = new Promise((resolve) => child.once("exit", (code) => resolve(code)));
+  // On Windows, named by its id and creation time while it runs, in case it has to be ended.
+  const launched = windows ? identifiedOnWindows(child.pid) : null;
   const code = await Promise.race([exited, sleep(SECOND_LAUNCH_EXITS_BY * 1000).then(() => "running")]);
   const seconds = (Date.now() - started) / 1000;
   if (code === "running") {
     // On Windows with the processes it started (its web view's), as the check ends every launch there.
-    if (windows) await endTreeOnWindows(child.pid);
+    if (windows) await endAppsOnWindows([await launched].filter(Boolean), "the second launch");
     else child.kill("SIGKILL");
     await Promise.race([exited, sleep(3000)]);
   }
@@ -471,26 +485,66 @@ const noWin32 = `the check's Win32 tool could not be built: ${win32.problem}`;
  * the call fails, saying so; output a process the tool started still holds is noted, not waited for.
  */
 const win = (args, { env, timeout } = {}) => runWin32Tool(win32.tool, args, { env, timeout, note: info });
-/** The processes of the build under test, youngest first. */
+/** The processes of the build under test, youngest first, each with its id and creation time (Windows reuses ids). */
 const appProcessesOnWindows = async () => (await win(["processes", app])).sort((a, b) => (a.age ?? Number.POSITIVE_INFINITY) - (b.age ?? Number.POSITIVE_INFINITY));
+/** Process `pid` of the build under test, named by its id and creation time; null once it has gone. Asked while the check still holds the process (a launch of its own), so its id cannot have passed on. */
+const identifiedOnWindows = (pid) =>
+  appProcessesOnWindows()
+    .then((processes) => processes.find((process) => process.pid === pid) ?? null)
+    .catch(() => null);
 /** The youngest process of the build under test: the one the last launch started. */
 const youngestAppOnWindows = async () => (await appProcessesOnWindows())[0]?.pid ?? null;
 /** The app's window of process `pid` (by its class, the build's identifier), as Win32 describes it; null if it has none. */
 const win32Window = async (pid) => (pid === null ? null : ((await win(["windows", pid, IDENTIFIER]).catch(() => []))[0] ?? null));
-/** Ends `pid` and the processes it started, theirs included (taskkill /T /F, 30 s at most): whether all had exited within ENDED_WITHIN. */
-async function endTreeOnWindows(pid) {
-  const tree = await win(["tree", pid]).catch(() => []);
-  endProcessTree(pid, true);
-  const waited = await win(["wait-exit", ENDED_WITHIN, pid, ...tree], { timeout: ENDED_WITHIN + 15_000 }).catch(() => ({ exited: false }));
-  return waited.exited === true;
+/**
+ * Ends `roots` (processes of the build under test, each named by its id and creation time), every
+ * process they started and theirs, and any of `captured` (named the same way, found earlier) still
+ * running. Which processes a root started is read from a snapshot taken now, by recorded parent and
+ * creation time (processTree); the tool then ends each one only if it still runs as itself and runs
+ * the build under test or WebView2, each through a handle opened first, and waits ENDED_WITHIN for
+ * them to exit. Its answer says what it ended, what had gone, what it left and what still ran.
+ */
+async function endOnWindows(roots, captured = []) {
+  const snapshot = await win(["snapshot", app]);
+  const members = new Map([...processTree(snapshot, roots), ...captured].map((process) => [identity(process), process]));
+  if (members.size === 0) return { ended: [], gone: [], refused: [], survived: [], ms: 0 };
+  return win(["end", app, ENDED_WITHIN, ...members.keys()], { timeout: ENDED_WITHIN + 15_000 });
+}
+/** endOnWindows, for a cleanup: anything it could not end, or left, is noted with `what` it was (by id and image file name); whether all ended. */
+async function endAppsOnWindows(roots, what, captured = []) {
+  if (roots.length === 0 && captured.length === 0) return true;
+  const result = await endOnWindows(roots, captured).catch((error) => error);
+  if (result instanceof Error) {
+    info(`${what} could not be ended: ${result.message}`);
+    return false;
+  }
+  if (result.survived.length || result.refused.length) info(`${what}: ${describeEnd(result)}`);
+  return result.survived.length === 0;
 }
 /**
- * The member's own window-state.json, set aside as the check starts so that its launches begin from
- * nothing saved, and put back as it ends; null if there was none (then the check's own is removed).
+ * Whether the check has made the member's data folder its own (nothing of the app ran as it started):
+ * only then does it end the build's processes and put the member's window-state.json back as it ends
+ * or is interrupted. The member's file is set aside on disk, renamed beside itself
+ * (scripts/native-check-window.mjs, setAside), so that a run that is killed leaves it for the next
+ * run to put back first.
  */
-let setAsideState = null;
-/** Whether the check has made the member's data folder its own (nothing of the app ran as it started): only then does it end the build's processes and put the window state back as it ends. */
 let ownsDataFolder = false;
+/**
+ * Ends what the check left of the build under test, then puts the member's window state back: the
+ * end of every run on Windows, and of an interrupted one (Ctrl+C, Ctrl+Break, a closed console).
+ * The app's processes go first, so that none writes the file after it is back.
+ */
+async function giveBackDataFolder(why) {
+  if (!ownsDataFolder) return;
+  const apps = await appProcessesOnWindows().catch(() => []);
+  await endAppsOnWindows(apps, `the check's own app ${why}`);
+  try {
+    const done = putBack(windowStateFile());
+    info(`the member's window-state.json: ${done === "restored" ? "put back" : done === "removed" ? "there was none; the check's own was removed" : "nothing was set aside"}`);
+  } catch (error) {
+    info(`the member's window state was not put back (${error.message}): it is beside window-state.json, and the next run puts it back first`);
+  }
+}
 
 // ---- The synthetic server ------------------------------------------------------------------
 const TOKEN = `synthetic-session-${randomUUID()}`;
@@ -551,8 +605,13 @@ const driverArgs = ["--port", String(driverPort), ...(platformDriver ? ["--nativ
 const driver = spawn(process.env.TAURI_DRIVER ?? "tauri-driver", driverArgs, { stdio: ["ignore", "pipe", "pipe"], env: windows ? { ...process.env } : launchEnvironment("session") });
 driver.stdout.on("data", (d) => driverOutput.push(String(d)));
 driver.stderr.on("data", (d) => driverOutput.push(String(d)));
-/** Ends tauri-driver, and on Windows the native driver and app it started (no signals there: the whole process tree, 30 s at most). */
+/**
+ * Ends tauri-driver, and on Windows the native driver and app it started (no signals there: the whole
+ * process tree, 30 s at most). Only while it still runs: the check holds it until then, so its id
+ * cannot have passed to another process.
+ */
 function stopDriver() {
+  if (driver.exitCode !== null || driver.signalCode !== null) return;
   if (windows && driver.pid) endProcessTree(driver.pid, true);
   else driver.kill();
 }
@@ -713,17 +772,17 @@ async function endSession() {
   if (!session) return;
   if (windows) {
     // The app's every launch shares one instance lock there: the next launch must not find it held.
+    // Its processes and those they started, each named by its id and creation time before the session ends.
     const apps = await appProcessesOnWindows().catch(() => []);
-    const processes = [];
-    for (const { pid } of apps) processes.push(pid, ...(await win(["tree", pid]).catch(() => [])));
+    const captured = apps.length ? processTree(await win(["snapshot", app]).catch(() => []), apps) : [];
     const asked = Date.now();
     await wd("DELETE", `/session/${session}`, undefined, 30_000).catch(() => {});
     session = null;
-    if (!processes.length) return;
-    const waited = await win(["wait-exit", ENDED_WITHIN, ...processes], { timeout: ENDED_WITHIN + 15_000 }).catch(() => ({ exited: false }));
+    if (!captured.length) return;
+    const waited = await win(["wait-exit", ENDED_WITHIN, ...captured.map(identity)], { timeout: ENDED_WITHIN + 15_000 }).catch(() => ({ exited: false }));
     if (waited.exited) return;
-    for (const { pid } of apps) await endTreeOnWindows(pid);
-    info(`a session's app or its web view still ran ${((Date.now() - asked) / 1000).toFixed(1)} s after its session ended: the check ended it`);
+    const ended = await endOnWindows(apps, captured).then(describeEnd, (error) => `the check could not end it: ${error.message}`);
+    info(`a session's app or its web view still ran ${((Date.now() - asked) / 1000).toFixed(1)} s after its session ended: ${ended}`);
     return;
   }
   const pid = youngestApp();
@@ -743,22 +802,32 @@ try {
     if (running.length || shown.length) {
       throw new Error(`the app already runs (${running.length} process(es) of the build under test, ${shown.length} window(s) of its class), and every launch shares its data folder and instance lock: close it first`);
     }
+    // What a run that was killed set aside goes back first; then the member's file is set aside on
+    // disk, and an interrupt (Ctrl+C, Ctrl+Break, a closed console) puts it back before the check exits.
+    mkdirSync(memberDataFolder, { recursive: true });
+    const left = putBack(windowStateFile());
+    if (left) info(`an interrupted run had set the member's window-state.json aside: ${left === "restored" ? "put back" : "there was none; that run's own was removed"} first`);
+    const had = setAside(windowStateFile());
     ownsDataFolder = true;
-    if (existsSync(windowStateFile())) {
-      setAsideState = readFileSync(windowStateFile());
-      rmSync(windowStateFile(), { force: true });
-    }
-    info(`the app's data folder is the member's own (%LOCALAPPDATA%\\${IDENTIFIER}); its window-state.json was ${setAsideState ? "set aside, to be put back as the check ends" : "not there"}`);
+    onInterrupt(["SIGINT", "SIGBREAK", "SIGHUP"], async () => {
+      stopDriver();
+      await giveBackDataFolder("as the check was interrupted");
+    });
+    info(`the app's data folder is the member's own (%LOCALAPPDATA%\\${IDENTIFIER}); its window-state.json was ${had ? "set aside beside itself, to be put back as the check ends" : "not there"}`);
   }
 
   // ---- The window's first appearance ----
   const shownName = "the window starts hidden and is shown by its first page load, before the 5 s fallback";
-  const at = (age) => (age === null ? "never" : `${age.toFixed(2)} s`);
-  /** The first appearance's judgement, on either platform: the process's age when its window was last seen hidden and first seen shown. */
-  const judgeFirstAppearance = (first) => {
-    if (first.shown === null) record(shownName, false, `not shown within 12 s${first.exitCode === null ? "" : `; the app exited with ${first.exitCode}`}`);
-    else if (first.lastHidden === null && first.shown >= SHOWN_BY) skip(shownName, `inconclusive: already shown when first looked at, at ${at(first.shown)}`);
-    else record(shownName, first.shown < SHOWN_BY, `hidden at ${at(first.lastHidden)}, shown at ${at(first.shown)} of the process's life`);
+  /**
+   * The first appearance's judgement, on either platform (scripts/native-check-window.mjs): seen
+   * hidden from when the app's window was first found, for more than one look, and shown before the
+   * fallback could show it, which it does 5 s after the window is built. Where the platform cannot
+   * see the window hidden (Linux), skipped rather than passed.
+   */
+  const judgeShown = (first, hiddenUnseenBecause = null) => {
+    const verdict = judgeFirstAppearance(first, { watchedFor: FIRST_APPEARANCE_WATCH, hiddenUnseenBecause });
+    if (verdict.status === "skip") skip(shownName, verdict.detail);
+    else record(shownName, verdict.status === "pass", verdict.detail);
   };
   // Closing the window saves it at once (WindowEvent::CloseRequested), before the 500 ms quiet save.
   const closeName = "closing the window saves its size and position at once, and the app exits";
@@ -771,8 +840,8 @@ try {
         primary = primaryMonitor(await win(["monitors"]));
         info(`screen: the primary monitor ${primary.monitor.width}x${primary.monitor.height}, its work area ${describeRect(primary.work)}, at ${primary.dpi} DPI`);
         // Launched by the tool, which watches its window from its first moment (every 25 ms), with nothing saved.
-        const first = await win(["watch", app, IDENTIFIER, 12000, 25], { env: launchEnvironment("first-launch"), timeout: 60_000 });
-        judgeFirstAppearance(first);
+        const first = await win(["watch", app, IDENTIFIER, FIRST_APPEARANCE_WATCH * 1000, 25], { env: launchEnvironment("first-launch"), timeout: 60_000 });
+        judgeShown(first);
         const opened = first.shown === null ? null : await win32Window(first.pid);
         if (!opened?.visible) record(closeName, false, "the first launch's window was never shown, so there was nothing to close");
         else {
@@ -801,7 +870,7 @@ try {
         failUndecided([shownName, closeName], error);
       }
       // The session's app must find the instance lock free: whatever of this launch still runs is ended.
-      for (const { pid } of await appProcessesOnWindows().catch(() => [])) await endTreeOnWindows(pid);
+      await endAppsOnWindows(await appProcessesOnWindows().catch(() => []), "the first launch's app");
     }
   } else {
     if (!x11) skip(shownName, noX11);
@@ -809,7 +878,7 @@ try {
       const screen = output("xwininfo", ["-root"]);
       const [width, height] = ["Width", "Height"].map((name) => Number(screen.match(new RegExp(`${name}:\\s+(\\d+)`))?.[1] ?? 0));
       info(`screen ${width}x${height}${width < 1440 || height < 900 ? ": smaller than the 1440x900 window (see the command above)" : ""}`);
-      judgeFirstAppearance(await firstAppearance());
+      judgeShown(await firstAppearance(), noHiddenX11);
     }
     skip(
       closeName,
@@ -1427,6 +1496,8 @@ try {
         for (const [i, c] of cases.entries()) {
           writeFileSync(windowStateFile(), c.contents);
           const child = spawn(app, [], { env: launchEnvironment(`window-state-${i + 1}`), stdio: "ignore" });
+          // Named by its id and creation time while the check still holds it, for its end below.
+          const launched = identifiedOnWindows(child.pid);
           let placed = null;
           let expected = null;
           try {
@@ -1442,7 +1513,7 @@ try {
               await sleep(100);
             }
           } finally {
-            await endTreeOnWindows(child.pid);
+            await endAppsOnWindows([await launched].filter(Boolean), `the placement's launch for ${c.name}`);
           }
           opened.push({ ...c, placed, expected });
         }
@@ -1596,17 +1667,9 @@ try {
   await takeScreenshot();
   await endSession();
   stopDriver();
-  if (windows && ownsDataFolder) {
-    // Any process of the build under test still running is the check's own (none ran as it started),
-    // and is ended before the member's window state is put back, so that none writes it after.
-    for (const { pid } of await appProcessesOnWindows().catch(() => [])) await endTreeOnWindows(pid);
-    try {
-      if (setAsideState !== null) writeFileSync(windowStateFile(), setAsideState);
-      else rmSync(windowStateFile(), { force: true });
-    } catch (error) {
-      info(`the member's window state was not put back: ${error.message}`);
-    }
-  }
+  // Any process of the build under test still running is the check's own (none ran as it started),
+  // and is ended before the member's window state is put back, so that none writes it after.
+  if (windows) await giveBackDataFolder("at its end");
   capDriverLog();
   mock.close();
   if (opener) info(`the stand-in opener was asked to open ${openedAddresses().length} addresses`);

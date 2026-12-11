@@ -1,24 +1,30 @@
-import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
+  type EndResult,
   type Monitor,
   OUTPUT_ENDS_WITHIN,
+  type SnapshotProcess,
   WIN32_SOURCE,
   buildWin32Tool,
   centreOn,
   defaultPlacement,
+  describeEnd,
   fitOn,
   frameworkCompiler,
+  identity,
   normalOnScreen,
   outerRect,
   parseToolAnswer,
   placedFromWin32,
   primaryMonitor,
+  processTree,
   runWin32Tool,
 } from "./native-check-win32.mjs";
+import { type FirstAppearance, judgeFirstAppearance } from "./native-check-window.mjs";
 
 /*
   The native check's Windows side (native-check-win32.mjs): where it expects the shell to place a
@@ -146,6 +152,72 @@ describe("how the native check reads the Win32 tool", () => {
     expect(frameworkCompiler(env, () => true)).toBe(at("Framework64"));
     expect(frameworkCompiler(env, (path) => path === at("Framework"))).toBe(at("Framework"));
     expect(frameworkCompiler(env, () => false)).toBeNull();
+  });
+});
+
+/*
+  Which processes the check ends on Windows. Windows records a process's parent by id when it is
+  created and never updates it, and reuses ids: before, the tool's tree followed recorded parents
+  alone, and the check ended processes by ids it had read earlier (taskkill /T /F), so a process of
+  the member's whose recorded parent's id the app later took, or one that took the id of an app that
+  had exited, could be ended with it. Now each process is named by its id and its creation time, a
+  recorded parent counts only for a process created after it, and the tool ends only processes still
+  running as themselves that run the build under test or WebView2 (checked below on Windows).
+*/
+describe("which processes the native check ends on Windows: by id and creation time", () => {
+  /** A creation time as the tool gives it: a FILETIME (100 ns since 1601), as a string; `at` in seconds. */
+  const at = (seconds: number) => String(133_800_000_000_000_000n + BigInt(Math.round(seconds * 10_000_000)));
+  const process = (pid: number, parent: number, seconds: number | null, image: string | null = "msedgewebview2.exe"): SnapshotProcess => ({
+    pid,
+    parent,
+    created: seconds === null ? null : at(seconds),
+    image,
+    build: image === "uniiverse.exe",
+  });
+  const app = process(4000, 900, 100, "uniiverse.exe");
+  const webview = [process(4100, 4000, 101), process(4200, 4100, 102), process(4300, 4100, 102.5)];
+  const pids = (found: SnapshotProcess[]) => found.map((p) => p.pid).sort((a, b) => a - b);
+
+  it("finds the app, its web view's browser process and that process's children, and nothing else", () => {
+    const snapshot = [process(4, 0, 0, "System"), process(900, 4, 50, "explorer.exe"), app, ...webview, process(5000, 900, 103, "notepad.exe")];
+    expect(pids(processTree(snapshot, [app as { pid: number; created: string }]))).toEqual([4000, 4100, 4200, 4300]);
+    expect(identity(app)).toBe(`4000:${at(100)}`);
+  });
+
+  it("leaves a process whose recorded parent's id is the app's but which was made before the app: that parent was another process", () => {
+    // A launcher of the member's had id 4000, started a long-lived process, and exited; the app took 4000 later.
+    const orphan = process(3000, 4000, 20, "member-tool.exe");
+    const orphansChild = process(3100, 3000, 21, "msedgewebview2.exe");
+    const snapshot = [app, ...webview, orphan, orphansChild];
+    expect(pids(processTree(snapshot, [app as { pid: number; created: string }]))).toEqual([4000, 4100, 4200, 4300]);
+  });
+
+  it("once the app has exited and its id passed to a newer process, leaves what that one started, and still finds the app's leftovers", () => {
+    // The app (created at 100 s) has exited; its web view's browser process lingers; a program of the
+    // member's took id 4000 at 150 s and started a process of its own.
+    const newer = process(4000, 900, 150, "member-app.exe");
+    const newersChild = process(6000, 4000, 151, "msedgewebview2.exe");
+    const snapshot = [newer, newersChild, ...webview];
+    expect(pids(processTree(snapshot, [app as { pid: number; created: string }]))).toEqual([4100, 4200, 4300]);
+  });
+
+  it("never puts a process the tool could not open in a tree", () => {
+    const unreadable = process(4400, 4000, null, null);
+    expect(pids(processTree([app, unreadable, ...webview], [app as { pid: number; created: string }]))).toEqual([4000, 4100, 4200, 4300]);
+  });
+
+  it("says what an end did, never that it ended what still runs", () => {
+    const result: EndResult = {
+      ended: [{ pid: 4000, image: "uniiverse.exe" }, { pid: 4100, image: "msedgewebview2.exe" }, { pid: 4200, image: "msedgewebview2.exe" }],
+      gone: [4300],
+      refused: [{ pid: 3000, image: "member-tool.exe" }],
+      survived: [{ pid: 4500, image: "msedgewebview2.exe" }],
+      ms: 10_012,
+    };
+    expect(describeEnd(result)).toBe(
+      "ended 1 uniiverse.exe, 2 msedgewebview2.exe; 1 had exited already; left 3000 (member-tool.exe): neither the build under test nor WebView2, or not the check's to end; still running 10.0 s after being ended: 4500 (msedgewebview2.exe)",
+    );
+    expect(describeEnd({ ended: [], gone: [4000], refused: [], survived: [], ms: 0 })).toBe("ended none; 1 had exited already");
   });
 });
 
@@ -349,6 +421,162 @@ describe.skipIf(!windows)("how long the native check waits for the Win32 tool (s
       for (const pid of started(ids)) endOnWindows(pid);
     }
   }, 90_000);
+});
+
+/*
+  The real tool on Windows, on stand-ins. Its watch (Desktop run 48675422294's "hidden at 3.27 s,
+  shown at 3.31 s" also fits a window that did not exist until 3.3 s): a look that finds no window
+  says nothing, so a window that only appears as it is shown, or is made visible, is never seen
+  hidden, and the check does not pass it. Its ends: only a process still running as itself (its id
+  and creation time), and only the build under test or WebView2, each through a handle.
+*/
+/** A stand-in for the app's window, by its environment: STAND_IN_CLASS, then STAND_IN_DELAY_MS before it is made and STAND_IN_HIDDEN_MS hidden once made (0: made visible). */
+const STAND_IN_WINDOW = [
+  "using System;",
+  "using System.Runtime.InteropServices;",
+  "using System.Threading;",
+  "public static class StandInWindow",
+  "{",
+  "    delegate IntPtr WindowProcedure(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam);",
+  "    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]",
+  "    struct WNDCLASSEXW",
+  "    {",
+  "        public int cbSize; public int style; public WindowProcedure lpfnWndProc; public int cbClsExtra; public int cbWndExtra;",
+  "        public IntPtr hInstance; public IntPtr hIcon; public IntPtr hCursor; public IntPtr hbrBackground;",
+  "        public string lpszMenuName; public string lpszClassName; public IntPtr hIconSm;",
+  "    }",
+  '    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern ushort RegisterClassExW(ref WNDCLASSEXW windowClass);',
+  '    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr CreateWindowExW(int exStyle, string className, string title, uint style, int x, int y, int width, int height, IntPtr parent, IntPtr menu, IntPtr instance, IntPtr param);',
+  '    [DllImport("user32.dll")] static extern IntPtr DefWindowProcW(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam);',
+  '    [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr hwnd, int command);',
+  '    [DllImport("kernel32.dll")] static extern IntPtr GetModuleHandleW(IntPtr name);',
+  "    static readonly WindowProcedure procedure = Procedure;",
+  "    static IntPtr Procedure(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam) { return DefWindowProcW(hwnd, message, wParam, lParam); }",
+  "    public static void Main()",
+  "    {",
+  '        Thread.Sleep(int.Parse(Environment.GetEnvironmentVariable("STAND_IN_DELAY_MS")));',
+  '        string name = Environment.GetEnvironmentVariable("STAND_IN_CLASS");',
+  "        WNDCLASSEXW windowClass = new WNDCLASSEXW();",
+  "        windowClass.cbSize = Marshal.SizeOf(typeof(WNDCLASSEXW));",
+  "        windowClass.lpfnWndProc = procedure;",
+  "        windowClass.hInstance = GetModuleHandleW(IntPtr.Zero);",
+  "        windowClass.lpszClassName = name;",
+  "        RegisterClassExW(ref windowClass);",
+  '        int hidden = int.Parse(Environment.GetEnvironmentVariable("STAND_IN_HIDDEN_MS"));',
+  "        uint style = 0x00CF0000 /* WS_OVERLAPPEDWINDOW */ | (hidden == 0 ? 0x10000000u /* WS_VISIBLE */ : 0u);",
+  '        IntPtr hwnd = CreateWindowExW(0, name, "Stand-in", style, 40, 40, 800, 600, IntPtr.Zero, IntPtr.Zero, windowClass.hInstance, IntPtr.Zero);',
+  "        if (hidden > 0) { Thread.Sleep(hidden); ShowWindow(hwnd, 4 /* SW_SHOWNOACTIVATE */); }",
+  "        Thread.Sleep(60000);",
+  "    }",
+  "}",
+  "",
+].join("\n");
+/** A stand-in for a process that starts another (its first argument) and runs on for a minute. */
+const STAND_IN_PARENT = [
+  "public static class StandInParent",
+  "{",
+  "    public static void Main(string[] args)",
+  "    {",
+  "        System.Diagnostics.ProcessStartInfo info = new System.Diagnostics.ProcessStartInfo(args[0]);",
+  "        info.UseShellExecute = false;",
+  "        System.Diagnostics.Process.Start(info);",
+  "        System.Threading.Thread.Sleep(60000);",
+  "    }",
+  "}",
+  "",
+].join("\n");
+
+describe.skipIf(!windows)("the Win32 tool's watch and its ends, on stand-ins (Windows)", () => {
+  let folder = "";
+  let tool = "";
+  let standInWindow = "";
+  let standInApp = "";
+  let standInParent = "";
+  beforeAll(() => {
+    // By its long path (the runner's temporary folder is reached by an 8.3 name), as the build under test is named.
+    folder = realpathSync.native(mkdtempSync(join(tmpdir(), "native-check-win32-tool-")));
+    const built = buildWin32Tool(folder);
+    if (!built.tool) throw new Error(String(built.problem));
+    tool = built.tool;
+    standInWindow = compileOnWindows(folder, "stand-in-window", STAND_IN_WINDOW, "winexe");
+    standInApp = compileOnWindows(folder, "stand-in-app", STAND_IN_APP, "winexe");
+    standInParent = compileOnWindows(folder, "stand-in-parent", STAND_IN_PARENT, "winexe");
+  }, 240_000);
+  afterAll(() => {
+    if (folder) rmSync(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  });
+  const CLASS = "NativeCheckStandInWindow";
+  type Watched = FirstAppearance & { pid: number; created: string };
+  /** The tool's watch of the stand-in window, made after `delay` ms and kept hidden `hidden` ms; the stand-in is ended after. */
+  async function watch(delay: number, hidden: number): Promise<Watched> {
+    const env = { ...process.env, STAND_IN_CLASS: CLASS, STAND_IN_DELAY_MS: String(delay), STAND_IN_HIDDEN_MS: String(hidden) };
+    const answer = (await runWin32Tool(tool, ["watch", standInWindow, CLASS, 12_000, 25], { env, timeout: 30_000 })) as Watched;
+    endOnWindows(answer.pid);
+    return answer;
+  }
+
+  it("a window that appears only as it is shown is never seen hidden, and the check does not pass it", async () => {
+    const answer = await watch(800, 0);
+    expect(answer.found).toBeGreaterThan(0.7);
+    expect(answer.shown).not.toBeNull();
+    expect(answer.hiddenLooks).toBeLessThan(2);
+    expect(judgeFirstAppearance(answer, { watchedFor: 12 }).status).toBe("fail");
+  }, 60_000);
+
+  it("a window made visible is not passed either", async () => {
+    const answer = await watch(0, 0);
+    expect(answer.hiddenLooks).toBeLessThan(2);
+    expect(judgeFirstAppearance(answer, { watchedFor: 12 }).status).toBe("fail");
+  }, 60_000);
+
+  it("a window made hidden and shown a second later is seen hidden from when it is found, and passes", async () => {
+    const answer = await watch(0, 1000);
+    expect(answer.hiddenLooks).toBeGreaterThan(10);
+    expect(answer.shown! - answer.found!).toBeGreaterThan(0.9);
+    expect(answer.lastHidden!).toBeLessThan(answer.shown!);
+    expect(judgeFirstAppearance(answer, { watchedFor: 12 })).toMatchObject({ status: "pass" });
+  }, 60_000);
+
+  it("ends a process only while it runs as itself and runs the build under test; wait-exit counts it as gone otherwise", async () => {
+    const child = spawn(standInApp, [], { stdio: "ignore", windowsHide: true });
+    try {
+      const [me] = (await runWin32Tool(tool, ["processes", standInApp])) as Array<{ pid: number; created: string }>;
+      expect(me?.pid).toBe(child.pid);
+      // As if its id had passed to another process: another creation time.
+      const other = `${me!.pid}:${BigInt(me!.created) + 1n}`;
+      expect(await runWin32Tool(tool, ["wait-exit", 5000, other])).toMatchObject({ exited: true, running: [] });
+      expect(await runWin32Tool(tool, ["end", standInApp, 5000, other])).toMatchObject({ ended: [], gone: [me!.pid], refused: [], survived: [] });
+      expect(alive(me!.pid)).toBe(true);
+      // Itself, but not the build under test, nor WebView2: left running.
+      expect(await runWin32Tool(tool, ["end", join(folder, "uniiverse.exe"), 5000, identity(me!)])).toMatchObject({ ended: [], refused: [{ pid: me!.pid, image: "stand-in-app.exe" }] });
+      expect(await runWin32Tool(tool, ["wait-exit", 300, identity(me!)])).toMatchObject({ exited: false, running: [me!.pid] });
+      // Itself, and the build under test: ended, and waited for.
+      expect(await runWin32Tool(tool, ["end", standInApp, 5000, identity(me!)])).toMatchObject({ ended: [{ pid: me!.pid, image: "stand-in-app.exe" }], gone: [], refused: [], survived: [] });
+      expect(alive(me!.pid)).toBe(false);
+    } finally {
+      endOnWindows(child.pid!);
+    }
+  }, 60_000);
+
+  it("its snapshot gives each process its creation time, from which the check finds what a process started", async () => {
+    const parent = spawn(standInParent, [standInApp], { stdio: "ignore", windowsHide: true });
+    try {
+      let snapshot: SnapshotProcess[] = [];
+      const by = Date.now() + 20_000;
+      while (!snapshot.some((p) => p.parent === parent.pid && p.image === "stand-in-app.exe") && Date.now() < by) {
+        await sleep(200);
+        snapshot = (await runWin32Tool(tool, ["snapshot", standInParent])) as SnapshotProcess[];
+      }
+      const root = snapshot.find((p) => p.pid === parent.pid);
+      expect(root).toMatchObject({ image: "stand-in-parent.exe", build: true });
+      expect(root?.created).toMatch(/^\d{17,}$/);
+      const tree = processTree(snapshot, [root as { pid: number; created: string }]);
+      expect(tree.map((p) => p.image).sort()).toEqual(["stand-in-app.exe", "stand-in-parent.exe"]);
+      expect(tree.every((p) => BigInt(p.created!) >= BigInt(root!.created!))).toBe(true);
+    } finally {
+      endOnWindows(parent.pid!);
+    }
+  }, 60_000);
 });
 
 // The tool is built with the .NET Framework's csc.exe, which knows C# 5 and nothing newer.

@@ -58,6 +58,29 @@ export declare function runWin32Tool(
   options?: { env?: Record<string, string | undefined>; timeout?: number; note?: (text: string) => void },
 ): Promise<unknown>;
 export declare function parseToolAnswer(command: string, code: number | null, out: string, err?: string): unknown;
+/** A process as the tool's `snapshot` gives it: its creation time a FILETIME, as a string. */
+export interface SnapshotProcess {
+  pid: number;
+  parent: number;
+  created: string | null;
+  image: string | null;
+  build: boolean;
+}
+export interface Identified {
+  pid: number;
+  created: string;
+}
+/** The tool's answer to `end`. */
+export interface EndResult {
+  ended: Array<{ pid: number; image: string | null }>;
+  gone: number[];
+  refused: Array<{ pid: number; image: string | null }>;
+  survived: Array<{ pid: number; image: string | null }>;
+  ms: number;
+}
+export declare function identity(process: { pid: number; created: string | null }): string;
+export declare function processTree(snapshot: SnapshotProcess[], roots: Identified[]): SnapshotProcess[];
+export declare function describeEnd(result: EndResult): string;
 export declare function primaryMonitor(monitors: Array<Omit<Monitor, "scale">>): Monitor | null;
 export declare function placedFromWin32(window: Win32Window | null): Placed | null;
 export declare function normalOnScreen(normal: Rect | null, primary: Monitor): Rect | null;
