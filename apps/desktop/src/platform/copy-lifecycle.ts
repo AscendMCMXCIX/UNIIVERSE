@@ -201,7 +201,7 @@ export interface RebuildTimes {
   control: number;
   /** The rebuild counted in the recovery log, then the old copy deleted (deleteCopy). */
   remove: number;
-  /** The new copy: its image fetched (test builds), made and checked by its worker, sealed, and persist() asked. */
+  /** The new copy: its image fetched (test builds), made and checked by its worker, sealed, and persist() asked; a busy worker's one more try, with its unsealed directory removed first, is counted in it. */
   create: number;
 }
 

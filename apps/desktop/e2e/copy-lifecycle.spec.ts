@@ -77,7 +77,7 @@ interface Boot {
   fetched: number;
   opened: number;
   prepared: number;
-  /** After a replacement: how long its steps took, in ms by the start's clock (src/platform/copy-lifecycle.ts, RebuildTimes). */
+  /** After a replacement: how long its steps took, in ms by Date.now, the copy's clock (deps.now), not the marks' performance.now (src/platform/copy-lifecycle.ts, RebuildTimes). */
   rebuildMs?: { control: number; remove: number; create: number };
 }
 
