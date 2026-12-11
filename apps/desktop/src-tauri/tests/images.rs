@@ -36,6 +36,67 @@ const CREST: &str =
 const ICON: &str = "latest/plugins/rcp-fe-lol-clash/global/default/assets/images/position-selector/positions/icon-position-top.png";
 const OTHER_ICON: &str = "latest/plugins/rcp-fe-lol-clash/global/default/assets/images/position-selector/positions/icon-position-jungle.png";
 
+/// The Accept each web view sends with an image load (an <img>, a CSS image): WebKitGTK's, as the
+/// handler is given it in the release shell on Linux, and Chromium's, which WebView2 sends.
+const WEBKIT_IMAGE_ACCEPT: &str =
+    "image/webp,video/*;q=0.8,image/png,image/svg+xml,image/*;q=0.8,*/*;q=0.5";
+const CHROMIUM_IMAGE_ACCEPT: &str =
+    "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8";
+/// The platform's own, which `Shell::request` sends, as the web view does.
+const IMAGE_ACCEPT: &str = if cfg!(windows) {
+    CHROMIUM_IMAGE_ACCEPT
+} else {
+    WEBKIT_IMAGE_ACCEPT
+};
+/// The Accept each web view sends with a navigation: WebKitGTK's, as the handler is given it, and
+/// Chromium's.
+const WEBKIT_DOCUMENT_ACCEPT: &str =
+    "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8";
+const CHROMIUM_DOCUMENT_ACCEPT: &str = "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7";
+
+/// Requests that do not show an image load: a navigation as each web view sends it (WebKitGTK's,
+/// as the handler is given it; Chromium's with and without its fetch metadata), a frame's, and
+/// requests that show nothing. Each is labelled for the assertion's message.
+fn not_image_loads() -> Vec<(&'static str, Vec<(&'static str, &'static str)>)> {
+    vec![
+        (
+            "WebKitGTK's navigation",
+            vec![
+                ("accept", WEBKIT_DOCUMENT_ACCEPT),
+                ("upgrade-insecure-requests", "1"),
+            ],
+        ),
+        (
+            "Chromium's navigation",
+            vec![
+                ("accept", CHROMIUM_DOCUMENT_ACCEPT),
+                ("upgrade-insecure-requests", "1"),
+            ],
+        ),
+        (
+            "Chromium's navigation with its fetch metadata",
+            vec![
+                ("accept", CHROMIUM_DOCUMENT_ACCEPT),
+                ("upgrade-insecure-requests", "1"),
+                ("sec-fetch-dest", "document"),
+                ("sec-fetch-mode", "navigate"),
+                ("sec-fetch-site", "cross-site"),
+                ("sec-fetch-user", "?1"),
+            ],
+        ),
+        (
+            "a frame's navigation",
+            vec![
+                ("accept", CHROMIUM_DOCUMENT_ACCEPT),
+                ("sec-fetch-dest", "iframe"),
+                ("sec-fetch-mode", "navigate"),
+            ],
+        ),
+        ("no header", vec![]),
+        ("an Accept of anything", vec![("accept", "*/*")]),
+    ]
+}
+
 /// The smallest PNG the shell's sniffing accepts.
 fn png() -> Vec<u8> {
     let mut body = b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR".to_vec();
@@ -157,15 +218,31 @@ impl Shell {
         self.request("main", Method::GET, &address).await
     }
 
+    /// A request from the window labelled `label`, sent as the platform's web view sends an image
+    /// load: with its Accept.
     async fn request(
         &self,
         label: &str,
         method: Method,
         address: &str,
     ) -> (Response<Vec<u8>>, Option<Written>) {
-        let request = Request::builder()
-            .method(method)
-            .uri(address)
+        self.request_with(label, method, address, &[("accept", IMAGE_ACCEPT)])
+            .await
+    }
+
+    /// A request carrying exactly `headers`, kept after its answer.
+    async fn request_with(
+        &self,
+        label: &str,
+        method: Method,
+        address: &str,
+        headers: &[(&str, &str)],
+    ) -> (Response<Vec<u8>>, Option<Written>) {
+        let mut builder = Request::builder().method(method).uri(address);
+        for (name, value) in headers {
+            builder = builder.header(*name, *value);
+        }
+        let request = builder
             .body(Vec::new())
             .unwrap_or_else(|e| panic!("{address}: {e}"));
         let dir = self.cache.path().to_path_buf();
@@ -949,6 +1026,137 @@ async fn refused_requests_open_no_connection() {
     }
     assert_eq!(up.connections(), (0, 0, 0));
     assert!(shell.kept().is_empty());
+}
+
+/// M1-EXIT-1: in WebView2 a navigation to an image address reaches the handler (wry's filter
+/// takes every resource context, documents included), and the navigation policy's cancel does not
+/// stop it. The handler refuses it itself, before it reads the address: for a member's picture the
+/// fetch would carry the session's bearer.
+#[tokio::test]
+async fn a_navigation_to_a_server_image_address_is_refused_and_the_server_is_never_asked() {
+    let pictures = (0..12)
+        .map(|_| Answer::new(200, "image/png", png()))
+        .collect();
+    let up = upstreams(pictures, vec![], vec![]).await;
+    let shell = Shell::new(&up, limits());
+    shell.sign_in(TOKEN);
+    let mut answers = Vec::new();
+    for path in [
+        format!("server/api/avatars/{UUID}?v=1"),
+        "server/api/branding/logo-static?v=1".to_owned(),
+    ] {
+        let address = format!("imagecache://localhost/{path}");
+        for (shape, headers) in not_image_loads() {
+            let answer = shell
+                .request_with("main", Method::GET, &address, &headers)
+                .await;
+            answers.push((shape, answer));
+        }
+    }
+    let sent = up.server.recorded();
+    assert!(
+        sent.is_empty(),
+        "the server was asked {} time(s), {} with the session's bearer",
+        sent.len(),
+        sent.iter().filter(|r| r.authorization.is_some()).count()
+    );
+    assert_eq!(up.connections(), (0, 0, 0));
+    for (shape, (response, written)) in answers {
+        assert_eq!(response.status(), StatusCode::FORBIDDEN, "{shape}");
+        assert_refused(&response, StatusCode::FORBIDDEN);
+        assert_eq!(written, None, "{shape}");
+    }
+    assert!(shell.kept().is_empty());
+    assert!(shell.private_folders().is_empty());
+}
+
+/// M1-EXIT-1, for Data Dragon: a navigation to its art is refused with nothing sent.
+#[tokio::test]
+async fn a_navigation_to_a_data_dragon_address_is_refused_with_no_network() {
+    let art = (0..6)
+        .map(|_| Answer::new(200, "image/png", png()))
+        .collect();
+    let up = upstreams(vec![], art, vec![]).await;
+    let shell = Shell::new(&up, limits());
+    let address = format!("imagecache://localhost/{}", item("3078.png"));
+    let mut answers = Vec::new();
+    for (shape, headers) in not_image_loads() {
+        let answer = shell
+            .request_with("main", Method::GET, &address, &headers)
+            .await;
+        answers.push((shape, answer));
+    }
+    assert_eq!(
+        up.connections(),
+        (0, 0, 0),
+        "Data Dragon was asked {} time(s)",
+        up.ddragon.recorded().len()
+    );
+    for (shape, (response, written)) in answers {
+        assert_eq!(response.status(), StatusCode::FORBIDDEN, "{shape}");
+        assert_refused(&response, StatusCode::FORBIDDEN);
+        assert_eq!(written, None, "{shape}");
+    }
+    assert!(shell.kept().is_empty());
+}
+
+/// M1-EXIT-1's other side: an image load is still answered, as each web view sends it, with or
+/// without the fetch metadata a later engine may add (an <img>'s no-cors, a crossOrigin image's
+/// cors).
+#[tokio::test]
+async fn an_image_load_as_each_web_view_sends_it_is_still_served() {
+    let shapes: [(&str, Vec<(&str, &str)>); 5] = [
+        ("WebKitGTK's", vec![("accept", WEBKIT_IMAGE_ACCEPT)]),
+        ("Chromium's", vec![("accept", CHROMIUM_IMAGE_ACCEPT)]),
+        (
+            "Chromium's with its fetch metadata",
+            vec![
+                ("accept", CHROMIUM_IMAGE_ACCEPT),
+                ("sec-fetch-dest", "image"),
+                ("sec-fetch-mode", "no-cors"),
+                ("sec-fetch-site", "cross-site"),
+            ],
+        ),
+        (
+            "a crossOrigin image's",
+            vec![
+                ("accept", CHROMIUM_IMAGE_ACCEPT),
+                ("sec-fetch-dest", "image"),
+                ("sec-fetch-mode", "cors"),
+            ],
+        ),
+        (
+            "the fetch metadata alone",
+            vec![("sec-fetch-dest", "image"), ("sec-fetch-mode", "no-cors")],
+        ),
+    ];
+    let pictures = || {
+        (0..5)
+            .map(|_| Answer::new(200, "image/png", png()))
+            .collect()
+    };
+    let up = upstreams(pictures(), pictures(), vec![]).await;
+    let shell = Shell::new(&up, limits());
+    shell.sign_in(TOKEN);
+    for (i, (shape, headers)) in shapes.iter().enumerate() {
+        for path in [avatar(i), item(&format!("{i}.png"))] {
+            let address = format!("imagecache://localhost/{path}");
+            let (response, written) = shell
+                .request_with("main", Method::GET, &address, headers)
+                .await;
+            assert_eq!(response.status(), StatusCode::OK, "{shape}: {path}");
+            assert_image(&response, &png(), "image/png");
+            assert_eq!(written, Some(Written::Stored), "{shape}: {path}");
+        }
+    }
+    assert_eq!(up.connections(), (5, 5, 0));
+    let bearer = format!("Bearer {TOKEN}");
+    let sent = up.server.recorded();
+    assert_eq!(sent.len(), 5);
+    assert!(sent
+        .iter()
+        .all(|r| r.authorization.as_deref() == Some(bearer.as_str())));
+    assert_eq!(shell.private(TOKEN).len(), 5);
 }
 
 #[tokio::test]

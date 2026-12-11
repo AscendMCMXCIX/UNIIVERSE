@@ -28,7 +28,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use tauri::http::{header, HeaderValue, Method, Request, Response, StatusCode};
+use tauri::http::{header, HeaderMap, HeaderValue, Method, Request, Response, StatusCode};
 
 use crate::error::Error;
 use crate::server::ServerClient;
@@ -424,10 +424,11 @@ impl Images {
     /// Answers one request of the image scheme, from the window labelled `label`, with the server
     /// client (None when this build's server or credential store is unusable) and the app's cache
     /// folder (asked for at the store's first use). Refused with nothing fetched: another window
-    /// (403), another method (405), an address the allowlist does not parse or a source whose cap
-    /// is zero (404, CommunityDragon until D9). Past the deadline, 504. The image is answered
-    /// first; what is left (keeping it on disk) is in the `Pending`, which the handler runs after
-    /// answering.
+    /// (403), another method (405), a request that does not show it is an image load (403, before
+    /// the address is read: `image_load`), an address the allowlist does not parse or a source
+    /// whose cap is zero (404, CommunityDragon until D9). Past the deadline, 504. The image is
+    /// answered first; what is left (keeping it on disk) is in the `Pending`, which the handler
+    /// runs after answering.
     pub async fn serve(
         &self,
         server: Option<&ServerClient>,
@@ -440,6 +441,9 @@ impl Images {
         }
         if request.method() != Method::GET {
             return refused(StatusCode::METHOD_NOT_ALLOWED);
+        }
+        if !image_load(request.headers()) {
+            return refused(StatusCode::FORBIDDEN);
         }
         let Some(target) = route::parse(request.uri()) else {
             return refused(StatusCode::NOT_FOUND);
@@ -782,6 +786,59 @@ fn refused(status: StatusCode) -> (Response<Vec<u8>>, Pending) {
     (empty(status), Pending::default())
 }
 
+/// Whether a request shows that it is an image load (an <img>, a CSS image, a preload of one), the
+/// only request the scheme answers (ADR 0023, amending ADR 0014). In WebView2 a navigation to an
+/// image address reaches the handler too: wry asks WebView2 for the scheme's requests in every
+/// resource context, documents included, and the navigation policy's cancel does not stop the
+/// request (the native check's imageNavigation, M1-EXIT-1). So the rule fails closed:
+///   - refused when anything shows a navigation: an Upgrade-Insecure-Requests or Sec-Fetch-User
+///     header, a Sec-Fetch-Mode other than no-cors or cors, or an Accept that begins with
+///     text/html;
+///   - otherwise answered only when it shows an image load: a Sec-Fetch-Dest of image wherever
+///     that header is sent (any other destination is refused), and without it an Accept that
+///     begins with image/. A request that shows neither, with no Accept, is refused.
+///
+/// Both web views send an image load's Accept, so the rule needs nothing a platform lacks.
+/// WebKitGTK gives the handler "image/webp,video/*;q=0.8,image/png,image/svg+xml,image/*;q=0.8,
+/// */*;q=0.5" for an image, and "text/html,application/xhtml+xml,..." with
+/// Upgrade-Insecure-Requests for a navigation, and no Sec-Fetch-* header (seen in the release
+/// shell on Linux). Chromium sends "image/avif,image/webp,image/apng,image/svg+xml,image/*,
+/// */*;q=0.8" for an image, and "text/html,..." with Upgrade-Insecure-Requests for a navigation;
+/// that WebView2 passes them to the handler is for the native check on Windows to confirm. A value
+/// that is not visible ASCII is read as empty, so it never shows an image load.
+pub fn image_load(headers: &HeaderMap) -> bool {
+    let values = |name: &str| -> Vec<String> {
+        headers
+            .get_all(name)
+            .iter()
+            .map(|value| {
+                value
+                    .to_str()
+                    .unwrap_or_default()
+                    .trim()
+                    .to_ascii_lowercase()
+            })
+            .collect()
+    };
+    let accepts = values("accept");
+    let navigation = headers.contains_key("upgrade-insecure-requests")
+        || headers.contains_key("sec-fetch-user")
+        || values("sec-fetch-mode")
+            .iter()
+            .any(|mode| mode != "no-cors" && mode != "cors")
+        || accepts.iter().any(|accept| accept.starts_with("text/html"));
+    if navigation {
+        return false;
+    }
+    let destinations = values("sec-fetch-dest");
+    if !destinations.is_empty() {
+        return destinations
+            .iter()
+            .all(|destination| destination == "image");
+    }
+    !accepts.is_empty() && accepts.iter().all(|accept| accept.starts_with("image/"))
+}
+
 fn status_of(code: u16) -> StatusCode {
     StatusCode::from_u16(code).unwrap_or(StatusCode::BAD_GATEWAY)
 }
@@ -1045,6 +1102,101 @@ mod tests {
             assert_eq!(headers[header::CONTENT_SECURITY_POLICY], SANDBOX);
             assert!(headers.get(header::ACCESS_CONTROL_ALLOW_ORIGIN).is_none());
             assert!(headers.get(header::CONTENT_TYPE).is_none());
+        }
+    }
+
+    fn headers(pairs: &[(&'static str, &[u8])]) -> HeaderMap {
+        let mut map = HeaderMap::new();
+        for (name, value) in pairs {
+            map.append(*name, HeaderValue::from_bytes(value).unwrap());
+        }
+        map
+    }
+
+    #[test]
+    fn only_a_request_that_shows_an_image_load_is_one() {
+        const WEBKIT_IMAGE: &[u8] =
+            b"image/webp,video/*;q=0.8,image/png,image/svg+xml,image/*;q=0.8,*/*;q=0.5";
+        const CHROMIUM_IMAGE: &[u8] =
+            b"image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8";
+        const WEBKIT_DOCUMENT: &[u8] =
+            b"text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8";
+        const CHROMIUM_DOCUMENT: &[u8] = b"text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7";
+        let loads: &[&[(&str, &[u8])]] = &[
+            &[("accept", WEBKIT_IMAGE)],
+            &[("accept", CHROMIUM_IMAGE)],
+            &[("accept", b"image/png")],
+            &[("accept", b" Image/PNG ")],
+            &[("sec-fetch-dest", b"image"), ("sec-fetch-mode", b"no-cors")],
+            &[
+                ("accept", CHROMIUM_IMAGE),
+                ("sec-fetch-dest", b"image"),
+                ("sec-fetch-mode", b"cors"),
+                ("sec-fetch-site", b"cross-site"),
+            ],
+            // A destination of image wins over an Accept that shows nothing.
+            &[("accept", b"*/*"), ("sec-fetch-dest", b"image")],
+        ];
+        for pairs in loads {
+            assert!(image_load(&headers(pairs)), "{pairs:?}");
+        }
+        let not_loads: &[&[(&str, &[u8])]] = &[
+            // Nothing shows an image load.
+            &[],
+            &[("accept", b"*/*")],
+            &[("accept", b"")],
+            &[("user-agent", b"Mozilla/5.0")],
+            // A navigation, as each web view sends it.
+            &[
+                ("accept", WEBKIT_DOCUMENT),
+                ("upgrade-insecure-requests", b"1"),
+            ],
+            &[
+                ("accept", CHROMIUM_DOCUMENT),
+                ("upgrade-insecure-requests", b"1"),
+            ],
+            &[("accept", CHROMIUM_DOCUMENT)],
+            // One sign of a navigation is enough, whatever else the request shows.
+            &[
+                ("accept", CHROMIUM_IMAGE),
+                ("upgrade-insecure-requests", b"1"),
+            ],
+            &[("accept", CHROMIUM_IMAGE), ("sec-fetch-user", b"?1")],
+            &[("accept", CHROMIUM_IMAGE), ("sec-fetch-mode", b"navigate")],
+            &[
+                ("sec-fetch-dest", b"image"),
+                ("sec-fetch-mode", b"navigate"),
+            ],
+            &[
+                ("sec-fetch-dest", b"image"),
+                ("sec-fetch-mode", b"nested-navigate"),
+            ],
+            &[
+                ("sec-fetch-dest", b"image"),
+                ("sec-fetch-mode", b"same-origin"),
+            ],
+            &[("accept", b"text/html"), ("sec-fetch-dest", b"image")],
+            // Any destination but an image's.
+            &[("accept", CHROMIUM_IMAGE), ("sec-fetch-dest", b"document")],
+            &[("accept", CHROMIUM_IMAGE), ("sec-fetch-dest", b"iframe")],
+            &[("accept", CHROMIUM_IMAGE), ("sec-fetch-dest", b"frame")],
+            &[("accept", CHROMIUM_IMAGE), ("sec-fetch-dest", b"embed")],
+            &[("accept", CHROMIUM_IMAGE), ("sec-fetch-dest", b"object")],
+            &[("accept", CHROMIUM_IMAGE), ("sec-fetch-dest", b"empty")],
+            &[("accept", CHROMIUM_IMAGE), ("sec-fetch-dest", b"")],
+            // Two values of a header: every one must show an image load.
+            &[("accept", CHROMIUM_IMAGE), ("accept", b"text/html")],
+            &[("accept", CHROMIUM_IMAGE), ("accept", b"*/*")],
+            &[
+                ("sec-fetch-dest", b"image"),
+                ("sec-fetch-dest", b"document"),
+            ],
+            // A value that is not visible ASCII is read as empty.
+            &[("accept", b"image/png\xff")],
+            &[("sec-fetch-dest", b"image\xff")],
+        ];
+        for pairs in not_loads {
+            assert!(!image_load(&headers(pairs)), "{pairs:?}");
         }
     }
 
