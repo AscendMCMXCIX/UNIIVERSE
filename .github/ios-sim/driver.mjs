@@ -969,7 +969,9 @@ async function standalonePhase(ctx) {
   ctx.launchVideo = COLD_PLAN.length ? await startLaunchVideo(ctx, "first") : null;
   ph.launch = await launchFromIcon(ctx, title);
   if (COLD_PLAN.length) {
-    ctx.webAppBundles = (await uikitApps(ctx)).filter((b) => !appsBefore.includes(b) && b !== "com.apple.mobilesafari");
+    // The installed app runs as com.apple.webapp (seen on iOS 26.5); the diff finds it where it differs.
+    const fresh = (await uikitApps(ctx)).filter((b) => !appsBefore.includes(b) && !/mobilesafari|ViewService/.test(b));
+    ctx.webAppBundles = [...new Set(["com.apple.webapp", ...fresh])];
     ph.webAppBundles = ctx.webAppBundles;
   }
   if (!ph.launch.ok) {
@@ -1273,7 +1275,11 @@ async function coldLaunches(ctx, title, first) {
 
 // ---- one device ----------------------------------------------------------------------------------------
 async function runDevice(inv, entry, index) {
-  const runtime = pickRuntime(inv, entry.runtime);
+  // The newest (or oldest) runtime that has the phone asked for: Xcode 27 lists a second 27.2
+  // runtime for another device family, which holds none of these iPhones.
+  const order = entry.runtime === "oldest" ? inv.runtimes : [...inv.runtimes].reverse();
+  const wanted = !entry.runtime || entry.runtime === "newest" || entry.runtime === "oldest" ? order : order.filter((r) => String(r.version).startsWith(String(entry.runtime)));
+  const runtime = wanted.find((r) => pickDeviceType(inv, r, entry.device)) ?? pickRuntime(inv, entry.runtime);
   const deviceType = runtime ? pickDeviceType(inv, runtime, entry.device) : null;
   const result = { plan: entry, runtime: runtime ? { version: runtime.version, build: runtime.buildversion, identifier: runtime.identifier } : null, deviceType: deviceType ? { name: deviceType.name, identifier: deviceType.identifier } : null, phases: {} };
   if (!runtime || !deviceType) {
