@@ -13,6 +13,7 @@ import { CAPTURE_INSTALL_SCRIPT } from "@/components/install/capture-script";
 import { CAPTURE_IMAGE_ERRORS_SCRIPT } from "@/components/ui/image-errors";
 import { EARLY_TAPS_SCRIPT } from "@/components/early-taps";
 import { INPUT_KIND_SCRIPT } from "@/components/ui/input-kind";
+import { LAUNCH_FRAME_SCRIPT } from "@/components/launch-frame";
 
 /*
   Inter, served with the app and preloaded with the page. Until it arrives the text is drawn in a
@@ -73,14 +74,15 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
   return (
     <html lang="en" className={`h-full ${inter.variable}`}>
       <head>
-        {/* First on the page: the browser can offer to install before the app's code loads, an
+        {/* First on the page: the installed app on an iPhone gets its screen's height and remembered
+            safe areas before the first frame is drawn (launch-frame.ts); the browser can offer to install before the app's code loads, an
             image that fails while the page loads is noted before any image can fail, a tap on the
             avatar, the account menu or the sidebar's collapse control before the
             code has run is kept and applied once it runs (early-taps.ts), and whether the reader
             taps or types is known from the first input on (input-kind.ts: where a window puts the
             focus as it opens). Inline scripts are allowed: the pages' Content-Security-Policy keeps
             'unsafe-inline' in script-src until a nonce-based policy (next.config.ts). */}
-        <script dangerouslySetInnerHTML={{ __html: CAPTURE_INSTALL_SCRIPT + CAPTURE_IMAGE_ERRORS_SCRIPT + EARLY_TAPS_SCRIPT + INPUT_KIND_SCRIPT }} />
+        <script dangerouslySetInnerHTML={{ __html: LAUNCH_FRAME_SCRIPT + CAPTURE_INSTALL_SCRIPT + CAPTURE_IMAGE_ERRORS_SCRIPT + EARLY_TAPS_SCRIPT + INPUT_KIND_SCRIPT }} />
       </head>
       <body className="min-h-full bg-bg text-fg">
         {children}

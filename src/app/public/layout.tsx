@@ -46,7 +46,7 @@ export default async function PublicLayout({ children }: { children: React.React
       <link rel="preconnect" href={DATA_DRAGON_ORIGIN} />
       <InstallAppProvider>
         <SignInProvider brand={{ logo: logoSrc(branding), logoStill: logoStillSrc(branding), shortName: branding.shortName }}>
-          <div className="flex min-h-dvh flex-col">
+          <div className="flex min-h-app flex-col">
             <SiteBackdrop branding={branding} />
             {/* The mark and the team's name on the left, the pages and Sign in (Open the app) on the
                 right, on one line wherever they fit: the name gives way first (truncated, down to

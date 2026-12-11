@@ -16,7 +16,8 @@ export function screenBox(): { width: number; height: number } {
     probe = document.createElement("div");
     probe.setAttribute("aria-hidden", "true");
     probe.dataset.screenProbe = "";
-    probe.style.cssText = "position:fixed;inset:0;visibility:hidden;pointer-events:none;z-index:-1";
+    // Its foot is the screen's, as the tab bar's is, while iOS still has the installed app's viewport short (launch-frame.ts).
+    probe.style.cssText = "position:fixed;inset:0;bottom:calc(100% - var(--screen-h, 100%));visibility:hidden;pointer-events:none;z-index:-1";
     document.body.append(probe);
   }
   return {
