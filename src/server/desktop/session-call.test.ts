@@ -1,11 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { DrizzleQueryError } from "drizzle-orm";
-import { failureCode } from "./session-call";
+import { errorDigest, failureCode } from "./session-call";
 
 /*
   failureCode, the only part of an error the desktop endpoints' prelude logs (session-call.ts): a
   code or a kind that names nobody. The real driver's failures, on PGlite and PostgreSQL, are in
-  tests/db/desktop-images.test.ts; these are the shapes a real failure rarely takes.
+  tests/db/desktop-images.test.ts; these are the shapes a real failure rarely takes. And
+  errorDigest, which the prelude and the action call log and answer with, for any value thrown.
 */
 
 const ID = "0b9f1c3e-7d2a-4e6b-9a51-3c8d2f4e6a10";
@@ -48,5 +49,21 @@ describe("failureCode", () => {
       },
     });
     expect(failureCode(unreadable)).toBe("unknown");
+  });
+});
+
+describe("errorDigest", () => {
+  it("digests an error as Next does, and any other value thrown, even one no text can be made of", () => {
+    expect(errorDigest(new Error("x"))).toMatch(/^\d+$/);
+    expect(errorDigest("x")).toMatch(/^\d+$/);
+    const { proxy, revoke } = Proxy.revocable({}, {});
+    revoke();
+    const message = Object.defineProperty(new Error("x"), "message", {
+      get() {
+        throw new Error(ID);
+      },
+    });
+    const text = { toString: () => { throw new Error(ID); } };
+    for (const thrown of [Object.create(null), proxy, message, text]) expect(errorDigest(thrown)).toMatch(/^\d+$/);
   });
 });

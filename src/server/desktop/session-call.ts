@@ -20,8 +20,9 @@ import type { Db } from "@/server/db/types";
   request. Each endpoint words its own refusals: the action call's JSON, the pictures' empty answers.
   Work that fails is answered 503 too: a picture's read with the database failing under it, say.
   So work that may change something answers its own failures, as the action call does before its
-  action and after it, since a 503 tells the device that nothing ran. Next's own control flow
-  thrown in the work (notFound(), redirect()) is no failure, and goes on to Next.
+  action and after it, whatever the action threw, since a 503 tells the device that nothing ran.
+  Next's own control flow thrown in the work (notFound(), redirect()) is no failure, and goes on
+  to Next.
 
   A failure, before the work or in it, is logged as one line: `stopped`, the error's digest and
   its code (failureCode), nothing else of it. Never its message, query, parameters or stack: a
@@ -34,9 +35,17 @@ import type { Db } from "@/server/db/types";
 /** The prelude's refusals: no session asks (401), or the server cannot answer (503). */
 export type DesktopRefusal = 401 | 503;
 
-/** As Next digests an error in production: a hash of its message and stack, never the text itself. */
+/**
+ * As Next digests an error in production: a hash of its message and stack, never the text itself. Any value thrown
+ * gets one, even one no text can be made of (an object with no prototype, a revoked proxy): it never throws.
+ */
 export function errorDigest(error: unknown): string {
-  const text = error instanceof Error ? error.message + (error.stack ?? "") : String(error);
+  let text: string;
+  try {
+    text = error instanceof Error ? error.message + (error.stack ?? "") : String(error);
+  } catch {
+    text = "unreadable";
+  }
   let hash = 5381;
   for (let i = text.length; i > 0; ) hash = (hash * 33) ^ text.charCodeAt(--i);
   return String(hash >>> 0);

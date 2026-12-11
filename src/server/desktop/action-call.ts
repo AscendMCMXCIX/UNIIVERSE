@@ -129,7 +129,14 @@ function readCall(text: string): { action: string; args: unknown[] } | null {
   redirect is pushed, as on the web.
 */
 function controlFlow(error: unknown): { redirect: { url: string; type: "push" } } | { notFound: true } | null {
-  const digest = typeof error === "object" && error !== null ? (error as { digest?: unknown }).digest : undefined;
+  let digest: unknown;
+  try {
+    digest = typeof error === "object" && error !== null ? (error as { digest?: unknown }).digest : undefined;
+  } catch {
+    // A value whose digest cannot be read (a revoked proxy) is no control flow: the action failed. Never a throw
+    // here: a failure that left the call's work would be answered by the prelude as one before the action.
+    return null;
+  }
   if (typeof digest !== "string") return null;
   const parts = digest.split(";");
   if (parts[0] === "NEXT_REDIRECT" && parts.length >= 5) {
