@@ -1,0 +1,122 @@
+import { PGlite } from "@electric-sql/pglite";
+import { drizzle } from "drizzle-orm/pglite";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { DEMO_MEMBER_PLAYER } from "@/server/auth/demo-viewer";
+import * as schema from "@/server/db/schema";
+import type { Db } from "@/server/db/types";
+import { findUserByUsername } from "@/server/repositories/users";
+import { prepareLocalDatabase } from "./db-prepare";
+
+/*
+  The release start, run for real on a local copy that holds the accounts an address could name:
+  start.ts on the release inputs (start-inputs.ts), with the real session state, server facts and
+  database handle. Whatever ?as=, ?store= or ?riot= say, nobody is signed in, the server's facts
+  stay unknown and the local copy is what opens.
+
+  e2e/release.spec.ts runs the built release flavor on a new copy, and a new copy is empty: an
+  address naming an account would find none, so that check cannot tell a start that honours ?as=
+  or ?riot= from one that ignores them (review R1, finding F1). Here the copy holds the accounts,
+  and the page's address can be read as a module would read it: location, window.location,
+  self.location, globalThis.location and document's. The control shows the check can see what it
+  looks for: given the same copy and address, the test flavor's inputs (src/testing/start-inputs.ts),
+  which do honour the address, sign an account in and set the facts.
+
+  Stood in for: the copy's storage (an in-memory PGlite, readied as the database worker readies the
+  local copy: db-prepare.ts), and the first page and its render, which are the router's (the
+  browser tests run them). Which modules may read the address at all, and that only the start sets
+  the session and the facts, are held by start-inputs.test.ts.
+*/
+
+const { copy } = vi.hoisted(() => ({ copy: { client: null as unknown } }));
+vi.mock(import("./local-db"), async (importOriginal) => ({ ...(await importOriginal()), openLocalDatabase: vi.fn(async () => copy.client as never) }));
+vi.mock("../router/app", () => ({ navTimings: [], DesktopApp: function DesktopApp() {}, prepareInitial: async () => ({}) }));
+vi.mock("./root-layout", () => ({ default: function RootLayout() {}, rootMetadata: async () => ({}) }));
+vi.mock("react-dom/client", () => ({ createRoot: () => ({ render: () => {} }) }));
+
+const { openLocalDatabase } = await import("./local-db");
+const { start } = await import("./start");
+const { desktopSession, getAuthState, getSession, setDesktopSession } = await import("./session-state");
+const { serverFacts, setServerFacts } = await import("./server-facts");
+const { riotKeyConfigured } = await import("./riot-configured");
+const { publicRiotDataAllowed } = await import("./public-access");
+
+/** The accounts the copy holds, as the first sync would bring them: the owner, the demo's member (on its player profile) and another member. */
+const ACCOUNTS = ["local-owner", "member", "teammate"] as const;
+/** A test's time limit: the first ones load modules, which a slower machine (the Windows runner) takes longer over. */
+const SLOW = 30_000;
+
+/** Addresses a start could be given: each names an account the copy holds, a store and the server's facts. */
+const ADDRESSES = ["/team?as=local-owner", "/team?as=member&store=memory&riot=on", "/?as=teammate&store=mirror&riot=on", "/team?as=LOCAL-OWNER&riot=on"];
+
+/**
+ * The page at an address, every way a module could read it there: location, window.location,
+ * self.location, globalThis.location, history and document's address properties.
+ */
+function openAt(address: string): void {
+  const url = new URL(address, "https://tauri.localhost");
+  const document = { location: url, URL: url.href, documentURI: url.href, baseURI: url.href, referrer: "", getElementById: (id: string) => (id === "app" ? { id } : null), body: { textContent: "" } };
+  const page = { location: url, history: { length: 1, state: null }, document };
+  vi.stubGlobal("location", url);
+  vi.stubGlobal("history", page.history);
+  vi.stubGlobal("document", document);
+  vi.stubGlobal("window", page);
+  vi.stubGlobal("self", page);
+}
+
+let db: Db;
+
+beforeAll(async () => {
+  // The copy as the worker readies it (migrated, then read-only), with what a sync would have stored,
+  // written as the sync writes (BEGIN READ WRITE).
+  const client = new PGlite();
+  await prepareLocalDatabase(client);
+  await client.exec("BEGIN READ WRITE");
+  await client.query("INSERT INTO teams (name) VALUES ('The team')");
+  await client.query("INSERT INTO players (team_id, display_name) SELECT id, $1 FROM teams", [DEMO_MEMBER_PLAYER]);
+  await client.query("INSERT INTO users (username, display_name, role, is_admin, setup_completed_at) VALUES ($1, 'Owner', 'owner', true, now())", [ACCOUNTS[0]]);
+  await client.query("INSERT INTO users (username, display_name, role, player_id, setup_completed_at) SELECT $1, 'Member', 'player', id, now() FROM players", [ACCOUNTS[1]]);
+  await client.query("INSERT INTO users (username, display_name, role, setup_completed_at) VALUES ($1, 'Teammate', 'player', now())", [ACCOUNTS[2]]);
+  await client.exec("COMMIT");
+  copy.client = client;
+  db = drizzle(client as never, { schema }) as unknown as Db;
+}, 120_000);
+afterAll(async () => {
+  await (copy.client as PGlite | null)?.close();
+});
+
+beforeEach(() => {
+  setDesktopSession(null);
+  setServerFacts(null);
+  vi.mocked(openLocalDatabase).mockClear();
+});
+afterEach(() => vi.unstubAllGlobals());
+
+describe("the copy and the address the release start is given", () => {
+  it("the copy holds every account the addresses name, each active", async () => {
+    for (const username of ACCOUNTS) expect((await findUserByUsername(db, username))?.isActive, username).toBe(true);
+  }, SLOW);
+
+  it("the test flavor's inputs, which honour the address, sign an account in and set the server's facts there: the check below can see what it looks for", async () => {
+    openAt("/team?as=member&store=memory&riot=on");
+    const { startInputs: honouring } = await import("../testing/start-inputs");
+    expect(await honouring.session(db)).toMatchObject({ role: "player", label: DEMO_MEMBER_PLAYER });
+    expect(honouring.serverFacts()).toEqual({ riotConfigured: true, publicRiotData: false });
+    openAt(`/team?as=${ACCOUNTS[2]}`);
+    expect(await honouring.session(db)).toMatchObject({ username: ACCOUNTS[2], role: "player" });
+  }, SLOW);
+});
+
+describe("the release start, whatever the address says", () => {
+  it.each(ADDRESSES)("%s: opens the local copy, signs nobody in and knows nothing of the server", async (address) => {
+    openAt(address);
+    await start();
+
+    expect(vi.mocked(openLocalDatabase).mock.calls).toStrictEqual([[{ name: "uniiverse-copy", backend: "ahp" }]]);
+    expect(desktopSession()).toBeNull();
+    expect(await getSession()).toBeNull();
+    expect((await getAuthState(db)).session).toBeNull();
+    expect(serverFacts()).toBeNull();
+    expect(riotKeyConfigured()).toBe(false);
+    expect(publicRiotDataAllowed()).toBe(false);
+  }, SLOW);
+});

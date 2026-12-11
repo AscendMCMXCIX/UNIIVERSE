@@ -1,5 +1,5 @@
 import type { Plugin } from "vite";
-import { isInside, pathKey, realKey, WINDOWS } from "./paths";
+import { isInside, pathKey, realKey, WINDOWS } from "./paths.ts";
 
 /*
   Server components are the web app's components outside "use client" modules. The desktop renders

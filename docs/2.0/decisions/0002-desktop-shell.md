@@ -2,6 +2,7 @@
 
 - **Status:** Accepted, 9 Dec 2026, on the evidence of prototype P4 (`docs/2.0/FEASIBILITY.md`).
 - **Deciders:** the owner's directive names Tauri, React and TypeScript, to be verified before committing; P4 verified it.
+- **Amended by [ADR 0016](0016-window-and-shell.md)**, 9 Dec 2026: opening a link in the system browser is a native handler on the window, not a named command. Page content gains no power it lacked (it could already navigate), every path to an external page passes through the handler, and what it opens is bounded by an https rule and a throttle.
 
 ## Context
 

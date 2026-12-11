@@ -3,8 +3,8 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { build, createServer, type Plugin, type ViteDevServer } from "vite";
 import { afterAll, describe, expect, it } from "vitest";
-import { idPath, realDir } from "./paths";
-import { noSwappedModules, platformSwap } from "./platform-swap";
+import { idPath, realDir } from "./paths.ts";
+import { noSwappedModules, platformSwap } from "./platform-swap.ts";
 
 /*
   The platform seams (build/platform-swap.ts): an import of a swapped module gets the desktop's

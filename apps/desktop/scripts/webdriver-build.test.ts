@@ -1,0 +1,60 @@
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { describe, expect, it } from "vitest";
+import { DEVTOOLS_PORT_ARG, WRY_DEFAULT_ARGS, WRY_VERSION, webdriverConfig } from "./webdriver-build.mjs";
+
+/*
+  The native check's build on Windows (webdriver-build.mjs) opens WebView2's DevTools port; the release
+  configuration never does. The build itself, and a WebDriver session in it, are the native check in
+  the Desktop workflow's Windows job.
+*/
+
+const tauri = join(dirname(fileURLToPath(import.meta.url)), "..", "src-tauri");
+const conf = JSON.parse(readFileSync(join(tauri, "tauri.conf.json"), "utf8"));
+
+describe("the WebDriver build's configuration", () => {
+  it("keeps every window as tauri.conf.json has it, and adds the DevTools port to wry's own arguments", () => {
+    const windows = webdriverConfig(conf).app.windows;
+    expect(windows).toHaveLength(conf.app.windows.length);
+    windows.forEach((window, i) => {
+      const { additionalBrowserArgs, ...rest } = window;
+      expect(rest).toEqual(conf.app.windows[i]);
+      expect(additionalBrowserArgs).toBe(`${WRY_DEFAULT_ARGS} ${DEVTOOLS_PORT_ARG}`);
+    });
+  });
+
+  it("keeps a window's own arguments when it has some", () => {
+    const [window] = webdriverConfig({ app: { windows: [{ label: "main", additionalBrowserArgs: "--disable-features=msWebOOUI" }] } }).app.windows;
+    expect(window?.additionalBrowserArgs).toBe(`--disable-features=msWebOOUI ${DEVTOOLS_PORT_ARG}`);
+  });
+
+  it("refuses a configuration without a window", () => {
+    expect(() => webdriverConfig({ app: { windows: [] } })).toThrow(/no window/);
+  });
+
+  it("refuses a window with a proxy and no arguments of its own (wry adds the proxy to its defaults)", () => {
+    expect(() => webdriverConfig({ app: { windows: [{ label: "main", proxyUrl: "http://127.0.0.1:8080" }] } })).toThrow(/sets a proxy/);
+    expect(() => webdriverConfig({ app: { windows: [{ label: "main", "proxy-url": "socks5://127.0.0.1:1080" }] } })).toThrow(/sets a proxy/);
+    // With arguments of its own, wry passes those alone in both builds, so the two still match.
+    const [window] = webdriverConfig({ app: { windows: [{ label: "main", proxyUrl: "http://127.0.0.1:8080", additionalBrowserArgs: "--disable-features=msWebOOUI" }] } }).app.windows;
+    expect(window?.additionalBrowserArgs).toBe(`--disable-features=msWebOOUI ${DEVTOOLS_PORT_ARG}`);
+  });
+
+  it("wry's defaults are those of the wry Cargo.lock locks", () => {
+    // wry passes its defaults only where a window sets no arguments (src/webview2/mod.rs), and the
+    // WebDriver build passes WRY_DEFAULT_ARGS instead, so the two builds match only for the wry they
+    // were copied from. A Tauri update that brings another wry fails here first.
+    const locked = readFileSync(join(tauri, "Cargo.lock"), "utf8").match(/\[\[package\]\]\r?\nname = "wry"\r?\nversion = "([^"]+)"/)?.[1];
+    expect(
+      locked,
+      `Cargo.lock locks wry ${locked}: check WRY_DEFAULT_ARGS against wry ${locked}'s src/webview2/mod.rs (the additional browser arguments it builds when a window sets none), then set WRY_VERSION to ${locked}`,
+    ).toBe(WRY_VERSION);
+  });
+
+  it("the release configuration opens no DevTools port", () => {
+    for (const window of conf.app.windows as Array<{ additionalBrowserArgs?: string }>) {
+      expect(window.additionalBrowserArgs ?? "").not.toMatch(/remote-debugging/);
+    }
+  });
+});

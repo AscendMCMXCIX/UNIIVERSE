@@ -1,0 +1,363 @@
+# The desktop client and its native shell (apps/desktop; docs/2.0/TESTING.md §4 and §5), on Linux
+# and on Windows, the desktop's target. Approved by the owner on 9 Dec 2026 (D5): standard
+# GitHub-hosted runners only, which are free in a public repository (larger runners are always
+# billed, so never one).
+#
+# - Linux (ubuntu-latest): the desktop's typecheck, unit tests, build and browser specs (Playwright's
+#   Chromium), and the shell's Rust checks: cargo fmt, clippy with warnings as errors, cargo test,
+#   against the WebKitGTK libraries the shell links.
+# - Windows (windows-2025): the same unit tests, so the build's path rules and their fixture builds
+#   run on Windows' own paths; the specs; clippy and cargo test with MSVC (Credential Manager is the
+#   real one); the shell built with MSVC (tauri build --no-bundle, which runs the desktop build and
+#   its end-of-build checks); then the native check (apps/desktop/scripts/native-check.mjs) inside
+#   the WebDriver build, through tauri-driver and the Edge driver of the WebView2 runtime's own
+#   version, all four parts of it. The WebDriver build (scripts/webdriver-build.mjs) is the release
+#   build with WebView2's DevTools port open: WebView2 leaves out the arguments msedgedriver gives it
+#   once the app passes its own, as wry always does, so no session can start in the release build
+#   itself (run 48445835574). The job's summary names the runner image and the WebView2 runtime.
+#
+# When it runs, as the owner approved D5 (ready pull requests that touch the desktop or shared code,
+# and by hand):
+# - ready pull requests that change the desktop, the web code and migrations it compiles, the root
+#   files its build and specs read, the install, or this file. Drafts are skipped; marking one
+#   "Ready for review" runs it (as CI does).
+# - by hand (workflow_dispatch), for a branch whose pull request is not ready yet, so a lane's work
+#   can run on Windows while it takes shape: Actions → Desktop → Run workflow once this file is on
+#   main. Before that, GitHub's REST API or CLI, which can dispatch a workflow on any branch once it
+#   has run at least once (this one has): POST .../actions/workflows/desktop.yml/dispatches with the
+#   branch as "ref". Not for a branch whose pull request is ready: its pushes run it already.
+# Never on a push or a schedule, never pull_request_target, no secrets, a read-only token. A newer
+# push cancels the run it supersedes. Every job has a time limit, and the native check one of its own.
+#
+# In each job the cheap checks come first. Once the code type-checks, each later check runs even when
+# another failed (it names what it needs), so one run reports every failure.
+#
+# Artifacts: only on failure, only small files of the synthetic data, kept 7 days: the failed specs'
+# page snapshots and screenshots, the native check's screenshot and msedgedriver's log (cut to its
+# first 512 KB). Not Playwright's traces, about 20 MB each with the pages' resources (run 48445835574
+# uploaded 59 MB of them). Never an installer or an executable: anyone can download a public
+# repository's artifacts.
+# Caches share the repository's 10 GB with CI, so this workflow saves one small entry only:
+# tauri-driver's binary on Windows (630,142 bytes per branch or pull request, run 48432989116).
+# Playwright's Chromium on Linux is restored from CI's own entry (the same key and path, about
+# 293 MB) and never saved here: a miss (the desktop's Playwright is not a version CI has cached where
+# this run can read) downloads Chromium and leaves no entry behind. pnpm's store is not cached:
+# uncached, the install took 5 s on Linux and 14 s on Windows (run 48432989116), against an entry of
+# hundreds of MB per system and branch. Rust's build output is not cached either.
+name: Desktop
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    # Every file outside apps/desktop the jobs read (apps/desktop/scripts/desktop-workflow.test.ts
+    # holds the list): the web code and migrations the desktop compiles; the root PostCSS
+    # configuration, which Vite loads because apps/desktop has none; the root tsconfig.json, which
+    # Vite's transform reads for the web's files; the browser tests' Data Dragon pin, which the demo
+    # database image takes; the install; the line endings of the Windows checkout; this file.
+    paths:
+      - "apps/desktop/**"
+      - "src/**"
+      - "drizzle/**"
+      - "postcss.config.mjs"
+      - "tsconfig.json"
+      - "e2e/ddragon-version.ts"
+      - "package.json"
+      - "pnpm-lock.yaml"
+      - "pnpm-workspace.yaml"
+      - ".npmrc"
+      - ".gitattributes"
+      - ".github/workflows/desktop.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: desktop-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  # CI builds start clean: incremental compilation only adds to the build directory.
+  CARGO_INCREMENTAL: "0"
+  # The WebDriver bridge to the shell, pinned (docs/2.0/TESTING.md §4).
+  TAURI_DRIVER_VERSION: "2.2.0"
+
+jobs:
+  linux:
+    name: Desktop on Linux (client, shell's Rust checks)
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    # Generous: the limit costs nothing unless a run hangs.
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      # pnpm's version comes from the "packageManager" field in package.json.
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: pnpm install --frozen-lockfile
+      - id: typecheck
+        name: Desktop typecheck
+        run: pnpm --dir apps/desktop typecheck
+      - name: Desktop unit tests
+        if: ${{ !cancelled() && steps.typecheck.outcome == 'success' }}
+        run: pnpm --dir apps/desktop test:unit
+      - name: Shell formatting (cargo fmt)
+        if: ${{ !cancelled() && steps.typecheck.outcome == 'success' }}
+        working-directory: apps/desktop/src-tauri
+        run: cargo fmt --check
+      # The libraries the shell links on Linux (WebKitGTK 4.1 brings GTK 3, libsoup 3 and
+      # JavaScriptCore); nothing else, so the install stays short.
+      - id: webkitgtk
+        name: The shell's system libraries (WebKitGTK)
+        if: ${{ !cancelled() && steps.typecheck.outcome == 'success' }}
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -q -y --no-install-recommends libwebkit2gtk-4.1-dev
+      - name: Shell lints (clippy, warnings as errors)
+        if: ${{ !cancelled() && steps.webkitgtk.outcome == 'success' }}
+        working-directory: apps/desktop/src-tauri
+        run: |
+          cargo --version
+          cargo clippy --version
+          cargo clippy --locked --all-targets -- -D warnings
+      - name: Shell tests (cargo test)
+        if: ${{ !cancelled() && steps.webkitgtk.outcome == 'success' }}
+        working-directory: apps/desktop/src-tauri
+        run: cargo test --locked
+      # Playwright's Chromium from CI's own cache entry (the key and path CI uses, under the desktop's
+      # own Playwright version), restored only: this workflow never saves it, so it adds nothing to
+      # the 10 GB CI shares. On a miss (the desktop pins a Playwright that CI has not cached where this
+      # run can read) Chromium is downloaded. System libraries are installed either way.
+      - id: playwright
+        if: ${{ !cancelled() && steps.typecheck.outcome == 'success' }}
+        working-directory: apps/desktop
+        run: echo "version=$(node -p "require('@playwright/test/package.json').version")" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@v6
+        id: browsers
+        if: ${{ !cancelled() && steps.playwright.outcome == 'success' }}
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}-chromium
+      - id: chromium
+        name: Playwright's Chromium
+        if: ${{ !cancelled() && steps.playwright.outcome == 'success' }}
+        env:
+          HIT: ${{ steps.browsers.outputs.cache-hit }}
+        run: |
+          if [ "$HIT" = "true" ]; then pnpm --dir apps/desktop exec playwright install-deps chromium
+          else pnpm --dir apps/desktop exec playwright install --with-deps chromium; fi
+      # The demo database image (synthetic data) and the production build, then the specs against it.
+      - name: Desktop build and browser specs
+        if: ${{ !cancelled() && steps.chromium.outcome == 'success' }}
+        run: pnpm --dir apps/desktop test:e2e
+        env:
+          CI: "true"
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: desktop-linux-failures
+          path: |
+            apps/desktop/test-results/**/*.md
+            apps/desktop/test-results/**/*.png
+          retention-days: 7
+          if-no-files-found: ignore
+
+  windows:
+    name: Desktop on Windows (client, shell, native check)
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    # A standard runner, named by its image so a new image is a deliberate change (the image's
+    # version and its WebView2 runtime are printed in the summary).
+    runs-on: windows-2025
+    # Generous: the limit costs nothing unless a run hangs.
+    timeout-minutes: 75
+    steps:
+      # The image as it is, before anything changes it: its version, Windows, the WebView2 runtime
+      # (installed silently from Microsoft's Evergreen bootstrapper, its signature checked, if the image
+      # has none), Edge and its driver, Rust and Node.
+      - id: runner
+        name: The runner image and its WebView2 runtime
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          # The WebView2 runtime's EdgeUpdate client id; per-machine installs first, then per-user.
+          $client = '{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
+          function Get-WebView2 {
+            foreach ($key in "HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\$client", "HKLM:\SOFTWARE\Microsoft\EdgeUpdate\Clients\$client", "HKCU:\Software\Microsoft\EdgeUpdate\Clients\$client") {
+              $version = (Get-ItemProperty -Path $key -ErrorAction SilentlyContinue).pv
+              if ($version -and $version -ne '0.0.0.0') { return [pscustomobject]@{ Version = $version; Key = $key } }
+            }
+          }
+          $runtime = Get-WebView2
+          $how = 'on the image'
+          if (-not $runtime) {
+            $how = "installed by this job (Microsoft's Evergreen bootstrapper, silent)"
+            $setup = Join-Path $env:RUNNER_TEMP 'MicrosoftEdgeWebview2Setup.exe'
+            Invoke-WebRequest -Uri 'https://go.microsoft.com/fwlink/p/?LinkId=2124703' -OutFile $setup -UseBasicParsing
+            $signature = Get-AuthenticodeSignature -FilePath $setup
+            if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notlike '*O=Microsoft Corporation*') { throw "The WebView2 bootstrapper is not signed by Microsoft ($($signature.Status))." }
+            $install = Start-Process -FilePath $setup -ArgumentList '/silent', '/install' -Wait -PassThru
+            if ($install.ExitCode -ne 0) { throw "The WebView2 bootstrapper exited with $($install.ExitCode)." }
+            $runtime = Get-WebView2
+            if (-not $runtime) { throw 'No WebView2 runtime after its install.' }
+          }
+          Write-Host "WebView2 runtime $($runtime.Version), $how"
+          "webview2=$($runtime.Version)" >> $env:GITHUB_OUTPUT
+          $os = Get-CimInstance Win32_OperatingSystem
+          $edge = (Get-Item "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe" -ErrorAction SilentlyContinue).VersionInfo.ProductVersion
+          $imageDriver = if ($env:EDGEWEBDRIVER -and (Test-Path "$env:EDGEWEBDRIVER\msedgedriver.exe")) { & "$env:EDGEWEBDRIVER\msedgedriver.exe" --version } else { 'none' }
+          $autocrlf = git config --get core.autocrlf
+          $summary = @(
+            '### Windows runner'
+            ''
+            "- Image: $env:ImageOS $env:ImageVersion (runs-on: windows-2025)"
+            "- Windows: $($os.Caption) $($os.Version), build $($os.BuildNumber)"
+            "- WebView2 runtime: $($runtime.Version), $how"
+            "- Microsoft Edge: $(if ($edge) { $edge } else { 'none' }); the image's Edge driver: $imageDriver"
+            "- Rust: $(rustc --version); $(cargo --version)"
+            "- Git: core.autocrlf $(if ($autocrlf) { $autocrlf } else { 'unset' }) (the repository's .gitattributes keeps LF either way)"
+            ''
+          )
+          $summary -join "`n" >> $env:GITHUB_STEP_SUMMARY
+          $summary | Write-Host
+          # git config exits 1 when the setting is unset; that is not this step's failure.
+          exit 0
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: pnpm install --frozen-lockfile
+      - id: typecheck
+        name: Desktop typecheck
+        run: pnpm --dir apps/desktop typecheck
+      - name: Desktop unit tests (Windows paths and fixture builds)
+        if: ${{ !cancelled() && steps.typecheck.outcome == 'success' }}
+        run: pnpm --dir apps/desktop test:unit
+      - name: Shell lints (clippy with MSVC, warnings as errors)
+        if: ${{ !cancelled() && steps.typecheck.outcome == 'success' }}
+        working-directory: apps/desktop/src-tauri
+        run: |
+          cargo --version
+          cargo clippy --version
+          cargo clippy --locked --all-targets -- -D warnings
+      - name: Shell tests (cargo test; Credential Manager for real)
+        if: ${{ !cancelled() && steps.typecheck.outcome == 'success' }}
+        working-directory: apps/desktop/src-tauri
+        run: cargo test --locked
+      # The demo database image (synthetic data) that the specs and the shell's build both serve.
+      - id: demo
+        name: Demo database image
+        if: ${{ !cancelled() && steps.typecheck.outcome == 'success' }}
+        run: pnpm --dir apps/desktop demo-image
+      # Headless Chromium only (the specs run headless); downloaded each run rather than cached.
+      - id: chromium
+        name: Playwright's Chromium
+        if: ${{ !cancelled() && steps.demo.outcome == 'success' }}
+        run: pnpm --dir apps/desktop exec playwright install --only-shell chromium
+      - name: Desktop build and browser specs
+        if: ${{ !cancelled() && steps.chromium.outcome == 'success' }}
+        run: pnpm --dir apps/desktop test:e2e
+        env:
+          CI: "true"
+      - id: shell
+        name: The shell, built with MSVC (tauri build --no-bundle)
+        if: ${{ !cancelled() && steps.demo.outcome == 'success' }}
+        run: pnpm --dir apps/desktop exec tauri build --no-bundle
+      # The same build with WebView2's DevTools port open, for the native check only: it replaces the
+      # release build in target/release, and nothing of it is uploaded.
+      - id: webdriver-build
+        name: The WebDriver build (the release build with a DevTools port)
+        if: ${{ !cancelled() && steps.shell.outcome == 'success' }}
+        working-directory: apps/desktop
+        run: node scripts/webdriver-build.mjs
+      # tauri-driver at its pinned version, built once and kept in the cache (about 0.6 MB). Restored and
+      # saved apart, so a failed check later in the job does not throw the build away.
+      - id: tauri-driver-cache
+        if: ${{ !cancelled() && steps.webdriver-build.outcome == 'success' }}
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/tauri-driver
+          key: tauri-driver-${{ env.TAURI_DRIVER_VERSION }}-${{ runner.os }}
+      - id: tauri-driver
+        name: tauri-driver
+        if: ${{ !cancelled() && steps.webdriver-build.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $driver = Join-Path $HOME 'tauri-driver\bin\tauri-driver.exe'
+          if (-not (Test-Path $driver)) {
+            cargo install tauri-driver --version $env:TAURI_DRIVER_VERSION --locked --root (Join-Path $HOME 'tauri-driver')
+            if ($LASTEXITCODE -ne 0) { throw "cargo install tauri-driver failed ($LASTEXITCODE)." }
+          }
+          "TAURI_DRIVER=$driver" >> $env:GITHUB_ENV
+          "- tauri-driver: $env:TAURI_DRIVER_VERSION" >> $env:GITHUB_STEP_SUMMARY
+      - if: ${{ !cancelled() && steps.tauri-driver.outcome == 'success' && steps.tauri-driver-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v6
+        with:
+          path: ~/tauri-driver
+          key: tauri-driver-${{ env.TAURI_DRIVER_VERSION }}-${{ runner.os }}
+      # msedgedriver must be the WebView2 runtime's own version, or the WebDriver session can hang as
+      # it starts: the image's driver when it is that version, otherwise that version's driver from
+      # Microsoft, its signature checked. Versions are compared whole, all four parts: 158.0.4370.6 is
+      # not 158.0.4370.61. The native check then compares the two versions its session reports.
+      # apps/desktop/scripts/desktop-workflow.test.ts runs this script with stand-in drivers.
+      - id: edge-driver
+        name: The Edge driver for the WebView2 runtime
+        if: ${{ !cancelled() && steps.webdriver-build.outcome == 'success' }}
+        shell: pwsh
+        env:
+          WEBVIEW2: ${{ steps.runner.outputs.webview2 }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:WEBVIEW2 -notmatch '^\d+\.\d+\.\d+\.\d+$') { throw "No WebView2 version to match ('$env:WEBVIEW2')." }
+          # The four-part version in a driver's --version line ("Microsoft Edge WebDriver 158.0.4370.61 (...)").
+          function Get-DriverVersion([string]$path) { [regex]::Match([string](& $path --version), '\d+\.\d+\.\d+\.\d+').Value }
+          $imageDriver = if ($env:EDGEWEBDRIVER) { Join-Path $env:EDGEWEBDRIVER 'msedgedriver.exe' } else { '' }
+          if ($imageDriver -and (Test-Path $imageDriver) -and ((Get-DriverVersion $imageDriver) -eq $env:WEBVIEW2)) {
+            $driver = $imageDriver
+            $source = "the image's"
+          } else {
+            $folder = Join-Path $env:RUNNER_TEMP "edgedriver-$env:WEBVIEW2"
+            Invoke-WebRequest -Uri "https://msedgedriver.microsoft.com/$env:WEBVIEW2/edgedriver_win64.zip" -OutFile "$folder.zip" -UseBasicParsing
+            Expand-Archive -Path "$folder.zip" -DestinationPath $folder -Force
+            $driver = Join-Path $folder 'msedgedriver.exe'
+            $signature = Get-AuthenticodeSignature -FilePath $driver
+            if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notlike '*O=Microsoft Corporation*') { throw "msedgedriver.exe is not signed by Microsoft ($($signature.Status))." }
+            $source = "Microsoft's download for that version"
+          }
+          $line = [string](& $driver --version)
+          $version = Get-DriverVersion $driver
+          if ($version -ne $env:WEBVIEW2) { throw "The Edge driver is '$line' (version '$version'), not the WebView2 runtime's $env:WEBVIEW2." }
+          Write-Host "$line ($source)"
+          "EDGE_DRIVER=$driver" >> $env:GITHUB_ENV
+          "- Edge driver: $line ($source)" >> $env:GITHUB_STEP_SUMMARY
+      # The checks of docs/2.0/TESTING.md §4 inside the WebDriver build, against the check's own
+      # synthetic server: no xvfb, D-Bus or keyring session here, and the real Credential Manager.
+      # The app's window is read, moved and closed from outside through Win32, by a small tool the
+      # check compiles as it starts with the .NET Framework's own csc.exe (scripts/native-check-win32.cs).
+      # msedgedriver keeps its own log of the launch, which the check quotes if the session does not
+      # start. Every wait of the check has a deadline of its own; the step's limit ends whatever still
+      # hangs in minutes (it takes a few), not at the job's (run 48483374917 waited 50 minutes on one).
+      - name: Native check (tauri-driver, WebView2)
+        if: ${{ !cancelled() && steps.webdriver-build.outcome == 'success' && steps.tauri-driver.outcome == 'success' && steps.edge-driver.outcome == 'success' }}
+        timeout-minutes: 15
+        working-directory: apps/desktop
+        shell: pwsh
+        run: node scripts/native-check.mjs --native-driver "$env:EDGE_DRIVER" --driver-log "$env:RUNNER_TEMP\msedgedriver.log" --screenshot "$env:RUNNER_TEMP\native-check.png"
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: desktop-windows-failures
+          path: |
+            apps/desktop/test-results/**/*.md
+            apps/desktop/test-results/**/*.png
+            ${{ runner.temp }}/native-check.png
+            ${{ runner.temp }}/msedgedriver.log
+          retention-days: 7
+          if-no-files-found: ignore

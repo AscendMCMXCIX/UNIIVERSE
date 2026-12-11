@@ -1,5 +1,5 @@
 import type { Plugin } from "vite";
-import { isInside, realKey, WINDOWS } from "./paths";
+import { isInside, realKey, WINDOWS } from "./paths.ts";
 
 /*
   React's `cache()` only memoises inside React's server renderer. In the browser build it is a

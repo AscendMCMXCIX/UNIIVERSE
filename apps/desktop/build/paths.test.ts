@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { absoluteId, idPath, isAbsoluteId, isInside, pathKey, realDir, realKey, realPath, sourceFile, type Realpaths } from "./paths";
+import { absoluteId, idPath, isAbsoluteId, isInside, pathKey, realDir, realKey, realPath, sourceFile, type Realpaths } from "./paths.ts";
 
 /*
   The path rules of the desktop build (build/paths.ts): paths as written, with Windows' rules (as

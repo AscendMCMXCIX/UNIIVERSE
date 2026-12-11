@@ -12,6 +12,7 @@ use tauri_plugin_updater::Update;
 use crate::error::{Error, Result};
 use crate::server::{Reply, ServerClient};
 use crate::updates::{self, UpdateInfo};
+use crate::window_state;
 
 /// The native side's state: the server client (None when this build's server address or the
 /// credential store is unusable, with the reason) and an update found but not yet installed.
@@ -87,6 +88,9 @@ pub async fn update_install(app: AppHandle, shell: State<'_, Shell>) -> Result<(
         .map_err(|_| Error::Update("state unavailable".into()))?
         .take()
         .ok_or_else(|| Error::Update("no update to install; check first".into()))?;
+    // The window's size and position first: on Windows the installer starts and the process exits
+    // inside download_and_install, with no window event or exit handler after it.
+    window_state::save_now(&app);
     // Downloads, verifies the signature against the build's public key, then runs the installer.
     update
         .download_and_install(|_, _| {}, || {})

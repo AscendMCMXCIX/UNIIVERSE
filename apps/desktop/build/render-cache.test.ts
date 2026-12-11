@@ -3,8 +3,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { build, type Plugin } from "vite";
 import { afterAll, describe, expect, it } from "vitest";
-import { realDir } from "./paths";
-import { renderCache } from "./render-cache";
+import { realDir } from "./paths.ts";
+import { renderCache } from "./render-cache.ts";
 
 /*
   The render cache (build/render-cache.ts): the web's cache() calls are pointed at the desktop's
