@@ -10,17 +10,14 @@
   fails when an action is in neither list, when the interface calls an action the list lacks, or
   when a listed action takes or returns a value the wire cannot carry (src/lib/action-wire.ts).
 
-  Each entry carries the action's offline class from the write inventory, which the outbox
-  (docs/2.0/SYNC.md §9, phase 12) settles:
-    - O: personal; may queue offline in the outbox;
-    - Q: may queue only if the server checks the row's version on replay;
-    - N: needs the server at the time (Riot, passwords, sessions, files, admin);
-    - R: a read, run on the server.
-  `consequential` marks the inventory's †: refused offline with the input kept, whatever the class.
+  Each entry says whether the action is a read or a write (docs/2.0/FEATURE_PARITY.md, "Writes").
+  The desktop requires the connection and queues nothing: a write runs on the server when it is
+  made, or is refused with its input kept (docs/2.0/decisions/0022-connectivity-required.md).
+  `consequential` marks the inventory's †: a write that another member's change can make stale,
+  which its shared action guards with the value the page saw, for both clients (phase 10).
   `stores` marks the reads that may store what Riot returns on the server (the game window's
   details, timeline and ranks, phase 10): their answers carry the sync cursor, as a write's do
-  (mayWrite). The outbox queues O actions only for the caller's own profile: setCardStyleAction and
-  reorderAccountsAction also let an editor change another member's, which queues as Q (phase 12).
+  (mayWrite).
 
   This module is data only, with no imports: the desktop's browser code and the server both read it.
 */
@@ -44,118 +41,118 @@ export type ActionModule =
   | "settings"
   | "users";
 
-export type OfflineClass = "O" | "Q" | "N" | "R";
+export type ActionKind = "read" | "write";
 
 export interface DesktopAction {
   readonly module: ActionModule;
-  readonly offline: OfflineClass;
+  readonly kind: ActionKind;
   readonly consequential?: true;
   readonly stores?: true;
 }
 
 export const DESKTOP_ACTIONS = {
   // account.ts
-  changeUsernameAction: { module: "account", offline: "Q" },
-  changeDisplayNameAction: { module: "account", offline: "Q" },
-  ownSocialLinksAction: { module: "account", offline: "R" },
-  saveSocialLinksAction: { module: "account", offline: "O" },
-  uploadAvatarAction: { module: "account", offline: "Q" },
-  removeAvatarAction: { module: "account", offline: "Q" },
-  signOutOtherDevicesAction: { module: "account", offline: "N" },
+  changeUsernameAction: { module: "account", kind: "write" },
+  changeDisplayNameAction: { module: "account", kind: "write" },
+  ownSocialLinksAction: { module: "account", kind: "read" },
+  saveSocialLinksAction: { module: "account", kind: "write" },
+  uploadAvatarAction: { module: "account", kind: "write" },
+  removeAvatarAction: { module: "account", kind: "write" },
+  signOutOtherDevicesAction: { module: "account", kind: "write" },
   // accounts.ts
-  addPlayerAccountAction: { module: "accounts", offline: "N" },
-  changeRiotIdAction: { module: "accounts", offline: "N" },
-  removePlayerAccountAction: { module: "accounts", offline: "Q", consequential: true },
-  setMainAccountAction: { module: "accounts", offline: "Q", consequential: true },
-  reorderAccountsAction: { module: "accounts", offline: "O" },
-  syncPlayerAccountAction: { module: "accounts", offline: "N" },
-  retryPendingAccountsAction: { module: "accounts", offline: "N" },
-  checkRiotKeyAction: { module: "accounts", offline: "N" },
+  addPlayerAccountAction: { module: "accounts", kind: "write" },
+  changeRiotIdAction: { module: "accounts", kind: "write" },
+  removePlayerAccountAction: { module: "accounts", kind: "write", consequential: true },
+  setMainAccountAction: { module: "accounts", kind: "write", consequential: true },
+  reorderAccountsAction: { module: "accounts", kind: "write" },
+  syncPlayerAccountAction: { module: "accounts", kind: "write" },
+  retryPendingAccountsAction: { module: "accounts", kind: "write" },
+  checkRiotKeyAction: { module: "accounts", kind: "write" },
   // audit.ts
-  loadOlderAuditAction: { module: "audit", offline: "R" },
-  personActivityAction: { module: "audit", offline: "R" },
+  loadOlderAuditAction: { module: "audit", kind: "read" },
+  personActivityAction: { module: "audit", kind: "read" },
   // auth.ts
-  saveSetupProgressAction: { module: "auth", offline: "O" },
-  setPermanentPasswordAction: { module: "auth", offline: "N" },
-  finishSetupAction: { module: "auth", offline: "Q" },
+  saveSetupProgressAction: { module: "auth", kind: "write" },
+  setPermanentPasswordAction: { module: "auth", kind: "write" },
+  finishSetupAction: { module: "auth", kind: "write" },
   // branding.ts
-  saveBrandingAction: { module: "branding", offline: "Q", consequential: true },
-  resetBrandingAction: { module: "branding", offline: "Q", consequential: true },
-  finishBrandUploadAction: { module: "branding", offline: "N" },
-  removeBrandAssetAction: { module: "branding", offline: "N" },
+  saveBrandingAction: { module: "branding", kind: "write", consequential: true },
+  resetBrandingAction: { module: "branding", kind: "write", consequential: true },
+  finishBrandUploadAction: { module: "branding", kind: "write" },
+  removeBrandAssetAction: { module: "branding", kind: "write" },
   // champion-preview.ts
-  getChampionPreviewAction: { module: "champion-preview", offline: "R" },
-  getPairingGamesAction: { module: "champion-preview", offline: "R" },
+  getChampionPreviewAction: { module: "champion-preview", kind: "read" },
+  getPairingGamesAction: { module: "champion-preview", kind: "read" },
   // match-history.ts
-  getMatchDetailAction: { module: "match-history", offline: "R", stores: true },
-  getMatchTimelineAction: { module: "match-history", offline: "R", stores: true },
-  getMatchGroupsAction: { module: "match-history", offline: "R" },
-  getMatchMeetingsAction: { module: "match-history", offline: "R" },
-  getMatchRanksAction: { module: "match-history", offline: "R", stores: true },
-  refreshMatchesAction: { module: "match-history", offline: "N" },
-  catchUpFiguresAction: { module: "match-history", offline: "N" },
+  getMatchDetailAction: { module: "match-history", kind: "read", stores: true },
+  getMatchTimelineAction: { module: "match-history", kind: "read", stores: true },
+  getMatchGroupsAction: { module: "match-history", kind: "read" },
+  getMatchMeetingsAction: { module: "match-history", kind: "read" },
+  getMatchRanksAction: { module: "match-history", kind: "read", stores: true },
+  refreshMatchesAction: { module: "match-history", kind: "write" },
+  catchUpFiguresAction: { module: "match-history", kind: "write" },
   // matches.ts
-  setTeamBookmarkAction: { module: "matches", offline: "O" },
+  setTeamBookmarkAction: { module: "matches", kind: "write" },
   // member-admin.ts
-  setMemberDisplayNameAction: { module: "member-admin", offline: "N" },
-  setMemberUsernameAction: { module: "member-admin", offline: "N" },
-  signOutEverywhereAction: { module: "member-admin", offline: "N" },
-  moderatePictureAction: { module: "member-admin", offline: "N" },
-  moderateSocialLinkAction: { module: "member-admin", offline: "N" },
-  saveAccessAction: { module: "member-admin", offline: "N" },
+  setMemberDisplayNameAction: { module: "member-admin", kind: "write" },
+  setMemberUsernameAction: { module: "member-admin", kind: "write" },
+  signOutEverywhereAction: { module: "member-admin", kind: "write" },
+  moderatePictureAction: { module: "member-admin", kind: "write" },
+  moderateSocialLinkAction: { module: "member-admin", kind: "write" },
+  saveAccessAction: { module: "member-admin", kind: "write" },
   // player-peek.ts
-  getPlayerPeekAction: { module: "player-peek", offline: "R" },
+  getPlayerPeekAction: { module: "player-peek", kind: "read" },
   // players.ts
-  archivePlayerAction: { module: "players", offline: "Q", consequential: true },
-  setLineupSlotAction: { module: "players", offline: "Q", consequential: true },
-  setLineupSubstituteAction: { module: "players", offline: "Q", consequential: true },
-  // A teammate's profile (someone with edit-players saving another player's) is consequential; the outbox decides per call (phase 12).
-  saveProfilePatchAction: { module: "players", offline: "O" },
-  setCardStyleAction: { module: "players", offline: "O" },
-  uploadCardBannerAction: { module: "players", offline: "Q" },
-  removeCardBannerAction: { module: "players", offline: "Q" },
-  listChampionSkinsAction: { module: "players", offline: "R" },
-  cardPreviewFiguresAction: { module: "players", offline: "R" },
+  archivePlayerAction: { module: "players", kind: "write", consequential: true },
+  setLineupSlotAction: { module: "players", kind: "write", consequential: true },
+  setLineupSubstituteAction: { module: "players", kind: "write", consequential: true },
+  // A teammate's profile (someone with edit-players saving another player's) is consequential: its version guards it (src/server/actions/players.ts).
+  saveProfilePatchAction: { module: "players", kind: "write" },
+  setCardStyleAction: { module: "players", kind: "write" },
+  uploadCardBannerAction: { module: "players", kind: "write" },
+  removeCardBannerAction: { module: "players", kind: "write" },
+  listChampionSkinsAction: { module: "players", kind: "read" },
+  cardPreviewFiguresAction: { module: "players", kind: "read" },
   // privacy.ts
-  previewErasureAction: { module: "privacy", offline: "R" },
-  previewFormerErasureAction: { module: "privacy", offline: "R" },
-  eraseAction: { module: "privacy", offline: "N" },
-  eraseFormerAction: { module: "privacy", offline: "N" },
-  releaseErasureAction: { module: "privacy", offline: "N" },
-  reconcileErasuresAction: { module: "privacy", offline: "N" },
-  exportErasuresAction: { module: "privacy", offline: "N" },
-  importErasuresAction: { module: "privacy", offline: "N" },
+  previewErasureAction: { module: "privacy", kind: "read" },
+  previewFormerErasureAction: { module: "privacy", kind: "read" },
+  eraseAction: { module: "privacy", kind: "write" },
+  eraseFormerAction: { module: "privacy", kind: "write" },
+  releaseErasureAction: { module: "privacy", kind: "write" },
+  reconcileErasuresAction: { module: "privacy", kind: "write" },
+  exportErasuresAction: { module: "privacy", kind: "write" },
+  importErasuresAction: { module: "privacy", kind: "write" },
   // resources.ts
-  addResourceAction: { module: "resources", offline: "Q", consequential: true },
-  updateResourceAction: { module: "resources", offline: "Q", consequential: true },
-  setResourceHiddenAction: { module: "resources", offline: "Q", consequential: true },
-  moveResourceAction: { module: "resources", offline: "Q", consequential: true },
-  removeResourceAction: { module: "resources", offline: "Q", consequential: true },
-  restoreResourceDefaultsAction: { module: "resources", offline: "Q", consequential: true },
+  addResourceAction: { module: "resources", kind: "write", consequential: true },
+  updateResourceAction: { module: "resources", kind: "write", consequential: true },
+  setResourceHiddenAction: { module: "resources", kind: "write", consequential: true },
+  moveResourceAction: { module: "resources", kind: "write", consequential: true },
+  removeResourceAction: { module: "resources", kind: "write", consequential: true },
+  restoreResourceDefaultsAction: { module: "resources", kind: "write", consequential: true },
   // settings.ts
-  runJobAction: { module: "settings", offline: "N" },
-  saveScheduleAction: { module: "settings", offline: "N" },
-  demoDataAction: { module: "settings", offline: "N" },
+  runJobAction: { module: "settings", kind: "write" },
+  saveScheduleAction: { module: "settings", kind: "write" },
+  demoDataAction: { module: "settings", kind: "write" },
   // users.ts
-  verifyRiotIdAction: { module: "users", offline: "N" },
-  createPlayerAccountAction: { module: "users", offline: "N" },
-  resetPasswordAction: { module: "users", offline: "N" },
-  withdrawTemporaryPasswordAction: { module: "users", offline: "N" },
-  setAccountActiveAction: { module: "users", offline: "N" },
-  reactivateWithTemporaryPasswordAction: { module: "users", offline: "N" },
-  deleteAccountAction: { module: "users", offline: "N" },
-  deleteProfileAction: { module: "users", offline: "N" },
-  changeOwnPasswordAction: { module: "users", offline: "N" },
-  completeProfileAction: { module: "users", offline: "N" },
-  savePermissionPresetAction: { module: "users", offline: "N" },
-  deletePermissionPresetAction: { module: "users", offline: "N" },
+  verifyRiotIdAction: { module: "users", kind: "write" },
+  createPlayerAccountAction: { module: "users", kind: "write" },
+  resetPasswordAction: { module: "users", kind: "write" },
+  withdrawTemporaryPasswordAction: { module: "users", kind: "write" },
+  setAccountActiveAction: { module: "users", kind: "write" },
+  reactivateWithTemporaryPasswordAction: { module: "users", kind: "write" },
+  deleteAccountAction: { module: "users", kind: "write" },
+  deleteProfileAction: { module: "users", kind: "write" },
+  changeOwnPasswordAction: { module: "users", kind: "write" },
+  completeProfileAction: { module: "users", kind: "write" },
+  savePermissionPresetAction: { module: "users", kind: "write" },
+  deletePermissionPresetAction: { module: "users", kind: "write" },
 } as const satisfies Record<string, DesktopAction>;
 
 export type DesktopActionName = keyof typeof DESKTOP_ACTIONS;
 
-/** Whether an action may change rows on the server, so its answer carries the sync cursor: every class but a read, and the reads that store Riot's answers. */
+/** Whether an action may change rows on the server, so its answer carries the sync cursor: every write, and the reads that store Riot's answers. */
 export function mayWrite(entry: DesktopAction): boolean {
-  return entry.offline !== "R" || entry.stores === true;
+  return entry.kind === "write" || entry.stores === true;
 }
 
 /** The desktop's entry for an exported action name, or null: never a property of Object.prototype. */

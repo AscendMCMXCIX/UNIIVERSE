@@ -127,7 +127,7 @@ export function notOnDesktop(name: string): never {
 /** Calls the server's action `name` with `args`, as the web's client calls a server action. */
 export async function callServerAction(name: string, args: unknown[]): Promise<unknown> {
   const entry = desktopAction(name);
-  const read = entry?.offline === "R";
+  const read = entry?.kind === "read";
   const fail = (failure: ActionFailure, message = messageFor(failure, read)) => new DesktopActionError(failure, name, message);
   // The build stubs only catalogued actions; refusing others here as well keeps a mistake from reaching the server.
   if (!entry) throw fail("refused", `${name} is not an action the desktop can call.`);

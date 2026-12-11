@@ -15,8 +15,8 @@ import { ACTION_ENDPOINT, callServerAction, DesktopActionError, notOnDesktop, SE
 vi.mock("./native", async (original) => ({ ...(await original<typeof import("./native")>()), serverRequest: vi.fn() }));
 const request = vi.mocked(serverRequest);
 
-const WRITE = "setTeamBookmarkAction"; // offline class O
-const READ = "personActivityAction"; // offline class R
+const WRITE = "setTeamBookmarkAction"; // a write
+const READ = "personActivityAction"; // a read
 
 let order: string[];
 let router: DesktopRouter;
