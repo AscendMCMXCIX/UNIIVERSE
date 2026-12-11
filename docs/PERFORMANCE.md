@@ -541,6 +541,14 @@ multikill score", "Cost"):
 - **The probe:** `leaderboards.multikill-rates` times the stored row's read, cold and warm (read only:
   with none stored it works them out without storing them), with counts only (pool games,
   champion-positions, K, age).
+- **Leave-one-out (11 Dec 2026):** the same daily statement also sums each member's share of the
+  pool (the pool's rows in their matches, for the champions they played), one `UNION ALL` branch over
+  the pool read once (`MATERIALIZED`); the stored row grows from about 22 KB to about 45–50 KB on
+  production (about 1,100 member rows at about 22 bytes; 6.0 KB on the demo, 1.3 KB of it the
+  members'), still one primary-key read per instance every 10 minutes. The page rebuilds each
+  member's rates from it in memory, once per stored season on an instance (about 18 ms for ten
+  members on a synthetic table of production's size); no extra read on a page load. The
+  `integrity` job's summary reports the members, their rows and the stored bytes (counts only).
 
 ## The multikill score without a comparison (1 Dec 2026)
 

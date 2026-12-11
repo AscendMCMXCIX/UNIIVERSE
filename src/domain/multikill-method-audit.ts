@@ -1,7 +1,7 @@
 import type { GameRole } from "./season-stats";
 import { RATE_ROLES, ROLE_RATE, roleOfPosition, type CountingRule, type RateKey } from "./multikill-score";
 import { memberMultikills, rankMultikills, type Baseline, type PerformanceGame } from "./multikill-performance";
-import type { PoolTotals } from "./multikill-champion-rates";
+export { subtractTotals } from "./multikill-champion-rates";
 import { spearman } from "./multikill-rates";
 
 /*
@@ -422,24 +422,6 @@ export function poolSize(cells: readonly PoolCell[]): PoolSize {
   };
 }
 
-/** Pool totals per position and champion (both rules) less the totals of the matches one member played: the leave-one-out pool. */
-export function subtractTotals(full: readonly PoolTotals[], minus: readonly PoolTotals[]): PoolTotals[] {
-  const k = (t: PoolTotals) => `${t.position ?? ""}|${t.championId ?? ""}`;
-  const less = new Map<string, PoolTotals>();
-  for (const t of minus) {
-    const x = less.get(k(t)) ?? { position: t.position, championId: t.championId, games: 0, nested: 0, separate: 0 };
-    x.games += t.games;
-    x.nested += t.nested;
-    x.separate += t.separate;
-    less.set(k(t), x);
-  }
-  return full.flatMap((t) => {
-    const m = less.get(k(t));
-    const games = t.games - (m?.games ?? 0);
-    return games > 0 ? [{ ...t, games, nested: t.nested - (m?.nested ?? 0), separate: t.separate - (m?.separate ?? 0) }] : [];
-  });
-}
-
 /** Pearson's correlation; null under three values or with no spread. */
 export function pearson(a: readonly number[], b: readonly number[]): number | null {
   if (a.length !== b.length || a.length < 3) return null;
@@ -501,7 +483,9 @@ export interface MethodAuditMember {
   oldScore: number | null;
   /** Placed under the retired score (20 counted games or more). */
   oldRanked: boolean;
-  /** The baseline rebuilt from the pool without any match this member played; null when it could not be read. */
+  /** The board's own baseline for this member: the stored rates less the member's stored own rows (ChampionRateTable.forMember); null when none. */
+  baseline: Baseline | null;
+  /** The same leave-one-out rebuilt here from the pool as read now, without any match this member played; null when it could not be read. */
   leaveOneOut: Baseline | null;
 }
 
@@ -512,9 +496,9 @@ export interface MethodAuditInput {
   members: readonly MethodAuditMember[];
   /** Internal, for the board's tie-breaks only. */
   nameOf: (id: string) => string;
-  /** The board's baseline (the stored champion rates), null when none could be read. */
+  /** The shared baseline (the stored champion rates with nobody's own matches left out), null when none could be read: reported beside the board's figure (sharedBaseline). */
   board: Baseline | null;
-  /** The same method on the pool as read now (the statement's cells): what leave-one-out is compared with. */
+  /** The shared method on the pool as read now (the statement's cells): how far the stored rates are from it. */
   fresh: Baseline | null;
   /** A game's pool variance (its champion in its position; the role's when thin). */
   variance: (g: { role: GameRole | null; championId?: string | null }) => number;
@@ -556,24 +540,26 @@ const scaled = (b: Baseline, factor: (g: MethodAuditMember["games"][number]) => 
   poolGames: (g) => b.poolGames(g),
 });
 
-/** The members' ids in Performance order (the board's: rankMultikills), which the labels P1… follow. Internal only. */
-export function performanceOrder(members: readonly MethodAuditMember[], rule: CountingRule, board: Baseline | null, nameOf: (id: string) => string): string[] {
-  return rankMultikills(members.map((m) => memberMultikills(m.id, m.games, rule, board)), "performance", nameOf).map((p) => p.playerId);
+/** The members' ids in Performance order (the board's: rankMultikills, each against their own baseline), which the labels P1… follow. Internal only. */
+export function performanceOrder(members: readonly MethodAuditMember[], rule: CountingRule, nameOf: (id: string) => string): string[] {
+  return rankMultikills(members.map((m) => memberMultikills(m.id, m.games, rule, m.baseline)), "performance", nameOf).map((p) => p.playerId);
 }
 
 /** Everything the job prints: counts, rates and labels (P1… in Performance order); no name, id, PUUID, match id or champion. */
 export function methodAuditSummary(input: MethodAuditInput) {
   const { rule, board } = input;
-  const rows = input.members.map((m) => ({ m, fig: memberMultikills(m.id, m.games, rule, board) }));
+  // The board's figures: each member against the stored rates less their own matches (leave-one-out).
+  const rows = input.members.map((m) => ({ m, fig: memberMultikills(m.id, m.games, rule, m.baseline) }));
   const ranked = rankMultikills(rows.map((r) => r.fig), "performance", input.nameOf);
   const byId = new Map(rows.map((r) => [r.m.id, r]));
   const ordered = ranked.map((p, i) => ({ ...byId.get(p.playerId)!, placed: p, label: memberLabel(i) }));
 
   // C. Coverage: the share of counted games whose champion in its position has this many pool games.
   const counted = (m: MethodAuditMember) => m.games.filter((g) => g.counts);
-  const coverageOf = (games: MethodAuditMember["games"]) =>
-    Object.fromEntries(POOL_THRESHOLDS.map((t) => [String(t), games.length && board ? round(games.filter((g) => board.poolGames(g) >= t).length / games.length, 3) : null]));
-  const allCounted = input.members.flatMap(counted);
+  const coverageOf = (games: ReadonlyArray<{ g: MethodAuditMember["games"][number]; b: Baseline | null }>) =>
+    Object.fromEntries(POOL_THRESHOLDS.map((t) => [String(t), games.length && games.every((x) => x.b) ? round(games.filter((x) => x.b!.poolGames(x.g) >= t).length / games.length, 3) : null]));
+  const withBaseline = (m: MethodAuditMember) => counted(m).map((g) => ({ g, b: m.baseline }));
+  const allCounted = input.members.flatMap(withBaseline);
 
   const pool = poolSize(input.cells);
   const held = heldOutAccuracy(input.cells);
@@ -589,6 +575,7 @@ export function methodAuditSummary(input: MethodAuditInput) {
     const sePoisson = fig.counted && fig.expected !== null ? (100 * Math.sqrt(fig.expected)) / fig.counted : null;
     const fresh = input.fresh ? perf(m.games, rule, input.fresh) : null;
     const loo = m.leaveOneOut ? perf(m.games, rule, m.leaveOneOut) : null;
+    const shared = board ? perf(m.games, rule, board) : null;
     return {
       label,
       place: placed.place,
@@ -603,11 +590,14 @@ export function methodAuditSummary(input: MethodAuditInput) {
       comparedShare: fig.counted ? round(fig.compared / fig.counted, 3) : null,
       status: fig.status,
       comparison: fig.comparison,
-      withQueueFactors: board ? round(perf(m.games, rule, scaled(board, qf)), 2) : null,
-      withLengthFactors: board ? round(perf(m.games, rule, scaled(board, bf)), 2) : null,
+      withQueueFactors: m.baseline ? round(perf(m.games, rule, scaled(m.baseline, qf)), 2) : null,
+      withLengthFactors: m.baseline ? round(perf(m.games, rule, scaled(m.baseline, bf)), 2) : null,
+      // The shared baseline (nobody's matches left out), stored and as read now: what leave-one-out changed.
+      sharedBaseline: round(shared, 2),
       fresh: round(fresh, 2),
+      // Leave-one-out rebuilt here from the pool as read now; the delta from the board's figure (0 while nothing changed since the refresh).
       leaveOneOut: round(loo, 2),
-      leaveOneOutDelta: loo !== null && fresh !== null ? round(loo - fresh, 2) : null,
+      leaveOneOutDelta: loo !== null && fig.performance !== null ? round(loo - fig.performance, 2) : null,
       _: { fig, se, m },
     };
   });
@@ -625,14 +615,15 @@ export function methodAuditSummary(input: MethodAuditInput) {
 
   // G. Small samples: each member's games split by a stable hash of the match.
   const halves = enough.map((x) => {
-    const [a, b] = ([0, 1] as const).map((h) => perf(x._.m.games.filter((g) => stableHalf(g.matchId) === h), rule, board));
+    const [a, b] = ([0, 1] as const).map((h) => perf(x._.m.games.filter((g) => stableHalf(g.matchId) === h), rule, x._.m.baseline));
     return [a ?? null, b ?? null] as const;
   });
   const okHalves = halves.filter((h): h is readonly [number, number] => h[0] !== null && h[1] !== null);
   const halfPearson = pearson(okHalves.map((h) => h[0]), okHalves.map((h) => h[1]));
   const placed = members.filter((x) => x.place !== null && x._.fig.performance !== null && x._.se !== null).map((x) => ({ performance: x._.fig.performance!, se: x._.se! }));
   const loos = members.map((x) => x.leaveOneOutDelta).filter((d): d is number => d !== null);
-  const storedVsFresh = members.flatMap((x) => (x.fresh !== null && x.performance !== null ? [Math.abs(x.fresh - x.performance)] : []));
+  const storedVsFresh = members.flatMap((x) => (x.fresh !== null && x.sharedBaseline !== null ? [Math.abs(x.fresh - x.sharedBaseline)] : []));
+  const sharedShifts = members.flatMap((x) => (x.sharedBaseline !== null && x.performance !== null ? [Math.abs(x.performance - x.sharedBaseline)] : []));
 
   const ratios = (rec: Record<string, Ratio>) => Object.fromEntries(Object.entries(rec).map(([k, v]) => [k, shownRatio(v)]));
   return {
@@ -643,7 +634,7 @@ export function methodAuditSummary(input: MethodAuditInput) {
     pool: { ...pool, shareInCells25: round(pool.shareInCells25, 3), byQueue: Object.fromEntries(Object.entries(factors.byQueue).map(([k, v]) => [k, v.games])) },
     coverage: {
       overall: { counted: allCounted.length, ...coverageOf(allCounted) },
-      members: members.map((x) => ({ label: x.label, counted: x.counted, ...coverageOf(counted(x._.m)) })),
+      members: members.map((x) => ({ label: x.label, counted: x.counted, ...coverageOf(withBaseline(x._.m)) })),
     },
     accuracy: {
       games: held.games,
@@ -663,7 +654,14 @@ export function methodAuditSummary(input: MethodAuditInput) {
       },
     },
     figures: members.map(({ _, ...x }) => x),
-    leaveOneOut: { members: loos.length, maxAbsDelta: loos.length ? round(Math.max(...loos.map(Math.abs)), 2) : null, storedVsFreshMaxAbs: storedVsFresh.length ? round(Math.max(...storedVsFresh), 2) : null },
+    leaveOneOut: {
+      members: loos.length,
+      // The board's figure (stored leave-one-out) against leave-one-out rebuilt now: 0 while nothing changed since the refresh.
+      maxAbsDelta: loos.length ? round(Math.max(...loos.map(Math.abs)), 2) : null,
+      // How far leave-one-out moved each member from the shared baseline.
+      sharedShiftMaxAbs: sharedShifts.length ? round(Math.max(...sharedShifts), 2) : null,
+      storedVsFreshMaxAbs: storedVsFresh.length ? round(Math.max(...storedVsFresh), 2) : null,
+    },
     bias: {
       minGames: RELIABILITY_MIN_GAMES,
       performanceVsGames: rankCorrelation(pairs((x) => x.counted)),

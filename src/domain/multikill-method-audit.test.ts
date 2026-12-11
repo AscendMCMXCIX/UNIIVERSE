@@ -133,14 +133,17 @@ describe("statistics", () => {
 
 describe("methodAuditSummary", () => {
   const counts = (d: number) => ({ double: d, triple: 0, quadra: 0, penta: 0 });
+  // Each member's own baseline (the board's leave-one-out, and the one rebuilt now: the same here); the shared one makes more on Support.
+  const board: Baseline = { perGame: (g) => (g.role === "SUPPORT" ? 0.1 : 0.5), poolGames: () => 40 };
   const member = (id: string, n: number, rate: number, role: "MID" | "SUPPORT" = "MID"): MethodAuditMember => ({
     id,
     games: Array.from({ length: n }, (_, i) => ({ matchId: `EUW1_${id}_${i}`, role, championId: role === "MID" ? "Ahri" : "Lulu", queueId: 420, durationS: 1700, counts: counts(i < n * rate ? 1 : 0) })),
     oldScore: Math.round(100 * rate),
     oldRanked: n >= 20,
-    leaveOneOut: null,
+    baseline: board,
+    leaveOneOut: board,
   });
-  const board: Baseline = { perGame: (g) => (g.role === "SUPPORT" ? 0.1 : 0.5), poolGames: () => 40 };
+  const shared: Baseline = { perGame: (g) => (g.role === "SUPPORT" ? 0.15 : 0.5), poolGames: () => 40 };
   const cells = [cell("MIDDLE", "Ahri", 0, 100, 50, 60), cell("MIDDLE", "Ahri", 1, 100, 50, 60), cell("UTILITY", "Lulu", 0, 100, 10), cell("UTILITY", "Lulu", 1, 100, 10)];
   const members = [member("secret-a", 40, 0.6), member("secret-b", 30, 0.3, "SUPPORT"), member("secret-c", 12, 0.9)];
   const summary = methodAuditSummary({
@@ -149,8 +152,8 @@ describe("methodAuditSummary", () => {
     rule: "nested",
     members,
     nameOf: (id) => `Name ${id}`,
-    board,
-    fresh: board,
+    board: shared,
+    fresh: shared,
     variance: () => 0.25,
     cells,
     factorGroups: [],
@@ -158,7 +161,7 @@ describe("methodAuditSummary", () => {
     cost: { totalMs: 1 },
   });
   it("labels members P1… in Performance order, with their figures and standard errors", () => {
-    expect(performanceOrder(members, "nested", board, (id) => id)).toEqual(["secret-b", "secret-a", "secret-c"]);
+    expect(performanceOrder(members, "nested", (id) => id)).toEqual(["secret-b", "secret-a", "secret-c"]);
     expect(summary.figures.map((f) => [f.label, f.place, f.unplaced])).toEqual([
       ["P1", 1, null],
       ["P2", 2, null],
@@ -171,6 +174,13 @@ describe("methodAuditSummary", () => {
     expect(summary.coverage.overall).toMatchObject({ counted: 82, "25": 1, "100": 0 });
     expect(summary.reliability.adjacentGaps.pairs).toBe(1);
     expect(summary.bias.placesChangedFromOldScore).toEqual({ members: 2, changed: 2 });
+  });
+  it("reports the board's figure on each member's own (leave-one-out) baseline, the delta from leave-one-out rebuilt now 0, and the shared baseline beside it", () => {
+    const b = summary.figures[0]!;
+    expect([b.performance, b.leaveOneOut, b.leaveOneOutDelta]).toEqual([20, 20, 0]);
+    // The shared baseline makes 0.15 a Support game: (9 − 4.5) ÷ 30 → +15 per 100.
+    expect(b.sharedBaseline).toBe(15);
+    expect(summary.leaveOneOut).toMatchObject({ members: 3, maxAbsDelta: 0, sharedShiftMaxAbs: 5, storedVsFreshMaxAbs: 0 });
   });
   it("prints no id, name or match id, and no champion", () => {
     const text = JSON.stringify(summary);

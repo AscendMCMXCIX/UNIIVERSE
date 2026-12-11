@@ -17,14 +17,13 @@ import { FLOOR, OWNER_CONFIGS, cfg, fits, openAt, resizeTo, withWideText, type S
   Held, as the Production check and the one-screen spec read the page (scripts/one-screen-facts.mjs, e2e/workspace.ts), with CI's
   wider text (e2e/wide-text.ts):
     - the empty season says which it is: the header's season (its choice, the season before offered beside it), the records'
-      title ("No games in Season 2027 yet") and the multikills' line, each naming it; the multikills' ⓘ names whose games the role
-      averages were measured on (our Season 2026 games: docs/TEAM_LEADERBOARDS.md, "At a new season");
+      title ("No games in Season 2027 yet") and the multikills' line, each naming it, with no ⓘ (10 Dec 2026);
     - one screen (fits(): no document scroll, no hole, nothing clipped or cut, the paged rankings' pages whole) at the owner's
       eight configurations and the floor (1366 × 657);
     - fit, don't fill: the Production check's facts all pass (no blank band in a board: each board with rows ends its last line
       within 24px of its end; the four boards within the window; no hole) at 1366 × 768, 1440 × 900, 1648 × 900, 1920 × 950 and
-      1920 × 1080, the sidebar open and folded; the empty multikill board's line takes the board's room, its legend at the
-      board's foot (no band under it). At the floor the rankings are in pages, whose footer the spare reading counts as room
+      1920 × 1080, the sidebar open and folded; the empty multikill board's line takes the board's room (no band
+      under it). At the floor the rankings are in pages, whose footer the spare reading counts as room
       under the last row (the default demo reads the same there), so the floor is held by fits() alone.
   Found on 1 Dec 2026 before the fix: 56px under Recent form's last row at 1366 × 768 (its rows in pages beside records whose empty
   cells took three lines), a band under the empty multikill board's legend, and no season named by the empty records.
@@ -84,18 +83,17 @@ async function seasons(page: Page): Promise<{ season: number; current: string; b
   return { season: season!, current: seasonLabel(season!), before: seasonLabel(season! - 1) };
 }
 
-/** The empty multikill board: its line's and its legend's places against the board's inner foot, in px. */
+/** The empty multikill board: its line's place against the board's inner foot, in px (10 Dec 2026: no legend under it). */
 const emptyBoard = (page: Page) =>
   page.evaluate(() => {
     const board = document.querySelector<HTMLElement>("[data-testid=records-multikills]")!;
     const line = board.querySelector<HTMLElement>("[data-testid=multikills-empty]")!.getBoundingClientRect();
-    const legend = board.querySelector<HTMLElement>("[data-testid=multikill-score-legend]")!.getBoundingClientRect();
     const s = getComputedStyle(board);
     const end = board.getBoundingClientRect().bottom - (parseFloat(s.borderBottomWidth) || 0) - (parseFloat(s.paddingBottom) || 0);
-    return { underLegend: Math.round(end - legend.bottom), lineToLegend: Math.round(legend.top - line.bottom), line: Math.round(line.height) };
+    return { underLine: Math.round(end - line.bottom), line: Math.round(line.height) };
   });
 
-test("an empty new season says which it is: the header's season with the one before beside it, the records' title and the multikills' line; the multikills' ⓘ names the role averages' season", async ({ page }) => {
+test("an empty new season says which it is: the header's season with the one before beside it, the records' title and the multikills' line, with no ⓘ", async ({ page }) => {
   const { season, current, before } = await seasons(page);
   await openAt(page, PATH, [1440, 900], "expanded", { base: BASE });
   await expect(page.getByTestId("leaderboards")).toHaveAttribute("data-ready", "true");
@@ -111,10 +109,10 @@ test("an empty new season says which it is: the header's season with the one bef
   // "No game yet" on one line, so each cell keeps the two lines of a held record's (the sentence took two lines of its own there).
   const lines = await page.getByTestId("record-none").evaluateAll((cells) => cells.map((c) => c.getBoundingClientRect().height / parseFloat(getComputedStyle(c).lineHeight)));
   expect(Math.max(...lines), "each empty record's words on one line").toBeLessThanOrEqual(1.1);
-  // The multikills: nobody ranked yet, in the named season; the role averages carried over named as Season 2026's.
-  await expect(page.getByTestId("multikills-empty")).toHaveText(`No active player has 20 games with multikill counts in ${current} yet.`);
+  // The multikills: nobody with a game yet, in the named season; no ⓘ (10 Dec 2026).
+  await expect(page.getByTestId("multikills-empty")).toHaveText(`No active player has a game with multikill counts in ${current} yet.`);
   await expect(page.getByTestId("multikill-row")).toHaveCount(0);
-  await expect(page.getByTestId("multikill-explain")).toHaveAccessibleDescription(/pulled towards the role's average in our Season 2026 games|other players in our Season 2026 games/);
+  await expect(page.getByTestId("multikill-explain")).toHaveCount(0);
   // The season before, chosen: its games are there, the records counted as ever.
   await page.goto(`${BASE}${PATH}?season=${season - 1}`);
   await expect(page.getByTestId("leaderboards")).toHaveAttribute("data-ready", "true");
@@ -145,7 +143,7 @@ async function facts(page: Page, size: Size) {
   return { read, verdicts: oneScreenVerdicts({ page: "leaderboards", size: `${size[0]} × ${size[1]}`, read }) };
 }
 
-test("fit, don't fill: the Production check's facts pass from 1366 × 768 to 1920 × 1080, the sidebar open and folded, and the empty multikill board's line takes its room, the legend at its foot", async ({ page }) => {
+test("fit, don't fill: the Production check's facts pass from 1366 × 768 to 1920 × 1080, the sidebar open and folded, and the empty multikill board's line takes its room", async ({ page }) => {
   test.setTimeout(150_000);
   await withWideText(page);
   const sizes: Size[] = [
@@ -173,8 +171,7 @@ test("fit, don't fill: the Production check's facts pass from 1366 × 768 to 192
       await expect(page.getByTestId("form-row"), `${at}: Recent form's seven rows`).toHaveCount(7);
       await expect(page.getByTestId("form-pager"), `${at}: Recent form in one page`).toHaveCount(0);
       const mk = await emptyBoard(page);
-      expect(mk.underLegend, `${at}: the empty multikill board's legend at its foot (no band under it)`).toBeLessThanOrEqual(1);
-      expect(Math.abs(mk.lineToLegend), `${at}: the empty line reaches the legend (it takes the board's room)`).toBeLessThanOrEqual(1);
+      expect(mk.underLine, `${at}: the empty line takes the board's room (no band under it)`).toBeLessThanOrEqual(1);
     }
   }
 });

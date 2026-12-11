@@ -14,11 +14,14 @@ import type { ChampionRateTable } from "./multikill-champion-rates";
     Performance  additional multikills per 100 games against the same champions in the same roles:
                  100 × (total − expected) ÷ games, where `expected` adds up, over the member's own
                  games, what the comparison pool made per game on that game's champion in the
-                 position Riot recorded (the Baseline: domain/multikill-champion-rates). +12.0 is
+                 position Riot recorded (the Baseline: domain/multikill-champion-rates). +12 is
                  twelve more multikills every 100 games than the pool made on the same picks.
 
   The comparison pool never holds a member (server/leaderboards/multikill-rates-store, readPoolTotals
-  excludes every member account), so nobody's own games move the figure they are compared with.
+  excludes every member account), and each member is compared with that pool less every pool row in
+  the matches they played (leave-one-out, the owner's rule of 10 Dec 2026: "Players must not be able
+  to influence their own comparison baseline"; domain/multikill-champion-rates, leaveOneOutRates):
+  their allies and opponents are in the pool, so their own games would otherwise move it.
 
   Places need enough games (20 counted games for Rate and Performance, MULTIKILL_RANKED_GAMES; 10 to
   19 are listed without a place). Performance also needs enough comparison data: a game counts as
@@ -109,20 +112,33 @@ export const DEFAULT_MULTIKILL_SORT: MultikillSort = "performance";
 
 export const isMultikillSort = (v: unknown): v is MultikillSort => typeof v === "string" && ((MULTIKILL_MODES as readonly string[]).includes(v) || (MULTIKILL_KEYS as readonly string[]).includes(v));
 
-/** A figure as the page shows it (one decimal): places and ties read this, so two rows that read the same share a place. */
-export const shownFigure = (v: number) => Math.round(v * 10) / 10;
+/**
+ * A figure as the page shows it: a whole number (11 Dec 2026: the margins of error, several per 100
+ * games for most members, make a decimal false precision). Places and ties read this, so two rows
+ * that read the same share a place. Never −0: a figure that rounds to nothing reads 0, unsigned.
+ */
+export const shownFigure = (v: number) => Math.sign(v) * Math.round(Math.abs(v)) || 0;
 
 /** Why a row has no place under this sort (null: it has one). */
 export type Unplaced = null | "provisional" | "not-enough" | "comparison" | "no-games";
 
-export interface PlacedMultikills extends MemberMultikills {
+/** What the board ranks and draws: a member's figures without what only the server's checks read (`expected`, `compared`). */
+export type MultikillFigures = Omit<MemberMultikills, "expected" | "compared">;
+
+/** A member's figures with their place under a sort. */
+export type PlacedMultikills<T extends MultikillFigures = MemberMultikills> = T & {
   place: number | null;
   tied: boolean;
   unplaced: Unplaced;
+};
+
+/** The figures the page sends to the browser (expected and compared stay on the server: the board draws neither). A smaller payload, not a privacy measure: expected follows from the others, and none of them is personal data. */
+export function multikillFigures({ expected: _expected, compared: _compared, ...figures }: MemberMultikills): MultikillFigures {
+  return figures;
 }
 
 /** What a sort ranks by (null: nothing to rank by for this member). */
-export function sortValue(m: MemberMultikills, sort: MultikillSort): number | null {
+export function sortValue(m: MultikillFigures, sort: MultikillSort): number | null {
   if (sort === "performance") return m.performance === null ? null : shownFigure(m.performance);
   if (sort === "rate") return m.rate === null ? null : shownFigure(m.rate);
   if (m.counted === 0) return null;
@@ -130,7 +146,7 @@ export function sortValue(m: MemberMultikills, sort: MultikillSort): number | nu
 }
 
 /** Why a member has no place under a sort, or null when they have one. */
-export function unplacedReason(m: MemberMultikills, sort: MultikillSort): Unplaced {
+export function unplacedReason(m: MultikillFigures, sort: MultikillSort): Unplaced {
   if (m.counted === 0) return "no-games";
   if (sort === "performance" || sort === "rate") {
     if (m.status !== "ranked") return m.status;
@@ -147,14 +163,14 @@ const UNPLACED_ORDER: Unplaced[] = [null, "provisional", "comparison", "not-enou
  * without a place: too few games for a rate (10 to 19, then fewer), or too little comparison data,
  * each group by its figure where it has one, then by counted games, then by name.
  */
-export function rankMultikills(rows: readonly MemberMultikills[], sort: MultikillSort, nameOf: (id: string) => string): PlacedMultikills[] {
+export function rankMultikills<T extends MultikillFigures>(rows: readonly T[], sort: MultikillSort, nameOf: (id: string) => string): PlacedMultikills<T>[] {
   const withReason = rows.map((m) => ({ m, reason: unplacedReason(m, sort), value: sortValue(m, sort) }));
   const order = (a: (typeof withReason)[number], b: (typeof withReason)[number]) =>
     UNPLACED_ORDER.indexOf(a.reason) - UNPLACED_ORDER.indexOf(b.reason) ||
     (b.value ?? -Infinity) - (a.value ?? -Infinity) ||
     b.m.counted - a.m.counted ||
     b.m.games - a.m.games ||
-    nameOf(a.m.playerId).localeCompare(nameOf(b.m.playerId));
+    nameOf(a.m.playerId).localeCompare(nameOf(b.m.playerId), "en");
   const sorted = withReason.sort(order);
   const placed = sorted.filter((x) => x.reason === null);
   return sorted.map((x) => {

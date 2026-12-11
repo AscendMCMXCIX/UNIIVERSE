@@ -344,7 +344,7 @@ export async function runPerfProbe(
           warm: true,
           note: (r) => {
             const v = r as RecordsView;
-            return `${v.games} games this season · ${v.records.filter((x) => x.holder).length} of ${v.records.length} records held · ${v.multikills.rows.length} ranked on the multikill board · ${v.milestones.items.length + v.milestones.more} milestones`;
+            return `${v.games} games this season · ${v.records.filter((x) => x.holder).length} of ${v.records.length} records held · ${v.multikills.rows.length} on the multikill board · ${v.milestones.items.length + v.milestones.more} milestones`;
           },
         }),
       );

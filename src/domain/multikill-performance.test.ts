@@ -103,6 +103,20 @@ describe("rankMultikills", () => {
     expect(ids("penta")).toEqual(["b", "a", "c"]);
   });
 
+  it("rounds halves away from zero on both sides, as Intl does, and never shows −0", () => {
+    // 100 × (−0.3) / 20 is exactly −1.5: it reads −2, level with −1.6, not with −1.2.
+    expect((100 * -0.3) / 20).toBe(-1.5);
+    expect([0.5, -0.5, 1.5, -1.5, 2.5, -2.5, -0.4, 0.4, -1.2, -1.6].map(shownFigure)).toEqual([1, -1, 2, -2, 3, -3, 0, 0, -1, -2]);
+    expect(Object.is(shownFigure(-0.4), 0)).toBe(true);
+    expect(Object.is(shownFigure(-0), 0)).toBe(true);
+    const ranked = rankMultikills([row("a", { performance: -1.2 }), row("b", { performance: -1.5 }), row("c", { performance: -1.6 })], "performance", names);
+    expect(ranked.map((r) => [r.playerId, r.place, r.tied])).toEqual([
+      ["a", 1, false],
+      ["b", 2, true],
+      ["c", 2, true],
+    ]);
+  });
+
   it("shares a place between figures that read the same (1, 2, 2, 4), on the figure as shown", () => {
     expect(shownFigure(10.04)).toBe(10);
     const rows = [row("a", { performance: 12 }), row("b", { performance: 10.04 }), row("c", { performance: 9.96 }), row("d", { performance: 3 })];
@@ -121,6 +135,26 @@ describe("rankMultikills", () => {
   it("breaks a tie on the shown figure by more counted games, then more games, then name", () => {
     const rows = [row("b", { performance: 5, counted: 30, games: 30 }), row("a", { performance: 5, counted: 30, games: 30 }), row("c", { performance: 5, counted: 40, games: 40 }), row("d", { performance: 5, counted: 30, games: 35 })];
     expect(rankMultikills(rows, "performance", names).map((r) => r.playerId)).toEqual(["c", "d", "a", "b"]);
+  });
+
+  it("orders names on an exact tie under one fixed locale, so the server and the browser draw the same order (review M1)", () => {
+    // Under Swedish collation "Ä" follows "Z"; under English it sorts with "A". The board ranks in a client component, so a
+    // locale left to the runtime could order the server's HTML and the browser's render differently (a hydration mismatch).
+    const seen: unknown[] = [];
+    const real = String.prototype.localeCompare;
+    String.prototype.localeCompare = function (this: string, that: string, locales?: Intl.LocalesArgument, options?: Intl.CollatorOptions) {
+      seen.push(locales);
+      return real.call(this, that, locales, options);
+    };
+    try {
+      const nameOf = (id: string) => ({ z: "Zed", a: "Äsa" })[id]!;
+      const rows = [row("z", { performance: 5, counted: 30, games: 30 }), row("a", { performance: 5, counted: 30, games: 30 })];
+      expect(rankMultikills(rows, "performance", nameOf).map((r) => r.playerId)).toEqual(["a", "z"]);
+    } finally {
+      String.prototype.localeCompare = real;
+    }
+    expect(seen.length).toBeGreaterThan(0);
+    expect(seen.every((l) => l === "en")).toBe(true);
   });
 
   it("lists the unplaced after the placed: provisional, then too little comparison data, then too few games, then none counted", () => {

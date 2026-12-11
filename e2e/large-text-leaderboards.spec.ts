@@ -349,38 +349,3 @@ test("the season records, multikills and milestones at 125% to 200% text on 320 
   }
   await page.evaluate(() => { document.documentElement.style.fontSize = ""; });
 });
-
-test("Recent form's ⓘ at 200% text on 375 and 320px phones: inside the screen, never over its ⓘ, never scrolling inside; a tap on it closes it and reaches nothing under it", async ({ page }, info) => {
-  test.skip(info.project.name !== "phone", "phone widths, set below");
-  await open(page, "/leaderboards");
-  for (const [width, height] of [
-    [375, 667],
-    [320, 568],
-  ] as const) {
-    await page.setViewportSize({ width, height });
-    await page.evaluate(() => { document.documentElement.style.fontSize = "200%"; });
-    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
-    const at = `${width} × ${height} at 200%`;
-    const tip = page.getByTestId("form-footnote");
-    // Into the window's middle: clear of the bars and of the section chips pinned under the top bar once the header has gone.
-    await tip.evaluate((el) => el.scrollIntoView({ block: "center" }));
-    await tip.tap();
-    const bubble = page.getByTestId("form-footnote-bubble");
-    await expect(bubble, at).toBeVisible();
-    const f = await bubble.evaluate((b, t) => {
-      const r = b.getBoundingClientRect();
-      const i = t!.getBoundingClientRect();
-      // A bubble never scrolls: its overflow stays visible (its 6px bridge to the ⓘ reaches past its box by design).
-      return { top: r.top, bottom: r.bottom, screen: innerHeight, overflow: getComputedStyle(b).overflowY, covers: r.top < i.bottom && r.bottom > i.top && r.left < i.right && r.right > i.left };
-    }, await tip.elementHandle());
-    expect(f.top, `${at}: inside the screen's top`).toBeGreaterThanOrEqual(-0.5);
-    expect(f.bottom, `${at}: inside the screen's foot`).toBeLessThanOrEqual(f.screen + 0.5);
-    expect({ overflow: f.overflow, covers: f.covers }, at).toEqual({ overflow: "visible", covers: false });
-    // A tap on the bubble closes it, and the page under it stays as it was.
-    const url = page.url();
-    await bubble.tap({ position: { x: 20, y: 10 } });
-    await expect(bubble, `${at}: closed by a tap`).toHaveCount(0);
-    expect(page.url()).toBe(url);
-  }
-  await page.evaluate(() => { document.documentElement.style.fontSize = ""; });
-});

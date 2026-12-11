@@ -3,9 +3,7 @@ import { CardAvatar } from "@/components/players/card-look";
 import { RoleIcon } from "@/components/role-icon";
 import { DataHead, DataList, DataRow, FigureCell, MemberCell, Place, tieRuns, type TiePosition } from "@/components/ui/data-list";
 import { PagedRanking } from "./paged-ranking";
-import { PeekRowLink } from "./leaderboards-peek";
 import { EmptyState } from "@/components/ui/empty-state";
-import { InfoTip } from "@/components/ui/info-tip";
 import { QuietBar } from "@/components/ui/quiet-bar";
 import { ROLE_LABELS } from "@/domain/roles";
 import { cn } from "@/lib/cn";
@@ -102,16 +100,8 @@ const HEADS = (
 );
 
 /**
- * What the board's figures can and cannot say, behind the ⓘ in its title (they were a footnote under
- * the board): a short sample, the gaps' assumption, what a bar counts, which games count.
- */
-function caveats(window: FormView["window"]): string {
-  return `${window.games} games is a small sample, so places within 2 wins are close. Bars show wins first, not the order the games were played.`;
-}
-
-/**
  * Recent form's board, the page's lead card (surface-lead): its title row (what it counts, and its
- * caveats behind the ⓘ), the column headings from 36rem, and the ranking of the active players with
+ * window in its note), the column headings from 36rem, and the ranking of the active players with
  * a full window (a shorter window is not listed: no provisional or "not enough" groups, 25 Nov 2026).
  * `className` places it on the page; it is never wider than the measure. Exported for its markup
  * test (the states the demo cannot reach).
@@ -132,7 +122,6 @@ export function RecentForm({ form, player, className, cap }: { form: FormView; p
           <BoardTitle
             id="form-board-title"
             icon={<TrendingUp className="h-4 w-4 shrink-0 text-fg-subtle" aria-hidden />}
-            aside={<InfoTip label="How Recent form counts" text={caveats(form.window)} testId="form-footnote" />}
             note={`Latest ${form.window.games} games from the last ${form.window.days} days · Summoner's Rift`}
             noteTestId="form-scope"
           >
@@ -187,8 +176,6 @@ export function gapToken(gap: FormRow["gap"], window: FormView["window"]): strin
 */
 function FormRowItem({ r, p, tie, window }: { r: FormRow; p: BoardPlayer; tie: TiePosition | null; window: FormView["window"] }) {
   const leader = r.place === 1;
-  const roleTitle = r.role ? `${ROLE_LABELS[r.role.role]}: ${r.role.games} of ${r.games} games` : "No role recorded";
-  const tieWords = tie && r.place !== null ? `Tied for ${formatOrdinal(r.place)}` : null;
   return (
     <DataRow
       testId="form-row"
@@ -211,13 +198,6 @@ function FormRowItem({ r, p, tie, window }: { r: FormRow; p: BoardPlayer; tie: T
           <Place place={r.place} tie={tie} leader={leader} testId="form-place" className={cn("col-[1/2]", BESIDE_LINES)} bracketClassName="@max-[13.5rem]/list:hidden" />
           <CardAvatar look={p.look} name={p.name} src={p.avatarUrl} size="md" className={cn("col-[2/3] justify-self-start", AVATAR_32, BESIDE_LINES)} />
         </>
-      }
-      // The row's tooltip, shown anywhere on it (under the link no cell's own title shows): the tie, the gap's sentence, the role's games.
-      // The public board has no link, so no row tooltip: its cells keep their own titles.
-      link={
-        p.profileHref ? (
-          <PeekRowLink playerId={p.id} name={p.name} profileHref={p.profileHref} hint={[tieWords, r.note, roleTitle].filter(Boolean).join(". ")} />
-        ) : null
       }
       figures={
         <>
@@ -249,7 +229,7 @@ function FormRowItem({ r, p, tie, window }: { r: FormRow; p: BoardPlayer; tie: T
             </span>
             {/* The gap at the line's right end, under the win rate: when it does not fit, it takes a line of its own, still at the right, never after a dangling "·". */}
             <span className={cn("@max-[36rem]/list:ml-auto @min-[36rem]/list:col-[6/7] @min-[36rem]/list:row-[1/span_2] @min-[36rem]/list:self-center @min-[36rem]/list:whitespace-nowrap @min-[36rem]/list:pl-1 @min-[36rem]/list:text-sm @min-[58rem]/list:row-[1/2]", leader && "@max-[36rem]/list:hidden")}>
-              <span aria-hidden data-testid="form-gap" title={r.note ?? undefined} className={r.gap?.kind === "level" ? "font-medium text-fg" : !r.gap ? "text-fg-subtle" : undefined}>
+              <span aria-hidden data-testid="form-gap" className={r.gap?.kind === "level" ? "font-medium text-fg" : !r.gap ? "text-fg-subtle" : undefined}>
                 {gapToken(r.gap, window)}
               </span>
               {r.note ? (
@@ -263,7 +243,6 @@ function FormRowItem({ r, p, tie, window }: { r: FormRow; p: BoardPlayer; tie: T
               From 36rem it ends 2px under the 32px picture, inside a 36px row (Release 19: the rows follow the roster, --rank-row). */}
           <span
             data-testid="form-role"
-            title={roleTitle}
             className={cn(
               r.role ? "absolute col-[2/3] -right-1 bottom-[calc(50%-1.5rem)] @min-[36rem]/list:bottom-[calc(50%-1.125rem)] @max-[13.5rem]/list:row-[1/2] grid size-4.5 place-items-center rounded-full bg-surface-3 text-fg-muted ring-2 ring-surface [&>[data-role-icon]]:size-2.5 @min-[58rem]/list:[&>[data-role-icon]]:size-3.5" : "sr-only @min-[58rem]/list:not-sr-only",
               "@min-[58rem]/list:static @min-[58rem]/list:col-[7/8] @min-[58rem]/list:row-[1/2] @min-[58rem]/list:flex @min-[58rem]/list:size-auto @min-[58rem]/list:min-w-0 @min-[58rem]/list:items-center @min-[58rem]/list:gap-1.5 @min-[58rem]/list:rounded-none @min-[58rem]/list:bg-transparent @min-[58rem]/list:text-sm @min-[58rem]/list:ring-0",
@@ -290,7 +269,7 @@ function FormRowItem({ r, p, tie, window }: { r: FormRow; p: BoardPlayer; tie: T
         </>
       }
     >
-      <MemberCell look={p.look} name={p.name} avatar={false} you={r.you} youWraps readName={!p.profileHref} nameHref={p.profileHref ?? undefined} nameTestId="board-member-name" nameClassName="text-md leading-snug @min-[36rem]/list:text-sm" className="col-[3/4] row-[1/2] @max-[13.5rem]/list:col-[1/-1] @max-[13.5rem]/list:row-[2/3] @min-[36rem]/list:self-end @min-[58rem]/list:self-center" />
+      <MemberCell look={p.look} name={p.name} avatar={false} you={r.you} youWraps nameHref={p.profileHref ?? undefined} nameTestId="board-member-name" nameClassName="text-md leading-snug @min-[36rem]/list:text-sm" className="col-[3/4] row-[1/2] @max-[13.5rem]/list:col-[1/-1] @max-[13.5rem]/list:row-[2/3] @min-[36rem]/list:self-end @min-[58rem]/list:self-center" />
     </DataRow>
   );
 }

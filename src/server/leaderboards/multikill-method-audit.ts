@@ -7,7 +7,7 @@ import { shownScore, type CountingRule } from "@/domain/multikill-score";
 import { baselineOf, type Baseline } from "@/domain/multikill-performance";
 import { buildChampionRates, championRateTable, type PoolTotals } from "@/domain/multikill-champion-rates";
 import { cellPredictions, fitRates, methodAuditSummary, performanceOrder, subtractTotals, type FactorGroup, type MethodAuditMember, type MethodAuditSummary, type PoolCell } from "@/domain/multikill-method-audit";
-import { loadMultikillRates } from "./multikill-rates-store";
+import { loadMultikillRates, NESTED_SQL, readPoolAndOwnTotals, SEPARATE_SQL, type OwnMatches } from "./multikill-rates-store";
 import { activePlayerIds, recordsSeason } from "./recent-view";
 import { readLeaderboardSnapshot } from "./service";
 
@@ -29,8 +29,9 @@ import { readLeaderboardSnapshot } from "./service";
                 its own half, the other half and the whole pool) summed: the predictions go in as
                 parallel text arrays keyed by position, champion and half;
     leave out   for each member, the pool's totals over the matches that member played, by position
-                and champion (the champions that member played only): the baseline rebuilt without
-                them.
+                and champion (the champions that member played only), by the rates store's own statement
+                (readPoolAndOwnTotals): leave-one-out rebuilt from the pool as read now, beside the
+                board's own (the stored rates less the stored own rows).
 
   The pool is the board's: the other players in every member's season games, every member account
   left out by its PUUID, never a removed player. No statement returns a PUUID or a match id; members
@@ -41,8 +42,8 @@ import { readLeaderboardSnapshot } from "./service";
 const rowsOf = <T,>(result: unknown): T[] => ((result as { rows?: T[] }).rows ?? (result as T[])) as T[];
 const list = (xs: readonly string[]) => [...new Set(xs)].filter((x) => x && !x.includes(",")).join(",");
 const BAND = sql.raw("CASE WHEN duration_s < 1200 THEN 0 WHEN duration_s < 1500 THEN 1 WHEN duration_s < 1800 THEN 2 WHEN duration_s < 2100 THEN 3 ELSE 4 END");
-const NESTED = sql.raw("(greatest(doubles - triples, 0) + greatest(triples - quadras, 0) + greatest(quadras - pentas, 0) + pentas)");
-const SEPARATE = sql.raw("(doubles + triples + quadras + pentas)");
+const NESTED = NESTED_SQL;
+const SEPARATE = SEPARATE_SQL;
 
 async function readOnly<T>(db: Db, run: (tx: Db) => Promise<T>): Promise<T> {
   return db.transaction(async (tx) => {
@@ -164,29 +165,11 @@ export async function readFactorGroups(db: Db, matchIds: readonly string[], memb
 
 /**
  * For each member (by index), the pool's totals over the matches that member played, by position and
- * champion, for the champions that member played: what leave-one-out takes away. The member-match
- * and member-champion pairs go in as parallel text arrays.
+ * champion, for the champions that member played: what leave-one-out takes away, read by the rates
+ * store's own statement (readPoolAndOwnTotals), as the daily refresh stores it.
  */
-export async function readLeaveOneOutTotals(db: Db, memberPuuids: readonly string[], members: ReadonlyArray<{ matchIds: readonly string[]; championIds: readonly string[] }>): Promise<PoolTotals[][]> {
-  const out: PoolTotals[][] = members.map(() => []);
-  const pairs = members.flatMap((m, i) => [...new Set(m.matchIds)].filter((x) => x && !x.includes(",")).map((x) => [String(i), x] as const));
-  const champs = members.flatMap((m, i) => [...new Set(m.championIds)].filter((x) => x && !x.includes(",")).map((x) => [String(i), x] as const));
-  if (!pairs.length || !champs.length) return out;
-  const puuids = list(memberPuuids);
-  const result = await readOnly(db, (tx) =>
-    tx.execute(sql`
-      WITH pm AS (SELECT unnest(string_to_array(${pairs.map((p) => p[0]).join(",")}, ','))::int AS idx, unnest(string_to_array(${pairs.map((p) => p[1]).join(",")}, ',')) AS match_id),
-      pc AS (SELECT unnest(string_to_array(${champs.map((p) => p[0]).join(",")}, ','))::int AS idx, unnest(string_to_array(${champs.map((p) => p[1]).join(",")}, ',')) AS champion_id)
-      SELECT pm.idx, mm.position, mm.champion_id, count(*)::int AS games, sum(${NESTED})::int AS nested, sum(${SEPARATE})::int AS separate
-      FROM pm JOIN match_multikills mm ON mm.match_id = pm.match_id
-      JOIN pc ON pc.idx = pm.idx AND pc.champion_id = mm.champion_id
-      WHERE mm.puuid <> ALL (string_to_array(${puuids}, ','))
-      GROUP BY pm.idx, mm.position, mm.champion_id`),
-  );
-  for (const r of rowsOf<Record<string, unknown>>(result)) {
-    out[Number(r.idx)]?.push({ position: (r.position as string | null) ?? null, championId: (r.champion_id as string | null) ?? null, games: Number(r.games), nested: Number(r.nested), separate: Number(r.separate) });
-  }
-  return out;
+export async function readLeaveOneOutTotals(db: Db, matchIds: readonly string[], memberPuuids: readonly string[], members: readonly OwnMatches[]): Promise<PoolTotals[][]> {
+  return (await readPoolAndOwnTotals(db, matchIds, memberPuuids, members)).own;
 }
 
 export interface MethodAuditRun {
@@ -210,7 +193,12 @@ export async function runMultikillMethodAudit(db: Db, options: { now?: Date } = 
   const nameOf = (id: string) => names.get(id) ?? "";
   const visible = new Set(activePlayerIds(snap, now));
   const rates = await loadMultikillRates(db, season, rule, { store: false });
+  // The shared baseline (reported beside), and each member's own: the stored rates less their stored own matches (the board's).
   const board = rates.table ? baselineOf(rates.table) : null;
+  const boardFor = (id: string) => {
+    const own = rates.table?.forMember(id);
+    return own ? baselineOf(own) : null;
+  };
   // The retired score, as the board built it until 10 Dec 2026.
   const old = buildMultikillBoard({ games: snap.games, playerIds: snap.players.map((p) => p.id), visible: [...visible], season, counting: reading, rates: rates.table?.rate ?? null, nameOf });
   const oldById = new Map(old.rows.map((r) => [r.playerId, r]));
@@ -233,7 +221,7 @@ export async function runMultikillMethodAudit(db: Db, options: { now?: Date } = 
   const cellsBoth = await timed(() => readPoolCells(db, matchIds, snap.memberPuuids));
   const cells = cellsBoth[rule];
   const factorGroups = await timed(() => readFactorGroups(db, matchIds, snap.memberPuuids, rule, cells));
-  const looTotals = await timed(() => readLeaveOneOutTotals(db, snap.memberPuuids, ids.map((id) => ({ matchIds: byPlayer.get(id)!.map((g) => g.matchId), championIds: byPlayer.get(id)!.map((g) => g.championId ?? "") }))));
+  const looTotals = await timed(() => readLeaveOneOutTotals(db, matchIds, snap.memberPuuids, ids.map((id) => ({ matchIds: byPlayer.get(id)!.map((g) => g.matchId), championIds: byPlayer.get(id)!.map((g) => g.championId ?? "") }))));
 
   // The full pool's totals per position and champion (the board's statement's answer, as read now).
   const totals = new Map<string, PoolTotals>();
@@ -255,6 +243,7 @@ export async function runMultikillMethodAudit(db: Db, options: { now?: Date } = 
     games: byPlayer.get(id)!.map((g) => ({ matchId: g.matchId, role: g.role, championId: g.championId, queueId: g.queueId, durationS: g.durationS, counts: multikillCountsOf(g) })),
     oldScore: oldById.get(id)?.score != null ? shownScore(oldById.get(id)!.score!) : null,
     oldRanked: oldById.get(id)?.status === "ranked",
+    baseline: boardFor(id),
     leaveOneOut: full.length ? tableOf(subtractTotals(full, looTotals[i] ?? [])) : null,
   }));
 
@@ -291,5 +280,5 @@ export async function runMultikillMethodAudit(db: Db, options: { now?: Date } = 
   const summary = methodAuditSummary(input);
   summary.cost.totalMs = Math.round(performance.now() - started);
   summary.cost.answerBytes = JSON.stringify(summary).length;
-  return { summary, labelledIds: performanceOrder(members, rule, board, nameOf) };
+  return { summary, labelledIds: performanceOrder(members, rule, nameOf) };
 }

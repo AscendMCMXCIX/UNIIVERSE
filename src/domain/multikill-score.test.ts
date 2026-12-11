@@ -132,7 +132,7 @@ describe("each multikill once, at its largest", () => {
     expect(a.made).toBe(10);
     expect(b.made).toBe(10);
     expect(a.score).toBe(b.score);
-    // The page still has Riot's own counters (data-riot); the score never counts the penta's smaller kills.
+    // Riot's own counters stay as they are; the score never counts the penta's smaller kills.
     expect(a.counts).toEqual(mk(10, 1, 1, 1));
     expect(scoreMember("a", asNested, "separate").made, "nested counters read as separate would count the penta four times").toBe(13);
   });
