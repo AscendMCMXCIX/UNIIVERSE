@@ -444,8 +444,10 @@ Riot item, spell or rune icon (`IconImg`) is a plain tile where the slot is empt
 initials, named in its title, where its image failed. Give images their width and height, load
 below-the-fold ones lazily, and keep uploaded brand images small ([HOSTING_USAGE.md](HOSTING_USAGE.md)).
 Every image address an element loads goes through `imageSrc` once: unchanged on the website, it sends
-the desktop's images through its shell's image cache (ADR 0014), and `src/app/image-sinks.test.ts`
-fails on a component that shows an image without it (or a reason in its list).
+the desktop's images through its shell's image cache (ADR 0014). `src/app/image-sinks.test.ts` fails
+on a file that shows an image without importing it (or a reason in its list). It checks the file, not
+each element, so map every element of a file that already maps one: on the desktop an element that
+skips it is refused by the page's policy and shows its stand-in for good.
 
 ## Responsive and accessible
 

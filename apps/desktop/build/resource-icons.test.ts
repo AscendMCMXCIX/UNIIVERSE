@@ -127,13 +127,17 @@ describe("the resource icons step", () => {
   });
 
   it("has the development server answer a listed icon's address with its bytes, and nothing else", () => {
-    const dir = folder(["a.example.png", "b.example.png"]);
+    // c.example.png is in the folder but not in the list, as a file added while the server runs would be (its start fails on one already there).
+    const dir = folder(["a.example.png", "b.example.png", "c.example.png"]);
     const plugin = resourceIcons({ dir, assets: FIXTURE });
     const bytes = readFileSync(join(dir, "a.example.png"));
     expect(serve(plugin, "/resource-icons/a.example.png")).toMatchObject({ passed: false, status: 200, body: bytes, headers: { "content-type": "image/png" } });
     expect(serve(plugin, "/resource-icons/a.example.png?v=1").body).toEqual(bytes);
     expect(serve(plugin, "/resource-icons/a.example.png", "HEAD")).toMatchObject({ passed: false, status: 200, body: undefined });
+    // A file the folder holds that the list does not name, a listed name spelled another way, a file it does not hold.
     expect(serve(plugin, "/resource-icons/c.example.png")).toMatchObject({ passed: false, status: 404 });
+    expect(serve(plugin, "/resource-icons/%61.example.png")).toMatchObject({ passed: false, status: 404 });
+    expect(serve(plugin, "/resource-icons/d.example.png")).toMatchObject({ passed: false, status: 404 });
     expect(serve(plugin, "/resource-icons/..%2Fa.example.png")).toMatchObject({ passed: false, status: 404 });
     expect(serve(plugin, "/team").passed).toBe(true);
     expect(serve(plugin, "/assets/a.example.png").passed).toBe(true);

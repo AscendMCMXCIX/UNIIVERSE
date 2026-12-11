@@ -18,9 +18,9 @@
 #
 # When it runs, as the owner approved D5 (ready pull requests that touch the desktop or shared code,
 # and by hand):
-# - ready pull requests that change the desktop, the web code and migrations it compiles, the root
-#   files its build and specs read, the install, or this file. Drafts are skipped; marking one
-#   "Ready for review" runs it (as CI does).
+# - ready pull requests that change the desktop, the web code and migrations it compiles, the web's
+#   resource icons it ships, the root files its build and specs read, the install, or this file.
+#   Drafts are skipped; marking one "Ready for review" runs it (as CI does).
 # - by hand (workflow_dispatch), for a branch whose pull request is not ready yet, so a lane's work
 #   can run on Windows while it takes shape: Actions → Desktop → Run workflow once this file is on
 #   main. Before that, GitHub's REST API or CLI, which can dispatch a workflow on any branch once it
@@ -50,14 +50,17 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
     # Every file outside apps/desktop the jobs read (apps/desktop/scripts/desktop-workflow.test.ts
-    # holds the list): the web code and migrations the desktop compiles; the root PostCSS
-    # configuration, which Vite loads because apps/desktop has none; the root tsconfig.json, which
-    # Vite's transform reads for the web's files; the browser tests' Data Dragon pin, which the demo
-    # database image takes; the install; the line endings of the Windows checkout; this file.
+    # holds the list): the web code and migrations the desktop compiles; the web's resource icons,
+    # which both desktop builds emit and check against their list (not the rest of public/, which
+    # only the website serves); the root PostCSS configuration, which Vite loads because
+    # apps/desktop has none; the root tsconfig.json, which Vite's transform reads for the web's
+    # files; the browser tests' Data Dragon pin, which the demo database image takes; the install;
+    # the line endings of the Windows checkout; this file.
     paths:
       - "apps/desktop/**"
       - "src/**"
       - "drizzle/**"
+      - "public/resource-icons/**"
       - "postcss.config.mjs"
       - "tsconfig.json"
       - "e2e/ddragon-version.ts"

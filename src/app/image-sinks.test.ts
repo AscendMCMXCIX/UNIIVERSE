@@ -14,6 +14,10 @@ import { describe, expect, it } from "vitest";
   reason it needs none. The element maps its address once and uses the result everywhere it
   compares it (docs/STANDARDS.md, "Images"); a component that shows images through RemoteImage,
   BrandImage, Avatar or another component that maps them shows none of its own here.
+
+  The check reads each file, not each element: it cannot tell that a second element, in a file that
+  imports imageSrc, skipped it. Each element is its author's to map; the desktop's read-paths spec
+  (apps/desktop/e2e/read-paths.spec.ts) catches one that skipped it only where the demo data renders it.
 */
 
 const SRC = join(process.cwd(), "src");
@@ -63,7 +67,7 @@ function components(dir: string): string[] {
   });
 }
 
-describe("every image a component shows goes through imageSrc", () => {
+describe("every file that shows an image imports imageSrc", () => {
   const files = components(SRC).map((path) => ({ file: relative(SRC, path).split("\\").join("/"), source: readFileSync(path, "utf8") }));
   const showing = files.filter(({ source }) => imageSinks(source).length > 0);
 
@@ -75,7 +79,7 @@ describe("every image a component shows goes through imageSrc", () => {
     }
   });
 
-  it("maps every image's address with imageSrc, but in the files listed with their reasons", () => {
+  it("finds imageSrc imported in every file that shows an image, but the files listed with their reasons", () => {
     expect(files.map(({ file, source }) => imageSinkProblem(file, source)).filter(Boolean)).toEqual([]);
   });
 

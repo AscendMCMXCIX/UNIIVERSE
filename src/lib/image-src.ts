@@ -11,8 +11,11 @@ import { DATA_DRAGON_ORIGIN } from "@/domain/player-card";
   cache in front of them, by replacing the address's prefix. So shared code keeps building the
   web's addresses, and each element that shows an image maps its address once, with imageSrc, and
   uses the result everywhere it compares it (useImageFailure reads the element's src back).
-  src/app/image-sinks.test.ts holds every image element, srcSet, new Image() and CSS url() in a
-  component to that, or to its list of exceptions with their reasons.
+  src/app/image-sinks.test.ts checks each file, not each element: a .tsx file under src/ that
+  shows an image (an <img> or <source>, new Image(), a CSS url()) imports imageSrc, or is on its
+  list of exceptions with their reasons. It cannot tell that a second element in a file that
+  already maps one skipped the seam: map every element. The desktop's read-paths spec
+  (apps/desktop/e2e/read-paths.spec.ts) catches such an element only where the demo data renders it.
 */
 
 /** The address an element should load for `url`: on the website, `url` itself. Null and undefined pass through. */

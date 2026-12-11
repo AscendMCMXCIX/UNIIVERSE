@@ -83,6 +83,7 @@ const INPUTS: Record<string, string> = {
   "postcss.config.mjs": "Vite's PostCSS configuration: apps/desktop has none, so Vite searches up to the root's",
   "tsconfig.json": "the TypeScript configuration Vite's transform reads for the web's files under src/",
   "e2e/ddragon-version.ts": "the Data Dragon pin of the demo database image (scripts/ensure-demo-image.mjs)",
+  "public/resource-icons/op.gg.png": "the web's resource icons, which both desktop builds emit and check against RESOURCE_ICON_ASSETS (build/resource-icons.ts), one file for the folder",
   "package.json": "the install",
   "pnpm-lock.yaml": "the install",
   "pnpm-workspace.yaml": "the install",
