@@ -222,6 +222,12 @@ export const CHECKS = Object.freeze({
     hooks: false,
   },
   roundTrip: { name: "a new size and position are saved within a second, and the next launch opens there", mode: "release", hooks: false },
+  // Attach mode's probe (PLAN-phase8 K8, F0): release mode, last, once every session has ended, since it starts the app on its own data folder.
+  attach: {
+    name: "F0, attach mode: the check starts the WebDriver build itself with no WEBVIEW2_* variable, its DevTools port is under the folder in use, a session attached through tauri-driver answers a WebDriver command, the same after a relaunch, and the DevTools protocol fallback, forced once, answers",
+    mode: "release",
+    hooks: false,
+  },
 });
 
 /** Each check's name, by its id: what native-check.mjs records and skips under. */

@@ -72,8 +72,8 @@
   Each check declares the mode it runs in (scripts/native-check-modes.mjs, CHECKS): the window's own
   checks (its first appearance and title, the links it opens, one instance, the throttle, its size and
   position) and the image, download and clipboard checks, all driven by script, in release mode (K14),
-  the app's start in the mode of its shell, and the shell's policy, IPC, commands, server calls and
-  User-Agent in both. A check recorded in a mode that does not declare it
+  as attach mode's probe (F0), the app's start in the mode of its shell, and the shell's policy, IPC,
+  commands, server calls and User-Agent in both. A check recorded in a mode that does not declare it
   fails, and so does one of the mode that no branch decided. Pointed at the other shell (--app), each
   mode fails: the shell's identity, its policy and the app's own checks tell the two apart.
 
@@ -157,6 +157,25 @@
   comes after the app's window has been closed and its processes, WebView2's among them, have
   exited, and before its session is deleted, when msedgedriver removes that profile.
 
+  Attach mode's probe (F0: PLAN-phase8 K8 and 8a, local-protection.md §3.13) runs on Windows, last in
+  release mode, once every session has ended. msedgedriver's launch mode, like the check's own
+  launches, gives the app's web view a profile elsewhere, and after a restart its session points at
+  a process that has gone; so the checks of phase 8 that sign in or cross a restart attach instead,
+  and F0 shows that this works on the machine (scripts/native-check-attach.mjs). The check starts
+  the WebDriver build itself, with no WEBVIEW2_* variable; finds its DevTools port in the
+  DevToolsActivePort file under the folder in use (the one web-folder.json names, or on phase 7's
+  build, which writes none, the top-level EBWebView under the app's data folder), once the port
+  answers as the browser the file names, and checks that the app's web view runs on that folder;
+  forces the fallback once, the DevTools protocol over Node's own WebSocket (/json/list, then
+  Runtime.evaluate), which drives the page where msedgedriver will not attach; attaches a session
+  through tauri-driver ({"browserName": "webview2", "ms:edgeOptions": {"debuggerAddress":
+  "127.0.0.1:<port>"}}, which tauri-driver passes through), which must answer one WebDriver command
+  on the app's origin; then closes the app (WM_CLOSE) and, for a new launch, finds a new browser's
+  port and attaches again. F0 opens only a web view profile it makes, since it opens it with a
+  DevTools port: as it starts the app's data folder must hold none (no web-folder.json, webview or
+  EBWebView), and what it made there is removed as it ends. Its detail gives kinds, counts and
+  booleans: no path, no browser id.
+
   A check this platform cannot run is skipped with its reason printed, and counted apart from the
   passes. A skip never fails the run; a check the platform can run is never skipped. The closing
   tally names every check under its outcome. With GITHUB_STEP_SUMMARY set (GitHub Actions), the
@@ -187,6 +206,23 @@ import { basename, delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { connectSrcProblems, parsePolicy, RELEASE_BUDGET, samePolicy, servedPolicy, withinBudget } from "../build/policy.mjs";
 import { targetDirectory } from "./build-shells.mjs";
+import {
+  ATTACH_WITHIN,
+  attachCapabilities,
+  attachEnvironment,
+  BROWSER_FOLDER,
+  browserOf,
+  cdpEvaluate,
+  describeFolder,
+  folderInUse,
+  PORT_FILE,
+  retryUntil,
+  sameWindowsFolder,
+  waitForPort,
+  WEB_FOLDER_STATE,
+  WEB_ROOT,
+  withoutPaths,
+} from "./native-check-attach.mjs";
 import {
   describeHolders,
   fileError,
@@ -1177,6 +1213,200 @@ async function endSession() {
   if (processes.length === 0 || (await allExited(processes))) return true;
   info(`a session's app or its web view still ran ${ENDED_WITHIN / 1000} s after its session ended`);
   return false;
+}
+
+// ---- Attach mode (PLAN-phase8 K8 and 8a; local-protection.md §3.13): F0, on Windows ----
+/** The app's own origin on Windows, where an attached session's page must be. */
+const APP_ORIGIN_WINDOWS = "https://tauri.localhost";
+/** What the fallback asks the page: its origin, and whether Tauri's IPC is there (the app's own origin and a boolean; nothing of the page's content). */
+const ATTACH_PROBE = `({ origin: location.origin, ipc: typeof window.__TAURI_INTERNALS__ === "object" && window.__TAURI_INTERNALS__ !== null })`;
+/** An error as F0 prints it: its message with no Windows path in it (a path names the Windows account), cut short. */
+const attachError = (error) => withoutPaths(error instanceof Error ? error.message : String(error)).slice(0, 300);
+/** A URL's origin, or null for a text that is not a URL. */
+const originOf = (url) => {
+  try {
+    return new URL(url).origin;
+  } catch {
+    return null;
+  }
+};
+/**
+ * An attach start: the build under test started by the check itself, not through tauri-driver,
+ * with no WEBVIEW2_* variable (scripts/native-check-attach.mjs, attachEnvironment), so that its web
+ * view runs on the folder the app chose, which msedgedriver's launch mode and the check's other
+ * launches move; and HTTPS_PROXY at the run's refusing proxy, as every launch. Never handed the
+ * check's output pipes. The launch, with its process named by its id and creation time (null if it
+ * never ran).
+ */
+async function startAttached() {
+  const child = spawn(app, [], { env: attachEnvironment(process.env, refusingProxy), stdio: "ignore" });
+  child.on("error", () => {});
+  const root = child.pid === undefined ? null : await identifiedOnWindows(child.pid);
+  return { child, root };
+}
+/**
+ * Ends an attached launch as a member ends it: WM_CLOSE to its window (the Win32 tool's close),
+ * then a wait for it and every process it started (WebView2's, which hold its profile folder) to
+ * exit, ENDED_WITHIN at most; any still running is ended (endOnWindows). Whether all exited by
+ * themselves, and what happened, in words.
+ */
+async function endAttached(root) {
+  if (!root) return { clean: true, said: "it had not started" };
+  const captured = processTree(await win(["snapshot", app]).catch(() => []), [root]);
+  const closed = await win(["close", root.pid, IDENTIFIER, ENDED_WITHIN], { timeout: ENDED_WITHIN + 15_000 }).catch(() => null);
+  const waited = captured.length ? await win(["wait-exit", ENDED_WITHIN, ...captured.map(identity)], { timeout: ENDED_WITHIN + 15_000 }).catch(() => ({ exited: false })) : { exited: true };
+  if (closed?.exited && waited.exited) return { clean: true, said: `closed by WM_CLOSE: it exited after ${closed.exitMs} ms, with the ${captured.length} processes it had` };
+  const ended = await endOnWindows([root], captured).then(describeEnd, (error) => `the check could not end it: ${attachError(error)}`);
+  const closing = closed === null ? "its window could not be asked to close" : closed.exited ? "it exited after WM_CLOSE, not all its processes did" : `it still ran ${ENDED_WITHIN / 1000} s after WM_CLOSE`;
+  return { clean: false, said: `${closing}: ${ended}` };
+}
+/**
+ * Attaches a session to the browser at `port` through tauri-driver (attachCapabilities: no
+ * tauri:options, which tauri-driver passes through, so msedgedriver launches nothing), asks it one
+ * WebDriver command, the page's address, until it is on the app's origin (30 s at most), and
+ * deletes the session whatever happened. Whether the command answered on the app's origin (and why
+ * not), and the engine the session reports. Throws when the session does not start.
+ */
+async function attachAndAsk(port) {
+  const started = await wd("POST", "/session", attachCapabilities(port), ATTACH_WITHIN);
+  const id = started?.sessionId;
+  if (typeof id !== "string") throw new Error("tauri-driver answered the attach session without a session id");
+  try {
+    const asked = await retryUntil(
+      () => wd("GET", `/session/${id}/url`, undefined, 10_000),
+      (url) => (originOf(url) === APP_ORIGIN_WINDOWS ? true : `the page was at the origin ${originOf(url) ?? "of no URL"}`),
+      { within: 30_000 },
+    );
+    const capabilities = started.capabilities ?? {};
+    const engine = `${capabilities.browserName ?? "?"} ${capabilities.browserVersion ?? "?"}, msedgedriver ${capabilities.msedge?.msedgedriverVersion?.split(" ")[0] ?? "?"}`;
+    return { answered: asked.ok, why: asked.ok ? "" : asked.why, engine };
+  } finally {
+    await wd("DELETE", `/session/${id}`, undefined, 30_000).catch(() => {});
+  }
+}
+/**
+ * Whether the app's web view runs on `folder`: one of the profile folders its WebView2 processes
+ * name (--user-data-dir, scripts/native-check-win32.mjs, webViewDataFolders), each resolved to its
+ * long name first; and how many they name.
+ */
+function webViewRunsOn(folder) {
+  const real = (path) => {
+    try {
+      return realpathSync.native(path);
+    } catch {
+      return path;
+    }
+  };
+  const folders = webViewDataFolders(webViewCommandLines(), basename(app));
+  return { on: folders.some((each) => sameWindowsFolder(real(each), real(folder))), count: folders.length };
+}
+/**
+ * F0 (local-protection.md §3.13, on phase 7's build): attach mode works on this machine. The check
+ * starts the WebDriver build itself twice (startAttached), each time once nothing of the app runs.
+ * Each launch's DevTools port must be found under the folder in use (folderInUse: on phase 7's
+ * build, which writes no web-folder.json, the top-level EBWebView), answer as the browser its port
+ * file names (waitForPort), and be the profile the app's web view runs on; and a session attached
+ * through tauri-driver must answer one WebDriver command on the app's origin (attachAndAsk). The
+ * second launch's port file must name a new browser. The fallback, the DevTools protocol over
+ * Node's own WebSocket (cdpEvaluate), is forced once, on the first launch, before any session
+ * attaches. Nothing of a member's is opened: the app's data folder must hold no web view profile as
+ * F0 starts (no web-folder.json, webview or EBWebView: F0 opens one only with the WebDriver build's
+ * DevTools port), and what F0 made there is removed as it ends. Its verdict and its detail, in
+ * kinds, counts and booleans: no path, no browser id.
+ */
+async function attachProbe() {
+  // Every launch shares the instance lock, and a profile folder holds one browser: nothing of the app may run.
+  await endSession();
+  await endAppsOnWindows(await appProcessesOnWindows().catch(() => []), "an app left running before F0");
+  const where = () => folderInUse(memberDataFolder);
+  const made = [WEB_FOLDER_STATE, WEB_ROOT, BROWSER_FOLDER].map((name) => join(memberDataFolder, name));
+  const there = made.filter((path) => existsSync(path));
+  if (there.length) {
+    return [
+      false,
+      `the app's data folder already holds ${there.map((path) => basename(path)).join(", ")}: F0 opens only a web view profile it makes itself, since it opens it with the WebDriver build's DevTools port, and removes it as it ends (on a machine of your own, remove them first)`,
+    ];
+  }
+  const verdict = { attached: false, under: false, answered: false, again: false, fallback: false };
+  const notes = [];
+  const yes = (value) => (value ? "yes" : "NO");
+  const judged = () => [
+    Object.values(verdict).every(Boolean),
+    `attached: ${yes(verdict.attached)}; its port under the folder in use: ${yes(verdict.under)}; one WebDriver command answered: ${yes(verdict.answered)}; the same after a relaunch: ${yes(verdict.again)}; the fallback, forced: ${yes(verdict.fallback)}. ${notes.join("; ")}`,
+  ];
+  /** Why a launch's port was not found, in counts and booleans: the app's processes, its web view's profile folders, the port file. */
+  const missing = async (folder) => {
+    const apps = (await appProcessesOnWindows().catch(() => [])).length;
+    const on = folder ? webViewRunsOn(folder) : null;
+    const file = folder ? existsSync(join(folder, PORT_FILE)) : false;
+    return `${apps} process(es) of the build ran; its web view named ${on ? `${on.count} profile folder(s), the folder in use ${on.on ? "among them" : "not among them"}` : "no folder the check could compare"}; a ${PORT_FILE} ${file ? "was" : "was not"} there`;
+  };
+  let launch = null;
+  try {
+    // The first launch: its port under the folder in use, answering as the browser its file names.
+    launch = await startAttached();
+    const firstLaunch = launch;
+    const first = firstLaunch.root ? await waitForPort({ where, previous: null, gone: () => firstLaunch.child.exitCode !== null }) : { ok: false, why: "the app did not start" };
+    if (!first.ok) {
+      notes.push(`the first launch: ${attachError(first.why)} (${await missing(where().folder)})`);
+      return judged();
+    }
+    const firstOn = webViewRunsOn(first.folder);
+    verdict.under = firstOn.on;
+    notes.push(
+      `the first launch's port was under ${describeFolder(first)} after ${(first.ms / 1000).toFixed(1)} s, answering as the browser it names, ${firstOn.on ? "the profile its web view runs on" : `not the profile its web view runs on (its web view names ${firstOn.count} profile folder(s), not that one)`}`,
+    );
+    // The fallback, forced: the DevTools protocol over Node's own WebSocket, before any session attaches.
+    const fallback = await retryUntil(
+      () => cdpEvaluate(first.port, ATTACH_PROBE, { origin: APP_ORIGIN_WINDOWS }),
+      (value) => (value?.origin === APP_ORIGIN_WINDOWS ? true : "the page was not on the app's origin"),
+      { within: 30_000 },
+    );
+    verdict.fallback = fallback.ok && fallback.value.ipc === true;
+    notes.push(`the fallback: ${fallback.ok ? `Runtime.evaluate over Node's WebSocket answered on the app's origin, Tauri's IPC ${fallback.value.ipc === true ? "there" : "missing"}` : `no answer (${attachError(fallback.why)})`}`);
+    // A session attached through tauri-driver: one WebDriver command.
+    const one = await attachAndAsk(first.port).catch((error) => ({ error }));
+    verdict.attached = !("error" in one);
+    verdict.answered = !("error" in one) && one.answered;
+    // Whether deleting an attached session leaves the browser running (what the checks that attach after a restart rely on), for the record.
+    await sleep(1000);
+    const stayed = (await browserOf(first.port)) === first.browser;
+    notes.push(
+      "error" in one
+        ? `no session attached (${attachError(one.error)})`
+        : `a session attached (${one.engine}), its page's address ${one.answered ? "on the app's origin" : `not on the app's origin (${attachError(one.why)})`}; its browser ${stayed ? "still answered" : "no longer answered"} once the session was deleted`,
+    );
+    // A relaunch: the first launch closed as a member closes it, then the app started again, on a new browser.
+    const closedFirst = await endAttached(firstLaunch.root);
+    launch = null;
+    if (!closedFirst.clean) notes.push(`the first launch: ${closedFirst.said}`);
+    launch = await startAttached();
+    const secondLaunch = launch;
+    const second = secondLaunch.root ? await waitForPort({ where, previous: first.browser, gone: () => secondLaunch.child.exitCode !== null }) : { ok: false, why: "the app did not start" };
+    if (!second.ok) notes.push(`after a relaunch: ${attachError(second.why)} (${await missing(where().folder)})`);
+    else {
+      const secondOn = webViewRunsOn(second.folder);
+      const again = await attachAndAsk(second.port).catch((error) => ({ error }));
+      verdict.again = secondOn.on && !("error" in again) && again.answered;
+      const answered = "error" in again ? `no session attached (${attachError(again.error)})` : again.answered ? "attached again, on the app's origin" : `attached again, not on the app's origin (${attachError(again.why)})`;
+      notes.push(`after a relaunch: a new browser's port under ${describeFolder(second)} after ${(second.ms / 1000).toFixed(1)} s, ${secondOn.on ? "the profile its web view runs on" : "not the profile its web view runs on"}; ${answered}`);
+    }
+    const closedSecond = await endAttached(secondLaunch.root);
+    launch = null;
+    if (!closedSecond.clean) notes.push(`the second launch: ${closedSecond.said}`);
+    return judged();
+  } finally {
+    if (launch?.root) await endAttached(launch.root).catch(() => {});
+    // What F0 made in the app's data folder goes: it was not there as F0 started.
+    for (const path of made) {
+      if (!existsSync(path)) continue;
+      try {
+        rmSync(path, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+      } catch (error) {
+        info(`F0 could not remove the ${basename(path)} it made in the app's data folder (${fileError(error)}): the next run's F0 stops until it is gone`);
+      }
+    }
+  }
 }
 /** The primary monitor on Windows (the Win32 tool's monitors), once the check has asked. */
 let primary = null;
@@ -2822,6 +3052,25 @@ try {
           // into the session's data folder while that step removed it, and the run failed.
           await endSession();
         }
+      }
+    }
+  }
+  // ---- F0, attach mode's probe (PLAN-phase8 K8 and 8a): last, once every session has ended ----
+  // On Windows the check starts the WebDriver build itself, on its own data folder, and attaches.
+  // Linux has nothing to attach to, and nothing that launch mode moves.
+  const attachName = CHECK.attach;
+  if (runs("attach")) {
+    if (!windows) {
+      skip(
+        attachName,
+        "attach mode is WebView2's: WebKitWebDriver attaches to no running browser, and WebKitGTK writes no DevToolsActivePort; on Linux each launch's web view keeps its data in that launch's own data folder already (XDG_DATA_HOME), which launch mode does not move. scripts/native-check-attach.test.ts holds the port file's parsing, the capabilities and the deadlines here, and F0 runs on Windows",
+      );
+    } else if (!win32.tool) record(attachName, false, noWin32);
+    else {
+      try {
+        record(attachName, ...(await attachProbe()));
+      } catch (error) {
+        failUndecided([attachName], error);
       }
     }
   }
