@@ -99,21 +99,22 @@ cd apps/desktop && xvfb-run -a dbus-run-session -- keyctl session - node scripts
 
 **On Windows** (with D5): the same script, with Microsoft's Edge driver matching the installed WebView2. There is no `keyctl`, and the real Credential Manager is used.
 
-## 5. The Windows workflow (D5, for the owner's approval)
+## 5. The Windows workflow (D5, approved 9 Dec 2026)
 
-A new workflow, so it needs the owner's approval (`CLAUDE.md` §6). Outline:
+`.github/workflows/desktop.yml`, approved by the owner on 9 Dec 2026 (D5). Outline:
 
-- **Triggers:** ready pull requests that change `apps/desktop/`, `src/`, `drizzle/`, the workflow, or another file the jobs read (`package.json`, `pnpm-lock.yaml`, `pnpm-workspace.yaml`, `.npmrc`, `.gitattributes`, `postcss.config.mjs`, `tsconfig.json`, `e2e/ddragon-version.ts`); and by hand. Never on a schedule.
+- **Triggers:** pull requests that are not drafts and change a file the jobs read (the workflow's `paths`, which `apps/desktop/scripts/desktop-workflow.test.ts` keeps complete), and by hand. Never on a schedule.
 - **Linux job:** the desktop client's typecheck, unit tests, build and Playwright specs.
 - **Windows job** (`windows-2025`):
   - the desktop's unit tests, so the build's path rules and its real builds of fixtures run on Windows' own paths;
   - the shell built with MSVC, which runs the desktop build with its end-of-build checks;
   - `cargo test`, the Credential Manager test included, and `clippy`;
   - the native check through `tauri-driver` and the Edge driver;
-  - started by hand with `package_checks` set to true, never on pull requests: the MSIX package, signed with a throwaway certificate trusted only on the runner, installed, upgraded and uninstalled, as administrator and as a new standard user with Defender on (D2 and A7, ADR 0021).
+  - started by hand with `package_checks` set to true, never on pull requests: the MSIX package, signed with a throwaway certificate trusted only on the runner, installed, started and removed, as administrator and as a new standard user with Defender on, and the per-user installer for that standard user (D2 and A7, ADR 0021);
+  - started by hand with `bitlocker_probe` set to true: D4's BitLocker probe (`apps/desktop/scripts/bitlocker-probe.ps1`), which takes a test drive through BitLocker's states and reads each as the administrator, the administrator's unelevated process and a new standard user. It never fails the job.
 - **Safeguards,** as the existing workflows have them: read-only permissions, no secrets, cancel-in-progress, timeouts, and `actionlint` before pushing.
 - **No installer is uploaded as an artifact:** on a public repository anyone could download it.
-- **Cost:** none in Actions minutes, since standard runners are free on a public repository. An estimated 20–30 minutes of wall-clock time per run, to be measured.
+- **Cost:** none in Actions minutes, since standard runners are free on a public repository. Measured on 10–11 Dec 2026: 15–36 minutes of wall-clock time per run as the jobs grew, the package checks and the probe included, and 51 minutes once, for an early run of the package checks.
 
 ## 6. The release candidate's test list
 

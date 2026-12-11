@@ -314,7 +314,8 @@ Every row of `FEATURE_PARITY.md` gets its desktop implementation:
   - the sync status, and the freshness and connection indicators;
   - keyboard navigation;
   - scaling at 100, 125, 150 and 200%;
-  - resizing against the one-screen pages.
+  - resizing against the one-screen pages;
+  - the taskbar jump list: the installed web app's four shortcuts (My Profile, Team, Champions, Resources). It is a new native power, with its own permission, test and record (ADR 0019, Q3; `CLAUDE.md` §9).
 - **Refinements** toward the directive's "premium" feel go into the shared system, which both clients get. They are reviewed with screenshots, and approved design decisions are kept (directive §13).
 - **Accessibility:** axe on the desktop's pages.
 
