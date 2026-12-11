@@ -603,6 +603,8 @@ test.describe("the local copy's lifecycle", () => {
       page = await device.restart();
       await filesPage(device, page);
       const after = await onDisk(page);
+      // The control check's directory went with the start that made it (M1-LC-1): the copy and its seal alone.
+      expect(after.root).toEqual([COPY, SEAL]);
       expect(before.data.length).toBeGreaterThan(100);
       expect(after.data.filter((name) => before.data.includes(name))).toEqual([]);
       await writeInCopy(page, ["state.txt"], "this is not a state line\n", true);
@@ -632,7 +634,10 @@ test.describe("the local copy's lifecycle", () => {
 
       page = await device.restart();
       await filesPage(device, page);
-      expect(await removeData(page, [treeFile((await onDisk(page)).state ?? "")])).toBe(1);
+      const rebuilt = await onDisk(page);
+      // The control check's directory went with the start that made it (M1-LC-1): the copy and its seal alone.
+      expect(rebuilt.root).toEqual([COPY, SEAL]);
+      expect(await removeData(page, [treeFile(rebuilt.state ?? "")])).toBe(1);
       started = Date.now();
       await openApp(page);
       await expectReplaced(page, "It was damaged.", 30_000);

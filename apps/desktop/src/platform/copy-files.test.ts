@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { COPY_NAME, CopyBusyError, CopyStorageError, currentCopy, deleteCopy, SEAL_NAME, writeSeal, type CopyRoot, type Seal } from "./copy-files";
+import { CONTROL_NAME, COPY_NAME, CopyBusyError, CopyStorageError, currentCopy, deleteCopy, removeControl, SEAL_NAME, writeSeal, type CopyRoot, type Seal } from "./copy-files";
 
 /*
   The local copy's files (copy-files.ts), on an in-memory stand-in for the app's private file system:
-  its names, the seal's read rules, the seal's writing, and deleteCopy's contract (what it removes,
-  in which order, what it leaves, and how it fails).
+  its names, the seal's read rules, the seal's writing, deleteCopy's contract (what it removes, in
+  which order, what it leaves, and how it fails), and the removal of the control check's directory.
 */
 
 const domError = (name: string, message = `refused (${name})`) => new DOMException(message, name);
@@ -267,5 +267,70 @@ describe("deleting the copy", () => {
     const root = rootWith();
     root.stubborn.add(COPY_NAME);
     await expect(deleteCopy(root, sleeps())).rejects.toThrow(new CopyStorageError("the local copy's directory is still there after its deletion"));
+  });
+});
+
+describe("removing the control check's directory", () => {
+  const sleeps = () => {
+    const waited: number[] = [];
+    return { waited, sleep: async (ms: number) => void waited.push(ms) };
+  };
+  /** A root with the copy, its seal and other code's entries, and a control check's directory left beside them. */
+  const withControl = () => {
+    const root = rootWith();
+    root.entries.set(CONTROL_NAME, { kind: "dir", entries: ["state.txt", "data"] });
+    return root;
+  };
+
+  it("is a directory of its own beside the copy, never the copy's", () => {
+    expect(CONTROL_NAME).toBe("uniiverse-copy-control");
+    expect(CONTROL_NAME).not.toBe(COPY_NAME);
+  });
+
+  it("removes it with everything in it, then checks it is gone; the copy, its seal and other entries stay", async () => {
+    const root = withControl();
+    await removeControl(root, sleeps());
+    expect(root.calls).toEqual([`getDirectoryHandle ${CONTROL_NAME}`, `removeEntry ${CONTROL_NAME} recursive`, `getDirectoryHandle ${CONTROL_NAME}`]);
+    expect([...root.entries.keys()].sort()).toEqual([COPY_NAME, SEAL_NAME, "notes.txt", "other-dir"].sort());
+    expect(root.entries.get(SEAL_NAME)).toEqual({ kind: "file", content: JSON.stringify(SEAL) });
+  });
+
+  it("asks for it, and removes nothing, where there is none", async () => {
+    const root = rootWith();
+    await removeControl(root, sleeps());
+    expect(root.calls).toEqual([`getDirectoryHandle ${CONTROL_NAME}`]);
+  });
+
+  it("asks again for a held directory after 500, 1000 and 1500 ms, then throws CopyBusyError", async () => {
+    const root = withControl();
+    const held = domError("NoModificationAllowedError");
+    root.refuse.set(`removeEntry ${CONTROL_NAME} recursive`, () => held);
+    const { waited, sleep } = sleeps();
+    const error = await removeControl(root, { sleep }).then(
+      () => null,
+      (caught: unknown) => caught,
+    );
+    expect(error).toBeInstanceOf(CopyBusyError);
+    expect((error as Error).cause).toBe(held);
+    expect(waited).toEqual([500, 1000, 1500]);
+    expect(root.entries.has(CONTROL_NAME)).toBe(true);
+    expect(root.calls.filter((call) => call.split(" ")[1] !== CONTROL_NAME)).toEqual([]);
+  });
+
+  it("turns any other refusal into a CopyStorageError, and does not return while the directory is still there", async () => {
+    for (const call of [`getDirectoryHandle ${CONTROL_NAME}`, `removeEntry ${CONTROL_NAME} recursive`]) {
+      const root = withControl();
+      const refusal = domError("NotReadableError");
+      root.refuse.set(call, () => refusal);
+      const error = await removeControl(root, sleeps()).then(
+        () => null,
+        (caught: unknown) => caught,
+      );
+      expect(error, call).toBeInstanceOf(CopyStorageError);
+      expect((error as Error).cause).toBe(refusal);
+    }
+    const stubborn = withControl();
+    stubborn.stubborn.add(CONTROL_NAME);
+    await expect(removeControl(stubborn, sleeps())).rejects.toThrow(new CopyStorageError("the control check's directory is still there after its deletion"));
   });
 });

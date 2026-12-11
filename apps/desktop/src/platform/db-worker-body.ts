@@ -10,8 +10,12 @@
     - open: the sealed copy, checked and migrated before any window reads it (db-prepare.ts);
     - create: a new copy (the window has made sure there is none), from an image when it gives one,
       else empty, at this build's schema (PGlite runs initdb);
-    - control: a database in memory, made at this build's schema and checked: it proves this build
-      can make a copy, before the window deletes one.
+    - control: the control check, before the window deletes a copy. A database is made at this
+      build's schema in the directory the window names (never the copy's: copy-files.ts,
+      CONTROL_NAME), through the copy's own path (the copy factory, the pool, the handle watch),
+      closed, then opened again and checked as a sealed copy is. It proves that this build can make a
+      copy on disk and open it again, so a build or a web view that cannot never gets a good copy
+      deleted (M1-LC-1: a database made in memory proved neither).
   It tells the window how the start goes (db-messages.ts): the stage at once, then ready or failed;
   after ready, damage, a full disk or a crash met while the app runs.
 
@@ -37,7 +41,7 @@ export interface MigrationRequest {
 /** What the window asks the worker for (local-db.ts passes it as PGliteWorker's meta). */
 export interface LocalDbMeta {
   mode: DbMode;
-  /** The copy's directory in the OPFS root (open and create). */
+  /** The directory in the OPFS root: the copy's (open and create), or the control check's (control). */
   name: string;
   /** The image a new copy starts from: test builds only (create). */
   seed?: Blob;
@@ -58,10 +62,8 @@ export interface DbWorkerDeps {
   post(message: unknown): void;
   /** FileSystemDirectoryHandle's, FileSystemFileHandle's and FileSystemSyncAccessHandle's prototypes, which the handle watch wraps. */
   prototypes: HandlePrototypes;
-  /** The copy's database over the private file system (open and create). */
+  /** A database over the private file system, in meta.name: the copy's (open and create), and the control check's, made then opened again. */
   copy(meta: LocalDbMeta): CopyDatabase;
-  /** A database in memory (control). */
-  memory(): PGlite;
   prepare: typeof prepareLocalDatabase;
   /** The test entry's; without it, meta.migrations is ignored. */
   migrations?: MigrationList;
@@ -86,7 +88,6 @@ export function workerDeps(migrations?: MigrationList): DbWorkerDeps {
     post: (message) => postMessage(message),
     prototypes: opfsPrototypes(),
     copy: (meta) => new WatchedPGlite({ fs: new OpfsAhpFS(meta.name, AHP_POOL), ...(meta.mode === "create" && meta.seed ? { loadDataDir: meta.seed } : {}) }),
-    memory: () => new PGlite(),
     prepare: prepareLocalDatabase,
     ...(migrations ? { migrations } : {}),
   };
@@ -113,7 +114,7 @@ export async function startDatabase(meta: LocalDbMeta, deps: DbWorkerDeps): Prom
   const stage = startStage(meta.mode);
   try {
     const migrations = deps.migrations && meta.migrations ? deps.migrations(meta.migrations, EMBEDDED_MIGRATIONS) : EMBEDDED_MIGRATIONS;
-    if (meta.mode === "control") return await control(migrations, deps);
+    if (meta.mode === "control") return await control(meta, migrations, deps);
     return await copy(meta, migrations, deps);
   } catch (error) {
     deps.post(dbFailure(meta.mode === "control" ? new StageError("control", error) : error, stage));
@@ -121,51 +122,79 @@ export async function startDatabase(meta: LocalDbMeta, deps: DbWorkerDeps): Prom
   }
 }
 
-async function copy(meta: LocalDbMeta, migrations: readonly EmbeddedMigration[], deps: DbWorkerDeps): Promise<PGlite> {
-  const stage = meta.mode === "open" ? "open" : "create";
-  const file = deps.prototypes.file as { createSyncAccessHandle?: unknown } | undefined;
+/** Refuses a web view without synchronous access handles, before PGlite starts: it cannot keep a database on disk. */
+function requireAccessHandles(prototypes: HandlePrototypes): void {
+  const file = prototypes.file as { createSyncAccessHandle?: unknown } | undefined;
   if (typeof file?.createSyncAccessHandle !== "function") {
     throw new StageError("features", new DOMException("This web view cannot keep the local copy on disk (no synchronous access handles)", "NotSupportedError"));
   }
+}
+
+/**
+ * Runs `start`, which starts PGlite on the private file system, under the handle watch
+ * (handle-watch.ts), and returns what it gave with the reporter the armed watch reports through:
+ *   - a file that cannot be opened ends the start at once, at `stage`, rather than leaving it
+ *     waiting for ever;
+ *   - a file refused before the watch is armed still ends the start, even one `start` got past;
+ *   - a write the disk refused before, whatever PGlite and PostgreSQL made of it: the start failed for
+ *     the full disk, at the stage it ended in.
+ */
+async function underHandleWatch<T>(deps: DbWorkerDeps, stage: "open" | "create" | "control", start: () => Promise<T>): Promise<{ value: T; report: (message: DbRuntime) => void }> {
   const report = reportOnce((message) => deps.post(message));
   const watch = watchHandles(deps.prototypes, report);
   try {
-    const pg = deps.copy(meta);
-    const started = (async () => {
-      try {
-        await pg.waitReady;
-      } catch (error) {
-        throw new StageError(stage, error);
-      }
-      return deps.prepare(pg, { sealed: meta.mode === "open", migrations, onStage: (next) => deps.post(dbStage(next)) });
-    })();
-    // A file that cannot be opened ends the start at once, rather than leaving it waiting for ever.
     const handleFailure = watch.failed.catch((error: unknown) => {
       throw new StageError(stage, error);
     });
-    const prepared = await Promise.race([started, handleFailure]);
-    // A file refused before this point still ends the start, even one the preparation got past.
+    const value = await Promise.race([start(), handleFailure]);
     try {
       watch.arm();
     } catch (error) {
       throw new StageError(stage, error);
     }
-    deps.post(dbReady(meta.mode, prepared));
-    pg.armRuntimeWatch(report);
-    return pg;
+    return { value, report };
   } catch (error) {
-    // A write the disk refused before, whatever PGlite and PostgreSQL made of it: the start failed for
-    // the full disk, at the stage it ended in (handle-watch.ts).
     const refused = watch.refusedWrite();
     if (refused === undefined) throw error;
     throw new StageError(error instanceof StageError ? error.stage : stage, refused);
   }
 }
 
-async function control(migrations: readonly EmbeddedMigration[], deps: DbWorkerDeps): Promise<PGlite> {
-  const pg = deps.memory();
-  await pg.waitReady;
-  const prepared = await deps.prepare(pg, { sealed: false, migrations });
-  deps.post(dbReady("control", prepared));
-  return pg;
+async function copy(meta: LocalDbMeta, migrations: readonly EmbeddedMigration[], deps: DbWorkerDeps): Promise<PGlite> {
+  const stage = meta.mode === "open" ? "open" : "create";
+  requireAccessHandles(deps.prototypes);
+  const { value, report } = await underHandleWatch(deps, stage, async () => {
+    const pg = deps.copy(meta);
+    try {
+      await pg.waitReady;
+    } catch (error) {
+      throw new StageError(stage, error);
+    }
+    return { pg, prepared: await deps.prepare(pg, { sealed: meta.mode === "open", migrations, onStage: (next) => deps.post(dbStage(next)) }) };
+  });
+  deps.post(dbReady(meta.mode, value.prepared));
+  value.pg.armRuntimeWatch(report);
+  return value.pg;
+}
+
+/**
+ * The control check (the window's meta names its directory): a database made at this build's schema
+ * through the copy's own factory, with no image, closed, then opened again and checked as a sealed
+ * copy is, all under one handle watch. Its failures are the control check's (startDatabase); a full
+ * disk is named as one, as the copy's are. Its database, once ready, is the window's to close; the
+ * window then removes its directory (copy-lifecycle.ts).
+ */
+async function control(meta: LocalDbMeta, migrations: readonly EmbeddedMigration[], deps: DbWorkerDeps): Promise<PGlite> {
+  requireAccessHandles(deps.prototypes);
+  const { value } = await underHandleWatch(deps, "control", async () => {
+    const made = deps.copy({ mode: "create", name: meta.name });
+    await made.waitReady;
+    await deps.prepare(made, { sealed: false, migrations });
+    await made.close();
+    const opened = deps.copy({ mode: "open", name: meta.name });
+    await opened.waitReady;
+    return { pg: opened, prepared: await deps.prepare(opened, { sealed: true, migrations }) };
+  });
+  deps.post(dbReady("control", value.prepared));
+  return value.pg;
 }

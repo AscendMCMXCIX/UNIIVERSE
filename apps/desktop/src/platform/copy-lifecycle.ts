@@ -9,10 +9,14 @@
       waits on the device: ADR 0022), so a damaged copy is deleted and rebuilt from the server, and
       no work is lost; deleteCopy touches exactly the copy's two entries (copy-files.ts);
     - before any deletion, a control check passes in the same start: a database at this build's
-      schema, made in memory, which proves this build can make the copy it is about to make. The
-      one exception is a directory never sealed, which is removed and made again silently;
+      schema, made on disk in a directory of its own (CONTROL_NAME) as a copy is made, then opened
+      again as a sealed copy is opened, and removed. It proves this build can make the copy it is
+      about to make and open it again, so a build or a web view that cannot open copies never deletes
+      a good one (M1-LC-1). The one exception is a directory never sealed, which is removed and made
+      again silently;
     - a busy copy, a full disk, a lack of memory, storage that cannot be read, an unsupported web
-      view, an opening that hangs and a broken build never delete anything;
+      view, an opening that hangs, a broken build and a control check that fails never delete
+      anything;
     - at most one automatic rebuild per start, and two in 24 hours (the recovery log); the member's
       Repair goes past these limits, never past the control check;
     - the seal is written last, once the worker reports the new copy ready and checked, so a copy cut
@@ -20,7 +24,7 @@
   Every dependency is given (CopyDeps): the window passes the OPFS root, its workers and
   localStorage; the tests pass Node stand-ins and real PGlite.
 */
-import { BUSY_RETRY_DELAYS_MS, COPY_FORMAT, COPY_PG_MAJOR, CopyBusyError, CopyStorageError, currentCopy, deleteCopy, writeSeal, type CopyRoot, type CopyState, type Seal } from "./copy-files";
+import { BUSY_RETRY_DELAYS_MS, COPY_FORMAT, COPY_PG_MAJOR, CopyBusyError, CopyStorageError, currentCopy, deleteCopy, removeControl, writeSeal, type CopyRoot, type CopyState, type Seal } from "./copy-files";
 import type { CopyStore } from "./copy-store";
 import type { CopyStage, Verdict } from "./db-check";
 import { CopyOpenError, CopyStuckError, WorkerLoadError, type DbReady, type DbStage } from "./db-messages";
@@ -54,15 +58,15 @@ const STORAGE_REFUSALS = new Set(["NotReadableError", "SecurityError", "NotAllow
  *    2. busy: NoModificationAllowedError, at any stage;
  *    3. storage-full: 53100, QuotaExceededError, the hint "Check free disk space.", "File too large"
  *       or "No space left on device"; or any failure to open (the watchdog's included: it watches
- *       the opening), create or migrate while the storage estimate is low (`estimateLow`, under
- *       64 MiB free);
+ *       the opening), create, migrate or run the control check (which makes a database on disk)
+ *       while the storage estimate is low (`estimateLow`, under 64 MiB free);
  *    4. resources: 53200, 53000, a RangeError about memory;
  *    5. stuck: the watchdog;
  *    6. storage-unavailable: NotReadableError, SecurityError, NotAllowedError, UnknownError,
  *       InvalidStateError or AbortError; a seal that cannot be read or written (stage seal);
  *       SQLSTATE class 58 while creating;
- *    7. app-broken: the control check; the worker's script not loading; any other failure while
- *       creating (`creating`), which is never rebuilt;
+ *    7. app-broken: any other failure of the control check; the worker's script not loading; any
+ *       other failure while creating (`creating`), which is never rebuilt;
  *    8. incompatible: the precheck's verdict incompatible;
  *    9. damaged, on a sealed copy: the precheck's verdict damaged; any postcheck failure; at the
  *       open stage a SyntaxError (a state line PGlite cannot read), a NotFoundError (a file gone) or
@@ -78,7 +82,7 @@ export function classify(failure: CopyFailure, { creating, estimateLow }: { crea
   if (stage === "features" || name === "CompileError" || name === "LinkError") return "unsupported";
   if (name === "NoModificationAllowedError") return "busy";
   if (code === "53100" || name === "QuotaExceededError" || hint === "Check free disk space." || /File too large|No space left on device/.test(message)) return "storage-full";
-  if (estimateLow && (stage === "open" || stage === "watchdog" || stage === "create" || stage === "migrate")) return "storage-full";
+  if (estimateLow && (stage === "open" || stage === "watchdog" || stage === "create" || stage === "migrate" || stage === "control")) return "storage-full";
   if (code === "53200" || code === "53000" || (name === "RangeError" && /memory/i.test(message))) return "resources";
   if (stage === "watchdog") return "stuck";
   if ((name !== undefined && STORAGE_REFUSALS.has(name)) || stage === "seal" || (creating && code?.startsWith("58") === true)) return "storage-unavailable";
@@ -159,7 +163,10 @@ export interface CopyDeps<C extends { close(): Promise<void> }> {
   root(): Promise<CopyRoot>;
   /** Starts a worker on the copy; resolves once it is ready, else throws CopyOpenError, WorkerLoadError or CopyStuckError, its worker stopped. */
   open(meta: CopyMeta, onStage: (stage: DbStage) => void): Promise<OpenedDatabase<C>>;
-  /** The control check: a worker in control mode, its database closed once ready. Throws as open does. */
+  /**
+   * The control check: a worker in control mode, which makes its database in the control check's
+   * directory (CONTROL_NAME) and opens it again, closed once ready. Throws as open does.
+   */
   control(meta: { migrations?: MigrationRequest }): Promise<void>;
   log: RecoveryLogStore;
   now(): number;
@@ -253,9 +260,10 @@ async function openInMemory<C extends { close(): Promise<void> }>(deps: CopyDeps
  *   - a copy that fails its opening is rebuilt when it is damaged, incompatible or cannot be
  *     upgraded, and the start stops on anything else.
  * A rebuild runs within the limits (unless the member asked), then tells the window it is replacing
- * the copy, then runs the control check, then writes the log, then deletes the copy (deleteCopy),
- * then makes a new one. A start rebuilds at most once: each path reaches a rebuild once, and the
- * copy a rebuild makes is never rebuilt in its turn (a failure while creating stops the start).
+ * the copy, then runs the control check (controlCheck: its directory cleared before it and removed
+ * after it), then writes the log, then deletes the copy (deleteCopy), then makes a new one. A start
+ * rebuilds at most once: each path reaches a rebuild once, and the copy a rebuild makes is never
+ * rebuilt in its turn (a failure while creating stops the start).
  */
 export function openCopy<C extends { close(): Promise<void> }>(deps: CopyDeps<C> & { store: "opfs" }): Promise<OpenedCopy<C>>;
 export function openCopy<C extends { close(): Promise<void> }>(deps: CopyDeps<C>): Promise<OpenedCopy<C> | MemoryCopy<C>>;
@@ -320,14 +328,35 @@ export async function openCopy<C extends { close(): Promise<void> }>(deps: CopyD
     }
   };
 
-  const rebuild = async (kind: RebuildKind, copyId: string | null, met: CopyFailure | null): Promise<OpenedCopy<C>> => {
-    if (kind !== "member" && deps.log.read().rebuilds.length >= MAX_AUTO_REBUILDS_24H) throw new CopyStop("limit", met, copyId, "kept");
-    deps.onStage({ replacing: kind });
+  /**
+   * The control check, before a rebuild deletes anything (CopyDeps.control): a database made at this
+   * build's schema in a directory of its own (CONTROL_NAME), then opened again. A directory an
+   * earlier check left is removed first, so the check always makes its database from nothing; its
+   * directory is removed after it, whatever it found, and one still held then is removed by the next
+   * check. A failure stops the start with the copy kept, for what it was (classify): a full disk, a
+   * held file, storage that cannot be read, a web view that cannot run the database; anything else is
+   * a broken build.
+   */
+  const controlCheck = async (copyId: string | null): Promise<void> => {
+    try {
+      await removeControl(root, { sleep: deps.sleep });
+    } catch (error) {
+      throw new CopyStop(error instanceof CopyBusyError ? "busy" : "storage-unavailable", failureOf(error, "delete"), copyId, "kept", { cause: error });
+    }
     try {
       await deps.control(withMigrations({}));
     } catch (error) {
-      throw new CopyStop("app-broken", failureOf(error, "control"), copyId, "kept", { cause: error });
+      const failure = failureOf(error, "control");
+      throw new CopyStop(stopFor(classify(failure, { creating: true, estimateLow: await lowStorage() })), failure, copyId, "kept", { cause: error });
+    } finally {
+      await removeControl(root, { sleep: deps.sleep }).catch(() => {});
     }
+  };
+
+  const rebuild = async (kind: RebuildKind, copyId: string | null, met: CopyFailure | null): Promise<OpenedCopy<C>> => {
+    if (kind !== "member" && deps.log.read().rebuilds.length >= MAX_AUTO_REBUILDS_24H) throw new CopyStop("limit", met, copyId, "kept");
+    deps.onStage({ replacing: kind });
+    await controlCheck(copyId);
     // Counted before the deletion starts, so a rebuild cut short still counts.
     deps.log.recordRebuild();
     await remove(copyId);

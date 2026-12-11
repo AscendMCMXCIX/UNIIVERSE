@@ -5,7 +5,8 @@
     - the app's private file system (navigator.storage), its estimate and persist(), asked only for
       a copy made on disk (copy-lifecycle.ts);
     - the flavor's database worker (local-db.ts), for the copy and for the control check, which
-      closes its database once ready;
+      makes its database in a directory of its own, never the copy's (CONTROL_NAME), and is closed
+      once ready;
     - localStorage, for the recovery log (recovery-log.ts);
     - the app's version (package.json, as the shell's own: tauri.conf.json), for the seal;
     - Try again, Repair and Restart now, which reload the page: web APIs, not commands (ADR 0002).
@@ -13,7 +14,7 @@
 */
 import type { PGliteInterface } from "@electric-sql/pglite";
 import { version } from "../../package.json";
-import { COPY_NAME, type CopyRoot, type CopyState } from "./copy-files";
+import { CONTROL_NAME, COPY_NAME, type CopyRoot, type CopyState } from "./copy-files";
 import type { CopyDeps, CopyMeta, CopyStop, OpenedDatabase, StartStage } from "./copy-lifecycle";
 import type { CopyStore } from "./copy-store";
 import type { DbRuntime, DbStage } from "./db-messages";
@@ -74,7 +75,7 @@ export function windowCopyDeps(inputs: CopyInputs, store: CopyStore, log: Recove
       return openLocalDatabase(inputs.startWorker, workerMeta(meta), { onStage: onWorkerStage, onRuntime });
     },
     control: async ({ migrations }) => {
-      const { client } = await openLocalDatabase(inputs.startWorker, { mode: "control", name: COPY_NAME, ...(migrations ? { migrations } : {}) });
+      const { client } = await openLocalDatabase(inputs.startWorker, { mode: "control", name: CONTROL_NAME, ...(migrations ? { migrations } : {}) });
       await client.close();
     },
     log,

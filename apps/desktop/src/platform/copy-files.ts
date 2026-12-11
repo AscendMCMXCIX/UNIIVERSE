@@ -5,6 +5,9 @@
     - the seal "uniiverse-copy.json", beside it, never inside it: written last, once the worker has
       made the copy and checked it (copy-lifecycle.ts), and deleted first. A directory without a
       valid seal is a copy that was never finished, or one whose deletion was interrupted.
+  A rebuild's control check makes its database in a third entry, "uniiverse-copy-control", which is
+  never the copy: made from nothing and removed in the same start (copy-lifecycle.ts), it holds a
+  database at the build's schema and nothing else.
   The root is given as a small interface (CopyRoot), so the tests run on stand-ins.
 */
 
@@ -13,6 +16,9 @@ export const COPY_NAME = "uniiverse-copy";
 
 /** The seal's file, beside the directory, never inside it. */
 export const SEAL_NAME = "uniiverse-copy.json";
+
+/** The control check's directory in the OPFS root: never the copy, never sealed, removed by the start that made it (removeControl). */
+export const CONTROL_NAME = "uniiverse-copy-control";
 
 /** The seal's format. */
 export const COPY_FORMAT = 1;
@@ -212,12 +218,34 @@ async function removeOne(root: CopyRoot, name: string, options: { recursive?: bo
 export async function deleteCopy(root: CopyRoot, { sleep = wait }: { sleep?: (ms: number) => Promise<void> } = {}): Promise<void> {
   await removeOne(root, SEAL_NAME, {}, sleep);
   await removeOne(root, COPY_NAME, { recursive: true }, sleep);
+  await confirmGone(root, COPY_NAME, "the local copy's directory");
+}
+
+/** Returns once the directory is confirmed gone (NotFoundError); one still there, or that cannot be read, is a CopyStorageError. */
+async function confirmGone(root: CopyRoot, name: string, what: string): Promise<void> {
   try {
-    await root.getDirectoryHandle(COPY_NAME);
+    await root.getDirectoryHandle(name);
   } catch (error) {
     if (isNotFound(error)) return;
-    throw new CopyStorageError(`the local copy's directory cannot be read after its deletion (${nameOf(error) ?? "error"})`, { cause: error });
+    throw new CopyStorageError(`${what} cannot be read after its deletion (${nameOf(error) ?? "error"})`, { cause: error });
   }
-  throw new CopyStorageError("the local copy's directory is still there after its deletion");
+  throw new CopyStorageError(`${what} is still there after its deletion`);
+}
+
+/**
+ * Removes the control check's directory (CONTROL_NAME), when there is one, with everything in it: the
+ * root is asked for it first, and only a directory that is there is removed. As deleteCopy, an entry
+ * still held is asked for again after 500, 1000 and 1500 ms, then CopyBusyError; any other refusal, or
+ * a directory still there after its removal, is a CopyStorageError. It touches no other entry.
+ */
+export async function removeControl(root: CopyRoot, { sleep = wait }: { sleep?: (ms: number) => Promise<void> } = {}): Promise<void> {
+  try {
+    await root.getDirectoryHandle(CONTROL_NAME);
+  } catch (error) {
+    if (isNotFound(error)) return;
+    throw new CopyStorageError(`the control check's directory cannot be read (${nameOf(error) ?? "error"})`, { cause: error });
+  }
+  await removeOne(root, CONTROL_NAME, { recursive: true }, sleep);
+  await confirmGone(root, CONTROL_NAME, "the control check's directory");
 }
 

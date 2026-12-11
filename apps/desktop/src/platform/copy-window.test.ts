@@ -94,10 +94,10 @@ describe("openCopy's dependencies in the window", () => {
     expect(vi.mocked(openLocalDatabase)).not.toHaveBeenCalled();
   });
 
-  it("run the control check in the flavor's worker, with the same migrations, and close its database once ready", async () => {
+  it("run the control check in the flavor's worker, in its own directory (never the copy's), with the same migrations, and close its database once ready", async () => {
     const deps = windowCopyDeps({ release: false, startWorker }, "opfs", windowLog(), handlers);
     await deps.control({ migrations: { extra: ["e2e-table"] } });
-    expect(vi.mocked(openLocalDatabase).mock.calls).toEqual([[startWorker, { mode: "control", name: "uniiverse-copy", migrations: { extra: ["e2e-table"] } }]]);
+    expect(vi.mocked(openLocalDatabase).mock.calls).toEqual([[startWorker, { mode: "control", name: "uniiverse-copy-control", migrations: { extra: ["e2e-table"] } }]]);
     expect(opened.client.close).toHaveBeenCalledTimes(1);
   });
 

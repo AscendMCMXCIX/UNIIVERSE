@@ -26,13 +26,15 @@ describe("classify, row by row", () => {
     expect(classify(f("create", { name: "NoModificationAllowedError" }), creating)).toBe("busy");
   });
 
-  it("3. storage-full: 53100, QuotaExceededError, the hint, the messages, or a low estimate at open, create or migrate", () => {
+  it("3. storage-full: 53100, QuotaExceededError, the hint, the messages, or a low estimate at open, create, migrate or the control check", () => {
     expect(classify(f("migrate", { code: "53100", name: "DatabaseError" }), sealed)).toBe("storage-full");
     expect(classify(f("postcheck", { name: "QuotaExceededError" }), sealed)).toBe("storage-full");
     expect(classify(f("migrate", { code: "XX000", name: "DatabaseError", hint: "Check free disk space.", message: 'could not extend file "base/5/16384": wrote only 4096 of 8192 bytes' }), sealed)).toBe("storage-full");
     expect(classify(f("migrate", { code: "58030", message: 'could not extend file "base/5/16384": File too large' }), sealed)).toBe("storage-full");
     expect(classify(f("create", { message: "No space left on device" }), creating)).toBe("storage-full");
     for (const stage of ["open", "create", "migrate"] as const) expect(classify(f(stage, { name: "TypeError" }), { creating: false, estimateLow: true })).toBe("storage-full");
+    // The control check makes a database on disk: on a nearly full disk, its failure is the disk's, not a broken build (M1-LC-1).
+    expect(classify(f("control", { name: "Error", message: "PGlite failed to initialize properly" }), { creating: true, estimateLow: true })).toBe("storage-full");
     // The watchdog watches the opening: an opening that hangs on a nearly full disk is the disk's.
     expect(classify(f("watchdog"), { creating: false, estimateLow: true })).toBe("storage-full");
     // A low estimate alone says nothing of a postcheck: that is damage.

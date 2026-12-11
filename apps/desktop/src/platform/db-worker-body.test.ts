@@ -44,10 +44,10 @@ function prototypes(refuse: { file?: () => Error | null; handle?: () => Error | 
   };
 }
 
-/** A copy's database as the body uses it: its start, and the runtime watch's arming. */
+/** A database as the body uses it: its start, the runtime watch's arming, and its closing (the control check's). */
 function standInDb(waitReady: Promise<void> = Promise.resolve()) {
   const reports: Array<(message: DbRuntime) => void> = [];
-  const db = { waitReady, armRuntimeWatch: vi.fn((report: (message: DbRuntime) => void) => void reports.push(report)) };
+  const db = { waitReady, armRuntimeWatch: vi.fn((report: (message: DbRuntime) => void) => void reports.push(report)), close: vi.fn(async () => {}) };
   return { db, reports };
 }
 
@@ -58,7 +58,6 @@ function setUp(overrides: Partial<DbWorkerDeps> = {}) {
     post: (message) => void posted.push(message as Record<string, unknown>),
     prototypes: prototypes(),
     copy: () => standInDb().db as never,
-    memory: () => ({ waitReady: Promise.resolve() }) as never,
     prepare,
     ...overrides,
   };
@@ -67,7 +66,7 @@ function setUp(overrides: Partial<DbWorkerDeps> = {}) {
 
 const OPEN: LocalDbMeta = { mode: "open", name: "uniiverse-copy" };
 const CREATE: LocalDbMeta = { mode: "create", name: "uniiverse-copy" };
-const CONTROL: LocalDbMeta = { mode: "control", name: "uniiverse-copy" };
+const CONTROL: LocalDbMeta = { mode: "control", name: "uniiverse-copy-control" };
 
 const stage = (value: string) => ({ type: "uniiverse:db-stage", stage: value });
 
@@ -268,17 +267,85 @@ describe("the migrations each entry applies", () => {
 });
 
 describe("the control check", () => {
-  it("makes a database in memory, unsealed, and posts ready; it never touches the copy's files", async () => {
-    const memory = { waitReady: Promise.resolve() };
-    const copy = vi.fn(() => standInDb().db as never);
-    const files = prototypes();
-    const original = files.directory.getFileHandle;
-    const { deps, posted, prepare } = setUp({ memory: () => memory as never, copy, prototypes: files });
-    await expect(startDatabase(CONTROL, deps)).resolves.toBe(memory);
-    expect(prepare).toHaveBeenCalledWith(memory, expect.objectContaining({ sealed: false }));
-    expect(copy).not.toHaveBeenCalled();
-    expect(files.directory.getFileHandle).toBe(original);
+  it("makes its database on disk, in the directory it is given, through the copy's own factory: made, closed, opened again and checked as a sealed copy, then ready posted (M1-LC-1)", async () => {
+    const order: string[] = [];
+    const made = standInDb().db;
+    const opened = standInDb().db;
+    made.close.mockImplementation(async () => void order.push("made closed"));
+    const databases = [made, opened];
+    const copy = vi.fn((meta: LocalDbMeta) => {
+      order.push(`${meta.mode} ${meta.name}`);
+      return databases.shift() as never;
+    });
+    const { deps, posted, prepare } = setUp({ copy });
+    prepare.mockImplementation(async (client, options) => {
+      order.push(`${(client as unknown) === made ? "made" : "opened"} prepared, sealed: ${String(options?.sealed)}`);
+      return { applied: [], checkMs: 1.5 };
+    });
+    await expect(startDatabase(CONTROL, deps)).resolves.toBe(opened);
+    // Never the copy's directory, and never from an image: the window names the control check's own.
+    expect(copy.mock.calls.map(([meta]) => meta)).toEqual([
+      { mode: "create", name: "uniiverse-copy-control" },
+      { mode: "open", name: "uniiverse-copy-control" },
+    ]);
+    expect(order).toEqual(["create uniiverse-copy-control", "made prepared, sealed: false", "made closed", "open uniiverse-copy-control", "opened prepared, sealed: true"]);
+    expect(opened.close).not.toHaveBeenCalled();
+    expect(opened.armRuntimeWatch).not.toHaveBeenCalled();
     expect(posted).toEqual([stage("creating"), { type: "uniiverse:db-ready", mode: "control", applied: [], checkMs: 1.5 }]);
+  });
+
+  it("reports PGlite's failure to start on disk as the control check's, whether making its database or opening it again (M1-LC-1)", async () => {
+    const failedStart = () => new Error("PGlite failed to initialize properly");
+    const making = setUp({
+      copy: () => {
+        throw failedStart();
+      },
+    });
+    await expect(startDatabase(CONTROL, making.deps)).rejects.toThrow("PGlite failed to initialize properly");
+    expect(making.posted).toEqual([stage("creating"), { type: "uniiverse:db-failed", stage: "control", name: "Error", message: "PGlite failed to initialize properly" }]);
+
+    // Made, then refused as it is opened again.
+    let starts = 0;
+    const reopening = setUp({ copy: () => (starts++ === 0 ? standInDb() : standInDb(Promise.reject(failedStart()))).db as never });
+    await expect(startDatabase(CONTROL, reopening.deps)).rejects.toThrow("PGlite failed to initialize properly");
+    expect(reopening.posted.at(-1)).toEqual({ type: "uniiverse:db-failed", stage: "control", name: "Error", message: "PGlite failed to initialize properly" });
+    expect(reopening.prepare).toHaveBeenCalledTimes(1);
+  });
+
+  it("runs under the handle watch, as the copy's start does: a file that cannot be opened ends it at once, and a refused write is a full disk (M1-LC-1)", async () => {
+    const missing = new DOMException("A requested file or directory could not be found", "NotFoundError");
+    const unreadable = prototypes({ file: () => missing });
+    const waiting = setUp({
+      prototypes: unreadable,
+      copy: () => {
+        unreadable.directory.getFileHandle("0000-pool").catch(() => {});
+        return standInDb(new Promise<void>(() => {})).db as never;
+      },
+    });
+    await expect(startDatabase(CONTROL, waiting.deps)).rejects.toBeInstanceOf(StageError);
+    expect(waiting.posted.at(-1)).toEqual({ type: "uniiverse:db-failed", stage: "control", name: "NotFoundError", message: "A requested file or directory could not be found" });
+
+    const quota = new DOMException("The quota has been exceeded", "QuotaExceededError");
+    const full = prototypes({ write: () => quota });
+    const refused = setUp({ prototypes: full });
+    refused.prepare.mockImplementation(async () => {
+      try {
+        full.access.write(new Uint8Array(8192));
+      } catch (error) {
+        throw new StageError("migrate", error, undefined, "0001_example");
+      }
+      return { applied: [], checkMs: 1 };
+    });
+    await expect(startDatabase(CONTROL, refused.deps)).rejects.toBeInstanceOf(StageError);
+    expect(refused.posted.at(-1)).toEqual({ type: "uniiverse:db-failed", stage: "control", name: "QuotaExceededError", message: "The quota has been exceeded" });
+  });
+
+  it("refuses a web view without synchronous access handles before PGlite starts, as the control check's failure", async () => {
+    const copy = vi.fn(() => standInDb().db as never);
+    const { deps, posted } = setUp({ prototypes: { directory: {}, file: {} }, copy });
+    await expect(startDatabase(CONTROL, deps)).rejects.toBeInstanceOf(StageError);
+    expect(copy).not.toHaveBeenCalled();
+    expect(posted.at(-1)).toMatchObject({ type: "uniiverse:db-failed", stage: "control", name: "NotSupportedError" });
   });
 
   it("reports any failure as the control check's, with the migration that failed", async () => {

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { PGlite } from "@electric-sql/pglite";
 import { expect } from "vitest";
-import { COPY_NAME, SEAL_NAME, type CopyRoot, type Seal, type SealFileHandle } from "../../apps/desktop/src/platform/copy-files";
+import { CONTROL_NAME, COPY_NAME, SEAL_NAME, type CopyRoot, type Seal, type SealFileHandle } from "../../apps/desktop/src/platform/copy-files";
 import { CopyStop, openCopy, type CopyDeps, type OpenedCopy, type OpenedDatabase, type StartStage } from "../../apps/desktop/src/platform/copy-lifecycle";
 import { CopyOpenError, CopyStuckError, isDbFailure, isDbReady, isDbStage, WorkerLoadError, type DbStage } from "../../apps/desktop/src/platform/db-messages";
 import { prepareLocalDatabase } from "../../apps/desktop/src/platform/db-prepare";
@@ -17,8 +17,8 @@ import { WatchedPGlite } from "../../apps/desktop/src/platform/watched-pglite";
   The desktop's local copy, opened the way the window opens it (copy-lifecycle.ts, openCopy), in Node,
   for tests/db/desktop-local-copy.test.ts (part 2) and tests/db/sync-protocol.test.ts:
     - the app's private file system is a stand-in root (NodeRoot): the seal and any other entries in
-      memory, the copy's directory a real folder, which PGlite reads and writes through Node's file
-      system as the worker does through the private file system;
+      memory; the copy's directory and the control check's real folders, which PGlite reads and
+      writes through Node's file system as the worker does through the private file system;
     - each worker is the worker's own body (db-worker-body.ts, startDatabase) run in this process,
       its messages read as the window reads them: ready, or the failure it posted, thrown as a
       CopyOpenError once its database is closed, as the window stops a worker that failed;
@@ -27,7 +27,7 @@ import { WatchedPGlite } from "../../apps/desktop/src/platform/watched-pglite";
 
 const notFound = (name: string) => new DOMException(`A requested file or directory could not be found (${name})`, "NotFoundError");
 
-/** The OPFS root in Node: files and other directories in memory, the copy's directory a real folder. Every call is recorded, and any can be refused. */
+/** The OPFS root in Node: files and other directories in memory; the copy's directory and the control check's real folders. Every call is recorded, and any can be refused. */
 export class NodeRoot implements CopyRoot {
   readonly files = new Map<string, string>();
   readonly directories = new Set<string>();
@@ -38,7 +38,15 @@ export class NodeRoot implements CopyRoot {
   /** Entries whose removal reports success but leaves them there. */
   readonly stubborn = new Set<string>();
 
-  constructor(readonly copyDir: string) {}
+  constructor(
+    readonly copyDir: string,
+    readonly controlDir: string,
+  ) {}
+
+  /** The real folder of a directory kept as one (the copy's, the control check's); undefined for any other name. */
+  folder(name: string): string | undefined {
+    return name === COPY_NAME ? this.copyDir : name === CONTROL_NAME ? this.controlDir : undefined;
+  }
 
   private call(call: string) {
     this.calls.push(call);
@@ -48,7 +56,7 @@ export class NodeRoot implements CopyRoot {
 
   /** The root's entries by name, as a listing of the private file system would give them. */
   entries(): string[] {
-    return [...(existsSync(this.copyDir) ? [COPY_NAME] : []), ...this.files.keys(), ...this.directories].sort();
+    return [...[COPY_NAME, CONTROL_NAME].filter((name) => existsSync(this.folder(name) as string)), ...this.files.keys(), ...this.directories].sort();
   }
 
   /** The seal on disk, parsed; null when there is none. */
@@ -64,7 +72,8 @@ export class NodeRoot implements CopyRoot {
 
   async getDirectoryHandle(name: string) {
     this.call(`getDirectoryHandle ${name}`);
-    if (name === COPY_NAME ? existsSync(this.copyDir) : this.directories.has(name)) return {};
+    const real = this.folder(name);
+    if (real === undefined ? this.directories.has(name) : existsSync(real)) return {};
     throw notFound(name);
   }
 
@@ -91,10 +100,11 @@ export class NodeRoot implements CopyRoot {
   async removeEntry(name: string, options?: { recursive?: boolean }) {
     this.call(`removeEntry ${name}`);
     if (this.stubborn.has(name)) return;
-    if (name === COPY_NAME) {
-      if (!existsSync(this.copyDir)) throw notFound(name);
+    const real = this.folder(name);
+    if (real !== undefined) {
+      if (!existsSync(real)) throw notFound(name);
       if (!options?.recursive) throw new DOMException("The directory is not empty", "InvalidModificationError");
-      await rm(this.copyDir, { recursive: true, force: true });
+      await rm(real, { recursive: true, force: true });
       return;
     }
     if (this.files.delete(name) || this.directories.delete(name)) return;
@@ -117,13 +127,16 @@ export function memoryStorage(onWrite: (key: string) => void = () => {}): LogSto
 
 /**
  * One worker's start in this process, as the window sees it: the database once ready, with its
- * report; or, once the database is closed, the failure the worker posted as a CopyOpenError.
- * `fault` is thrown inside the worker as it starts the copy, where PGlite or the private file
- * system would throw it.
+ * report; or, once its databases are closed, the failure the worker posted as a CopyOpenError.
+ * Each database the worker starts on the private file system (the copy, or the control check's,
+ * made then opened again) is PGlite in the folder its meta names. `fault` is thrown inside the worker
+ * as it starts its first database, where PGlite or the private file system would throw it; after
+ * that, `startFault` is asked for each start.
  */
-async function runWorker(root: NodeRoot, meta: LocalDbMeta, migrations: MigrationList | undefined, onStage: (stage: DbStage) => void, fault?: unknown): Promise<OpenedDatabase<PGlite>> {
+async function runWorker(root: NodeRoot, meta: LocalDbMeta, migrations: MigrationList | undefined, onStage: (stage: DbStage) => void, fault?: unknown, startFault?: (meta: LocalDbMeta) => unknown): Promise<OpenedDatabase<PGlite>> {
   const posted: unknown[] = [];
-  let started: PGlite | undefined;
+  const started: PGlite[] = [];
+  let queued = fault;
   const deps: DbWorkerDeps = {
     post: (message) => {
       posted.push(message);
@@ -132,10 +145,15 @@ async function runWorker(root: NodeRoot, meta: LocalDbMeta, migrations: Migratio
     // For the worker's features check and its handle watch: PGlite's Node file system never calls them.
     prototypes: { directory: { getFileHandle: async () => ({}) }, file: { createSyncAccessHandle: async () => ({}) } },
     copy: (copyMeta) => {
-      if (fault !== undefined) throw fault;
-      return (started = new WatchedPGlite(root.copyDir, copyMeta.mode === "create" && copyMeta.seed ? { loadDataDir: copyMeta.seed } : {})) as WatchedPGlite;
+      const thrown = queued ?? startFault?.(copyMeta);
+      queued = undefined;
+      if (thrown !== undefined) throw thrown;
+      const dir = root.folder(copyMeta.name);
+      if (dir === undefined) throw new Error(`the worker was asked for a directory the root does not keep as a folder (${copyMeta.name})`);
+      const pg = new WatchedPGlite(dir, copyMeta.mode === "create" && copyMeta.seed ? { loadDataDir: copyMeta.seed } : {});
+      started.push(pg);
+      return pg as WatchedPGlite;
     },
-    memory: () => (started = new PGlite()),
     prepare: prepareLocalDatabase,
     ...(migrations ? { migrations } : {}),
   };
@@ -145,7 +163,7 @@ async function runWorker(root: NodeRoot, meta: LocalDbMeta, migrations: Migratio
     if (!report) throw new Error("the worker reported no ready message");
     return { client, report };
   } catch (error) {
-    await started?.close().catch(() => {});
+    for (const pg of started) if (!pg.closed) await pg.close().catch(() => {});
     const failure = posted.find(isDbFailure);
     throw failure ? new CopyOpenError(failure) : error;
   }
@@ -184,11 +202,18 @@ export class Device {
   /** The last start's databases, in the order its workers reported them ready: each closed by the start, or handed to the app as the copy. */
   databases: PGlite[] = [];
   /**
-   * What the next workers meet, in order, one each: an error PGlite or the private file system
-   * throws as the worker starts the copy, or, for the window's own (CopyStuckError,
-   * WorkerLoadError), thrown in place of the worker. The control check meets none.
+   * What the next workers meet, in order, one each, the control check's included (it starts PGlite
+   * on the private file system as the others do): an error PGlite or the private file system throws
+   * as the worker starts its first database, or, for the window's own (CopyStuckError,
+   * WorkerLoadError), thrown in place of the worker. `undefined` lets a worker through.
    */
   readonly faults: unknown[] = [];
+  /**
+   * What every start of PGlite on this device's private file system meets, by its meta, once the
+   * worker's queued fault is spent: a build or a web view that fails the same way each time (one
+   * that cannot open a database again, say). Undefined, or returning undefined, lets it start.
+   */
+  startFault?: (meta: LocalDbMeta) => unknown;
   /** Every database this device's starts opened, for quit() to close the ones still open. */
   private readonly clients: PGlite[] = [];
 
@@ -213,14 +238,17 @@ export class Device {
         this.workers.push(copyMeta.mode);
         const fault = this.faults.shift();
         if (fault instanceof CopyStuckError || fault instanceof WorkerLoadError) throw fault;
-        const opened = await runWorker(this.root, meta(copyMeta) as LocalDbMeta, testList, onStage, fault);
+        const opened = await runWorker(this.root, meta(copyMeta) as LocalDbMeta, testList, onStage, fault, this.startFault);
         this.clients.push(opened.client);
         this.databases.push(opened.client);
         return opened;
       },
       control: async (controlMeta) => {
         this.workers.push("control");
-        const { client } = await runWorker(this.root, meta({ mode: "control", ...controlMeta }) as LocalDbMeta, testList, () => {});
+        const fault = this.faults.shift();
+        if (fault instanceof CopyStuckError || fault instanceof WorkerLoadError) throw fault;
+        // The window gives the control check its own directory, never the copy's (copy-window.ts).
+        const { client } = await runWorker(this.root, { mode: "control", name: CONTROL_NAME, ...controlMeta }, testList, () => {}, fault, this.startFault);
         await client.close();
       },
       log: this.log,
@@ -271,7 +299,7 @@ export class Device {
 export async function newDevice(): Promise<Device> {
   const base = await mkdtemp(join(tmpdir(), "uniiverse-root-"));
   folders.push(base);
-  return new Device(new NodeRoot(join(base, COPY_NAME)));
+  return new Device(new NodeRoot(join(base, COPY_NAME), join(base, CONTROL_NAME)));
 }
 
 /** Removes every device's folder; call once their copies are closed. */

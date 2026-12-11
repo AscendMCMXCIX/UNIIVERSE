@@ -4,8 +4,8 @@ import { join } from "node:path";
 import { messages, PGlite } from "@electric-sql/pglite";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { EMBEDDED_MIGRATIONS, type EmbeddedMigration } from "@/server/db/migrations.generated";
-import { COPY_FORMAT, COPY_NAME, COPY_PG_MAJOR, SEAL_NAME, type Seal } from "../../apps/desktop/src/platform/copy-files";
-import { classify, type Classification, type CopyFailure, type StopCopy, type StopReason } from "../../apps/desktop/src/platform/copy-lifecycle";
+import { CONTROL_NAME, COPY_FORMAT, COPY_NAME, COPY_PG_MAJOR, SEAL_NAME, type Seal } from "../../apps/desktop/src/platform/copy-files";
+import { classify, CopyStop, type Classification, type CopyFailure, type StopCopy, type StopReason } from "../../apps/desktop/src/platform/copy-lifecycle";
 import { StageError } from "../../apps/desktop/src/platform/db-check";
 import { CopyStuckError, WorkerLoadError } from "../../apps/desktop/src/platform/db-messages";
 import { prepareLocalDatabase } from "../../apps/desktop/src/platform/db-prepare";
@@ -313,6 +313,10 @@ describe("what a start does with the copy it finds (part 2)", { timeout: 60_000 
   const HOUR = 60 * 60 * 1000;
   const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
   const REMOVED = [`removeEntry ${SEAL_NAME}`, `removeEntry ${COPY_NAME}`];
+  /** The control check's directory, removed once the check is done, whatever it found (copy-lifecycle.ts, controlCheck). */
+  const CONTROL_REMOVED = `removeEntry ${CONTROL_NAME}`;
+  /** A rebuild's removals: the control check's directory, then the copy's two entries. */
+  const REBUILT = [CONTROL_REMOVED, ...REMOVED];
   const devices: Device[] = [];
 
   async function device(): Promise<Device> {
@@ -367,6 +371,7 @@ describe("what a start does with the copy it finds (part 2)", { timeout: 60_000 
       ["3. 'File too large' in an I/O error, not damaged", at("migrate", { name: "DatabaseError", code: "58030", message: 'could not extend file "base/5/16384": File too large' }), sealedCopy, "storage-full"],
       ["3. any failure to open on a nearly full disk", at("open", { name: "TypeError" }), nearlyFull, "storage-full"],
       ["3. an opening that hangs on a nearly full disk", at("watchdog"), nearlyFull, "storage-full"],
+      ["3. a control check that fails on a nearly full disk: it makes a database on disk", at("control", { message: "PGlite failed to initialize properly" }), { creating: true, estimateLow: true }, "storage-full"],
       ["4. 53200 during the migrations, not cannot-upgrade", at("migrate", { name: "DatabaseError", code: "53200" }), sealedCopy, "resources"],
       ["5. the watchdog", at("watchdog"), sealedCopy, "stuck"],
       ["6. a seal that cannot be read", at("seal", { name: "NotReadableError" }), sealedCopy, "storage-unavailable"],
@@ -484,7 +489,7 @@ describe("what a start does with the copy it finds (part 2)", { timeout: 60_000 
     expect(opened.seal).toEqual(seal);
   });
 
-  it("rebuilds a damaged copy after a passing control check: the log written, then exactly the seal and the directory removed, then a new copy sealed", async () => {
+  it("rebuilds a damaged copy after a passing control check: its directory removed, the log written, then exactly the seal and the directory removed, then a new copy sealed", async () => {
     const { device: d, seal } = await sealedDevice();
     d.root.files.set("notes.txt", "kept");
     d.root.directories.add("other-dir");
@@ -503,9 +508,9 @@ describe("what a start does with the copy it finds (part 2)", { timeout: 60_000 
     expect(rebuilt.seal).toMatchObject({ format: COPY_FORMAT, createdBy: "image", pgMajor: COPY_PG_MAJOR });
     expect(rebuilt.seal.copyId).not.toBe(seal.copyId);
     expect(d.root.seal()).toEqual(rebuilt.seal);
-    // The control check passed and the rebuild was counted before the first removal.
+    // The control check passed and the rebuild was counted before the copy's first removal.
     expect(atDeletion).toEqual({ workers: ["open", "control"], log: { rebuilds: [d.now] } });
-    expect(d.root.removals()).toEqual(REMOVED);
+    expect(d.root.removals()).toEqual(REBUILT);
     expect(d.root.entries()).toEqual([COPY_NAME, SEAL_NAME, "notes.txt", "other-dir"].sort());
     expect(d.root.files.get("notes.txt")).toBe("kept");
     expect(d.root.calls.filter((call) => /notes|other-dir/.test(call))).toEqual([]);
@@ -520,7 +525,7 @@ describe("what a start does with the copy it finds (part 2)", { timeout: 60_000 
     expect(d.stages).toEqual(["opening", { replacing: "damaged" }, "creating"]);
     expect(rebuilt.repaired).toBe("damaged");
     expect(rebuilt.seal.copyId).not.toBe(seal.copyId);
-    expect(d.root.removals()).toEqual(REMOVED);
+    expect(d.root.removals()).toEqual(REBUILT);
   });
 
   it("rebuilds a copy a newer build made (a ledger tag this build lacks), found before migrating: incompatible", async () => {
@@ -534,7 +539,7 @@ describe("what a start does with the copy it finds (part 2)", { timeout: 60_000 
     expect(d.stages).toEqual(["opening", { replacing: "incompatible" }, "creating"]);
     expect(rebuilt.repaired).toBe("incompatible");
     expect(rebuilt.seal.copyId).not.toBe(seal.copyId);
-    expect(d.root.removals()).toEqual(REMOVED);
+    expect(d.root.removals()).toEqual(REBUILT);
     expect(await ledgerTags(rebuilt.client, "9999%")).toEqual([]);
   });
 
@@ -551,7 +556,7 @@ describe("what a start does with the copy it finds (part 2)", { timeout: 60_000 
     expect(d.stages).toEqual(["opening", "updating", { replacing: "cannot-upgrade" }, "creating"]);
     expect(rebuilt.repaired).toBe("cannot-upgrade");
     expect(rebuilt.seal.copyId).not.toBe(seal.copyId);
-    expect(d.root.removals()).toEqual(REMOVED);
+    expect(d.root.removals()).toEqual(REBUILT);
     // Made again from the image, then both test migrations applied to it.
     expect(rebuilt.report.applied).toEqual(["e2e_table", "e2e_not_null"]);
     expect(await ledgerTags(rebuilt.client, "e2e%")).toEqual(["e2e_not_null", "e2e_table"]);
@@ -563,7 +568,9 @@ describe("what a start does with the copy it finds (part 2)", { timeout: 60_000 
     // The copy could not be upgraded, and this build could not make one either.
     expect(stop).toMatchObject({ reason: "app-broken", copyId: seal.copyId, copy: "kept", failure: { stage: "control", code: "42P01", tag: "e2e_broken" } });
     expect(d.workers).toEqual(["open", "control"]);
-    expect(d.root.removals()).toEqual([]);
+    // The control check's directory alone was removed, after the check: the copy's entries are as they were.
+    expect(d.root.removals()).toEqual([CONTROL_REMOVED]);
+    expect(d.root.entries()).toEqual([COPY_NAME, SEAL_NAME]);
     expect(d.root.seal()).toEqual(seal);
     expect(d.stored()).toEqual({ rebuilds: [] });
 
@@ -574,10 +581,106 @@ describe("what a start does with the copy it finds (part 2)", { timeout: 60_000 
     expect(await ledgerTags(opened.client, "e2e%")).toEqual([]);
   });
 
+  it("keeps a good copy when this build cannot start a database on disk: the control check meets the same failure, and nothing is deleted (M1-LC-1)", async () => {
+    const { device: d, seal } = await sealedDevice();
+    // A build, or a web view, in which every start of PGlite on the private file system fails as
+    // PostgreSQL's start gives up, while PGlite in memory still works: the copy's opening meets it,
+    // then the next database this build starts on disk.
+    const failedStart = () => new Error("PGlite failed to initialize properly");
+    d.faults.push(failedStart(), failedStart());
+    const outcome = await d.start(testBuild()).then(
+      (opened) => opened,
+      (caught: unknown) => caught,
+    );
+    expect(d.root.removals()).toEqual([]);
+    expect(d.root.seal()).toEqual(seal);
+    expect(outcome).toBeInstanceOf(CopyStop);
+    expect(outcome).toMatchObject({ reason: "app-broken", copyId: seal.copyId, copy: "kept", failure: { stage: "control", message: "PGlite failed to initialize properly" } });
+    expect(d.workers).toEqual(["open", "control"]);
+    expect(d.stored()).toEqual({ rebuilds: [] });
+
+    // Once this build starts databases on disk again, the copy opens as it was: it was never damaged.
+    const opened = await d.start(testBuild());
+    expect(d.workers).toEqual(["open"]);
+    expect(opened.seal).toEqual(seal);
+    expect(opened.repaired).toBeUndefined();
+  });
+
+  it("keeps a good copy when this build can make a database on disk but cannot open one again: the control check opens its own, and nothing of the copy is deleted (M1-LC-1)", async () => {
+    const { device: d, seal } = await sealedDevice();
+    // Every opening of a database already on disk fails, while new ones are made: the copy's opening
+    // meets it, then the control check's, once its database is made and closed.
+    d.startFault = (meta) => (meta.mode === "open" ? new Error("PGlite failed to initialize properly") : undefined);
+    const stop = await d.stop(testBuild());
+    expect(stop).toMatchObject({ reason: "app-broken", copyId: seal.copyId, copy: "kept", failure: { stage: "control", message: "PGlite failed to initialize properly" } });
+    expect(d.workers).toEqual(["open", "control"]);
+    // The control check's directory alone was removed, after the check: the copy's entries are as they were.
+    expect(d.root.removals()).toEqual([`removeEntry ${CONTROL_NAME}`]);
+    expect(d.root.entries()).toEqual([COPY_NAME, SEAL_NAME]);
+    expect(d.root.seal()).toEqual(seal);
+    expect(d.stored()).toEqual({ rebuilds: [] });
+
+    d.startFault = undefined;
+    const opened = await d.start(testBuild());
+    expect(d.workers).toEqual(["open"]);
+    expect(opened.seal).toEqual(seal);
+    expect(opened.repaired).toBeUndefined();
+  });
+
+  it("stops for a full disk the control check meets, never as a broken build, and keeps the copy (M1-LC-1)", async () => {
+    const { device: d, seal } = await sealedDevice();
+    // The copy's opening fails as damage does; the control check's database then meets the full disk.
+    d.faults.push(new Error("PGlite failed to initialize properly"), new DOMException("The quota has been exceeded.", "QuotaExceededError"));
+    const full = await d.stop(testBuild());
+    expect(full).toMatchObject({ reason: "storage-full", copyId: seal.copyId, copy: "kept", failure: { stage: "control", name: "QuotaExceededError" } });
+    expect(d.workers).toEqual(["open", "control"]);
+    expect(d.root.removals()).toEqual([]);
+    expect(d.root.seal()).toEqual(seal);
+    expect(d.stored()).toEqual({ rebuilds: [] });
+    expect(screenFor(full.reason, full.copy).body).toBe("Free up some space, then try again. Your local copy has not been changed.");
+
+    // A copy the log marks damaged, on a nearly full disk: the control check's failure, whatever it says, is the disk's.
+    d.log.markDamaged(seal.copyId, "XX001");
+    d.faults.push(new Error("PGlite failed to initialize properly"));
+    const low = await d.stop(testBuild({ deps: { estimate: async () => ({ quota: 1024 ** 3, usage: 1024 ** 3 - 1024 ** 2 }) } }));
+    expect(low).toMatchObject({ reason: "storage-full", copyId: seal.copyId, copy: "kept", failure: { stage: "control" } });
+    expect(d.workers).toEqual(["control"]);
+    expect(d.root.removals()).toEqual([]);
+    expect(d.root.seal()).toEqual(seal);
+    expect(d.stored()).toEqual({ rebuilds: [], damaged: { copyId: seal.copyId, code: "XX001" } });
+  });
+
+  it("clears the control check's directory an earlier start left before making its own, and stops with the copy kept while that directory is held (M1-LC-1)", async () => {
+    const { device: d, seal } = await sealedDevice();
+    // As a start cut short during its control check leaves it: a database in the control check's directory.
+    const left = new PGlite(d.root.controlDir);
+    await left.exec("CREATE TABLE left_behind (x int)");
+    await left.close();
+    d.log.markDamaged(seal.copyId, "XX001");
+    d.root.refuse.set(CONTROL_REMOVED, held);
+    const stop = await d.stop(testBuild());
+    expect(stop).toMatchObject({ reason: "busy", copyId: seal.copyId, copy: "kept", failure: { stage: "delete", name: "NoModificationAllowedError" } });
+    expect(d.workers).toEqual([]);
+    expect(d.waited).toEqual([500, 1000, 1500]);
+    expect(d.root.removals()).toEqual([CONTROL_REMOVED, CONTROL_REMOVED, CONTROL_REMOVED, CONTROL_REMOVED]);
+    expect(d.root.entries()).toEqual([CONTROL_NAME, COPY_NAME, SEAL_NAME].sort());
+    expect(d.root.seal()).toEqual(seal);
+    expect(d.stored()).toEqual({ rebuilds: [], damaged: { copyId: seal.copyId, code: "XX001" } });
+
+    // Once it is free, the next start removes it before the check, and the check's own after it.
+    d.root.refuse.clear();
+    const rebuilt = await d.start(testBuild());
+    expect(d.workers).toEqual(["control", "create"]);
+    expect(rebuilt.repaired).toBe("damaged");
+    expect(d.root.removals()).toEqual([CONTROL_REMOVED, ...REBUILT]);
+    expect(d.root.entries()).toEqual([COPY_NAME, SEAL_NAME]);
+  });
+
   it("rebuilds at most once a start: a new copy that fails stops the start, and the next start makes one outside the limits", async () => {
     const { device: d, seal } = await sealedDevice();
     d.log.markDamaged(seal.copyId, "XX001");
-    d.faults.push(new TypeError("Cannot read properties of undefined"));
+    // The control check passes; the new copy fails.
+    d.faults.push(undefined, new TypeError("Cannot read properties of undefined"));
     const stop = await d.stop(testBuild());
     // The copy was deleted before the new one failed: the start screen must not say it is unchanged (7O-UNCHANGED).
     expect(stop).toMatchObject({ reason: "app-broken", copyId: null, copy: "removed", failure: { stage: "create", name: "TypeError" } });
@@ -594,11 +697,12 @@ describe("what a start does with the copy it finds (part 2)", { timeout: 60_000 
   it("a full disk met while making the new copy, once the rebuild deleted the old one: storage-full, the copy removed, never kept (7O-UNCHANGED)", async () => {
     const { device: d, seal } = await sealedDevice();
     d.log.markDamaged(seal.copyId, "XX001");
-    d.faults.push(new DOMException("The quota has been exceeded.", "QuotaExceededError"));
+    // The control check passes; the new copy meets the full disk.
+    d.faults.push(undefined, new DOMException("The quota has been exceeded.", "QuotaExceededError"));
     const stop = await d.stop(testBuild());
     expect(stop).toMatchObject({ reason: "storage-full", copyId: null, copy: "removed", failure: { stage: "create", name: "QuotaExceededError" } });
     expect(d.workers).toEqual(["control", "create"]);
-    expect(d.root.removals()).toEqual(REMOVED);
+    expect(d.root.removals()).toEqual(REBUILT);
     expect(d.root.entries()).toEqual([]);
     expect(screenFor(stop.reason, stop.copy).body).toBe("Free up some space, then try again. UNIIVERSE will set up your local copy again.");
   });
@@ -608,11 +712,12 @@ describe("what a start does with the copy it finds (part 2)", { timeout: 60_000 
     // copy made once more (create's busy retry), still after the rebuild deleted the old one.
     const { device: d, seal } = await sealedDevice();
     d.log.markDamaged(seal.copyId, "XX001");
-    d.faults.push(held(), new DOMException("The quota has been exceeded.", "QuotaExceededError"));
+    // The control check passes; then the new copy's two tries.
+    d.faults.push(undefined, held(), new DOMException("The quota has been exceeded.", "QuotaExceededError"));
     const full = await d.stop(testBuild());
     expect(full).toMatchObject({ reason: "storage-full", copyId: null, copy: "removed", failure: { stage: "create", name: "QuotaExceededError" } });
     expect(d.workers).toEqual(["control", "create", "create"]);
-    expect(d.root.removals()).toEqual([...REMOVED, ...REMOVED]);
+    expect(d.root.removals()).toEqual([...REBUILT, ...REMOVED]);
     expect(d.root.entries()).toEqual([]);
     expect(screenFor(full.reason, full.copy).body).toBe("Free up some space, then try again. UNIIVERSE will set up your local copy again.");
 
@@ -620,11 +725,11 @@ describe("what a start does with the copy it finds (part 2)", { timeout: 60_000 
     // the deletion all the same.
     const { device: again, seal: againSeal } = await sealedDevice();
     again.log.markDamaged(againSeal.copyId, "XX001");
-    again.faults.push(held(), held());
+    again.faults.push(undefined, held(), held());
     const busy = await again.stop(testBuild());
     expect(busy).toMatchObject({ reason: "busy", copyId: null, copy: "removed", failure: { stage: "create", name: "NoModificationAllowedError" } });
     expect(again.workers).toEqual(["control", "create", "create"]);
-    expect(again.root.removals()).toEqual([...REMOVED, ...REMOVED]);
+    expect(again.root.removals()).toEqual([...REBUILT, ...REMOVED]);
     expect(again.root.entries()).toEqual([]);
     expect(again.stored().rebuilds).toEqual([again.now]);
   });
@@ -644,14 +749,16 @@ describe("what a start does with the copy it finds (part 2)", { timeout: 60_000 
     expect(unfinished.root.removals()).toEqual(REMOVED);
     expect(unfinished.root.entries()).toEqual([]);
 
-    // A seal of another format with no id: the control check fails, nothing is deleted. The stop has
-    // no copy id (no Repair), yet the copy is there as it was.
+    // A seal of another format with no id: the control check fails, nothing of the copy is deleted
+    // (the check's own directory alone is removed). The stop has no copy id (no Repair), yet the copy
+    // is there as it was.
     const { device: other } = await sealedDevice();
     const otherSeal = JSON.stringify({ format: COPY_FORMAT + 1 });
     other.root.files.set(SEAL_NAME, otherSeal);
     const stop = await other.stop(brokenBuild());
     expect(stop).toMatchObject({ reason: "app-broken", copyId: null, copy: "kept", failure: { stage: "control" } });
-    expect(other.root.removals()).toEqual([]);
+    expect(other.root.removals()).toEqual([CONTROL_REMOVED]);
+    expect(other.root.entries()).toEqual([COPY_NAME, SEAL_NAME]);
     expect(other.root.files.get(SEAL_NAME)).toBe(otherSeal);
     expect(screenFor(stop.reason, stop.copy).body).toBe("Your local copy has not been changed. Install the latest version of UNIIVERSE.");
   });
@@ -695,7 +802,8 @@ describe("what a start does with the copy it finds (part 2)", { timeout: 60_000 
     expect(stop).toMatchObject({ reason: "app-broken", copyId: seal.copyId, copy: "kept", failure: { stage: "control" } });
     expect(d.workers).toEqual(["control"]);
     expect(d.stages).toEqual([{ replacing: "member" }]);
-    expect(d.root.removals()).toEqual([]);
+    expect(d.root.removals()).toEqual([CONTROL_REMOVED]);
+    expect(d.root.entries()).toEqual([COPY_NAME, SEAL_NAME]);
     expect(d.root.seal()).toEqual(seal);
     expect(d.stored()).toEqual({ rebuilds: [d.now, d.now] });
 
@@ -704,7 +812,7 @@ describe("what a start does with the copy it finds (part 2)", { timeout: 60_000 
     expect(repaired.repaired).toBe("member");
     expect(d.workers).toEqual(["control", "create"]);
     expect(repaired.seal.copyId).not.toBe(seal.copyId);
-    expect(d.root.removals()).toEqual(REMOVED);
+    expect(d.root.removals()).toEqual(REBUILT);
     expect(d.stored()).toEqual({ rebuilds: [d.now, d.now, d.now] });
   });
 
@@ -859,7 +967,7 @@ describe("what a start does with the copy it finds (part 2)", { timeout: 60_000 
     expect(rebuilt.seal.copyId).not.toBe(seal.copyId);
     // Made by initdb and every migration, not from an image.
     expect(rebuilt.report.applied).toEqual(EMBEDDED_MIGRATIONS.map((migration) => migration.tag));
-    expect(d.root.removals()).toEqual(REMOVED);
+    expect(d.root.removals()).toEqual(REBUILT);
     await d.quit();
 
     // The empty copy is the release build's own: opened as it is.
