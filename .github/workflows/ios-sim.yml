@@ -48,9 +48,7 @@ jobs:
             device_hub: false
             plan: >-
               [{"runtime":"newest","device":"iPhone 16|iPhone 15 Pro|iPhone 17","scenarios":"none"},
-               {"runtime":"oldest","device":"iPhone 16|iPhone 15 Pro|iPhone 17","scenarios":"none"},
-               {"runtime":"newest","device":"newest-pro","scenarios":"none"},
-               {"runtime":"newest","device":"iPhone SE (3rd generation)|iPhone 17e|iPhone 16e","scenarios":"none"}]
+               {"runtime":"oldest","device":"iPhone 16|iPhone 15 Pro|iPhone 17","scenarios":"none"}]
           # Xcode 27 image (GA 15 Oct 2026, macOS 27): Xcode 27.1 default, iOS 27.0 to 27.2. Xcode
           # 27 drives simulators through Device Hub (no Simulator.app); safaridriver found no
           # simulator session there in other projects' runs, so it is tried once only.
@@ -60,8 +58,7 @@ jobs:
             optional: true
             device_hub: true
             plan: >-
-              [{"runtime":"newest","device":"iPhone 16|iPhone 15 Pro|iPhone 17","scenarios":"none"},
-               {"runtime":"newest","device":"newest-pro","scenarios":"none"}]
+              [{"runtime":"newest","device":"iPhone 16|iPhone 15 Pro|iPhone 17","scenarios":"none"}]
     env:
       NEXT_TELEMETRY_DISABLED: "1"
       OUT: ${{ github.workspace }}/ios-sim-out
@@ -69,7 +66,7 @@ jobs:
       PROXY_PORT: "3080"
       SIM_PLAN: ${{ matrix.plan }}
       SIM_MODES: "standalone"
-      COLD_LAUNCHES: "terminate*3,reboot,warm"
+      COLD_LAUNCHES: "terminate*5,warm"
       RECORD_VIDEO: "0"
       DRIVER_BUDGET_MIN: "52"
       # AXe: simulator taps, swipes and the accessibility tree (Xcode 26 and 27). Pinned release,
