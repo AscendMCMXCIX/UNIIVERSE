@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The package checks' MSIX manifest (D2 and A7; .github/workflows/desktop.yml, started by hand with
+  package_checks): scripts/package-check.ps1 fills in the {{NAME}}, {{PUBLISHER}}, {{VERSION}},
+  {{DISPLAY}} and {{ALIAS}} fields for each build it packs. Never a Store build.
+  A full-trust desktop app: EntryPoint="Windows.FullTrustApplication", which Microsoft documents as
+  equivalent to uap10:RuntimeBehavior="packagedClassicApp" with uap10:TrustLevel="mediumIL", so the
+  uap10 attributes are left out. It runs outside an AppContainer, so runFullTrust is the one
+  capability it needs; internetClient applies to AppContainer apps only. Tauri links the C runtime
+  statically, so there is no VCLibs dependency.
+  Publisher must equal the signing certificate's subject. A Store build would take Name and
+  Publisher from Partner Center, and the Store signs the package itself.
+-->
+<Package
+  xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+  xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+  xmlns:uap3="http://schemas.microsoft.com/appx/manifest/uap/windows10/3"
+  xmlns:desktop="http://schemas.microsoft.com/appx/manifest/desktop/windows10"
+  xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+  IgnorableNamespaces="uap uap3 desktop rescap">
+  <Identity Name="{{NAME}}" Publisher="{{PUBLISHER}}" Version="{{VERSION}}" ProcessorArchitecture="x64" />
+  <Properties>
+    <DisplayName>{{DISPLAY}}</DisplayName>
+    <PublisherDisplayName>UNIIVERSE</PublisherDisplayName>
+    <Logo>Assets\StoreLogo.png</Logo>
+  </Properties>
+  <Dependencies>
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.19041.0" MaxVersionTested="10.0.26100.0" />
+  </Dependencies>
+  <Resources>
+    <Resource Language="en-us" />
+  </Resources>
+  <Applications>
+    <Application Id="App" Executable="uniiverse.exe" EntryPoint="Windows.FullTrustApplication">
+      <uap:VisualElements DisplayName="{{DISPLAY}}" Description="{{DISPLAY}}" BackgroundColor="transparent"
+        Square150x150Logo="Assets\Square150x150Logo.png" Square44x44Logo="Assets\Square44x44Logo.png" />
+      <Extensions>
+        <uap3:Extension Category="windows.appExecutionAlias" Executable="uniiverse.exe" EntryPoint="Windows.FullTrustApplication">
+          <uap3:AppExecutionAlias>
+            <desktop:ExecutionAlias Alias="{{ALIAS}}" />
+          </uap3:AppExecutionAlias>
+        </uap3:Extension>
+      </Extensions>
+    </Application>
+  </Applications>
+  <Capabilities>
+    <rescap:Capability Name="runFullTrust" />
+  </Capabilities>
+</Package>
