@@ -1,4 +1,4 @@
-import { mkdtemp, open as openFile, rm, truncate, unlink } from "node:fs/promises";
+import { cp, mkdtemp, open as openFile, readFile, rm, truncate, unlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { messages, PGlite } from "@electric-sql/pglite";
@@ -60,7 +60,11 @@ async function started(pg: PGlite): Promise<PGlite> {
   return pg;
 }
 
-/** Closes a copy as the app does when it quits: everything written, then a clean shutdown. */
+/**
+ * Closes a copy cleanly: everything written (CHECKPOINT), then a shutdown. The app does neither when
+ * it quits: it ends its worker without a shutdown, and its next start replays the WAL (part 2 opens a
+ * copy left that way).
+ */
 async function closeCopy(pg: PGlite): Promise<void> {
   await pg.exec("CHECKPOINT");
   await pg.close();
@@ -415,6 +419,31 @@ describe("what a start does with the copy it finds (part 2)", { timeout: 60_000 
     expect(d.root.removals()).toEqual([]);
     expect(d.root.calls).not.toContain(`getFileHandle ${SEAL_NAME} create`);
     expect(d.stored()).toEqual({ rebuilds: [] });
+  });
+
+  it("opens a copy as the app leaves it when it quits: its worker ended with no checkpoint and no shutdown, its committed rows found (M1-LC-3)", async () => {
+    const d = await device();
+    const made = await d.start(testBuild());
+    // A row written as the app writes one: in a READ WRITE transaction (the session is read-only), committed.
+    await made.client.exec("BEGIN READ WRITE; INSERT INTO patches (id, ddragon_version, sort_key) VALUES ('99.9', '99.9.1', 990009); COMMIT;");
+    // The app ends its worker without a shutdown: the copy's files as the running database left them,
+    // taken while it is still open, with no CHECKPOINT and no close, onto a second device with the same seal.
+    const other = await device();
+    await cp(d.root.copyDir, other.root.copyDir, { recursive: true });
+    other.root.files.set(SEAL_NAME, d.root.files.get(SEAL_NAME) as string);
+    // The files say so: the cluster's state in pg_control (PostgreSQL's DBState, a 32-bit value after the
+    // system identifier and two version numbers) is 6, in production, not 1, shut down; the opening replays the WAL.
+    expect((await readFile(join(other.root.copyDir, "global", "pg_control"))).readUInt32LE(16)).toBe(6);
+
+    const opened = await other.start(testBuild());
+    expect(other.workers).toEqual(["open"]);
+    expect(opened.seal).toEqual(made.seal);
+    expect(opened.repaired).toBeUndefined();
+    // The opening check passed on the recovered copy, and nothing was replaced or removed.
+    expect(opened.report).toMatchObject({ mode: "open", applied: [] });
+    expect(other.root.removals()).toEqual([]);
+    expect(other.stored()).toEqual({ rebuilds: [] });
+    expect((await opened.client.query("SELECT ddragon_version FROM patches WHERE id = '99.9'")).rows).toEqual([{ ddragon_version: "99.9.1" }]);
   });
 
   it("upgrades a sealed copy in place: the pending migration applied, its rows and its seal kept, nothing rebuilt", async () => {

@@ -285,7 +285,13 @@ export class Device {
     return error as CopyStop;
   }
 
-  /** Quits the app: the copy written out, then closed, as the app does when it quits. */
+  /**
+   * Closes every database this device's starts opened, each written out (CHECKPOINT) and shut down,
+   * so the next start in this process finds its copy closed cleanly. The app does neither when it
+   * quits: it ends its worker without a shutdown (PGliteWorker.close terminates it, and a closed
+   * window ends it), so its next start finds the copy as a crash leaves it and PostgreSQL replays its
+   * WAL. desktop-local-copy.test.ts opens a copy left that way too.
+   */
   async quit(): Promise<void> {
     for (const client of this.clients.splice(0)) {
       if (client.closed) continue;
