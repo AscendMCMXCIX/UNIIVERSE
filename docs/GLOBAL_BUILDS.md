@@ -808,8 +808,8 @@ copies the same):
    enabling pull request is when `.github/workflows/global-builds.yml` starts to matter, but it merges with this work,
    skipped until step 6.
 2. **Riot Developer Portal:** paste the proposed description (docs/RIOT_COMPLIANCE.md, "Proposed description for the
-   registration"; first "Before the paste: D2", under it), which describes this collector, its endpoints, its share of
-   the limits and that it keeps no identifier. Keep the same application and key. Then ask Riot Developer Relations
+   registration"), which describes this collector, its endpoints, its share of the limits and that it keeps no
+   identifier. Keep the same application and key. Then ask Riot Developer Relations
    (support-developer.riotgames.com), in a ticket of its own, whether a Personal product may sample non-members' public
    matches for anonymous aggregates shown to a small private group: the question in docs/OWNER_ACTIONS.md, item 13,
    step 3 (the desktop app's ticket, docs/RIOT_COMPLIANCE.md, "The question for Riot, with the next update", does not
