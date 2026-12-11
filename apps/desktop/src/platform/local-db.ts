@@ -1,37 +1,26 @@
 /*
-  Opens the desktop's local database: PGlite in its worker (src/platform/db.worker.ts), stored in the
-  app's private file system. The interface thread holds only this client.
+  Opens the desktop's local database: PGlite in a worker of its own (db-worker-body.ts), stored in the
+  app's private file system. The interface thread holds only this client. Each flavor's start inputs
+  give the worker to start: the release build's (src/platform/db.worker.ts) or the test flavor's
+  (src/testing/db.worker.ts), so the release build never holds the test migrations.
 */
 import { PGliteWorker } from "@electric-sql/pglite/worker";
 import { connectLocalDatabase } from "./db-connect";
-import type { LocalDbMeta } from "./db.worker";
+import type { LocalDbMeta } from "./db-worker-body";
 
 /**
- * The local copy the release build opens (src/platform/start-inputs.ts): its folder in the app's
- * private file system. The local copy's lifecycle (ADR 0017) adds its seal, "uniiverse-copy.json",
- * written beside it once the copy is complete.
+ * PGlite's worker elects one leader among the workers that share an id, and by default the id is
+ * the worker's address and folder: every window's worker would be a candidate to serve every other
+ * window's database. Each opening gets an id of its own instead, so every worker leads only its own
+ * window. A second window, or a reload that overlaps a closing worker, then meets the copy's files
+ * held: it asks for them again for a while (opfs-handles.ts), then reads as busy, rather than
+ * silently following another document's worker, whose later hand-over would run the start's checks
+ * under a rendered app.
  */
-export const LOCAL_DATABASE_NAME = "uniiverse-copy";
+export const ELECTION_ID_PREFIX = "uniiverse-copy:";
 
-export async function localDatabaseExists(name: string): Promise<boolean> {
-  const root = await navigator.storage.getDirectory();
-  try {
-    const dir = await root.getDirectoryHandle(name);
-    for await (const _ of (dir as unknown as { keys(): AsyncIterable<string> }).keys()) return true;
-    return false;
-  } catch {
-    return false;
-  }
-}
-
-/** The account's database, once it is ready to answer; a failure to open or prepare it throws (db-connect.ts). */
-export async function openLocalDatabase(meta: LocalDbMeta): Promise<PGliteWorker> {
-  const worker = new Worker(new URL("./db.worker.ts", import.meta.url), { type: "module", name: "uniiverse-db" });
-  return connectLocalDatabase(worker, () => PGliteWorker.create(worker, { meta }));
-}
-
-/** Removes an account's local database (sign-out with "remove this computer's copy", or a reset). */
-export async function deleteLocalDatabase(name: string): Promise<void> {
-  const root = await navigator.storage.getDirectory();
-  await root.removeEntry(name, { recursive: true }).catch(() => {});
+/** The database, once its worker reports it ready; a failure to open or prepare it throws (db-connect.ts). */
+export async function openLocalDatabase(startWorker: () => Worker, meta: LocalDbMeta): Promise<PGliteWorker> {
+  const worker = startWorker();
+  return connectLocalDatabase(worker, () => PGliteWorker.create(worker, { id: ELECTION_ID_PREFIX + crypto.randomUUID(), meta }));
 }

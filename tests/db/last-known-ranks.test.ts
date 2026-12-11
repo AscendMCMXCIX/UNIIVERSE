@@ -23,7 +23,7 @@ describe("migration 0048: last-known ranks", () => {
     const db = fresh.db;
     try {
       await db.execute(sql`CREATE TABLE IF NOT EXISTS uniiverse_migrations (tag text PRIMARY KEY, hash text NOT NULL, applied_at timestamptz NOT NULL DEFAULT now())`);
-      // Everything before 0048, one transaction per migration as the migrator does.
+      // Everything before 0048, one transaction per migration.
       for (const m of EMBEDDED_MIGRATIONS.filter((m) => m.tag < "0048")) {
         await db.transaction(async (tx) => {
           for (const statement of m.statements) await tx.execute(sql.raw(statement));

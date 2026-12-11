@@ -201,11 +201,13 @@ export default defineConfig(async ({ command, mode, isPreview }): Promise<UserCo
     define: { ...serverEnvDefines({ srcRoot: webSrc, envExample: `${repo}/.env.example` }), __UNIIVERSE_SERVER_ORIGIN__: JSON.stringify(serverOrigin()) },
     server: { fs: { allow: [repo] } },
     optimizeDeps: { exclude: ["@electric-sql/pglite"] },
-    // The database worker (src/platform/db.worker.ts) is bundled with these plugins alone (the aliases
-    // and `define` above still apply), so no swap applies in it. The build fails if it reaches a
-    // module the desktop replaces, or any module of src/server/actions. It migrates the local copy,
-    // so it rewrites the embedded migrations as the page's build does. The development server runs
-    // the page's plugins on workers too, so only a build shows what a worker's bundle holds.
+    // The database worker (src/platform/db.worker.ts in the release build, src/testing/db.worker.ts
+    // in the test flavor, each over src/platform/db-worker-body.ts) is bundled with these plugins
+    // alone (the aliases and `define` above still apply), so no swap applies in it. The build fails
+    // if it reaches a module the desktop replaces, or any module of src/server/actions. It migrates
+    // the local copy, so it rewrites the embedded migrations as the page's build does. The
+    // development server runs the page's plugins on workers too, so only a build shows what a
+    // worker's bundle holds.
     worker: { format: "es", plugins: () => [noSwappedModules(swaps), noServerActions({ actionsDir }), migrationComments({ module: migrations }), report.worker()], rolldownOptions: { output: workerChunking() } },
     build: {
       target: "es2022",

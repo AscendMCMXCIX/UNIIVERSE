@@ -25,7 +25,7 @@ async function before0055() {
   const fresh = await createDb({ mode: "pglite-memory", migrate: false });
   const db = fresh.db;
   await db.execute(sql`CREATE TABLE IF NOT EXISTS uniiverse_migrations (tag text PRIMARY KEY, hash text NOT NULL, applied_at timestamptz NOT NULL DEFAULT now())`);
-  // One transaction per migration, as the migrator runs them (some take table locks).
+  // One transaction per migration (some take table locks).
   for (const m of EMBEDDED_MIGRATIONS.filter((m) => m.tag < TAG)) {
     await db.transaction(async (tx) => {
       for (const statement of m.statements) await tx.execute(sql.raw(statement));

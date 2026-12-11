@@ -8,26 +8,64 @@ import { addressReads, codeNames, pageReads, valueImports } from "../../build/so
 
 /*
   The release build's start inputs (start-inputs.ts), which src/platform/start.ts runs on: the local
-  copy, opened empty, with nobody signed in and nothing known of the server. The test flavor swaps
-  them for src/testing/start-inputs.ts (vite.config.ts), so the release build holds no demo
-  database, no address parameter and no test hook. The release flavor itself is tested in
+  copy, opened when it is on disk and made empty when it is not, in the release build's database
+  worker, with nobody signed in and nothing known of the server. The test flavor swaps them for
+  src/testing/start-inputs.ts (vite.config.ts), so the release build holds no demo database, no
+  address parameter, no test migration and no test hook. The release flavor itself is tested in
   e2e/release.spec.ts.
 */
 
 const client = { kind: "the local copy's client" };
 vi.mock(import("./local-db"), async (importOriginal) => ({ ...(await importOriginal()), openLocalDatabase: vi.fn(async () => client as never) }));
+vi.mock(import("./copy-files"), async (importOriginal) => ({ ...(await importOriginal()), copyOnDisk: vi.fn(async () => false) }));
 
 const { openLocalDatabase } = await import("./local-db");
+const { copyOnDisk } = await import("./copy-files");
 const { startInputs } = await import("./start-inputs");
+
+/** The origin-private file system's root, as the start asks for it. */
+const opfsRoot = { kind: "the origin-private file system's root" };
+vi.stubGlobal("navigator", { storage: { getDirectory: async () => opfsRoot } });
+
+/** The workers a start inputs' factory starts. */
+const started: Array<{ url: string; options: unknown }> = [];
+vi.stubGlobal(
+  "Worker",
+  class {
+    constructor(url: URL, options: unknown) {
+      started.push({ url: url.href, options });
+    }
+  },
+);
 
 const read = (file: string) => readFileSync(new URL(file, import.meta.url), "utf8");
 
 describe("the release build's start inputs", () => {
-  beforeEach(() => vi.mocked(openLocalDatabase).mockClear());
+  beforeEach(() => {
+    vi.mocked(openLocalDatabase).mockClear();
+    started.length = 0;
+  });
 
-  it("open the local copy, uniiverse-copy, on disk (ahp), with no image to start from", async () => {
+  it("open the local copy, uniiverse-copy, when it is on disk", async () => {
+    vi.mocked(copyOnDisk).mockResolvedValueOnce(true);
     expect(await startInputs.openDatabase()).toBe(client);
-    expect(vi.mocked(openLocalDatabase).mock.calls).toStrictEqual([[{ name: "uniiverse-copy", backend: "ahp" }]]);
+    expect(vi.mocked(copyOnDisk).mock.lastCall).toStrictEqual([opfsRoot, "uniiverse-copy"]);
+    expect(vi.mocked(openLocalDatabase).mock.calls).toStrictEqual([[expect.any(Function), { mode: "open", name: "uniiverse-copy" }]]);
+  });
+
+  it("make it empty when there is none: no image to start from", async () => {
+    vi.mocked(copyOnDisk).mockResolvedValueOnce(false);
+    expect(await startInputs.openDatabase()).toBe(client);
+    expect(vi.mocked(openLocalDatabase).mock.calls).toStrictEqual([[expect.any(Function), { mode: "create", name: "uniiverse-copy" }]]);
+  });
+
+  it("start the release build's database worker, src/platform/db.worker.ts, as a module", async () => {
+    await startInputs.openDatabase();
+    const [startWorker] = vi.mocked(openLocalDatabase).mock.calls[0] ?? [];
+    startWorker?.();
+    expect(started).toHaveLength(1);
+    expect(started[0]?.url).toMatch(/\/src\/platform\/db\.worker\.ts$/);
+    expect(started[0]?.options).toStrictEqual({ type: "module", name: "uniiverse-db" });
   });
 
   it("sign nobody in", async () => {
@@ -48,9 +86,9 @@ describe("the start's own source", () => {
     expect(pageReads(read(file))).toEqual([]);
   });
 
-  it("the release inputs import only ./local-db: not PGlite on this thread, not db-prepare", () => {
+  it("the release inputs import only ./copy-files and ./local-db: not PGlite on this thread, not db-prepare", () => {
     const loaded = valueImports(read("start-inputs.ts"));
-    expect(loaded).toEqual(["./local-db"]);
+    expect(loaded).toEqual(["./copy-files", "./local-db"]);
   });
 
   it("the start takes its inputs from ./start-inputs, the module the test flavor swaps", () => {
