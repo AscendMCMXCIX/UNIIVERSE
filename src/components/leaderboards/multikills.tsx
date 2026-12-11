@@ -304,14 +304,16 @@ function MultikillRowItem({ r, p, tie, mode, sort, comparison, rankedFrom }: { r
       }
       figures={
         <>
-          {/* The kinds and Total: their own columns on a table; a phone's second line of full words, wrapping between items only. */}
-          <span className="col-[1/-1] row-[2/3] flex min-w-0 flex-wrap gap-x-1.5 pt-0.5 text-xs tabular-nums text-fg-muted @min-[27rem]/list:contents" data-testid="multikill-kinds">
-            {COUNTED.map((k, i) => (
+          {/* The kinds and Total: their own columns on a table; on a phone, five equal columns under the name, each its full word over
+              its count, so the counts line up down the board and a season's hundreds never wrap the line (11 Dec 2026: production's
+              counts wrapped "Total" to a third line). */}
+          <span className="col-[1/-1] row-[2/3] grid min-w-0 grid-cols-5 gap-x-1 pt-0.5 text-xs tabular-nums text-fg-muted @min-[27rem]/list:contents" data-testid="multikill-kinds">
+            {COUNTED.map((k) => (
               <span
                 key={k}
                 role="cell"
                 className={cn(
-                  "whitespace-nowrap @min-[27rem]/list:row-[1/2] @min-[27rem]/list:self-center @min-[27rem]/list:text-right @min-[27rem]/list:text-sm",
+                  "flex min-w-0 flex-col gap-y-0.5 whitespace-nowrap leading-none @min-[27rem]/list:block @min-[27rem]/list:leading-normal @min-[27rem]/list:row-[1/2] @min-[27rem]/list:self-center @min-[27rem]/list:text-right @min-[27rem]/list:text-sm",
                   COL[k],
                   k === sort ? "font-semibold text-fg" : k === "total" ? "font-medium text-fg" : count(k) === 0 ? "@min-[27rem]/list:text-fg-subtle" : "@min-[27rem]/list:text-fg-muted",
                 )}
@@ -324,12 +326,6 @@ function MultikillRowItem({ r, p, tie, mode, sort, comparison, rankedFrom }: { r
                 </span>
                 <span data-testid="multikill-kind-value">{formatCount(count(k))}</span>
                 <span className="sr-only"> {KIND_SPOKEN[k][count(k) === 1 ? 0 : 1]}</span>
-                {i < COUNTED.length - 1 ? (
-                  <span aria-hidden className="text-fg-subtle @min-[27rem]/list:hidden">
-                    {" "}
-                    ·
-                  </span>
-                ) : null}
               </span>
             ))}
           </span>
