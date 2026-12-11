@@ -13,6 +13,10 @@ import { describe, expect, it } from "vitest";
   - it saves no cache entry of Playwright's Chromium: it restores CI's, so it adds nothing to the
     10 GB the repository's caches share;
   - the native check has a time limit of its own, minutes long, well inside its job's;
+  - the package checks (D2 and A7) run only on a run by hand with its package_checks input ticked:
+    every step of theirs is gated on the job's PACKAGE_CHECKS, which only that input sets, so a pull
+    request's run never has them; each has a time limit of its own, and the failure upload takes
+    their screenshots and logs only, never a package, an installer or a certificate;
   - its Edge driver step takes a driver only of the WebView2 runtime's whole version. The step's own
     script runs here with stand-in drivers wherever PowerShell does, except on Windows, where a
     stand-in msedgedriver.exe cannot be a script (there the native check compares the two versions
@@ -90,6 +94,14 @@ const INPUTS: Record<string, string> = {
   ".gitattributes": "the line endings of the Windows checkout",
   ".github/workflows/desktop.yml": "the workflow itself",
 };
+/** The inputs of a run by hand, each a boolean off unless ticked, with what it adds. */
+const DISPATCH_INPUTS: Record<string, string> = {
+  package_checks: "the package checks (D2's MSIX check and A7's standard-user install) in the Windows job",
+};
+/** The Windows job's package-check steps, in order: each gated on PACKAGE_CHECKS, which only package_checks sets. */
+const PACKAGE_STEPS = ["release-kept", "msix-pack", "msix-run", "standard-user", "package-cleanup"];
+/** What marks a step as the package checks': their scripts, their folder, their gate. */
+const PACKAGE_MARKS = ["package-check.ps1", "package-check.mjs", "standard-user-check.ps1", "standard-user-session.ps1", "RUNNER_TEMP\\package-check", "PACKAGE_CHECKS"];
 /** Files only the website, its tests or the docs read: a change to them alone runs no Desktop job. */
 const NOT_INPUTS = ["docs/2.0/PLAN.md", "README.md", "e2e/team.spec.ts", "tests/db/desktop-read-paths.test.ts", "next.config.ts", "playwright.config.ts", ".github/workflows/ci.yml", "public/riot.txt"];
 
@@ -98,8 +110,17 @@ describe("the Desktop workflow", () => {
     expect(keysUnder(ON)).toEqual(["pull_request", "workflow_dispatch"]);
     expect(keysUnder(PULL_REQUEST)).toEqual(["types", "paths"]);
     expect(under(PULL_REQUEST)).toContain("    types: [opened, synchronize, reopened, ready_for_review]");
-    // By hand with no inputs: the run is the branch as it stands.
-    expect(under(lineOf("  workflow_dispatch:", ON)).filter(isContent)).toEqual([]);
+    // By hand: the run is the branch as it stands, with inputs that are booleans off unless ticked.
+    const dispatch = lineOf("  workflow_dispatch:", ON);
+    expect(keysUnder(dispatch)).toEqual(["inputs"]);
+    const inputs = lineOf("    inputs:", dispatch);
+    expect(keysUnder(inputs)).toEqual(Object.keys(DISPATCH_INPUTS));
+    for (const [name, why] of Object.entries(DISPATCH_INPUTS)) {
+      const input = lineOf(`      ${name}:`, inputs);
+      expect(keysUnder(input), `${name}: ${why}`).toEqual(["description", "type", "default"]);
+      expect(under(input)).toContain("        type: boolean");
+      expect(under(input)).toContain("        default: false");
+    }
     // Two jobs, each skipping draft pull requests; a run by hand is not a pull request.
     expect(keysUnder(JOBS)).toEqual(["linux", "windows"]);
     for (const job of ["linux", "windows"]) {
@@ -131,6 +152,61 @@ describe("the Desktop workflow", () => {
     expect(job).toBe(75);
     expect(check).toBeGreaterThan(0);
     expect(check).toBeLessThanOrEqual(15);
+  });
+
+  it("runs the package checks only by hand with package_checks ticked, never on a pull request, and uploads no package, installer or certificate", () => {
+    const windows = lineOf("  windows:", JOBS);
+    const job = under(windows);
+    // The gate: true only on a run by hand with the input ticked. A pull request's run has no inputs,
+    // and its event is not workflow_dispatch.
+    const GATE = "      PACKAGE_CHECKS: ${{ github.event_name == 'workflow_dispatch' && inputs.package_checks }}";
+    expect(under(lineOf("    env:", windows))).toEqual([
+      "      # The package checks (D2 and A7): only on a run started by hand with package_checks ticked; false",
+      "      # on a pull request's run, which has no inputs. Each of their steps names it first in its if.",
+      GATE,
+    ]);
+    // Set there and nowhere else (no workflow, job or step env, no GITHUB_ENV write); inputs read only there.
+    const content = LINES.filter(isContent);
+    expect(content.filter((line) => /PACKAGE_CHECKS\s*(:|=(?!=))/.test(line))).toEqual([GATE]);
+    expect(content.filter((line) => /\binputs\b(?!:)/.test(line))).toEqual([GATE]);
+    expect(content.filter((line) => line.includes("PACKAGE_CHECKS")).every((line) => line === GATE || line.startsWith("        if: "))).toBe(true);
+    expect(under(lineOf("  linux:", JOBS)).filter((line) => /PACKAGE_CHECKS|package-check|standard-user/.test(line))).toEqual([]);
+
+    // Its steps: each step of the Windows job (its lines, comments left out) that names their
+    // scripts, their folder or their gate is one of PACKAGE_STEPS, in that order.
+    const steps: { first: string; lines: string[] }[] = [];
+    for (const line of under(lineOf("    steps:", windows)).filter(isContent)) {
+      if (line.startsWith("      - ")) steps.push({ first: line, lines: [line] });
+      else steps.at(-1)?.lines.push(line);
+    }
+    const marked = steps.filter((step) => step.lines.some((line) => PACKAGE_MARKS.some((mark) => line.includes(mark))));
+    expect(marked.map((step) => step.first)).toEqual(PACKAGE_STEPS.map((id) => `      - id: ${id}`));
+    const order = steps.map((step) => step.first);
+    expect(order.indexOf("      - id: release-kept")).toBe(order.indexOf("      - id: shell") + 1);
+    expect(order.indexOf("      - id: webdriver-build")).toBe(order.indexOf("      - id: release-kept") + 1);
+    expect(order.indexOf("      - id: msix-pack")).toBe(order.indexOf("      - name: Native check (tauri-driver, WebView2)") + 1);
+    expect(order.at(-1)).toBe("      - uses: actions/upload-artifact@v7");
+    for (const step of marked) {
+      const ifs = step.lines.filter((line) => line.trimStart().startsWith("if: "));
+      // Gated first on PACKAGE_CHECKS, in a condition of && only, so nothing can run them without it.
+      expect(ifs, step.first).toHaveLength(1);
+      expect(ifs[0], step.first).toMatch(/^        if: \$\{\{ !cancelled\(\) && env\.PACKAGE_CHECKS == 'true'( && [^|]+)? \}\}$/);
+      expect(ifs[0], step.first).not.toMatch(/\|\||always\(\)|failure\(\)/);
+      // A limit of its own, minutes long.
+      const limit = Number(step.lines.find((line) => line.startsWith("        timeout-minutes: "))?.slice("        timeout-minutes: ".length));
+      expect(limit, step.first).toBeGreaterThan(0);
+      expect(limit, step.first).toBeLessThanOrEqual(30);
+    }
+    expect(job).toContain("    timeout-minutes: 75");
+
+    // The failure upload: their screenshots and anonymised logs, top-level files of their folder only.
+    const upload = under(lineOf("      - uses: actions/upload-artifact@v7", windows)).filter(isContent);
+    expect(upload).toContain("        if: failure()");
+    const paths = under(lineOf("          path: |", lineOf("      - uses: actions/upload-artifact@v7", windows))).filter(isContent).map((line) => line.trim());
+    expect(paths).toContain("${{ runner.temp }}/package-check/*.png");
+    expect(paths).toContain("${{ runner.temp }}/package-check/*.log");
+    for (const path of paths.filter((p) => p.includes("package-check"))) expect(path).toMatch(/^\$\{\{ runner\.temp \}\}\/package-check\/\*\.(png|log)$/);
+    for (const path of paths) expect(path).not.toMatch(/\.msix|\.exe|\.cer|\.pfx|\.p12|\.json|installer|release/i);
   });
 
   it("restores CI's entry of Playwright's Chromium and saves none of its own; its one saved entry is tauri-driver's", () => {

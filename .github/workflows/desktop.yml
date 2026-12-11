@@ -29,14 +29,32 @@
 # Never on a push or a schedule, never pull_request_target, no secrets, a read-only token. A newer
 # push cancels the run it supersedes. Every job has a time limit, and the native check one of its own.
 #
+# The package checks (D2 and A7 of docs/2.0/PLAN.md, after the owner chose the Microsoft Store on
+# 11 Dec 2026) run only when the workflow is started by hand with its input package_checks ticked (it
+# is off unless ticked, and a pull request's run has no inputs), as more steps of the Windows job,
+# inside D5: no other workflow, trigger, schedule or job. They pack the release build and the WebDriver build as MSIX packages, signed with
+# a certificate made in the job, its key non-exportable and its public part trusted on that disposable
+# runner only, then deleted (never stored, uploaded or taken from a secret); install them, start them
+# from their package and check WebView2, the app's data folders and Credential Manager inside the
+# package, then uninstall them and report what is left (D2, scripts/package-check.ps1 and
+# package-check.mjs). A7 then makes a new local standard user (a random password, never printed),
+# turns Defender's real-time protection back on where the runner allows it (proved by its catching the
+# EICAR test file), and has that user install, start and remove the MSIX package and the NSIS
+# installer (scripts/standard-user-check.ps1 and standard-user-session.ps1). What the runner does not
+# let a check decide (it cannot start a package, or Defender cannot be turned on and proved) is
+# reported as inconclusive with the reason, in the summary and as a warning; the step then exits 2,
+# never 0. Every package step has a time limit of its own. Their output is counts, states and
+# anonymous labels: "the test user", never a name, a machine identifier, a token or a password.
+#
 # In each job the cheap checks come first. Once the code type-checks, each later check runs even when
 # another failed (it names what it needs), so one run reports every failure.
 #
 # Artifacts: only on failure, only small files of the synthetic data, kept 7 days: the failed specs'
 # page snapshots and screenshots, the native check's screenshot and msedgedriver's log (cut to its
 # first 512 KB). Not Playwright's traces, about 20 MB each with the pages' resources (run 48445835574
-# uploaded 59 MB of them). Never an installer or an executable: anyone can download a public
-# repository's artifacts.
+# uploaded 59 MB of them). With the package checks, their screenshots and anonymised logs (top-level
+# .png and .log files of the runner's package-check folder). Never an installer, a package, a
+# certificate or an executable: anyone can download a public repository's artifacts.
 # Caches share the repository's 10 GB with CI, so this workflow saves one small entry only:
 # tauri-driver's binary on Windows (630,142 bytes per branch or pull request, run 48432989116).
 # Playwright's Chromium on Linux is restored from CI's own entry (the same key and path, about
@@ -67,7 +85,14 @@ on:
       - ".npmrc"
       - ".gitattributes"
       - ".github/workflows/desktop.yml"
+  # By hand: the branch as it stands. package_checks, off unless ticked, adds D2's and A7's package
+  # checks to the Windows job (gh workflow run desktop.yml --ref <branch> -f package_checks=true).
   workflow_dispatch:
+    inputs:
+      package_checks:
+        description: "Also run D2's MSIX check and A7's standard-user install on Windows (about 15 to 25 more minutes)"
+        type: boolean
+        default: false
 
 concurrency:
   group: desktop-${{ github.event.pull_request.number || github.ref }}
@@ -174,6 +199,10 @@ jobs:
     runs-on: windows-2025
     # Generous: the limit costs nothing unless a run hangs.
     timeout-minutes: 75
+    env:
+      # The package checks (D2 and A7): only on a run started by hand with package_checks ticked; false
+      # on a pull request's run, which has no inputs. Each of their steps names it first in its if.
+      PACKAGE_CHECKS: ${{ github.event_name == 'workflow_dispatch' && inputs.package_checks }}
     steps:
       # The image as it is, before anything changes it: its version, Windows, the WebView2 runtime
       # (installed silently from Microsoft's Evergreen bootstrapper, its signature checked, if the image
@@ -269,6 +298,37 @@ jobs:
         name: The shell, built with MSVC (tauri build --no-bundle)
         if: ${{ !cancelled() && steps.demo.outcome == 'success' }}
         run: pnpm --dir apps/desktop exec tauri build --no-bundle
+      # The package checks (only when PACKAGE_CHECKS is true): the release build and its NSIS installer,
+      # kept in the runner's temp folder, outside the workspace and every upload path, before the
+      # WebDriver build replaces target/release. The installer is made for A7 and never uploaded; no
+      # signing (--no-sign) and no updater artifacts, so no key or certificate is needed or made.
+      - id: release-kept
+        name: "Package checks: the release build and its installer, kept"
+        if: ${{ !cancelled() && env.PACKAGE_CHECKS == 'true' && steps.shell.outcome == 'success' }}
+        timeout-minutes: 10
+        working-directory: apps/desktop
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $kept = Join-Path $env:RUNNER_TEMP 'package-check'
+          New-Item -ItemType Directory -Force -Path (Join-Path $kept 'release'), (Join-Path $kept 'installer') | Out-Null
+          # Copied first: tauri bundle patches target\release\uniiverse.exe in place (its --no-binary-patching help).
+          Copy-Item 'src-tauri\target\release\uniiverse.exe' (Join-Path $kept 'release\uniiverse.exe')
+          $config = Get-Content 'src-tauri\tauri.conf.json' -Raw | ConvertFrom-Json
+          $mode = $config.bundle.windows.nsis.installMode
+          if ($mode -ne 'currentUser') { throw "The installer's installMode is '$mode': A7's check is for a per-user install (currentUser)." }
+          if ($config.plugins.updater) { throw 'tauri.conf.json configures the updater now: this step has no signing key, so revisit it.' }
+          $override = Join-Path $kept 'no-updater-artifacts.json'
+          [IO.File]::WriteAllText($override, '{ "bundle": { "createUpdaterArtifacts": false } }')
+          pnpm exec tauri bundle --bundles nsis --no-sign --config $override
+          if ($LASTEXITCODE -ne 0) { throw "tauri bundle exited with $LASTEXITCODE" }
+          $bundle = 'src-tauri\target\release\bundle\nsis'
+          $setup = @(Get-ChildItem $bundle -Filter '*-setup.exe' -File)
+          if ($setup.Count -ne 1) { throw "Expected one NSIS installer, found $($setup.Count)." }
+          $extra = @(Get-ChildItem $bundle -File | Where-Object { $_.Extension -in '.sig', '.zip' })
+          if ($extra.Count -gt 0) { throw "Updater artifacts were made: $($extra.Name -join ', ')" }
+          Move-Item $setup[0].FullName (Join-Path $kept 'installer')
+          "- Package checks: the release build kept; its NSIS installer $([math]::Round($setup[0].Length / 1MB, 1)) MB (made on the runner, never uploaded)" >> $env:GITHUB_STEP_SUMMARY
       # The same build with WebView2's DevTools port open, for the native check only: it replaces the
       # release build in target/release, and nothing of it is uploaded.
       - id: webdriver-build
@@ -350,6 +410,44 @@ jobs:
         working-directory: apps/desktop
         shell: pwsh
         run: node scripts/native-check.mjs --native-driver "$env:EDGE_DRIVER" --driver-log "$env:RUNNER_TEMP\msedgedriver.log" --screenshot "$env:RUNNER_TEMP\native-check.png"
+      # D2 (only when PACKAGE_CHECKS is true): both builds packed as MSIX with the Windows SDK's
+      # makeappx, signed with its signtool and a certificate made on this runner and trusted here only.
+      # pwsh starts powershell.exe directly, so pwsh's module paths are dropped for it; the Node script
+      # removes PSModulePath itself for the powershell.exe it starts (about_PSModulePath).
+      - id: msix-pack
+        name: "Package checks: D2's MSIX packages of both builds (makeappx, signtool, a runner-only certificate)"
+        if: ${{ !cancelled() && env.PACKAGE_CHECKS == 'true' && steps.release-kept.outcome == 'success' && steps.webdriver-build.outcome == 'success' }}
+        timeout-minutes: 5
+        shell: pwsh
+        run: powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File apps\desktop\scripts\package-check.ps1 -Action Prepare -Check apps\desktop\src-tauri\target\release\uniiverse.exe -Release "$env:RUNNER_TEMP\package-check\release\uniiverse.exe" -Out "$env:RUNNER_TEMP\package-check"
+      # D2: the packages installed, started from their package and checked as the runner's account
+      # (identity, WebView2, the data folders, OPFS and PGlite, Credential Manager, the updater), then
+      # uninstalled, and what is left reported. Exits 2 when the runner would not let it decide.
+      - id: msix-run
+        name: "Package checks: D2's packaged app (identity, WebView2, data folders, Credential Manager, what an uninstall leaves)"
+        if: ${{ !cancelled() && env.PACKAGE_CHECKS == 'true' && steps.msix-pack.outcome == 'success' }}
+        timeout-minutes: 15
+        working-directory: apps/desktop
+        shell: pwsh
+        run: node scripts/package-check.mjs --out "$env:RUNNER_TEMP\package-check"
+      # A7: a new local standard user installs, starts and removes the MSIX package and the NSIS
+      # installer, with Defender's real-time protection on where the runner allows it (it stays on for
+      # the steps after). The user's part starts through CreateProcessWithLogonW with an environment
+      # made from that user's own profile; the user is deleted at the end. Exits 2 when inconclusive.
+      - id: standard-user
+        name: "Package checks: A7's install and run as a new standard user (Defender on where the runner allows it)"
+        if: ${{ !cancelled() && env.PACKAGE_CHECKS == 'true' && steps.release-kept.outcome == 'success' }}
+        timeout-minutes: 25
+        shell: pwsh
+        run: powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File apps\desktop\scripts\standard-user-check.ps1 -Installer "$env:RUNNER_TEMP\package-check\installer" -Work 'C:\uniiverse-standard-user' -Out "$env:RUNNER_TEMP\package-check"
+      # Every package of the checks for every account, and the runner-only certificate, removed; it
+      # fails if a certificate or a package of the runner's account is left.
+      - id: package-cleanup
+        name: "Package checks: remove the packages and the runner-only certificate"
+        if: ${{ !cancelled() && env.PACKAGE_CHECKS == 'true' && steps.release-kept.outcome == 'success' }}
+        timeout-minutes: 5
+        shell: pwsh
+        run: powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File apps\desktop\scripts\package-check.ps1 -Action Cleanup -Out "$env:RUNNER_TEMP\package-check"
       - uses: actions/upload-artifact@v7
         if: failure()
         with:
@@ -359,5 +457,7 @@ jobs:
             apps/desktop/test-results/**/*.png
             ${{ runner.temp }}/native-check.png
             ${{ runner.temp }}/msedgedriver.log
+            ${{ runner.temp }}/package-check/*.png
+            ${{ runner.temp }}/package-check/*.log
           retention-days: 7
           if-no-files-found: ignore
