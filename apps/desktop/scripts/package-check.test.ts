@@ -265,6 +265,14 @@ describe("the package checks' files, as text", () => {
     expect(mjs).toContain('const RELEASE_ALERT = "Something went wrong while opening this page.";');
     expect(native).toContain('text.startsWith("UNIIVERSE could not start")');
     expect(mjs).toContain('text.startsWith("UNIIVERSE could not start")');
+    // A start that stops shows the start screen's stop screen in place of the page, with its reason
+    // (src/platform/start-screen.tsx): both checks end their wait on it and name it.
+    expect(text(join(desktop, "src", "platform", "start-screen.tsx"))).toContain('data-testid="start-stop" data-reason={view.reason}');
+    for (const check of [native, mjs]) {
+      expect(check).toContain(`const stop = document.querySelector('[data-testid="start-stop"]');`);
+      expect(check).toContain('stop: stop?.getAttribute("data-reason") ?? null');
+      expect(check).toContain("the start screen's ${");
+    }
     expect(native).toContain('"https://tauri.localhost"');
     expect(mjs).toContain('const APP_ORIGIN = "https://tauri.localhost";');
   });

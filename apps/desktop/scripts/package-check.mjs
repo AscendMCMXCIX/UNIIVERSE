@@ -92,7 +92,7 @@ const D2 = {
   install: "D2.1 the MSIX package installs (Add-AppxPackage; a certificate made and trusted on this runner only)",
   start: "D2.2 the app starts from its package, with package identity",
   page: "D2.3 the page is the release flavor on the app's origin in WebView2: a secure context, an origin-private file system API, none of the test hooks",
-  opened: "D2.4 the release start opens the local copy inside the package: / goes to /public with the router's alert, never 'UNIIVERSE could not start'",
+  opened: "D2.4 the release start opens the local copy inside the package: / goes to /public with the router's alert, never a stop screen or 'UNIIVERSE could not start'",
   store: "D2.5 PGlite made its store on the origin-private file system inside the package, and the page writes and reads a file there",
   places: "D2.6 the shell's own files and WebView2's profile are each in one known place",
   pages: "D2.7 the app's pages render inside the package (the member's Team Hub)",
@@ -320,17 +320,29 @@ async function invoke(page, command, args = {}) {
   );
   return outcome.ok ? outcome.value : outcome;
 }
-/** The release start's outcome, as native-check.mjs reads it: a start failure, or the router's alert. */
+/**
+ * The release start's outcome, as native-check.mjs reads it: the start screen's stop screen (its
+ * reason and its title: src/platform/start-screen.tsx), a start failure, or the router's alert.
+ */
 const startOutcome = (page) =>
   until(async () => {
     const now = await inPage(page, () => {
       const text = (document.body?.innerText ?? "").trim();
-      return { path: location.pathname, failed: text.startsWith("UNIIVERSE could not start"), text: text.slice(0, 160), alert: document.querySelector('[role="alert"]')?.textContent.trim() ?? null };
+      const stop = document.querySelector('[data-testid="start-stop"]');
+      return {
+        path: location.pathname,
+        failed: text.startsWith("UNIIVERSE could not start"),
+        text: text.slice(0, 160),
+        alert: document.querySelector('[role="alert"]')?.textContent.trim() ?? null,
+        stop: stop?.getAttribute("data-reason") ?? null,
+        title: stop?.querySelector("h1")?.textContent.trim() ?? null,
+      };
     });
-    return now.ok && (now.value.failed || now.value.alert !== null) ? now.value : null;
+    return now.ok && (now.value.failed || now.value.stop !== null || now.value.alert !== null) ? now.value : null;
   }, 90_000);
-const openedCopy = (o) => Boolean(o) && !o.failed && o.path === "/public" && o.alert === RELEASE_ALERT;
-const describeOutcome = (o) => (o ? `at ${o.path}: ${o.failed ? o.text : `alert "${o.alert}"`}` : "neither a start failure nor an alert within 90 s");
+const openedCopy = (o) => Boolean(o) && !o.failed && o.stop === null && o.path === "/public" && o.alert === RELEASE_ALERT;
+const describeOutcome = (o) =>
+  o ? `at ${o.path}: ${o.stop !== null ? `the start screen's ${o.stop} stop screen, "${o.title}"` : o.failed ? o.text : `alert "${o.alert}"`}` : "neither a start failure, a stop screen nor an alert within 90 s";
 /** PGlite's store on the origin-private file system: the copy's folder, its state.txt, its pool's file names. */
 async function readCopy(page) {
   const state = await inPage(
