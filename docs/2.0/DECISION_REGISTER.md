@@ -1,10 +1,10 @@
 # UNIIVERSE 2.0: decision register
 
-**Updated:** 10 December 2026, in answer to the owner's message of 9 December 2026.
+**Updated:** 11 December 2026, in answer to the owner's messages of 9 and 11 December 2026.
 
 This is the one list of open decisions. It replaces the decision tables in `PLAN.md` §5 and the open questions in `FEATURE_PARITY.md`, which now point here. Decisions taken under the owner's delegation are recorded in [ADR 0019](decisions/0019-decisions-under-delegation.md).
 
-Each entry was researched against the repository and current primary sources (vendor documentation and pricing pages, read on 10 December 2026). An independent reviewer then challenged each one, and its corrections are folded in. Prices exclude tax.
+Each entry was researched against the repository and current primary sources (vendor documentation and pricing pages, read on 10 December 2026 unless an entry gives another date). An independent reviewer then challenged each one, and its corrections are folded in. Prices exclude tax.
 
 ## How "needs you" is judged
 
@@ -32,14 +32,14 @@ Otherwise it is routine, reversible engineering within the approved scope, and I
 | # | Decision | Recommendation | Needs you | By when |
 |---|---|---|---|---|
 | D1 | The desktop session's lifetime | 24 hours from sign-in, as on the web | Only if you want longer | — |
-| D2 | Windows code signing | The Microsoft Store (free, private audience) if you accept its three conditions and both my free packaging check and Microsoft's certification pass; otherwise a signed installer (about US$120–310 a year) | **Yes** | Before phase 16; answer early if you can |
+| D2 | Windows code signing | The Microsoft Store (free, private audience) if you accept its three conditions and both my free packaging check and Microsoft's certification pass; otherwise a signed installer (about US$120–310 a year) | **Yes** | Now; before phase 16 at the latest |
 | D2.1 | SmartScreen's prompt on a signed installer | Allow, in writing, one step after a publisher check: an exception to your own rule | **Yes**, if D2 is a signed installer | With D2 |
 | D3 | Where installers and updates are hosted | A private releases repository, with downloads through the UNIIVERSE server | **Yes**, unless D2 is the Store | Late in phase 16; then each release |
 | D3-a | How the app downloads under D3 | A fresh redirect from the server; the member's token never leaves it | No | Phase 16 |
 | D4 | The local copy at rest | B: the Windows account and device encryption, as designed, with five additions | Only if you want encryption inside the app, or a PIN at each start | Before members install |
 | D5 | The Windows build-and-test workflow | Finish it on free runners | Decided (9 Dec) | Under way |
 | D6 | Standing approval to merge into `uniiverse-2.0` | Merge once every required check has passed and review is settled; never into `main` | Decided (11 Dec, ADR 0020) | In force |
-| D7 | A deployment that is not production | A local production build, on the dev container and the Windows runner | **Yes**: accept three moved tests, and choose how release checklist item 8 is met; previews only if you want them | Phase 18 |
+| D7 | A deployment that is not production | A local production build, on the dev container and the Windows runner; for release checklist item 8, a short measuring run on production after D8 | **Yes**: accept three moved tests, and choose how item 8 is met; previews only if you want them | Now; before the candidate goes to anyone (phase 18) at the latest |
 | D8 | The server additions on production | One itemised request at phase 14's close; a short "go" at phase 18 | **Yes** | Phases 14 and 18; in phase 16, its standing rule for updates that carry a migration |
 | D9 | CommunityDragon's art on the desktop | A: a cached copy of the same 15 files the website loads | **Yes**: one word, A or C | Now, or when Riot answers A6; before the release candidate at the latest |
 | A1 | Tag the 1.0 baseline | Optional; nothing is lost without it | Only if you want the tag | Any time |
@@ -66,6 +66,33 @@ Otherwise it is routine, reversible engineering within the approved scope, and I
 
 ## What I need from you
 
+### Start now: D2, A6, D7 and D8
+
+You asked on 11 December for these four in one place, with the exact actions, my recommendations, the costs and the lead times, so that none delays completion. Each follows its entry below.
+
+**D2 · Windows signing and distribution**
+- **Recommended:** the Microsoft Store with a private audience, if you answer yes to all three questions below and both my free packaging check (not yet run) and Microsoft's first certification, at phase 18, pass. Otherwise a signed installer, with your D2.1 exception, because members would probably still see a SmartScreen prompt.
+- **Now,** before phase 16 at the latest: answer yes or no to each. (1) Microsoft's testers sign in with a demo member account (no admin rights, no player profile), and the privacy notice says so. (2) You collect each member's personal Microsoft account email and enter it in Partner Center, so the notice's "No email address or phone number is asked for or stored" changes. (3) Each release waits up to three business days for certification, with no same-day fixes. If all three are yes, register free at storedeveloper.microsoft.com (ID and a selfie for an individual), with a publisher display name other than "UNIIVERSE", preferably not your legal name, and check that the app name is free without reserving it. If any is no, choose Artifact Signing or a certificate, and answer D2.1. Nothing billable starts until I ask.
+- **Later:** with the Store, reserve the name when I ask, no more than three months before the first submission; create the private audience with the members' Microsoft account emails, set to Private before that submission; approve the privacy wording (Q1a) and a demo account; submit each release. With a signed installer, the Azure account or the certificate order when I ask, then D3 and A5 late in phase 16.
+- **Cost:** the Store is free. A signed installer costs about US$120 a year with Artifact Signing (US$9.99 a month from the day the account is created; individuals in the USA or Canada, organisations in 12 regions), otherwise about US$310 a year for a certificate with cloud signing, or €140–210 a year signing on your own PC. Either puts your legal name, with your town or state and your country, in every installer.
+- **Lead time:** days for the Store's identity check or a certificate; 1 to 30 business days for an organisation's Artifact Signing validation. The first certification, at phase 18, takes up to three business days, and could ask for a consent step in the app or for players' details to be left out, or fail; each would come back to you.
+
+**A6 · Riot's Developer Portal**
+- **Recommended:** update the existing product with the prepared text, and send Riot the desktop question. Never register a new product: a new key would change every stored player id.
+- **Now,** before the candidate goes to any member at the latest: (1) Review draft pull request #389 and approve its merge into `main` (documents and one test file, so nothing deploys). (2) Once you have answered D2's three questions, sign in at developer.riotgames.com with the account that owns production's key → Apps → UNIIVERSE, and check that it reads Personal and Approved (if not, stop and tell me). Replace the description with #389's text, making its cuts in order if the field refuses it, and save. If all three of D2's answers are yes, tell me first: I add Microsoft's certification testers to the text and a third question to the ticket. (3) Send the desktop ticket at support-developer.riotgames.com, and the builds ticket only if you still want the global builds. (4) Tell me the date, the status shown and Riot's answer when it comes.
+- **Cost:** none. **Lead time:** about 20 minutes of your time. Riot's reply time is not known: the four-digit backlog its December update reports is of key requests, which A6 does not make. Members can get the app once the update is submitted, unless Riot says otherwise.
+
+**D7 · Testing without a deployment that is not production**
+- **Recommended:** the local production-build harness, adopted now: Vercel previews would share production's allowance, which ran out on 8 November 2026. For release checklist item 8, a short measuring run: after D8, your PC alone on production for a few days before members get the build. Local figures only estimate Vercel's, and going over Vercel's allowance pauses the whole team, the website included.
+- **Now, in one reply,** before the candidate goes to anyone at the latest: accept the three moved tests (phase 9's measurement on a deployment, then met by item 8; phase 13's first signed-in run on your PC and phase 16's update on real hardware, both moved to phase 18, after D8), and, if D2 is the Store, the rest of phase 16's real-hardware checks moved to phase 18 too; and choose how item 8 is met: the measuring run, or local figures you accept.
+- **Cost:** none. **Lead time:** none for the reply; the measuring run adds a few days before members get the build.
+
+**D8 · The server additions on production**
+- **Recommended:** one itemised request with a rollback plan, sent for conditional approval when phase 14 closes, then a short "go" at phase 18. Production stays exactly 1.0 until then.
+- **Now:** A2 (item 4 below), five minutes: no record shows your copy of the backup passphrase opening a backup made since 6 November.
+- **Later:** when phase 14 closes, read the request and approve it with its conditions (about 30 minutes); in phase 16, a separate decision on a standing rule for desktop updates that carry a migration; at phase 18, start a backup run by hand, reply "go" once it passes, and stay reachable that day, because a rollback starts with your step in Vercel.
+- **Cost:** no money, but desktops share production's free allowances, which 1.0 went over this autumn. **Lead time:** a day's notice from me before each step.
+
 ### Now, in one sitting of about 30 minutes
 
 Nothing is bought, and no secret goes into a chat.
@@ -82,13 +109,8 @@ Then send one message: "A4 done" (or "A4: `UNIIVERSE_AUTH_SECRET` not recorded")
 
 6. **AW6:** "Approve the §9 wording", or "convert". Either reply also approves AW6's second line, which points §9 to this register for your open decisions, unless you add "not the plan line".
 7. **D9:** "A" or "C", now or when Riot answers A6, and before the release candidate at the latest.
-8. **D2:** your answers to its three questions. If any is no, also the signed-installer route (Artifact Signing or a certificate); if all are yes, the route follows my packaging check, which I report first, and then Microsoft's first certification, at phase 18. **D2.1** only for a signed installer. If all three are yes, register for the Store straight away (D2, Your steps). Start no Azure account or certificate order until I ask: Artifact Signing bills its full monthly price from the day its account is created, used or not.
-9. **A7:** your PC's details, whether it is mid-range like the members' PCs (the reference machine must be), and whether a Windows 10 PC can be borrowed.
-10. **Q1b:** approve the sentence in #388 (or your edits) and its merge into `main`.
-
-### When I send the text, this week
-
-11. **A6:** paste the new description into Riot's portal, and send Riot one question.
+8. **A7:** your PC's details, whether it is mid-range like the members' PCs (the reference machine must be), and whether a Windows 10 PC can be borrowed.
+9. **Q1b:** approve the sentence in #388 (or your edits) and its merge into `main`.
 
 ### Later
 
@@ -96,8 +118,7 @@ Then send one message: "A4 done" (or "A4: `UNIIVERSE_AUTH_SECRET` not recorded")
 - **D3 and A5**, late in phase 16, unless D2 is the Store: the releases repository, its token and the update key. The recommended set-up needs GitHub Pro kept (`docs/OWNER_ACTIONS.md` item 31).
 - **A7**, from phase 16 with a signed installer, or phase 18 with the Store: the install checks on your PC; at phase 18, phase 13's measurements and the update (D7); then phase 19's acceptance list.
 - **Each release:** run the release workflow (D3, step 7), or submit the Store package (D2).
-- **D8**: the itemised list when phase 14 closes; in phase 16, its standing rule for desktop updates that carry a migration, with `RELEASING.md`; a short "go" at phase 18.
-- **AW1, D7's three moved tests, and how release checklist item 8 is met**, before the release candidate goes to anyone: accept AW1's two deviations and the tests, and, with the Store, phase 16's real-hardware checks moved to phase 18 (release checklist item 1); for item 8, accept the local figures, or approve the short measuring run against production listed in D8's request.
+- **AW1**, before the release candidate goes to anyone: one line accepting its two deviations (release checklist item 1).
 - **AW3**: each raise of the minimum desktop version, from phase 18.
 - **D4**, optional: ask for encryption inside the app, or a PIN at each start, before members install.
 
@@ -292,15 +313,15 @@ Neither the app nor WebView2 encrypts them. The sign-in token is not there: it i
 
 **Needs you:** yes, before the release candidate goes to anyone: your acceptance of three moved tests, and your choice of how release checklist item 8 is met. Vercel previews only if you want them.
 
-**Recommendation:** (d), a local production-build harness, adopted now. The website's production build runs with accounts required, on its own PostgreSQL, with synthetic data at production scale and at five times it. It runs in the dev container, and as steps in the Windows job with the real app on WebView2, on demand rather than on every pull request. Vercel's own figures come from production after D8. The server will set a minimum pull interval (phase 9), so production can slow every desktop without an update.
+**Recommendation:** (d), a local production-build harness, adopted now. The website's production build runs with accounts required, on its own PostgreSQL, with synthetic data at production scale and at five times it. It runs in the dev container, and as steps in the Windows job with the real app on WebView2, on demand rather than on every pull request. Vercel's own figures come from production after D8: for release checklist item 8, I recommend a short measuring run, with your PC alone on production for a few days before members get the build. The server will set a minimum pull interval (phase 9), so production can slow every desktop without an update.
 
 **Why:**
 - It costs nothing, needs no account, touches nothing in production and changes no rule. It also adds the Windows end-to-end testing you asked to prioritise.
 - (a), previews with a second free Supabase project, would share production's Vercel allowance, which ran out on 8 November 2026. A paused Hobby team does not resume on its own: it waits for Vercel Support or a paid plan. (a) also needs A3 first, your Vercel and Supabase accounts, and an exception to `CLAUDE.md` §9's ban on previews. (b), a second Vercel project, shares the same allowance.
 
 **Consequences:**
-- Local CPU only estimates Vercel's; 1.0 expected Vercel's to be "somewhat higher", but never measured it. So after D8 one device (yours) runs on production for a few days of usage readings before members get the build.
-- Three agreed tests change, and need your acceptance before the candidate goes to anyone (release checklist item 1): phase 9's measurement "deployed with D7"; phase 13's first run with sign-in on your PC; and phase 16's update on real hardware. The last two move to phase 18, after D8. Release checklist item 8 (the endpoints' measured Active CPU and egress) is then met in the way you choose: local figures you accept, or a short measuring run against production listed in D8's request. ADR 0019 amends ADR 0009, which planned that measurement on a deployment that is not production.
+- Local CPU only estimates Vercel's; 1.0 expected Vercel's to be "somewhat higher", but never measured it. Hence the measuring run.
+- Three agreed tests change, and need your acceptance before the candidate goes to anyone (release checklist item 1): phase 9's measurement "deployed with D7"; phase 13's first run with sign-in on your PC; and phase 16's update on real hardware. The last two move to phase 18, after D8. Release checklist item 8 (the endpoints' measured Active CPU and egress) is then met in the way you choose: the measuring run, listed in D8's request, or local figures you accept. ADR 0019 amends ADR 0009, which planned that measurement on a deployment that is not production.
 
 **If you want previews:** say so. The steps are A3 first; a second free Supabase organisation and project; Preview variables limited to one branch (no Riot key, no production secret); a protection bypass secret; and a one-branch exception to `CLAUDE.md` §9.
 
