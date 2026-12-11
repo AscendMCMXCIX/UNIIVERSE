@@ -1,6 +1,6 @@
 # ADR 0007: Riot's key and Riot's API stay on the server
 
-- **Corrected by [ADR 0019](0019-decisions-under-delegation.md)**, 11 Dec 2026: the key is server-side only: production's Vercel environment, and, only if the global builds are switched on, a protected GitHub Actions environment (`docs/GLOBAL_BUILDS.md`, "For the owner", step 4); never in a client, an installer, a bundle, the repository or a log. Line 22 is read with that.
+- **Corrected by [ADR 0019](0019-decisions-under-delegation.md)**, 11 Dec 2026: the key is server-side only: production's Vercel environment, and, only if the global builds are switched on, a protected GitHub Actions environment (`docs/GLOBAL_BUILDS.md`, "For the owner", step 4); never in a client, an installer, a bundle, the repository or a log. Its first Decision bullet is read with that.
 - **Status:** Accepted, 9 Dec 2026. Updating the product's registration with Riot is the owner's step, and comes before the desktop app is distributed (below).
 
 ## Context
