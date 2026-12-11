@@ -1,12 +1,13 @@
 import { describe, expect, it, vi } from "vitest";
-import { CopyBusyError, CopyStorageError } from "./copy-files";
+import { CONTROL_NAME, COPY_NAME, CopyBusyError, CopyStorageError, SEAL_NAME, type CopyRoot } from "./copy-files";
 import { classify, CopyStop, failureOf, openCopy, type CopyDeps, type CopyFailure } from "./copy-lifecycle";
 import { CopyOpenError, CopyStuckError, dbFailure, dbReady, WorkerLoadError } from "./db-messages";
 
 /*
   The classifier (copy-lifecycle.ts): every row of the table, with its precedence, and the window's
-  own errors as it reads them; and the store openCopy is given: a copy in memory touches nothing on
-  disk and never asks persist(). openCopy on disk, on real PGlite over real files, is
+  own errors as it reads them; the store openCopy is given: a copy in memory touches nothing on
+  disk and never asks persist(); and a rebuild's times (rebuildMs), on a stand-in root whose clock
+  moves only as each step runs. openCopy on disk, on real PGlite over real files, is
   tests/db/desktop-local-copy.test.ts's (part 2).
 */
 
@@ -206,5 +207,171 @@ describe("the store openCopy is given", () => {
     const { deps, calls } = standIns({ store: "opfs", supported: false });
     expect(await openCopy(deps).catch((caught: unknown) => caught)).toMatchObject({ reason: "unsupported", failure: null, copyId: null, copy: "none" });
     expect(calls).toEqual([]);
+  });
+});
+
+describe("a rebuild's times (rebuildMs): the control check, the old copy's removal and the new copy's making", () => {
+  const client = { close: async () => {} };
+  const SEALED = { format: 1, copyId: "old-copy", createdAt: "2026-12-01T09:00:00.000Z", createdBy: "image", pgMajor: 19, app: "2.0.0-test" } as const;
+  const notFound = (name: string) => new DOMException(`${name} is not there`, "NotFoundError");
+  type Disk = Map<string, string | null>;
+  interface OnDisk {
+    /** The root's entries: a null entry is a directory, a string a file's text. */
+    entries?: Array<[string, string | null]>;
+    /** How far each recorded call moves the clock (ms). */
+    takes?: Record<string, number>;
+    /** What the opening of the copy on disk throws, once it has said it is opening. */
+    atOpen?: Error;
+    /** Stand-ins to use instead, given the recorder and the disk; the copy stays on disk. */
+    fields?: (stand: { step: (call: string) => void; disk: Disk }) => Partial<Omit<CopyDeps<typeof client>, "store">>;
+  }
+
+  /**
+   * openCopy on disk, on stand-ins: the private file system's root in memory, the workers, the log
+   * and persist(), on a clock that moves only as a step runs. Each call is recorded, then moves the
+   * clock by what `takes` gives it, so the only times openCopy can report are the steps' own.
+   */
+  function onDisk({ entries = [], takes = {}, atOpen, fields }: OnDisk = {}) {
+    const calls: string[] = [];
+    const clock = { now: Date.parse("2026-12-11T10:00:00Z") };
+    const step = (call: string) => {
+      calls.push(call);
+      clock.now += takes[call] ?? 0;
+    };
+    const disk: Disk = new Map(entries);
+    const root: CopyRoot = {
+      getDirectoryHandle: async (name) => {
+        step(`getDirectoryHandle ${name}`);
+        if (disk.get(name) !== null) throw notFound(name);
+        return {};
+      },
+      getFileHandle: async (name, options) => {
+        step(`getFileHandle ${name}${options?.create ? " create" : ""}`);
+        if (typeof disk.get(name) !== "string" && !options?.create) throw notFound(name);
+        let written = "";
+        return {
+          getFile: async () => ({ text: async () => disk.get(name) ?? "" }),
+          createWritable: async () => ({ write: async (data: string) => void (written += data), close: async () => void disk.set(name, written), abort: async () => {} }),
+        };
+      },
+      removeEntry: async (name) => {
+        step(`removeEntry ${name}`);
+        if (!disk.has(name)) throw notFound(name);
+        disk.delete(name);
+      },
+    };
+    const deps: CopyDeps<typeof client> & { store: "opfs" } = {
+      store: "opfs",
+      supported: true,
+      root: async () => root,
+      open: async (meta, onStage) => {
+        step(`open ${meta.mode}`);
+        onStage(meta.mode === "create" ? "creating" : "opening");
+        if (meta.mode === "open" && atOpen) throw atOpen;
+        if (meta.mode === "create") disk.set(COPY_NAME, null);
+        return { client, report: dbReady(meta.mode, { applied: [], checkMs: 4 }) };
+      },
+      // The control check makes its database in a directory of its own, which the start removes after it.
+      control: async () => {
+        step("control");
+        disk.set(CONTROL_NAME, null);
+      },
+      log: { read: () => ({ rebuilds: [] }), recordRebuild: () => step("recordRebuild"), markDamaged: () => step("markDamaged"), requestRepair: () => step("requestRepair"), clearRepair: () => step("clearRepair"), keepMarksFor: () => step("keepMarksFor") },
+      now: () => clock.now,
+      sleep: async () => {},
+      estimate: async () => ({}),
+      release: false,
+      image: async () => (step("image"), new Blob(["the image"])),
+      newCopyId: () => "new-copy",
+      app: "2.0.0-test",
+      onStage: (stage) => step(`stage ${JSON.stringify(stage)}`),
+      persist: async () => (step("persist"), true),
+      ...fields?.({ step, disk }),
+    };
+    return { deps, calls, disk };
+  }
+
+  const sealedCopy = (): Array<[string, string | null]> => [
+    [COPY_NAME, null],
+    [SEAL_NAME, JSON.stringify(SEALED)],
+  ];
+
+  it("a rebuild reports how long each of its three steps took, read from deps.now around each, its steps in the order they always ran", async () => {
+    const { deps, calls } = onDisk({
+      entries: sealedCopy(),
+      // Before the rebuild, and not counted: the seal read and the opening. Then the control check
+      // (its directory removed after it), the deletion, and the new copy (persist() asked last).
+      takes: { [`getFileHandle ${SEAL_NAME}`]: 5, "open open": 600, control: 1000, [`removeEntry ${CONTROL_NAME}`]: 250, [`removeEntry ${COPY_NAME}`]: 300, "open create": 4000, persist: 20 },
+      // The opening finds one of the copy's files gone (the handle watch's NotFoundError): damaged.
+      atOpen: new CopyOpenError(dbFailure(notFound("a pool file"), "open")),
+    });
+    const opened = await openCopy(deps);
+    expect(opened).toMatchObject({ store: "opfs", repaired: "damaged", seal: { copyId: "new-copy", createdBy: "image" } });
+    expect(opened.rebuildMs).toEqual({ control: 1250, remove: 300, create: 4020 });
+    // Told, checked, counted, deleted (the seal first), made, sealed: as before the times were read.
+    expect(calls).toEqual([
+      `getDirectoryHandle ${COPY_NAME}`,
+      `getFileHandle ${SEAL_NAME}`,
+      "open open",
+      'stage "opening"',
+      'stage {"replacing":"damaged"}',
+      `getDirectoryHandle ${CONTROL_NAME}`,
+      "control",
+      `getDirectoryHandle ${CONTROL_NAME}`,
+      `removeEntry ${CONTROL_NAME}`,
+      `getDirectoryHandle ${CONTROL_NAME}`,
+      "recordRebuild",
+      `removeEntry ${SEAL_NAME}`,
+      `removeEntry ${COPY_NAME}`,
+      `getDirectoryHandle ${COPY_NAME}`,
+      "image",
+      "open create",
+      'stage "creating"',
+      `getFileHandle ${SEAL_NAME} create`,
+      "keepMarksFor",
+      "persist",
+    ]);
+  });
+
+  it("an open with no rebuild reports none: a sealed copy opened, a first copy made, an unfinished one made again", async () => {
+    const sealed = onDisk({ entries: sealedCopy(), takes: { "open open": 600 } });
+    const opened = await openCopy(sealed.deps);
+    expect(opened).toEqual({ client, report: dbReady("open", { applied: [], checkMs: 4 }), store: "opfs", seal: SEALED });
+    const first = onDisk({ takes: { "open create": 4000 } });
+    const made = await openCopy(first.deps);
+    expect(made).toMatchObject({ store: "opfs", seal: { copyId: "new-copy" }, persisted: true });
+    const unfinished = onDisk({ entries: [[COPY_NAME, null]], takes: { [`removeEntry ${COPY_NAME}`]: 300, "open create": 4000 } });
+    const finished = await openCopy(unfinished.deps);
+    expect(unfinished.calls).toContain(`removeEntry ${COPY_NAME}`);
+    for (const copy of [opened, made, finished]) {
+      expect(copy).not.toHaveProperty("rebuildMs");
+      expect(copy).not.toHaveProperty("repaired");
+    }
+  });
+
+  it("a rebuild that fails at the control check reports none and deletes nothing, as before: the copy kept, the rebuild not counted", async () => {
+    const { deps, calls, disk } = onDisk({
+      entries: sealedCopy(),
+      takes: { control: 1000 },
+      fields: ({ step, disk: onIt }) => ({
+        // The copy marked damaged while the app ran: rebuilt without opening it.
+        log: { read: () => ({ rebuilds: [], damaged: { copyId: SEALED.copyId } }), recordRebuild: () => step("recordRebuild"), markDamaged: () => {}, requestRepair: () => {}, clearRepair: () => {}, keepMarksFor: () => step("keepMarksFor") },
+        control: async () => {
+          step("control");
+          onIt.set(CONTROL_NAME, null);
+          throw new Error("a migration of this build failed");
+        },
+      }),
+    });
+    const stop = await openCopy(deps).catch((caught: unknown) => caught);
+    expect(stop).toBeInstanceOf(CopyStop);
+    expect(stop).toMatchObject({ reason: "app-broken", copyId: SEALED.copyId, copy: "kept", failure: { stage: "control", message: "a migration of this build failed" } });
+    expect(stop).not.toHaveProperty("rebuildMs");
+    // Only the control check's own directory was removed; the copy and its seal are as they were.
+    expect(calls.filter((call) => call.startsWith("removeEntry"))).toEqual([`removeEntry ${CONTROL_NAME}`]);
+    expect([...disk.keys()].sort()).toEqual([COPY_NAME, SEAL_NAME]);
+    expect(disk.get(SEAL_NAME)).toBe(JSON.stringify(SEALED));
+    expect(calls).not.toContain("recordRebuild");
+    expect(calls).not.toContain("open create");
   });
 });

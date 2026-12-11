@@ -21,7 +21,8 @@
       own answer is (readServerFacts), so a zone in no zone's shape is dropped;
     - the hooks that the browser tests, the native check and the performance checks read:
       __desktopDb (the database client, once open), __desktopBoot (once the first page is rendered:
-      the start's timings, and its copy: existing, created, applied, checkMs, repaired and copyId),
+      the start's timings, and its copy: existing, created, applied, checkMs, repaired and copyId,
+      and after a replacement rebuildMs, how long its steps took: copy-lifecycle.ts, RebuildTimes),
       __desktopNavTimings and __desktopRouter (the router's timings and the mounted router, from the
       moment this module loads).
 
@@ -115,8 +116,9 @@ export const startInputs: StartInputs = {
 
   started({ marks, copy }) {
     // existing: whether the copy on disk was there before this start (1) or made by it (0); unset in memory.
-    const { store, created, applied, checkMs, repaired, copyId } = copy;
-    (window as unknown as { __desktopBoot: unknown }).__desktopBoot = { ...(store === "opfs" ? { existing: created ? 0 : 1 } : {}), ...marks, store, created, applied, checkMs, repaired: repaired ?? null, copyId: copyId ?? null };
+    // rebuildMs: only after a replacement.
+    const { store, created, applied, checkMs, repaired, copyId, rebuildMs } = copy;
+    (window as unknown as { __desktopBoot: unknown }).__desktopBoot = { ...(store === "opfs" ? { existing: created ? 0 : 1 } : {}), ...marks, store, created, applied, checkMs, repaired: repaired ?? null, copyId: copyId ?? null, ...(rebuildMs ? { rebuildMs } : {}) };
   },
 };
 

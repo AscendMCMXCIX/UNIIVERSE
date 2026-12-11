@@ -189,11 +189,13 @@ describe("the start", () => {
     expect(renders().at(-1)).toEqual([["DesktopApp", ["RootLayout", "initial", "rootMetadata"], "initial"], ["CopyNotices", { restart: "function" }]]);
   });
 
-  it("tells the notices why the copy was replaced, for the toast once the app has rendered", async () => {
-    opening.run = async () => ({ ...OPENED, report: { ...OPENED.report, mode: "create" }, repaired: "damaged" });
+  it("tells the notices why the copy was replaced, for the toast once the app has rendered, and the inputs how long the replacement's steps took", async () => {
+    const rebuildMs = { control: 1250, remove: 300, create: 4020 };
+    opening.run = async () => ({ ...OPENED, report: { ...OPENED.report, mode: "create" }, repaired: "damaged", rebuildMs });
     await start();
+    // The page is told why, and nothing of the times: they go to the inputs' report alone.
     expect(renders().at(-1)).toEqual([["DesktopApp", ["RootLayout", "initial", "rootMetadata"], "initial"], ["CopyNotices", { replaced: "damaged", restart: "function" }]]);
-    expect(log.at(-1)).toEqual(["started", { marks: expect.any(Object), copy: { store: "opfs", created: true, applied: [], checkMs: 3.5, copyId: "copy-1", repaired: "damaged" } }]);
+    expect(log.at(-1)).toEqual(["started", { marks: expect.any(Object), copy: { store: "opfs", created: true, applied: [], checkMs: 3.5, copyId: "copy-1", repaired: "damaged", rebuildMs } }]);
   });
 
   it("marks damage met while the app runs for the copy it opened, before the notice", async () => {

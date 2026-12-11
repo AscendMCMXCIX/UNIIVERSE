@@ -112,7 +112,7 @@ export async function start(): Promise<void> {
       created: copy.report.mode === "create",
       applied: copy.report.applied,
       checkMs: copy.report.checkMs,
-      ...(copy.store === "opfs" ? { copyId: copy.seal.copyId, ...(copy.repaired ? { repaired: copy.repaired } : {}) } : {}),
+      ...(copy.store === "opfs" ? { copyId: copy.seal.copyId, ...(copy.repaired ? { repaired: copy.repaired } : {}), ...(copy.rebuildMs ? { rebuildMs: copy.rebuildMs } : {}) } : {}),
     },
   });
 }

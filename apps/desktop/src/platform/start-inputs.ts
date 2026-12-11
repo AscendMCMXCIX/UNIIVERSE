@@ -21,7 +21,7 @@
 import type { PGliteInterface } from "@electric-sql/pglite";
 import type { Session } from "@/server/auth/permissions";
 import type { Db } from "@/server/db/types";
-import type { RebuildKind } from "./copy-lifecycle";
+import type { RebuildKind, RebuildTimes } from "./copy-lifecycle";
 import type { CopyStore } from "./copy-store";
 import type { CopyInputs } from "./copy-window";
 import type { ServerFacts } from "./server-facts";
@@ -43,6 +43,8 @@ export interface StartReport {
     copyId?: string;
     /** Why this start replaced the copy, when it did. */
     repaired?: RebuildKind;
+    /** How long the replacement's steps took, when this start replaced the copy: for the test flavor's boot record alone. */
+    rebuildMs?: RebuildTimes;
   };
 }
 
