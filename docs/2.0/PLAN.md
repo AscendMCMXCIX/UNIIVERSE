@@ -63,11 +63,11 @@ The directive asks every claim to say how far it was verified (§18), and never 
 | Change anything (lineup, roster, permissions, accounts, settings, uploads) | The UNIIVERSE server. A short list of personal writes may queue offline (SYNC.md §9) |
 | New games, ranks and mastery | Riot's API, through the server's scheduled jobs and refreshes, never from the device |
 | Champion and item images | Riot's Data Dragon; kept on the device once fetched (phase 7) |
-| Updates | The UNIIVERSE server and the release host (ADR 0008) |
+| Updates | The Microsoft Store, for Store builds (D2, ADR 0021); the minimum version is the UNIIVERSE server's (AW3) |
 
 **Portability** (directive §16). Windows is the only 2.0 target. What is specific to a platform is kept in two places:
 
-- `apps/desktop/src-tauri`: the credential store (Credential Manager), the installer (NSIS) and WebView2;
+- `apps/desktop/src-tauri`: the credential store (Credential Manager), the packaging (MSIX for the Store; NSIS for development builds) and WebView2;
 - `apps/desktop/src/platform`: the database's storage, the origin-private file system.
 
 Known limits:
@@ -97,9 +97,9 @@ The directive's twenty steps (§17), in order.
 | 13 | Performance optimisation | Planned | Targets in `PERFORMANCE.md` |
 | 14 | Security review | Planned | |
 | 15 | Comprehensive automated testing | Planned | `TESTING.md` |
-| 16 | Installation and update infrastructure | Planned | D2, D3, A5 |
+| 16 | Installation and update infrastructure | Planned | The Store route (D2, ADR 0021): the owner's registration |
 | 17 | Independent quality review | Planned | |
-| 18 | Private release candidate | Planned | D8, A2, A6 |
+| 18 | Private release candidate | Planned | D8, A2, A6, and the first Store certification |
 | 19 | Owner acceptance testing | Planned | The owner |
 | 20 | Final release preparation | Planned | The owner's approval |
 
@@ -125,12 +125,12 @@ The scope and the twenty phases stay as the directive sets them. Some phases now
   The desktop's shared parts come first: the sync status, the freshness and offline indicators, keyboard navigation and scaling.
 - **Phase 13 runs inside phases 9–12:** each page is checked against `PERFORMANCE.md`'s budgets when it is built. What remains is one optimisation pass, plus the reference-machine measurements, which D7 moves to phase 18.
 - **Phases 14, 15 and 17 make up M4.**
-  - The security review keeps its whole scope: the threat model, the exposure audit, the dependency audits, the release-build scan, and several reviewers of authentication, the sync scope, the action call and the updater.
+  - The security review keeps its whole scope: the threat model, the exposure audit, the dependency audits, the release-build scan, and several reviewers of authentication, the sync scope, the action call and the packaging.
   - The quality review of the whole 2.0 change against `main` runs with it.
   - Phase 15's matrix grows phase by phase, as each phase adds its `TESTING.md` categories; M4 runs all of it on the candidate's commit.
   - The high-risk phases (8, 9, 12 and 16) still get their own rigorous reviews when they are built.
-- **Phase 16 starts as soon as D2 is answered,** beside phases 10–12, because it does not depend on them. Its release workflow still needs the owner's approval as a new workflow.
-- **Designs:** one design pass per phase, with an independent challenge. Judge panels only for high-risk designs, such as phase 12's outbox and phase 16's updater.
+- **Phase 16 can start beside phases 10–12:** D2 was answered on 11 Dec 2026 (the Store, ADR 0021). It builds the Store package and its submission, so no release workflow is needed.
+- **Designs:** one design pass per phase, with an independent challenge. Judge panels only for high-risk designs, such as the sync (phase 9) and the local protection (phase 8).
 
 ### Phase 3: inventory (done)
 
@@ -335,13 +335,15 @@ Each phase adds its categories as it is built; M4 runs the whole matrix (§3).
 
 ### Phase 16: installation and update infrastructure
 
-- Code signing (D2), the update key (A5) and hosting (D3).
-- The release workflow, which is the owner's approval as a new workflow.
-- Icons, the Start menu, uninstalling, and keeping local data across upgrades (the fixed origin). Uninstalling deletes the app's data and its saved sign-in; an update never does (ADR 0019, D4).
-- Versions and channels, the update prompt, recovery from a failed update, and the rollback procedure.
-- New documents: `docs/2.0/INSTALL.md` (installing on Windows) and `docs/2.0/RELEASING.md` (releasing and rolling back).
+The route is the Microsoft Store with a private audience (D2, ADR 0021). If the packaging check or the first certification fails, the signed-installer route (code signing, the update key A5, hosting D3 and a release workflow) comes back to the owner.
 
-**Exit:** installing, upgrading with data kept, uninstalling, updating and a failed update are tested on a Windows runner and on real hardware.
+- The MSIX package: its identity and publisher from the owner's registration, as build settings (Q4); and its submission, with the private audience and the certification account's notes for Microsoft's testers (ADR 0021).
+- Icons, the Start menu, uninstalling, and keeping local data across upgrades (the fixed origin). What uninstalling leaves under MSIX is checked on Windows (D4, addition 7); an update never deletes the app's data.
+- Versions, how a Store update reaches members, the minimum-version gate (AW3), and the rollback procedure: a fixed, higher version through the Store, and the server's rollback (D8).
+- The Tauri updater stays in the code, switched off in Store builds, with a test that holds it off.
+- New documents: `docs/2.0/INSTALL.md` (installing from the Store) and `docs/2.0/RELEASING.md` (submitting a release and rolling back).
+
+**Exit:** installing, upgrading with data kept and uninstalling are tested on a Windows runner, with a package signed by a throwaway certificate trusted only there; on real hardware at phase 18, after D8 and the first certification (D7).
 
 ### Phase 17: independent quality review
 
@@ -353,10 +355,10 @@ Reviewers read the whole 2.0 change against `main`: correctness, security, parit
 
 ### Phase 18: private release candidate
 
-1. The owner's approvals: D8, after A2 and a fresh backup that passes; A6; the privacy notice's desktop paragraph (Q1a), whose approval also acknowledges D4's option B; every deviation from an exit of phases 6–17 (release checklist item 1), among them D7's three moved tests and AW1; and how release checklist item 8 is met: local figures the owner accepts, or a short measuring run against production listed in D8's request (D7).
+1. The owner's approvals: D8, after A2 and a fresh backup that passes; A6; the privacy notice's desktop paragraph (Q1a); and every deviation from an exit of phases 6–17 (release checklist item 1), among them D7's moved tests, which the owner accepted on 11 Dec 2026, and AW1. Release checklist item 8 is met by the local harness's figures and the controlled measuring run listed in D8's request (D7).
 2. The server additions merge to `main` in batches under the deploy budget, with the Vercel install filter and ignore-script change (ADR 0001).
 3. The Production check passes; `auth-audit` runs after the migration.
-4. The signed installer is published on the chosen channel.
+4. The Store package passes Microsoft's certification and is published to the private audience (D2).
 5. The consolidated handover report (directive §21) is written.
 
 **Exit:** the owner can install the release candidate.
@@ -389,7 +391,7 @@ The owner's checklist: install, sign in, use it offline, two devices in step, th
 
 ## 5. The owner's decisions and actions
 
-Since 10 Dec 2026 they are in one list: [`DECISION_REGISTER.md`](DECISION_REGISTER.md). It holds D1–D9, A1–A7, Q1–Q5 and the questions that arose in phase 7, each with its recommendation, reasons, consequences, and whether it needs the owner. The decisions taken under the owner's delegation of 9 Dec 2026 are in [ADR 0019](decisions/0019-decisions-under-delegation.md). The register replaces the tables that were here, and corrects some of their entries; git history keeps the old tables.
+Since 10 Dec 2026 they are in one list: [`DECISION_REGISTER.md`](DECISION_REGISTER.md). It holds D1–D9, A1–A7, Q1–Q5 and the questions that arose in phase 7, each with its recommendation, reasons, consequences, and whether it needs the owner. The decisions taken under the owner's delegation of 9 Dec 2026 are in [ADR 0019](decisions/0019-decisions-under-delegation.md), and the owner's own decisions of 11 Dec 2026 in [ADR 0021](decisions/0021-owner-decisions-11-december.md). The register replaces the tables that were here, and corrects some of their entries; git history keeps the old tables.
 
 Work continues on everything a decision does not block.
 
@@ -402,14 +404,14 @@ Work continues on everything a decision does not block.
 1. Every exit criterion of phases 6–17 is met, or its deviation is accepted by the owner and recorded here.
 2. `FEATURE_PARITY.md`: no gap row, and the parity tests pass.
 3. The security review has no critical or high finding open.
-4. `TESTING.md`: every category is at its required level, including the shell, installer and updater "tested on Windows", and installing and updating "tested on real hardware".
+4. `TESTING.md`: every category is at its required level, including the shell and the Store package "tested on Windows", and installing and updating from the Store "tested on real hardware".
 5. The release build holds no server variable name or value (`RIOT_API_KEY` among them), no source maps, no demo database and no test hooks; its security policy is the committed one.
-6. Signing is in place (D2), the update key exists (A5) and hosting is set up (D3), or the Store route replaces all three; Riot's registration is updated (A6); and the privacy notice's desktop paragraph (Q1a) is approved by the owner and live on production, its approval acknowledging D4's option B unless the owner chose D or E (`DECISION_REGISTER.md`).
+6. The Store package has passed certification, with its audience set to Private (D2); Riot's registration is updated (A6); and the privacy notice's desktop paragraph (Q1a) is approved by the owner and live on production.
 7. The server additions are on production: A2; a fresh backup run that passes; D8; batches within the deploy budget; the Production check passing; `auth-audit` after the migration. For this candidate and every later one, production already holds every migration and sync catalogue change the build carries (`SYNC.md` §14).
-8. The endpoints' measured Active CPU and egress are recorded against ADR 0009.
+8. The endpoints' measured Active CPU and egress are recorded against ADR 0009: the local harness's figures and the controlled measuring run on production (D7).
 9. The handover report is written.
 
-**Before the final release:** the owner's acceptance (phase 19), the documents matching the implementation, `CLAUDE.md` updated, and a rehearsed rollback: a fixed version published, and an earlier signed installer reinstalled.
+**Before the final release:** the owner's acceptance (phase 19), the documents matching the implementation, `CLAUDE.md` updated, and a rehearsed rollback: a fixed, higher version through the Store, and the server's rollback (D8).
 
 ## 7. Risks
 
@@ -420,9 +422,9 @@ Work continues on everything a decision does not block.
 | **WebView2 behaves differently from the Chromium measured** (storage, speed) | Windows checks from phase 7 (D5), real hardware before the candidate. |
 | **PGlite's maturity**, and its engine (PostgreSQL 19) differing from production's (16) | The database tests run on both engines; versions pinned; a damaged copy is rebuilt from a snapshot. |
 | **The renderer falls behind Next.js** after an upgrade | The desktop suite runs on shared-code changes; a Next.js upgrade waits for it to pass. |
-| **Code signing comes late** (identity validation takes days) | D2 asked now; the candidate waits; nothing unsigned goes to anyone's machine. |
+| **The Store's registration and certification take days** (an identity check; up to three business days per certification) | Registration asked for now; the first submission at phase 18, after D8; the owner accepted certification's lead time (ADR 0021); nothing unsigned goes to anyone's machine. |
 | **Riot's audit takes time** or asks for changes | A6 started early. |
-| **The update key is lost**, and installed apps can never update | Two copies, kept by the owner (ADR 0008). |
+| **The Store route fails** (the packaging check, or certification asks for consent steps or for players' details to be left out) | Found early by the free packaging check; certification's answers come back to the owner; the signed-installer route stays documented (D2), and nothing is bought without approval. |
 | **A replication bug puts data on a device that its member may not see** | The catalogue test, oracle comparisons, mutation checks, several reviewers; the server scopes every request (ADR 0005). |
 | **The app slows as history accumulates** | Retention (current season by default), indexes, Tier C on demand; tests at several times production's volume (phase 13). |
 | **Scope grows under "premium"** | Design changes go through the shared system with screenshots, and approved decisions are kept (ADR 0010). |
@@ -480,7 +482,7 @@ Items found and not yet fixed, with the phase that owns each.
 | The security policy header is about 17 KB (312 script hashes at phase 6's native check) | 7, 13 |
 | The desktop build still carries the Riot client's code, and the name `RIOT_API_KEY` in five chunks. There are messages (the jobs', the Riot client's, Admin → System's status cards and Admin → Data's credential check), and three reads of the build's fixed environment, which holds no key. The Riot client's read means `riotClient()` returns null there. Admin → System's Environment panel and Admin → Data's credential check (`src/server/riot/credential.ts`) also read it; both become server snapshots in phase 10. No key is in the build. The release scan allows no server variable name (`TESTING.md` §6): the Riot client and the server's jobs are to be left out of the desktop build | 7, 14 |
 | The router's timing probe sits after the page, so it never mounts when a layout leaves its page out (My Profile without a player profile) or a page is not found: those navigations record no time on screen | 13 |
-| The shell, Credential Manager, installer, updater and SmartScreen are not yet verified on Windows | 7 (D5), 16 |
+| The Store package (MSIX), a standard user's install with Defender on, and SmartScreen's state inside the app are not yet verified on Windows (the shell and Credential Manager are, on the runner: D5) | 7 (the free checks), 16 |
 | Six tables are undecided in the sync catalogue; the column review is open | 9 |
 | The multikill champion rates are one `app_settings` row (`multikill-champion-rates`), and `app_settings` is undecided: until that row is replicated, the device's Leaderboards hold every game to its role's rate, and say so (ADR 0013's review) | 9 |
 | CI runs no desktop suite: the desktop's unit tests, browser specs and native check run only in sessions. In CI only `tests/db/desktop-read-paths.test.ts` guards shared code against writes on read paths, and only for the four known ones (ADR 0013's review) | 7 (D5) |
@@ -543,3 +545,4 @@ The documents the directive lists (§19), where each is or will be, and its stat
 | 9 Dec 2026 | `a51939c`–`c14f24e` | Phase 6, a completeness critic on the reviews of the session guards and the sync module. It found that the sync client could lose rows for good while it reported success, pre-existing since P3: a run that stopped after it narrowed the copy (the app closes), or a scope that changed while it read, left a saved scope that claimed rows the copy no longer held, and rows that never change have no log entry to bring them back. Fixed: the saved scope is narrowed before the copy is; a read counts only if every page was filtered by the scope it was read for (each page carries the scope's digest); one run at a time per copy; a run says whether it caught up, and a resync met on its last allowed pull still pulls; a table the client does not know is skipped. Each fix has a regression test that fails on the old client, and 12 mutants of the fix are caught. The version-skew review's other findings, pre-existing, are corrected where the code and the documents claimed too much, and tracked (§8). Tested locally (PGlite and PostgreSQL 16); not run on Windows. |
 | 9 Dec 2026 | `6aac748` | Phase 7, paths on every host, the independent review (three reviewers, each finding checked by two or three skeptics, a critic and a gap search). It found nothing the change ships wrongly, and confirmed 7 findings: a minor one in the build, a minor one in the tests, and 5 in the wording. Its fixes: the build's steps compare files by their real paths, so how an id is spelled cannot make a swap, a stub or a check miss. At the end of each build the module graph is read by real path, and a module the desktop replaces or an unreplaced module of `src/server/actions` fails the build, in the page's modules and in the database worker's, which no swap reaches; so does one file under two ids, or a missing `src/server/actions`. The client boundary's and render cache's tests now fail a step that counts the wrong modules, and the comments say what is established: Rolldown's native resolver, not Vite's, writes the ids, and nothing has run on Windows. Two refuted findings were cheap to settle and are fixed too: a test fixture's temporary folder is taken by its real path, and the check for unreplaced action modules no longer needs a stub in the bundle to prove it can fire. 161 unit tests; each new check fails on its mutant (28 of 29; the other is equivalent). The build's output is byte-identical to the one before, source maps included, built from the same folder. Tested locally; not run on Windows. |
 | 11 Dec 2026 | `484ac99`–`762dce1` | The decision register's final pass: the owner's list now opens with "Start now" for D2, A6, D7 and D8, D6 is approved and off it, and D4's option B awaits acknowledgement through Q1a, with its eight additions and their limits stated. |
+| 11 Dec 2026 | ADR 0021 | The owner's decisions of 11 Dec 2026: the Microsoft Store, with a restricted certification account; D4's option B, with no member data on a disk whose protection is not confirmed; D7; D8's approach; AW6, with `CLAUDE.md` §9 amended; D9's stand-ins until Riot confirms; and the requirement that the desktop needs the internet, its local data serving speed, which ADR 0022 settles before any more sync work. Phase 16 now builds the Store package. |

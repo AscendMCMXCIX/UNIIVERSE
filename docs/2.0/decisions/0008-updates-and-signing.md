@@ -1,5 +1,6 @@
 # ADR 0008: signed updates; code-signing and distribution options
 
+- **Amended by [ADR 0021](0021-owner-decisions-11-december.md)**, 11 Dec 2026 (D2): the owner chose the Microsoft Store with a private audience, if the free packaging check and the first certification pass. Store builds update through the Store, so the release hosting, the update key and the update endpoint below are set aside, and come back only if the Store route fails. Nothing is bought without the owner's approval.
 - **Amended by [ADR 0019](0019-decisions-under-delegation.md)**, 10 Dec 2026. Option A's download goes through a fresh redirect from the UNIIVERSE server, so the member's token never reaches GitHub (D3-a). The signing facts below are out of date: Artifact Signing has been generally available since January 2026, organisations qualify in 12 regions, Store registration is free, a Store listing can have a private audience, certificates last at most 460 days, and EV certificates no longer bring SmartScreen reputation. The current options and prices are in `docs/2.0/DECISION_REGISTER.md`, D2.
 - **Status:** Proposed, 9 Dec 2026.
   - **Settled**: the update mechanism and its safeguards.

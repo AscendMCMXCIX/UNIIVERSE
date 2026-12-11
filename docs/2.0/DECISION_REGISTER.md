@@ -1,8 +1,8 @@
 # UNIIVERSE 2.0: decision register
 
-**Updated:** 11 December 2026, in answer to the owner's messages of 9 and 11 December 2026.
+**Updated:** 11 December 2026, in answer to the owner's messages of 9 and 11 December 2026, and with the owner's decisions of 11 December ([ADR 0021](decisions/0021-owner-decisions-11-december.md)).
 
-This is the one list of open decisions. It replaces the decision tables in `PLAN.md` §5 and the open questions in `FEATURE_PARITY.md`, which now point here. Decisions taken under the owner's delegation are recorded in [ADR 0019](decisions/0019-decisions-under-delegation.md).
+This is the one list of open decisions. It replaces the decision tables in `PLAN.md` §5 and the open questions in `FEATURE_PARITY.md`, which now point here. Decisions taken under the owner's delegation are recorded in [ADR 0019](decisions/0019-decisions-under-delegation.md), and the owner's own decisions of 11 December in [ADR 0021](decisions/0021-owner-decisions-11-december.md). An entry the owner has decided keeps its analysis, for the record, under a first line that says what was decided.
 
 Each entry was researched against the repository and current primary sources (vendor documentation and pricing pages, read on 10 December 2026 unless an entry gives another date). An independent reviewer then challenged each one, and its corrections are folded in. Prices exclude tax.
 
@@ -29,98 +29,71 @@ Otherwise it is routine, reversible engineering within the approved scope, and I
 
 ## Summary
 
-| # | Decision | Recommendation | Needs you | By when |
+| # | Decision | Recommendation or outcome | Needs you | By when |
 |---|---|---|---|---|
 | D1 | The desktop session's lifetime | 24 hours from sign-in, as on the web | Only if you want longer | — |
-| D2 | Windows code signing | The Microsoft Store (free, private audience) if you accept its three conditions and both my free packaging check and Microsoft's certification pass; otherwise a signed installer (about US$120–310 a year) | **Yes** | Now; before phase 16 at the latest |
-| D2.1 | SmartScreen's prompt on a signed installer | Allow, in writing, one step after a publisher check: an exception to your own rule | **Yes**, if D2 is a signed installer | With D2 |
-| D3 | Where installers and updates are hosted | A private releases repository, with downloads through the UNIIVERSE server | **Yes**, unless D2 is the Store | Late in phase 16; then each release |
-| D3-a | How the app downloads under D3 | A fresh redirect from the server; the member's token never leaves it | No | Phase 16 |
-| D4 | The local copy at rest | B: the Windows account and device encryption, as designed, with eight additions | **Yes**: approving Q1a acknowledges B; or one word, "D4: D" or "D4: E", for more | D or E best before phase 8 closes; at the latest before any member installs |
+| D2 | Windows code signing and distribution | The Microsoft Store with a private audience, your choice of 11 Dec, if the free packaging check and the first certification pass | Decided (11 Dec, ADR 0021). **Yours:** the free Store registration now; later the name, the private audience and each submission | Registration now; the rest when I ask |
+| D2.1 | SmartScreen's prompt on a signed installer | Set aside: Store installs show no prompt | Only if the Store route fails | — |
+| D3 | Where installers and updates are hosted | Set aside: Store builds update through the Store | Only if the Store route fails | — |
+| D3-a | How the app downloads under D3 | Set aside with D3 | No | — |
+| D4 | The local copy at rest | B with its eight additions, and no member data written to a disk whose protection is not confirmed | Decided (11 Dec, ADR 0021). Back to you only if no reliable check exists | The check's result before phase 8 closes |
 | D5 | The Windows build-and-test workflow | Finish it on free runners | Decided (9 Dec) | Under way |
 | D6 | Standing approval to merge into `uniiverse-2.0` | Merge once every required check has passed and review is settled; never into `main` | Decided (11 Dec, ADR 0020) | In force |
-| D7 | A deployment that is not production | A local production build, on the dev container and the Windows runner; for release checklist item 8, a short measuring run on production after D8 | **Yes**: accept three moved tests, and choose how item 8 is met; previews only if you want them | Now; before the candidate goes to anyone (phase 18) at the latest |
-| D8 | The server additions on production | One itemised request at phase 14's close; a short "go" at phase 18 | **Yes** | Phases 14 and 18; in phase 16, its standing rule for updates that carry a migration |
-| D9 | CommunityDragon's art on the desktop | A: a cached copy of the same 15 files the website loads | **Yes**: one word, A or C | Now, or when Riot answers A6; before the release candidate at the latest |
-| A1 | Tag the 1.0 baseline | Optional; nothing is lost without it | Only if you want the tag | Any time |
-| A2 | Prove your copy of the backup passphrase | The five-minute check | **Yes** | Now |
-| A3 | Production secrets for Production only | In Vercel, after A4 | **Yes** | Now: it protects 1.0 today |
-| A4 | Record the production values | In your password manager, before A3 | **Yes** | Now |
-| A5 | The update signing key | You generate it; CI holds it only in a signing job that runs no project code | **Yes**, unless D2 is the Store | Before the first installer anyone keeps (phase 18) |
-| A5-a | Test keys, and what the repository holds | Throwaway keys only; a public-key test; a signature check before publishing | No | Phase 16 |
-| A6 | Riot's Developer Portal | Update the description with #389's text, after D2's three answers, and send Riot one question | **Yes** | Now; before phase 18 at the latest |
-| A7 | A Windows PC for real-hardware tests | Your PC, and the reference machine if it is mid-range like the members' | **Yes** | Its details now; the PC from phase 16 (signed installer) or phase 18 (Store) |
-| Q1a | Privacy notice: a paragraph for the desktop | Drafted from the facts by phase 14 for your wording | **Yes** | Draft by phase 14, completed after phase 16; live before the candidate goes to anyone (with D8's batch at phase 18, or earlier on its own) |
-| Q1b | Privacy notice: the 1.0 services list | A four-line correction on `main` | **Yes** | Now: the sentence is in draft pull request #388 |
+| D7 | A deployment that is not production | The local production-build harness; release checklist item 8 met by its figures and a controlled measuring run on production after D8 | Decided (11 Dec, ADR 0021) | — |
+| D8 | The server additions on production | One itemised request at phase 14's close; your explicit "go" at phase 18 | Approach decided (11 Dec, ADR 0021). **Yours:** the request and the "go" | Phases 14 and 18; in phase 16, its rule for updates that carry a migration |
+| D9 | CommunityDragon's art on the desktop | C, the stand-ins, until Riot confirms the desktop may keep copies; A built and switched off | Decided for now (11 Dec, ADR 0021); Riot answers through A6 | When Riot answers |
+| NET | An internet connection | The desktop requires one; its local data serves speed, not offline use | Decided (11 Dec): your requirement. ADR 0022 records the design | Before any more sync work |
+| A1 | Tag the 1.0 baseline | Optional; nothing is lost without it | Yours, separately, as you said on 11 Dec | Any time |
+| A2 | Prove your copy of the backup passphrase | The five-minute check | **Yes**, separately; a gate of D8 | Now |
+| A3 | Production secrets for Production only | In Vercel, after A4 | **Yes**, separately | Now: it protects 1.0 today |
+| A4 | Record the production values | In your password manager, before A3 | **Yes**, separately | Now |
+| A5 | The update signing key | Set aside: the Store signs Store builds | Only if the Store route fails | — |
+| A5-a | Test keys, and what the repository holds | Throwaway keys only, for any test | No | — |
+| A6 | Riot's Developer Portal | Update the description with #389's final text, which names the Store route and Microsoft's certification testers, and send Riot the desktop ticket | **Yes**: approve #389's merge, then paste the text and send the ticket | When #389's final text reaches you; before the candidate goes to anyone |
+| A7 | A Windows PC for real-hardware tests | Your PC, and the reference machine if it is mid-range like the members' | **Yes**: its details | Details now; the PC at phase 18 (Store) |
+| Q1a | Privacy notice: a paragraph for the desktop | Drafted from the facts by phase 14 for your wording | **Yes** | Draft by phase 14, completed after phase 16; live before the candidate goes to anyone |
+| Q1b | Privacy notice: the 1.0 services list | #388's sentence; production's image host confirmed on 11 Dec | **Yes**: approve the final text and the merge | When #388's final text and checks reach you |
 | Q2 | A signed-out desktop | The sign-in only; the team page opens in the browser | Only if you want the page in the app | — |
 | Q3 | The web-only entries | Web-only by nature, with a taskbar jump list for the installed app's shortcuts | No | — |
 | Q4 | The desktop's name | UNIIVERSE, made a build setting | Only if you want another name, or the Store already holds it | Before the first install anyone keeps |
 | Q5 | The window's minimum size | 768 × 520 | No | — |
-| INFO | Vercel's time zone, platform and image address | The server sends its time zone and platform; the image host is Data Dragon's unless a log or your optional note names another (Q1b) | No | — |
+| INFO | Vercel's time zone, platform and image address | The server sends its time zone and platform; production's image host is Data Dragon's (confirmed 11 Dec) | No | — |
 | AW1 | How phase 7's exit is met | The release flavour passes its own checks; the suite runs on the test flavour, and the Windows native check on the WebDriver build | **Yes**, one line for both deviations, at the release candidate | Phase 18 |
 | AW2 | Text that names server variables | Moved off the desktop in each owning phase | Only if one must stay past phase 14 | Phase 14 |
 | AW3 | Raising the minimum desktop version | A published release first, then the raise | **Yes**, at each raise | From phase 18 |
 | AW4 | Exports saved silently on Windows | The toast says where the file went | No | — |
 | AW5 | Resyncs against the free quotas | Measured, spread out and kept rare | Only if a paid plan would be needed | Phases 9 and 13 |
-| AW6 | Two native surfaces that are not named commands | Keep both; two lines of `CLAUDE.md` §9 amended | **Yes** | Before phase 7 merges |
+| AW6 | Two native surfaces that are not named commands | Both stay; two lines of `CLAUDE.md` §9 amended | Decided (11 Dec, ADR 0021) | Done |
 
 ## What I need from you
 
-### Start now: D2, A6, D7 and D8
+You answered most of this register on 11 December 2026 ([ADR 0021](decisions/0021-owner-decisions-11-december.md)). What is still yours:
 
-You asked on 11 December for these four in one place, with the exact actions, my recommendations, the costs and the lead times, so that none delays completion. Each follows its entry below.
+### Now
 
-**D2 · Windows code signing**
-- **Recommended:** the Microsoft Store with a private audience, if you answer yes to all three questions below and both my free packaging check (not yet run) and Microsoft's first certification, at phase 18, pass. Otherwise a signed installer, with your D2.1 exception, because members would probably still see a SmartScreen prompt.
-- **Now,** before phase 16 at the latest: answer yes or no to each. (1) Microsoft's testers sign in with a demo member account (no admin rights, no player profile), and the privacy notice says so. (2) You collect each member's personal Microsoft account email and enter it in Partner Center, so the notice's "No email address or phone number is asked for or stored" changes. (3) Each release waits up to three business days for certification, with no same-day fixes. If all three are yes, register free at storedeveloper.microsoft.com (ID and a selfie for an individual), with a publisher display name other than "UNIIVERSE", preferably not your legal name, and check that the app name is free without reserving it. If any is no, choose Artifact Signing or a certificate, and answer D2.1. Nothing billable starts until I ask.
-- **Later:** with the Store, reserve the name when I ask, no more than three months before the first submission; create the private audience with the members' Microsoft account emails, set to Private before that submission; approve the privacy wording (Q1a) and a demo account; submit each release. With a signed installer, the Azure account or the certificate order when I ask, then D3 and A5 late in phase 16.
-- **Cost:** the Store is free. A signed installer costs about US$120 a year with Artifact Signing (US$9.99 a month from the day the account is created; individuals in the USA or Canada, organisations in 12 regions), otherwise about US$310 a year for a certificate with cloud signing, or €140–210 a year signing on your own PC. Either puts your legal name, with your town or state and your country, in every installer.
-- **Lead time:** days for the Store's identity check or a certificate; 1 to 30 business days for an organisation's Artifact Signing validation. The first certification, at phase 18, takes up to three business days, and could ask for a consent step in the app or for players' details to be left out, or fail; each would come back to you.
+1. **D2, the Store registration.** It is free, and its identity check can take days. Register at storedeveloper.microsoft.com (an individual gives ID and a selfie). Choose a publisher display name other than "UNIIVERSE", preferably not your legal name: phase 16 writes it into this public repository. Check that the app name is free, without reserving it. Then tell me "Store registered", and the display name if it is not your legal name; if only your legal name was accepted, say so, and it stays out of the repository.
+2. **#388 (Q1b) and #389 (A6).** I send each one's final text with its passing checks. Approve each merge into `main`, or send edits. Then A6's portal steps (A6, "Your steps").
+3. **A1 to A4**, in one sitting, as you planned (below). Nothing assumes any of them done until you say so.
+4. **A7:** your PC's details (A7, "Your steps now").
 
-**A6 · Riot's Developer Portal**
-- **Recommended:** update the existing product with the prepared text, and send Riot the desktop question. Never register a new product: a new key would change every stored player id.
-- **Now,** before the candidate goes to any member at the latest: (1) Answer D2's three questions. If all three are yes, tell me before going on: I add Microsoft's certification testers to #389's text and a third question to the ticket. (2) Review draft pull request #389 and approve its merge into `main` (documents and one test file, so nothing deploys). (3) Sign in at developer.riotgames.com with the account that owns production's key → Apps → UNIIVERSE, and check that it reads Personal and Approved (if not, stop and tell me). Replace the description with #389's text, making its cuts in order if the field refuses it, and save. (4) Send the desktop ticket at support-developer.riotgames.com, and the builds ticket only if you still want the global builds. (5) Tell me the date, the status shown and Riot's answer when it comes.
-- **Cost:** none. **Lead time:** about 20 minutes of your time. Riot's reply time is not known: the four-digit backlog its December update reports is of key requests, which A6 does not make. Members can get the app once the update is submitted, unless Riot says otherwise.
+### Later
 
-**D7 · A deployment that is not production**
-- **Recommended:** the local production-build harness, adopted now: Vercel previews would share production's allowance, which ran out on 8 November 2026. For release checklist item 8, a short measuring run: after D8, your PC alone on production for a few days before members get the build. Local figures only estimate Vercel's, and going over Vercel's allowance pauses the whole team, the website included.
-- **Now, in one reply,** before the candidate goes to anyone at the latest: accept the three moved tests (phase 9's measurement on a deployment, then met by item 8; phase 13's first signed-in run on your PC and phase 16's update on real hardware, both moved to phase 18, after D8), and, if D2 is the Store, the rest of phase 16's real-hardware checks moved to phase 18 too; and choose how item 8 is met: the measuring run, or local figures you accept.
-- **Cost:** none. **Lead time:** none for the reply; the measuring run adds a few days before members get the build.
+- **D2:** reserve the app's name when I ask, no more than three months before the first submission. Before that submission, create the private audience with the members' Microsoft account emails, and set the audience to Private: a product once submitted with a public audience can never be made private. Then submit each release, and change the certification account's password after each certification.
+- **Q1a**, after phase 16: approve the desktop paragraph.
+- **D8:** read and approve the itemised request when phase 14 closes (about 30 minutes). In phase 16, decide a standing rule for desktop updates that carry a migration. At phase 18, start a backup run by hand, reply "go" once it passes, and stay reachable that day, because a rollback starts with your step in Vercel.
+- **D4**, only if the encryption check proves unreliable: choose between the options, before phase 8 closes.
+- **AW1**, before the release candidate goes to anyone; **AW3**, at each raise of the minimum desktop version.
 
-**D8 · The server additions on production**
-- **Recommended:** one itemised request with a rollback plan, sent for conditional approval when phase 14 closes, then a short "go" at phase 18. Production stays exactly 1.0 until then.
-- **Now:** A2 (item 4 below), five minutes: no record shows your copy of the backup passphrase opening a backup made since 6 November.
-- **Later:** when phase 14 closes, read the request and approve it with its conditions (about 30 minutes); in phase 16, a separate decision on a standing rule for desktop updates that carry a migration; at phase 18, start a backup run by hand, reply "go" once it passes, and stay reachable that day, because a rollback starts with your step in Vercel.
-- **Cost:** no money, but desktops share production's free allowances, which 1.0 went over this autumn. **Lead time:** a day's notice from me before each step.
-
-### Now, in one sitting of about 30 minutes
+### A1 to A4, in one sitting of about 30 minutes
 
 Nothing is bought, and no secret goes into a chat.
 
 1. **A4.** Record the six production values in your password manager, beside `BACKUP_PASSPHRASE`.
 2. **A3.** In Vercel, leave the six production secrets ticked for Production only.
-3. **INFO**, optional, straight after A3, while you are still in Vercel: note which of `NEXT_PUBLIC_UNIIVERSE_TIME_ZONE`, `RIOT_DEFAULT_PLATFORM` and `DDRAGON_BASE_URL` have values (names only; if `DDRAGON_BASE_URL` has one, also its host name, which is not secret).
-4. **A2.** Decrypt the newest backup to nowhere, to prove your passphrase.
-5. **A1**, optional: the baseline tag and two rulesets.
+3. **A2.** Decrypt the newest backup to nowhere, to prove your passphrase.
+4. **A1**, optional: the baseline tag and two rulesets.
 
-Then send one message: "A4 done" (or "A4: `UNIIVERSE_AUTH_SECRET` not recorded"); "A3 done" (or "A3:" and the variables you left as they were); "A2 passed" and the date (or "A2 failed"); "INFO:" and the names that have values, with the image host if set; and "A1 done" or "A1 skipped".
-
-### Now, as replies
-
-6. **AW6:** "Approve the §9 wording", or "convert". Either reply also approves AW6's second line, which points §9 to this register for your open decisions, unless you add "not the plan line".
-7. **D9:** "A" or "C", now or when Riot answers A6, and before the release candidate at the latest.
-8. **A7:** your PC's details, whether it is mid-range like the members' PCs (the reference machine must be), and whether a Windows 10 PC can be borrowed.
-9. **Q1b:** approve the sentence in #388 (or your edits) and its merge into `main`.
-10. **D4:** "D4: D" or "D4: E" if you want more protection than option B, best before phase 8 closes: chosen later, D's 3–5 weeks come at the end. Otherwise no reply now: approving Q1a, which states what B leaves on a PC, is your acknowledgement.
-
-### Later
-
-- **Q1a**, after phase 16: approve the desktop paragraph; it goes live with D8's batch, or before. Approving it also acknowledges what D4's option B leaves on a PC.
-- **D3 and A5**, late in phase 16, unless D2 is the Store: the releases repository, its token and the update key. The recommended set-up needs GitHub Pro kept (`docs/OWNER_ACTIONS.md` item 31).
-- **A7**, from phase 16 with a signed installer, or phase 18 with the Store: the install checks on your PC; at phase 18, phase 13's measurements and the update (D7); then phase 19's acceptance list.
-- **Each release:** run the release workflow (D3, step 7), or submit the Store package (D2).
-- **AW1**, before the release candidate goes to anyone: one line accepting its two deviations (release checklist item 1).
-- **AW3**: each raise of the minimum desktop version, from phase 18.
+Then send one message: "A4 done" (or "A4: `UNIIVERSE_AUTH_SECRET` not recorded"); "A3 done" (or "A3:" and the variables you left as they were); "A2 passed" and the date (or "A2 failed"); and "A1 done" or "A1 skipped". INFO needs nothing from you now: the server sends its time zone and platform, and production's image host was read from its own page (Q1b).
 
 ## The decisions
 
@@ -145,7 +118,9 @@ Then send one message: "A4 done" (or "A4: `UNIIVERSE_AUTH_SECRET` not recorded")
 
 ### D2 · Windows code signing (ADR 0008)
 
-**Needs you:** yes. Every route uses your money, or your identity with Microsoft or a certificate authority.
+**Needs you:** decided. On 11 December 2026 you answered yes to all three questions below and chose the Microsoft Store, with a private audience (ADR 0021). Still yours: the free registration now, and later the name, the private audience and each submission ("What I need from you"). If the packaging check or the first certification fails, the signed-installer options below and D2.1 come back to you; nothing is bought meanwhile, and no alternative signing service without your approval.
+
+**The certification account,** your condition: Microsoft's testers must not reach personal information they do not need, nor any administrative function. It is an account made for certification alone, with no administrator rights and no player profile, and never the verification account. The server limits what it can read, leaving out real members' and players' personal details that certification does not need, and its desktop copy holds only that: phases 8 and 9 design it, with the high-risk review of ADR 0020, and anything it needs on production goes into D8's request. It is switched off outside certification, and its password is changed after each one. Members' Microsoft account emails stay in Partner Center, never in the UNIIVERSE database, this repository, a log or a chat.
 
 **What Windows does.** An unsigned or self-signed installer gets SmartScreen's "Windows protected your PC". Smart App Control, which new Windows 11 installations turn on, blocks it outright, with no way to allow a single app. A signed installer passes Smart App Control. But SmartScreen still warns about a new publisher until it builds reputation, which Microsoft says can take weeks and hundreds of installs; about 11 members will probably never build it. Apps from the Microsoft Store get no download warning.
 
@@ -200,7 +175,7 @@ So the Store is not certain until a first certification passes, and that is know
 
 ### D2.1 · SmartScreen's prompt on a signed installer
 
-**Needs you:** yes, if D2 is a signed installer. It is an exception to your own rule: "Do not … instruct users to ignore legitimate security warnings." Until you reply "D2.1: allow", no instruction to choose "Run anyway" is written.
+**Needs you:** only if the Store route fails (D2); set aside meanwhile. It would be an exception to your own rule: "Do not … instruct users to ignore legitimate security warnings." Until you reply "D2.1: allow", no instruction to choose "Run anyway" is written.
 
 **Recommendation:** allow, in writing, one step on installs from a download (the first install, a new PC, a reinstall). Before choosing "More info", then "Run anyway", the member checks two things: that Windows names exactly your publisher name, and that the file came from the agreed private channel. Never when it says "Unknown publisher", or names anyone else. Members get the exact name privately, with the download: the install instructions (`INSTALL.md`, written in phase 16) will say only "the publisher name you were given", and the publisher build setting stays "UNIIVERSE" in this repository. Expect this to be permanent with about 11 members. Updates through the app are expected not to prompt, because they carry no download mark; phase 16 verifies that on Windows.
 
@@ -212,7 +187,7 @@ So the Store is not certain until a first certification passes, and that is know
 
 ### D3 · Where installers and updates are hosted (ADR 0008)
 
-**Needs you:** yes, unless D2 is the Store; Store builds need none of this.
+**Needs you:** set aside. You chose the Store (D2), and Store builds need none of this; it comes back only if the Store route fails. The analysis stays for that case.
 
 **Recommendation:** A, a new private GitHub repository for releases, built and published by its own Actions. The UNIIVERSE server reads it with a read-only token, and sends each signed-in member's app to a fresh, short-lived download address (D3-a). If that is not live for the first candidate, you send the signed installer to members through a private channel (D). Not as an email attachment: Gmail blocks .exe files, even zipped.
 
@@ -242,7 +217,7 @@ So the Store is not certain until a first certification passes, and that is know
 
 ### D3-a · How the app downloads under D3's option A
 
-**Needs you:** no.
+**Needs you:** no. Set aside with D3.
 
 **Resolution:** the update answer's download address is a UNIIVERSE path. It checks the session, then redirects to a fresh GitHub address. The shell sends the member's token only to the UNIIVERSE server's exact https origin. A streamed answer instead of a redirect is a failure, answers are never cached, and a pending update is cleared at sign-out. Built in phase 16, with tests that the token never leaves the server's origin.
 
@@ -250,10 +225,10 @@ So the Store is not certain until a first certification passes, and that is know
 
 ### D4 · The local copy at rest (ADR 0004)
 
-**Needs you:** yes. ADR 0004 put the copy's protection at rest to you for acknowledgement: approving Q1a, whose text states what option B leaves on a PC, is that acknowledgement. For more protection, reply in one word, "D4: D" (encryption inside the app, an estimated 3–5 weeks) or "D4: E" (a PIN typed at each start): best before phase 8 closes, and at the latest before any member installs, because whatever is written to a disk before it is encrypted can stay recoverable there. The additions below are built meanwhile; D and E would keep them.
+**Needs you:** decided. On 11 December 2026 you accepted option B with its eight additions, and added a requirement: appropriate protection before sensitive information is downloaded, not merely a warning a member can overlook (ADR 0021). So addition 1 is now enforced. Member data is written to a PC's disk only where the protection of the drive that holds it can be confirmed. Elsewhere the app keeps that data in memory for the session: it still works online, but starts more slowly, and nothing of it stays on the disk. Whether a standard user's process can confirm the protection reliably is being investigated first, with a test on the Windows runner. If no reliable check exists, the options, among them memory-only on every PC and D, come back to you before phase 8 closes.
 
 **Recommendation:** B: the member's Windows account and the PC's device encryption protect the copy, as ADR 0004 designed, with eight additions adopted under your delegation (ADR 0019):
-1. **Encryption first.** Members are told how to check that device encryption or BitLocker is on, and to turn it on before the app's first sync on that PC: in the install instructions, and in the app before that sync. Turned on before that sync, either one encrypts everything the app writes. Device encryption, Home's only option, is an on/off switch; BitLocker (Pro and above) also offers to encrypt the whole drive, which matters only if the app synced first. A member who turned encryption on after a sync is told how to wipe the drive's free space (`manage-bde -w C:`, as an administrator).
+1. **Encryption first, enforced** (since 11 December, above). Before the first sync on a PC writes member data, the app checks that the drive holding it is protected, and keeps the data in memory where it cannot confirm that. The install instructions and the app tell members how to check that device encryption or BitLocker is on, and how to turn it on. Turned on before that sync, either one encrypts everything the app writes. Device encryption, Home's only option, is an on/off switch; BitLocker (Pro and above) also offers to encrypt the whole drive, which matters only if the app synced first. A member who turned encryption on after a sync is told how to wipe the drive's free space (`manage-bde -w C:`, as an administrator).
 2. **No autofill.** WebView2's general autofill is turned off, so text typed into the app's forms is not saved.
 3. **Less in members' copies.** `players.notes`, which the website keeps from other members ("a profile's notes are nobody else's to receive", `src/app/(app)/players/page.tsx`), leaves the copy in phase 8. Teammates' usernames leave members' copies in phase 9: the website shows a username only to its own account and to administrators (`src/server/repositories/profile.ts:10-12`). The other open scope questions (`SYNC.md` §14) stay with the sync's security review.
 4. **Sign-out**, in this order: pending changes are sent, or the member is told what would be lost and chooses; the server session ends and the saved token is deleted; the copy is deleted and WebView2's profile data cleared, with a signal that the clearing has finished; the folders of members' pictures are emptied. Tauri's own clearing call gives no such signal, so phase 8 uses WebView2's.
@@ -287,7 +262,7 @@ Neither the app nor WebView2 encrypts them. The sign-in token is not there: it i
 - **Sign-out leaves** the files item 8 lists, and Windows' restore points and backups may keep earlier states for a time. Q1a says so.
 - **Crash reports.** WebView2 writes them in the app's folder and sends them to Microsoft as Windows' consent allows; Tauri 2.13 has no setting to stop that. Phase 8 decides, with a Windows test, whether the app keeps them on the PC, and Q1a states the result.
 - **Members type their username** at each sign-in.
-- **The cost.** Phase 8's part was estimated at 2 days, before sign-out's clearing of WebView2's data (Windows-only native code) and the server's answer for a disabled account were added; the phase 8 and 9 designs estimate their parts. No money, and no production change before D8. No new native command: the app advises on encryption and does not detect the drive's state, because no documented check works without administrator rights.
+- **The cost.** Phase 8's part was estimated at 2 days, before sign-out's clearing of WebView2's data (Windows-only native code) and the server's answer for a disabled account were added; the phase 8 and 9 designs estimate their parts. No money, and no production change before D8. The app checks the drive's protection (ADR 0021). How it does, and whether that takes a new native command, with its own record, permission and tests, follows from the investigation.
 - **Reversible, with one limit:** encryption can be added later with one fresh download per PC, but data written before then can stay recoverable on the disk. Hence "before any member installs".
 
 ### D5 · The Windows build-and-test workflow
@@ -318,7 +293,7 @@ Neither the app nor WebView2 encrypts them. The sign-in token is not there: it i
 
 ### D7 · A deployment that is not production
 
-**Needs you:** yes, before the release candidate goes to anyone: your acceptance of three moved tests, and your choice of how release checklist item 8 is met. Vercel previews only if you want them.
+**Needs you:** decided. On 11 December 2026 you accepted the revised schedule, the Store route's moves of real-hardware checks included, and chose to meet release checklist item 8 with the local harness's figures together with a controlled measuring run on production after D8 (ADR 0021). Vercel previews only if you ever want them.
 
 **Recommendation:** (d), a local production-build harness, adopted now. The website's production build runs with accounts required, on its own PostgreSQL, with synthetic data at production scale and at five times it. It runs in the dev container, and as steps in the Windows job with the real app on WebView2, on demand rather than on every pull request. Vercel's own figures come from production after D8: for release checklist item 8, I recommend a short measuring run, with your PC alone on production for a few days before members get the build. The server will set a minimum pull interval (phase 9), so production can slow every desktop without an update.
 
@@ -334,7 +309,7 @@ Neither the app nor WebView2 encrypts them. The sign-in token is not there: it i
 
 ### D8 · The server additions on production
 
-**Needs you:** yes. It is a production deployment, a production database change, new authenticated endpoints, and merges into `main`.
+**Needs you:** the approach is decided (11 December 2026, ADR 0021): the itemised request, the backup requirements, the rollback plan and your final explicit approval. It authorises nothing yet. The request at phase 14's close and the "go" at phase 18 stay yours: each is a production deployment, a production database change, new authenticated endpoints, and merges into `main`.
 
 **Recommendation:** one itemised request with a rollback plan, sent for conditional approval when phase 14 closes. At phase 18 it then needs only a short "go", after a backup run you start by hand just before the merge. Nothing deploys earlier, and production stays exactly 1.0 until then.
 
@@ -364,7 +339,7 @@ Additive database changes stay after a code rollback, the sync log and its trigg
 
 ### D9 · CommunityDragon's rank crests and role icons on the desktop
 
-**Needs you:** yes, one word: "A" or "C". It is a Riot policy question (criterion 7).
+**Needs you:** decided for now (11 December 2026, ADR 0021). A stays built and switched off until Riot confirms that the desktop may keep copies; meanwhile C ships. Visual parity is kept wherever it is legally permitted: the stand-ins keep the web's sizes, colours, layout and meaning, so only the art differs. Riot's answer comes through A6. If Riot refuses, both clients change, the website included, and that comes back to you.
 
 **What it is:** the website loads 15 small files (10 rank crests and 5 role icons, 23 KB in all) from raw.communitydragon.org, straight into members' browsers, and into visitors' browsers on the public team page. The desktop refuses them today and shows fallbacks: a dot in the tier's colour, and built-in role shapes.
 
@@ -384,7 +359,7 @@ Phase 7's image work has built A, switched off (tested locally, on Linux only): 
 
 ### A1 · Tag the 1.0 baseline (optional)
 
-**Needs you:** only if you want the tag.
+**Needs you:** only if you want the tag. You are doing A1 to A4 separately (11 December); nothing assumes them done until you say so.
 
 **Recommendation:** optional; skipping it loses nothing. `main` contains 1af553d, and cannot be force-pushed or deleted.
 
@@ -435,7 +410,7 @@ Phase 7's image work has built A, switched off (tested locally, on Linux only): 
 
 ### A5 · The update signing key
 
-**Needs you:** yes, unless D2 is the Store. The key, its password and the secrets are yours. The public key in the first installer binds every later update of those installations.
+**Needs you:** set aside: the Store signs Store builds (D2). It comes back only if the Store route fails; the analysis stays for that case. The key, its password and the secrets would be yours. The public key in the first installer binds every later update of those installations.
 
 **Recommendation:** you generate it on your PC. CI holds it only in the private repository's "release" environment, used by a signing job that runs no project code (D3). If you want it never on GitHub, sign each release on your own PC instead; releases then wait for your PC.
 
@@ -456,7 +431,7 @@ Phase 7's image work has built A, switched off (tested locally, on Linux only): 
 
 ### A5-a · Test keys, and what the repository holds
 
-**Needs you:** no.
+**Needs you:** no. The updater is set aside with A5; throwaway keys stay the rule for any test.
 
 **Resolution:** tests and CI use only throwaway keys: the committed fixtures, and a fresh key made in each Windows test job, never stored, with no installer kept as an artifact. The release configuration commits only the public key, with `requireSignedVersion`; a test checks that it decodes and is not a fixture key. The release workflow verifies its own signature before publishing. The release scan also matches a key file's base64 form. The runner's local update server uses HTTPS with a throwaway certificate trusted only on that disposable machine, never on a member's PC.
 
@@ -484,8 +459,8 @@ Its merge deploys nothing: #389 changes documents and one test file only. Once i
 **Corrections:** both registration texts say the public page shows "Data Dragon art", but its role icons come from CommunityDragon; the new text says so. Riot's general terms ("Legal Jibber Jabber") give their API-key exception only to App Store and Google Play projects, so the desktop's use of Riot art rests on the API policies. Hence the outright question.
 
 **Your steps:**
-1. Answer D2's three questions (#389, "Before the paste: D2"). If all three are yes, tell me before going on: I add Microsoft's certification testers to #389's text and a third question to the ticket.
-2. Review #389, and approve its merge into `main`.
+1. Done on 11 December: D2's three answers were yes. #389's text now names the Store route and Microsoft's certification testers, and the desktop ticket asks about both.
+2. When I send #389's final text and its passing checks, review it, and approve its merge into `main`.
 3. Sign in at developer.riotgames.com with the account that owns production's key → Apps → UNIIVERSE. Check that it reads Personal and Approved; if not, stop and tell me.
 4. Replace the description with #389's text, and save it. Paste only that text: an older one, such as `main`'s before #389 merges, has no desktop paragraph. If the field refuses it, make #389's cuts in order until it fits; if the last still does not fit, stop and tell me the field's limit.
 5. At support-developer.riotgames.com, send the desktop ticket. Send the builds ticket separately, and only if you still want the global builds.
@@ -529,7 +504,7 @@ Its merge deploys nothing: #389 changes documents and one test file only. Once i
 - removals, Riot deletion requests and permission changes reach each PC at its next sync; deleted files may stay recoverable on the disk until overwritten, to the PC's administrators or to anyone who reads a disk that is not encrypted;
 - which hosts the app contacts: the UNIIVERSE server, Data Dragon, production's image host if `DDRAGON_BASE_URL` names another (INFO), CommunityDragon if D9 is A, and the update host or Microsoft's Store;
 - Microsoft's part: WebView2 sends Microsoft required diagnostic data whatever Windows' Diagnostic data setting says, optional diagnostic data only if that setting allows it, and a crash report whenever one of its processes crashes, unless phase 8 keeps the reports on the PC with WebView2's custom crash reporting, for which Tauri has no setting (D4). If SmartScreen cannot be confirmed off inside the app (Recommendation), the notice must also say what Microsoft requires: that the app includes Microsoft Defender SmartScreen, and collects and sends the user's information to Microsoft, as Microsoft's privacy statement describes;
-- under the Store route: Microsoft's certification testers sign in with a demo account that sees what a member sees (Store policy 10.3.1), and each member's Microsoft account email is entered in Partner Center for the private audience, so the notice's "No email address or phone number is asked for or stored" and its list of services change too;
+- the Store route: Microsoft's certification testers sign in with the restricted certification account, which sees only what certification needs (D2; Store policy 10.3.1); and each member's Microsoft account email is entered in Partner Center for the private audience, and kept nowhere else, so the notice's "No email address or phone number is asked for or stored" and its list of services change too;
 - what uninstalling leaves: it deletes the app's data and saved sign-in (phase 16), except that on the Store route the saved sign-in stays until D1's expiry makes it useless, and the app's folder goes only if D2's packaging check finds it in the package's own data (D4).
 
 ### Q1b · Privacy notice: correct the 1.0 services list
@@ -541,13 +516,13 @@ Its merge deploys nothing: #389 changes documents and one test file only. Once i
 - name CommunityDragon beside Riot's image servers. Browsers load rank crests and role icons from it, including signed-out visitors on the public team page, and it is served through Cloudflare;
 - update `PRIVACY_UPDATED`, the page's date and `docs/PRIVACY.md`.
 
-Proposed sentence, for your wording: "Champion and item pictures load from Riot's image servers, and rank crests and role icons from CommunityDragon, a community-run copy of the game's art; each sees your browser's address, as any website does." Before writing "Riot's image servers", I read production's image hosts from the security policy its pages send, which a Data jobs "web" log prints. None of the logs GitHub keeps shows it (checked 10 December 2026), so for now your optional INFO note settles it: if `DDRAGON_BASE_URL` names another host, the sentence names that host beside Riot's image servers. Without a note, the sentence stays as drafted: the live page already says "Riot's image servers", and production's image host stays unconfirmed. A host your note names after you approve comes back to you before the merge.
+Proposed sentence, for your wording: "Champion and item pictures load from Riot's image servers, and rank crests and role icons from CommunityDragon, a community-run copy of the game's art; each sees your browser's address, as any website does." Production's image host was confirmed on 11 December 2026 from the security policy the live public page sends: its `img-src` names only Data Dragon (`ddragon.leagueoflegends.com`) and CommunityDragon (`raw.communitydragon.org`), and `next.config.ts` adds the host of `DDRAGON_BASE_URL` there whenever another is set. So "Riot's image servers" is exact, and the sentence stands as drafted.
 
 **Why now:** leaving CommunityDragon out understates who sees visitors' addresses.
 
 **Ready:** draft pull request #388 (branch `privacy-communitydragon`), with two regression checks in `e2e/privacy.spec.ts`. Its unit tests pass; the build and the privacy and Resources specs run before it is marked ready.
 
-**Your step:** one reply, approving the sentence (or your edits) and the merge into `main`. It deploys once, within the daily budget.
+**Your step:** when I send #388's final text and its passing checks, one reply approving its merge into `main` (or your edits). It deploys once, within the daily budget.
 
 ### Q2 · A signed-out desktop
 
@@ -585,9 +560,9 @@ Web-only rows are not gap rows.
 
 ### INFO · Vercel's time zone, default platform and image address
 
-**Needs you:** no. If you are in Vercel for A3, note which of the three have values (names only), and `DDRAGON_BASE_URL`'s host name if it has one. The host is not secret: every page's security policy names it. Q1b says what your note settles.
+**Needs you:** no. Production's image host was read from the live page's security policy on 11 December 2026 (Q1b): Data Dragon's default. The server sends its time zone and default platform to the desktop, so no Vercel value needs reading.
 
-**Resolution:** the server sends its time zone and default platform to the desktop with the session, so Vercel's values need no reading. If neither an old log nor your note shows production's image address, the desktop ships with Data Dragon's default; no check is run against production just to read one header. If `DDRAGON_BASE_URL` names a host other than Data Dragon's, Q1b's sentence names that host beside Riot's image servers, and the desktop is built with it too: AW6's image scheme also fetches from it, and Q1a's paragraph names it. `NEXT_PUBLIC_UNIIVERSE_TIME_ZONE` is now listed as optional in `.env.example` and in `docs/DEPLOYMENT.md`'s table (on `2.0/phase-7-settings`). `DDRAGON_BASE_URL` will be added to both, and the release scan is run again afterwards.
+**Resolution:** the server sends its time zone and default platform to the desktop with the session, so Vercel's values need no reading. The desktop ships with Data Dragon's default, which production uses (Q1b). If `DDRAGON_BASE_URL` ever names another host, the desktop is built with it too: AW6's image scheme then also fetches from it, and Q1a's paragraph names it. `NEXT_PUBLIC_UNIIVERSE_TIME_ZONE` is now listed as optional in `.env.example` and in `docs/DEPLOYMENT.md`'s table (on `2.0/phase-7-settings`). `DDRAGON_BASE_URL` will be added to both, and the release scan is run again afterwards.
 
 ### AW1 · How phase 7's exit is met
 
@@ -625,7 +600,7 @@ A test holds that the release configuration opens no DevTools port (D5), and no 
 
 ### AW6 · Two native surfaces that are not named commands
 
-**Needs you:** yes, before phase 7 merges: it is the wording of your standing rule.
+**Needs you:** decided (11 December 2026, ADR 0021). Both surfaces stay, each with its narrow scope, its documented permission-equivalent and its security tests, and both lines of `CLAUDE.md` §9 are amended as below.
 
 **What:** `CLAUDE.md` §9 says a new native power is a new named command. Phase 7 builds two native surfaces that are not commands, each with a recorded permission-equivalent and tests:
 - the external-link handler: it acts only on the page's own navigations, and opens only https addresses outside the app;
@@ -637,11 +612,11 @@ A command would be wider: page script could ask an opener to open any address, a
 - a new native power is "a named command, or a native handler or scheme with a recorded permission-equivalent and tests";
 - unrelated to the surfaces, the line on the plan, which still says `PLAN.md` holds your decisions, becomes: "It holds the phases, the release checklist, the tracked items and the progress log; the owner's open decisions are in `docs/2.0/DECISION_REGISTER.md`."
 
-**Your step:** "Approve the §9 wording" (both surfaces stay as built), or "convert" (both become named commands before phase 7 merges). Either reply also approves the second line, on the plan, unless you add "not the plan line".
+**Done:** you approved both lines on 11 December, and `CLAUDE.md` §9 now reads as above.
 
 ## Resolved under your delegation
 
-[ADR 0019](decisions/0019-decisions-under-delegation.md) records each, with why it is reversible and what would bring it back to you: D1 (A), D3-a, A5-a, D7 (d), Q2, Q3, Q4, Q5, INFO, AW2, AW3's rule, AW4, AW5, D9's interim arrangement (the fallbacks until you answer), the free checks for D2 and A7, D4's additions (B itself awaits your acknowledgement), and two safeguards:
+[ADR 0019](decisions/0019-decisions-under-delegation.md) records each, with why it is reversible and what would bring it back to you: D1 (A), D3-a, A5-a, D7 (d), Q2, Q3, Q4, Q5, INFO, AW2, AW3's rule, AW4, AW5, D9's interim arrangement (the fallbacks until you answer), the free checks for D2 and A7, D4's additions (B itself you accepted on 11 December, ADR 0021), and two safeguards:
 - **No Vercel deployment for 2.0 branches.** Vercel counts a build that the ignore step cancels as a full deployment, against Hobby's 100 a day and its single build slot, which production shares. Every 2.0 push created one. Commit `ced1bdc` turns deployments off in `vercel.json` for `uniiverse-2.0` and `2.0/**` only; `main` is unchanged. Vercel reads `vercel.json` from the pushed commit, so only a branch that holds `ced1bdc` is covered:
   - today, only this branch: pushes to other 2.0 branches after it still created cancelled deployments;
   - `uniiverse-2.0` once phase 7 merges, and each other 2.0 branch, `2.0/windows-check/**` included, once it takes the commit. Until then, their pushes still count.

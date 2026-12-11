@@ -51,8 +51,8 @@ What covers each category now, what is planned and by which phase, and the level
 | Visual regression | The website's own layout specs (one-screen, design parity) | Desktop and website screenshots compared page by page (phase 11) | In CI |
 | Accessibility | axe in the website's browser suite and in the Production check | axe and keyboard checks on the desktop's pages (phase 11) | In CI; on Windows |
 | Performance | The website's page budgets and `perf-probe`; the lab script | Budgets checked in CI; the targets on the reference machine (phase 13) | On Windows; on real hardware |
-| Windows installation | None: the installer is built but has not run | Silent install, upgrade and uninstall on a Windows runner; then real hardware (phase 16) | On Windows; on real hardware |
-| Application update | Signature tests: genuine, tampered, wrong key, rewritten version; the configuration rules | A whole update from a local update server with signed test files; a failed update recovered (phase 16) | On Windows; on real hardware |
+| Windows installation | None: no package has run | The MSIX package, signed with a throwaway certificate trusted only on the runner: install, upgrade and uninstall, as administrator and as a new standard user with Defender on (the free checks of D2 and A7); then the Store build on real hardware at phase 18 | On Windows; on real hardware |
+| Application update | Signature tests of the Tauri updater: genuine, tampered, wrong key, rewritten version; the configuration rules | Store builds update through the Store (D2, ADR 0021): a test that Store builds hold the updater off; an upgraded package keeps its data on the runner; a Store update on real hardware (phases 18 and 19) | On Windows; on real hardware |
 | Website regression | The website's full CI on every ready pull request; the Production check after each deployment | Unchanged. It runs on every 2.0 pull request (D6), and the Production check runs after the server additions deploy (D8) | In CI; verified against production |
 
 ## 3. How far each part is verified (9 Dec 2026)
@@ -110,7 +110,7 @@ A new workflow, so it needs the owner's approval (`CLAUDE.md` §6). Outline:
   - the shell built with MSVC, which runs the desktop build with its end-of-build checks;
   - `cargo test`, the Credential Manager test included, and `clippy`;
   - the native check through `tauri-driver` and the Edge driver;
-  - from phase 16: a silent install, upgrade and uninstall of the unsigned installer on the runner.
+  - started by hand with `package_checks` set to true, never on pull requests: the MSIX package, signed with a throwaway certificate trusted only on the runner, installed, upgraded and uninstalled, as administrator and as a new standard user with Defender on (D2 and A7, ADR 0021).
 - **Safeguards,** as the existing workflows have them: read-only permissions, no secrets, cancel-in-progress, timeouts, and `actionlint` before pushing.
 - **No installer is uploaded as an artifact:** on a public repository anyone could download it.
 - **Cost:** none in Actions minutes, since standard runners are free on a public repository. An estimated 20–30 minutes of wall-clock time per run, to be measured.
@@ -127,13 +127,13 @@ Before the candidate is given to anyone (with `PLAN.md` §6):
    - no private key block;
    - no `.map` file, no demo database image, no test hook (`__desktopDb`, `__desktopRouter`, `__desktopNavTimings`).
 4. **The security policy and the capability** are the committed ones, and the generated permission files are unchanged.
-5. **The installer's Authenticode signature verifies** (`signtool verify /pa`), and the update file's signature verifies against the public key built into the app.
-6. **Install, upgrade with data kept, and uninstall** on a clean Windows runner and on real hardware.
+5. **The Store package passed certification**, and the package installed for the acceptance list is Store-signed (`Get-AppxPackage` reports `SignatureKind` Store) at the submitted version.
+6. **Install, upgrade with data kept, and uninstall** on a clean Windows runner (the throwaway-signed package) and on real hardware (the Store build).
 7. **The owner's acceptance list** (below) is ready for phase 19.
 
 ## 7. The owner's acceptance list (draft for phase 19)
 
-1. Install from the chosen channel: the installer is signed, needs no administrator rights, and puts UNIIVERSE in the Start menu.
+1. Install from the Store, signed in to Windows with a Microsoft account on the private audience: no administrator rights, no security prompt, and UNIIVERSE in the Start menu.
 2. Sign in; the first sync finishes; the pages show your team's data.
 3. Close and reopen: it opens on the last page, within the start target.
 4. Go offline, within 24 hours of signing in on that PC:
@@ -143,7 +143,7 @@ Before the candidate is given to anyone (with `PLAN.md` §6):
 5. Change something on the website: it appears on the desktop, and the reverse.
 6. Compare the website and the desktop page by page.
 7. Sign out: the device's copy is gone. Sign in as another member on the same PC: only their data shows.
-8. Update from one candidate to the next through the update prompt: your data is kept.
+8. Update from one candidate to the next through the Store: your data is kept.
 9. Uninstall, then install again.
 
 ## 8. Test data and isolation

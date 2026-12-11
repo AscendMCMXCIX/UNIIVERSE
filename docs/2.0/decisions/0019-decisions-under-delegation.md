@@ -1,7 +1,8 @@
 # ADR 0019: decisions taken under the owner's delegation of 9 Dec 2026
 
+- **Amended by [ADR 0021](0021-owner-decisions-11-december.md)**, 11 Dec 2026: the owner accepts D4's option B with its additions, so it no longer awaits an acknowledgement; addition 1 becomes enforced protection before download, and option F, rejected below, returns as that requirement. D1's and D4's offline consequences are amended by ADR 0022 (connectivity).
 - **Amended by [ADR 0020](0020-risk-scaled-review-and-merge-approval.md)**, 11 Dec 2026: review depth follows risk, and D6, the standing approval to merge into `uniiverse-2.0`, is approved by the owner.
-- **Status:** Accepted, 10 Dec 2026, under the owner's delegation, except D4's option B: since 11 Dec 2026 it awaits the owner's acknowledgement, given by approving Q1a, or a choice of D or E (D4, below). Each decision below is reversible, and each says what would bring it back to the owner.
+- **Status:** Accepted, 10 Dec 2026, under the owner's delegation. D4's option B, which from 11 Dec 2026 awaited the owner's acknowledgement, was accepted by the owner the same day (ADR 0021). Each decision below is reversible, and each says what would bring it back to the owner.
 - **Accepts [ADR 0006](0006-desktop-auth.md) with its option A**, and **amends [ADR 0008](0008-updates-and-signing.md)**: the download path (D3-a), and its signing facts as they stood on 10 Dec 2026.
 - **Amends [ADR 0004](0004-local-database.md)**: its at-rest analysis (D4).
 - **Amends [ADR 0009](0009-infrastructure-and-budget.md)**: its "Measured, not assumed" (D7). With no deployment that is not production, it is met before release by the local harness's figures, if the owner accepts them, or by a short run against production after D8, as the owner chooses.
