@@ -56,13 +56,15 @@ const FIND_LIMIT = 15_000;
   (case 7). It makes two databases on disk, the control check's and then the copy, each with a pool
   of 3,000 files; opens the control check's a second time, as a sealed copy is opened; and removes
   the control check's database and the damaged copy (ADR 0024). On Windows every one of those files
-  is created, opened or removed on NTFS under Defender's scan. In Desktop run 48846063970 the two
-  replacements took 44.8 s and 45.8 s on GitHub's windows-2025 runner, and 7.2 to 7.4 s on its
-  Linux runner, where the bound stays 30 s. 75 s is about 1.6 times the slowest sample: a tripwire
-  for a replacement grown much slower, not a target for the product. (Run 48829656594 failed at the
-  30 s both platforms were first held to, from the start to the notice: its first replacement took
-  47 s on Windows.) The rebuild's own three times go to the log beside these
-  (expectPromptReplacement), so a run shows where the time goes.
+  is created, opened or removed on NTFS. Defender's real-time protection is off on GitHub's runner
+  during the specs (its image's policy), so a machine where it scans those files may well be slower
+  (docs/2.0/PLAN.md §8, phase 13). In Desktop run 48846063970 the two replacements took 44.8 s and
+  45.8 s on GitHub's windows-2025 runner, and 7.2 to 7.4 s on its Linux runner, where the bound
+  stays 30 s. 75 s is about 1.6 times the slowest sample: a tripwire for a replacement grown much
+  slower, not a target for the product. (Run 48829656594 failed at the 30 s both platforms were
+  first held to, from the start to the notice: its first replacement took 47 s on Windows.) The
+  rebuild's own three times go to the log beside these (expectPromptReplacement), so a run shows
+  where the time goes.
 */
 const REPLACE_LIMIT = process.platform === "win32" ? 75_000 : 30_000;
 
