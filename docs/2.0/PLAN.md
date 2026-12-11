@@ -226,7 +226,7 @@ Nothing of phase 6 has run on Windows.
   - Sign-out deletes the copy, after offering any pending changes.
   - A different member signing in on the device deletes the previous copy first.
   - After expiry the copy stays on disk but is not shown.
-- **At rest:** ADR 0019's D4: members told how to turn on device encryption before the first sync; WebView2's autofill off; `players.notes` out of the copy; a copy hidden longer than the change log's retention deleted at the next start; a Windows test of what sign-out leaves.
+- **At rest** (ADR 0019, D4): members told how to check and turn on device encryption before the first sync; WebView2's general autofill off; `players.notes` out of the copy; sign-out in D4's order (pending changes, then the server session and token, then the copy's folder and WebView2's profile data with a completion signal, then the private pictures); a server answer that tells a disabled or deleted account from an expired session, with the copy deleted on it; a decision on WebView2's custom crash reporting; a Windows test of what sign-out leaves.
 - **Security review:** several reviewers (`CLAUDE.md` §8).
 
 **Exit:**
@@ -253,6 +253,8 @@ The client side:
 - the adaptive cadence;
 - retries with backoff;
 - recovery after a long absence.
+
+**From D4** (ADR 0019): the copy compacted or rebuilt after a narrowing, with a test that the removed values are gone from its files; teammates' usernames out of members' copies; the change log's retention, and a copy hidden longer deleted at the next start, from a last-use time the app records.
 
 **Exit:**
 
@@ -335,7 +337,7 @@ Each phase adds its categories as it is built; M4 runs the whole matrix (§3).
 
 - Code signing (D2), the update key (A5) and hosting (D3).
 - The release workflow, which is the owner's approval as a new workflow.
-- Icons, the Start menu, uninstalling, and keeping local data across upgrades (the fixed origin).
+- Icons, the Start menu, uninstalling, and keeping local data across upgrades (the fixed origin). Uninstalling deletes the app's data and its saved sign-in; an update never does (ADR 0019, D4).
 - Versions and channels, the update prompt, recovery from a failed update, and the rollback procedure.
 - New documents: `docs/2.0/INSTALL.md` (installing on Windows) and `docs/2.0/RELEASING.md` (releasing and rolling back).
 
@@ -351,7 +353,7 @@ Reviewers read the whole 2.0 change against `main`: correctness, security, parit
 
 ### Phase 18: private release candidate
 
-1. The owner's approvals: D8, after A2 and a fresh backup that passes; A6; the privacy notice's desktop paragraph (Q1a); every deviation from an exit of phases 6–17 (release checklist item 1), among them D7's three moved tests and AW1; and how release checklist item 8 is met: local figures the owner accepts, or a short measuring run against production listed in D8's request (D7).
+1. The owner's approvals: D8, after A2 and a fresh backup that passes; A6; the privacy notice's desktop paragraph (Q1a), whose approval also acknowledges D4's option B; every deviation from an exit of phases 6–17 (release checklist item 1), among them D7's three moved tests and AW1; and how release checklist item 8 is met: local figures the owner accepts, or a short measuring run against production listed in D8's request (D7).
 2. The server additions merge to `main` in batches under the deploy budget, with the Vercel install filter and ignore-script change (ADR 0001).
 3. The Production check passes; `auth-audit` runs after the migration.
 4. The signed installer is published on the chosen channel.
@@ -402,7 +404,7 @@ Work continues on everything a decision does not block.
 3. The security review has no critical or high finding open.
 4. `TESTING.md`: every category is at its required level, including the shell, installer and updater "tested on Windows", and installing and updating "tested on real hardware".
 5. The release build holds no server variable name or value (`RIOT_API_KEY` among them), no source maps, no demo database and no test hooks; its security policy is the committed one.
-6. Signing is in place (D2), the update key exists (A5) and hosting is set up (D3), or the Store route replaces all three; Riot's registration is updated (A6); and the privacy notice's desktop paragraph (Q1a) is approved by the owner and live on production (`DECISION_REGISTER.md`).
+6. Signing is in place (D2), the update key exists (A5) and hosting is set up (D3), or the Store route replaces all three; Riot's registration is updated (A6); and the privacy notice's desktop paragraph (Q1a) is approved by the owner and live on production, its approval acknowledging D4's option B unless the owner chose D or E (`DECISION_REGISTER.md`).
 7. The server additions are on production: A2; a fresh backup run that passes; D8; batches within the deploy budget; the Production check passing; `auth-audit` after the migration. For this candidate and every later one, production already holds every migration and sync catalogue change the build carries (`SYNC.md` §14).
 8. The endpoints' measured Active CPU and egress are recorded against ADR 0009.
 9. The handover report is written.
@@ -441,7 +443,7 @@ Items found and not yet fixed, with the phase that owns each.
 | The time zone variable (`NEXT_PUBLIC_UNIIVERSE_TIME_ZONE`) is not in the desktop build, so it always uses the default; whether production sets one is not verified | 7 |
 | The window title from each page's metadata is not verified natively, and the capability grants no window permission | 7 |
 | The erasure records' download and the clipboard in WebView2 are not verified | 7 |
-| The account guard without the identity cookie (`src/components/account-guard.tsx`); whether sign-out clears the device's cookies and local storage | 8 |
+| The account guard without the identity cookie (`src/components/account-guard.tsx`) | 8 |
 | The desktop's session snapshot is set once, from the local demo database (`?as=` or the local owner, `apps/desktop/src/main.tsx`), and nothing refreshes or clears it. It must be the server's: sent at sign-in, refreshed with each sync, cleared at sign-out or when the server refuses the session. The copy cannot supply it: it omits custom capabilities, access groups, presets and `must_change_password` (`apps/desktop/src/platform/session-state.ts`) | 8, 9 |
 | The action call accepts any session's token as a bearer until desktop sessions are marked (ADR 0006's column and token prefix) | 8 |
 | `changeOwnPasswordAction` checks the current password with no attempt limit, on the web too; the action call is a second way to reach it (ADR 0012's review) | 8 |
@@ -470,7 +472,7 @@ Items found and not yet fixed, with the phase that owns each.
 | Narrowing the catalogue does not reach copies already made. A table taken out of the replicated list stays in the copy even after `clearCopy`; a column later omitted keeps its value until a resync; and the client never sends or checks the protocol number, so an older client keeps what a newer server stops sending, and one whose catalogue lists a table the server dropped never completes a sync. Proposal: a digest of the catalogue in start and pull, kept in the sync state, with a resync when it changes; a resync and sign-out that empty every table, or recreate the database; a test that narrows the catalogue between two syncs (phase 6's sync review) | 9 |
 | Retention keys `rank_snapshots` on `captured_at`, so the reading in effect when the window starts, even an idle account's current one, is pruned and never sent, while the web's ladder change and LP figures read it (`src/server/accounts/rank-history.ts`, `match-lp.ts`). The protocol test's oracle repeats the same rule. Keep readings by when they are in effect, and write the oracle from the readers' rule (phase 6's sync review) | 9 |
 | Retention: widening the window is not recorded (the sync state does not keep it), so rows pruned earlier are not read again. If the change capture becomes a migration, the copy gets its triggers too, and `pruneRetention`, which runs with the copy's triggers on, would fire them into the copy's own `sync_log` (phase 6's sync review) | 9 |
-| A session the server refuses keeps its copy: the protocol has no answer that empties it. `clearCopy` leaves the saved sync state, so sign-out must also save none (phase 6's sync review) | 8, 9 |
+| A session the server refuses keeps its copy: the protocol has no answer that empties it. D4 decides that an expired session only hides the copy and a disabled or deleted account loses it at the next contact, for which phase 8 adds an answer (ADR 0019). `clearCopy` leaves the saved sync state, so sign-out must also save none (phase 6's sync review) | 8, 9 |
 | Vite warns, when it loads `apps/desktop/vite.config.ts`, that the config's imports carry no file extension (the web's modules and `build/`), and that the web's modules use ESM syntax in files Node would load as CommonJS (the repository's root has no `"type": "module"`). Vite names both as unsupported by `configLoader: 'native'`, which it plans as the default in a later major version (since P1) | 7 |
 | Champion images need the network (Data Dragon) | 7 |
 | The development build embeds the demo database (12.6 MB) and its source maps (311 at phase 6's exit; none holds an action's source, ADR 0012); the installer needs neither | 7, 18 |
