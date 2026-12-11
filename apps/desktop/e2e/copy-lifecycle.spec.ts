@@ -1,7 +1,7 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { cp, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { chromium, expect, test, type BrowserContext, type Locator, type Page, type Route, type TestInfo } from "@playwright/test";
+import { test as base, chromium, expect, type BrowserContext, type Locator, type Page, type Route, type TestInfo } from "@playwright/test";
 
 /*
   The local copy's lifecycle in Chromium, as a member's computer meets it (src/platform/copy-lifecycle.ts,
@@ -13,9 +13,11 @@ import { chromium, expect, test, type BrowserContext, type Locator, type Page, t
   Each test runs on a device of its own: a browser profile on disk (chromium.launchPersistentContext,
   on the Chromium playwright.config.ts names), so the copy in the origin-private file system outlives
   a restart, which quits the browser and launches it again on the same profile, as the app's window
-  ends and starts again. The address is the project's baseURL, so the same tests run on either
-  flavor: the tests tagged @release judge what is visible alone (no test hook), and run on the
-  release build too (playwright.config.ts, project "release").
+  ends and starts again. A test that begins with a copy this build has made starts from a copy of one
+  profile in which the app made it, once per worker (the fixture made), rather than make its own. The
+  address is the project's baseURL, so the same tests run on either flavor: the tests tagged @release
+  judge what is visible alone (no test hook), and run on the release build too (playwright.config.ts,
+  project "release"); two of them on the release build alone (RELEASE_ALONE).
 
   Damage is done with the app closed, from a blank page of the app's origin (e2e-files, answered here
   with no page policy), through the private file system's own calls: state.txt and data/ are
@@ -145,10 +147,15 @@ class Device {
   }
 }
 
-async function onDevice(testInfo: TestInfo, run: (device: Device) => Promise<void>, deviceScaleFactor = 1): Promise<void> {
+/**
+ * Runs a test on a device of its own, a new profile; `from` is a profile to start it from, copied, so
+ * the device is still its own (the made copy's).
+ */
+async function onDevice(testInfo: TestInfo, run: (device: Device) => Promise<void>, { from, deviceScaleFactor = 1 }: { from?: string; deviceScaleFactor?: number } = {}): Promise<void> {
   const baseURL = testInfo.project.use.baseURL;
   if (!baseURL) throw new Error("the project has no baseURL (playwright.config.ts)");
   const profile = await mkdtemp(join(tmpdir(), "uniiverse-device-"));
+  if (from) await cp(from, profile, { recursive: true });
   const device = new Device(profile, baseURL, deviceScaleFactor);
   try {
     await run(device);
@@ -411,6 +418,43 @@ async function settled<T>(read: () => Promise<T>, timeout = 10_000): Promise<T> 
   }
 }
 
+/*
+  The copy this build makes on a first start, with the app closed: the profile of a device on which the
+  app made it (from the image in the test flavor, empty in the release build), made once per worker.
+  Test 1 is that first start; every test that only needs a copy made by this build starts from a copy
+  of this profile (onDevice's from), a device of its own as before, rather than make the copy again.
+  On Linux, a making and the quit after it took about 6 s, a copy of the profile (about 2,100 files,
+  96 MB) about 1 s.
+*/
+const test = base.extend<object, { made: string }>({
+  made: [
+    async ({}, provide, workerInfo) => {
+      const baseURL = workerInfo.project.use.baseURL;
+      if (!baseURL) throw new Error("the project has no baseURL (playwright.config.ts)");
+      const profile = await mkdtemp(join(tmpdir(), "uniiverse-made-"));
+      const device = new Device(profile, baseURL);
+      try {
+        await openApp(await device.launch());
+        await device.quit();
+        await provide(profile);
+      } finally {
+        await device.quit().catch(() => {});
+        await rm(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+      }
+    },
+    { scope: "worker", timeout: 2 * START_LIMIT },
+  ],
+});
+
+/**
+ * Why tests 6 and 13, tagged @release, run on the release build alone: what they assert reads the
+ * same on either flavor (the files, the seal, the toast, the origin's other data). The test flavor
+ * would add one thing, a copy made again from the image rather than empty, which its own tests do
+ * already (7, 8, 9 and 14). On both flavors, the two took 3.2 minutes more of the Windows job (Desktop
+ * run 48730525376).
+ */
+const RELEASE_ALONE = "asserts nothing the test flavor reads differently: run on the release build alone";
+
 test.describe("the local copy's lifecycle", () => {
   test.describe.configure({ timeout: 180_000 });
 
@@ -469,13 +513,11 @@ test.describe("the local copy's lifecycle", () => {
     });
   });
 
-  test("3. an upgrade cut short changes nothing: the next start opens the copy as it was, and runs the upgrade again when asked", async ({}, testInfo) => {
+  test("3. an upgrade cut short changes nothing: the next start opens the copy as it was, and runs the upgrade again when asked", async ({ made }, testInfo) => {
     await onDevice(testInfo, async (device) => {
       let page = await device.launch();
-      await openApp(page);
-      const { copyId } = await boot(page);
-
-      page = await device.restart();
+      const copyId = (await sealOf(await filesPage(device, page)))?.copyId;
+      expect(copyId).toBeTruthy();
       await goto(page, "migrations=extra:e2e-table,e2e-slow");
       await expect(page.getByTestId("start-stage")).toHaveAttribute("data-stage", "updating", { timeout: START_LIMIT });
       await expect(page.getByTestId("start-stage")).toHaveText("Updating your local copy for this version…");
@@ -489,7 +531,7 @@ test.describe("the local copy's lifecycle", () => {
       page = await device.restart();
       await openApp(page, "migrations=extra:e2e-table,e2e-slow");
       expect(await boot(page)).toMatchObject({ copyId, repaired: null, applied: ["e2e_table", "e2e_slow"] });
-    });
+    }, { from: made });
   });
 
   test("4. an upgrade its data blocks replaces the copy, and the next start opens the new one", async ({}, testInfo) => {
@@ -539,14 +581,13 @@ test.describe("the local copy's lifecycle", () => {
     });
   });
 
-  test("6. a state file cut to nothing, or with a line PGlite cannot read, is replaced, and no file of the old copy remains @release", async ({}, testInfo) => {
+  test("6. a state file cut to nothing, or with a line PGlite cannot read, is replaced, and no file of the old copy remains @release", async ({ made }, testInfo) => {
+    test.skip(!isRelease(testInfo), RELEASE_ALONE);
     await onDevice(testInfo, async (device) => {
       let page = await device.launch();
-      await openApp(page);
-      const first = await sealOf(page);
-
-      page = await device.restart();
       await filesPage(device, page);
+      const first = await sealOf(page);
+      expect(first?.copyId).toBeTruthy();
       const before = await onDisk(page);
       await writeInCopy(page, ["state.txt"], "");
       await openApp(page);
@@ -563,17 +604,15 @@ test.describe("the local copy's lifecycle", () => {
       await openApp(page);
       await expectReplaced(page, "It was damaged.");
       expect((await sealOf(page))?.copyId).not.toBe(second?.copyId);
-    });
+    }, { from: made });
   });
 
-  test("7. a copy whose pool files are gone is replaced within seconds, not left waiting; one missing a file of its tree too", async ({}, testInfo) => {
+  test("7. a copy whose pool files are gone is replaced within seconds, not left waiting; one missing a file of its tree too", async ({ made }, testInfo) => {
     await onDevice(testInfo, async (device) => {
       let page = await device.launch();
-      await openApp(page);
-      const first = (await boot(page)).copyId;
-
-      page = await device.restart();
       await filesPage(device, page);
+      const first = (await sealOf(page))?.copyId;
+      expect(first).toBeTruthy();
       const { pool } = ahpState((await onDisk(page)).state ?? "");
       expect(await removeData(page, pool)).toBeGreaterThan(0);
       let started = Date.now();
@@ -594,10 +633,10 @@ test.describe("the local copy's lifecycle", () => {
       await expectReplaced(page, "It was damaged.", 30_000);
       expect(Date.now() - started).toBeLessThan(30_000);
       expect((await boot(page)).copyId).not.toBe(second.copyId);
-    });
+    }, { from: made });
   });
 
-  test("8. a garbled first page of a table is found by the opening check, and the copy replaced", async ({}, testInfo) => {
+  test("8. a garbled first page of a table is found by the opening check, and the copy replaced", async ({ made }, testInfo) => {
     await onDevice(testInfo, async (device) => {
       let page = await device.launch();
       await openApp(page);
@@ -610,10 +649,10 @@ test.describe("the local copy's lifecycle", () => {
       const replaced = await boot(page);
       expect(replaced).toMatchObject({ repaired: "damaged", created: true });
       expect(replaced.copyId).not.toBe(copyId);
-    });
+    }, { from: made });
   });
 
-  test("9. damage met while the app runs asks to restart: Later keeps the app and the next start replaces the copy; Restart now replaces it at once", async ({}, testInfo) => {
+  test("9. damage met while the app runs asks to restart: Later keeps the app and the next start replaces the copy; Restart now replaces it at once", async ({ made }, testInfo) => {
     await onDevice(testInfo, async (device) => {
       /** A toasted value whose toast table's pages are garbled behind the running database's back, then read. */
       const damageWhileRunning = async (): Promise<string | null> => {
@@ -654,7 +693,7 @@ test.describe("the local copy's lifecycle", () => {
       const third = await boot(page);
       expect(third).toMatchObject({ repaired: "damaged" });
       expect(third.copyId).not.toBe(second.copyId);
-    });
+    }, { from: made });
   });
 
   test("10. a copy whose making was cut short is removed and made again silently, while its line shows", async ({}, testInfo) => {
@@ -726,14 +765,12 @@ test.describe("the local copy's lifecycle", () => {
   });
 
   for (const held of ["its state.txt", "one of its pool files", "a file of its tree"] as const) {
-    test(`11. a copy is in use, never damaged, while another window holds ${held}: Try again opens it once it is let go`, async ({}, testInfo) => {
+    test(`11. a copy is in use, never damaged, while another window holds ${held}: Try again opens it once it is let go`, async ({ made }, testInfo) => {
       await onDevice(testInfo, async (device) => {
-        let page = await device.launch();
-        await openApp(page);
-        const { copyId } = await boot(page);
-
-        page = await device.restart();
+        const page = await device.launch();
         const files = await filesPage(device);
+        const copyId = (await sealOf(files))?.copyId;
+        expect(copyId).toBeTruthy();
         const state = (await onDisk(files)).state ?? "";
         const path = held === "its state.txt" ? ["state.txt"] : ["data", held === "one of its pool files" ? poolFile(state) : treeFile(state)];
         expect(await hold(files, path)).toBe("held");
@@ -748,11 +785,11 @@ test.describe("the local copy's lifecycle", () => {
         await expect(page.getByRole("heading", { level: 1, name: "Team Hub" })).toBeVisible({ timeout: START_LIMIT });
         expect(await boot(page)).toMatchObject({ copyId, repaired: null, created: false });
         expect(await query(page, "SELECT count(*)::int > 0 AS some FROM players")).toEqual([{ some: true }]);
-      });
+      }, { from: made });
     });
   }
 
-  test("12. a second window of the app finds the copy in use; once the first closes, Try again opens it", async ({}, testInfo) => {
+  test("12. a second window of the app finds the copy in use; once the first closes, Try again opens it", async ({ made }, testInfo) => {
     await onDevice(testInfo, async (device) => {
       const first = await device.launch();
       await openApp(first);
@@ -765,10 +802,11 @@ test.describe("the local copy's lifecycle", () => {
       await stop.getByRole("button", { name: "Try again" }).click();
       await expect(second.getByRole("heading", { level: 1, name: "Team Hub" })).toBeVisible({ timeout: START_LIMIT });
       expect(await boot(second)).toMatchObject({ copyId, repaired: null });
-    });
+    }, { from: made });
   });
 
-  test("13. a rebuild and a Repair remove the copy alone: the origin's other files, folders, databases and keys stay @release", async ({}, testInfo) => {
+  test("13. a rebuild and a Repair remove the copy alone: the origin's other files, folders, databases and keys stay @release", async ({ made }, testInfo) => {
+    test.skip(!isRelease(testInfo), RELEASE_ALONE);
     await onDevice(testInfo, async (device) => {
       const extras = (page: Page) =>
         page.evaluate(async () => {
@@ -812,8 +850,9 @@ test.describe("the local copy's lifecycle", () => {
       const kept = { file: "a file beside the copy", inside: "a file in a folder beside the copy", record: { id: 1, text: "a record" }, key: "a key" };
 
       let page = await device.launch();
-      await openApp(page);
+      await filesPage(device, page);
       const first = await sealOf(page);
+      expect(first?.copyId).toBeTruthy();
       await page.evaluate(async (values) => {
         const root = await navigator.storage.getDirectory();
         const write = async (dir: FileSystemDirectoryHandle, name: string, text: string) => {
@@ -866,10 +905,10 @@ test.describe("the local copy's lifecycle", () => {
       await expectReplaced(page, "You chose Repair.");
       expect((await sealOf(page))?.copyId).not.toBe(second?.copyId);
       expect(await extras(page)).toEqual(kept);
-    });
+    }, { from: made });
   });
 
-  test("14. at the limit, more damage stops with nothing deleted; Repair replaces the copy past it", async ({}, testInfo) => {
+  test("14. at the limit, more damage stops with nothing deleted; Repair replaces the copy past it", async ({ made }, testInfo) => {
     await onDevice(testInfo, async (device) => {
       let page = await device.launch();
       await openApp(page);
@@ -901,7 +940,7 @@ test.describe("the local copy's lifecycle", () => {
       const repaired = await boot(page);
       expect(repaired).toMatchObject({ repaired: "member", created: true });
       expect(repaired.copyId).not.toBe(copyId);
-    });
+    }, { from: made });
   });
 
   test("15. a full disk stops the making of a copy, the opening of one and its upgrade, with the disk-space screen: nothing is replaced, nothing loops", async ({}, testInfo) => {
@@ -975,12 +1014,9 @@ test.describe("the local copy's lifecycle", () => {
     });
   });
 
-  test("16. the start screen shows nothing before 1.5 s, then the stage, then the notice at 15 s", async ({}, testInfo) => {
+  test("16. the start screen shows nothing before 1.5 s, then the stage, then the notice at 15 s", async ({ made }, testInfo) => {
     await onDevice(testInfo, async (device) => {
-      let page = await device.launch();
-      await openApp(page);
-
-      page = await device.restart();
+      const page = await device.launch();
       // The page's clock, paused: its timers run only as the test moves it; the worker keeps real time.
       await page.clock.install({ time: new Date("2026-12-11T09:00:00Z") });
       await page.clock.pauseAt(new Date("2026-12-11T09:00:05Z"));
@@ -999,16 +1035,14 @@ test.describe("the local copy's lifecycle", () => {
       await page.clock.resume();
       await expect(page.getByRole("heading", { level: 1, name: "Team Hub" })).toBeVisible({ timeout: START_LIMIT });
       await expect(line).toHaveCount(0);
-    });
+    }, { from: made });
   });
 
-  test("16. Copy details copies the allowlist alone: no message, path, name or copy id", async ({}, testInfo) => {
+  test("16. Copy details copies the allowlist alone: no message, path, name or copy id", async ({ made }, testInfo) => {
     await onDevice(testInfo, async (device) => {
-      let page = await device.launch();
-      await openApp(page);
-      const { copyId } = await boot(page);
-
-      page = await device.restart();
+      const page = await device.launch();
+      const copyId = (await sealOf(await filesPage(device, page)))?.copyId;
+      expect(copyId).toBeTruthy();
       await goto(page, "migrations=extra:e2e-broken");
       const stop = await stopsWith(page, "app-broken");
       await stop.getByText("Details", { exact: true }).click();
@@ -1025,7 +1059,7 @@ test.describe("the local copy's lifecycle", () => {
       expect(copied).not.toContain("e2e_missing");
       expect(copied).not.toContain("does not exist");
       expect(copied).not.toContain(copyId ?? "no copy id");
-    });
+    }, { from: made });
   });
 });
 
@@ -1063,13 +1097,12 @@ const stage = (name: string) => ({ type: "uniiverse:db-stage", stage: name });
 const failed = (name: string, message: string) => ({ type: "uniiverse:db-failed", stage: "open", name, message });
 
 for (const scale of [1, 2]) {
-  test(`16. the start screen and the notices, at 768x520 and 1440x900, device scale ${scale}`, async ({}, testInfo) => {
+  test(`16. the start screen and the notices, at 768x520 and 1440x900, device scale ${scale}`, async ({ made }, testInfo) => {
     test.setTimeout(300_000);
     await onDevice(
       testInfo,
       async (device) => {
         let page = await device.launch();
-        await openApp(page, "", "Team Hub");
 
         // Stops the worker reports.
         for (const [scene, messages, reason] of [
@@ -1166,7 +1199,7 @@ for (const scale of [1, 2]) {
         await stopsWith(page, "limit");
         await shoot(page, testInfo, "stop-limit", scale);
       },
-      scale,
+      { from: made, deviceScaleFactor: scale },
     );
   });
 }
