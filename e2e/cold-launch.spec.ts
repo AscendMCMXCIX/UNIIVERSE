@@ -1,5 +1,5 @@
 import { expect, test, type Browser, type BrowserContextOptions, type Page } from "./test";
-import { expectSteady, INSTALLED_CSS, INSTALLED_SCRIPT, launch, RECORD } from "./launch-frames";
+import { expectSteady, INSTALLED_CSS, INSTALLED_SCRIPT, launch, RECORD, type Frame } from "./launch-frames";
 
 /*
   THE FIRST FRAME IS THE FINAL LAYOUT (docs/MOBILE.md, "The installed app's cold launch"). The owner
@@ -22,11 +22,12 @@ import { expectSteady, INSTALLED_CSS, INSTALLED_SCRIPT, launch, RECORD } from ".
   installed), slow (the scripts held 2.5s), upright and held sideways, and turned while the scripts
   are held.
 
-  What Chromium cannot show: iOS laying a cold launch out in a viewport short of the screen (WebKit
-  254868, 301108). That needs an iPhone (docs/MOBILE.md lists the checks). What these hold is the
-  rest: the first frame equals the hydrated page in every mode, the bar sits on the viewport's foot,
-  and the installed app's rule (globals.css) is in the first frame's styles and never makes the page
-  taller than the screen where the viewport is right.
+  iOS's own cold launch (measured in the iOS Simulator, docs/MOBILE.md): the first frames report
+  every safe-area inset as 0, and on iOS 26.5 a viewport short of the screen by the status bar, until
+  WebKit measures again. "iOS's first frames" below replays exactly that in Chromium (a 793px
+  viewport on an 852px screen, no insets, then the real ones while the scripts are still held) and
+  holds the shell on the screen's edges in every frame, before and after (launch-frame.ts). The
+  iOS Simulator workflow repeats it on real iOS WebKit; an iPhone is the final word (OWNER_CHECKLIST).
 */
 
 test.describe.configure({ timeout: 120_000 });
@@ -71,23 +72,10 @@ for (const mode of ["safari", "installed"] as const) {
       const page = await context.newPage();
       const { frames } = await launch(page, route, { before: () => safeAreas(page, INSETS[mode]) });
       expectSteady(`${mode} ${route}`, frames, { upright: true, bottom: INSETS[mode].bottom });
-      if (mode === "installed") {
-        // The installed app's rule (globals.css) is in the first frame's styles: the root at least the
-        // screen's height, capped at the whole screen (here, where the viewport is right, exactly it).
-        expect(await page.evaluate(() => getComputedStyle(document.documentElement).minHeight), route).not.toMatch(/^(0px|auto)$/);
-      }
       await context.close();
     }
   });
 }
-
-test("the installed app's rule applies to the installed app alone: a Safari tab's root keeps no least height", async ({ browser, baseURL }) => {
-  const context = await launchContext(browser, baseURL!, "safari");
-  const page = await context.newPage();
-  await page.goto("/team");
-  expect(await page.evaluate(() => getComputedStyle(document.documentElement).minHeight)).toMatch(/^(0px|auto)$/);
-  await context.close();
-});
 
 test("slow, warm and with a smaller phone: the first frame is the final layout", async ({ browser, baseURL }) => {
   // Slow: the scripts held 2.5s (the server's frame drawn alone all that time).
@@ -149,4 +137,111 @@ test("held sideways and turned: no tab bar sideways, and a turn before the scrip
     expectSteady("turned /team", frames.slice(back + 1), { upright: true, bottom: 34 });
     await context.close();
   }
+});
+
+/*
+  iOS's first frames, replayed: the screen is 852 tall, but the first frames are drawn in a 793px
+  viewport (iOS 26.5) or the whole screen (26.2), every inset 0; then WebKit measures again, the
+  viewport becomes the screen and the insets 59 and 34, while the app's scripts are still held (as on
+  an iPhone, where it takes a second or more). An earlier launch has measured the insets
+  (launch-frame.ts keeps them). In every frame, in the screen's coordinates (the viewport's top is
+  the screen's top, as in iOS's short frames), the top bar clears the status bar by the same amount,
+  and the tab bar stands on the screen's foot with the home indicator's padding.
+*/
+const SCREEN = { width: 393, height: 852 };
+
+async function iosContext(browser: Browser, baseURL: string, viewport: { width: number; height: number }) {
+  const context = await browser.newContext({ ...PHONE, viewport, screen: SCREEN, serviceWorkers: "block" });
+  await context.addCookies([{ name: "uniiverse_view", value: "player", url: baseURL }]);
+  await context.addInitScript(RECORD);
+  await context.addInitScript(INSTALLED_SCRIPT);
+  await context.route(/\/_next\/static\/.+\.css(\?.*)?$/, async (route) => {
+    const res = await route.fetch();
+    await route.fulfill({ response: res, body: INSTALLED_CSS(await res.text()) });
+  });
+  return context;
+}
+
+/** The viewport's height on an 852px screen (Playwright's setViewportSize would move the screen with it). */
+async function viewportOnScreen(page: Page, height: number) {
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("Emulation.setDeviceMetricsOverride", { width: SCREEN.width, height, deviceScaleFactor: 2, mobile: true, screenWidth: SCREEN.width, screenHeight: SCREEN.height });
+}
+
+/** The shell's place on the screen in every frame: the top bar's foot, the page's top, the tab bar's box and padding. */
+function expectAnchored(label: string, frames: Frame[], { bottom }: { bottom: number }) {
+  const at = (f: Frame) => ({ barTop: Math.round(f.barTop! * 2) / 2, frameTop: f.frameTop === null ? null : Math.round(f.frameTop * 2) / 2, tabTop: Math.round(f.bar!.top * 2) / 2, tabBottom: Math.round(f.bar!.bottom * 2) / 2, padding: f.bar!.padding });
+  const last = frames.at(-1)!;
+  expect(frames[0]!.hydrated, `${label}: the first frame is the server's`).toBe(false);
+  expect(last.hydrated, `${label}: the last is the hydrated page`).toBe(true);
+  expect(at(last).tabBottom, `${label}: the tab bar on the screen's foot`).toBe(SCREEN.height);
+  expect(at(last).padding, `${label}: the home indicator's inset`).toBe(`${bottom}px`);
+  const moved = frames.filter((f) => JSON.stringify(at(f)) !== JSON.stringify(at(last)));
+  expect(moved.map((f) => ({ view: f.view, ...at(f) })), `${label}: every frame where the hydrated page has it (${frames.length} frames)`).toEqual([]);
+}
+
+for (const ios of [{ name: "26.5 (short viewport)", first: { width: 393, height: 793 } }, { name: "26.2 (whole screen)", first: SCREEN }]) {
+  test(`iOS's first frames, ${ios.name}: no inset and the real ones later, the shell on the screen's edges in every frame`, async ({ browser, baseURL }) => {
+    const context = await iosContext(browser, baseURL!, SCREEN);
+    // An earlier launch, settled: iOS reported the insets, and launch-frame.ts kept them.
+    {
+      const page = await context.newPage();
+      await safeAreas(page, INSETS.installed);
+      await page.goto("/team");
+      await expect.poll(() => page.evaluate(() => localStorage.getItem("uniiverse.launch-insets.v1"))).toBe(JSON.stringify({ s: "393x852@2", p: { t: 59, r: 0, b: 34, l: 0 } }));
+      await page.close();
+    }
+    for (const route of PAGES) {
+      const page = await context.newPage();
+      await viewportOnScreen(page, ios.first.height);
+      const { frames } = await launch(page, route, {
+        before: () => safeAreas(page, { top: 0, bottom: 0 }),
+        // WebKit measures again while the scripts are still held: the whole screen, the real insets.
+        whileHeld: async () => {
+          await page.evaluate(() => new Promise((r) => setTimeout(r, 300)));
+          await safeAreas(page, INSETS.installed);
+          await viewportOnScreen(page, SCREEN.height);
+        },
+      });
+      expect(frames.some((f) => f.view === ios.first.height), `${route}: frames recorded in iOS's first viewport`).toBe(true);
+      expectAnchored(`${ios.name} ${route}`, frames, { bottom: 34 });
+      await page.close();
+    }
+    await context.close();
+  });
+}
+
+test("iOS's first frames on the first launch ever (26.5): the top bar clears the status bar from the shortfall, the tab bar on the screen's foot", async ({ browser, baseURL }) => {
+  const context = await iosContext(browser, baseURL!, { width: 393, height: 793 });
+  const page = await context.newPage();
+  let first: Frame | null = null;
+  const { frames } = await launch(page, "/team", {
+    before: () => safeAreas(page, { top: 0, bottom: 0 }),
+    whileHeld: async () => {
+      // Read before WebKit measures again: nothing remembered yet, only the screen and the shortfall.
+      first = await page.evaluate(() => (window as unknown as { __frames: Frame[] }).__frames.at(-1)!);
+      await safeAreas(page, INSETS.installed);
+      await viewportOnScreen(page, SCREEN.height);
+    },
+  });
+  const rest = frames.at(-1)!;
+  expect(rest.view).toBe(SCREEN.height);
+  expect(first!.view).toBe(793);
+  expect(Math.round(first!.bar!.bottom), "the tab bar on the screen's foot, below the short viewport").toBe(SCREEN.height);
+  // The top bar's foot where it rests: the status bar's inset worked out from 852 − 793.
+  expect(Math.round(first!.barTop!), "the top bar clear of the status bar").toBe(Math.round(rest.barTop!));
+  // Only the home indicator's padding is unknown until iOS reports it, on this one launch.
+  expect(first!.bar!.padding).toBe("0px");
+  expect(rest.bar!.padding).toBe("34px");
+  await context.close();
+});
+
+test("nothing of the launch correction outside the installed app on iOS: a Safari tab and Android's installed app keep plain env() insets", async ({ browser, baseURL }) => {
+  const context = await browser.newContext({ ...PHONE, viewport: { width: 393, height: 793 }, screen: SCREEN });
+  const page = await context.newPage();
+  await page.goto("/team");
+  expect(await page.evaluate(() => ({ style: !!document.getElementById("launch-frame"), screenH: getComputedStyle(document.documentElement).getPropertyValue("--screen-h"), stored: localStorage.getItem("uniiverse.launch-insets.v1") }))).toEqual({ style: false, screenH: "", stored: null });
+  // The tab bar on the viewport's own foot.
+  expect(await page.evaluate(() => Math.round(document.querySelector("[data-testid=phone-tabbar]")!.getBoundingClientRect().bottom))).toBe(793);
+  await context.close();
 });
