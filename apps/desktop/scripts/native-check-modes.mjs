@@ -165,12 +165,20 @@ export const CHECKS = Object.freeze({
   signOut: { name: "sign-out ends the session on the server and forgets it", mode: "both", hooks: false },
   // The image scheme (src-tauri/src/images, ADR 0014), driven by script: release mode.
   imageBranding: { name: "the team's branding loads through the image scheme, and the server received no Authorization for it", mode: "release", hooks: false },
-  imageAvatar: { name: "a member's picture loads through the image scheme with the session's bearer, and is kept in its session's private folder alone", mode: "release", hooks: false },
+  imageAvatar: {
+    name: "a member's picture loads through the image scheme with the session's bearer, and is kept in its session's private folder alone: no other file in the app's, the web view's or the run's folders holds it",
+    mode: "release",
+    hooks: false,
+  },
   imageFromDisk: { name: "after a reload, with the server answering 500, both pictures still load from the disk, and nothing asks the server for them", mode: "release", hooks: false },
   imageRefused: { name: "image addresses the allowlist refuses (traversal, another authority, a CommunityDragon file, no version) fire 'error' and send nothing", mode: "release", hooks: false },
   imageFetch: { name: "the page's fetch() of an image address is refused, and sends nothing", mode: "release", hooks: false },
   imageNavigation: { name: "the page cannot go to an image address: it stays, and nothing is sent", mode: "release", hooks: false },
-  imageSignOut: { name: "sign-out empties the private folder and leaves no copy of the member's picture, which then fires 'error' without a request", mode: "release", hooks: false },
+  imageSignOut: {
+    name: "sign-out empties the private folder, and within 10 s no file in the app's, the web view's or the run's folders holds the member's picture; in a new document (the check's own reload: phase 7's sign-out makes none) the picture then fires 'error' without a request",
+    mode: "release",
+    hooks: false,
+  },
   imageSeeded: { name: "a Data Dragon image kept in the cache loads from it with no network request", mode: "release", hooks: false },
   imageUncached: { name: "a Data Dragon image not in the cache fires 'error' within 10 s when the network refuses it, and nothing is kept", mode: "release", hooks: false },
   // Files and the clipboard, driven by script: release mode.
@@ -269,4 +277,22 @@ export function userAgentProblems(requests, version) {
       .map((request) => `${requestKind(request) ?? "another request"} (${request.method}) carried ${request.userAgent === null ? "no User-Agent" : request.userAgent === "" ? "an empty User-Agent" : `the User-Agent ${JSON.stringify(request.userAgent.slice(0, 80))}`}`),
     ...["sign_in", "server_request", "sign_out"].filter((kind) => !kinds.has(/** @type {any} */ (kind))).map((kind) => `no ${kind} request was seen`),
   ];
+}
+
+/**
+ * Which layer refused an image address the page drew (the image checks' refused addresses): the
+ * page's policy, when one of its img-src refusals named the address (whole, or up to its path or
+ * query: a refusal may name only the origin of another origin's address), or else a layer past the
+ * policy: the shell's image handler and its allowlist (src-tauri/src/images/route.rs), or the web
+ * view itself. On Windows the policy's img-src names https://imagecache.localhost alone, so an
+ * address with another authority or a port never reaches the handler there; on Linux its imagecache:
+ * source admits any authority, and the handler refuses those.
+ * @param {string} address
+ * @param {ReadonlyArray<{ directive: string, blocked: string }>} violations the policy's refusals seen while it was drawn
+ * @returns {"the page's policy (img-src)" | "past the page's policy"}
+ */
+export function refusalLayer(address, violations) {
+  const names = (/** @type {string} */ blocked) =>
+    blocked !== "" && (address === blocked || (address.startsWith(blocked) && (blocked.endsWith("/") || "/?#".includes(address.charAt(blocked.length)))));
+  return violations.some(({ directive, blocked }) => directive.startsWith("img-src") && names(blocked)) ? "the page's policy (img-src)" : "past the page's policy";
 }

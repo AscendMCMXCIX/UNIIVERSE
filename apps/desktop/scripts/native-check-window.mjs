@@ -6,7 +6,8 @@
     what the check saw of it at each look: when the app's own window was first found, how many looks
     found it hidden, and when it was first seen shown;
   - whether the window still holds the app's page after the page was sent to an address (the shell's
-    navigation policy): the same document, which the check marks, at the same origin;
+    navigation policy): the same document, which the check marks, at the same origin; and what the
+    check can say of a hand-off to the system browser, which Windows does not let it observe;
   - the member's window-state.json, which the check's launches share on Windows, set aside on disk
     (renamed beside itself) while the check runs, so that a run that is killed leaves it to be put
     back by the next one, and put back when the check ends or is interrupted.
@@ -92,6 +93,25 @@ export function judgeFirstAppearance(first, { watchedFor, hiddenUnseenBecause = 
  */
 export function pageStayed(home, at) {
   return typeof home.document === "string" && at?.document === home.document && at.origin === home.origin;
+}
+
+/**
+ * What a refused navigation's check can say of a hand-off to the system browser: where the check's
+ * stand-in opener takes the system browser's place (Linux's xdg-open), how many times it was asked;
+ * where it cannot (Windows: the shell's opener is ShellExecuteW, and no stand-in can take the
+ * default browser's place), that a hand-off is not observed. A shell that handed such an address to
+ * the system browser, instead of refusing it, would then look the same as one that refused it: the
+ * page stays, and the browser it started reaches neither the check's server nor the run's proxy. So
+ * a Windows result shows the page stayed and nothing was sent, not that the address was refused;
+ * src-tauri/src/links.rs's tests hold the refusal, under cargo test on Windows too.
+ * @param {boolean} opener whether the stand-in opener is there
+ * @param {number} asked how many times it was asked (unused without it)
+ * @returns {string}
+ */
+export function describeHandOff(opener, asked) {
+  return opener
+    ? `the opener was asked ${asked} time(s)`
+    : "a hand-off to the system browser is not observed on Windows (no stand-in opener there), so this shows the page stayed and nothing was sent, not that the shell refused it: src-tauri/src/links.rs's tests hold the refusal, under cargo test";
 }
 
 // ---- The member's window state, set aside on disk ----

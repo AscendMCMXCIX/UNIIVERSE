@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { defaultPaths } from "../build/release-scan.mjs";
 import { COPY_NAME, SEAL_NAME } from "../src/platform/copy-files";
-import { buildMode, CHECK, CHECKS, checksOf, copyNames, MODES, mergePatch, ownCopy, requestKind, runsIn, shellOf, undecided, userAgentOf, userAgentProblems } from "./native-check-modes.mjs";
+import { buildMode, CHECK, CHECKS, checksOf, copyNames, MODES, mergePatch, ownCopy, refusalLayer, requestKind, runsIn, shellOf, undecided, userAgentOf, userAgentProblems } from "./native-check-modes.mjs";
 
 /*
   The native check's two modes (native-check-modes.mjs): which shell each checks, which checks each
@@ -297,5 +297,91 @@ describe("the User-Agent rule", () => {
   it("fails when one of the three never came, so that it cannot pass on no request", () => {
     expect(userAgentProblems(requests.slice(0, 3), version)).toEqual(["no sign_out request was seen"]);
     expect(userAgentProblems([], version)).toEqual(["no sign_in request was seen", "no server_request request was seen", "no sign_out request was seen"]);
+  });
+});
+
+/*
+  The image checks (review R5a). What each claims is what it looks at, and the document the picture is
+  drawn in is named: phase 7's sign-out reloads nothing (src/platform/native.ts), a document keeps the
+  images it drew whatever their headers, so only a new document shows what the shell serves.
+*/
+describe("the image checks", () => {
+  /** The image checks' block of native-check.mjs, from the step that opens `from` to the next record after it. */
+  const step = (from: string) => {
+    const at = nativeCheck.indexOf(from);
+    if (at < 0) throw new Error(`native-check.mjs has no ${JSON.stringify(from)}`);
+    const recorded = nativeCheck.indexOf("record(", at);
+    return nativeCheck.slice(at, nativeCheck.indexOf("\n      );\n", recorded));
+  };
+  const order = (block: string, steps: string[]) => {
+    const at = steps.map((s) => block.indexOf(s));
+    expect(at.every((i) => i >= 0), `each of ${JSON.stringify(steps)} in the block`).toBe(true);
+    expect(at).toEqual([...at].sort((a, b) => a - b));
+  };
+
+  it("imageAvatar and imageSignOut name the places their scan looks in, and imageSignOut the document its picture is drawn in", () => {
+    expect(CHECK.imageAvatar).toMatch(/kept in its session's private folder alone: no other file in the app's, the web view's or the run's folders holds it/);
+    expect(CHECK.imageSignOut).toMatch(/within 10 s no file in the app's, the web view's or the run's folders holds the member's picture/);
+    expect(CHECK.imageSignOut).toMatch(/in a new document \(the check's own reload: phase 7's sign-out makes none\)/);
+    // Its old claim, "leaves no copy of the member's picture", looked at two paths only.
+    expect(CHECK.imageSignOut).not.toMatch(/leaves no copy/);
+  });
+
+  it("imageAvatar requires the scan to find the picture in its session's entry and nowhere else", () => {
+    const avatar = step("// A member's picture: through its bearer route");
+    order(avatar, ["drawImage(`${base}${avatarAt}`)", "const keptScan = pictureScan();", "CHECK.imageAvatar"]);
+    expect(avatar).toContain("keptScan.scoped &&");
+    expect(avatar).toContain("keptScan.holding.length === 1 &&");
+    expect(avatar).toContain("keptScan.kinds.entry === 1 &&");
+  });
+
+  it("imageSignOut draws the picture in the document the sign-out left and reports it, scans, and judges the shell in a new document", () => {
+    const signOut = step("const signedOutForImages = await invoke(\"sign_out\");");
+    order(signOut, [
+      'await invoke("sign_out")',
+      "const inLeftDocument = await drawImage(`${base}${avatarAt}`);",
+      "info(",
+      "phase 8 adds the reload at sign-out and sign-in",
+      "let leftScan = pictureScan();",
+      "const newDocument = await reloadPage();",
+      "const afterSignOut = await drawImage(`${base}${avatarAt}`);",
+      "CHECK.imageSignOut",
+    ]);
+    for (const required of ["leftScan.scoped &&", "leftScan.holding.length === 0 &&", "newDocument &&", 'afterSignOut?.outcome === "error" &&']) expect(signOut).toContain(required);
+    // The document the sign-out left is reported, never judged: phase 7 has no reload to judge.
+    expect(signOut.slice(0, signOut.lastIndexOf("record(", signOut.indexOf("CHECK.imageSignOut")))).not.toMatch(/record\(/);
+    // The app's own sign-out reloads nothing in phase 7: no comment may say it does.
+    expect(nativeCheck).not.toMatch(/as the app's own sign-out reloads/);
+  });
+
+  it("a reload counts only when it made a new document: imageFromDisk's too", () => {
+    expect(nativeCheck).toMatch(/const fresh = \(await where\(\)\)\?\.document === null;[\s\S]{0,200}return fresh;/);
+    const fromDisk = step("// A reload while the server is down");
+    order(fromDisk, ["reloaded = await reloadPage();", "CHECK.imageFromDisk", "reloaded &&"]);
+  });
+
+  it("imageRefused names, for each address, the layer that refused it", () => {
+    const refused = step("// Addresses the allowlist refuses (src-tauri/src/images/route.rs)");
+    expect(refused).toMatch(/end-to-end defence in depth/);
+    order(refused, ["await violations();", "refusedDrawn.push([what, address, await drawImage(address, 10_000)])", "const refusals = await violations();", "CHECK.imageRefused", "refusalLayer(address, refusals)"]);
+  });
+});
+
+describe("which layer refused an image address (imageRefused, R5A-5)", () => {
+  const address = "https://imagecache.elsewhere/server/api/branding/background?v=7";
+
+  it("the page's policy, when an img-src refusal named the address, its origin, or the address up to its query", () => {
+    expect(refusalLayer(address, [{ directive: "img-src", blocked: address }])).toBe("the page's policy (img-src)");
+    expect(refusalLayer(address, [{ directive: "img-src", blocked: "https://imagecache.elsewhere" }])).toBe("the page's policy (img-src)");
+    expect(refusalLayer(address, [{ directive: "img-src", blocked: "https://imagecache.elsewhere/server/api/branding/background" }])).toBe("the page's policy (img-src)");
+    expect(refusalLayer("https://imagecache.localhost:4999/server/api/branding/background-static?v=7", [{ directive: "img-src", blocked: "https://imagecache.localhost:4999" }])).toBe("the page's policy (img-src)");
+  });
+
+  it("past the policy otherwise: no refusal, another directive's, another address's, or an origin that only begins the same", () => {
+    expect(refusalLayer(address, [])).toBe("past the page's policy");
+    expect(refusalLayer(address, [{ directive: "connect-src", blocked: address }])).toBe("past the page's policy");
+    expect(refusalLayer(address, [{ directive: "img-src", blocked: "https://imagecache.localhost" }])).toBe("past the page's policy");
+    expect(refusalLayer("https://imagecache.localhost:4999/x.png", [{ directive: "img-src", blocked: "https://imagecache.localhost" }])).toBe("past the page's policy");
+    expect(refusalLayer(address, [{ directive: "img-src", blocked: "" }])).toBe("past the page's policy");
   });
 });

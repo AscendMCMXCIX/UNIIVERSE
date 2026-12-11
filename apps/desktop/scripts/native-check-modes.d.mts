@@ -30,3 +30,4 @@ export declare function undecided(mode: Mode, results: ReadonlyArray<{ name: str
 export declare function requestKind(request: { method: string; path: string }): "sign_in" | "sign_out" | "server_request" | null;
 export declare function userAgentOf(version: string): string;
 export declare function userAgentProblems(requests: ReadonlyArray<{ method: string; path: string; userAgent: string | null }>, version: string): string[];
+export declare function refusalLayer(address: string, violations: ReadonlyArray<{ directive: string; blocked: string }>): "the page's policy (img-src)" | "past the page's policy";

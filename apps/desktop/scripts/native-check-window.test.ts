@@ -10,6 +10,7 @@ import {
   HIDDEN_LOOKS,
   NONE_SUFFIX,
   SHOWN_WITHIN,
+  describeHandOff,
   judgeFirstAppearance,
   noteLook,
   notSeenYet,
@@ -128,6 +129,35 @@ describe("whether the page stayed, as the native check judges it", () => {
   it("a home whose document was never marked matches no page, not even an unmarked one", () => {
     const unmarked = { ...HOME, document: null };
     expect(pageStayed(unmarked, { ...HOME, document: null })).toBe(false);
+  });
+});
+
+/*
+  What a refused navigation's check says of a hand-off to the system browser (R5A-4). On Windows the
+  shell's opener is ShellExecuteW and the check puts no stand-in in its place, so a shell that handed
+  an image address (or any refused one) to the system browser instead of refusing it would pass there
+  as one that refused it: the page stays, and the browser it starts reaches neither the check's server
+  nor the run's proxy. The detail must say so, so that a Windows result is not read as the refusal.
+*/
+describe("what a refused navigation's check says of a hand-off to the system browser", () => {
+  const nativeCheck = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "native-check.mjs"), "utf8");
+
+  it("counts the stand-in opener's calls where it is there (Linux)", () => {
+    expect(describeHandOff(true, 0)).toBe("the opener was asked 0 time(s)");
+    expect(describeHandOff(true, 2)).toBe("the opener was asked 2 time(s)");
+  });
+
+  it("says on Windows that a hand-off is not observed, and that the refusal is held by links.rs's tests", () => {
+    const said = describeHandOff(false, 0);
+    expect(said).toMatch(/not observed on Windows/);
+    expect(said).toMatch(/not that the shell refused it/);
+    expect(said).toMatch(/src-tauri\/src\/links\.rs's tests hold the refusal/);
+    expect(said).not.toMatch(/asked \d/);
+  });
+
+  it("is in the details of both refused-navigation checks, the navigation policy's and the image scheme's", () => {
+    expect(nativeCheck).toMatch(/refusedName,\n\s+left\.length === 0[^\n]*\n\s+`[^\n]*\$\{describeHandOff\(opener, added\.length\)\}/);
+    expect(nativeCheck).toMatch(/CHECK\.imageNavigation,\n[^\n]*\n\s+`[^\n]*\$\{describeHandOff\(opener, openedFor\)\}`/);
   });
 });
 
