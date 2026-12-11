@@ -1,6 +1,7 @@
 # ADR 0011: cached on-demand data follows the change log
 
 - **Status:** Accepted, 9 Dec 2026. It amends ADR 0005 (erasure reaches every device) and corrects one premise of ADR 0009 (egress); both say so at the top. The design is `docs/2.0/SYNC.md` §10.
+- **Amended by [ADR 0022](0022-connectivity-required.md)**, 11 Dec 2026: the desktop requires the internet. "Offline" below means the 10 minutes after the last applied pull, after which no page shows. A kept answer is still shown with its time, never as current.
 
 ## Context
 

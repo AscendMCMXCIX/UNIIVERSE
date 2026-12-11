@@ -1,6 +1,7 @@
 # ADR 0007: Riot's key and Riot's API stay on the server
 
 - **Corrected by [ADR 0019](0019-decisions-under-delegation.md)**, 11 Dec 2026: the key is server-side only: production's Vercel environment, and, only if the global builds are switched on, a protected GitHub Actions environment (`docs/GLOBAL_BUILDS.md`, "For the owner", step 4); never in a client, an installer, a bundle, the repository or a log. Its first Decision bullet is read with that.
+- **Amended by [ADR 0022](0022-connectivity-required.md)**, 11 Dec 2026: the desktop requires the internet. Its local cache serves speed, not offline use (Decision). The registration text's "a local cache for offline use" is replaced by #389's text of 11 Dec 2026, which says there is no offline mode.
 - **Status:** Accepted, 9 Dec 2026. Updating the product's registration with Riot is the owner's step, and comes before the desktop app is distributed (below).
 
 ## Context

@@ -115,8 +115,7 @@ Same lab, same script, same two runs:
 
 - **The floor of about 0.3 s on both clients is the engine.** PGlite runs one query at a time, at about 10 ms a query through the worker. A page that issues 20–40 queries spends 0.3–0.6 s on them on either client. Team issues 43 on each navigation (P2's query log). Pages that issue none take 30–45 ms: Champions, and a repeat visit to Resources.
 - **The prototype is not yet faster than the website in this lab,** where the website has no network and no cold start either. It differs where it matters most for members:
-  - it needs no network to open a page, so no cold function and no round trip;
-  - it keeps working offline.
+  - once started, it needs no network to open a page, so no cold function and no round trip per page. The start itself waits for the server's answer and one applied pull (ADR 0022).
 
   The directive asks for a meaningful improvement, so the targets below sit well under today's figures. The levers are known (§5).
 
@@ -126,25 +125,30 @@ On the Windows reference machine, with one season of production-scale data, unle
 
 | Area | Measure | Target | Today |
 |---|---|---|---|
-| Start | Later start (relaunch) to the first page shown, the last page visited | ≤ 1.5 s median, ≤ 2.5 s p95 | 2.4–2.7 s |
-| | Start after a reboot (operating system's file cache cold) | ≤ 3 s | not measured |
+| Start | Later start (relaunch) to the first page shown, the last page visited, with the server's check and an applied first pull (ADR 0022) | ≤ 1.5 s median, ≤ 2.5 s p95, cold functions counted in the p95 | 2.4–2.7 s locally, without the server |
+| | Frame: launch to the window showing the frame, with no member data (ADR 0022) | ≤ 1 s median | 0.48–0.98 s on WebKitGTK (ADR 0016); not measured on Windows |
+| | Start after a reboot (operating system's file cache cold), with the check and the first pull | ≤ 3 s | not measured |
 | | First run: signed in, first sync, first page | ≤ 30 s on a 10 Mbit/s connection | not measured; the first sync is an estimate (`SYNC.md` §12) |
+| | Return to the window after more than 10 minutes hidden, to the page shown, one applied pull included, cold functions counted (ADR 0022) | ≤ 1 s median, ≤ 2 s p95 | not measured |
+| | Start on a PC whose encryption is not confirmed (the copy in memory, ADR 0021): signed in, full sync, first page | set after phase 9's prototype of PGlite in memory (ADR 0022) | not measured; with Chromium's origin-private file system in memory, creating the database took 13.7 s and opening it 1.2 s (P2, above) |
 | | Time to interactive: the first click answered after the first page shows | ≤ 100 ms | not measured |
 | Navigation | Member pages, settled | ≤ 250 ms median, ≤ 500 ms p95 | 0.35–0.43 s median, p95 up to 1.4 s |
 | | Same page, new filter (rendered in place) | ≤ 150 ms median | 0.18–0.20 s |
 | | Any interaction (INP) | ≤ 100 ms p75 | not measured |
 | Local queries | The worker's query time for one navigation, summed | ≤ 120 ms | Team 43 queries, 0.6 s |
-| Resources | Whole app's memory (the shell and WebView2's processes) after an hour of use | ≤ 400 MB | main-thread heap 18–36 MB; whole app not measured |
-| | CPU with the window in front and nothing happening | < 1% averaged over a minute | not measured |
+| Resources | Whole app's memory (the shell and WebView2's processes) after an hour of use, with the copy on disk or in memory (ADR 0021) | ≤ 400 MB | main-thread heap 18–36 MB; whole app not measured |
+| | CPU with a window visible and nothing happening | < 1% averaged over a minute | not measured |
 | | CPU and network while minimised | no pulls, < 0.5% CPU | not measured |
 | Size | Installer | ≤ 25 MB | 24.1 MiB, development build with the 12.6 MB demo image and about 7 MB of source maps |
 | | Local database, one season | ≤ 300 MB | demo: 65.6 MB for 277 games (mostly PostgreSQL's own files) |
 | Sync | First sync's transfer, production scale | ≤ 4 MB of database egress, about a fifth of that over HTTPS | estimated 2.5–4 MB |
 | | Idle pull, server time warm | ≤ 50 ms; about 1.2 KB | about 2 ms of sync code, about 10 ms with the framework (local) |
-| | A change on another device shown here, window in front | ≤ the cadence's interval plus 2 s | not measured |
+| | A change on another device shown here, window visible | ≤ the cadence's interval plus 2 s | not measured |
 | Server budget | Desktop endpoints' Active CPU, 10 devices, an ordinary day | ≤ 20% of the Hobby day (about 96 CPU-seconds) | estimated 10% (`SYNC.md` §12) |
 | Scale | Navigation targets at 5 times production's stored games (about 25,000) and four linked accounts a player | the targets above hold | not measured |
 | Concurrency | Navigation while a pull applies 1,000 rows | ≤ 750 ms p95; no main-thread task over 50 ms | not measured |
+
+The local measurements (phase 8's isolated runs, phase 13) include neither the network nor a cold start, and say so. The start and return targets are judged with both at phase 18's measuring run on the owner's PC (D7). Until then, 1.0's field figures are the estimate: `/api/health` answered in 790 ms first and 350 ms warm (`docs/PERFORMANCE.md`; ADR 0022).
 
 **The website keeps its own targets** (`docs/PERFORMANCE.md`, "Targets"; the page budgets in `e2e/page-budgets.json`). 2.0's shared changes must not make it slower: the web's CI holds the budgets.
 
@@ -154,7 +158,7 @@ In the order the measurements suggest:
 
 1. **Fewer queries per navigation.** Most member pages issue 13–43 queries. Freshness digests that pages query each time can come from the sync state, and per-page lookups can be batched.
 2. **A cache across navigations,** invalidated when sync applies changes or the device writes, so a repeat visit needs no query at all. Sync knows exactly which tables changed.
-3. **The last page drawn at start** while the database opens. Proposal: a snapshot of its rendered output, replaced by the live render. To be measured against simply opening faster.
+3. **A frame at start,** shown while the database opens and the server answers: the outline of the page the start opens, with no member data. A snapshot of a rendered page holds member data, so it is never shown before the server's answer (ADR 0022), nor written to a disk whose encryption is not confirmed (ADR 0021). The frame does not shorten the time to the first page.
 4. **Fewer, larger script chunks,** which also shrinks the security policy header (`PLAN.md` §8); then route modules loaded ahead at idle.
 5. **PGlite's settings** (shared buffers, the page cache) measured on Windows.
 

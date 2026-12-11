@@ -7,6 +7,15 @@ UNIIVERSE runs on the free plans of Supabase (the Postgres database) and Vercel 
 
 This page records what caused that, what was changed, how it was measured, and how to check it again. The second pass, after egress reached 7.14 GB on 20 Oct, is the next section.
 
+## 11 Dec 2026: the desktop's connection rule, and what it may cost (ADR 0022)
+
+Nothing here runs in production yet: members install the desktop at phase 18 of `docs/2.0/PLAN.md`. These are estimates from the unit costs in this file and the phase 9 server design's, recorded so that the pace lever's range and the memory allowance's exposure are known first. Phase 9 measures them.
+
+- **The pace lever.** The owner can slow every desktop with one SQL update (`desktop_sync_pace`), but for a visible window only from 3 minutes up to 8, because the desktop hides member data 10 minutes after its last applied pull. Slowing from 180 s to 480 s saves 0.35–0.50 CPU-seconds per desktop per 4 visible hours, or 3.9–5.5 a day for 11 desktops. It saves that only while pulls stay warm: a cold start costs about 0.6 s, so if 3% of the 330 pulls a day landed cold, the saving would be gone.
+- **Cold pulls.** If 5%, 10% or 25% of a team day's 880 idle pulls landed cold, they would add 26, 53 or 132 CPU-seconds. A lone window whose every pull is cold costs 48 in 4 hours. Phase 9 measures the share at 180 s and at 480 s.
+- **An outage and the memory allowance.** Retries cost little Active CPU: 11 windows make 242 in the first hour, about 2.4 CPU-seconds. But if the database hangs, each retry can wait up to `connect_timeout`'s 15 s (`src/server/db/create.ts`) at 2 GB. That comes to about 2.0 GB-hours in the first hour, then 1.1 an hour with the desktop's 5-minute step, against about 12 a day. A whole day of it would use 27.3 GB-hours, 2.3 days' worth. The website's polls have the same exposure.
+- **PCs whose encryption is not confirmed** keep the copy in memory, and sync in full each time it is lost, budgeted at 3 a day: 7.5–12 MB and about 9 CPU-seconds each. Count 1.0's own egress at its 30-day p90 (the `egress` job). The day stays under about 96 MB, 80% of the 120 MB alert, only while N × 12 MB + 2–5 MB of pulls + that p90 ≤ 96 MB: about 4 such PCs (2–6). More than that goes to the owner (ADR 0022).
+
 ## 1 Dec 2026: the multikill score's champion rates, worked out once a day
 
 **What changed** (docs/TEAM_LEADERBOARDS.md, "The multikill score"; docs/PERFORMANCE.md, "The

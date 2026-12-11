@@ -1,6 +1,7 @@
 # ADR 0006: desktop sign-in with device sessions; the token stays in the OS store
 
 - **Accepted with option A** (24 hours from sign-in, absolute, as on the web) **by [ADR 0019](0019-decisions-under-delegation.md)**, 10 Dec 2026, under the owner's delegation. The recommendation of B below is withdrawn: B would bring back a form of "Remember this device", which the handover lists as rejected. The security review below still comes before any of it reaches production.
+- **Amended by [ADR 0022](0022-connectivity-required.md)**, 11 Dec 2026: the desktop requires the internet, so the options' "offline use" (A: the rest of that day; B: up to a week) no longer applies. Under any lifetime, member data shows only after the server's answer and an applied pull at start, and is hidden 10 minutes after the last applied pull. A hidden copy is kept at most 30 days (`HIDDEN_COPY_MAX_DAYS`).
 - **Status:** Proposed, 9 Dec 2026.
   - **The mechanism is settled by evidence** (P4) and follows the web's existing session model.
   - **The session lifetime is the owner's decision**: the web deliberately has no "remember this device" (see below), and a desktop session longer than the web's would bring that back.

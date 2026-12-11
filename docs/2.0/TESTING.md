@@ -10,7 +10,7 @@ How UNIIVERSE 2.0 is tested:
 
 The website's own testing rules stay in `CLAUDE.md` §2 and `docs/CI_USAGE.md`. The verification levels are defined in `PLAN.md` §1.
 
-**Status (9 Dec 2026).** The website's suites, the sync prototype's tests, the desktop client's browser tests, the shell's Rust tests and the native check all pass in a Linux development container. Nothing of 2.0 has run in CI or on Windows yet, and the parity, visual, offline, installer and update suites are still to be built (§2).
+**Status (9 Dec 2026).** The website's suites, the sync prototype's tests, the desktop client's browser tests, the shell's Rust tests and the native check all pass in a Linux development container. Nothing of 2.0 has run in CI or on Windows yet, and the parity, visual, connectivity, installer and update suites are still to be built (§2).
 
 ## 1. The layers
 
@@ -43,8 +43,8 @@ What covers each category now, what is planned and by which phase, and the level
 | Permission | The action and page guard tests, for the cookie and the bearer session: every guard gives the bearer token's session the answer it gives the same token as a cookie, for seven kinds of account (`tests/db/desktop-session.test.ts`); the sync scope against the oracle for four kinds of viewer; the action call: bearer only, the catalogue alone, each action's own guard, no browser session started | Desktop sessions told apart from web sessions (phase 8); each page's refusals on the desktop (phase 10) | In CI |
 | Security | The native check (security policy, refused commands, the token's path); the configuration tests; GitHub's secret scanning | Threat-model tests, the release build scan (§6), dependency audits (phase 14) | In CI; on Windows |
 | Synchronisation | The protocol and catalogue tests (24 on PostgreSQL 16; 22 and 2 skipped on PGlite), with mutation checks | Endpoint tests; a desktop syncing end to end; two devices in step (phase 9) | In CI; in an isolated environment |
-| Conflict resolution | None yet | The outbox: a queued write whose row changed is shown as a conflict, never overwritten, for each queued action (phase 12) | In CI |
-| Offline | None yet | Pages from the copy offline, freshness shown, refused writes keeping their input, queued writes sent on reconnection (phase 12) | In CI; on Windows |
+| Conflict resolution | None yet | No write is queued or replayed (ADR 0022). Each consequential write's guard refuses a change made on a page that is behind, with the lineup's message, on both clients (phase 10). A write refused without a connection keeps its input (phase 12) | In CI |
+| Connectivity | None yet | No member data before the server's answer and an applied pull at start. Within the 10 minutes: the banner, and moving between pages. At 10 minutes every window is locked, and shown again only after an applied pull, re-rendered under its access check. Nothing resets the age but an applied pull: not a refresh, an action call, a 409 or a 429. The action call's JSON 500s are never shown as a lost connection. Rights narrowed, an admin demoted and a teammate erased while the copy was hidden or locked never show. Writes are refused without a connection, with their input kept. On the runner, by simulation: clocks, a suspend, a firewall rule, a captive portal, an outage, two windows, a reload, and a visible window without focus for 30 minutes (phase 12) | In CI; on the Windows runner; real sleep and Wi-Fi by the owner (§7) |
 | Recovery | Sync: a pruned log, a cursor from another database, a restore | A damaged copy, an interrupted sync, the app ended during a write, a failed update (phases 7, 12, 16) | In CI; on Windows |
 | End-to-end | The website's browser suite; the desktop client's specs; the native check | Signed in, synced, pages read, a write made and pulled back, on Windows (phase 15) | On Windows |
 | Feature parity | None yet (P1 rendered the pages) | For each row of `FEATURE_PARITY.md`, the same page shows the same data on both clients for the same viewer (phases 10, 15) | In CI |
@@ -135,11 +135,14 @@ Before the candidate is given to anyone (with `PLAN.md` §6):
 
 1. Install from the Store, signed in to Windows with a Microsoft account on the private audience: no administrator rights, no security prompt, and UNIIVERSE in the Start menu.
 2. Sign in; the first sync finishes; the pages show your team's data.
-3. Close and reopen: it opens on the last page, within the start target.
-4. Go offline, within 24 hours of signing in on that PC:
-   - pages still open, and say how fresh they are;
+3. Close and reopen: the window shows at once, with no team data until the server has answered, then the last page, within the start target.
+4. Lose the connection while the app is open (turn Wi-Fi off):
+   - a banner says since when the copy has not been brought up to date, and you can still move between pages;
    - a lineup change is refused, with its input kept;
-   - a queued personal change is sent when you reconnect.
+   - 10 minutes after the copy was last brought up to date, the page is hidden, and the screen shows no team data, only how to reconnect;
+   - turn Wi-Fi back on: the page returns without signing in again, and the lineup change can be made.
+
+   Then put the PC to sleep for more than 10 minutes and wake it: the window shows no team data until the server has answered. Then close the app and start it without a connection: no team data shows, only how to reconnect.
 5. Change something on the website: it appears on the desktop, and the reverse.
 6. Compare the website and the desktop page by page.
 7. Sign out: the device's copy is gone. Sign in as another member on the same PC: only their data shows.

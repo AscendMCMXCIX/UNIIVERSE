@@ -2,6 +2,7 @@
 
 - **Status:** Accepted, 9 Dec 2026, on the evidence of prototype P4 (`docs/2.0/FEASIBILITY.md`).
 - **Deciders:** the owner's directive names Tauri, React and TypeScript, to be verified before committing; P4 verified it.
+- **Amended by [ADR 0022](0022-connectivity-required.md)**, 11 Dec 2026: the desktop requires the internet. The image cache (phase 7) is there for speed, not for offline use, so "until the offline image cache lands" (Decision) reads "until the image cache lands".
 
 ## Context
 

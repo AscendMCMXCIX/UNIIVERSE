@@ -39,7 +39,7 @@ The directive asks every claim to say how far it was verified (§18), and never 
 
 ## 2. The architecture in brief
 
-**The shape.** The desktop client compiles the web app's own pages and logic (ADR 0003) and renders them in Tauri 2's window (ADR 0002). Pages read from a local PostgreSQL (PGlite) in a worker, on disk (ADR 0004). That copy is kept current by a sync the server scopes to each viewer (ADR 0005). Writes are the web's own server actions, run on the server. Sign-in gives the device a session whose token only the native side holds (ADR 0006). Riot's key and every Riot call stay on the server (ADR 0007). Updates are signed and verified (ADR 0008). No service or plan is added (ADR 0009), and the website stays first-class (ADR 0010).
+**The shape.** The desktop client compiles the web app's own pages and logic (ADR 0003) and renders them in Tauri 2's window (ADR 0002). Pages read from a local PostgreSQL (PGlite) in a worker: on disk where the PC's encryption is confirmed, otherwise in memory for the session (ADR 0004; ADR 0021, D4). That copy is kept current by a sync the server scopes to each viewer (ADR 0005). Writes are the web's own server actions, run on the server. Sign-in gives the device a session whose token only the native side holds (ADR 0006). Riot's key and every Riot call stay on the server (ADR 0007). Updates are signed and verified (ADR 0008). No service or plan is added (ADR 0009), and the website stays first-class (ADR 0010).
 
 **Where the code lives.** The repository is not reorganised into the directive's illustrative `apps/web` and `packages/*`. The web app stays at the root, where Vercel builds it, and its `src/` is the shared code that both clients compile (ADR 0001, ADR 0003).
 
@@ -56,14 +56,16 @@ The directive asks every claim to say how far it was verified (§18), and never 
 
 | What the member does | What it needs |
 |---|---|
-| Open any page whose data is on the device: the roster, profiles, linked accounts, game summaries, ranks, pools, lineups, reference data | Nothing: the local copy |
-| Open a game record or timeline already opened once | Nothing: kept on the device |
+| Open any page whose data is on the device: the roster, profiles, linked accounts, game summaries, ranks, pools, lineups, reference data | The local copy, once the UNIIVERSE server has answered at start and a pull has brought the copy up to date, and for at most 10 minutes after the last such pull (ADR 0022) |
+| Open a game record or timeline already opened once | Kept on the device, under the same rule |
 | Open a game record not yet kept; admin pages that show the server's own state | The UNIIVERSE server |
 | Sign in; see other members' changes | The UNIIVERSE server |
-| Change anything (lineup, roster, permissions, accounts, settings, uploads) | The UNIIVERSE server. A short list of personal writes may queue offline (SYNC.md §9) |
+| Change anything (lineup, roster, permissions, accounts, settings, uploads) | The UNIIVERSE server, at the time: a change that cannot reach it is refused, with the input kept; nothing is queued (ADR 0022) |
 | New games, ranks and mastery | Riot's API, through the server's scheduled jobs and refreshes, never from the device |
 | Champion and item images | Riot's Data Dragon; kept on the device once fetched (phase 7) |
 | Updates | The Microsoft Store, for Store builds (D2, ADR 0021); the minimum version is the UNIIVERSE server's (AW3) |
+
+The desktop requires an internet connection. Its local copy is there for speed: pages read it instead of the network. No member data shows before the server has answered at start and a pull has brought the copy up to date, nor more than 10 minutes after the last such pull. Within those 10 minutes a member can move between pages, and every write still goes to the server (ADR 0022).
 
 **Portability** (directive §16). Windows is the only 2.0 target. What is specific to a platform is kept in two places:
 
@@ -93,7 +95,7 @@ The directive's twenty steps (§17), in order.
 | 9 | Synchronisation infrastructure | Planned | Its deployed cost measurement needs D7 |
 | 10 | Existing feature integration | Planned | |
 | 11 | UI and UX parity | Planned | |
-| 12 | Offline functionality | Planned | |
+| 12 | Connectivity and failure handling | Planned | ADR 0022 |
 | 13 | Performance optimisation | Planned | Targets in `PERFORMANCE.md` |
 | 14 | Security review | Planned | |
 | 15 | Comprehensive automated testing | Planned | `TESTING.md` |
@@ -112,7 +114,7 @@ The scope and the twenty phases stay as the directive sets them. Some phases now
 - **Milestones.** The full regression suite (the web's full CI, the desktop's suites on Linux, and the Windows job) and a comprehensive independent review run at four points:
   1. **M1, the foundation:** phase 7 merged.
   2. **M2, sign-in and sync end to end:** phases 8 and 9 merged.
-  3. **M3, feature-complete and offline:** phases 10–12 merged.
+  3. **M3, feature-complete:** phases 10–12 merged.
   4. **M4, before the candidate:** phases 13–17, below.
 
   Between milestones, each pull request runs its targeted tests and CI, and merges under D6.
@@ -122,8 +124,8 @@ The scope and the twenty phases stay as the directive sets them. Some phases now
   - its accessibility check;
   - its desktop test.
 
-  The desktop's shared parts come first: the sync status, the freshness and offline indicators, keyboard navigation and scaling.
-- **Phase 13 runs inside phases 9–12:** each page is checked against `PERFORMANCE.md`'s budgets when it is built. What remains is one optimisation pass, plus the reference-machine measurements, which D7 moves to phase 18.
+  The desktop's shared parts come first: the sync status, the freshness and connection indicators, keyboard navigation and scaling.
+- **Phase 13 runs inside phases 9–12:** each page is checked against `PERFORMANCE.md`'s budgets when it is built. What remains is one optimisation pass, plus the reference-machine measurements, which D7 moves to phase 18. The local runs include neither the network nor a cold start. The start, with the server's check and first pull, is measured with both at phase 18 (ADR 0022).
 - **Phases 14, 15 and 17 make up M4.**
   - The security review keeps its whole scope: the threat model, the exposure audit, the dependency audits, the release-build scan, and several reviewers of authentication, the sync scope, the action call and the packaging.
   - The quality review of the whole 2.0 change against `main` runs with it.
@@ -134,7 +136,7 @@ The scope and the twenty phases stay as the directive sets them. Some phases now
 
 ### Phase 3: inventory (done)
 
-- **`FEATURE_PARITY.md`**: every page, API route, layout and write, with its reads (tier), writes (offline class), desktop plan and web tests. Retired features, and the design system's desktop adaptations.
+- **`FEATURE_PARITY.md`**: every page, API route, layout and write, with its reads (tier), writes (read or write, and † for consequential writes), desktop plan and web tests. Retired features, and the design system's desktop adaptations.
 - **The design documents**: `DESIGN_SYSTEM.md`, `STANDARDS.md`, `MOBILE.md`, `RESPONSIVE.md`, `UX_CONSISTENCY.md`, `globals.css` and the design tests. Their rules carry over unchanged because the desktop renders the same components, and they are checked on the desktop in phase 11.
 
 **Exit:** both committed, with counts verified by commands; each gap named in the parity file has an owning phase.
@@ -155,7 +157,7 @@ The scope and the twenty phases stay as the directive sets them. Some phases now
 - **The action RPC and the read path** (ADR 0012) (done):
   - On the desktop, every server action becomes a call to `POST /api/desktop/actions/run`. The build replaces each `"use server"` module with stubs, so no action's code ships. The server runs the same action with the desktop's session; the action's own guard and input validation apply.
   - Covered: arguments and results, files (as the data URLs and text the web sends), redirects, cache revalidation, errors, and the sync cursor after a write.
-  - The endpoint accepts the bearer session only, never a cookie, so it cannot be used across sites. Each action's offline class comes from the write inventory.
+  - The endpoint accepts the bearer session only, never a cookie, so it cannot be used across sites. Each action is marked a read or a write from the write inventory, with † for consequential writes (ADR 0022).
   - It runs only the actions the interface calls, named in an allowlist by their exported names, not every export: the 82 less the three that start a browser session, 79 (`FEATURE_PARITY.md`, "Writes"). A test fails when an export is in neither the allowlist nor the list of exports the desktop does not use.
   - Reads that the web makes through actions run through the same call. Server components that read on-demand data (Tier C) read the rows the device keeps (ADR 0011). The fetch that fills them, with the page's own permission check, is built with the cache in phase 9 (ADR 0012 replaces the read endpoint planned here).
   - Reviewed independently by three reviewers (security on each side, permissions and data integrity). Their findings are fixed, each with its regression test, or tracked in §8 (ADR 0012, "Review").
@@ -196,14 +198,14 @@ Nothing of phase 6 has run on Windows.
 - **The local database's lifecycle.**
   - Its schema comes from the web's own migrations, and an update applies the new ones.
   - An integrity check runs on opening.
-  - A damaged copy is deleted and synced again, after its pending changes are kept: the outbox lives where a damaged copy cannot take it with it. Today a copy that cannot be opened or migrated stops the start with its reason (`apps/desktop/src/platform/db-connect.ts`, ADR 0013's review); recovery starts from that report.
+  - A damaged copy is deleted and synced again. Nothing waits on the device, so nothing is lost that the server does not hold (ADR 0022). Today a copy that cannot be opened or migrated stops the start with its reason (`apps/desktop/src/platform/db-connect.ts`, ADR 0013's review); recovery starts from that report.
 - **Window and shell.**
   - Size and position remembered natively. A minimum size that suits the one-screen desktop pages (`docs/RESPONSIVE.md`).
   - One instance: a second launch brings the first to the front.
   - The web view never leaves the app's origin. Https links open in the system browser, from a native handler, and every other scheme is refused. New-window requests are handled the same way.
   - Release builds have no developer tools.
-  - The window appears when the first page is ready, on the theme's background, with the native title bar kept (Windows' snap layouts, accessibility).
-- **Images** (ADR 0014, written in this phase). The server's image routes (avatars, banners, branding) and Data Dragon are served from a native disk cache. It fetches only from those two sources, with the session attached only for the server's. CommunityDragon (rank emblems, role icons) is proposed as a third cached source, and the shipped resource icons (`public/resource-icons/`) go into the build.
+  - The window appears when its first document has loaded, on the theme's background, with the native title bar kept (Windows' snap layouts, accessibility). It shows a frame with no member data until the server has answered (ADR 0016, ADR 0022).
+- **Images** (ADR 0014, written in this phase). The server's image routes (avatars, banners, branding) and Data Dragon are served from a native disk cache; on a PC whose encryption is not confirmed, members' pictures stay in memory instead (ADR 0021, D4). It fetches only from those two sources, with the session attached only for the server's. CommunityDragon (rank emblems, role icons) is proposed as a third cached source, and the shipped resource icons (`public/resource-icons/`) go into the build.
 - **Build-time settings the web reads from its environment**: the time zone (`NEXT_PUBLIC_UNIIVERSE_TIME_ZONE`) from the server's snapshot or the build, so a deployment in another zone shows the same times on both clients.
 - **The desktop workflow** (D5): the desktop client's specs on Linux. On a Windows runner: the build with MSVC, `cargo test` (the Credential Manager test included), and the native check through Microsoft's Edge driver.
 
@@ -223,16 +225,30 @@ Nothing of phase 6 has run on Windows.
 - **Desktop.**
   - The sign-in screen: the web's own page, submitting through the native command.
   - The session snapshot.
-  - Sign-out deletes the copy, after offering any pending changes.
+  - Sign-out deletes the copy, and never waits on the network (ADR 0022).
   - A different member signing in on the device deletes the previous copy first.
-  - After expiry the copy stays on disk but is not shown.
-- **At rest** (ADR 0019, D4): members told how to check and turn on device encryption before the first sync; WebView2's general autofill off; `players.notes` out of the copy; sign-out in D4's order (pending changes, then the server session and token, then the copy's folder and WebView2's profile data with a completion signal, then the private pictures); a server answer that tells a disabled or deleted account from an expired session, with the copy deleted on it; a decision on WebView2's custom crash reporting; a Windows test of what sign-out leaves.
+  - After expiry the copy stays on disk, hidden, as a cache for the same member's next sign-in, for at most 30 days (ADR 0022).
+  - The start shows member data only after the server's answer (ADR 0022):
+    - the shell sends the session check as the app starts;
+    - the window shows a frame with no member data, its outline chosen from a stored route pattern with no ids;
+    - start rows 10–14 wait for the check's 200 and decide from the fresh answer;
+    - without an answer, the start shows `connectionNeeded`, with no member data, automatic retries and **Sign out on this PC**;
+    - from phase 9, the start also waits for an applied pull.
+- **At rest** (ADR 0019, D4, with ADR 0021):
+  - member data written to a PC's disk only where its encryption is confirmed, and kept in memory elsewhere, with the advice on turning device encryption on;
+  - WebView2's general autofill off;
+  - `players.notes` out of the copy;
+  - sign-out as phase 8's design builds it: the session record taken natively and its token kept only until the server ends the session; the member's web folder deleted at the restart that follows; the private pictures emptied;
+  - a server answer that tells a disabled or deleted account from an expired session, with the copy deleted on it;
+  - a decision on WebView2's custom crash reporting;
+  - a Windows test of what sign-out leaves.
 - **Security review:** several reviewers (`CLAUDE.md` §8).
 
 **Exit:**
 
 - server tests on PostgreSQL 16: successful and refused sign-ins, the throttle, inactive accounts, temporary passwords, unfinished setup, bearer refusal (expired, revoked, deactivated, malformed), and revocation on a password change;
 - the native check runs against the real endpoints on a local server;
+- the start shows no member data before the session check's 200, and a start without the server shows `connectionNeeded` with no member text in the page (ADR 0022);
 - the reviewers' findings are fixed, each with a regression test.
 
 ### Phase 9: synchronisation infrastructure
@@ -249,25 +265,41 @@ All of `SYNC.md` §14:
 
 The client side:
 
-- the sync status model: last sync, running, pending changes, offline, failed, retry;
-- the adaptive cadence;
+- the sync status model: last caught up, running, failed and retry, plus the connection state (the time of the last applied pull, the kind of the last failure and the time of the next attempt), with the age held by the shell for every window (ADR 0022);
+- the start gate: the page mounted only after the session check's 200 and a pull applied up to the first pull's horizon, and the same gate when the lock lifts (ADR 0022);
+- the adaptive cadence, never more than 8 minutes between pulls while a window is visible;
 - retries with backoff;
-- recovery after a long absence.
+- recovery after a long absence: a fresh snapshot when the copy is older than the change log.
 
-**From D4** (ADR 0019): the copy compacted or rebuilt after a narrowing and after a pull that carries an erasure, with a test that the removed values are gone from its files; teammates' usernames out of members' copies; the change log's retention, and a copy hidden longer deleted at the next start, from a last-use time the app records.
+**From D4** (ADR 0019):
+
+- the copy compacted or rebuilt after a narrowing and after a pull that carries an erasure, with a test that the removed values are gone from its files;
+- teammates' usernames out of members' copies;
+- the change log's retention, set as a cache policy (ADR 0022);
+- a copy hidden longer than 30 days, or longer than the retention if that is shorter, deleted at the next start, from a last-use time the app records.
+
+**From ADR 0022:**
+
+- the session check before the protocol checks, in the endpoints' order;
+- the server's pace and every `wait` capped at 480 s for a visible window;
+- on a PC whose encryption is not confirmed, the copy in memory, with a full sync for every loss of it, under a limit of its own, and a daily count of full syncs against the number of such PCs the egress allows;
+- the share of pulls that land cold, measured at 180 s and at 480 s;
+- the start, and the return after 10 minutes, measured warm and cold.
 
 **Exit:**
 
 - protocol, catalogue and endpoint tests pass on PostgreSQL 16;
 - a desktop syncs end to end against a local server;
 - each endpoint's CPU and egress are measured against ADR 0009: locally first, and deployed with D7;
+- the start gate, the age reset only by applied pulls, and the lifting of the lock are tested with rights narrowed and a teammate erased while the copy was hidden or locked: no removed row ever shows (ADR 0022);
 - several reviewers (permissions, data integrity) have read it.
 
 ### Phase 10: existing feature integration
 
 Every row of `FEATURE_PARITY.md` gets its desktop implementation:
 
-- writes through the action RPC, with their offline class;
+- writes through the action RPC, each marked a read or a write; a write that cannot reach the server is refused, with the input kept (ADR 0022);
+- guards for consequential writes, in the shared actions for both clients: each lineup change carries the slot's expected player, and each write marked † gets a guard where it needs one, with a regression test (ADR 0022);
 - on-demand reads, cached;
 - desktop counterparts for the API routes (images, view mode, sign-out, freshness, brand upload);
 - a server status snapshot for Admin System Health and Data & Integrations;
@@ -279,7 +311,7 @@ Every row of `FEATURE_PARITY.md` gets its desktop implementation:
 
 - **Visual parity.** Web and desktop screenshots of each page are compared at the same window size.
 - **Desktop adaptations**, designed in the shared design system:
-  - the sync status, and the freshness and offline indicators;
+  - the sync status, and the freshness and connection indicators;
   - keyboard navigation;
   - scaling at 100, 125, 150 and 200%;
   - resizing against the one-screen pages.
@@ -288,17 +320,40 @@ Every row of `FEATURE_PARITY.md` gets its desktop implementation:
 
 **Exit:** the visual parity and accessibility suites pass, and the scaling checks pass on Windows.
 
-### Phase 12: offline functionality
+### Phase 12: connectivity and failure handling
 
-- **Offline reading.** Pages read the copy offline and show how fresh it is (`SYNC.md` §11).
-- **Offline writes.**
-  - Consequential writes are refused, with the input kept.
-  - The personal writes on the list queue in the outbox, and a conflict is shown instead of overwritten.
-  - On-demand data not kept says so.
-- **Recovery** on reconnection, and after a long absence (a fresh snapshot).
+The desktop requires an internet connection; its copy serves speed (ADR 0022).
+
+- **The connection rule.**
+  - Member data shows only after the server's answer and an applied pull at start, and only while the last applied pull is less than 10 minutes old.
+  - Within those 10 minutes a member can move between pages, under a banner that says since when the copy has not been brought up to date and when the next attempt runs.
+  - At 10 minutes every window is locked: the page is hidden but kept, behind a lock screen with no member data, until a pull applies. Each page then renders again under its own access check.
+  - The shell hides the web view on minimise, on a locked Windows session and on suspend, and checks the age before showing it again.
+- **Messages that say only what the app knows:**
+  - no connection, with a captive portal's hint, or a hint about the PC's date and time when a certificate is refused for its dates;
+  - no answer in time;
+  - an answer that is not the server's;
+  - a server that answers while its pulls are refused;
+  - a server being updated.
+
+  The action call's own errors are never shown as a lost connection.
+- **Writes.** A write that cannot reach the server is refused at once, with its input kept and a way to try again. Nothing is queued. The action call's call id, run at most once by the endpoint, makes trying again safe after an answer that never came (ADR 0012).
+- **On-demand data** not on the device: without a connection, the page says it needs one.
+- **Recovery:** after a long absence (a fresh snapshot), an interrupted sync, the app ended during a write, and a damaged copy.
 - **Every failure mode the directive lists** (§14) has a test: a slow, missing or intermittent connection; Riot or database outages; an interrupted sync; an expired session; the app ended during a write; a failed update; a damaged copy.
+- **On the Windows runner, by simulation:**
+  - the shell's clocks injected, and `Set-Date`;
+  - a synthetic suspend and resume;
+  - a Windows Firewall rule for a lost connection;
+  - a hosts entry and a local server with an untrusted certificate, for a captive portal;
+  - a local server answering 503 or HTML, for an outage;
+  - two windows;
+  - a document reload;
+  - a visible window without focus for 30 minutes.
 
-**Exit:** the offline and failure suite of `TESTING.md` passes.
+  Real sleep and a real Wi-Fi drop are the owner's checks, at phases 18 and 19.
+
+**Exit:** the connectivity and failure suite of `TESTING.md` passes, with its Windows cases run on the runner by simulation.
 
 ### Phase 13: performance optimisation
 
@@ -365,7 +420,7 @@ Reviewers read the whole 2.0 change against `main`: correctness, security, parit
 
 ### Phase 19: owner acceptance testing
 
-The owner's checklist: install, sign in, use it offline, two devices in step, the website beside it, and an update from one candidate to the next. Defects are fixed in a new candidate.
+The owner's checklist: install, sign in, lose and regain the connection, sleep and wake the PC, two devices in step, the website beside it, and an update from one candidate to the next. Defects are fixed in a new candidate.
 
 **Exit:** the owner accepts.
 
@@ -417,8 +472,10 @@ Work continues on everything a decision does not block.
 
 | Risk | Mitigation |
 |---|---|
-| **Desktop pulls and cold starts exhaust Vercel's Active CPU** (it ran out on 8 Nov 2026) | Adaptive cadence and an idle fast path (`SYNC.md` §12); a small sync bundle; measured before release (D7) and in the owner's Usage readings after. Then a slower cadence; a paid plan only by the owner's choice (ADR 0009). |
-| **First syncs and fresh snapshots exceed Supabase egress** (5 GB a month) | 2.5–4 MB per device; Tier C on demand and kept; images never from Supabase Storage. |
+| **Desktop pulls and cold starts exhaust Vercel's Active CPU** (it ran out on 8 Nov 2026) | Adaptive cadence and an idle fast path (`SYNC.md` §12); a small sync bundle; measured before release (D7) and in the owner's Usage readings after. Then a slower cadence; a paid plan only by the owner's choice (ADR 0009). For a visible window the pace stops at 8 minutes, because member data is hidden 10 minutes after the last applied pull. A slower pace saves CPU only while pulls stay warm (ADR 0022). |
+| **First syncs and fresh snapshots exceed Supabase egress** (5 GB a month) | 2.5–4 MB per device; Tier C on demand and kept; images never from Supabase Storage; a hidden copy kept for its member's next sign-in, so a daily sign-in pulls only the changes (ADR 0022). A PC whose encryption is not confirmed syncs in full each time it loses its in-memory copy. Those syncs get a limit of their own and a daily count, and the owner is told when more such PCs run than the egress allows (ADR 0022, decision 6). |
+| **The desktop stops when the server cannot be reached** (an outage, or a Vercel pause; ADR 0022) | As for the website: the Usage readings and the paid-plan threshold (ADR 0009). The lock screen says why. Nothing is lost, because nothing waits on the device. |
+| **Retries during a database outage use Vercel's memory allowance** (each can wait 15 s at 2 GB; exceeding the allowance pauses the deployment) | After 10 minutes the desktop's attempts fall to one every 5 minutes: about 2.0 GB-hours in the first hour for 11 windows, then 1.1 an hour, against about 12 a day (`docs/HOSTING_USAGE.md`, 11 Dec 2026). The website's own polls have the same exposure. |
 | **WebView2 behaves differently from the Chromium measured** (storage, speed) | Windows checks from phase 7 (D5), real hardware before the candidate. |
 | **PGlite's maturity**, and its engine (PostgreSQL 19) differing from production's (16) | The database tests run on both engines; versions pinned; a damaged copy is rebuilt from a snapshot. |
 | **The renderer falls behind Next.js** after an upgrade | The desktop suite runs on shared-code changes; a Next.js upgrade waits for it to pass. |
@@ -449,7 +506,7 @@ Items found and not yet fixed, with the phase that owns each.
 | The desktop's session snapshot is set once, from the local demo database (`?as=` or the local owner, `apps/desktop/src/main.tsx`), and nothing refreshes or clears it. It must be the server's: sent at sign-in, refreshed with each sync, cleared at sign-out or when the server refuses the session. The copy cannot supply it: it omits custom capabilities, access groups, presets and `must_change_password` (`apps/desktop/src/platform/session-state.ts`) | 8, 9 |
 | The action call accepts any session's token as a bearer until desktop sessions are marked (ADR 0006's column and token prefix) | 8 |
 | `changeOwnPasswordAction` checks the current password with no attempt limit, on the web too; the action call is a second way to reach it (ADR 0012's review) | 8 |
-| Tauri's transport can send a command twice (its custom protocol falls back to `postMessage`), and an action call would then run twice: a call id that the endpoint runs at most once (ADR 0012) | 8, 12 |
+| Tauri's transport can send a command twice (its custom protocol falls back to `postMessage`), and an action call would then run twice: a call id that the endpoint runs at most once (ADR 0012). Sign-in's half closes in phase 8; the action call's half is failure handling (ADR 0022) | 8, 12 |
 | Inside `unstable_cache`, a desktop request's session would resolve where a web request's `cookies()` throws. No cached callback reads the session today; a guard should make that impossible (ADR 0012's review). Likewise React's `cache()` keys `getAuthState` by its database alone, so `runAsDesktopRequest` must never run inside a browser request's render or action, where it could return the cookie's cached session; its one caller today is the endpoint's route handler (phase 6's guard review) | 8 |
 | The sign-in form calls `loginAction`, which the desktop does not run (`NOT_ON_DESKTOP`): it must submit through the shell's `sign_in` | 8 |
 | After a write, the desktop renders the page again from its copy before a pull has brought the write in; the sync client waits for the answer's cursor first | 9 |
@@ -467,16 +524,14 @@ Items found and not yet fixed, with the phase that owns each.
 | `/public/leaderboards` follows the server's public Riot data switch, which reaches the device with the session and each sync; until then it is not found there | 9, 10 |
 | Admin Previews use frames, which the desktop's policy refuses (`frame-src 'none'`); proposal: render them in place | 10 |
 | The brand images' chunks go to `/api/branding/upload`, which the desktop cannot reach: they need a desktop endpoint (ADR 0012) | 10 |
-| A component that does not catch a failed action leaves its message unshown (`src/components/matches/bookmark-button.tsx`), and on a desktop offline and no-answer are routine: a desktop-wide fallback for `DesktopActionError` (ADR 0012) | 10 |
-| Two actions of class O, `setCardStyleAction` and `reorderAccountsAction`, can act on another member's profile; queued offline, they must queue as Q then (ADR 0012) | 12 |
+| A component that does not catch a failed action leaves its message unshown (`src/components/matches/bookmark-button.tsx`), and on a desktop a write refused without a connection, and no-answer, are routine: a desktop-wide fallback for `DesktopActionError` (ADR 0012) | 10 |
 | Installed desktops and the server update separately: a change to a catalogued action's name or shapes keeps the old one until the desktops in use have updated (ADR 0012), which needs the update check's minimum version | 7, 18 |
 | `matchup_notes` and `player_tags` are read by nothing but listed as undecided in the catalogue | 9 |
 | Narrowing the catalogue does not reach copies already made. A table taken out of the replicated list stays in the copy even after `clearCopy`; a column later omitted keeps its value until a resync; and the client never sends or checks the protocol number, so an older client keeps what a newer server stops sending, and one whose catalogue lists a table the server dropped never completes a sync. Proposal: a digest of the catalogue in start and pull, kept in the sync state, with a resync when it changes; a resync and sign-out that empty every table, or recreate the database; a test that narrows the catalogue between two syncs (phase 6's sync review) | 9 |
 | Retention keys `rank_snapshots` on `captured_at`, so the reading in effect when the window starts, even an idle account's current one, is pruned and never sent, while the web's ladder change and LP figures read it (`src/server/accounts/rank-history.ts`, `match-lp.ts`). The protocol test's oracle repeats the same rule. Keep readings by when they are in effect, and write the oracle from the readers' rule (phase 6's sync review) | 9 |
 | Retention: widening the window is not recorded (the sync state does not keep it), so rows pruned earlier are not read again. If the change capture becomes a migration, the copy gets its triggers too, and `pruneRetention`, which runs with the copy's triggers on, would fire them into the copy's own `sync_log` (phase 6's sync review) | 9 |
-| A session the server refuses keeps its copy: the protocol has no answer that empties it. D4 decides that an expired session only hides the copy and a disabled or deleted account loses it at the next contact, for which phase 8 adds an answer (ADR 0019). `clearCopy` leaves the saved sync state, so sign-out must also save none (phase 6's sync review) | 8, 9 |
+| A session the server refuses keeps its copy: the protocol has no answer that empties it. D4 decides that an expired session only hides the copy and a disabled or deleted account loses it at the next contact, for which phase 8 adds an answer (ADR 0019). `clearCopy` leaves the saved sync state, so sign-out must also save none (phase 6's sync review). With ADR 0022, every start asks the server and applies a pull before anything shows. | 8, 9 |
 | Vite warns, when it loads `apps/desktop/vite.config.ts`, that the config's imports carry no file extension (the web's modules and `build/`), and that the web's modules use ESM syntax in files Node would load as CommonJS (the repository's root has no `"type": "module"`). Vite names both as unsupported by `configLoader: 'native'`, which it plans as the default in a later major version (since P1) | 7 |
-| Champion images need the network (Data Dragon) | 7 |
 | The development build embeds the demo database (12.6 MB) and its source maps (311 at phase 6's exit; none holds an action's source, ADR 0012); the installer needs neither | 7, 18 |
 | The test hooks (`__desktopDb`, `__desktopRouter`, `__desktopNavTimings`) are always present, and so are the prototype's address parameters: `?as=` (who is signed in), `?store=` and `?riot=on`, which sets the server's facts (ADR 0013's review) | 7 |
 | The security policy header is about 17 KB (312 script hashes at phase 6's native check) | 7, 13 |
@@ -493,6 +548,13 @@ Items found and not yet fixed, with the phase that owns each.
 | `tests/db/rank-audit-2027.test.ts` fails on PGlite now and then: under vitest's fake timers, PGlite's `now()` follows the faked clock. CI runs the database tests on PostgreSQL 16 only, where it passes | 1.0 maintenance on `main`; merged into 2.0 |
 | 1.0 documents that disagree with the code: `docs/ARCHITECTURE.md` line 218 lists the installed app's shortcuts as Team Overview, My Profile, Matches and Leaderboards (the code: My Profile, Team, Champions, Resources); `STATUS.md` line 1216 says six Meta & Trends tables wait to be dropped (migration 0068 dropped them, as its line 328 says); the privacy notice's Resources sentence (Q1) | 1.0 maintenance on `main` |
 | Linux development builds: no origin-private file system in WebKitGTK; the kernel keyring needs a login session | Not a target; recorded in `FEASIBILITY.md` |
+| The start shows member data only after the server's answer and an applied pull (ADR 0022): the check sent at launch, the frame and its stored route pattern, and `connectionNeeded` with retries (8); the pull gate (9) | 8, 9 |
+| The connection rule (ADR 0022): the age held by the shell and reset only by an applied pull (9); the banner, the lock in every window, hiding on minimise, session lock and suspend, and the runner's simulations (12) | 9, 12 |
+| The catalogue's offline classes become read and write marks; `stores` stays, and `consequential` marks the writes that need a guard; `mayWrite`'s answer is unchanged for every action, held by a test (ADR 0022) | 10, or a small pull request before it |
+| The lineup actions overwrite a slot whatever it holds now, except on the bench path (`src/server/repositories/team.ts`), on the website too: an expected-player guard, and a guard for each write marked † that needs one (ADR 0022) | 10 |
+| The start's first pull and a return after 10 minutes are on members' paths: measured warm and cold locally, and with the network at phase 18 (ADR 0022) | 9, 18 |
+| A PC whose encryption is not confirmed syncs in full each time it loses its copy: a limit of its own, a daily count, a prototype of PGlite in memory before its start target is set, and the owner told when more such PCs run than the egress allows (ADR 0022) | 9 |
+| A hidden copy lasts at most 30 days, whatever retention the server sends (`HIDDEN_COPY_MAX_DAYS`, in the build; ADR 0022) | 8, 9 |
 
 ## 9. Documentation map
 
@@ -518,7 +580,7 @@ The documents the directive lists (§19), where each is or will be, and its stat
 | Incident recovery | `PRESERVATION.md` §5, `SECURITY.md`; the desktop's (revoking sessions, withdrawing an update) | Phases 16 and 18 |
 | Infrastructure and costs | ADR 0009, `docs/HOSTING_USAGE.md` | Limits checked; measured costs in phases 9 and 18 |
 | Known limitations, outstanding work | This plan, §7 and §8 | Kept current |
-| Decision records | `decisions/` | 0001–0013 |
+| Decision records | `decisions/` | 0001–0013 and 0019–0022 (0014–0018 are reserved for phase 7) |
 
 ## 10. Progress log
 
@@ -546,3 +608,5 @@ The documents the directive lists (§19), where each is or will be, and its stat
 | 9 Dec 2026 | `6aac748` | Phase 7, paths on every host, the independent review (three reviewers, each finding checked by two or three skeptics, a critic and a gap search). It found nothing the change ships wrongly, and confirmed 7 findings: a minor one in the build, a minor one in the tests, and 5 in the wording. Its fixes: the build's steps compare files by their real paths, so how an id is spelled cannot make a swap, a stub or a check miss. At the end of each build the module graph is read by real path, and a module the desktop replaces or an unreplaced module of `src/server/actions` fails the build, in the page's modules and in the database worker's, which no swap reaches; so does one file under two ids, or a missing `src/server/actions`. The client boundary's and render cache's tests now fail a step that counts the wrong modules, and the comments say what is established: Rolldown's native resolver, not Vite's, writes the ids, and nothing has run on Windows. Two refuted findings were cheap to settle and are fixed too: a test fixture's temporary folder is taken by its real path, and the check for unreplaced action modules no longer needs a stub in the bundle to prove it can fire. 161 unit tests; each new check fails on its mutant (28 of 29; the other is equivalent). The build's output is byte-identical to the one before, source maps included, built from the same folder. Tested locally; not run on Windows. |
 | 11 Dec 2026 | `484ac99`–`762dce1` | The decision register's final pass: the owner's list now opens with "Start now" for D2, A6, D7 and D8, D6 is approved and off it, and D4's option B awaits acknowledgement through Q1a, with its eight additions and their limits stated. |
 | 11 Dec 2026 | ADR 0021 | The owner's decisions of 11 Dec 2026: the Microsoft Store, with a restricted certification account; D4's option B, with no member data on a disk whose protection is not confirmed; D7; D8's approach; AW6, with `CLAUDE.md` §9 amended; D9's stand-ins until Riot confirms; and the requirement that the desktop needs the internet, its local data serving speed, which ADR 0022 settles before any more sync work. Phase 16 now builds the Store package. |
+| 11 Dec 2026 | `ff9e7bc` | The register's D2 and A6 follow the Riot registration text's review (F1–F7): A6 gives #389's final text, 5,998 characters, for the Microsoft Store's private audience, with Microsoft's certification testers on the restricted account, no offline mode or offline queue, and CommunityDragon's files kept back until Riot confirms (D9); the testers, like the members, go ahead before Riot replies unless Riot objects. D2: the Store listing's screenshots and other assets show demo data only. |
+| 11 Dec 2026 | ADR 0022 | The desktop requires the internet; its local copy serves speed. Member data shows only after the server's answer and an applied pull at start, and is hidden 10 minutes after the last applied pull. Writes run on the server at the time, nothing is queued, and consequential writes get guards for both clients. Phase 12 becomes connectivity and failure handling. D1's offline reading and the outbox go, and a hidden copy lasts at most 30 days. §8's rows on class O actions queued as Q and on Data Dragon needing the network close. |
