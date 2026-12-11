@@ -1,10 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { EMBEDDED_MIGRATIONS } from "@/server/db/migrations.generated";
+import { expectSameList } from "../../build/migration-checks.ts";
+import { appliedAsCompared } from "../../e2e/applied-migrations";
 import { parseMigrations, TEST_FIXTURES, testMigrationList } from "./test-migrations";
 
 /*
-  The test migrations (test-migrations.ts): ?migrations= read by the test start inputs, and the list
-  the test worker makes of it. The release entry ignoring the request is db-worker-body.test.ts's;
+  The test migrations (test-migrations.ts): ?migrations= read by the test start inputs, the list the
+  test worker makes of it, and how the lifecycle spec compares the migrations a start applied
+  (e2e/applied-migrations.ts). The release entry ignoring the request is db-worker-body.test.ts's;
   the release scan refusing the tags in any release file is scripts/release-scan.mjs's (check d).
 */
 
@@ -25,15 +28,17 @@ describe("?migrations=", () => {
 });
 
 describe("the list a request makes", () => {
+  // Compared without printing a tag or a statement (build/migration-checks.ts): a list that went
+  // wrong could hold every migration, 9 and 55 among them.
   it("upto: this build's first n migrations, in order", () => {
-    expect(testMigrationList({ upto: 3 }, EMBEDDED_MIGRATIONS)).toEqual(EMBEDDED_MIGRATIONS.slice(0, 3));
-    expect(testMigrationList({ upto: EMBEDDED_MIGRATIONS.length }, EMBEDDED_MIGRATIONS)).toEqual(EMBEDDED_MIGRATIONS);
+    expectSameList(testMigrationList({ upto: 3 }, EMBEDDED_MIGRATIONS), EMBEDDED_MIGRATIONS.slice(0, 3), "upto:3");
+    expectSameList(testMigrationList({ upto: EMBEDDED_MIGRATIONS.length }, EMBEDDED_MIGRATIONS), EMBEDDED_MIGRATIONS, `upto:${EMBEDDED_MIGRATIONS.length}`);
   });
 
   it("extra: this build's migrations, then the fixtures in the order asked", () => {
     const list = testMigrationList({ extra: ["e2e-table", "e2e-not-null"] }, EMBEDDED_MIGRATIONS);
-    expect(list.slice(0, EMBEDDED_MIGRATIONS.length)).toEqual(EMBEDDED_MIGRATIONS);
-    expect(list.slice(EMBEDDED_MIGRATIONS.length).map((migration) => migration.tag)).toEqual(["e2e_table", "e2e_not_null"]);
+    expectSameList(list.slice(0, EMBEDDED_MIGRATIONS.length), EMBEDDED_MIGRATIONS, "extra: this build's migrations first");
+    expectSameList(list.slice(EMBEDDED_MIGRATIONS.length), [TEST_FIXTURES["e2e-table"]!, TEST_FIXTURES["e2e-not-null"]!], "extra: then the fixtures asked");
   });
 
   it("refuses an upto outside this build's migrations, and a fixture it does not have", () => {
@@ -53,5 +58,21 @@ describe("the list a request makes", () => {
     expect(edited?.hash).not.toBe(table?.hash);
     expect(edited?.statements).not.toEqual(table?.statements);
     expect(TEST_FIXTURES["e2e-slow"]?.statements).toContain("SELECT pg_sleep(4)");
+  });
+});
+
+describe("a start's applied migrations, as the lifecycle spec compares them (e2e/applied-migrations.ts)", () => {
+  it("keeps a fixture's tag and cuts any other to its number, so that a failed comparison prints no other tag", () => {
+    const MARK = "MARKED_NAME";
+    // A copy made empty applies every migration, 9 and 55 among them.
+    const compared = appliedAsCompared([`0009_${MARK}`, `0055_${MARK}_too`, "e2e_table"]);
+    expect(compared.some((label) => label.includes(MARK)), "a tag other than a fixture's, whole").toBe(false);
+    expect(compared).toEqual(["0009", "0055", "e2e_table"]);
+    // Every fixture by its tag; every migration of this build by a number (counted, never printed).
+    const fixtures = Object.values(TEST_FIXTURES).map((fixture) => fixture.tag);
+    expect(appliedAsCompared(fixtures)).toEqual(fixtures);
+    const labels = appliedAsCompared(EMBEDDED_MIGRATIONS.map((migration) => migration.tag));
+    expect(labels.filter((label) => !/^\d{4}$/.test(label)).length, "this build's migrations compared by more than their number").toBe(0);
+    expect(labels).toHaveLength(EMBEDDED_MIGRATIONS.length);
   });
 });

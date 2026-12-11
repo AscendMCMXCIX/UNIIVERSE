@@ -2,6 +2,7 @@ import { cp, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test as base, chromium, expect, type BrowserContext, type Locator, type Page, type Route, type TestInfo } from "@playwright/test";
+import { appliedAsCompared } from "./applied-migrations";
 import { linesOfAQuickStart } from "./start-marks";
 
 /*
@@ -69,6 +70,7 @@ interface Boot {
   existing?: number;
   store: "opfs" | "memory";
   created: boolean;
+  /** As boot() reads it: a fixture's tag, any other migration's number (e2e/applied-migrations.ts). */
   applied: string[];
   checkMs: number;
   repaired: string | null;
@@ -251,7 +253,11 @@ async function expectPromptReplacement(page: Page, what: string): Promise<void> 
   expect(rebuildMs, "the rebuild's three times, on the boot record").toEqual({ control: expect.any(Number), remove: expect.any(Number), create: expect.any(Number) });
 }
 
-const boot = (page: Page) => page.evaluate(() => (window as unknown as { __desktopBoot: Boot }).__desktopBoot);
+/** The start's record (__desktopBoot), its applied migrations as the spec compares them: a fixture's tag, any other's number (e2e/applied-migrations.ts). */
+const boot = async (page: Page): Promise<Boot> => {
+  const read = await page.evaluate(() => (window as unknown as { __desktopBoot: Boot }).__desktopBoot);
+  return read?.applied ? { ...read, applied: appliedAsCompared(read.applied) } : read;
+};
 const seen = (page: Page) => page.evaluate(() => (window as unknown as { __e2eStart: Seen[] }).__e2eStart);
 
 interface DbWindow {
@@ -564,7 +570,7 @@ test.describe("the local copy's lifecycle", () => {
       page = await device.restart();
       await openApp(page, "", "Sign in");
       const upgraded = await boot(page);
-      expect(upgraded.applied.map((tag) => tag.slice(0, 4))).toEqual(["0074", "0075", "0076"]);
+      expect(upgraded.applied).toEqual(["0074", "0075", "0076"]);
       expect(upgraded).toMatchObject({ created: false, repaired: null, copyId: older.copyId });
       expect(await query<{ id: string }>(page, "SELECT id FROM patches WHERE id LIKE '99.%' ORDER BY id")).toEqual([{ id: "99.1" }, { id: "99.2" }]);
     });
