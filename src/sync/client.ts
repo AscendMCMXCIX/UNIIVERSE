@@ -77,7 +77,7 @@ async function readTable(db: Db, transport: SyncTransport, table: string, digest
   return { written, whole };
 }
 
-/** Empties every replicated table of the local copy (before a full snapshot, and at sign-out). */
+/** Empties every replicated table of the local copy before a full snapshot. Not for sign-out: SQL deletes leave the values in PGlite's files, so sign-out is to delete the copy's folder (ADR 0019, D4). */
 export async function clearCopy(db: Db): Promise<void> {
   await copyWrite(db, async (tx) => {
     for (const table of [...REPLICATED].reverse()) await tx.execute(sql.raw(`DELETE FROM "${table.table}"`));

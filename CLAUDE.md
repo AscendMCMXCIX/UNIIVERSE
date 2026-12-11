@@ -119,20 +119,27 @@ The aim is production-ready, polished and well-tested work, delivered at a susta
 
 The owner's directive of 9 Dec 2026 adds a Windows desktop client to UNIIVERSE. The website stays a first-class client. These rules add to §1–8 for work on `uniiverse-2.0` and on topic branches off it:
 
-- **The plan comes first: `docs/2.0/PLAN.md`.** It holds the phases, the owner's decisions, the release checklist, the tracked items and the progress log. Keep it current. Decisions are records in `docs/2.0/decisions/`; a decision changes only through a new record.
+- **The plan comes first: `docs/2.0/PLAN.md`.** It holds the phases, the release checklist, the tracked items and the progress log; the owner's open decisions are in `docs/2.0/DECISION_REGISTER.md`. Keep both current. Decisions are records in `docs/2.0/decisions/`; a decision changes only through a new record.
 - **Protect production** (`docs/2.0/PRESERVATION.md` §6):
   - never request a Vercel preview build: no `preview/...` branch, no `[preview]` in a commit message;
   - no 2.0 code connects to the production database;
   - database changes are additive. They reach production only after a fresh backup run that passes, the owner's passphrase check and the owner's approval;
   - nothing of 2.0 merges into `main` without the owner's approval.
-- **Riot's key stays on the server.** Nothing in `apps/desktop` holds it or asks for it (ADR 0007).
+- **Riot's key stays server-side** (ADR 0007, as corrected by ADR 0019). Nothing in `apps/desktop` holds it or asks for it.
 - **One codebase.** The desktop compiles the web's own `src/` (ADR 0003). Change shared code so both clients get the change, and keep the website's suites green. Don't copy web code into `apps/desktop`.
-- **A narrow native surface** (ADR 0002). A new native power is a new named command, with its own permission, test and decision record. Never a broad plugin grant or a core permission.
+- **A narrow native surface** (ADR 0002). A new native power is a named command, or a native handler or scheme with a recorded permission-equivalent and tests (ADR 0021, AW6); either way it has its own permission, tests and decision record. Never a broad plugin grant or a core permission.
 - **Desktop tests**, in addition to §2's:
   - `pnpm --dir apps/desktop typecheck` and `pnpm --dir apps/desktop test:unit` (`pnpm verify` lints `apps/`, but its typecheck and unit tests leave it out);
   - `pnpm --dir apps/desktop test:e2e`;
   - in `apps/desktop/src-tauri`: `cargo test`, `cargo clippy --all-targets -- -D warnings` and `cargo fmt --check`;
   - for changes to the shell, the native check (`docs/2.0/TESTING.md` §4).
 - **Say how far each claim is verified**, with the levels of `docs/2.0/PLAN.md` §1. Nothing is "tested on Windows" until it has run on Windows.
+- **Review depth follows risk** (the owner's instruction of 11 Dec 2026, ADR 0020):
+  - low risk: automated validation and targeted regression tests;
+  - medium risk: one independent review, targeted regression tests and integration validation; findings go to the fixer, who proves each with a test that fails first, not to skeptics;
+  - high risk: comprehensive independent reviews, skeptic panels and rigorous validation. High risk always includes authentication, permissions, privacy, Riot compliance, synchronisation, data integrity, migrations, signing, update security and production infrastructure.
+
+  The full regression suite and a comprehensive review run at each major integration milestone (`docs/2.0/PLAN.md` §3) and before release.
+- **Merging into `uniiverse-2.0`** (D6, approved 11 Dec 2026): a pull request merges without asking once every required check on its latest commit has passed and its review is settled. Use the "merge" method and `expectedHeadSha`. Never into `main`.
 - **Signing material is never committed.** The update signing key and any certificate stay with the owner (ADR 0008).
 - **When `main` moves,** merge `origin/main` into `uniiverse-2.0`; never rebase it.

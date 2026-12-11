@@ -3,6 +3,7 @@
 - **Status:** Accepted, 9 Dec 2026, on the evidence of prototype P4 (`docs/2.0/FEASIBILITY.md`).
 - **Deciders:** the owner's directive names Tauri, React and TypeScript, to be verified before committing; P4 verified it.
 - **Amended by [ADR 0016](0016-window-and-shell.md)**, 9 Dec 2026: opening a link in the system browser is a native handler on the window, not a named command. Page content gains no power it lacked (it could already navigate), every path to an external page passes through the handler, and what it opens is bounded by an https rule and a throttle.
+- **Amended by [ADR 0022](0022-connectivity-required.md)**, 11 Dec 2026: the desktop requires the internet. The image cache (phase 7) is there for speed, not for offline use, so "until the offline image cache lands" (Decision) reads "until the image cache lands".
 
 ## Context
 

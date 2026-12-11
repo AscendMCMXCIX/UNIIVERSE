@@ -1,6 +1,7 @@
 # ADR 0010: the website stays first-class, with one-to-one parity
 
 - **Status:** Accepted, 9 Dec 2026.
+- **Amended by [ADR 0022](0022-connectivity-required.md)**, 11 Dec 2026: the desktop requires the internet, so its "offline indicators" are connection indicators.
 
 ## Context
 

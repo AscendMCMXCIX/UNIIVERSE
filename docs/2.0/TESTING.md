@@ -10,7 +10,7 @@ How UNIIVERSE 2.0 is tested:
 
 The website's own testing rules stay in `CLAUDE.md` §2 and `docs/CI_USAGE.md`. The verification levels are defined in `PLAN.md` §1.
 
-**Status (9 Dec 2026).** The website's suites, the sync prototype's tests, the desktop client's browser tests, the shell's Rust tests and the native check all pass in a Linux development container. Nothing of 2.0 has run in CI or on Windows yet, and the parity, visual, offline, installer and update suites are still to be built (§2).
+**Status (9 Dec 2026).** The website's suites, the sync prototype's tests, the desktop client's browser tests, the shell's Rust tests and the native check all pass in a Linux development container. Nothing of 2.0 has run in CI or on Windows yet, and the parity, visual, connectivity, installer and update suites are still to be built (§2).
 
 ## 1. The layers
 
@@ -43,16 +43,16 @@ What covers each category now, what is planned and by which phase, and the level
 | Permission | The action and page guard tests, for the cookie and the bearer session: every guard gives the bearer token's session the answer it gives the same token as a cookie, for seven kinds of account (`tests/db/desktop-session.test.ts`); the sync scope against the oracle for four kinds of viewer; the action call: bearer only, the catalogue alone, each action's own guard, no browser session started | Desktop sessions told apart from web sessions (phase 8); each page's refusals on the desktop (phase 10) | In CI |
 | Security | The native check (security policy, refused commands, the token's path); the configuration tests; GitHub's secret scanning | Threat-model tests, the release build scan (§6), dependency audits (phase 14) | In CI; on Windows |
 | Synchronisation | The protocol and catalogue tests (24 on PostgreSQL 16; 22 and 2 skipped on PGlite), with mutation checks | Endpoint tests; a desktop syncing end to end; two devices in step (phase 9) | In CI; in an isolated environment |
-| Conflict resolution | None yet | The outbox: a queued write whose row changed is shown as a conflict, never overwritten, for each queued action (phase 12) | In CI |
-| Offline | None yet | Pages from the copy offline, freshness shown, refused writes keeping their input, queued writes sent on reconnection (phase 12) | In CI; on Windows |
+| Conflict resolution | None yet | No write is queued or replayed (ADR 0022). Each consequential write's guard refuses a change made on a page that is behind, with the lineup's message, on both clients (phase 10). A write refused without a connection keeps its input (phase 12) | In CI |
+| Connectivity | None yet | No member data before the server's answer and an applied pull at start. Within the 10 minutes: the banner, and moving between pages. At 10 minutes every window is locked, and shown again only after an applied pull, re-rendered under its access check. Nothing resets the age but an applied pull: not a refresh, an action call, a 409 or a 429. The action call's JSON 500s are never shown as a lost connection. Rights narrowed, an admin demoted and a teammate erased while the copy was hidden or locked never show. Writes are refused without a connection, with their input kept. On the runner, by simulation: clocks, a suspend, a firewall rule, a captive portal, an outage, two windows, a reload, and a visible window without focus for 30 minutes (phase 12) | In CI; on the Windows runner; real sleep and Wi-Fi by the owner (§7) |
 | Recovery | Sync: a pruned log, a cursor from another database, a restore | A damaged copy, an interrupted sync, the app ended during a write, a failed update (phases 7, 12, 16) | In CI; on Windows |
 | End-to-end | The website's browser suite; the desktop client's specs; the native check | Signed in, synced, pages read, a write made and pulled back, on Windows (phase 15) | On Windows |
 | Feature parity | None yet (P1 rendered the pages) | For each row of `FEATURE_PARITY.md`, the same page shows the same data on both clients for the same viewer (phases 10, 15) | In CI |
 | Visual regression | The website's own layout specs (one-screen, design parity) | Desktop and website screenshots compared page by page (phase 11) | In CI |
 | Accessibility | axe in the website's browser suite and in the Production check | axe and keyboard checks on the desktop's pages (phase 11) | In CI; on Windows |
 | Performance | The website's page budgets and `perf-probe`; the lab script | Budgets checked in CI; the targets on the reference machine (phase 13) | On Windows; on real hardware |
-| Windows installation | None: the installer is built but has not run | Silent install, upgrade and uninstall on a Windows runner; then real hardware (phase 16) | On Windows; on real hardware |
-| Application update | Signature tests: genuine, tampered, wrong key, rewritten version; the configuration rules | A whole update from a local update server with signed test files; a failed update recovered (phase 16) | On Windows; on real hardware |
+| Windows installation | None: no package has run | The MSIX package, signed with a throwaway certificate trusted only on the runner: install, upgrade and uninstall, as administrator and as a new standard user with Defender on (the free checks of D2 and A7); then the Store build on real hardware at phase 18 | On Windows; on real hardware |
+| Application update | Signature tests of the Tauri updater: genuine, tampered, wrong key, rewritten version; the configuration rules | Store builds update through the Store (D2, ADR 0021): a test that Store builds hold the updater off; an upgraded package keeps its data on the runner; a Store update on real hardware (phases 18 and 19) | On Windows; on real hardware |
 | Website regression | The website's full CI on every ready pull request; the Production check after each deployment | Unchanged. It runs on every 2.0 pull request (D6), and the Production check runs after the server additions deploy (D8) | In CI; verified against production |
 
 ## 3. How far each part is verified (9 Dec 2026)
@@ -103,14 +103,14 @@ cd apps/desktop && xvfb-run -a dbus-run-session -- keyctl session - node scripts
 
 A new workflow, so it needs the owner's approval (`CLAUDE.md` §6). Outline:
 
-- **Triggers:** ready pull requests that change `apps/desktop/`, `src/`, `package.json` or `pnpm-lock.yaml`; and by hand. Never on a schedule.
+- **Triggers:** ready pull requests that change `apps/desktop/`, `src/`, `drizzle/`, the workflow, or another file the jobs read (`package.json`, `pnpm-lock.yaml`, `pnpm-workspace.yaml`, `.npmrc`, `.gitattributes`, `postcss.config.mjs`, `tsconfig.json`, `e2e/ddragon-version.ts`); and by hand. Never on a schedule.
 - **Linux job:** the desktop client's typecheck, unit tests, build and Playwright specs.
-- **Windows job** (`windows-latest`):
+- **Windows job** (`windows-2025`):
   - the desktop's unit tests, so the build's path rules and its real builds of fixtures run on Windows' own paths;
   - the shell built with MSVC, which runs the desktop build with its end-of-build checks;
   - `cargo test`, the Credential Manager test included, and `clippy`;
   - the native check through `tauri-driver` and the Edge driver;
-  - from phase 16: a silent install, upgrade and uninstall of the unsigned installer on the runner.
+  - started by hand with `package_checks` set to true, never on pull requests: the MSIX package, signed with a throwaway certificate trusted only on the runner, installed, upgraded and uninstalled, as administrator and as a new standard user with Defender on (D2 and A7, ADR 0021).
 - **Safeguards,** as the existing workflows have them: read-only permissions, no secrets, cancel-in-progress, timeouts, and `actionlint` before pushing.
 - **No installer is uploaded as an artifact:** on a public repository anyone could download it.
 - **Cost:** none in Actions minutes, since standard runners are free on a public repository. An estimated 20–30 minutes of wall-clock time per run, to be measured.
@@ -127,23 +127,26 @@ Before the candidate is given to anyone (with `PLAN.md` §6):
    - no private key block;
    - no `.map` file, no demo database image, no test hook (`__desktopDb`, `__desktopRouter`, `__desktopNavTimings`).
 4. **The security policy and the capability** are the committed ones, and the generated permission files are unchanged.
-5. **The installer's Authenticode signature verifies** (`signtool verify /pa`), and the update file's signature verifies against the public key built into the app.
-6. **Install, upgrade with data kept, and uninstall** on a clean Windows runner and on real hardware.
+5. **The Store package passed certification**, and the package installed for the acceptance list is Store-signed (`Get-AppxPackage` reports `SignatureKind` Store) at the submitted version.
+6. **Install, upgrade with data kept, and uninstall** on a clean Windows runner (the throwaway-signed package) and on real hardware (the Store build).
 7. **The owner's acceptance list** (below) is ready for phase 19.
 
 ## 7. The owner's acceptance list (draft for phase 19)
 
-1. Install from the chosen channel: the installer is signed, needs no administrator rights, and puts UNIIVERSE in the Start menu.
+1. Install from the Store, signed in to Windows with a Microsoft account on the private audience: no administrator rights, no security prompt, and UNIIVERSE in the Start menu.
 2. Sign in; the first sync finishes; the pages show your team's data.
-3. Close and reopen: it opens on the last page, within the start target.
-4. Go offline:
-   - pages still open, and say how fresh they are;
+3. Close and reopen: the window shows at once, with no team data until the server has answered, then the last page, within the start target.
+4. Lose the connection while the app is open (turn Wi-Fi off):
+   - a banner says since when the copy has not been brought up to date, and you can still move between pages;
    - a lineup change is refused, with its input kept;
-   - a queued personal change is sent when you reconnect.
+   - 10 minutes after the copy was last brought up to date, the page is hidden, and the screen shows no team data, only how to reconnect;
+   - turn Wi-Fi back on: the page returns without signing in again, and the lineup change can be made.
+
+   Then put the PC to sleep for more than 10 minutes and wake it: the window shows no team data until the server has answered. Then close the app and start it without a connection: no team data shows, only how to reconnect.
 5. Change something on the website: it appears on the desktop, and the reverse.
 6. Compare the website and the desktop page by page.
 7. Sign out: the device's copy is gone. Sign in as another member on the same PC: only their data shows.
-8. Update from one candidate to the next through the update prompt: your data is kept.
+8. Update from one candidate to the next through the Store: your data is kept.
 9. Uninstall, then install again.
 
 ## 8. Test data and isolation

@@ -2,5 +2,6 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": "nextjs",
   "ignoreCommand": "bash scripts/vercel-ignore-build.sh",
+  "git": { "deploymentEnabled": { "uniiverse-2.0": false, "2.0/**": false } },
   "crons": [{ "path": "/api/jobs/tick", "schedule": "0 4 * * *" }]
 }

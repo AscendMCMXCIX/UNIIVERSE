@@ -21,7 +21,7 @@ The 2.0 directive asks for the desktop architecture to be proven before the proj
 - Admin System Health and Data & Integrations read server internals (certificates, the server's own status): on the desktop they need a status snapshot from the server.
 - API routes need a handler in the native shell: images, view mode, sign-out, freshness and brand upload.
 - In the prototype, server actions run against the local database. In the product they become calls to the server, which stays the authority.
-- Data Dragon images need an offline cache.
+- Data Dragon images come over the network; the desktop keeps them once fetched, for speed (phase 7; ADR 0022).
 - The web app's Install App entries are not for the desktop.
 - The session guards are copied into `src/platform/session.ts` for now, and get a shared module in the foundation phase.
 
@@ -73,7 +73,7 @@ The pool's first default size (1,000 handles) was smaller than the database's 1,
 **Decisions.**
 
 - The **access-handle pool** is the default backend. Startups are 3–4 times faster, it holds less in memory, and navigation is the same; the mirror copies the whole database into memory on every start.
-- PGlite keeps its **default durability** (no relaxed durability): the outbox of pending changes must survive a crash.
+- PGlite's durability serves the copy alone, which holds nothing the server lacks and is rebuilt if damaged (phase 7). No change waits on the device (ADR 0022).
 - **Navigation targets** for the optimisation phase (`docs/2.0/PERFORMANCE.md`): on the reference Windows machine, under 250 ms (median) and under 500 ms (95th percentile) for member pages. The levers measured here:
   - fewer queries per page (the per-page freshness digests can come from the sync state instead);
   - caching across navigations, invalidated when sync applies changes;
@@ -175,7 +175,7 @@ The pool's first default size (1,000 handles) was smaller than the database's 1,
 - **Tauri adds a hash of each of the app's 303 script files to `script-src`.** That allows only those files, so it is harmless, but the policy header is about 17 KB. Fewer, larger chunks in the desktop build would shrink it.
 - **The development build embeds the demo database image (12.6 MB) and 303 source maps (about 7 MB).** A release build leaves both out.
 - **Toolchain.** A MinGW build links the WebView2 loader as a DLL beside the program, where the MSVC build links it in. Cross-building with MSVC on Linux (`cargo-xwin`) would download Microsoft's C runtime and SDK under Microsoft's licence terms, which is the owner's to accept. Release builds are MSVC, on Windows.
-- **For later phases:** the sidebar's "Install App" entry (the web's install-as-app prompt) does not belong in the desktop app. Champion images come from Data Dragon over the network, so an offline-first client should cache them.
+- **For later phases:** the sidebar's "Install App" entry (the web's install-as-app prompt) does not belong in the desktop app. Champion images come from Data Dragon over the network, so the desktop caches them for speed (phase 7).
 
 **Decisions.**
 

@@ -31,7 +31,8 @@ fi
 # 5 seconds apart, three of four skipped; 10 seconds apart, none). Any doubt
 # builds: no answer from GitHub in time, a later commit that does not contain this one, or no commit
 # to compare.
-# (To deploy an older commit on purpose, use Vercel's Instant Rollback, which builds nothing.) docs/HOSTING_USAGE.md, "18 Nov 2026".
+# (Instant Rollback builds nothing, but on Hobby it reaches only the immediately previous production
+# deployment; an older commit goes back by a revert merge.) docs/HOSTING_USAGE.md, "18 Nov 2026".
 superseded_by() {
   local ref="${VERCEL_GIT_COMMIT_REF:-}" sha="${VERCEL_GIT_COMMIT_SHA:-}" url tip
   url="${VERCEL_IGNORE_REMOTE:-}"

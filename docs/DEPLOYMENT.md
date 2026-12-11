@@ -27,7 +27,7 @@ This guide assumes no prior deployment experience. The whole setup takes about 3
    | Name | Value | Required |
    | --- | --- | --- |
    | `DATABASE_URL` | Supabase transaction-pooler URI | yes |
-   | `UNIIVERSE_AUTH_SECRET` | long random string (signs sessions) | yes |
+   | `UNIIVERSE_AUTH_SECRET` | long random string (keys the erasure records: keep a copy, because replacing it makes the earlier records unusable) | yes |
    | `UNIIVERSE_ACCESS_PASSWORD` | one-time setup key for creating the owner account | yes |
    | `CRON_SECRET` | long random string | yes (automation) |
    | `VERIFY_ACCOUNT_SECRET` | long random string (`openssl rand -base64 48`), Production only, the same value as the GitHub secret of that name | optional: the key of the Production check's verification account; without it, `CRON_SECRET` (docs/LIVE_VALIDATION.md) |
