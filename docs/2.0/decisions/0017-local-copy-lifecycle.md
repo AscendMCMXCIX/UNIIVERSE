@@ -70,7 +70,7 @@ In `docs/2.0/PLAN.md` §1's levels.
 
 - **Tested locally (Linux).**
   - The migrator's transactions on PGlite and PostgreSQL 16 (`tests/db/migrate.test.ts`), with 14 mutations caught; the embedded list held equal to `drizzle/`.
-  - `tests/db/desktop-local-copy.test.ts`, 58 tests on real PGlite over real files through the worker's own body: the opening check, the classifier's table, and `openCopy` (the busy retries, nothing deleted for eight kinds of failure, the control before any deletion, the limits, Repair, the seal written last, what each stop says of the copy). `tests/db/sync-protocol.test.ts`: a replaced copy is refilled by the sync.
+  - `tests/db/desktop-local-copy.test.ts`, 59 tests at `eb0693c`, phase 7's exit check (66 since ADR 0024), on real PGlite over real files through the worker's own body: the opening check, the classifier's table, and `openCopy` (the busy retries, nothing deleted for eight kinds of failure, the control before any deletion, the limits, Repair, the seal written last, what each stop says of the copy). `tests/db/sync-protocol.test.ts`: a replaced copy is refilled by the sync.
   - The desktop's unit tests of the lifecycle, the recovery log, the handle and runtime watches and the start screen; 19 of 19 mutations killed on the window's side.
   - `apps/desktop/e2e/copy-lifecycle.spec.ts`: the design's 16 cases on persistent Chromium profiles, with the start screen's screenshots at 768×520 and 1440×900, at scales 1 and 2, and its release subset on the release flavor.
 - **Tested on Windows**, on GitHub's windows-2025 runner, in Desktop runs started by hand:

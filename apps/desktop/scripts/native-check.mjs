@@ -118,8 +118,12 @@
   where each was going (a CONNECT's host and port, nothing else), so the image checks can tell
   whether the app asked the network at all. The check's server is plain http on loopback, which the
   setting does not touch. The app holds no test hook for any of this: tauri-driver and
-  WebKitWebDriver pass their environment on to it. Each check uses addresses of its own under
-  example.invalid, which never resolves, and the output gives counts, never what was opened.
+  WebKitWebDriver pass their environment on to it. The checks' addresses are the app's own, on
+  loopback, or under example.invalid, which never resolves, with two exceptions: https://example.com
+  and the image scheme's other authority (imagecache.elsewhere), named only in requests the page's
+  policy, the capability or the shell must refuse before anything is sent; and Data Dragon's host,
+  in the image checks' entries and, in test mode, the Team Hub's champion images, whose CONNECTs
+  the proxy records and refuses. The output gives counts, never what was opened.
 
   On Windows the window checks read, move and close the app's window through Win32, found by its
   process and its window's class (the build's identifier), with a small tool the check compiles as it

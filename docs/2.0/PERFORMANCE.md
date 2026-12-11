@@ -95,7 +95,7 @@ Same lab, same script, same two runs:
 | The database opened in its worker, overlapping the scripts | about 0.6 s |
 | The Team page's first render: its queries, then the components | about 1.4 s |
 
-Since phase 7 grouped them, the release build writes 16 script files (below).
+Since phase 7 grouped them, the release build writes far fewer script files: 16 at the grouping's commit on 10 Dec, and 15, with a policy of 1,191 bytes, at phase 7's exit check (`eb0693c`; below).
 
 `FEASIBILITY.md`'s P2 table gave "about 0.85 s from launch to page ready". That was the moment the first render is prepared, not the page on screen, and the record now says so.
 
@@ -124,13 +124,13 @@ Since phase 7 grouped them, the release build writes 16 script files (below).
 
 ### Grouped script files (phase 7, release build step 6; tested locally, 10 Dec 2026)
 
-The release build wrote 299 script files, and the policy the shell serves with the page, which holds a hash of each, came to 16,522 bytes. Grouped (`apps/desktop/build/chunks.ts`), it writes 16:
+The release build wrote 299 script files, and the policy the shell serves with the page, which holds a hash of each, came to 16,522 bytes. Grouped (`apps/desktop/build/chunks.ts`), it wrote 16 at the grouping's commit, `0362c25`, on 10 Dec:
 
 - the start loads three: a 46-byte entry, Rolldown's runtime and the start's own file, about 1 MB together;
 - every member page loads the same nine page files on its first visit (1.9 MB), where before each loaded its own (33 KB for Sign in, 577 KB for Team); Admin Mode adds one file of its own;
 - the worker is one file, where it was four.
 
-The policy is now 1,240 bytes, within the release budget of 24 files and 2,048 bytes. The style sheet, the fonts and the database's wasm and data files are the same bytes as before; only the style sheet's name changed. Screenshots of nine pages, before and after, differ only at the edges of champion images, and by no more than two runs of the same build differ from each other.
+The policy was then 1,240 bytes (16 files and 1 inline script), within the release budget of 24 files and 2,048 bytes. The style sheet, the fonts and the database's wasm and data files are the same bytes as before; only the style sheet's name changed. Screenshots of nine pages, before and after, differ only at the edges of champion images, and by no more than two runs of the same build differ from each other.
 
 Same lab and script: the build before (4947cc3) against the grouped build, eight interleaved runs of each on the test flavor and four on the release flavor, both served by `vite preview` with the policy the shell would serve with each folder. Starts are the medians of the runs, with their range; navigation figures are over all their visits. The before column is the build this step started from, measured the same day; the figures above are 9 Dec's, of an earlier build.
 
@@ -147,6 +147,8 @@ Same lab and script: the build before (4947cc3) against the grouped build, eight
 **What it shows.** The fewer, larger files cost nothing the runs can measure, and gain a little where the app is used most. A later start is 0.13 s faster on the test flavor and 0.24 s faster on the release flavor (medians; each difference here is worked out before rounding). First visits are 0.03 s faster at the median and 0.24 s at the worst, as the first page brings every member page's code with it. Repeat visits do not change: their scripts were loaded already. The first start, which creates the database from the demo image, varies by about 2.5 s between runs, too much to resolve the 0.4 s between its medians; on the release flavor, which creates an empty copy, its median is 0.3 s lower, within a spread as wide.
 
 `vite preview` works the policy out on each page load (about 30 ms here), where the shell has it from the build; both columns include that. Linux Chromium only: WebView2 loads each file through Tauri's own protocol, at a cost per file not measured yet, which the Windows runner measures (D5).
+
+**Later counts** (the build's own report; the timings above were not measured again): the release build wrote 15 script files and 1 inline script, with a policy of 1,191 bytes, on the Windows runner in runs 48730525376 (`eaa5809`) and 48732944342 (`8f6d9c7`), and at phase 7's exit check, `eb0693c`, tested locally on Linux and on the Windows runner (run 48780772937).
 
 ## 4. Targets for the desktop
 
@@ -188,7 +190,7 @@ In the order the measurements suggest:
 1. **Fewer queries per navigation.** Most member pages issue 13–43 queries. Freshness digests that pages query each time can come from the sync state, and per-page lookups can be batched.
 2. **A cache across navigations,** invalidated when sync applies changes or the device writes, so a repeat visit needs no query at all. Sync knows exactly which tables changed.
 3. **A frame at start,** shown while the database opens and the server answers: the outline of the page the start opens, with no member data. A snapshot of a rendered page holds member data, so it is never shown before the server's answer (ADR 0022), nor written to a disk whose encryption is not confirmed (ADR 0021). The frame does not shorten the time to the first page.
-4. **Fewer, larger script chunks:** done in phase 7 (§3): 16 script files and a policy of 1,240 bytes. Still open: loading the page files ahead at idle, before the first navigation needs them.
+4. **Fewer, larger script chunks:** done in phase 7 (§3): 16 script files and a policy of 1,240 bytes on 10 Dec (`0362c25`), 15 and 1,191 bytes at phase 7's exit check (`eb0693c`). Still open: loading the page files ahead at idle, before the first navigation needs them.
 5. **PGlite's settings** (shared buffers, the page cache) measured on Windows.
 
 ## 6. Measurement log

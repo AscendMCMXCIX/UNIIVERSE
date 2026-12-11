@@ -59,7 +59,7 @@ In `docs/2.0/PLAN.md` §1's levels.
 - **Tested on Windows**, on GitHub's windows-2025 runner, in Desktop runs started by hand:
   - in WebView2, every request the server received, from both shells, carried `UNIIVERSE-Desktop/2.0.0-alpha.0`: three sign-ins, four server calls and a sign-out (run 48732944342);
   - under `cargo test` with MSVC, the shell handed the minimum version's 426 on unchanged and kept the session (runs 48730525376, 48732944342 and 48780772937);
-  - the desktop's `time-zone.spec.ts` and `files-and-clipboard.spec.ts` passed in Playwright's Chromium on the runner (runs 48730525376 and 48780772937), E4a among them in the second, not in WebView2;
+  - the desktop's `time-zone.spec.ts` and `files-and-clipboard.spec.ts` passed in Playwright's Chromium on the runner, not in WebView2: in run 48730525376 (at `eaa5809`) the latter held only the copied account details, before E4a's test; in run 48780772937 (at `eb0693c`) E4a passed too (`files-and-clipboard.spec.ts:86`);
   - in WebView2, in phase 7's exit check (run 48780772937, at `eb0693c`): in both shells a 426 reached the page with its status and body, sent with the bearer, and the session stayed signed in (`outdated`); every request the server received carried the User-Agent, 15 from the release shell with 3 pictures among them, and 10 from the test shell; the page's own download saved the same 82 bytes in `%USERPROFILE%\Downloads` and the page stayed (`download`); and text the page wrote on a click was pasted back and read by `Get-Clipboard` (`clipboard`).
 - **Not yet:** the erasure records' export from its own page in WebView2 (phase 10); the gate on a deployed server (D8).
 
