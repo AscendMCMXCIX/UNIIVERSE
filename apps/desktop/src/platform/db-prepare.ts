@@ -18,8 +18,7 @@
 
   The copy holds nothing the server does not have, so deleting it never loses work: the desktop
   requires the connection, and no change waits on the device
-  (docs/2.0/decisions/0022-connectivity-required.md). A damaged copy is therefore deleted and rebuilt
-  from the server (copy-lifecycle.ts).
+  (docs/2.0/decisions/0022-connectivity-required.md).
 
   It runs where the session is created: in the database worker (db-worker-body.ts) whenever it starts
   a database, so every window of the app works on a session already checked, migrated and
