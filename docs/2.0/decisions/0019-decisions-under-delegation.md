@@ -144,9 +144,9 @@ Until the owner answers D9, the desktop shows the fallbacks (option C). Phase 7 
 
 ### Free checks on the Windows runner
 
-Both will be added to the approved Desktop workflow, with no secrets. Neither is built yet, and neither has run:
+A design of 10 Dec 2026 found both feasible on GitHub's `windows-2025` runner, with no secret, real certificate or paid service, but only as corrected: its challenge found 23 problems, 4 of them blockers. Both will run only when the Desktop workflow is started by hand with the input `package_checks` set to true (default false), never on pull requests. That is within the owner's D5 approval, so they are being implemented; neither has run yet:
 - **D2's packaging check:** the app is packaged as MSIX with a throwaway certificate, trusted only on the disposable runner, then installed and run. It tests WebView2, the data folders and Credential Manager inside a package, before the owner chooses between the Store and a signed installer.
-- **A7's install check:** the app is installed and run as a newly created standard user, with Defender scanning: the runner image's exclusions of `C:\` and `D:\` removed; real-time protection, behaviour monitoring, and download and script scanning turned back on; and Defender in normal, not passive, mode. It passes only if Defender also catches the standard antivirus test file (EICAR), and reports, rather than passes, if Defender cannot be turned on.
+- **A7's install check:** the app is installed and run as a newly created standard user, with Defender scanning: the runner image's exclusions of `C:\` and `D:\` removed; real-time protection, behaviour monitoring, and download and script scanning turned back on; and Defender in normal, not passive, mode. Once Defender is on, it must also catch the standard antivirus test file (EICAR). If the runner will not turn Defender on, it skips its Defender checks, says why, and still runs the install checks.
 
 **Back to the owner** if either needs a paid runner or a real certificate.
 
