@@ -151,6 +151,29 @@ describe("the checks each mode runs", () => {
   });
 });
 
+describe("the end of a run", () => {
+  /** A top-level block of native-check.mjs, from the line that opens it to its closing brace at the margin. */
+  const blockFrom = (opening: string) => {
+    const from = nativeCheck.indexOf(opening);
+    if (from < 0) throw new Error(`native-check.mjs has no ${JSON.stringify(opening)}`);
+    return nativeCheck.slice(from, nativeCheck.indexOf("\n}\n", from));
+  };
+
+  it("signs the session's app out before it ends the session, so a run that stopped signed in leaves no session stored", () => {
+    // The platform's credential store outlives the run (Credential Manager; on Linux the user's
+    // persistent keyring): a run stopped between a sign-in and its sign-out would leave the build's
+    // next run starting signed in.
+    const end = blockFrom("\n} finally {\n");
+    const steps = ["await takeScreenshot();", "await signOutAtEnd();", "await endSession();"].map((step) => end.indexOf(step));
+    expect(steps.every((at) => at >= 0)).toBe(true);
+    expect(steps).toEqual([...steps].sort((a, b) => a - b));
+    // Through the app itself, in the session's page: the shell's own sign_out command, with a deadline.
+    const signOut = blockFrom("\nasync function signOutAtEnd() {\n");
+    expect(signOut).toContain('invoke("sign_out", {})');
+    expect(signOut).toMatch(/\bwd\("POST", `\/session\/\$\{session\}\/execute\/async`, [^\n]*, \d+_000\)/);
+  });
+});
+
 describe("the User-Agent rule", () => {
   const version = "2.0.0-alpha.0";
   const agent = userAgentOf(version);

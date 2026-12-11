@@ -23,10 +23,13 @@ fn store() -> Arc<CredentialStore> {
 /// a version of its own in its User-Agent (a constant, or Cargo's) is caught.
 const VERSION: &str = "9.8.7-test.1";
 
+/// The build whose session the clients here keep: the store keeps each build's apart (src/secure.rs).
+const IDENTIFIER: &str = "app.uniiverse.desktop";
+
 fn client_with_version(origin: &str, store: &Arc<CredentialStore>, version: &str) -> ServerClient {
     ServerClient::new(
         parse_origin(origin).unwrap(),
-        TokenStore::new(store.clone(), "127.0.0.1"),
+        TokenStore::new(store.clone(), IDENTIFIER, "127.0.0.1"),
         version,
     )
     .unwrap()
@@ -59,7 +62,7 @@ async fn signs_in_keeps_the_token_from_the_web_view_and_sends_it_only_as_a_beare
     assert_eq!(reply.body["session"]["displayName"], "Demo");
     assert!(!serde_json::to_string(&reply).unwrap().contains(TOKEN));
     assert_eq!(
-        TokenStore::new(store.clone(), "127.0.0.1")
+        TokenStore::new(store.clone(), IDENTIFIER, "127.0.0.1")
             .get()
             .unwrap()
             .as_deref(),
@@ -127,7 +130,7 @@ async fn every_request_names_the_version_it_was_made_with() {
 
     // Another version, another agent: no constant can pass both.
     let server = mock(vec![(200, vec![], "{}".into())]).await;
-    TokenStore::new(store.clone(), "127.0.0.1")
+    TokenStore::new(store.clone(), IDENTIFIER, "127.0.0.1")
         .set(TOKEN)
         .unwrap();
     let client = client_with_version(&server.origin, &store, "2.1.0");
@@ -176,7 +179,7 @@ async fn sends_nothing_for_a_refused_request() {
         client.request("GET", "/api/desktop/sync/pull", None).await,
         Err(Error::SignedOut)
     ));
-    TokenStore::new(store.clone(), "127.0.0.1")
+    TokenStore::new(store.clone(), IDENTIFIER, "127.0.0.1")
         .set(TOKEN)
         .unwrap();
     assert!(matches!(
@@ -202,7 +205,7 @@ async fn sends_nothing_for_a_refused_request() {
 async fn forgets_the_token_when_the_server_ends_the_session() {
     let server = mock(vec![(401, vec![], r#"{"error":"Signed out."}"#.into())]).await;
     let store = store();
-    TokenStore::new(store.clone(), "127.0.0.1")
+    TokenStore::new(store.clone(), IDENTIFIER, "127.0.0.1")
         .set(TOKEN)
         .unwrap();
     let client = client(&server.origin, &store);
@@ -233,7 +236,7 @@ async fn hands_on_the_minimum_version_s_answer_unchanged_and_keeps_the_session()
     ])
     .await;
     let store = store();
-    TokenStore::new(store.clone(), "127.0.0.1")
+    TokenStore::new(store.clone(), IDENTIFIER, "127.0.0.1")
         .set(TOKEN)
         .unwrap();
     let client = client(&server.origin, &store);
@@ -281,7 +284,7 @@ async fn follows_no_redirect() {
     )])
     .await;
     let store = store();
-    TokenStore::new(store.clone(), "127.0.0.1")
+    TokenStore::new(store.clone(), IDENTIFIER, "127.0.0.1")
         .set(TOKEN)
         .unwrap();
     let client = client(&server.origin, &store);
@@ -302,7 +305,7 @@ async fn refuses_an_answer_over_the_size_limit() {
     )])
     .await;
     let store = store();
-    TokenStore::new(store.clone(), "127.0.0.1")
+    TokenStore::new(store.clone(), IDENTIFIER, "127.0.0.1")
         .set(TOKEN)
         .unwrap();
     let client = client(&server.origin, &store);
@@ -316,7 +319,7 @@ async fn refuses_an_answer_over_the_size_limit() {
 async fn signs_out_locally_even_when_the_server_fails() {
     let server = mock(vec![(500, vec![], "<html>proxy error</html>".into())]).await;
     let store = store();
-    TokenStore::new(store.clone(), "127.0.0.1")
+    TokenStore::new(store.clone(), IDENTIFIER, "127.0.0.1")
         .set(TOKEN)
         .unwrap();
     let client = client(&server.origin, &store);
@@ -341,7 +344,7 @@ async fn nothing_is_sent_when_no_connection_can_be_made() {
     let origin = format!("http://{}", listener.local_addr().unwrap());
     drop(listener);
     let store = store();
-    TokenStore::new(store.clone(), "127.0.0.1")
+    TokenStore::new(store.clone(), IDENTIFIER, "127.0.0.1")
         .set(TOKEN)
         .unwrap();
     let client = client(&origin, &store);
@@ -387,7 +390,7 @@ async fn a_request_that_reached_the_server_without_an_answer_is_not_called_unsen
         drop(socket);
     });
     let store = store();
-    TokenStore::new(store.clone(), "127.0.0.1")
+    TokenStore::new(store.clone(), IDENTIFIER, "127.0.0.1")
         .set(TOKEN)
         .unwrap();
     let client = client(&origin, &store);

@@ -759,7 +759,21 @@ fn the_server_client_is_given_the_app_s_package_version() {
     let lib =
         std::fs::read_to_string(format!("{}/src/lib.rs", env!("CARGO_MANIFEST_DIR"))).unwrap();
     assert!(lib.contains("let version = context.package_info().version.to_string();"));
-    assert!(lib.contains("server: server_client(&version),"));
+    assert!(lib.contains("server: server_client(&identifier, &version),"));
+}
+
+#[test]
+fn the_session_is_stored_under_the_running_build_s_identifier() {
+    // Each build keeps its own session token (src/secure.rs): the release shell's identifier, or the
+    // test shell's own from tauri.test.conf.json, names its entry in the credential store, as it
+    // names its data folder, lock and window class (K24). So the two shells never share a session
+    // on a machine that runs both against one server, as the Desktop workflow's Windows job does.
+    // run() is held by text, as above; the entries themselves are tested in src/secure.rs.
+    let lib =
+        std::fs::read_to_string(format!("{}/src/lib.rs", env!("CARGO_MANIFEST_DIR"))).unwrap();
+    assert!(lib.contains("let identifier = context.config().identifier.clone();"));
+    assert!(lib.contains("server: server_client(&identifier, &version),"));
+    assert!(lib.contains("secure::platform_token_store(identifier, &host)"));
 }
 
 #[test]

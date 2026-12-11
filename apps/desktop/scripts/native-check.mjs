@@ -12,7 +12,8 @@
     title (docs/2.0/decisions/0016-window-and-shell.md);
   - the shell runs as its own build: its identifier names its data folder and its instance lock, and
     on Windows its window's class (the test shell's ends in .test, so it never meets the release
-    shell's lock, window or storage);
+    shell's lock, window or web view storage; its session token is kept apart under the same
+    identifier, src-tauri/src/secure.rs, which cargo test holds rather than this check);
   - the page runs from the app's own origin, under the policy the shell works out for the folder it
     embeds (build/policy.mjs: tauri.conf.json's, with the hashes of the folder's scripts; in release
     mode within the release budget), its connect-src the IPC sources and nothing else but 'self': no
@@ -51,6 +52,8 @@
   It answers as the build's server (UNIIVERSE_SERVER_ORIGIN, by default http://127.0.0.1:3000) with
   a synthetic sign-in service of its own: a made-up user and token, no real account or data. It keeps
   each request's method, path, Authorization header and User-Agent; the output never prints the token.
+  As it ends, whatever ended it, it signs the session's app out (best effort), since the platform's
+  credential store outlives the run: a run stopped while signed in leaves the build no session.
 
   Needs the mode's shell (node scripts/build-shells.mjs builds both: the test shell first, kept as
   src-tauri/target/release/uniiverse-test, then the release shell, uniiverse), tauri-driver (cargo
@@ -843,6 +846,22 @@ async function takeScreenshot() {
       info(`screenshot ${screenshot}`);
     })
     .catch((error) => info(`no screenshot: ${error.message}`));
+}
+/**
+ * Signs the session's app out as the check ends, best effort (20 s at most), whatever ended it. A
+ * run stopped between a sign-in and its sign-out would otherwise leave the build's session token in
+ * the platform's credential store, which outlives the run (Credential Manager; on Linux the user's
+ * persistent keyring, which the shell's kernel keyring store links it into), and the build's next run
+ * would start signed in. Through the app, as its page signs out: the shell's own sign_out command,
+ * which forgets the token whether or not the server answers. Each build keeps its own session
+ * (src-tauri/src/secure.rs), so the other shell's run is not affected either way.
+ */
+async function signOutAtEnd() {
+  if (!session) return;
+  const script = `const done = arguments[arguments.length - 1];
+    window.__TAURI_INTERNALS__.invoke("sign_out", {}).then(() => done(null), (error) => done(String(error && error.message ? error.message : error)));`;
+  const problem = await wd("POST", `/session/${session}/execute/async`, { script, args: [] }, 20_000).catch((error) => error.message);
+  info(problem === null ? "the session's app was signed out as the check ended" : `the session's app could not be signed out as the check ended: ${problem}`);
 }
 /**
  * Ends the current session, and waits until its app and the processes it started have exited
@@ -1992,6 +2011,7 @@ try {
 } finally {
   // The window as the checks left it, if the check stopped before its own screenshot.
   await takeScreenshot();
+  await signOutAtEnd();
   await endSession();
   stopDriver();
   // Any process of the build under test still running is the check's own (none ran as it started),

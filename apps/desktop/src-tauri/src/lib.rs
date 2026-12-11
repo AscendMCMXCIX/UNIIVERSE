@@ -29,10 +29,14 @@ pub const SERVER_ORIGIN: &str = match option_env!("UNIIVERSE_SERVER_ORIGIN") {
     None => "http://127.0.0.1:3000",
 };
 
-fn server_client(version: &str) -> std::result::Result<server::ServerClient, String> {
+fn server_client(
+    identifier: &str,
+    version: &str,
+) -> std::result::Result<server::ServerClient, String> {
     let origin = server::parse_origin(SERVER_ORIGIN).map_err(|e| e.to_string())?;
     let host = origin.host_str().unwrap_or_default().to_owned();
-    let tokens = secure::platform_token_store(&host).map_err(|e| e.to_string())?;
+    // The session is the running build's own: the test shell's is never the release shell's.
+    let tokens = secure::platform_token_store(identifier, &host).map_err(|e| e.to_string())?;
     server::ServerClient::new(origin, tokens, version).map_err(|e| e.to_string())
 }
 
@@ -68,6 +72,10 @@ pub fn run() {
     // points to it, and Cargo.toml's is a mirror that tests/config.rs holds equal. The server's
     // requests and the image sources' User-Agent name it (K11).
     let version = context.package_info().version.to_string();
+    // The running build's identifier: tauri.conf.json's, or the test shell's own
+    // (tauri.test.conf.json). Its session token is stored under it (src/secure.rs), as its data
+    // folder, instance lock and window class are named after it.
+    let identifier = context.config().identifier.clone();
     let mut builder = tauri::Builder::default();
     if updates::configured(context.config()) {
         builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
@@ -78,7 +86,7 @@ pub fn run() {
         // (src/window_state.rs).
         .on_window_event(window_state::on_window_event)
         .manage(commands::Shell {
-            server: server_client(&version),
+            server: server_client(&identifier, &version),
             pending_update: Mutex::new(None),
         })
         // Images from other hosts, through one scheme in front of a disk cache (src/images). Tauri
