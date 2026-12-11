@@ -367,58 +367,61 @@ impl Images {
     /// kept), nothing refused, and every other session's folder of members' pictures moved into
     /// trash, then deleted in the background. `session` is the new token's session key
     /// (`ServerClient::image_session`); None when it could not be read back, and then no folder is
-    /// kept. False if the change could not be made; it never fails the sign-in.
+    /// kept. False if the change could not be made, or a session's folder stayed in v1/private
+    /// (development builds note how many); it never fails the sign-in.
     pub async fn signed_in(
         &self,
         session: Option<String>,
         cache_dir: impl FnOnce() -> Option<PathBuf> + Send + 'static,
     ) -> bool {
-        let changed = self
+        let left = self
             .change_partition(cache_dir, move |store| match &session {
                 Some(session) => store.signed_in(session),
                 None => store.signed_out(),
             })
             .await;
-        if !changed {
-            lifecycle_note("sign-in");
+        if left != Some(0) {
+            lifecycle_note("sign-in", left);
         }
-        changed
+        left == Some(0)
     }
 
     /// After a sign-out, whatever the server answered: a new generation, nothing refused, and every
     /// session's folder of members' pictures moved into trash, then deleted in the background.
-    /// False if the change could not be made; it never fails the sign-out.
+    /// False if the change could not be made, or a session's folder stayed in v1/private
+    /// (development builds note how many); it never fails the sign-out.
     pub async fn signed_out(
         &self,
         cache_dir: impl FnOnce() -> Option<PathBuf> + Send + 'static,
     ) -> bool {
-        let changed = self.change_partition(cache_dir, Store::signed_out).await;
-        if !changed {
-            lifecycle_note("sign-out");
+        let left = self.change_partition(cache_dir, Store::signed_out).await;
+        if left != Some(0) {
+            lifecycle_note("sign-out", left);
         }
-        changed
+        left == Some(0)
     }
 
     /// Opens the store if this is its first use (so folders left by an earlier run are found),
     /// makes `change` under the partition's lock on a blocking thread and waits for it, so the
     /// folders are out of v1/private when the command answers, then empties trash in the
-    /// background.
+    /// background. Returns how many session folders `change` left in v1/private (`Store::trash`),
+    /// or None if the change could not be made.
     async fn change_partition(
         &self,
         cache_dir: impl FnOnce() -> Option<PathBuf> + Send + 'static,
-        change: impl FnOnce(&Store) + Send + 'static,
-    ) -> bool {
+        change: impl FnOnce(&Store) -> usize + Send + 'static,
+    ) -> Option<usize> {
         if !self.open_store(cache_dir).await {
-            return false;
+            return None;
         }
-        let changed = self.on_store(change).await.is_some();
+        let left = self.on_store(change).await;
         let cell = self.store.clone();
         tokio::task::spawn_blocking(move || {
             if let Some(store) = cell.get() {
                 store.empty_trash();
             }
         });
-        changed
+        left
     }
 
     /// Answers one request of the image scheme, from the window labelled `label`, with the server
@@ -880,10 +883,20 @@ fn image(target: &Target, entry: &Entry) -> Response<Vec<u8>> {
 }
 
 /// In development builds, a line when a sign-in's or a sign-out's change to the members'
-/// pictures could not be made: `step` is fixed text.
-fn lifecycle_note(step: &'static str) {
+/// pictures could not be made (`left` None) or left session folders in v1/private: `step` is
+/// fixed text, and the line gives a count, never a folder's name, a path or a token.
+fn lifecycle_note(step: &'static str, left: Option<usize>) {
     if cfg!(debug_assertions) {
-        eprintln!("[images] {step}: the members' pictures could not be moved");
+        eprintln!("{}", lifecycle_line(step, left));
+    }
+}
+
+fn lifecycle_line(step: &'static str, left: Option<usize>) -> String {
+    match left {
+        Some(left) => format!(
+            "[images] {step}: {left} session folder(s) of members' pictures could be neither moved nor deleted"
+        ),
+        None => format!("[images] {step}: the members' pictures could not be moved"),
     }
 }
 
@@ -1200,6 +1213,54 @@ mod tests {
         }
     }
 
+    /// M1-NAT-1: a sign-in or a sign-out that leaves a session's folder in v1/private says so,
+    /// and one that moves every folder out says that.
+    #[cfg(unix)]
+    #[test]
+    fn a_sign_in_or_out_that_leaves_a_session_s_folder_says_so() {
+        const SESSION: &str = "0123456789abcdef0123456789abcdef";
+        const OTHER: &str = "fedcba9876543210fedcba9876543210";
+        let dir = tempfile::tempdir().unwrap();
+        let held = dir
+            .path()
+            .join(store::FOLDER)
+            .join("v1/private")
+            .join(SESSION);
+        std::fs::create_dir_all(&held).unwrap();
+        std::fs::write(held.join(format!("{}.img", "a".repeat(40))), b"x").unwrap();
+        let Some(refusing) = store::tests::refuse_changes(&held) else {
+            eprintln!("skipped: no folder here refuses changes to this account");
+            return;
+        };
+        let images = Images::with_limits(
+            "1.0.0",
+            Limits {
+                retry_delays: [Duration::ZERO; 3],
+                ..Limits::default()
+            },
+        );
+        let cache = || {
+            let dir = dir.path().to_path_buf();
+            move || Some(dir)
+        };
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        assert!(
+            !runtime.block_on(images.signed_in(Some(OTHER.into()), cache())),
+            "sign-in left a folder and said it moved them all"
+        );
+        assert!(
+            !runtime.block_on(images.signed_out(cache())),
+            "sign-out left a folder and said it moved them all"
+        );
+        assert!(held.is_dir());
+        drop(refusing);
+        assert!(runtime.block_on(images.signed_out(cache())));
+        assert!(!held.exists());
+    }
+
     #[test]
     fn a_member_s_picture_is_kept_only_for_the_session_whose_token_fetched_it() {
         let dir = tempfile::tempdir().unwrap();
@@ -1213,6 +1274,18 @@ mod tests {
         ));
         // Images that belong to no session.
         assert!(same_session(None, None));
+    }
+
+    #[test]
+    fn a_sign_in_s_or_out_s_note_gives_a_count_only() {
+        assert_eq!(
+            lifecycle_line("sign-out", Some(2)),
+            "[images] sign-out: 2 session folder(s) of members' pictures could be neither moved nor deleted"
+        );
+        assert_eq!(
+            lifecycle_line("sign-in", None),
+            "[images] sign-in: the members' pictures could not be moved"
+        );
     }
 
     #[test]

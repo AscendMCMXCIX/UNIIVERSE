@@ -217,6 +217,11 @@ impl Count {
 pub struct Store {
     /// The `image-cache` folder; None when it could not be created or written.
     root: Option<PathBuf>,
+    /// The `image-cache` folder for the sign-in's and sign-out's clean-up: kept when the first-use
+    /// scan failed too (the store then passes images through), so the session folders an earlier
+    /// run left in v1/private are still moved out (M1-NAT-1). None without a cache folder, or when
+    /// `image-cache` is not a real folder: a link in its place is never gone into (R5a).
+    clean_up: Option<PathBuf>,
     limits: Limits,
     /// One lock for a member picture's write and for the moves into trash: a write either lands
     /// before a sign-in or sign-out moves its folder, or is dropped. Taken before `count` when
@@ -236,18 +241,23 @@ impl Store {
     /// folders are made, tmp and trash emptied, every name the store does not use removed, the
     /// folder's writability tried, and the total counted (and evicted down if it is over the cap).
     /// A missing or relative `cache_dir`, or a folder that cannot be made or written: the store
-    /// passes images through.
+    /// passes images through, and still moves the session folders out at sign-in and sign-out
+    /// when `image-cache` is a real folder.
     pub fn open(cache_dir: Option<PathBuf>, limits: Limits) -> Store {
-        let prepared = cache_dir
+        let folder = cache_dir
             .filter(|dir| dir.is_absolute())
-            .map(|dir| dir.join(FOLDER))
-            .and_then(|root| prepare(&root).ok().map(|total| (root, total)));
+            .map(|dir| dir.join(FOLDER));
+        let prepared = folder
+            .as_ref()
+            .and_then(|root| prepare(root).ok().map(|total| (root.clone(), total)));
         let (root, total) = match prepared {
             Some((root, total)) => (Some(root), total),
             None => (None, 0),
         };
+        let clean_up = folder.filter(|folder| real_folder(folder));
         let store = Store {
             root,
+            clean_up,
             limits,
             partition: Mutex::default(),
             count: Mutex::new(Count {
@@ -302,64 +312,117 @@ impl Store {
     }
 
     /// After a sign-in: a new generation, nothing refused, and every other session's folder moved
-    /// into trash (emptied by `empty_trash`, in the background).
-    pub fn signed_in(&self, session: &str) {
+    /// into trash (emptied by `empty_trash`, in the background). Returns how many stayed in
+    /// v1/private (`trash`): 0 when every other session's folder is out.
+    pub fn signed_in(&self, session: &str) -> usize {
         let mut partition = self.partition();
         partition.generation += 1;
         partition.refused = None;
-        self.trash_others(session);
+        self.trash_others(session)
     }
 
     /// After a sign-out: a new generation, nothing refused, and every session's folder moved into
-    /// trash.
-    pub fn signed_out(&self) {
+    /// trash. Returns how many stayed in v1/private: 0 when none is left.
+    pub fn signed_out(&self) -> usize {
         let mut partition = self.partition();
         partition.generation += 1;
         partition.refused = None;
-        self.trash_all();
+        self.trash_all()
     }
 
-    fn trash_others(&self, keep: &str) {
-        self.trash(Some(keep));
+    fn trash_others(&self, keep: &str) -> usize {
+        self.trash(Some(keep))
     }
 
-    fn trash_all(&self) {
-        self.trash(None);
+    fn trash_all(&self) -> usize {
+        self.trash(None)
     }
 
     /// Moves the private folders, but `keep`, into trash; one that cannot be moved is deleted
-    /// where it is. Called with the partition's lock held; each folder is measured, moved and
-    /// counted under the count's.
-    fn trash(&self, keep: Option<&str>) {
-        let Some(root) = &self.root else { return };
-        let Ok(folders) = fs::read_dir(root.join(LAYOUT).join(PRIVATE)) else {
-            return;
+    /// where it is (`move_out`, which tries both again after each of the limits' delays). Done
+    /// whether or not the store is usable (`clean_up`). Goes through no link: image-cache, v1 and
+    /// v1/private must be real folders, and trash too for a move. Returns how many folders stay in
+    /// v1/private: each that was neither moved nor deleted after the last delay, and 1 when
+    /// v1/private cannot be listed. Called with the partition's lock held.
+    fn trash(&self, keep: Option<&str>) -> usize {
+        let Some(root) = &self.clean_up else { return 0 };
+        let layout = root.join(LAYOUT);
+        let private = layout.join(PRIVATE);
+        if ![root, &layout, &private]
+            .into_iter()
+            .all(|dir| real_folder(dir))
+        {
+            return 0;
+        }
+        let folders = match fs::read_dir(&private) {
+            Ok(folders) => folders,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return 0,
+            Err(_) => return 1,
         };
-        for folder in folders.flatten() {
+        let trash = root.join(TRASH);
+        let into = real_folder(&trash).then_some(trash.as_path());
+        let mut left = 0;
+        for folder in folders {
+            let Ok(folder) = folder else {
+                left += 1;
+                continue;
+            };
             let name = folder.file_name();
             if keep.is_some_and(|keep| name == keep) {
                 continue;
             }
-            let path = folder.path();
-            let to = root
-                .join(TRASH)
-                .join(format!("{}.{}", name.to_string_lossy(), next()));
-            let mut count = self.count();
-            let before = size(&path);
-            if fs::rename(&path, &to).is_err() {
-                if let Ok(kind) = folder.file_type() {
-                    let _ = remove(&path, kind);
-                }
+            let kind = folder.file_type().ok();
+            if !self.move_out(&folder.path(), &name.to_string_lossy(), kind, into) {
+                left += 1;
             }
-            // Whatever is still where it was (nothing, once moved or deleted) is still counted.
-            count.change(0, before.saturating_sub(size(&path)));
+        }
+        left
+    }
+
+    /// Moves one session's folder from v1/private into `into` (trash), or deletes it where it is
+    /// when it cannot be moved (or `into` is None), trying both again after each of the limits'
+    /// delays, as a write is: Windows refuses a rename or a delete while another process (an
+    /// antivirus, the indexer) holds a file in the folder open. True once it is gone. Each try is
+    /// measured, made and counted under the count's lock, which is let go between tries.
+    fn move_out(
+        &self,
+        path: &Path,
+        name: &str,
+        kind: Option<FileType>,
+        into: Option<&Path>,
+    ) -> bool {
+        let mut delays = self.limits.retry_delays.iter();
+        loop {
+            {
+                let mut count = self.count();
+                let before = size(path);
+                let moved = into.is_some_and(|trash| {
+                    fs::rename(path, trash.join(format!("{name}.{}", next()))).is_ok()
+                });
+                if !moved {
+                    if let Some(kind) = kind {
+                        let _ = remove(path, kind);
+                    }
+                }
+                // Whatever is still where it was (nothing, once moved or deleted) is still counted.
+                count.change(0, before.saturating_sub(size(path)));
+            }
+            if matches!(fs::symlink_metadata(path), Err(e) if e.kind() == io::ErrorKind::NotFound) {
+                return true;
+            }
+            match delays.next() {
+                Some(delay) => thread::sleep(*delay),
+                None => return false,
+            }
         }
     }
 
-    /// Deletes what is in trash.
+    /// Deletes what is in trash, going through no link.
     pub fn empty_trash(&self) {
-        if let Some(root) = &self.root {
-            let _ = retain(&root.join(TRASH), |_, _| false);
+        let Some(root) = &self.clean_up else { return };
+        let trash = root.join(TRASH);
+        if real_folder(root) && real_folder(&trash) {
+            let _ = retain(&trash, |_, _| false);
         }
     }
 
@@ -612,6 +675,11 @@ fn retain(dir: &Path, keep: impl Fn(&str, FileType) -> bool) -> io::Result<()> {
     Ok(())
 }
 
+/// Whether `path` is a real folder, not a link to one (nor, on Windows, a junction).
+fn real_folder(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|meta| meta.is_dir())
+}
+
 /// `path` as a real folder: a file or a link in its place is removed first.
 fn real_dir(path: &Path) -> io::Result<()> {
     match fs::symlink_metadata(path) {
@@ -706,7 +774,7 @@ fn touch(path: &Path) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::images::check::samples;
     use crate::images::Picture;
@@ -1178,6 +1246,199 @@ mod tests {
         assert_eq!(files_in(&elsewhere), ["keep.txt"]);
     }
 
+    /// M1-NAT-1: a store whose first-use scan failed (here its tmp/ refuses new files) passes
+    /// images through, and still moves the session folders out of v1/private at sign-in and at
+    /// sign-out.
+    #[cfg(unix)]
+    #[test]
+    fn a_store_whose_scan_failed_still_moves_the_session_folders_out() {
+        let dir = tempfile::tempdir().unwrap();
+        let private = root(dir.path()).join("v1/private");
+        {
+            let store = open(dir.path());
+            for session in [SESSION, OTHER] {
+                let ticket = store.ticket(session).unwrap();
+                assert_eq!(
+                    store.write(&member(), &key_of(&member()), &png(1), Some(&ticket)),
+                    Written::Stored
+                );
+            }
+        }
+        let Some(_refusing) = refuse_changes(&root(dir.path()).join("tmp")) else {
+            eprintln!("skipped: no folder here refuses new files to this account");
+            return;
+        };
+        let store = open(dir.path());
+        assert!(!store.usable());
+        assert_eq!(store.signed_in(OTHER), 0);
+        assert!(!private.join(SESSION).exists(), "sign-in left a folder");
+        assert!(private.join(OTHER).is_dir());
+        assert_eq!(store.signed_out(), 0);
+        assert!(!private.join(OTHER).exists(), "sign-out left a folder");
+        assert_eq!(files_in(&private), Vec::<String>::new());
+        store.empty_trash();
+        assert_eq!(
+            files_in(&root(dir.path()).join("trash")),
+            Vec::<String>::new()
+        );
+    }
+
+    /// The limits' delays, as a build has them: 50, 100 and 200 ms.
+    fn retrying() -> Limits {
+        Limits {
+            retry_delays: [50, 100, 200].map(Duration::from_millis),
+            ..limits()
+        }
+    }
+
+    /// M1-NAT-1: a session's folder that refuses its move and its deletion for a while (here its
+    /// mode, or its immutable attribute for root; on Windows a file in it held open without delete
+    /// sharing, as an antivirus or the indexer does) is tried again with the limits' delays, as a
+    /// write is, and goes once it lets go.
+    #[cfg(unix)]
+    #[test]
+    fn sign_out_tries_a_refusing_folder_again_with_the_limits_delays() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(Some(dir.path().to_path_buf()), retrying());
+        let private = root(dir.path()).join("v1/private");
+        let ticket = store.ticket(SESSION).unwrap();
+        assert_eq!(
+            store.write(&member(), &key_of(&member()), &png(1), Some(&ticket)),
+            Written::Stored
+        );
+        let Some(refusing) = refuse_changes(&private.join(SESSION)) else {
+            eprintln!("skipped: no folder here refuses changes to this account");
+            return;
+        };
+        // Let go after 100 ms: within the delays (the third try comes after 150 ms).
+        let letting_go = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(100));
+            drop(refusing);
+        });
+        assert_eq!(store.signed_out(), 0);
+        letting_go.join().unwrap();
+        assert!(!private.join(SESSION).exists(), "sign-out left a folder");
+        assert_eq!(files_in(&private), Vec::<String>::new());
+        // One that refuses past the last delay is reported, and goes at the next sign-out.
+        let ticket = store.ticket(OTHER).unwrap();
+        assert_eq!(
+            store.write(&member(), &key_of(&member()), &png(1), Some(&ticket)),
+            Written::Stored
+        );
+        let refusing = refuse_changes(&private.join(OTHER)).unwrap();
+        assert_eq!(store.signed_out(), 1);
+        assert_eq!(files_in(&private), [OTHER]);
+        drop(refusing);
+        assert_eq!(store.signed_out(), 0);
+        assert_eq!(files_in(&private), Vec::<String>::new());
+    }
+
+    /// M1-NAT-1, on Windows: a file in a session's folder held open without delete sharing, as an
+    /// antivirus or the indexer can, refuses the folder's move and its deletion. Sign-out tries
+    /// again with the limits' delays: the folder goes once the holder lets go within them, and a
+    /// holder that never lets go is reported.
+    #[cfg(windows)]
+    #[test]
+    fn sign_out_tries_a_folder_held_open_again_and_reports_one_still_held() {
+        use std::os::windows::fs::OpenOptionsExt;
+        // Read sharing only: no FILE_SHARE_DELETE, nor FILE_SHARE_WRITE.
+        const FILE_SHARE_READ: u32 = 0x1;
+        let hold = |path: &Path| {
+            OpenOptions::new()
+                .read(true)
+                .share_mode(FILE_SHARE_READ)
+                .open(path)
+                .unwrap()
+        };
+        let entry_of = |folder: &Path| {
+            fs::read_dir(folder)
+                .unwrap()
+                .next()
+                .unwrap()
+                .unwrap()
+                .path()
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(Some(dir.path().to_path_buf()), retrying());
+        let private = root(dir.path()).join("v1/private");
+        let ticket = store.ticket(SESSION).unwrap();
+        assert_eq!(
+            store.write(&member(), &key_of(&member()), &png(1), Some(&ticket)),
+            Written::Stored
+        );
+        let holder = hold(&entry_of(&private.join(SESSION)));
+        // Let go after 100 ms: within the delays (the third try comes after 150 ms).
+        let letting_go = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(100));
+            drop(holder);
+        });
+        assert_eq!(store.signed_out(), 0);
+        letting_go.join().unwrap();
+        assert!(!private.join(SESSION).exists(), "sign-out left a folder");
+        // Held past the last delay: reported, and gone at the next sign-out once let go.
+        let ticket = store.ticket(OTHER).unwrap();
+        assert_eq!(
+            store.write(&member(), &key_of(&member()), &png(1), Some(&ticket)),
+            Written::Stored
+        );
+        let holder = hold(&entry_of(&private.join(OTHER)));
+        assert_eq!(store.signed_out(), 1);
+        assert!(private.join(OTHER).is_dir());
+        drop(holder);
+        assert_eq!(store.signed_out(), 0);
+        assert!(!private.join(OTHER).exists());
+        store.empty_trash();
+        assert_eq!(
+            files_in(&root(dir.path()).join("trash")),
+            Vec::<String>::new()
+        );
+    }
+
+    /// The clean-up goes through no link: with a link in image-cache's place (refused by the
+    /// first-use scan, R5a), or in v1's when the scan could not remove it (image-cache itself
+    /// refuses changes), sign-in, sign-out and emptying trash leave what the link points to.
+    #[cfg(unix)]
+    #[test]
+    fn the_clean_up_of_a_store_whose_scan_failed_follows_no_link() {
+        use std::os::unix::fs::symlink;
+        let dir = tempfile::tempdir().unwrap();
+        let outside = dir.path().join("outside");
+        let held = outside.join("v1/private").join(SESSION);
+        fs::create_dir_all(&held).unwrap();
+        fs::write(held.join("keep.img"), b"x").unwrap();
+        fs::create_dir_all(outside.join("trash/kept")).unwrap();
+        // A link in image-cache's place.
+        symlink(&outside, root(dir.path())).unwrap();
+        let store = open(dir.path());
+        assert!(!store.usable());
+        assert_eq!(store.signed_in(OTHER), 0);
+        assert_eq!(store.signed_out(), 0);
+        store.empty_trash();
+        assert_eq!(fs::read(held.join("keep.img")).unwrap(), b"x");
+        assert!(outside.join("trash/kept").is_dir());
+        // A link in v1's place, in an image-cache that refuses changes, so the scan cannot
+        // replace it.
+        let dir = tempfile::tempdir().unwrap();
+        let cache = root(dir.path());
+        fs::create_dir_all(cache.join("tmp")).unwrap();
+        fs::create_dir_all(cache.join("trash")).unwrap();
+        symlink(outside.join("v1"), cache.join("v1")).unwrap();
+        let Some(_refusing) = refuse_changes(&cache) else {
+            eprintln!("skipped: no folder here refuses changes to this account");
+            return;
+        };
+        let store = open(dir.path());
+        assert!(!store.usable());
+        assert!(fs::symlink_metadata(cache.join("v1"))
+            .unwrap()
+            .file_type()
+            .is_symlink());
+        assert_eq!(store.signed_in(OTHER), 0);
+        assert_eq!(store.signed_out(), 0);
+        store.empty_trash();
+        assert_eq!(fs::read(held.join("keep.img")).unwrap(), b"x");
+    }
+
     #[test]
     fn trash_others_keeps_only_the_named_folder_and_trash_all_empties_private() {
         let dir = tempfile::tempdir().unwrap();
@@ -1494,7 +1755,7 @@ mod tests {
     /// no mode stops, by the immutable attribute where the file system has it. None when neither
     /// works here: the test then says so and checks nothing.
     #[cfg(unix)]
-    fn refuse_changes(dir: &Path) -> Option<Refusing> {
+    pub(in crate::images) fn refuse_changes(dir: &Path) -> Option<Refusing> {
         use std::os::unix::fs::PermissionsExt;
         let refuses = |dir: &Path| {
             let probe = dir.join("probe");
@@ -1534,7 +1795,7 @@ mod tests {
 
     /// A folder made to refuse changes, given back its mode and attributes when dropped.
     #[cfg(unix)]
-    struct Refusing {
+    pub(in crate::images) struct Refusing {
         dir: PathBuf,
         immutable: bool,
     }

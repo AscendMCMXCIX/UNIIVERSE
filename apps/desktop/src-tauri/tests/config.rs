@@ -414,7 +414,7 @@ fn the_window_s_size_and_position_are_saved_before_an_update_installs() {
 
 /// Every print in the shell: the file under src/, the line, and why it holds no address. A print
 /// that is not here fails the_shell_prints_no_address until it is listed with its reason.
-const PRINTS: [(&str, &str, &str); 6] = [
+const PRINTS: [(&str, &str, &str); 10] = [
     (
         "links.rs",
         "eprintln!(\"{}\", describe(request, kind, opened, url));",
@@ -430,9 +430,16 @@ const PRINTS: [(&str, &str, &str); 6] = [
     ),
     (
         "images/mod.rs",
-        "eprintln!(\"[images] {step}: the members' pictures could not be moved\");",
+        "eprintln!(\"{}\", lifecycle_line(step, left));",
         "a sign-in's or a sign-out's note in development builds when the members' pictures could \
-         not be moved: fixed text only (src/images/mod.rs, lifecycle_note)",
+         not be moved, or session folders stayed: fixed text and a count, never a folder's name, \
+         a path or a token (src/images/mod.rs, lifecycle_line, and its test \
+         a_sign_in_s_or_out_s_note_gives_a_count_only)",
+    ),
+    (
+        "images/mod.rs",
+        "eprintln!(\"skipped: no folder here refuses changes to this account\");",
+        "a unit test's fixed note that this account could not make a folder refuse changes",
     ),
     (
         "images/store.rs",
@@ -448,6 +455,21 @@ const PRINTS: [(&str, &str, &str); 6] = [
         "images/store.rs",
         "eprintln!(\"skipped: no folder here refuses new files to this account\");",
         "a unit test's fixed note that this account could not make a folder refuse new files",
+    ),
+    (
+        "images/store.rs",
+        "eprintln!(\"skipped: no folder here refuses new files to this account\");",
+        "the same note in a second unit test",
+    ),
+    (
+        "images/store.rs",
+        "eprintln!(\"skipped: no folder here refuses changes to this account\");",
+        "a unit test's fixed note that this account could not make a folder refuse changes",
+    ),
+    (
+        "images/store.rs",
+        "eprintln!(\"skipped: no folder here refuses changes to this account\");",
+        "the same note in a second unit test",
     ),
 ];
 
