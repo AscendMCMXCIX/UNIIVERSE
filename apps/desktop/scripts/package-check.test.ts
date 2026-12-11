@@ -19,12 +19,15 @@ import { type CheckResult, EXIT, anonymize, commandMessage, summaryCell, verdict
     Windows PowerShell's Add-Type uses), and A7's Get-Verdict and the scripts' hiding of names give
     the same answers as the JavaScript.
   The checks themselves are not run here: they install packages, make an account and turn Defender on.
+  D4's BitLocker probe (bitlocker-probe.ps1, by hand only with bitlocker_probe ticked) is held to the
+  same rules where they apply: ASCII, parsed with no newer syntax, its C# compiled as C# 5, its user's
+  name and passwords masked before use, and its hiding of names, GUIDs, SIDs and recovery passwords.
 */
 
 const here = dirname(fileURLToPath(import.meta.url));
 const desktop = join(here, "..");
 const text = (file: string) => readFileSync(file, "utf8").replace(/\r\n/g, "\n");
-const SCRIPTS = ["package-check.ps1", "standard-user-check.ps1", "standard-user-session.ps1"].map((name) => join(here, name));
+const SCRIPTS = ["package-check.ps1", "standard-user-check.ps1", "standard-user-session.ps1", "bitlocker-probe.ps1"].map((name) => join(here, name));
 
 const pass = (name: string): CheckResult => ({ name, outcome: "pass" });
 const fail = (name: string): CheckResult => ({ name, outcome: "fail" });
@@ -195,6 +198,32 @@ describe("the package checks' files, as text", () => {
       "$plain = $null",
     ]);
   });
+
+  it("mask the BitLocker probe's user name and each password before anything uses them, and hide this machine and account from the start", () => {
+    const probe = text(join(here, "bitlocker-probe.ps1"));
+    const lines = probe.split("\n").map((line) => line.trim());
+    const at = (line: string) => {
+      const index = lines.indexOf(line);
+      expect(index, line).toBeGreaterThan(-1);
+      return index;
+    };
+    // The machine's and the runner's account's names are hidden from every printed text, from its first line on.
+    expect(probe).toContain("foreach ($known in @($env:COMPUTERNAME, $env:USERDOMAIN, $env:USERNAME)) { if ($known) { $script:Secrets.Add($known) } }");
+    // A password: hidden and masked as it is made, before it is returned to anything that uses it.
+    const password = at("$plain = 'Aa1!' + [Convert]::ToBase64String($bytes)");
+    expect(lines.slice(password + 1, password + 4)).toEqual(["$script:Secrets.Add($plain)", 'Write-Host "::add-mask::$plain"', "return $plain"]);
+    // The user's name: hidden and masked before the account is made.
+    const name = at("$name = 'blp' + [guid]::NewGuid().ToString('N').Substring(0, 12)");
+    expect(lines.slice(name + 1, name + 3)).toEqual(["$script:Secrets.Add($name)", 'Write-Host "::add-mask::$name"']);
+    expect(lines.findIndex((line) => line.startsWith("New-LocalUser "))).toBeGreaterThan(name + 2);
+    // Every password the probe uses comes from New-Password.
+    expect(lines.filter((line) => /ConvertTo-SecureString/.test(line))).toEqual([
+      "$secure = ConvertTo-SecureString -String $plain -AsPlainText -Force",
+      "$secure = ConvertTo-SecureString -String (New-Password) -AsPlainText -Force",
+    ]);
+    expect(lines.filter((line) => line.includes("$plain = ")).length).toBe(2);
+    expect(lines).toContain("$plain = New-Password");
+  });
 });
 
 // Windows PowerShell itself on Windows (the scripts' target); pwsh elsewhere, where it is installed.
@@ -242,16 +271,25 @@ if ($problems.Count) { $problems } else { 'parsed' }`;
     120_000,
   );
 
-  it.each(["package-check.ps1", "standard-user-check.ps1"])(
+  it.each(["package-check.ps1", "standard-user-check.ps1", "bitlocker-probe.ps1"])(
     "compiles %s's C# as C# 5, the language of the .NET Framework's compiler",
     (name) => {
       const options = windows ? "" : " -CompilerOptions '-langversion:5'";
+      // The source is the here-string after -TypeDefinition, or the one the script assigns to the variable there.
       const script = `$tokens = $null; $errors = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile($env:SCRIPT_FILE, [ref] $tokens, [ref] $errors)
 $sources = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'Add-Type' }, $true) | ForEach-Object {
   $elements = $_.CommandElements
   for ($i = 0; $i -lt $elements.Count - 1; $i++) {
-    if ($elements[$i] -is [System.Management.Automation.Language.CommandParameterAst] -and $elements[$i].ParameterName -eq 'TypeDefinition') { $elements[$i + 1].Value }
+    if ($elements[$i] -is [System.Management.Automation.Language.CommandParameterAst] -and $elements[$i].ParameterName -eq 'TypeDefinition') {
+      $value = $elements[$i + 1]
+      if ($value -is [System.Management.Automation.Language.VariableExpressionAst]) {
+        $variable = $value.VariablePath.UserPath
+        $assigned = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left -is [System.Management.Automation.Language.VariableExpressionAst] -and $n.Left.VariablePath.UserPath -eq $variable }, $true))
+        if ($assigned.Count -ne 1) { throw "$($assigned.Count) assignments of $variable" }
+        $assigned[0].Right.Expression.Value
+      } else { $value.Value }
+    }
   }
 })
 if ($sources.Count -ne 1) { throw "$($sources.Count) C# sources" }
@@ -294,6 +332,49 @@ ConvertTo-Json -InputObject @($answers) -Depth 4 -Compress`;
       expect(a7.output).toBe("Add-AppxPackage %USERPROFILE%\\AppData\\Local\\x failed for <the test user> on <this machine> (<the runner's account>, <SID>); %USERPROFILE%/x");
       const actions = runPowerShell(`${DEFINE}\nHide-Text $env:SAMPLE`, { ...env, USERNAME: "uvcheck1a2b3c", SCRIPT_FILE: join(here, "package-check.ps1"), FUNCTIONS: "Hide-Text" });
       expect(actions.output).toBe("Add-AppxPackage %USERPROFILE%\\AppData\\Local\\x failed for <this account> on <this machine> (runneradmin, <SID>); %USERPROFILE%/x");
+    },
+    120_000,
+  );
+
+  it(
+    "hides, in the BitLocker probe's output, this machine, the accounts, its user and passwords, GUIDs but the property keys, SIDs and recovery passwords",
+    () => {
+      const sample =
+        "Access denied on FV-AZ123-456 for C:\\Users\\blp0123456789ab\\x as runneradmin; protector {01234567-89AB-CDEF-0123-456789ABCDEF}, key {2D15A9A1-A556-4189-91AD-027458F11A07}; S-1-5-21-1004336348-1177238915-682003330-1001 and S-1-5-32-545; pw 123456-123456-123456-123456-123456-123456-123456-123456; x Aa1!secretpassword+/= y";
+      const script = `${DEFINE}
+$script:Secrets = New-Object 'System.Collections.Generic.List[string]'
+foreach ($known in @('fv-az123-456', 'runneradmin', 'blp0123456789ab', 'Aa1!secretpassword+/=')) { $script:Secrets.Add($known) }
+$script:PublicGuids = @('2d15a9a1-a556-4189-91ad-027458f11a07')
+Hide $env:SAMPLE`;
+      const run = runPowerShell(script, { SCRIPT_FILE: join(here, "bitlocker-probe.ps1"), FUNCTIONS: "Hide", SAMPLE: sample });
+      expect(run.output).toBe(
+        "Access denied on <hidden> for C:\\Users\\<hidden>\\x as <hidden>; protector <guid>, key {2D15A9A1-A556-4189-91AD-027458F11A07}; <sid> and S-1-5-32-545; pw <recovery password>; x <hidden> y",
+      );
+    },
+    120_000,
+  );
+
+  it(
+    "reads fveapi's status flags in the BitLocker probe as windows_exporter does, a locked volume first",
+    () => {
+      const table: [number, string][] = [
+        [0x00000004, "off"],
+        [0x000401a1, "encryption paused"],
+        [0x00042121, "encrypting"],
+        [0x00041109, "on"],
+        [0x00045309, "on"],
+        [0x00040509, "suspended"],
+        [0x00041909, "locked"],
+        [0x00040191, "decryption paused"],
+        [0x00042111, "decrypting"],
+        [0x00040409, "clear key, no protector"],
+        [0x00000000, "unknown"],
+        [0x00000001, "unknown"],
+      ];
+      const script = `${DEFINE}
+@($env:FLAGS.Split(',') | ForEach-Object { Get-FveState ([uint32] $_) }) -join '|'`;
+      const run = runPowerShell(script, { SCRIPT_FILE: join(here, "bitlocker-probe.ps1"), FUNCTIONS: "Get-FveState", FLAGS: table.map(([flags]) => String(flags)).join(",") });
+      expect(run.output.split("|")).toEqual(table.map(([, state]) => state));
     },
     120_000,
   );

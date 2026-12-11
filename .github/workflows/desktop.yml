@@ -30,21 +30,32 @@
 # push cancels the run it supersedes. Every job has a time limit, and the native check one of its own.
 #
 # The package checks (D2 and A7 of docs/2.0/PLAN.md, after the owner chose the Microsoft Store on
-# 11 Dec 2026) run only when the workflow is started by hand with its input package_checks ticked (it
-# is off unless ticked, and a pull request's run has no inputs), as more steps of the Windows job,
-# inside D5: no other workflow, trigger, schedule or job. They pack the release build and the WebDriver build as MSIX packages, signed with
-# a certificate made in the job, its key non-exportable and its public part trusted on that disposable
-# runner only, then deleted (never stored, uploaded or taken from a secret); install them, start them
-# from their package and check WebView2, the app's data folders and Credential Manager inside the
-# package, then uninstall them and report what is left (D2, scripts/package-check.ps1 and
-# package-check.mjs). A7 then makes a new local standard user (a random password, never printed),
-# turns Defender's real-time protection back on where the runner allows it (proved by its catching the
-# EICAR test file), and has that user install, start and remove the MSIX package and the NSIS
-# installer (scripts/standard-user-check.ps1 and standard-user-session.ps1). What the runner does not
-# let a check decide (it cannot start a package, or Defender cannot be turned on and proved) is
-# reported as inconclusive with the reason, in the summary and as a warning; the step then exits 2,
-# never 0. Every package step has a time limit of its own. Their output is counts, states and
-# anonymous labels: "the test user", never a name, a machine identifier, a token or a password.
+# 11 Dec 2026) run only when the workflow is started by hand with its input package_checks ticked
+# (it is off unless ticked, and a pull request's run has no inputs), as more steps of the Windows
+# job, inside D5: no other workflow, trigger, schedule or job. They pack the release build and the
+# WebDriver build as MSIX packages, signed with a certificate made in the job, its key
+# non-exportable and its public part trusted on that disposable runner only, then deleted (never
+# stored, uploaded or taken from a secret); install them, start them from their package and check
+# WebView2, the app's data folders and Credential Manager inside the package, then uninstall them
+# and report what is left (D2, scripts/package-check.ps1 and package-check.mjs). A7 then makes a new
+# local standard user (a random password, never printed), turns Defender's real-time protection back
+# on where the runner allows it (proved by its catching the EICAR test file), and has that user
+# install, start and remove the MSIX package and the NSIS installer (scripts/standard-user-check.ps1
+# and standard-user-session.ps1). What the runner does not let a check decide (it cannot start a
+# package, or Defender cannot be turned on and proved) is reported as inconclusive with the reason,
+# in the summary and as a warning; the step then exits 2, never 0. Every package step has a time
+# limit of its own. Their output is counts, states and anonymous labels: "the test user", never a
+# name, a machine identifier, a token or a password.
+#
+# The BitLocker probe (D4 of docs/2.0/PLAN.md: whether the app can confirm that member data would
+# land on a drive BitLocker protects) runs the same way, only with its own input bitlocker_probe
+# ticked, as the Windows job's last step before the upload (scripts/bitlocker-probe.ps1). It reads
+# every way of telling a drive's BitLocker state, as the runner's administrator and as a new standard
+# user (a random name and password, both masked), on the fixed drives and on a 2 GB VHDX taken
+# through BitLocker's states. It installs the BitLocker feature (no restart) and removes everything
+# else it made; it prints states and values only, keeps to a budget of its own (20 minutes inside
+# the step's 25) and never fails the job. Both inputs at once can outlast the job's 75 minutes, so
+# they are best run apart.
 #
 # In each job the cheap checks come first. Once the code type-checks, each later check runs even when
 # another failed (it names what it needs), so one run reports every failure.
@@ -90,12 +101,17 @@ on:
       - ".npmrc"
       - ".gitattributes"
       - ".github/workflows/desktop.yml"
-  # By hand: the branch as it stands. package_checks, off unless ticked, adds D2's and A7's package
-  # checks to the Windows job (gh workflow run desktop.yml --ref <branch> -f package_checks=true).
+  # By hand: the branch as it stands. Each input is off unless ticked: package_checks adds D2's and
+  # A7's package checks to the Windows job (gh workflow run desktop.yml --ref <branch> -f
+  # package_checks=true), bitlocker_probe D4's BitLocker probe (-f bitlocker_probe=true).
   workflow_dispatch:
     inputs:
       package_checks:
         description: "Also run D2's MSIX check and A7's standard-user install on Windows (about 15 to 25 more minutes)"
+        type: boolean
+        default: false
+      bitlocker_probe:
+        description: "Also run the D4 BitLocker probe at the end of the Windows job (up to 25 more minutes)"
         type: boolean
         default: false
 
@@ -205,9 +221,11 @@ jobs:
     # Generous: the limit costs nothing unless a run hangs.
     timeout-minutes: 75
     env:
-      # The package checks (D2 and A7): only on a run started by hand with package_checks ticked; false
-      # on a pull request's run, which has no inputs. Each of their steps names it first in its if.
+      # The package checks (D2 and A7) and the BitLocker probe (D4): each only on a run started by hand
+      # with its input ticked; false on a pull request's run, which has no inputs. Each of their steps
+      # names its variable first in its if, and nothing else reads the inputs.
       PACKAGE_CHECKS: ${{ github.event_name == 'workflow_dispatch' && inputs.package_checks }}
+      BITLOCKER_PROBE: ${{ github.event_name == 'workflow_dispatch' && inputs.bitlocker_probe }}
     steps:
       # The image as it is, before anything changes it: its version, Windows, the WebView2 runtime
       # (installed silently from Microsoft's Evergreen bootstrapper, its signature checked, if the image
@@ -453,6 +471,19 @@ jobs:
         timeout-minutes: 5
         shell: pwsh
         run: powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File apps\desktop\scripts\package-check.ps1 -Action Cleanup -Out "$env:RUNNER_TEMP\package-check"
+      # D4 (only when BITLOCKER_PROBE is true): every way of telling whether a drive is protected by
+      # BitLocker, read as the runner's administrator and as a new standard user, on the fixed drives
+      # and on a 2 GB VHDX taken through BitLocker's states; the report goes to the log and the
+      # summary. It needs nothing the build made, so it runs after a failed step too. Last but the
+      # upload: it installs the BitLocker feature and makes a user and a disk, so no check runs after
+      # it. It never fails the job; its own budget (20 minutes) ends it before this limit.
+      - id: bitlocker-probe
+        name: "BitLocker probe (D4, by hand only)"
+        if: ${{ !cancelled() && env.BITLOCKER_PROBE == 'true' }}
+        continue-on-error: true
+        timeout-minutes: 25
+        shell: pwsh
+        run: powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File apps\desktop\scripts\bitlocker-probe.ps1
       - uses: actions/upload-artifact@v7
         if: failure()
         with:
