@@ -157,6 +157,8 @@ A design of 10 Dec 2026 found both feasible on GitHub's `windows-2025` runner, w
 - **D2's packaging check:** the app is packaged as MSIX with a throwaway certificate, trusted only on the disposable runner, then installed and run. It tests WebView2, the data folders and Credential Manager inside a package, before the owner chooses between the Store and a signed installer.
 - **A7's install check:** the app is installed and run as a newly created standard user, with Defender scanning: the runner image's exclusions of `C:\` and `D:\` removed; real-time protection, behaviour monitoring, and download and script scanning turned back on; and Defender in normal, not passive, mode. Once Defender is on, it must also catch the standard antivirus test file (EICAR). If the runner will not turn Defender on, it skips its Defender checks, says why, and still runs the install checks.
 
+*Note, 11 Dec 2026, after phase 7's exit check (the decision above is unchanged):* both checks have since run by hand on the runner and passed, in run 48732136431 at `9771cde` and in phase 7's exit check, run 48780772937 at `eb0693c`: D2's 12 checks passed, with D2.7 skipped by design, and A7's 12 of 12, with Defender in normal mode, real-time protection on, no exclusions and the test file caught. Neither needed a paid runner or a real certificate. What they found, what uninstalling leaves included, is in `TESTING.md` §2 and `PLAN.md` §8 (phase 16).
+
 **Back to the owner** if either needs a paid runner or a real certificate.
 
 ### No Vercel deployment for the 2.0 branches
