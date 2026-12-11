@@ -14,6 +14,34 @@
 - **In progress:** a session or an open PR is on it.
 - **Retired:** removed on purpose. Do not bring it back.
 
+## Multikills redesign and Leaderboards without pop-outs (the owner's request of 10 Dec 2026)
+
+**Status: in progress.** The method audit is deployed; the board's PR is waiting on CI and the owner's approval of the screenshots.
+
+- **Method audit, deployed:** #390 was merged on 10 Dec 2026 as 347af8c2.
+  - Production check 48675876151 passed.
+  - Data jobs 48676908520 (`multikill-method`) ran on production. It covered 3,996 member games and a pool of 22,094 comparison games in 664 champion-and-role groups, with no duplicates and no missing counters.
+  - Its results and the decisions taken from them are in docs/TEAM_LEADERBOARDS.md, "The method audit, 10 Dec 2026":
+    - each member is compared with a pool that leaves out their own matches;
+    - 25 games per group and 80% coverage, with K 25;
+    - no queue factor;
+    - game length is reported, not adjusted, because it changes no place;
+    - figures are shown as whole numbers.
+- **The board (this PR):**
+  - Performance (the default), Total and Rate modes.
+  - The columns are Double, Triple, Quadra, Penta and Total, always in full, each sortable, then the mode's figure. Games played sit under each name.
+  - Insufficient data is marked plainly.
+  - Every Peek, ⓘ tip and the Score breakdown are removed from the Leaderboards page. The record's match window stays, and names link to profiles.
+- **After the deploy:**
+  - The integrity job's next refresh writes the stored rates with each member's own totals.
+  - Then run Data jobs `multikill-method`, which should show leave-one-out maxAbsDelta 0, and read the stored row's size (estimated at 45–50 KB).
+
+**Known, tracked:**
+- At 1366×768 the board shows 5 rows a page. A sixth would need the foot moved into the shared pager's row.
+- "Extra" heads the figure column in both Performance and Total.
+- Season-record holders' names open the record's game, not the profile.
+- On tablets, the avatar-menu Escape test (e2e/mobile-nav.spec.ts:568) fails at times under load. The cause is not in this change.
+
 ## Mobile Match History: the original restored and refined (the owner's request of 8 Dec 2026)
 
 The owner preferred the original game window on a phone, its design, structure and navigation: the feedback of 7 Dec was about how it used the screen, not the design. So #380's redesign is reverted and the original refined in proportion only. Player | Build | Scoreboard, Build Path | Skill Order | Runes, Previous and Next, the figures, their order and the scoreboard's structure are the original's; nothing is folded, merged or added. Tablets and desktops are unchanged. No migration, no new dependency, no new request.

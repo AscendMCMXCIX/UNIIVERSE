@@ -71,8 +71,6 @@ const NAMES: Array<{ file: string; fragment: string; kind: Kind; what: string }>
   { file: "src/components/ui/data-status.tsx", fragment: "Check Riot for new games, rank and mastery now", kind: "name", what: "Refresh's name where only its icon shows" },
   { file: "src/components/ui/data-list.tsx", fragment: "{unplaced}", kind: "name", what: "the dash where a row has no place (\"Provisional\")" },
   { file: "src/components/ui/data-list.tsx", fragment: "words ??", kind: "name", what: "a tie's \"=4\" mark in words (\"Tied for 4th\")" },
-  { file: "src/components/leaderboards/recent-leaderboards.tsx", fragment: "r.note", kind: "name", what: "the gap's short token (\"−1\") in words (\"1 win behind 3rd\")" },
-  { file: "src/components/leaderboards/recent-leaderboards.tsx", fragment: "roleTitle", kind: "name", what: "the main role's badge: the role and its games" },
   { file: "src/components/players/all-champions.tsx", fragment: "in these filters", kind: "name", what: "the games' share bar, its value in words" },
   // Values shown whole where the page may cut them short.
   { file: "src/components/team/team-roster.tsx", fragment: "sg.reasons.join", kind: "truncation", what: "a suggestion's reasons, cut to one line" },
@@ -105,7 +103,6 @@ const NAMES: Array<{ file: string; fragment: string; kind: Kind; what: string }>
   { file: "src/components/admin/preview-studio.tsx", fragment: "preview, ${d.label}", kind: "name", what: "the preview frame's name (its page and screen size)" },
   { file: "src/components/settings/diagnostics-panel.tsx", fragment: "{e.error}", kind: "truncation", what: "a job's error, cut to one line" },
   { file: "src/components/ui/data-list.tsx", fragment: "{hint}", kind: "name", what: "a row's marks in words (its tie, gap or milestones), anywhere on the row" },
-  { file: "src/components/leaderboards/leaderboards-peek.tsx", fragment: "{hint}", kind: "name", what: "a Peek row's marks in words, as RowLink's hint layer (the same row, opening the Peek)" },
 ];
 
 function sources(dir: string): string[] {

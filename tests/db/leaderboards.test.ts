@@ -200,7 +200,7 @@ describe("team leaderboards data", () => {
     expect(form.note).toMatch(/^\d+ full windows on \d+ places · \d+ members$/);
     const records = steps.find((s) => s.name === "leaderboards.records")!;
     expect(records.error).toBeUndefined();
-    expect(records.note).toMatch(/^\d+ games this season · \d+ of 7 records held · \d+ ranked on the multikill board · \d+ milestones$/);
+    expect(records.note).toMatch(/^\d+ games this season · \d+ of 7 records held · \d+ on the multikill board · \d+ milestones$/);
     // The multikill score's champion rates (1 Dec 2026): one step that reads the stored row (or works the rates out without storing
     // them when none are stored: the probe changes nothing), counts only; the retired comparison's three steps (its load, its
     // statement explained, its statistics) are gone.

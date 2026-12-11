@@ -50,7 +50,9 @@ describe("Recent form's rows", () => {
     expect(Object.keys(rows)).toEqual(["ash", "bo", "cy", "di", "ed"]);
     for (const [id, r] of Object.entries(rows)) {
       for (const testId of ["form-record", "form-dates", "form-role", "form-bar", "card-name", "form-gap", "form-place", "form-win-rate", "form-meta"]) expect(count(r, new RegExp(`data-testid="${testId}"`, "g")), `${id}: ${testId}`).toBe(1);
-      expect(count(r, /data-row-link=""/g), `${id}: one link`).toBe(1);
+      // The row itself is no link (10 Dec 2026: no Peek); the name is the profile's link.
+      expect(count(r, /data-row-link=""/g), `${id}: no row link`).toBe(0);
+      expect(count(r, /data-testid="board-member-profile"/g), `${id}: the name's link`).toBe(1);
     }
     // One group: the ranking. No provisional strip, no last group of members without enough games.
     expect(html).not.toMatch(/form-provisional|form-not-enough|Not enough recent games|Provisional/);
@@ -62,7 +64,8 @@ describe("Recent form's rows", () => {
     for (const id of ["bo", "cy", "di", "ed"]) expect(rows[id]).not.toContain("text-gold");
     expect(textOf(rows.ash!, "form-gap")).toBe("—");
     expect(rows.ash).not.toContain("form-note");
-    expect(rows.ash).toMatch(/title="Support: 14 of 20 games"/);
+    // No tooltip carries the role's games (they are read out): no title on the role.
+    expect(rows.ash).not.toMatch(/title="Support: 14 of 20 games"/);
   });
 
   it("a shared place reads 2=, Tied for 2nd, and its bracket joins the two rows", () => {
@@ -72,9 +75,8 @@ describe("Recent form's rows", () => {
       expect(rows[id]).toMatch(/pointer-events-none absolute col-\[1\/2\] -right-1/);
       expect(rows[id]).toContain("data-tied");
     }
-    // The row's tooltip names the tie first, then the gap's sentence and the role's games, from the
-    // aria-hidden layer inside the row's link (RowLink's hint).
-    expect(rows.bo).toContain('<span aria-hidden="true" title="Tied for 2nd. Bo draws level with Ash by winning their next game. Mid: 14 of 20 games" class="absolute inset-0 rounded-[inherit]"></span></a>');
+    // No row tooltip (10 Dec 2026): the tie is the place's own words, the gap's sentence read out.
+    expect(rows.bo).not.toContain("absolute inset-0 rounded-[inherit]");
     expect(rows.di).not.toMatch(/data-tie=|Tied for/);
   });
 
@@ -82,9 +84,10 @@ describe("Recent form's rows", () => {
     const publicRows = rowsOf(render({}, false));
     expect(Object.keys(publicRows)).toEqual(["ash", "bo", "cy", "di", "ed"]);
     for (const [id, r] of [...Object.entries(rows), ...Object.entries(publicRows)]) expect(r, id).not.toMatch(/<li[^>]* title=/);
-    // The public board has no link, so no row tooltip: the gap's sentence is its own cell's title.
+    // No tooltip on either board: the gap's sentence is read out (form-note), never a title.
     expect(publicRows.bo).not.toContain("absolute inset-0 rounded-[inherit]");
-    expect(publicRows.bo).toMatch(/<span aria-hidden="true" data-testid="form-gap" title="Bo draws level with Ash by winning their next game"/);
+    expect(publicRows.bo).toMatch(/<span aria-hidden="true" data-testid="form-gap" class=/);
+    expect(rows.bo).toMatch(/<span aria-hidden="true" data-testid="form-gap" class=/);
   });
 
   it("shows the gap short and keeps the sentence for screen readers: A win ties 2nd, 1 win behind", () => {
@@ -115,9 +118,7 @@ describe("Recent form's rows", () => {
     expect(rows.ash).toContain('<span aria-hidden="true">13W 7L</span><span class="sr-only">13 wins, 7 losses</span>');
     expect(rows.ash).toContain('<span class="sr-only">Games from </span>7 Oct – 6 Nov');
     expect(rows.ash).toContain("Support</span><span class=\"sr-only\"> main role (14 of 20 games)</span>");
-    // The link says the member's name (its tooltip layer after it is aria-hidden), so the visible one is not read twice.
-    expect(rows.ash).toContain('data-row-link="" href="/players/ash"><span class="sr-only">Ash</span><span aria-hidden="true" title=');
-    // The name itself is the profile's link (over the row's own, which opens the player Peek on the page: PLAN S8a).
+    // The name itself is the profile's link (the row opens nothing: no Peek since 10 Dec 2026), read once.
     const nameLink = /<a [^>]*data-testid="board-member-profile"[^>]*>/.exec(rows.ash!)?.[0] ?? "";
     expect(nameLink).toContain('href="/players/ash"');
     expect(nameLink).toContain('data-prefetch="intent"');
@@ -150,14 +151,11 @@ describe("the board's markup", () => {
     expect(html).not.toContain("form-heads");
   });
 
-  it("keeps the board's caveats behind the ⓘ in its title (no footnote under it), in two short sentences: a small sample, what the bar counts", () => {
+  it("opens no tip: no ⓘ in its title, no footnote, the window said in the note (10 Dec 2026)", () => {
     const html = render();
-    expect(html).toContain('aria-label="How Recent form counts"');
-    // The ⓘ's text is its trigger's description, always in the page for screen readers.
-    const tip = /<span id="[^"]+" class="sr-only">([^<]*)<\/span>/.exec(html.slice(html.indexOf('data-testid="form-footnote"')))![1]!;
-    const foot = decode(tip);
-    expect(foot).toBe("20 games is a small sample, so places within 2 wins are close. Bars show wins first, not the order the games were played.");
-    expect(html).not.toMatch(/<p[^>]*data-testid="form-footnote"/);
+    expect(html).not.toContain("form-footnote");
+    expect(html).not.toContain("aria-haspopup");
+    expect(html).not.toContain("How Recent form counts");
   });
 
   it("is the page's lead card, its first row its title: Recent form, what it counts, ranked by win rate for screen readers", () => {

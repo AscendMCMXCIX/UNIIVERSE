@@ -13,6 +13,7 @@ import "./egress";
 import "./skin-audit";
 import "./proficiency-audit";
 import "./multikill-audit";
+import "./multikill-method";
 import "./rank-audit";
 import "./leaderboard-audit";
 import "./perf-probe";

@@ -192,7 +192,9 @@ async function rankingsFull(page: Page, at: string) {
     return [...document.querySelectorAll<HTMLElement>("[data-ws-region=form], [data-ws-region=multikills]")]
       .filter((list) => Number(list.dataset.pages) > 1)
       .map((list) => {
-        const foot = list.parentElement!.querySelector("[data-ws-foot]")!;
+        // The board's body: the list's parent, or the table's box's parent (the multikills' rows are a table's rowgroup).
+        const body = list.parentElement!.dataset.tableBody !== undefined ? list.parentElement!.parentElement! : list.parentElement!;
+        const foot = body.querySelector("[data-ws-foot]")!;
         const slack = foot.getBoundingClientRect().top - foot.previousElementSibling!.getBoundingClientRect().bottom;
         const row = Math.max(...[...list.querySelectorAll("[data-ws-row]")].map((r) => r.getBoundingClientRect().height));
         return { region: list.dataset.wsRegion!, room: limit - after + Math.max(0, slack), row };
@@ -247,11 +249,10 @@ const focusIn = (page: Page, list: string) =>
     return { player: new URL(location.href).searchParams.get("player"), row: at?.closest("[data-peek-row]")?.getAttribute("data-peek-row") ?? null, inList: !!at && !!document.querySelector(sel)?.contains(at), body: at === document.body };
   }, list);
 
-test("the Peek's ↓ across a page's edge: the list turns to the next player's page and the focus stays on their row in it (Leaderboards and Players)", async ({ page }) => {
+test("the Peek's ↓ across a page's edge: the list turns to the next player's page and the focus stays on their row in it (Players; Leaderboards has no Peek since 10 Dec 2026)", async ({ page }) => {
   // The 28 Nov 2026 review: Leaderboards' rankings did not follow the Peek's player (the focus went to another board's row of
   // theirs), and Players' roster turned its page after the focus was looked for (it fell to the page itself).
   for (const { path, list, opener, name } of [
-    { path: "/leaderboards", list: "[data-testid=form-rows]", opener: "board-peek-open", name: "form" },
     { path: "/players", list: "[data-testid=players-directory]", opener: "player-peek-open", name: "players" },
   ]) {
     await openAt(page, path, [1440, 900], "expanded", { cookies: CAP_2 });
@@ -276,7 +277,7 @@ test("the Peek's ↓ across a page's edge: the list turns to the next player's p
   }
 });
 
-test("Leaderboards: a record's game opens in the game window in the workspace (no inner scroll, Close focused from the keys or a link, Escape and Back on the record), the docked Peek in the flow", async ({ page }) => {
+test("Leaderboards: a record's game opens in the game window in the workspace (no inner scroll, Close focused from the keys or a link, Escape and Back on the record), the docked record game in the flow, and no player Peek", async ({ page }) => {
   // Batch 3's tracked item: the record game's docked Peek kept a scrolling body in the workspace, where a window that presents
   // data fits with no inner scroll and a docked panel never scrolls inside (decision 5). It is Match History's game window there.
   const win = page.locator("dialog[open][data-testid=match-detail]");
@@ -347,7 +348,7 @@ test("Leaderboards: a record's game opens in the game window in the workspace (n
   await expect(win).toHaveCount(0);
   await expect.poll(focus, "a link's window closed: the focus on the record").toMatchObject({ row: id });
   // Outside the workspace (a short desktop window) it is the docked Peek as before, its body scrolling, every part of the game
-  // in reach; the player Peek in the workspace is the fitted one.
+  // in reach. Leaderboards has no player Peek (10 Dec 2026).
   for (const size of [[1366, 640], [1200, 800]] as Size[]) {
     await openAt(page, "/leaderboards", size, "expanded");
     await pressKills();
@@ -368,8 +369,10 @@ test("Leaderboards: a record's game opens in the game window in the workspace (n
     expect(reach.bottom, `${size.join("x")}: its body ends inside the window`).toBeLessThanOrEqual(reach.window + 0.5);
     expect(reach.lowest, `${size.join("x")}: its last line reached, inside the body`).toBeLessThanOrEqual(reach.bottom + 1);
   }
+  // Leaderboards has no player Peek (10 Dec 2026): an old ?player= address opens nothing over the boards.
   await openAt(page, `/leaderboards?player=${await demoPlayerId(page)}`, [1366, 768], "expanded");
-  await expect(page.getByTestId("player-peek-body")).toHaveAttribute("data-fitted", "true");
+  await expect(page.getByTestId("leaderboards")).toHaveAttribute("data-ready", "true");
+  await expect(page.getByTestId("player-peek-body")).toHaveCount(0);
 });
 
 test("the Production check reads a record's game once the game is drawn, not when the window's header is (5a9c7d8's check read an empty window)", async ({ page }) => {
@@ -404,22 +407,13 @@ test("the Production check reads a record's game once the game is drawn, not whe
   expect(verdicts.filter((v) => v.status !== "PASS"), "the check's fit facts on the drawn game").toEqual([]);
 });
 
-test("Leaderboards at the floor: a multikill score's breakdown opens whole, its body not scrolling", async ({ page }) => {
-  await openAt(page, "/leaderboards", FLOOR, "expanded");
-  await page.getByTestId("multikill-score-open").first().click();
-  await expect(page.getByTestId("multikill-breakdown")).toBeVisible();
-  const scroll = await page.getByTestId("multikill-breakdown").evaluate((p) => [...p.querySelectorAll<HTMLElement>("*")].filter((el) => /(auto|scroll)/.test(getComputedStyle(el).overflowY) && el.scrollHeight > el.clientHeight + 1).map((el) => el.scrollHeight - el.clientHeight));
-  expect(scroll).toEqual([]);
-});
-
 /*
-  The multikill table on every desktop window (the owner's decision of 1 Dec 2026: "always display doubles, triples, quadras and
-  pentas on desktop"): at the eight configurations and the floor, the sidebar open and folded, every drawn row shows 2×, 3×, 4× and
-  5× as columns beside Games, Made, Avg and Score, each figure whole in its cell (no clipped number), each column clear of the next
-  (no overlap), the kinds adding up to Made, the board inside its panel and the page on one screen. A name may wrap (its role icon
-  under it), never past its row.
+  The Multikills table on every desktop window (10 Dec 2026): at the eight configurations and the floor, the sidebar open and
+  folded, the headings Double, Triple, Quadra, Penta and Total in full (never 2×) with the figure's, every drawn row its four
+  kinds and Total as columns, each figure whole in its cell (no clipped number), each column clear of the next (no overlap), the
+  kinds adding up to Total, the row and its name inside the board, and the page on one screen. A name may wrap, never past its row.
 */
-test("Leaderboards' multikill table on every desktop window: 2×, 3×, 4× and 5× beside Games, Made, Avg and Score, every figure whole, the kinds adding up to Made", async ({ page }) => {
+test("Leaderboards' Multikills table on every desktop window: Double, Triple, Quadra, Penta and Total in full, every figure whole, the kinds adding up to Total", async ({ page }) => {
   test.setTimeout(240_000);
   for (const side of ["expanded", "collapsed"] as const) {
     let opened = false;
@@ -430,27 +424,37 @@ test("Leaderboards' multikill table on every desktop window: 2×, 3×, 4× and 5
       const at = cfg(size, side);
       await expect(page.getByTestId("multikill-heads"), `${at}: the headings drawn`).toBeVisible();
       const facts = await page.evaluate(() => {
+        // The words drawn: each text node in a rendered element outside a visually hidden (1px, clipped) box, wherever the sr-only class is undone by a width.
         const shown = (el: Element) => {
-          const copy = el.cloneNode(true) as HTMLElement;
-          copy.querySelectorAll(".sr-only").forEach((n) => n.remove());
-          return (copy.textContent ?? "").replace(/\s+/g, " ").trim();
+          const clipped = (e: Element | null): boolean => { for (; e; e = e.parentElement) { const r = e.getBoundingClientRect(); if (r.width <= 1 && r.height <= 1 && getComputedStyle(e).overflow === "hidden") return true; } return false; };
+          const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+          let text = "";
+          for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+            const p = n.parentElement!;
+            if (clipped(p) || !p.checkVisibility()) continue;
+            text += n.textContent;
+          }
+          return text.replace(/\s+/g, " ").trim();
         };
-        const heads = [...document.querySelectorAll("[data-testid=multikill-heads] > *")].filter((h) => h.getBoundingClientRect().width > 0).map(shown);
+        const heads = [...document.querySelectorAll("[data-testid=multikill-head]")].filter((h) => h.getBoundingClientRect().width > 1).map(shown);
         const board = document.querySelector("[data-testid=records-multikills]")!.getBoundingClientRect();
         const rows = [...document.querySelectorAll<HTMLElement>("[data-testid=multikill-row]")].filter((r) => r.checkVisibility()).map((r) => {
           const box = r.getBoundingClientRect();
-          const cells = [...r.querySelectorAll<HTMLElement>("[data-testid=multikill-games], [data-testid=multikill-kind], [data-testid=multikill-made], [data-testid=multikill-average], [data-testid=multikill-score-cell]")];
+          const cells = [...r.querySelectorAll<HTMLElement>("[data-testid=multikill-kind], [data-testid=multikill-figure]")];
           const figure = (c: HTMLElement) => {
-            const node = c.dataset.testid === "multikill-average" ? c.lastChild : c.dataset.testid === "multikill-games" ? c.querySelector("[aria-hidden]") : c.dataset.testid === "multikill-score-cell" ? c.querySelector("[data-testid=multikill-score]") : c.firstChild;
+            // The words drawn: a figure's or a count's own text, a reason's short word (the read-out words sit in a 1px clipped box,
+            // whose text still lays out at its full width: a range over it would measure it).
+            const node = c.querySelector("[data-testid=multikill-kind-value], [data-testid=multikill-figure-value], [data-testid=multikill-figure-reason] > [aria-hidden]") ?? c;
             const range = document.createRange();
-            range.selectNodeContents(node!);
+            range.selectNodeContents(node.querySelector(".sr-only") ? node.firstChild! : node);
             return range.getBoundingClientRect();
           };
           const kinds = [...r.querySelectorAll<HTMLElement>("[data-testid=multikill-kind]")];
+          const value = (k: string) => Number(r.querySelector(`[data-testid=multikill-kind][data-kind=${k}] [data-testid=multikill-kind-value]`)?.textContent?.replace(/,/g, "") ?? -1);
           return {
             drawn: kinds.filter((k) => k.getBoundingClientRect().width > 0).length,
-            sum: kinds.reduce((a, k) => a + Number(k.firstChild?.textContent ?? 0), 0),
-            made: Number(r.querySelector("[data-testid=multikill-made]")?.firstChild?.textContent ?? -1),
+            sum: ["double", "triple", "quadra", "penta"].reduce((a, k) => a + value(k), 0),
+            total: value("total"),
             clipped: cells.filter((c) => figure(c).width > c.getBoundingClientRect().width + 0.5).map((c) => c.dataset.testid + (c.dataset.kind ? `:${c.dataset.kind}` : "")),
             overlaps: cells.slice(1).filter((c, i) => c.getBoundingClientRect().left < cells[i]!.getBoundingClientRect().right - 0.5).length,
             inside: box.left >= board.left - 0.5 && box.right <= board.right + 0.5,
@@ -462,11 +466,11 @@ test("Leaderboards' multikill table on every desktop window: 2×, 3×, 4× and 5
         });
         return { heads, rows, over: document.documentElement.scrollHeight - document.documentElement.clientHeight };
       });
-      expect(facts.heads, `${at}: the columns`).toEqual(["#", "Player", "Games", "2×", "3×", "4×", "5×", "Made", "Avg", "Score"]);
+      expect(facts.heads, `${at}: the columns`).toEqual(["#", "Player", "Double", "Triple", "Quadra", "Penta", "Total", "Extra"]);
       expect(facts.rows.length, `${at}: rows drawn`).toBeGreaterThan(0);
       for (const [i, r] of facts.rows.entries()) {
-        expect(r.drawn, `${at}: row ${i + 1} draws its four kinds`).toBe(4);
-        expect(r.sum, `${at}: row ${i + 1}: 2× + 3× + 4× + 5× = Made`).toBe(r.made);
+        expect(r.drawn, `${at}: row ${i + 1} draws its four kinds and Total`).toBe(5);
+        expect(r.sum, `${at}: row ${i + 1}: Double + Triple + Quadra + Penta = Total`).toBe(r.total);
         expect(r.clipped, `${at}: row ${i + 1}: every figure whole in its cell`).toEqual([]);
         expect(r.overlaps, `${at}: row ${i + 1}: no column over the next`).toBe(0);
         expect(r.inside && r.name, `${at}: row ${i + 1} and its name inside the board`).toBe(true);

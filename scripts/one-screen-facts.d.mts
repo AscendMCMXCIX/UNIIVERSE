@@ -45,6 +45,12 @@ export interface OneScreenSpare {
   footGap?: number | null;
   /** The rows have grown as far as they may: their list at its cap (3.5rem a row on average), or held taller by its content. */
   grown?: boolean;
+  /** The board is in pages (its rows at their own height, whole rows a page). */
+  paged?: boolean;
+  /** In pages: the room between its last line and its pager's footer, in px. */
+  room?: number;
+  /** In pages: its tallest row's height, in px. */
+  row?: number;
 }
 export interface OneScreenInput {
   sections: Array<[string, string]>;
