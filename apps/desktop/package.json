@@ -8,6 +8,7 @@
     "dev": "vite",
     "build": "vite build && node scripts/release-scan.mjs",
     "build:test": "node scripts/ensure-demo-image.mjs && vite build --mode desktop-test",
+    "shells": "node scripts/build-shells.mjs",
     "preview": "vite preview",
     "preview:test": "vite preview --mode desktop-test",
     "scan:release": "node scripts/release-scan.mjs",

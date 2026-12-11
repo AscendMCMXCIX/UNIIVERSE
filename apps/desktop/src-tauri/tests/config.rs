@@ -259,7 +259,11 @@ fn the_window_s_class_is_the_running_identifier_given_by_the_shell() {
     };
     let class = uniiverse_desktop::instance::window_class;
     assert_eq!(class(&running(identifier)), identifier);
-    let test_shell = format!("{identifier}.test");
+    // The test shell's own identifier (tauri.test.conf.json, which scripts/build-shells.mjs merges).
+    let test_shell = read("tauri.test.conf.json")["identifier"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     assert_eq!(class(&running(&test_shell)), test_shell);
     assert_ne!(class(&running(&test_shell)), class(&running(identifier)));
     // window.rs gives the window that class, from the running app's configuration, once
@@ -639,6 +643,112 @@ fn the_version_has_one_source_package_json() {
         version,
         "Cargo.toml's version mirrors package.json's"
     );
+}
+
+/// A JSON Merge Patch (RFC 7396), as `tauri build --config <file>` merges a file over
+/// tauri.conf.json (tauri-codegen's get_config, json_patch::merge): an object merges key by key,
+/// null removes a key, anything else replaces what was there.
+fn merge_patch(target: &mut Value, patch: &Value) {
+    let Value::Object(patch) = patch else {
+        *target = patch.clone();
+        return;
+    };
+    if !target.is_object() {
+        *target = Value::Object(serde_json::Map::new());
+    }
+    let map = target.as_object_mut().unwrap();
+    for (key, value) in patch {
+        if value.is_null() {
+            map.remove(key);
+        } else {
+            merge_patch(map.entry(key.clone()).or_insert(Value::Null), value);
+        }
+    }
+}
+
+/// Every leaf of a JSON object, as a dotted path to its value.
+fn leaves(value: &Value, prefix: &str, out: &mut Vec<(String, Value)>) {
+    match value {
+        Value::Object(map) if !map.is_empty() => {
+            for (key, value) in map {
+                let path = if prefix.is_empty() {
+                    key.clone()
+                } else {
+                    format!("{prefix}.{key}")
+                };
+                leaves(value, &path, out);
+            }
+        }
+        _ => out.push((prefix.to_owned(), value.clone())),
+    }
+}
+
+#[test]
+fn the_merge_patch_is_rfc_7396() {
+    let mut target = serde_json::json!({ "a": { "b": 1, "c": [1, 2] }, "d": "e", "f": 1 });
+    merge_patch(
+        &mut target,
+        &serde_json::json!({ "a": { "c": [3], "g": { "h": true } }, "d": null, "i": 2 }),
+    );
+    assert_eq!(
+        target,
+        serde_json::json!({ "a": { "b": 1, "c": [3], "g": { "h": true } }, "f": 1, "i": 2 })
+    );
+}
+
+#[test]
+fn the_test_shell_overrides_five_keys_and_nothing_else() {
+    // scripts/build-shells.mjs builds the test shell with this file merged over tauri.conf.json:
+    // the test flavor's folder and build, an identifier of its own, a name of its own, no bundle.
+    let test = read("tauri.test.conf.json");
+    let mut found = Vec::new();
+    leaves(&test, "", &mut found);
+    found.sort_by(|a, b| a.0.cmp(&b.0));
+    let expected: Vec<(String, Value)> = [
+        ("build.beforeBuildCommand", Value::from("pnpm build:test")),
+        ("build.frontendDist", Value::from("../dist-test")),
+        ("bundle.active", Value::from(false)),
+        ("identifier", Value::from("app.uniiverse.desktop.test")),
+        ("productName", Value::from("UNIIVERSE Test")),
+    ]
+    .into_iter()
+    .map(|(path, value)| (path.to_owned(), value))
+    .collect();
+    assert_eq!(found, expected);
+    // No app key: the window, its security policy and its capabilities are the release shell's.
+    assert!(
+        test.get("app").is_none(),
+        "the test shell changes nothing of the app"
+    );
+    assert!(test.get("$schema").is_none());
+
+    let release = read("tauri.conf.json");
+    let shipped = release["identifier"].as_str().unwrap();
+    let identifier = test["identifier"].as_str().unwrap();
+    assert!(identifier.ends_with(".test"), "{identifier}");
+    assert_ne!(identifier, shipped);
+    assert_eq!(identifier, format!("{shipped}.test"));
+
+    // Merged as the CLI merges it, the configuration is one Tauri accepts, with the test shell's
+    // identifier, name and folder, and the release shell's app section, unchanged.
+    let mut merged = release.clone();
+    merge_patch(&mut merged, &test);
+    assert_eq!(merged["app"], release["app"]);
+    assert_eq!(merged["bundle"]["active"], false);
+    std::env::set_current_dir(env!("CARGO_MANIFEST_DIR")).unwrap();
+    let parse = |config: &Value| -> tauri::utils::config::Config {
+        serde_json::from_value(config.clone())
+            .unwrap_or_else(|e| panic!("Tauri's parser refuses the configuration: {e}"))
+    };
+    let (test_shell, release_shell) = (parse(&merged), parse(&release));
+    assert_eq!(test_shell.identifier, identifier);
+    assert_eq!(test_shell.product_name.as_deref(), Some("UNIIVERSE Test"));
+    assert!(!test_shell.bundle.active);
+    assert_eq!(test_shell.version, release_shell.version);
+    // Its own window class, so neither shell brings the other's window forward (K24).
+    let class = uniiverse_desktop::instance::window_class;
+    assert_eq!(class(&test_shell), identifier);
+    assert_ne!(class(&test_shell), class(&release_shell));
 }
 
 #[test]
