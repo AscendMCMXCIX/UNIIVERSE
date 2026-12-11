@@ -51,7 +51,7 @@ import { hostname, userInfo } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "@playwright/test";
-import { actionAnswer, anonymize, commandMessage, summaryCell, verdict } from "./package-check-verdict.mjs";
+import { POOL, actionAnswer, anonymize, commandMessage, restartPool, settle, storeVerdict, summaryCell, verdict } from "./package-check-verdict.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -72,7 +72,6 @@ const SESSION_TARGET = "desktop-session@127.0.0.1.UNIIVERSE";
 const HOOK_NAMES = ["__desktopDb", "__desktopRouter", "__desktopNavTimings", "__desktopBoot"];
 const RELEASE_ALERT = "Something went wrong while opening this page.";
 const COPY = "uniiverse-copy";
-const POOL = 3000; // src/platform/db-worker-body.ts: AHP_POOL.initialPoolSize
 const realData = join(process.env.LOCALAPPDATA, DATA_FOLDER);
 // Kept in step with $Markers in package-check.ps1.
 const MARKERS = { shell: "instance.lock", windowState: "window-state.json", webview: join("EBWebView", "Local State") };
@@ -360,18 +359,11 @@ async function readCopy(page) {
   );
   return state.ok ? state.value : { copy: false, state: false, names: [], error: state.error };
 }
-/** The copy once its pool is made and no longer growing (two reads 2 s apart agree), 60 s at most. */
-async function settledCopy(page) {
-  let last = await readCopy(page);
-  const deadline = Date.now() + 60_000;
-  while (Date.now() < deadline) {
-    await sleep(2000);
-    const now = await readCopy(page);
-    if (now.names.length >= POOL && now.names.length === last.names.length) return now;
-    last = now;
-  }
-  return last;
-}
+/**
+ * The copy once its file count has stopped changing (two reads 2 s apart agree), 60 s at most; with
+ * the counts read and whether they settled (package-check-verdict.mjs: settle, and PGlite's pool).
+ */
+const settledCopy = (page) => settle(() => readCopy(page), { sleep });
 const writeNonce = async (value) => {
   const root = await navigator.storage.getDirectory();
   const handle = await root.getFileHandle("package-check.txt", { create: true });
@@ -463,11 +455,9 @@ async function checkBuild() {
   const copyBefore = await settledCopy(page);
   const nonce = randomUUID();
   const wrote = await inPage(page, writeNonce, nonce);
-  record(
-    D2.store,
-    copyBefore.copy && copyBefore.state && copyBefore.names.length >= POOL && wrote.ok && wrote.value === true,
-    `${COPY}: ${copyBefore.copy ? "present" : "missing"}; state.txt ${copyBefore.state}; ${copyBefore.names.length} pool files (${POOL} expected at least); own file ${wrote.ok ? (wrote.value ? "written and read" : "read back wrong") : wrote.error}`,
-  );
+  const store = storeVerdict(copyBefore, wrote);
+  if (store.outcome === "inconclusive") inconclusive(D2.store, store.detail);
+  else record(D2.store, store.outcome === "pass", store.detail);
   const shellPlace = place(family, MARKERS.shell);
   const webviewPlace = place(family, MARKERS.webview);
   const folders = dataFolders(family);
@@ -526,27 +516,26 @@ async function checkBuild() {
   const second = await startOutcome(page);
   const keptFile = await inPage(page, readNonce, nonce);
   const copyAfter = await settledCopy(page);
-  const before = new Set(copyBefore.names);
-  const common = copyAfter.names.filter((n) => before.has(n)).length;
+  const pool = restartPool(copyBefore, copyAfter);
   const statusAgain = await invoke(page, "session_status");
   const echoAgain = await invoke(page, "server_request", { method: "GET", path: "/api/desktop/echo" });
   const shellAfter = place(family, MARKERS.shell);
   const webviewAfter = place(family, MARKERS.webview);
-  record(
-    D2.restart,
+  // Everything but the store's pool, which can also be inconclusive (still changing at its deadline).
+  const kept =
     openedCopy(second) &&
-      keptFile.ok &&
-      keptFile.value === true &&
-      copyAfter.state &&
-      common >= Math.min(1000, copyBefore.names.length) &&
-      statusAgain.ok &&
-      statusAgain.value.signedIn === true &&
-      echoAgain.ok &&
-      echoAgain.value?.status === 200 &&
-      shellAfter === shellPlace &&
-      webviewAfter === webviewPlace,
-    `start ${describeOutcome(second)}; own file ${keptFile.ok ? keptFile.value : keptFile.error}; pool files ${copyAfter.names.length}, ${common} of them from the first start; signed in ${statusAgain.value?.signedIn}; server call ${echoAgain.ok ? echoAgain.value?.status : echoAgain.error}; instance.lock in ${PLACE[shellAfter]}, WebView2's profile in ${PLACE[webviewAfter]}`,
-  );
+    keptFile.ok &&
+    keptFile.value === true &&
+    copyAfter.state &&
+    statusAgain.ok &&
+    statusAgain.value.signedIn === true &&
+    echoAgain.ok &&
+    echoAgain.value?.status === 200 &&
+    shellAfter === shellPlace &&
+    webviewAfter === webviewPlace;
+  const restarted = `start ${describeOutcome(second)}; own file ${keptFile.ok ? keptFile.value : keptFile.error}; ${pool.detail}; signed in ${statusAgain.value?.signedIn}; server call ${echoAgain.ok ? echoAgain.value?.status : echoAgain.error}; instance.lock in ${PLACE[shellAfter]}, WebView2's profile in ${PLACE[webviewAfter]}`;
+  if (kept && pool.outcome === "inconclusive") inconclusive(D2.restart, restarted);
+  else record(D2.restart, kept && pool.outcome === "pass", restarted);
   const signOut = await invoke(page, "sign_out");
   const gone = helper("Credential", { Target: SESSION_TARGET });
   record(
@@ -602,7 +591,7 @@ async function releaseBuild() {
       state.lock !== "none" &&
       state.profile !== "none" &&
       saved !== "none",
-    `started by ${launched.method}; identity ${launched.packaged ? "the package's" : "none"}; ${launched.elevation}; ${state.running ? "running" : "exited"}; window ${state.window} ("${state.title}"); WebView2 processes ${state.webviews}; instance.lock in ${PLACE[state.lock]}; WebView2's profile in ${PLACE[state.profile]}; window-state.json in ${PLACE[saved]} after ${closed.graceful ? "its window's close" : "a stop"}; ${releaseCount.files} files (${releaseCount.files >= POOL ? "enough for PGlite's pool" : "fewer than PGlite's pool"}, a hint only)`,
+    `started by ${launched.method}; identity ${launched.packaged ? "the package's" : "none"}; ${launched.elevation}; ${state.running ? "running" : "exited"}; window ${state.window} ("${state.title}"); WebView2 processes ${state.webviews}; instance.lock in ${PLACE[state.lock]}; WebView2's profile in ${PLACE[state.profile]}; window-state.json in ${PLACE[saved]} after ${closed.graceful ? "its window's close" : "a stop"}; ${releaseCount.files} files (${releaseCount.files >= POOL.maintained ? `at least PGlite's maintained pool of ${POOL.maintained}` : `fewer than PGlite's maintained pool of ${POOL.maintained}`}, a hint only)`,
   );
   removeAndReport(release, family, null);
 }

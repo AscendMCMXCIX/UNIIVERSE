@@ -303,8 +303,10 @@ try {
       ("window {0} ('{1}'); WebView2 browser processes {2}, as this user {3}; still running {4}" -f $window, $title, $views, $viewsMine, $alive)
     Record 'A7.6 the app writes its own data in the user''s profile: the shell''s instance lock, WebView2''s profile, and window-state.json when its window closes' ($lock -and $localState -and $saved) `
       ("under %USERPROFILE%\AppData\Local\app.uniiverse.desktop: instance.lock {0}; EBWebView\Local State {1}; window-state.json after the close {2}" -f $lock, $localState, $saved)
-    $hint = 'fewer files than PGlite''s 3000-file pool: the local copy may not have been made'
-    if ($files -ge 3000) { $hint = 'enough files for PGlite''s 3000-file pool (a hint only, not a proof)' }
+    # PGlite keeps 600 free files once its store has synced, not its first 3000
+    # (package-check-verdict.mjs: POOL, and PGlite's opfs-ahp.ts).
+    $hint = 'fewer files than PGlite''s maintained pool of 600: the local copy may not have been made'
+    if ($files -ge 600) { $hint = 'at least PGlite''s maintained pool of 600 files (a hint only, not a proof)' }
     Info ("the app's data folder holds {0} files, {1} MB: {2}" -f $files, [math]::Round([double] $bytes / 1MB, 1), $hint)
   } else {
     # The silent uninstall. NSIS's uninstaller copies itself to TEMP and runs from there, so the

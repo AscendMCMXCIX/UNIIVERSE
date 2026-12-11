@@ -6,7 +6,8 @@
   Each check ends as one of:
   - pass or fail;
   - inconclusive: the runner did not let the check decide (it could not start a package, or Defender
-    could not be turned on and proven), with the reason;
+    could not be turned on and proven, or PGlite's store was still changing when its wait ended),
+    with the reason;
   - skip, with what it follows: "design" (a check no build here can run: the member's pages need the
     test flavor), "inconclusive" (it needs a check that was inconclusive) or "failure" (it needs a step
     or a check that failed).
@@ -76,3 +77,82 @@ export const commandMessage = (text) => String(text).replace(/%/g, "%25").replac
 
 /** A cell of the job summary's table: one line, pipes escaped, 400 characters at most. */
 export const summaryCell = (text) => String(text).replace(/\r?\n/g, " ").replace(/\|/g, "\\|").slice(0, 400);
+
+
+/*
+  PGlite's store inside the package (D2.5 and D2.11; D2.13's hint, and A7's in
+  standard-user-session.ps1). The app's OpfsAhpFS keeps its store's files in one data folder: the
+  files in use and a pool of free ones, sized by the app (src/platform/db-worker-body.ts, AHP_POOL:
+  initialPoolSize 3000, maintainedPoolSize 600). In @electric-sql/pglite 0.6.1, src/fs/opfs-ahp.ts:
+  - lines 238-240: a new store's pool is filled to initialPoolSize
+    (`maintainPool(isNewState ? this.initialPoolSize : this.maintainedPoolSize)`);
+  - lines 118-124: syncToFs, after each sync, calls `maintainPool()` with no size, and line 244 makes
+    that maintainedPoolSize (`size = size || this.maintainedPoolSize`);
+  - lines 243-287: maintainPool makes or deletes free files until `size` of them are free.
+  So once a store has synced, its folder holds the files in use and 600 free ones: "at least 3000"
+  holds only for a moment after a new store's start (run 48721915167: 1991 files, then 1825 after a
+  restart). A made store shows at least 600 files, and a count that has stopped changing.
+*/
+export const POOL = Object.freeze({ initial: 3000, maintained: 600 });
+
+/**
+ * Reads the store (`read`: { copy, state, names }) every `every` ms until two readings in a row
+ * count the same files, or `limit` ms have passed: the last reading, with every count read
+ * (`counts`), whether the count settled (`settled`) and the seconds it took. `sleep` and `now` are
+ * the clock (a stand-in in the tests).
+ */
+export async function settle(read, { every = 2000, limit = 60_000, sleep, now = Date.now } = {}) {
+  const start = now();
+  const seconds = () => Math.round((now() - start) / 1000);
+  let last = await read();
+  const counts = [last.names.length];
+  while (now() < start + limit) {
+    await sleep(every);
+    const next = await read();
+    counts.push(next.names.length);
+    if (next.names.length === last.names.length) return { ...next, counts, settled: true, seconds: seconds() };
+    last = next;
+  }
+  return { ...last, counts, settled: false, seconds: seconds() };
+}
+
+/** The store's files as words: "1991 files, settled", or the last two counts and how long they kept changing. */
+function filesRead(store) {
+  if (store.settled) return { count: `${store.names.length}`, how: "settled" };
+  const [before, last] = store.counts.slice(-2);
+  return { count: before === undefined || last === undefined ? `${store.names.length}` : `${before} then ${last}`, how: `still changing after ${store.seconds} s` };
+}
+
+/**
+ * The pool's own verdict: under PGlite's maintained pool it fails, changing or not; at least that
+ * many but still changing at the deadline, it is inconclusive (never a pass); else it passes.
+ */
+function poolOutcome(store) {
+  if (store.names.length < POOL.maintained) return "fail";
+  return store.settled ? "pass" : "inconclusive";
+}
+
+/**
+ * D2.5: the store made inside the package (`store`, from settle) and the page's own file written and
+ * read back there (`wrote`: { ok, value } or { ok: false, error }). { outcome, detail }.
+ */
+export function storeVerdict(store, wrote) {
+  const files = filesRead(store);
+  const own = wrote.ok ? (wrote.value ? "written and read" : "read back wrong") : wrote.error;
+  const detail = `uniiverse-copy: ${store.copy ? "present" : "missing"}; state.txt ${store.state}; ${files.count} files in its data folder, ${files.how} (at least ${POOL.maintained} expected: PGlite's maintained pool); own file ${own}`;
+  if (!store.copy || !store.state || !(wrote.ok && wrote.value === true)) return { outcome: "fail", detail };
+  return { outcome: poolOutcome(store), detail };
+}
+
+/**
+ * D2.11's part on the store: after the restart (`after`, from settle) it is as D2.5 asks, and most
+ * of its files are the first start's (`before`): at least 1000 of them, or all if there were fewer.
+ */
+export function restartPool(before, after) {
+  const prior = new Set(before.names);
+  const common = after.names.filter((name) => prior.has(name)).length;
+  const files = filesRead(after);
+  const detail = `pool files ${files.count}, ${files.how}, ${common} of them from the first start`;
+  if (common < Math.min(1000, before.names.length)) return { outcome: "fail", detail };
+  return { outcome: poolOutcome(after), detail };
+}

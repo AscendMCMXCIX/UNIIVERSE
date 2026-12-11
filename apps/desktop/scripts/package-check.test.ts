@@ -3,7 +3,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { type CheckResult, EXIT, actionAnswer, anonymize, commandMessage, summaryCell, verdict } from "./package-check-verdict.mjs";
+import { type CheckResult, EXIT, POOL, actionAnswer, anonymize, commandMessage, restartPool, settle, storeVerdict, summaryCell, verdict } from "./package-check-verdict.mjs";
 
 /*
   The package checks (D2's MSIX check and A7's standard-user install; .github/workflows/desktop.yml
@@ -91,6 +91,73 @@ describe("the package checks' verdict (package-check-verdict.mjs)", () => {
       const [passed, failed, inconclusive, skipped] = c.tally;
       expect(verdict(c.results, c.expected, c.stopped), c.why).toEqual({ code: c.code, word: WORDS[c.code], passed, failed, inconclusive, skipped });
     }
+  });
+});
+
+describe("PGlite's store inside the package: D2.5 and D2.11 (package-check-verdict.mjs)", () => {
+  // Run 48721915167: D2.5 read 1991 files (3000 were expected) and D2.11 1825 after the restart, all
+  // of them from the first start. PGlite keeps 600 free files once a store has synced, not 3000.
+  const names = (count: number) => Array.from({ length: count }, (_, i) => `f${i}`);
+  const store = (count: number, settled: boolean, counts = [count, count]) => ({ copy: true, state: true, names: names(count), counts, settled, seconds: settled ? 2 : 60 });
+  const wrote = { ok: true, value: true };
+
+  it("passes run 48721915167's store: 1991 files once settled, then 1825 after the restart, all from the first start", () => {
+    expect(storeVerdict(store(1991, true), wrote)).toEqual({
+      outcome: "pass",
+      detail: "uniiverse-copy: present; state.txt true; 1991 files in its data folder, settled (at least 600 expected: PGlite's maintained pool); own file written and read",
+    });
+    expect(restartPool(store(1991, true), store(1825, true))).toEqual({ outcome: "pass", detail: "pool files 1825, settled, 1825 of them from the first start" });
+  });
+
+  it("fails a store under PGlite's maintained pool of 600 files, settled or still changing, and one missing or unwritten", () => {
+    expect(storeVerdict(store(599, true), wrote)).toEqual({
+      outcome: "fail",
+      detail: "uniiverse-copy: present; state.txt true; 599 files in its data folder, settled (at least 600 expected: PGlite's maintained pool); own file written and read",
+    });
+    expect(storeVerdict(store(450, false, [500, 450]), wrote).outcome).toBe("fail");
+    expect(restartPool(store(1991, true), store(599, true)).outcome).toBe("fail");
+    // A store made again from nothing after the restart: none of its files are the first start's.
+    expect(restartPool(store(1991, true), { ...store(1825, true), names: names(1825).map((name) => `${name}-new`) })).toEqual({
+      outcome: "fail",
+      detail: "pool files 1825, settled, 0 of them from the first start",
+    });
+    expect(storeVerdict({ ...store(0, true), copy: false }, wrote).outcome).toBe("fail");
+    expect(storeVerdict({ ...store(1991, true), state: false }, wrote).outcome).toBe("fail");
+    expect(storeVerdict(store(1991, true), { ok: true, value: false }).outcome).toBe("fail");
+    expect(storeVerdict(store(1991, true), { ok: false, error: "no page" }).outcome).toBe("fail");
+  });
+
+  it("never passes a count still changing at the deadline: inconclusive, with the last two counts", () => {
+    expect(storeVerdict(store(1825, false, [3000, 1991, 1825]), wrote)).toEqual({
+      outcome: "inconclusive",
+      detail: "uniiverse-copy: present; state.txt true; 1991 then 1825 files in its data folder, still changing after 60 s (at least 600 expected: PGlite's maintained pool); own file written and read",
+    });
+    expect(restartPool(store(1991, true), store(1825, false, [1900, 1825]))).toEqual({
+      outcome: "inconclusive",
+      detail: "pool files 1900 then 1825, still changing after 60 s, 1825 of them from the first start",
+    });
+  });
+
+  it("settles on two equal counts in a row, whatever they are, and stops at its deadline when the count keeps changing (settle)", async () => {
+    // A stand-in clock, moved on by each wait; a reader that gives the counts in turn, then the last one again.
+    const run = async (counts: number[]) => {
+      let at = 0;
+      let next = 0;
+      const read = async () => ({ copy: true, state: true, names: names(counts[Math.min(next++, counts.length - 1)] ?? 0) });
+      const result = await settle(read, { every: 2000, limit: 60_000, sleep: async (ms: number) => void (at += ms), now: () => at });
+      return { settled: result.settled, counts: result.counts, seconds: result.seconds, files: result.names.length };
+    };
+    expect(await run([3000, 2400, 1991, 1991])).toEqual({ settled: true, counts: [3000, 2400, 1991, 1991], seconds: 6, files: 1991 });
+    expect(await run([1825, 1825])).toEqual({ settled: true, counts: [1825, 1825], seconds: 2, files: 1825 });
+    const falling = Array.from({ length: 40 }, (_, i) => 3000 - 10 * i);
+    const moving = await run(falling);
+    expect(moving).toEqual({ settled: false, counts: falling.slice(0, 31), seconds: 60, files: 2700 });
+  });
+
+  it("holds the app's own pool sizes (src/platform/db-worker-body.ts: AHP_POOL)", () => {
+    const body = text(join(desktop, "src", "platform", "db-worker-body.ts"));
+    expect(body).toContain(`const AHP_POOL = { initialPoolSize: ${POOL.initial}, maintainedPoolSize: ${POOL.maintained} };`);
+    expect(POOL).toEqual({ initial: 3000, maintained: 600 });
   });
 });
 
@@ -182,10 +249,10 @@ describe("the package checks' files, as text", () => {
     expect(ps1).toContain("[string] $Target = 'desktop-session@127.0.0.1.UNIIVERSE'");
     expect(rust("updates.rs")).toContain("this build has no safe update configuration");
     expect(mjs).toContain("/no safe update configuration/");
-    const pool = Number(text(join(desktop, "src", "platform", "db-worker-body.ts")).match(/initialPoolSize: (\d+)/)?.[1]);
-    expect(pool).toBeGreaterThan(0);
-    expect(mjs).toContain(`const POOL = ${pool}; // src/platform/db-worker-body.ts: AHP_POOL.initialPoolSize`);
-    expect(session).toContain(`if ($files -ge ${pool})`);
+    // PGlite's pool: its sizes in the verdict module (POOL, pinned to the app's own below), and A7's hint.
+    expect(mjs).toContain('import { POOL, actionAnswer, anonymize, commandMessage, restartPool, settle, storeVerdict, summaryCell, verdict } from "./package-check-verdict.mjs";');
+    expect(mjs).not.toMatch(/const POOL =/);
+    expect(session).toContain(`if ($files -ge ${POOL.maintained})`);
     // The release start's outcome and the test flavor's hooks, as the native check reads them.
     const native = text(join(here, "native-check.mjs"));
     for (const name of ["__desktopDb", "__desktopRouter", "__desktopNavTimings", "__desktopBoot"]) expect(native).toContain(`"${name}"`);
@@ -237,10 +304,28 @@ describe("the package checks' files, as text", () => {
     // A password: hidden and masked as it is made, before it is returned to anything that uses it.
     const password = at("$plain = 'Aa1!' + [Convert]::ToBase64String($bytes)");
     expect(lines.slice(password + 1, password + 4)).toEqual(["$script:Secrets.Add($plain)", 'Write-Host "::add-mask::$plain"', "return $plain"]);
-    // The user's name: hidden and masked before the account is made.
-    const name = at("$name = 'blp' + [guid]::NewGuid().ToString('N').Substring(0, 12)");
-    expect(lines.slice(name + 1, name + 3)).toEqual(["$script:Secrets.Add($name)", 'Write-Host "::add-mask::$name"']);
-    expect(lines.findIndex((line) => line.startsWith("New-LocalUser "))).toBeGreaterThan(name + 2);
+    // Each account's name: hidden and masked as it is made, with its password, before the account is made.
+    const name = at("$name = $Prefix + [guid]::NewGuid().ToString('N').Substring(0, 12)");
+    expect(lines.slice(name + 1, name + 6)).toEqual([
+      "$script:Secrets.Add($name)",
+      'Write-Host "::add-mask::$name"',
+      "$plain = New-Password",
+      "$secure = ConvertTo-SecureString -String $plain -AsPlainText -Force",
+      "return @{ Name = $name; Plain = $plain; Secure = $secure; Sid = $null }",
+    ]);
+    // Both accounts get their names that way, and are made only after it: the standard user in Users,
+    // the administrator account (the filtered token's reader) in Administrators.
+    for (const [variable, prefix, group] of [["User", "blp", "S-1-5-32-545"], ["Admin", "bla", "S-1-5-32-544"]]) {
+      const named = at(`$script:${variable} = New-ProbeName '${prefix}'`);
+      expect(lines[named + 1]).toBe(`Add-ProbeAccount $script:${variable} '${group}'`);
+    }
+    // Both are made before the first readings, the administrator account just after the standard user.
+    const user = at("$report.user = $(try { New-ProbeUser } catch { [ordered]@{ error = Fail $_ } })");
+    expect(lines[user + 1]).toBe("$report.adminAccount = $(try { New-ProbeAdmin } catch { [ordered]@{ error = Fail $_ } })");
+    expect(lines[user + 2]).toBe("$report.fixed = Read-Fixed $letters");
+    expect(lines.filter((line) => line.startsWith("New-LocalUser "))).toEqual([
+      "New-LocalUser -Name $Account.Name -Password $Account.Secure -PasswordNeverExpires -AccountNeverExpires -Description 'D4 BitLocker probe' | Out-Null",
+    ]);
     // Every password the probe uses comes from New-Password.
     expect(lines.filter((line) => /ConvertTo-SecureString/.test(line))).toEqual([
       "$secure = ConvertTo-SecureString -String $plain -AsPlainText -Force",
@@ -276,7 +361,11 @@ $ast = [System.Management.Automation.Language.Parser]::ParseFile($env:SCRIPT_FIL
 foreach ($statement in $ast.EndBlock.Statements) {
   if ($statement -is [System.Management.Automation.Language.FunctionDefinitionAst]) { . ([ScriptBlock]::Create($statement.Extent.Text)) }
 }`;
-/** The BitLocker probe's script-wide values, as its first lines set them, for a run of its functions. */
+/**
+ * The BitLocker probe's script-wide values, as its first lines set them, for a run of its functions.
+ * What it prints is kept as plain strings (Get-Printed), not formatted through Out-String, and never
+ * reaches a CI job's summary.
+ */
 const PROBE_STATE = `$Property = 'System.Volume.BitLockerProtection'
 $RequiresAdminProperty = 'System.Volume.BitLockerRequiresAdmin'
 $Work = [IO.Path]::GetTempPath()
@@ -287,7 +376,11 @@ $script:PublicGuids = @()
 $script:Native = $false; $script:NativeError = 'not loaded'
 $script:User = $null; $script:VhdFile = $null
 $script:Clock = [Diagnostics.Stopwatch]::StartNew()
-$script:Hung = @()`;
+$script:Hung = @()
+Remove-Item -LiteralPath Env:GITHUB_STEP_SUMMARY -ErrorAction SilentlyContinue
+$script:printed = New-Object 'System.Collections.Generic.List[string]'
+function Write-Host { param([Parameter(Position = 0)] $Object) [void]$script:printed.Add([string]$Object) }
+function Get-Printed { $text = $script:printed -join [char]10; $script:printed.Clear(); return $text }`;
 
 describe.skipIf(!powershell)(`the package checks' PowerShell (${windows ? "Windows PowerShell" : "pwsh"})`, () => {
   it(
@@ -464,8 +557,10 @@ function Get-Tools { [ordered]@{ feature = 'InstallPending' } }
 function Read-Fixed { $script:calls += 'Read-Fixed' }
 function Invoke-Vhd { $script:calls += 'Invoke-Vhd'; [ordered]@{ steps = @([ordered]@{ step = 'made'; actions = '' }); letter = 'Q' } }
 $report = [ordered]@{ facts = [ordered]@{ tools = [ordered]@{ feature = 'Available' } } }
-Invoke-FeatureAndVhd $report 6>$null
-$text = (Write-Report $report 6>&1 | Out-String)
+Invoke-FeatureAndVhd $report
+$null = Get-Printed
+Write-Report $report
+$text = Get-Printed
 ConvertTo-Json -Compress -Depth 4 -InputObject ([ordered]@{ calls = @($script:calls); vhd = [string]$report.vhd.error; steps = @($report.vhd.steps | Where-Object { $_ }).Count; text = $text })`;
       const run = runPowerShell(script, { SCRIPT_FILE: join(here, "bitlocker-probe.ps1") });
       expect(run.status, run.output).toBe(0);
@@ -500,8 +595,10 @@ function Invoke-Reader([string] $How, [string[]] $Letters, [switch] $Full) {
   [ordered]@{ drives = [ordered]@{ Q = [ordered]@{ shell = [ordered]@{ step = 'done'; hr = '0x00000000'; vt = 19; value = $value }; fve = $fve } } }
 }
 $steps = New-Object System.Collections.ArrayList
-$line = (Add-Snapshot $steps 'encrypting' 'Q' @('Enable-BitLocker') 6>&1 | Out-String)
-$text = (Write-Report ([ordered]@{ vhd = [ordered]@{ letter = 'Q'; steps = $steps } }) 6>&1 | Out-String)
+Add-Snapshot $steps 'encrypting' 'Q' @('Enable-BitLocker')
+$line = Get-Printed
+Write-Report ([ordered]@{ vhd = [ordered]@{ letter = 'Q'; steps = $steps } })
+$text = Get-Printed
 ConvertTo-Json -Compress -InputObject ([ordered]@{ line = $line.Trim(); text = $text })`;
       const run = runPowerShell(script, { SCRIPT_FILE: join(here, "bitlocker-probe.ps1") });
       expect(run.status, run.output).toBe(0);
@@ -511,6 +608,9 @@ ConvertTo-Json -Compress -InputObject ([ordered]@{ line = $line.Trim(); text = $
       const header = cells(lines.find((line) => line.startsWith("| Step |")));
       const row = cells(lines.find((line) => line.startsWith("| encrypting")));
       const column = (name: string) => header.findIndex((cell) => cell.includes(name));
+      // The table's lines whole, as printed (on Windows they once came back split, through Out-String).
+      expect(header, answer.text).toContain("IShellItem2, standard user, task");
+      expect(row.length, answer.text).toBe(header.length);
       // Each reader's value beside the fveapi state it read itself.
       expect(row[column("standard user, task")]).toBe("1 (fveapi on)");
       expect(row[column("standard user, logon")]).toBe("3 (fveapi encrypting)");
@@ -521,6 +621,34 @@ ConvertTo-Json -Compress -InputObject ([ordered]@{ line = $line.Trim(); text = $
       // The log line, printed as the state is read, says the same.
       expect(answer.line).toContain("standard user (logon) 3 (fveapi encrypting), (task) 1 (fveapi on)");
       expect(answer.line).toContain("changed during the readings (fveapi encrypting before, on after)");
+    },
+    120_000,
+  );
+
+  it(
+    "counts a task reader that never started (0x00041303) as no answer: no second attempt and no extra wait (Invoke-Reader)",
+    () => {
+      // Run 48715209807: the task never ran, and each of its 8 readings waited the full 120 s.
+      const script = `${DEFINE}
+${PROBE_STATE}
+function Get-SecondsLeft { 1000 }
+$script:User = [pscustomobject]@{ Name = 'blptest'; Secure = (New-Object System.Security.SecureString); Plain = 'x'; Sid = [pscustomobject]@{ Value = 'S-1-5-21-1-2-3-1001' } }
+$script:attempts = 0; $script:waited = 0
+function Invoke-TaskReader([string[]] $Argv, [string] $OutFile, [int] $Seconds) { $script:attempts++; $script:waited += $Seconds; return 0x41303 }
+$errors = @(1..3 | ForEach-Object { [string](Invoke-Reader 'task' @('Q')).error })
+ConvertTo-Json -Compress -InputObject ([ordered]@{ attempts = $script:attempts; waited = $script:waited; errors = $errors; hung = @($script:Hung) })`;
+      const run = runPowerShell(script, { SCRIPT_FILE: join(here, "bitlocker-probe.ps1"), FUNCTIONS: "Invoke-Reader,Get-ReaderAccount,Hex,Fail" });
+      expect(run.status, run.output).toBe(0);
+      expect(JSON.parse(run.stdout.split("\n").at(-1)!)).toEqual({
+        attempts: 1,
+        waited: 120,
+        errors: [
+          "no answer within 120 s: the task had not started (0x00041303)",
+          "not read: an earlier reading this way got no answer in time",
+          "not read: an earlier reading this way got no answer in time",
+        ],
+        hung: ["task"],
+      });
     },
     120_000,
   );
@@ -538,6 +666,7 @@ $Minutes = 20
 function Get-SecondsLeft { $script:left }
 $WindowsPowerShell = 'powershell.exe'
 $script:User = [pscustomobject]@{ Name = 'blptest'; Secure = (New-Object System.Security.SecureString); Plain = 'x'; Sid = [pscustomobject]@{ Value = 'S-1-5-21-1-2-3-1001' } }
+$script:Admin = [pscustomobject]@{ Name = 'blatest'; Secure = (New-Object System.Security.SecureString); Plain = 'x'; Sid = [pscustomobject]@{ Value = 'S-1-5-21-1-2-3-1002' } }
 $script:launches = @(); $script:waits = @(); $script:exits = $true; $script:taskResult = 0
 function Start-ReaderProcess([string] $How, [string[]] $Argv) {
   $script:launches += $How
@@ -547,7 +676,7 @@ function Start-ReaderProcess([string] $How, [string[]] $Argv) {
   return $p
 }
 function Invoke-TaskReader([string[]] $Argv, [string] $OutFile, [int] $Seconds) { $script:launches += 'task'; $script:waits += @($Seconds); return $script:taskResult }
-$ways = @('admin', 'logon', 'task')
+$ways = @('admin', 'filtered', 'logon', 'task')
 
 # Under 20 s left: no reader starts. 20 s: each starts, waiting 20 s; with more, never over 120 s.
 $script:left = 19
@@ -562,8 +691,10 @@ $result.started = [ordered]@{ launches = @($script:launches); waits = @($script:
 $script:launches = @()
 $script:exits = $false
 $tries = [ordered]@{ logon = [string](Invoke-Reader 'logon' @('Q')).error }
+$tries.filtered = [string](Invoke-Reader 'filtered' @('Q')).error
 $script:exits = $true
 $tries.logonAgain = [string](Invoke-Reader 'logon' @('Q')).error
+$tries.filteredAgain = [string](Invoke-Reader 'filtered' @('Q')).error
 $script:taskResult = 0x41301
 $tries.task = [string](Invoke-Reader 'task' @('Q')).error
 $script:taskResult = 0
@@ -611,20 +742,20 @@ function Add-Snapshot($Steps, [string] $Name, [string] $Letter, [object[]] $Acti
 }
 $result.vhd = @(1..13 | ForEach-Object {
   $script:stopAfter = $_
-  $v = Invoke-Vhd 6>$null
+  $v = Invoke-Vhd
   [ordered]@{ steps = @($v.steps | ForEach-Object { $_.step }); error = [string]$v.error }
 })
 ConvertTo-Json -Compress -Depth 5 -InputObject $result`;
       const run = runPowerShell(script, {
         SCRIPT_FILE: join(here, "bitlocker-probe.ps1"),
-        FUNCTIONS: "Get-SecondsLeft,Invoke-Reader,Wait-Conversion,Install-BitLockerFeature,Test-Budget,Invoke-Vhd,Hex,Fail",
+        FUNCTIONS: "Get-SecondsLeft,Invoke-Reader,Get-ReaderAccount,Wait-Conversion,Install-BitLockerFeature,Test-Budget,Invoke-Vhd,Hex,Fail",
       });
       expect(run.status, run.output).toBe(0);
       const answer = JSON.parse(run.stdout.split("\n").at(-1)!) as {
         left: number;
         at19: { errors: string[]; launches: string[] };
         started: { launches: string[]; waits: number[] };
-        hung: { logon: string; logonAgain: string; task: string; taskAgain: string; launches: string[]; hung: string[] };
+        hung: { logon: string; filtered: string; logonAgain: string; filteredAgain: string; task: string; taskAgain: string; launches: string[]; hung: string[] };
         conversion: { at60: string; polls60: number; at62: string };
         installTimeouts: number[];
         vhd: { steps: string[]; error: string }[];
@@ -633,35 +764,42 @@ ConvertTo-Json -Compress -Depth 5 -InputObject $result`;
       expect(answer.left).toBeGreaterThan(100);
       expect(answer.left).toBeLessThanOrEqual(120);
       const spent = "not read: the probe's time budget is spent";
-      expect(answer.at19).toEqual({ errors: [spent, spent, spent], launches: [] });
-      expect(answer.started).toEqual({ launches: ["admin", "logon", "task", "admin", "logon", "task"], waits: [20, 20, 20, 120, 120, 120] });
+      expect(answer.at19).toEqual({ errors: [spent, spent, spent, spent], launches: [] });
+      expect(answer.started).toEqual({
+        launches: ["admin", "filtered", "logon", "task", "admin", "filtered", "logon", "task"],
+        waits: [20, 20, 20, 20, 120, 120, 120, 120],
+      });
       const again = "not read: an earlier reading this way got no answer in time";
       expect(answer.hung).toEqual({
         logon: "no answer within 120 s",
+        filtered: "no answer within 120 s",
         logonAgain: again,
+        filteredAgain: again,
         task: "no answer within 120 s",
         taskAgain: again,
-        launches: ["logon", "task", "admin"],
-        hung: ["logon", "task"],
+        launches: ["logon", "filtered", "task", "admin"],
+        hung: ["logon", "filtered", "task"],
       });
       expect(answer.conversion.at60).toBe("not waited for FullyEncrypted: the probe's time budget is spent");
       expect(answer.conversion.polls60).toBe(0);
       expect(answer.conversion.at62).toBe("not FullyEncrypted within 2 s");
       expect(answer.installTimeouts).toEqual([480, 160, 30]);
+      // The VHDX's states in order: the ones run 48715209807 did not reach come straight after "on";
+      // the three it did read come last.
       const states = [
         "off (a new NTFS volume)",
         "encryption paused",
         "encrypting",
         "on",
-        "suspended",
-        "clear key, no key protector",
-        "on (password protector added, resumed)",
         "locked",
         "on (unlocked)",
         "decryption paused",
         "decrypting",
         "off (decrypted)",
         "on (used space only)",
+        "suspended",
+        "clear key, no key protector",
+        "on (password protector added, resumed)",
       ];
       expect(answer.vhd).toEqual(
         states.map((_, k) => ({
@@ -669,6 +807,193 @@ ConvertTo-Json -Compress -Depth 5 -InputObject $result`;
           error: k + 1 < states.length ? `stopped before "${states[k + 1]}": the probe's time budget (20 minutes) is spent` : "",
         })),
       );
+    },
+    120_000,
+  );
+
+  it(
+    "reads as an administrator account's unelevated token too: its own column, the token's integrity and elevation, and its readings marked when UAC did not filter it (Write-Report)",
+    () => {
+      // The same readings twice: once with the administrator account's token filtered by UAC (Limited,
+      // Medium), once not (Full, High), as with UAC off or the built-in Administrator.
+      const script = `${DEFINE_ALL}
+${PROBE_STATE}
+$on = [ordered]@{ flags = '0x00201109'; percent = 100; state = 'on' }
+$off = [ordered]@{ flags = '0x00000004'; percent = 0; state = 'off' }
+function New-Drive($Value, $Fve) { [ordered]@{ shell = [ordered]@{ step = 'done'; hr = '0x00000000'; vt = 19; value = $Value }; shellApp = [ordered]@{ how = 'This PC'; type = 'Int32'; value = $Value }; fve = $Fve } }
+function New-Reader($Letter, $Drive, $Account) { [ordered]@{ account = $Account; drives = [ordered]@{ $Letter = $Drive }; seconds = 0.9 } }
+$elevated = [ordered]@{ administrator = $true; interactive = $true; batch = $false; service = $false; integrity = 'High'; elevation = 'Full'; administrators = 'enabled'; session = 2 }
+$filtered = [ordered]@{ administrator = $false; interactive = $true; batch = $false; service = $false; integrity = 'Medium'; elevation = 'Limited'; administrators = 'deny only'; session = 2 }
+$standard = [ordered]@{ administrator = $false; interactive = $true; batch = $false; service = $false; integrity = 'Medium'; elevation = 'Default'; administrators = 'absent'; session = 2 }
+$texts = [ordered]@{}
+foreach ($case in @('filtered', 'elevated')) {
+  $account = $filtered
+  if ($case -eq 'elevated') { $account = $elevated }
+  $fixed = [ordered]@{ admin = [ordered]@{ C = (New-Drive 2 $off) }; adminProcess = (New-Reader 'C' (New-Drive 2 $off) $elevated); adminFiltered = (New-Reader 'C' (New-Drive 2 $off) $account); userLogon = (New-Reader 'C' (New-Drive 2 $off) $standard); userTask = [ordered]@{ error = 'no answer within 120 s: the task had not started (0x00041303)' } }
+  $step = [ordered]@{ step = 'on'; actions = ''; fveBefore = $on; admin = (New-Drive 1 $on); adminProcess = (New-Reader 'Q' (New-Drive 1 $on) $elevated); adminFiltered = (New-Reader 'Q' (New-Drive 1 $on) $account); userLogon = (New-Reader 'Q' (New-Drive 1 $on) $standard); userTask = [ordered]@{ error = 'not read: an earlier reading this way got no answer in time' }; fveAfter = $on }
+  Write-Report ([ordered]@{ fixed = $fixed; vhd = [ordered]@{ letter = 'Q'; steps = @($step) } })
+  $texts[$case] = Get-Printed
+}
+ConvertTo-Json -Compress -InputObject $texts`;
+      const run = runPowerShell(script, { SCRIPT_FILE: join(here, "bitlocker-probe.ps1") });
+      expect(run.status, run.output).toBe(0);
+      const texts = JSON.parse(run.stdout.split("\n").at(-1)!) as { filtered: string; elevated: string };
+      const cell = (text: string, rowStart: string, columnName: string) => {
+        const lines = text.split("\n");
+        const cells = (line: string | undefined) => (line ?? "").split(" | ").map((part) => part.replace(/^\| /, "").replace(/ \|$/, ""));
+        const header = cells(lines.find((line) => line.startsWith("| Step |")));
+        return cells(lines.find((line) => line.startsWith(rowStart)))[header.findIndex((name) => name === columnName)];
+      };
+      const column = "IShellItem2, administrator account, unelevated";
+      expect(texts.filtered.split("\n").some((line) => line.startsWith("| Step |") && line.includes(column)), texts.filtered).toBe(true);
+      expect(cell(texts.filtered, "| on |", column)).toBe("1 (fveapi on)");
+      expect(texts.filtered).toContain("- The administrator account's token: filtered by UAC (elevation Limited, integrity Medium, Administrators deny only), so its readings are an unelevated administrator's");
+      expect(texts.filtered).toContain("| C: | administrator account, unelevated (UAC-filtered logon) | 2 |");
+      expect(texts.filtered).toContain("administrator account: administrator False, interactive True, batch False, integrity Medium, elevation Limited, Administrators deny only, session 2, 0.9 s");
+      // Not filtered: said so, and none of its readings passes for an unelevated one.
+      expect(cell(texts.elevated, "| on |", column)).toBe("1 (fveapi on) [not unelevated]");
+      expect(texts.elevated).toContain("- The administrator account's token: NOT filtered by UAC (elevation Full, integrity High, Administrators enabled), so its readings are not an unelevated administrator's");
+      expect(texts.elevated).toContain("| C: | administrator account, unelevated (UAC-filtered logon) [not unelevated] | 2 |");
+    },
+    120_000,
+  );
+
+  it(
+    "marks every 1 read beside an fveapi state that is not fully on as UNSAFE: in the VHDX table, the fixed drives' table, the state's log line and a line of each table's own (Add-Snapshot, Write-Report)",
+    () => {
+      // A reader that reads 1 while its own fveapi says encrypting: the reading the gate must never trust.
+      const script = `${DEFINE_ALL}
+${PROBE_STATE}
+$encrypting = [ordered]@{ flags = '0x00202121'; percent = 40; state = 'encrypting' }
+function Read-Fve([string] $Letter) { $encrypting }
+function Read-Drive([string] $Letter, [switch] $Full) { [ordered]@{ shell = [ordered]@{ step = 'done'; hr = '0x00000000'; vt = 19; value = 3 }; shellApp = [ordered]@{ how = 'This PC'; type = 'Int32'; value = 1 }; fve = $encrypting } }
+function Invoke-Reader([string] $How, [string[]] $Letters, [switch] $Full) {
+  $value = 3
+  if ($How -eq 'filtered') { $value = 1 }
+  [ordered]@{ account = [ordered]@{ administrator = $false; integrity = 'Medium'; elevation = 'Limited' }; drives = [ordered]@{ Q = [ordered]@{ shell = [ordered]@{ step = 'done'; hr = '0x00000000'; vt = 19; value = $value }; fve = $encrypting } } }
+}
+$steps = New-Object System.Collections.ArrayList
+Add-Snapshot $steps 'encrypting' 'Q' @()
+$line = Get-Printed
+Write-Report ([ordered]@{ vhd = [ordered]@{ letter = 'Q'; steps = $steps } })
+$unsafe = Get-Printed
+$steps[0].adminFiltered.drives.Q.shell.value = 3
+$steps[0].admin.shellApp.value = 3
+Write-Report ([ordered]@{ vhd = [ordered]@{ letter = 'Q'; steps = $steps } })
+$safe = Get-Printed
+# A fixed drive that is off, read as 1 by the standard user both ways.
+$off = [ordered]@{ flags = '0x00000004'; percent = 0; state = 'off' }
+function New-Drive($Value) { [ordered]@{ shell = [ordered]@{ step = 'done'; hr = '0x00000000'; vt = 19; value = $Value }; shellApp = [ordered]@{ how = 'This PC'; type = 'Int32'; value = $Value }; fve = $off } }
+$fixed = [ordered]@{ admin = [ordered]@{ C = (New-Drive 2) }; adminProcess = [ordered]@{ drives = [ordered]@{ C = (New-Drive 2) } }; userLogon = [ordered]@{ drives = [ordered]@{ C = (New-Drive 1) } } }
+Write-Report ([ordered]@{ fixed = $fixed })
+$fixedUnsafe = Get-Printed
+$fixed.userLogon.drives.C = New-Drive 2
+Write-Report ([ordered]@{ fixed = $fixed })
+ConvertTo-Json -Compress -InputObject ([ordered]@{ line = $line; unsafe = $unsafe; safe = $safe; fixedUnsafe = $fixedUnsafe; fixedSafe = (Get-Printed) })`;
+      const run = runPowerShell(script, { SCRIPT_FILE: join(here, "bitlocker-probe.ps1") });
+      expect(run.status, run.output).toBe(0);
+      const answer = JSON.parse(run.stdout.split("\n").at(-1)!) as { line: string; unsafe: string; safe: string; fixedUnsafe: string; fixedSafe: string };
+      expect(answer.line).toContain("administrator account unelevated 1 (fveapi encrypting) UNSAFE");
+      expect(answer.unsafe).toContain("| 1 (fveapi encrypting) UNSAFE |");
+      expect(answer.unsafe).toContain("- UNSAFE, a 1 beside a state that is not fully on: encrypting (Shell.Application, administrator); encrypting (IShellItem2, administrator account, unelevated)");
+      expect(answer.safe).not.toContain(") UNSAFE");
+      expect(answer.safe).toContain("- UNSAFE, a 1 beside a state that is not fully on: none");
+      expect(answer.fixedUnsafe).toContain("| C: | standard user, interactive logon | 1 UNSAFE | 1 UNSAFE | off (0x00000004, 0%) |");
+      expect(answer.fixedUnsafe).toContain("- UNSAFE, a 1 beside a state that is not fully on: C: standard user, interactive logon, IShellItem2; C: standard user, interactive logon, Shell.Application");
+      expect(answer.fixedSafe).not.toContain(" UNSAFE |");
+      expect(answer.fixedSafe).toContain("- UNSAFE, a 1 beside a state that is not fully on: none");
+    },
+    120_000,
+  );
+
+  it(
+    "reads each reader's token: its integrity level and Administrators group from whoami (Read-Groups), its elevation type from TokenElevationType (Get-Account)",
+    () => {
+      // whoami /groups /fo csv, as an administrator's filtered token, its elevated one and a standard user's show them.
+      const head = '"Group Name","Type","SID","Attributes"';
+      const users = '"BUILTIN\\Users","Alias","S-1-5-32-545","Mandatory group, Enabled by default, Enabled group"';
+      const samples = {
+        filtered: [head, '"BUILTIN\\Administrators","Alias","S-1-5-32-544","Group used for deny only"', users, '"Mandatory Label\\Medium Mandatory Level","Label","S-1-16-8192",""'],
+        elevated: [head, '"BUILTIN\\Administrators","Alias","S-1-5-32-544","Mandatory group, Enabled by default, Enabled group, Group owner"', users, '"Mandatory Label\\High Mandatory Level","Label","S-1-16-12288",""'],
+        standard: [head, users, '"Mandatory Label\\Medium Mandatory Level","Label","S-1-16-8192",""'],
+      };
+      const script = `${DEFINE}
+$samples = $env:SAMPLES | ConvertFrom-Json
+$out = [ordered]@{}
+foreach ($case in @('filtered', 'elevated', 'standard')) { $out[$case] = Read-Groups @($samples.$case) }
+ConvertTo-Json -Compress -InputObject $out`;
+      const run = runPowerShell(script, { SCRIPT_FILE: join(here, "bitlocker-probe.ps1"), FUNCTIONS: "Read-Groups", SAMPLES: JSON.stringify(samples) });
+      expect(run.status, run.output).toBe(0);
+      expect(JSON.parse(run.stdout.split("\n").at(-1)!)).toEqual({
+        filtered: { integrity: "Medium", administrators: "deny only" },
+        elevated: { integrity: "High", administrators: "enabled" },
+        standard: { integrity: "Medium", administrators: "absent" },
+      });
+      // The elevation type is the token's own (Windows only, so read here as text): TokenElevationType
+      // (18), 1 Default, 2 Full, 3 Limited, read by every reader once the native code is loaded.
+      const probe = text(join(here, "bitlocker-probe.ps1"));
+      expect(probe).toContain("if (!NativeMethods.GetTokenInformation(token, 18, out type, 4, out length))");
+      expect(probe).toContain('if (type == 1) return "Default";');
+      expect(probe).toContain('if (type == 2) return "Full";');
+      expect(probe).toContain('if (type == 3) return "Limited";');
+      expect(probe).toContain("if ($script:Native) { $elevation = $(try { [BlProbe.Probe]::ElevationType() } catch { Fail $_ }) }");
+      expect(probe).toMatch(/\$whoami = Read-Groups \$lines[\s\S]*integrity = \$whoami\.integrity\s+elevation = \$elevation\s+administrators = \$whoami\.administrators/);
+    },
+    120_000,
+  );
+
+  it(
+    "reads the fixed drives as each reader, the administrator account's unelevated token among them, and prints each drive's line (Read-Fixed)",
+    () => {
+      const script = `${DEFINE_ALL}
+${PROBE_STATE}
+$off = [ordered]@{ flags = '0x00000004'; percent = 0; state = 'off' }
+function Read-Drive([string] $Letter, [switch] $Full) { [ordered]@{ shell = [ordered]@{ step = 'done'; hr = '0x00000000'; vt = 19; value = 2 }; fve = $off } }
+$script:calls = @()
+function Invoke-Reader([string] $How, [string[]] $Letters, [switch] $Full) {
+  $script:calls += ('{0} {1} {2}' -f $How, ($Letters -join ','), [bool]$Full)
+  [ordered]@{ account = [ordered]@{ administrator = $false; integrity = 'Medium'; elevation = 'Limited' }; drives = [ordered]@{ C = [ordered]@{ shell = [ordered]@{ step = 'done'; hr = '0x00000000'; vt = 19; value = 2 }; fve = $off } } }
+}
+$r = Read-Fixed @('C')
+ConvertTo-Json -Compress -InputObject ([ordered]@{ calls = $script:calls; keys = @($r.Keys); line = (Get-Printed) })`;
+      const run = runPowerShell(script, { SCRIPT_FILE: join(here, "bitlocker-probe.ps1") });
+      expect(run.status, run.output).toBe(0);
+      const answer = JSON.parse(run.stdout.split("\n").at(-1)!) as { calls: string[]; keys: string[]; line: string };
+      expect(answer.calls).toEqual(["admin C False", "filtered C True", "logon C True", "task C True"]);
+      expect(answer.keys).toEqual(["admin", "adminProcess", "adminFiltered", "userLogon", "userTask"]);
+      expect(answer.line).toContain("administrator 2 (fveapi off), new process 2 (fveapi off), administrator account unelevated 2 (fveapi off), standard user (logon) 2 (fveapi off), (task) 2 (fveapi off)");
+    },
+    120_000,
+  );
+
+  it("reads each way as its own account: this account's new process, the administrator account (filtered by UAC), the standard user (Get-ReaderAccount)", () => {
+    const script = `${DEFINE}
+$script:User = @{ Name = 'blptest' }
+$script:Admin = @{ Name = 'blatest' }
+@('admin', 'filtered', 'logon', 'task') | ForEach-Object { $a = Get-ReaderAccount $_; if ($a) { $a.Name } else { '-' } }`;
+    const run = runPowerShell(script, { SCRIPT_FILE: join(here, "bitlocker-probe.ps1"), FUNCTIONS: "Get-ReaderAccount" });
+    expect(run.output.split(/\r?\n/)).toEqual(["-", "blatest", "blptest", "blptest"]);
+  });
+
+  it(
+    "removes both accounts it made, the standard user and the administrator account, each with its profile (Remove-ProbeState)",
+    () => {
+      const script = `${DEFINE}
+${PROBE_STATE}
+$Work = Join-Path ([IO.Path]::GetTempPath()) ('blprobe-test-' + [guid]::NewGuid().ToString('N'))
+$script:removed = @()
+function Remove-LocalUser { [CmdletBinding()] param($Name) $script:removed += $Name }
+function Get-CimInstance { [CmdletBinding()] param($ClassName) @([pscustomobject]@{ SID = 'S-1-5-21-1-2-3-1001' }, [pscustomobject]@{ SID = 'S-1-5-21-1-2-3-1002' }) }
+function Remove-CimInstance { [CmdletBinding()] param([Parameter(ValueFromPipeline = $true)] $InputObject) process { $script:removed += ('profile ' + $InputObject.SID) } }
+$script:User = @{ Name = 'blptest'; Sid = [pscustomobject]@{ Value = 'S-1-5-21-1-2-3-1001' } }
+$script:Admin = @{ Name = 'blatest'; Sid = [pscustomobject]@{ Value = 'S-1-5-21-1-2-3-1002' } }
+$r = Remove-ProbeState
+ConvertTo-Json -Compress -InputObject ([ordered]@{ removed = @($script:removed); result = $r })`;
+      const run = runPowerShell(script, { SCRIPT_FILE: join(here, "bitlocker-probe.ps1"), FUNCTIONS: "Remove-ProbeState,Remove-ProbeAccount,Hex,Fail" });
+      expect(run.status, run.output).toBe(0);
+      const answer = JSON.parse(run.stdout.split("\n").at(-1)!) as { removed: string[]; result: Record<string, string> };
+      expect(answer.removed).toEqual(["blptest", "profile S-1-5-21-1-2-3-1001", "blatest", "profile S-1-5-21-1-2-3-1002"]);
+      expect(answer.result).toMatchObject({ user: "removed", profile: "removed", adminUser: "removed", adminProfile: "removed" });
     },
     120_000,
   );
