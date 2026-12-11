@@ -497,7 +497,8 @@ describe("the registration's description", () => {
       "WebView2's crash reports, which may hold page content, stay on each PC (phase 8 decides: D4 of the same plan)",
       // ADR 0021: a change certification asks for comes back to the owner.
       "the certification account keeps the scope described",
-      "`no offline mode` stays true only while the connection design (ADR 0022, being written) gives no way to use the app offline beyond a dropped connection's grace",
+      // ADR 0022 (accepted 11 Dec 2026): member data hides 10 minutes after the copy's last update, and nothing is queued.
+      "`no offline mode` stays true only while the connection design (ADR 0022 on the 2.0 branch, accepted 11 Dec 2026: the app hides member data 10 minutes after the server last brought its copy up to date, and queues no change) gives no way to use the app offline beyond that dropped connection's grace",
       "a session revises the description, and the ticket if it has not been sent, and the owner pastes the revision, before the build concerned reaches Microsoft or any member",
     ])
       expect(keeps, words).toContain(words);
