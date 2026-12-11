@@ -46,8 +46,8 @@
     policy, or past it); the page can neither fetch() nor go to an image address; sign-out empties
     the private folder and soon leaves no file holding the picture, which then fails without a
     request in a new document (the check's own reload: phase 7's sign-out reloads nothing, and the
-    document it leaves still draws the picture from memory, which the check reports; phase 8 adds
-    the reload at sign-out and sign-in, PLAN.md §8); a Data Dragon image the check seeded in the
+    document it leaves may still draw the picture from memory, which the check reports; phase 8
+    adds the reload at sign-out and sign-in, PLAN.md §8); a Data Dragon image the check seeded in the
     cache loads from it with no network request, and one not in the cache fails within 10 s when
     the network refuses it (ADR 0022: the cache serves what it holds without asking the network);
   - the page's own download (a Blob, a detached <a download>, a click without a gesture, as the
@@ -175,7 +175,7 @@ import { basename, delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { connectSrcProblems, parsePolicy, RELEASE_BUDGET, samePolicy, servedPolicy, withinBudget } from "../build/policy.mjs";
 import { targetDirectory } from "./build-shells.mjs";
-import { describeHolders, fileError, filesHolding, holderKinds, IMAGE_CACHE, IMAGE_LAYOUT, imageEntry, imageEntryPath, imageKey, imageSession, png, removeFiles, userDirs } from "./native-check-files.mjs";
+import { describeHolders, fileError, filesHolding, holderKinds, IMAGE_CACHE, IMAGE_LAYOUT, imageEntry, imageEntryPath, imageKey, imageSession, listable, png, removeFiles, userDirs } from "./native-check-files.mjs";
 import { buildMode, CHECK, CHECKS, copyNames, ownCopy, refusalLayer, requestKind, runsIn, shellOf, undecided, userAgentOf, userAgentProblems } from "./native-check-modes.mjs";
 import { buildWin32Tool, centreOn, defaultPlacement, describeEnd, endProcessTree, fitOn, identity, normalOnScreen, outerRect, placedFromWin32, primaryMonitor, processTree, runWin32Tool, webViewDataFolders } from "./native-check-win32.mjs";
 import { describeHandOff, judgeFirstAppearance, noteLook, notSeenYet, onInterrupt, pageStayed, putBack, setAside } from "./native-check-window.mjs";
@@ -853,15 +853,18 @@ let webViewFolders = null;
  * cache, and WebKitGTK's storage and caches); on Windows the app's own folder (%LOCALAPPDATA%\<identifier>:
  * its image cache, window state and EBWebView), the profile msedgedriver gave the session's web view
  * and the run's root. `scoped` says whether every place was looked in: on Windows only once the
- * session's web view profile was found.
+ * session's web view profile was found and could be listed. A file a running web view keeps locked
+ * cannot be read: the scan counts it, and the detail gives the count.
  */
 function pictureScan() {
   if (windows && webViewFolders === null) webViewFolders = webViewDataFolders(webViewCommandLines(), basename(app));
   const roots = windows ? [memberDataFolder, ...webViewFolders, scratch] : [scratch];
   const scan = filesHolding(roots, PICTURES.avatar);
   const kinds = holderKinds(scan.holding, { entry: kept.avatar, imageCache: join(cacheFolder, IMAGE_CACHE), webViews: webViewFolders ?? [] }, { caseless: windows });
-  const scoped = !windows || (webViewFolders?.length ?? 0) > 0;
-  return { ...scan, kinds, scoped, said: `${describeHolders(scan, kinds)}${scoped ? "" : "; the web view's profile was not found (no msedgewebview2.exe of the app's named one), so it was not scanned"}` };
+  const found = webViewFolders ?? [];
+  const scoped = !windows || (found.length > 0 && found.every(listable));
+  const unscanned = found.length === 0 ? "was not found (no msedgewebview2.exe of the app's named one)" : "could not be listed";
+  return { ...scan, kinds, scoped, said: `${describeHolders(scan, kinds)}${scoped ? "" : `; the web view's profile ${unscanned}, so it was not scanned`}` };
 }
 /** How long after sign-out the last file holding the member's picture may take to go: sign-out moves the session's folder into the image cache's trash, which the shell then empties in the background. */
 const LEFT_WITHIN = 10_000;
@@ -1791,9 +1794,9 @@ try {
   /**
    * Opens the page again, with the policy's refusals watched and the document marked. Whether that
    * made a new document, which carries none of the old one's marks: only a new document has
-   * forgotten the images the old one drew, which a document keeps whatever their headers (HTML's
-   * list of available images), so a picture drawn again in the same one proves nothing of the disk
-   * or the shell.
+   * forgotten the images the old one drew, which a document may keep whatever their headers (HTML's
+   * list of available images, and the web view's memory cache), so a picture drawn again in the same
+   * one proves nothing of the disk or the shell.
    */
   const reloadPage = async () => {
     await wd("POST", `/session/${session}/refresh`, {});
@@ -1887,7 +1890,7 @@ try {
       );
 
       // A reload while the server is down: both again, from the disk, with nothing asked of the server.
-      // In a new document: the old one would draw them again from its own memory.
+      // In a new document: the old one can draw them again from its own memory, asking no one.
       await until("the branding in the cache", () => existsSync(kept.branding), 5000).catch(() => null);
       const onDisk = { branding: existsSync(kept.branding), avatar: existsSync(kept.avatar) };
       let again = { branding: null, avatar: null };
@@ -1934,15 +1937,20 @@ try {
       await violations();
       mark = seen.length;
       network = proxied.length;
+      // Each address is drawn on its own, and the policy's refusals seen while it was drawn are kept
+      // with it: a refusal names an address outside http and https by its scheme alone (on Linux,
+      // imagecache), which would name every address of the batch.
       const refusedDrawn = [];
-      for (const [what, address] of refusedImages) refusedDrawn.push([what, address, await drawImage(address, 10_000)]);
-      await settle();
-      const refusals = await violations();
+      for (const [what, address] of refusedImages) {
+        const drawn = await drawImage(address, 10_000);
+        await settle();
+        refusedDrawn.push([what, address, drawn, await violations()]);
+      }
       const notRefused = refusedDrawn.filter(([, , drawn]) => drawn?.outcome !== "error");
       record(
         CHECK.imageRefused,
         notRefused.length === 0 && seen.length === mark && proxied.length === network,
-        `${refusedDrawn.length - notRefused.length} of ${refusedDrawn.length} fired 'error'${notRefused.length ? ` (not ${notRefused.map(([what, , drawn]) => `${what}: ${describeDrawn(drawn)}`).join("; ")})` : ""}; refused by ${refusedDrawn.map(([what, address]) => `${what}: ${refusalLayer(address, refusals)}`).join("; ")}; ${sawSince(mark)}; ${askedNetworkSince(network)}`,
+        `${refusedDrawn.length - notRefused.length} of ${refusedDrawn.length} fired 'error'${notRefused.length ? ` (not ${notRefused.map(([what, , drawn]) => `${what}: ${describeDrawn(drawn)}`).join("; ")})` : ""}; refused by ${refusedDrawn.map(([what, address, , refusals]) => `${what}: ${refusalLayer(address, refusals)}`).join("; ")}; ${sawSince(mark)}; ${askedNetworkSince(network)}`,
       );
 
       // The page's own fetch() of an image address, which a page could read: the policy's connect-src
@@ -2001,18 +2009,18 @@ try {
       // trash it moved the session's folder into soon after: then no file in the app's, the web
       // view's or the run's folders holds the picture. Phase 7's sign-out reloads nothing
       // (src/platform/native.ts signs out and reports it, and no page of phase 7 calls it), and a
-      // document keeps the images it drew whatever their headers, so the document the sign-out
-      // leaves still draws the picture from memory, asking no one: the check reports that, and phase
-      // 8 adds the reload at sign-out and sign-in (PLAN.md §8; phase 8's 8t, loadDocument). What the
-      // check judges is the shell: in a new document, its own reload standing in for phase 8's, the
-      // picture fails, asked of no one.
+      // document may keep the images it drew whatever their headers, so the document the sign-out
+      // leaves may still draw the picture from memory, asking no one: the check reports what it drew
+      // there, and phase 8 adds the reload at sign-out and sign-in (PLAN.md §8; phase 8's 8t,
+      // loadDocument). What the check judges is the shell: in a new document, its own reload
+      // standing in for phase 8's, the picture fails, asked of no one.
       const signedOutForImages = await invoke("sign_out");
       const leftInPrivate = namesIn(privateFolder);
       const leftInPublic = existsSync(kept.avatarInPublic);
       mark = seen.length;
       const inLeftDocument = await drawImage(`${base}${avatarAt}`);
       info(
-        `the document the sign-out left drew the member's picture: ${describeDrawn(inLeftDocument)}; ${sawSince(mark)} (phase 7's sign-out reloads no document; phase 8 adds the reload at sign-out and sign-in, PLAN.md §8, after which no document shows it)`,
+        `in the document the sign-out left, the member's picture ${describeDrawn(inLeftDocument)}; ${sawSince(mark)} (phase 7's sign-out reloads no document; phase 8 adds the reload at sign-out and sign-in, PLAN.md §8, after which no document shows it)`,
       );
       const scanFrom = Date.now();
       let leftScan = pictureScan();

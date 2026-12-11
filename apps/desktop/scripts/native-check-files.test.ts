@@ -16,6 +16,7 @@ import {
   imageEntryPath,
   imageKey,
   imageSession,
+  listable,
   nameOf,
   png,
   removeFiles,
@@ -182,6 +183,17 @@ describe("the scan for a member's picture, wherever the app or its web view coul
     expect(nativeCheck).toContain("const roots = windows ? [memberDataFolder, ...webViewFolders, scratch] : [scratch];");
     // The member's picture is of a colour made for the run, so no earlier run's copy can match.
     expect(nativeCheck).toMatch(/avatar: png\(3, 3, \[randomInt\(256\), randomInt\(256\), randomInt\(256\)\]\)/);
+  });
+
+  it("counts the web view's profile as looked in only when it was found and could be listed", () => {
+    const root = folder();
+    writeFileSync(join(root, "a-file"), "x");
+    expect(listable(root)).toBe(true);
+    expect(listable(join(root, "a-file"))).toBe(false);
+    expect(listable(join(root, "not-there"))).toBe(false);
+    // On Windows a scan with no profile, or one it could not list, is not scoped, and says why.
+    expect(nativeCheck).toContain("const scoped = !windows || (found.length > 0 && found.every(listable));");
+    expect(nativeCheck).toMatch(/found\.length === 0 \? "was not found[^"]*" : "could not be listed"/);
   });
 });
 

@@ -360,10 +360,22 @@ describe("the image checks", () => {
     order(fromDisk, ["reloaded = await reloadPage();", "CHECK.imageFromDisk", "reloaded &&"]);
   });
 
-  it("imageRefused names, for each address, the layer that refused it", () => {
+  it("imageRefused names, for each address, the layer that refused it, from the refusals seen while that address alone was drawn", () => {
     const refused = step("// Addresses the allowlist refuses (src-tauri/src/images/route.rs)");
     expect(refused).toMatch(/end-to-end defence in depth/);
-    order(refused, ["await violations();", "refusedDrawn.push([what, address, await drawImage(address, 10_000)])", "const refusals = await violations();", "CHECK.imageRefused", "refusalLayer(address, refusals)"]);
+    // Drained before the first address, then one window per address: a draw, a moment for the
+    // policy's report, and that address's refusals kept with it.
+    order(refused, [
+      "await violations();",
+      "for (const [what, address] of refusedImages) {",
+      "const drawn = await drawImage(address, 10_000);",
+      "await settle();",
+      "refusedDrawn.push([what, address, drawn, await violations()]);",
+      "CHECK.imageRefused",
+      "([what, address, , refusals]) => `${what}: ${refusalLayer(address, refusals)}`",
+    ]);
+    // No batch of refusals shared by every address.
+    expect(refused).not.toMatch(/const refusals = await violations\(\);/);
   });
 });
 
@@ -375,6 +387,16 @@ describe("which layer refused an image address (imageRefused, R5A-5)", () => {
     expect(refusalLayer(address, [{ directive: "img-src", blocked: "https://imagecache.elsewhere" }])).toBe("the page's policy (img-src)");
     expect(refusalLayer(address, [{ directive: "img-src", blocked: "https://imagecache.elsewhere/server/api/branding/background" }])).toBe("the page's policy (img-src)");
     expect(refusalLayer("https://imagecache.localhost:4999/server/api/branding/background-static?v=7", [{ directive: "img-src", blocked: "https://imagecache.localhost:4999" }])).toBe("the page's policy (img-src)");
+  });
+
+  it("the page's policy, for an address outside http and https, when a refusal names its scheme alone, as a policy's report does", () => {
+    // CSP 3's reports strip such an address to its scheme: Linux's image addresses are imagecache: ones.
+    expect(refusalLayer("imagecache://elsewhere/server/api/branding/background?v=7", [{ directive: "img-src", blocked: "imagecache" }])).toBe("the page's policy (img-src)");
+    expect(refusalLayer("nosuchscheme://elsewhere/picture.png", [{ directive: "img-src", blocked: "nosuchscheme" }])).toBe("the page's policy (img-src)");
+    // An https address is never named by its scheme alone, nor an address by another scheme.
+    expect(refusalLayer(address, [{ directive: "img-src", blocked: "https" }])).toBe("past the page's policy");
+    expect(refusalLayer("imagecache://elsewhere/picture.png", [{ directive: "img-src", blocked: "data" }])).toBe("past the page's policy");
+    expect(refusalLayer("imagecache://elsewhere/picture.png", [{ directive: "connect-src", blocked: "imagecache" }])).toBe("past the page's policy");
   });
 
   it("past the policy otherwise: no refusal, another directive's, another address's, or an origin that only begins the same", () => {

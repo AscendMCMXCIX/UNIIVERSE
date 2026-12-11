@@ -20,6 +20,7 @@ export declare function filesHolding(roots: readonly string[], needle: Uint8Arra
 export declare const HOLDER_KINDS: Readonly<{ entry: string; imageCache: string; webView: string; other: string }>;
 export type HolderKind = keyof typeof HOLDER_KINDS;
 export declare function holderKinds(holding: readonly string[], places: { entry: string; imageCache: string; webViews?: readonly string[] }, options?: { caseless?: boolean }): Record<HolderKind, number>;
+export declare function listable(folder: string): boolean;
 export declare function describeHolders(scan: { holding: readonly string[]; files: number; unreadable: number }, kinds: Record<HolderKind, number>): string;
 export declare function nameOf(path: string): string;
 export declare function fileError(error: unknown): string;

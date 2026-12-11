@@ -282,6 +282,20 @@ export function describeHolders(scan, kinds) {
   return scan.holding.length === 0 ? `none of ${scan.files} file(s) holds the picture${unread}` : `${scan.holding.length} of ${scan.files} file(s) hold the picture: ${where.join(", ")}${unread}`;
 }
 
+/**
+ * Whether `folder` is a folder whose entries can be listed: a scan that found a web view's profile
+ * but could not list it has not looked in it.
+ * @param {string} folder
+ */
+export function listable(folder) {
+  try {
+    readdirSync(folder);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 // ---- Removing the check's own files ----
 /** A path's last part, by either separator: a file's name without its folder, which on Windows names the member's account. @param {string} path */
 export const nameOf = (path) => path.split(/[\\/]/).filter(Boolean).pop() ?? "";

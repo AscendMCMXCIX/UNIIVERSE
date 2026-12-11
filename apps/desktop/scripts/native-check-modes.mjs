@@ -281,18 +281,25 @@ export function userAgentProblems(requests, version) {
 
 /**
  * Which layer refused an image address the page drew (the image checks' refused addresses): the
- * page's policy, when one of its img-src refusals named the address (whole, or up to its path or
- * query: a refusal may name only the origin of another origin's address), or else a layer past the
- * policy: the shell's image handler and its allowlist (src-tauri/src/images/route.rs), or the web
- * view itself. On Windows the policy's img-src names https://imagecache.localhost alone, so an
- * address with another authority or a port never reaches the handler there; on Linux its imagecache:
- * source admits any authority, and the handler refuses those.
+ * page's policy, when one of its img-src refusals seen while that address alone was drawn names it,
+ * or else a layer past the policy: the shell's image handler and its allowlist
+ * (src-tauri/src/images/route.rs), or the web view itself. A refusal names the address whole, up to
+ * its path, query or fragment (one may name only the origin of another origin's address), or, for
+ * an address outside http and https, by its scheme alone, as CSP 3's reports name one ("strip URL
+ * for use in reports"; WebKitGTK 2.52 names such an address whole).
+ * On Windows the policy's img-src names https://imagecache.localhost alone, so an address with
+ * another authority or a port never reaches the handler there; on Linux its imagecache: source
+ * admits any authority, and the handler refuses those.
  * @param {string} address
- * @param {ReadonlyArray<{ directive: string, blocked: string }>} violations the policy's refusals seen while it was drawn
+ * @param {ReadonlyArray<{ directive: string, blocked: string }>} violations the policy's refusals seen while it alone was drawn
  * @returns {"the page's policy (img-src)" | "past the page's policy"}
  */
 export function refusalLayer(address, violations) {
+  const scheme = /^([a-z][a-z0-9+.-]*):/i.exec(address)?.[1].toLowerCase() ?? "";
   const names = (/** @type {string} */ blocked) =>
-    blocked !== "" && (address === blocked || (address.startsWith(blocked) && (blocked.endsWith("/") || "/?#".includes(address.charAt(blocked.length)))));
+    blocked !== "" &&
+    (address === blocked ||
+      (address.startsWith(blocked) && (blocked.endsWith("/") || "/?#".includes(address.charAt(blocked.length)))) ||
+      (scheme !== "" && scheme !== "http" && scheme !== "https" && blocked.toLowerCase() === scheme));
   return violations.some(({ directive, blocked }) => directive.startsWith("img-src") && names(blocked)) ? "the page's policy (img-src)" : "past the page's policy";
 }
