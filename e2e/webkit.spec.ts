@@ -1018,10 +1018,13 @@ test("a cold launch draws the final layout from its first frame: the tab bar on 
   // e2e/cold-launch.spec.ts in Chromium, with an iPhone's safe areas too; here Safari's engine, which
   // takes no safe areas: the server's first frame and the hydrated page are the same layout, the bar
   // on the viewport's foot, in Safari's tab and as the Home Screen app (its display mode answered in
-  // the stylesheet, navigator.standalone and matchMedia as iOS answers them), where the installed
-  // app's rule (globals.css) applies and must leave the root the screen's height (WebKit's own lvh).
+  // the stylesheet, navigator.standalone and matchMedia as iOS answers them, its viewport the whole
+  // screen as an installed app's is), where the launch correction (launch-frame.ts) gives the screen's
+  // height and must leave the bar on the screen's foot.
   for (const standalone of [false, true]) {
-    const context = await browser.newContext({ ...devices["iPhone 15"], serviceWorkers: "block" });
+    const iphone = devices["iPhone 15"];
+    const screen = { width: 393, height: 852 }; // iPhone 15's screen: the installed app's viewport is all of it
+    const context = await browser.newContext({ ...iphone, ...(standalone ? { viewport: screen, screen } : {}), serviceWorkers: "block" });
     await context.addCookies([{ name: "uniiverse_view", value: "player", url: baseURL! }]);
     await context.addInitScript(RECORD);
     if (standalone) {
@@ -1035,8 +1038,8 @@ test("a cold launch draws the final layout from its first frame: the tab bar on 
     for (const route of ["/team", "/settings"]) {
       const { frames } = await launch(page, route);
       expectSteady(`${standalone ? "Home Screen" : "Safari"} ${route}`, frames, { upright: true, bottom: 0 });
-      // The installed app's rule in the first frame's styles there, and in Safari's tab not at all.
-      expect(await page.evaluate(() => getComputedStyle(document.documentElement).minHeight), route).toMatch(standalone ? /^(?!0px$|auto$)/ : /^(0px|auto)$/);
+      // The launch correction in the Home Screen app (the screen's height), and in Safari's tab not at all.
+      expect(await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--screen-h").trim()), route).toBe(standalone ? `${screen.height}px` : "");
       await page.unrouteAll({ behavior: "ignoreErrors" });
     }
     await context.close();
