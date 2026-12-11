@@ -105,6 +105,33 @@ The directive's twenty steps (§17), in order.
 
 Each phase ends at a recoverable checkpoint: committed, pushed, its tests passing, this table updated.
 
+### How the remaining phases run (11 Dec 2026, ADR 0020)
+
+The scope and the twenty phases stay as the directive sets them. Some phases now run together, so that no page, review or test run is done twice.
+
+- **Milestones.** The full regression suite (the web's full CI, the desktop's suites on Linux, and the Windows job) and a comprehensive independent review run at four points:
+  1. **M1, the foundation:** phase 7 merged.
+  2. **M2, sign-in and sync end to end:** phases 8 and 9 merged.
+  3. **M3, feature-complete and offline:** phases 10–12 merged.
+  4. **M4, before the candidate:** phases 13–17, below.
+
+  Between milestones, each pull request runs its targeted tests and CI, and merges under D6.
+- **Phases 10 and 11 run together, one batch of pages at a time.** Each batch gets, in one pass:
+  - its desktop implementation;
+  - its parity screenshots;
+  - its accessibility check;
+  - its desktop test.
+
+  The desktop's shared parts come first: the sync status, the freshness and offline indicators, keyboard navigation and scaling.
+- **Phase 13 runs inside phases 9–12:** each page is checked against `PERFORMANCE.md`'s budgets when it is built. What remains is one optimisation pass, plus the reference-machine measurements, which D7 moves to phase 18.
+- **Phases 14, 15 and 17 make up M4.**
+  - The security review keeps its whole scope: the threat model, the exposure audit, the dependency audits, the release-build scan, and several reviewers of authentication, the sync scope, the action call and the updater.
+  - The quality review of the whole 2.0 change against `main` runs with it.
+  - Phase 15's matrix grows phase by phase, as each phase adds its `TESTING.md` categories; M4 runs all of it on the candidate's commit.
+  - The high-risk phases (8, 9, 12 and 16) still get their own rigorous reviews when they are built.
+- **Phase 16 starts as soon as D2 is answered,** beside phases 10–12, because it does not depend on them. Its release workflow still needs the owner's approval as a new workflow.
+- **Designs:** one design pass per phase, with an independent challenge. Judge panels only for high-risk designs, such as phase 12's outbox and phase 16's updater.
+
 ### Phase 3: inventory (done)
 
 - **`FEATURE_PARITY.md`**: every page, API route, layout and write, with its reads (tier), writes (offline class), desktop plan and web tests. Retired features, and the design system's desktop adaptations.
@@ -283,6 +310,8 @@ Meet the targets of `PERFORMANCE.md` on the Windows reference machine, with the 
 
 ### Phase 14: security review
 
+Runs as part of M4 (§3, "How the remaining phases run").
+
 - **A threat model of the desktop:** the commands, the token, the copy, the updater, the sync scope, the action RPC, the security policy, navigation.
 - **Several independent reviewers** of authentication, the sync scope, the RPC and the updater.
 - **An exposure audit** of the public repository's history and its Actions logs, for secrets and personal data, reported as counts only. GitHub's secret scanning and push protection are already on (`SECURITY.md`).
@@ -292,6 +321,8 @@ Meet the targets of `PERFORMANCE.md` on the Windows reference machine, with the 
 **Exit:** no critical or high finding open; the rest tracked here.
 
 ### Phase 15: comprehensive automated testing
+
+Each phase adds its categories as it is built; M4 runs the whole matrix (§3).
 
 `TESTING.md`'s matrix is complete:
 
@@ -311,6 +342,8 @@ Meet the targets of `PERFORMANCE.md` on the Windows reference machine, with the 
 **Exit:** installing, upgrading with data kept, uninstalling, updating and a failed update are tested on a Windows runner and on real hardware.
 
 ### Phase 17: independent quality review
+
+Runs with phase 14 as M4 (§3).
 
 Reviewers read the whole 2.0 change against `main`: correctness, security, parity, and whether the documents match the code.
 
@@ -348,8 +381,8 @@ The owner's checklist: install, sign in, use it offline, two devices in step, th
   - `pnpm --dir apps/desktop test:e2e`;
   - `cargo test`, `clippy` and `fmt` in `apps/desktop/src-tauri`;
   - the native check.
-- **Full CI on 2.0 work.** A ready pull request into `uniiverse-2.0` runs the web's full CI: its `pull_request` trigger has no branch filter. With D6, topic branches go through such pull requests and are merged into `uniiverse-2.0` once CI is green. Never into `main`.
-- **Reviews** follow `CLAUDE.md` §8. One independent review of shared architecture. Several reviewers for authentication, permissions, sync scope and the updater.
+- **Full CI on 2.0 work.** A ready pull request into `uniiverse-2.0` runs the web's full CI: its `pull_request` trigger has no branch filter. D6 was approved on 11 Dec 2026 (ADR 0020): topic branches go through such pull requests and merge into `uniiverse-2.0` once every required check has passed and their review is settled. Never into `main`.
+- **Reviews** follow ADR 0020: depth scaled to risk, with the highest standard for authentication, permissions, privacy, Riot compliance, synchronisation, data integrity, migrations, signing, update security and production infrastructure, and the full regression suite with a comprehensive review at each milestone (§3).
 - **This plan is updated** with each phase: its status, the decisions, the found items and the log.
 
 ## 5. The owner's decisions and actions

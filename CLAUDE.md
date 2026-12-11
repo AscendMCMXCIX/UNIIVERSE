@@ -134,5 +134,12 @@ The owner's directive of 9 Dec 2026 adds a Windows desktop client to UNIIVERSE. 
   - in `apps/desktop/src-tauri`: `cargo test`, `cargo clippy --all-targets -- -D warnings` and `cargo fmt --check`;
   - for changes to the shell, the native check (`docs/2.0/TESTING.md` §4).
 - **Say how far each claim is verified**, with the levels of `docs/2.0/PLAN.md` §1. Nothing is "tested on Windows" until it has run on Windows.
+- **Review depth follows risk** (the owner's instruction of 11 Dec 2026, ADR 0020):
+  - low risk: automated validation and targeted regression tests;
+  - medium risk: one independent review, targeted regression tests and integration validation; findings go to the fixer, who proves each with a test that fails first, not to skeptics;
+  - high risk: comprehensive independent reviews, skeptic panels and rigorous validation. High risk always includes authentication, permissions, privacy, Riot compliance, synchronisation, data integrity, migrations, signing, update security and production infrastructure.
+
+  The full regression suite and a comprehensive review run at each major integration milestone (`docs/2.0/PLAN.md` §3) and before release.
+- **Merging into `uniiverse-2.0`** (D6, approved 11 Dec 2026): a pull request merges without asking once every required check on its latest commit has passed and its review is settled. Use the "merge" method and `expectedHeadSha`. Never into `main`.
 - **Signing material is never committed.** The update signing key and any certificate stay with the owner (ADR 0008).
 - **When `main` moves,** merge `origin/main` into `uniiverse-2.0`; never rebase it.

@@ -17,6 +17,7 @@ Each record states one decision: its context, what was decided, the alternatives
 | [0011](0011-on-demand-cache-follows-the-log.md) | Cached on-demand data follows the change log | Accepted |
 | [0012](0012-desktop-action-call.md) | The desktop's action call: the web's own actions, run on the server through one endpoint | Accepted |
 | [0013](0013-platform-differences.md) | Where the desktop differs inside shared code: one platform flag, the server's facts, nine seams | Accepted |
-| [0019](0019-decisions-under-delegation.md) | Decisions taken under the owner's delegation of 9 Dec 2026 | Accepted |
+| [0019](0019-decisions-under-delegation.md) | Decisions taken under the owner's delegation of 9 Dec 2026 | Accepted; amended by 0020 |
+| [0020](0020-risk-scaled-review-and-merge-approval.md) | Review scaled to risk, and the standing approval to merge into `uniiverse-2.0` (D6) | Accepted, by the owner |
 
 The plan that ties them together is `docs/2.0/PLAN.md`. The open decisions are in `docs/2.0/DECISION_REGISTER.md`.
