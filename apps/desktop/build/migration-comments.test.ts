@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { isDeepStrictEqual } from "node:util";
 import { PGlite } from "@electric-sql/pglite";
 import { build, type Plugin } from "vite";
 import { afterAll, describe, expect, it } from "vitest";
@@ -88,6 +89,46 @@ function expectNoStatementEmpty(after: Entries): void {
   expect(after.filter((entry) => entry.statements.some((statement) => statement.trim() === "")).map((entry) => entry.idx), "the migrations with an empty statement").toEqual([]);
 }
 
+/*
+  The checks on a whole module. A failure prints what it names, never the module, which holds every
+  tag and statement: toContain would print it whole, and toBe the lines around the difference.
+*/
+
+/** The module names `name`. */
+function expectModuleNames(code: string, name: string): void {
+  expect(code.includes(name), `the module names ${name}`).toBe(true);
+}
+
+/**
+ * What a step changed in a module, by the part alone: its shape, its head, the first migration that
+ * differs (by idx) or the number of migrations. Never their text.
+ */
+function whatChanged(was: string, now: string): string {
+  const read = (code: string) => {
+    try {
+      return parseMigrationsModule(code);
+    } catch {
+      // Not passed on: a message about a module of another shape can quote it (JSON.parse's does).
+      return null;
+    }
+  };
+  const before = read(was);
+  const after = read(now);
+  if (!before || !after) return "left a module of another shape";
+  if (after.head !== before.head) return "changed the module's head";
+  const at = before.entries.findIndex((entry, i) => i < after.entries.length && !isDeepStrictEqual(entry, after.entries[i]));
+  if (at >= 0) return `changed migration ${before.entries[at]!.idx}`;
+  if (after.entries.length !== before.entries.length) return `changed the number of migrations from ${before.entries.length} to ${after.entries.length}`;
+  return "changed the module's text";
+}
+
+/** The step leaves the module as it was. */
+function expectStepKeeps(step: (code: string) => string, code: string, what: string): void {
+  const again = step(code);
+  const same = again === code;
+  expect(same, same ? what : `${what}: it ${whatChanged(code, again)}`).toBe(true);
+}
+
 describe("the real embedded migrations, rewritten", () => {
   const before = parseMigrationsModule(real);
   const rewritten = withoutMigrationComments(real);
@@ -115,7 +156,7 @@ describe("the real embedded migrations, rewritten", () => {
   it("leaves no name of .env.example in the module (0056's comment named UNIIVERSE_AUTH_SECRET)", () => {
     const names = envExampleNames(readFileSync(join(repo, ".env.example"), "utf8"));
     expect(names).toContain("UNIIVERSE_AUTH_SECRET");
-    expect(real).toContain("UNIIVERSE_AUTH_SECRET");
+    expectModuleNames(real, "UNIIVERSE_AUTH_SECRET");
     expect(names.filter((name) => rewritten.includes(name))).toEqual([]);
   });
 
@@ -123,7 +164,7 @@ describe("the real embedded migrations, rewritten", () => {
     expect(after.head).toBe(before.head);
     expect(rewritten.split("\n")).toHaveLength(real.split("\n").length);
     expect(rewritten.endsWith("];\n")).toBe(true);
-    expect(withoutMigrationComments(rewritten)).toBe(rewritten);
+    expectStepKeeps(withoutMigrationComments, rewritten, "the comment rewrite, run on its own output");
   });
 });
 
@@ -155,6 +196,23 @@ describe("a failure of the rewrite's checks", () => {
     expect(text, "the check fails on this list").not.toBeNull();
     expect(text!.includes(MARK), "the failure prints a tag or a statement").toBe(false);
     expect(text).toContain("7");
+  });
+
+  // The checks on a whole module, on a module of the marked list: it names no server variable, and
+  // each step changes it.
+  const moduleOf = (entries: Entries) => `// GENERATED FILE\nexport interface EmbeddedMigration {}\n\n${MIGRATIONS_EXPORT}${JSON.stringify(entries, null, 2)};\n`;
+  const marked = moduleOf(was);
+  const statement = `SELECT '${MARK}';`;
+  it.each([
+    ["the module names UNIIVERSE_AUTH_SECRET", () => expectModuleNames(marked, "UNIIVERSE_AUTH_SECRET"), "UNIIVERSE_AUTH_SECRET"],
+    ["a step that changes the marked statement", () => expectStepKeeps((code) => code.replace(statement, `SELECT '${MARK}' ;`), marked, "the step"), "migration 7"],
+    ["a step that adds a migration", () => expectStepKeeps(() => moduleOf([...was, { ...was[0]!, idx: 8, tag: `0008_${MARK}` }]), marked, "the step"), "the number of migrations"],
+    ["a step that leaves a module of another shape", () => expectStepKeeps((code) => code.replace(statement, `SELECT "${MARK}";`), marked, "the step"), "another shape"],
+  ])("prints what the check names, never the module: %s", (_, check, names) => {
+    const text = printed(check);
+    expect(text, "the check fails on this module").not.toBeNull();
+    expect(text!.includes(MARK), "the failure prints the module").toBe(false);
+    expect(text).toContain(names);
   });
 });
 
@@ -306,7 +364,8 @@ describe("the owner-only account migrations, as the desktop's builds ship them",
     expect(after.entries).toHaveLength(before.entries.length);
     expect(after.head).toBe(before.head);
     expect(shipped.split("\n")).toHaveLength(real.split("\n").length);
-    expect(hooks(migrationComments({ module: modulePath })).transform.call({}, shipped, modulePath)!.code).toBe(shipped);
+    const step = hooks(migrationComments({ module: modulePath }));
+    expectStepKeeps((code) => step.transform.call({}, code, modulePath)!.code, shipped, "the build's step, run on its own output");
   });
 
   it("make, through the copy's own preparation, the copy the web's list makes: its ledger, schema and rows", async () => {
