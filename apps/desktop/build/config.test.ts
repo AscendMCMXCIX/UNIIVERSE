@@ -15,6 +15,7 @@ import { idPath, isInside, pathKey, realDir, realPath, WINDOWS } from "./paths.t
 import type { SwapApi } from "./platform-swap.ts";
 import { PREVIEW_POLICY, type PreviewPolicyApi } from "./preview-policy.ts";
 import { defaultPaths } from "./release-scan.mjs";
+import { RESOURCE_ICONS } from "./resource-icons.ts";
 import { importMetaReads, valueImports } from "./source-scan.ts";
 
 /*
@@ -324,6 +325,10 @@ describe("the two flavors", () => {
 
   it.each(COMMANDS)("%s has no public folder: its folder holds only what the build emits", (command) => {
     expect(config(command).publicDir).toBe(false);
+  });
+
+  it.each(COMMANDS)("%s has the resource icons' step once, which emits them in a build and serves them in development", (command) => {
+    expect(plugins(config(command).plugins).filter((plugin) => plugin.name === RESOURCE_ICONS)).toHaveLength(1);
   });
 
   it("share one define, which makes both production builds", () => {

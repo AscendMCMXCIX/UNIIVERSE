@@ -13,6 +13,7 @@ import { idPath, realDir } from "./build/paths.ts";
 import { noSwappedModules, platformSwap } from "./build/platform-swap.ts";
 import { previewPolicy } from "./build/preview-policy.ts";
 import { renderCache } from "./build/render-cache.ts";
+import { resourceIcons } from "./build/resource-icons.ts";
 import { noServerActions, serverActions } from "./build/server-actions.ts";
 
 /*
@@ -43,7 +44,10 @@ import { noServerActions, serverActions } from "./build/server-actions.ts";
     - the scripts are grouped into a few files, run in the source's order, and the worker is one
       file, so the policy the shell serves, which hashes every script file, keeps to the release
       budget (build/chunks.ts); vite preview serves each flavor's folder with that policy, on its
-      HTML responses alone, as the shell does (build/preview-policy.ts).
+      HTML responses alone, as the shell does (build/preview-policy.ts);
+    - the web's resource icons (public/resource-icons/, which the desktop has no public folder to
+      copy) are emitted at their own addresses, and named in the build report for the release
+      scan (build/resource-icons.ts).
 
   Every path here is taken from this directory, with its links resolved, and written with forward
   slashes on Windows too (build/paths.ts). The steps compare files by their real paths, so how the
@@ -161,7 +165,8 @@ export default defineConfig(async ({ command, mode, isPreview }): Promise<UserCo
     root: here,
     base: "/",
     // No public folder: Vite would copy it into both flavors' folders. A flavor's folder holds only
-    // what its build emits (the demo image comes from build/demo-image.ts, in the test flavor only).
+    // what its build emits (the web's resource icons come from build/resource-icons.ts, in both
+    // flavors; the demo image from build/demo-image.ts, in the test flavor only).
     publicDir: false,
     plugins: [
       platformSwap(swaps, { standing: STANDING }),
@@ -174,6 +179,7 @@ export default defineConfig(async ({ command, mode, isPreview }): Promise<UserCo
       earlyScripts(web),
       report.page,
       previewPolicy({ tauriConfig: at("src-tauri/tauri.conf.json") }),
+      resourceIcons({ dir: `${repo}/public/resource-icons`, assets: web.RESOURCE_ICON_ASSETS }),
       ...(testFlavor ? [demoImage({ file: at("test-data/demo-db.tar.gz") })] : []),
     ],
     resolve: {

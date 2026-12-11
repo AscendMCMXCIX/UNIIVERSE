@@ -1,4 +1,5 @@
 import { expect, test, type Page, type Request, type Route } from "@playwright/test";
+import { RESOURCE_ICON_ASSETS } from "../../../src/domain/resource-entry.ts";
 import { IMAGE_BASE, start } from "./helpers";
 
 /*
@@ -11,6 +12,9 @@ import { IMAGE_BASE, start } from "./helpers";
   https://imagecache.localhost/ (src/platform/native.ts), which the page's policy names (K9), and
   page.route answers it as the shell would: an image (a 1×1 PNG, made here), or an empty refusal
   (404) where the shell refuses: CommunityDragon's files until the owner decides D9.
+
+  The sites' icons on the Resources page are the app's own files, which the build emits
+  (build/resource-icons.ts) and no seam changes: they load from the app's own origin.
 */
 
 /** A 1×1 PNG, so the specs commit no image file. */
@@ -162,5 +166,25 @@ test("in the shell, the base is the one its internals give the scheme, asked for
   expect(await page.evaluate(() => (window as unknown as { __imageBaseCalls: unknown[][] }).__imageBaseCalls)).toEqual([["", "imagecache"]]);
   expect(outside).toEqual([]);
   // Each image that could not load gave way to its stand-in: no broken image.
+  expect(await broken(page)).toEqual([]);
+});
+
+test("the Resources page draws the sites' icons from the app's own files, which the build emits", async ({ page, baseURL }) => {
+  const origin = new URL(baseURL!).origin;
+  const answered: Array<{ url: string; status: number }> = [];
+  page.on("response", (response) => {
+    if (new URL(response.url()).pathname.startsWith("/resource-icons/")) answered.push({ url: response.url(), status: response.status() });
+  });
+  await start(page, "/resources", "Resources");
+  const icons = page.getByTestId("resource-icon-asset");
+  await expect(icons.first()).toBeVisible();
+  await expect.poll(() => icons.first().evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
+  // Each at its address in the web's list, as the web gives it: never the image scheme.
+  const sources = await icons.evaluateAll((imgs) => imgs.map((img) => img.getAttribute("src")));
+  expect(sources.length).toBeGreaterThan(0);
+  for (const src of sources) expect(Object.values(RESOURCE_ICON_ASSETS)).toContain(src);
+  await page.waitForLoadState("networkidle");
+  expect(answered.length).toBeGreaterThan(0);
+  expect(answered.filter((icon) => !icon.url.startsWith(`${origin}/resource-icons/`) || icon.status !== 200)).toEqual([]);
   expect(await broken(page)).toEqual([]);
 });
