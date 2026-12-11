@@ -37,10 +37,12 @@
     in package.json>: the sign-in, the server calls and the sign-out;
   - release mode: the release build has none of the test flavor's hooks, at launch or at an address
     that asks for them, its address parameters (?as=, ?store=, ?riot=) change nothing, and it holds
-    no demo image and asks for none; its start opens its own local copy (uniiverse-copy) with nobody
-    signed in, or, where the web view has no OPFS, shows the start screen's unsupported stop screen;
+    no demo image and asks for none; its start opens its own local copy (uniiverse-copy, its seal
+    saying it was made empty) with nobody signed in, or, where the web view has no OPFS, shows the
+    start screen's unsupported stop screen;
   - test mode: the test build has the test flavor's four hooks, starts on its disk store in a copy of
-    its own where the web view has OPFS, and renders the member's Team Hub on the in-memory store.
+    its own where the web view has OPFS (made from the demo image, as its seal says), and renders the
+    member's Team Hub on the in-memory store.
 
   Each check declares the mode it runs in (scripts/native-check-modes.mjs, CHECKS): the window's own
   checks (its first appearance and title, the links it opens, one instance, the throttle, its size and
@@ -131,7 +133,7 @@ import { basename, delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { connectSrcProblems, parsePolicy, RELEASE_BUDGET, samePolicy, servedPolicy, withinBudget } from "../build/policy.mjs";
 import { targetDirectory } from "./build-shells.mjs";
-import { buildMode, CHECK, CHECKS, copyNames, requestKind, runsIn, shellOf, undecided, userAgentOf, userAgentProblems } from "./native-check-modes.mjs";
+import { buildMode, CHECK, CHECKS, copyNames, ownCopy, requestKind, runsIn, shellOf, undecided, userAgentOf, userAgentProblems } from "./native-check-modes.mjs";
 import { buildWin32Tool, centreOn, defaultPlacement, describeEnd, endProcessTree, fitOn, identity, normalOnScreen, outerRect, placedFromWin32, primaryMonitor, processTree, runWin32Tool } from "./native-check-win32.mjs";
 import { judgeFirstAppearance, noteLook, notSeenYet, onInterrupt, pageStayed, putBack, setAside } from "./native-check-window.mjs";
 
@@ -1532,9 +1534,20 @@ try {
   // ---- The app itself in the shell ----
   /** The test flavor's four hooks (src/testing/start-inputs.ts): the test shell's, never the release shell's. */
   const hookNames = ["__desktopDb", "__desktopRouter", "__desktopNavTimings", "__desktopBoot"];
-  /** The names at the root of the web view's origin-private file system, where the copies live. */
+  /** The names at the root of the web view's origin-private file system, where the copy lives. */
   const originPrivateRoot = async () =>
     (await inPage(`const root = await navigator.storage.getDirectory(); const names = []; for await (const name of root.keys()) names.push(name); return names.sort();`)).value ?? [];
+  const names = copyNames(root);
+  /**
+   * How the copy at the root was made, as its seal says (src/platform/copy-files.ts, createdBy):
+   * "empty" by a release build, "image" by the test flavor; null without a seal that reads.
+   */
+  const sealMadeBy = async () =>
+    (
+      await inPage(`const root = await navigator.storage.getDirectory(); let seal = null;
+        try { seal = JSON.parse(await (await (await root.getFileHandle(${JSON.stringify(names.seal)})).getFile()).text()); } catch { return null; }
+        return typeof seal?.createdBy === "string" ? seal.createdBy : null;`)
+    ).value ?? null;
   /**
    * Where the app's start has come to in the window's document: the start screen's stop screen
    * (src/platform/start-screen.tsx: its reason, data-reason, and its title), the start's failure in
@@ -1582,7 +1595,6 @@ try {
     seen === null
       ? "nothing"
       : `${seen.stop !== null ? `the ${seen.stop} stop screen` : seen.failed ? "the start stopped" : seen.alert !== null ? `the alert "${seen.alert}"` : `"${seen.heading}"`} at ${seen.path}`;
-  const { copy: COPY_NAME, testCopy: TEST_COPY } = copyNames(root);
   if (mode === "release") {
     // The release shell embeds the release build (vite.config.ts's release flavor): no test hooks,
     // the local copy, nobody signed in (src/platform/start-inputs.ts). Without OPFS (WebKitGTK) its
@@ -1603,6 +1615,7 @@ try {
       60000,
     ).catch(() => null);
     const roots = page.opfs ? await originPrivateRoot() : null;
+    const madeBy = page.opfs ? await sealMadeBy() : null;
     if (page.opfs) record(CHECK.start, launched?.path === "/public" && launched.alert === "Something went wrong while opening this page.", describeOutcome(launched));
     else if (windows) record(CHECK.start, false, `this WebView2 offers no origin-private file system, which the app's local copy needs (${describeOutcome(launched)})`);
     else {
@@ -1649,21 +1662,23 @@ try {
       ].join("; "),
     );
     if (page.opfs) {
-      const others = (roots ?? []).filter((name) => name.startsWith("uniiverse-prototype-") || name === TEST_COPY);
+      // Both flavors keep their copy under the same names, each in its own shell's profile: the seal
+      // says whose it is (ownCopy), as e2e/release.spec.ts holds in Chromium.
       record(
         CHECK.copy,
-        roots !== null && roots.includes(COPY_NAME) && others.length === 0 && plain?.path === "/login" && plain.heading === "Sign in",
-        `the origin-private file system holds ${roots?.length ? roots.join(", ") : "nothing"}; /team: ${describeOutcome(plain)}`,
+        roots !== null && ownCopy("release", names, roots, madeBy) && plain?.path === "/login" && plain.heading === "Sign in",
+        `the origin-private file system holds ${roots?.length ? roots.join(", ") : "nothing"}; its seal says the copy was made ${madeBy === null ? "(no seal read)" : `"${madeBy}"`}; /team: ${describeOutcome(plain)}`,
       );
     } else if (windows) record(CHECK.copy, false, "this WebView2 offers no origin-private file system, which the app's local copy needs");
     else skip(CHECK.copy, `WebKitGTK has no origin-private file system, so the release build's start stops before it opens a copy (above); the copy's name is held on Windows, and by e2e/release.spec.ts in Chromium`);
   } else {
     // The test shell embeds the test flavor (src/testing/start-inputs.ts): the web app's synthetic
-    // demo database, ?as= and ?store=memory, and the hooks the checks read. At launch its start copies
-    // the demo image into the origin-private file system, under the test flavor's own name, and opens
-    // it there; WebKitGTK has none, so there the start shows the start screen's unsupported stop
-    // screen, and the member's Team Hub is rendered on the in-memory store (?store=memory) on both
-    // platforms.
+    // demo database, ?as= and ?store=memory, and the hooks the checks read. At launch its start makes
+    // its copy from the demo image in the origin-private file system, in the test shell's own profile
+    // and under the copy's names (both flavors use them; its seal says it was made from the image),
+    // and opens it there; WebKitGTK has none, so there the start shows the start screen's unsupported
+    // stop screen, and the member's Team Hub is rendered on the in-memory store (?store=memory) on
+    // both platforms.
     const atLaunch = (await inPage(`return ${JSON.stringify(hookNames)}.filter((name) => name in window);`)).value ?? [];
     /** The start at launch: its first page rendered (the boot hook), the start screen's stop screen, or the start's failure. */
     const launched = await until(
@@ -1680,12 +1695,13 @@ try {
     const launchedWith = launched === null ? "no outcome within 60 s" : launched.stop !== null ? `the start screen's ${launched.stop} stop screen, "${launched.title}"` : launched.text;
     if (page.opfs) {
       const roots = await originPrivateRoot();
+      const madeBy = await sealMadeBy();
       const boot = launched?.boot ?? null;
       const onDisk = boot !== null && typeof boot.existing === "number";
       record(
         CHECK.diskStore,
-        onDisk && roots.includes(TEST_COPY) && !roots.includes(COPY_NAME),
-        `${onDisk ? `the copy was ${boot.existing === 1 ? "opened" : "made from the demo image"}, its database ready at ${Math.round(boot.opened)} ms` : launchedWith}; the origin-private file system holds ${roots.length ? roots.join(", ") : "nothing"}`,
+        onDisk && ownCopy("test", names, roots, madeBy),
+        `${onDisk ? `the copy was ${boot.existing === 1 ? "opened" : "made from the demo image"}, its database ready at ${Math.round(boot.opened)} ms` : launchedWith}; the origin-private file system holds ${roots.length ? roots.join(", ") : "nothing"}; its seal says the copy was made ${madeBy === null ? "(no seal read)" : `"${madeBy}"`}`,
       );
     } else if (windows) record(CHECK.diskStore, false, `this WebView2 offers no origin-private file system (${launchedWith})`);
     else if (launched?.stop === "unsupported") skip(CHECK.diskStore, `WebKitGTK has no origin-private file system, so the start at launch shows the start screen's unsupported stop screen ("${launched.title}"); the disk store is held on Windows`);

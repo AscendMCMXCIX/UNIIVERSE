@@ -86,17 +86,39 @@ export function shellOf(mode, { root, windows, targetDir, conf, testConf }) {
 }
 
 /**
- * The copies' names in the web view's origin-private file system, read from the modules that name
- * them: the release build's (src/platform/copy-files.ts) and the test flavor's
- * (src/testing/start-inputs.ts), which keeps a test build that shares a profile off the release copy.
+ * The local copy's two entries in the web view's origin-private file system, read from the module
+ * that names them (src/platform/copy-files.ts): the copy's directory and its seal. Both flavors keep
+ * their copy under these names, each in its own shell's profile (the identifier names the data
+ * folder); the seal says whose it is (ownCopy).
  * @param {string} root the desktop app's folder
- * @returns {{ copy: string, testCopy: string }}
+ * @returns {{ copy: string, seal: string }}
  */
 export function copyNames(root) {
-  const copy = /^export const COPY_NAME = "([^"]+)";$/m.exec(readFileSync(join(root, "src", "platform", "copy-files.ts"), "utf8"))?.[1];
-  const testCopy = /^const TEST_COPY = "([^"]+)";$/m.exec(readFileSync(join(root, "src", "testing", "start-inputs.ts"), "utf8"))?.[1];
-  if (!copy || !testCopy) throw new Error("the copies' names were not found in src/platform/copy-files.ts (COPY_NAME) and src/testing/start-inputs.ts (TEST_COPY)");
-  return { copy, testCopy };
+  const source = readFileSync(join(root, "src", "platform", "copy-files.ts"), "utf8");
+  const copy = /^export const COPY_NAME = "([^"]+)";$/m.exec(source)?.[1];
+  const seal = /^export const SEAL_NAME = "([^"]+)";$/m.exec(source)?.[1];
+  if (!copy || !seal) throw new Error("the copy's names were not found in src/platform/copy-files.ts (COPY_NAME and SEAL_NAME)");
+  return { copy, seal };
+}
+
+/**
+ * Whether the origin-private file system's root holds the local copy of the mode's own build: the
+ * copy's directory and its seal, and a seal that says the copy was made as that build makes it. A
+ * release build makes its copy empty, and never opens one made from an image (copy-files.ts,
+ * openSealed's "image"); the test flavor makes its copy from the demo image at launch. The release
+ * shell's profile also holds nothing of the prototype's (its uniiverse-prototype- directories, which
+ * never shipped); a test shell's may keep the one an older test build made, never migrated, beside
+ * the copy this start opened.
+ * @param {"release" | "test"} mode
+ * @param {{ copy: string, seal: string }} names copyNames()
+ * @param {readonly string[]} roots the names at the root
+ * @param {unknown} createdBy the seal's createdBy, or null without a seal that reads
+ * @returns {boolean}
+ */
+export function ownCopy(mode, names, roots, createdBy) {
+  const entries = roots.includes(names.copy) && roots.includes(names.seal);
+  const prototype = mode === "release" && roots.some((name) => name.startsWith("uniiverse-prototype-"));
+  return entries && !prototype && createdBy === (mode === "release" ? "empty" : "image");
 }
 
 /**
@@ -146,10 +168,10 @@ export const CHECKS = Object.freeze({
   start: { name: "the release build's start opens the empty copy with nobody signed in (/ goes to /public, whose alert shows until the first sync), or stops with its reason without OPFS", mode: "release", hooks: false },
   addressParameters: { name: "the address parameters change nothing: /team?as=member&store=memory&riot=on ends where /team does", mode: "release", hooks: false },
   noDemoImage: { name: "the release build holds no demo image and asks for none, nor for a source map", mode: "release", hooks: false },
-  copy: { name: "the release build's copy is its own: OPFS holds uniiverse-copy and none of the test flavor's, and /team asks for a sign-in", mode: "release", hooks: false },
+  copy: { name: "the release build's copy is its own: OPFS holds uniiverse-copy and its seal, made empty and never from the test flavor's image, and /team asks for a sign-in", mode: "release", hooks: false },
   // The test build in the shell: test mode, with the hooks.
   hooks: { name: "the test build has the test flavor's four hooks, well formed once its first page renders", mode: "test", hooks: true },
-  diskStore: { name: "the test build starts on its disk store at launch, in a copy of its own", mode: "test", hooks: true },
+  diskStore: { name: "the test build starts on its disk store at launch, in a copy of its own, made from the demo image as its seal says", mode: "test", hooks: true },
   teamHub: { name: "the app's pages render in the shell (the member's Team Hub, with the app's navigation)", mode: "test", hooks: true },
   // One instance, the throttle, and the window's size and position: release mode.
   second: { name: "a second launch exits with 0 and leaves the first instance answering", mode: "release", hooks: false },

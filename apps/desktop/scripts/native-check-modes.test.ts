@@ -3,7 +3,8 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { defaultPaths } from "../build/release-scan.mjs";
-import { buildMode, CHECK, CHECKS, checksOf, MODES, mergePatch, requestKind, runsIn, shellOf, undecided, userAgentOf, userAgentProblems } from "./native-check-modes.mjs";
+import { COPY_NAME, SEAL_NAME } from "../src/platform/copy-files";
+import { buildMode, CHECK, CHECKS, checksOf, copyNames, MODES, mergePatch, ownCopy, requestKind, runsIn, shellOf, undecided, userAgentOf, userAgentProblems } from "./native-check-modes.mjs";
 
 /*
   The native check's two modes (native-check-modes.mjs): which shell each checks, which checks each
@@ -159,6 +160,46 @@ describe("the checks each mode runs", () => {
     expect(ids.filter((id) => !new RegExp(`\\bCHECK\\.${id}\\b`).test(nativeCheck))).toEqual([]);
     const used = [...nativeCheck.matchAll(/\bCHECK\.(\w+)/g)].map((match) => match[1]);
     expect(used.filter((id) => !ids.includes(id!))).toEqual([]);
+  });
+});
+
+describe("the local copy the start's checks find (release: copy; test: diskStore)", () => {
+  const names = { copy: COPY_NAME, seal: SEAL_NAME };
+  const both = [COPY_NAME, SEAL_NAME];
+
+  it("is named by the module that names it, for both flavors: the copy's directory and its seal", () => {
+    // Both flavors keep their copy under these names, each in its own shell's profile (7o); the
+    // test flavor's own name (uniiverse-prototype-ahp) is gone, and the check must not stop on it.
+    expect(copyNames(desktop)).toEqual(names);
+  });
+
+  it("is the release build's own when its seal says it was made empty, never from the test flavor's image", () => {
+    expect(ownCopy("release", names, both, "empty")).toBe(true);
+    expect(ownCopy("release", names, both, "image")).toBe(false);
+    expect(ownCopy("release", names, both, null)).toBe(false);
+    expect(ownCopy("release", names, [COPY_NAME], "empty")).toBe(false);
+    expect(ownCopy("release", names, [SEAL_NAME], "empty")).toBe(false);
+    expect(ownCopy("release", names, [], null)).toBe(false);
+    // The prototype's directories never shipped: the release shell's profile holds none.
+    expect(ownCopy("release", names, ["uniiverse-prototype-ahp", ...both], "empty")).toBe(false);
+    expect(ownCopy("release", names, [...both, "uniiverse-prototype-mirror"], "empty")).toBe(false);
+  });
+
+  it("is the test build's own when its seal says it was made from the demo image, as the test flavor makes it at launch", () => {
+    expect(ownCopy("test", names, both, "image")).toBe(true);
+    expect(ownCopy("test", names, both, "empty")).toBe(false);
+    expect(ownCopy("test", names, both, null)).toBe(false);
+    expect(ownCopy("test", names, [COPY_NAME], "image")).toBe(false);
+    expect(ownCopy("test", names, [SEAL_NAME], "image")).toBe(false);
+    // A test shell's profile may still hold the directory an older test build made under the
+    // prototype's name: never migrated, and not the copy this start opened.
+    expect(ownCopy("test", names, ["uniiverse-prototype-ahp", ...both], "image")).toBe(true);
+  });
+
+  it("native-check.mjs judges each mode's copy by it, with the seal it reads", () => {
+    expect(nativeCheck).toMatch(/^import \{[^}]*\bcopyNames\b[^}]*\bownCopy\b[^}]*\} from "\.\/native-check-modes\.mjs";$/m);
+    expect(nativeCheck.match(/\bownCopy\("(release|test)", /g)).toEqual(['ownCopy("release", ', 'ownCopy("test", ']);
+    expect(nativeCheck).not.toMatch(/\bTEST_COPY\b|testCopy/);
   });
 });
 
