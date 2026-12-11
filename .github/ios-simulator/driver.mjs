@@ -94,7 +94,7 @@ async function run(cmd, args, { timeout = 60_000, allowFail = false, quiet = fal
     const { stdout, stderr } = await execFileP(cmd, args, { timeout, maxBuffer: 128 * 1024 * 1024, killSignal: "SIGKILL", env: { ...process.env, ...extraEnv } });
     if (!quiet) log(`$ ${shown} (${Date.now() - started} ms)`);
     return { ok: true, code: 0, stdout, stderr };
-  } catch (e) {
+  } catch {
     const res = { ok: false, code: e.code ?? null, signal: e.signal ?? null, stdout: String(e.stdout ?? ""), stderr: String(e.stderr ?? e.message ?? "") };
     log(`$ ${shown} FAILED (${res.code ?? res.signal}) after ${Date.now() - started} ms: ${res.stderr.trim().split("\n").slice(-3).join(" | ").slice(0, 400)}`);
     if (!allowFail) throw Object.assign(new Error(`${cmd} ${args[0] ?? ""} failed`), { result: res });
@@ -306,7 +306,7 @@ async function handle(req, res) {
     try {
       hub.report(JSON.parse((await readBody(req)).toString("utf8")));
       res.writeHead(204, nostore);
-    } catch (e) {
+    } catch {
       res.writeHead(400, nostore);
     }
     return res.end();
@@ -1050,7 +1050,7 @@ async function wd(method, p, body, timeout = 60_000) {
     const r = await fetch(`http://127.0.0.1:${WD_PORT}${p}`, { method, headers: { "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined, signal: ctl.signal });
     const j = await r.json().catch(() => ({}));
     return { status: r.status, value: j.value };
-  } catch (e) {
+  } catch {
     return { status: 0, value: { error: "request", message: String(e.message) } };
   } finally {
     clearTimeout(t);
@@ -1356,7 +1356,7 @@ async function coldLaunches(ctx, title, first) {
         const since = await tapIconAgain(ctx);
         out.push(await readLaunch(ctx, kind, since, video, false));
       } else out.push({ kind, skipped: "unknown kind" });
-    } catch (e) {
+    } catch {
       out.push({ kind, error: String(e.message).slice(0, 300) });
     }
     log(`device ${ctx.slug}: launch ${kind}: ${JSON.stringify(out.at(-1)?.runs?.map((r) => `${r.n}x ih${r.f.ih} tb${r.f.tbBottom}`) ?? out.at(-1)?.skipped ?? out.at(-1)?.error ?? "warm")}`);
@@ -1408,7 +1408,7 @@ async function runDevice(inv, entry, index) {
     if (modes.has("safari") && base.ok) result.phases.safari = await safariPhase(ctx);
     if (modes.has("standalone") && base.ok && budgetLeft() > 6 * 60_000) result.phases.standalone = await standalonePhase(ctx);
     if (modes.has("webdriver") && budgetLeft() > 4 * 60_000) result.phases.webdriver = await webdriverPhase(ctx);
-  } catch (e) {
+  } catch {
     result.error = String(e.message).slice(0, 400);
     log(`device ${ctx.slug}: ${result.error}`);
     if (ctx.udid) await shot(ctx, "error");

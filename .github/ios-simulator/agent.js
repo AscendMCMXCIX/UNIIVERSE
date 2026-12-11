@@ -51,7 +51,7 @@
     var mm = function (q) {
       try {
         return matchMedia(q).matches;
-      } catch (e) {
+      } catch {
         return null;
       }
     };
@@ -201,7 +201,7 @@
     try {
       var a = d.getAnimations ? d.getAnimations() : [];
       for (var j = 0; j < a.length; j++) anims.push({ name: a[j].animationName || a[j].id || "", state: a[j].playState, time: r1(a[j].currentTime) });
-    } catch (e) {
+    } catch {
       // getAnimations is optional here
     }
     var area = visibleArea();
@@ -232,7 +232,7 @@
     var fv = null;
     try {
       fv = a.matches(":focus-visible");
-    } catch (e) {
+    } catch {
       // older engines
     }
     return { tag: a.tagName.toLowerCase(), testid: testid(a), ariaLabelIsClose: a.getAttribute("aria-label") === "Close", focusVisible: fv, outline: pick(a, ["outline-width", "outline-style", "outline-color", "outline-offset"]), rect: box(a) };
@@ -297,7 +297,7 @@
     try {
       var body = JSON.stringify({ page: pageId, type: type, data: data, id: id, at: Date.now() });
       fetch(BASE + "/report", { method: "POST", body: body, keepalive: body.length < 60000, headers: { "content-type": "application/json" }, cache: "no-store" }).catch(function () {});
-    } catch (e) {
+    } catch {
       // never let the agent break the page
     }
   }
@@ -305,7 +305,7 @@
     return function () {
       try {
         return fn.apply(this, arguments);
-      } catch (e) {
+      } catch {
         post("agent-error", { message: String(e && e.message ? e.message : e).slice(0, 300) });
       }
     };
@@ -550,7 +550,7 @@
     console[level] = function () {
       try {
         if (errorsSent++ < 30) post("console-" + level, { message: Array.prototype.map.call(arguments, String).join(" ").slice(0, 300) });
-      } catch (e) {
+      } catch {
         // ignore
       }
       return orig.apply(console, arguments);
