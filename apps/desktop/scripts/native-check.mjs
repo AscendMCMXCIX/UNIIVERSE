@@ -41,10 +41,11 @@
     branding with no Authorization, a member's picture with the session's bearer and kept in that
     session's private folder alone; both again from the disk after a reload while the server answers
     500, with nothing asked of it; addresses the allowlist refuses fire 'error' and send nothing; the
-    page can neither fetch() nor go to an image address; sign-out empties the private folder, after
-    which a member's picture fails without a request; a Data Dragon image the check seeded in the
-    cache loads from it with no network request, and one not in the cache fails within 10 s when the
-    network refuses it (ADR 0022: the cache serves what it holds without asking the network);
+    page can neither fetch() nor go to an image address; sign-out empties the private folder and
+    leaves no copy of the picture, which then fails without a request; a Data Dragon image the check
+    seeded in the cache loads from it with no network request, and one not in the cache fails within
+    10 s when the network refuses it (ADR 0022: the cache serves what it holds without asking the
+    network);
   - the page's own download (a Blob, a detached <a download>, a click without a gesture, as the
     erasure records' export does it) saves the same bytes in the download folder, and the page stays
     on the app's origin (the window shell's blob rule); text the page writes to the clipboard on a
@@ -787,12 +788,16 @@ const championImage = (name) => ({ path: `ddragon/cdn/14.24.1/img/champion/${nam
 /** The image the check seeds in the cache before the first launch (5x1 pixels), and one no cache holds. */
 const SEEDED = championImage(`NativeCheckSeeded${PICTURE_VERSION}`);
 const UNCACHED = championImage(`NativeCheckUncached${PICTURE_VERSION}`);
+/** Where the shell fetches the member's picture from: the server's bearer route (src-tauri/src/images/route.rs). */
+const avatarUpstream = `${serverOrigin.origin}/api/desktop/images/avatars/${AVATAR}?v=${PICTURE_VERSION}`;
 /** Where each image the image checks ask for is kept, if the app keeps it. */
 const kept = {
   seeded: imageEntryPath(cacheFolder, imageKey("ddragon", SEEDED.upstream)),
   uncached: imageEntryPath(cacheFolder, imageKey("ddragon", UNCACHED.upstream)),
   branding: imageEntryPath(cacheFolder, imageKey("branding", `${serverOrigin.origin}/api/branding/logo?v=${PICTURE_VERSION}`)),
-  avatar: imageEntryPath(cacheFolder, imageKey("member", `${serverOrigin.origin}/api/desktop/images/avatars/${AVATAR}?v=${PICTURE_VERSION}`), imageSession(TOKEN)),
+  avatar: imageEntryPath(cacheFolder, imageKey("member", avatarUpstream), imageSession(TOKEN)),
+  /** The member's picture under its key among the public images, where it must never be: sign-out would leave it there. */
+  avatarInPublic: imageEntryPath(cacheFolder, imageKey("member", avatarUpstream)),
 };
 /** Whether the check has written in the app's image cache: on Windows the member's own, from which it then removes its entries as it ends. */
 let seededCache = false;
@@ -1794,6 +1799,7 @@ try {
       await until("the member's picture in its session's folder", () => existsSync(kept.avatar), 5000).catch(() => null);
       const sessions = namesIn(privateFolder);
       const inSession = namesIn(join(privateFolder, sessionFolder));
+      const avatarInPublic = existsSync(kept.avatarInPublic);
       record(
         CHECK.imageAvatar,
         loaded(avatar, 3, 3) &&
@@ -1804,8 +1810,9 @@ try {
           sessions[0] === sessionFolder &&
           inSession.length === 1 &&
           inSession[0] === basename(kept.avatar) &&
+          !avatarInPublic &&
           proxied.length === network,
-        `${describeDrawn(avatar)}; ${sawSince(mark)}, ${avatarAsked.filter((r) => r.authorization === `Bearer ${TOKEN}`).length} of them with the session's bearer; the private folder holds ${sessions.length} session folder(s)${sessions.length ? (sessions.includes(sessionFolder) ? ", this session's among them" : ", none of them this session's") : ""}; this session's holds ${inSession.length} entr${inSession.length === 1 ? "y" : "ies"}${inSession.length === 1 && inSession[0] === basename(kept.avatar) ? ", the picture's" : ""}; ${askedNetworkSince(network)}`,
+        `${describeDrawn(avatar)}; ${sawSince(mark)}, ${avatarAsked.filter((r) => r.authorization === `Bearer ${TOKEN}`).length} of them with the session's bearer; the private folder holds ${sessions.length} session folder(s)${sessions.length ? (sessions.includes(sessionFolder) ? ", this session's among them" : ", none of them this session's") : ""}; this session's holds ${inSession.length} entr${inSession.length === 1 ? "y" : "ies"}${inSession.length === 1 && inSession[0] === basename(kept.avatar) ? ", the picture's" : ""}; ${avatarInPublic ? "a copy among the public images" : "none among the public images"}; ${askedNetworkSince(network)}`,
       );
 
       // A reload while the server is down: both again, from the disk, with nothing asked of the server.
@@ -1909,14 +1916,15 @@ try {
       // fails, asked of no one. In a new document, as the app's own sign-out reloads it.
       const signedOutForImages = await invoke("sign_out");
       const leftInPrivate = namesIn(privateFolder);
+      const leftInPublic = existsSync(kept.avatarInPublic);
       await reloadPage();
       mark = seen.length;
       network = proxied.length;
       const afterSignOut = await drawImage(`${base}${avatarAt}`);
       record(
         CHECK.imageSignOut,
-        signedOutForImages.ok && leftInPrivate.length === 0 && afterSignOut?.outcome === "error" && seen.length === mark && proxied.length === network,
-        `sign-out ${signedOutForImages.ok ? "answered" : `failed (${signedOutForImages.error})`}; the private folder then held ${leftInPrivate.length} session folder(s); after a reload the member's picture ${describeDrawn(afterSignOut)}; ${sawSince(mark)}; ${askedNetworkSince(network)}`,
+        signedOutForImages.ok && leftInPrivate.length === 0 && !leftInPublic && afterSignOut?.outcome === "error" && seen.length === mark && proxied.length === network,
+        `sign-out ${signedOutForImages.ok ? "answered" : `failed (${signedOutForImages.error})`}; the private folder then held ${leftInPrivate.length} session folder(s), and the public images ${leftInPublic ? "a copy of the member's picture" : "none of it"}; after a reload the member's picture ${describeDrawn(afterSignOut)}; ${sawSince(mark)}; ${askedNetworkSince(network)}`,
       );
 
       // Data Dragon (ADR 0022: the cache serves what it holds): the seeded entry from the disk with no

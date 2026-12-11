@@ -165,12 +165,12 @@ export const CHECKS = Object.freeze({
   signOut: { name: "sign-out ends the session on the server and forgets it", mode: "both", hooks: false },
   // The image scheme (src-tauri/src/images, ADR 0014), driven by script: release mode.
   imageBranding: { name: "the team's branding loads through the image scheme, and the server received no Authorization for it", mode: "release", hooks: false },
-  imageAvatar: { name: "a member's picture loads through the image scheme with the session's bearer, and its session's private folder holds that one entry", mode: "release", hooks: false },
+  imageAvatar: { name: "a member's picture loads through the image scheme with the session's bearer, and is kept in its session's private folder alone", mode: "release", hooks: false },
   imageFromDisk: { name: "after a reload, with the server answering 500, both pictures still load from the disk, and nothing asks the server for them", mode: "release", hooks: false },
   imageRefused: { name: "image addresses the allowlist refuses (traversal, another authority, a CommunityDragon file, no version) fire 'error' and send nothing", mode: "release", hooks: false },
   imageFetch: { name: "the page's fetch() of an image address is refused, and sends nothing", mode: "release", hooks: false },
   imageNavigation: { name: "the page cannot go to an image address: it stays, and nothing is sent", mode: "release", hooks: false },
-  imageSignOut: { name: "sign-out empties the private folder, and a member's picture then fires 'error' without a request", mode: "release", hooks: false },
+  imageSignOut: { name: "sign-out empties the private folder and leaves no copy of the member's picture, which then fires 'error' without a request", mode: "release", hooks: false },
   imageSeeded: { name: "a Data Dragon image kept in the cache loads from it with no network request", mode: "release", hooks: false },
   imageUncached: { name: "a Data Dragon image not in the cache fires 'error' within 10 s when the network refuses it, and nothing is kept", mode: "release", hooks: false },
   // Files and the clipboard, driven by script: release mode.
