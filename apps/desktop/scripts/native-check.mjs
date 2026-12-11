@@ -41,8 +41,9 @@
     saying it was made empty) with nobody signed in, or, where the web view has no OPFS, shows the
     start screen's unsupported stop screen;
   - test mode: the test build has the test flavor's four hooks, starts on its disk store in a copy of
-    its own where the web view has OPFS (made from the demo image, as its seal says), and renders the
-    member's Team Hub on the in-memory store.
+    its own where the web view has OPFS (made from the demo image, as its seal says), or, where it has
+    none, shows the start screen's unsupported stop screen, and renders the member's Team Hub on the
+    in-memory store.
 
   Each check declares the mode it runs in (scripts/native-check-modes.mjs, CHECKS): the window's own
   checks (its first appearance and title, the links it opens, one instance, the throttle, its size and
@@ -133,7 +134,7 @@ import { basename, delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { connectSrcProblems, parsePolicy, RELEASE_BUDGET, samePolicy, servedPolicy, withinBudget } from "../build/policy.mjs";
 import { targetDirectory } from "./build-shells.mjs";
-import { buildMode, CHECK, CHECKS, copyNames, ownCopy, requestKind, runsIn, shellOf, undecided, userAgentOf, userAgentProblems } from "./native-check-modes.mjs";
+import { buildMode, CHECK, CHECKS, copyNames, diskStoreWithoutOpfs, ownCopy, requestKind, runsIn, shellOf, undecided, userAgentOf, userAgentProblems } from "./native-check-modes.mjs";
 import { buildWin32Tool, centreOn, defaultPlacement, describeEnd, endProcessTree, fitOn, identity, normalOnScreen, outerRect, placedFromWin32, primaryMonitor, processTree, runWin32Tool } from "./native-check-win32.mjs";
 import { judgeFirstAppearance, noteLook, notSeenYet, onInterrupt, pageStayed, putBack, setAside } from "./native-check-window.mjs";
 
@@ -1703,9 +1704,11 @@ try {
         onDisk && ownCopy("test", names, roots, madeBy),
         `${onDisk ? `the copy was ${boot.existing === 1 ? "opened" : "made from the demo image"}, its database ready at ${Math.round(boot.opened)} ms` : launchedWith}; the origin-private file system holds ${roots.length ? roots.join(", ") : "nothing"}; its seal says the copy was made ${madeBy === null ? "(no seal read)" : `"${madeBy}"`}`,
       );
-    } else if (windows) record(CHECK.diskStore, false, `this WebView2 offers no origin-private file system (${launchedWith})`);
-    else if (launched?.stop === "unsupported") skip(CHECK.diskStore, `WebKitGTK has no origin-private file system, so the start at launch shows the start screen's unsupported stop screen ("${launched.title}"); the disk store is held on Windows`);
-    else skip(CHECK.diskStore, `WebKitGTK has no origin-private file system; the start at launch did not show the unsupported stop screen (${launchedWith}); the disk store is held on Windows`);
+    } else {
+      const withoutOpfs = diskStoreWithoutOpfs({ windows, launched, launchedWith });
+      if (withoutOpfs.outcome === "skip") skip(CHECK.diskStore, withoutOpfs.detail);
+      else record(CHECK.diskStore, false, withoutOpfs.detail);
+    }
     await wd("POST", `/session/${session}/url`, { url: `${page.origin}/team?as=member&store=memory` });
     const shown = await until(
       "the Team Hub page",

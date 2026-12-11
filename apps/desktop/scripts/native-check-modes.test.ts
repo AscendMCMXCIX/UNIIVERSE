@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { defaultPaths } from "../build/release-scan.mjs";
 import { COPY_NAME, SEAL_NAME } from "../src/platform/copy-files";
-import { buildMode, CHECK, CHECKS, checksOf, copyNames, MODES, mergePatch, ownCopy, requestKind, runsIn, shellOf, undecided, userAgentOf, userAgentProblems } from "./native-check-modes.mjs";
+import { buildMode, CHECK, CHECKS, checksOf, copyNames, diskStoreWithoutOpfs, MODES, mergePatch, ownCopy, requestKind, runsIn, shellOf, undecided, userAgentOf, userAgentProblems } from "./native-check-modes.mjs";
 
 /*
   The native check's two modes (native-check-modes.mjs): which shell each checks, which checks each
@@ -200,6 +200,49 @@ describe("the local copy the start's checks find (release: copy; test: diskStore
     expect(nativeCheck).toMatch(/^import \{[^}]*\bcopyNames\b[^}]*\bownCopy\b[^}]*\} from "\.\/native-check-modes\.mjs";$/m);
     expect(nativeCheck.match(/\bownCopy\("(release|test)", /g)).toEqual(['ownCopy("release", ', 'ownCopy("test", ']);
     expect(nativeCheck).not.toMatch(/\bTEST_COPY\b|testCopy/);
+  });
+});
+
+describe("the test build's disk store where the web view has no origin-private file system (test: diskStore)", () => {
+  const unsupported = { stop: "unsupported", title: "UNIIVERSE needs a newer Microsoft Edge WebView2" };
+  /** What the start at launch can show besides the unsupported stop screen, each as native-check.mjs words it (launchedWith). */
+  const otherwise: Array<[string, { stop: string | null; title?: string | null } | null, string]> = [
+    ["another stop screen", { stop: "app-broken", title: "UNIIVERSE couldn't prepare your local copy" }, `the start screen's app-broken stop screen, "UNIIVERSE couldn't prepare your local copy"`],
+    ["a bare failure", { stop: null, title: null }, "UNIIVERSE could not start: The local database could not be opened: a module failed to load"],
+    ["a page", { stop: null, title: null }, "Team Hub"],
+    ["no outcome within 60 s", null, "no outcome within 60 s"],
+  ];
+
+  it("is skipped on WebKitGTK when the start at launch showed the unsupported stop screen, as the release build's must, and held on Windows", () => {
+    expect(diskStoreWithoutOpfs({ windows: false, launched: unsupported, launchedWith: `the start screen's unsupported stop screen, "${unsupported.title}"` })).toEqual({
+      outcome: "skip",
+      detail: `WebKitGTK has no origin-private file system, so the start at launch shows the start screen's unsupported stop screen ("${unsupported.title}"); the disk store is held on Windows`,
+    });
+  });
+
+  it.each(otherwise)("fails on WebKitGTK when the start at launch showed %s instead, saying what it showed", (_what, launched, launchedWith) => {
+    const decided = diskStoreWithoutOpfs({ windows: false, launched, launchedWith });
+    expect(decided.outcome).toBe("fail");
+    expect(decided.detail).toContain(launchedWith);
+    expect(decided.detail).toContain("unsupported stop screen");
+  });
+
+  it("fails on Windows whatever the start showed: WebView2 has an origin-private file system, which the copy needs", () => {
+    for (const [, launched, launchedWith] of [["the unsupported stop screen", unsupported, "the unsupported stop screen"] as const, ...otherwise]) {
+      expect(diskStoreWithoutOpfs({ windows: true, launched, launchedWith })).toEqual({ outcome: "fail", detail: `this WebView2 offers no origin-private file system (${launchedWith})` });
+    }
+  });
+
+  it("native-check.mjs decides the test mode's disk store by it where the web view has no OPFS, and records a failure as one", () => {
+    expect(nativeCheck).toMatch(/^import \{[^}]*\bdiskStoreWithoutOpfs\b[^}]*\} from "\.\/native-check-modes\.mjs";$/m);
+    const decision = nativeCheck.slice(nativeCheck.indexOf("const withoutOpfs = diskStoreWithoutOpfs({ windows, launched, launchedWith });"));
+    expect(decision).not.toBe(nativeCheck);
+    expect(decision.split("\n").slice(1, 3).map((line) => line.trim())).toEqual([
+      'if (withoutOpfs.outcome === "skip") skip(CHECK.diskStore, withoutOpfs.detail);',
+      "else record(CHECK.diskStore, false, withoutOpfs.detail);",
+    ]);
+    // No other skip of the disk store: with OPFS it is recorded, pass or fail.
+    expect(nativeCheck.match(/\bskip\(CHECK\.diskStore\b/g)).toHaveLength(1);
   });
 });
 

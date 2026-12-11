@@ -122,6 +122,22 @@ export function ownCopy(mode, names, roots, createdBy) {
 }
 
 /**
+ * The test build's disk store where the web view has no origin-private file system. WebView2 has
+ * one, which the app's local copy needs: on Windows the check fails. WebKitGTK has none, so there the
+ * test build's start at launch must show the start screen's unsupported stop screen, as the release
+ * build's must (CHECK.start); only then is the disk store skipped, and held on Windows. Any other
+ * outcome fails it (another stop screen, a bare failure, a page, or none within 60 s), so a test
+ * shell whose start goes wrong there fails its mode, as the release shell's does.
+ * @param {{ windows: boolean, launched: { stop: string | null, title?: string | null } | null, launchedWith: string }} start what the start at launch showed, as the check read it (null for no outcome within 60 s), and that outcome in words
+ * @returns {{ outcome: "fail" | "skip", detail: string }}
+ */
+export function diskStoreWithoutOpfs({ windows, launched, launchedWith }) {
+  if (windows) return { outcome: "fail", detail: `this WebView2 offers no origin-private file system (${launchedWith})` };
+  if (launched?.stop === "unsupported") return { outcome: "skip", detail: `WebKitGTK has no origin-private file system, so the start at launch shows the start screen's unsupported stop screen ("${launched.title}"); the disk store is held on Windows` };
+  return { outcome: "fail", detail: `without an origin-private file system the test build's start must show the start screen's unsupported stop screen, as the release build's does: ${launchedWith}` };
+}
+
+/**
  * @typedef {{ name: string, mode: "release" | "test" | "both", hooks: boolean }} Check
  */
 

@@ -22,6 +22,7 @@ export declare function mergePatch(target: unknown, patch: unknown): Json;
 export declare function shellOf(mode: Mode, options: { root: string; windows: boolean; targetDir: string; conf?: unknown; testConf?: unknown }): Shell;
 export declare function copyNames(root: string): { copy: string; seal: string };
 export declare function ownCopy(mode: Mode, names: { copy: string; seal: string }, roots: readonly string[], createdBy: unknown): boolean;
+export declare function diskStoreWithoutOpfs(start: { windows: boolean; launched: { stop: string | null; title?: string | null } | null; launchedWith: string }): { outcome: "fail" | "skip"; detail: string };
 export declare const CHECKS: Readonly<Record<string, Readonly<Check>>>;
 export declare const CHECK: Readonly<Record<string, string>>;
 export declare function runsIn(check: Readonly<Check>, mode: Mode): boolean;
