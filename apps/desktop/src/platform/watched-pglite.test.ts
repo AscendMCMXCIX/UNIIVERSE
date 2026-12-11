@@ -62,12 +62,14 @@ describe("the runtime watch", () => {
     await failWith(db, new TypeError("Cannot read properties of undefined (reading 'sh')"));
   });
 
-  it("reports damage once: XX001, XX002, 58P01 and 58030, on either path", async () => {
+  // Each path's own report: the first failure goes through it, and the rest, through both paths, are not said again.
+  it.each(["execProtocol", "execProtocolStream"] as const)("reports damage once, first met on %s: XX001, XX002, 58P01 and 58030", async (path) => {
     const { db, reported } = armed();
-    await failWith(db, databaseError("invalid page in block 0", { code: "XX001" }));
-    await failWith(db, databaseError("index is corrupted", { code: "XX002" }), "execProtocol");
-    await failWith(db, databaseError('could not open file "base/5/16384"', { code: "58P01" }));
-    await failWith(db, databaseError("could not read block", { code: "58030" }), "execProtocol");
+    const other = path === "execProtocol" ? "execProtocolStream" : "execProtocol";
+    await failWith(db, databaseError("invalid page in block 0", { code: "XX001" }), path);
+    await failWith(db, databaseError("index is corrupted", { code: "XX002" }), other);
+    await failWith(db, databaseError('could not open file "base/5/16384"', { code: "58P01" }), path);
+    await failWith(db, databaseError("could not read block", { code: "58030" }), other);
     expect(reported).toEqual([{ type: "uniiverse:db-runtime", kind: "damaged", code: "XX001", name: "DatabaseError" }]);
     for (const code of ["XX002", "58P01", "58030"]) expect(runtimeKind(databaseError("x", { code }))).toBe("damaged");
   });

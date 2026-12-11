@@ -181,13 +181,15 @@ export class Device {
   waited: number[] = [];
   /** The stages the last start told the window: its workers' and its own ("replacing"). */
   stages: StartStage[] = [];
+  /** The last start's databases, in the order its workers reported them ready: each closed by the start, or handed to the app as the copy. */
+  databases: PGlite[] = [];
   /**
    * What the next workers meet, in order, one each: an error PGlite or the private file system
    * throws as the worker starts the copy, or, for the window's own (CopyStuckError,
    * WorkerLoadError), thrown in place of the worker. The control check meets none.
    */
   readonly faults: unknown[] = [];
-  /** The databases this device's starts left open. */
+  /** Every database this device's starts opened, for quit() to close the ones still open. */
   private readonly clients: PGlite[] = [];
 
   constructor(readonly root: NodeRoot) {}
@@ -208,6 +210,7 @@ export class Device {
         if (fault instanceof CopyStuckError || fault instanceof WorkerLoadError) throw fault;
         const opened = await runWorker(this.root, meta(copyMeta) as LocalDbMeta, testList, onStage, fault);
         this.clients.push(opened.client);
+        this.databases.push(opened.client);
         return opened;
       },
       control: async (controlMeta) => {
@@ -234,6 +237,7 @@ export class Device {
     this.workers = [];
     this.waited = [];
     this.stages = [];
+    this.databases = [];
     this.root.calls.length = 0;
     return openCopy(this.deps(options));
   }

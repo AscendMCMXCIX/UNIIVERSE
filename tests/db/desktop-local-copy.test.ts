@@ -731,6 +731,7 @@ describe("what a start does with the copy it finds (part 2)", { timeout: 60_000 
     const unsealed = await d.stop(testBuild());
     expect(unsealed).toMatchObject({ reason: "storage-unavailable", copyId: null, failure: { stage: "seal", name: "NotReadableError" } });
     expect(d.workers).toEqual(["create"]);
+    expect(d.databases.map((client) => client.closed)).toEqual([true]);
     expect(d.root.entries()).toEqual([COPY_NAME]);
     d.root.refuse.clear();
 
@@ -738,6 +739,29 @@ describe("what a start does with the copy it finds (part 2)", { timeout: 60_000 
     expect(d.workers).toEqual(["create"]);
     expect(d.root.removals()).toEqual(REMOVED);
     expect(d.root.seal()).toEqual(made.seal);
+    expect(d.stored()).toEqual({ rebuilds: [] });
+  });
+
+  it("makes the copy once more when its seal is refused as busy, the first database closed before its unfinished directory is removed", async () => {
+    const d = await device();
+    // The seal refused once as busy (NoModificationAllowedError), then written.
+    let refusals = 1;
+    d.root.refuse.set(`getFileHandle ${SEAL_NAME} create`, () => (refusals-- > 0 ? held() : null));
+    // In the web view a database holds its files until it closes, and a directory with held files cannot be removed.
+    let atRemoval: boolean[] | undefined;
+    d.root.refuse.set(`removeEntry ${COPY_NAME}`, () => {
+      atRemoval = d.databases.map((client) => client.closed);
+      return null;
+    });
+    const made = await d.start(testBuild());
+    expect(d.workers).toEqual(["create", "create"]);
+    expect(atRemoval).toEqual([true]);
+    expect(d.root.removals()).toEqual(REMOVED);
+    expect(d.root.seal()).toEqual(made.seal);
+    // The first closed by the start, the second handed to the app as the copy.
+    expect(d.databases.map((client) => client.closed)).toEqual([true, false]);
+    expect(made.client).toBe(d.databases[1]);
+    expect(made.repaired).toBeUndefined();
     expect(d.stored()).toEqual({ rebuilds: [] });
   });
 
