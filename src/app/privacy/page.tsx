@@ -264,7 +264,7 @@ export default async function PrivacyPage() {
       <Section id="services">
         <ul className={LIST}>
           <li>The app runs on Vercel and its database on Supabase, in the regions chosen when the app was set up. Each keeps its own short-lived request logs under its own policy.</li>
-          <li>Game data comes from Riot Games&apos; API. Champion and item pictures load from Riot&apos;s image servers, and rank crests and role icons from CommunityDragon, a community-run copy of the game&apos;s art; each sees your browser&apos;s address, as any website does.</li>
+          <li>Game data comes from Riot Games&apos; API. Champion, item, rune and summoner spell pictures load from Riot&apos;s image servers, and rank crests and role icons from CommunityDragon, a community-run copy of the game&apos;s art. As with any website, each sees your browser&apos;s address and that the request came from {name}, but not which page you were on.</li>
           <li>The encrypted backups are kept by GitHub, in a private repository of the project (see Backups).</li>
           <li>Privacy requests are made on Discord, which handles the messages under its own policy.</li>
           <li>Nothing is sold, and nothing is shared beyond these services.</li>
