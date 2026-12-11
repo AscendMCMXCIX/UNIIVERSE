@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import { workspaceWindowMax } from "./posture";
+import { layoutHeight } from "@/lib/screen";
 import { cumulativeRows, firstColumnRun, lineStartsToRows, pageHeight, pageStarts, rowBudget, rowLines, type DrawnRow, type GroupBox, type LineBox } from "./row-budget";
 
 /*
@@ -64,7 +65,7 @@ export function fitLimit(sibling?: string): number {
   const main = document.getElementById("content");
   const pad = main ? parseFloat(getComputedStyle(main).paddingBottom) || 0 : 0;
   // The rows' bottoms are read in the page's coordinates (their box plus the scroll), and the first screen is the page's top.
-  const windowEnd = window.innerHeight - pad;
+  const windowEnd = layoutHeight() - pad;
   const firstScreen = windowEnd - fitGuardPx();
   const found = sibling ? document.querySelector(sibling) : null;
   // In the one-screen workspace the page never scrolls, and the column beside is stretched to the grid it shares with the list
@@ -270,7 +271,7 @@ export function cardEdge(card: HTMLElement): number {
   }
   const main = document.getElementById("content");
   const pad = main ? parseFloat(getComputedStyle(main).paddingBottom) || 0 : 0;
-  return window.innerHeight - pad;
+  return layoutHeight() - pad;
 }
 
 /** Where a paged list's card ends inside its bottom border (cardEdge less that border): the edge a footer pinned to the card's foot stands on. */

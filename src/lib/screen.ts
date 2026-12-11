@@ -26,6 +26,22 @@ export function screenBox(): { width: number; height: number } {
   };
 }
 
+/**
+ * The window's height for sizing a page by script (how many rows fit above the fold): innerHeight,
+ * or the screen's height where the installed app's launch correction knows it and iOS still reports
+ * the viewport short (launch-frame.ts: the first seconds of a cold launch on iOS 26.5), so a list
+ * sized then is not sized again, a row longer, when iOS measures again. Everywhere else innerHeight.
+ */
+export function layoutHeight(): number {
+  let known = NaN;
+  try {
+    known = parseFloat(getComputedStyle(document.documentElement).getPropertyValue?.("--screen-h") ?? "");
+  } catch {
+    // No stylesheet to read (a test's stand-in document): the window's own height.
+  }
+  return Number.isFinite(known) && known > window.innerHeight ? known : window.innerHeight;
+}
+
 /** The screen's height, as screenBox() measures it. */
 export function screenHeight(): number {
   return screenBox().height;

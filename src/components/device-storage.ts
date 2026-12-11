@@ -9,7 +9,7 @@ import { perAccountKey } from "@/components/account-storage";
 */
 
 export interface DeviceItem {
-  id: "champion-lookup" | "recent-champions" | "resource-favourites" | "card-preview";
+  id: "champion-lookup" | "recent-champions" | "resource-favourites" | "card-preview" | "launch-insets";
   /** What it is, in a few words. */
   label: string;
   /** Where it is used. */
@@ -37,6 +37,8 @@ export const DEVICE_ITEMS: readonly DeviceItem[] = [
   { id: "recent-champions", label: "Recent champions", where: "the champion pickers", base: "uniiverse_recent_champions", perAccount: true, describe: (raw) => count(list(raw).length, "champion", "champions") },
   { id: "resource-favourites", label: "Favourite resources", where: "Resources", base: "uniiverse.resources.favourites.v1", perAccount: false, describe: (raw) => count(list(raw).length, "site", "sites") },
   { id: "card-preview", label: "Card Studio's preview", where: "Card Studio: Fit or Actual size", base: "uniiverse.studio.preview", perAccount: false, describe: (raw) => (raw === "actual" ? "Actual size" : raw === "fit" ? "Fit" : null) },
+  // The installed app on an iPhone: the screen's safe areas as iOS last reported them, so a cold launch draws its first frame in place (launch-frame.ts).
+  { id: "launch-insets", label: "This screen's edges", where: "the installed app's first frame on an iPhone", base: "uniiverse.launch-insets.v1", perAccount: false, describe: (raw) => { try { const v = JSON.parse(raw) as { p?: unknown; l?: unknown }; return v && (v.p || v.l) ? "Measured for this screen" : null; } catch { return null; } } },
 ];
 
 /**

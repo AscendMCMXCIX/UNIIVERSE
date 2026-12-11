@@ -30,10 +30,13 @@
   Only the installed app on iOS (navigator.standalone, which only iOS Safari has): Android's
   installed apps report a viewport that excludes the system bars, so screen.height is not theirs.
   Any failure (storage blocked, an old browser) leaves the page exactly as it would be without it.
-  A plain module, not a client one, so the server layout gets the string itself.
+  A plain module, not a client one, so the server layout gets the string itself. The script writes
+  localStorage itself (localStorage.setItem in the string), its key from device-storage.
 */
 
-/** The localStorage key of the remembered insets: { s: "393x852@3", p: insets upright, l: insets sideways }. */
-export const LAUNCH_INSETS_KEY = "uniiverse.launch-insets.v1";
+import { deviceBase } from "@/components/device-storage";
+
+/** The localStorage key of the remembered insets: { s: "393x852@3", p: insets upright, l: insets sideways } (Settings → On this device lists and clears it). */
+export const LAUNCH_INSETS_KEY = deviceBase("launch-insets");
 
 export const LAUNCH_FRAME_SCRIPT = `(function(){try{var w=window,d=document,s=w.screen,K=${JSON.stringify(LAUNCH_INSETS_KEY)};if(w.navigator.standalone!==true||!s)return;var sw=Math.min(s.width,s.height),sh=Math.max(s.width,s.height);if(!(sw>0&&sh>0))return;var id=sw+"x"+sh+"@"+(w.devicePixelRatio||1),m={};try{m=JSON.parse(w.localStorage.getItem(K)||"{}")||{}}catch(e){}if(m.s!==id)m={s:id};var up=m.p,side=m.l,g=sh-w.innerHeight;if(!up&&w.innerWidth===sw&&g>0&&g<sh/8)up={t:g,r:0,b:0,l:0};function px(n){n=+n;return n>0&&n<sh/4?Math.round(n*100)/100+"px":"0px"}function block(o,W,H,v){return"@media (orientation:"+o+") and (width:"+W+"px){:root{--screen-h:"+H+"px"+(v?";--boot-safe-top:"+px(v.t)+";--boot-safe-right:"+px(v.r)+";--boot-safe-bottom:"+px(v.b)+";--boot-safe-left:"+px(v.l):"")+"}}"}var st=d.createElement("style");st.id="launch-frame";st.textContent=block("portrait",sw,sh,up)+block("landscape",sh,sw,side);d.head.appendChild(st);function watch(){var p=d.createElement("div");p.setAttribute("aria-hidden","true");p.dataset.launchProbe="";p.style.cssText="position:fixed;top:0;left:0;width:0;height:0;visibility:hidden;pointer-events:none;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)";d.body.appendChild(p);function note(){var c=w.getComputedStyle(p),v={t:parseFloat(c.paddingTop)||0,r:parseFloat(c.paddingRight)||0,b:parseFloat(c.paddingBottom)||0,l:parseFloat(c.paddingLeft)||0};if(!(v.t||v.r||v.b||v.l))return;var o=w.matchMedia("(orientation: portrait)").matches?"p":"l";if(w.innerWidth!==(o==="p"?sw:sh))return;var old=m[o];if(old&&old.t===v.t&&old.r===v.r&&old.b===v.b&&old.l===v.l)return;m[o]=v;try{w.localStorage.setItem(K,JSON.stringify(m))}catch(e){}}if(w.ResizeObserver)new w.ResizeObserver(note).observe(p);w.addEventListener("resize",note);note()}if(d.body)watch();else d.addEventListener("DOMContentLoaded",watch)}catch(e){}})();`;

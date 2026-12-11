@@ -203,6 +203,12 @@ html, body {
 @utility min-h-app {
   min-height: var(--screen-h, 100dvh);
 }
+/* A window (a modal <dialog>) is fixed to the screen's foot too; a size that sets its own edges keeps them. */
+@layer base {
+  dialog:modal {
+    bottom: calc(100% - var(--screen-h, 100%));
+  }
+}
 /* Fixed to the screen's foot: bottom-0, plus the viewport's shortfall while iOS has it short (launch-frame.ts). */
 @utility bottom-screen {
   bottom: calc(100% - var(--screen-h, 100%));
