@@ -16,15 +16,19 @@ worked out **once a day** inside the existing scheduler tick (a guarded step of 
 job: no new workflow, no new schedule, no migration) and stored as anonymous counts in one
 `app_settings` row.
 - **Supabase egress:** the daily refresh reads the members' games as the boards do (the same read as
-  one cold Leaderboards load) and the statement's answer, a few hundred rows of counts (about 20 KB),
-  then writes the row back: well under 1 MB a day. Each instance reads the stored row (about 20 KB
-  a season) at most once every 10 minutes it serves Leaderboards: under 3 MB on the busiest day
-  imaginable (one instance busy all day), against 120 MB a day.
+  one cold Leaderboards load) and the statement's answer, a few hundred rows of counts for the pool
+  and about a thousand for the members' own rows (leave-one-out, since 11 Dec 2026), then writes the
+  row back: well under 1 MB a day. Each instance reads the whole stored row (about 45–50 KB a season
+  on production since 11 Dec 2026, docs/PERFORMANCE.md, with every past season kept in it) at most
+  once every 10 minutes it serves Leaderboards: about 7 MB on the busiest day imaginable (one
+  instance busy all day) with the current season alone, and about 7 MB more for each past season
+  kept, against 120 MB a day.
 - **Vercel Active CPU:** the refresh is a few hundred milliseconds inside the daily tick that runs
-  anyway; a page scores from the stored row in memory (no extra function time beyond the read). Only
-  the first load of a season with no rates stored works them out (about a second, once).
-- **Database size:** one row, about 20 KB a season, kept for past seasons (worked out one last time
-  once a season ends).
+  anyway; a page scores from the stored row in memory (no extra function time beyond the read, and
+  about 18 ms once per stored season on an instance to rebuild the members' tables). Only the first
+  load of a season with no rates stored works them out (about a second, once).
+- **Database size:** one row, about 45–50 KB a season, kept for past seasons (worked out one last
+  time once a season ends, and again if its members' matches change).
 - **After the deploy:** the first Leaderboards load (or the next `integrity` run) stores the current
   season's rates; the perf probe's `leaderboards.multikill-rates` says whether they are stored, the
   pool's size and their age.

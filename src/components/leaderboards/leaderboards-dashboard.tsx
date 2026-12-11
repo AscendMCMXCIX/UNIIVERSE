@@ -6,15 +6,14 @@ import { SECTION_NAMED_TITLE } from "@/components/ui/page-header";
 import { cn } from "@/lib/cn";
 import type { DataStatus } from "@/domain/data-status";
 import { formatCount, formatDateTime } from "@/lib/format";
-import { InfoTip } from "@/components/ui/info-tip";
 import { LEADERBOARD_ACTIVE_DAYS } from "@/domain/leaderboards";
 import type { LeaderboardsView } from "@/server/leaderboards/recent-view";
 import { LeaderboardsRoot, RetiredViewLanding } from "./leaderboards-root";
 import { RecentForm } from "./recent-leaderboards";
-import { Milestones, Multikills, SeasonRecords } from "./records";
+import { Milestones, SeasonRecords } from "./records";
+import { Multikills } from "./multikills";
 import { SECTIONS } from "./sections";
 import { LeaderboardsPinnedIndex } from "./leaderboards-index";
-import { LeaderboardsPeek } from "./leaderboards-peek";
 import { RecordGamePeek, type RecordGame } from "./record-game";
 import { SeasonChoice } from "./season-choice";
 
@@ -31,8 +30,6 @@ const PHONE_INDEX = [
   { id: SECTIONS.records, label: "Records" },
   { id: SECTIONS.milestones, label: "Milestones" },
 ] as const;
-/** Who the boards show, in one sentence (the header's ⓘ beside the count). */
-const ACTIVE_TIP = `Players with a game and a data update in the last ${LEADERBOARD_ACTIVE_DAYS} days.`;
 
 /*
   TEAM LEADERBOARDS (docs/TEAM_LEADERBOARDS.md, docs/LEADERBOARDS_MODEL.md): one competitive
@@ -50,7 +47,9 @@ const ACTIVE_TIP = `Players with a game and a data update in the last ${LEADERBO
                   active players; a full nine-player team at 1366 × 768 may scroll a little
                   (readability first: docs/TEAM_LEADERBOARDS.md, One screen).
   Only active players are shown (a counted game and a successful data update in the last 30 days),
-  on every board alike; the header counts them, its ⓘ says the rule. The season (the records', the
+  on every board alike; the header counts them and says the rule in words. Nothing on the page opens
+  a tip, a Peek or a breakdown (10 Dec 2026, the owner's request): a name opens the player's profile,
+  and a season record opens its game (record-game.tsx), the page's one window. The season (the records', the
   multikills' and the milestones' games; Recent form counts the last 60 days) is the header's, with
   its choice there where two are offered. The page's lead card is Recent form's board
   (surface-lead), the others plain panels; every board's first row is its title (BoardTitle).
@@ -80,15 +79,10 @@ export function rankRow(rows: number): string {
   return rows <= 7 ? "2.5rem" : rows === 8 ? "2.375rem" : "2.25rem";
 }
 
-export function LeaderboardsDashboard({ view, champions, status, peekable, cap }: { view: LeaderboardsView; /** The members' page: who has a player Peek (a main role chosen); the other rows open the profile. */ peekable?: readonly string[]; champions: Record<string, PortraitChampion>; /** The members' page: the team's data status. */ status?: DataStatus | null; /** A browser test's cap on the workspace's rows a page (rowsPerPageCap). */ cap?: number | null }) {
+export function LeaderboardsDashboard({ view, champions, status, cap }: { view: LeaderboardsView; champions: Record<string, PortraitChampion>; /** The members' page: the team's data status. */ status?: DataStatus | null; /** A browser test's cap on the workspace's rows a page (rowsPerPageCap). */ cap?: number | null }) {
   const player = (id: string) => view.players[id]!;
   const champ = (id: string | null) => (id ? (champions[id] ?? { id, name: id, portraitUrl: "" }) : null);
   const updated = view.lastUpdated ? formatDateTime(view.lastUpdated) : null;
-  // The player Peek on member rows (members' page only: the public boards link nowhere): Recent form's order, then the rest.
-  const linked = Object.values(view.players).filter((p) => p.profileHref);
-  const formOrder = view.form.rows.map((r) => r.playerId);
-  const peekIds = [...new Set([...formOrder, ...linked.map((p) => p.id)])].filter((id) => view.players[id]?.profileHref && (peekable ?? []).includes(id));
-  const peekNames = linked.map((p): [string, string] => [p.id, p.name]);
   // A record's game over the board (members' page only: the public boards carry no game), in the records' order.
   const recordGames: RecordGame[] = view.records.records.flatMap((r) => (r.holder?.game ? [{ matchId: r.holder.game.matchId, playerId: r.holder.playerId, historyHref: r.holder.game.historyHref, title: `${r.label} · ${view.players[r.holder.playerId]?.name ?? "Member"}` }] : []));
   const { records } = view;
@@ -101,15 +95,10 @@ export function LeaderboardsDashboard({ view, champions, status, peekable, cap }
         {/* The members' page: on phones the sections row names it (SECTION_NAMED_TITLE); the public page keeps its title. */}
         <h1 className={cn("min-w-0 text-2xl font-semibold tracking-tight text-fg hyphens-auto [overflow-wrap:anywhere]", status && SECTION_NAMED_TITLE)}>Leaderboards</h1>
         <div className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1 text-sm text-fg-muted" data-testid="scope-label">
-          {/* The count and its ⓘ as one unit: the ⓘ beside the count's last line, never on a line of its own. Where the line
-              is too narrow for the whole count (a 320px phone at 200% text with a two-digit count) the count's words wrap
-              inside the unit, rather than the unit running past the screen (a break before an inline ⓘ would leave it
-              alone on the next line, so the two are flex items, the ⓘ at the foot of the count's box). */}
-          <span className="flex min-w-0 max-w-full items-end gap-x-1.5">
-            <span className="min-w-0 text-fg" data-testid="scope-count" data-count={view.playerCount}>
-              {formatCount(view.playerCount)} active player{view.playerCount === 1 ? "" : "s"}
-            </span>
-            <InfoTip label="Who is shown" text={ACTIVE_TIP} testId="scope-tip" />
+          {/* Who is on the boards, in words (no tip to open): the count and the rule's window. Where the line is too narrow
+              (a 320px phone at 200% text) the words wrap inside it rather than run past the screen. */}
+          <span className="min-w-0 max-w-full text-fg" data-testid="scope-count" data-count={view.playerCount}>
+            {formatCount(view.playerCount)} {view.playerCount === 1 ? "player" : "players"} active in the last {LEADERBOARD_ACTIVE_DAYS} days
           </span>
           {/* The season of the records, the multikills and the milestones (its choice where two are offered), then the data
               status, as one unit: where the line has no room for both after the count (a phone, a status in words such as
@@ -146,16 +135,14 @@ export function LeaderboardsDashboard({ view, champions, status, peekable, cap }
             items={INDEX}
           />
           <LeaderboardsPinnedIndex anchorId="leaderboards-header" items={PINNED_INDEX} phoneItems={PHONE_INDEX} />
-          <LeaderboardsPeek ids={peekIds} names={peekNames} viewerPlayerId={view.viewer} multikills={Object.fromEntries(records.multikills.rows.map((r) => [r.playerId, r.breakdown]))} seasonLabel={records.seasonLabel}>
           <RecordGamePeek games={recordGames} championsById={champions}>
           <div className={GRID} style={{ "--rank-row": rankRow(Math.max(view.form.rows.length, records.multikills.rows.length)) } as React.CSSProperties} data-testid="leaderboards-grid" data-rank-rows={Math.max(view.form.rows.length, records.multikills.rows.length)}>
             <RecentForm form={view.form} player={player} cap={cap} />
-            <Multikills records={records} player={player} cap={cap} />
+            <Multikills records={records} players={view.players} cap={cap} />
             <SeasonRecords records={records} player={player} champ={champ} viewer={view.viewer} />
             <Milestones records={records} player={player} champ={champ} />
           </div>
           </RecordGamePeek>
-          </LeaderboardsPeek>
         </>
       )}
       <RetiredViewLanding />

@@ -215,6 +215,13 @@ export function formatNumber(value: number, digits: number): string {
   return value.toLocaleString("en", { minimumFractionDigits: digits, maximumFractionDigits: digits });
 }
 
+/** A figure that can fall either side of zero, with `digits` decimals: "+12.4", "−3.1" (a true minus sign), and "0.0" for anything that rounds to zero. */
+export function formatSigned(value: number, digits: number): string {
+  const text = formatNumber(Math.abs(value), digits);
+  if (Number(Math.abs(value).toFixed(digits)) === 0) return text;
+  return `${value > 0 ? "+" : "\u2212"}${text}`;
+}
+
 /** Gold and damage as a scoreboard writes them, in thousands with one decimal: "12.4k"; the whole number below 1,000. */
 export function formatKilo(value: number): string {
   return Math.abs(value) >= 1000 ? `${(value / 1000).toFixed(1)}k` : formatCount(value);

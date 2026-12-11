@@ -583,7 +583,7 @@ One set of containers, chosen by what the content is, never by page. Each is one
 
 | Container | For | Component | Opens | Closes | Address and history |
 |---|---|---|---|---|---|
-| **Peek** | a quick look at one item from a list or a board (a team player; a Players row or a Leaderboards member, `player-peek.tsx` since 20 Nov 2026, the row's name still the profile's link; a game from a board, outside the one-screen workspace, where it opens in the game window, below; a champion of All Champions from Release 16 until 25 Nov 2026, now a pane beside its list: below, "All Champions' champion") | `peek.tsx`: `usePeek`, `Peek` | a row (click, tap, Enter); ↑/↓ or J/K and ‹ › switch | ✕, Escape, Back, the selected row again; not an outside click, except where a consumer asks for it (`closeOnOutsidePress`; none since 25 Nov 2026) | `?player=` (and so on) on the current page: the one history rule |
+| **Peek** | a quick look at one item from a list or a board (a team player; a Players row, `player-peek.tsx` since 20 Nov 2026, the row's name still the profile's link; a Leaderboards member until 10 Dec 2026, when Leaderboards' rows stopped opening it, their names linking to the profile; a game from a board, outside the one-screen workspace, where it opens in the game window, below; a champion of All Champions from Release 16 until 25 Nov 2026, now a pane beside its list: below, "All Champions' champion") | `peek.tsx`: `usePeek`, `Peek` | a row (click, tap, Enter); ↑/↓ or J/K and ‹ › switch | ✕, Escape, Back, the selected row again; not an outside click, except where a consumer asks for it (`closeOnOutsidePress`; none since 25 Nov 2026) | `?player=` (and so on) on the current page: the one history rule |
 | **Unfold** | an item opened under its card, for items compared down a list (games), in the flow (in the one-screen workspace a game opens in the game window instead: below) | `unfold.tsx`: `useUnfold`, `UnfoldRegion`, `UnfoldHeader` | the card | the card again, Escape, the pinned header's Close, Back | the one history rule |
 | **Game window** | a game of a paged list in the one-screen workspace (Match History, Team Matches; Leaderboards' record games, 28 Nov 2026, in place of their docked Peek), over the list, which never moves | `MatchDetailModal` with `workspace` (`DetailModal` `size="workspace"` `workspaceWidth="game"` headless: the match window's 76rem at the workspace's height; its header line ends with Previous, "Game n of m", Next and Close, an opener's own part before them (`headerAside`: the record and Open in Match History), Close alone where there is nothing to step to (`steps={false}`); `PostGame` `fitPages`: its three pages where the view does not fit) | the card | Close, Escape, Back | the one history rule; Previous and Next replace the address and cross the list's pages |
 | **Task dialog** | work that needs full attention (editors, confirmations, pickers, Card Studio, Install) | `dialog.tsx`: `Dialog` with its `size` (every one states it, `TASK_DIALOG_REM`): `form` 30rem for forms and confirmations (`ConfirmDialog`, the account and job confirmations, Change Riot ID, Position your picture), `picker` 42rem for a choice among many or an editor with a table (Access, an access level); Card Studio alone `min(100% − 3rem, 100rem)` by `min(100% − 3rem, 64rem)` (`DetailModal size="full"`, Release 17: its live preview 45% of it, docs/PLAYER_CARD_STUDIO.md); Install and sign-in 30rem (`compact`, `form`); the champion picker 42rem (`standard`). Phones and short windows: docked to the bottom edge, or the whole screen | its button | Close, Escape, the backdrop | none |
@@ -849,11 +849,12 @@ const peek = usePeek({ param: "player", ids, initial: searchParams.get("player")
 ### Breakdown popover (`BreakdownPopover`, 25 Nov 2026)
 
 How a figure was worked out, one press from the figure itself: for what is too long for an InfoTip
-(one concept, one or two sentences). The first is Leaderboards' multikill Score (docs/TEAM_LEADERBOARDS.md,
-"The Score breakdown").
+(one concept, one or two sentences). Its users today are the data status and the experience label
+(below); Leaderboards' multikill Score, its first user, went with the score on 10 Dec 2026 (the
+Multikills board shows its figures in plain columns: docs/TEAM_LEADERBOARDS.md, "The Multikills board").
 
 - **Trigger:** the figure itself, a `<button>` with a dotted underline (an InfoTip term's cue), named by
-  the figure and what it opens ("Score 132: how it was worked out"), `aria-haspopup="dialog"` and
+  the figure and what it opens ("Data status: Partial data"), `aria-haspopup="dialog"` and
   `aria-expanded`; 44px on touch; the shared focus ring; above a row's own link (`relative z-[2]`).
 - **Where:** on screens that open previews beside a list (posture.ts), the shared `Popover` beside the
   figure (`placement="side"`: before it, else after it, centred on it, up to the window's height), drawn

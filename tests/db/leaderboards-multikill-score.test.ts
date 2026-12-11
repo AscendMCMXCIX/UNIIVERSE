@@ -1,3 +1,4 @@
+import { unplacedReason } from "@/domain/multikill-performance";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { sql } from "drizzle-orm";
 import { makeSeason2026Current, recording, testDb } from "./helpers";
@@ -19,8 +20,8 @@ import { FixtureStaticProvider } from "@/server/riot/static/fixture";
 import { syncStaticData } from "@/server/riot/static/sync";
 
 /*
-  The multikill score on stored records (1 Dec 2026: the multikills made against the average for the
-  same champions and roles, docs/TEAM_LEADERBOARDS.md): the page reads the members' own games, how
+  The multikill board on stored records (10 Dec 2026: each multikill once, and additional multikills
+  per 100 games against the same champions and roles, docs/TEAM_LEADERBOARDS.md): the page reads the members' own games, how
   Riot counts and the season's champion rates as one stored row, worked out once a day by the
   integrity job from the other players in the members' games (allies and opponents, never a member,
   never a removed player): no statement over match_multikills on a page load (the comparison that
@@ -111,7 +112,7 @@ describe("the multikill score on stored records", () => {
     expect(rates).toMatchObject({ computed: false });
     const view = buildLeaderboardsView(data, {}, null, { multikillCounting, multikillRates: rates.table, now: new Date(NOW) });
     expect(view.records.multikills.rows.length).toBeGreaterThan(0);
-    expect(view.records.multikills.averageBasis).toBe("champion");
+    expect(view.records.multikills.comparison).toBe("champion");
     // The recording saw the reads (the counting rule's count over the linked players' games, the stored games, the stored rates)…
     expect(statements.some((q) => q.includes("account_matches"))).toBe(true);
     expect(statements.some((q) => q.includes("app_settings"))).toBe(true);
@@ -163,31 +164,24 @@ describe("the multikill score on stored records", () => {
     await loadMultikillRates(handle.db, season, "nested");
   });
 
-  it("gives the board's rows: each member's multikills (each once) against their role average, the score from those two", async () => {
+  it("gives the board's rows: each member's multikills (each once), games and rate; without the champion rates, no comparison, said so", async () => {
     invalidateMultikillCountingCache();
     const data = await loadLeaderboardData(handle.db, teamId);
     const view = buildLeaderboardsView(data, {}, null, { multikillCounting: await loadCountingReading(handle.db), now: new Date(NOW) }).records.multikills;
-    // Bo: 35 Support games, each with nested counters {9, 9, 9, 9} (nine pentakills a game, each once); 35 × 0.145 = 5.075 → 5.1.
-    // Ash: 140 Mid games, a double in every third and one pentakill; 140 × 0.646 = 90.44 → 90.4 → 100 × 68 ÷ 110.4 = 62.
-    expect(view.rows.map((r) => [r.playerId, r.place, r.madeText, r.average, r.score])).toEqual([
-      [id.Bo, 1, "315", "5.1", "1,335"],
-      [id.Ash, 2, "48", "90.4", "62"],
+    // Bo: 35 Support games, each with nested counters {9, 9, 9, 9} (nine pentakills a game, each once) → 315, 900 per 100 games.
+    // Ash: 140 Mid games, a double in every third and one pentakill → 48, 34.3 per 100 games.
+    expect(view.rows.map((r) => [r.playerId, r.games, r.counted, r.total, Math.round(r.rate! * 10) / 10]).sort((x, y) => (y[3] as number) - (x[3] as number))).toEqual([
+      [id.Bo, 35, 35, 315, 900],
+      [id.Ash, GAMES, GAMES, 48, 34.3],
     ]);
     const ash = view.rows.find((r) => r.playerId === id.Ash)!;
     expect(ash.status).toBe("ranked");
-    // Shown each multikill once, as the score counts them: Riot's nested counters (the pentakill game's double, triple and quadra included) kept apart.
-    expect(ash.counts).toEqual({ double: 47, triple: 0, quadra: 0, penta: 1 });
-    expect(ash.riot).toEqual({ double: 48, triple: 1, quadra: 1, penta: 1 });
-    // Under nested counting the multikills made are Riot's doubles counter.
-    expect(ash.made).toBe(ash.riot.double);
-    expect(ash.averageParts).toBe(`MID:${GAMES}×0.646`);
-    // The Score breakdown: its four lines from the score's own parts, the third giving the score shown.
-    expect(ash.breakdown.made).toEqual({ text: `48 multikills in ${GAMES} games`, kinds: ["47 doubles", "1 penta"] });
-    // Without the champion rates (none handed in): the role averages, said so.
-    expect(ash.breakdown.average).toEqual({ basis: "role", lines: [{ role: "MID", games: `${GAMES} Mid games`, count: GAMES, rate: "0.646", average: "90.4" }], total: "90.4" });
-    expect(ash.breakdown.calculation).toEqual({ made: "48", average: "90.4", cushion: "20", score: "62" });
-    expect(ash.breakdown.luck).toBe("±9");
-    expect(ash.role.label).toBe(`Most played: Mid, 100% of ${GAMES} games`);
+    // Each multikill once: Riot's nested counters (the pentakill game's double, triple and quadra included) give 47 doubles and a pentakill.
+    expect(ash.events).toEqual({ double: 47, triple: 0, quadra: 0, penta: 1 });
+    // Without the champion rates (none handed in): no comparison, and Performance places nobody.
+    expect(view.comparison).toBe("none");
+    expect(view.rows.every((r) => r.performance === null)).toBe(true);
+    expect(view.lines.performance).toMatch(/couldn't be read/);
     // Nothing of any other player reaches the page: no PUUID, no name, no count of their games.
     expect(JSON.stringify(view)).not.toMatch(/other-|puuid|Katarina/);
   });
@@ -202,19 +196,24 @@ describe("the multikill score on stored records", () => {
     const player = (await getPlayer(handle.db, id.Ash!))!;
     const overview = await getPlayerOverview(handle.db, player, { mode: "all", now: new Date(NOW), riotConfigured: false });
     const { double, triple, quadra, penta } = overview.summary.multikills;
-    expect({ double, triple, quadra, penta }).toEqual(ash.counts);
-    expect(ash.counts).toEqual({ double: 47, triple: 0, quadra: 0, penta: 1 });
+    expect({ double, triple, quadra, penta }).toEqual(ash.events);
+    expect(ash.events).toEqual({ double: 47, triple: 0, quadra: 0, penta: 1 });
   });
 
-  it("with the stored champion rates, holds Ash's Ahri games to Ahri in mid: the pool has none, so Mid's 0.646, the same score", async () => {
+  it("with the stored champion rates, compares only where the pool knows the champion in the role: Ash's Ahri and Bo's Lulu are members' own picks, so neither is compared", async () => {
     invalidateMultikillCountingCache();
     const data = await loadLeaderboardData(handle.db, teamId);
     const multikillCounting = await loadCountingReading(handle.db);
     const rates = await loadMultikillRates(handle.db, season, multikillCounting.rule);
     const view = buildLeaderboardsView(data, {}, null, { multikillCounting, multikillRates: rates.table, now: new Date(NOW) }).records.multikills;
-    const ash = view.rows.find((r) => r.playerId === id.Ash)!;
-    expect([ash.average, ash.score, ash.averageParts]).toEqual(["90.4", "62", `MID:${GAMES}:${GAMES * 646}`]);
-    expect(ash.breakdown.average).toEqual({ basis: "champion", lines: [{ role: "MID", games: `${GAMES} Mid games`, count: GAMES, rate: "0.646", average: "90.4" }], total: "90.4" });
+    expect(view.comparison).toBe("champion");
+    // The pool is the other players alone: no Ahri, no Lulu (members never set their own baseline), so too few games are covered.
+    for (const r of view.rows) {
+      expect(r.comparison).toBe("thin");
+      // A thin comparison places nobody on Performance: the board shows its reason, not a figure.
+      expect(unplacedReason(r, "performance")).toBe("comparison");
+    }
+    expect(view.rows.find((r) => r.playerId === id.Ash)!.total).toBe(48);
   });
 
   it("an erasure clears the stored rates in its own transaction; they are worked out again without the erased player's games, and a computation begun before it is not stored over it", async () => {

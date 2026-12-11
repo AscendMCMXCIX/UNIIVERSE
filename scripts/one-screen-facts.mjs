@@ -66,7 +66,7 @@ const OVERVIEWS = {
 const FILLS = {
   leaderboards: [
     ["form-board", "[data-testid=form-row]", null],
-    ["records-multikills", "[data-testid=multikill-row]", "[data-testid=multikill-score-legend]"],
+    ["records-multikills", "[data-testid=multikill-row]", "[data-testid=multikill-foot]"],
     ["records-book", "[data-testid=season-records] > li", null],
     ["records-milestones", "[data-testid=milestone]", null],
   ],
@@ -133,7 +133,12 @@ export function readOneScreen(input) {
     const end = el.getBoundingClientRect().bottom - (parseFloat(getComputedStyle(el).borderBottomWidth) || 0);
     const list = items[0].parentElement;
     const cap = list ? parseFloat(getComputedStyle(list).maxHeight) : NaN;
-    return { board, present: true, rows: rows.length, spare: round(end - (f ? f.getBoundingClientRect().bottom : last)), footGap: f ? round(f.getBoundingClientRect().top - last) : null, grown: !!list && Number.isFinite(cap) && list.getBoundingClientRect().height >= cap - 1 };
+    // In pages (data-ws-paged: FILL_LIST stops growing its rows), the board ends at its pager's footer (data-ws-foot): the room is
+    // measured above it, held to the same 24px (a browser test compares the grown rows' shares only where not in pages).
+    const paged = !!list && list.dataset.wsPaged !== undefined;
+    const pager = paged ? el.querySelector("[data-ws-foot]") : null;
+    const until = pager ? pager.getBoundingClientRect().top : end;
+    return { board, present: true, rows: rows.length, spare: round(until - (f ? f.getBoundingClientRect().bottom : last)), footGap: f ? round(f.getBoundingClientRect().top - last) : null, grown: !!list && Number.isFinite(cap) && list.getBoundingClientRect().height >= cap - 1, ...(paged ? { paged: true } : {}) };
   });
   // The page's own bottom padding (#content's): the room under the sections is measured above it (Release 19, ROOM_MIN).
   const content = document.getElementById("content");
@@ -406,7 +411,7 @@ export function oneScreenVerdicts({ page, size, read }) {
     const banded = boards.filter((b) => b.spare > FILL_SPARE_MAX && !b.grown);
     const footApart = boards.filter((b) => b.footGap !== null && b.footGap !== undefined && (b.footGap > 4 || b.footGap < -1));
     fact(
-      "no blank band in a board: the shorter board's rows share its spare room (its last line within 24px of its end, or its rows grown to 3.5rem on average), the multikills' legend right under their last row",
+      "no blank band in a board: the shorter board's rows share its spare room (its last line within 24px of its end, or its rows grown to 3.5rem on average), the multikills' foot right under their last row",
       banded.length === 0 && footApart.length === 0,
       { boards: boards.length, banded: banded.map((b) => `${names[b.board]} ${b.spare}px`), footApart: footApart.map((b) => `${names[b.board]} ${b.footGap}px`), spare: Object.fromEntries(boards.map((b) => [names[b.board], b.spare])) },
     );

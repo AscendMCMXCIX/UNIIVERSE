@@ -6,7 +6,6 @@ import { History } from "lucide-react";
 import { usePathname, useSearchParams } from "next/navigation";
 import { isPlainClick } from "@/lib/back-to-top";
 import { Peek, usePeek } from "@/components/ui/peek";
-import { closeInPlace } from "@/components/ui/address-item";
 import { ROW_LINK_COVER, RowLink } from "@/components/ui/data-list";
 import { useWindowPosture, useWorkspace } from "@/components/ui/posture";
 import type { PortraitChampion } from "@/components/champion-portrait";
@@ -49,18 +48,6 @@ export interface RecordGame {
   historyHref: string;
 }
 
-/**
- * Leaderboards' two Peeks (a player, `?player=`, and a record's game, `?match=`) share the board's
- * right edge, so one at a time: opening one first takes the other out of the address (replacing its
- * entry, not adding one) and tells it so, as Back would (its address item follows popstate); the one
- * opening takes over that entry where it was pushed (closeInPlace). So Back then closes the one in
- * view and leaves the board.
- */
-export function dropOtherPeek(param: "player" | "match") {
-  // Where its entry was pushed, the Peek opened next takes that entry over (address-item.ts).
-  closeInPlace(param);
-}
-
 const RecordGameContext = React.createContext<{
   row: (matchId: string) => {
     href: string;
@@ -87,7 +74,6 @@ export function RecordGamePeek({ games, championsById, children }: { games: Reco
           // A click that asks for another tab or window is the browser's.
           if (!isPlainClick(e)) return;
           e.preventDefault();
-          dropOtherPeek("player");
           pressed.current = e.currentTarget;
           peek.toggle(matchId, e.currentTarget);
         },
@@ -114,10 +100,6 @@ export function RecordGamePeek({ games, championsById, children }: { games: Reco
     at?.focus({ preventScroll: true });
   }, []);
   const value = React.useMemo(() => ({ row }), [row]);
-  // An address naming both (a copied link): the game, the later and narrower one, stays.
-  React.useEffect(() => {
-    if (new URLSearchParams(window.location.search).has("match")) dropOtherPeek("player");
-  }, []);
   const game = peek.id ? (games.find((g) => g.matchId === peek.id) ?? null) : null;
   const open = peek.open;
   const go = React.useCallback((matchId: string) => open(matchId), [open]);

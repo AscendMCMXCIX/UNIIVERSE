@@ -1144,8 +1144,8 @@ test("Players and Leaderboards read as lists on a phone: a row per player, a row
     expect(b.link, "the link covers its row").toBeGreaterThanOrEqual(b.height - 2);
   }
   // Recent form: a row per member, at least 64px (two lines, three when the gap takes its own line):
-  // the record, dates and gap under the name, the role on the picture. One link covers the whole
-  // row, so a tap anywhere on it (not only on the name) opens the member's Peek (PLAN S8a); the name opens the profile.
+  // the record, dates and gap under the name, the role on the picture. Leaderboards has no player Peek
+  // since 10 Dec 2026: the row is no link, the name opens the profile, and a tap on the row's end changes nothing.
   await page.goto("/leaderboards");
   await expect(page.getByTestId("leaderboards")).toHaveAttribute("data-ready", "true");
   const row = page.getByTestId("form-row").first();
@@ -1153,11 +1153,12 @@ test("Players and Leaderboards read as lists on a phone: a row per player, a row
   await expect(page.getByTestId("form-heads")).toBeHidden();
   const box = (await row.boundingBox())!;
   expect(box.height).toBeGreaterThanOrEqual(64);
-  const link = (await row.locator("a[data-row-link]").boundingBox())!;
-  expect(link.height, "the row's link covers the row").toBeGreaterThanOrEqual(box.height - 2);
+  await expect(row.locator("a[data-row-link]"), "no row link").toHaveCount(0);
   const id = await row.getAttribute("data-player-id");
-  // The win rate at the row's right end: no link drawn there, but the row's link covers it.
+  await expect(row.getByTestId("board-member-profile")).toHaveAttribute("href", new RegExp(`/players/${id}$`));
+  // The win rate at the row's right end: a tap there opens nothing.
   await page.touchscreen.tap(box.x + box.width - 12, box.y + box.height / 2);
-  await expect(page).toHaveURL(new RegExp(`/leaderboards\\?player=${id}$`));
-  await expect(page.getByTestId("player-detail-hero")).toBeVisible();
+  await page.waitForTimeout(300);
+  await expect(page).toHaveURL(/\/leaderboards$/);
+  await expect(page.getByTestId("player-detail-hero")).toHaveCount(0);
 });

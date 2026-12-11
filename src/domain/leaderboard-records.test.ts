@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import type { LeaderboardGame, LeaderboardMastery } from "./leaderboards";
-import { buildMultikillBoard, buildRecords, multikillCountsOf, SEASON_RECORDS, seasonGames } from "./leaderboard-records";
+import { buildMultikillBoard, buildMultikillPerformanceBoard, buildRecords, multikillCountsOf, SEASON_RECORDS, seasonGames } from "./leaderboard-records";
 import { readCountingRule } from "./multikill-score";
+import { buildChampionRates, championRateTable } from "./multikill-champion-rates";
+import { baselineOf } from "./multikill-performance";
 
 const NOW = Date.UTC(2026, 10, 2, 12);
 const DAY = 86_400_000;
@@ -163,6 +165,44 @@ describe("multikills and milestones", () => {
       const b = board([...played("a", 25, "MID", () => counts({ doubleKills: 1 })), game("a", 2, { patch: "15.20", extra: counts({ pentaKills: 3 }) })]);
       expect(b.rows[0]!.counts.penta).toBe(0);
       expect(buildMultikillBoard({ games: played("outsider", 30, "MID", () => counts({ doubleKills: 1 })), playerIds: ["a"], season: SEASON, nameOf: (id) => id }).rows).toEqual([]);
+    });
+  });
+
+  describe("the multikill performance board (domain/multikill-performance)", () => {
+    const played = (playerId: string, n: number, perGame: (i: number) => ReturnType<typeof counts> | null, championId = "Ahri", role: LeaderboardGame["role"] = "MID") =>
+      Array.from({ length: n }, (_, i) => game(playerId, 1 + i * 0.1, { role, championId, extra: perGame(i) }));
+    const NESTED = readCountingRule({ withTriple: 500, outOfOrder: 0 });
+    const baseline = baselineOf(championRateTable(buildChampionRates([{ position: "MIDDLE", championId: "Ahri", games: 200, nested: 100, separate: 110 }], { season: SEASON, rule: "nested", now: new Date(NOW), current: true })));
+    const perf = (games: LeaderboardGame[], o: { visible?: string[]; playerIds?: string[]; base?: typeof baseline | null } = {}) =>
+      buildMultikillPerformanceBoard({ games, playerIds: o.playerIds ?? [...new Set(games.map((g) => g.playerId))], visible: o.visible, season: SEASON, counting: NESTED, baseline: o.base === undefined ? baseline : o.base });
+
+    it("gives every shown member with a season game one row, in the order shown, each multikill once, with games counted only where Riot's counts are", () => {
+      const games = [
+        ...played("a", 30, (i) => counts({ doubleKills: 1, tripleKills: i === 0 ? 1 : 0, quadraKills: i === 0 ? 1 : 0, pentaKills: i === 0 ? 1 : 0 })),
+        ...played("b", 12, (i) => (i < 4 ? null : counts({ doubleKills: i % 2 }))),
+        game("c", 2, { patch: "15.20", extra: counts({ pentaKills: 2 }) }),
+      ];
+      const b = perf(games, { playerIds: ["a", "b", "c"], visible: ["b", "a", "c"] });
+      expect(b.reading).toBe(NESTED);
+      expect(b.rows.map((r) => r.playerId)).toEqual(["b", "a"]);
+      const a = b.rows[1]!;
+      expect(a.events).toEqual({ double: 29, triple: 0, quadra: 0, penta: 1 });
+      expect([a.games, a.counted, a.total]).toEqual([30, 30, 30]);
+      expect(a.rate).toBeCloseTo(100, 6);
+      expect([b.rows[0]!.games, b.rows[0]!.counted, b.rows[0]!.total]).toEqual([12, 8, 4]);
+    });
+
+    it("compares against the baseline when it covers the games, and has no comparison without one", () => {
+      const games = played("a", 30, () => counts({ doubleKills: 1 }));
+      const a = perf(games).rows[0]!;
+      expect(a.comparison).toBe("ok");
+      expect(a.performance).not.toBeNull();
+      expect(a.performance! > 0).toBe(true);
+      const none = perf(games, { base: null }).rows[0]!;
+      expect([none.comparison, none.performance, none.expected]).toEqual(["none", null, null]);
+      expect(none.total).toBe(30);
+      // A champion the baseline's pool has not seen leaves the comparison thin.
+      expect(perf(played("z", 30, () => counts({ doubleKills: 1 }), "Zed")).rows[0]!.comparison).toBe("thin");
     });
   });
 

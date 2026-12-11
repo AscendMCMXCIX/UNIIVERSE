@@ -470,7 +470,7 @@ function giveDemoOtherFigures(x: MatchParticipantDetail, role: Role, matchId: st
   const support = role === "SUPPORT";
   let budget = x.kills;
   const made = { 5: 0, 4: 0, 3: 0, 2: 0 } as Record<2 | 3 | 4 | 5, number>;
-  const chance: Record<2 | 3 | 4 | 5, number> = support ? { 5: 0.004, 4: 0.012, 3: 0.05, 2: 0.3 } : { 5: 0.03, 4: 0.07, 3: 0.2, 2: 0.45 };
+  const chance: Record<2 | 3 | 4 | 5, number> = support ? { 5: 0.004, 4: 0.02, 3: 0.08, 2: 0.45 } : { 5: 0.04, 4: 0.1, 3: 0.28, 2: 0.62 };
   for (const size of [5, 4, 3] as const) {
     if (budget >= size && rnd() < chance[size]) {
       made[size] += 1;
@@ -673,6 +673,26 @@ function demoEvents(rnd: () => number, durationSeconds: number, winner: number, 
 }
 
 /** The four other roles of a team, in lane order, around the demo player's own. */
+/**
+ * Demo only: the champions the other players in each position pick in the demo members' games, the
+ * members' own champions for that position (their pools), so the multikill board's comparison pool
+ * (other players on the same champions in the same position, never a member) holds enough games on
+ * most of the members' picks to place them on Performance (domain/multikill-performance,
+ * COMPARISON_MIN_POOL). The substitutes stay unplaced on games alone (DEMO_FEW_COUNTS), and the
+ * full roster's two late members, on champions the pool barely saw, on "Too little data". Only the
+ * champion changes: every drawn figure stays as it was.
+ */
+const DEMO_POSITION_PICKS: Record<Role, string[]> = (() => {
+  const out: Record<Role, string[]> = { TOP: [], JUNGLE: [], MID: [], ADC: [], SUPPORT: [] };
+  for (const p of DEMO_PLAYERS) {
+    for (const [role, pool] of [[p.primaryRole, p.primaryPool], [p.secondaryRole, p.secondaryPool]] as const) {
+      if (!role) continue;
+      for (const c of pool) if (!out[role].includes(c)) out[role].push(c);
+    }
+  }
+  return out;
+})();
+
 const DEMO_ROLES_FOR = (role: Role): Role[] => (["TOP", "JUNGLE", "MID", "ADC", "SUPPORT"] as Role[]).filter((r) => r !== role);
 
 /**
@@ -861,6 +881,21 @@ async function seedDemoGames(db: Db, accountId: string, puuid: string, name: str
     const roles = DEMO_ROLES_FOR(role).map((r) => (r === lanePosition ? role : r));
     const others = [...allies.map((a, k) => ({ puuid: a.puuid, ally: true, role: roles[k]! })), ...enemies.slice(1).map((e, k) => ({ puuid: e.puuid, ally: false, role: roles[k]! }))];
     const players = [{ puuid, role: lanePosition }, { puuid: lane, role: lanePosition }, ...others];
+    // The other players' picks for their positions (DEMO_POSITION_PICKS; the recurring duo keeps its champions), each champion once a game.
+    const inGame = new Set(sides.map((x) => x.championId));
+    others.forEach((o, k) => {
+      if (o.puuid.startsWith("demo-duo-")) return;
+      const picks = DEMO_POSITION_PICKS[o.role];
+      const part = sides.find((x) => x.puuid === o.puuid)!;
+      for (let step = 0; step < picks.length; step++) {
+        const c = picks[(firstIndex + i + k * 3 + step) % picks.length]!;
+        if (inGame.has(c)) continue;
+        inGame.delete(part.championId);
+        part.championId = c;
+        inGame.add(c);
+        break;
+      }
+    });
     let builds: Array<{ puuid: string; purchases: Array<[number, number]> }> | null = null;
     if ((firstIndex + i) % 6 !== 5) {
       let gameSeed = [...matchId].reduce((n, c) => n + c.charCodeAt(0) * 7, 13);

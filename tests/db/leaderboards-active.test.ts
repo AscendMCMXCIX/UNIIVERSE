@@ -1,3 +1,4 @@
+import { rankMultikills } from "@/domain/multikill-performance";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
 import { testDb } from "./helpers";
@@ -88,8 +89,8 @@ describe("who the boards show, on stored rows", () => {
     expect(view.records.multikills.rows.map((r) => r.playerId).sort()).toEqual([id.Ace, id.Bea, id.Eve].sort());
     expect(view.records.records.every((r) => !r.holder || shown.has(r.holder.playerId))).toBe(true);
     expect(view.records.milestones.items.every((m) => shown.has(m.playerId))).toBe(true);
-    // Places among them alone: 1 to 3 on the multikills (shared places aside), none skipped.
-    const places = view.records.multikills.rows.map((r) => r.place);
+    // Places among them alone (as the page ranks them on Total): from 1 on the multikills (shared places aside), none skipped.
+    const places = rankMultikills(view.records.multikills.rows, "total", (id) => id).filter((r) => r.place !== null).map((r) => r.place);
     expect(places[0]).toBe(1);
     for (let i = 1; i < places.length; i++) expect([places[i - 1], i + 1]).toContain(places[i]);
     // Nothing of the hidden players, and no sync time, reaches the page.
@@ -114,7 +115,8 @@ describe("who the boards show, on stored rows", () => {
     expect(ace.games).toBe(30);
     expect(ace.counted).toBe(30);
     // A double in every second game, ACE_0..ACE_29 once each: 15, not 15 + 3 from the copies.
-    expect(ace.counts.double).toBe(15);
+    expect(ace.events.double).toBe(15);
+    expect(ace.total).toBe(15);
     expect(view.form.rows.find((r) => r.playerId === id.Ace)!.games).toBe(20);
   });
 
@@ -133,8 +135,8 @@ describe("who the boards show, on stored rows", () => {
     await handle.db.update(riotAccounts).set({ syncCursor: seconds(NOW - HOUR) }).where(eq(riotAccounts.id, acc.dot!));
     const view = await page();
     expect(Object.keys(view.players)).toContain(id.Dot);
-    // Dot's 25 season games with counts give a place among the five shown; the places still run without a gap.
-    const places = view.records.multikills.rows.map((r) => r.place);
+    // Dot's 25 season games with counts give a place among the five shown (on Total, as the page ranks); the places still run without a gap.
+    const places = rankMultikills(view.records.multikills.rows, "total", (id) => id).filter((r) => r.place !== null).map((r) => r.place);
     expect(view.records.multikills.rows.map((r) => r.playerId)).toContain(id.Dot);
     expect(places[0]).toBe(1);
     for (let i = 1; i < places.length; i++) expect([places[i - 1], i + 1]).toContain(places[i]);
