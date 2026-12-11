@@ -131,7 +131,7 @@ describe("openCopy's dependencies in the window", () => {
 describe("the start screen's web actions", () => {
   it("Copy details: the allowlist, with what the window knows, and the copy's age from its seal", async () => {
     const log = windowLog();
-    const stop = new CopyStop("app-broken", { stage: "migrate", name: "DatabaseError", code: "42P01", tag: "e2e-broken", message: 'relation "a private name" does not exist' }, "copy-1");
+    const stop = new CopyStop("app-broken", { stage: "migrate", name: "DatabaseError", code: "42P01", tag: "e2e-broken", message: 'relation "a private name" does not exist' }, "copy-1", "kept");
     const seal = { format: 1, copyId: "copy-1", createdAt: new Date(Date.now() - 3 * 24 * 60 * 60 * 1000 - 1000).toISOString(), createdBy: "image" as const, pgMajor: 19, app: "2.0.0-test" };
     const text = await stopDetails(stop, { log, found: { state: "sealed", seal } });
     expect(text.split("\n")).toEqual([

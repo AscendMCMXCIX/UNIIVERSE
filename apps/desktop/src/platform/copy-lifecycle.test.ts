@@ -191,9 +191,10 @@ describe("the store openCopy is given", () => {
     const broken = standIns({ open: failing(new Error("relation does not exist")) });
     const stop = await openCopy(broken.deps).catch((caught: unknown) => caught);
     expect(stop).toBeInstanceOf(CopyStop);
-    expect(stop).toMatchObject({ reason: "app-broken", copyId: null, failure: { stage: "create", message: "relation does not exist" } });
+    // Nothing on disk was found, or touched: a copy in memory is made at every start (7O-UNCHANGED).
+    expect(stop).toMatchObject({ reason: "app-broken", copyId: null, copy: "none", failure: { stage: "create", message: "relation does not exist" } });
     const memory = standIns({ open: failing(new RangeError("WebAssembly.Memory(): could not allocate memory")) });
-    expect(await openCopy(memory.deps).catch((caught: unknown) => caught)).toMatchObject({ reason: "resources" });
+    expect(await openCopy(memory.deps).catch((caught: unknown) => caught)).toMatchObject({ reason: "resources", copy: "none" });
     // Asked once each, and nothing else: no retry, no disk, no persist().
     expect([vi.mocked(broken.deps.open).mock.calls.length, vi.mocked(memory.deps.open).mock.calls.length]).toEqual([1, 1]);
     expect([...broken.calls, ...memory.calls]).toEqual(["image", "image"]);
@@ -201,7 +202,7 @@ describe("the store openCopy is given", () => {
 
   it("on disk: a web view without the private file system stops as unsupported before the disk is asked", async () => {
     const { deps, calls } = standIns({ store: "opfs", supported: false });
-    expect(await openCopy(deps).catch((caught: unknown) => caught)).toMatchObject({ reason: "unsupported", failure: null, copyId: null });
+    expect(await openCopy(deps).catch((caught: unknown) => caught)).toMatchObject({ reason: "unsupported", failure: null, copyId: null, copy: "none" });
     expect(calls).toEqual([]);
   });
 });

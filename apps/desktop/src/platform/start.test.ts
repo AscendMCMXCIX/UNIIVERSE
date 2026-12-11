@@ -210,12 +210,12 @@ describe("the start", () => {
 describe("a start that stops", () => {
   it("shows its stop screen at once, logs it, and goes no further; Copy details asks for the details only when pressed", async () => {
     const logged = vi.spyOn(console, "error").mockImplementation(() => {});
-    const stop = new CopyStop("busy", { stage: "open", name: "NoModificationAllowedError", message: "held" }, "copy-1");
+    const stop = new CopyStop("busy", { stage: "open", name: "NoModificationAllowedError", message: "held" }, "copy-1", "kept");
     opening.run = async () => Promise.reject(stop);
     await start();
     expect(steps()).toEqual(["createRoot", "copy", "chooseStore", "windowCopyDeps", "openCopy", "render"]);
     const [, view] = renders()[0] as [string, Extract<StartView, { kind: "stop" }>];
-    expect(view).toMatchObject({ kind: "stop", reason: "busy", shown: "The local database could not be opened: held", actions: ["retry"] });
+    expect(view).toMatchObject({ kind: "stop", reason: "busy", copy: "kept", shown: "The local database could not be opened: held", actions: ["retry"] });
     expect(logged).toHaveBeenCalledWith("[desktop] the local copy stopped the start:", stop);
     expect(await view.details()).toBe("the details");
     expect(steps().at(-1)).toBe("stopDetails");
@@ -223,7 +223,7 @@ describe("a start that stops", () => {
 
   it("Repair asks for the stopped copy's repair, then loads the page again; Try again only loads it again", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
-    opening.run = async () => Promise.reject(new CopyStop("unknown", { stage: "open", message: "it failed" }, "copy-7"));
+    opening.run = async () => Promise.reject(new CopyStop("unknown", { stage: "open", message: "it failed" }, "copy-7", "kept"));
     await start();
     const screen = nodes.at(-1) as ReactElement<{ actions: { tryAgain(): void; repair?(): void } }>;
     log.length = 0;

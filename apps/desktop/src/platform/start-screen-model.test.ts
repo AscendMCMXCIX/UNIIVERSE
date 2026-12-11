@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import { COPY_PG_MAJOR } from "./copy-files";
-import type { CopyFailure, StopReason } from "./copy-lifecycle";
+import type { CopyFailure, StopCopy, StopReason } from "./copy-lifecycle";
 import type { DbRuntime } from "./db-messages";
 import {
   copyRuntime,
@@ -29,6 +29,8 @@ import {
 */
 
 const REASONS: readonly StopReason[] = ["busy", "storage-full", "resources", "unsupported", "storage-unavailable", "stuck", "app-broken", "limit", "unknown"];
+/** What the start did with the copy on disk before it stopped (copy-lifecycle.ts, CopyStop.copy). */
+const COPIES: readonly StopCopy[] = ["kept", "removed", "none"];
 
 describe("the stage line", () => {
   it("shows from 1.5 s, and says it is taking longer at 15 s", () => {
@@ -59,8 +61,8 @@ describe("the stage line", () => {
 });
 
 describe("the stop screens", () => {
-  it("give each reason its title, body and actions", () => {
-    expect(Object.fromEntries(REASONS.map((reason) => [reason, screenFor(reason)]))).toEqual({
+  it("give each reason its title, body and actions, for a copy the start kept", () => {
+    expect(Object.fromEntries(REASONS.map((reason) => [reason, screenFor(reason, "kept")]))).toEqual({
       busy: { title: "Your local copy is in use", body: "Another UNIIVERSE window may still be open or closing. Close it, then try again.", actions: ["retry"] },
       "storage-full": { title: "There isn't enough free disk space", body: "Free up some space, then try again. Your local copy has not been changed.", actions: ["retry"] },
       resources: { title: "UNIIVERSE ran out of memory", body: "Close some other programs, then try again.", actions: ["retry"] },
@@ -73,12 +75,34 @@ describe("the stop screens", () => {
     });
   });
 
+  it("say the copy has not been changed only when the start kept it: never after a deletion, nor with no copy (7O-UNCHANGED)", () => {
+    const UNCHANGED = "Your local copy has not been changed.";
+    // A full disk: making the copy again after a rebuild deleted it, or after an unfinished one was
+    // removed, or making the first one.
+    expect(screenFor("storage-full", "kept").body).toBe("Free up some space, then try again. Your local copy has not been changed.");
+    expect(screenFor("storage-full", "removed").body).toBe("Free up some space, then try again. UNIIVERSE will set up your local copy again.");
+    expect(screenFor("storage-full", "none").body).toBe("UNIIVERSE needs space to set up your local copy. Free up some space, then try again.");
+    // A broken build: the same three.
+    expect(screenFor("app-broken", "kept").body).toBe("Your local copy has not been changed. Install the latest version of UNIIVERSE.");
+    expect(screenFor("app-broken", "removed").body).toBe("Install the latest version of UNIIVERSE. It will set up your local copy again.");
+    expect(screenFor("app-broken", "none").body).toBe("Install the latest version of UNIIVERSE. It will set up your local copy.");
+    for (const reason of REASONS) {
+      for (const copy of ["removed", "none"] as const) expect(screenFor(reason, copy).body ?? "", `${reason}, ${copy}`).not.toContain(UNCHANGED);
+      // Only a body changes with the copy: the title and the actions are the reason's own.
+      for (const copy of COPIES) expect({ ...screenFor(reason, copy), body: null }, `${reason}, ${copy}`).toEqual({ ...screenFor(reason, "kept"), body: null });
+    }
+    // The other screens say nothing of what became of the copy: the same whatever it was.
+    for (const reason of REASONS.filter((each) => each !== "storage-full" && each !== "app-broken")) {
+      for (const copy of COPIES) expect(screenFor(reason, copy), `${reason}, ${copy}`).toEqual(screenFor(reason, "kept"));
+    }
+  });
+
   it("offer Repair only where it can help: never for a busy copy, a full disk, an unsupported web view or a broken build", () => {
-    const withRepair = REASONS.filter((reason) => screenFor(reason).actions.includes("repair"));
+    const withRepair = REASONS.filter((reason) => screenFor(reason, "kept").actions.includes("repair"));
     expect(withRepair).toEqual(["storage-unavailable", "stuck", "limit", "unknown"]);
-    for (const reason of ["busy", "storage-full", "unsupported", "app-broken"] as const) expect(screenFor(reason).actions, reason).not.toContain("repair");
+    for (const reason of ["busy", "storage-full", "unsupported", "app-broken"] as const) expect(screenFor(reason, "kept").actions, reason).not.toContain("repair");
     // Try again is first wherever it is offered: it takes the focus.
-    for (const reason of REASONS) if (screenFor(reason).actions.length) expect(screenFor(reason).actions[0], reason).toBe("retry");
+    for (const reason of REASONS) if (screenFor(reason, "kept").actions.length) expect(screenFor(reason, "kept").actions[0], reason).toBe("retry");
   });
 
   it("show the reason in ADR 0013's words, whatever step met it", () => {

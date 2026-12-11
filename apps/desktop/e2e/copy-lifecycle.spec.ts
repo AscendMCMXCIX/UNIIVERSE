@@ -929,6 +929,9 @@ test.describe("the local copy's lifecycle", () => {
       await goto(page);
       let stop = await stopsWith(page, "storage-full");
       await expect(stop.getByRole("heading", { level: 1 })).toHaveText("There isn't enough free disk space");
+      // A first start: there was no copy, so the screen never says one was kept (7O-UNCHANGED).
+      await expect(stop.getByText("UNIIVERSE needs space to set up your local copy. Free up some space, then try again.", { exact: true })).toBeVisible();
+      await expect(stop).not.toContainText("has not been changed");
       // It stays: no second try, no other screen.
       await page.waitForTimeout(3000);
       const shown = (await seen(page)).filter((entry) => entry.kind !== "toast");
@@ -945,6 +948,7 @@ test.describe("the local copy's lifecycle", () => {
       await fillDisk(page, 0);
       await goto(page, "migrations=extra:e2e-table");
       stop = await stopsWith(page, "storage-full");
+      await expect(stop.getByText("Free up some space, then try again. Your local copy has not been changed.", { exact: true })).toBeVisible();
       expect(await stageOf(stop)).toBe("Stage: open");
       expect(await replacing(page)).toEqual([]);
       expect(await sealOf(page)).toEqual(made);

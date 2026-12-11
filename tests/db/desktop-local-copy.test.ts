@@ -5,10 +5,11 @@ import { messages, PGlite } from "@electric-sql/pglite";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { EMBEDDED_MIGRATIONS, type EmbeddedMigration } from "@/server/db/migrations.generated";
 import { COPY_FORMAT, COPY_NAME, COPY_PG_MAJOR, SEAL_NAME, type Seal } from "../../apps/desktop/src/platform/copy-files";
-import { classify, type Classification, type CopyFailure, type StopReason } from "../../apps/desktop/src/platform/copy-lifecycle";
+import { classify, type Classification, type CopyFailure, type StopCopy, type StopReason } from "../../apps/desktop/src/platform/copy-lifecycle";
 import { StageError } from "../../apps/desktop/src/platform/db-check";
 import { CopyStuckError, WorkerLoadError } from "../../apps/desktop/src/platform/db-messages";
 import { prepareLocalDatabase } from "../../apps/desktop/src/platform/db-prepare";
+import { screenFor } from "../../apps/desktop/src/platform/start-screen-model";
 import { TEST_FIXTURES, testMigrationList } from "../../apps/desktop/src/testing/test-migrations";
 import { newDevice, removeFolders, type Device, type StartOptions } from "./desktop-copy-harness";
 
@@ -446,25 +447,28 @@ describe("what a start does with the copy it finds (part 2)", { timeout: 60_000 
 
   it("never deletes for a full disk, a lack of memory, a hang, storage that cannot be read, an unsupported web view, a broken build or an unknown failure", async () => {
     const { device: d, seal } = await sealedDevice();
-    const cases: Array<{ what: string; reason: StopReason; workers: string[]; fault?: unknown; refuse?: [string, () => Error]; start?: StartOptions }> = [
+    // What the start did with the copy (CopyStop.copy, 7O-UNCHANGED): it kept the copy it opened; it
+    // found none where it could not read the root or the web view has no private file system.
+    const cases: Array<{ what: string; reason: StopReason; copy?: StopCopy; workers: string[]; fault?: unknown; refuse?: [string, () => Error]; start?: StartOptions }> = [
       { what: "QuotaExceededError in the postcheck", reason: "storage-full", workers: ["open"], fault: new StageError("postcheck", new DOMException("The quota has been exceeded.", "QuotaExceededError")) },
       { what: "the database asking to check free disk space, in the migrations", reason: "storage-full", workers: ["open"], fault: new StageError("migrate", databaseError("XX000", 'could not extend file "base/5/16384": wrote only 4096 of 8192 bytes', { hint: "Check free disk space." })) },
       { what: "a failure at open with less than 64 MiB free", reason: "storage-full", workers: ["open"], fault: new TypeError("Cannot read properties of undefined"), start: { deps: { estimate: async () => ({ quota: 1024 ** 3, usage: 1024 ** 3 - 1024 ** 2 }) } } },
       { what: "53200 in the migrations", reason: "resources", workers: ["open"], fault: new StageError("migrate", databaseError("53200", "out of memory")) },
       { what: "an opening that hangs (the window's watchdog)", reason: "stuck", workers: ["open"], fault: new CopyStuckError("The local copy was still opening after 60 seconds") },
       { what: "a file the private file system cannot read", reason: "storage-unavailable", workers: ["open"], fault: new DOMException("The requested file could not be read", "NotReadableError") },
-      { what: "a seal that cannot be read", reason: "storage-unavailable", workers: [], refuse: [`getFileHandle ${SEAL_NAME}`, () => new DOMException("The requested file could not be read", "NotReadableError")] },
-      { what: "a directory that cannot be read", reason: "storage-unavailable", workers: [], refuse: [`getDirectoryHandle ${COPY_NAME}`, () => new DOMException("The operation is insecure", "SecurityError")] },
-      { what: "a web view without what the window needs", reason: "unsupported", workers: [], start: { deps: { supported: false } } },
+      { what: "a seal that cannot be read", reason: "storage-unavailable", copy: "none", workers: [], refuse: [`getFileHandle ${SEAL_NAME}`, () => new DOMException("The requested file could not be read", "NotReadableError")] },
+      { what: "a directory that cannot be read", reason: "storage-unavailable", copy: "none", workers: [], refuse: [`getDirectoryHandle ${COPY_NAME}`, () => new DOMException("The operation is insecure", "SecurityError")] },
+      { what: "a web view without what the window needs", reason: "unsupported", copy: "none", workers: [], start: { deps: { supported: false } } },
       { what: "WebAssembly that does not compile", reason: "unsupported", workers: ["open"], fault: new WebAssembly.CompileError("WebAssembly.Module(): expected magic word") },
       { what: "the worker's script not loading", reason: "app-broken", workers: ["open"], fault: new WorkerLoadError("The database worker failed to load") },
       { what: "anything else", reason: "unknown", workers: ["open"], fault: new TypeError("Cannot read properties of undefined") },
     ];
-    for (const { what, reason, workers, fault, refuse, start } of cases) {
+    for (const { what, reason, copy = "kept", workers, fault, refuse, start } of cases) {
       if (fault !== undefined) d.faults.push(fault);
       if (refuse) d.root.refuse.set(...refuse);
       const stop = await d.stop(testBuild(start));
       expect(stop.reason, what).toBe(reason);
+      expect(stop.copy, what).toBe(copy);
       expect(d.workers, what).toEqual(workers);
       expect(d.root.removals(), what).toEqual([]);
       expect(d.root.seal(), what).toEqual(seal);
@@ -557,7 +561,7 @@ describe("what a start does with the copy it finds (part 2)", { timeout: 60_000 
     const { device: d, seal } = await sealedDevice();
     const stop = await d.stop(brokenBuild());
     // The copy could not be upgraded, and this build could not make one either.
-    expect(stop).toMatchObject({ reason: "app-broken", copyId: seal.copyId, failure: { stage: "control", code: "42P01", tag: "e2e_broken" } });
+    expect(stop).toMatchObject({ reason: "app-broken", copyId: seal.copyId, copy: "kept", failure: { stage: "control", code: "42P01", tag: "e2e_broken" } });
     expect(d.workers).toEqual(["open", "control"]);
     expect(d.root.removals()).toEqual([]);
     expect(d.root.seal()).toEqual(seal);
@@ -575,7 +579,8 @@ describe("what a start does with the copy it finds (part 2)", { timeout: 60_000 
     d.log.markDamaged(seal.copyId, "XX001");
     d.faults.push(new TypeError("Cannot read properties of undefined"));
     const stop = await d.stop(testBuild());
-    expect(stop).toMatchObject({ reason: "app-broken", copyId: null, failure: { stage: "create", name: "TypeError" } });
+    // The copy was deleted before the new one failed: the start screen must not say it is unchanged (7O-UNCHANGED).
+    expect(stop).toMatchObject({ reason: "app-broken", copyId: null, copy: "removed", failure: { stage: "create", name: "TypeError" } });
     expect(d.workers).toEqual(["control", "create"]);
     expect(d.stored().rebuilds).toEqual([d.now]);
     expect(d.root.entries()).toEqual([]);
@@ -584,6 +589,45 @@ describe("what a start does with the copy it finds (part 2)", { timeout: 60_000 
     expect(d.workers).toEqual(["create"]);
     expect(made.repaired).toBeUndefined();
     expect(d.stored()).toEqual({ rebuilds: [d.now] });
+  });
+
+  it("a full disk met while making the new copy, once the rebuild deleted the old one: storage-full, the copy removed, never kept (7O-UNCHANGED)", async () => {
+    const { device: d, seal } = await sealedDevice();
+    d.log.markDamaged(seal.copyId, "XX001");
+    d.faults.push(new DOMException("The quota has been exceeded.", "QuotaExceededError"));
+    const stop = await d.stop(testBuild());
+    expect(stop).toMatchObject({ reason: "storage-full", copyId: null, copy: "removed", failure: { stage: "create", name: "QuotaExceededError" } });
+    expect(d.workers).toEqual(["control", "create"]);
+    expect(d.root.removals()).toEqual(REMOVED);
+    expect(d.root.entries()).toEqual([]);
+    expect(screenFor(stop.reason, stop.copy).body).toBe("Free up some space, then try again. UNIIVERSE will set up your local copy again.");
+  });
+
+  it("names what the start did with the copy wherever a new one fails: none on a first start, removed after an unfinished one, kept when the control check fails on a seal with no id (7O-UNCHANGED)", async () => {
+    // A first start: there was no copy.
+    const first = await device();
+    first.faults.push(new DOMException("The quota has been exceeded.", "QuotaExceededError"));
+    expect(await first.stop(testBuild())).toMatchObject({ reason: "storage-full", copyId: null, copy: "none", failure: { stage: "create" } });
+    expect(first.root.removals()).toEqual([]);
+
+    // An unfinished directory, removed before the new copy failed.
+    const { device: unfinished } = await sealedDevice();
+    unfinished.root.files.delete(SEAL_NAME);
+    unfinished.faults.push(new TypeError("Cannot read properties of undefined"));
+    expect(await unfinished.stop(testBuild())).toMatchObject({ reason: "app-broken", copyId: null, copy: "removed", failure: { stage: "create" } });
+    expect(unfinished.root.removals()).toEqual(REMOVED);
+    expect(unfinished.root.entries()).toEqual([]);
+
+    // A seal of another format with no id: the control check fails, nothing is deleted. The stop has
+    // no copy id (no Repair), yet the copy is there as it was.
+    const { device: other } = await sealedDevice();
+    const otherSeal = JSON.stringify({ format: COPY_FORMAT + 1 });
+    other.root.files.set(SEAL_NAME, otherSeal);
+    const stop = await other.stop(brokenBuild());
+    expect(stop).toMatchObject({ reason: "app-broken", copyId: null, copy: "kept", failure: { stage: "control" } });
+    expect(other.root.removals()).toEqual([]);
+    expect(other.root.files.get(SEAL_NAME)).toBe(otherSeal);
+    expect(screenFor(stop.reason, stop.copy).body).toBe("Your local copy has not been changed. Install the latest version of UNIIVERSE.");
   });
 
   it("stops at the limit on the third rebuild within 24 hours, with nothing deleted and no control check; a day later the copy is rebuilt", async () => {
@@ -601,7 +645,7 @@ describe("what a start does with the copy it finds (part 2)", { timeout: 60_000 
     d.now = t0 + 2 * HOUR;
     d.log.markDamaged(copyId);
     const stop = await d.stop(testBuild());
-    expect(stop).toMatchObject({ reason: "limit", copyId });
+    expect(stop).toMatchObject({ reason: "limit", copyId, copy: "kept" });
     expect(d.workers).toEqual([]);
     expect(d.stages).toEqual([]);
     expect(d.root.removals()).toEqual([]);
@@ -683,7 +727,7 @@ describe("what a start does with the copy it finds (part 2)", { timeout: 60_000 
     d.log.markDamaged(seal.copyId);
     d.root.refuse.set(`removeEntry ${COPY_NAME}`, held);
     const stop = await d.stop(testBuild());
-    expect(stop).toMatchObject({ reason: "busy", copyId: seal.copyId, failure: { stage: "delete", name: "NoModificationAllowedError" } });
+    expect(stop).toMatchObject({ reason: "busy", copyId: seal.copyId, copy: "removed", failure: { stage: "delete", name: "NoModificationAllowedError" } });
     expect(d.workers).toEqual(["control"]);
     expect(d.waited).toEqual([500, 1000, 1500]);
     expect(d.root.entries()).toEqual([COPY_NAME]);
@@ -702,7 +746,7 @@ describe("what a start does with the copy it finds (part 2)", { timeout: 60_000 
     d.log.markDamaged(seal.copyId);
     d.root.stubborn.add(COPY_NAME);
     const stop = await d.stop(testBuild());
-    expect(stop).toMatchObject({ reason: "storage-unavailable", copyId: seal.copyId, failure: { stage: "delete" } });
+    expect(stop).toMatchObject({ reason: "storage-unavailable", copyId: seal.copyId, copy: "removed", failure: { stage: "delete" } });
     expect(d.workers).toEqual(["control"]);
     expect(d.root.entries()).toEqual([COPY_NAME]);
   });
@@ -712,7 +756,7 @@ describe("what a start does with the copy it finds (part 2)", { timeout: 60_000 
     // Held: the unfinished directory removed, and one more try.
     d.faults.push(held(), held(), held(), held(), held());
     const busy = await d.stop(testBuild());
-    expect(busy).toMatchObject({ reason: "busy", copyId: null, failure: { stage: "create", name: "NoModificationAllowedError" } });
+    expect(busy).toMatchObject({ reason: "busy", copyId: null, copy: "none", failure: { stage: "create", name: "NoModificationAllowedError" } });
     expect(d.workers).toEqual(["create", "create"]);
     expect(d.root.removals()).toEqual(REMOVED);
     expect(d.faults).toHaveLength(3);
@@ -721,7 +765,7 @@ describe("what a start does with the copy it finds (part 2)", { timeout: 60_000 
 
     d.faults.push(new TypeError("Cannot read properties of undefined"));
     const broken = await d.stop(testBuild());
-    expect(broken).toMatchObject({ reason: "app-broken", copyId: null, failure: { stage: "create", name: "TypeError" } });
+    expect(broken).toMatchObject({ reason: "app-broken", copyId: null, copy: "none", failure: { stage: "create", name: "TypeError" } });
     expect(d.workers).toEqual(["create"]);
     expect(d.root.seal()).toBeNull();
     expect(d.stored()).toEqual({ rebuilds: [] });

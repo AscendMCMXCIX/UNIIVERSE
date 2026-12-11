@@ -5,7 +5,9 @@
     - the stop screens, one per StopReason (copy-lifecycle.ts): a title, a body and the actions it
       offers. Repair is never offered where it cannot help: a busy copy (another window holds it, so
       it cannot be deleted), a full disk (a new copy could not be made), an unsupported web view and
-      a broken build (this build cannot make one);
+      a broken build (this build cannot make one). The full disk's and the broken build's bodies
+      follow what the start did with the copy (CopyStop.copy): only a copy it kept "has not been
+      changed";
     - the reason shown on the device, in ADR 0013's words ("The local database could not be opened:
       <reason>"), and the details "Copy details" copies: an allowlist of keys and of the values'
       shapes, never the message, a hint, a row, the account or the copy's id, since a reason can
@@ -14,7 +16,7 @@
       toast for a full disk, with the recovery log marked for damage before anything is shown.
 */
 import { COPY_PG_MAJOR } from "./copy-files";
-import type { CopyFailure, RebuildKind, StartStage, StopReason } from "./copy-lifecycle";
+import type { CopyFailure, RebuildKind, StartStage, StopCopy, StopReason } from "./copy-lifecycle";
 import type { DbRuntime } from "./db-messages";
 import type { RecoveryLogStore } from "./recovery-log";
 
@@ -66,19 +68,41 @@ export interface StopScreen {
 
 const SCREENS: Record<StopReason, StopScreen> = {
   busy: { title: "Your local copy is in use", body: "Another UNIIVERSE window may still be open or closing. Close it, then try again.", actions: ["retry"] },
-  "storage-full": { title: "There isn't enough free disk space", body: "Free up some space, then try again. Your local copy has not been changed.", actions: ["retry"] },
+  // Its body says what became of the copy: ABOUT_THE_COPY.
+  "storage-full": { title: "There isn't enough free disk space", actions: ["retry"] },
   resources: { title: "UNIIVERSE ran out of memory", body: "Close some other programs, then try again.", actions: ["retry"] },
   unsupported: { title: "UNIIVERSE needs a newer Microsoft Edge WebView2", body: "Update Windows, then start UNIIVERSE again.", actions: [] },
   "storage-unavailable": { title: "UNIIVERSE couldn't read your local copy", body: "Something on this computer is blocking its files.", actions: ["retry", "repair"] },
   stuck: { title: "Opening your local copy is taking too long", body: "UNIIVERSE stopped waiting for it. Try again, or choose Repair to replace it.", actions: ["retry", "repair"] },
-  "app-broken": { title: "UNIIVERSE couldn't prepare your local copy", body: "Your local copy has not been changed. Install the latest version of UNIIVERSE.", actions: ["retry"] },
+  // Its body says what became of the copy: ABOUT_THE_COPY.
+  "app-broken": { title: "UNIIVERSE couldn't prepare your local copy", actions: ["retry"] },
   limit: { title: "Your local copy keeps getting damaged", body: "UNIIVERSE has replaced it twice today. Your disk may have a problem.", actions: ["retry", "repair"] },
   unknown: { title: "UNIIVERSE couldn't open your local copy", body: "Try again, or choose Repair to replace it.", actions: ["retry", "repair"] },
 };
 
-/** The stop screen for a reason: its title, body and actions. */
-export function screenFor(reason: StopReason): StopScreen {
-  return SCREENS[reason];
+/**
+ * The bodies of the two screens that speak of the copy, a full disk and a broken build, by what the
+ * start did with it (CopyStop.copy). Only a copy the start kept "has not been changed": both stops
+ * also come after a rebuild or an unfinished copy's removal deleted it, and on a first start, when
+ * there was none (7O-UNCHANGED).
+ */
+const ABOUT_THE_COPY: Partial<Record<StopReason, Record<StopCopy, string>>> = {
+  "storage-full": {
+    kept: "Free up some space, then try again. Your local copy has not been changed.",
+    removed: "Free up some space, then try again. UNIIVERSE will set up your local copy again.",
+    none: "UNIIVERSE needs space to set up your local copy. Free up some space, then try again.",
+  },
+  "app-broken": {
+    kept: "Your local copy has not been changed. Install the latest version of UNIIVERSE.",
+    removed: "Install the latest version of UNIIVERSE. It will set up your local copy again.",
+    none: "Install the latest version of UNIIVERSE. It will set up your local copy.",
+  },
+};
+
+/** The stop screen for a reason: its title, its body (for some reasons, by what the start did with the copy) and its actions. */
+export function screenFor(reason: StopReason, copy: StopCopy): StopScreen {
+  const body = ABOUT_THE_COPY[reason]?.[copy];
+  return body === undefined ? SCREENS[reason] : { ...SCREENS[reason], body };
 }
 
 /** What a stop says when nothing was met: the window's own checks. */

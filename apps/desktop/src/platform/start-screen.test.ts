@@ -1,7 +1,7 @@
 import { createElement, isValidElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { CopyStop } from "./copy-lifecycle";
+import { CopyStop, type StopCopy } from "./copy-lifecycle";
 import { StartScreen, startScreen, type StartView } from "./start-screen";
 
 /*
@@ -31,7 +31,7 @@ describe("what the start screen draws", () => {
   });
 
   it("a stop screen: its title as the page's heading, its body, Try again first, Repair, and the reason in a details block with Copy details", () => {
-    const html = markup({ kind: "stop", reason: "storage-unavailable", shown: "The local database could not be opened: NotReadableError", actions: ["retry", "repair"], details: async () => "" }, () => {});
+    const html = markup({ kind: "stop", reason: "storage-unavailable", copy: "kept", shown: "The local database could not be opened: NotReadableError", actions: ["retry", "repair"], details: async () => "" }, () => {});
     expect(html).toContain('data-testid="start-stop"');
     expect(html).toContain('data-reason="storage-unavailable"');
     expect(html).toMatch(/<h1[^>]*>UNIIVERSE couldn&#x27;t read your local copy<\/h1>/);
@@ -42,13 +42,27 @@ describe("what the start screen draws", () => {
   });
 
   it("no Repair without a copy to repair, and no buttons at all for an unsupported web view", () => {
-    const withoutCopy = markup({ kind: "stop", reason: "storage-unavailable", shown: "The local database could not be opened: x", actions: ["retry", "repair"], details: async () => "" });
+    const withoutCopy = markup({ kind: "stop", reason: "storage-unavailable", copy: "none", shown: "The local database could not be opened: x", actions: ["retry", "repair"], details: async () => "" });
     expect(text(withoutCopy)).not.toContain("Repair");
-    const unsupported = markup({ kind: "stop", reason: "unsupported", shown: "The local database could not be opened: this web view has no private file system for it", actions: [], details: async () => "" });
+    const unsupported = markup({ kind: "stop", reason: "unsupported", copy: "none", shown: "The local database could not be opened: this web view has no private file system for it", actions: [], details: async () => "" });
     expect(text(unsupported)).toBe(
       "UNIIVERSE needs a newer Microsoft Edge WebView2 Update Windows, then start UNIIVERSE again. Details The local database could not be opened: this web view has no private file system for it Copy details",
     );
     expect(unsupported).toContain('tabindex="-1"');
+  });
+
+  it("the full disk's and the broken build's screens say the copy has not been changed only when the start kept it (7O-UNCHANGED)", () => {
+    const stop = (reason: "storage-full" | "app-broken", copy: StopCopy) =>
+      text(markup({ kind: "stop", reason, copy, shown: "The local database could not be opened: x", actions: ["retry"], details: async () => "" }));
+    const rest = "Try again Details The local database could not be opened: x Copy details";
+    expect(stop("storage-full", "kept")).toBe(`There isn't enough free disk space Free up some space, then try again. Your local copy has not been changed. ${rest}`);
+    // After a rebuild deleted the copy, or an unfinished one was removed: it is gone.
+    expect(stop("storage-full", "removed")).toBe(`There isn't enough free disk space Free up some space, then try again. UNIIVERSE will set up your local copy again. ${rest}`);
+    // A first start: there was none.
+    expect(stop("storage-full", "none")).toBe(`There isn't enough free disk space UNIIVERSE needs space to set up your local copy. Free up some space, then try again. ${rest}`);
+    expect(stop("app-broken", "kept")).toBe(`UNIIVERSE couldn't prepare your local copy Your local copy has not been changed. Install the latest version of UNIIVERSE. ${rest}`);
+    expect(stop("app-broken", "removed")).toBe(`UNIIVERSE couldn't prepare your local copy Install the latest version of UNIIVERSE. It will set up your local copy again. ${rest}`);
+    expect(stop("app-broken", "none")).toBe(`UNIIVERSE couldn't prepare your local copy Install the latest version of UNIIVERSE. It will set up your local copy. ${rest}`);
   });
 
   it("a failure after it was drawn, in showStartFailure's words", () => {
@@ -129,8 +143,8 @@ describe("when the start screen draws", () => {
     const repaired: string[] = [];
     const screen = startScreen(root, { ...actions, repair: (copyId) => void repaired.push(copyId) });
     const details = async () => "details";
-    screen.stop(new CopyStop("unknown", { stage: "open", message: "it failed" }, "copy-1"), details);
-    expect(root.views).toEqual([{ kind: "stop", reason: "unknown", shown: "The local database could not be opened: it failed", actions: ["retry", "repair"], details }]);
+    screen.stop(new CopyStop("unknown", { stage: "open", message: "it failed" }, "copy-1", "kept"), details);
+    expect(root.views).toEqual([{ kind: "stop", reason: "unknown", copy: "kept", shown: "The local database could not be opened: it failed", actions: ["retry", "repair"], details }]);
     root.repairs[0]?.();
     expect(repaired).toEqual(["copy-1"]);
     vi.advanceTimersByTime(60_000);
@@ -140,8 +154,23 @@ describe("when the start screen draws", () => {
   it("no Repair for a stop with no copy", () => {
     const root = recordingRoot();
     const screen = startScreen(root, { ...actions, repair: () => {} });
-    screen.stop(new CopyStop("storage-unavailable", { stage: "seal", message: "the seal cannot be read" }, null), async () => "");
+    screen.stop(new CopyStop("storage-unavailable", { stage: "seal", message: "the seal cannot be read" }, null, "none"), async () => "");
     expect(root.repairs).toEqual([undefined]);
+  });
+
+  it("a stop after the start deleted the copy draws the body for a copy removed, never that it has not been changed (7O-UNCHANGED)", () => {
+    for (const [reason, failure, body] of [
+      ["storage-full", { stage: "create", name: "QuotaExceededError", message: "The quota has been exceeded." }, "Free up some space, then try again. UNIIVERSE will set up your local copy again."],
+      ["app-broken", { stage: "create", name: "TypeError", message: "Cannot read properties of undefined" }, "Install the latest version of UNIIVERSE. It will set up your local copy again."],
+    ] as const) {
+      const root = recordingRoot();
+      const screen = startScreen(root, { ...actions, repair: () => {} });
+      screen.stop(new CopyStop(reason, failure, null, "removed"), async () => "");
+      expect(root.views).toMatchObject([{ kind: "stop", reason, copy: "removed" }]);
+      const drawn = text(markup(root.views[0]!));
+      expect(drawn, reason).toContain(body);
+      expect(drawn, reason).not.toContain("has not been changed");
+    }
   });
 
   it("leaves a failure to showStartFailure while nothing is drawn, and draws it once the line is up", () => {

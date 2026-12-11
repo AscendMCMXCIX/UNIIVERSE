@@ -148,6 +148,8 @@ test("a copy this build cannot prepare stops the start with its reason, and is k
   const stop = page.getByTestId("start-stop");
   await expect(stop).toHaveAttribute("data-reason", "app-broken", { timeout: 60_000 });
   await expect(stop.getByRole("heading", { level: 1 })).toHaveText("UNIIVERSE couldn't prepare your local copy");
+  // Nothing was deleted: the copy is kept, and the screen says so (7O-UNCHANGED).
+  await expect(stop.getByText("Your local copy has not been changed. Install the latest version of UNIIVERSE.", { exact: true })).toBeVisible();
   await stop.getByText("Details", { exact: true }).click();
   await expect(stop.getByTestId("start-reason")).toHaveText(/^The local database could not be opened: relation "e2e_missing" does not exist$/);
   expect(await seal(page)).toMatchObject({ copyId: first.copyId });

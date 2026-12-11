@@ -18,7 +18,7 @@ import { Dialog } from "@/components/ui/dialog";
 import { Panel } from "@/components/ui/panel";
 import { toast } from "@/components/ui/toast";
 import type { CopyState } from "./copy-files";
-import type { CopyStop, RebuildKind, StartStage, StopReason } from "./copy-lifecycle";
+import type { CopyStop, RebuildKind, StartStage, StopCopy, StopReason } from "./copy-lifecycle";
 import {
   DISK_FULL_TOAST,
   nextStage,
@@ -39,7 +39,7 @@ import {
 /** What the start screen shows. */
 export type StartView =
   | { kind: "stage"; stage: StartStage; slow: boolean }
-  | { kind: "stop"; reason: StopReason; shown: string; actions: readonly StopAction[]; details(): Promise<string> }
+  | { kind: "stop"; reason: StopReason; copy: StopCopy; shown: string; actions: readonly StopAction[]; details(): Promise<string> }
   | { kind: "failed"; message: string };
 
 export interface StartActions {
@@ -54,7 +54,7 @@ export interface StartActions {
 const stageKey = (stage: StartStage) => (typeof stage === "object" ? `replacing-${stage.replacing}` : stage);
 
 function StopPanel({ view, actions }: { view: Extract<StartView, { kind: "stop" }>; actions: Pick<StartActions, "tryAgain" | "copy"> & { repair?: () => void } }) {
-  const screen = screenFor(view.reason);
+  const screen = screenFor(view.reason, view.copy);
   const heading = useRef<HTMLHeadingElement>(null);
   const [copied, setCopied] = useState<"" | "done" | "failed">("");
   const offered = view.actions.filter((action) => action !== "repair" || actions.repair);
@@ -202,7 +202,10 @@ export function startScreen(root: ScreenRoot, actions: StartActions, { delayMs =
     stop(stop, details) {
       end();
       const copyId = stop.copyId;
-      draw({ kind: "stop", reason: stop.reason, shown: reasonFor(stop), actions: screenFor(stop.reason).actions, details }, copyId === null ? undefined : () => actions.repair(copyId));
+      draw(
+        { kind: "stop", reason: stop.reason, copy: stop.copy, shown: reasonFor(stop), actions: screenFor(stop.reason, stop.copy).actions, details },
+        copyId === null ? undefined : () => actions.repair(copyId),
+      );
     },
     failed(error) {
       end();

@@ -94,6 +94,18 @@ export function classify(failure: CopyFailure, { creating, estimateLow }: { crea
 /** How a start ended without a copy: what the start screen says, and which actions it offers. */
 export type StopReason = "unsupported" | "busy" | "storage-full" | "resources" | "stuck" | "storage-unavailable" | "app-broken" | "limit" | "unknown";
 
+/**
+ * What the start did with the copy on disk before it stopped, which decides what the start screen may
+ * say of the copy (start-screen-model.ts, screenFor): that it "has not been changed" only when it was
+ * kept (7O-UNCHANGED).
+ *   - "kept": the start found a copy (sealed, or made by another version) and deleted none of it;
+ *   - "removed": the start deleted the copy it found, or an unfinished one, or set out to (a deletion
+ *     that stops part way says so in its own reason), and made no new copy;
+ *   - "none": the start found no copy on disk: a first start, a copy kept in memory, a web view
+ *     without the private file system, or a root it could not read.
+ */
+export type StopCopy = "kept" | "removed" | "none";
+
 /** The start stopped: nothing more is deleted or made, and the reason says why. */
 export class CopyStop extends Error {
   override readonly name = "CopyStop";
@@ -103,6 +115,8 @@ export class CopyStop extends Error {
     readonly failure: CopyFailure | null,
     /** The sealed copy the start was on, for Repair; null when there was none. */
     readonly copyId: string | null,
+    /** What the start did with the copy on disk before it stopped. */
+    readonly copy: StopCopy,
     options?: ErrorOptions,
   ) {
     super(failure ? `The local copy could not be opened (${reason}): ${failure.message}` : `The local copy could not be opened (${reason})`, options);
@@ -224,7 +238,7 @@ async function openInMemory<C extends { close(): Promise<void> }>(deps: CopyDeps
     return { ...opened, store: "memory" };
   } catch (error) {
     const failure = failureOf(error, "create");
-    throw new CopyStop(stopFor(classify(failure, { creating: true, estimateLow: false })), failure, null, { cause: error });
+    throw new CopyStop(stopFor(classify(failure, { creating: true, estimateLow: false })), failure, null, "none", { cause: error });
   }
 }
 
@@ -248,14 +262,14 @@ export function openCopy<C extends { close(): Promise<void> }>(deps: CopyDeps<C>
 export async function openCopy<C extends { close(): Promise<void> }>(deps: CopyDeps<C>): Promise<OpenedCopy<C> | MemoryCopy<C>> {
   const withMigrations = <M extends object>(meta: M): M & { migrations?: MigrationRequest } => (deps.migrations ? { ...meta, migrations: deps.migrations } : meta);
   if (deps.store === "memory") return openInMemory(deps, withMigrations);
-  if (!deps.supported) throw new CopyStop("unsupported", null, null);
+  if (!deps.supported) throw new CopyStop("unsupported", null, null, "none");
   let root: CopyRoot;
   let state: CopyState;
   try {
     root = await deps.root();
     state = await currentCopy(root, { release: deps.release });
   } catch (error) {
-    throw new CopyStop("storage-unavailable", failureOf(error, "seal"), null, { cause: error });
+    throw new CopyStop("storage-unavailable", failureOf(error, "seal"), null, "none", { cause: error });
   }
   deps.found?.(state);
   const log = deps.log.read();
@@ -274,11 +288,12 @@ export async function openCopy<C extends { close(): Promise<void> }>(deps: CopyD
       await deleteCopy(root, { sleep: deps.sleep });
     } catch (error) {
       // Busy once the seal is gone (it goes first): the next start finishes the deletion as an incomplete copy.
-      throw new CopyStop(error instanceof CopyBusyError ? "busy" : "storage-unavailable", failureOf(error, "delete"), copyId, { cause: error });
+      throw new CopyStop(error instanceof CopyBusyError ? "busy" : "storage-unavailable", failureOf(error, "delete"), copyId, "removed", { cause: error });
     }
   };
 
-  const create = async (retried = false): Promise<OpenedCopy<C>> => {
+  /** Makes a new copy; `before` is what the start had done with the copy it found: removed it, or found none. */
+  const create = async (before: "removed" | "none", retried = false): Promise<OpenedCopy<C>> => {
     let opened: OpenedDatabase<C> | undefined;
     let step: FailureStage = "create";
     try {
@@ -299,24 +314,24 @@ export async function openCopy<C extends { close(): Promise<void> }>(deps: CopyD
       // A worker that had not yet let go of the files: the unsealed directory goes, then one more try.
       if (outcome === "busy" && !retried) {
         await remove(null);
-        return create(true);
+        return create(before, true);
       }
-      throw new CopyStop(stopFor(outcome), failure, null, { cause: error });
+      throw new CopyStop(stopFor(outcome), failure, null, before, { cause: error });
     }
   };
 
   const rebuild = async (kind: RebuildKind, copyId: string | null, met: CopyFailure | null): Promise<OpenedCopy<C>> => {
-    if (kind !== "member" && deps.log.read().rebuilds.length >= MAX_AUTO_REBUILDS_24H) throw new CopyStop("limit", met, copyId);
+    if (kind !== "member" && deps.log.read().rebuilds.length >= MAX_AUTO_REBUILDS_24H) throw new CopyStop("limit", met, copyId, "kept");
     deps.onStage({ replacing: kind });
     try {
       await deps.control(withMigrations({}));
     } catch (error) {
-      throw new CopyStop("app-broken", failureOf(error, "control"), copyId, { cause: error });
+      throw new CopyStop("app-broken", failureOf(error, "control"), copyId, "kept", { cause: error });
     }
     // Counted before the deletion starts, so a rebuild cut short still counts.
     deps.log.recordRebuild();
     await remove(copyId);
-    return { ...(await create()), repaired: kind };
+    return { ...(await create("removed")), repaired: kind };
   };
 
   const openSealed = async (seal: Seal): Promise<OpenedCopy<C>> => {
@@ -330,12 +345,12 @@ export async function openCopy<C extends { close(): Promise<void> }>(deps: CopyD
         const outcome = classify(failure, { creating: false, estimateLow: await lowStorage() });
         if (outcome === "busy") {
           const delay = BUSY_RETRY_DELAYS_MS[attempt];
-          if (delay === undefined) throw new CopyStop("busy", failure, seal.copyId, { cause: error });
+          if (delay === undefined) throw new CopyStop("busy", failure, seal.copyId, "kept", { cause: error });
           await deps.sleep(delay);
           continue;
         }
         if (outcome === "incompatible" || outcome === "damaged" || outcome === "cannot-upgrade") return rebuild(outcome, seal.copyId, failure);
-        throw new CopyStop(stopFor(outcome), failure, seal.copyId, { cause: error });
+        throw new CopyStop(stopFor(outcome), failure, seal.copyId, "kept", { cause: error });
       }
     }
   };
@@ -352,7 +367,7 @@ export async function openCopy<C extends { close(): Promise<void> }>(deps: CopyD
     }
     case "incomplete":
       await remove(null);
-      return create();
+      return create("removed");
     case "incompatible": {
       const copyId = state.copyId ?? null;
       if (copyId !== null && log.repair?.copyId === copyId) {
@@ -362,6 +377,6 @@ export async function openCopy<C extends { close(): Promise<void> }>(deps: CopyD
       return rebuild("incompatible", copyId, null);
     }
     case "none":
-      return create();
+      return create("none");
   }
 }
