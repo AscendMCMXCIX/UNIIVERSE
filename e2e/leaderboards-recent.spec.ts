@@ -1011,8 +1011,9 @@ test("the Multikills board: full headings, three modes, sorting by every kind (k
   expect(rows.length).toBeGreaterThan(2);
   for (const r of rows) {
     expect(r.kinds[4], "Total: the four kinds added up").toBe(r.kinds.slice(0, 4).reduce((a, b) => a + b, 0));
-    if (r.counted > 0) expect(r.rate, "rate: 100 × Total ÷ counted games").toBe(Math.round((1000 * r.kinds[4]!) / r.counted) / 10);
-    if (r.place !== null) expect(r.figure, "a placed row's signed figure").toMatch(/^[+−]?\d+\.\d$/);
+    if (r.counted > 0) expect(r.rate, "rate: 100 × Total ÷ counted games, a whole number").toBe(Math.round((100 * r.kinds[4]!) / r.counted) || 0);
+    // Whole numbers (11 Dec 2026): "+14", "−3", and "0" without a sign.
+    if (r.place !== null) expect(r.figure, "a placed row's signed figure").toMatch(/^(?:[+−][1-9]\d*|0)$/);
     else expect(r.reason, "an unplaced row says why in words").toMatch(/^(\d+ of \d+ games|Too few games|No counts|Too little data|No data|—)$/);
   }
   // Performance places most of the demo's members (its other players on the members' champions in their positions), each with
@@ -1021,7 +1022,7 @@ test("the Multikills board: full headings, three modes, sorting by every kind (k
     const onPerformance = rows.filter((r) => r.place !== null);
     expect(onPerformance.length, "most members placed on Performance").toBeGreaterThanOrEqual(Math.ceil(rows.length / 2));
     for (const r of onPerformance) {
-      expect(r.figure, "a signed figure").toMatch(/^([+−]\d+\.\d|0\.0)$/);
+      expect(r.figure, "a signed whole figure").toMatch(/^(?:[+−][1-9]\d*|0)$/);
       expect(Number(r.figure!.replace("−", "-")), "the row's own figure").toBe(r.performance);
     }
     const figures = onPerformance.map((r) => r.performance!);
