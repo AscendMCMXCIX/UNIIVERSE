@@ -36,7 +36,7 @@ Otherwise it is routine, reversible engineering within the approved scope, and I
 | D2.1 | SmartScreen's prompt on a signed installer | Allow, in writing, one step after a publisher check: an exception to your own rule | **Yes**, if D2 is a signed installer | With D2 |
 | D3 | Where installers and updates are hosted | A private releases repository, with downloads through the UNIIVERSE server | **Yes**, unless D2 is the Store | Late in phase 16; then each release |
 | D3-a | How the app downloads under D3 | A fresh redirect from the server; the member's token never leaves it | No | Phase 16 |
-| D4 | The local copy at rest | B: the Windows account and device encryption, as designed, with five additions | Only if you want encryption inside the app, or a PIN at each start | Before members install |
+| D4 | The local copy at rest | B: the Windows account and device encryption, as designed, with eight additions | **Yes**: approving Q1a acknowledges B; or one word, "D4: D" or "D4: E", for more | D or E best before phase 8 closes; at the latest before any member installs |
 | D5 | The Windows build-and-test workflow | Finish it on free runners | Decided (9 Dec) | Under way |
 | D6 | Standing approval to merge into `uniiverse-2.0` | Merge once every required check has passed and review is settled; never into `main` | Decided (11 Dec, ADR 0020) | In force |
 | D7 | A deployment that is not production | A local production build, on the dev container and the Windows runner; for release checklist item 8, a short measuring run on production after D8 | **Yes**: accept three moved tests, and choose how item 8 is met; previews only if you want them | Now; before the candidate goes to anyone (phase 18) at the latest |
@@ -111,16 +111,16 @@ Then send one message: "A4 done" (or "A4: `UNIIVERSE_AUTH_SECRET` not recorded")
 7. **D9:** "A" or "C", now or when Riot answers A6, and before the release candidate at the latest.
 8. **A7:** your PC's details, whether it is mid-range like the members' PCs (the reference machine must be), and whether a Windows 10 PC can be borrowed.
 9. **Q1b:** approve the sentence in #388 (or your edits) and its merge into `main`.
+10. **D4:** "D4: D" or "D4: E" if you want more protection than option B, best before phase 8 closes: chosen later, D's 3–5 weeks come at the end. Otherwise no reply now: approving Q1a, which states what B leaves on a PC, is your acknowledgement.
 
 ### Later
 
-- **Q1a**, after phase 16: approve the desktop paragraph; it goes live with D8's batch, or before.
+- **Q1a**, after phase 16: approve the desktop paragraph; it goes live with D8's batch, or before. Approving it also acknowledges what D4's option B leaves on a PC.
 - **D3 and A5**, late in phase 16, unless D2 is the Store: the releases repository, its token and the update key. The recommended set-up needs GitHub Pro kept (`docs/OWNER_ACTIONS.md` item 31).
 - **A7**, from phase 16 with a signed installer, or phase 18 with the Store: the install checks on your PC; at phase 18, phase 13's measurements and the update (D7); then phase 19's acceptance list.
 - **Each release:** run the release workflow (D3, step 7), or submit the Store package (D2).
 - **AW1**, before the release candidate goes to anyone: one line accepting its two deviations (release checklist item 1).
 - **AW3**: each raise of the minimum desktop version, from phase 18.
-- **D4**, optional: ask for encryption inside the app, or a PIN at each start, before members install.
 
 ## The decisions
 
@@ -250,21 +250,27 @@ So the Store is not certain until a first certification passes, and that is know
 
 ### D4 · The local copy at rest (ADR 0004)
 
-**Needs you:** only if you want encryption inside the app (option D, weeks of work) or a PIN typed at each start (option E). If you say nothing, B stands. Ask before members install: whatever is written to a disk before it is encrypted can stay recoverable there.
+**Needs you:** yes. ADR 0004 put the copy's protection at rest to you for acknowledgement: approving Q1a, whose text states what option B leaves on a PC, is that acknowledgement. For more protection, reply in one word, "D4: D" (encryption inside the app, an estimated 3–5 weeks) or "D4: E" (a PIN typed at each start): best before phase 8 closes, and at the latest before any member installs, because whatever is written to a disk before it is encrypted can stay recoverable there. The additions below are built meanwhile; D and E would keep them.
 
-**Recommendation:** B, adopted under your delegation (ADR 0019). The copy stays protected by the member's Windows account and the PC's device encryption, as ADR 0004 designed, with five additions in phase 8:
-1. Members are told how to check that device encryption or BitLocker is on, and to turn it on for the whole drive if it is not: in the install instructions, and in the app before its first sync on each PC.
-2. WebView2's general autofill is turned off, so text typed into the app's forms is not kept after sign-out.
-3. `players.notes`, which the website keeps from other members ("a profile's notes are nobody else's to receive"), leaves the copy. The other open scope questions (`SYNC.md` §14) stay with the sync's security review.
-4. A copy left hidden longer than the server keeps its change log is deleted at the next start: it would need a fresh download anyway, and an abandoned PC then cannot keep data that later erasures never reached.
-5. A Windows test checks that sign-out deletes the copy's folder and empties the folders of members' pictures.
+**Recommendation:** B: the member's Windows account and the PC's device encryption protect the copy, as ADR 0004 designed, with eight additions adopted under your delegation (ADR 0019):
+1. **Encryption first.** Members are told how to check that device encryption or BitLocker is on, and to turn it on before the app's first sync on that PC: in the install instructions, and in the app before that sync. Turned on before that sync, either one encrypts everything the app writes. Device encryption, Home's only option, is an on/off switch; BitLocker (Pro and above) also offers to encrypt the whole drive, which matters only if the app synced first. A member who turned encryption on after a sync is told how to wipe the drive's free space (`manage-bde -w C:`, as an administrator).
+2. **No autofill.** WebView2's general autofill is turned off, so text typed into the app's forms is not saved.
+3. **Less in members' copies.** `players.notes`, which the website keeps from other members ("a profile's notes are nobody else's to receive", `src/app/(app)/players/page.tsx`), leaves the copy in phase 8. Teammates' usernames leave members' copies in phase 9: the website shows a username only to its own account and to administrators (`src/server/repositories/profile.ts:10-12`). The other open scope questions (`SYNC.md` §14) stay with the sync's security review.
+4. **Sign-out**, in this order: pending changes are sent, or the member is told what would be lost and chooses; the server session ends and the saved token is deleted; the copy is deleted and WebView2's profile data cleared, with a signal that the clearing has finished; the folders of members' pictures are emptied. Tauri 2.13's own clearing call returns before the data is gone and gives no signal (tauri 2.13.0, `src/webview/mod.rs:2533-2560`), so phase 8 uses WebView2's own call with its completion handler, or checks afterwards.
+5. **Permission changes.** When a member's access narrows, the rows it no longer covers leave the copy at the next pull (`SYNC.md` §3; `enforceScope` in `src/sync/apply.ts`). SQL deletes leave the values in PGlite's files, its write-ahead log included, even after `VACUUM FULL` (measured on Linux with PGlite 0.6.1, not yet on Windows). So phase 9 compacts or rebuilds the copy after a narrowing, and a test checks that the values are gone. A disabled or deleted account loses the copy at the PC's next contact with the server. Today the server answers such a PC with the same 401 as an expired session, so phase 8 adds an answer that says so. An expired session only hides the copy (D1).
+6. **Long-hidden copies.** A copy hidden longer than the server keeps its change log is deleted at the next start of the app, before anything is shown: by then it would usually need a fresh download anyway. Nothing sets that retention today. Phase 9 sets it with log pruning and builds this addition, and the app records when each copy was last used.
+7. **Uninstall** deletes the app's data and its saved sign-in; an update never does (phase 16). On the Store route MSIX runs no code of the app's at uninstall, so the saved sign-in stays in Credential Manager until D1's 24-hour expiry makes it useless, and Windows deletes the app's folder only if D2's packaging check finds it inside the package's own data (Microsoft's MSIX documentation, read 11 December 2026). A7's and D2's install checks, not yet run, will report what is left behind.
+8. **A Windows test** signs a synthetic member in and out, and checks that the copy is gone, that the image cache's private and trash folders are empty, and that no member text remains in the app's folder outside what sign-out leaves: WebView2's browser-wide files in its `EBWebView` folder, crash dumps, `instance.lock`, `window-state.json` and the public image cache (art).
+
+A narrowing, a disabled account and a long-hidden copy reach only the copy. Only sign-out also clears WebView2's profile data and empties the members' pictures (another member's sign-in empties the pictures too), and unsent changes follow phase 12's rule.
 
 **What is stored, and where.** In `%LOCALAPPDATA%\app.uniiverse.desktop`:
 - the copy (PGlite, in the web view's own storage);
 - the queue of changes not yet sent (phase 12);
+- WebView2's other storage: its history of the app's pages, local storage, cache and crash reports;
 - the image cache: art, and members' pictures for the session, within 300 MiB.
 
-Neither the app nor WebView2 encrypts them. The sign-in token is not there: it is in Windows Credential Manager, on that PC only. The copy holds what its member may see: names, usernames, Riot IDs, roles, champion pools, lineups, pictures, social links, ranks and games. It never holds passwords, sessions, emails or phone numbers. An administrator's copy holds more.
+Neither the app nor WebView2 encrypts them. The sign-in token is not there: it is in Windows Credential Manager, on that PC only. The copy holds names, Riot IDs, roles, champion pools, lineups, social links, and the ranks and games its member may see. Until phase 9 it also holds teammates' usernames (item 3), and it holds whether each teammate is an administrator or active until `SYNC.md` §14 settles that. It never holds passwords, sessions, emails, phone numbers or pictures. An administrator's copy holds more.
 
 **Why:**
 - **A lost or stolen PC:** device encryption makes the files unreadable without the Windows sign-in or the recovery key. Microsoft and Chromium both rely on full-disk encryption for this case; Chromium encrypts only a few items, such as saved passwords and cookies, never a site's storage.
@@ -273,15 +279,16 @@ Neither the app nor WebView2 encrypts them. The sign-in token is not there: it i
 - **ADR 0004 overstated its case:** a key in the member's own account would help more than it said, and its example ("shared Windows accounts") was wrong, because such a key opens for anyone using that account. ADR 0019 corrects it.
 
 **Consequences:**
-- **Protection against theft depends on the PC.** Device encryption needs a TPM and Secure Boot. On Windows Home with a local account, the drive is encrypted but its key is left in the clear until someone signs in with a Microsoft account; BitLocker on Pro is the other route; turning either on needs an administrator. Some PCs, self-built ones especially, have no option at all.
-- **Even when encrypted,** a PC that is asleep or locked rests on its lock screen. Microsoft says TPM-only protection, the default, can be bypassed on some hardware by a skilled attacker. A start-up PIN (BitLocker on Pro) and hibernating instead of sleeping close most of that.
-- **The copy is readable** to anyone using the member's Windows account, to the PC's administrators, and to any program running as the member. That is true of any desktop app; the privacy paragraph (Q1a) says so.
-- **"Deleted at sign-out" means the app's folder.** Windows' own restore points and backups, and WebView2's crash reports, may keep earlier states for a time. Q1a says so.
+- **Protection against theft depends on the PC.** Device encryption needs a TPM and Secure Boot; on Windows 10, and on Windows 11 before version 24H2, it also needs Modern Standby or HSTI and no external ports open to DMA, which many desktops lack. On Home and Pro alike it leaves the drive's key in the clear until an administrator of the PC signs in with a Microsoft account, which then keeps the recovery key; a standard user's Microsoft account is not enough. BitLocker on Pro is the other route. Turning either on needs an administrator. Some Home PCs, self-built ones especially, do not qualify for device encryption: turning the TPM or Secure Boot on in the firmware may change that, and otherwise the only Windows route is an upgrade to Pro.
+- **Windows 10** has had no security updates since 14 October 2025, except on PCs enrolled in Microsoft's consumer Extended Security Updates, which end on 12 October 2027 (free when the PC syncs its settings to a Microsoft account). D4's protections assume a Windows that still gets security fixes, so the install instructions ask members on Windows 10 to enrol, or to move to Windows 11.
+- **Even when encrypted,** a PC that is asleep or locked rests on its lock screen. TPM-only protection is the default, and Microsoft says it "doesn't offer a high level of data protection": on some PCs a bypass might need the case opened and soldering, "but can be done for a reasonable cost". A start-up PIN (BitLocker on Pro), together with hibernating or shutting down instead of sleeping, closes most of that. Home's device encryption has no start-up PIN, and without one a PC resumes from hibernation without asking for anything, so hibernating alone does not stop that attack. Q1a says so.
+- **The copy is readable** to anyone using the member's Windows account, to the PC's administrators, and to any program running as the member. That is true of any desktop app. Q1a says so.
+- **A PC that never connects again keeps what it had.** Removals, erasures and permission changes reach a PC only at its next pull, a disabled account's copy goes only at the PC's next contact with the server, and a long-hidden copy only when the app starts. Deleted files can stay recoverable on the disk until overwritten, to the PC's administrators and to anyone who reads a disk that is not encrypted. Q1a says so.
+- **Sign-out leaves** the files item 8 lists, and Windows' restore points and backups may keep earlier states for a time. Q1a says so.
+- **Crash reports.** WebView2 writes them in the app's folder and sends them to Microsoft as Windows' consent allows. Tauri 2.13 has no setting to stop the sending. A WebView2 environment the app builds itself could (`IsCustomCrashReportingEnabled`; read in Tauri's source, not tried on Windows), but it would then have to carry wry's browser arguments itself, the one that turns SmartScreen off included (Q1a). Phase 8 decides, with a Windows test, and records why; Q1a states the result.
 - **Members type their username** at each sign-in.
-- **The cost** is an estimated 2 days in phase 8. No money, no production change, and no new native command: the app advises, and does not detect the drive's state, because no documented check works without administrator rights.
-- **Reversible, with one limit:** encryption can be added later with one fresh download per PC, but data written before then can stay recoverable on the disk. Hence "before members install".
-
-**If you want more:** reply "D4: D" or "D4: E", before phase 8 closes if you can.
+- **The cost.** Phase 8's part was estimated at 2 days, before sign-out's clearing of WebView2's data (Windows-only native code) and the server's answer for a disabled account were added; the phase 8 and 9 designs estimate their parts. No money, and no production change before D8. No new native command: the app advises on encryption and does not detect the drive's state, because no documented check works without administrator rights.
+- **Reversible, with one limit:** encryption can be added later with one fresh download per PC, but data written before then can stay recoverable on the disk. Hence "before any member installs".
 
 ### D5 · The Windows build-and-test workflow
 
@@ -492,7 +499,7 @@ Its merge deploys nothing: #389 changes documents and one test file only. Once i
 
 **Recommendation:** your PC as the reference machine for phase 13's performance targets, if it is a mid-range Windows 11 PC of the kind the members use, as `PERFORMANCE.md` defines it; the targets are measured on it once it can sign in to production, at phase 18 (D7). If it is much faster than the members' PCs, it still runs those measurements, but a borrowed mid-range PC decides whether the targets are met: preferably a member's, signed in as that member. Any other borrowed PC is signed out straight afterwards, because a PC that signs in keeps that account's copy, readable by its administrators, until it signs out (D4). If possible, also borrow a Windows 10 22H2 PC for an afternoon, on the same terms.
 
-**Why:** the Windows runner is Windows Server 2025 Datacenter, run as an administrator with UAC off and Defender's real-time monitoring off. It cannot show SmartScreen, Smart App Control, UAC's elevation prompt, real displays and scaling, sleep, Wi-Fi or Narrator. Some members may still use Windows 10, where WebView2 keeps getting updates until at least October 2028.
+**Why:** the Windows runner is Windows Server 2025 Datacenter, run as an administrator with UAC off and Defender's real-time monitoring off. It cannot show SmartScreen, Smart App Control, UAC's elevation prompt, real displays and scaling, sleep, Wi-Fi or Narrator. Some members may still use Windows 10. WebView2 keeps getting updates there until at least October 2028, but Windows 10 itself has had no security updates since 14 October 2025, except on PCs enrolled in Microsoft's consumer Extended Security Updates, which end on 12 October 2027 (D4).
 
 **No answer:** phase 13's targets have no reference machine, and the real-hardware checks of phases 16, 18 and 19 wait (release checklist item 4).
 
@@ -506,24 +513,24 @@ Its merge deploys nothing: #389 changes documents and one test file only. Once i
 
 **Needs you:** yes. The notice's wording is yours (22 October 2026), and it is production content.
 
-**Recommendation:** I draft it from the facts by phase 14, each fact with its source, claiming only what is built and verified on Windows, and complete it after phase 16, which decides what uninstalling leaves. You approve or edit it, and it goes live on `main` (with D8's batch at phase 18, or earlier on its own) before the candidate goes to anyone. Release checklist item 6 and phase 18's approvals name it, so nothing can skip it. Before the draft, I confirm on Windows that SmartScreen is off inside the app: Tauri's web-view library (wry) turns it off with a browser flag, not with Microsoft's documented setting, so I also add a test that fails if the app ever replaces wry's browser arguments without that flag.
+**Recommendation:** I draft it from the facts by phase 14, each fact with its source, claiming only what is built and verified on Windows, and complete it after phase 16, which builds and checks what uninstalling deletes. You approve or edit it, and it goes live on `main` (with D8's batch at phase 18, or earlier on its own) before the candidate goes to anyone. Release checklist item 6 and phase 18's approvals name it, so nothing can skip it. Before the draft, I confirm on Windows that SmartScreen is off inside the app: Tauri's web-view library (wry) turns it off with a browser flag, not with Microsoft's documented setting, so I also add a test that fails if the app ever replaces wry's browser arguments without that flag.
 
 **No answer:** the paragraph cannot go live, so the candidate goes to no one (release checklist item 6).
 
 **What it must state:**
 - who is affected: members who install the app and sign in;
 - the copy holds what that member may see on the website, and never more;
-- where it sits and how it is protected (D4): readable to anyone using the member's Windows account, to the PC's administrators and to programs running as the member, and protected against theft only by the PC's device encryption;
+- where it sits and how it is protected (D4): readable to anyone using the member's Windows account, to the PC's administrators and to programs running as the member, and protected against theft only by the PC's device encryption. Even then, a PC taken while asleep or locked rests on its lock screen, and the default, TPM-only protection can be bypassed on some PCs "for a reasonable cost" (Microsoft); a start-up PIN (BitLocker on Pro), with hibernating instead of sleeping, closes most of that;
 - the sign-in token is kept in Windows Credential Manager, and lasts D1's lifetime;
 - pictures and art are kept (the whole image cache is capped at 300 MiB), and members' pictures are deleted at sign-out or when another member signs in;
 - changes made offline are queued on the PC until sent;
-- a session that ends without sign-out leaves the copy hidden on the PC until the next sign-in, or until a later start deletes it (D4);
-- sign-out deletes the app's copy, but Windows' own restore points and backups, and WebView2's crash reports, may keep earlier states for a time;
-- removals and Riot deletion requests reach each PC at its next sync;
+- an expired session leaves the copy hidden on the PC until the next sign-in, or until a start after the change log's retention deletes it; a disabled or deleted account's copy is deleted at the PC's next contact with the server; a PC that never connects again keeps what it had (D4);
+- sign-out deletes the copy, members' pictures and WebView2's profile data; WebView2's crash reports, the other files D4 lists, and Windows' own restore points and backups may keep earlier states for a time;
+- removals, Riot deletion requests and permission changes reach each PC at its next sync; deleted files may stay recoverable on the disk until overwritten, to the PC's administrators or to anyone who reads a disk that is not encrypted;
 - which hosts the app contacts: the UNIIVERSE server, Data Dragon, production's image host if `DDRAGON_BASE_URL` names another (INFO), CommunityDragon if D9 is A, and the update host or Microsoft's Store;
-- Microsoft's part: WebView2 sends Microsoft required diagnostic data whatever Windows' Diagnostic data setting says, optional diagnostic data only if that setting allows it, and a crash report whenever one of its processes crashes (Tauri has no setting for WebView2's custom crash reporting, which would keep the reports on the PC). If SmartScreen cannot be confirmed off inside the app (Recommendation), the notice must also say what Microsoft requires: that the app includes Microsoft Defender SmartScreen, and collects and sends the user's information to Microsoft, as Microsoft's privacy statement describes;
+- Microsoft's part: WebView2 sends Microsoft required diagnostic data whatever Windows' Diagnostic data setting says, optional diagnostic data only if that setting allows it, and a crash report whenever one of its processes crashes, unless phase 8 keeps the reports on the PC with WebView2's custom crash reporting, for which Tauri has no setting (D4). If SmartScreen cannot be confirmed off inside the app (Recommendation), the notice must also say what Microsoft requires: that the app includes Microsoft Defender SmartScreen, and collects and sends the user's information to Microsoft, as Microsoft's privacy statement describes;
 - under the Store route: Microsoft's certification testers sign in with a demo account that sees what a member sees (Store policy 10.3.1), and each member's Microsoft account email is entered in Partner Center for the private audience, so the notice's "No email address or phone number is asked for or stored" and its list of services change too;
-- what uninstalling leaves unless the member signs out first. Phase 16 decides whether uninstalling also signs out and deletes the copy.
+- what uninstalling leaves: it deletes the app's data and saved sign-in (phase 16), except that on the Store route the saved sign-in stays until D1's expiry makes it useless, and the app's folder goes only if D2's packaging check finds it in the package's own data (D4).
 
 ### Q1b · Privacy notice: correct the 1.0 services list
 
@@ -634,7 +641,7 @@ A command would be wider: page script could ask an opener to open any address, a
 
 ## Resolved under your delegation
 
-[ADR 0019](decisions/0019-decisions-under-delegation.md) records each, with why it is reversible and what would bring it back to you: D1 (A), D3-a, A5-a, D7 (d), Q2, Q3, Q4, Q5, INFO, AW2, AW3's rule, AW4, AW5, D9's interim arrangement (the fallbacks until you answer), the free checks for D2 and A7, D4 (B), and two safeguards:
+[ADR 0019](decisions/0019-decisions-under-delegation.md) records each, with why it is reversible and what would bring it back to you: D1 (A), D3-a, A5-a, D7 (d), Q2, Q3, Q4, Q5, INFO, AW2, AW3's rule, AW4, AW5, D9's interim arrangement (the fallbacks until you answer), the free checks for D2 and A7, D4's additions (B itself awaits your acknowledgement), and two safeguards:
 - **No Vercel deployment for 2.0 branches.** Vercel counts a build that the ignore step cancels as a full deployment, against Hobby's 100 a day and its single build slot, which production shares. Every 2.0 push created one. Commit `ced1bdc` turns deployments off in `vercel.json` for `uniiverse-2.0` and `2.0/**` only; `main` is unchanged. Vercel reads `vercel.json` from the pushed commit, so only a branch that holds `ced1bdc` is covered:
   - today, only this branch: pushes to other 2.0 branches after it still created cancelled deployments;
   - `uniiverse-2.0` once phase 7 merges, and each other 2.0 branch, `2.0/windows-check/**` included, once it takes the commit. Until then, their pushes still count.
@@ -644,8 +651,8 @@ A command would be wider: page script could ask an opener to open any address, a
 
 Fixed under delegation on this branch, unless marked otherwise:
 - **ADR 0008 is out of date:** Artifact Signing has been generally available since January 2026; organisations qualify in 12 regions; Store registration is free for individuals and companies; Store listings can have a private audience; certificates last at most 460 days. Its option A, as written, would have sent members' session tokens to GitHub (D3-a). ADR 0019 amends it, and ADR 0008 now says so at the top.
-- **ADR 0004's at-rest analysis:** a key kept in the member's own account would protect more than it said, and less than its example claimed (D4). `SYNC.md` described sign-out as emptying the copy with SQL; it deletes the copy's folder.
-- **The copy's scope:** `players.notes`, which the website keeps from other members, is still in the catalogue, the list of what the copy holds. Decided under D4: it leaves the copy in phase 8, before any copy reaches a member's PC. The other open scope questions stay with the sync's security review.
+- **ADR 0004's at-rest analysis:** a key kept in the member's own account would protect more than it said, and less than its example claimed (D4). `SYNC.md` and `FEATURE_PARITY.md` described sign-out as emptying the copy with SQL; sign-out is to delete the copy's folder instead, built in phase 8.
+- **The copy's scope:** `players.notes`, which the website keeps from other members, is still in the catalogue, the list of what the copy holds, and so are teammates' usernames, which the website shows only to the account itself and to administrators. Decided under D4: the notes leave the copy in phase 8 and the usernames leave members' copies in phase 9, before any copy reaches a member's PC. The other open scope questions stay with the sync's security review.
 - **Rollback claims** (A1).
 - **Protecting the baseline** (A1): a ruleset covers branches or tags, not both, so it takes two, each set to Active. `PRESERVATION.md` §7 described one, and did not say Active.
 - **When your copy of the backup passphrase was last proven** (A2): `PRESERVATION.md` said 6 November; the last record is 4 November.
