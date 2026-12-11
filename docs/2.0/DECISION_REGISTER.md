@@ -522,7 +522,7 @@ Proposed sentence, for your wording: "Champion and item pictures load from Riot'
 
 **Why now:** leaving CommunityDragon out understates who sees visitors' addresses.
 
-**Ready:** draft pull request #388 (branch `privacy-communitydragon`), with two regression checks in `e2e/privacy.spec.ts`. Its unit tests pass; the build and the privacy and Resources specs run before it is marked ready.
+**Ready:** pull request #388 (branch `privacy-communitydragon`), with two regression checks in `e2e/privacy.spec.ts`; ready for review, its CI passed at `bfb75da`. It merges into `main` only with your approval, after `main` is merged into it and its CI passes again.
 
 **Your step:** when I send #388's final text and its passing checks, one reply approving its merge into `main` (or your edits). It deploys once, within the daily budget.
 
@@ -639,4 +639,4 @@ Fixed under delegation on this branch, unless marked otherwise:
 - **A migration number:** `ARCHITECTURE.md` named 0044 and `src/domain/branding.ts` named 0043 for the product-name migration; the file is `drizzle/0045_keep_product_name.sql`.
 - **The privacy notice's services list** (Q1b): yours.
 - **Where Riot's key lives** (A6): ADR 0007 said only in the server's environment, on Vercel. With the global builds switched on it is also in a protected GitHub Actions environment (`docs/GLOBAL_BUILDS.md`, step 4). ADR 0019 corrects it, and ADR 0007 says so at the top.
-- **Riot's registration texts** (A6): "Data Dragon art" on the public page, and no desktop paragraph. Draft pull request #389 corrects both on `main` once you approve its merge (yours).
+- **Riot's registration texts** (A6): "Data Dragon art" on the public page, and no desktop paragraph. Pull request #389 corrects both on `main` once you approve its merge (yours).
