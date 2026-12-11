@@ -5,6 +5,7 @@ import { GripVertical, X, Plus } from "lucide-react";
 import type { PickerChampion } from "@/components/champions/types";
 import { ChampionPortrait } from "@/components/champion-portrait";
 import { cn } from "@/lib/cn";
+import { imageSrc } from "@/lib/image-src";
 import { championArtUrl } from "@/domain/player-card";
 import { ChampionRowArt } from "./champion-row-art";
 import { RemoteImage } from "@/components/ui/remote-image";
@@ -503,7 +504,7 @@ export function SortablePool({
                 // the artwork. Riot's art, through the same address as the player cards.
                 <span aria-hidden className="pointer-events-none absolute inset-0 -z-10 overflow-hidden" data-testid="pool-splash">
                   <picture className="contents">
-                    <source media="(max-width: 767px)" srcSet={championArtUrl({ championId: id, skinNum: 0 }, "tiles")} />
+                    <source media="(max-width: 767px)" srcSet={imageSrc(championArtUrl({ championId: id, skinNum: 0 }, "tiles"))} />
                     <RemoteImage src={championArtUrl({ championId: id, skinNum: 0 }, "splash")} alt="" loading="lazy" decoding="async" className="h-full w-full object-cover object-[70%_18%] opacity-55 transition-opacity duration-300 group-hover:opacity-70" />
                   </picture>
                   <span className="absolute inset-0 bg-gradient-to-r from-surface via-surface/80 to-surface/20" />
@@ -511,7 +512,7 @@ export function SortablePool({
                 </span>
               ) : c?.portraitUrl ? (
                 // A faint wash of the champion's own colours, so each card is recognisable at a glance.
-                <span aria-hidden className="pointer-events-none absolute -inset-6 -z-10 scale-110 bg-cover bg-center opacity-[0.13] blur-2xl" style={{ backgroundImage: `url(${c.portraitUrl})` }} />
+                <span aria-hidden className="pointer-events-none absolute -inset-6 -z-10 scale-110 bg-cover bg-center opacity-[0.13] blur-2xl" style={{ backgroundImage: `url(${imageSrc(c.portraitUrl)})` }} />
               ) : null}
               {inspector}
               <div className={cn("flex min-w-0 items-center gap-3", renderStats ? "p-2.5 @max-md:p-2" : "p-2", onInspect && "pointer-events-none relative z-[1] [&_button]:pointer-events-auto [&_[role=button]]:pointer-events-auto")}>

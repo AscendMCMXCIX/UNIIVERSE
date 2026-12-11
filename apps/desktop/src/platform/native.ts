@@ -63,6 +63,47 @@ export function inShell(): boolean {
   return typeof window !== "undefined" && typeof (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ === "object";
 }
 
+/** The shell's image scheme (src-tauri/src/images/mod.rs, SCHEME). */
+export const IMAGE_SCHEME = "imagecache";
+
+/**
+ * The image base outside the shell: the address the shell gives its scheme on Windows. The page's
+ * policy names it (img-src: imagecache: https://imagecache.localhost), so under vite preview, which
+ * serves the shell's policy, the browser tests see these requests and can answer them (K9). There
+ * is no http form: the policy names none, and would block it.
+ */
+export const IMAGE_BASE_OUTSIDE_SHELL = "https://imagecache.localhost/";
+
+let imageBase: string | undefined;
+
+/**
+ * Where the page asks the shell for an image (src/platform/image-src.ts puts the image's path after
+ * it): the address the shell gives its image scheme, imagecache://localhost/ on Linux and
+ * https://imagecache.localhost/ on Windows (tauri-2.13.0/scripts/core.js), read once.
+ *   - It comes from the shell's own internals, convertFileSrc('', 'imagecache'). The path is empty
+ *     because convertFileSrc percent-encodes the whole of it, slashes included. @tauri-apps/api's
+ *     convertFileSrc is not used: it calls the internals without checking they have one.
+ *   - Outside the shell, or with internals that have no convertFileSrc (the browser tests' stand-in
+ *     for the shell has only invoke), or one that answers anything but an address ending in "/",
+ *     it is IMAGE_BASE_OUTSIDE_SHELL.
+ */
+export function imageProtocolBase(): string {
+  return (imageBase ??= findImageBase());
+}
+
+function findImageBase(): string {
+  const internals = typeof window === "undefined" ? undefined : (window as { __TAURI_INTERNALS__?: { convertFileSrc?: unknown } }).__TAURI_INTERNALS__;
+  const convert = typeof internals === "object" && internals !== null ? internals.convertFileSrc : undefined;
+  if (typeof convert !== "function") return IMAGE_BASE_OUTSIDE_SHELL;
+  try {
+    const base: unknown = convert.call(internals, "", IMAGE_SCHEME);
+    if (typeof base === "string" && base.endsWith("/")) return base;
+  } catch (error) {
+    console.error("[desktop] the shell gave no address for its image scheme:", error);
+  }
+  return IMAGE_BASE_OUTSIDE_SHELL;
+}
+
 async function command<T>(name: string, args?: Record<string, unknown>): Promise<T> {
   if (!inShell()) throw new NativeError("unavailable", "UNIIVERSE's desktop shell is not available here.");
   try {

@@ -1,6 +1,7 @@
 "use client";
 
 import { cn } from "@/lib/cn";
+import { imageSrc } from "@/lib/image-src";
 import { useImageFailure } from "@/components/ui/remote-image";
 
 /*
@@ -34,12 +35,13 @@ export function rankEmblemUrl(tier: string): string {
 
 export function RankEmblem({ tier, className }: { tier: string | null | undefined; className?: string }) {
   const key = tier?.toUpperCase() ?? "";
-  const { failed, ref, onError } = useImageFailure(isRankedTier(key) ? rankEmblemUrl(key) : null);
-  if (!isRankedTier(key)) return <span aria-hidden className={cn("inline-block rounded-full border border-border-strong bg-surface-2", className)} data-testid="rank-emblem" data-tier="UNRANKED" />;
+  const shown = isRankedTier(key) ? imageSrc(rankEmblemUrl(key)) : null;
+  const { failed, ref, onError } = useImageFailure(shown);
+  if (!isRankedTier(key) || !shown) return <span aria-hidden className={cn("inline-block rounded-full border border-border-strong bg-surface-2", className)} data-testid="rank-emblem" data-tier="UNRANKED" />;
   if (failed) return <span aria-hidden className={cn("inline-block rounded-full", className)} style={{ background: TIER_COLOUR[key] }} data-testid="rank-emblem" data-tier={key} />;
   return (
     // eslint-disable-next-line @next/next/no-img-element
-    <img src={rankEmblemUrl(key)} alt="" aria-hidden loading="lazy" decoding="async" ref={ref} onError={onError} className={cn("inline-block object-contain", className)} data-testid="rank-emblem" data-tier={key} />
+    <img src={shown} alt="" aria-hidden loading="lazy" decoding="async" ref={ref} onError={onError} className={cn("inline-block object-contain", className)} data-testid="rank-emblem" data-tier={key} />
   );
 }
 

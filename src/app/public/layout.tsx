@@ -12,7 +12,7 @@ import { InstallAppEntry, InstallAppProvider } from "@/components/install/instal
 import { SignInLink, SignInProvider } from "@/components/public/sign-in";
 import { publicRiotDataAllowed } from "@/server/public/access";
 import { riotLegal } from "@/components/app-shell";
-import { DATA_DRAGON_ORIGIN } from "@/domain/player-card";
+import { IMAGE_PRECONNECT } from "@/lib/image-src";
 
 export const dynamic = "force-dynamic";
 
@@ -40,10 +40,11 @@ export default async function PublicLayout({ children }: { children: React.React
   const member = !!auth.session;
   const leaderboards = publicRiotDataAllowed();
   // The public Team Overview's cards show champion art from Data Dragon (the member layout does the
-  // same): a rendered <link>, so it reaches the shell's <head> when the response streams.
+  // same): a rendered <link>, so it reaches the shell's <head> when the response streams. None
+  // where there is no such host to connect to (the desktop: src/lib/image-src.ts).
   return (
     <BrandNamesProvider names={{ productName: branding.productName, teamName: branding.teamName }}>
-      <link rel="preconnect" href={DATA_DRAGON_ORIGIN} />
+      {IMAGE_PRECONNECT ? <link rel="preconnect" href={IMAGE_PRECONNECT} /> : null}
       <InstallAppProvider>
         <SignInProvider brand={{ logo: logoSrc(branding), logoStill: logoStillSrc(branding), shortName: branding.shortName }}>
           <div className="flex min-h-dvh flex-col">

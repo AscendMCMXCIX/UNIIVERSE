@@ -3,6 +3,8 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test, type Page } from "@playwright/test";
 import { RELEASE_BUDGET, samePolicy, servedPolicy } from "../build/policy.mjs";
+import { RESOURCE_ICON_ASSETS } from "../../../src/domain/resource-entry.ts";
+import { IMAGE_BASE } from "./helpers";
 
 /*
   The release flavor (vite.config.ts): dist/, the folder the shell embeds, served by vite preview
@@ -53,11 +55,14 @@ const originPrivateRoot = (page: Page) =>
     return names.sort();
   });
 
-/** No demo image and no source map was asked for, and every request went to the app's own origin. */
+/**
+ * No demo image and no source map was asked for, and every request went to the app's own origin, or
+ * to the image scheme, at its address outside the shell (an image the page shows: K9).
+ */
 function expectOwnRequestsOnly(requests: URL[], origin: string): void {
   expect(requests.filter((url) => url.pathname.endsWith("/demo-db.tar.gz")).map(String)).toEqual([]);
   expect(requests.filter((url) => url.pathname.endsWith(".map")).map(String)).toEqual([]);
-  expect(requests.filter((url) => url.origin !== origin).map(String)).toEqual([]);
+  expect(requests.filter((url) => url.origin !== origin && !url.href.startsWith(IMAGE_BASE)).map(String)).toEqual([]);
   // Not vacuous: the page's scripts and the database worker's were seen.
   expect(requests.filter((url) => url.pathname.startsWith("/assets/") && url.pathname.endsWith(".js")).length).toBeGreaterThan(1);
   expect(requests.some((url) => /\/assets\/db\.worker-[\w-]+\.js$/.test(url.pathname))).toBe(true);
@@ -90,6 +95,33 @@ test("a start at / goes to /public, which shows the router's alert on the empty 
 
   expect(await hooks(page)).toEqual([]);
   expect(await originPrivateRoot(page)).toEqual(["uniiverse-copy"]);
+  expectOwnRequestsOnly(seen.requests, new URL(baseURL!).origin);
+});
+
+test("dist/ holds the sites' icons, served from the app's own origin, and the shell's policy lets the page draw each @release", async ({ page, baseURL }) => {
+  const seen = watch(page);
+  await page.goto("/team");
+  await expect(page.getByRole("heading", { level: 1, name: "Sign in" })).toBeVisible({ timeout: 60_000 });
+  await page.waitForLoadState("networkidle");
+  // The web's list of icons (build/resource-icons.ts emits each into dist/resource-icons/).
+  const addresses = Object.values(RESOURCE_ICON_ASSETS);
+  expect(addresses.length).toBeGreaterThan(0);
+  const drawn = await page.evaluate(
+    (list) =>
+      Promise.all(
+        list.map(
+          (src) =>
+            new Promise<{ src: string; drawn: boolean }>((done) => {
+              const img = new Image();
+              img.onload = () => done({ src, drawn: img.naturalWidth > 0 });
+              img.onerror = () => done({ src, drawn: false });
+              img.src = src;
+            }),
+        ),
+      ),
+    addresses,
+  );
+  expect(drawn).toEqual(addresses.map((src) => ({ src, drawn: true })));
   expectOwnRequestsOnly(seen.requests, new URL(baseURL!).origin);
 });
 

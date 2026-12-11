@@ -1,6 +1,7 @@
 //! The shell's configuration stays narrow: one capability for the main window granting the app's
 //! own six commands and nothing else, a content security policy that lets the web view reach no
-//! remote server, no asset protocol, no global Tauri object, the https scheme on Windows
+//! remote server and load no image from another host but through the shell's image scheme, no
+//! asset protocol, no global Tauri object, the https scheme on Windows
 //! (fixed for good: changing it later would move the web view's storage, the local database
 //! included, to another origin), and no updater configuration that does not require signed versions.
 //! The main window is the shell's to build and show (docs/2.0/decisions/0016-window-and-shell.md),
@@ -103,6 +104,15 @@ fn the_web_view_reaches_no_remote_server_and_runs_no_injected_script() {
             "connect-src {source}"
         );
     }
+    // Images: the app's own, data and blob URLs, and the image scheme in both its forms
+    // (imagecache://localhost on Linux, https://imagecache.localhost from WebView2 with
+    // useHttpsScheme); no remote host, Data Dragon's included: the shell fetches them (src/images).
+    assert_eq!(
+        directive("img-src"),
+        "'self' data: blob: imagecache: https://imagecache.localhost"
+    );
+    // fetch() cannot read the image scheme: connect-src names neither form.
+    assert!(!directive("connect-src").contains("imagecache"));
     // Scripts: the app's own only. 'wasm-unsafe-eval' lets the database's WebAssembly compile; it
     // does not allow eval or inline scripts.
     for name in ["script-src", "default-src"] {
@@ -343,14 +353,58 @@ fn the_window_s_size_and_position_are_saved_before_an_update_installs() {
     assert_eq!(commands.matches("window_state::save_now(").count(), 1);
 }
 
+/// Every print in the shell: the file under src/, the line, and why it holds no address. A print
+/// that is not here fails the_shell_prints_no_address until it is listed with its reason.
+const PRINTS: [(&str, &str, &str); 6] = [
+    (
+        "links.rs",
+        "eprintln!(\"{}\", describe(request, kind, opened, url));",
+        "the navigation policy's note in development builds: the decision and the scheme's class \
+         only (src/links.rs, describe, and its test the_note_never_holds_the_address)",
+    ),
+    (
+        "images/mod.rs",
+        "eprintln!(\"{}\", describe(source, status, why));",
+        "the image scheme's note in development builds: the source's name, a status and a fixed \
+         reason, never an address, an id or a token (src/images/mod.rs, describe, and its test \
+         a_note_names_the_source_and_the_status_only)",
+    ),
+    (
+        "images/mod.rs",
+        "eprintln!(\"[images] {step}: the members' pictures could not be moved\");",
+        "a sign-in's or a sign-out's note in development builds when the members' pictures could \
+         not be moved: fixed text only (src/images/mod.rs, lifecycle_note)",
+    ),
+    (
+        "images/store.rs",
+        "eprintln!(\"skipped: no folder here refuses removals to this account\");",
+        "a unit test's fixed note that this account could not make a folder refuse removals",
+    ),
+    (
+        "images/store.rs",
+        "eprintln!(\"skipped: no folder here refuses removals to this account\");",
+        "the same note in a second unit test",
+    ),
+    (
+        "images/store.rs",
+        "eprintln!(\"skipped: no folder here refuses new files to this account\");",
+        "a unit test's fixed note that this account could not make a folder refuse new files",
+    ),
+];
+
 #[test]
 fn the_shell_prints_no_address() {
-    // OP.GG addresses carry Riot IDs, and the repository's logs are public. The shell's one print
-    // is the navigation policy's note in development builds, which holds the decision and the
-    // scheme's class only (src/links.rs, describe, and its test the_note_never_holds_the_address).
+    // OP.GG addresses carry Riot IDs, and the repository's logs are public: every print is listed
+    // in PRINTS with the reason it holds no address.
+    let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut prints = Vec::new();
     for (path, source) in sources() {
-        for (number, line) in source.lines().enumerate() {
+        let file = std::path::Path::new(&path)
+            .strip_prefix(&src)
+            .unwrap()
+            .to_string_lossy()
+            .replace('\\', "/");
+        for line in source.lines() {
             let code = line.trim();
             if code.starts_with("//") {
                 continue;
@@ -367,16 +421,90 @@ fn the_shell_prints_no_address() {
             .iter()
             .any(|call| code.contains(call));
             if printing {
-                prints.push(format!("{path}:{}: {code}", number + 1));
+                prints.push((file.clone(), code.to_owned()));
             }
         }
     }
-    assert_eq!(prints.len(), 1, "{prints:#?}");
-    assert!(
-        prints[0].contains("links.rs")
-            && prints[0].ends_with("eprintln!(\"{}\", describe(request, kind, opened, url));"),
-        "{prints:#?}"
+    prints.sort();
+    let mut listed: Vec<(String, String)> = PRINTS
+        .iter()
+        .map(|(file, code, _reason)| ((*file).to_owned(), (*code).to_owned()))
+        .collect();
+    listed.sort();
+    assert_eq!(prints, listed);
+}
+
+#[test]
+fn the_image_scheme_is_registered_with_the_app_s_version_and_the_release_origins() {
+    let lib = text("src/lib.rs");
+    let run = &lib[position(&lib, "pub fn run()")..];
+    // K11: the version the image sources name is the app's own, from its package information.
+    let version = position(
+        run,
+        "let version = context.package_info().version.to_string();",
     );
+    let managed = position(run, ".manage(images::Images::new(&version))");
+    assert!(version < managed);
+    assert!(
+        run.contains(".register_asynchronous_uri_scheme_protocol(images::SCHEME, image_request)")
+    );
+    assert_eq!(
+        lib.matches("register_asynchronous_uri_scheme_protocol")
+            .count(),
+        1
+    );
+    assert_eq!(lib.matches("register_uri_scheme_protocol").count(), 0);
+    // Each request is answered behind the guard, and the image kept after its answer.
+    let handler = &lib[position(&lib, "fn image_request")..position(&lib, "pub fn run()")];
+    let guarded = position(handler, "images::ResponderGuard::new(");
+    let served = position(
+        handler,
+        ".serve(shell.server.as_ref().ok(), &label, &request, cache_dir)",
+    );
+    let answered = position(handler, "guard.respond(response);");
+    let kept = position(handler, "pending.keep().await;");
+    assert!(guarded < served && served < answered && answered < kept);
+    // No build path sets other origins for Data Dragon or CommunityDragon: only tests do.
+    for (path, source) in sources() {
+        let file = path.replace('\\', "/");
+        let defining = file.ends_with("src/images/mod.rs") || file.ends_with("src/images/route.rs");
+        if !defining {
+            assert!(!source.contains("with_origins("), "{file}");
+            assert!(!source.contains("Origins::new("), "{file}");
+        }
+    }
+}
+
+#[test]
+fn a_sign_in_and_a_sign_out_move_the_members_pictures_and_never_fail_on_it() {
+    let commands = text("src/commands.rs");
+    let sign_in = &commands[position(&commands, "pub async fn sign_in(")
+        ..position(&commands, "pub async fn sign_out(")];
+    // After a sign-in the server accepted, and only then.
+    let signed = position(
+        sign_in,
+        "let reply = server.sign_in(&username, &password).await?;",
+    );
+    let accepted = position(sign_in, "if reply.status == 200 {");
+    let session = position(
+        sign_in,
+        "let session = server.image_session().ok().flatten();",
+    );
+    let moved = position(sign_in, "images.signed_in(session, cache_dir(&app)).await;");
+    assert!(signed < accepted && accepted < session && session < moved);
+    assert!(
+        !sign_in[moved..].contains('?'),
+        "the move never fails the sign-in"
+    );
+    // After a sign-out, whatever the server or the credential store answered: nothing returns
+    // before the move.
+    let sign_out = &commands[position(&commands, "pub async fn sign_out(")
+        ..position(&commands, "pub async fn server_request(")];
+    let out = position(sign_out, "Ok(server) => server.sign_out().await,");
+    let moved = position(sign_out, "images.signed_out(cache_dir(&app)).await;");
+    assert!(out < moved);
+    assert!(!sign_out[..moved].contains('?'));
+    assert!(!sign_out[..moved].contains("return"));
 }
 
 #[test]

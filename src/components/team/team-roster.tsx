@@ -26,6 +26,7 @@ import { BrandMark } from "@/components/brand-mark";
 import { toast } from "@/components/ui/toast";
 import { useLoopTrack, useSnapIndex, type SnapIndex } from "@/components/ui/use-loop-track";
 import { cn } from "@/lib/cn";
+import { imageSrc } from "@/lib/image-src";
 import { assignmentStatus } from "@/domain/roster";
 import { WIN_RATE_MIN_GAMES, WIN_RATE_TONE_CLASS, winRateTone } from "@/domain/stats/win-rate";
 import { CardSocialIcons, SocialLinks } from "@/components/players/social-links";
@@ -1224,7 +1225,7 @@ export function TeamRoster({ team, slots, complete, champions, canManageLineup, 
               // Lazy: the server then names it in no preload, and where the floor is hidden (phones,
               // tablets, narrower desktops) it is never fetched.
               // eslint-disable-next-line @next/next/no-img-element -- the team's validated logo, decorative
-              <img src={team.logoStill ?? team.logo} alt="" loading="lazy" decoding="async" className="absolute left-1/2 top-[38%] h-[min(9rem,45%)] w-auto -translate-x-1/2 -translate-y-1/2 opacity-[0.07] grayscale" />
+              <img src={imageSrc(team.logoStill ?? team.logo)} alt="" loading="lazy" decoding="async" className="absolute left-1/2 top-[38%] h-[min(9rem,45%)] w-auto -translate-x-1/2 -translate-y-1/2 opacity-[0.07] grayscale" />
             ) : (
               <span className="absolute inset-x-0 top-[45%] -translate-y-1/2 pl-(--tracking-tagline) text-center text-[clamp(3rem,7vw,7.5rem)] font-black uppercase leading-none tracking-tagline text-fg opacity-[0.035]">{team.shortName}</span>
             )}

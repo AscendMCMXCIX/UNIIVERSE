@@ -30,6 +30,13 @@ reqwest = { version = "0.13", default-features = false, features = ["rustls-no-p
 rustls = { version = "0.23", default-features = false, features = ["ring"] }
 url = "2"
 thiserror = "2"
+# The image cache (src/images): SHA-256 for its file names, the one percent-decoding of the paths
+# it allows (url re-exports only form decoding, which reads '+' as a space), and the fetches'
+# single flight, permits and deadlines, with its disk work on tokio's blocking threads (rt: Tauri's
+# own runtime is tokio's, and already has the feature). All three are already in the lock.
+ring = "0.17"
+percent-encoding = "2.3"
+tokio = { version = "1", features = ["rt", "sync", "time"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-native-keyring-store = "1.1.0"
@@ -52,6 +59,7 @@ linux-keyutils-keyring-store = "1.0.0"
 [dev-dependencies]
 base64 = "0.22"
 minisign-verify = "0.3"
+tempfile = "3"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "io-util"] }
 
 [target.'cfg(windows)'.dev-dependencies]
