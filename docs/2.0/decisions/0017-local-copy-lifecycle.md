@@ -73,8 +73,8 @@ In `docs/2.0/PLAN.md` §1's levels.
   - The desktop's unit tests of the lifecycle, the recovery log, the handle and runtime watches and the start screen; 19 of 19 mutations killed on the window's side.
   - `apps/desktop/e2e/copy-lifecycle.spec.ts`: the design's 16 cases on persistent Chromium profiles, with the start screen's screenshots at 768×520 and 1440×900, at scales 1 and 2, and its release subset on the release flavor.
 - **Tested on Windows**, on GitHub's windows-2025 runner, in Desktop runs started by hand:
-  - the desktop's unit tests (54 files, 750 passed) and its browser specs, `copy-lifecycle.spec.ts`'s 26 tests among them, in Playwright's Chromium on the runner (run 48730525376), not in WebView2;
-  - in WebView2, the release start made and opened `uniiverse-copy` in OPFS (runs 48730525376 and 48732944342), and did so inside the MSIX package (run 48732136431); the test shell started on its own disk store (run 48732944342).
+  - the desktop's unit tests (54 files, 750 passed) and its browser specs, `copy-lifecycle.spec.ts`'s 26 tests among them, in Playwright's Chromium on the runner (run 48730525376), not in WebView2; again in phase 7's exit check (run 48780772937 at `eb0693c`): the unit tests, 59 files, 885 passed and 9 skipped, and the specs, `copy-lifecycle.spec.ts`'s 24 passed and 2 skipped by design (cases 6 and 13 run on the release build alone);
+  - in WebView2, the release start made and opened `uniiverse-copy` in OPFS (runs 48730525376, 48732944342 and 48780772937), and did so inside the MSIX package (runs 48732136431 and 48780772937); the test shell started on its own disk store (runs 48732944342 and 48780772937).
 - **Not yet in WebView2:** damage, replacement and Repair; which error names a file held by Defender, the indexer or another process gives; a real full disk; removing about 4,000 pool files on NTFS; the timings (the check, the watchdog's margin on a slow disk); whether `persist()` is granted; the start screen at 125–200% scaling. A power loss can be tested on real hardware only.
 
 ## Review
