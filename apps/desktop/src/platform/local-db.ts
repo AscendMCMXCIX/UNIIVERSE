@@ -5,7 +5,8 @@
   (src/testing/db.worker.ts), so the release build never holds the test migrations.
 */
 import { PGliteWorker } from "@electric-sql/pglite/worker";
-import { connectLocalDatabase } from "./db-connect";
+import { connectLocalDatabase, type Connected, type ConnectHandlers } from "./db-connect";
+import { WorkerLoadError } from "./db-messages";
 import type { LocalDbMeta } from "./db-worker-body";
 
 /**
@@ -19,8 +20,17 @@ import type { LocalDbMeta } from "./db-worker-body";
  */
 export const ELECTION_ID_PREFIX = "uniiverse-copy:";
 
-/** The database, once its worker reports it ready; a failure to open or prepare it throws (db-connect.ts). */
-export async function openLocalDatabase(startWorker: () => Worker, meta: LocalDbMeta): Promise<PGliteWorker> {
-  const worker = startWorker();
-  return connectLocalDatabase(worker, () => PGliteWorker.create(worker, { id: ELECTION_ID_PREFIX + crypto.randomUUID(), meta }));
+/**
+ * The database, with the worker's report, once the worker reports it ready; a failure to open or
+ * prepare it throws, its worker stopped (db-connect.ts). A worker that cannot even be constructed is
+ * a WorkerLoadError, as one whose script does not load.
+ */
+export async function openLocalDatabase(startWorker: () => Worker, meta: LocalDbMeta, handlers: ConnectHandlers = {}): Promise<Connected<PGliteWorker>> {
+  let worker: Worker;
+  try {
+    worker = startWorker();
+  } catch (error) {
+    throw new WorkerLoadError(`The local database could not be opened: its worker could not start (${error instanceof Error ? error.message : String(error)})`, { cause: error });
+  }
+  return connectLocalDatabase(worker, () => PGliteWorker.create(worker, { id: ELECTION_ID_PREFIX + crypto.randomUUID(), meta }), handlers);
 }

@@ -12,6 +12,16 @@
       rebuild;
     - once armed (after ready), a failure is reported instead: disk-full for QuotaExceededError,
       crashed for anything else (db-messages.ts, uniiverse:db-runtime).
+  It also watches each access handle's write and truncate (FileSystemSyncAccessHandle), for a full
+  disk alone (QuotaExceededError). PGlite's file system turns that refusal into an Emscripten
+  FS.ErrnoError (errno 22) that names nothing, and PostgreSQL into "PGlite failed to initialize
+  properly" when it cannot start, which reads as damage: a full disk at the start had the copy deleted,
+  or its making stopped as a broken build. The window's low-storage reading did not catch it in
+  Chromium 158, whose navigator.storage.estimate() does not show a DevTools quota override its access
+  handles obey (e2e/copy-lifecycle.spec.ts, case 15). So:
+    - a write refused before arm() fails nothing by itself, as PostgreSQL may go on without it; a
+      start that then fails, failed for the full disk (refusedWrite(), read by db-worker-body.ts);
+    - once armed, a refused write is reported as disk-full.
   Errors are always rethrown unchanged, and calls that succeed are untouched. It couples to the calls
   OpfsAhpFS makes, hence the exact PGlite version (package.json).
 
@@ -20,12 +30,14 @@
 */
 import type { DbRuntime } from "./db-messages";
 
-/** The prototypes whose methods the watch wraps: in a worker, FileSystemDirectoryHandle's and FileSystemFileHandle's. */
+/** The prototypes whose methods the watch wraps: in a worker, FileSystemDirectoryHandle's, FileSystemFileHandle's and FileSystemSyncAccessHandle's. */
 export interface HandlePrototypes {
   /** Holds getFileHandle. */
   directory?: object;
   /** Holds createSyncAccessHandle. */
   file?: object;
+  /** Holds write and truncate, which a full disk refuses. */
+  access?: object;
 }
 
 export interface HandleWatch {
@@ -37,6 +49,8 @@ export interface HandleWatch {
    * rather than failing the start.
    */
   arm(): void;
+  /** The first write refused for want of space (QuotaExceededError) before arm(), or undefined. */
+  refusedWrite(): unknown;
   /** Puts back the methods it wrapped. */
   uninstall(): void;
 }
@@ -70,23 +84,44 @@ export function watchHandles(prototypes: HandlePrototypes, report: (message: DbR
     }
   };
 
+  let refused: { error: unknown } | null = null;
+  const refusedSpace = (error: unknown) => {
+    if (nameOf(error) !== "QuotaExceededError") return;
+    if (armed) report(handleRuntime(error));
+    else refused ??= { error };
+  };
+
   const restore: (() => void)[] = [];
-  const wrap = (prototype: object | undefined, name: string) => {
+  const wrap = (prototype: object | undefined, name: string, wrapper: (original: Method) => Method) => {
     const holder = prototype as Record<string, unknown> | undefined;
     const original = holder?.[name];
     if (!holder || typeof original !== "function") return;
-    holder[name] = async function (this: unknown, ...args: unknown[]) {
+    holder[name] = wrapper(original as Method);
+    restore.push(() => (holder[name] = original));
+  };
+  const opening = (original: Method): Method =>
+    async function (this: unknown, ...args: unknown[]) {
       try {
-        return await (original as Method).apply(this, args);
+        return await original.apply(this, args);
       } catch (error) {
         seen(error);
         throw error;
       }
     };
-    restore.push(() => (holder[name] = original));
-  };
-  wrap(prototypes.directory, "getFileHandle");
-  wrap(prototypes.file, "createSyncAccessHandle");
+  // Synchronous, as the access handle's own methods are: PGlite's file system calls them inside PostgreSQL's.
+  const writing = (original: Method): Method =>
+    function (this: unknown, ...args: unknown[]) {
+      try {
+        return original.apply(this, args);
+      } catch (error) {
+        refusedSpace(error);
+        throw error;
+      }
+    };
+  wrap(prototypes.directory, "getFileHandle", opening);
+  wrap(prototypes.file, "createSyncAccessHandle", opening);
+  wrap(prototypes.access, "write", writing);
+  wrap(prototypes.access, "truncate", writing);
 
   return {
     failed,
@@ -94,6 +129,7 @@ export function watchHandles(prototypes: HandlePrototypes, report: (message: DbR
       if (first) throw first.error;
       armed = true;
     },
+    refusedWrite: () => refused?.error,
     uninstall: () => {
       for (const undo of restore.splice(0).reverse()) undo();
     },

@@ -103,14 +103,27 @@ function innermost(error: unknown): unknown {
 }
 
 /**
+ * The errno of Emscripten's file system error (FS.ErrnoError), as PGlite's file system throws it
+ * (0.6.1): not an Error, only a name and an errno, which String() would make "[object Object]".
+ */
+function errnoOf(error: unknown): number | undefined {
+  const errno = ownString(error, "name") === "ErrnoError" ? (error as { errno?: unknown }).errno : undefined;
+  return typeof errno === "number" ? errno : undefined;
+}
+
+/**
  * The failure as the window hears it. `stage` is where the worker was; a StageError in the chain
  * knows better (the precheck, a migration, the postcheck) and is read first, with its verdict and the
  * migration that was running.
  */
 export function dbFailure(error: unknown, stage: CopyStage): DbFailure {
-  const staged = chain(error).filter(isStageError);
-  const inner = innermost(error);
-  const failure: DbFailure = { type: "uniiverse:db-failed", stage: staged[0]?.stage ?? stage, message: inner instanceof Error ? inner.message : String(inner) };
+  const causes = chain(error);
+  const staged = causes.filter(isStageError);
+  // A file system error at the end of the chain is the reason, said by its errno.
+  const errno = errnoOf(causes.at(-1));
+  const inner = errno === undefined ? innermost(error) : causes.at(-1);
+  const message = errno !== undefined ? `file system error ${errno}` : inner instanceof Error ? inner.message : String(inner);
+  const failure: DbFailure = { type: "uniiverse:db-failed", stage: staged[0]?.stage ?? stage, message };
   const verdict = staged.find((e) => e.verdict)?.verdict;
   if (verdict) failure.verdict = { kind: verdict.kind, reason: verdict.reason };
   const tag = staged.find((e) => typeof e.tag === "string")?.tag;

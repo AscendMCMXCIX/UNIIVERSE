@@ -3,10 +3,12 @@ import type { DbRuntime } from "./db-messages";
 import { watchHandles } from "./handle-watch";
 
 /*
-  The handle watch (handle-watch.ts), on stand-ins for FileSystemDirectoryHandle.prototype and
-  FileSystemFileHandle.prototype: while the copy starts, the first refused file ends the start with
-  its name; once armed, a refused file is reported as a full disk or a crash; and every call is passed
-  through untouched, its error rethrown as it was. The real file system's cases are the browser specs'.
+  The handle watch (handle-watch.ts), on stand-ins for FileSystemDirectoryHandle.prototype,
+  FileSystemFileHandle.prototype and FileSystemSyncAccessHandle.prototype: while the copy starts, the
+  first refused file ends the start with its name, and a write refused for want of space is kept for
+  the start's failure; once armed, a refused file is reported as a full disk or a crash, and a refused
+  write as a full disk; and every call is passed through untouched, its error rethrown as it was. The
+  real file system's cases are the browser specs'.
 */
 
 const refusal = (name: string) => new DOMException(`refused (${name})`, name);
@@ -26,6 +28,20 @@ function standIns(refuse: Record<string, Error> = {}) {
     },
   };
   return { directory, file, originals: { getFileHandle: directory.getFileHandle, createSyncAccessHandle: file.createSyncAccessHandle } };
+}
+
+/** A stand-in for FileSystemSyncAccessHandle.prototype: write and truncate, synchronous, refusing the files named in `refuse`. */
+function accessStandIn(refuse: Record<string, Error> = {}) {
+  const access = {
+    write(this: { name: string }, buffer: Uint8Array, _options?: { at?: number }): number {
+      if (refuse[this.name]) throw refuse[this.name];
+      return buffer.length;
+    },
+    truncate(this: { name: string }, _size: number): void {
+      if (refuse[this.name]) throw refuse[this.name];
+    },
+  };
+  return { access, originals: { write: access.write, truncate: access.truncate } };
 }
 
 const settled = async (promise: Promise<unknown>) => {
@@ -88,6 +104,42 @@ describe("the handle watch", () => {
     expect(await settled(watch.failed)).toBe("pending");
   });
 
+  it("keeps the first write refused for want of space for the start's failure, failing nothing by itself; other refused writes are not watched", async () => {
+    const quota = refusal("QuotaExceededError");
+    const later = refusal("QuotaExceededError");
+    const closed = refusal("InvalidStateError");
+    const { access } = accessStandIn({ "0001-pool": quota, "0002-pool": later, "0003-pool": closed });
+    const reported: DbRuntime[] = [];
+    const watch = watchHandles({ ...standIns(), access }, (message) => reported.push(message));
+    expect(watch.refusedWrite()).toBeUndefined();
+
+    expect(() => access.write.call({ name: "0003-pool" }, new Uint8Array(8))).toThrow(closed);
+    expect(watch.refusedWrite()).toBeUndefined();
+    expect(() => access.write.call({ name: "0001-pool" }, new Uint8Array(8), { at: 0 })).toThrow(quota);
+    expect(() => access.truncate.call({ name: "0002-pool" }, 8192)).toThrow(later);
+    expect(watch.refusedWrite()).toBe(quota);
+    // The start goes on: PostgreSQL may do without the write.
+    expect(await settled(watch.failed)).toBe("pending");
+    expect(() => watch.arm()).not.toThrow();
+    expect(reported).toEqual([]);
+  });
+
+  it("once armed, reports a write or a truncate refused for want of space as a full disk, rethrowing it; a write that succeeds is untouched", () => {
+    const quota = refusal("QuotaExceededError");
+    const { access } = accessStandIn({ full: quota });
+    const reported: DbRuntime[] = [];
+    const watch = watchHandles({ access }, (message) => reported.push(message));
+    watch.arm();
+    expect(access.write.call({ name: "a-file" }, new Uint8Array(8), { at: 16 })).toBe(8);
+    expect(() => access.write.call({ name: "full" }, new Uint8Array(8))).toThrow(quota);
+    expect(() => access.truncate.call({ name: "full" }, 8192)).toThrow(quota);
+    expect(reported).toEqual([
+      { type: "uniiverse:db-runtime", kind: "disk-full", name: "QuotaExceededError" },
+      { type: "uniiverse:db-runtime", kind: "disk-full", name: "QuotaExceededError" },
+    ]);
+    expect(watch.refusedWrite()).toBeUndefined();
+  });
+
   it("puts the original methods back when uninstalled, and leaves a prototype without them as it is", () => {
     const prototypes = standIns();
     const watch = watchHandles(prototypes, () => {});
@@ -96,6 +148,14 @@ describe("the handle watch", () => {
     watch.uninstall();
     expect(prototypes.directory.getFileHandle).toBe(prototypes.originals.getFileHandle);
     expect(prototypes.file.createSyncAccessHandle).toBe(prototypes.originals.createSyncAccessHandle);
+
+    const { access, originals } = accessStandIn();
+    const writes = watchHandles({ access }, () => {});
+    expect(access.write).not.toBe(originals.write);
+    expect(access.truncate).not.toBe(originals.truncate);
+    writes.uninstall();
+    expect(access.write).toBe(originals.write);
+    expect(access.truncate).toBe(originals.truncate);
 
     const bare = {};
     watchHandles({ directory: bare, file: undefined }, () => {}).uninstall();

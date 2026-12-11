@@ -1,12 +1,14 @@
 /*
   The local copy's lifecycle, on the window's side: what a start does with the copy it finds, and
   with a copy that cannot be opened. It runs before the app renders, so nothing is ever rebuilt
-  under a rendered app.
+  under a rendered app. Where the copy is kept, on disk or in memory, is decided before it runs
+  (copy-store.ts) and given to it (CopyDeps.store); the rest of this concerns the copy on disk.
 
   What it holds to:
-    - the copy holds nothing the server does not have (its session is read-only; the outbox, phase
-      12, is never in it), so a deletion loses no work, and deleteCopy touches exactly the copy's two
-      entries (copy-files.ts);
+    - the copy holds nothing the server does not have: its session is read-only, and every change a
+      member makes goes to the server at once (the owner's decision of 11 Dec 2026, ADR 0021). So a
+      damaged copy is deleted and rebuilt from the server, and no work is lost; deleteCopy touches
+      exactly the copy's two entries (copy-files.ts);
     - before any deletion, a control check passes in the same start: a database at this build's
       schema, made in memory, which proves this build can make the copy it is about to make. The
       one exception is a directory never sealed, which is removed and made again silently;
@@ -20,6 +22,7 @@
   localStorage; the tests pass Node stand-ins and real PGlite.
 */
 import { BUSY_RETRY_DELAYS_MS, COPY_FORMAT, COPY_PG_MAJOR, CopyBusyError, CopyStorageError, currentCopy, deleteCopy, writeSeal, type CopyRoot, type CopyState, type Seal } from "./copy-files";
+import type { CopyStore } from "./copy-store";
 import type { CopyStage, Verdict } from "./db-check";
 import { CopyOpenError, CopyStuckError, WorkerLoadError, type DbReady, type DbStage } from "./db-messages";
 import type { MigrationRequest } from "./db-worker-body";
@@ -120,6 +123,8 @@ export type StartStage = DbStage | { replacing: RebuildKind };
 /** What openCopy asks a worker for: the copy as it is, or a new one. */
 export interface CopyMeta {
   mode: "open" | "create";
+  /** Where the copy is kept (copy-store.ts). A copy in memory is always made ("create"). */
+  store: CopyStore;
   /** The image a new copy starts from (test builds). */
   seed?: Blob;
   /** Test builds only: the migrations ?migrations= asks for, the same for the copy and the control check. */
@@ -133,7 +138,9 @@ export interface OpenedDatabase<C> {
 }
 
 export interface CopyDeps<C extends { close(): Promise<void> }> {
-  /** Whether this web view has what the window needs: the private file system and module workers. The worker checks the rest. */
+  /** Where the copy is kept for this start: the answer of copy-store.ts, chosen once, by the start. */
+  store: CopyStore;
+  /** Whether this web view has what the copy on disk needs: the private file system and module workers. The worker checks the rest. */
   supported: boolean;
   /** The private file system's root. */
   root(): Promise<CopyRoot>;
@@ -156,17 +163,25 @@ export interface CopyDeps<C extends { close(): Promise<void> }> {
   app: string;
   /** Told each stage as the start reaches it (StartStage): the workers' own, and "replacing" as a rebuild begins. */
   onStage(stage: StartStage): void;
-  /** navigator.storage.persist(), asked once a copy is made: its answer goes only into the details. */
+  /** navigator.storage.persist(), asked once a copy is made on disk, never for one in memory: its answer goes only into the details. */
   persist?(): Promise<boolean>;
+  /** Told where the copy on disk stood before this start touched it (currentCopy), for the start screen's details. */
+  found?(state: CopyState): void;
 }
 
-/** The copy, open and checked. */
+/** The copy on disk, open and checked. */
 export interface OpenedCopy<C> extends OpenedDatabase<C> {
+  store: "opfs";
   seal: Seal;
   /** Set when this start replaced the copy, with why. */
   repaired?: RebuildKind;
   /** navigator.storage.persist()'s answer, when this start made the copy. */
   persisted?: boolean;
+}
+
+/** The copy in memory, made and checked at this start: never sealed, never kept, never rebuilt. */
+export interface MemoryCopy<C> extends OpenedDatabase<C> {
+  store: "memory";
 }
 
 /** Less free storage than this, and a failure to open, create or migrate is a full disk. */
@@ -198,7 +213,25 @@ function stopFor(outcome: Classification): StopReason {
 }
 
 /**
- * Opens the local copy for this start, or stops with the reason (CopyStop):
+ * Makes the copy in memory (CopyDeps.store "memory"): from the image in a test build, empty at this
+ * build's schema in a release one. Nothing on disk is read, written or deleted, nothing is logged,
+ * and persist() is not asked: there is nothing to keep. A failure stops the start as a failure while
+ * creating does (app-broken, unless it says more), and is never retried.
+ */
+async function openInMemory<C extends { close(): Promise<void> }>(deps: CopyDeps<C>, withMigrations: <M extends object>(meta: M) => M & { migrations?: MigrationRequest }): Promise<MemoryCopy<C>> {
+  try {
+    const seed = deps.release ? undefined : await deps.image?.();
+    const opened = await deps.open(withMigrations({ mode: "create" as const, store: "memory" as const, ...(seed ? { seed } : {}) }), deps.onStage);
+    return { ...opened, store: "memory" };
+  } catch (error) {
+    const failure = failureOf(error, "create");
+    throw new CopyStop(stopFor(classify(failure, { creating: true, estimateLow: false })), failure, null, { cause: error });
+  }
+}
+
+/**
+ * Opens the local copy for this start, or stops with the reason (CopyStop). In memory, it makes one
+ * (openInMemory). On disk:
  *   - a sealed copy is opened, a busy one asked for again after 500, 1000 and 1500 ms with a fresh
  *     worker (BUSY_RETRY_DELAYS_MS); one the member asked to repair, or marked damaged while the app
  *     ran, is rebuilt;
@@ -211,7 +244,11 @@ function stopFor(outcome: Classification): StopReason {
  * then makes a new one. A start rebuilds at most once: each path reaches a rebuild once, and the
  * copy a rebuild makes is never rebuilt in its turn (a failure while creating stops the start).
  */
-export async function openCopy<C extends { close(): Promise<void> }>(deps: CopyDeps<C>): Promise<OpenedCopy<C>> {
+export function openCopy<C extends { close(): Promise<void> }>(deps: CopyDeps<C> & { store: "opfs" }): Promise<OpenedCopy<C>>;
+export function openCopy<C extends { close(): Promise<void> }>(deps: CopyDeps<C>): Promise<OpenedCopy<C> | MemoryCopy<C>>;
+export async function openCopy<C extends { close(): Promise<void> }>(deps: CopyDeps<C>): Promise<OpenedCopy<C> | MemoryCopy<C>> {
+  const withMigrations = <M extends object>(meta: M): M & { migrations?: MigrationRequest } => (deps.migrations ? { ...meta, migrations: deps.migrations } : meta);
+  if (deps.store === "memory") return openInMemory(deps, withMigrations);
   if (!deps.supported) throw new CopyStop("unsupported", null, null);
   let root: CopyRoot;
   let state: CopyState;
@@ -221,8 +258,8 @@ export async function openCopy<C extends { close(): Promise<void> }>(deps: CopyD
   } catch (error) {
     throw new CopyStop("storage-unavailable", failureOf(error, "seal"), null, { cause: error });
   }
+  deps.found?.(state);
   const log = deps.log.read();
-  const withMigrations = <M extends object>(meta: M): M & { migrations?: MigrationRequest } => (deps.migrations ? { ...meta, migrations: deps.migrations } : meta);
 
   const lowStorage = async (): Promise<boolean> => {
     try {
@@ -247,14 +284,14 @@ export async function openCopy<C extends { close(): Promise<void> }>(deps: CopyD
     let step: FailureStage = "create";
     try {
       const seed = deps.release ? undefined : await deps.image?.();
-      opened = await deps.open(withMigrations({ mode: "create" as const, ...(seed ? { seed } : {}) }), deps.onStage);
+      opened = await deps.open(withMigrations({ mode: "create" as const, store: "opfs" as const, ...(seed ? { seed } : {}) }), deps.onStage);
       // Last: only a copy the worker reported ready and checked is ever sealed.
       step = "seal";
       const seal: Seal = { format: COPY_FORMAT, copyId: deps.newCopyId(), createdAt: new Date(deps.now()).toISOString(), createdBy: seed ? "image" : "empty", pgMajor: COPY_PG_MAJOR, app: deps.app };
       await writeSeal(root, seal);
       deps.log.keepMarksFor(seal.copyId);
       const persisted = deps.persist ? await deps.persist().catch(() => undefined) : undefined;
-      return { ...opened, seal, ...(persisted === undefined ? {} : { persisted }) };
+      return { ...opened, store: "opfs", seal, ...(persisted === undefined ? {} : { persisted }) };
     } catch (error) {
       await opened?.client.close().catch(() => {});
       // A seal that cannot be written leaves the copy unfinished, for the next start to remove.
@@ -286,9 +323,9 @@ export async function openCopy<C extends { close(): Promise<void> }>(deps: CopyD
   const openSealed = async (seal: Seal): Promise<OpenedCopy<C>> => {
     for (let attempt = 0; ; attempt++) {
       try {
-        const opened = await deps.open(withMigrations({ mode: "open" as const }), deps.onStage);
+        const opened = await deps.open(withMigrations({ mode: "open" as const, store: "opfs" as const }), deps.onStage);
         deps.log.keepMarksFor(seal.copyId);
-        return { ...opened, seal };
+        return { ...opened, store: "opfs", seal };
       } catch (error) {
         const failure = failureOf(error, "open");
         const outcome = classify(failure, { creating: false, estimateLow: await lowStorage() });

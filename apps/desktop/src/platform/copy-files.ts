@@ -24,25 +24,6 @@ export const COPY_FORMAT = 1;
  */
 export const COPY_PG_MAJOR = 19;
 
-/**
- * Whether the app's private file system holds a copy under this name: its directory, with something
- * in it. The start chooses to open or to create by it, until the copy's seal decides. An empty
- * directory, which a start that failed before writing anything leaves, is no copy. Only
- * NotFoundError means there is none: any other refusal (the storage cannot be read, a file of that
- * name) is thrown, never taken for "none".
- */
-export async function copyOnDisk(root: { getDirectoryHandle(name: string): Promise<unknown> }, name: string): Promise<boolean> {
-  let directory: unknown;
-  try {
-    directory = await root.getDirectoryHandle(name);
-  } catch (error) {
-    if ((error as { name?: unknown } | null)?.name === "NotFoundError") return false;
-    throw error;
-  }
-  for await (const _ of (directory as { keys(): AsyncIterable<string> }).keys()) return true;
-  return false;
-}
-
 /** The seal: what the window knows of the copy, written once the copy is ready and checked. */
 export interface Seal {
   /** COPY_FORMAT: the seal's own format. */
@@ -211,8 +192,9 @@ async function removeOne(root: CopyRoot, name: string, options: { recursive?: bo
  * Deletes the local copy: its seal, then its directory with everything in it. The contract the
  * rebuild relies on, and phase 8's sign-out and change of member:
  *   - it removes exactly two entries of the root, SEAL_NAME and COPY_NAME, and nothing else: other
- *     files and directories of the root, IndexedDB (the outbox, phase 12) and localStorage (the
- *     recovery log) are left as they are;
+ *     files and directories of the root, IndexedDB and localStorage (the recovery log) are left as
+ *     they are. The copy holds only what the server has (every change goes to the server at once:
+ *     ADR 0021), so what it removes is rebuilt from the server;
  *   - the seal goes first. Interrupted at any point (the app closed, a crash, a held file), what
  *     remains is either the whole sealed copy, untouched, or a directory without a seal, which the
  *     next start reads as incomplete and removes before making a new copy. A deletion cut short

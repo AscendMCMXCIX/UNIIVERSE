@@ -1,11 +1,12 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { CopyBusyError, CopyStorageError } from "./copy-files";
-import { classify, failureOf, type CopyFailure } from "./copy-lifecycle";
-import { CopyOpenError, CopyStuckError, WorkerLoadError } from "./db-messages";
+import { classify, CopyStop, failureOf, openCopy, type CopyDeps, type CopyFailure } from "./copy-lifecycle";
+import { CopyOpenError, CopyStuckError, dbFailure, dbReady, WorkerLoadError } from "./db-messages";
 
 /*
   The classifier (copy-lifecycle.ts): every row of the table, with its precedence, and the window's
-  own errors as it reads them. openCopy, on real PGlite over real files, is
+  own errors as it reads them; and the store openCopy is given: a copy in memory touches nothing on
+  disk and never asks persist(). openCopy on disk, on real PGlite over real files, is
   tests/db/desktop-local-copy.test.ts's (part 2).
 */
 
@@ -131,5 +132,76 @@ describe("the window's errors, as classify reads them", () => {
     expect(failureOf(new CopyStorageError("the seal cannot be read", { cause: unreadable }), "seal")).toEqual({ stage: "seal", name: "NotReadableError", message: "the seal cannot be read" });
     expect(failureOf(new TypeError("Failed to fetch"), "create")).toEqual({ stage: "create", name: "TypeError", message: "Failed to fetch" });
     expect(failureOf("a string", "open")).toEqual({ stage: "open", message: "a string" });
+  });
+});
+
+describe("the store openCopy is given", () => {
+  const client = { close: async () => {} };
+  const report = dbReady("create", { applied: ["0076_x"], checkMs: 4 });
+  /** Stand-ins that record every call, for a copy in memory: the disk, the log and persist() must not be asked. */
+  function standIns(fields: Partial<CopyDeps<typeof client>> = {}) {
+    const calls: string[] = [];
+    const seen = (name: string) => () => void calls.push(name);
+    const deps: CopyDeps<typeof client> = {
+      store: "memory",
+      supported: false,
+      root: async () => {
+        calls.push("root");
+        throw new Error("the disk is not asked for a copy in memory");
+      },
+      open: async (meta, onStage) => {
+        calls.push(`open ${meta.mode} ${meta.store}${meta.seed ? " with the image" : ""}${meta.migrations ? ` ${JSON.stringify(meta.migrations)}` : ""}`);
+        onStage("creating");
+        return { client, report };
+      },
+      control: async () => void calls.push("control"),
+      log: { read: () => (calls.push("log read"), { rebuilds: [] }), recordRebuild: seen("recordRebuild"), markDamaged: seen("markDamaged"), requestRepair: seen("requestRepair"), clearRepair: seen("clearRepair"), keepMarksFor: seen("keepMarksFor") },
+      now: () => 0,
+      sleep: async () => {},
+      estimate: async () => (calls.push("estimate"), {}),
+      release: false,
+      image: async () => (calls.push("image"), new Blob(["the image"])),
+      newCopyId: () => "a-copy",
+      app: "2.0.0-test",
+      onStage: (stage) => void calls.push(`stage ${JSON.stringify(stage)}`),
+      persist: async () => (calls.push("persist"), true),
+      found: seen("found"),
+      ...fields,
+    };
+    return { deps, calls };
+  }
+
+  it("in memory: made from the image in a test build, without the disk, the log, a seal or persist(), whatever the web view supports", async () => {
+    const { deps, calls } = standIns();
+    expect(await openCopy(deps)).toEqual({ store: "memory", client, report });
+    expect(calls).toEqual(["image", "open create memory with the image", 'stage "creating"']);
+  });
+
+  it("in memory: empty in a release build, with the test migrations a test build asks for passed on", async () => {
+    const release = standIns({ release: true });
+    await openCopy(release.deps);
+    expect(release.calls).toEqual(["open create memory", 'stage "creating"']);
+    const withMigrations = standIns({ migrations: { upto: 70 } });
+    await openCopy(withMigrations.deps);
+    expect(withMigrations.calls).toContain('open create memory with the image {"upto":70}');
+  });
+
+  it("in memory: a failure stops the start as one while creating does, at once, with no copy to repair", async () => {
+    const failing = (error: Error) => vi.fn(async () => Promise.reject(new CopyOpenError(dbFailure(error, "create"))));
+    const broken = standIns({ open: failing(new Error("relation does not exist")) });
+    const stop = await openCopy(broken.deps).catch((caught: unknown) => caught);
+    expect(stop).toBeInstanceOf(CopyStop);
+    expect(stop).toMatchObject({ reason: "app-broken", copyId: null, failure: { stage: "create", message: "relation does not exist" } });
+    const memory = standIns({ open: failing(new RangeError("WebAssembly.Memory(): could not allocate memory")) });
+    expect(await openCopy(memory.deps).catch((caught: unknown) => caught)).toMatchObject({ reason: "resources" });
+    // Asked once each, and nothing else: no retry, no disk, no persist().
+    expect([vi.mocked(broken.deps.open).mock.calls.length, vi.mocked(memory.deps.open).mock.calls.length]).toEqual([1, 1]);
+    expect([...broken.calls, ...memory.calls]).toEqual(["image", "image"]);
+  });
+
+  it("on disk: a web view without the private file system stops as unsupported before the disk is asked", async () => {
+    const { deps, calls } = standIns({ store: "opfs", supported: false });
+    expect(await openCopy(deps).catch((caught: unknown) => caught)).toMatchObject({ reason: "unsupported", failure: null, copyId: null });
+    expect(calls).toEqual([]);
   });
 });

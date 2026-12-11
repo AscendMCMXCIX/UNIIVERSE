@@ -8,24 +8,14 @@ import { addressReads, codeNames, pageReads, valueImports } from "../../build/so
 
 /*
   The release build's start inputs (start-inputs.ts), which src/platform/start.ts runs on: the local
-  copy, opened when it is on disk and made empty when it is not, in the release build's database
-  worker, with nobody signed in and nothing known of the server. The test flavor swaps them for
-  src/testing/start-inputs.ts (vite.config.ts), so the release build holds no demo database, no
-  address parameter, no test migration and no test hook. The release flavor itself is tested in
-  e2e/release.spec.ts.
+  copy, on disk, in the release build's database worker, with nobody signed in and nothing known of
+  the server. The test flavor swaps them for src/testing/start-inputs.ts (vite.config.ts), so the
+  release build holds no demo database, no memory store, no address parameter, no test migration and
+  no test hook. The release start runs for real in start-address.test.ts; the release flavor itself
+  is tested in e2e/release.spec.ts.
 */
 
-const client = { kind: "the local copy's client" };
-vi.mock(import("./local-db"), async (importOriginal) => ({ ...(await importOriginal()), openLocalDatabase: vi.fn(async () => client as never) }));
-vi.mock(import("./copy-files"), async (importOriginal) => ({ ...(await importOriginal()), copyOnDisk: vi.fn(async () => false) }));
-
-const { openLocalDatabase } = await import("./local-db");
-const { copyOnDisk } = await import("./copy-files");
 const { startInputs } = await import("./start-inputs");
-
-/** The origin-private file system's root, as the start asks for it. */
-const opfsRoot = { kind: "the origin-private file system's root" };
-vi.stubGlobal("navigator", { storage: { getDirectory: async () => opfsRoot } });
 
 /** The workers a start inputs' factory starts. */
 const started: Array<{ url: string; options: unknown }> = [];
@@ -42,27 +32,17 @@ const read = (file: string) => readFileSync(new URL(file, import.meta.url), "utf
 
 describe("the release build's start inputs", () => {
   beforeEach(() => {
-    vi.mocked(openLocalDatabase).mockClear();
     started.length = 0;
   });
 
-  it("open the local copy, uniiverse-copy, when it is on disk", async () => {
-    vi.mocked(copyOnDisk).mockResolvedValueOnce(true);
-    expect(await startInputs.openDatabase()).toBe(client);
-    expect(vi.mocked(copyOnDisk).mock.lastCall).toStrictEqual([opfsRoot, "uniiverse-copy"]);
-    expect(vi.mocked(openLocalDatabase).mock.calls).toStrictEqual([[expect.any(Function), { mode: "open", name: "uniiverse-copy" }]]);
+  it("give the copy a release build and its worker alone: no image, no test migration, no memory store, no store asked for", () => {
+    const copy = startInputs.copy();
+    expect(Object.keys(copy).sort()).toEqual(["release", "startWorker"]);
+    expect(copy.release).toBe(true);
   });
 
-  it("make it empty when there is none: no image to start from", async () => {
-    vi.mocked(copyOnDisk).mockResolvedValueOnce(false);
-    expect(await startInputs.openDatabase()).toBe(client);
-    expect(vi.mocked(openLocalDatabase).mock.calls).toStrictEqual([[expect.any(Function), { mode: "create", name: "uniiverse-copy" }]]);
-  });
-
-  it("start the release build's database worker, src/platform/db.worker.ts, as a module", async () => {
-    await startInputs.openDatabase();
-    const [startWorker] = vi.mocked(openLocalDatabase).mock.calls[0] ?? [];
-    startWorker?.();
+  it("start the release build's database worker, src/platform/db.worker.ts, as a module", () => {
+    startInputs.copy().startWorker();
     expect(started).toHaveLength(1);
     expect(started[0]?.url).toMatch(/\/src\/platform\/db\.worker\.ts$/);
     expect(started[0]?.options).toStrictEqual({ type: "module", name: "uniiverse-db" });
@@ -77,7 +57,7 @@ describe("the release build's start inputs", () => {
   });
 
   it("set no hook: neither opened nor started is there", () => {
-    expect(Object.keys(startInputs).sort()).toEqual(["openDatabase", "serverFacts", "session"]);
+    expect(Object.keys(startInputs).sort()).toEqual(["copy", "serverFacts", "session"]);
   });
 });
 
@@ -86,13 +66,19 @@ describe("the start's own source", () => {
     expect(pageReads(read(file))).toEqual([]);
   });
 
-  it("the release inputs import only ./copy-files and ./local-db: not PGlite on this thread, not db-prepare", () => {
-    const loaded = valueImports(read("start-inputs.ts"));
-    expect(loaded).toEqual(["./copy-files", "./local-db"]);
+  it("the release inputs load nothing when they run: not PGlite on this thread, not db-prepare; the start opens the copy (copy-window.ts)", () => {
+    expect(valueImports(read("start-inputs.ts"))).toEqual([]);
   });
 
   it("the start takes its inputs from ./start-inputs, the module the test flavor swaps", () => {
     expect(valueImports(read("start.ts"))).toContain("./start-inputs");
+  });
+
+  it("the copy's store is chosen in one place, once: chooseStore, called by the start alone", () => {
+    const modules = desktopModules();
+    expect(modules.filter((file) => codeNames(readModule(file)).has("chooseStore")).sort()).toEqual(["platform/copy-store.ts", "platform/start.ts"]);
+    const calls = (file: string) => readModule(file).match(/\bchooseStore\(/g)?.length ?? 0;
+    expect(calls("platform/start.ts")).toBe(1);
   });
 });
 
@@ -148,6 +134,7 @@ describe("one start, for both flavors", () => {
 const ADDRESS_READERS: Record<string, string> = {
   "router/": "the router: it follows the address, keeps its history and gives each page its location",
   "shims/next-link.tsx": "the web's links: whether a link stays in the app is decided against the page's address",
+  "platform/copy-window.ts": "the start screen's Try again, Repair and Restart now reload the page (location.reload()); it reads nothing of the address",
 };
 const listedReader = (reader: string, file: string) => (reader.endsWith("/") ? file.startsWith(reader) : file === reader);
 

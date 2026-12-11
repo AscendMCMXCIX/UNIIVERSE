@@ -38,7 +38,7 @@
   - release mode: the release build has none of the test flavor's hooks, at launch or at an address
     that asks for them, its address parameters (?as=, ?store=, ?riot=) change nothing, and it holds
     no demo image and asks for none; its start opens its own local copy (uniiverse-copy) with nobody
-    signed in, or stops with its reason where the web view has no OPFS;
+    signed in, or, where the web view has no OPFS, shows the start screen's unsupported stop screen;
   - test mode: the test build has the test flavor's four hooks, starts on its disk store in a copy of
     its own where the web view has OPFS, and renders the member's Team Hub on the in-memory store.
 
@@ -1536,19 +1536,22 @@ try {
   const originPrivateRoot = async () =>
     (await inPage(`const root = await navigator.storage.getDirectory(); const names = []; for await (const name of root.keys()) names.push(name); return names.sort();`)).value ?? [];
   /**
-   * Where the app's start has come to in the window's document: its start stopped with its reason, a
-   * page with its heading, or the router's alert; with the test flavor's hooks the window holds and
-   * the paths the document's resource timings list. Null while it is still starting.
+   * Where the app's start has come to in the window's document: the start screen's stop screen
+   * (src/platform/start-screen.tsx: its reason, data-reason, and its title), the start's failure in
+   * place of the page, a page with its heading, or the router's alert; with the test flavor's hooks
+   * the window holds and the paths the document's resource timings list. Null while it is still
+   * starting.
    */
   const startState = async () => {
     const now = (
-      await inPage(`const text = document.body.innerText.trim();
+      await inPage(`const text = document.body.innerText.trim(); const stop = document.querySelector('[data-testid="start-stop"]');
         return { path: location.pathname, failed: text.startsWith("UNIIVERSE could not start"), text: text.slice(0, 160),
+          stop: stop?.getAttribute("data-reason") ?? null, title: stop?.querySelector("h1")?.textContent.trim() ?? null,
           heading: document.querySelector("h1")?.textContent.trim() || null, alert: document.querySelector('[role="alert"]')?.textContent.trim() ?? null,
           hooks: ${JSON.stringify(hookNames)}.filter((name) => name in window),
           resources: performance.getEntriesByType("resource").map((entry) => { try { return new URL(entry.name).pathname; } catch { return entry.name; } }) };`)
     ).value;
-    return now && (now.failed || now.alert !== null || now.heading !== null) ? now : null;
+    return now && (now.failed || now.stop !== null || now.alert !== null || now.heading !== null) ? now : null;
   };
   /** Opens `address` of the app's origin in the session's window, a new document where the app starts again, and waits for an outcome held for a second. */
   const openedAt = async (address) => {
@@ -1559,7 +1562,7 @@ try {
       `the start's outcome at ${address}`,
       async () => {
         const now = await startState();
-        const key = now && JSON.stringify([now.path, now.failed, now.heading, now.alert]);
+        const key = now && JSON.stringify([now.path, now.failed, now.stop, now.heading, now.alert]);
         if (key !== last) {
           last = key;
           since = Date.now();
@@ -1571,31 +1574,41 @@ try {
     ).catch(() => null);
   };
   const describeOutcome = (seen) =>
-    seen ? `at ${seen.path}: ${seen.failed ? seen.text : seen.alert !== null ? `alert "${seen.alert}"` : `heading "${seen.heading}"`}` : "no start failure, alert or page within 60 s";
+    seen
+      ? `at ${seen.path}: ${seen.stop !== null ? `the start screen's ${seen.stop} stop screen, "${seen.title}"` : seen.failed ? seen.text : seen.alert !== null ? `alert "${seen.alert}"` : `heading "${seen.heading}"`}`
+      : "no start failure, stop screen, alert or page within 60 s";
   /** An outcome as the address-parameter check compares two: what came, and where. */
-  const endedWith = (seen) => (seen === null ? "nothing" : `${seen.failed ? "the start stopped" : seen.alert !== null ? `the alert "${seen.alert}"` : `"${seen.heading}"`} at ${seen.path}`);
+  const endedWith = (seen) =>
+    seen === null
+      ? "nothing"
+      : `${seen.stop !== null ? `the ${seen.stop} stop screen` : seen.failed ? "the start stopped" : seen.alert !== null ? `the alert "${seen.alert}"` : `"${seen.heading}"`} at ${seen.path}`;
   const { copy: COPY_NAME, testCopy: TEST_COPY } = copyNames(root);
   if (mode === "release") {
     // The release shell embeds the release build (vite.config.ts's release flavor): no test hooks,
     // the local copy, nobody signed in (src/platform/start-inputs.ts). Without OPFS (WebKitGTK) its
-    // start stops with its reason; with OPFS it opens the empty copy, and "/" goes to /public, which
-    // shows the router's alert until the first sync, as e2e/release.spec.ts holds in Chromium. WebView2
-    // has an origin-private file system, so on Windows the start must open the copy on it: a WebView2
-    // without one fails there. The test flavor's address parameters (?as=, ?store=, ?riot=) are not
-    // the release build's, so /team ends where /team?as=member&store=memory&riot=on does; and the
-    // release shell holds no demo image, nor does any document of it ask for one.
+    // start shows the start screen's unsupported stop screen (src/platform/start-screen.tsx), rather
+    // than an empty window or a bare failure; with OPFS it opens the empty copy, and "/" goes to
+    // /public, which shows the router's alert until the first sync, as e2e/release.spec.ts holds in
+    // Chromium. WebView2 has an origin-private file system, so on Windows the start must open the
+    // copy on it: a WebView2 without one fails there. The test flavor's address parameters (?as=,
+    // ?store=, ?riot=) are not the release build's, so /team ends where
+    // /team?as=member&store=memory&riot=on does; and the release shell holds no demo image, nor does
+    // any document of it ask for one.
     const launched = await until(
       "the start's outcome",
       async () => {
         const now = await startState();
-        return now && (now.failed || now.alert !== null) ? now : null;
+        return now && (now.failed || now.stop !== null || now.alert !== null) ? now : null;
       },
       60000,
     ).catch(() => null);
     const roots = page.opfs ? await originPrivateRoot() : null;
     if (page.opfs) record(CHECK.start, launched?.path === "/public" && launched.alert === "Something went wrong while opening this page.", describeOutcome(launched));
     else if (windows) record(CHECK.start, false, `this WebView2 offers no origin-private file system, which the app's local copy needs (${describeOutcome(launched)})`);
-    else record(CHECK.start, launched?.failed === true, `without OPFS the start stops with its reason rather than leaving the window empty: ${describeOutcome(launched)}`);
+    else {
+      record(CHECK.start, launched?.stop === "unsupported", `without OPFS the start shows the start screen's unsupported stop screen, rather than an empty window or a bare failure: ${describeOutcome(launched)}`);
+      if (launched?.stop) info(`the start screen reads: "${launched.title}"`);
+    }
     const asking = "/team?as=member&store=memory&riot=on";
     const plain = await openedAt("/team");
     const asked = await openedAt(asking);
@@ -1648,18 +1661,23 @@ try {
     // The test shell embeds the test flavor (src/testing/start-inputs.ts): the web app's synthetic
     // demo database, ?as= and ?store=memory, and the hooks the checks read. At launch its start copies
     // the demo image into the origin-private file system, under the test flavor's own name, and opens
-    // it there; WebKitGTK has none, so there the start stops, and the member's Team Hub is rendered on
-    // the in-memory store (?store=memory) on both platforms.
+    // it there; WebKitGTK has none, so there the start shows the start screen's unsupported stop
+    // screen, and the member's Team Hub is rendered on the in-memory store (?store=memory) on both
+    // platforms.
     const atLaunch = (await inPage(`return ${JSON.stringify(hookNames)}.filter((name) => name in window);`)).value ?? [];
+    /** The start at launch: its first page rendered (the boot hook), the start screen's stop screen, or the start's failure. */
     const launched = await until(
       "the start's outcome",
       async () =>
         (
-          await inPage(`const text = document.body.innerText.trim(); const boot = window.__desktopBoot ?? null;
-            return boot || text.startsWith("UNIIVERSE could not start") ? { boot, text: text.slice(0, 160) } : null;`)
+          await inPage(`const text = document.body.innerText.trim(); const boot = window.__desktopBoot ?? null; const stop = document.querySelector('[data-testid="start-stop"]');
+            return boot || stop || text.startsWith("UNIIVERSE could not start")
+              ? { boot, stop: stop?.getAttribute("data-reason") ?? null, title: stop?.querySelector("h1")?.textContent.trim() ?? null, text: text.slice(0, 160) }
+              : null;`)
         ).value,
       60000,
     ).catch(() => null);
+    const launchedWith = launched === null ? "no outcome within 60 s" : launched.stop !== null ? `the start screen's ${launched.stop} stop screen, "${launched.title}"` : launched.text;
     if (page.opfs) {
       const roots = await originPrivateRoot();
       const boot = launched?.boot ?? null;
@@ -1667,10 +1685,11 @@ try {
       record(
         CHECK.diskStore,
         onDisk && roots.includes(TEST_COPY) && !roots.includes(COPY_NAME),
-        `${onDisk ? `the copy was ${boot.existing === 1 ? "opened" : "made from the demo image"}, its database ready at ${Math.round(boot.opened)} ms` : launched ? launched.text : "no outcome within 60 s"}; the origin-private file system holds ${roots.length ? roots.join(", ") : "nothing"}`,
+        `${onDisk ? `the copy was ${boot.existing === 1 ? "opened" : "made from the demo image"}, its database ready at ${Math.round(boot.opened)} ms` : launchedWith}; the origin-private file system holds ${roots.length ? roots.join(", ") : "nothing"}`,
       );
-    } else if (windows) record(CHECK.diskStore, false, `this WebView2 offers no origin-private file system (${launched ? launched.text : "no outcome within 60 s"})`);
-    else skip(CHECK.diskStore, `WebKitGTK has no origin-private file system, so the start at launch stops (${launched ? launched.text : "no outcome within 60 s"}); the disk store is held on Windows`);
+    } else if (windows) record(CHECK.diskStore, false, `this WebView2 offers no origin-private file system (${launchedWith})`);
+    else if (launched?.stop === "unsupported") skip(CHECK.diskStore, `WebKitGTK has no origin-private file system, so the start at launch shows the start screen's unsupported stop screen ("${launched.title}"); the disk store is held on Windows`);
+    else skip(CHECK.diskStore, `WebKitGTK has no origin-private file system; the start at launch did not show the unsupported stop screen (${launchedWith}); the disk store is held on Windows`);
     await wd("POST", `/session/${session}/url`, { url: `${page.origin}/team?as=member&store=memory` });
     const shown = await until(
       "the Team Hub page",
