@@ -172,7 +172,7 @@ const WEBSITE_USES = [
 const DESKTOP_SENTENCES = [
   // A6: a Windows app for the same members, installed privately, with no public download or listing.
   "Desktop app (being added): a Windows app for the same members, installed privately, with no public download or listing.",
-  // ADR 0007: the key exists only in the server's environment; nothing in the desktop app holds or requests it.
+  // ADR 0007, as ADR 0019 corrects it: the key is server-side only (production's Vercel environment, and a protected GitHub Actions environment only if the global builds are switched on); nothing in the desktop app holds or requests it.
   "Same product and key: the app holds no key and makes no Riot API calls.",
   // ADR 0007 (by sync, or read on demand) and ADR 0012: the action call runs the web's own server actions, linking an account among them.
   "Its Riot API data comes only from the UNIIVERSE server, by sync or when a page needs it; what the app asks the server to fetch from Riot (such as opening a game, a refresh or linking an account) goes through the website's own server actions, with their existing limits, so the server's Riot jobs, Riot endpoints and rate limits are unchanged.",
@@ -273,7 +273,7 @@ describe("the registration's description", () => {
       // Item 2 (A6 and D9: CommunityDragon's art on both clients, and its copies on each PC), with the stand-ins, the shards' names and the site icons.
       "2. Our website shows rank crests and role icons that browsers load from CommunityDragon (raw.communitydragon.org)",
       "signed-out visitors see the role icons on our public team page",
-      "The desktop app would keep copies of the same 15 small files on each PC, for display only.",
+      "If we enable them, the desktop app keeps copies of the same 15 small files on each PC, for display only.",
       // The desktop paragraph's stand-ins (tier-coloured dots, and our own role shapes drawn after Riot's position icons).
       "For now it shows stand-ins instead, as the website does when the files cannot be loaded: a dot in the tier's colour, and simple role shapes of our own, drawn after Riot's position icons.",
       "Is showing CommunityDragon's copies acceptable, on the website and cached on each PC, and are our role shapes acceptable as stand-ins?",
@@ -291,7 +291,7 @@ describe("the registration's description", () => {
     for (const words of [
       "We have built a collector for the builds and runes on our Champions page.",
       // The workflow's one daily schedule, and the app's own key as a secret of its Actions environment (switch.test.ts holds the environment).
-      "Once a day, a scheduled job on GitHub Actions would use the same key as our website, kept as a GitHub Actions secret,",
+      "Once a day, a scheduled job on GitHub Actions would use the same key as our website, kept as a secret of a protected GitHub Actions environment,",
       // Pending: not in "Endpoints used", and the client refuses it while GLOBAL_BUILDS_REGISTERED is false.
       "(LEAGUE-EXP-V4, which we do not use today)",
       // One player a drawn page (PLAYERS_PER_DRAW), as the description's builds sentences say.
