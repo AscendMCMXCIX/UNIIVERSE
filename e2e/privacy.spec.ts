@@ -62,8 +62,9 @@ test("is public, linked from sign-in, and lists what is stored, who sees it and 
   expect(imageHosts.length).toBeGreaterThan(0);
   const NAMED: Record<string, string> = { "https://ddragon.leagueoflegends.com": "Riot's image servers", "https://raw.communitydragon.org": "CommunityDragon" };
   for (const host of imageHosts) {
-    expect(NAMED[host], `${host} has a name in the notice's services list`).toBeDefined();
-    await expect(services).toContainText(NAMED[host]);
+    const named = NAMED[host];
+    expect(named, `${host} has a name in the notice's services list`).toBeDefined();
+    if (named) await expect(services).toContainText(named);
   }
   expect(await fitsWidth(guest)).toBe(true);
   await context.close();
