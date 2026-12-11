@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import path from "node:path";
 import { ESLint } from "eslint";
-import { DISPLAY_TIME_ZONE, calendarDay, localPeriodStarts, formatCompactCount, formatCount, formatDate, formatDateTime, formatDateTimeAfter, formatDayMonth, formatIsoDay, formatKilo, formatNumber, formatOrdinal, formatPerRank, formatSeconds, formatTimeOfDay, isoDay, timeAgo, formatLpChange, percentRange } from "./format";
+import { DISPLAY_TIME_ZONE, calendarDay, localPeriodStarts, formatCompactCount, formatCount, formatDate, formatDateTime, formatDateTimeAfter, formatDayMonth, formatIsoDay, formatKilo, formatNumber, formatOrdinal, formatPerRank, formatSeconds, formatTimeOfDay, isoDay, timeAgo, formatLpChange, formatSigned, percentRange } from "./format";
 
 /*
   Every date on the site is written in the installation's time zone (Sydney unless
@@ -142,6 +142,15 @@ describe("numbers", () => {
     expect(formatLpChange(24)).toBe("+24 LP");
     expect(formatLpChange(-21)).toBe("\u221221 LP");
     expect(formatLpChange(0)).toBe("0 LP");
+  });
+
+  it("write a signed figure with a plus, a true minus, and no sign where it rounds to zero (the multikills' Performance)", () => {
+    expect(formatSigned(12.44, 1)).toBe("+12.4");
+    expect(formatSigned(-3.06, 1)).toBe("\u22123.1");
+    expect(formatSigned(0, 1)).toBe("0.0");
+    expect(formatSigned(-0.04, 1)).toBe("0.0");
+    expect(formatSigned(0.05, 1)).toBe("+0.1");
+    expect(formatSigned(1234.5, 1)).toBe("+1,234.5");
   });
 });
 

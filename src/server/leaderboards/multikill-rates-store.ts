@@ -6,7 +6,7 @@ import { getOrCreateTeam } from "@/server/repositories/team";
 import { loadCountingReading } from "@/server/accounts/multikill-counting";
 import { seasonGames } from "@/domain/leaderboard-records";
 import type { CountingRule } from "@/domain/multikill-score";
-import { CHAMPION_RATES_FORMAT, buildChampionRates, championRateTable, storedRatesUsable, type ChampionRateTable, type PoolTotals, type StoredChampionRates } from "@/domain/multikill-champion-rates";
+import { CHAMPION_RATES_FORMAT, buildChampionRates, championRateTable, ownMatchCounts, ownMatchesStale, ownRowsOf, storedRatesUsable, type ChampionRateTable, type PoolTotals, type StoredChampionRates } from "@/domain/multikill-champion-rates";
 import { readLeaderboardSnapshot } from "./service";
 import { MULTIKILL_RATES_KEY, clearMarkOf, type StoredMultikillRates } from "./multikill-rates-row";
 
@@ -21,7 +21,9 @@ export { MULTIKILL_RATES_KEY, clearMultikillRates, type StoredMultikillRates } f
 
     the daily refresh   the integrity job (the scheduler tick's daily housekeeping) works out the
                         current season's again (refreshMultikillRates), and a past season's one last
-                        time once it has ended; past seasons are then kept as they are;
+                        time once it has ended; past seasons are then kept as they are, unless
+                        their members' matches change (a member linked or an account added since:
+                        ownMatchesStale), when that season is worked out again;
     a page load         reads the stored row (loadMultikillRates; cached here for up to 10 minutes) and
                         never the players' counters, except once for a season with none stored under
                         the board's counting rule (the first load after a deploy, a new season, or
@@ -40,8 +42,12 @@ export { MULTIKILL_RATES_KEY, clearMultikillRates, type StoredMultikillRates } f
   0070), the season's games of the members as one text parameter and their accounts' PUUIDs as
   another (only matched, to leave them out), read in sequence as the retired comparison was (its
   cold run on production: 650 ms through the primary key's index, 25–33 ms locally in sequence,
-  docs/PERFORMANCE.md). The answer is a few hundred rows of counts; no PUUID, name or match id leaves
-  the database, and none is stored.
+  docs/PERFORMANCE.md). The same statement also sums, for each member, the pool's rows in the matches
+  that member played (for the champions they played there): stored beside the rates (`own`, keyed by
+  the internal player id), so each member's baseline is the pool less their own matches
+  (leave-one-out, the owner's rule of 10 Dec 2026), worked out on the page from the one stored row
+  with no further read. The answer is a few hundred rows of counts, and about a thousand for the
+  members' own; no PUUID, name or match id leaves the database, and none is stored.
 */
 
 /** How long an instance keeps the stored row in memory: within PRIVACY.md's 30 minutes for another instance after an erasure. */
@@ -67,34 +73,64 @@ registerLocalCache(invalidateMultikillRatesCache);
 const rowsOf = <T,>(result: unknown): T[] => ((result as { rows?: T[] }).rows ?? (result as T[])) as T[];
 const parse = <T,>(v: unknown): T => (typeof v === "string" ? (JSON.parse(v) as T) : (v as T));
 
+/** One player-game's multikills, each once at its largest, under each reading of Riot's counters (match_multikills' columns). */
+export const NESTED_SQL = sql.raw("(greatest(doubles - triples, 0) + greatest(triples - quadras, 0) + greatest(quadras - pentas, 0) + pentas)");
+export const SEPARATE_SQL = sql.raw("(doubles + triples + quadras + pentas)");
+
+/** What leave-one-out takes away for one member: the matches they played and the champions they played in them. */
+export interface OwnMatches {
+  matchIds: readonly string[];
+  championIds: ReadonlyArray<string | null | undefined>;
+}
+
+const commaFree = (xs: ReadonlyArray<string | null | undefined>) => [...new Set(xs)].filter((x): x is string => !!x && !x.includes(","));
+
 /**
  * The pool's groups for these games, leaving the members out: per stored position and champion, the
  * player-games and their multikills, each once at its largest under either reading of Riot's
- * counters. Each list goes in as one text parameter, split in the statement (Riot's match ids and
- * PUUIDs hold no comma); `match_multikills` is read in sequence, the planner's index scans off for
- * this transaction only.
+ * counters; and for each member in `own` (by index), the same groups over the matches that member
+ * played, for the champions they played there (every position of each): what their leave-one-out
+ * baseline takes away (domain/multikill-champion-rates, leaveOneOutRates). One statement, so both
+ * read the same rows. Each list goes in as one text parameter, split in the statement (Riot's match
+ * ids, PUUIDs and champion ids hold no comma); `match_multikills` is read in sequence, the planner's
+ * index scans off for this transaction only. No PUUID or match id comes back.
  */
-export async function readPoolTotals(db: Db, matchIds: readonly string[], memberPuuids: readonly string[]): Promise<PoolTotals[]> {
-  const ids = [...new Set(matchIds)].filter((m) => m && !m.includes(",")).join(",");
-  if (!ids) return [];
-  const members = [...new Set(memberPuuids)].filter((p) => p && !p.includes(",")).join(",");
+export async function readPoolAndOwnTotals(db: Db, matchIds: readonly string[], memberPuuids: readonly string[], own: readonly OwnMatches[] = []): Promise<{ pool: PoolTotals[]; own: PoolTotals[][] }> {
+  const ownOut: PoolTotals[][] = own.map(() => []);
+  const ids = commaFree(matchIds).join(",");
+  if (!ids) return { pool: [], own: ownOut };
+  const members = commaFree(memberPuuids).join(",");
+  const pairs = own.flatMap((m, i) => commaFree(m.matchIds).map((x) => [String(i), x] as const));
+  const champs = own.flatMap((m, i) => commaFree(m.championIds).map((x) => [String(i), x] as const));
   const result = await db.transaction(async (tx) => {
     await tx.execute(sql`SELECT set_config('enable_indexscan', 'off', true), set_config('enable_bitmapscan', 'off', true), set_config('jit', 'off', true)`);
     return tx.execute(sql`
-      SELECT position, champion_id, count(*)::int AS games,
-        sum(greatest(doubles - triples, 0) + greatest(triples - quadras, 0) + greatest(quadras - pentas, 0) + pentas)::int AS nested,
-        sum(doubles + triples + quadras + pentas)::int AS separate
-      FROM match_multikills
-      WHERE match_id = ANY (string_to_array(${ids}, ',')) AND puuid <> ALL (string_to_array(${members}, ','))
-      GROUP BY position, champion_id`);
+      WITH pool AS MATERIALIZED (
+        SELECT match_id, position, champion_id, ${NESTED_SQL} AS n, ${SEPARATE_SQL} AS s
+        FROM match_multikills
+        WHERE match_id = ANY (string_to_array(${ids}, ',')) AND puuid <> ALL (string_to_array(${members}, ','))
+      ),
+      pm AS (SELECT unnest(string_to_array(${pairs.map((p) => p[0]).join(",")}, ','))::int AS idx, unnest(string_to_array(${pairs.map((p) => p[1]).join(",")}, ',')) AS match_id),
+      pc AS (SELECT unnest(string_to_array(${champs.map((p) => p[0]).join(",")}, ','))::int AS idx, unnest(string_to_array(${champs.map((p) => p[1]).join(",")}, ',')) AS champion_id)
+      SELECT NULL::int AS idx, position, champion_id, count(*)::int AS games, sum(n)::int AS nested, sum(s)::int AS separate
+      FROM pool GROUP BY position, champion_id
+      UNION ALL
+      SELECT pm.idx, pool.position, pool.champion_id, count(*)::int, sum(pool.n)::int, sum(pool.s)::int
+      FROM pm JOIN pool ON pool.match_id = pm.match_id JOIN pc ON pc.idx = pm.idx AND pc.champion_id = pool.champion_id
+      GROUP BY pm.idx, pool.position, pool.champion_id`);
   });
-  return rowsOf<{ position: string | null; champion_id: string | null; games: unknown; nested: unknown; separate: unknown }>(result).map((r) => ({
-    position: r.position,
-    championId: r.champion_id,
-    games: Number(r.games),
-    nested: Number(r.nested),
-    separate: Number(r.separate),
-  }));
+  const pool: PoolTotals[] = [];
+  for (const r of rowsOf<{ idx: unknown; position: string | null; champion_id: string | null; games: unknown; nested: unknown; separate: unknown }>(result)) {
+    const t: PoolTotals = { position: r.position, championId: r.champion_id, games: Number(r.games), nested: Number(r.nested), separate: Number(r.separate) };
+    if (r.idx === null || r.idx === undefined) pool.push(t);
+    else ownOut[Number(r.idx)]?.push(t);
+  }
+  return { pool, own: ownOut };
+}
+
+/** The pool's groups alone (readPoolAndOwnTotals without any member's own). */
+export async function readPoolTotals(db: Db, matchIds: readonly string[], memberPuuids: readonly string[]): Promise<PoolTotals[]> {
+  return (await readPoolAndOwnTotals(db, matchIds, memberPuuids)).pool;
 }
 
 /** The row's value as stored, of any format (null when there is no row). */
@@ -128,22 +164,34 @@ export async function prefetchMultikillRates(db: Db, now = Date.now()): Promise<
   await storedRow(db, now).catch(() => undefined);
 }
 
-/**
- * Works out one season's rates from the stored games (the members as the boards read them: every
- * member, every account) under the counting rule given, without storing them.
- */
-type Snapshot = Pick<Awaited<ReturnType<typeof readLeaderboardSnapshot>>, "games" | "memberPuuids" | "currentSeason">;
+type Snapshot = Pick<Awaited<ReturnType<typeof readLeaderboardSnapshot>>, "games" | "memberPuuids" | "currentSeason" | "players">;
 async function snapshot(db: Db): Promise<Snapshot> {
   const team = await getOrCreateTeam(db);
   return readLeaderboardSnapshot(db, team.id);
 }
 
+/**
+ * Works out one season's rates from the stored games (the members as the boards read them: every
+ * member, every account) under the counting rule given, without storing them: the pool, and each
+ * member's own share of it (every member of the team, [] for one without a season game), read in
+ * one statement so each member's leave-one-out baseline is the stored pool less exactly their rows.
+ */
 export async function computeSeasonRates(db: Db, season: number, options: { rule?: CountingRule; now?: Date; snap?: Snapshot } = {}): Promise<StoredChampionRates> {
   const [snap, reading] = await Promise.all([options.snap ?? snapshot(db), options.rule ? null : loadCountingReading(db)]);
   const rule = options.rule ?? reading!.rule;
-  const matchIds = [...new Set(seasonGames(snap.games, season).map((g) => g.matchId))].sort();
-  const totals = await readPoolTotals(db, matchIds, snap.memberPuuids);
-  return buildChampionRates(totals, { season, rule, now: options.now ?? new Date(), current: season === snap.currentSeason });
+  const games = seasonGames(snap.games, season);
+  const matchIds = [...new Set(games.map((g) => g.matchId))].sort();
+  const members = snap.players.map((p) => p.id);
+  const byMember = new Map<string, OwnMatches & { matchIds: string[]; championIds: Array<string | null> }>(members.map((id) => [id, { matchIds: [], championIds: [] }]));
+  for (const g of games) {
+    const m = byMember.get(g.playerId);
+    if (!m) continue;
+    m.matchIds.push(g.matchId);
+    m.championIds.push(g.championId ?? null);
+  }
+  const totals = await readPoolAndOwnTotals(db, matchIds, snap.memberPuuids, members.map((id) => byMember.get(id)!));
+  const own = Object.fromEntries(members.map((id, i) => [id, ownRowsOf(totals.own[i] ?? [], rule)]));
+  return buildChampionRates(totals.pool, { season, rule, now: options.now ?? new Date(), current: season === snap.currentSeason, own, matches: ownMatchCounts(games, members) });
 }
 
 /**
@@ -242,18 +290,23 @@ export async function loadMultikillRates(db: Db, season: number, rule: CountingR
 }
 
 export interface MultikillRatesRefresh {
-  /** The seasons worked out again (the current one, and a past one stored while it was current). */
+  /** The seasons worked out again (the current one, a past one stored while it was current, and a past one whose members' matches changed). */
   seasons: number[];
   /** The current season's pool player-games and champion-positions (anonymous counts). */
   poolGames: number | null;
   cells: number | null;
+  /** The current season's members with own rows stored, and those rows (each member's leave-one-out: counts only). */
+  members: number | null;
+  ownRows: number | null;
+  /** The current season's stored value, in bytes of JSON. */
+  bytes: number | null;
   ms: number;
 }
 
 /**
  * The daily refresh (the integrity job): the current season's rates worked out again, and any past
  * season whose stored rates were worked out while it was current, one last time (they are then
- * kept as they are).
+ * kept as they are), or whose members' matches have changed since (ownMatchesStale).
  */
 export async function refreshMultikillRates(db: Db, options: { now?: () => Date } = {}): Promise<MultikillRatesRefresh> {
   const now = options.now ?? (() => new Date());
@@ -262,12 +315,24 @@ export async function refreshMultikillRates(db: Db, options: { now?: () => Date 
   const raw = await readRow(db);
   const mark = clearMarkOf(raw);
   const [snap, reading] = await Promise.all([snapshot(db), loadCountingReading(db)]);
-  const seasons = [snap.currentSeason, ...Object.values(usable(raw)?.seasons ?? {}).flatMap((s) => (s.current && s.season !== snap.currentSeason ? [s.season] : []))];
+  // A past season again when it was stored while current, or when its members' matches have changed
+  // since (a member linked, or an account added, after it ended: ownMatchesStale), so nobody is left
+  // with "No data" on a past season for good.
+  const pastAgain = (s: StoredChampionRates) => s.current || ownMatchesStale(s, ownMatchCounts(seasonGames(snap.games, s.season), snap.players.map((p) => p.id)));
+  const seasons = [snap.currentSeason, ...Object.values(usable(raw)?.seasons ?? {}).flatMap((s) => (s.season !== snap.currentSeason && pastAgain(s) ? [s.season] : []))];
   let current: StoredChampionRates | null = null;
   for (const season of seasons) {
     // The games read above serve every season (an erasure meanwhile makes computeAndStore read them again).
     const rates = await computeAndStore(db, season, reading.rule, now, { snap, mark });
     if (season === snap.currentSeason) current = rates;
   }
-  return { seasons, poolGames: current?.poolGames ?? null, cells: current ? current.rows.filter((r) => r[0] !== "ALL").length : null, ms: Math.round(performance.now() - started) };
+  return {
+    seasons,
+    poolGames: current?.poolGames ?? null,
+    cells: current ? current.rows.filter((r) => r[0] !== "ALL").length : null,
+    members: current ? Object.keys(current.own).length : null,
+    ownRows: current ? Object.values(current.own).reduce((n, rows) => n + rows.length, 0) : null,
+    bytes: current ? JSON.stringify(current).length : null,
+    ms: Math.round(performance.now() - started),
+  };
 }

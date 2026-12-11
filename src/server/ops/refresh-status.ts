@@ -20,6 +20,7 @@ export type JobKey =
   | "skin-audit"
   | "proficiency-audit"
   | "multikill-audit"
+  | "multikill-method"
   | "rank-audit"
   | "leaderboard-audit"
   | "db-usage"

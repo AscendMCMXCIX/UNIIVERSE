@@ -4,7 +4,6 @@ import * as React from "react";
 import { PagedFooter, usePagedRows } from "@/components/ui/paged-list";
 import { useWorkspaceSection } from "@/components/ui/workspace";
 import { cn } from "@/lib/cn";
-import { usePeekOpenPlayer } from "./leaderboards-peek";
 
 /*
   A ranking board's rows in the one-screen workspace (docs/RESPONSIVE.md, "Leaderboards"): Recent form's and the
@@ -46,7 +45,7 @@ const LEGEND = "[data-ws-legend]";
 /** An element followed by a ranking's footer leaves the line between them to the footer's own rule. */
 export const FOOT_NEXT = "[&:has(+[data-ws-foot])]:border-b-0";
 
-export function PagedRanking({ rows, keys, label, pagerLabel, testId, className, pagerTestId, region, words, cap, legend }: {
+export function PagedRanking({ rows, keys, label, pagerLabel, testId, className, pagerTestId, region, words, cap, legend, table, order = null }: {
   /** The server's rows, in rank order (DataRow elements). */
   rows: React.ReactNode[];
   /** Each row's key (its player), in the same order. */
@@ -69,11 +68,20 @@ export function PagedRanking({ rows, keys, label, pagerLabel, testId, className,
   cap?: number | null;
   /** What follows the rows inside the board (the multikills' legend, marked [data-ws-legend] and given FOOT_NEXT), right under them on every page. */
   legend?: React.ReactNode;
+  /**
+   * The rows as a table (the multikills, whose headings sort them: aria-sort needs a table's column headers): `head` is the
+   * header row (role="row", its cells columnheaders, with its own rule under it), drawn above the rows, and `label` names the
+   * table; the rows are a rowgroup (each a DataRow with role="row"), then `legend`; `className` is the rows' group's own
+   * (its rule under it where a legend follows). Without it the rows are a plain ordered list, as Recent form's.
+   */
+  table?: { head: React.ReactNode; className?: string };
+  /** The rows' order (the multikills' sort): a new order shows page 1. */
+  order?: string | null;
 }) {
   const section = useWorkspaceSection();
   const paged = !!section?.paged;
   const index = React.useMemo(() => keys.map((k, i) => ({ k, i })), [keys]);
-  const listRef = React.useRef<HTMLOListElement>(null);
+  const listRef = React.useRef<HTMLOListElement & HTMLDivElement>(null);
   // The room is the window's foot less everything under the list (`below`, the footer with it), so the hook's own footer is
   // none, never drawn; the footer's ref is its own (as the hook's too, it counted twice and, once gone, stopped the paging).
   const none = React.useRef<HTMLDivElement>(null);
@@ -82,8 +90,6 @@ export function PagedRanking({ rows, keys, label, pagerLabel, testId, className,
   const [drawn, setDrawn] = React.useState({ pages: false, footer: false });
   // A render with the rows in pages and no footer, measured and never painted: where every row then fits, none is drawn.
   const [trial, setTrial] = React.useState(false);
-  // The Peek's player: its page is shown, so the row ↑/↓ moves the Peek to is drawn in this list and takes the focus there.
-  const selected = usePeekOpenPlayer();
   const list = usePagedRows({
     rows: index,
     keyOf: rowKey,
@@ -97,11 +103,11 @@ export function PagedRanking({ rows, keys, label, pagerLabel, testId, className,
     cardRef: listRef,
     cap,
     region,
-    below: () => [listRef.current?.parentElement?.querySelector(LEGEND), ...document.querySelectorAll(AFTER)],
+    below: () => [bodyOf(listRef.current)?.querySelector(LEGEND), ...document.querySelectorAll(AFTER)],
     belowSlack: () => boardSlack(listRef.current, footRef.current),
     unspread: () => unspread(listRef.current),
     measureKey: [drawn.pages, drawn.footer],
-    selected,
+    order,
   });
   const pages = list.paged && list.pages > 1;
   const footer = pages && !trial;
@@ -155,11 +161,24 @@ export function PagedRanking({ rows, keys, label, pagerLabel, testId, className,
           rows' room is measured to the board's foot, the legend, the footer and the bands under the grid off it, as ever. */}
       <div ref={none} hidden data-ws-pinned="" />
       {/* With pages, the footer's own rule under the rows (or the legend), 12px under the last row (the board's divide-y rule steps aside for it). */}
-      <ol ref={listRef} aria-label={label} data-testid={testId} className={cn("divide-y divide-border/60", FOOT_NEXT, className, footer && !legend && "pb-3")} data-ws-paged={pages ? "" : undefined} onKeyDown={list.onListKeyDown} {...list.listProps} {...list.regionProps}>
-        {list.shown.map(({ i }) => (
-          <React.Fragment key={keys[i]}>{rows[i]}</React.Fragment>
-        ))}
-      </ol>
+      {table ? (
+        // The table's box draws nothing (display: contents): its header row and its rows' group stand in the board's body as the
+        // list would (a flex column: the rows' group grows into the board's spare room, FILL_LIST), each drawing its own rule under it.
+        <div role="table" aria-label={label} className="contents" data-table-body="">
+          {table.head}
+          <div ref={listRef} role="rowgroup" data-testid={testId} className={cn("divide-y divide-border/60", className, table.className, footer && !legend && "pb-3")} data-ws-paged={pages ? "" : undefined} onKeyDown={list.onListKeyDown} {...list.listProps} {...list.regionProps}>
+            {list.shown.map(({ i }) => (
+              <React.Fragment key={keys[i]}>{rows[i]}</React.Fragment>
+            ))}
+          </div>
+        </div>
+      ) : (
+        <ol ref={listRef} aria-label={label} data-testid={testId} className={cn("divide-y divide-border/60", FOOT_NEXT, className, footer && !legend && "pb-3")} data-ws-paged={pages ? "" : undefined} onKeyDown={list.onListKeyDown} {...list.listProps} {...list.regionProps}>
+          {list.shown.map(({ i }) => (
+            <React.Fragment key={keys[i]}>{rows[i]}</React.Fragment>
+          ))}
+        </ol>
+      )}
       {legend}
       {footer ? <PagedFooter footRef={footRef} pager={list.pagerProps} testId={list.footTestId} pinned /> : null}
     </>
@@ -167,6 +186,12 @@ export function PagedRanking({ rows, keys, label, pagerLabel, testId, className,
 }
 
 const rowKey = (r: { k: string }) => r.k;
+
+/** The board's body the rows stand in: the list's parent, or a table's box's parent (the multikills' rows are a table's rowgroup). */
+const bodyOf = (list: HTMLElement | null): HTMLElement | null => {
+  const parent = list?.parentElement ?? null;
+  return parent?.dataset.tableBody !== undefined ? parent.parentElement : parent;
+};
 
 /** A length to the half pixel. */
 const half = (px: number) => Math.round(px * 2) / 2;
@@ -191,7 +216,7 @@ function unspread(list: HTMLElement | null): (() => void) | undefined {
  * where 2 fit: the 28 Nov 2026 review). So each board's count depends on its own content only.
  */
 function boardSlack(list: HTMLElement | null, foot: HTMLElement | null): number {
-  const box = list?.parentElement;
+  const box = bodyOf(list);
   if (!list || !box) return 0;
   const last = foot?.isConnected ? foot.previousElementSibling : box.lastElementChild;
   if (!last) return 0;

@@ -141,9 +141,9 @@ export function densityClasses(density: DensityByWidth): string {
  * `as="div"`: a row inside a list item of its own that measures itself (Leaderboards' season
  * records: each record a cell of a grid, the li its @container/list and its column template).
  */
-export function DataRow({ as: Row = "li", lead, link, children, figures, trail, own = false, density = "regular", align = "center", className, testId, ...rest }: { as?: "li" | "div"; lead?: React.ReactNode; link?: React.ReactNode; children?: React.ReactNode; figures?: React.ReactNode; trail?: React.ReactNode; /** Your own row: the accent wash and the 2px bar at its left edge. */ own?: boolean; density?: DensityByWidth; align?: "center" | "start"; className?: string; testId?: string } & DataAttrs) {
+export function DataRow({ as: Row = "li", role, lead, link, children, figures, trail, own = false, density = "regular", align = "center", className, testId, ...rest }: { as?: "li" | "div"; /** "row" for a row of a table's rowgroup (as="div": Leaderboards' multikills, whose headings sort them). */ role?: "row"; lead?: React.ReactNode; link?: React.ReactNode; children?: React.ReactNode; figures?: React.ReactNode; trail?: React.ReactNode; /** Your own row: the accent wash and the 2px bar at its left edge. */ own?: boolean; density?: DensityByWidth; align?: "center" | "start"; className?: string; testId?: string } & DataAttrs) {
   return (
-    <Row className={cn("group/row relative isolate grid grid-cols-(--dl-cols) gap-y-0.5", ROW_GAP_X, ROW_PAD_X, align === "center" ? "items-center content-center" : "items-start content-start", densityClasses(density), own && "bg-accent/5", link ? ROW_STATES : null, className)} data-testid={testId} {...rest}>
+    <Row className={cn("group/row relative isolate grid grid-cols-(--dl-cols) gap-y-0.5", ROW_GAP_X, ROW_PAD_X, align === "center" ? "items-center content-center" : "items-start content-start", densityClasses(density), own && "bg-accent/5", link ? ROW_STATES : null, className)} role={role} data-testid={testId} {...rest}>
       {own ? <span aria-hidden className="pointer-events-none absolute inset-y-0 left-0 w-0.5 bg-accent" /> : null}
       {lead}
       {link}

@@ -95,8 +95,8 @@ const ROWS: OneScreenRow[] = [
   { name: "Players, a player's Peek", path: "/players?player={player}", at: EIGHT_AND_FLOOR, workspace: true, ...PEEK_ROWS },
   { name: "Leaderboards", path: "/leaderboards", at: EIGHT_AND_FLOOR, workspace: true },
   { name: "Leaderboards, paged (two rows a page)", path: "/leaderboards", cookies: CAP_2, at: EIGHT_AND_FLOOR, workspace: true, pager: "form-pager" },
-  { name: "Leaderboards, a player's Peek", path: "/leaderboards?player={player}", at: EIGHT_AND_FLOOR, workspace: true, ...PEEK_ROWS },
-  { name: "Leaderboards, a player's Peek on the season and pool", path: "/leaderboards?player={player}", at: EIGHT_AND_FLOOR, workspace: true, then: click("peek-lead-player"), ...PEEK_ROWS },
+  // Leaderboards has no player Peek since 10 Dec 2026: an old ?player= address opens the boards alone, and they still fit.
+  { name: "Leaderboards, an old ?player= address (no Peek)", path: "/leaderboards?player={player}", at: EIGHT_AND_FLOOR, workspace: true },
   // A record's game in Match History's game window (28 Nov 2026: in the workspace no longer a docked Peek, whose body scrolled).
   { name: "Leaderboards, a record's game in the game window", path: "/leaderboards", at: EIGHT_AND_FLOOR, workspace: true, then: openRecordGame },
   { name: "Champion Intel, empty", path: "/lookup", at: EIGHT_AND_FLOOR },

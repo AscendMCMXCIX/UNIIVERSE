@@ -343,9 +343,9 @@ test("a member's multikills read the same on the profile and on Team Leaderboard
   const row = page.locator("[data-testid=multikill-row][data-status=ranked]").first();
   const id = (await row.getAttribute("data-player-id"))!;
   const board = await row.evaluate((e) => ["data-double", "data-triple", "data-quadra", "data-penta"].map((k) => Number(e.getAttribute(k))));
-  const riot = (await row.getAttribute("data-riot"))!.split(",").map(Number);
-  // A member whose games hold a bigger multikill: Riot's nested counters and the once-each counts differ for them.
-  expect(riot).not.toEqual(board);
+  // Each kind counted once, no multipliers: the row's Total is the sum of its four kinds.
+  expect(Number(await row.getAttribute("data-total")), "Total = Double + Triple + Quadra + Penta").toBe(board.reduce((a, b) => a + b, 0));
+  expect(board.some((n) => n > 0), "a member with multikills to compare").toBe(true);
   await page.goto(`/players/${id}`);
   const strip = page.getByTestId("multikills");
   await expect(strip).toBeVisible();

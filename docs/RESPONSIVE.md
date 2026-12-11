@@ -1634,18 +1634,26 @@ is not a workspace and is unchanged. Pattern (c).
   resize gives the count a fresh load at that size gives. The two boards share a row, so the shorter is
   stretched to the taller's height: the room free in it under its content is its rows' to take
   (usePagedRows' `belowSlack`), so each board counts its own content and the row under both, never the
-  other board's height (the multikills showed 1 row at the floor where 2 fit). The Peek's player is the rankings' selected
-  row (`usePeekOpenPlayer()`): ↑/↓ in the Peek turn a ranking to that player's page and keep the focus
-  in it.
+  other board's height (the multikills showed 1 row at the floor where 2 fit). Leaderboards has no
+  player Peek since 10 Dec 2026, so no ranking follows one. A paged board may leave less than its
+  tallest row free above its pager (whole rows a page; the Production check's "no blank band" fact
+  allows it, `scripts/one-screen-facts.mjs`): at 1366 × 768 the Multikills board's rows of two-line names
+  page 3 or 4 at a time beside Recent form's seven.
+- **The Multikills table** (10 Dec 2026): # · Player · Double · Triple · Quadra · Penta · Total · the
+  figure, the headings in full, one template from a 27rem board (`1.25rem minmax(0,1fr)
+  repeat(5,2.625rem) 3.25rem`, a 6px gap: every heading clear of the next at 1366's 28rem board),
+  roomier from 36rem (`2rem minmax(0,1fr) repeat(5,3rem) 4.5rem`, 8px). The rows' table is an ARIA
+  table on a box drawn as `display: contents`, so the header row and the rows' group stand in the
+  board's flex column as the list did. Under 27rem each row is two lines (the place, the name with
+  its games and the figure; the kinds in full words); under 15rem (a 320px phone at 125% text and
+  more) the name takes the row's width and the figure a line of its own. The modes' control wraps on
+  a phone at large text sizes rather than run past the board.
 - **Places and ties.** Every page shows the rows' real places. A tie's bracket closes at a page's edge:
   a run's middle row first on a page starts it, last on a page ends it, and a row alone on its page of
   its run draws none (its "=" still says the tie; `data-list.tsx`, `BRACKET`). A whole list is unchanged.
 - **The achievements' row** (season records, milestones) is unchanged, under the rankings.
-- **The Score breakdown** (a multikill score's popover): four short lines since 1 Dec 2026 (the
-  multikills, the role average, the arithmetic, luck), so it opens whole in a short desktop window
-  (1366 × 657; its earlier, longer form scrolled 34px there until its notes stood side by side).
-- **The Peek** on a member's row: the shared Peek (below), the member's multikills and the season and
-  pool taking the panel in turn.
+- **No Score breakdown and no Peek** since 10 Dec 2026: the board's figures are its columns, and a
+  member's name links to the profile.
 - **A record's game** (`record-game.tsx`, `/leaderboards?match=`): in the workspace Match History's game
   window (`MatchDetailModal` `workspace`: 76rem wide at the workspace's height, headless, the view never
   scrolling, PostGame's pages where it does not fit), in place of the docked Peek whose body scrolled. Its
@@ -1733,23 +1741,22 @@ render draws them all). The demo's nine players are one page at every size; the 
 
 ### The Peek (28 Nov 2026)
 
-`ui/peek.tsx` (Players, Team Overview, Leaderboards). In the workspace the player Peek's docked panel never scrolls
+`ui/peek.tsx` (Players, Team Overview; Leaderboards until 10 Dec 2026). In the workspace the player Peek's docked panel never scrolls
 (the Peek's `fit`, which only a Peek whose content is laid out to the panel passes: the player Peeks in
 `player-peek.tsx` and `team-roster.tsx`): its body is a column the panel's height (`usePeekFitted()`), the content under the hero filling the rest
 of it (marked `data-ws-frame`, where a paged list's room ends: `rowBudgetEdge`). The player's pool fills
 it under the season and shows the rows that fit, a page at a time, cut once by the rows' own heights
 (the cumulative mode: the first choice's row is taller where its label wraps), with its own footer (region
 `peek-pool`, test ids `peek-pool-pager`, `-prev`, `-next`); "First choice" wraps under a name rather than
-being clipped. Where the page adds something at the top (Leaderboards: the member's multikills), it and
-the season and pool take the panel in turn, chosen by two segments ("Multikill score" first, as it leads
-the panel elsewhere, then "Season and pool"). At 1366 × 657 the pool shows 1 to 2 rows a page (the hero keeps its height). Phones, short
+being clipped. (Leaderboards' Peek added the member's multikills at the top, the two taking the panel in
+turn, until 10 Dec 2026.) At 1366 × 657 the pool shows 1 to 2 rows a page (the hero keeps its height). Phones, short
 windows and touch keep the sheet, which scrolls; outside the workspace the docked body scrolls as before.
 A Peek without `fit` keeps its scrolling body: a game runs past the panel's foot at every one of the owner's sizes, so a
 fitted body would cut most of it off with no way to reach it (28 Nov 2026 review). In the workspace no Peek holds one:
 Leaderboards' record game opens in Match History's game window there (`record-game.tsx`; "Leaderboards", above), and keeps
 the docked Peek, its body scrolling, outside the workspace only.
 Moving the Peek with ↑/↓ (J/K) keeps the focus in the list it was moved from: a paged list follows the Peek's player
-(usePagedRows' `selected`: Players' roster, and Leaderboards' rankings through `usePeekOpenPlayer()`) and turns to its page,
+(usePagedRows' `selected`: Players' roster; Leaderboards' rankings until 10 Dec 2026) and turns to its page,
 and the row is focused once that page is drawn (`usePeek`'s layout effect on the item).
 
 ### Profile Accounts
