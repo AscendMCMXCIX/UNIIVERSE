@@ -40,15 +40,28 @@ const START_LIMIT = 90_000;
 /** The first page of either flavor at /team: the member's Team Hub in the test flavor; Sign in in the release build, where nobody is signed in. */
 const FIRST_PAGE = /^(Team Hub|Sign in)$/;
 const REPLACED = "Your local copy was replaced";
-/** How soon a start finds a copy whose files are gone and begins replacing it (case 7): the handle watch's work, far from the watchdog's stop 60 s after the worker said it was opening. */
+/*
+  How soon a start finds a copy whose files are gone and begins replacing it (case 7): the handle
+  watch's work, far from the watchdog's stop 60 s after the worker said it was opening. The time held
+  to it is when the start screen first drew the replacing stage. The screen draws nothing before
+  1.5 s (START_SCREEN_DELAY_MS, src/platform/start-screen-model.ts), then the stage the start has
+  reached, so a replacement begun sooner is first seen then: the times logged, 1.6 to 1.7 s after
+  the page's start on both runners in Desktop run 48846063970, are that first drawing, and finding
+  the damage took at most that.
+*/
 const FIND_LIMIT = 15_000;
 /*
   How long a replacement may take, from the stage that says it began to the notice that it is done
   (case 7). It makes two databases on disk, the control check's and then the copy, each with a pool
-  of 3,000 files, and removes the damaged copy and the control check's database (ADR 0024). On
-  Windows every one of those files is created or removed on NTFS under Defender's scan: in Desktop
-  run 48829656594 the first replacement took 47 s from the start to the notice on GitHub's
-  windows-2025 runner, where its Linux runner passed the whole case, both replacements, in 32.4 s.
+  of 3,000 files; opens the control check's a second time, as a sealed copy is opened; and removes
+  the control check's database and the damaged copy (ADR 0024). On Windows every one of those files
+  is created, opened or removed on NTFS under Defender's scan. In Desktop run 48846063970 the two
+  replacements took 44.8 s and 45.8 s on GitHub's windows-2025 runner, and 7.2 to 7.4 s on its
+  Linux runner, where the bound stays 30 s. 75 s is about 1.6 times the slowest sample: a tripwire
+  for a replacement grown much slower, not a target for the product. (Run 48829656594 failed at the
+  30 s both platforms were first held to, from the start to the notice: its first replacement took
+  47 s on Windows.) The rebuild's own three times go to the log beside these
+  (expectPromptReplacement), so a run shows where the time goes.
 */
 const REPLACE_LIMIT = process.platform === "win32" ? 75_000 : 30_000;
 
@@ -64,6 +77,8 @@ interface Boot {
   fetched: number;
   opened: number;
   prepared: number;
+  /** After a replacement: how long its steps took, in ms by the start's clock (src/platform/copy-lifecycle.ts, RebuildTimes). */
+  rebuildMs?: { control: number; remove: number; create: number };
 }
 
 interface Seal {
@@ -220,12 +235,20 @@ async function replacementTimes(page: Page, sentence: string): Promise<{ began: 
   return { began: began!, done: done! };
 }
 
-/** Case 7's two bounds on a replacement: found within seconds (the handle watch), and made within REPLACE_LIMIT; the times go to the log as numbers. */
+/**
+ * Case 7's two bounds on a replacement: found within FIND_LIMIT (the handle watch), and done within
+ * REPLACE_LIMIT. The times go to the log as numbers, with the rebuild's own three from the boot
+ * record (rebuildMs: the control check, the old copy's removal and the new copy's making), which
+ * must be there.
+ */
 async function expectPromptReplacement(page: Page, what: string): Promise<void> {
   const { began, done } = await replacementTimes(page, "It was damaged.");
-  console.log(`copy-lifecycle case 7, ${what}: replacing began ${Math.round(began)} ms after the page's start; replaced ${Math.round(done - began)} ms later`);
-  expect(began, "the replacement begins within seconds of the start").toBeLessThan(FIND_LIMIT);
-  expect(done - began, "the replacement is done within its limit").toBeLessThan(REPLACE_LIMIT);
+  const { rebuildMs } = await boot(page);
+  const steps = rebuildMs ? `control check ${Math.round(rebuildMs.control)} ms, removal ${Math.round(rebuildMs.remove)} ms, new copy ${Math.round(rebuildMs.create)} ms` : "no times reported";
+  console.log(`copy-lifecycle case 7, ${what}: replacing began ${Math.round(began)} ms after the page's start; replaced ${Math.round(done - began)} ms later (the rebuild: ${steps})`);
+  expect(began, "the damage is found, and the replacement begun, within seconds of the start").toBeLessThan(FIND_LIMIT);
+  expect(done - began, "the replacement is done within its measured limit").toBeLessThan(REPLACE_LIMIT);
+  expect(rebuildMs, "the rebuild's three times, on the boot record").toEqual({ control: expect.any(Number), remove: expect.any(Number), create: expect.any(Number) });
 }
 
 const boot = (page: Page) => page.evaluate(() => (window as unknown as { __desktopBoot: Boot }).__desktopBoot);
@@ -643,7 +666,7 @@ test.describe("the local copy's lifecycle", () => {
     }, { from: made });
   });
 
-  test("7. a copy whose pool files are gone is replaced within seconds, not left waiting; one missing a file of its tree too", async ({ made }, testInfo) => {
+  test("7. a copy whose pool files are gone is found within seconds, not left waiting, and replaced within its measured limit; one missing a file of its tree too", async ({ made }, testInfo) => {
     await onDevice(testInfo, async (device) => {
       let page = await device.launch();
       await filesPage(device, page);

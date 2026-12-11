@@ -191,12 +191,28 @@ export interface CopyDeps<C extends { close(): Promise<void> }> {
   found?(state: CopyState): void;
 }
 
+/**
+ * How long each step of a rebuild took, in ms by CopyDeps.now (the window's clock): the test flavor's
+ * boot record carries it, so the lifecycle spec's log shows where a replacement's time goes. Only a
+ * rebuild that made its new copy reports it, and nothing of it reaches the page or the member.
+ */
+export interface RebuildTimes {
+  /** The control check: its directory cleared, its database made and opened again, the directory removed. */
+  control: number;
+  /** The rebuild counted in the recovery log, then the old copy deleted (deleteCopy). */
+  remove: number;
+  /** The new copy: its image fetched (test builds), made and checked by its worker, sealed, and persist() asked. */
+  create: number;
+}
+
 /** The copy on disk, open and checked. */
 export interface OpenedCopy<C> extends OpenedDatabase<C> {
   store: "opfs";
   seal: Seal;
   /** Set when this start replaced the copy, with why. */
   repaired?: RebuildKind;
+  /** Set with `repaired`, by the rebuild alone: how long its steps took. */
+  rebuildMs?: RebuildTimes;
   /** navigator.storage.persist()'s answer, when this start made the copy. */
   persisted?: boolean;
 }
@@ -267,9 +283,10 @@ async function openInMemory<C extends { close(): Promise<void> }>(deps: CopyDeps
  *     upgraded, and the start stops on anything else.
  * A rebuild runs within the limits (unless the member asked), then tells the window it is replacing
  * the copy, then runs the control check (controlCheck: its directory cleared before it and removed
- * after it), then writes the log, then deletes the copy (deleteCopy), then makes a new one. A start
- * rebuilds at most once: each path reaches a rebuild once, and the copy a rebuild makes is never
- * rebuilt in its turn (a failure while creating stops the start).
+ * after it), then writes the log, then deletes the copy (deleteCopy), then makes a new one, and
+ * reports how long the check, the deletion and the making took (rebuildMs). A start rebuilds at
+ * most once: each path reaches a rebuild once, and the copy a rebuild makes is never rebuilt in its
+ * turn (a failure while creating stops the start).
  */
 export function openCopy<C extends { close(): Promise<void> }>(deps: CopyDeps<C> & { store: "opfs" }): Promise<OpenedCopy<C>>;
 export function openCopy<C extends { close(): Promise<void> }>(deps: CopyDeps<C>): Promise<OpenedCopy<C> | MemoryCopy<C>>;
@@ -362,11 +379,16 @@ export async function openCopy<C extends { close(): Promise<void> }>(deps: CopyD
   const rebuild = async (kind: RebuildKind, copyId: string | null, met: CopyFailure | null): Promise<OpenedCopy<C>> => {
     if (kind !== "member" && deps.log.read().rebuilds.length >= MAX_AUTO_REBUILDS_24H) throw new CopyStop("limit", met, copyId, "kept");
     deps.onStage({ replacing: kind });
+    // The clock is only read between the steps: a step that fails stops the start as it always did, and no time is reported.
+    const began = deps.now();
     await controlCheck(copyId);
+    const checked = deps.now();
     // Counted before the deletion starts, so a rebuild cut short still counts.
     deps.log.recordRebuild();
     await remove(copyId);
-    return { ...(await create("removed")), repaired: kind };
+    const removed = deps.now();
+    const made = await create("removed");
+    return { ...made, repaired: kind, rebuildMs: { control: checked - began, remove: removed - checked, create: deps.now() - removed } };
   };
 
   const openSealed = async (seal: Seal): Promise<OpenedCopy<C>> => {
