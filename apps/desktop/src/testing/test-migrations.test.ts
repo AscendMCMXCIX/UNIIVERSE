@@ -1,11 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { EMBEDDED_MIGRATIONS } from "@/server/db/migrations.generated";
 import { expectSameList } from "../../build/migration-checks.ts";
+import { appliedAsCompared } from "../../e2e/applied-migrations";
 import { parseMigrations, TEST_FIXTURES, testMigrationList } from "./test-migrations";
 
 /*
-  The test migrations (test-migrations.ts): ?migrations= read by the test start inputs, and the list
-  the test worker makes of it. The release entry ignoring the request is db-worker-body.test.ts's;
+  The test migrations (test-migrations.ts): ?migrations= read by the test start inputs, the list the
+  test worker makes of it, and how the lifecycle spec compares the migrations a start applied
+  (e2e/applied-migrations.ts). The release entry ignoring the request is db-worker-body.test.ts's;
   the release scan refusing the tags in any release file is scripts/release-scan.mjs's (check d).
 */
 
@@ -56,5 +58,21 @@ describe("the list a request makes", () => {
     expect(edited?.hash).not.toBe(table?.hash);
     expect(edited?.statements).not.toEqual(table?.statements);
     expect(TEST_FIXTURES["e2e-slow"]?.statements).toContain("SELECT pg_sleep(4)");
+  });
+});
+
+describe("a start's applied migrations, as the lifecycle spec compares them (e2e/applied-migrations.ts)", () => {
+  it("keeps a fixture's tag and cuts any other to its number, so that a failed comparison prints no other tag", () => {
+    const MARK = "MARKED_NAME";
+    // A copy made empty applies every migration, 9 and 55 among them.
+    const compared = appliedAsCompared([`0009_${MARK}`, `0055_${MARK}_too`, "e2e_table"]);
+    expect(compared.some((label) => label.includes(MARK)), "a tag other than a fixture's, whole").toBe(false);
+    expect(compared).toEqual(["0009", "0055", "e2e_table"]);
+    // Every fixture by its tag; every migration of this build by a number (counted, never printed).
+    const fixtures = Object.values(TEST_FIXTURES).map((fixture) => fixture.tag);
+    expect(appliedAsCompared(fixtures)).toEqual(fixtures);
+    const labels = appliedAsCompared(EMBEDDED_MIGRATIONS.map((migration) => migration.tag));
+    expect(labels.filter((label) => !/^\d{4}$/.test(label)).length, "this build's migrations compared by more than their number").toBe(0);
+    expect(labels).toHaveLength(EMBEDDED_MIGRATIONS.length);
   });
 });
