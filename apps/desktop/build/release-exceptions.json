@@ -1,0 +1,71 @@
+{
+  "$comment": "The release scan's exceptions (build/release-scan.mjs). deferred: the modules of the release build that may still hold server variable names, each with the names, the phase (or owner's question) that removes them, and how. A name read through a parameter (env = process.env) keeps its name although the desktop's process.env is empty, so it reads as undefined; guidance text names a variable outright. budget (none since release build step 6, which grouped the scripts): an allowance { phase, step, resolution } for the release build to be over the policy budget until the step named. Every commit that changes what the bundle holds updates this file in the same commit: the scan fails on a stale entry, and --strict (phase 14's security review, any release candidate) fails on any entry.",
+  "deferred": [
+    {
+      "module": "src/app/(admin)/admin/system/page.tsx",
+      "names": ["CRON_SECRET", "DATABASE_URL", "RIOT_API_KEY", "RIOT_PLATFORMS", "RIOT_RATE_LIMITS", "UNIIVERSE_ACCESS_PASSWORD", "UNIIVERSE_AUTH_SECRET"],
+      "phase": 10,
+      "resolution": "Admin -> System Health lists the server's variables by name, with what to set. Phase 10 gives the page the server's own status snapshot, so the desktop shows what the server reports and its copy of the page names no variable."
+    },
+    {
+      "module": "src/app/recover/page.tsx",
+      "names": ["UNIIVERSE_ACCESS_PASSWORD"],
+      "phase": "Q3",
+      "resolution": "/recover is the owner's recovery on the website, with the setup key the hosting environment holds. Owner question Q3 (recommended: web only) leaves /recover out of the desktop, and this module with it."
+    },
+    {
+      "module": "src/app/recover/recover-form.tsx",
+      "names": ["UNIIVERSE_ACCESS_PASSWORD"],
+      "phase": "Q3",
+      "resolution": "The /recover form's label names the setup key's variable. It leaves the desktop with /recover (owner question Q3)."
+    },
+    {
+      "module": "src/app/setup/page.tsx",
+      "names": ["DATABASE_URL", "UNIIVERSE_ACCESS_PASSWORD", "UNIIVERSE_AUTH_SECRET"],
+      "phase": "Q3",
+      "resolution": "/setup is the website's first setup and shows the variables a new deployment must set. Owner question Q3 (recommended: web only) leaves /setup out of the desktop, and this module with it."
+    },
+    {
+      "module": "src/components/admin/erasure-records.tsx",
+      "names": ["UNIIVERSE_AUTH_SECRET"],
+      "phase": 10,
+      "resolution": "Admin -> People -> Privacy explains that erasure records made under another UNIIVERSE_AUTH_SECRET cannot be applied. Phase 10 brings the privacy pages to the desktop on the server's answers, and settles this message with them."
+    },
+    {
+      "module": "src/domain/data-health.ts",
+      "names": ["RIOT_API_KEY"],
+      "phase": 10,
+      "resolution": "System Health's guidance (replace RIOT_API_KEY and redeploy). Phase 10's status snapshot gives the desktop the server's own health and guidance; whether any such text may stay past phase 14 is the owner's call on release checklist item 5."
+    },
+    {
+      "module": "src/server/auth/mode.ts",
+      "names": ["UNIIVERSE_ACCESS_PASSWORD", "UNIIVERSE_AUTH_SECRET"],
+      "phase": 8,
+      "resolution": "The server's deployment mode, reached through the privacy ledger's tokens (src/server/privacy/tokens.ts imports sessionSecretValue), reading both names through env = process.env. Phase 8, the desktop's own sign-in and session, settles what the desktop's privacy tokens are keyed with, and this module leaves the bundle."
+    },
+    {
+      "module": "src/server/auth/recovery.ts",
+      "names": ["UNIIVERSE_ACCESS_PASSWORD"],
+      "phase": "Q3",
+      "resolution": "The setup key's check for /recover, reached only from src/app/recover/page.tsx. It leaves the desktop with /recover (owner question Q3)."
+    },
+    {
+      "module": "src/server/global-builds/switch.ts",
+      "names": ["UNIIVERSE_DB_MODE"],
+      "phase": 10,
+      "resolution": "Admin -> Data shows the global builds' switch (src/server/global-builds/state.ts); its ingestion gate reads UNIIVERSE_DB_MODE through env = process.env, so on the desktop it reads as not the in-memory demo. Not a test hook: it keeps the web's demo from ingesting. Phase 10's status snapshot for Data & Integrations takes the switch from the server, and the module leaves the bundle."
+    },
+    {
+      "module": "src/server/riot/api/key.ts",
+      "names": ["RIOT_API_KEY"],
+      "phase": 10,
+      "resolution": "riotKeyWarning's message about the key's shape, re-exported by the desktop's Riot client seam (src/platform/riot-client.ts) for src/server/riot/credential.ts. It goes with that module in phase 10."
+    },
+    {
+      "module": "src/server/riot/credential.ts",
+      "names": ["RIOT_API_KEY"],
+      "phase": 10,
+      "resolution": "The Riot key's state and advice for the admin pages and account sync (src/server/ops/status.ts, src/server/accounts/sync.ts), read through env = process.env. Phase 10's status snapshot carries the key's state from the server, and no desktop module reads it."
+    }
+  ]
+}

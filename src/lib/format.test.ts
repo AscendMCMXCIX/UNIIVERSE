@@ -1,7 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import path from "node:path";
 import { ESLint } from "eslint";
-import { DISPLAY_TIME_ZONE, calendarDay, localPeriodStarts, formatCompactCount, formatCount, formatDate, formatDateTime, formatDateTimeAfter, formatDayMonth, formatIsoDay, formatKilo, formatNumber, formatOrdinal, formatPerRank, formatSeconds, formatTimeOfDay, isoDay, timeAgo, formatLpChange, percentRange } from "./format";
+import { calendarDay, displayTimeZone, localPeriodStarts, formatCompactCount, formatCount, formatDate, formatDateTime, formatDateTimeAfter, formatDayMonth, formatIsoDay, formatKilo, formatNumber, formatOrdinal, formatPerRank, formatSeconds, formatTimeOfDay, isoDay, timeAgo, formatLpChange, formatSigned, percentRange } from "./format";
 
 /*
   Every date on the site is written in the installation's time zone (Sydney unless
@@ -10,7 +10,7 @@ import { DISPLAY_TIME_ZONE, calendarDay, localPeriodStarts, formatCompactCount, 
 */
 describe("dates", () => {
   it("are written in the installation's time zone, Sydney by default", () => {
-    expect(DISPLAY_TIME_ZONE).toBe("Australia/Sydney");
+    expect(displayTimeZone()).toBe("Australia/Sydney");
     // 22:30 UTC on 20 Oct is 9:30 the next morning in Sydney (daylight saving, UTC+11).
     expect(formatDate("2026-10-20T22:30:00Z")).toBe("21 Oct 2026");
     expect(formatDayMonth("2026-10-20T22:30:00Z")).toBe("21 Oct");
@@ -66,6 +66,78 @@ describe("dates", () => {
     // Epoch milliseconds and dates alike; nothing for an instant that is not one.
     expect(formatDateTimeAfter(Date.UTC(2026, 9, 21, 1), new Date("2026-10-20T22:30:00Z"))).toEqual({ day: null, time: "12:00 pm" });
     expect(formatDateTimeAfter(Number.NaN, Number.NaN)).toEqual({ day: null, time: "—" });
+  });
+});
+
+/*
+  The zone is read each time a date is written, not once when format.ts loads, so a setting that
+  arrives later (the desktop's, with the server's word) applies from the next date, with no reload.
+  The setting is stubbed here after the module has loaded, and the module is never reset.
+*/
+describe("the installation's time zone", () => {
+  const SETTING = "NEXT_PUBLIC_UNIIVERSE_TIME_ZONE";
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
+  });
+
+  it("is Sydney while nothing is set", () => {
+    vi.stubEnv(SETTING, undefined);
+    expect(displayTimeZone()).toBe("Australia/Sydney");
+    expect(formatDateTime("2026-10-20T22:30:00Z")).toBe("21 Oct 2026, 9:30 am");
+  });
+
+  it("follows a setting made after the module loaded: days, times and period starts in New York", () => {
+    vi.stubEnv(SETTING, "America/New_York");
+    expect(displayTimeZone()).toBe("America/New_York");
+    // 22:30 UTC on 20 Oct is 6:30 pm that day in New York (daylight saving, UTC−4), 9:30 the next morning in Sydney.
+    expect(calendarDay("2026-10-20T22:30:00Z")).toEqual({ day: 20, month: "Oct", year: 2026 });
+    expect(formatDateTime("2026-10-20T22:30:00Z")).toBe("20 Oct 2026, 6:30 pm");
+    // New York's midnights across the end of daylight saving, at 2 am on Sunday 1 Nov 2026: 04:00 UTC, then 05:00 UTC.
+    expect(localPeriodStarts(Date.UTC(2026, 9, 31), Date.UTC(2026, 10, 3, 12), "day")).toEqual([Date.UTC(2026, 9, 31, 4), Date.UTC(2026, 10, 1, 4), Date.UTC(2026, 10, 2, 5), Date.UTC(2026, 10, 3, 5)]);
+  });
+
+  it("moves the calendar day with the zone", () => {
+    // 10:30 UTC on 20 Oct is 9:30 pm that day in Sydney (UTC+11), and half past midnight on the 21st in Kiritimati (UTC+14).
+    vi.stubEnv(SETTING, undefined);
+    expect(isoDay("2026-10-20T10:30:00Z")).toBe("2026-10-20");
+    vi.stubEnv(SETTING, "Pacific/Kiritimati");
+    expect(isoDay("2026-10-20T10:30:00Z")).toBe("2026-10-21");
+    expect(formatDateTime("2026-10-20T10:30:00Z")).toBe("21 Oct 2026, 12:30 am");
+  });
+
+  it("is UTC for a name the runtime does not know, and Sydney for a blank one; a name is trimmed", () => {
+    vi.stubEnv(SETTING, "Not/AZone");
+    expect(displayTimeZone()).toBe("UTC");
+    expect(formatDateTime("2026-10-20T22:30:00Z")).toBe("20 Oct 2026, 10:30 pm");
+    vi.stubEnv(SETTING, "   ");
+    expect(displayTimeZone()).toBe("Australia/Sydney");
+    vi.stubEnv(SETTING, " America/New_York ");
+    expect(displayTimeZone()).toBe("America/New_York");
+  });
+
+  it("builds its calendar once for a setting, and again only when the setting changes", () => {
+    const Original = Intl.DateTimeFormat;
+    const built = vi.spyOn(Intl, "DateTimeFormat").mockImplementation(function (locales, options) {
+      return new Original(locales, options);
+    } as typeof Intl.DateTimeFormat);
+    vi.stubEnv(SETTING, "Europe/London");
+    for (let day = 1; day <= 5; day++) formatDateTime(Date.UTC(2026, 0, day));
+    expect(displayTimeZone()).toBe("Europe/London");
+    expect(built).toHaveBeenCalledTimes(1);
+    vi.stubEnv(SETTING, "Asia/Tokyo");
+    // 14:30 UTC on 20 Oct: 11:30 pm that day in Tokyo (UTC+9), already the 21st in Sydney.
+    expect(formatDate("2026-10-20T14:30:00Z")).toBe("20 Oct 2026");
+    expect(isoDay("2026-10-20T14:30:00Z")).toBe("2026-10-20");
+    expect(built).toHaveBeenCalledTimes(2);
+  });
+
+  it("is Sydney again once the setting is taken away", () => {
+    vi.stubEnv(SETTING, "America/New_York");
+    expect(displayTimeZone()).toBe("America/New_York");
+    vi.unstubAllEnvs();
+    expect(displayTimeZone()).toBe("Australia/Sydney");
+    expect(formatDateTime("2026-10-20T22:30:00Z")).toBe("21 Oct 2026, 9:30 am");
   });
 });
 
@@ -142,6 +214,15 @@ describe("numbers", () => {
     expect(formatLpChange(24)).toBe("+24 LP");
     expect(formatLpChange(-21)).toBe("\u221221 LP");
     expect(formatLpChange(0)).toBe("0 LP");
+  });
+
+  it("write a signed figure with a plus, a true minus, and no sign where it rounds to zero (the multikills' Performance)", () => {
+    expect(formatSigned(12.44, 1)).toBe("+12.4");
+    expect(formatSigned(-3.06, 1)).toBe("\u22123.1");
+    expect(formatSigned(0, 1)).toBe("0.0");
+    expect(formatSigned(-0.04, 1)).toBe("0.0");
+    expect(formatSigned(0.05, 1)).toBe("+0.1");
+    expect(formatSigned(1234.5, 1)).toBe("+1,234.5");
   });
 });
 

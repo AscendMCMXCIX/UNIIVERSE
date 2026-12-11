@@ -57,7 +57,7 @@ describe("one screen", () => {
       "1440 × 900: Multikills: every row shown, no Show all",
       "1440 × 900: Milestones: every row shown, no Show all",
       "1440 × 900: names whole: no word broken across two lines",
-      "1440 × 900: no blank band in a board: the shorter board's rows share its spare room (its last line within 24px of its end, or its rows grown to 3.5rem on average), the multikills' legend right under their last row",
+      "1440 × 900: no blank band in a board: the shorter board's rows share its spare room (its last line within 24px of its end, or its rows grown to 3.5rem on average), the multikills' foot right under their last row",
     ]);
     expect(statuses(lb)).toEqual(["PASS", "PASS", "PASS", "PASS", "PASS"]);
     const pr = oneScreenVerdicts({ page: "profile", size: "1440 × 900", read: PROFILE_1440 });
@@ -153,7 +153,7 @@ describe("one screen", () => {
 
   it("reads each board's room under its last line on Leaderboards only; the rows' cap is the page's (3.5rem)", () => {
     expect(oneScreenInput("leaderboards").fills!.map(([id]) => id)).toEqual(["form-board", "records-multikills", "records-book", "records-milestones"]);
-    expect(oneScreenInput("leaderboards").fills!.find(([id]) => id === "records-multikills")![2]).toBe("[data-testid=multikill-score-legend]");
+    expect(oneScreenInput("leaderboards").fills!.find(([id]) => id === "records-multikills")![2]).toBe("[data-testid=multikill-foot]");
     expect(oneScreenInput("profile").fills).toBeNull();
     expect(FILL_ROW_MAX_REM).toBe(3.5);
     expect(FILL_SPARE_MAX).toBe(24);

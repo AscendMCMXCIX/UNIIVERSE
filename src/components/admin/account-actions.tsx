@@ -12,6 +12,7 @@ import { Input, Label } from "@/components/ui/input";
 import { toast } from "@/components/ui/toast";
 import { useBrandNames } from "@/components/brand-names";
 import { formatDateTime } from "@/lib/format";
+import { websiteAddress } from "@/lib/website-address";
 import { RENAME_PHRASE, typedMatches } from "@/domain/typed-confirmation";
 import { setMemberUsernameAction } from "@/server/actions/member-admin";
 
@@ -37,7 +38,7 @@ export function accountStatus(account: Pick<AccountView, "isActive" | "setupComp
 export function TemporaryPasswordBox({ username, password, expiresAt }: { username: string; password: string; expiresAt: string }) {
   const [copy, setCopy] = React.useState<"idle" | "copied" | "failed">("idle");
   const { productName } = useBrandNames();
-  const text = () => `${productName}: ${window.location.origin}\nUsername: ${username}\nTemporary password: ${password}`;
+  const text = () => `${productName}: ${websiteAddress()}\nUsername: ${username}\nTemporary password: ${password}`;
   // Copies exactly the details shown in this box. If the browser refuses (no permission, page not
   // focused), it says so: the clipboard would otherwise still hold whatever was copied before.
   const onCopy = async () => {

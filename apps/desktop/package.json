@@ -6,15 +6,19 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "vite build",
+    "build": "vite build && node scripts/release-scan.mjs",
+    "build:test": "node scripts/ensure-demo-image.mjs && vite build --mode desktop-test",
+    "shells": "node scripts/build-shells.mjs",
     "preview": "vite preview",
+    "preview:test": "vite preview --mode desktop-test",
+    "scan:release": "node scripts/release-scan.mjs",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test:unit": "vitest run",
     "demo-image": "node scripts/ensure-demo-image.mjs",
-    "test:e2e": "node scripts/ensure-demo-image.mjs && vite build && playwright test"
+    "test:e2e": "pnpm build && pnpm build:test && node scripts/release-scan.mjs --parity && playwright test"
   },
   "dependencies": {
-    "@electric-sql/pglite": "^0.6.1",
+    "@electric-sql/pglite": "0.6.1",
     "@fontsource-variable/inter": "^5.3.0",
     "@noble/hashes": "^2.5.0",
     "@tauri-apps/api": "2.13.0",

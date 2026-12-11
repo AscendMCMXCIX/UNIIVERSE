@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { inShell, NativeError, onSignedOut, serverRequest, sessionStatus, signIn, signOut, updateCheck } from "./native";
+import { IMAGE_BASE_OUTSIDE_SHELL, inShell, NativeError, onSignedOut, serverRequest, sessionStatus, signIn, signOut, updateCheck } from "./native";
 
 /*
   The native wrapper (src/platform/native.ts) against a stand-in for the shell's internals, which
@@ -112,6 +112,53 @@ describe("the native wrapper", () => {
     expect(second).toHaveBeenCalledTimes(1);
     expect(errors).toHaveBeenCalled();
     for (const stop of stops) stop();
+    errors.mockRestore();
+  });
+});
+
+describe("the image base", () => {
+  /** A fresh copy of the module, whose base is read once, under `window` (none: outside the shell). */
+  async function base(window?: unknown): Promise<string> {
+    vi.resetModules();
+    if (window !== undefined) (globalThis as { window?: unknown }).window = window;
+    return (await import("./native")).imageProtocolBase();
+  }
+
+  afterEach(() => {
+    vi.resetModules();
+  });
+
+  it("is the shell's own address for its image scheme, asked of its internals once, with an empty path", async () => {
+    for (const address of ["imagecache://localhost/", "https://imagecache.localhost/"]) {
+      const calls: unknown[][] = [];
+      vi.resetModules();
+      (globalThis as { window?: unknown }).window = { __TAURI_INTERNALS__: { invoke: async () => null, convertFileSrc: (...args: unknown[]) => (calls.push(args), address) } };
+      const native = await import("./native");
+      expect(native.imageProtocolBase()).toBe(address);
+      expect(native.imageProtocolBase()).toBe(address);
+      expect(calls).toEqual([["", "imagecache"]]);
+    }
+  });
+
+  it("is https://imagecache.localhost/ outside the shell, which the page's policy names (K9)", async () => {
+    expect(IMAGE_BASE_OUTSIDE_SHELL).toBe("https://imagecache.localhost/");
+    expect(await base()).toBe("https://imagecache.localhost/");
+  });
+
+  it("is the same where the internals have no convertFileSrc: the browser tests' stand-in has only invoke", async () => {
+    expect(await base({ __TAURI_INTERNALS__: { invoke: async () => null } })).toBe("https://imagecache.localhost/");
+  });
+
+  it("is the same where convertFileSrc fails or answers anything but an address ending in /", async () => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const broken = () => {
+      throw new Error("internals broke");
+    };
+    expect(await base({ __TAURI_INTERNALS__: { convertFileSrc: broken } })).toBe("https://imagecache.localhost/");
+    expect(errors).toHaveBeenCalledTimes(1);
+    for (const answer of [undefined, 42, "imagecache://localhost", ""]) {
+      expect(await base({ __TAURI_INTERNALS__: { convertFileSrc: () => answer } })).toBe("https://imagecache.localhost/");
+    }
     errors.mockRestore();
   });
 });

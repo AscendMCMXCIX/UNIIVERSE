@@ -1,5 +1,5 @@
 import { comparePatches, publicPatchName } from "@/domain/patch";
-import { RIOT_PLATFORMS } from "@/domain/riot-platforms";
+import { RIOT_PLATFORM_LIST } from "@/domain/riot-platforms";
 import { RIOT_POSITION_TO_ROLE, ROLE_TO_RIOT_POSITION, type Role } from "@/domain/roles";
 import { wilsonInterval } from "@/domain/statistics";
 import type { BuildIcon, IconResolver, SkillKey } from "@/domain/build-icons";
@@ -404,7 +404,7 @@ export const LADDER_STRATA: ReadonlyArray<{ tier: LadderTier; division: LadderDi
 /** Whether a stratum is one of the frame's (a frame tier with one of its own divisions). */
 export const isFrameStratum = (s: { tier: unknown; division: unknown }): boolean => LADDER_STRATA.some((x) => x.tier === s.tier && x.division === s.division);
 /** The live platforms sampled: every supported one but ph2 and th2, which Riot merged into sg2. */
-export const GLOBAL_PLATFORMS: readonly string[] = RIOT_PLATFORMS.map((p) => p.id).filter((id) => id !== "ph2" && id !== "th2");
+export const GLOBAL_PLATFORMS: readonly string[] = RIOT_PLATFORM_LIST.map((p) => p.id).filter((id) => id !== "ph2" && id !== "th2");
 
 /* ---------------------------------------------------------------------------------------------
    Rank groups (Summoner's Rift only; the owner's request of 1 Dec 2026: "Ensure players can

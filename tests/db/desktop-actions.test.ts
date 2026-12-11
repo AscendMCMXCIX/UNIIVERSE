@@ -18,7 +18,7 @@ const state = vi.hoisted(() => ({
   /** Cookie jars opened inside a desktop request: none may be (afterEach). */
   desktopCookieReads: 0,
   revalidated: [] as string[],
-  bookmark: null as null | "throw" | "not-found" | "redirect" | "revalidate-then-throw" | "unencodable",
+  bookmark: null as null | "throw" | "throw-unreadable" | "not-found" | "redirect" | "revalidate-then-throw" | "unencodable",
 }));
 
 vi.mock("@/server/bootstrap", () => ({
@@ -42,8 +42,8 @@ vi.mock("next/headers", () => ({
   headers: async () => new Headers({ "user-agent": "vitest" }),
 }));
 vi.mock("next/cache", () => ({ revalidatePath: (path: string) => void state.revalidated.push(path), revalidateTag: () => undefined }));
-// One real action that can be told to throw (after a revalidation or not), to call notFound(), to redirect to an
-// address with a ";" in it, or to return what the wire cannot carry.
+// One real action that can be told to throw (after a revalidation or not, or a value no text can be made of), to call
+// notFound(), to redirect to an address with a ";" in it, or to return what the wire cannot carry.
 vi.mock("@/server/actions/matches", async (original) => {
   const real = await original<typeof import("@/server/actions/matches")>();
   const { notFound, redirect } = await import("next/navigation");
@@ -51,6 +51,13 @@ vi.mock("@/server/actions/matches", async (original) => {
     ...real,
     setTeamBookmarkAction: async (...args: Parameters<typeof real.setTeamBookmarkAction>) => {
       if (state.bookmark === "throw") throw new Error(`Database said no about ${String(args[0])}`);
+      // A value no text can be made of: an object with no prototype, or a revoked proxy (args[0] says which).
+      if (state.bookmark === "throw-unreadable") {
+        if (args[0] !== "revoked") throw Object.create(null);
+        const { proxy, revoke } = Proxy.revocable({}, {});
+        revoke();
+        throw proxy;
+      }
       if (state.bookmark === "not-found") notFound();
       if (state.bookmark === "redirect") redirect("/matches?a=1;b=2");
       if (state.bookmark === "revalidate-then-throw") {
@@ -329,6 +336,28 @@ describe("the desktop's action call", () => {
     const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
     try {
       expect(await run(token, "setTeamBookmarkAction", ["EUW1_1", true, {}])).toMatchObject({ status: 500, body: { ok: false, error: "failed", refresh: true } });
+    } finally {
+      logged.mockRestore();
+    }
+  });
+
+  it("answers an action that threw a value no text can be made of as one that failed, never as one that did not run", async () => {
+    // The prelude answers a failure that leaves the call's work 503, "unavailable", which tells the device that nothing
+    // ran: so once the action has run, the call answers every failure itself, whatever the action threw.
+    const { token } = await createSession(handle.db, ids.pat!);
+    state.bookmark = "throw-unreadable";
+    const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      for (const thrown of ["no prototype", "revoked"]) {
+        logged.mockClear();
+        const { status, body } = await run(token, "setTeamBookmarkAction", [thrown, true, {}]);
+        expect({ thrown, status, error: body.error }).toEqual({ thrown, status: 500, error: "failed" });
+        expect(body).toEqual({ ok: false, error: "failed", digest: expect.stringMatching(/^\d+$/), refresh: false, cursor: expect.any(String) });
+        expect(logged).toHaveBeenCalledTimes(1);
+        const line = String(logged.mock.calls[0]![0]);
+        expect(line).toContain(`setTeamBookmarkAction failed (digest ${body.digest})`);
+        expect(line).not.toContain("stopped before its action");
+      }
     } finally {
       logged.mockRestore();
     }

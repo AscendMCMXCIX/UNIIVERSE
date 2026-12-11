@@ -1,8 +1,11 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
+import { PGlite } from "@electric-sql/pglite";
 import { eq, sql, type SQL } from "drizzle-orm";
 import { testDb } from "./helpers";
+import { newDevice, removeFolders } from "./desktop-copy-harness";
+import { openDesktopDb } from "../../apps/desktop/src/platform/db-create";
 import { createDb, type DbHandle } from "@/server/db/create";
 import type { Db } from "@/server/db/types";
 import { STANDARD_PLAYER, type Capability, type Session } from "@/server/auth/permissions";
@@ -217,13 +220,18 @@ describe("the desktop sync prototype", () => {
   let member: Session, limited: Session, personal: Session, admin: Session;
   let memberCopy: Copy, limitedCopy: Copy, personalCopy: Copy, adminCopy: Copy;
 
-  async function newCopy(viewer: Session, defaults: TransportOptions = {}): Promise<Copy> {
-    const handle = await createDb({ mode: "pglite-memory" });
-    copies.push(handle);
-    // Read-only, as the device's copy is once migrated (apps/desktop/src/platform/db-prepare.ts):
-    // every sync write asks to write (src/sync/apply.ts: copyWrite and pruneRetention; src/sync/client.ts:
-    // clearCopy, through copyWrite).
-    await handle.db.execute(sql`SET default_transaction_read_only = on`);
+  /** A copy in memory, or the desktop's own (`desktop`: the worker opened, checked and migrated it), with no saved sync state. */
+  async function newCopy(viewer: Session, defaults: TransportOptions = {}, desktop?: DbHandle): Promise<Copy> {
+    let handle = desktop;
+    if (!handle) {
+      handle = await createDb({ mode: "pglite-memory" });
+      copies.push(handle);
+      // Read-only, as the device's copy is once migrated (apps/desktop/src/platform/db-prepare.ts):
+      // every sync write asks to write (src/sync/apply.ts: copyWrite and pruneRetention; src/sync/client.ts:
+      // clearCopy, through copyWrite).
+      await handle.db.execute(sql`SET default_transaction_read_only = on`);
+    }
+    const { db: copyDb } = handle;
     // One run at a time, as the desktop's lock across its windows will (src/sync/client.ts, exclusive).
     let running: Promise<void> = Promise.resolve();
     const store: Copy["store"] = {
@@ -242,10 +250,10 @@ describe("the desktop sync prototype", () => {
       },
     };
     const copy: Copy = {
-      db: handle.db,
+      db: copyDb,
       viewer,
       store,
-      sync: (options = {}, maxPulls = 1000) => syncNow(handle.db, transport(db, () => copy.viewer, { ...defaults, ...options }), store, { maxPulls }),
+      sync: (options = {}, maxPulls = 1000) => syncNow(copyDb, transport(db, () => copy.viewer, { ...defaults, ...options }), store, { maxPulls }),
     };
     return copy;
   }
@@ -794,4 +802,40 @@ describe("the desktop sync prototype", () => {
     expect(report).toMatchObject({ snapshot: true, pulls: 2, complete: true, cursor: copy.store.state!.cursor });
     await expectCopy(copy.db, db, member);
   });
+
+  it("refills the desktop's copy once a start rebuilt it empty after damage: syncNow, with no saved state, brings back exactly what the viewer may hold", async () => {
+    // The desktop's own copy (apps/desktop/src/platform/copy-lifecycle.ts, openCopy), as a release
+    // build makes it: empty at this build's schema, sealed, read-only (tests/db/desktop-copy-harness.ts).
+    const device = await newDevice();
+    try {
+      const first = await device.start();
+      expect(first.seal.createdBy).toBe("empty");
+      const synced = await newCopy(member, {}, await openDesktopDb(first.client));
+      expect(rowsOf(await synced.db.execute(sql`SHOW default_transaction_read_only`))).toEqual([{ default_transaction_read_only: "on" }]);
+      expect((await synced.sync()).snapshot).toBe(true);
+      await expectCopy(synced.db, db, member);
+      await device.quit();
+
+      // A replicated table lost while the app was closed, as a lost file loses it.
+      const files = new PGlite(device.root.copyDir);
+      await files.exec("DROP TABLE player_champion_pools");
+      await files.exec("CHECKPOINT");
+      await files.close();
+
+      const rebuilt = await device.start();
+      expect(rebuilt.repaired).toBe("damaged");
+      expect(rebuilt.seal.copyId).not.toBe(first.seal.copyId);
+      // Rebuilt empty, with no sync state (the rebuilt copy pairs with no earlier cursor).
+      const refilled = await newCopy(member, {}, await openDesktopDb(rebuilt.client));
+      expect(rowsOf(await refilled.db.execute(sql`SELECT (SELECT count(*) FROM players)::int + (SELECT count(*) FROM player_champion_pools)::int AS n`))).toEqual([{ n: 0 }]);
+      expect(await refilled.store.load()).toBeNull();
+      const report = await refilled.sync();
+      expect(report).toMatchObject({ snapshot: true, complete: true });
+      await expectCopy(refilled.db, db, member);
+      expect(rowsOf<{ n: number }>(await refilled.db.execute(sql`SELECT count(*)::int AS n FROM player_champion_pools`))[0]!.n).toBeGreaterThan(0);
+    } finally {
+      await device.quit();
+      await removeFolders();
+    }
+  }, 120_000);
 });

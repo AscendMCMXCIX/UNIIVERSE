@@ -20,7 +20,7 @@ Phase zero of UNIIVERSE 2.0 (the owner's directive of 9 Dec 2026): before anythi
 
 - An annotated tag was the first choice. This session's GitHub access refuses tag pushes (HTTP 403 from the session's proxy; the Git data API's write paths are refused the same way), so the reference is a branch. The owner can turn it into a protected tag (owner action 1).
 - To check out the baseline: `git fetch origin baseline/uniiverse-1.0-production && git switch --detach FETCH_HEAD`.
-- To put production back on it: Vercel → Deployments → the deployment of `1af553d` → **Instant Rollback** (no build, no cost). Deployment 8394839108 is that deployment.
+- To put production back on it: while `1af553d`'s deployment is the one just before the current production deployment, Vercel → Deployments → it → **Instant Rollback**, which builds nothing. On Hobby a rollback reaches only the immediately previous production deployment, and after it new production deployments stay off the domain until another deployment is promoted (vercel.com/docs/instant-rollback, read 10 Dec 2026). Once anything else has deployed, going back is a revert merge, with the owner's approval. GitHub's deployment record 8394839108 is `1af553d`'s deployment.
 
 **History.** The repository's full history is on GitHub (created 29 Sep 2026; public since 6 Nov 2026). The "Protect Main" ruleset blocks deletion of and force pushes to `main`, so its history cannot be rewritten. The owner's own clones are a second copy.
 
@@ -73,7 +73,7 @@ What this session verified on 9 Dec 2026 (read access to the private repository,
 | Backup age | Passed daily up to 8 Dec 2026 (run `48109514631`) |
 | Copies kept | 7 Dec (until 4 Jan 2027), 30 Nov (until 28 Dec), 23 Nov (until 21 Dec), 20 Nov (until 18 Dec), 17 Nov (until 15 Dec); manifests kept 90 days |
 
-So the backups are proven restorable by the automated restore check, not merely created. Two things this session cannot and should not do: decrypt a backup (only the owner holds `BACKUP_PASSPHRASE`), and handle production personal data. The owner's own copy of the passphrase was last proven on 6 Nov 2026 (`docs/BACKUPS.md`, one-time setup step 4); owner action 2 repeats that proof before any 2.0 change reaches production.
+So the backups are proven restorable by the automated restore check, not merely created. Two things this session cannot and should not do: decrypt a backup (only the owner holds `BACKUP_PASSPHRASE`), and handle production personal data. The owner's own copy of the passphrase was last recorded as proven on 4 Nov 2026, before the private repository's passphrase was set on 6 Nov (`docs/BACKUPS.md`); owner action 2 repeats that proof before any 2.0 change reaches production.
 
 **What a backup does not hold**, and where it is re-created from (`docs/BACKUPS.md`, "Restoring production", step 5):
 - Supabase `pg_cron` schedules (the ten-minute tick and the five-minute rank watch) and the Vault secret they send: Data jobs `rank-schedule`, and `docs/DEPLOYMENT.md` §4c.
@@ -100,7 +100,7 @@ So the backups are proven restorable by the automated restore check, not merely 
 
 | What went wrong | Recovery |
 |---|---|
-| A bad production deployment | Vercel → Deployments → the last good deployment → Instant Rollback. The production baseline is deployment 8394839108 (`1af553d`) |
+| A bad production deployment | If the deployment before it was good: Vercel → Deployments → that one → Instant Rollback (on Hobby, only the immediately previous production deployment), then promote a fixed deployment so that new ones go live again. Otherwise a revert merge, with the owner's approval. The production baseline is `1af553d` (GitHub's deployment record 8394839108) |
 | Lost or damaged code on `main` | `main` cannot be force-pushed or deleted (ruleset). Every merged state is in its history; the baseline branch holds production's revision |
 | Lost or damaged data | `docs/BACKUPS.md`: "Restoring production", then "Restoring after an erasure". Restore into a new database, never over the live one, and only with the owner's decision |
 | Lost unmerged work | The 14 branches above; closed pull requests under `refs/pull/<n>/head` |
@@ -116,7 +116,7 @@ So the backups are proven restorable by the automated restore check, not merely 
 
 ## 7. Owner actions (none blocks development)
 
-1. **Protect the baseline.** Optional but recommended, 3 minutes. GitHub → Releases → Draft a new release → tag `uniiverse-1.0-baseline`, target branch `baseline/uniiverse-1.0-production` → Publish. Then Settings → Rules → New ruleset (branches and tags matching `baseline/*` and `uniiverse-1.0-baseline`) → restrict deletions and updates. A session cannot create tags or rulesets.
+1. **Protect the baseline.** Optional but recommended, 3 minutes. GitHub → Releases → Draft a new release → tag `uniiverse-1.0-baseline`, target branch `baseline/uniiverse-1.0-production` → Publish. Then two rulesets, since a ruleset covers either branches or tags: Settings → Rulesets → New ruleset → New branch ruleset for `baseline/*`, and New tag ruleset for `uniiverse-1.0-baseline`, each set to Active (GitHub creates a ruleset Disabled, which protects nothing) and with Restrict updates, Restrict deletions and Block force pushes. A session cannot create tags or rulesets.
 2. **Prove your copy of the backup passphrase** before any 2.0 change reaches production (not needed before then). `docs/BACKUPS.md`, "Open and check a backup", with the newest backup.
 3. **Production secrets for Production only** (`docs/OWNER_ACTIONS.md`, item 7). It already matters for 1.0, and it closes the preview path to production's database for 2.0's whole life.
 4. **Keep the environment variable values** (`UNIIVERSE_AUTH_SECRET` above all) in your password manager next to `BACKUP_PASSPHRASE`.

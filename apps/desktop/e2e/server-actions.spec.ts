@@ -1,5 +1,5 @@
-import { expect, test, type Page } from "@playwright/test";
-import { start } from "./helpers";
+import { expect, test } from "@playwright/test";
+import { answer, shellState, start, withShell } from "./helpers";
 
 /*
   Server actions on the desktop (docs/2.0/decisions/0012-desktop-action-call.md): the build replaces
@@ -9,46 +9,6 @@ import { start } from "./helpers";
   and what they do with a result, a redirect and a failure. The real endpoint is tested in
   tests/db/desktop-actions.test.ts and tests/db/desktop-action-client.test.ts.
 */
-
-interface ShellCall {
-  command: string;
-  args: { method?: string; path?: string; body?: { action?: string; args?: unknown[] } };
-}
-interface Rejection {
-  name?: string;
-  failure?: string;
-  message: string;
-}
-interface Shell {
-  calls: ShellCall[];
-  answers: Record<string, { reply?: { status: number; body: unknown }; error?: unknown }>;
-  rejections: Rejection[];
-}
-
-async function withShell(page: Page): Promise<void> {
-  await page.addInitScript(() => {
-    const shell: Shell = { calls: [], answers: {}, rejections: [] };
-    (window as unknown as { __shell: Shell }).__shell = shell;
-    (window as unknown as { __TAURI_INTERNALS__: unknown }).__TAURI_INTERNALS__ = {
-      invoke: async (command: string, args: ShellCall["args"]) => {
-        shell.calls.push({ command, args: JSON.parse(JSON.stringify(args ?? {})) as ShellCall["args"] });
-        if (command !== "server_request") throw `Command ${command} not allowed by ACL`;
-        const answer = shell.answers[args.body?.action ?? ""];
-        if (!answer) return { status: 404, body: { ok: false, error: "unknown-action" } };
-        if (answer.error) throw answer.error;
-        return answer.reply;
-      },
-    };
-    window.addEventListener("unhandledrejection", (e) => {
-      const reason = e.reason as { name?: string; failure?: string; message?: string } | undefined;
-      shell.rejections.push({ name: reason?.name, failure: reason?.failure, message: String(reason?.message ?? reason) });
-    });
-  });
-}
-
-const shellState = (page: Page) => page.evaluate(() => (window as unknown as { __shell: Shell }).__shell);
-const answer = (page: Page, action: string, value: Shell["answers"][string]) =>
-  page.evaluate(([name, v]) => void ((window as unknown as { __shell: Shell }).__shell.answers[name] = v), [action, value] as const);
 
 test("a component's action runs on the server, through the shell, and the component uses its result", async ({ page }) => {
   await withShell(page);

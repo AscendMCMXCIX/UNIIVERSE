@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { missingProductionSetup, requiresAccounts } from "@/server/auth/mode";
+import { desktopVersionRefused } from "@/server/desktop/client-version";
 import { legacyMatchupRedirect } from "@/components/champion-lookup/address";
 
 /** Matchup Intel's old address (its own page retired 23 Nov 2026; its band in Champion Intel's Compare removed 1 Dec 2026), whose every link leads to Champion Intel. */
@@ -48,6 +49,16 @@ export async function proxy(request: NextRequest) {
     return NextResponse.redirect(new URL(legacyMatchupRedirect(sp), request.url), 308);
   }
   if (isPublic(pathname)) return NextResponse.next();
+
+  // A desktop below the minimum version is turned away before anything else is asked of it, in
+  // every mode and whether it sends a token or not (src/server/desktop/client-version.ts). This only
+  // adds a refusal: whatever the check cannot read (no agent, a browser's, an unreadable version)
+  // passes on to the rules below, unchanged. The answer is a contract with installed desktops: 426
+  // and this body, never a version. It carries no Upgrade header, which RFC 9110 pairs with 426 but
+  // HTTP/2 forbids; the body is what the desktop reads. 426 is no 401, so the device keeps its token.
+  if (desktopVersionRefused(request.method, pathname, request.headers.get("user-agent"))) {
+    return NextResponse.json({ ok: false, error: "outdated" }, { status: 426, headers: { "cache-control": "no-store" } });
+  }
 
   if (!requiresAccounts()) return NextResponse.next();
   if (pathname === DESKTOP_API || pathname.startsWith(`${DESKTOP_API}/`)) {

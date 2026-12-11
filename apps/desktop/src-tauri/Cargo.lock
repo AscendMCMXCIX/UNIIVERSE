@@ -4000,17 +4000,23 @@ dependencies = [
  "keyring-core",
  "linux-keyutils-keyring-store",
  "minisign-verify",
+ "percent-encoding",
  "reqwest",
+ "ring",
  "rustls",
  "serde",
  "serde_json",
  "tauri",
  "tauri-build",
  "tauri-plugin-updater",
+ "tempfile",
  "thiserror 2.0.21",
  "tokio",
  "url",
+ "webview2-com",
+ "windows-core",
  "windows-native-keyring-store",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

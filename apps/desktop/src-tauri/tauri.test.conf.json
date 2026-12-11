@@ -1,0 +1,11 @@
+{
+  "identifier": "app.uniiverse.desktop.test",
+  "productName": "UNIIVERSE Test",
+  "build": {
+    "frontendDist": "../dist-test",
+    "beforeBuildCommand": "pnpm build:test"
+  },
+  "bundle": {
+    "active": false
+  }
+}

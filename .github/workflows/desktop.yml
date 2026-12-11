@@ -1,0 +1,523 @@
+# The desktop client and its native shell (apps/desktop; docs/2.0/TESTING.md §4 and §5), on Linux
+# and on Windows, the desktop's target. Approved by the owner on 9 Dec 2026 (D5): standard
+# GitHub-hosted runners only, which are free in a public repository (larger runners are always
+# billed, so never one).
+#
+# - Linux (ubuntu-latest): the desktop's typecheck, unit tests, build and browser specs (Playwright's
+#   Chromium), and the shell's Rust checks: cargo fmt, clippy with warnings as errors, cargo test,
+#   against the WebKitGTK libraries the shell links.
+# - Windows (windows-2025): the same unit tests, so the build's path rules and their fixture builds
+#   run on Windows' own paths; the specs; clippy and cargo test with MSVC (Credential Manager is the
+#   real one); the shell built with MSVC (tauri build --no-bundle, which runs the desktop build and
+#   its end-of-build checks); then the native check (apps/desktop/scripts/native-check.mjs) in both
+#   of its modes, each inside its shell's WebDriver build: the test shell's (--build test:
+#   src-tauri/tauri.test.conf.json's identifier and the test flavor), then the release shell's,
+#   through tauri-driver and the Edge driver of the WebView2 runtime's own version, all four parts
+#   of it. The WebDriver builds (scripts/build-shells.mjs --webdriver) are the two shells with
+#   WebView2's DevTools port open: WebView2 leaves out the arguments msedgedriver gives it once the
+#   app passes its own, as wry always does, so no session can start in a release build itself (run
+#   48445835574). The job's summary names the runner image and the WebView2 runtime.
+#
+# When it runs, as the owner approved D5 (ready pull requests that touch the desktop or shared code,
+# and by hand):
+# - ready pull requests that change the desktop, the web code and migrations it compiles, the web's
+#   resource icons it ships, the root files its build and specs read, the install, or this file.
+#   Drafts are skipped; marking one "Ready for review" runs it (as CI does).
+# - by hand (workflow_dispatch), for a branch whose pull request is not ready yet, so a lane's work
+#   can run on Windows while it takes shape: Actions → Desktop → Run workflow once this file is on
+#   main. Before that, GitHub's REST API or CLI, which can dispatch a workflow on any branch once it
+#   has run at least once (this one has): POST .../actions/workflows/desktop.yml/dispatches with the
+#   branch as "ref". Not for a branch whose pull request is ready: its pushes run it already.
+# Never on a push or a schedule, never pull_request_target, no secrets, a read-only token. A newer
+# push cancels the run it supersedes. Every job has a time limit, and each native check one of its own.
+#
+# The package checks (D2 and A7 of docs/2.0/PLAN.md, after the owner chose the Microsoft Store on
+# 11 Dec 2026) run only when the workflow is started by hand with its input package_checks ticked
+# (it is off unless ticked, and a pull request's run has no inputs), as more steps of the Windows
+# job, inside D5: no other workflow, trigger, schedule or job. They pack the release build and the
+# WebDriver build as MSIX packages, signed with a certificate made in the job, its key
+# non-exportable and its public part trusted on that disposable runner only, then deleted (never
+# stored, uploaded or taken from a secret); install them, start them from their package and check
+# WebView2, the app's data folders and Credential Manager inside the package, then uninstall them
+# and report what is left (D2, scripts/package-check.ps1 and package-check.mjs). A7 then makes a new
+# local standard user (a random password, never printed), turns Defender's real-time protection back
+# on where the runner allows it (proved by its catching the EICAR test file), and has that user
+# install, start and remove the MSIX package and the NSIS installer (scripts/standard-user-check.ps1
+# and standard-user-session.ps1). What the runner does not let a check decide (it cannot start a
+# package, or Defender cannot be turned on and proved) is reported as inconclusive with the reason,
+# in the summary and as a warning; the step then exits 2, never 0. Every package step has a time
+# limit of its own. Their output is counts, states and anonymous labels: "the test user", never a
+# name, a machine identifier, a token or a password.
+#
+# The BitLocker probe (D4 of docs/2.0/PLAN.md: whether the app can confirm that member data would
+# land on a drive BitLocker protects) runs the same way, only with its own input bitlocker_probe
+# ticked, as the Windows job's last step, after the failure upload (scripts/bitlocker-probe.ps1). It
+# reads every way of telling a drive's BitLocker state, as the runner's administrator and as a new
+# standard user (a random name and password, both masked), on the fixed drives and on a 2 GB VHDX
+# taken through BitLocker's states. It installs the BitLocker feature (no restart) and removes
+# everything else it made; it prints states and values only, keeps to a budget of its own (20
+# minutes inside the step's 25) and never fails the job. The Windows job's limit leaves room for both
+# inputs at once (its comment has the measured times).
+#
+# In each job the cheap checks come first. Once the code type-checks, each later check runs even when
+# another failed (it names what it needs), so one run reports every failure.
+#
+# Artifacts: only on failure, only small files of the synthetic data, kept 7 days: the failed specs'
+# page snapshots and screenshots, each native check's screenshot and msedgedriver's log (cut to its
+# first 512 KB). Not Playwright's traces, about 20 MB each with the pages' resources (run 48445835574
+# uploaded 59 MB of them). With the package checks, their screenshots and anonymised logs (top-level
+# .png and .log files of the runner's package-check folder). Never an installer, a package, a
+# certificate or an executable: anyone can download a public repository's artifacts.
+# Caches share the repository's 10 GB with CI, so this workflow saves one small entry only:
+# tauri-driver's binary on Windows (630,142 bytes per branch or pull request, run 48432989116).
+# Playwright's Chromium on Linux is restored from CI's own entry (the same key and path, about
+# 293 MB) and never saved here: a miss (the desktop's Playwright is not a version CI has cached where
+# this run can read) downloads Chromium and leaves no entry behind. pnpm's store is not cached:
+# uncached, the install took 5 s on Linux and 14 s on Windows (run 48432989116), against an entry of
+# hundreds of MB per system and branch. Rust's build output is not cached either.
+name: Desktop
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    # Every file outside apps/desktop the jobs read (apps/desktop/scripts/desktop-workflow.test.ts
+    # holds the list): the web code and migrations the desktop compiles; the web's resource icons,
+    # which both desktop builds emit and check against their list (not the rest of public/, which
+    # only the website serves); .env.example, whose server environment names both builds define
+    # and the release scan looks for; the root PostCSS configuration, which Vite loads because
+    # apps/desktop has none; the root tsconfig.json, which Vite's transform reads for the web's
+    # files; the browser tests' Data Dragon pin, which the demo database image takes; the install;
+    # the line endings of the Windows checkout; this file.
+    paths:
+      - "apps/desktop/**"
+      - "src/**"
+      - "drizzle/**"
+      - "public/resource-icons/**"
+      - ".env.example"
+      - "postcss.config.mjs"
+      - "tsconfig.json"
+      - "e2e/ddragon-version.ts"
+      - "package.json"
+      - "pnpm-lock.yaml"
+      - "pnpm-workspace.yaml"
+      - ".npmrc"
+      - ".gitattributes"
+      - ".github/workflows/desktop.yml"
+  # By hand: the branch as it stands. Each input is off unless ticked: package_checks adds D2's and
+  # A7's package checks to the Windows job (gh workflow run desktop.yml --ref <branch> -f
+  # package_checks=true), bitlocker_probe D4's BitLocker probe (-f bitlocker_probe=true).
+  workflow_dispatch:
+    inputs:
+      package_checks:
+        description: "Also run D2's MSIX check and A7's standard-user install on Windows (about 3 more minutes)"
+        type: boolean
+        default: false
+      bitlocker_probe:
+        description: "Also run the D4 BitLocker probe at the end of the Windows job (up to 25 more minutes)"
+        type: boolean
+        default: false
+
+concurrency:
+  group: desktop-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  # CI builds start clean: incremental compilation only adds to the build directory.
+  CARGO_INCREMENTAL: "0"
+  # The WebDriver bridge to the shell, pinned (docs/2.0/TESTING.md §4).
+  TAURI_DRIVER_VERSION: "2.2.0"
+
+jobs:
+  linux:
+    name: Desktop on Linux (client, shell's Rust checks)
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    # Generous: the limit costs nothing unless a run hangs.
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      # pnpm's version comes from the "packageManager" field in package.json.
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: pnpm install --frozen-lockfile
+      - id: typecheck
+        name: Desktop typecheck
+        run: pnpm --dir apps/desktop typecheck
+      - name: Desktop unit tests
+        if: ${{ !cancelled() && steps.typecheck.outcome == 'success' }}
+        run: pnpm --dir apps/desktop test:unit
+      - name: Shell formatting (cargo fmt)
+        if: ${{ !cancelled() && steps.typecheck.outcome == 'success' }}
+        working-directory: apps/desktop/src-tauri
+        run: cargo fmt --check
+      # The libraries the shell links on Linux (WebKitGTK 4.1 brings GTK 3, libsoup 3 and
+      # JavaScriptCore); nothing else, so the install stays short.
+      - id: webkitgtk
+        name: The shell's system libraries (WebKitGTK)
+        if: ${{ !cancelled() && steps.typecheck.outcome == 'success' }}
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -q -y --no-install-recommends libwebkit2gtk-4.1-dev
+      - name: Shell lints (clippy, warnings as errors)
+        if: ${{ !cancelled() && steps.webkitgtk.outcome == 'success' }}
+        working-directory: apps/desktop/src-tauri
+        run: |
+          cargo --version
+          cargo clippy --version
+          cargo clippy --locked --all-targets -- -D warnings
+      - name: Shell tests (cargo test)
+        if: ${{ !cancelled() && steps.webkitgtk.outcome == 'success' }}
+        working-directory: apps/desktop/src-tauri
+        run: cargo test --locked
+      # Playwright's Chromium from CI's own cache entry (the key and path CI uses, under the desktop's
+      # own Playwright version), restored only: this workflow never saves it, so it adds nothing to
+      # the 10 GB CI shares. On a miss (the desktop pins a Playwright that CI has not cached where this
+      # run can read) Chromium is downloaded. System libraries are installed either way.
+      - id: playwright
+        if: ${{ !cancelled() && steps.typecheck.outcome == 'success' }}
+        working-directory: apps/desktop
+        run: echo "version=$(node -p "require('@playwright/test/package.json').version")" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@v6
+        id: browsers
+        if: ${{ !cancelled() && steps.playwright.outcome == 'success' }}
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}-chromium
+      - id: chromium
+        name: Playwright's Chromium
+        if: ${{ !cancelled() && steps.playwright.outcome == 'success' }}
+        env:
+          HIT: ${{ steps.browsers.outputs.cache-hit }}
+        run: |
+          if [ "$HIT" = "true" ]; then pnpm --dir apps/desktop exec playwright install-deps chromium
+          else pnpm --dir apps/desktop exec playwright install --with-deps chromium; fi
+      # The demo database image (synthetic data) and the production build, then the specs against it.
+      - name: Desktop build and browser specs
+        if: ${{ !cancelled() && steps.chromium.outcome == 'success' }}
+        run: pnpm --dir apps/desktop test:e2e
+        env:
+          CI: "true"
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: desktop-linux-failures
+          path: |
+            apps/desktop/test-results/**/*.md
+            apps/desktop/test-results/**/*.png
+          retention-days: 7
+          if-no-files-found: ignore
+
+  windows:
+    name: Desktop on Windows (client, shell, native check)
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    # A standard runner, named by its image so a new image is a deliberate change (the image's
+    # version and its WebView2 runtime are printed in the summary).
+    runs-on: windows-2025
+    # The limit, from the step times measured on windows-2025 (Desktop runs 48730525376, 48732944342,
+    # 48732136431 and 48727364691), the slowest of each: about 64 minutes for a pull request's run, 44
+    # of them the browser specs (28 the local copy's lifecycle spec, before it was made cheaper); about
+    # 3 more for the package checks (all conclusive), and up to 25 more for the BitLocker probe (its
+    # step's limit; it took 6). A run with the package checks, about 67 minutes, has 33 to spare (the
+    # same specs took 11.5 and 14.4 minutes on two runners), and a run with both inputs fits too.
+    timeout-minutes: 100
+    env:
+      # The package checks (D2 and A7) and the BitLocker probe (D4): each only on a run started by hand
+      # with its input ticked; false on a pull request's run, which has no inputs. Each of their steps
+      # names its variable first in its if, and nothing else reads the inputs.
+      PACKAGE_CHECKS: ${{ github.event_name == 'workflow_dispatch' && inputs.package_checks }}
+      BITLOCKER_PROBE: ${{ github.event_name == 'workflow_dispatch' && inputs.bitlocker_probe }}
+    steps:
+      # The image as it is, before anything changes it: its version, Windows, the WebView2 runtime
+      # (installed silently from Microsoft's Evergreen bootstrapper, its signature checked, if the image
+      # has none), Edge and its driver, Rust and Node.
+      - id: runner
+        name: The runner image and its WebView2 runtime
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          # The WebView2 runtime's EdgeUpdate client id; per-machine installs first, then per-user.
+          $client = '{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
+          function Get-WebView2 {
+            foreach ($key in "HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\$client", "HKLM:\SOFTWARE\Microsoft\EdgeUpdate\Clients\$client", "HKCU:\Software\Microsoft\EdgeUpdate\Clients\$client") {
+              $version = (Get-ItemProperty -Path $key -ErrorAction SilentlyContinue).pv
+              if ($version -and $version -ne '0.0.0.0') { return [pscustomobject]@{ Version = $version; Key = $key } }
+            }
+          }
+          $runtime = Get-WebView2
+          $how = 'on the image'
+          if (-not $runtime) {
+            $how = "installed by this job (Microsoft's Evergreen bootstrapper, silent)"
+            $setup = Join-Path $env:RUNNER_TEMP 'MicrosoftEdgeWebview2Setup.exe'
+            Invoke-WebRequest -Uri 'https://go.microsoft.com/fwlink/p/?LinkId=2124703' -OutFile $setup -UseBasicParsing
+            $signature = Get-AuthenticodeSignature -FilePath $setup
+            if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notlike '*O=Microsoft Corporation*') { throw "The WebView2 bootstrapper is not signed by Microsoft ($($signature.Status))." }
+            $install = Start-Process -FilePath $setup -ArgumentList '/silent', '/install' -Wait -PassThru
+            if ($install.ExitCode -ne 0) { throw "The WebView2 bootstrapper exited with $($install.ExitCode)." }
+            $runtime = Get-WebView2
+            if (-not $runtime) { throw 'No WebView2 runtime after its install.' }
+          }
+          Write-Host "WebView2 runtime $($runtime.Version), $how"
+          "webview2=$($runtime.Version)" >> $env:GITHUB_OUTPUT
+          $os = Get-CimInstance Win32_OperatingSystem
+          $edge = (Get-Item "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe" -ErrorAction SilentlyContinue).VersionInfo.ProductVersion
+          $imageDriver = if ($env:EDGEWEBDRIVER -and (Test-Path "$env:EDGEWEBDRIVER\msedgedriver.exe")) { & "$env:EDGEWEBDRIVER\msedgedriver.exe" --version } else { 'none' }
+          $autocrlf = git config --get core.autocrlf
+          $summary = @(
+            '### Windows runner'
+            ''
+            "- Image: $env:ImageOS $env:ImageVersion (runs-on: windows-2025)"
+            "- Windows: $($os.Caption) $($os.Version), build $($os.BuildNumber)"
+            "- WebView2 runtime: $($runtime.Version), $how"
+            "- Microsoft Edge: $(if ($edge) { $edge } else { 'none' }); the image's Edge driver: $imageDriver"
+            "- Rust: $(rustc --version); $(cargo --version)"
+            "- Git: core.autocrlf $(if ($autocrlf) { $autocrlf } else { 'unset' }) (the repository's .gitattributes keeps LF either way)"
+            ''
+          )
+          $summary -join "`n" >> $env:GITHUB_STEP_SUMMARY
+          $summary | Write-Host
+          # git config exits 1 when the setting is unset; that is not this step's failure.
+          exit 0
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: pnpm install --frozen-lockfile
+      - id: typecheck
+        name: Desktop typecheck
+        run: pnpm --dir apps/desktop typecheck
+      - name: Desktop unit tests (Windows paths and fixture builds)
+        if: ${{ !cancelled() && steps.typecheck.outcome == 'success' }}
+        run: pnpm --dir apps/desktop test:unit
+      - name: Shell lints (clippy with MSVC, warnings as errors)
+        if: ${{ !cancelled() && steps.typecheck.outcome == 'success' }}
+        working-directory: apps/desktop/src-tauri
+        run: |
+          cargo --version
+          cargo clippy --version
+          cargo clippy --locked --all-targets -- -D warnings
+      - name: Shell tests (cargo test; Credential Manager for real)
+        if: ${{ !cancelled() && steps.typecheck.outcome == 'success' }}
+        working-directory: apps/desktop/src-tauri
+        run: cargo test --locked
+      # The demo database image (synthetic data) that the specs and the shell's build both serve.
+      - id: demo
+        name: Demo database image
+        if: ${{ !cancelled() && steps.typecheck.outcome == 'success' }}
+        run: pnpm --dir apps/desktop demo-image
+      # Headless Chromium only (the specs run headless); downloaded each run rather than cached.
+      - id: chromium
+        name: Playwright's Chromium
+        if: ${{ !cancelled() && steps.demo.outcome == 'success' }}
+        run: pnpm --dir apps/desktop exec playwright install --only-shell chromium
+      - name: Desktop build and browser specs
+        if: ${{ !cancelled() && steps.chromium.outcome == 'success' }}
+        run: pnpm --dir apps/desktop test:e2e
+        env:
+          CI: "true"
+      - id: shell
+        name: The shell, built with MSVC (tauri build --no-bundle)
+        if: ${{ !cancelled() && steps.demo.outcome == 'success' }}
+        run: pnpm --dir apps/desktop exec tauri build --no-bundle
+      # The package checks (only when PACKAGE_CHECKS is true): the release build and its NSIS installer,
+      # kept in the runner's temp folder, outside the workspace and every upload path, before the
+      # WebDriver build replaces target/release. The installer is made for A7 and never uploaded; no
+      # signing (--no-sign) and no updater artifacts, so no key or certificate is needed or made.
+      - id: release-kept
+        name: "Package checks: the release build and its installer, kept"
+        if: ${{ !cancelled() && env.PACKAGE_CHECKS == 'true' && steps.shell.outcome == 'success' }}
+        timeout-minutes: 10
+        working-directory: apps/desktop
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $kept = Join-Path $env:RUNNER_TEMP 'package-check'
+          New-Item -ItemType Directory -Force -Path (Join-Path $kept 'release'), (Join-Path $kept 'installer') | Out-Null
+          # Copied first: tauri bundle patches target\release\uniiverse.exe in place (its --no-binary-patching help).
+          Copy-Item 'src-tauri\target\release\uniiverse.exe' (Join-Path $kept 'release\uniiverse.exe')
+          $config = Get-Content 'src-tauri\tauri.conf.json' -Raw | ConvertFrom-Json
+          $mode = $config.bundle.windows.nsis.installMode
+          if ($mode -ne 'currentUser') { throw "The installer's installMode is '$mode': A7's check is for a per-user install (currentUser)." }
+          if ($config.plugins.updater) { throw 'tauri.conf.json configures the updater now: this step has no signing key, so revisit it.' }
+          $override = Join-Path $kept 'no-updater-artifacts.json'
+          [IO.File]::WriteAllText($override, '{ "bundle": { "createUpdaterArtifacts": false } }')
+          pnpm exec tauri bundle --bundles nsis --no-sign --config $override
+          if ($LASTEXITCODE -ne 0) { throw "tauri bundle exited with $LASTEXITCODE" }
+          $bundle = 'src-tauri\target\release\bundle\nsis'
+          $setup = @(Get-ChildItem $bundle -Filter '*-setup.exe' -File)
+          if ($setup.Count -ne 1) { throw "Expected one NSIS installer, found $($setup.Count)." }
+          $extra = @(Get-ChildItem $bundle -File | Where-Object { $_.Extension -in '.sig', '.zip' })
+          if ($extra.Count -gt 0) { throw "Updater artifacts were made: $($extra.Name -join ', ')" }
+          Move-Item $setup[0].FullName (Join-Path $kept 'installer')
+          "- Package checks: the release build kept; its NSIS installer $([math]::Round($setup[0].Length / 1MB, 1)) MB (made on the runner, never uploaded)" >> $env:GITHUB_STEP_SUMMARY
+      # The same build with WebView2's DevTools port open, for the native check only: it replaces the
+      # release build in target/release, after the test shell's, which is kept beside it as
+      # uniiverse-test.exe (scripts/build-shells.mjs --webdriver). Nothing of either is uploaded.
+      - id: webdriver-build
+        name: The WebDriver builds (both shells with a DevTools port)
+        if: ${{ !cancelled() && steps.shell.outcome == 'success' }}
+        working-directory: apps/desktop
+        run: node scripts/build-shells.mjs --webdriver
+      # tauri-driver at its pinned version, built once and kept in the cache (about 0.6 MB). Restored and
+      # saved apart, so a failed check later in the job does not throw the build away.
+      - id: tauri-driver-cache
+        if: ${{ !cancelled() && steps.webdriver-build.outcome == 'success' }}
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/tauri-driver
+          key: tauri-driver-${{ env.TAURI_DRIVER_VERSION }}-${{ runner.os }}
+      - id: tauri-driver
+        name: tauri-driver
+        if: ${{ !cancelled() && steps.webdriver-build.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $driver = Join-Path $HOME 'tauri-driver\bin\tauri-driver.exe'
+          if (-not (Test-Path $driver)) {
+            cargo install tauri-driver --version $env:TAURI_DRIVER_VERSION --locked --root (Join-Path $HOME 'tauri-driver')
+            if ($LASTEXITCODE -ne 0) { throw "cargo install tauri-driver failed ($LASTEXITCODE)." }
+          }
+          "TAURI_DRIVER=$driver" >> $env:GITHUB_ENV
+          "- tauri-driver: $env:TAURI_DRIVER_VERSION" >> $env:GITHUB_STEP_SUMMARY
+      - if: ${{ !cancelled() && steps.tauri-driver.outcome == 'success' && steps.tauri-driver-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v6
+        with:
+          path: ~/tauri-driver
+          key: tauri-driver-${{ env.TAURI_DRIVER_VERSION }}-${{ runner.os }}
+      # msedgedriver must be the WebView2 runtime's own version, or the WebDriver session can hang as
+      # it starts: the image's driver when it is that version, otherwise that version's driver from
+      # Microsoft, its signature checked. Versions are compared whole, all four parts: 158.0.4370.6 is
+      # not 158.0.4370.61. The native check then compares the two versions its session reports.
+      # apps/desktop/scripts/desktop-workflow.test.ts runs this script with stand-in drivers.
+      - id: edge-driver
+        name: The Edge driver for the WebView2 runtime
+        if: ${{ !cancelled() && steps.webdriver-build.outcome == 'success' }}
+        shell: pwsh
+        env:
+          WEBVIEW2: ${{ steps.runner.outputs.webview2 }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:WEBVIEW2 -notmatch '^\d+\.\d+\.\d+\.\d+$') { throw "No WebView2 version to match ('$env:WEBVIEW2')." }
+          # The four-part version in a driver's --version line ("Microsoft Edge WebDriver 158.0.4370.61 (...)").
+          function Get-DriverVersion([string]$path) { [regex]::Match([string](& $path --version), '\d+\.\d+\.\d+\.\d+').Value }
+          $imageDriver = if ($env:EDGEWEBDRIVER) { Join-Path $env:EDGEWEBDRIVER 'msedgedriver.exe' } else { '' }
+          if ($imageDriver -and (Test-Path $imageDriver) -and ((Get-DriverVersion $imageDriver) -eq $env:WEBVIEW2)) {
+            $driver = $imageDriver
+            $source = "the image's"
+          } else {
+            $folder = Join-Path $env:RUNNER_TEMP "edgedriver-$env:WEBVIEW2"
+            Invoke-WebRequest -Uri "https://msedgedriver.microsoft.com/$env:WEBVIEW2/edgedriver_win64.zip" -OutFile "$folder.zip" -UseBasicParsing
+            Expand-Archive -Path "$folder.zip" -DestinationPath $folder -Force
+            $driver = Join-Path $folder 'msedgedriver.exe'
+            $signature = Get-AuthenticodeSignature -FilePath $driver
+            if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notlike '*O=Microsoft Corporation*') { throw "msedgedriver.exe is not signed by Microsoft ($($signature.Status))." }
+            $source = "Microsoft's download for that version"
+          }
+          $line = [string](& $driver --version)
+          $version = Get-DriverVersion $driver
+          if ($version -ne $env:WEBVIEW2) { throw "The Edge driver is '$line' (version '$version'), not the WebView2 runtime's $env:WEBVIEW2." }
+          Write-Host "$line ($source)"
+          "EDGE_DRIVER=$driver" >> $env:GITHUB_ENV
+          "- Edge driver: $line ($source)" >> $env:GITHUB_STEP_SUMMARY
+      # The native check's test mode inside the test shell's WebDriver build (uniiverse-test.exe): the
+      # shell's own checks again, under the test shell's identifier (its window's class, its data folder
+      # and lock) and with dist-test/'s policy, and the app itself with the test flavor's hooks: its disk
+      # store on WebView2's origin-private file system, and the member's Team Hub. Its own driver log
+      # and screenshot, and a limit of its own; whether it passes or not, the release shell's check runs.
+      - name: Native check of the test shell (tauri-driver, WebView2)
+        if: ${{ !cancelled() && steps.webdriver-build.outcome == 'success' && steps.tauri-driver.outcome == 'success' && steps.edge-driver.outcome == 'success' }}
+        timeout-minutes: 15
+        working-directory: apps/desktop
+        shell: pwsh
+        run: node scripts/native-check.mjs --build test --native-driver "$env:EDGE_DRIVER" --driver-log "$env:RUNNER_TEMP\msedgedriver-test.log" --screenshot "$env:RUNNER_TEMP\native-check-test.png"
+      # The checks of docs/2.0/TESTING.md §4 inside the release shell's WebDriver build (the check's
+      # default mode, --build release), against the check's own synthetic server: no xvfb, D-Bus or
+      # keyring session here, and the real Credential Manager.
+      # The app's window is read, moved and closed from outside through Win32, by a small tool the
+      # check compiles as it starts with the .NET Framework's own csc.exe (scripts/native-check-win32.cs).
+      # msedgedriver keeps its own log of the launch, which the check quotes if the session does not
+      # start. Every wait of the check has a deadline of its own; the step's limit ends whatever still
+      # hangs in minutes (it takes a few), not at the job's (run 48483374917 waited 50 minutes on one).
+      - name: Native check (tauri-driver, WebView2)
+        if: ${{ !cancelled() && steps.webdriver-build.outcome == 'success' && steps.tauri-driver.outcome == 'success' && steps.edge-driver.outcome == 'success' }}
+        timeout-minutes: 15
+        working-directory: apps/desktop
+        shell: pwsh
+        run: node scripts/native-check.mjs --native-driver "$env:EDGE_DRIVER" --driver-log "$env:RUNNER_TEMP\msedgedriver.log" --screenshot "$env:RUNNER_TEMP\native-check.png"
+      # D2 (only when PACKAGE_CHECKS is true): both builds packed as MSIX with the Windows SDK's
+      # makeappx, signed with its signtool and a certificate made on this runner and trusted here only.
+      # pwsh starts powershell.exe directly, so pwsh's module paths are dropped for it; the Node script
+      # removes PSModulePath itself for the powershell.exe it starts (about_PSModulePath).
+      - id: msix-pack
+        name: "Package checks: D2's MSIX packages of both builds (makeappx, signtool, a runner-only certificate)"
+        if: ${{ !cancelled() && env.PACKAGE_CHECKS == 'true' && steps.release-kept.outcome == 'success' && steps.webdriver-build.outcome == 'success' }}
+        timeout-minutes: 5
+        shell: pwsh
+        run: powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File apps\desktop\scripts\package-check.ps1 -Action Prepare -Check apps\desktop\src-tauri\target\release\uniiverse.exe -Release "$env:RUNNER_TEMP\package-check\release\uniiverse.exe" -Out "$env:RUNNER_TEMP\package-check"
+      # D2: the packages installed, started from their package and checked as the runner's account
+      # (identity, WebView2, the data folders, OPFS and PGlite, Credential Manager, the updater), then
+      # uninstalled, and what is left reported. Exits 2 when the runner would not let it decide.
+      - id: msix-run
+        name: "Package checks: D2's packaged app (identity, WebView2, data folders, Credential Manager, what an uninstall leaves)"
+        if: ${{ !cancelled() && env.PACKAGE_CHECKS == 'true' && steps.msix-pack.outcome == 'success' }}
+        timeout-minutes: 15
+        working-directory: apps/desktop
+        shell: pwsh
+        run: node scripts/package-check.mjs --out "$env:RUNNER_TEMP\package-check"
+      # A7: a new local standard user installs, starts and removes the MSIX package and the NSIS
+      # installer, with Defender's real-time protection on where the runner allows it (it stays on for
+      # the steps after). The user's part starts through CreateProcessWithLogonW with an environment
+      # made from that user's own profile; the user is deleted at the end. Exits 2 when inconclusive.
+      - id: standard-user
+        name: "Package checks: A7's install and run as a new standard user (Defender on where the runner allows it)"
+        if: ${{ !cancelled() && env.PACKAGE_CHECKS == 'true' && steps.release-kept.outcome == 'success' }}
+        timeout-minutes: 25
+        shell: pwsh
+        run: powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File apps\desktop\scripts\standard-user-check.ps1 -Installer "$env:RUNNER_TEMP\package-check\installer" -Work 'C:\uniiverse-standard-user' -Out "$env:RUNNER_TEMP\package-check"
+      # Every package of the checks for every account, and the runner-only certificate, removed; it
+      # fails if a certificate or a package of the runner's account is left.
+      - id: package-cleanup
+        name: "Package checks: remove the packages and the runner-only certificate"
+        if: ${{ !cancelled() && env.PACKAGE_CHECKS == 'true' && steps.release-kept.outcome == 'success' }}
+        timeout-minutes: 5
+        shell: pwsh
+        run: powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File apps\desktop\scripts\package-check.ps1 -Action Cleanup -Out "$env:RUNNER_TEMP\package-check"
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: desktop-windows-failures
+          path: |
+            apps/desktop/test-results/**/*.md
+            apps/desktop/test-results/**/*.png
+            ${{ runner.temp }}/native-check-test.png
+            ${{ runner.temp }}/msedgedriver-test.log
+            ${{ runner.temp }}/native-check.png
+            ${{ runner.temp }}/msedgedriver.log
+            ${{ runner.temp }}/package-check/*.png
+            ${{ runner.temp }}/package-check/*.log
+          retention-days: 7
+          if-no-files-found: ignore
+      # D4 (only when BITLOCKER_PROBE is true): every way of telling whether a drive is protected by
+      # BitLocker, read as the runner's administrator and as a new standard user, on the fixed drives
+      # and on a 2 GB VHDX taken through BitLocker's states; the report goes to the log and the
+      # summary. It needs nothing the build made, so it runs after a failed step too. Last, after the
+      # failure upload: it installs the BitLocker feature and makes a user and a disk, so no check runs
+      # after it, and if the job's limit ends it, the upload of the checks' evidence has already run
+      # (it uploads nothing itself). It never fails the job; its own budget (20 minutes) ends it
+      # before this limit.
+      - id: bitlocker-probe
+        name: "BitLocker probe (D4, by hand only)"
+        if: ${{ !cancelled() && env.BITLOCKER_PROBE == 'true' }}
+        continue-on-error: true
+        timeout-minutes: 25
+        shell: pwsh
+        run: powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File apps\desktop\scripts\bitlocker-probe.ps1

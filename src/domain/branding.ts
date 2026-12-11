@@ -59,7 +59,7 @@ export const DEFAULT_BACKDROP_LEVEL = 50;
 
 /**
  * Neutral names for a new install, until its Owner sets their own in Admin → Branding. An install
- * that existed before names were settings keeps "UNIIVERSE" (migration 0043 stores it).
+ * that existed before names were settings keeps "UNIIVERSE" (migration 0045 stores it).
  */
 export const NEUTRAL_NAME = "Team Hub";
 

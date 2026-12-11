@@ -15,8 +15,8 @@ import { ACTION_ENDPOINT, callServerAction, DesktopActionError, notOnDesktop, SE
 vi.mock("./native", async (original) => ({ ...(await original<typeof import("./native")>()), serverRequest: vi.fn() }));
 const request = vi.mocked(serverRequest);
 
-const WRITE = "setTeamBookmarkAction"; // offline class O
-const READ = "personActivityAction"; // offline class R
+const WRITE = "setTeamBookmarkAction"; // a write
+const READ = "personActivityAction"; // a read
 
 let order: string[];
 let router: DesktopRouter;
@@ -140,6 +140,9 @@ describe("the failures the web has no counterpart for", () => {
     ["no session stored on the device", new NativeError("signedOut", "not signed in"), "signed-out"],
     ["an action the server does not know", { status: 404, body: { ok: false, error: "unknown-action" } }, "outdated"],
     ["a server without the endpoint", { status: 404, body: null }, "outdated"],
+    ["a desktop below the server's minimum version", { status: 426, body: { ok: false, error: "outdated" } }, "outdated"],
+    ["a 426 that is not the minimum version's answer", { status: 426, body: { ok: false, error: "upgrade-required" } }, "refused"],
+    ["a 426 with no body", { status: 426, body: null }, "refused"],
     ["a server without its production setup", { status: 503, body: { ok: false, error: "unavailable" } }, "unavailable"],
     ["a malformed call", { status: 400, body: { ok: false, error: "bad-request" } }, "refused"],
     ["a call too large", { status: 413, body: { ok: false, error: "too-large" } }, "refused"],
@@ -175,6 +178,15 @@ describe("the failures the web has no counterpart for", () => {
     expect(((await failure(READ)) as Error).message).toBe("The server did not answer. Try again.");
     answers(new NativeError("unreachable", "the server could not be reached"));
     expect(((await failure(WRITE)) as Error).message).toMatch(/nothing was sent/);
+  });
+
+  it("tells a desktop below the server's minimum version to update, in the words it uses for an unknown action (ADR 0012)", async () => {
+    const outdated = "This version of UNIIVERSE does not match the server's. Update the app to continue.";
+    answers({ status: 426, body: { ok: false, error: "outdated" } });
+    expect(((await failure(WRITE)) as Error).message).toBe(outdated);
+    expect(((await failure(READ)) as Error).message).toBe(outdated);
+    answers({ status: 404, body: { ok: false, error: "unknown-action" } });
+    expect(((await failure(WRITE)) as Error).message).toBe(outdated);
   });
 
   const unreadable: [string, unknown][] = [

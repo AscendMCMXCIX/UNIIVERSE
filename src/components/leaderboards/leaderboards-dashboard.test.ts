@@ -1,9 +1,11 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { cardLookFor } from "@/domain/card-style";
 import { teamDataStatus } from "@/domain/data-status";
-import type { BoardPlayer, LeaderboardsView, MultikillBreakdown, MultikillRole } from "@/server/leaderboards/recent-view";
+import type { BoardPlayer, LeaderboardsView } from "@/server/leaderboards/recent-view";
 import { PageToolbar } from "@/components/ui/page-toolbar";
 import { LeaderboardsDashboard } from "./leaderboards-dashboard";
 
@@ -21,7 +23,7 @@ vi.mock(import("@/components/ui/page-toolbar"), async (original) => {
 
 /*
   Leaderboards as one page (since 19 Nov 2026: no views, no tabs; since 25 Nov 2026 one dashboard, no
-  folds): the header (the active players, the rule behind its ⓘ, the season), the index of the
+  folds): the header (the active players and the rule in words, the season), the index of the
   sections on a long page, then Recent form, the multikills, the season records and the milestones,
   in that order on one 2 × 2 grid placed by the page's own width. The boards' own markup is in
   recent-leaderboards.test.ts and records.test.ts; the browser tests check the layout at each width
@@ -30,15 +32,6 @@ vi.mock(import("@/components/ui/page-toolbar"), async (original) => {
 
 const NAMES: Record<string, string> = { ash: "Ash", bo: "Bo" };
 const player = (id: string): BoardPlayer => ({ id, name: NAMES[id]!, profileHref: `/players/${id}`, avatarUrl: null, look: cardLookFor({ id }) });
-const role: MultikillRole = { kind: "role", roles: ["MID"], label: "Most played: Mid, 90% of 41 games", rows: [{ role: "MID", label: "Mid", share: "90%", games: "37 games", text: "Mid — 90% (37 games)" }, { role: "TOP", label: "Top", share: "10%", games: "4 games", text: "Top — 10% (4 games)" }] };
-const breakdown: MultikillBreakdown = {
-  made: { text: "12 multikills in 41 games", kinds: ["9 doubles", "2 triples", "1 quadra"] },
-  average: { basis: "champion", lines: [{ role: "MID", games: "37 Mid games", count: 37, rate: "0.646", average: "23.9" }, { role: "TOP", games: "4 Top games", count: 4, rate: "0.448", average: "1.8" }], total: "25.7" },
-  calculation: { made: "12", average: "25.7", cushion: "20", score: "70" },
-  luck: "±11",
-  coverage: null,
-};
-
 function view(o: Partial<LeaderboardsView> = {}): LeaderboardsView {
   return {
     form: {
@@ -52,17 +45,15 @@ function view(o: Partial<LeaderboardsView> = {}): LeaderboardsView {
       games: 41,
       records: [{ id: "kills", label: "Most kills in a game", short: "Most kills", definition: "", qualifier: null, holder: { playerId: "ash", value: "18", unit: "kills", championId: "Zed", role: "MID", kda: "18/2/7", when: "2 Sep 2026", href: "/leaderboards?match=OC1_001", game: { matchId: "OC1_001", historyHref: "/players/ash/matches?match=OC1_001" } }, yours: null }],
       multikills: {
-        rows: [{ playerId: "ash", place: 1, tied: false, status: "ranked", score: "70", counts: { double: 9, triple: 2, quadra: 1, penta: 0 }, riot: { double: 12, triple: 3, quadra: 1, penta: 0 }, gamesText: "41", gamesSpoken: "41 games with multikill counts", counted: 41, games: 41, made: 12, madeText: "12", average: "25.7", averageParts: "MID:37:23902,TOP:4:1792", averageSpoken: "for the same champions and roles", words: ["41 games", "12 multikills", "avg 25.7"], role, breakdown, you: false }],
-        basis: "Ranked against the average for the same champions and roles.",
-        averageBasis: "champion",
-        averageTip: "The average for the same champions and roles, over as many games",
-        explain: ["Score = 100 × (multikills + 20) ÷ (average + 20).", "Each multikill counts once, at its largest."],
-        legend: ["100 = the average", "Scores within about 10 can swap on luck"],
-        cushion: 20,
+        rows: [{ playerId: "ash", games: 41, counted: 41, events: { double: 9, triple: 2, quadra: 1, penta: 0 }, total: 12, rate: 29.27, performance: 4.63, comparison: "ok", status: "ranked", you: false }],
+        comparison: "champion",
+        lines: { performance: "Extra multikills per 100 games vs. others on the same champion and role.", total: "Every multikill this season, each counted once at its largest.", rate: "Multikills per 100 games." },
         rule: "nested",
         ruleShown: true,
-        ruleText: "Each multikill counts once, at its largest: a pentakill is not also counted as a double, triple and quadra.",
         rankedFrom: 20,
+        provisionalFrom: 10,
+        comparisonPool: 25,
+        comparisonShare: 0.8,
       },
       multikillNote: null,
       multikillShort: null,
@@ -110,10 +101,9 @@ describe("Leaderboards, one page", () => {
     expect(html).toMatch(/class="[^"]*surface-lead[^"]*" data-testid="form-board"/);
   });
 
-  it("counts the active players, with the rule behind one ⓘ, then the season and the data status, on one line", () => {
-    expect(html).toMatch(/data-testid="scope-count" data-count="2">2 active players<\/span>/);
-    expect(html).toContain('data-testid="scope-tip"');
-    expect(html).toContain("Players with a game and a data update in the last 30 days.");
+  it("counts the active players and says the rule in words (no ⓘ), then the season and the data status, on one line", () => {
+    expect(html).toMatch(/data-testid="scope-count" data-count="2">2 players active in the last 30 days<\/span>/);
+    expect(html).not.toContain("scope-tip");
     expect(html).toMatch(/data-testid="records-season-label">Season 2026</);
     const scope = html.slice(html.indexOf('data-testid="scope-label"'));
     expect(scope.indexOf("scope-count")).toBeLessThan(scope.indexOf("records-season-label"));
@@ -161,6 +151,20 @@ describe("Leaderboards, one page", () => {
     expect(html.indexOf('data-testid="section-index"')).toBeLessThan(html.indexOf('<section id="recent-form"'));
   });
 
+  it("opens no tip, Peek or breakdown on its boards or in its header (10 Dec 2026): names link to profiles, a record opens its game", () => {
+    // The data status beside the season is the app's shared status control (every page's), not an explanation of the boards.
+    const boards = html.slice(html.indexOf('data-testid="leaderboards-grid"'));
+    for (const gone of ["info-tip", "aria-haspopup", "data-peek-open", "board-peek-open", "player-peek", "multikill-breakdown", "form-footnote"]) expect(boards, gone).not.toContain(gone);
+    expect(html).not.toMatch(/data-testid="[\w-]*-tip"/);
+    expect(html).toMatch(/data-testid="board-member-profile" href="\/players\/ash"/);
+    expect(html).toContain('href="/leaderboards?match=OC1_001"');
+  });
+
+  it("leaves the player Peek's address alone: the record game no longer clears ?player= (no player Peek since 10 Dec 2026; review M6)", () => {
+    const source = readFileSync(join(__dirname, "record-game.tsx"), "utf8");
+    expect(source).not.toMatch(/dropOtherPeek|closeInPlace|"player"/);
+  });
+
   it("nests nothing a browser would rearrange: no block inside a paragraph, only li in a list, no link in a link", () => {
     expect(html).not.toMatch(/<p[ >](?:(?!<\/p>)[\s\S])*<(div|ul|ol|p|h\d|section)[ >]/);
     expect(html).not.toMatch(/<a [^>]*>(?:(?!<\/a>)[\s\S])*<a /);
@@ -175,7 +179,7 @@ describe("Leaderboards' other states", () => {
     expect(html).toContain("No player has a game and a data update in the last 30 days.");
     expect(html).not.toContain("<section");
     expect(html).not.toContain("section-index");
-    expect(html).toMatch(/data-testid="scope-count" data-count="0">0 active players</);
+    expect(html).toMatch(/data-testid="scope-count" data-count="0">0 players active in the last 30 days</);
   });
 
   it("with no member at all: says nobody has joined yet", () => {

@@ -281,7 +281,7 @@ describe("migration 0045: names are settings, and an existing install keeps its 
     const db = fresh.db;
     try {
       await db.execute(sql`CREATE TABLE IF NOT EXISTS uniiverse_migrations (tag text PRIMARY KEY, hash text NOT NULL, applied_at timestamptz NOT NULL DEFAULT now())`);
-      // One transaction per migration, as the migrator does (0022 locks a table, which needs one).
+      // One transaction per migration (0022 locks a table, which needs one).
       for (const m of EMBEDDED_MIGRATIONS.filter((m) => m.tag < "0045")) {
         await db.transaction(async (tx) => {
           for (const statement of m.statements) await tx.execute(sql.raw(statement));

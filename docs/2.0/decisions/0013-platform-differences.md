@@ -1,6 +1,9 @@
 # ADR 0013: where the desktop differs inside shared code
 
 - **Status:** Accepted, 9 Dec 2026 (phase 6). It amends ADR 0003, which says so at the top.
+- **Amended by [ADR 0014](0014-desktop-images.md)**, 11 Dec 2026: one more seam swapped by file, `src/lib/image-src.ts`, which maps the images' addresses onto the image scheme.
+- **Amended by [ADR 0015](0015-release-build.md)**, 11 Dec 2026: two more seams swapped by file, the Riot client and the jobs' index, so the release build carries neither; `src/server/db/create.ts` stays a standing swap.
+- **Amended by [ADR 0018](0018-build-settings-and-version-gate.md)**, 11 Dec 2026: two more seams swapped by file, the time zone setting and the website's address, and two more facts from the server (`timeZone`, `defaultRiotPlatform`), read as the web's default until the server has said.
 
 ## Context
 

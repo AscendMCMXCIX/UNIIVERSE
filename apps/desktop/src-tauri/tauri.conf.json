@@ -1,7 +1,7 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "UNIIVERSE",
-  "version": "2.0.0-alpha.0",
+  "version": "../package.json",
   "identifier": "app.uniiverse.desktop",
   "build": {
     "frontendDist": "../dist",
@@ -14,12 +14,17 @@
     "windows": [
       {
         "label": "main",
+        "create": false,
         "title": "UNIIVERSE",
         "width": 1440,
         "height": 900,
-        "minWidth": 1024,
-        "minHeight": 680,
+        "minWidth": 768,
+        "minHeight": 520,
         "center": true,
+        "preventOverflow": true,
+        "visible": false,
+        "backgroundColor": "#0a0b12",
+        "theme": "Dark",
         "useHttpsScheme": true,
         "dragDropEnabled": false
       }
@@ -29,7 +34,7 @@
         "default-src": "'self'",
         "script-src": "'self' 'wasm-unsafe-eval'",
         "style-src": "'self' 'unsafe-inline'",
-        "img-src": "'self' data: blob: https://ddragon.leagueoflegends.com",
+        "img-src": "'self' data: blob: imagecache: https://imagecache.localhost",
         "font-src": "'self' data:",
         "connect-src": "'self' ipc: http://ipc.localhost",
         "worker-src": "'self' blob:",

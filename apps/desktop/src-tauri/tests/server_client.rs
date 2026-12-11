@@ -1,111 +1,42 @@
 //! The server client against a local mock server: the session token goes to the credential store
 //! and out only as a bearer header to the build's own server, never back to the web view; nothing
-//! is sent for a refused request; redirects are not followed; a 401 forgets the token.
+//! is sent for a refused request; redirects are not followed; a 401 forgets the token, and the
+//! minimum version's 426 does not; every request names the app's version in its User-Agent.
+
+mod common;
 
 use std::sync::{Arc, Mutex};
 
+use common::mock;
 use keyring_core::CredentialStore;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::AsyncReadExt;
 use tokio::net::TcpListener;
 use uniiverse_desktop::error::Error;
 use uniiverse_desktop::secure::TokenStore;
 use uniiverse_desktop::server::{parse_origin, ServerClient};
 
-#[derive(Debug, Clone)]
-struct Recorded {
-    method: String,
-    path: String,
-    authorization: Option<String>,
-    body: String,
-}
-
-struct Mock {
-    origin: String,
-    requests: Arc<Mutex<Vec<Recorded>>>,
-}
-
-/// A canned response: status, extra headers, body.
-type Canned = (u16, Vec<(&'static str, String)>, String);
-
-/// A server that answers each connection with the next canned response.
-async fn mock(responses: Vec<Canned>) -> Mock {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let origin = format!("http://{}", listener.local_addr().unwrap());
-    let requests = Arc::new(Mutex::new(Vec::new()));
-    let recorded = requests.clone();
-    tokio::spawn(async move {
-        for (status, headers, body) in responses {
-            let Ok((mut socket, _)) = listener.accept().await else {
-                return;
-            };
-            let mut buffer = Vec::new();
-            let mut chunk = [0u8; 4096];
-            let head_end = loop {
-                let n = socket.read(&mut chunk).await.unwrap();
-                if n == 0 {
-                    break None;
-                }
-                buffer.extend_from_slice(&chunk[..n]);
-                if let Some(i) = buffer.windows(4).position(|w| w == b"\r\n\r\n") {
-                    break Some(i + 4);
-                }
-            };
-            let Some(head_end) = head_end else { continue };
-            let head = String::from_utf8_lossy(&buffer[..head_end]).to_string();
-            let header = |name: &str| {
-                head.lines().find_map(|l| {
-                    l.split_once(':')
-                        .filter(|(k, _)| k.eq_ignore_ascii_case(name))
-                        .map(|(_, v)| v.trim().to_owned())
-                })
-            };
-            let length: usize = header("content-length")
-                .and_then(|v| v.parse().ok())
-                .unwrap_or(0);
-            while buffer.len() < head_end + length {
-                let n = socket.read(&mut chunk).await.unwrap();
-                if n == 0 {
-                    break;
-                }
-                buffer.extend_from_slice(&chunk[..n]);
-            }
-            let mut first = head.lines().next().unwrap_or_default().split(' ');
-            recorded.lock().unwrap().push(Recorded {
-                method: first.next().unwrap_or_default().to_owned(),
-                path: first.next().unwrap_or_default().to_owned(),
-                authorization: header("authorization"),
-                body: String::from_utf8_lossy(&buffer[head_end..]).to_string(),
-            });
-            let mut response = format!(
-                "HTTP/1.1 {status} X\r\nConnection: close\r\nContent-Type: application/json\r\n"
-            );
-            let mut has_length = false;
-            for (name, value) in &headers {
-                has_length |= name.eq_ignore_ascii_case("content-length");
-                response.push_str(&format!("{name}: {value}\r\n"));
-            }
-            if !has_length {
-                response.push_str(&format!("Content-Length: {}\r\n", body.len()));
-            }
-            response.push_str("\r\n");
-            response.push_str(&body);
-            let _ = socket.write_all(response.as_bytes()).await;
-            let _ = socket.shutdown().await;
-        }
-    });
-    Mock { origin, requests }
-}
-
 fn store() -> Arc<CredentialStore> {
     keyring_core::mock::Store::new().unwrap()
 }
 
-fn client(origin: &str, store: &Arc<CredentialStore>) -> ServerClient {
+/// The version the clients here are made with. It is not the package's own, so a client that put
+/// a version of its own in its User-Agent (a constant, or Cargo's) is caught.
+const VERSION: &str = "9.8.7-test.1";
+
+/// The build whose session the clients here keep: the store keeps each build's apart (src/secure.rs).
+const IDENTIFIER: &str = "app.uniiverse.desktop";
+
+fn client_with_version(origin: &str, store: &Arc<CredentialStore>, version: &str) -> ServerClient {
     ServerClient::new(
         parse_origin(origin).unwrap(),
-        TokenStore::new(store.clone(), "127.0.0.1"),
+        TokenStore::new(store.clone(), IDENTIFIER, "127.0.0.1"),
+        version,
     )
     .unwrap()
+}
+
+fn client(origin: &str, store: &Arc<CredentialStore>) -> ServerClient {
+    client_with_version(origin, store, VERSION)
 }
 
 const TOKEN: &str = "test-token-never-in-the-web-view";
@@ -131,7 +62,7 @@ async fn signs_in_keeps_the_token_from_the_web_view_and_sends_it_only_as_a_beare
     assert_eq!(reply.body["session"]["displayName"], "Demo");
     assert!(!serde_json::to_string(&reply).unwrap().contains(TOKEN));
     assert_eq!(
-        TokenStore::new(store.clone(), "127.0.0.1")
+        TokenStore::new(store.clone(), IDENTIFIER, "127.0.0.1")
             .get()
             .unwrap()
             .as_deref(),
@@ -164,6 +95,53 @@ async fn signs_in_keeps_the_token_from_the_web_view_and_sends_it_only_as_a_beare
     assert_eq!(
         requests[1].authorization.as_deref(),
         Some(format!("Bearer {TOKEN}").as_str())
+    );
+}
+
+#[tokio::test]
+async fn every_request_names_the_version_it_was_made_with() {
+    // Sign-in, a request with the session and sign-out: each carries UNIIVERSE-Desktop/<version>,
+    // with the version the shell passed in (its package version, from package.json).
+    let server = mock(vec![
+        (200, vec![], format!(r#"{{"token":"{TOKEN}"}}"#)),
+        (200, vec![], "{}".into()),
+        (200, vec![], "{}".into()),
+    ])
+    .await;
+    let store = store();
+    let client = client(&server.origin, &store);
+    client.sign_in("demo", "a password").await.unwrap();
+    client
+        .request("GET", "/api/desktop/sync/pull", None)
+        .await
+        .unwrap();
+    client.sign_out().await.unwrap();
+    let agents: Vec<Option<String>> = server
+        .requests
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|r| r.user_agent.clone())
+        .collect();
+    assert_eq!(
+        agents,
+        vec![Some(format!("UNIIVERSE-Desktop/{VERSION}")); 3]
+    );
+
+    // Another version, another agent: no constant can pass both.
+    let server = mock(vec![(200, vec![], "{}".into())]).await;
+    TokenStore::new(store.clone(), IDENTIFIER, "127.0.0.1")
+        .set(TOKEN)
+        .unwrap();
+    let client = client_with_version(&server.origin, &store, "2.1.0");
+    client
+        .request("GET", "/api/desktop/sync/pull", None)
+        .await
+        .unwrap();
+    let requests = server.requests.lock().unwrap().clone();
+    assert_eq!(
+        requests[0].user_agent.as_deref(),
+        Some("UNIIVERSE-Desktop/2.1.0")
     );
 }
 
@@ -201,7 +179,7 @@ async fn sends_nothing_for_a_refused_request() {
         client.request("GET", "/api/desktop/sync/pull", None).await,
         Err(Error::SignedOut)
     ));
-    TokenStore::new(store.clone(), "127.0.0.1")
+    TokenStore::new(store.clone(), IDENTIFIER, "127.0.0.1")
         .set(TOKEN)
         .unwrap();
     assert!(matches!(
@@ -227,7 +205,7 @@ async fn sends_nothing_for_a_refused_request() {
 async fn forgets_the_token_when_the_server_ends_the_session() {
     let server = mock(vec![(401, vec![], r#"{"error":"Signed out."}"#.into())]).await;
     let store = store();
-    TokenStore::new(store.clone(), "127.0.0.1")
+    TokenStore::new(store.clone(), IDENTIFIER, "127.0.0.1")
         .set(TOKEN)
         .unwrap();
     let client = client(&server.origin, &store);
@@ -244,6 +222,56 @@ async fn forgets_the_token_when_the_server_ends_the_session() {
 }
 
 #[tokio::test]
+async fn hands_on_the_minimum_version_s_answer_unchanged_and_keeps_the_session() {
+    // The server's minimum desktop version (src/proxy.ts) answers 426 {"ok":false,"error":"outdated"}.
+    // The page reads that answer (src/platform/server-actions.ts), so it passes as it came, and,
+    // unlike a 401, it ends no session: the next request still carries the token.
+    let server = mock(vec![
+        (
+            426,
+            vec![("Cache-Control", "no-store".into())],
+            r#"{"ok":false,"error":"outdated"}"#.into(),
+        ),
+        (200, vec![], r#"{"ok":true}"#.into()),
+    ])
+    .await;
+    let store = store();
+    TokenStore::new(store.clone(), IDENTIFIER, "127.0.0.1")
+        .set(TOKEN)
+        .unwrap();
+    let client = client(&server.origin, &store);
+    let reply = client
+        .request(
+            "POST",
+            "/api/desktop/actions/run",
+            Some(serde_json::json!({ "action": "saveLineupAction", "args": [] })),
+        )
+        .await
+        .unwrap();
+    assert_eq!(reply.status, 426);
+    assert_eq!(
+        reply.body,
+        serde_json::json!({ "ok": false, "error": "outdated" })
+    );
+    assert!(client.signed_in().unwrap(), "a 426 ends no session");
+
+    let reply = client
+        .request("GET", "/api/desktop/sync/pull", None)
+        .await
+        .unwrap();
+    assert_eq!(reply.status, 200);
+    let requests = server.requests.lock().unwrap().clone();
+    assert_eq!(requests.len(), 2);
+    assert_eq!(requests[1].path, "/api/desktop/sync/pull");
+    for request in &requests {
+        assert_eq!(
+            request.authorization.as_deref(),
+            Some(format!("Bearer {TOKEN}").as_str())
+        );
+    }
+}
+
+#[tokio::test]
 async fn follows_no_redirect() {
     let elsewhere = mock(vec![(200, vec![], "{}".into())]).await;
     let server = mock(vec![(
@@ -256,7 +284,7 @@ async fn follows_no_redirect() {
     )])
     .await;
     let store = store();
-    TokenStore::new(store.clone(), "127.0.0.1")
+    TokenStore::new(store.clone(), IDENTIFIER, "127.0.0.1")
         .set(TOKEN)
         .unwrap();
     let client = client(&server.origin, &store);
@@ -277,7 +305,7 @@ async fn refuses_an_answer_over_the_size_limit() {
     )])
     .await;
     let store = store();
-    TokenStore::new(store.clone(), "127.0.0.1")
+    TokenStore::new(store.clone(), IDENTIFIER, "127.0.0.1")
         .set(TOKEN)
         .unwrap();
     let client = client(&server.origin, &store);
@@ -291,7 +319,7 @@ async fn refuses_an_answer_over_the_size_limit() {
 async fn signs_out_locally_even_when_the_server_fails() {
     let server = mock(vec![(500, vec![], "<html>proxy error</html>".into())]).await;
     let store = store();
-    TokenStore::new(store.clone(), "127.0.0.1")
+    TokenStore::new(store.clone(), IDENTIFIER, "127.0.0.1")
         .set(TOKEN)
         .unwrap();
     let client = client(&server.origin, &store);
@@ -316,7 +344,7 @@ async fn nothing_is_sent_when_no_connection_can_be_made() {
     let origin = format!("http://{}", listener.local_addr().unwrap());
     drop(listener);
     let store = store();
-    TokenStore::new(store.clone(), "127.0.0.1")
+    TokenStore::new(store.clone(), IDENTIFIER, "127.0.0.1")
         .set(TOKEN)
         .unwrap();
     let client = client(&origin, &store);
@@ -362,7 +390,7 @@ async fn a_request_that_reached_the_server_without_an_answer_is_not_called_unsen
         drop(socket);
     });
     let store = store();
-    TokenStore::new(store.clone(), "127.0.0.1")
+    TokenStore::new(store.clone(), IDENTIFIER, "127.0.0.1")
         .set(TOKEN)
         .unwrap();
     let client = client(&origin, &store);

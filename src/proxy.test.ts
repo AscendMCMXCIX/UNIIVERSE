@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { config, proxy } from "./proxy";
+import { MIN_DESKTOP_VERSION, desktopVersionRefused } from "./server/desktop/client-version";
 
 const visit = (path: string) => proxy(new NextRequest(`https://team.example${path}`));
 
@@ -82,8 +83,152 @@ describe("route protection", () => {
     expect((await desktop("/api/desktop/actions/run")).status).toBe(401);
     expect((await visit("/team")).headers.get("location")).toBe("https://team.example/setup");
   });
+  // Added 10 Dec 2026 (UNIIVERSE 2.0, phase 7 images): the shell fetches members' pictures from /api/desktop/images/ with the device's bearer
+  // token, and branding and the public pages' pictures from their public routes with no credentials at all.
+  it("passes the desktop's member pictures on a session-shaped bearer token alone, and leaves branding and the public pictures open", async () => {
+    const get = (path: string, headers: Record<string, string> = {}) => proxy(new NextRequest(`https://team.example${path}`, { headers }));
+    const bearer = { authorization: `Bearer s1.${"x".repeat(40)}` };
+    const id = "00000000-0000-4000-8000-000000000000";
+    const matched = (path: string) => config.matcher.some((m) => new RegExp(`^${m}$`).test(path));
+    for (const path of [`/api/desktop/images/avatars/${id}?v=1`, `/api/desktop/images/card-banners/${id}?v=1`]) {
+      expect(matched(path.split("?")[0]!), path).toBe(true);
+      expect((await get(path, bearer)).headers.get("x-middleware-next"), path).toBe("1");
+      const refused: Record<string, string>[] = [{}, { authorization: "Bearer abc" }, { authorization: `Basic s1.${"x".repeat(40)}` }, { cookie: `uniiverse_session=s1.${"x".repeat(40)}` }];
+      for (const headers of refused) {
+        const res = await get(path, headers);
+        expect(res.status, `${path} ${JSON.stringify(headers)}`).toBe(401);
+        expect(await res.json()).toEqual({ error: "Unauthorised" });
+      }
+    }
+    for (const path of ["/api/branding/logo?v=1", "/api/branding/background-static?v=1", `/api/public/avatars/${id}?v=1`, `/api/public/card-banners/${id}?v=1`]) {
+      expect((await get(path)).headers.get("x-middleware-next"), path).toBe("1");
+    }
+  });
   it("keeps Riot's ownership file to the code alone (no newline, nothing else)", () => {
     expect(readFileSync("public/riot.txt", "utf8")).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+  });
+});
+
+// Added 10 Dec 2026 (UNIIVERSE 2.0, phase 7): a desktop below the minimum version (src/server/desktop/client-version.ts) is turned
+// away on the desktop's endpoints with 426 and one fixed body, in every mode and whether it sends a token or not. The gate only ever
+// adds that refusal: an agent it cannot read, a current desktop, the exempt requests and every other path get today's answer.
+describe("the desktop's minimum version", () => {
+  const OLD = "UNIIVERSE-Desktop/1.0.0";
+  const CURRENT = `UNIIVERSE-Desktop/${MIN_DESKTOP_VERSION}`;
+  const ID = "00000000-0000-4000-8000-000000000000";
+  const bearer = { authorization: `Bearer s1.${"x".repeat(40)}` };
+  const MODES: Record<string, Record<string, string>> = {
+    "accounts required": { UNIIVERSE_REQUIRE_AUTH: "true", DATABASE_URL: "postgres://x", UNIIVERSE_AUTH_SECRET: "s" },
+    "accounts required, production setup missing": { UNIIVERSE_REQUIRE_AUTH: "true", DATABASE_URL: "postgres://x", UNIIVERSE_AUTH_SECRET: "" },
+    "the open local mode": { UNIIVERSE_REQUIRE_AUTH: "false" },
+  };
+  const inMode = (mode: string) => {
+    vi.unstubAllEnvs();
+    vi.stubEnv("VERCEL", undefined);
+    vi.stubEnv("UNIIVERSE_ACCESS_PASSWORD", undefined);
+    for (const [name, value] of Object.entries(MODES[mode]!)) vi.stubEnv(name, value);
+  };
+  afterEach(() => vi.unstubAllEnvs());
+
+  const send = (method: string, path: string, headers: Record<string, string> = {}) => proxy(new NextRequest(`https://team.example${path}`, { method, headers }));
+  /** Everything the proxy decided: its status, its headers (passed on, redirected, cached) and its body. */
+  const decision = async (res: Response) => ({ status: res.status, headers: [...res.headers].sort(), body: await res.text() });
+  const tokens = [{}, bearer];
+  const withToken = (token: object) => (token === bearer ? "with a token" : "without a token");
+
+  it("turns an old desktop away with 426 and the contract's body, with a token or without, in every mode", async () => {
+    expect(desktopVersionRefused("POST", "/api/desktop/actions/run", OLD)).toBe(true);
+    const gated: [string, string][] = [
+      ["POST", "/api/desktop/actions/run"],
+      ["GET", "/api/desktop/sync/pull?cursor=1.0"],
+      ["GET", `/api/desktop/images/avatars/${ID}?v=1`],
+      ["GET", `/api/desktop/images/card-banners/${ID}?v=1`],
+      ["GET", "/api/desktop/session"],
+    ];
+    for (const mode of Object.keys(MODES)) {
+      inMode(mode);
+      for (const [method, path] of gated) {
+        for (const token of tokens) {
+          const label = `${mode}: ${method} ${path}, ${withToken(token)}`;
+          const res = await send(method, path, { ...token, "user-agent": OLD });
+          expect(res.status, label).toBe(426);
+          expect(res.headers.get("cache-control"), label).toBe("no-store");
+          // RFC 9110 pairs 426 with an Upgrade header, which HTTP/2 forbids: the body is the whole answer.
+          expect(res.headers.get("upgrade"), label).toBeNull();
+          expect(res.headers.get("x-middleware-next"), label).toBeNull();
+          // A contract with installed desktops: exactly this body, and no version in it or in any header.
+          expect(await res.json(), label).toEqual({ ok: false, error: "outdated" });
+          for (const [name, value] of res.headers) expect(value, `${label}: ${name}`).not.toMatch(/\d+\.\d+/);
+        }
+      }
+    }
+  });
+
+  it("lets a current desktop meet today's rule (401 without a token, passed on with one), and an old one make the exempt requests", async () => {
+    inMode("accounts required");
+    for (const agent of [CURRENT, "UNIIVERSE-Desktop/99.0.0"]) {
+      expect((await send("POST", "/api/desktop/actions/run", { ...bearer, "user-agent": agent })).headers.get("x-middleware-next"), agent).toBe("1");
+      const res = await send("POST", "/api/desktop/actions/run", { "user-agent": agent });
+      expect(res.status, agent).toBe(401);
+      expect(await res.json(), agent).toEqual({ error: "Unauthorised" });
+    }
+    // Sign-in, sign-out and the update check: an old desktop's requests get exactly what they get without an agent.
+    for (const mode of Object.keys(MODES)) {
+      inMode(mode);
+      for (const [method, path] of [["POST", "/api/desktop/session"], ["POST", "/api/desktop/session/end"], ["GET", "/api/desktop/update/windows/x86_64/1.0.0"]] as const) {
+        for (const token of tokens) {
+          const label = `${mode}: ${method} ${path}, ${withToken(token)}`;
+          const today = await decision(await send(method, path, token));
+          expect(today.status, label).not.toBe(426);
+          expect(await decision(await send(method, path, { ...token, "user-agent": OLD })), label).toEqual(today);
+        }
+      }
+    }
+  });
+
+  it("only ever adds that refusal: every other agent, request and mode gets exactly today's answer", async () => {
+    const agents = [
+      undefined,
+      "",
+      "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36 Edg/140.0.0.0",
+      "tauri-plugin-updater/2.14.1",
+      "UNIIVERSE-Desktop/garbage",
+      "UNIIVERSE-Desktop/1.0",
+      "uniiverse-desktop/1.0.0",
+      "Mozilla/5.0 UNIIVERSE-Desktop/1.0.0",
+      CURRENT,
+      "UNIIVERSE-Desktop/99.0.0",
+      OLD,
+    ];
+    const gated = ["POST /api/desktop/actions/run", "GET /api/desktop/sync/pull", `GET /api/desktop/images/avatars/${ID}?v=1`];
+    const others = [
+      "POST /api/desktop/session",
+      "POST /api/desktop/session/end",
+      "GET /api/desktop/update/windows/x86_64/1.0.0",
+      "POST /api/desktopx",
+      "POST /api/desktop-x/actions/run",
+      "GET /team",
+      "GET /login",
+      "GET /api/freshness?scope=team",
+      "GET /api/public/team",
+      "GET /api/jobs/tick",
+      "GET /resources/matchups?champion=Riven",
+    ];
+    for (const mode of Object.keys(MODES)) {
+      inMode(mode);
+      for (const request of [...gated, ...others]) {
+        const [method, path] = request.split(" ") as [string, string];
+        for (const token of tokens) {
+          const today = await decision(await send(method, path, token));
+          for (const agent of agents) {
+            const label = `${mode}: ${request}, ${withToken(token)}, agent ${JSON.stringify(agent)}`;
+            const res = await send(method, path, agent === undefined ? token : { ...token, "user-agent": agent });
+            if (agent === OLD && gated.includes(request)) expect(res.status, label).toBe(426);
+            else expect(await decision(res), label).toEqual(today);
+          }
+        }
+      }
+    }
   });
 });
 

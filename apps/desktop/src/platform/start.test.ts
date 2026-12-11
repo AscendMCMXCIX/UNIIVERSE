@@ -1,0 +1,327 @@
+import { Fragment, isValidElement, type ReactElement } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { linesOfAQuickStart, QUICK_START_MS, type SeenEntry } from "../../e2e/start-marks";
+import type { StartView } from "./start-screen";
+import { START_SCREEN_DELAY_MS } from "./start-screen-model";
+
+/*
+  The desktop's start (start.ts), the same in both flavors, on inputs given here in place of
+  ./start-inputs (the module the test flavor swaps) and with the copy's lifecycle and the window's
+  dependencies stood in for (copy-lifecycle.ts, copy-window.ts: tested on their own and in
+  tests/db): the store is chosen once and given to the copy; the copy is open and made the app's
+  before anyone is signed in; the session and the server's facts are set before the first page is
+  prepared; nothing is rendered before there is something to show (K6); a stop shows its screen; a
+  failure is left to showStartFailure until something was rendered, and shown in React's root after
+  (K21); and the copy's notices render beside the app. The browser tests run it on both flavors'
+  real inputs (e2e/).
+*/
+
+const { log, nodes, inputs, element, held, reportCaught, windowLog, opening } = vi.hoisted(() => {
+  const log: unknown[][] = [];
+  /** What each render was given, as it was given. */
+  const nodes: unknown[] = [];
+  const element = { id: "app" };
+  /** The router's caught-error logger (boundaries.tsx), which the root must be given. */
+  const reportCaught = () => {};
+  /** A first page still being prepared, while a test holds it. */
+  const held: { page: Promise<unknown> | null } = { page: null };
+  const copyInputs = { release: false, startWorker: () => null, store: undefined as string | undefined };
+  const inputs = {
+    copy: () => (log.push(["copy"]), copyInputs),
+    session: async (db: unknown) => (log.push(["session", db]), "session"),
+    serverFacts: (): unknown => (log.push(["serverFacts"]), "facts"),
+    opened: (client: unknown) => void log.push(["opened", client]),
+    started: (report: unknown) => void log.push(["started", report]),
+  } as Record<string, unknown>;
+  const windowLog = { requestRepair: (copyId: string) => void log.push(["requestRepair", copyId]), markDamaged: (copyId: string, code?: string) => void log.push(["markDamaged", copyId, code]), read: () => ({ rebuilds: [] }) };
+  /** What openCopy does in a test: by default, the sealed copy, opened. */
+  const opening: { run: (deps: Record<string, (...args: unknown[]) => void>) => Promise<unknown> } = { run: async () => undefined };
+  return { log, nodes, inputs, element, held, reportCaught, windowLog, opening };
+});
+
+const SEAL = { format: 1, copyId: "copy-1", createdAt: "2026-12-10T12:00:00.000Z", createdBy: "image", pgMajor: 19, app: "2.0.0-test" };
+const OPENED = { store: "opfs", client: "client", report: { type: "uniiverse:db-ready", mode: "open", applied: [], checkMs: 3.5 }, seal: SEAL };
+
+vi.mock("./start-inputs", () => ({ startInputs: inputs }));
+vi.mock(import("./copy-lifecycle"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  openCopy: vi.fn((deps: never) => (log.push(["openCopy", deps]), opening.run(deps))) as never,
+}));
+vi.mock(import("./copy-store"), async (importOriginal) => {
+  const { chooseStore } = await importOriginal();
+  return { chooseStore: vi.fn((requested: Parameters<typeof chooseStore>[0]) => (log.push(["chooseStore", requested]), chooseStore(requested))) };
+});
+vi.mock("./copy-window", () => ({
+  windowLog: () => windowLog,
+  windowCopyDeps: (copyInputs: unknown, store: unknown, given: unknown, handlers: Record<string, unknown>) => (log.push(["windowCopyDeps", copyInputs, store, given === windowLog]), { store, ...handlers }),
+  stopDetails: async () => (log.push(["stopDetails"]), "the details"),
+  copyText: async () => {},
+  reloadWindow: () => void log.push(["reloadWindow"]),
+}));
+vi.mock("./db-create", () => ({ openDesktopDb: (client: unknown, options: unknown) => (log.push(["openDesktopDb", client, options]), Promise.resolve({ db: "db" })) }));
+vi.mock("./db-client", () => ({ setDbHandle: (handle: unknown) => void log.push(["setDbHandle", handle instanceof Promise]) }));
+vi.mock("./session-state", () => ({ setDesktopSession: (session: unknown) => void log.push(["setDesktopSession", session]) }));
+vi.mock("./server-facts", () => ({ setServerFacts: (facts: unknown) => void log.push(["setServerFacts", facts]) }));
+vi.mock("./root-layout", () => ({ default: function RootLayout() {}, rootMetadata: async () => ({}) }));
+vi.mock("../router/app", () => ({ DesktopApp: function DesktopApp() {}, prepareInitial: async () => (log.push(["prepareInitial"]), (await held.page) ?? "initial") }));
+vi.mock("../router/boundaries", () => ({ reportCaught }));
+vi.mock("react-dom/client", () => ({
+  createRoot: (at: unknown, options: unknown) => (log.push(["createRoot", at, options]), { render: (node: unknown) => void (nodes.push(node), log.push(["render", describeNode(node)])) }),
+}));
+
+/** What a render was given: the app with its notices, or the start screen's view. */
+function describeNode(node: unknown): unknown {
+  if (!isValidElement(node)) return node;
+  const element = node as ReactElement<Record<string, unknown>>;
+  if (element.type === Fragment) {
+    const children = element.props.children as Array<ReactElement<Record<string, unknown>>>;
+    return children.map((child) => {
+      const name = (child.type as { name: string }).name;
+      if (name === "DesktopApp") return [name, Object.keys(child.props).sort(), child.props.initial];
+      const { notices: _notices, restart, ...rest } = child.props;
+      return [name, { ...rest, restart: typeof restart }];
+    });
+  }
+  return ["StartScreen", element.props.view as StartView];
+}
+
+const { start, showStartFailure } = await import("./start");
+const { openCopy, CopyStop } = await import("./copy-lifecycle");
+const { chooseStore } = await import("./copy-store");
+
+const original = { ...inputs };
+const page = { body: { textContent: "" }, getElementById: (id: string) => (id === "app" ? element : null) };
+const steps = () => log.map(([step]) => step);
+/** Lets the start's promises settle, without moving the clock. */
+const settle = async () => {
+  for (let i = 0; i < 50; i++) await Promise.resolve();
+};
+const renders = () => log.filter(([step]) => step === "render").map(([, node]) => node);
+
+beforeEach(() => {
+  vi.mocked(chooseStore).mockClear();
+  vi.mocked(openCopy).mockClear();
+  log.length = 0;
+  nodes.length = 0;
+  held.page = null;
+  opening.run = async () => OPENED;
+  Object.assign(inputs, original);
+  page.body.textContent = "";
+  vi.stubGlobal("document", page);
+});
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+describe("the start", () => {
+  it("chooses the store once, opens the copy, makes it the app's, sets the session and the server's facts, then renders the first page with the copy's notices", async () => {
+    await start();
+    expect(log.map(([step, ...rest]) => (step === "openCopy" ? [step] : step === "windowCopyDeps" ? [step, rest[1], rest[2]] : [step, ...rest]))).toEqual([
+      ["createRoot", element, { onCaughtError: reportCaught }],
+      ["copy"],
+      ["chooseStore", undefined],
+      ["windowCopyDeps", "opfs", true],
+      ["openCopy"],
+      ["opened", "client"],
+      ["openDesktopDb", "client", { description: "Local database" }],
+      ["setDbHandle", true],
+      ["session", "db"],
+      ["setDesktopSession", "session"],
+      ["serverFacts"],
+      ["setServerFacts", "facts"],
+      ["prepareInitial"],
+      ["render", [["DesktopApp", ["RootLayout", "initial", "rootMetadata"], "initial"], ["CopyNotices", { restart: "function" }]]],
+      ["started", { marks: expect.objectContaining({ fetched: expect.any(Number), opened: expect.any(Number), prepared: expect.any(Number) }), copy: { store: "opfs", created: false, applied: [], checkMs: 3.5, copyId: "copy-1" } }],
+    ]);
+  });
+
+  it("gives the copy the store the one choice made, whatever the inputs asked", async () => {
+    vi.mocked(chooseStore).mockImplementationOnce((requested) => (log.push(["chooseStore", requested]), "memory"));
+    opening.run = async () => ({ store: "memory", client: "client", report: { type: "uniiverse:db-ready", mode: "create", applied: [], checkMs: 2 } });
+    await start();
+    expect(vi.mocked(chooseStore)).toHaveBeenCalledTimes(1);
+    expect(log.filter(([step]) => step === "windowCopyDeps").map(([, , store]) => store)).toEqual(["memory"]);
+    expect((vi.mocked(openCopy).mock.lastCall?.[0] as { store: string }).store).toBe("memory");
+    expect(log.at(-1)).toEqual(["started", { marks: expect.any(Object), copy: { store: "memory", created: true, applied: [], checkMs: 2 } }]);
+  });
+
+  it("leaves the server's facts alone while the inputs know none, and runs without hooks", async () => {
+    Object.assign(inputs, { serverFacts: () => (log.push(["serverFacts"]), null), opened: undefined, started: undefined });
+    await start();
+    expect(steps()).toEqual(["createRoot", "copy", "chooseStore", "windowCopyDeps", "openCopy", "openDesktopDb", "setDbHandle", "session", "setDesktopSession", "serverFacts", "prepareInitial", "render"]);
+  });
+
+  it("renders nothing until the first page is ready when that takes under 1.5 s, then the app once: the window's first frame stays until then", async () => {
+    vi.useFakeTimers();
+    let ready!: (page: unknown) => void;
+    held.page = new Promise((resolve) => (ready = resolve));
+    const started = start();
+    await settle();
+    expect(log.at(-1)).toEqual(["prepareInitial"]);
+    // Everything before the first page has run; while it is prepared, nothing is rendered: no
+    // placeholder, empty or invisible, takes the place of the window's first frame.
+    await vi.advanceTimersByTimeAsync(1499);
+    expect(renders()).toEqual([]);
+    ready("initial");
+    await started;
+    expect(renders()).toEqual([[["DesktopApp", ["RootLayout", "initial", "rootMetadata"], "initial"], ["CopyNotices", { restart: "function" }]]]);
+    // The start screen's timers ended with the start.
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(renders()).toHaveLength(1);
+  });
+
+  it("shows the stage line once the copy has taken 1.5 s, each stage the copy reaches, then the app", async () => {
+    vi.useFakeTimers();
+    let opened!: (copy: unknown) => void;
+    opening.run = (deps) => {
+      deps.onStage!("opening");
+      return new Promise((resolve) => (opened = resolve));
+    };
+    const started = start();
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(renders()).toEqual([["StartScreen", { kind: "stage", stage: "opening", slow: false }]]);
+    (vi.mocked(openCopy).mock.lastCall?.[0] as unknown as { onStage(stage: unknown): void }).onStage("updating");
+    expect(renders().at(-1)).toEqual(["StartScreen", { kind: "stage", stage: "updating", slow: false }]);
+    opened({ ...OPENED, report: { ...OPENED.report, applied: ["0076_x"] } });
+    await started;
+    expect(renders().at(-1)).toEqual([["DesktopApp", ["RootLayout", "initial", "rootMetadata"], "initial"], ["CopyNotices", { restart: "function" }]]);
+  });
+
+  it("tells the notices why the copy was replaced, for the toast once the app has rendered, and the inputs how long the replacement's steps took", async () => {
+    const rebuildMs = { control: 1250, remove: 300, create: 4020 };
+    opening.run = async () => ({ ...OPENED, report: { ...OPENED.report, mode: "create" }, repaired: "damaged", rebuildMs });
+    await start();
+    // The page is told why, and nothing of the times: they go to the inputs' report alone.
+    expect(renders().at(-1)).toEqual([["DesktopApp", ["RootLayout", "initial", "rootMetadata"], "initial"], ["CopyNotices", { replaced: "damaged", restart: "function" }]]);
+    expect(log.at(-1)).toEqual(["started", { marks: expect.any(Object), copy: { store: "opfs", created: true, applied: [], checkMs: 3.5, copyId: "copy-1", repaired: "damaged", rebuildMs } }]);
+  });
+
+  it("marks damage met while the app runs for the copy it opened, before the notice", async () => {
+    let onRuntime!: (message: unknown) => void;
+    opening.run = async (deps) => {
+      onRuntime = deps.onRuntime!;
+      // Before the start knows its copy: held until it does.
+      onRuntime({ type: "uniiverse:db-runtime", kind: "damaged", code: "XX001" });
+      return OPENED;
+    };
+    await start();
+    expect(log.filter(([step]) => step === "markDamaged")).toEqual([["markDamaged", "copy-1", "XX001"]]);
+  });
+});
+
+describe("a start that stops", () => {
+  it("shows its stop screen at once, logs it, and goes no further; Copy details asks for the details only when pressed", async () => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    const stop = new CopyStop("busy", { stage: "open", name: "NoModificationAllowedError", message: "held" }, "copy-1", "kept");
+    opening.run = async () => Promise.reject(stop);
+    await start();
+    expect(steps()).toEqual(["createRoot", "copy", "chooseStore", "windowCopyDeps", "openCopy", "render"]);
+    const [, view] = renders()[0] as [string, Extract<StartView, { kind: "stop" }>];
+    expect(view).toMatchObject({ kind: "stop", reason: "busy", copy: "kept", shown: "The local database could not be opened: held", actions: ["retry"] });
+    expect(logged).toHaveBeenCalledWith("[desktop] the local copy stopped the start:", stop);
+    expect(await view.details()).toBe("the details");
+    expect(steps().at(-1)).toBe("stopDetails");
+  });
+
+  it("Repair asks for the stopped copy's repair, then loads the page again; Try again only loads it again", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    opening.run = async () => Promise.reject(new CopyStop("unknown", { stage: "open", message: "it failed" }, "copy-7", "kept"));
+    await start();
+    const screen = nodes.at(-1) as ReactElement<{ actions: { tryAgain(): void; repair?(): void } }>;
+    log.length = 0;
+    screen.props.actions.repair?.();
+    expect(log).toEqual([["requestRepair", "copy-7"], ["reloadWindow"]]);
+    log.length = 0;
+    screen.props.actions.tryAgain();
+    expect(log).toEqual([["reloadWindow"]]);
+  });
+});
+
+describe("a start that fails", () => {
+  it("renders nothing when it fails before anything was drawn, and leaves the failure to its caller", async () => {
+    vi.useFakeTimers();
+    opening.run = async () => Promise.reject(new Error("a module failed to load"));
+    await expect(start()).rejects.toThrow("a module failed to load");
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(renders()).toEqual([]);
+  });
+
+  it("shows the failure in React's root, in the same words, once the start screen was drawn", async () => {
+    vi.useFakeTimers();
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    let fail!: (error: unknown) => void;
+    held.page = new Promise((_resolve, reject) => (fail = reject));
+    const started = start();
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(renders()).toEqual([["StartScreen", { kind: "stage", stage: "opening", slow: false }]]);
+    const error = new Error("the first page could not be prepared");
+    fail(error);
+    await expect(started).resolves.toBeUndefined();
+    expect(renders().at(-1)).toEqual(["StartScreen", { kind: "failed", message: "the first page could not be prepared" }]);
+    expect(logged).toHaveBeenCalledWith("[desktop] start failed:", error);
+  });
+
+  it("before React has drawn anything, shows its reason in place of the page, and logs it", () => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    const error = new Error("The local database could not be opened: no space");
+    showStartFailure(error);
+    expect(page.body.textContent).toBe("UNIIVERSE could not start: The local database could not be opened: no space");
+    expect(logged).toHaveBeenCalledWith("[desktop] start failed:", error);
+    showStartFailure("a thrown string");
+    expect(page.body.textContent).toBe("UNIIVERSE could not start: a thrown string");
+  });
+});
+
+describe("the browser tests' rule for a start's line (e2e/start-marks.ts)", () => {
+  /**
+   * The start, its copy open after `fetched` ms and its first page prepared after `prepared`: the
+   * marks it reports (__desktopBoot's), and its stage lines as e2e/copy-lifecycle.spec.ts records
+   * them (watchStart), with when each was drawn (ms from the start).
+   */
+  async function timedStart(fetched: number, prepared: number) {
+    vi.useFakeTimers();
+    opening.run = () => new Promise((resolve) => setTimeout(() => resolve(OPENED), fetched));
+    held.page = new Promise((resolve) => setTimeout(() => resolve("initial"), prepared));
+    const started = start();
+    const lines: SeenEntry[] = [];
+    for (let at = 1; at <= prepared + 1; at++) {
+      const before = renders().length;
+      await vi.advanceTimersByTimeAsync(1);
+      for (const [name, view] of renders().slice(before) as Array<[string, StartView]>) {
+        if (name === "StartScreen" && view.kind === "stage") lines.push({ kind: "start-stage", detail: typeof view.stage === "object" ? `replacing-${view.stage.replacing}` : view.stage, at });
+      }
+    }
+    await started;
+    const [, report] = log.find(([step]) => step === "started") as [string, { marks: { fetched: number; opened: number; prepared: number } }];
+    return { marks: report.marks, lines };
+  }
+
+  it("lets the line be drawn at 1.5 s when the copy opened before then and the first page after: the run that failed (fetched 1406 ms, prepared 1863 ms)", async () => {
+    const { marks, lines } = await timedStart(1406, 1863);
+    expect(marks).toMatchObject({ fetched: 1406, prepared: 1863 });
+    // The start had not ended at 1.5 s, so its screen drew the line while the first page was
+    // prepared, as K6 wants; the app followed once the page was.
+    expect(lines).toEqual([{ kind: "start-stage", detail: "opening", at: 1500 }]);
+    expect(renders().at(-1)).toEqual([["DesktopApp", ["RootLayout", "initial", "rootMetadata"], "initial"], ["CopyNotices", { restart: "function" }]]);
+    expect(linesOfAQuickStart(marks, lines)).toEqual([]);
+  });
+
+  it("finds any line drawn by a start that ended before 1.4 s, which draws none", async () => {
+    const { marks, lines } = await timedStart(900, 1399);
+    expect(marks).toMatchObject({ fetched: 900, prepared: 1399 });
+    expect(lines).toEqual([]);
+    const line: SeenEntry = { kind: "start-stage", detail: "opening", at: 1500 };
+    expect(linesOfAQuickStart(marks, [line])).toEqual([line]);
+    // Only the stage line is the rule's: a toast or a stop screen has rules of its own.
+    expect(linesOfAQuickStart(marks, [{ kind: "toast", detail: "a toast", at: 1200 }])).toEqual([]);
+  });
+
+  it("judges only starts that ended well before the start screen's delay: its timer starts a little after the start's beginning, from which the marks count", () => {
+    expect(QUICK_START_MS).toBeLessThan(START_SCREEN_DELAY_MS);
+    const line: SeenEntry = { kind: "start-stage", detail: "opening", at: 1500 };
+    expect(linesOfAQuickStart({ prepared: QUICK_START_MS - 0.1 }, [line])).toEqual([line]);
+    expect(linesOfAQuickStart({ prepared: QUICK_START_MS }, [line])).toEqual([]);
+  });
+});

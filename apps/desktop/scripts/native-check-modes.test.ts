@@ -1,0 +1,491 @@
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { describe, expect, it } from "vitest";
+import { defaultPaths } from "../build/release-scan.mjs";
+import { COPY_NAME, SEAL_NAME } from "../src/platform/copy-files";
+import { buildMode, CHECK, CHECKS, checksOf, copyNames, diskStoreWithoutOpfs, MODES, mergePatch, ownCopy, refusalLayer, requestKind, runsIn, shellOf, undecided, userAgentOf, userAgentProblems } from "./native-check-modes.mjs";
+
+/*
+  The native check's two modes (native-check-modes.mjs): which shell each checks, which checks each
+  runs, and the User-Agent rule both apply. The checks themselves run against the built shells, under
+  WebDriver (docs/2.0/TESTING.md §4).
+*/
+
+const desktop = join(dirname(fileURLToPath(import.meta.url)), "..");
+/** Cargo's target directory where nothing moves it, as cargo metadata reports it (build-shells.mjs, targetDirectory). */
+const targetDir = join(desktop, "src-tauri", "target");
+const release = join(targetDir, "release");
+const nativeCheck = readFileSync(join(desktop, "scripts", "native-check.mjs"), "utf8");
+
+describe("the mode", () => {
+  it("is --build release or --build test, release when not given", () => {
+    expect(buildMode([])).toBe("release");
+    expect(buildMode(["--app", "x"])).toBe("release");
+    expect(buildMode(["--build", "test"])).toBe("test");
+    expect(buildMode(["--app", "x", "--build", "release"])).toBe("release");
+    expect(MODES).toEqual(["release", "test"]);
+  });
+
+  it("refuses any other value, or none", () => {
+    expect(() => buildMode(["--build", "debug"])).toThrow(/--build is release or test, not "debug"/);
+    expect(() => buildMode(["--build"])).toThrow(/not nothing/);
+  });
+});
+
+describe("the configuration a shell is built with", () => {
+  it("merges as RFC 7396's JSON Merge Patch does (its appendix A)", () => {
+    expect(mergePatch({ a: "b" }, { a: "c" })).toEqual({ a: "c" });
+    expect(mergePatch({ a: "b" }, { b: "c" })).toEqual({ a: "b", b: "c" });
+    expect(mergePatch({ a: "b" }, { a: null })).toEqual({});
+    expect(mergePatch({ a: "b", b: "c" }, { a: null })).toEqual({ b: "c" });
+    expect(mergePatch({ a: ["b"] }, { a: "c" })).toEqual({ a: "c" });
+    expect(mergePatch({ a: "c" }, { a: ["b"] })).toEqual({ a: ["b"] });
+    expect(mergePatch({ a: { b: "c" } }, { a: { b: "d", c: null } })).toEqual({ a: { b: "d" } });
+    expect(mergePatch({ a: [{ b: "c" }] }, { a: [1] })).toEqual({ a: [1] });
+    expect(mergePatch(["a", "b"], ["c", "d"])).toEqual(["c", "d"]);
+    expect(mergePatch({ a: "b" }, ["c"])).toEqual(["c"]);
+    expect(mergePatch({ a: "foo" }, null)).toBeNull();
+    expect(mergePatch({ e: null }, { a: 1 })).toEqual({ e: null, a: 1 });
+    expect(mergePatch([1, 2], { a: "b", c: null })).toEqual({ a: "b" });
+    expect(mergePatch({}, { a: { bb: { ccc: null } } })).toEqual({ a: { bb: {} } });
+  });
+
+  it("leaves what it merges into unchanged", () => {
+    const target = { a: { b: 1 } };
+    mergePatch(target, { a: { b: 2 } });
+    expect(target).toEqual({ a: { b: 1 } });
+  });
+});
+
+describe("the shell each mode checks", () => {
+  it("release: the shell people install, its identifier, its binary and dist/", () => {
+    const shell = shellOf("release", { root: desktop, windows: false, targetDir });
+    expect(shell).toMatchObject({ mode: "release", identifier: "app.uniiverse.desktop", otherIdentifier: "app.uniiverse.desktop.test", productName: "UNIIVERSE", app: join(release, "uniiverse") });
+    expect(shell.dist).toBe(defaultPaths(desktop).dist);
+  });
+
+  it("test: the test shell, its own identifier, its own binary and dist-test/, the rest as the release shell's", () => {
+    const shell = shellOf("test", { root: desktop, windows: false, targetDir });
+    expect(shell).toMatchObject({ mode: "test", identifier: "app.uniiverse.desktop.test", otherIdentifier: "app.uniiverse.desktop", productName: "UNIIVERSE Test", app: join(release, "uniiverse-test") });
+    expect(shell.dist).toBe(defaultPaths(desktop).testDist);
+    expect(shell.config.app).toEqual(shellOf("release", { root: desktop, windows: false, targetDir }).config.app);
+  });
+
+  it("names the binaries with .exe on Windows", () => {
+    expect(shellOf("release", { root: desktop, windows: true, targetDir }).app).toBe(join(release, "uniiverse.exe"));
+    expect(shellOf("test", { root: desktop, windows: true, targetDir }).app).toBe(join(release, "uniiverse-test.exe"));
+  });
+
+  it("looks for each shell's binary in cargo's target directory, wherever CARGO_TARGET_DIR or build.target-dir puts it", () => {
+    const elsewhere = join(desktop, "..", "another-target");
+    expect(shellOf("release", { root: desktop, windows: false, targetDir: elsewhere }).app).toBe(join(elsewhere, "release", "uniiverse"));
+    expect(shellOf("test", { root: desktop, windows: true, targetDir: elsewhere }).app).toBe(join(elsewhere, "release", "uniiverse-test.exe"));
+    // native-check.mjs asks cargo for it, as scripts/build-shells.mjs does when it builds the shells there.
+    expect(nativeCheck).toContain('const shell = shellOf(mode, { root, windows, targetDir: targetDirectory(join(root, "src-tauri")) });');
+    expect(nativeCheck).toMatch(/^import \{[^}]*\btargetDirectory\b[^}]*\} from "\.\/build-shells\.mjs";$/m);
+  });
+
+  it("works from the configurations it is given", () => {
+    const conf = { identifier: "a.b", productName: "A", build: { frontendDist: "../one" }, app: { windows: [] } };
+    const shell = shellOf("test", { root: desktop, windows: false, targetDir, conf, testConf: { identifier: "a.b.test", build: { frontendDist: "../two" } } });
+    expect(shell).toMatchObject({ identifier: "a.b.test", otherIdentifier: "a.b", productName: "A", dist: join(desktop, "two") });
+  });
+});
+
+describe("the checks each mode runs", () => {
+  const ids = Object.keys(CHECKS);
+  const byMode = (mode: string) => ids.filter((id) => CHECKS[id]?.mode === mode);
+
+  it("each has a name of its own and declares a mode, release, test or both", () => {
+    const names = Object.values(CHECKS).map((check) => check.name);
+    expect(new Set(names).size).toBe(names.length);
+    expect(Object.values(CHECKS).every((check) => ["release", "test", "both"].includes(check.mode))).toBe(true);
+    expect(CHECK).toEqual(Object.fromEntries(ids.map((id) => [id, CHECKS[id]?.name])));
+  });
+
+  it("a check that needs the test flavor's hooks runs in test mode alone: the release build has none", () => {
+    expect(ids.filter((id) => CHECKS[id]?.hooks)).toEqual(["hooks", "diskStore", "teamHub"]);
+    expect(ids.filter((id) => CHECKS[id]?.hooks && CHECKS[id]?.mode !== "test")).toEqual([]);
+    expect(byMode("test")).toEqual(["hooks", "diskStore", "teamHub"]);
+  });
+
+  it("the window's checks, the image, download and clipboard checks, all driven by script, and the release build's own run in release mode (K14)", () => {
+    expect(byMode("release")).toEqual([
+      "shown",
+      "close",
+      "title",
+      "external",
+      "refused",
+      "newWindow",
+      "imageBranding",
+      "imageAvatar",
+      "imageFromDisk",
+      "imageRefused",
+      "imageFetch",
+      "imageNavigation",
+      "imageSignOut",
+      "imageSeeded",
+      "imageUncached",
+      "download",
+      "clipboard",
+      "noHooks",
+      "start",
+      "addressParameters",
+      "noDemoImage",
+      "copy",
+      "second",
+      "reopen",
+      "throttle",
+      "placement",
+      "roundTrip",
+    ]);
+  });
+
+  it("the shell's own checks run in both: the session, the policy, the IPC, the commands, the server calls and the User-Agent", () => {
+    expect(byMode("both")).toEqual([
+      "launch",
+      "origin",
+      "identity",
+      "policy",
+      "transport",
+      "isolation",
+      "evaluation",
+      "injected",
+      "srcdoc",
+      "granted",
+      "refusedCommands",
+      "updateCheck",
+      "refusedCalls",
+      "wrongSignIn",
+      "signIn",
+      "bearer",
+      "outdated",
+      "redirect",
+      "expired",
+      "signOut",
+      "tokenNativeOnly",
+      "userAgent",
+    ]);
+  });
+
+  it("a mode runs its own checks and both modes', never the other mode's", () => {
+    expect(checksOf("release")).toEqual(ids.filter((id) => CHECKS[id]?.mode !== "test").map((id) => CHECKS[id]?.name));
+    expect(checksOf("test")).toEqual(ids.filter((id) => CHECKS[id]?.mode !== "release").map((id) => CHECKS[id]?.name));
+    expect(runsIn({ name: "x", mode: "both", hooks: false }, "test")).toBe(true);
+    expect(runsIn({ name: "x", mode: "release", hooks: false }, "test")).toBe(false);
+  });
+
+  it("a check of the mode with no outcome is undecided, and only those", () => {
+    const decided = checksOf("test").slice(1).map((name) => ({ name }));
+    expect(undecided("test", decided)).toEqual([CHECK.launch]);
+    expect(undecided("test", [...decided, { name: CHECK.launch! }, { name: CHECK.shown! }])).toEqual([]);
+    expect(undecided("release", [])).toEqual(checksOf("release"));
+  });
+
+  it("native-check.mjs records and skips every check by its declared name, and runs each one", () => {
+    // No name written out where a check is recorded or skipped: each comes from CHECK.
+    expect(nativeCheck.match(/\b(?:record|skip)\(\s*["'`]/g) ?? []).toEqual([]);
+    expect(ids.filter((id) => !new RegExp(`\\bCHECK\\.${id}\\b`).test(nativeCheck))).toEqual([]);
+    const used = [...nativeCheck.matchAll(/\bCHECK\.(\w+)/g)].map((match) => match[1]);
+    expect(used.filter((id) => !ids.includes(id!))).toEqual([]);
+  });
+});
+
+describe("the local copy the start's checks find (release: copy; test: diskStore)", () => {
+  const names = { copy: COPY_NAME, seal: SEAL_NAME };
+  const both = [COPY_NAME, SEAL_NAME];
+
+  it("is named by the module that names it, for both flavors: the copy's directory and its seal", () => {
+    // Both flavors keep their copy under these names, each in its own shell's profile (7o); the
+    // test flavor's own name (uniiverse-prototype-ahp) is gone, and the check must not stop on it.
+    expect(copyNames(desktop)).toEqual(names);
+  });
+
+  it("is the release build's own when its seal says it was made empty, never from the test flavor's image", () => {
+    expect(ownCopy("release", names, both, "empty")).toBe(true);
+    expect(ownCopy("release", names, both, "image")).toBe(false);
+    expect(ownCopy("release", names, both, null)).toBe(false);
+    expect(ownCopy("release", names, [COPY_NAME], "empty")).toBe(false);
+    expect(ownCopy("release", names, [SEAL_NAME], "empty")).toBe(false);
+    expect(ownCopy("release", names, [], null)).toBe(false);
+    // The prototype's directories never shipped: the release shell's profile holds none.
+    expect(ownCopy("release", names, ["uniiverse-prototype-ahp", ...both], "empty")).toBe(false);
+    expect(ownCopy("release", names, [...both, "uniiverse-prototype-mirror"], "empty")).toBe(false);
+  });
+
+  it("is the test build's own when its seal says it was made from the demo image, as the test flavor makes it at launch", () => {
+    expect(ownCopy("test", names, both, "image")).toBe(true);
+    expect(ownCopy("test", names, both, "empty")).toBe(false);
+    expect(ownCopy("test", names, both, null)).toBe(false);
+    expect(ownCopy("test", names, [COPY_NAME], "image")).toBe(false);
+    expect(ownCopy("test", names, [SEAL_NAME], "image")).toBe(false);
+    // A test shell's profile may still hold the directory an older test build made under the
+    // prototype's name: never migrated, and not the copy this start opened.
+    expect(ownCopy("test", names, ["uniiverse-prototype-ahp", ...both], "image")).toBe(true);
+  });
+
+  it("native-check.mjs judges each mode's copy by it, with the seal it reads", () => {
+    expect(nativeCheck).toMatch(/^import \{[^}]*\bcopyNames\b[^}]*\bownCopy\b[^}]*\} from "\.\/native-check-modes\.mjs";$/m);
+    expect(nativeCheck.match(/\bownCopy\("(release|test)", /g)).toEqual(['ownCopy("release", ', 'ownCopy("test", ']);
+    expect(nativeCheck).not.toMatch(/\bTEST_COPY\b|testCopy/);
+  });
+});
+
+describe("the test build's disk store where the web view has no origin-private file system (test: diskStore)", () => {
+  const unsupported = { stop: "unsupported", title: "UNIIVERSE needs a newer Microsoft Edge WebView2" };
+  /** What the start at launch can show besides the unsupported stop screen, each as native-check.mjs words it (launchedWith). */
+  const otherwise: Array<[string, { stop: string | null; title?: string | null } | null, string]> = [
+    ["another stop screen", { stop: "app-broken", title: "UNIIVERSE couldn't prepare your local copy" }, `the start screen's app-broken stop screen, "UNIIVERSE couldn't prepare your local copy"`],
+    ["a bare failure", { stop: null, title: null }, "UNIIVERSE could not start: The local database could not be opened: a module failed to load"],
+    ["a page", { stop: null, title: null }, "Team Hub"],
+    ["no outcome within 60 s", null, "no outcome within 60 s"],
+  ];
+
+  it("is skipped on WebKitGTK when the start at launch showed the unsupported stop screen, as the release build's must, and held on Windows", () => {
+    expect(diskStoreWithoutOpfs({ windows: false, launched: unsupported, launchedWith: `the start screen's unsupported stop screen, "${unsupported.title}"` })).toEqual({
+      outcome: "skip",
+      detail: `WebKitGTK has no origin-private file system, so the start at launch shows the start screen's unsupported stop screen ("${unsupported.title}"); the disk store is held on Windows`,
+    });
+  });
+
+  it.each(otherwise)("fails on WebKitGTK when the start at launch showed %s instead, saying what it showed", (_what, launched, launchedWith) => {
+    const decided = diskStoreWithoutOpfs({ windows: false, launched, launchedWith });
+    expect(decided.outcome).toBe("fail");
+    expect(decided.detail).toContain(launchedWith);
+    expect(decided.detail).toContain("unsupported stop screen");
+  });
+
+  it("fails on Windows whatever the start showed: WebView2 has an origin-private file system, which the copy needs", () => {
+    for (const [, launched, launchedWith] of [["the unsupported stop screen", unsupported, "the unsupported stop screen"] as const, ...otherwise]) {
+      expect(diskStoreWithoutOpfs({ windows: true, launched, launchedWith })).toEqual({ outcome: "fail", detail: `this WebView2 offers no origin-private file system (${launchedWith})` });
+    }
+  });
+
+  it("native-check.mjs decides the test mode's disk store by it where the web view has no OPFS, and records a failure as one", () => {
+    expect(nativeCheck).toMatch(/^import \{[^}]*\bdiskStoreWithoutOpfs\b[^}]*\} from "\.\/native-check-modes\.mjs";$/m);
+    const decision = nativeCheck.slice(nativeCheck.indexOf("const withoutOpfs = diskStoreWithoutOpfs({ windows, launched, launchedWith });"));
+    expect(decision).not.toBe(nativeCheck);
+    expect(decision.split("\n").slice(1, 3).map((line) => line.trim())).toEqual([
+      'if (withoutOpfs.outcome === "skip") skip(CHECK.diskStore, withoutOpfs.detail);',
+      "else record(CHECK.diskStore, false, withoutOpfs.detail);",
+    ]);
+    // No other skip of the disk store: with OPFS it is recorded, pass or fail.
+    expect(nativeCheck.match(/\bskip\(CHECK\.diskStore\b/g)).toHaveLength(1);
+  });
+});
+
+describe("the end of a run", () => {
+  /** A top-level block of native-check.mjs, from the line that opens it to its closing brace at the margin. */
+  const blockFrom = (opening: string) => {
+    const from = nativeCheck.indexOf(opening);
+    if (from < 0) throw new Error(`native-check.mjs has no ${JSON.stringify(opening)}`);
+    return nativeCheck.slice(from, nativeCheck.indexOf("\n}\n", from));
+  };
+
+  it("signs the session's app out before it ends the session, so a run that stopped signed in leaves no session stored", () => {
+    // The platform's credential store outlives the run (Credential Manager; on Linux the user's
+    // persistent keyring): a run stopped between a sign-in and its sign-out would leave the build's
+    // next run starting signed in.
+    const end = blockFrom("\n} finally {\n");
+    const steps = ["await takeScreenshot();", "await signOutAtEnd();", "await endSession();"].map((step) => end.indexOf(step));
+    expect(steps.every((at) => at >= 0)).toBe(true);
+    expect(steps).toEqual([...steps].sort((a, b) => a - b));
+    // Through the app itself, in the session's page: the shell's own sign_out command, with a deadline.
+    const signOut = blockFrom("\nasync function signOutAtEnd() {\n");
+    expect(signOut).toContain('invoke("sign_out", {})');
+    expect(signOut).toMatch(/\bwd\("POST", `\/session\/\$\{session\}\/execute\/async`, [^\n]*, \d+_000\)/);
+  });
+});
+
+describe("the User-Agent rule", () => {
+  const version = "2.0.0-alpha.0";
+  const agent = userAgentOf(version);
+  const requests = [
+    { method: "POST", path: "/api/desktop/session", userAgent: agent },
+    { method: "GET", path: "/api/desktop/echo", userAgent: agent },
+    { method: "POST", path: "/api/desktop/echo", userAgent: agent },
+    { method: "POST", path: "/api/desktop/session/end", userAgent: agent },
+  ];
+
+  it("is UNIIVERSE-Desktop/<the version in package.json>", () => {
+    expect(agent).toBe("UNIIVERSE-Desktop/2.0.0-alpha.0");
+    const pkg = JSON.parse(readFileSync(join(desktop, "package.json"), "utf8")) as { version: string };
+    expect(userAgentOf(pkg.version)).toBe(`UNIIVERSE-Desktop/${pkg.version}`);
+  });
+
+  it("names each request by what it was for: sign_in, sign_out, a picture or a server request", () => {
+    expect(requests.map(requestKind)).toEqual(["sign_in", "server_request", "server_request", "sign_out"]);
+    expect(requestKind({ method: "GET", path: "/api/desktop/session" })).toBe("server_request");
+    expect(requestKind({ method: "GET", path: "/api/desktop/echo?followed=1" })).toBe("server_request");
+    expect(requestKind({ method: "GET", path: "/native-check-6" })).toBeNull();
+    // The image scheme's fetches: the team's branding (public) and a member's picture (bearer route).
+    expect(requestKind({ method: "GET", path: "/api/branding/logo?v=7" })).toBe("picture");
+    expect(requestKind({ method: "GET", path: "/api/desktop/images/avatars/00000000-0000-4000-8000-000000000000?v=7" })).toBe("picture");
+    expect(requestKind({ method: "POST", path: "/api/desktop/images/avatars/00000000-0000-4000-8000-000000000000?v=7" })).toBe("server_request");
+  });
+
+  it("holds when every request carries it and sign-in, a server call and sign-out each came", () => {
+    expect(userAgentProblems(requests, version)).toEqual([]);
+  });
+
+  it("fails when one of sign_in, server_request or sign_out carries another User-Agent, an empty one or none", () => {
+    expect(userAgentProblems(requests.map((r, i) => (i === 3 ? { ...r, userAgent: "" } : r)), version)).toEqual(["sign_out (POST) carried an empty User-Agent"]);
+    expect(userAgentProblems(requests.map((r, i) => (i === 0 ? { ...r, userAgent: null } : r)), version)).toEqual(["sign_in (POST) carried no User-Agent"]);
+    expect(userAgentProblems(requests.map((r, i) => (i === 1 ? { ...r, userAgent: "UNIIVERSE-Desktop/0.0.0" } : r)), version)).toEqual(['server_request (GET) carried the User-Agent "UNIIVERSE-Desktop/0.0.0"']);
+    // A web view's navigation that reached the server would carry its engine's User-Agent.
+    expect(userAgentProblems([...requests, { method: "GET", path: "/native-check-6", userAgent: "Mozilla/5.0" }], version)).toEqual(['another request (GET) carried the User-Agent "Mozilla/5.0"']);
+  });
+
+  it("fails when one of the three never came, so that it cannot pass on no request", () => {
+    expect(userAgentProblems(requests.slice(0, 3), version)).toEqual(["no sign_out request was seen"]);
+    expect(userAgentProblems([], version)).toEqual(["no sign_in request was seen", "no server_request request was seen", "no sign_out request was seen"]);
+  });
+});
+
+/*
+  The image checks (review R5a). What each claims is what it looks at, and the document the picture is
+  drawn in is named: phase 7's sign-out reloads nothing (src/platform/native.ts), a document keeps the
+  images it drew whatever their headers, so only a new document shows what the shell serves.
+*/
+describe("the image checks", () => {
+  /** The image checks' block of native-check.mjs, from the step that opens `from` to the next record after it. */
+  const step = (from: string) => {
+    const at = nativeCheck.indexOf(from);
+    if (at < 0) throw new Error(`native-check.mjs has no ${JSON.stringify(from)}`);
+    const recorded = nativeCheck.indexOf("record(", at);
+    return nativeCheck.slice(at, nativeCheck.indexOf("\n      );\n", recorded));
+  };
+  const order = (block: string, steps: string[]) => {
+    const at = steps.map((s) => block.indexOf(s));
+    expect(at.every((i) => i >= 0), `each of ${JSON.stringify(steps)} in the block`).toBe(true);
+    expect(at).toEqual([...at].sort((a, b) => a - b));
+  };
+
+  it("imageAvatar and imageSignOut name the places their scan looks in, and imageSignOut the document its picture is drawn in", () => {
+    expect(CHECK.imageAvatar).toMatch(/kept in its session's private folder alone: no other file the scan could read in the app's, the web view's or the run's folders holds it/);
+    expect(CHECK.imageSignOut).toMatch(/within 10 s no file the scan could read in the app's, the web view's or the run's folders holds the member's picture/);
+    expect(CHECK.imageSignOut).toMatch(/in a new document \(the check's own reload: phase 7's sign-out makes none\)/);
+    // Its old claim, "leaves no copy of the member's picture", looked at two paths only.
+    expect(CHECK.imageSignOut).not.toMatch(/leaves no copy/);
+  });
+
+  it("claim no more of a running app than the files the scan could read, and imageSignOut the whole of its folders only once it has exited (M1-VER-2)", () => {
+    // A running web view keeps some files open with no read sharing: no scan reads them while it runs.
+    expect(CHECK.imageAvatar).not.toMatch(/no other file in the app's/);
+    expect(CHECK.imageSignOut).not.toMatch(/within 10 s no file in the app's/);
+    expect(CHECK.imageSignOut).toMatch(/once the app and its web view have exited, a scan that reads every file and lists every folder there finds none holding it/);
+  });
+
+  it("imageAvatar requires the scan to find the picture in its session's entry and nowhere else, by the verdict it shares with imageSignOut", () => {
+    const avatar = step("// A member's picture: through its bearer route");
+    order(avatar, ["drawImage(`${base}${avatarAt}`)", "const keptScan = pictureScan();", "CHECK.imageAvatar", 'pictureVerdict(keptScan, { holders: "entry" }) &&']);
+  });
+
+  it("both records take their verdict from native-check-files.mjs's pictureVerdict, and hold no rule of their own (M1-VER-2)", () => {
+    expect(nativeCheck).toMatch(/import \{[^}]*\bpictureVerdict\b[^}]*\} from "\.\/native-check-files\.mjs";/);
+    expect(nativeCheck.match(/pictureVerdict\(/g)).toHaveLength(3);
+    expect(nativeCheck).not.toMatch(/Scan\.holding\.length === [01]/);
+    expect(nativeCheck).not.toMatch(/Scan\.scoped &&/);
+  });
+
+  it("imageSignOut draws the picture in the document the sign-out left and reports it, scans, and judges the shell in a new document", () => {
+    const signOut = step("const signedOutForImages = await invoke(\"sign_out\");");
+    order(signOut, [
+      'await invoke("sign_out")',
+      "const inLeftDocument = await drawImage(`${base}${avatarAt}`);",
+      "info(",
+      "phase 8 adds the reload at sign-out and sign-in",
+      "let leftScan = pictureScan();",
+      "const newDocument = await reloadPage();",
+      "const afterSignOut = await drawImage(`${base}${avatarAt}`);",
+      "const askedNothing = seen.length === mark && proxied.length === network;",
+      "const exitedScan = await scanOnceExited();",
+      "CHECK.imageSignOut",
+      'pictureVerdict(leftScan, { holders: "none" }) &&',
+      'pictureVerdict(exitedScan, { holders: "none", complete: true })',
+    ]);
+    for (const required of ["newDocument &&", 'afterSignOut?.outcome === "error" &&', "askedNothing &&"]) expect(signOut).toContain(required);
+    // The document the sign-out left is reported, never judged: phase 7 has no reload to judge.
+    expect(signOut.slice(0, signOut.lastIndexOf("record(", signOut.indexOf("CHECK.imageSignOut")))).not.toMatch(/record\(/);
+    // The app's own sign-out reloads nothing in phase 7: no comment may say it does.
+    expect(nativeCheck).not.toMatch(/as the app's own sign-out reloads/);
+  });
+
+  it("imageSignOut's last scan comes once the app and its web view's processes have exited, and on Windows before the session goes, with its profile (M1-VER-2)", () => {
+    const at = nativeCheck.indexOf("const scanOnceExited = async () => {");
+    expect(at, "native-check.mjs has scanOnceExited").toBeGreaterThan(0);
+    const body = nativeCheck.slice(at, nativeCheck.indexOf("\n  };\n", at));
+    // Windows: the window closed as its close button does, the app's processes and those it started
+    // waited for and ended if still running, the scan, and only then the session's end, at which
+    // msedgedriver removes the profile it gave the web view.
+    order(body, ["if (windows) {", 'win(["close", sessionApp, IDENTIFIER, ENDED_WITHIN]', '"wait-exit"', "endOnWindows(", "let scan = pictureScan();", 'wd("DELETE", `/session/${session}`']);
+    // Linux: WebKitWebDriver ends the app and the check waits for its processes (endSession); the profile is the run's own.
+    order(body, ["await endSession()", "let scan = pictureScan();"]);
+    // Scanned again while a file could not be read, within the same bound as the scans while it ran.
+    expect(body).toContain("while (scan.unreadable > 0 && Date.now() - from < LEFT_WITHIN)");
+  });
+
+  it("the image checks after imageSignOut run in the next session, a new launch whose app and document the checks then read (M1-VER-2)", () => {
+    order(nativeCheck, ["CHECK.imageSignOut,", "await nextSession();", "CHECK.imageSeeded"]);
+    const at = nativeCheck.indexOf("const nextSession = async () => {");
+    expect(at, "native-check.mjs has nextSession").toBeGreaterThan(0);
+    const body = nativeCheck.slice(at, nativeCheck.indexOf("\n  };\n", at));
+    order(body, ["session = (await startSession()).sessionId;", "await pageReady();", "await watchViolations();", "Object.assign(home, await where(), { document: await markDocument() });"]);
+    expect(body).toContain("sessionApp = windows ? await youngestAppOnWindows().catch(() => null) : youngestApp();");
+    expect(nativeCheck).toMatch(/\n  let sessionApp = windows \? await youngestAppOnWindows\(\)\.catch\(\(\) => null\) : youngestApp\(\);/);
+  });
+
+  it("a reload counts only when it made a new document: imageFromDisk's too", () => {
+    expect(nativeCheck).toMatch(/const fresh = \(await where\(\)\)\?\.document === null;[\s\S]{0,200}return fresh;/);
+    const fromDisk = step("// A reload while the server is down");
+    order(fromDisk, ["reloaded = await reloadPage();", "CHECK.imageFromDisk", "reloaded &&"]);
+  });
+
+  it("imageRefused names, for each address, the layer that refused it, from the refusals seen while that address alone was drawn", () => {
+    const refused = step("// Addresses the allowlist refuses (src-tauri/src/images/route.rs)");
+    expect(refused).toMatch(/end-to-end defence in depth/);
+    // Drained before the first address, then one window per address: a draw, a moment for the
+    // policy's report, and that address's refusals kept with it.
+    order(refused, [
+      "await violations();",
+      "for (const [what, address] of refusedImages) {",
+      "const drawn = await drawImage(address, 10_000);",
+      "await settle();",
+      "refusedDrawn.push([what, address, drawn, await violations()]);",
+      "CHECK.imageRefused",
+      "([what, address, , refusals]) => `${what}: ${refusalLayer(address, refusals)}`",
+    ]);
+    // No batch of refusals shared by every address.
+    expect(refused).not.toMatch(/const refusals = await violations\(\);/);
+  });
+});
+
+describe("which layer refused an image address (imageRefused, R5A-5)", () => {
+  const address = "https://imagecache.elsewhere/server/api/branding/background?v=7";
+
+  it("the page's policy, when an img-src refusal named the address, its origin, or the address up to its query", () => {
+    expect(refusalLayer(address, [{ directive: "img-src", blocked: address }])).toBe("the page's policy (img-src)");
+    expect(refusalLayer(address, [{ directive: "img-src", blocked: "https://imagecache.elsewhere" }])).toBe("the page's policy (img-src)");
+    expect(refusalLayer(address, [{ directive: "img-src", blocked: "https://imagecache.elsewhere/server/api/branding/background" }])).toBe("the page's policy (img-src)");
+    expect(refusalLayer("https://imagecache.localhost:4999/server/api/branding/background-static?v=7", [{ directive: "img-src", blocked: "https://imagecache.localhost:4999" }])).toBe("the page's policy (img-src)");
+  });
+
+  it("the page's policy, for an address outside http and https, when a refusal names its scheme alone, as a policy's report does", () => {
+    // CSP 3's reports strip such an address to its scheme: Linux's image addresses are imagecache: ones.
+    expect(refusalLayer("imagecache://elsewhere/server/api/branding/background?v=7", [{ directive: "img-src", blocked: "imagecache" }])).toBe("the page's policy (img-src)");
+    expect(refusalLayer("nosuchscheme://elsewhere/picture.png", [{ directive: "img-src", blocked: "nosuchscheme" }])).toBe("the page's policy (img-src)");
+    // An https address is never named by its scheme alone, nor an address by another scheme.
+    expect(refusalLayer(address, [{ directive: "img-src", blocked: "https" }])).toBe("past the page's policy");
+    expect(refusalLayer("imagecache://elsewhere/picture.png", [{ directive: "img-src", blocked: "data" }])).toBe("past the page's policy");
+    expect(refusalLayer("imagecache://elsewhere/picture.png", [{ directive: "connect-src", blocked: "imagecache" }])).toBe("past the page's policy");
+  });
+
+  it("past the policy otherwise: no refusal, another directive's, another address's, or an origin that only begins the same", () => {
+    expect(refusalLayer(address, [])).toBe("past the page's policy");
+    expect(refusalLayer(address, [{ directive: "connect-src", blocked: address }])).toBe("past the page's policy");
+    expect(refusalLayer(address, [{ directive: "img-src", blocked: "https://imagecache.localhost" }])).toBe("past the page's policy");
+    expect(refusalLayer("https://imagecache.localhost:4999/x.png", [{ directive: "img-src", blocked: "https://imagecache.localhost" }])).toBe("past the page's policy");
+    expect(refusalLayer(address, [{ directive: "img-src", blocked: "" }])).toBe("past the page's policy");
+  });
+});

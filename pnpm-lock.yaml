@@ -13,7 +13,7 @@ importers:
   .:
     dependencies:
       '@electric-sql/pglite':
-        specifier: ^0.6.1
+        specifier: 0.6.1
         version: 0.6.1
       '@fontsource-variable/inter':
         specifier: ^5.3.0
@@ -95,7 +95,7 @@ importers:
   apps/desktop:
     dependencies:
       '@electric-sql/pglite':
-        specifier: ^0.6.1
+        specifier: 0.6.1
         version: 0.6.1
       '@fontsource-variable/inter':
         specifier: ^5.3.0

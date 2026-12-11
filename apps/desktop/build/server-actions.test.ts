@@ -1,10 +1,11 @@
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, relative, resolve, sep } from "node:path";
 import { build, parseAst, transformWithOxc, type Plugin } from "vite";
 import { afterAll, describe, expect, it } from "vitest";
-import { DESKTOP_ACTIONS, NOT_ON_DESKTOP } from "../../../src/lib/desktop-actions";
-import { exportedNames, inlineUseServer, isUseServerProgram, mayHoldUseServer, noServerActions, serverActions, stubModule, type ActionLists } from "./server-actions";
+import { DESKTOP_ACTIONS, NOT_ON_DESKTOP } from "../../../src/lib/desktop-actions.ts";
+import { realDir } from "./paths.ts";
+import { exportedNames, inlineUseServer, isUseServerProgram, mayHoldUseServer, noServerActions, serverActions, stubModule, type ActionLists } from "./server-actions.ts";
 
 /*
   The build's server-action step (build/server-actions.ts): every "use server" module of the web app
@@ -42,6 +43,16 @@ async function program(source: string, file = "/repo/src/m.ts"): Promise<Program
 }
 
 const useServer = async (source: string) => isUseServerProgram(await program(source));
+
+const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+/** The build's refusal of an actions folder that is not a directory, naming the folder exactly as it was given. */
+const notADirectory = (dir: string) => new RegExp(`${escapeRegExp(dir)}, the web's src/server/actions, is not a directory`);
+/**
+ * A pattern for a file that a build's refusal names, from its path in the build's root
+ * ("src/server/actions/lineup.ts"). The refusal writes the file as node:path resolves it on this host,
+ * with "\" on Windows, which the message's JSON doubles.
+ */
+const fileNamed = (path: string) => path.split("/").map(escapeRegExp).join(process.platform === "win32" ? String.raw`\\\\` : "/");
 
 let webModules: Promise<{ file: string; program: Program }[]> | undefined;
 /** Every module of the web app, read as the step reads it (once for the file). */
@@ -112,7 +123,8 @@ describe("the directive", () => {
   });
 
   it("finds the modules in src/server/actions, every one the catalogue names, and none elsewhere", async () => {
-    const found = (await parsedWebModules()).filter((m) => isUseServerProgram(m.program)).map((m) => m.file.slice(SRC.length + 1));
+    // Named from src/ with "/" on every host (the files are listed with the host's own separator).
+    const found = (await parsedWebModules()).filter((m) => isUseServerProgram(m.program)).map((m) => relative(SRC, m.file).split(sep).join("/"));
     const actionsDir = join(SRC, "server/actions");
     const inActionsDir = await Promise.all(
       readdirSync(actionsDir)
@@ -222,13 +234,24 @@ describe("the step over the web app's own modules", () => {
 describe("the check at the end of the build", () => {
   const file = "/repo/src/server/actions/example.ts";
 
-  /** Runs the step over one action module, then its end-of-build check over the given bundle. */
-  async function check(bundle: Record<string, object>, imports: string[] = [CLIENT]) {
+  /**
+   * Runs the step over one action module, then its end-of-build check over the given bundle, whose
+   * chunks' modules are the module graph's, with `inlined` (modules in the graph and in no chunk).
+   */
+  async function check(bundle: Record<string, object>, imports: string[] = [CLIENT], inlined: string[] = []) {
     const plugin = serverActions({ lists: LISTS, client: CLIENT, actionsDir: "/repo/src/server/actions" });
     (plugin.buildStart as (this: unknown) => void).call(context);
     await transformed(`"use server";\nexport async function changeDisplayNameAction() {}`, file, plugin);
-    const withInfo = { ...context, getModuleInfo: (id: string) => (id === file ? { importedIds: imports, dynamicallyImportedIds: [] } : null) };
-    (plugin.generateBundle as (this: unknown, options: object, bundle: object) => void).call(withInfo, { dir: "/repo/apps/desktop/dist" }, bundle);
+    (plugin.generateBundle as (this: unknown, options: object, bundle: object) => void).call(withGraph(bundle, imports, inlined), { dir: "/repo/apps/desktop/dist" }, bundle);
+  }
+  /** The plugin context at the end of the build: the module graph of `bundle`, the action's imports. */
+  function withGraph(bundle: Record<string, object>, imports: string[], inlined: string[] = []) {
+    const chunked = Object.values(bundle).flatMap((o) => Object.keys((o as { modules?: object }).modules ?? {}));
+    return {
+      ...context,
+      getModuleIds: () => new Set([file, ...chunked, ...inlined]).values(),
+      getModuleInfo: (id: string) => (id === file ? { importedIds: imports, dynamicallyImportedIds: [] } : null),
+    };
   }
   const chunk = (fields: object) => ({ "assets/index.js": { type: "chunk", fileName: "assets/index.js", modules: {}, map: null, ...fields } });
 
@@ -244,6 +267,50 @@ describe("the check at the end of the build", () => {
     await expect(check(chunk({ modules: { [file]: {}, "/repo/src/server/actions/helpers.ts": {} } }))).rejects.toThrow(/unreplaced/);
   });
 
+  it("fails it when a module of src/server/actions is in the module graph and in no chunk: its exports were inlined", async () => {
+    await expect(check(chunk({ modules: { [file]: {} } }), [CLIENT], ["/repo/src/server/actions/labels.ts"])).rejects.toThrow(/\["\/repo\/src\/server\/actions\/labels\.ts"\] unreplaced/);
+    await expect(check(chunk({ modules: { [file]: {} } }), [CLIENT], ["\0/repo/src/server/actions/virtual.ts", "/repo/src/server/actions-old/labels.ts"])).resolves.toBeUndefined();
+  });
+
+  it("fails it when a replaced module is in the module graph under a second id, whose module is not the stub: ?raw, its source as text", async () => {
+    await expect(check(chunk({ modules: { [file]: {} } }), [CLIENT], [`${file}?raw`])).rejects.toThrow(/\["\/repo\/src\/server\/actions\/example\.ts\?raw"\] unreplaced/);
+  });
+
+  it("looks up each file's real path once a build, though several checks read it", async () => {
+    const page = "/repo/src/app/page.tsx";
+    const bundle = chunk({ modules: { [file]: {}, [page]: {} }, map: { sources: ["../../../../src/app/page.tsx"] } });
+    const plugin = serverActions({ lists: LISTS, client: CLIENT, actionsDir: "/repo/src/server/actions" });
+    const native = realpathSync.native;
+    const looked: string[] = [];
+    realpathSync.native = ((path: string) => {
+      looked.push(path);
+      return native(path);
+    }) as typeof realpathSync.native;
+    try {
+      for (const build of ["the first build", "the next"]) {
+        looked.length = 0;
+        (plugin.buildStart as (this: unknown) => void).call(context);
+        await transformed(`"use server";\nexport async function changeDisplayNameAction() {}`, file, plugin);
+        (plugin.generateBundle as (this: unknown, options: object, bundle: object) => void).call(withGraph(bundle, [CLIENT]), { dir: "/repo/apps/desktop/dist" }, bundle);
+        expect(looked.filter((path) => path === page), build).toHaveLength(1);
+      }
+    } finally {
+      realpathSync.native = native;
+    }
+  });
+
+  it("fails a build whose src/server/actions is not a directory: its check for unreplaced modules could not fire", () => {
+    const step = (actionsDir: string) => {
+      const plugin = serverActions({ lists: LISTS, client: CLIENT, actionsDir });
+      (plugin.configResolved as (this: unknown, config: object) => void).call(context, { command: "build" });
+      return () => (plugin.buildStart as (this: unknown) => void).call(context);
+    };
+    // The message names the folder as it was given: with the host's own separator.
+    expect(step(join(SRC, "server/action"))).toThrow(notADirectory(join(SRC, "server/action")));
+    expect(step(join(SRC, "server/actions/audit.ts"))).toThrow(/is not a directory/);
+    expect(step(join(SRC, "server/actions"))).not.toThrow();
+  });
+
   it("fails it when a source map names a replaced module", async () => {
     await expect(check(chunk({ map: { sources: ["../../../../src/server/actions/example.ts"] } }))).rejects.toThrow(/source map names/);
     const asset = { "assets/index.js.map": { type: "asset", fileName: "assets/index.js.map", source: JSON.stringify({ sources: ["../../../../src/server/actions/example.ts"] }) } };
@@ -251,8 +318,67 @@ describe("the check at the end of the build", () => {
   });
 });
 
+describe("the check at the end of the build, on Windows", () => {
+  /*
+    As the build runs there: the step's paths as node:path writes them (backslashes), the module
+    ids as Vite writes them (forward slashes, the drive as given), and source maps relative to the
+    output.
+  */
+  const file = "C:/repo/src/server/actions/example.ts";
+  const client = "C:\\repo\\apps\\desktop\\src\\platform\\server-actions.ts";
+
+  async function check(bundle: Record<string, object>, options: { imports?: string[]; actionsDir?: string; dir?: string; inlined?: string[] } = {}) {
+    const plugin = serverActions({ lists: LISTS, client, actionsDir: options.actionsDir ?? "C:\\repo\\src\\server\\actions", windows: true });
+    (plugin.buildStart as (this: unknown) => void).call(context);
+    await transformed(`"use server";\nexport async function changeDisplayNameAction() {}`, file, plugin);
+    const imports = options.imports ?? ["C:/repo/apps/desktop/src/platform/server-actions.ts"];
+    const chunked = Object.values(bundle).flatMap((o) => Object.keys((o as { modules?: object }).modules ?? {}));
+    const withInfo = {
+      ...context,
+      getModuleIds: () => new Set([file, ...chunked, ...(options.inlined ?? [])]).values(),
+      getModuleInfo: (id: string) => (id === file ? { importedIds: imports, dynamicallyImportedIds: [] } : null),
+    };
+    (plugin.generateBundle as (this: unknown, options: object, bundle: object) => void).call(withInfo, { dir: options.dir ?? "C:\\repo\\apps\\desktop\\dist" }, bundle);
+  }
+  const chunk = (fields: object) => ({ "assets/index.js": { type: "chunk", fileName: "assets/index.js", modules: {}, map: null, ...fields } });
+  const clean = { modules: { [file]: {}, "C:/repo/src/app/page.tsx": {} }, map: { sources: ["../../../../src/app/page.tsx"] } };
+
+  it("passes a bundle that holds the stub and no action's source, whichever way the client's id is written", async () => {
+    await expect(check(chunk(clean))).resolves.toBeUndefined();
+    await expect(check(chunk(clean), { imports: ["c:\\repo\\apps\\desktop\\src\\platform\\server-actions.ts"] })).resolves.toBeUndefined();
+  });
+
+  it("fails it when a stub imports more than the client call", async () => {
+    await expect(check(chunk(clean), { imports: ["C:/repo/apps/desktop/src/platform/server-actions.ts", "C:/repo/src/server/db/client.ts"] })).rejects.toThrow(/not the client call alone/);
+  });
+
+  it("fails it when a module of src/server/actions is in the bundle unreplaced, whichever way its id is written", async () => {
+    for (const helper of ["C:/repo/src/server/actions/helpers.ts", "c:\\repo\\src\\server\\actions\\helpers.ts"]) {
+      await expect(check(chunk({ ...clean, modules: { ...clean.modules, [helper]: {} } }))).rejects.toThrow(/unreplaced/);
+      await expect(check(chunk(clean), { inlined: [helper] })).rejects.toThrow(/unreplaced/);
+    }
+  });
+
+  it("fails it when a source map names a replaced module, with either separator", async () => {
+    for (const source of ["../../../../src/server/actions/example.ts", "..\\..\\..\\..\\src\\server\\actions\\example.ts", "C:\\repo\\src\\server\\actions\\example.ts"]) {
+      await expect(check(chunk({ ...clean, map: { sources: ["../../../../src/app/page.tsx", source] } }))).rejects.toThrow(/source map names/);
+    }
+    const asset = { "assets/index.js.map": { type: "asset", fileName: "assets/index.js.map", source: JSON.stringify({ sources: ["..\\..\\..\\..\\src\\server\\actions\\example.ts"] }) } };
+    await expect(check(asset)).rejects.toThrow(/assets\/index\.js\.map names/);
+  });
+
+  it("fails the build when no replaced module lies in src/server/actions as it is given: the check for unreplaced modules could not fire", async () => {
+    await expect(check(chunk(clean), { actionsDir: "D:\\elsewhere\\src\\server\\actions" })).rejects.toThrow(/none of the bundle's replaced modules .* lies inside/);
+  });
+
+  it("fails the build when no source map names a module of the bundle: the check for a replaced module's source could not fire", async () => {
+    await expect(check(chunk(clean), { dir: "C:\\repo\\apps\\desktop\\dist\\nested\\deeper" })).rejects.toThrow(/no source map of the bundle names one of its modules/);
+  });
+});
+
 describe("a build", () => {
-  const root = mkdtempSync(join(tmpdir(), "uniiverse-server-actions-"));
+  // As vite.config.ts takes its directory: with its links resolved, as the build resolves its modules.
+  const root = realDir(mkdtempSync(join(tmpdir(), "uniiverse-server-actions-")));
   afterAll(() => rmSync(root, { recursive: true, force: true }));
   const write = (path: string, text: string) => {
     mkdirSync(dirname(join(root, path)), { recursive: true });
@@ -264,15 +390,27 @@ describe("a build", () => {
   write("src/main.ts", `import { saveLineupAction } from "./server/actions/lineup";\nvoid saveLineupAction("x").then((r) => console.log(r));\n`);
 
   /** Builds an entry with the desktop's step and its worker check, as vite.config.ts sets them. */
-  async function bundle(entry: string) {
-    const step = serverActions({ lists: { callable: { saveLineupAction: {} }, notOnDesktop: {} }, client: join(root, "src/client.ts"), actionsDir: join(root, "src/server/actions") });
+  async function bundle(
+    entry: string,
+    actionsDir = join(root, "src/server/actions"),
+    client = join(root, "src/client.ts"),
+    options: { preserveSymlinks?: boolean; sourcemap?: boolean; assetsInlineLimit?: number | ((file: string, content: Buffer) => boolean | undefined) } = {},
+  ) {
+    const step = serverActions({ lists: { callable: { saveLineupAction: {} }, notOnDesktop: {} }, client, actionsDir });
     const result = await build({
       root,
       configFile: false,
       logLevel: "silent",
       plugins: [step],
-      worker: { format: "es", plugins: () => [noServerActions()] },
-      build: { write: false, sourcemap: true, outDir: join(root, "dist"), rolldownOptions: { input: join(root, entry) } },
+      resolve: { preserveSymlinks: options.preserveSymlinks ?? false },
+      worker: { format: "es", plugins: () => [noServerActions({ actionsDir })] },
+      build: {
+        write: false,
+        sourcemap: options.sourcemap ?? true,
+        outDir: join(root, "dist"),
+        rolldownOptions: { input: join(root, entry) },
+        ...(options.assetsInlineLimit === undefined ? {} : { assetsInlineLimit: options.assetsInlineLimit }),
+      },
     });
     const outputs = Array.isArray(result) ? result : [result];
     return outputs.flatMap((r) => ("output" in r ? r.output : []));
@@ -292,6 +430,25 @@ describe("a build", () => {
     expect(maps.flatMap((m) => m.sourcesContent ?? []).filter((s) => s?.includes("use server"))).toEqual([]);
   });
 
+  it("compares the client call and src/server/actions by real path: given through a link, they are the same files", async () => {
+    symlinkSync(root, `${root}-link`, process.platform === "win32" ? "junction" : "dir");
+    try {
+      const outputs = await bundle("src/main.ts", join(`${root}-link`, "src/server/actions"), join(`${root}-link`, "src/client.ts"));
+      expect(outputs.some((o) => o.type === "chunk")).toBe(true);
+    } finally {
+      rmSync(`${root}-link`, { force: true });
+    }
+  });
+
+  it("fails when src/server/actions, as it is given, holds none of the modules it replaced", async () => {
+    mkdirSync(join(root, "src/server/elsewhere"), { recursive: true });
+    await expect(bundle("src/main.ts", join(root, "src/server/elsewhere"))).rejects.toThrow(/none of the bundle's replaced modules .* lies inside/);
+  });
+
+  it("fails when src/server/actions, as it is given, is not a directory", async () => {
+    await expect(bundle("src/main.ts", join(root, "src/server/gone"))).rejects.toThrow(notADirectory(join(root, "src/server/gone")));
+  });
+
   it("fails for an inline action", async () => {
     write("src/inline.ts", `export async function act() {\n  "use server";\n  return 1;\n}\nvoid act();\n`);
     await expect(bundle("src/inline.ts")).rejects.toThrow(/an inline server action/);
@@ -303,9 +460,81 @@ describe("a build", () => {
     await expect(bundle("src/uses-helper.ts")).rejects.toThrow(/unreplaced/);
   });
 
+  it("fails when a module of src/server/actions is folded into the bundle unreplaced, though no chunk lists it", async () => {
+    // Rolldown folds the constant into its importer's code and lists the module in no chunk.
+    write("src/server/actions/limits.ts", `export const MAX_PLAYERS = 5;\n`);
+    write("src/uses-limits.ts", `import { MAX_PLAYERS } from "./server/actions/limits";\nconsole.log([1, 2, 3].length > MAX_PLAYERS);\n`);
+    await expect(bundle("src/uses-limits.ts")).rejects.toThrow(/limits\.ts"\] unreplaced/);
+  });
+
+  it("fails when a worker reaches any other module of src/server/actions", async () => {
+    write("src/server/actions/worker-helper.ts", `export const helper = () => "a worker helper";\n`);
+    write("src/helper-worker.ts", `import { helper } from "./server/actions/worker-helper";\nself.onmessage = () => self.postMessage(helper());\n`);
+    write("src/starts-helper-worker.ts", `new Worker(new URL("./helper-worker.ts", import.meta.url), { type: "module" });\n`);
+    await expect(bundle("src/starts-helper-worker.ts")).rejects.toThrow(/a worker bundle reaches \[".*worker-helper\.ts"\], in src\/server\/actions/);
+  });
+
   it("fails when a worker reaches an action", async () => {
     write("src/worker.ts", `import { saveLineupAction } from "./server/actions/lineup";\nself.onmessage = () => void saveLineupAction("x");\n`);
     write("src/starts-worker.ts", `new Worker(new URL("./worker.ts", import.meta.url), { type: "module" });\n`);
     await expect(bundle("src/starts-worker.ts")).rejects.toThrow(/a worker bundle reaches a "use server" module/);
+  });
+
+  it("fails when an action's source is imported as text (?raw) beside the action itself, with source maps or without", async () => {
+    write("src/uses-raw.ts", `import { saveLineupAction } from "./server/actions/lineup";\nimport source from "./server/actions/lineup.ts?raw";\nvoid saveLineupAction(source);\n`);
+    for (const sourcemap of [true, false]) await expect(bundle("src/uses-raw.ts", undefined, undefined, { sourcemap })).rejects.toThrow(/lineup\.ts\?raw"\] unreplaced/);
+  });
+
+  it("fails when an action's source is referenced as a file (new URL), small or large, from the page or from a worker", async () => {
+    write("src/server/actions/large.ts", `"use server";\n${"// a line that makes the module larger than Vite's inline limit\n".repeat(80)}export async function saveLineupAction() {}\n`);
+    const plain = `import { saveLineupAction } from "./server/actions/lineup";\nvoid saveLineupAction("x");\n`;
+    for (const action of ["lineup", "large"]) {
+      write(`src/asset-${action}.ts`, `${plain}console.log(new URL("./server/actions/${action}.ts", import.meta.url).href);\n`);
+      await expect(bundle(`src/asset-${action}.ts`, undefined, undefined, { sourcemap: false }), action).rejects.toThrow(new RegExp(`assets/${action}-.*\\.ts is \\[".*${fileNamed(`src/server/actions/${action}.ts`)}"\\], in src/server/actions, as a file`));
+    }
+    write("src/asset-worker.ts", `self.postMessage(new URL("./server/actions/lineup.ts", import.meta.url).href);\n`);
+    write("src/starts-asset-worker.ts", `${plain}new Worker(new URL("./asset-worker.ts", import.meta.url), { type: "module" });\n`);
+    await expect(bundle("src/starts-asset-worker.ts")).rejects.toThrow(new RegExp(String.raw`a worker bundle holds \[".*${fileNamed("src/server/actions/lineup.ts")}"\], in src/server/actions, as a file`));
+  });
+
+  it("still inlines a small asset that is not a script, as Vite does", async () => {
+    write("src/note.txt", "a small note\n");
+    write("src/asset-note.ts", `import { saveLineupAction } from "./server/actions/lineup";\nvoid saveLineupAction("x");\nconsole.log(new URL("./note.txt", import.meta.url).href);\n`);
+    const outputs = await bundle("src/asset-note.ts");
+    expect(outputs.flatMap((o) => (o.type === "chunk" ? [o.code] : [])).join("\n")).toContain(`data:text/plain;base64,${Buffer.from("a small note\n").toString("base64")}`);
+  });
+
+  it("keeps the inline limit a config sets, for every file but a script, which stays a file", async () => {
+    write("src/note.txt", "a small note\n");
+    const plain = `import { saveLineupAction } from "./server/actions/lineup";\nvoid saveLineupAction("x");\n`;
+    write("src/asset-note-kept.ts", `${plain}console.log(new URL("./note.txt", import.meta.url).href);\n`);
+    const kept = await bundle("src/asset-note-kept.ts", undefined, undefined, { assetsInlineLimit: 0 });
+    expect(kept.some((o) => o.type === "asset" && o.originalFileNames.includes("src/note.txt"))).toBe(true);
+    write("src/asset-lineup-inlined.ts", `${plain}console.log(new URL("./server/actions/lineup.ts", import.meta.url).href);\n`);
+    await expect(bundle("src/asset-lineup-inlined.ts", undefined, undefined, { sourcemap: false, assetsInlineLimit: () => true })).rejects.toThrow(/assets\/lineup-.*\.ts is .*, in src\/server\/actions, as a file/);
+  });
+
+  it("replaces an action imported with a fragment (#…) after its file, the file Vite loads for it", async () => {
+    write("src/uses-fragment.ts", `import { saveLineupAction } from "./server/actions/lineup.ts#frag";\nvoid saveLineupAction("x").then((r) => console.log(r));\n`);
+    const outputs = await bundle("src/uses-fragment.ts");
+    const code = outputs.flatMap((o) => (o.type === "chunk" ? [o.code] : [])).join("\n");
+    expect(code).toMatch(/["'`]saveLineupAction["'`]/);
+    expect(code).not.toContain(ACTION_BODY);
+  });
+
+  it("finds a worker's modules in src/server/actions by real path: given through a link, or reached through one the build keeps", async () => {
+    write("src/server/actions/linked-helper.ts", `export const helper = () => "a linked helper";\n`);
+    write("src/linked-helper-worker.ts", `import { helper } from "./linked-actions/linked-helper";\nself.onmessage = () => self.postMessage(helper());\n`);
+    write("src/starts-linked-helper-worker.ts", `new Worker(new URL("./linked-helper-worker.ts", import.meta.url), { type: "module" });\n`);
+    write("src/plain-helper-worker.ts", `import { helper } from "./server/actions/linked-helper";\nself.onmessage = () => self.postMessage(helper());\n`);
+    write("src/starts-plain-helper-worker.ts", `new Worker(new URL("./plain-helper-worker.ts", import.meta.url), { type: "module" });\n`);
+    symlinkSync(join(root, "src/server/actions"), join(root, "src/linked-actions"), process.platform === "win32" ? "junction" : "dir");
+    await expect(bundle("src/starts-linked-helper-worker.ts", undefined, undefined, { preserveSymlinks: true })).rejects.toThrow(/a worker bundle reaches \[".*src\/linked-actions\/linked-helper\.ts"\], in src\/server\/actions/);
+    symlinkSync(root, `${root}-link`, process.platform === "win32" ? "junction" : "dir");
+    try {
+      await expect(bundle("src/starts-plain-helper-worker.ts", join(`${root}-link`, "src/server/actions"), join(`${root}-link`, "src/client.ts"))).rejects.toThrow(/a worker bundle reaches \[".*src\/server\/actions\/linked-helper\.ts"\], in src\/server\/actions/);
+    } finally {
+      rmSync(`${root}-link`, { force: true });
+    }
   });
 });

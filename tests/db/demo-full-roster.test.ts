@@ -1,3 +1,4 @@
+import { rankMultikills } from "@/domain/multikill-performance";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { testDb } from "./helpers";
 import type { DbHandle } from "@/server/db/create";
@@ -38,8 +39,8 @@ async function demo(full: boolean, flag = full): Promise<DbHandle> {
   }
 }
 
-/** Leaderboards' active players, Recent form's rows and the multikill board's rows, as the page builds them. */
-async function boards(handle: DbHandle): Promise<[number, number, number]> {
+/** Leaderboards' active players, Recent form's rows, the multikill board's rows and those placed on Rate (20 counted games), as the page builds them. */
+async function boards(handle: DbHandle): Promise<[number, number, number, number]> {
   invalidateLeaderboardCache();
   const team = await getOrCreateTeam(handle.db);
   // As the page builds it (src/app/(app)/leaderboards/page.tsx).
@@ -47,7 +48,8 @@ async function boards(handle: DbHandle): Promise<[number, number, number]> {
   const query = parseLeaderboardsQuery({});
   const multikillCounting = await loadCountingReading(handle.db);
   const view = buildLeaderboardsView(data, query, null, { multikillCounting });
-  return [view.playerCount, view.form.rows.length, view.records.multikills.rows.length];
+  const placed = rankMultikills(view.records.multikills.rows, "rate", (id) => id).filter((r) => r.place !== null).length;
+  return [view.playerCount, view.form.rows.length, view.records.multikills.rows.length, placed];
 }
 
 describe("the full-roster demo", () => {
@@ -66,13 +68,13 @@ describe("the full-roster demo", () => {
     await flagOnly?.close();
   });
 
-  it("ranks nine active players on Recent form and on the multikill board; the default demo keeps seven and five", async () => {
-    expect(await boards(base)).toEqual([7, 7, 5]);
-    expect(await boards(full)).toEqual([9, 9, 9]);
+  it("ranks nine active players on Recent form and on the multikill board; the default demo keeps seven, five of them placed (the substitutes listed below, unplaced)", async () => {
+    expect(await boards(base)).toEqual([7, 7, 7, 5]);
+    expect(await boards(full)).toEqual([9, 9, 9, 9]);
   });
 
   it("is the default demo wherever bootstrap passes no full roster, the flag set or not: no half of it (seven players, the substitutes' counts still few)", async () => {
-    expect(await boards(flagOnly)).toEqual([7, 7, 5]);
+    expect(await boards(flagOnly)).toEqual([7, 7, 7, 5]);
   });
 
   it("is decided by bootstrap for the in-memory demo alone", () => {

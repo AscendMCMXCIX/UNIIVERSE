@@ -1,0 +1,130 @@
+/*
+  The test flavor's start inputs (vite.config.ts: vite build --mode desktop-test, vite preview
+  --mode desktop-test and the development server). The build swaps src/platform/start-inputs.ts for
+  this module in that flavor only, so the browser tests and the test shell run the release build's
+  own start (src/platform/start.ts) on these inputs, and the release build holds none of them:
+    - the copy: the release build's local copy and its lifecycle (copy-lifecycle.ts), started
+      from the web app's synthetic demo database, whose image (test-data/, served at
+      /demo-db.tar.gz by build/demo-image.ts) is fetched only when a copy is made, in the test
+      flavor's database worker (db.worker.ts here), which also applies the test migrations
+      ?migrations= asks for (test-migrations.ts), to the copy and the control check alike.
+      ?migrations=upto:<n> makes the copy an older release would have made: empty, as a release
+      build makes one, at that release's schema (the image is this build's, whose ledger an older
+      list would refuse).
+      ?store=memory asks for the copy in memory instead (copy-store.ts decides), made from the
+      image and prepared on this thread, as a web view without the private file system needs (the
+      native check's test mode on WebKitGTK); ?migrations= does not apply to it;
+    - who is signed in: ?as=<username>, the local owner by default; ?as=member is the web demo's
+      member (src/server/auth/demo-viewer.ts);
+    - what the server says: ?riot=on stands for a server that holds a Riot API key, and
+      ?zone=<name> for one whose pages write dates in that time zone; both are read as the server's
+      own answer is (readServerFacts), so a zone in no zone's shape is dropped;
+    - the hooks that the browser tests, the native check and the performance checks read:
+      __desktopDb (the database client, once open), __desktopBoot (once the first page is rendered:
+      the start's timings, and its copy: existing, created, applied, checkMs, repaired and copyId,
+      and after a replacement rebuildMs, how long its steps took: copy-lifecycle.ts, RebuildTimes),
+      __desktopNavTimings and __desktopRouter (the router's timings and the mounted router, from the
+      moment this module loads).
+
+  A replacement's own imports are never swapped (build/platform-swap.ts), so this module imports no
+  module the desktop replaces (build/config.test.ts).
+*/
+import { PGlite, type PGliteInterface } from "@electric-sql/pglite";
+import { eq } from "drizzle-orm";
+import { sessionFromUser } from "@/server/auth/session-record";
+import type { Session } from "@/server/auth/permissions";
+import { players } from "@/server/db/schema";
+import type { Db } from "@/server/db/types";
+import type { CopyMeta, OpenedDatabase } from "../platform/copy-lifecycle";
+import { CopyOpenError, dbFailure, dbReady, type DbStage } from "../platform/db-messages";
+import { readServerFacts } from "../platform/server-facts";
+import type * as Release from "../platform/start-inputs";
+import type { StartInputs } from "../platform/start-inputs";
+import { navTimings } from "../router/app";
+import { currentRouter } from "../router/context";
+import type * as Self from "./start-inputs";
+import { parseMigrations } from "./test-migrations";
+
+const param = (name: string) => new URLSearchParams(window.location.search).get(name);
+
+/** The test flavor's database worker: the release worker's body, with the test migrations. */
+const startWorker = () => new Worker(new URL("./db.worker.ts", import.meta.url), { type: "module", name: "uniiverse-db" });
+
+async function fetchSeed(): Promise<Blob> {
+  const response = await fetch("/demo-db.tar.gz");
+  if (!response.ok) throw new Error(`demo database not found (${response.status})`);
+  return response.blob();
+}
+
+/**
+ * The copy in memory (?store=memory), on this thread: PGlite's worker needs the Web Locks API, which
+ * WebKitGTK lacks. Made from the image and prepared as a database being made (db-prepare.ts), its
+ * failure reported as the worker reports one, for the lifecycle to classify.
+ */
+async function openMemory(meta: CopyMeta, onStage: (stage: DbStage) => void): Promise<OpenedDatabase<PGliteInterface>> {
+  onStage("creating");
+  let memory: PGlite | undefined;
+  try {
+    memory = new PGlite(meta.seed ? { loadDataDir: meta.seed } : {});
+    const { prepareLocalDatabase } = await import("../platform/db-prepare");
+    return { client: memory, report: dbReady("create", await prepareLocalDatabase(memory, { sealed: false })) };
+  } catch (error) {
+    await memory?.close().catch(() => {});
+    throw new CopyOpenError(dbFailure(error, "create"));
+  }
+}
+
+/** As the web demo's "member" viewer: a Standard Player whose profile is the demo's ADC, on the local owner's account row. */
+async function demoMember(db: Db): Promise<Session | null> {
+  const [{ findUserByUsername }, { DEMO_MEMBER_PLAYER }] = await Promise.all([import("@/server/repositories/users"), import("@/server/auth/demo-viewer")]);
+  const owner = await findUserByUsername(db, "local-owner");
+  const [player] = await db.select({ id: players.id }).from(players).where(eq(players.displayName, DEMO_MEMBER_PLAYER)).limit(1);
+  return owner && player
+    ? { userId: owner.id, role: "player", label: DEMO_MEMBER_PLAYER, playerId: player.id, username: owner.username, hasPassword: true, mustChangePassword: false, setupComplete: true, avatarVersion: null, teamMember: true, admin: false }
+    : null;
+}
+
+export const startInputs: StartInputs = {
+  copy() {
+    const migrations = parseMigrations(param("migrations"));
+    // An older release's copy (upto) is made empty: the image holds every migration of this build.
+    const image = migrations?.upto === undefined ? { image: fetchSeed } : {};
+    return { release: false, startWorker, ...image, ...(migrations ? { migrations } : {}), ...(param("store") === "memory" ? { store: "memory" as const } : {}), openMemory };
+  },
+
+  async session(db) {
+    const as = param("as") ?? "local-owner";
+    if (as === "member") return demoMember(db);
+    const { findUserByUsername, getUser } = await import("@/server/repositories/users");
+    const row = await findUserByUsername(db, as);
+    const user = row ? await getUser(db, row.id) : null;
+    return user && user.isActive ? sessionFromUser(user) : null;
+  },
+
+  // The prototype has no server; ?riot=on stands for one that holds a Riot API key, and ?zone= for
+  // the time zone its pages use. Neither: the server has not said.
+  serverFacts() {
+    const riot = param("riot") === "on";
+    const zone = param("zone");
+    if (!riot && zone === null) return null;
+    return readServerFacts({ riotConfigured: riot, publicRiotData: false, ...(zone === null ? {} : { timeZone: zone }) });
+  },
+
+  opened(client) {
+    (window as unknown as { __desktopDb: unknown }).__desktopDb = client;
+  },
+
+  started({ marks, copy }) {
+    // existing: whether the copy on disk was there before this start (1) or made by it (0); unset in memory.
+    // rebuildMs: only after a replacement.
+    const { store, created, applied, checkMs, repaired, copyId, rebuildMs } = copy;
+    (window as unknown as { __desktopBoot: unknown }).__desktopBoot = { ...(store === "opfs" ? { existing: created ? 0 : 1 } : {}), ...marks, store, created, applied, checkMs, repaired: repaired ?? null, copyId: copyId ?? null, ...(rebuildMs ? { rebuildMs } : {}) };
+  },
+};
+
+(window as unknown as { __desktopNavTimings: typeof navTimings }).__desktopNavTimings = navTimings;
+Object.defineProperty(window, "__desktopRouter", { get: () => currentRouter() ?? undefined, configurable: true });
+
+/** The same exports as the release inputs it replaces, checked when the desktop is type-checked. */
+type Provides<T extends typeof Release> = T;
+export type ProvidesReleaseExports = Provides<typeof Self>;

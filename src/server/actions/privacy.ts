@@ -9,7 +9,7 @@ import { REAPPLY_PHRASE, typedMatches } from "@/domain/typed-confirmation";
 import { UserError } from "@/server/repositories/users";
 import { recordAudit } from "@/server/audit/log";
 import { parseRiotId } from "@/server/accounts/repository";
-import { defaultPlatform } from "@/server/auth/signup";
+import { defaultPlatform } from "@/server/riot/configured";
 import { createVerificationClient } from "@/server/riot/verify-identity";
 import { RiotApiError } from "@/server/riot/api/client";
 import { clearCachesAfterErasure } from "@/server/privacy/after-erasure";

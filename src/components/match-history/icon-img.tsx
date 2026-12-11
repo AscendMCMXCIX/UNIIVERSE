@@ -2,6 +2,7 @@
 
 import type { Icon } from "@/server/players/match-history";
 import { cn } from "@/lib/cn";
+import { imageSrc } from "@/lib/image-src";
 import { useImageFailure } from "@/components/ui/remote-image";
 
 /**
@@ -27,7 +28,8 @@ export function iconInitials(name: string): string {
  * it needs to (a phone's match card draws its build at 20px under a container query).
  */
 export function IconImg({ icon, size = 22, rounded = "rounded", className }: { icon: Icon | null; size?: number; rounded?: string; className?: string }) {
-  const { failed, ref, onError } = useImageFailure(icon?.url);
+  const shown = imageSrc(icon?.url);
+  const { failed, ref, onError } = useImageFailure(shown);
   const side = `var(--icon-size, ${size / 16}rem)`;
   const box = { width: side, height: side };
   if (!icon) return <span className={cn("inline-block shrink-0 bg-surface-3/70", rounded, className)} style={box} aria-hidden />;
@@ -39,7 +41,7 @@ export function IconImg({ icon, size = 22, rounded = "rounded", className }: { i
     );
   return (
     // eslint-disable-next-line @next/next/no-img-element
-    <img src={icon.url} alt={icon.name} title={icon.name} width={size} height={size} loading="lazy" decoding="async" className={cn("shrink-0 bg-surface-3", rounded, className)} style={box} ref={ref} onError={onError} />
+    <img src={shown} alt={icon.name} title={icon.name} width={size} height={size} loading="lazy" decoding="async" className={cn("shrink-0 bg-surface-3", rounded, className)} style={box} ref={ref} onError={onError} />
   );
 }
 

@@ -3,7 +3,8 @@
   <body>, the Inter font, the early input scripts) comes from index.html; this renders what the web
   root renders inside <body>: the page, the toasts and the old-storage clean-up. The web root's
   service worker, install prompt and new-version reload are browser-deployment concerns: the desktop
-  is installed, works offline from its own database, and is updated by its updater.
+  is installed, renders from its own database for speed (it requires the connection, ADR 0022), and
+  is updated by the Microsoft Store (its own updater is off in Store builds, ADR 0021).
 */
 import type { ReactNode } from "react";
 import { DEFAULT_BRANDING } from "@/domain/branding";

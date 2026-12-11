@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
-import { DESKTOP_ACTIONS, NOT_ON_DESKTOP, desktopAction, type ActionModule } from "./desktop-actions";
+import { DESKTOP_ACTIONS, NOT_ON_DESKTOP, desktopAction, mayWrite, type ActionModule, type DesktopAction } from "./desktop-actions";
 
 /*
   The desktop's action allowlist (src/lib/desktop-actions.ts) against the code:
@@ -123,7 +123,7 @@ describe("the desktop's action allowlist", () => {
     const both = Object.keys(DESKTOP_ACTIONS).filter((name) => Object.hasOwn(NOT_ON_DESKTOP, name));
     expect(both, "in DESKTOP_ACTIONS and NOT_ON_DESKTOP").toEqual([]);
     const unlisted = [...exported.keys()].filter((name) => !Object.hasOwn(DESKTOP_ACTIONS, name) && !Object.hasOwn(NOT_ON_DESKTOP, name));
-    expect(unlisted, "exported actions in neither DESKTOP_ACTIONS nor NOT_ON_DESKTOP: list each, with its offline class (docs/2.0/FEATURE_PARITY.md, \"Writes\") or why the desktop does not call it").toEqual([]);
+    expect(unlisted, "exported actions in neither DESKTOP_ACTIONS nor NOT_ON_DESKTOP: list each, with its kind (read or write) (docs/2.0/FEATURE_PARITY.md, \"Writes\") or why the desktop does not call it").toEqual([]);
     const wrong = Object.entries(DESKTOP_ACTIONS)
       .filter(([name, entry]) => exported.get(name) !== entry.module)
       .map(([name, entry]) => `${name}: listed in ${entry.module}, exported by ${exported.get(name) ?? "no module"}`);
@@ -147,7 +147,7 @@ describe("the desktop's action allowlist", () => {
 
   it("never answers for a property every object has", () => {
     for (const name of ["constructor", "toString", "__proto__", "hasOwnProperty", "valueOf"]) expect(desktopAction(name)).toBeNull();
-    expect(desktopAction("changeDisplayNameAction")).toEqual({ module: "account", offline: "Q" });
+    expect(desktopAction("changeDisplayNameAction")).toEqual({ module: "account", kind: "write" });
   });
 
   it("lists only actions whose arguments and results the wire carries", () => {
@@ -218,6 +218,34 @@ describe("the desktop's action allowlist", () => {
       visit(sf);
     }
     expect(typed, "carry the redirect's type through the desktop's action call before naming one here").toEqual([]);
+  });
+
+  it("keeps mayWrite's answer for every action: the 64 writes and the 3 reads that store Riot's answers", () => {
+    // The 67 actions for which mayWrite was true before ADR 0022 turned the offline classes into read and write marks
+    // (every class but R, and the R entries marked stores), copied from the catalogue as it was.
+    const before = new Set([
+      "changeUsernameAction", "changeDisplayNameAction", "saveSocialLinksAction", "uploadAvatarAction", "removeAvatarAction",
+      "signOutOtherDevicesAction", "addPlayerAccountAction", "changeRiotIdAction", "removePlayerAccountAction", "setMainAccountAction",
+      "reorderAccountsAction", "syncPlayerAccountAction", "retryPendingAccountsAction", "checkRiotKeyAction", "saveSetupProgressAction",
+      "setPermanentPasswordAction", "finishSetupAction", "saveBrandingAction", "resetBrandingAction", "finishBrandUploadAction",
+      "removeBrandAssetAction", "getMatchDetailAction", "getMatchTimelineAction", "getMatchRanksAction", "refreshMatchesAction",
+      "catchUpFiguresAction", "setTeamBookmarkAction", "setMemberDisplayNameAction", "setMemberUsernameAction", "signOutEverywhereAction",
+      "moderatePictureAction", "moderateSocialLinkAction", "saveAccessAction", "archivePlayerAction", "setLineupSlotAction",
+      "setLineupSubstituteAction", "saveProfilePatchAction", "setCardStyleAction", "uploadCardBannerAction", "removeCardBannerAction",
+      "eraseAction", "eraseFormerAction", "releaseErasureAction", "reconcileErasuresAction", "exportErasuresAction", "importErasuresAction",
+      "addResourceAction", "updateResourceAction", "setResourceHiddenAction", "moveResourceAction", "removeResourceAction",
+      "restoreResourceDefaultsAction", "runJobAction", "saveScheduleAction", "demoDataAction", "verifyRiotIdAction", "createPlayerAccountAction",
+      "resetPasswordAction", "withdrawTemporaryPasswordAction", "setAccountActiveAction", "reactivateWithTemporaryPasswordAction",
+      "deleteAccountAction", "deleteProfileAction", "changeOwnPasswordAction", "completeProfileAction", "savePermissionPresetAction",
+      "deletePermissionPresetAction",
+    ]);
+    expect(before.size).toBe(67);
+    const entries: [string, DesktopAction][] = Object.entries(DESKTOP_ACTIONS);
+    expect(entries.filter(([, e]) => e.kind === "write")).toHaveLength(64);
+    expect(entries.filter(([, e]) => e.kind === "read" && e.stores === true).map(([n]) => n).sort()).toEqual(["getMatchDetailAction", "getMatchRanksAction", "getMatchTimelineAction"]);
+    expect(entries.filter(([, e]) => e.kind === "read" && e.stores !== true)).toHaveLength(12);
+    const changed = entries.filter(([name, e]) => mayWrite(e) !== before.has(name)).map(([name]) => name);
+    expect(changed, "actions whose mayWrite answer differs from before the change").toEqual([]);
   });
 
   it("names modules that exist", () => {

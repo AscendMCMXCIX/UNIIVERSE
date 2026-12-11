@@ -1,7 +1,7 @@
 /*
-  The components that "use client" modules export (registered by the build: vite.config.ts,
-  clientBoundaries). Any other component function from the web app's src/ is a server component, which
-  the desktop renders before React sees the tree (src/router/resolve.ts).
+  The components that "use client" modules export (registered by the build:
+  build/client-boundaries.ts). Any other component function from the web app's src/ is a server
+  component, which the desktop renders before React sees the tree (src/router/resolve.ts).
 */
 const clientComponents = new WeakSet<object>();
 

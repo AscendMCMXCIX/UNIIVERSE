@@ -1,0 +1,321 @@
+// @ts-check
+import { readFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { SHELLS, shellBinary } from "./build-shells.mjs";
+
+/*
+  The native check's two modes (scripts/native-check.mjs --build release|test; the release build's
+  step 7, docs/2.0/TESTING.md §4), one per shell scripts/build-shells.mjs builds:
+    - release: the shell people install (src-tauri/tauri.conf.json, the release flavor's dist/);
+    - test: the test shell (tauri.test.conf.json merged over it: its own identifier and the test
+      flavor's dist-test/, with the test flavor's hooks and demo copy).
+  Every check declares the mode it runs in (release, test or both) and whether it needs the test
+  flavor's hooks, which only the test shell has. The window checks, driven by script, run in
+  release mode, and so do the image, download and clipboard checks, driven by script too (K14); the
+  member's pages render only in test mode, since WebKitGTK has no origin-private file system for
+  the release build's copy; the shell's own checks (its policy, its IPC, its commands and its server
+  calls) run in both. Plain ES module JavaScript, so the check imports it on node alone;
+  scripts/native-check-modes.test.ts holds its rules.
+*/
+
+/** The modes, by the shell each checks. */
+export const MODES = Object.freeze(/** @type {const} */ (["release", "test"]));
+
+/**
+ * The mode the check runs in: `--build release|test`, release when not given.
+ * @param {readonly string[]} argv
+ * @returns {"release" | "test"}
+ */
+export function buildMode(argv) {
+  const at = argv.indexOf("--build");
+  if (at < 0) return "release";
+  const value = argv[at + 1];
+  if (value === "release" || value === "test") return value;
+  throw new Error(`--build is release or test, not ${value === undefined ? "nothing" : JSON.stringify(value)}`);
+}
+
+/**
+ * A JSON Merge Patch (RFC 7396), as tauri build --config merges a file over tauri.conf.json
+ * (tauri-codegen's get_config, json_patch::merge): an object merges key by key, null removes a key,
+ * and anything else, a list included, replaces what was there.
+ * @param {unknown} target
+ * @param {unknown} patch
+ * @returns {any}
+ */
+export function mergePatch(target, patch) {
+  if (patch === null || typeof patch !== "object" || Array.isArray(patch)) return structuredClone(patch);
+  /** @type {Record<string, unknown>} */
+  const merged = target !== null && typeof target === "object" && !Array.isArray(target) ? { ...target } : {};
+  for (const [key, value] of Object.entries(patch)) {
+    if (value === null) delete merged[key];
+    else merged[key] = mergePatch(merged[key], value);
+  }
+  return merged;
+}
+
+/**
+ * @typedef {object} Shell
+ * @property {"release" | "test"} mode
+ * @property {any} config the configuration the shell was built with
+ * @property {string} identifier its identifier: its data folder's name, and on Windows its window's class
+ * @property {string} otherIdentifier the other shell's, which the shell under test must never use
+ * @property {string} productName
+ * @property {string} app its binary's default path, in release/ in cargo's target directory, where scripts/build-shells.mjs builds it
+ * @property {string} dist the folder it embeds, whose policy it serves
+ */
+
+/**
+ * The shell a mode checks, read from the configuration files as they stand.
+ * @param {"release" | "test"} mode
+ * @param {{ root: string, windows: boolean, targetDir: string, conf?: unknown, testConf?: unknown }} options the desktop app's folder; cargo's target directory (scripts/build-shells.mjs, targetDirectory: src-tauri/target unless CARGO_TARGET_DIR or build.target-dir moves it); the configurations, read from src-tauri when not given
+ * @returns {Shell}
+ */
+export function shellOf(mode, { root, windows, targetDir, conf, testConf }) {
+  const tauriDir = join(root, "src-tauri");
+  const release = conf ?? JSON.parse(readFileSync(join(tauriDir, "tauri.conf.json"), "utf8"));
+  const test = mergePatch(release, testConf ?? JSON.parse(readFileSync(join(tauriDir, SHELLS.test.config), "utf8")));
+  const [own, other] = mode === "test" ? [test, release] : [release, test];
+  return {
+    mode,
+    config: own,
+    identifier: own.identifier,
+    otherIdentifier: other.identifier,
+    productName: own.productName,
+    app: join(targetDir, "release", shellBinary(mode, windows)),
+    dist: resolve(tauriDir, own.build.frontendDist),
+  };
+}
+
+/**
+ * The local copy's two entries in the web view's origin-private file system, read from the module
+ * that names them (src/platform/copy-files.ts): the copy's directory and its seal. Both flavors keep
+ * their copy under these names, each in its own shell's profile (the identifier names the data
+ * folder); the seal says whose it is (ownCopy).
+ * @param {string} root the desktop app's folder
+ * @returns {{ copy: string, seal: string }}
+ */
+export function copyNames(root) {
+  const source = readFileSync(join(root, "src", "platform", "copy-files.ts"), "utf8");
+  const copy = /^export const COPY_NAME = "([^"]+)";$/m.exec(source)?.[1];
+  const seal = /^export const SEAL_NAME = "([^"]+)";$/m.exec(source)?.[1];
+  if (!copy || !seal) throw new Error("the copy's names were not found in src/platform/copy-files.ts (COPY_NAME and SEAL_NAME)");
+  return { copy, seal };
+}
+
+/**
+ * Whether the origin-private file system's root holds the local copy of the mode's own build: the
+ * copy's directory and its seal, and a seal that says the copy was made as that build makes it. A
+ * release build makes its copy empty, and never opens one made from an image (copy-files.ts,
+ * openSealed's "image"); the test flavor makes its copy from the demo image at launch. The release
+ * shell's profile also holds nothing of the prototype's (its uniiverse-prototype- directories, which
+ * never shipped); a test shell's may keep the one an older test build made, never migrated, beside
+ * the copy this start opened.
+ * @param {"release" | "test"} mode
+ * @param {{ copy: string, seal: string }} names copyNames()
+ * @param {readonly string[]} roots the names at the root
+ * @param {unknown} createdBy the seal's createdBy, or null without a seal that reads
+ * @returns {boolean}
+ */
+export function ownCopy(mode, names, roots, createdBy) {
+  const entries = roots.includes(names.copy) && roots.includes(names.seal);
+  const prototype = mode === "release" && roots.some((name) => name.startsWith("uniiverse-prototype-"));
+  return entries && !prototype && createdBy === (mode === "release" ? "empty" : "image");
+}
+
+/**
+ * The test build's disk store where the web view has no origin-private file system. WebView2 has
+ * one, which the app's local copy needs: on Windows the check fails. WebKitGTK has none, so there the
+ * test build's start at launch must show the start screen's unsupported stop screen, as the release
+ * build's must (CHECK.start); only then is the disk store skipped, and held on Windows. Any other
+ * outcome fails it (another stop screen, a bare failure, a page, or none within 60 s), so a test
+ * shell whose start goes wrong there fails its mode, as the release shell's does.
+ * @param {{ windows: boolean, launched: { stop: string | null, title?: string | null } | null, launchedWith: string }} start what the start at launch showed, as the check read it (null for no outcome within 60 s), and that outcome in words
+ * @returns {{ outcome: "fail" | "skip", detail: string }}
+ */
+export function diskStoreWithoutOpfs({ windows, launched, launchedWith }) {
+  if (windows) return { outcome: "fail", detail: `this WebView2 offers no origin-private file system (${launchedWith})` };
+  if (launched?.stop === "unsupported") return { outcome: "skip", detail: `WebKitGTK has no origin-private file system, so the start at launch shows the start screen's unsupported stop screen ("${launched.title}"); the disk store is held on Windows` };
+  return { outcome: "fail", detail: `without an origin-private file system the test build's start must show the start screen's unsupported stop screen, as the release build's does: ${launchedWith}` };
+}
+
+/**
+ * @typedef {{ name: string, mode: "release" | "test" | "both", hooks: boolean }} Check
+ */
+
+/**
+ * Every check of the native check, by a short id: its name as the tally prints it, the mode it runs
+ * in, and whether it needs the test flavor's hooks (so only the test shell can run it). A check the
+ * platform cannot run is skipped with its reason; one of the mode that ends the run undecided fails.
+ * @type {Readonly<Record<string, Readonly<Check>>>}
+ */
+export const CHECKS = Object.freeze({
+  // The window, from outside: release mode.
+  shown: { name: "the window starts hidden and is shown by its first page load, before the 5 s fallback", mode: "release", hooks: false },
+  close: { name: "closing the window saves its size and position at once, and the app exits", mode: "release", hooks: false },
+  // The session and the shell: both modes.
+  launch: { name: "tauri-driver starts the app and opens a WebDriver session in its web view", mode: "both", hooks: false },
+  origin: { name: "the page runs from the app's own origin", mode: "both", hooks: false },
+  identity: { name: "the shell runs as its own build: its identifier names its data folder and instance lock, and on Windows its window's class", mode: "both", hooks: false },
+  title: { name: "the native title stays the product's name while the page's title changes", mode: "release", hooks: false },
+  policy: { name: "the page is served with the policy the shell works out for its own folder, its connect-src the IPC sources (in release mode within the budget)", mode: "both", hooks: false },
+  transport: { name: "native commands travel by Tauri's custom protocol, not its postMessage fallback", mode: "both", hooks: false },
+  isolation: { name: "the web view cannot reach the server or another host itself", mode: "both", hooks: false },
+  evaluation: { name: "the page cannot evaluate strings as code", mode: "both", hooks: false },
+  injected: { name: "injected inline scripts, handlers, remote scripts and frames are refused", mode: "both", hooks: false },
+  srcdoc: { name: "a frame the app writes itself (srcdoc, as Card Studio's previews) still loads", mode: "both", hooks: false },
+  // Navigation and new windows: release mode.
+  external: { name: "an https address the page goes to opens in the system browser instead, and the page stays", mode: "release", hooks: false },
+  refused: { name: "the page cannot go to another scheme, Tauri's own addresses, an http address, an IP address or a local name", mode: "release", hooks: false },
+  newWindow: { name: "a link that asks for a new window opens its https address in the system browser, and no window opens", mode: "release", hooks: false },
+  // Native commands and server calls: both modes.
+  granted: { name: "a granted command answers (session_status)", mode: "both", hooks: false },
+  refusedCommands: { name: "every command the capability does not grant is refused", mode: "both", hooks: false },
+  updateCheck: { name: "the update check fails cleanly in a build without an update key", mode: "both", hooks: false },
+  refusedCalls: { name: "refused server calls send nothing, and say why by kind", mode: "both", hooks: false },
+  wrongSignIn: { name: "a refused sign-in stores nothing", mode: "both", hooks: false },
+  signIn: { name: "sign-in keeps the token on the native side", mode: "both", hooks: false },
+  bearer: { name: "server calls carry the session as a bearer header, and only the answer returns", mode: "both", hooks: false },
+  outdated: { name: "a 426 (the server's version gate) reaches the page with its status and body, and the session stays signed in", mode: "both", hooks: false },
+  redirect: { name: "a redirect is not followed", mode: "both", hooks: false },
+  expired: { name: "a 401 forgets the session", mode: "both", hooks: false },
+  signOut: { name: "sign-out ends the session on the server and forgets it", mode: "both", hooks: false },
+  // The image scheme (src-tauri/src/images, ADR 0014), driven by script: release mode.
+  imageBranding: { name: "the team's branding loads through the image scheme, and the server received no Authorization for it", mode: "release", hooks: false },
+  imageAvatar: {
+    name: "a member's picture loads through the image scheme with the session's bearer, and is kept in its session's private folder alone: no other file the scan could read in the app's, the web view's or the run's folders holds it (the detail names each file it could not read, by its size and its path under its folder)",
+    mode: "release",
+    hooks: false,
+  },
+  imageFromDisk: { name: "after a reload, with the server answering 500, both pictures still load from the disk, and nothing asks the server for them", mode: "release", hooks: false },
+  imageRefused: { name: "image addresses the allowlist refuses (traversal, another authority, a CommunityDragon file, no version) fire 'error' and send nothing", mode: "release", hooks: false },
+  imageFetch: { name: "the page's fetch() of an image address is refused, and sends nothing", mode: "release", hooks: false },
+  imageNavigation: { name: "the page cannot go to an image address: it stays, and nothing is sent", mode: "release", hooks: false },
+  imageSignOut: {
+    name: "sign-out empties the private folder, and within 10 s no file the scan could read in the app's, the web view's or the run's folders holds the member's picture; in a new document (the check's own reload: phase 7's sign-out makes none) the picture then fires 'error' without a request; and once the app and its web view have exited, a scan that reads every file and lists every folder there finds none holding it",
+    mode: "release",
+    hooks: false,
+  },
+  imageSeeded: { name: "a Data Dragon image kept in the cache loads from it with no network request", mode: "release", hooks: false },
+  imageUncached: { name: "a Data Dragon image not in the cache fires 'error' within 10 s when the network refuses it, and nothing is kept", mode: "release", hooks: false },
+  // Files and the clipboard, driven by script: release mode.
+  download: { name: "the page's own download (a Blob, a detached <a download>, a click without a gesture) saves the same bytes in the download folder, and the page stays", mode: "release", hooks: false },
+  clipboard: { name: "text a page writes to the clipboard on a click reaches the system clipboard: pasted back into the page, and read from outside where a reader is installed", mode: "release", hooks: false },
+  tokenNativeOnly: { name: "the server never received the token from anywhere but the native side", mode: "both", hooks: false },
+  userAgent: { name: "every request the server receives carries the shell's User-Agent, UNIIVERSE-Desktop/<the package's version>: sign-in, server calls and sign-out", mode: "both", hooks: false },
+  // The release build in the shell: release mode.
+  noHooks: { name: "the release build has none of the test flavor's hooks, at launch or at an address that asks for them", mode: "release", hooks: false },
+  start: { name: "the release build's start opens the empty copy with nobody signed in (/ goes to /public, whose alert shows until the first sync), or stops with its reason without OPFS", mode: "release", hooks: false },
+  addressParameters: { name: "the address parameters change nothing: /team?as=member&store=memory&riot=on ends where /team does", mode: "release", hooks: false },
+  noDemoImage: { name: "the release build holds no demo image and asks for none, nor for a source map", mode: "release", hooks: false },
+  copy: { name: "the release build's copy is its own: OPFS holds uniiverse-copy and its seal, made empty and never from the test flavor's image, and /team asks for a sign-in", mode: "release", hooks: false },
+  // The test build in the shell: test mode, with the hooks.
+  hooks: { name: "the test build has the test flavor's four hooks, well formed once its first page renders", mode: "test", hooks: true },
+  diskStore: { name: "the test build starts on its disk store at launch, in a copy of its own, made from the demo image as its seal says", mode: "test", hooks: true },
+  teamHub: { name: "the app's pages render in the shell (the member's Team Hub, with the app's navigation)", mode: "test", hooks: true },
+  // One instance, the throttle, and the window's size and position: release mode.
+  second: { name: "a second launch exits with 0 and leaves the first instance answering", mode: "release", hooks: false },
+  reopen: { name: "a second launch made while the first instance exits carries on as the app's instance", mode: "release", hooks: false },
+  throttle: { name: "the system browser opens five addresses in ten seconds at most, and the same address once a second", mode: "release", hooks: false },
+  placement: {
+    name: "the window opens where its saved state puts it, at least at its minimum size; with a damaged state at the default placement, and centred when the state is off every screen",
+    mode: "release",
+    hooks: false,
+  },
+  roundTrip: { name: "a new size and position are saved within a second, and the next launch opens there", mode: "release", hooks: false },
+});
+
+/** Each check's name, by its id: what native-check.mjs records and skips under. */
+export const CHECK = Object.freeze(Object.fromEntries(Object.entries(CHECKS).map(([id, check]) => [id, check.name])));
+
+/**
+ * Whether a check runs in a mode.
+ * @param {Readonly<Check>} check
+ * @param {"release" | "test"} mode
+ */
+export const runsIn = (check, mode) => check.mode === "both" || check.mode === mode;
+
+/**
+ * The names of the checks a mode runs, in the order the check runs them.
+ * @param {"release" | "test"} mode
+ * @returns {string[]}
+ */
+export function checksOf(mode) {
+  return Object.values(CHECKS)
+    .filter((check) => runsIn(check, mode))
+    .map((check) => check.name);
+}
+
+/**
+ * The checks of a mode that have no outcome among `results`: each is a failure, never a pass.
+ * @param {"release" | "test"} mode
+ * @param {ReadonlyArray<{ name: string }>} results
+ * @returns {string[]}
+ */
+export function undecided(mode, results) {
+  const decided = new Set(results.map((result) => result.name));
+  return checksOf(mode).filter((name) => !decided.has(name));
+}
+
+/**
+ * What the native client's request to the server was for, by its method and path
+ * (src-tauri/src/server.rs): sign_in, sign_out, a picture the image scheme fetched (the team's
+ * branding, or a member's picture through its bearer route: src-tauri/src/images/route.rs) or a
+ * server_request.
+ * @param {{ method: string, path: string }} request
+ * @returns {"sign_in" | "sign_out" | "picture" | "server_request" | null}
+ */
+export function requestKind({ method, path }) {
+  const pathname = path.split("?")[0];
+  if (method === "POST" && pathname === "/api/desktop/session") return "sign_in";
+  if (method === "POST" && pathname === "/api/desktop/session/end") return "sign_out";
+  if (method === "GET" && (pathname?.startsWith("/api/branding/") || pathname?.startsWith("/api/desktop/images/"))) return "picture";
+  if (pathname?.startsWith("/api/desktop/")) return "server_request";
+  return null;
+}
+
+/** The User-Agent the shell's server client sends: UNIIVERSE-Desktop/<the version in package.json>. @param {string} version */
+export const userAgentOf = (version) => `UNIIVERSE-Desktop/${version}`;
+
+/**
+ * What breaks the User-Agent rule among the requests the server saw: each that carried another
+ * User-Agent, or none (by its kind, its method and what it carried, never its body), and each of
+ * sign_in, server_request and sign_out that never came, so that the rule cannot pass on no request.
+ * @param {ReadonlyArray<{ method: string, path: string, userAgent: string | null }>} requests
+ * @param {string} version
+ * @returns {string[]}
+ */
+export function userAgentProblems(requests, version) {
+  const expected = userAgentOf(version);
+  const kinds = new Set(requests.map(requestKind));
+  return [
+    ...requests
+      .filter((request) => request.userAgent !== expected)
+      .map((request) => `${requestKind(request) ?? "another request"} (${request.method}) carried ${request.userAgent === null ? "no User-Agent" : request.userAgent === "" ? "an empty User-Agent" : `the User-Agent ${JSON.stringify(request.userAgent.slice(0, 80))}`}`),
+    ...["sign_in", "server_request", "sign_out"].filter((kind) => !kinds.has(/** @type {any} */ (kind))).map((kind) => `no ${kind} request was seen`),
+  ];
+}
+
+/**
+ * Which layer refused an image address the page drew (the image checks' refused addresses): the
+ * page's policy, when one of its img-src refusals seen while that address alone was drawn names it,
+ * or else a layer past the policy: the shell's image handler and its allowlist
+ * (src-tauri/src/images/route.rs), or the web view itself. A refusal names the address whole, up to
+ * its path, query or fragment (one may name only the origin of another origin's address), or, for
+ * an address outside http and https, by its scheme alone, as CSP 3's reports name one ("strip URL
+ * for use in reports"; WebKitGTK 2.52 names such an address whole).
+ * On Windows the policy's img-src names https://imagecache.localhost alone, so an address with
+ * another authority or a port never reaches the handler there; on Linux its imagecache: source
+ * admits any authority, and the handler refuses those.
+ * @param {string} address
+ * @param {ReadonlyArray<{ directive: string, blocked: string }>} violations the policy's refusals seen while it alone was drawn
+ * @returns {"the page's policy (img-src)" | "past the page's policy"}
+ */
+export function refusalLayer(address, violations) {
+  const scheme = /^([a-z][a-z0-9+.-]*):/i.exec(address)?.[1].toLowerCase() ?? "";
+  const names = (/** @type {string} */ blocked) =>
+    blocked !== "" &&
+    (address === blocked ||
+      (address.startsWith(blocked) && (blocked.endsWith("/") || "/?#".includes(address.charAt(blocked.length)))) ||
+      (scheme !== "" && scheme !== "http" && scheme !== "https" && blocked.toLowerCase() === scheme));
+  return violations.some(({ directive, blocked }) => directive.startsWith("img-src") && names(blocked)) ? "the page's policy (img-src)" : "past the page's policy";
+}
