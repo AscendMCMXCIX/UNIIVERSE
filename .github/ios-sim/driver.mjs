@@ -936,7 +936,8 @@ async function launchFromIcon(ctx, title) {
       const since = Date.now();
       ctx.icon = { point: centre(hit.frame), page: pageNo };
       await tapAt(ctx, centre(hit.frame), "web app icon");
-      const page = await hub.waitPage({ since, standalone: true, timeout: 45_000 });
+      // A loaded runner's Simulator has taken 57 s to draw the first page of a new web app.
+      const page = await hub.waitPage({ since, standalone: true, timeout: 150_000 });
       if (page) return { ok: true, page, iconPage: pageNo };
       const any = await hub.waitPage({ since, timeout: 5000 });
       return { ok: false, reason: any ? "the icon opened a page that is not standalone (Safari?)" : "no page after tapping the icon", iconPage: pageNo };
@@ -1200,7 +1201,7 @@ async function tapIconAgain(ctx) {
 async function readLaunch(ctx, kind, since, video, wantNewPage) {
   const res = { kind, since };
   if (wantNewPage) {
-    const ev = await hub.waitEvent((e) => e.type === "launch-frames", since, 30_000);
+    const ev = await hub.waitEvent((e) => e.type === "launch-frames", since, 120_000);
     res.cold = !!ev;
     if (ev) {
       res.page = ev.page;

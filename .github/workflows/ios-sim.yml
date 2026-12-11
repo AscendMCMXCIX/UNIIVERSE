@@ -31,7 +31,7 @@ jobs:
   simulator:
     name: ${{ matrix.label }}
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 90
+    timeout-minutes: 110
     continue-on-error: ${{ matrix.optional }}
     strategy:
       fail-fast: false
@@ -68,7 +68,7 @@ jobs:
       SIM_MODES: "standalone"
       COLD_LAUNCHES: "terminate*5,warm"
       RECORD_VIDEO: "0"
-      DRIVER_BUDGET_MIN: "52"
+      DRIVER_BUDGET_MIN: "70"
       # AXe: simulator taps, swipes and the accessibility tree (Xcode 26 and 27). Pinned release,
       # checked against its SHA-256.
       AXE_VERSION: "1.8.0"
@@ -155,7 +155,7 @@ jobs:
           exit 1
 
       - name: Drive the simulators
-        timeout-minutes: 58
+        timeout-minutes: 75
         run: node .github/ios-sim/driver.mjs
 
       - name: Summary
