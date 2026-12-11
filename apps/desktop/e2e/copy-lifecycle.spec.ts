@@ -2,6 +2,7 @@ import { cp, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test as base, chromium, expect, type BrowserContext, type Locator, type Page, type Route, type TestInfo } from "@playwright/test";
+import { linesOfAQuickStart } from "./start-marks";
 
 /*
   The local copy's lifecycle in Chromium, as a member's computer meets it (src/platform/copy-lifecycle.ts,
@@ -48,7 +49,10 @@ interface Boot {
   checkMs: number;
   repaired: string | null;
   copyId: string | null;
+  /** Ms from the start's beginning: the copy open (with any image it fetched), the app's handle, the first page prepared (src/platform/start.ts). */
   fetched: number;
+  opened: number;
+  prepared: number;
 }
 
 interface Seal {
@@ -487,7 +491,8 @@ test.describe("the local copy's lifecycle", () => {
         const opened = await boot(page);
         expect(opened).toMatchObject({ existing: 1, created: false, copyId: made?.copyId, repaired: null, applied: [] });
         expect(opened.checkMs).toBeGreaterThan(0);
-        if (opened.fetched < 1500) expect(shown.filter((entry) => entry.kind === "start-stage")).toEqual([]);
+        // None at all when the start ended before 1.4 s: its first page prepared, not only its copy open (e2e/start-marks.ts).
+        expect(linesOfAQuickStart(opened, shown)).toEqual([]);
         expect(await page.evaluate(() => (window as unknown as { __e2ePersist: number[] }).__e2ePersist)).toEqual([]);
       }
     });

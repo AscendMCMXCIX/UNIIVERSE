@@ -1,6 +1,8 @@
 import { Fragment, isValidElement, type ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { linesOfAQuickStart, QUICK_START_MS, type SeenEntry } from "../../e2e/start-marks";
 import type { StartView } from "./start-screen";
+import { START_SCREEN_DELAY_MS } from "./start-screen-model";
 
 /*
   The desktop's start (start.ts), the same in both flavors, on inputs given here in place of
@@ -267,5 +269,57 @@ describe("a start that fails", () => {
     expect(logged).toHaveBeenCalledWith("[desktop] start failed:", error);
     showStartFailure("a thrown string");
     expect(page.body.textContent).toBe("UNIIVERSE could not start: a thrown string");
+  });
+});
+
+describe("the browser tests' rule for a start's line (e2e/start-marks.ts)", () => {
+  /**
+   * The start, its copy open after `fetched` ms and its first page prepared after `prepared`: the
+   * marks it reports (__desktopBoot's), and its stage lines as e2e/copy-lifecycle.spec.ts records
+   * them (watchStart), with when each was drawn (ms from the start).
+   */
+  async function timedStart(fetched: number, prepared: number) {
+    vi.useFakeTimers();
+    opening.run = () => new Promise((resolve) => setTimeout(() => resolve(OPENED), fetched));
+    held.page = new Promise((resolve) => setTimeout(() => resolve("initial"), prepared));
+    const started = start();
+    const lines: SeenEntry[] = [];
+    for (let at = 1; at <= prepared + 1; at++) {
+      const before = renders().length;
+      await vi.advanceTimersByTimeAsync(1);
+      for (const [name, view] of renders().slice(before) as Array<[string, StartView]>) {
+        if (name === "StartScreen" && view.kind === "stage") lines.push({ kind: "start-stage", detail: typeof view.stage === "object" ? `replacing-${view.stage.replacing}` : view.stage, at });
+      }
+    }
+    await started;
+    const [, report] = log.find(([step]) => step === "started") as [string, { marks: { fetched: number; opened: number; prepared: number } }];
+    return { marks: report.marks, lines };
+  }
+
+  it("lets the line be drawn at 1.5 s when the copy opened before then and the first page after: the run that failed (fetched 1406 ms, prepared 1863 ms)", async () => {
+    const { marks, lines } = await timedStart(1406, 1863);
+    expect(marks).toMatchObject({ fetched: 1406, prepared: 1863 });
+    // The start had not ended at 1.5 s, so its screen drew the line while the first page was
+    // prepared, as K6 wants; the app followed once the page was.
+    expect(lines).toEqual([{ kind: "start-stage", detail: "opening", at: 1500 }]);
+    expect(renders().at(-1)).toEqual([["DesktopApp", ["RootLayout", "initial", "rootMetadata"], "initial"], ["CopyNotices", { restart: "function" }]]);
+    expect(linesOfAQuickStart(marks, lines)).toEqual([]);
+  });
+
+  it("finds any line drawn by a start that ended before 1.4 s, which draws none", async () => {
+    const { marks, lines } = await timedStart(900, 1399);
+    expect(marks).toMatchObject({ fetched: 900, prepared: 1399 });
+    expect(lines).toEqual([]);
+    const line: SeenEntry = { kind: "start-stage", detail: "opening", at: 1500 };
+    expect(linesOfAQuickStart(marks, [line])).toEqual([line]);
+    // Only the stage line is the rule's: a toast or a stop screen has rules of its own.
+    expect(linesOfAQuickStart(marks, [{ kind: "toast", detail: "a toast", at: 1200 }])).toEqual([]);
+  });
+
+  it("judges only starts that ended well before the start screen's delay: its timer starts a little after the start's beginning, from which the marks count", () => {
+    expect(QUICK_START_MS).toBeLessThan(START_SCREEN_DELAY_MS);
+    const line: SeenEntry = { kind: "start-stage", detail: "opening", at: 1500 };
+    expect(linesOfAQuickStart({ prepared: QUICK_START_MS - 0.1 }, [line])).toEqual([line]);
+    expect(linesOfAQuickStart({ prepared: QUICK_START_MS }, [line])).toEqual([]);
   });
 });
