@@ -2534,8 +2534,11 @@ Three levels, each saying what it proves:
   rules above, 16px fields, safe areas, and Install App's iPhone and iPad instructions
   (`e2e/install-app.spec.ts`: Share → Add to Home Screen, in-app browsers). Chrome can be told an
   iPhone's safe areas (`Emulation.setSafeAreaInsetsOverride`), and `e2e/account-screen.spec.ts`
-  checks the account screen with them on seven phones (MOBILE.md, "The account screen"). Layout and
-  behaviour, in Chromium.
+  checks the account screen with them on seven phones (MOBILE.md, "The account screen"). `e2e/cold-launch.spec.ts`
+  records a launch frame by frame, in Safari's tab and as the installed app (its display mode
+  answered in the stylesheet, as Chromium cannot emulate it), cold, warm, slow, sideways and turned:
+  the first frame is the hydrated layout, the tab bar on the viewport's foot (MOBILE.md, "The
+  installed app's cold launch"). Layout and behaviour, in Chromium.
 - **Safari's engine** (by hand): `e2e/webkit.spec.ts`, in the `webkit` project that exists only
   with `E2E_WEBKIT=1`. Run it with the WebKit workflow (Actions → WebKit → Run workflow, 8 to 14
   minutes with the Safari 26 check below, most of it installing system libraries), or locally after `pnpm exec playwright install webkit` with
@@ -2570,6 +2573,10 @@ Three levels, each saying what it proves:
     bar holding the destinations and no tab bar, a profile's sections under it and its band at most
     80px, the bar sliding away while reading;
   - the Home Screen metadata: `apple-mobile-web-app-*`, the touch icon, the manifest and `viewport-fit=cover`.
+  - a cold launch, with the scripts held back: every frame from the server's first to the hydrated
+    page is the same layout, the tab bar on the viewport's foot, in Safari's tab and with the
+    installed app's display mode answered in the stylesheet (the root then still the screen's height) (MOBILE.md, "The installed app's cold launch"; a launch in a viewport short of the
+    screen is for an iPhone).
 
   None of these tests signs a member in. One that does must keep the session itself: WebKit keeps
   no `Secure` cookie on `http://localhost`, and the e2e server is a production build whose session
