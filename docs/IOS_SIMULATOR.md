@@ -1,0 +1,101 @@
+# iOS Simulator checks (the installed app on real iOS WebKit)
+
+The browser tests run Chromium and Playwright's WebKit on Linux. Neither is iOS: neither has a Home
+Screen app, the status bar, iOS's safe areas, or the way iOS sizes an installed app's viewport on a
+cold launch. The **iOS Simulator** workflow runs the real thing on GitHub's macOS runners: Apple's
+iOS runtimes, Mobile Safari, and the app added to the Home Screen and opened from its icon.
+
+It was built for the installed app's cold launch (docs/MOBILE.md, "The installed app's cold
+launch"), and it is the check to run before releasing anything that touches the shell, the safe
+areas, viewport units or fixed and sticky positioning.
+
+## Cost and when it runs
+
+- **On demand only**: Actions → iOS Simulator → Run workflow, on `main` or any branch. Or push a
+  throw-away branch named `ios-sim/<anything>`, which runs it on that branch without a pull request.
+  It never runs on pull requests, on `main` or on a schedule (CLAUDE.md §6; the owner approved this
+  workflow on 11 Dec 2026).
+- **Free**: GitHub's standard macOS runners cost nothing on a public repository. Nothing touches
+  production, Vercel or Supabase: the app is built and started on the runner on the in-memory demo
+  database, with no secrets. A free account runs at most 5 macOS jobs at once; more wait in a queue.
+- **Time**: 40–70 minutes of runner time per device job (most of it booting simulators and the
+  first page of a new web app, which a loaded runner can take a minute to draw).
+
+## What a run does
+
+For each device (`devices: core` = iPhone 16, 393 × 852 pt, on the newest and the oldest iOS 26
+runtime; `all` adds the largest iPhone, an iPhone SE with a home button, and iOS 27):
+
+1. A fresh simulator is created and booted; the status bar is fixed at 9:41 so screenshots compare.
+2. **Safari's own tab**: Safari is ended and the Team page opened by its address, `SAFARI_LOADS`
+   times (default 3): normal browsing, cold.
+3. **Add to Home Screen**: Safari's Share menu is driven with AXe (taps on the simulator's screen,
+   like a finger). Where the menu cannot be driven, a web clip is written into the simulator's data
+   and SpringBoard restarted (the summary says "SEEDED BUNDLE"); its first launch can report
+   `display-mode: browser`, so that launch is not trusted, but every later launch from its icon is
+   the installed app (`navigator.standalone` and `display-mode: standalone`).
+4. **Launches of the installed app** (`launches`, default `terminate*6,turn,sideways,warm`):
+   - `terminate`: the web app's process ended (`simctl terminate`), its icon tapped: a **cold**
+     launch, as after swiping it away in the app switcher.
+   - `turn`: the running app turned sideways and back with Simulator.app's own shortcut (Xcode 26
+     images; Xcode 27 has no Simulator.app there, so it is skipped and listed).
+   - `sideways`: a cold launch with the phone held sideways.
+   - `reboot`: the simulated phone restarted, then the icon tapped.
+   - `warm`: Home, then the icon again (the page is resumed, not loaded).
+5. Every launch is filmed (`simctl io recordVideo`) and screenshotted twice.
+
+## How a launch is measured
+
+A local proxy adds `.github/ios-simulator/agent.js` to every page of the demo build (never to the
+app itself, never to production). It runs first in `<head>`, before the page's own scripts, and
+records, on every animation frame for 6 seconds from the first:
+
+- the viewport (`innerHeight`, the root's `clientHeight`, the visual viewport), `screen.height`;
+- the tab bar's top, bottom and padding (over the home indicator); the top bar's bottom (under the
+  status bar); the top of the page's frame; the height of `#content`;
+- the launch correction's values (`--screen-h`, the top bar's resolved padding);
+- every `resize` event.
+
+Only numbers and test ids: no text, no names (CLAUDE.md: nothing personal in a job's output).
+
+**The verdict** (`launchVerdict` in the driver): a launch is **RIGHT** when every frame that has
+the shell has the settled layout, within 1 px: the tab bar's foot and its padding, the top bar's
+foot and the page frame's top, compared with the last frame (6 s in), and the settled tab bar
+stands on the screen's foot (or, in Safari's tab, the viewport's). Otherwise it is **MOVED**, with
+what moved and from where to where (`tbBottom 793->852; tbPad 0px->34px; tpBottom 97->156` was the
+bug). A change of `#content`'s height alone is listed separately as a content shift (a page's own
+layout, not the shell). A launch the harness could not make (no page after the tap, a skipped kind)
+has no verdict and is listed, never counted as passed.
+
+**The video** is the cross-check that the frames are what was on the screen: `band` is the height
+of the even-coloured strip at the screen's foot in each video frame (about the home indicator's
+strip when the tab bar sits on the foot, taller while it floats above an empty band).
+
+**The job fails** when any launch MOVED (`FAIL_ON_MOVED=1`), or when nothing at all could be
+measured (then the cause is the harness: the summary's Checks list says where it stopped). Optional
+devices (Pro Max, SE, iOS 27) never fail the run.
+
+## Reading a run
+
+- The job summary: `First frame = settled layout: N of M cold launches`, the launches that moved
+  and what moved, then a table of every launch (`runs` lists each layout the page drew, as frames ×
+  (innerHeight / root height / tab bar bottom and padding / top bar bottom), from the first frame).
+- The artifact `ios-simulator-<device>-<attempt>` (kept 7 days): `launches/*.mp4` (one video per
+  launch), `screens/`, `metrics.json` (every frame of every launch), `driver.log`.
+
+## Simulator is not iPhone
+
+The Simulator runs Apple's iOS runtime and WebKit on a Mac: the same layout engine and the same
+installed-app code paths, and it reproduced the owner's report exactly (the first frames with every
+inset 0, and on iOS 26.5 a viewport short of the screen). It is not the phone: no real GPU or
+display timing, a Mac's CPU and disk, and its own launch timings. A result here is **Simulator
+evidence**; docs/OWNER_CHECKLIST.md item 8 is the iPhone's, and the two are reported apart.
+
+## Known limits of the harness
+
+- AXe sometimes cannot open the simulator's automation session ("Timed out creating the simulator
+  remote automation session", "No translation object"), most often on the Xcode 27 image; that
+  device then measures nothing and says so.
+- A launch after `terminate` can find no page (the web app did not start, or started without the
+  proxy's agent); it is listed as `NO PAGE`, not as a pass.
+- Turning the phone needs Simulator.app and UI scripting on the runner (Xcode 26 images).
