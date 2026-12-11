@@ -23,6 +23,7 @@ import {
   primaryMonitor,
   processTree,
   runWin32Tool,
+  webViewDataFolders,
 } from "./native-check-win32.mjs";
 import { type FirstAppearance, judgeFirstAppearance } from "./native-check-window.mjs";
 
@@ -218,6 +219,39 @@ describe("which processes the native check ends on Windows: by id and creation t
       "ended 1 uniiverse.exe, 2 msedgewebview2.exe; 1 had exited already; left 3000 (member-tool.exe): neither the build under test nor WebView2, or not the check's to end; still running 10.0 s after being ended: 4500 (msedgewebview2.exe)",
     );
     expect(describeEnd({ ended: [], gone: [4000], refused: [], survived: [], ms: 0 })).toBe("ended none; 1 had exited already");
+  });
+});
+
+/*
+  Where the session's web view keeps its profile on Windows (R5A-3): msedgedriver gives WebView2 a
+  folder of its own, in its temporary folder (the Desktop run of 10 Dec 2026 listed the browser's
+  processes with --user-data-dir="C:\Windows\SystemTemp\scoped_dir1988_...\EBWebView"), not the
+  app's EBWebView, so the image checks' scans read it from the browser processes' command lines. The
+  lines below are made up in that shape.
+*/
+describe("the session's web view profile on Windows, from its processes' command lines", () => {
+  const exe = `"C:\\Program Files (x86)\\Microsoft\\EdgeWebView\\Application\\158.0.4370.61\\msedgewebview2.exe"`;
+  const browser = `${exe} --embedded-browser-webview=1 --webview-exe-name=uniiverse.exe --webview-exe-version=2.0.0-alpha.0 --user-data-dir="C:\\Windows\\SystemTemp\\scoped_dir1_2\\EBWebView" --noerrdialogs --lang=en-US`;
+  const crashpad = `${exe} --type=crashpad-handler --user-data-dir=C:\\Windows\\SystemTemp\\scoped_dir1_2\\EBWebView /prefetch:4 "--annotation=exe=C:\\Program Files (x86)\\x.exe"`;
+  const renderer = `${exe} --type=renderer --noerrdialogs --user-data-dir="C:\\WINDOWS\\SystemTemp\\SCOPED_DIR1_2\\EBWebView" --webview-exe-name=uniiverse.exe --lang=en-US`;
+
+  it("is each --user-data-dir of the processes the app's executable hosts, once whatever its case", () => {
+    expect(webViewDataFolders([browser, crashpad, renderer], "uniiverse.exe")).toEqual(["C:\\Windows\\SystemTemp\\scoped_dir1_2\\EBWebView"]);
+    expect(webViewDataFolders([browser], "UNIIVERSE.EXE")).toEqual(["C:\\Windows\\SystemTemp\\scoped_dir1_2\\EBWebView"]);
+  });
+
+  it("reads the folder in each of the forms a command line quotes it, spaces included", () => {
+    const quotedWhole = `${exe} --webview-exe-name=uniiverse.exe "--user-data-dir=C:\\Users\\A B\\AppData\\Local\\Temp\\scoped_dir3_4\\EBWebView" --lang=en-US`;
+    const bare = `${exe} --webview-exe-name=uniiverse.exe --user-data-dir=D:\\t\\scoped_dir5_6\\EBWebView --lang=en-US`;
+    expect(webViewDataFolders([quotedWhole, bare], "uniiverse.exe")).toEqual(["C:\\Users\\A B\\AppData\\Local\\Temp\\scoped_dir3_4\\EBWebView", "D:\\t\\scoped_dir5_6\\EBWebView"]);
+  });
+
+  it("leaves out another app's web view, and the other shell's: none when no process is the app's", () => {
+    const other = browser.replace("--webview-exe-name=uniiverse.exe", "--webview-exe-name=msteams.exe").replace("scoped_dir1_2", "other");
+    expect(webViewDataFolders([other], "uniiverse.exe")).toEqual([]);
+    expect(webViewDataFolders([browser], "uniiverse-test.exe")).toEqual([]);
+    expect(webViewDataFolders([crashpad], "uniiverse.exe")).toEqual([]);
+    expect(webViewDataFolders([], "uniiverse.exe")).toEqual([]);
   });
 });
 

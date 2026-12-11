@@ -170,6 +170,30 @@ export function processTree(snapshot, roots) {
   return [...found.values()];
 }
 
+// ---- The web view's profile ----
+/**
+ * The folders where the WebView2 browsers that `exeName` hosts keep their profile (the HTTP cache
+ * among it), from the command lines of the system's msedgewebview2.exe processes: the
+ * --user-data-dir of each one whose --webview-exe-name is the app's executable. Under msedgedriver
+ * that is a folder of msedgedriver's own in its temporary folder (Desktop run of 10 Dec 2026:
+ * C:\Windows\SystemTemp\scoped_dir<id>_<n>\EBWebView), not the app's EBWebView, so the image checks
+ * look for it there. Each folder once, whatever its case; none when no such process runs.
+ * @param {readonly string[]} commandLines
+ * @param {string} exeName the app's executable's file name, as uniiverse.exe
+ * @returns {string[]}
+ */
+export function webViewDataFolders(commandLines, exeName) {
+  const found = new Map();
+  for (const line of commandLines) {
+    const hosted = /(?:^|\s)"?--webview-exe-name="?([^"\s]+)"?/i.exec(line)?.[1];
+    if (hosted?.toLowerCase() !== exeName.toLowerCase()) continue;
+    const folder = /(?:^|\s)(?:"--user-data-dir=([^"]+)"|--user-data-dir="([^"]+)"|--user-data-dir=([^\s"]+))/i.exec(line);
+    const path = folder?.[1] ?? folder?.[2] ?? folder?.[3];
+    if (path && !found.has(path.toLowerCase())) found.set(path.toLowerCase(), path);
+  }
+  return [...found.values()];
+}
+
 /**
  * What the tool's `end` did, for the check's notes: counts by image, and each process it refused or
  * that still ran, by id and image file name (the tool never gives a path). Never says a process was

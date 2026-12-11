@@ -11,10 +11,11 @@ import { SHELLS, shellBinary } from "./build-shells.mjs";
       flavor's dist-test/, with the test flavor's hooks and demo copy).
   Every check declares the mode it runs in (release, test or both) and whether it needs the test
   flavor's hooks, which only the test shell has. The window checks, driven by script, run in
-  release mode; the member's pages render only in test mode, since WebKitGTK has no origin-private
-  file system for the release build's copy; the shell's own checks (its policy, its IPC, its
-  commands and its server calls) run in both. Plain ES module JavaScript, so the check imports it on
-  node alone; scripts/native-check-modes.test.ts holds its rules.
+  release mode, and so do the image, download and clipboard checks, driven by script too (K14); the
+  member's pages render only in test mode, since WebKitGTK has no origin-private file system for
+  the release build's copy; the shell's own checks (its policy, its IPC, its commands and its server
+  calls) run in both. Plain ES module JavaScript, so the check imports it on node alone;
+  scripts/native-check-modes.test.ts holds its rules.
 */
 
 /** The modes, by the shell each checks. */
@@ -174,9 +175,31 @@ export const CHECKS = Object.freeze({
   wrongSignIn: { name: "a refused sign-in stores nothing", mode: "both", hooks: false },
   signIn: { name: "sign-in keeps the token on the native side", mode: "both", hooks: false },
   bearer: { name: "server calls carry the session as a bearer header, and only the answer returns", mode: "both", hooks: false },
+  outdated: { name: "a 426 (the server's version gate) reaches the page with its status and body, and the session stays signed in", mode: "both", hooks: false },
   redirect: { name: "a redirect is not followed", mode: "both", hooks: false },
   expired: { name: "a 401 forgets the session", mode: "both", hooks: false },
   signOut: { name: "sign-out ends the session on the server and forgets it", mode: "both", hooks: false },
+  // The image scheme (src-tauri/src/images, ADR 0014), driven by script: release mode.
+  imageBranding: { name: "the team's branding loads through the image scheme, and the server received no Authorization for it", mode: "release", hooks: false },
+  imageAvatar: {
+    name: "a member's picture loads through the image scheme with the session's bearer, and is kept in its session's private folder alone: no other file in the app's, the web view's or the run's folders holds it",
+    mode: "release",
+    hooks: false,
+  },
+  imageFromDisk: { name: "after a reload, with the server answering 500, both pictures still load from the disk, and nothing asks the server for them", mode: "release", hooks: false },
+  imageRefused: { name: "image addresses the allowlist refuses (traversal, another authority, a CommunityDragon file, no version) fire 'error' and send nothing", mode: "release", hooks: false },
+  imageFetch: { name: "the page's fetch() of an image address is refused, and sends nothing", mode: "release", hooks: false },
+  imageNavigation: { name: "the page cannot go to an image address: it stays, and nothing is sent", mode: "release", hooks: false },
+  imageSignOut: {
+    name: "sign-out empties the private folder, and within 10 s no file in the app's, the web view's or the run's folders holds the member's picture; in a new document (the check's own reload: phase 7's sign-out makes none) the picture then fires 'error' without a request",
+    mode: "release",
+    hooks: false,
+  },
+  imageSeeded: { name: "a Data Dragon image kept in the cache loads from it with no network request", mode: "release", hooks: false },
+  imageUncached: { name: "a Data Dragon image not in the cache fires 'error' within 10 s when the network refuses it, and nothing is kept", mode: "release", hooks: false },
+  // Files and the clipboard, driven by script: release mode.
+  download: { name: "the page's own download (a Blob, a detached <a download>, a click without a gesture) saves the same bytes in the download folder, and the page stays", mode: "release", hooks: false },
+  clipboard: { name: "text a page writes to the clipboard on a click reaches the system clipboard: pasted back into the page, and read from outside where a reader is installed", mode: "release", hooks: false },
   tokenNativeOnly: { name: "the server never received the token from anywhere but the native side", mode: "both", hooks: false },
   userAgent: { name: "every request the server receives carries the shell's User-Agent, UNIIVERSE-Desktop/<the package's version>: sign-in, server calls and sign-out", mode: "both", hooks: false },
   // The release build in the shell: release mode.
@@ -235,14 +258,17 @@ export function undecided(mode, results) {
 
 /**
  * What the native client's request to the server was for, by its method and path
- * (src-tauri/src/server.rs): sign_in, sign_out or a server_request.
+ * (src-tauri/src/server.rs): sign_in, sign_out, a picture the image scheme fetched (the team's
+ * branding, or a member's picture through its bearer route: src-tauri/src/images/route.rs) or a
+ * server_request.
  * @param {{ method: string, path: string }} request
- * @returns {"sign_in" | "sign_out" | "server_request" | null}
+ * @returns {"sign_in" | "sign_out" | "picture" | "server_request" | null}
  */
 export function requestKind({ method, path }) {
   const pathname = path.split("?")[0];
   if (method === "POST" && pathname === "/api/desktop/session") return "sign_in";
   if (method === "POST" && pathname === "/api/desktop/session/end") return "sign_out";
+  if (method === "GET" && (pathname?.startsWith("/api/branding/") || pathname?.startsWith("/api/desktop/images/"))) return "picture";
   if (pathname?.startsWith("/api/desktop/")) return "server_request";
   return null;
 }
@@ -267,4 +293,29 @@ export function userAgentProblems(requests, version) {
       .map((request) => `${requestKind(request) ?? "another request"} (${request.method}) carried ${request.userAgent === null ? "no User-Agent" : request.userAgent === "" ? "an empty User-Agent" : `the User-Agent ${JSON.stringify(request.userAgent.slice(0, 80))}`}`),
     ...["sign_in", "server_request", "sign_out"].filter((kind) => !kinds.has(/** @type {any} */ (kind))).map((kind) => `no ${kind} request was seen`),
   ];
+}
+
+/**
+ * Which layer refused an image address the page drew (the image checks' refused addresses): the
+ * page's policy, when one of its img-src refusals seen while that address alone was drawn names it,
+ * or else a layer past the policy: the shell's image handler and its allowlist
+ * (src-tauri/src/images/route.rs), or the web view itself. A refusal names the address whole, up to
+ * its path, query or fragment (one may name only the origin of another origin's address), or, for
+ * an address outside http and https, by its scheme alone, as CSP 3's reports name one ("strip URL
+ * for use in reports"; WebKitGTK 2.52 names such an address whole).
+ * On Windows the policy's img-src names https://imagecache.localhost alone, so an address with
+ * another authority or a port never reaches the handler there; on Linux its imagecache: source
+ * admits any authority, and the handler refuses those.
+ * @param {string} address
+ * @param {ReadonlyArray<{ directive: string, blocked: string }>} violations the policy's refusals seen while it alone was drawn
+ * @returns {"the page's policy (img-src)" | "past the page's policy"}
+ */
+export function refusalLayer(address, violations) {
+  const scheme = /^([a-z][a-z0-9+.-]*):/i.exec(address)?.[1].toLowerCase() ?? "";
+  const names = (/** @type {string} */ blocked) =>
+    blocked !== "" &&
+    (address === blocked ||
+      (address.startsWith(blocked) && (blocked.endsWith("/") || "/?#".includes(address.charAt(blocked.length)))) ||
+      (scheme !== "" && scheme !== "http" && scheme !== "https" && blocked.toLowerCase() === scheme));
+  return violations.some(({ directive, blocked }) => directive.startsWith("img-src") && names(blocked)) ? "the page's policy (img-src)" : "past the page's policy";
 }

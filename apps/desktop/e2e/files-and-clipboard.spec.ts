@@ -1,13 +1,14 @@
+import { readFile } from "node:fs/promises";
 import { expect, test } from "@playwright/test";
 import { serverOrigin } from "../build/server-origin.ts";
 import { answer, shellState, withShell } from "./helpers";
 
 /*
   What the desktop's pages hand to the device, in Chromium with the stand-in shell (helpers.ts)
-  answering the server's actions: so far, the text they copy. The file they save (the erasure
-  records) is not checked here yet, and the native shell's own download and clipboard steps are
-  still to be added to scripts/native-check.mjs (docs/2.0/PLAN.md tracks both as not verified in
-  WebView2).
+  answering the server's actions: the text they copy, and the file they save (the erasure records,
+  E4a). The native shell's own steps for both, the download landing in the download folder and the
+  text reaching the system clipboard, are scripts/native-check.mjs's (N3 and N4), in WebKitGTK and
+  in WebView2.
 
   The account details an administrator copies for a member (src/components/admin/account-actions.tsx,
   TemporaryPasswordBox) name the website to sign in at. On the web that is the page's own origin; the
@@ -65,5 +66,44 @@ test("the account details an administrator copies name the website the app talks
   expect(resets).toHaveLength(1);
   expect(resets[0]!.args.path).toBe("/api/desktop/actions/run");
   expect(resets[0]!.args.body?.args).toEqual([expect.any(String)]);
+  expect(rejections).toEqual([]);
+});
+
+/**
+ * The erasure records the stand-in server exports: two synthetic records, their references and
+ * keyed codes made up (the file never names anyone: src/server/privacy/ledger.ts, ErasureExport).
+ */
+const ERASURES = {
+  format: "uniiverse-erasures",
+  version: 1,
+  exportedAt: "2026-12-09T08:15:00.000Z",
+  records: [
+    { reference: "ER-SYN2AB", erasedAt: "2026-11-02T10:00:00.000Z", tokens: [`user:${"a1".repeat(32)}`, `puuid:${"b2".repeat(32)}`], keyCheck: "0123456789abcdef", releasedAt: null },
+    { reference: "ER-SYN3CD", erasedAt: "2026-11-20T16:30:00.000Z", tokens: [`player:${"c3".repeat(32)}`], keyCheck: "fedcba9876543210", releasedAt: "2026-12-01T09:00:00.000Z" },
+  ],
+};
+
+test("the erasure records an administrator exports save as erasure-records-<the export's date>.json, holding the server's answer, and the toast counts them (E4a)", async ({ page }) => {
+  await withShell(page);
+  // Personal data's records section (the desktop window shows one section at a time), as the local Owner.
+  await page.goto("/admin/people/privacy?section=records&as=local-owner");
+  const records = page.getByTestId("erasure-records");
+  const exportButton = records.getByTestId("erasure-export");
+  await expect(exportButton).toBeVisible({ timeout: 60_000 });
+  await answer(page, "exportErasuresAction", { reply: { status: 200, body: { ok: true, result: { ok: true, data: ERASURES }, refresh: false } } });
+
+  // The component's own sequence: a Blob, a detached <a download>, a.click().
+  const [download] = await Promise.all([page.waitForEvent("download"), exportButton.click()]);
+  expect(download.suggestedFilename()).toBe("erasure-records-2026-12-09.json");
+  const saved: unknown = JSON.parse(await readFile(await download.path(), "utf8"));
+  expect(saved).toEqual(ERASURES);
+  await expect(page.getByTestId("toast").filter({ hasText: "exported" })).toContainText("2 record(s) exported.");
+
+  // The export was the server's: one action call through the shell, with nothing to send.
+  const { calls, rejections } = await shellState(page);
+  const exports = calls.filter((c) => c.args.body?.action === "exportErasuresAction");
+  expect(exports).toHaveLength(1);
+  expect(exports[0]!.args.path).toBe("/api/desktop/actions/run");
+  expect(exports[0]!.args.body?.args).toEqual([]);
   expect(rejections).toEqual([]);
 });

@@ -80,6 +80,7 @@ export interface EndResult {
 }
 export declare function identity(process: { pid: number; created: string | null }): string;
 export declare function processTree(snapshot: SnapshotProcess[], roots: Identified[]): SnapshotProcess[];
+export declare function webViewDataFolders(commandLines: readonly string[], exeName: string): string[];
 export declare function describeEnd(result: EndResult): string;
 export declare function primaryMonitor(monitors: Array<Omit<Monitor, "scale">>): Monitor | null;
 export declare function placedFromWin32(window: Win32Window | null): Placed | null;

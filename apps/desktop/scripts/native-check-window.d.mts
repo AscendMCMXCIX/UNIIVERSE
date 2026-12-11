@@ -24,6 +24,7 @@ export interface PageAt {
   document: string | null;
 }
 export declare function pageStayed(home: PageAt, at: PageAt | null | undefined): boolean;
+export declare function describeHandOff(opener: boolean, asked: number): string;
 export declare const BACKUP_SUFFIX: string;
 export declare const NONE_SUFFIX: string;
 export declare function setAside(file: string): boolean;
