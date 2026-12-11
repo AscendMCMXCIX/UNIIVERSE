@@ -14,6 +14,8 @@ The website's own testing rules stay in `CLAUDE.md` §2 and `docs/CI_USAGE.md`. 
 
 The Windows runs this file cites, all on GitHub's windows-2025 runner with WebView2 158, in Desktop workflow runs started by hand (none is in CI: phase 7's pull request, #387, is a draft):
 
+- **48829656594**: at `14ebb81`, on the check ref `2.0/windows-check/m1-window-state`, without the package checks: a branch not on the phase branch, whose shell differs from `68d5a1d`'s only in `window_state.rs`. `cargo test` passed in full, `tests/images.rs`'s 34 among it, and both native checks passed with the same counts as in 48809570850; the job failed on the lifecycle spec's case 7, past its 30 s bound (`PLAN.md` §8);
+- **48809570850**: at `68d5a1d`, on the check ref `2.0/windows-check/m1-native`, without the package checks: the native shell group's fixes. Both native checks passed with ADR 0023's shell, `imageNavigation` among them (§4), and `cargo test` stopped at the lib's window state race test, outside the fixes, before `tests/images.rs`;
 - **48780772937**: the exit check at `eb0693c`, phase 7 joined, with the package checks: on Windows every check that ran passed but the release shell's `imageNavigation` (§4); the run's Linux job passed;
 - **48767667744**: at `ab732f2`, before step 7s's checks were joined, with the package checks: both jobs passed; the exit run's times are compared with it (§5);
 - **48730525376**: the local copy's lane at `eaa5809`, with the native check in one mode;
