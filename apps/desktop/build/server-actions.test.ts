@@ -47,6 +47,12 @@ const useServer = async (source: string) => isUseServerProgram(await program(sou
 const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 /** The build's refusal of an actions folder that is not a directory, naming the folder exactly as it was given. */
 const notADirectory = (dir: string) => new RegExp(`${escapeRegExp(dir)}, the web's src/server/actions, is not a directory`);
+/**
+ * A pattern for a file that a build's refusal names, from its path in the build's root
+ * ("src/server/actions/lineup.ts"). The refusal writes the file as node:path resolves it on this host,
+ * with "\" on Windows, which the message's JSON doubles.
+ */
+const fileNamed = (path: string) => path.split("/").map(escapeRegExp).join(process.platform === "win32" ? String.raw`\\\\` : "/");
 
 let webModules: Promise<{ file: string; program: Program }[]> | undefined;
 /** Every module of the web app, read as the step reads it (once for the file). */
@@ -484,11 +490,11 @@ describe("a build", () => {
     const plain = `import { saveLineupAction } from "./server/actions/lineup";\nvoid saveLineupAction("x");\n`;
     for (const action of ["lineup", "large"]) {
       write(`src/asset-${action}.ts`, `${plain}console.log(new URL("./server/actions/${action}.ts", import.meta.url).href);\n`);
-      await expect(bundle(`src/asset-${action}.ts`, undefined, undefined, { sourcemap: false }), action).rejects.toThrow(new RegExp(`assets/${action}-.*\\.ts is \\[".*src/server/actions/${action}\\.ts"\\], in src/server/actions, as a file`));
+      await expect(bundle(`src/asset-${action}.ts`, undefined, undefined, { sourcemap: false }), action).rejects.toThrow(new RegExp(`assets/${action}-.*\\.ts is \\[".*${fileNamed(`src/server/actions/${action}.ts`)}"\\], in src/server/actions, as a file`));
     }
     write("src/asset-worker.ts", `self.postMessage(new URL("./server/actions/lineup.ts", import.meta.url).href);\n`);
     write("src/starts-asset-worker.ts", `${plain}new Worker(new URL("./asset-worker.ts", import.meta.url), { type: "module" });\n`);
-    await expect(bundle("src/starts-asset-worker.ts")).rejects.toThrow(/a worker bundle holds \[".*src\/server\/actions\/lineup\.ts"\], in src\/server\/actions, as a file/);
+    await expect(bundle("src/starts-asset-worker.ts")).rejects.toThrow(new RegExp(String.raw`a worker bundle holds \[".*${fileNamed("src/server/actions/lineup.ts")}"\], in src/server/actions, as a file`));
   });
 
   it("still inlines a small asset that is not a script, as Vite does", async () => {

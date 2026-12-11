@@ -231,6 +231,13 @@ describe("a swap, on Windows", () => {
   });
 });
 
+/**
+ * A pattern for a file that a build's refusal names, from its path in the build's root
+ * ("src/server/db/client.ts"). The refusal writes the file as node:path resolves it on this host, with
+ * "\" on Windows, which the message's JSON doubles.
+ */
+const fileNamed = (path: string) => path.split("/").map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join(process.platform === "win32" ? String.raw`\\\\` : "/");
+
 describe("a build with swaps", () => {
   const root = realDir(mkdtempSync(join(tmpdir(), "uniiverse-platform-swap-")));
   afterAll(() => rmSync(root, { recursive: true, force: true }));
@@ -430,8 +437,8 @@ describe("a build with swaps", () => {
   });
 
   it("fails a build that ships a swapped module's source as an asset, from the page or from a worker", async () => {
-    await expect(bundle(DB_SWAP(), {}, { entry: "src/asset-of-original.ts" })).rejects.toThrow(/assets\/client-.*\.ts is \[".*src\/server\/db\/client\.ts"\], which the desktop replaces .* as a file/);
-    await expect(bundle({ ...DB_SWAP(), ...PLATFORM_SWAP() }, {}, { entry: "src/starts-asset-of-original.ts" })).rejects.toThrow(/a worker bundle holds \[".*src\/server\/db\/client\.ts"\] as a file/);
+    await expect(bundle(DB_SWAP(), {}, { entry: "src/asset-of-original.ts" })).rejects.toThrow(new RegExp(String.raw`assets/client-.*\.ts is \[".*${fileNamed("src/server/db/client.ts")}"\], which the desktop replaces .* as a file`));
+    await expect(bundle({ ...DB_SWAP(), ...PLATFORM_SWAP() }, {}, { entry: "src/starts-asset-of-original.ts" })).rejects.toThrow(new RegExp(String.raw`a worker bundle holds \[".*${fileNamed("src/server/db/client.ts")}"\] as a file`));
   });
 
   it("keeps the inline limit a config sets, for every file but a script, which stays a file", async () => {
