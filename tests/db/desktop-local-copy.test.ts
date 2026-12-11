@@ -9,7 +9,7 @@ import { classify, CopyStop, type Classification, type CopyFailure, type StopCop
 import { StageError } from "../../apps/desktop/src/platform/db-check";
 import { CopyStuckError, WorkerLoadError } from "../../apps/desktop/src/platform/db-messages";
 import { prepareLocalDatabase } from "../../apps/desktop/src/platform/db-prepare";
-import { screenFor } from "../../apps/desktop/src/platform/start-screen-model";
+import { reasonFor, screenFor } from "../../apps/desktop/src/platform/start-screen-model";
 import { TEST_FIXTURES, testMigrationList } from "../../apps/desktop/src/testing/test-migrations";
 import { newDevice, removeFolders, type Device, type StartOptions } from "./desktop-copy-harness";
 
@@ -791,6 +791,29 @@ describe("what a start does with the copy it finds (part 2)", { timeout: 60_000 
     expect(rebuilt.repaired).toBe("damaged");
     expect(d.workers).toEqual(["control", "create"]);
     expect(d.stored()).toEqual({ rebuilds: [t0 + HOUR, t0 + 24 * HOUR] });
+  });
+
+  it("counts the member's Repairs toward the limit: after two Repairs in 24 hours, damage stops at the limit with the copy kept, and the screen says what holds (M1-LC-2)", async () => {
+    const { device: d, seal } = await sealedDevice();
+    let copyId = seal.copyId;
+    for (const repair of [1, 2]) {
+      d.log.requestRepair(copyId);
+      const repaired = await d.start(testBuild());
+      expect(repaired.repaired, `Repair ${repair}`).toBe("member");
+      copyId = repaired.seal.copyId;
+      await d.quit();
+    }
+    expect(d.stored()).toEqual({ rebuilds: [d.now, d.now] });
+
+    // Damage met while the app runs, after the two Repairs: the start would replace the copy by itself.
+    d.log.markDamaged(copyId, "XX001");
+    const stop = await d.stop(testBuild());
+    expect(stop).toMatchObject({ reason: "limit", failure: null, copyId, copy: "kept" });
+    expect(d.workers).toEqual([]);
+    expect(d.root.removals()).toEqual([]);
+    expect(d.root.seal()?.copyId).toBe(copyId);
+    expect(screenFor(stop.reason, stop.copy)).toEqual({ title: "Your local copy needs to be replaced again", body: "It has been replaced more than once in the last 24 hours, so UNIIVERSE won't replace it on its own yet. Try again later, or choose Repair to replace it now.", actions: ["retry", "repair"] });
+    expect(reasonFor(stop)).toBe("The local database could not be opened: it has already been replaced more than once in the last 24 hours");
   });
 
   it("repairs past the limit when the member asks, never past the control check, and takes the request either way", async () => {

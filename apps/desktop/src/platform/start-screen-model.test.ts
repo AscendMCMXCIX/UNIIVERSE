@@ -70,7 +70,7 @@ describe("the stop screens", () => {
       "storage-unavailable": { title: "UNIIVERSE couldn't read your local copy", body: "Something on this computer is blocking its files.", actions: ["retry", "repair"] },
       stuck: { title: "Opening your local copy is taking too long", body: "UNIIVERSE stopped waiting for it. Try again, or choose Repair to replace it.", actions: ["retry", "repair"] },
       "app-broken": { title: "UNIIVERSE couldn't prepare your local copy", body: "Your local copy has not been changed. Install the latest version of UNIIVERSE.", actions: ["retry"] },
-      limit: { title: "Your local copy keeps getting damaged", body: "UNIIVERSE has replaced it twice today. Your disk may have a problem.", actions: ["retry", "repair"] },
+      limit: { title: "Your local copy needs to be replaced again", body: "It has been replaced more than once in the last 24 hours, so UNIIVERSE won't replace it on its own yet. Try again later, or choose Repair to replace it now.", actions: ["retry", "repair"] },
       unknown: { title: "UNIIVERSE couldn't open your local copy", body: "Try again, or choose Repair to replace it.", actions: ["retry", "repair"] },
     });
   });
@@ -111,7 +111,23 @@ describe("the stop screens", () => {
     // The window's own failures say it once.
     expect(reasonFor({ reason: "stuck", failure: { stage: "watchdog", message: "The local database could not be opened: it was still opening after 60 s" } })).toBe("The local database could not be opened: it was still opening after 60 s");
     expect(reasonFor({ reason: "unsupported", failure: null })).toBe("The local database could not be opened: this web view has no private file system for it");
-    expect(reasonFor({ reason: "limit", failure: null })).toBe("The local database could not be opened: it has been replaced twice in the last 24 hours");
+    expect(reasonFor({ reason: "limit", failure: null })).toBe("The local database could not be opened: it has already been replaced more than once in the last 24 hours");
+  });
+
+  it("say at the limit what holds after the member's Repairs as after automatic replacements: no blame on damage or the disk, and no count it cannot know (M1-LC-2)", () => {
+    // The limit counts every replacement of the last 24 hours, Repairs included (recovery-log.ts), and
+    // stops a replacement the start would make by itself for damage, another version's copy or a
+    // failed upgrade. It may stop after two Repairs and no damage, or after three replacements.
+    for (const copy of COPIES) {
+      const screen = screenFor("limit", copy);
+      expect(screen.title).toBe("Your local copy needs to be replaced again");
+      expect(screen.body).toBe("It has been replaced more than once in the last 24 hours, so UNIIVERSE won't replace it on its own yet. Try again later, or choose Repair to replace it now.");
+      expect(`${screen.title} ${screen.body ?? ""}`).not.toMatch(/damag|disk|twice|two/i);
+    }
+    const reason = reasonFor({ reason: "limit", failure: null });
+    expect(reason).not.toMatch(/damag|disk|twice|two/i);
+    // A limit met with the failure that asked for the replacement shows that failure, as every stop does.
+    expect(reasonFor({ reason: "limit", failure: { stage: "open", message: "PGlite failed to initialize properly" } })).toBe("The local database could not be opened: PGlite failed to initialize properly");
   });
 });
 

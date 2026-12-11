@@ -931,7 +931,7 @@ test.describe("the local copy's lifecycle", () => {
       const before = await onDisk(files);
       await goto(page);
       const stop = await stopsWith(page, "limit");
-      await expect(stop.getByRole("heading", { level: 1 })).toHaveText("Your local copy keeps getting damaged");
+      await expect(stop.getByRole("heading", { level: 1 })).toHaveText("Your local copy needs to be replaced again");
       await expect(stop.getByRole("button", { name: "Try again" })).toBeVisible();
       await expect(stop.getByRole("button", { name: "Repair" })).toBeVisible();
       // Read once the stopped start's worker has let go of the files. Nothing deleted: the seal kept,

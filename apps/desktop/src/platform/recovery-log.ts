@@ -2,8 +2,10 @@
   The recovery log: what the local copy's recovery remembers between starts (copy-lifecycle.ts), in
   localStorage under "uniiverse.copy.recovery", outside the copy, so a deleted or damaged copy
   cannot take it with it:
-    - rebuilds: when each automatic rebuild began, for the limit of two in 24 hours. A rebuild is
-      written before its deletion starts, so one cut short still counts;
+    - rebuilds: when each rebuild began, the member's Repairs included, for the limit: once two
+      began in the last 24 hours, a start no longer replaces the copy by itself (copy-lifecycle.ts,
+      MAX_AUTO_REBUILDS_24H), while a Repair still goes past the limit and counts in its turn. A
+      rebuild is written before its deletion starts, so one cut short still counts;
     - damaged: the copy that met damage while the app ran (a runtime message), which the next start
       rebuilds;
     - repair: the copy the member asked to repair (Repair), which the next start rebuilds past the
@@ -15,7 +17,7 @@
 
 export const RECOVERY_KEY = "uniiverse.copy.recovery";
 
-/** The window over which automatic rebuilds are counted (ms). */
+/** The window over which rebuilds are counted, Repairs included (ms). */
 export const RECOVERY_WINDOW_MS = 24 * 60 * 60 * 1000;
 
 export interface RecoveryLog {

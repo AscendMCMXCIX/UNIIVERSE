@@ -76,7 +76,10 @@ const SCREENS: Record<StopReason, StopScreen> = {
   stuck: { title: "Opening your local copy is taking too long", body: "UNIIVERSE stopped waiting for it. Try again, or choose Repair to replace it.", actions: ["retry", "repair"] },
   // Its body says what became of the copy: ABOUT_THE_COPY.
   "app-broken": { title: "UNIIVERSE couldn't prepare your local copy", actions: ["retry"] },
-  limit: { title: "Your local copy keeps getting damaged", body: "UNIIVERSE has replaced it twice today. Your disk may have a problem.", actions: ["retry", "repair"] },
+  // The limit counts every replacement of the last 24 hours, the member's Repairs included
+  // (recovery-log.ts): what it says must hold after two Repairs and no damage, and after three
+  // replacements, so it blames neither damage nor the disk, and gives no count (M1-LC-2).
+  limit: { title: "Your local copy needs to be replaced again", body: "It has been replaced more than once in the last 24 hours, so UNIIVERSE won't replace it on its own yet. Try again later, or choose Repair to replace it now.", actions: ["retry", "repair"] },
   unknown: { title: "UNIIVERSE couldn't open your local copy", body: "Try again, or choose Repair to replace it.", actions: ["retry", "repair"] },
 };
 
@@ -108,7 +111,7 @@ export function screenFor(reason: StopReason, copy: StopCopy): StopScreen {
 /** What a stop says when nothing was met: the window's own checks. */
 const UNMET: Partial<Record<StopReason, string>> = {
   unsupported: "this web view has no private file system for it",
-  limit: "it has been replaced twice in the last 24 hours",
+  limit: "it has already been replaced more than once in the last 24 hours",
 };
 
 /** The reason shown on the device, in ADR 0013's words. */

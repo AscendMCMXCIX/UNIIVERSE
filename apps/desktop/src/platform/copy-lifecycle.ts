@@ -17,8 +17,10 @@
     - a busy copy, a full disk, a lack of memory, storage that cannot be read, an unsupported web
       view, an opening that hangs, a broken build and a control check that fails never delete
       anything;
-    - at most one automatic rebuild per start, and two in 24 hours (the recovery log); the member's
-      Repair goes past these limits, never past the control check;
+    - at most one rebuild per start; and once two rebuilds began in the last 24 hours, the member's
+      Repairs counted with the rest (the recovery log), a start no longer rebuilds by itself: it
+      stops at the limit. The member's Repair goes past these limits, never past the control check,
+      and counts in its turn (M1-LC-2);
     - the seal is written last, once the worker reports the new copy ready and checked, so a copy cut
       short is never taken for a complete one.
   Every dependency is given (CopyDeps): the window passes the OPFS root, its workers and
@@ -206,7 +208,11 @@ export interface MemoryCopy<C> extends OpenedDatabase<C> {
 
 /** Less free storage than this, and a failure to open, create or migrate is a full disk. */
 export const LOW_STORAGE_BYTES = 64 * 1024 * 1024;
-/** Automatic rebuilds allowed in 24 hours (recovery-log.ts); the member's Repair is not held to it. */
+/**
+ * Rebuilds in 24 hours, the member's Repairs counted with the rest (recovery-log.ts), after which a
+ * start no longer rebuilds by itself and stops at the limit; the member's Repair is not held to it,
+ * and is counted in its turn.
+ */
 export const MAX_AUTO_REBUILDS_24H = 2;
 
 const nameOf = (error: unknown): string | undefined => {
