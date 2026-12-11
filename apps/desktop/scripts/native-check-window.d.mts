@@ -17,6 +17,13 @@ export declare const HIDDEN_LOOKS: number;
 export declare function notSeenYet(): FirstAppearance;
 export declare function noteLook(seen: FirstAppearance, look: { at: number; window: "hidden" | "shown" | null; shownAt?: number }): boolean;
 export declare function judgeFirstAppearance(first: FirstAppearance, options: { watchedFor: number; hiddenUnseenBecause?: string | null }): Verdict;
+/** Where the page is, as the check reads it: its origin, its path, and the mark its document carries (null: none). */
+export interface PageAt {
+  origin: string;
+  path: string;
+  document: string | null;
+}
+export declare function pageStayed(home: PageAt, at: PageAt | null | undefined): boolean;
 export declare const BACKUP_SUFFIX: string;
 export declare const NONE_SUFFIX: string;
 export declare function setAside(file: string): boolean;

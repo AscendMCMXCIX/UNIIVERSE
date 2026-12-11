@@ -14,6 +14,7 @@ import {
   noteLook,
   notSeenYet,
   onInterrupt,
+  pageStayed,
   putBack,
   setAside,
 } from "./native-check-window.mjs";
@@ -94,6 +95,39 @@ describe("the window's first appearance, as the native check judges it", () => {
       status: "fail",
       detail: "not shown within 12 s; its window was found hidden at 0.80 s",
     });
+  });
+});
+
+/*
+  Whether the page stayed, after the check sent it to an address the shell must refuse (or hand to
+  the system browser): judged by the document the window holds, not by the page's address, which the
+  app's own router moves within its document. Desktop run 48705294799: the release build's start sent
+  "/" to /public while the check went through the refused addresses on Windows, and the check, which
+  compared paths, counted ipc://localhost as an address the page had left for.
+*/
+describe("whether the page stayed, as the native check judges it", () => {
+  const HOME = { origin: "https://tauri.localhost", path: "/", document: "mark-1" };
+
+  it("the app's router moving the address within its document is not leaving: the start's / to /public", () => {
+    expect(pageStayed(HOME, { origin: "https://tauri.localhost", path: "/public", document: "mark-1" })).toBe(true);
+    expect(pageStayed(HOME, { ...HOME })).toBe(true);
+  });
+
+  it("a new document is leaving, at the same address too: it carries no mark, or another", () => {
+    expect(pageStayed(HOME, { origin: "https://tauri.localhost", path: "/", document: null })).toBe(false);
+    expect(pageStayed(HOME, { origin: "https://tauri.localhost", path: "/", document: "mark-0" })).toBe(false);
+  });
+
+  it("another origin is leaving, and so is a page that could not be read", () => {
+    expect(pageStayed(HOME, { origin: "https://ipc.localhost", path: "/native-check-6", document: null })).toBe(false);
+    expect(pageStayed(HOME, { origin: "null", path: "blank", document: "mark-1" })).toBe(false);
+    expect(pageStayed(HOME, null)).toBe(false);
+    expect(pageStayed(HOME, undefined)).toBe(false);
+  });
+
+  it("a home whose document was never marked matches no page, not even an unmarked one", () => {
+    const unmarked = { ...HOME, document: null };
+    expect(pageStayed(unmarked, { ...HOME, document: null })).toBe(false);
   });
 });
 

@@ -99,7 +99,7 @@ import { homedir, tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildWin32Tool, centreOn, defaultPlacement, describeEnd, endProcessTree, fitOn, identity, normalOnScreen, outerRect, placedFromWin32, primaryMonitor, processTree, runWin32Tool } from "./native-check-win32.mjs";
-import { judgeFirstAppearance, noteLook, notSeenYet, onInterrupt, putBack, setAside } from "./native-check-window.mjs";
+import { judgeFirstAppearance, noteLook, notSeenYet, onInterrupt, pageStayed, putBack, setAside } from "./native-check-window.mjs";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const option = (name, fallback) => {
@@ -939,7 +939,8 @@ try {
           (error) => done({ ok: false, kind: error && typeof error === "object" && typeof error.kind === "string" ? error.kind : null, error: typeof error === "string" ? error : String(error && error.message ? error.message : error) }));`,
       args: [],
     });
-  const where = async () => (await inPage("return { origin: location.origin, path: location.pathname };")).value;
+  /** Where the page is: its origin, its path, and the mark the navigation checks gave its document (null: none, as in any new document). */
+  const where = async () => (await inPage("return { origin: location.origin, path: location.pathname, document: window.__nativeCheckDocument ?? null };")).value;
   const invoke = (command, args = {}) => inPage(`return await window.__TAURI_INTERNALS__.invoke(${JSON.stringify(command)}, ${JSON.stringify(args)});`);
   const status = async () => (await invoke("session_status")).value;
   const settle = () => inPage("await new Promise((r) => setTimeout(r, 400));");
@@ -1152,13 +1153,24 @@ try {
   );
 
   // ---- Navigation and new windows: the shell's policy (src-tauri/src/links.rs) ----
-  const home = await where();
-  const stayed = (at) => at?.origin === home.origin && at?.path === home.path;
+  // The page has stayed while the window holds the same document, which the check marks
+  // (native-check-window.mjs, pageStayed): not while its address is the same, since the app's own
+  // router moves the address within the document (the release build's start sends "/" to /public,
+  // on Windows at times while these checks run: Desktop run 48705294799).
+  /** Gives the page's document a mark of its own: a new document, at any address, has none. */
+  const markDocument = async () => {
+    const mark = randomUUID();
+    await inPage(`window.__nativeCheckDocument = ${JSON.stringify(mark)};`);
+    return mark;
+  };
+  const home = { ...(await where()), document: await markDocument() };
+  const stayed = (at) => pageStayed(home, at);
   /** Back to the page the checks started from if a navigation took the web view elsewhere (a failed check), so the checks after it still run in the app. */
   const backHome = async () => {
     if (stayed(await where().catch(() => null))) return;
     await wd("POST", `/session/${session}/url`, { url: `${home.origin}${home.path}` });
     await until("the app's page again", async () => (await inPage("return document.readyState === 'complete' && typeof window.__TAURI_INTERNALS__ === 'object';")).value);
+    home.document = await markDocument();
   };
   const windowCount = async () => (await wd("GET", `/session/${session}/window/handles`)).length;
 

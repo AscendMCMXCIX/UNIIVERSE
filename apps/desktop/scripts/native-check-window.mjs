@@ -5,6 +5,8 @@
   - whether the window started hidden and was shown before the shell's fallback could show it, from
     what the check saw of it at each look: when the app's own window was first found, how many looks
     found it hidden, and when it was first seen shown;
+  - whether the window still holds the app's page after the page was sent to an address (the shell's
+    navigation policy): the same document, which the check marks, at the same origin;
   - the member's window-state.json, which the check's launches share on Windows, set aside on disk
     (renamed beside itself) while the check runs, so that a run that is killed leaves it to be put
     back by the next one, and put back when the check ends or is interrupted.
@@ -75,6 +77,21 @@ export function judgeFirstAppearance(first, { watchedFor, hiddenUnseenBecause = 
   if (looks < HIDDEN_LOOKS) return { status: "fail", detail: `${seen}; hidden for less than one look's interval, as a window shown as it is made is, not until its first page load` };
   if (!(after < SHOWN_WITHIN)) return { status: "fail", detail: `${seen}; not clearly before the fallback, which shows the window ${FALLBACK_SECONDS} s after it is built (due within ${SHOWN_WITHIN} s of its being found)` };
   return { status: "pass", detail: `${seen}, before the fallback could show it (${FALLBACK_SECONDS} s after the window is built)` };
+}
+
+// ---- The page the window holds ----
+/**
+ * Whether the window still holds the page the checks started from: `home` is where the page was,
+ * with the mark the check gave its document (window.__nativeCheckDocument), and `at` where it is now,
+ * with the mark its document carries (null: none; `at` itself null when the page could not be read).
+ * A navigation the shell lets through makes a new document, which carries no mark, whatever its
+ * address; one the shell refuses leaves the document as it was. The address is not compared: the
+ * app's own router moves it within the document, out of any navigation policy's sight. The release
+ * build's start sends "/" to /public once it has opened the copy, which on Windows can come while
+ * the checks run (Desktop run 48705294799 took that move for a page that had left).
+ */
+export function pageStayed(home, at) {
+  return typeof home.document === "string" && at?.document === home.document && at.origin === home.origin;
 }
 
 // ---- The member's window state, set aside on disk ----
