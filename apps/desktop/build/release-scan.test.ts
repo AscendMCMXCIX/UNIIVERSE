@@ -4,10 +4,11 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { build } from "vite";
 import { afterAll, describe, expect, it } from "vitest";
 import type { ChunkRecord, ModuleRecord, PageReport, WorkerReport } from "./build-report.ts";
 import { REPORT_VERSION, TESTING_DIR } from "./release-graph.mjs";
-import { isSecretCandidate, LOOPBACK_ORIGIN, parseEnvFile, readExceptions, run, secretValues, TEST_MARKERS } from "./release-scan.mjs";
+import { isSecretCandidate, LOOPBACK_ORIGIN, parseEnvFile, readExceptions, refusedDataUrls, run, secretValues, TEST_MARKERS } from "./release-scan.mjs";
 import { scannedNames } from "./server-names.mjs";
 
 /*
@@ -235,6 +236,62 @@ describe("(c) file types", () => {
     const fixture = base();
     const result = scanFixture({ ...fixture, resourceIcons: ["gold.png"], files: { ...fixture.files, "notes.txt": "x", "assets/logo.png": "x", "resource-icons/silver.png": "x", "assets/x.MJS": "y" } });
     for (const file of ["notes.txt", "assets/logo.png", "resource-icons/silver.png", "assets/x.MJS"]) expectFinding(result, "c", `${file} is not a type the app serves`);
+  });
+
+  // Vite inlines a file that a `new URL()` asks for with ?inline as a data: URL, whatever the inline
+  // limit, with the type its extension gives: a .ts file is video/mp2t and a .tsx file
+  // application/octet-stream (Vite 8.4's table has no tsx). The file's text is then base64 inside a
+  // chunk, where the other checks cannot read it.
+  it.each([
+    ["video/mp2t", "an inlined .ts file"],
+    ["application/octet-stream", "an inlined .tsx file"],
+    ["text/javascript", "an inlined script"],
+  ])("fails on a data: URL of %s in a chunk: %s", (type) => {
+    const result = scanFixture(withChunk(`const u=new URL("data:${type};base64,ZXhwb3J0IGNvbnN0IHg9MTs=",import.meta.url).href;`));
+    expectFinding(result, "c", `assets/page-H8.js holds 1 data: URL of a type that is not an image or a font (${type})`);
+  });
+
+  it("fails on such a data: URL in the page and in a style sheet, and on one with no type, which is text", () => {
+    const fixture = base();
+    const result = scanFixture({
+      ...fixture,
+      html: fixture.html.replace("</head>", `<link rel="prefetch" href="data:application/json;base64,e30="></head>`),
+      files: { ...fixture.files, "assets/index-C3.css": "body{margin:0;background:url(data:,x)}" },
+    });
+    expectFinding(result, "c", "index.html holds 1 data: URL of a type that is not an image or a font (application/json)");
+    expectFinding(result, "c", "assets/index-C3.css holds 1 data: URL of a type that is not an image or a font (text/plain)");
+  });
+
+  it("passes a data: URL of an image or a font type, in a chunk, the page or a style sheet", () => {
+    const fixture = withChunk(`const u="data:image/png;base64,iVBORw0KGgo=";`);
+    const result = scanFixture({
+      ...fixture,
+      html: fixture.html.replace("</head>", `<link rel="icon" href="data:image/x-icon;base64,AAABAA=="></head>`),
+      files: { ...fixture.files, "assets/index-C3.css": `body{margin:0;background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'/%3E")}@font-face{src:url(data:font/woff2;base64,d09GMg==)}` },
+    });
+    expect(result.code, result.output).toBe(0);
+  });
+
+  it("finds the data: URLs a real build writes for source files a `new URL()` asks for with ?inline, inline limit 0, whose text no other check can read", async () => {
+    const dir = join(root, "inline-build");
+    mkdirSync(join(dir, "src"), { recursive: true });
+    writeFileSync(join(dir, "src/swapped.ts"), `export const where = "inlined-module-text";\n`);
+    writeFileSync(join(dir, "src/action.tsx"), `export const action = () => "inlined-action-text";\n`);
+    writeFileSync(join(dir, "src/main.ts"), `console.log(new URL("./swapped.ts?inline", import.meta.url).href, new URL("./action.tsx?inline", import.meta.url).href);\n`);
+    const result = await build({ root: dir, configFile: false, logLevel: "silent", build: { write: false, outDir: join(dir, "dist"), assetsInlineLimit: 0, rolldownOptions: { input: join(dir, "src/main.ts") } } });
+    const code = (Array.isArray(result) ? result : [result]).flatMap((r) => ("output" in r ? r.output : [])).flatMap((o) => (o.type === "chunk" ? [o.code] : [])).join("\n");
+    const refused = refusedDataUrls(code);
+    expect(refused.found, code).toBe(2);
+    expect([...refused.types].sort()).toEqual(["application/octet-stream", "video/mp2t"]);
+    expect(code).not.toContain("inlined-module-text");
+    const decoded = [...code.matchAll(/data:[^;]+;base64,([A-Za-z0-9+/=]+)/g)].map((match) => Buffer.from(match[1]!, "base64").toString("utf8")).join("\n");
+    expect(decoded).toContain("inlined-module-text");
+    expect(decoded).toContain("inlined-action-text");
+  });
+
+  it("reads `data:` only where a data: URL is written: an object's data key, a template's text, a pattern or a sentence is none", () => {
+    const result = scanFixture(withChunk("const a={data:n/r,b:1},t=`data:${e};base64,${s}`,p=/^data:image\\/(png|jpeg);base64,/,h=\"data: a, b\";"));
+    expect(result.code, result.output).toBe(0);
   });
 });
 

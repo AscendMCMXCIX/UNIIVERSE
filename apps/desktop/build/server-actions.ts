@@ -28,8 +28,9 @@ import { absoluteId, isInside, pathKey, realKey, sourceFile, WINDOWS } from "./p
       module whose exports were inlined is in no chunk's list. Its modules, not only its files: a
       second id of a stubbed file (its source as text, with ?raw) is not the stub.
     - No script is inlined as a data URL (assetsInlineLimit), so a file of src/server/actions that
-      the code references stays a file of the bundle. The one route left: a URL that asks for
-      inlining with ?inline, which no check here sees.
+      the code references stays a file of the bundle. A URL that asks for inlining with ?inline is
+      not seen here: Vite reads that file outside the plugins' hooks. The release scan refuses the
+      data URL it makes, whose type is not an image's or a font's (release-scan.mjs, check c).
     - Worker bundles get noServerActions(), which fails the build if a worker reaches an action, or
       any module of src/server/actions, or holds one of its files.
 
@@ -221,7 +222,8 @@ export function serverActions(options: { lists: ActionLists; client: string; act
     },
     config(config) {
       // Vite inlines a file smaller than assetsInlineLimit as a data URL in the code, which no check
-      // reads. A script stays a file of the bundle, which generateBundle reads.
+      // here reads (the release scan refuses, in the release build, a data URL that is not an image
+      // or a font). A script stays a file of the bundle, which generateBundle reads.
       const limit = config.build?.assetsInlineLimit;
       return { build: { assetsInlineLimit: (file, content) => (SCRIPT.test(file) ? false : typeof limit === "function" ? limit(file, content) : limit === undefined ? undefined : content.length < limit) } };
     },

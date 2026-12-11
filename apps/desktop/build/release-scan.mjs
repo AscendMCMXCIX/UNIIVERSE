@@ -22,7 +22,12 @@ import { countNames, scannedNames } from "./server-names.mjs";
     (b) no demo database image: no demo-db* file, no .tar, .tgz or .gz file, no gzip header (1f 8b)
         and no tar header ("ustar" at byte 257) in any file;
     (c) only the types the app serves: html, js, css, wasm, data and woff2, and .png only as
-        resource-icons/<name> for the names the resource-icons step records in the report;
+        resource-icons/<name> for the names the resource-icons step records in the report; and in
+        the page, a script or a style sheet, a data: URL only of an image or a font type
+        (DATA_URL_TYPES). Vite inlines a file that a `new URL()` asks for with ?inline as a data:
+        URL, whatever the inline limit and unseen by the build's own checks, with the type its
+        extension gives: a .ts file is video/mp2t, a .tsx file application/octet-stream. Its text
+        would then be base64, which no other check here reads;
     (d) no test hook: no __desktopDb, __desktopRouter, __desktopNavTimings or __desktopBoot, no
         prototype store name ("uniiverse-prototype-"), no demo image name ("demo-db.tar.gz"), no
         test migration ("e2e_", "test-migrations") in any file, the worker's included; no module
@@ -61,6 +66,8 @@ export const RELEASE_FLAVOR = "release";
 export const TEST_FLAVOR = "desktop-test";
 /** The file types the release build may hold (check c). */
 export const SERVED_TYPES = Object.freeze(["html", "js", "css", "wasm", "data", "woff2"]);
+/** The types a data: URL may have in the page, a script or a style sheet (check c): images and fonts. */
+export const DATA_URL_TYPES = Object.freeze(["image/apng", "image/avif", "image/bmp", "image/gif", "image/jpeg", "image/png", "image/svg+xml", "image/webp", "image/x-icon", "image/vnd.microsoft.icon", "font/otf", "font/ttf", "font/woff", "font/woff2"]);
 /** Where the resource-icons step puts its files (check c). */
 export const RESOURCE_ICONS_DIR = "resource-icons/";
 /** The test hooks' and the demo image's marks, in no file of the release build (check d). */
@@ -333,6 +340,38 @@ export function folderMismatch(files, page, worker, label) {
 /** @param {string} file */
 const baseName = (file) => file.split("/").pop() ?? file;
 
+/*
+  A data: URL as RFC 2397 writes it, `data:[<type>/<subtype>][;<parameter>]*,`, where the type is one
+  of the registered top-level types, as every type Vite gives an inlined file is (its table's, or
+  application/octet-stream). So an object's `data` key before a division (`{data:n/r,`), a template
+  that puts a type together, a pattern and a sentence are not taken for one. A data: URL with no type
+  is text/plain.
+*/
+const RESTRICTED_NAME = "[A-Za-z0-9!#$&^_.+-]+";
+const DATA_URL = new RegExp(
+  String.raw`(?<![A-Za-z0-9_$.\-])data:((?:application|audio|font|image|message|model|multipart|text|video)/${RESTRICTED_NAME})?(?:;${RESTRICTED_NAME}(?:=[A-Za-z0-9!#$&^_.+%-]*)?)*,`,
+  "gi",
+);
+
+/**
+ * The data: URLs in a text whose type is not an image's or a font's (DATA_URL_TYPES): how many, and
+ * their types in the order they first occur.
+ * @param {string} text
+ * @returns {{ found: number, types: string[] }}
+ */
+export function refusedDataUrls(text) {
+  let found = 0;
+  /** @type {Set<string>} */
+  const types = new Set();
+  for (const match of text.matchAll(DATA_URL)) {
+    const type = (match[1] ?? "text/plain").toLowerCase();
+    if (DATA_URL_TYPES.includes(type)) continue;
+    found += 1;
+    types.add(type);
+  }
+  return { found, types: [...types] };
+}
+
 /**
  * Checks (a) to (f), (h) and (i) on a release folder's files.
  * @param {Map<string, Buffer>} files
@@ -359,6 +398,10 @@ export function fileFindings(files, { page, worker, values, csp, dist, budget, s
     // (c) File types.
     const icon = file.startsWith(RESOURCE_ICONS_DIR) && ext === "png" && icons.has(file.slice(RESOURCE_ICONS_DIR.length));
     if (!icon && !SERVED_TYPES.includes(ext ?? "")) findings.push({ rule: "c", message: `${file} is not a type the app serves (${SERVED_TYPES.join(", ")}; .png only as a recorded resource icon)` });
+    if (["html", "js", "css"].includes((ext ?? "").toLowerCase())) {
+      const refused = refusedDataUrls(bytes.toString("latin1"));
+      if (refused.found) findings.push({ rule: "c", message: `${file} holds ${count(refused.found, "data: URL")} of a type that is not an image or a font (${refused.types.join(", ")})` });
+    }
     // (d) Test hooks; (h) the Riot client.
     for (const marker of TEST_MARKERS) {
       const found = occurrences(bytes, marker);

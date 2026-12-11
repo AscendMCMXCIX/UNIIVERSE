@@ -26,8 +26,10 @@ import { pathKey, realKey, WINDOWS } from "./paths.ts";
       desktop replaces cannot ship by an import the swap missed. The check must first find every
       replacement the build used among the graph's files, so it cannot pass without reading them.
     - Nor can its source ship as a file of the bundle (a new URL to it): such a file fails the build,
-      and no script is inlined as a data URL (assetsInlineLimit), unless its URL asks for that with
-      ?inline, which no check here sees.
+      and no script is inlined as a data URL (assetsInlineLimit). A URL that asks for inlining with
+      ?inline is not seen here: Vite reads that file outside the plugins' hooks. The release scan
+      refuses the data URL it makes, whose type is not an image's or a font's (release-scan.mjs,
+      check c).
     - Vite bundles a worker with its worker plugins alone, so no swap applies in a worker:
       noSwappedModules() fails the build if a worker reaches a module the desktop replaces, or holds
       its source as a file.
@@ -95,7 +97,8 @@ export function platformSwap(swaps: Readonly<Record<string, string>>, options: S
     },
     config(config) {
       // Vite inlines a file smaller than assetsInlineLimit as a data URL in the code, which no check
-      // reads. A script stays a file of the bundle, which generateBundle reads.
+      // here reads (the release scan refuses, in the release build, a data URL that is not an image
+      // or a font). A script stays a file of the bundle, which generateBundle reads.
       const limit = config.build?.assetsInlineLimit;
       return { build: { assetsInlineLimit: (file, content) => (EXTENSION.test(file) ? false : typeof limit === "function" ? limit(file, content) : limit === undefined ? undefined : content.length < limit) } };
     },

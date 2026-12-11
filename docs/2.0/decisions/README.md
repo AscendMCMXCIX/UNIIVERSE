@@ -29,6 +29,6 @@ Each record states one decision: its context, what was decided, the alternatives
 | [0023](0023-image-loads-only-and-sign-out-clean-up.md) | The image scheme answers image loads only, and sign-out's clean-up works when the store cannot write, tries again and says what it left | Accepted |
 | [0024](0024-control-check-on-disk-and-repairs-counted.md) | The control check makes a copy on disk and opens it again before any deletion, and a Repair counts toward the daily limit | Accepted |
 | [0025](0025-desktop-endpoint-failures-and-the-minimum-version.md) | The desktop's endpoints answer a failure 503 and log it by its code alone, and the minimum version lives in `src/server/desktop/client-version.ts` | Accepted |
-| [0026](0026-owner-only-account-migrations-left-out.md) | The desktop's builds leave out the statements of the two owner-only account migrations | Accepted |
+| [0026](0026-owner-only-account-migrations-left-out.md) | The desktop's builds leave out the statements of the two owner-only account migrations, and the release scan refuses a data: URL that is not an image or a font | Accepted |
 
 The plan that ties them together is `docs/2.0/PLAN.md`. The open decisions are in `docs/2.0/DECISION_REGISTER.md`.
