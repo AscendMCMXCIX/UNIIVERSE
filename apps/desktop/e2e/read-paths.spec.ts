@@ -29,8 +29,9 @@ type Viewer = "member" | "local-owner";
  * Pages the desktop does not render from the copy yet, for each viewer, and why. Admin → Data lists
  * the jobs, which run only on the server: the desktop's build leaves them out (src/platform/jobs.ts),
  * and listing them refuses with ServerOnlyError. So a Standard Player is turned away from it as from
- * every page of Admin Mode, and the administrator gets the jobs' refusal, until the page shows the
- * server's snapshot of them in phase 10.
+ * every page of Admin Mode, and the administrator gets the jobs' refusal: Admin Mode's error page,
+ * logged once as "[desktop] page error:" (reportCaught, src/router/boundaries.tsx), until the page
+ * shows the server's snapshot of them in phase 10.
  */
 const NOT_RENDERED: Record<Viewer, Record<string, string>> = {
   member: {},
@@ -164,8 +165,10 @@ test("every page renders from the copy without writing to it, for the administra
   test.setTimeout(300_000);
   const visits = await sweep(page, "local-owner");
   check(visits, Object.keys(NOT_RENDERED["local-owner"]));
-  // What stops Admin → Data is the jobs' refusal (src/platform/jobs.ts), and nothing else.
+  // What stops Admin → Data is the jobs' refusal (src/platform/jobs.ts), and nothing else: said once,
+  // as Admin Mode's error page caught it (reportCaught).
   const failures = visits.find((v) => v.path === "/admin/data")?.failures ?? [];
-  expect(failures.length).toBeGreaterThan(0);
+  expect(failures).toHaveLength(1);
+  expect(failures[0]).toMatch(/^\[desktop\] page error: /);
   expect(failures.filter((line) => !line.includes("Server only until phase 10: the jobs run only on the server"))).toEqual([]);
 });
