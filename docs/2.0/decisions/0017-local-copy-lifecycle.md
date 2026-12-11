@@ -1,6 +1,7 @@
 # ADR 0017: the local copy's lifecycle
 
 - **Status:** Accepted, 11 Dec 2026 (phase 7). It amends [ADR 0004](0004-local-database.md), which says so at the top. It builds on ADR 0013's start report, and follows [ADR 0022](0022-connectivity-required.md): the copy is a cache for speed, and the desktop requires the internet.
+- **Amended by [ADR 0024](0024-control-check-on-disk-and-repairs-counted.md)**, 11 Dec 2026, after phase 7's exit check. The control check makes its database on disk, in a directory of its own, opens it again and checks it, then removes it: a database made in memory passed where the copy could not be made or opened, and the good copy was deleted. A control check that fails stops the start for what it met, a full disk included, always with the copy kept. The daily limit counts every replacement, the member's Repairs included, and the limit's screen says so without blaming damage.
 - **Risk:** medium under [ADR 0020](0020-risk-scaled-review-and-merge-approval.md): it deletes and recreates the copy and changes the shared migrator, but the copy holds nothing the server lacks. One independent review of each half, with a fix round.
 - **Native surface:** unchanged. No command, permission, plugin or Rust behaviour is added (ADR 0002).
 
