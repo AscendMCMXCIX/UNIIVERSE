@@ -3,9 +3,11 @@ import { serverOrigin } from "../build/server-origin.ts";
 import { answer, shellState, withShell } from "./helpers";
 
 /*
-  What the desktop's pages hand to the device: files they save and text they copy, in Chromium with
-  the stand-in shell (helpers.ts) answering the server's actions. The native shell's own download
-  and clipboard steps are in scripts/native-check.mjs (docs/2.0/TESTING.md §4).
+  What the desktop's pages hand to the device, in Chromium with the stand-in shell (helpers.ts)
+  answering the server's actions: so far, the text they copy. The file they save (the erasure
+  records) is not checked here yet, and the native shell's own download and clipboard steps are
+  still to be added to scripts/native-check.mjs (docs/2.0/PLAN.md tracks both as not verified in
+  WebView2).
 
   The account details an administrator copies for a member (src/components/admin/account-actions.tsx,
   TemporaryPasswordBox) name the website to sign in at. On the web that is the page's own origin; the

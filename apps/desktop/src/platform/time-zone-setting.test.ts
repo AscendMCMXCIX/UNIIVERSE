@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { setServerFacts } from "./server-facts";
+import { readServerFacts, setServerFacts } from "./server-facts";
 import { timeZoneSetting } from "./time-zone-setting";
 
 /*
@@ -56,6 +56,14 @@ describe("the web's format.ts on the desktop", () => {
     // Signed out: the facts are cleared, and the default zone applies again.
     setServerFacts(null);
     expect(displayTimeZone()).toBe("Australia/Sydney");
+  });
+
+  it("writes in a UTC offset the server sends, with either minus, once read as the server's word (readServerFacts)", () => {
+    // U+2212 MINUS SIGN, as offsets are written in print: the server's Intl takes it, and so does the device's.
+    for (const timeZone of ["-05:00", "\u221205:00"]) {
+      setServerFacts(readServerFacts(facts(timeZone)));
+      expect(formatDateTime(INSTANT), timeZone).toBe("9 Mar 2026, 10:30 pm");
+    }
   });
 
   it("applies its own rule to the server's word: a zone this runtime does not know gives UTC", () => {

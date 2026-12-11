@@ -59,6 +59,8 @@ describe("what the server sent, as the device reads it", () => {
   it("drops a time zone that is not in a zone name's or a UTC offset's shape", () => {
     const names = ["../x", "<b>", "Europe/London ", " UTC", "Europe//London", "Europe/", "/UTC", "1UTC", "A/B/C/D", "Europe\\London", "Europe/Lon don", "", `A${"b".repeat(64)}`];
     const offsets = ["+5:30", "+05:3", "05:30", "+05:30:00", "+05:30Z", "++05", "+", "-", "+053", "UTC+05:30", "+05/30"];
+    // Signs that look like a minus or a plus but are none Intl takes: en dash, small and fullwidth hyphen-minus, fullwidth plus.
+    offsets.push("\u201305:00", "\uFE6305:00", "\uFF0D05:00", "\uFF0B05:00");
     for (const timeZone of [...names, ...offsets, 42, null, true, ["UTC"], { name: "UTC" }]) {
       expect(readServerFacts({ ...BASE, timeZone }), JSON.stringify(timeZone)).toStrictEqual(BASE);
     }
@@ -66,7 +68,8 @@ describe("what the server sent, as the device reads it", () => {
 
   it("keeps a time zone in a zone name's or a UTC offset's shape, of up to 64 characters, whether this runtime knows it or not", () => {
     const names = ["UTC", "Etc/GMT+10", "Etc/GMT-14", "America/Argentina/Buenos_Aires", "America/Port-au-Prince", "Australia/Sydney", "EST5EDT", "Not/AZone", "europe/london", "US/Eastern", `A${"b".repeat(63)}`];
-    for (const timeZone of [...names, "+05:30", "-03:00", "-0300", "+10"]) {
+    // An offset's minus may be U+2212 MINUS SIGN, as offsets are written in print: Intl takes it.
+    for (const timeZone of [...names, "+05:30", "-03:00", "-0300", "+10", "\u221205:00", "\u22120530", "\u221205"]) {
       expect(readServerFacts({ ...BASE, timeZone }), timeZone).toStrictEqual({ ...BASE, timeZone });
     }
   });
@@ -77,7 +80,7 @@ describe("what the server sent, as the device reads it", () => {
     expect(zones.filter((timeZone) => readServerFacts({ ...BASE, timeZone })?.timeZone !== timeZone)).toEqual([]);
   });
 
-  it("keeps whatever else the server's Intl takes as a zone, which format.ts sends as written: other spellings, older names, UTC offsets", () => {
+  it("keeps whatever else the server's Intl takes as a zone, which format.ts sends as written: other spellings, older names, UTC offsets with any sign it takes", () => {
     const takes = (timeZone: string) => {
       try {
         new Intl.DateTimeFormat("en-US", { timeZone });
@@ -86,11 +89,16 @@ describe("what the server sent, as the device reads it", () => {
         return false;
       }
     };
-    const candidates = ["europe/london", "AUSTRALIA/SYDNEY", "US/Eastern", "Asia/Calcutta", "GMT0", "Etc/UTC", "Zulu", "+05:30", "-0930", "+14", "-12:00"];
+    const candidates = ["europe/london", "AUSTRALIA/SYDNEY", "US/Eastern", "Asia/Calcutta", "GMT0", "Etc/UTC", "Zulu", "+05:30", "-0930", "+14", "-12:00", "\u221205:00", "\u22120530"];
     const taken = candidates.filter(takes);
-    // At least the spellings and older names; Node 22's Intl takes the offsets too.
+    // At least the spellings and older names; Node 22's Intl takes the offsets too, with U+2212 MINUS SIGN as their minus as well.
     expect(taken.length).toBeGreaterThanOrEqual(7);
     expect(taken.filter((timeZone) => readServerFacts({ ...BASE, timeZone })?.timeZone !== timeZone)).toEqual([]);
+    // An offset's sign, tried as every Unicode dash and mathematical symbol: whichever the server's Intl takes is kept.
+    const signs = Array.from({ length: 0x10000 }, (_, code) => String.fromCharCode(code)).filter((c) => /^[\p{Pd}\p{Sm}]$/u.test(c));
+    expect(signs.length).toBeGreaterThan(900);
+    const offsets = signs.map((sign) => `${sign}05:00`).filter(takes);
+    expect(offsets.filter((timeZone) => readServerFacts({ ...BASE, timeZone })?.timeZone !== timeZone)).toEqual([]);
   });
 
   it("reads what the server's own producer sends, unchanged (src/server/desktop/server-facts.ts)", async () => {
@@ -99,6 +107,8 @@ describe("what the server sent, as the device reads it", () => {
       { RIOT_API_KEY: "RGAPI-00000000-0000-0000-0000-000000000000", UNIIVERSE_PUBLIC_RIOT_DATA: "true", NEXT_PUBLIC_UNIIVERSE_TIME_ZONE: "America/Port-au-Prince", RIOT_DEFAULT_PLATFORM: "EUW1" },
       { RIOT_API_KEY: undefined, UNIIVERSE_PUBLIC_RIOT_DATA: undefined, NEXT_PUBLIC_UNIIVERSE_TIME_ZONE: undefined, RIOT_DEFAULT_PLATFORM: undefined },
       { RIOT_API_KEY: "", UNIIVERSE_PUBLIC_RIOT_DATA: "false", NEXT_PUBLIC_UNIIVERSE_TIME_ZONE: "Not/AZone", RIOT_DEFAULT_PLATFORM: "xx" },
+      // An offset copied with a typographic minus: the server's Intl takes it, and format.ts sends it trimmed, as written.
+      { RIOT_API_KEY: undefined, UNIIVERSE_PUBLIC_RIOT_DATA: undefined, NEXT_PUBLIC_UNIIVERSE_TIME_ZONE: " \u22120530 ", RIOT_DEFAULT_PLATFORM: undefined },
     ];
     try {
       for (const values of cases) {

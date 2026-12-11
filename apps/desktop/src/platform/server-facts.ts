@@ -28,8 +28,8 @@ export interface ServerFacts {
   publicRiotData: boolean;
   /**
    * The time zone the server's pages write dates in (src/lib/format.ts, displayTimeZone()): an IANA
-   * name. format.ts applies its own rule to it on the device too, so a name this runtime does not
-   * know gives UTC, as on the server. Absent: the web's default zone.
+   * name or a UTC offset (ZONE). format.ts applies its own rule to it on the device too, so a zone
+   * this runtime does not know gives UTC, as on the server. Absent: the web's default zone.
    */
   timeZone?: string;
   /** The server the sign-up region selector starts on (defaultPlatform(), src/server/riot/configured.ts). Absent: oc1. */
@@ -39,11 +39,13 @@ export interface ServerFacts {
 /**
  * A time zone as the server can send it, at most 64 characters: an IANA name's shape ("UTC",
  * "Australia/Sydney", "Etc/GMT+10", "America/Argentina/Buenos_Aires", "America/Port-au-Prince"), or
- * a UTC offset as Intl takes one ("+05:30", "-0300", "+10"). The server sends its setting as
- * format.ts resolved it (displayTimeZone()), and its Intl takes both. Only the shape is checked
- * here: whether this runtime knows the zone is format.ts's rule.
+ * a UTC offset as Intl takes one ("+05:30", "-0300", "+10"), whose minus may also be U+2212 MINUS
+ * SIGN, as offsets are written in print (Node's and Chromium's Intl take it, and no other sign).
+ * The server sends its setting as format.ts resolved it (displayTimeZone()): trimmed, but as
+ * written, and its Intl takes all of these. Only the shape is checked here: whether this runtime
+ * knows the zone is format.ts's rule.
  */
-const ZONE = /^(?:[A-Za-z][A-Za-z0-9_+-]*(?:\/[A-Za-z0-9_+-]+){0,2}|[+-]\d{2}(?::?\d{2})?)$/;
+const ZONE = /^(?:[A-Za-z][A-Za-z0-9_+-]*(?:\/[A-Za-z0-9_+-]+){0,2}|[-+\u2212]\d{2}(?::?\d{2})?)$/;
 const ZONE_MAX = 64;
 
 /**

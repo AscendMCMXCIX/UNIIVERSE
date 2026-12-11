@@ -1,17 +1,19 @@
 /*
   The website's public origin, as the desktop's build takes it: UNIIVERSE_SERVER_ORIGIN, the server
-  the shell talks to. The shell compiles the same variable in (src-tauri/src/lib.rs, SERVER_ORIGIN),
-  and one `tauri build` gives the page's build (beforeBuildCommand) and cargo the same environment,
-  so the two take the same value; a page built on its own with another value would name another
-  server (the decision record says so). The page names it where it shows people the website's
-  address (src/platform/website-address.ts, through the define __UNIIVERSE_SERVER_ORIGIN__ in
-  vite.config.ts): the value is the website's public address, which the binary already holds, and
-  the variable's name never enters the bundle.
+  the shell talks to, fixed when the app is built (docs/2.0/decisions/0002-desktop-shell.md). The
+  shell compiles the same variable in (src-tauri/src/lib.rs, SERVER_ORIGIN), and one `tauri build`
+  gives the page's build (beforeBuildCommand) and cargo the same environment, so the two take the
+  same value; a page built on its own with another value would name another server. The page names
+  it where it shows people the website's address (src/platform/website-address.ts, through the
+  define __UNIIVERSE_SERVER_ORIGIN__ in vite.config.ts): the value is the website's public address,
+  which the binary already holds, and the variable's name never enters the bundle.
 
   The build takes only a value the shell would take, by the shell's own rule (parse_origin,
-  src-tauri/src/server.rs), so the config fails to load, and the build stops, on a value that would
-  stop the app at its start. build/server-origin.test.ts holds the two rules and the two defaults
-  equal.
+  src-tauri/src/server.rs), so the config fails to load, and the build stops, on a value the shell
+  refuses. An app built with such a value would still start, but reach no server: the shell keeps
+  the refusal (lib.rs, server_client), and every command that talks to the server fails with it
+  (commands.rs, Shell::server: Error::Origin). build/server-origin.test.ts holds the two rules and
+  the two defaults equal.
 */
 
 /** The server the shell talks to when built without UNIIVERSE_SERVER_ORIGIN: lib.rs's None arm. */

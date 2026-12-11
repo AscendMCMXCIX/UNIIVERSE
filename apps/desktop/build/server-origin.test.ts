@@ -8,9 +8,10 @@ import { DEFAULT_SERVER_ORIGIN, serverOrigin } from "./server-origin.ts";
 /*
   The website's origin the page's build names (server-origin.ts) is the server the shell talks to:
   the same variable, the same default, and only a value the shell's own rule takes
-  (src-tauri/src/server.rs, parse_origin), so a build the app would refuse to start never ships a
-  page that names it. The shell's side is read from its source here, as the web's suite reads the
-  action timeout (src/server/desktop/action-timeout.test.ts).
+  (src-tauri/src/server.rs, parse_origin), so no page names a server the shell refuses. An app
+  built with such a value would start, but every command that talks to the server would fail
+  (Error::Origin), so the build stops instead. The shell's side is read from its source here, as
+  the web's suite reads the action timeout (src/server/desktop/action-timeout.test.ts).
 */
 
 const tauri = resolve(dirname(fileURLToPath(import.meta.url)), "../src-tauri");
