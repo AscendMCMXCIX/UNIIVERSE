@@ -23,12 +23,12 @@ const row = (o: Partial<MultikillRowRead> & { counts: number[] }): MultikillRowR
     counted,
     gamesShown: true,
     rate,
-    performance: 2.5,
+    performance: 3,
     comparison: "ok",
     figureKind: "performance",
     figureReason: null,
-    figureText: "+2.5",
-    figureValue: 2.5,
+    figureText: "+3",
+    figureValue: 3,
     reasonText: null,
     linked: true,
     opener: false,
@@ -57,8 +57,8 @@ const BOARD: MultikillBoardRead = {
   modes: MULTIKILL_MODES.map((m) => ({ value: m, name: MULTIKILL_MODE_NAMES[m], checked: m === "performance" })),
   heads: heads("figure"),
   rows: [
-    row({ counts: [20, 4, 1, 1, 26], performance: 12.4, figureText: "+12.4", figureValue: 12.4 }),
-    row({ place: 2, counts: [10, 2, 0, 0, 12], counted: 30, performance: -3.1, figureText: "−3.1", figureValue: -3.1 }),
+    row({ counts: [20, 4, 1, 1, 26], performance: 12, figureText: "+12", figureValue: 12 }),
+    row({ place: 2, counts: [10, 2, 0, 0, 12], counted: 30, performance: -3, figureText: "−3", figureValue: -3 }),
     row({ place: null, unplaced: "provisional", status: "provisional", counts: [3, 0, 0, 0, 3], counted: 12, performance: null, figureReason: "provisional", figureText: null, figureValue: null, reasonText: "12 of 20 games" }),
     row({ place: null, unplaced: "comparison", counts: [9, 1, 0, 0, 10], counted: 25, comparison: "thin", figureReason: "comparison", figureText: null, figureValue: null, reasonText: "Too little data" }),
   ],
@@ -107,7 +107,7 @@ describe("the Production check's Multikills board facts", () => {
 
   it("fail a figure that is not the row's own or not signed, and an unplaced row without an explicit word", () => {
     expect(status(withRows((r, i) => (i === 0 ? { figureValue: 13 } : {})), "figure is its own")).toBe("FAIL");
-    expect(status(withRows((r, i) => (i === 0 ? { figureText: "12.4" } : {})), "figure is its own")).toBe("FAIL");
+    expect(status(withRows((r, i) => (i === 0 ? { figureText: "12" } : {})), "figure is its own")).toBe("FAIL");
     expect(status(withRows((r, i) => (i === 3 ? { reasonText: "" } : {})), "figure is its own")).toBe("FAIL");
     // Rate mode: the rate as the figure.
     const rate: MultikillBoardRead = {
@@ -116,17 +116,17 @@ describe("the Production check's Multikills board facts", () => {
       sort: "rate",
       line: "Multikills per 100 games.",
       modes: BOARD.modes!.map((m) => ({ ...m, checked: m.value === "rate" })),
-      rows: [row({ counts: [20, 4, 1, 1, 26], figureKind: "rate", figureText: "65.0", figureValue: 65 }), row({ place: 2, counts: [10, 2, 0, 0, 12], counted: 30, figureKind: "rate", figureText: "40.0", figureValue: 40 })],
+      rows: [row({ counts: [20, 4, 1, 1, 26], figureKind: "rate", figureText: "65", figureValue: 65 }), row({ place: 2, counts: [10, 2, 0, 0, 12], counted: 30, figureKind: "rate", figureText: "40", figureValue: 40 })],
     };
     expect(failed(rate)).toEqual([]);
   });
 
   it("fail an order not by the sorted figure, a skipped place, or an unplaced row among the placed", () => {
-    expect(status(withRows((r, i) => (i === 1 ? { performance: 20, figureValue: 20, figureText: "+20.0" } : {})), "order under the sort")).toBe("FAIL");
+    expect(status(withRows((r, i) => (i === 1 ? { performance: 20, figureValue: 20, figureText: "+20" } : {})), "order under the sort")).toBe("FAIL");
     expect(status(withRows((r, i) => (i === 1 ? { place: 3 } : {})), "order under the sort")).toBe("FAIL");
     expect(status({ ...BOARD, rows: [BOARD.rows![0]!, BOARD.rows![2]!, BOARD.rows![1]!, BOARD.rows![3]!] }, "order under the sort")).toBe("FAIL");
     // Sorted by Penta (the keyboard's second read): placed by pentas, equal pentas sharing a place.
-    const byPenta: MultikillBoardRead = { ...BOARD, sort: "penta", heads: heads("penta"), rows: [row({ counts: [20, 4, 1, 1, 26] }), row({ place: 2, counts: [10, 2, 0, 0, 12], counted: 30, performance: -3.1, figureText: "−3.1", figureValue: -3.1 })] };
+    const byPenta: MultikillBoardRead = { ...BOARD, sort: "penta", heads: heads("penta"), rows: [row({ counts: [20, 4, 1, 1, 26] }), row({ place: 2, counts: [10, 2, 0, 0, 12], counted: 30, performance: -3, figureText: "−3", figureValue: -3 })] };
     expect(failed(byPenta)).toEqual([]);
   });
 

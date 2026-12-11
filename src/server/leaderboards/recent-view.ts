@@ -4,7 +4,7 @@ import { mainRoleOf, rankRecentBoard, recentEntry, RECENT_WINDOW_DAYS, RECENT_WI
 import { buildMultikillPerformanceBoard, buildRecords, CHAMPION_GAME_MILESTONES, KDA_RECORD_MIN_TAKEDOWNS, MASTERY_MILESTONES, RECORD_MIN_GAME_S, shownRecordValue, type ChampionMilestone, type RecordMark, type SeasonRecordId } from "@/domain/leaderboard-records";
 import type { GameRole } from "@/domain/season-stats";
 import { MULTIKILL_PROVISIONAL_GAMES, MULTIKILL_RANKED_GAMES, type CountingReading, type CountingRule } from "@/domain/multikill-score";
-import { baselineOf, COMPARISON_MIN_POOL, COMPARISON_MIN_SHARE, type MemberMultikills, type MultikillMode } from "@/domain/multikill-performance";
+import { baselineOf, COMPARISON_MIN_POOL, COMPARISON_MIN_SHARE, multikillFigures, type MultikillFigures, type MultikillMode } from "@/domain/multikill-performance";
 import type { ChampionRateTable } from "@/domain/multikill-champion-rates";
 import { formatCompactCount, formatCount, formatDate, formatDayMonth, formatNumber } from "@/lib/format";
 import type { LeaderboardData, LeaderboardPlayer } from "./service";
@@ -166,8 +166,12 @@ export interface MultikillsView {
   comparisonShare: number;
 }
 
-/** One active player's multikills this season (domain/multikill-performance, memberMultikills), and whether it is the viewer. */
-export interface MultikillRow extends MemberMultikills {
+/**
+ * One active player's multikills this season (domain/multikill-performance, memberMultikills), and
+ * whether it is the viewer: the figures the board draws and ranks by only (multikillFigures; the
+ * expected count and the compared games stay on the server, on the public page as on the members').
+ */
+export interface MultikillRow extends MultikillFigures {
   you: boolean;
 }
 
@@ -456,7 +460,22 @@ function multikillsView(data: LeaderboardData, season: number, ctx: BoardContext
   const { allIds, ids, viewer } = ctx;
   // The champion rates are the season's own; a table of another season (never handed in by the pages) is not used.
   const seasonTable = ctx.multikillRates && ctx.multikillRates.season === season ? ctx.multikillRates : null;
-  const boardWith = (table: ChampionRateTable | null) => buildMultikillPerformanceBoard({ games: data.games, playerIds: allIds, visible: ids, season, counting: ctx.multikillCounting, baseline: table ? baselineOf(table) : null });
+  // Each member against the pool less their own matches (leave-one-out: ChampionRateTable.forMember); a member with no own rows
+  // stored (linked since the refresh) has no comparison, never the shared rates.
+  const boardWith = (table: ChampionRateTable | null) =>
+    buildMultikillPerformanceBoard({
+      games: data.games,
+      playerIds: allIds,
+      visible: ids,
+      season,
+      counting: ctx.multikillCounting,
+      baseline: table
+        ? (id) => {
+            const own = table.forMember(id);
+            return own ? baselineOf(own) : null;
+          }
+        : null,
+    });
   let board = boardWith(seasonTable);
   // …and counted under the board's own rule: rates counted under the other would compare the members'
   // multikills with a pool counted differently, so there is no comparison then.
@@ -464,7 +483,7 @@ function multikillsView(data: LeaderboardData, season: number, ctx: BoardContext
   if (seasonTable && !table) board = boardWith(null);
   const comparison = table ? "champion" : "none";
   return {
-    rows: board.rows.map((r) => ({ ...r, you: r.playerId === viewer })),
+    rows: board.rows.map((r) => ({ ...multikillFigures(r), you: r.playerId === viewer })),
     comparison,
     lines: { ...MULTIKILL_LINES, ...(table ? {} : { performance: MULTIKILL_LINE_NO_COMPARISON }) },
     rule: board.reading.rule,

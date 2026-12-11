@@ -117,8 +117,8 @@ export function readMultikillBoard() {
   };
 }
 
-/** A figure as the board shows it (domain shownFigure): one decimal. */
-export const shownFigure = (v) => Math.round(v * 10) / 10;
+/** A figure as the board shows it (domain shownFigure): a whole number, never −0. */
+export const shownFigure = (v) => Math.round(v) || 0;
 
 /** What a row is placed by under a sort (domain sortValue), or null. */
 function sortValueOf(r, sort) {
@@ -163,7 +163,7 @@ export function multikillVerdicts({ kind, read }) {
   const cellsWrong = rows.filter((r) => r.cells.some((c, i) => c !== r.counts[i]) || !r.cellsDrawn.every(Boolean)).length;
   fact("each row draws its four kinds and Total, as its own figures", cellsWrong === 0, { rows: rows.length, different: cellsWrong });
   const rateWrong = rows.filter((r) => (r.counted > 0 ? r.rate !== shownFigure((100 * r.counts[4]) / r.counted) : r.rate !== null)).length;
-  fact("each row's rate is 100 × Total ÷ its counted games, to one decimal", rateWrong === 0, { rows: rows.length, different: rateWrong });
+  fact("each row's rate is 100 × Total ÷ its counted games, as a whole number", rateWrong === 0, { rows: rows.length, different: rateWrong });
   fact("each row shows its games played under the name", rows.every((r) => r.gamesShown && r.counted <= r.games), { rows: rows.length, without: rows.filter((r) => !r.gamesShown).length });
   // The figure: the mode's figure where the row is placed by it, an explicit word where it is not.
   const figureWrong = rows.filter((r) => {

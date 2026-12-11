@@ -2,9 +2,9 @@ import { describe, expect, it } from "vitest";
 import { cardLookFor } from "@/domain/card-style";
 import type { LeaderboardGame, LeaderboardMastery } from "@/domain/leaderboards";
 import { formatCompactCount, formatCount } from "@/lib/format";
-import { readCountingRule } from "@/domain/multikill-score";
+import { readCountingRule, ROLE_RATE } from "@/domain/multikill-score";
 import { rankMultikills } from "@/domain/multikill-performance";
-import { buildChampionRates, championRateTable } from "@/domain/multikill-champion-rates";
+import { buildChampionRates, championRateTable, type OwnRateRow } from "@/domain/multikill-champion-rates";
 import { buildFormView, buildLeaderboardsView, buildRecordsView, leaderboardsHref, parseLeaderboardsQuery, RECORD_QUALIFIERS, RECORD_SHORT, type RecordsView } from "./recent-view";
 import type { LeaderboardData } from "./service";
 
@@ -203,17 +203,13 @@ describe("the multikill board on the fixed team", () => {
     game in mid whose nested counters {3, 1, 1, 1} hold two doubles and a pentakill → 28 multikills,
     107.7 per 100 games. Bo and Cy have three games each (Cy's third without Riot's counts).
   */
-  const ratesTable = (season = 16, rule: "nested" | "separate" = "nested") =>
-    championRateTable(
-      buildChampionRates(
-        [
-          { position: "TOP", championId: "Riven", games: 75, nested: 66, separate: 70 },
-          { position: "UTILITY", championId: "Thresh", games: 40, nested: 4, separate: 4 },
-          { position: null, championId: "Riven", games: 5, nested: 0, separate: 0 },
-        ],
-        { season, rule, now: NOW, current: true },
-      ),
-    );
+  const POOL = [
+    { position: "TOP", championId: "Riven", games: 75, nested: 66, separate: 70 },
+    { position: "UTILITY", championId: "Thresh", games: 40, nested: 4, separate: 4 },
+    { position: null, championId: "Riven", games: 5, nested: 0, separate: 0 },
+  ];
+  // Every member's own rows, empty unless given: nobody's matches hold a pool row of their champions here.
+  const ratesTable = (season = 16, rule: "nested" | "separate" = "nested", own: Record<string, OwnRateRow[]> = { ash: [], bo: [], cy: [] }) => championRateTable(buildChampionRates(POOL, { season, rule, now: NOW, current: true, own }));
   const board = (opts: Partial<Parameters<typeof buildLeaderboardsView>[3]> = {}, viewer: string | null = "bo", data = fixture()) =>
     buildLeaderboardsView(data, {}, viewer, { now: NOW, ...opts }).records.multikills;
 
@@ -236,11 +232,34 @@ describe("the multikill board on the fixed team", () => {
     const ash = m.rows[0]!;
     expect(ash.comparison).toBe("ok");
     expect(ash.performance).not.toBeNull();
-    expect(ash.total - ash.expected!).toBeCloseTo((ash.performance! * ash.counted) / 100, 6);
+    // The page sends what the board draws: no expected count, no compared games.
+    expect(Object.keys(ash)).not.toContain("expected");
+    expect(Object.keys(ash)).not.toContain("compared");
     expect(m.lines.performance).toBe("Extra multikills per 100 games vs. others on the same champion and role.");
     expect(m.lines.rate).toBe("Multikills per 100 games.");
     expect(m.lines.total).toBe("Every multikill this season, each counted once at its largest.");
     expect([m.comparisonPool, m.comparisonShare, m.rankedFrom, m.provisionalFrom]).toEqual([25, 0.8, 20, 10]);
+  });
+
+  it("compares each member with the pool less their own matches (leave-one-out): Ash's opponents on Riven leave his baseline", () => {
+    // Ash's matches hold 40 of the pool's 75 Riven top games, with 20 multikills: his opponents and allies, not him.
+    const own = { ash: [["TOP", "Riven", 40, 20]] as OwnRateRow[], bo: [], cy: [] };
+    const shared = board({ multikillRates: ratesTable() }).rows[0]!;
+    const loo = board({ multikillRates: ratesTable(16, "nested", own) }).rows[0]!;
+    // Without his matches the pool made 46 in 35 Riven top games (pulled: (46 + 25 × 0.448) ÷ 60 = 0.953 a game), more than the
+    // shared 66 in 75 (0.818): his Performance falls by the difference over his 25 Riven games.
+    const perGame = (made: number, games: number) => Math.round((1000 * (made + 25 * ROLE_RATE.TOP)) / (games + 25)) / 1000;
+    expect(loo.performance! - shared.performance!).toBeCloseTo((-100 * 25 * (perGame(46, 35) - perGame(66, 75))) / 26, 6);
+    // The others' baselines are untouched by Ash's rows.
+    expect(board({ multikillRates: ratesTable(16, "nested", own) }).rows[1]!.performance).toBe(board({ multikillRates: ratesTable() }).rows[1]!.performance);
+  });
+
+  it("gives a member with no own rows stored (linked since the refresh) no comparison, never the shared baseline", () => {
+    const m = board({ multikillRates: ratesTable(16, "nested", { ash: [], bo: [] }) });
+    expect(m.comparison).toBe("champion");
+    const cy = m.rows.find((r) => r.playerId === "cy")!;
+    expect([cy.comparison, cy.performance]).toEqual(["none", null]);
+    expect(m.rows.find((r) => r.playerId === "ash")!.comparison).toBe("ok");
   });
 
   it("without champion rates, or with another season's, or counted under the other rule, has no comparison and says so", () => {

@@ -259,8 +259,8 @@ export interface MultikillPerformanceBoard {
  * The Multikills board (the owner's redesign of 10 Dec 2026, domain/multikill-performance): each
  * shown member's season multikills (every linked account, a game seen from two of them once:
  * server/leaderboards/service.ts), their rate per 100 games and their additional multikills per 100
- * games against `baseline` (the stored champion rates, which never hold a member: null when they
- * could not be read, and Performance then places nobody). Places are the page's to work out, under
+ * games against `baseline` (the stored champion rates, which never hold a member, each member's less
+ * their own matches: null when they could not be read, and Performance then places nobody). Places are the page's to work out, under
  * the sort the reader picks; nothing here ranks.
  */
 export function buildMultikillPerformanceBoard(input: {
@@ -271,13 +271,15 @@ export function buildMultikillPerformanceBoard(input: {
   visible?: readonly string[];
   season: number;
   counting?: CountingReading | null;
-  baseline: Baseline | null;
+  /** Each member's baseline (the stored rates less their own matches: ChampionRateTable.forMember); null for a member with none. */
+  baseline: Baseline | null | ((playerId: string) => Baseline | null);
 }): MultikillPerformanceBoard {
   const { byPlayer, reading } = memberSeasonGames(input);
   const order = input.visible ?? input.playerIds;
   const rows = order.flatMap((playerId) => {
     const list = byPlayer.get(playerId);
-    return list ? [memberMultikills(playerId, list.map(({ g, counts }) => ({ role: g.role, championId: g.championId, counts })), reading.rule, input.baseline)] : [];
+    const baseline = typeof input.baseline === "function" ? input.baseline(playerId) : input.baseline;
+    return list ? [memberMultikills(playerId, list.map(({ g, counts }) => ({ role: g.role, championId: g.championId, counts })), reading.rule, baseline)] : [];
   });
   return { rows, reading };
 }

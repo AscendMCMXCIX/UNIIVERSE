@@ -8,9 +8,11 @@ import { accountMatches, matchDetails, riotAccounts, type MatchParticipantDetail
 import { currentSeason } from "@/server/accounts/sync";
 import { summariseMatches } from "@/server/accounts/match-summary";
 import { createPlayer, getOrCreateTeam } from "@/server/repositories/team";
-import { invalidateLeaderboardCache, readLeaderboardSnapshot } from "@/server/leaderboards/service";
+import { invalidateLeaderboardCache, loadLeaderboardData, readLeaderboardSnapshot } from "@/server/leaderboards/service";
 import { invalidateMultikillCountingCache, loadCountingReading } from "@/server/accounts/multikill-counting";
-import { loadMultikillRates, readPoolTotals } from "@/server/leaderboards/multikill-rates-store";
+import { computeSeasonRates, invalidateMultikillRatesCache, loadMultikillRates, readPoolTotals, refreshMultikillRates } from "@/server/leaderboards/multikill-rates-store";
+import { buildLeaderboardsView } from "@/server/leaderboards/recent-view";
+import { championRateTable, leaveOneOutRates, ownRowsOf } from "@/domain/multikill-champion-rates";
 import { readFactorGroups, readLeaveOneOutTotals, readMethodChecks, readPoolCells, runMultikillMethodAudit } from "@/server/leaderboards/multikill-method-audit";
 import { multikillCountsOf, seasonGames } from "@/domain/leaderboard-records";
 import { baselineOf, memberMultikills, rankMultikills } from "@/domain/multikill-performance";
@@ -127,16 +129,18 @@ afterAll(async () => {
 const MEMBERS = () => [...NAMES.map((n) => `puuid-${n.toLowerCase()}`), "puuid-ash-2"];
 
 describe("the multikill method audit", () => {
-  it("figures each member exactly as memberMultikills does on the board's baseline, and labels them P1… in Performance order", async () => {
+  it("figures each member exactly as memberMultikills does on the board's own baseline (the pool less their matches), and labels them P1… in Performance order", async () => {
     const db = handle.db;
     const run = await runMultikillMethodAudit(db, { now: new Date(NOW) });
     const snap = await readLeaderboardSnapshot(db, teamId);
     const reading = await loadCountingReading(db);
     const season = await currentSeason(db);
     const rates = await loadMultikillRates(db, season, reading.rule, { store: false });
-    const baseline = baselineOf(rates.table!);
+    const shared = baselineOf(rates.table!);
+    const own = (id: string) => baselineOf(rates.table!.forMember(id)!);
     const games = seasonGames(snap.games, season);
-    const rows = ids.map((id) => memberMultikills(id, games.filter((g) => g.playerId === id).map((g) => ({ role: g.role, championId: g.championId, counts: multikillCountsOf(g) })), reading.rule, baseline));
+    const gamesOf = (id: string) => games.filter((g) => g.playerId === id).map((g) => ({ role: g.role, championId: g.championId, counts: multikillCountsOf(g) }));
+    const rows = ids.map((id) => memberMultikills(id, gamesOf(id), reading.rule, own(id)));
     const names = new Map(snap.players.map((p) => [p.id, p.name]));
     const ranked = rankMultikills(rows, "performance", (id) => names.get(id) ?? "");
     expect(run.labelledIds).toEqual(ranked.map((r) => r.playerId));
@@ -149,9 +153,15 @@ describe("the multikill method audit", () => {
       expect(f.expected).toBeCloseTo(r.expected!, 2);
       expect(f.se).toBeGreaterThan(0);
       expect(f.sePoisson).toBeGreaterThan(0);
-      // Leave-one-out: the member's own matches out of the pool moves their baseline a little, never to nothing.
-      expect(f.leaveOneOut).not.toBeNull();
+      // The board's figure is leave-one-out: rebuilt here from the pool as read now it is the same (nothing changed since), and the
+      // shared baseline (nobody's matches left out) is reported beside it.
+      expect(f.leaveOneOut).toBeCloseTo(f.performance!, 2);
+      expect(f.leaveOneOutDelta).toBe(0);
+      expect(f.sharedBaseline).toBeCloseTo(memberMultikills(r.playerId, gamesOf(r.playerId), reading.rule, shared).performance!, 2);
     });
+    // The members' matches hold opponents on their own champions: leaving them out moves someone's figure.
+    expect(summary.leaveOneOut.maxAbsDelta).toBe(0);
+    expect(summary.leaveOneOut.sharedShiftMaxAbs!).toBeGreaterThan(0);
     // Data: Cy's four games without counters leave no member row in those matches (their 9 other players: 36 rows), though the records hold Cy.
     // Ash's linked account saw six of Ash's games (counted once on the board), Cy's games without counters, Dee's game with no position.
     expect(summary.availability).toMatchObject({ linkedAccountDuplicates: LINKED, duplicatePlayerMatchOnBoard: 0, withoutCounters: 4, noPosition: 1, poolRowsWithoutMemberRow: 36, poolRowsWhereRecordHasNoMember: 0, matchesWithoutCounters: 0, emptyPuuidRows: 10 });
@@ -192,7 +202,7 @@ describe("the multikill method audit", () => {
     expect(groups.reduce((n, g) => n + g.made, 0)).toBe(withChampion.reduce((n, c) => n + c.made, 0));
     // Leave-one-out for Ash over Ash's matches and champions: the board's own statement over those matches, on those champions.
     const ashMatches = matchIds.filter((_, i) => i % NAMES.length === 0);
-    const [ash] = await readLeaveOneOutTotals(db, members, [{ matchIds: ashMatches, championIds: ["FoeMIDDLE1", "AllyTOP0"] }]);
+    const [ash] = await readLeaveOneOutTotals(db, matchIds, members, [{ matchIds: ashMatches, championIds: ["FoeMIDDLE1", "AllyTOP0"] }]);
     const direct = (await readPoolTotals(db, ashMatches, members)).filter((t) => t.championId === "FoeMIDDLE1" || t.championId === "AllyTOP0");
     const key = (t: { position: string | null; championId: string | null }) => `${t.position}|${t.championId}`;
     expect(new Map(ash!.map((t) => [key(t), t.games]))).toEqual(new Map(direct.map((t) => [key(t), t.games])));
@@ -204,6 +214,99 @@ describe("the multikill method audit", () => {
     const withoutBo = await readMethodChecks(db, matchIds, members.filter((p) => p !== "puuid-bo"), ids);
     expect(withoutBo.poolRowsWhereRecordHasNoMember).toBe(80 * 10);
     expect(await readPoolCells(db, [], members)).toEqual({ nested: [], separate: [] });
+  });
+
+  it("stores each member's own pool rows with the rates: exactly a direct statement over that member's matches, on the champions they played", async () => {
+    const db = handle.db;
+    const season = await currentSeason(db);
+    const snap = await readLeaderboardSnapshot(db, teamId);
+    const stored = await computeSeasonRates(db, season, { rule: "nested" });
+    // Every member has an entry, and nothing in it but roles, champions and counts.
+    expect(Object.keys(stored.own).sort()).toEqual([...ids].sort());
+    expect(JSON.stringify(stored.own)).not.toMatch(/puuid|EUW1_|o-\d+-/);
+    const games = seasonGames(snap.games, season);
+    let rows = 0;
+    for (const id of ids) {
+      const mine = games.filter((g) => g.playerId === id);
+      const played = new Set(mine.map((g) => g.championId));
+      const direct = (await readPoolTotals(db, mine.map((g) => g.matchId), snap.memberPuuids)).filter((t) => played.has(t.championId ?? ""));
+      expect(stored.own[id]).toEqual(ownRowsOf(direct, "nested"));
+      rows += stored.own[id]!.length;
+    }
+    // The members' champions are in their own matches' pool (opponents on them): leave-one-out takes something away.
+    expect(rows).toBeGreaterThan(0);
+  });
+
+  it("puts each member on the board against the pool less their matches: memberMultikills on leaveOneOutRates, a match with two members left out for both", async () => {
+    const db = handle.db;
+    invalidateMultikillRatesCache();
+    await refreshMultikillRates(db);
+    const season = await currentSeason(db);
+    const reading = await loadCountingReading(db);
+    const rates = await loadMultikillRates(db, season, reading.rule);
+    expect(rates).toMatchObject({ computed: false });
+    const data = await loadLeaderboardData(db, teamId);
+    const view = buildLeaderboardsView(data, {}, null, { multikillCounting: reading, multikillRates: rates.table, now: new Date(NOW) }).records.multikills;
+    const games = seasonGames(data.games, season);
+    let moved = 0;
+    for (const id of ids) {
+      const mine = games.filter((g) => g.playerId === id).map((g) => ({ role: g.role, championId: g.championId, counts: multikillCountsOf(g) }));
+      const loo = memberMultikills(id, mine, reading.rule, baselineOf(championRateTable(leaveOneOutRates(rates.stored!, id)!)));
+      const row = view.rows.find((r) => r.playerId === id)!;
+      expect(row.performance).toBeCloseTo(loo.performance!, 9);
+      expect(row.comparison).toBe(loo.comparison);
+      if (Math.abs(loo.performance! - memberMultikills(id, mine, reading.rule, baselineOf(rates.table!)).performance!) > 1e-9) moved += 1;
+    }
+    expect(moved).toBeGreaterThan(0);
+  });
+
+  it("leaves a match with two members out of both members' baselines", async () => {
+    const db = handle.db;
+    const season = await currentSeason(db);
+    const snap = await readLeaderboardSnapshot(db, teamId);
+    const games = seasonGames(snap.games, season);
+    // Every tenth game from the fourth has Dee's game with Eve beside her: the opponents there play Dee's Ashe and Eve's Nami.
+    const [dee, eve] = [ids[3]!, ids[4]!];
+    const both = games.filter((g) => g.playerId === dee && games.some((x) => x.playerId === eve && x.matchId === g.matchId)).map((g) => g.matchId);
+    expect(both.length).toBe(GAMES / 10);
+    const stored = await computeSeasonRates(db, season, { rule: "nested" });
+    for (const [id, champion] of [[dee, "Ashe"], [eve, "Nami"]] as const) {
+      const inBoth = (await readPoolTotals(db, both, snap.memberPuuids)).filter((t) => t.championId === champion).reduce((n, t) => n + t.games, 0);
+      expect(inBoth).toBeGreaterThan(0);
+      // The member's own rows hold at least those games: the other member's presence takes nothing from them.
+      const own = stored.own[id]!.filter((r) => r[1] === champion).reduce((n, r) => n + r[2], 0);
+      expect(own).toBeGreaterThanOrEqual(inBoth);
+    }
+  });
+
+  it("gives a member linked since the rates were worked out no comparison (never the shared baseline) until the next refresh", async () => {
+    const db = handle.db;
+    const season = await currentSeason(db);
+    const reading = await loadCountingReading(db);
+    invalidateMultikillRatesCache();
+    const rates = await loadMultikillRates(db, season, reading.rule);
+    // Fay links the account of one of the other players in the newest game (so she was in the stored pool herself).
+    const fay = (await createPlayer(db, teamId, { displayName: "Fay", primaryRole: "TOP", primaryPool: ["Garen"] })).id;
+    const read = { syncStatus: "ok", syncCursor: Math.floor(NOW / 1000), lastSyncAt: new Date(NOW) } as const;
+    const [account] = await db.insert(riotAccounts).values({ ownerType: "player", playerId: fay, gameName: "fay", tagLine: "T", platform: "euw1", puuid: "o-0-a-TOP", label: "main", ...read }).returning({ id: riotAccounts.id });
+    await db.insert(accountMatches).values({ accountId: account!.id, matchId: matchIds[0]!, gameCreation: NOW - 3_600_000, queueId: 420, championId: "AllyTOP0", role: "TOP", win: true, patch: `${season}.20`, gameDuration: 960, kills: 2, deaths: 3, assists: 5, cs: 150, damage: 15_000, visionScore: 20 });
+    invalidateLeaderboardCache();
+    const data = await loadLeaderboardData(db, teamId);
+    const view = buildLeaderboardsView(data, {}, null, { multikillCounting: reading, multikillRates: rates.table, now: new Date(NOW) }).records.multikills;
+    expect(view.comparison).toBe("champion");
+    const row = view.rows.find((r) => r.playerId === fay)!;
+    expect([row.comparison, row.performance]).toEqual(["none", null]);
+    expect(view.rows.filter((r) => r.playerId !== fay).every((r) => r.comparison !== "none")).toBe(true);
+    // The next refresh leaves her out of the pool and stores her own rows.
+    await refreshMultikillRates(db);
+    invalidateMultikillRatesCache();
+    const again = await loadMultikillRates(db, season, reading.rule);
+    expect(again.stored!.own[fay]).toBeDefined();
+    await db.execute(sql`DELETE FROM account_matches WHERE account_id = ${account!.id}`);
+    await db.execute(sql`DELETE FROM riot_accounts WHERE id = ${account!.id}`);
+    await db.execute(sql`DELETE FROM players WHERE id = ${fay}`);
+    invalidateLeaderboardCache();
+    invalidateMultikillRatesCache();
   });
 
   it("as a job: changes nothing, gives the same answer twice, and prints no name, id, PUUID, match or champion", async () => {

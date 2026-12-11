@@ -45,7 +45,7 @@ function view(o: Partial<LeaderboardsView> = {}): LeaderboardsView {
       games: 41,
       records: [{ id: "kills", label: "Most kills in a game", short: "Most kills", definition: "", qualifier: null, holder: { playerId: "ash", value: "18", unit: "kills", championId: "Zed", role: "MID", kda: "18/2/7", when: "2 Sep 2026", href: "/leaderboards?match=OC1_001", game: { matchId: "OC1_001", historyHref: "/players/ash/matches?match=OC1_001" } }, yours: null }],
       multikills: {
-        rows: [{ playerId: "ash", games: 41, counted: 41, events: { double: 9, triple: 2, quadra: 1, penta: 0 }, total: 12, rate: 29.27, expected: 10.1, performance: 4.63, compared: 41, comparison: "ok", status: "ranked", you: false }],
+        rows: [{ playerId: "ash", games: 41, counted: 41, events: { double: 9, triple: 2, quadra: 1, penta: 0 }, total: 12, rate: 29.27, performance: 4.63, comparison: "ok", status: "ranked", you: false }],
         comparison: "champion",
         lines: { performance: "Extra multikills per 100 games vs. others on the same champion and role.", total: "Every multikill this season, each counted once at its largest.", rate: "Multikills per 100 games." },
         rule: "nested",

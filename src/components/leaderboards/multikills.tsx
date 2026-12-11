@@ -23,7 +23,7 @@ import { SECTIONS } from "./sections";
   the mode's figure is. Each row: the place, the player (the name, a link to the profile, with their
   games under it), Double, Triple, Quadra, Penta (each multikill once, at its largest), Total (their
   sum) and the figure: Performance's additional multikills per 100 games against other players on
-  the same champions and roles ("+12.4"; Total mode shows it too), or Rate's multikills per 100 games.
+  the same champions and roles ("+12", whole numbers; Total mode shows it too), or Rate's multikills per 100 games.
   The kinds' and Total's headings sort the board (a table's column headers, aria-sort), as do the
   modes; the places follow the sort (domain/multikill-performance, rankMultikills, here in the
   browser: every row's figures came with the page, so sorting asks for nothing).
@@ -92,7 +92,7 @@ export function Multikills({ records, players, className, cap }: { records: Reco
   const pickMode = (m: MultikillMode) => setState({ mode: m, sort: m });
   const pickSort = (k: Counted) => (k === "total" ? pickMode("total") : setState((s) => ({ ...s, sort: k })));
   const nameOf = (id: string) => players[id]?.name ?? "";
-  const ranked = rankMultikills(board.rows, sort, nameOf) as Array<PlacedMultikills & MultikillRow>;
+  const ranked = rankMultikills(board.rows, sort, nameOf);
   const ties = tieRuns(ranked.map((r) => r.place));
   const figure = figureOf(mode);
   const hasRows = board.rows.length > 0;
@@ -240,6 +240,8 @@ function unplacedWords(r: MultikillRow, why: ReturnType<typeof unplacedReason>, 
   if (why === "not-enough") return { short: `${formatCount(r.counted)} of ${formatCount(rankedFrom)} games`, spoken: `Not placed: too few games (a place needs ${formatCount(rankedFrom)})` };
   if (why === "no-games") return { short: "No counts", spoken: "Not placed: no game with multikill counts" };
   if (comparison === "none") return { short: "No data", spoken: "Not placed: the comparison data couldn't be read just now" };
+  // This member has no comparison of their own (linked since the comparison was last worked out): never the shared one.
+  if (r.comparison === "none") return { short: "No data", spoken: "Not placed: no comparison data for this player yet" };
   return { short: "Too little data", spoken: "Not placed: not enough comparison data for these champions and roles" };
 }
 
@@ -254,7 +256,8 @@ export function figureCell(r: MultikillRow, mode: MultikillMode, rankedFrom: num
   const value = figure === "performance" ? r.performance : r.rate;
   const why = unplacedReason(r, figure);
   const words = mode === "total" ? (why === null ? null : DASH) : unplacedWords(r, why, rankedFrom, comparison);
-  const shown = value === null || words ? null : figure === "performance" ? formatSigned(shownFigure(value), 1) : formatNumber(shownFigure(value), 1);
+  // Whole numbers (the margins of error make a decimal false precision): Performance signed ("+14", "−3", "0"), Rate plain.
+  const shown = value === null || words ? null : figure === "performance" ? formatSigned(shownFigure(value), 0) : formatNumber(shownFigure(value), 0);
   return { figure, why, words, shown };
 }
 
@@ -262,7 +265,7 @@ export function figureCell(r: MultikillRow, mode: MultikillMode, rankedFrom: num
  * One member's row (a table row): the place under the sort, the name (a link to the profile) with the games under it, the
  * four kinds and Total, and the mode's figure, or why there is none.
  */
-function MultikillRowItem({ r, p, tie, mode, sort, comparison, rankedFrom }: { r: PlacedMultikills & MultikillRow; p: BoardPlayer; tie: TiePosition | null; mode: MultikillMode; sort: MultikillSort; comparison: MultikillsView["comparison"]; rankedFrom: number }) {
+function MultikillRowItem({ r, p, tie, mode, sort, comparison, rankedFrom }: { r: PlacedMultikills<MultikillRow>; p: BoardPlayer; tie: TiePosition | null; mode: MultikillMode; sort: MultikillSort; comparison: MultikillsView["comparison"]; rankedFrom: number }) {
   const { figure, why, words, shown } = figureCell(r, mode, rankedFrom, comparison);
   // The games played this season (the owner's "games played underneath"); the board's foot says once how many of the season's games carry counts.
   const gamesText = `${formatCount(r.games)} ${r.games === 1 ? "game" : "games"}`;
@@ -286,7 +289,6 @@ function MultikillRowItem({ r, p, tie, mode, sort, comparison, rankedFrom }: { r
       data-rate={r.rate === null ? undefined : shownFigure(r.rate)}
       data-performance={r.performance === null ? undefined : shownFigure(r.performance)}
       data-comparison={r.comparison}
-      data-compared={r.compared}
       data-you={r.you || undefined}
       data-ws-row=""
       data-row-key={r.playerId}

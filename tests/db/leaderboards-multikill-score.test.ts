@@ -209,7 +209,7 @@ describe("the multikill score on stored records", () => {
     expect(view.comparison).toBe("champion");
     // The pool is the other players alone: no Ahri, no Lulu (members never set their own baseline), so too few games are covered.
     for (const r of view.rows) {
-      expect([r.comparison, r.compared]).toEqual(["thin", 0]);
+      expect(r.comparison).toBe("thin");
       // A thin comparison places nobody on Performance: the board shows its reason, not a figure.
       expect(unplacedReason(r, "performance")).toBe("comparison");
     }

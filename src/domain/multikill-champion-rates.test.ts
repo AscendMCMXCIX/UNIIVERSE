@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { CHAMPION_RATE_PULL, CHAMPION_RATES_FORMAT, buildChampionRates, championRateTable, pulledRate, storedRatesUsable, type PoolTotals } from "./multikill-champion-rates";
+import { CHAMPION_RATE_PULL, CHAMPION_RATES_FORMAT, buildChampionRates, championRateTable, leaveOneOutRates, ownRowsOf, poolTotalsOf, pulledRate, storedRatesUsable, subtractTotals, type PoolTotals } from "./multikill-champion-rates";
+import { baselineOf, memberMultikills, rankMultikills, type PerformanceGame } from "./multikill-performance";
 import { ROLE_RATE, scoreMember, type ScoreGame } from "./multikill-score";
 import { formulaScore, guardMatches } from "./multikill-rates";
 import type { MultikillCounts } from "./multikills";
@@ -89,7 +90,7 @@ describe("the champion rates", () => {
     expect(storedRatesUsable(stored, 17, "nested")).toBe(false);
     expect(storedRatesUsable(stored, 16, "separate")).toBe(false);
     expect(storedRatesUsable({ ...stored, pull: 50 }, 16, "nested")).toBe(false);
-    expect(storedRatesUsable({ ...stored, format: 0 as unknown as 1 }, 16, "nested")).toBe(false);
+    expect(storedRatesUsable({ ...stored, format: 1 as unknown as 2 }, 16, "nested")).toBe(false);
     expect(storedRatesUsable(null, 16, "nested")).toBe(false);
   });
 
@@ -148,5 +149,72 @@ describe("the score with the champion rates", () => {
     const empty = championRateTable(buildChampionRates([], { season: 17, rule: "nested", now: NOW, current: true }));
     const g = [...games(25, "MID", "Ahri", 20), ...games(5, "JUNGLE", "Viego", 3)];
     expect(scoreMember("x", g, "nested", empty.rate)).toEqual(scoreMember("x", g, "nested"));
+  });
+});
+
+describe("each member's leave-one-out baseline (the owner's rule of 10 Dec 2026: nobody influences their own comparison)", () => {
+  it("rebuilds the stored rows exactly from what is stored (the pool's totals by role, a champion's games with no position from its ALL row)", () => {
+    const again = buildChampionRates(poolTotalsOf(stored), { season: 16, rule: "nested", now: NOW, current: true });
+    expect(again.rows).toEqual(stored.rows);
+    expect(again.poolGames).toBe(stored.poolGames);
+  });
+
+  it("stores a member's own rows by role, positions Riot names two ways merged, under the stored rule", () => {
+    const own = ownRowsOf(
+      [
+        { position: "MIDDLE", championId: "Katarina", games: 20, nested: 18, separate: 19 },
+        { position: "MID", championId: "Katarina", games: 2, nested: 1, separate: 1 },
+        { position: null, championId: "Katarina", games: 1, nested: 1, separate: 1 },
+        { position: "TOP", championId: null, games: 4, nested: 4, separate: 4 },
+      ],
+      "nested",
+    );
+    expect(own).toEqual([
+      [null, "Katarina", 1, 1],
+      ["MID", "Katarina", 22, 19],
+    ]);
+  });
+
+  it("is the pool less the member's own rows, rebuilt the board's way: the same as working the rates out on that pool", () => {
+    const withOwn = buildChampionRates(POOL, { season: 16, rule: "nested", now: NOW, current: true, own: { kat: [["MID", "Katarina", 50, 50], [null, "Katarina", 5, 4]], none: [] } });
+    const loo = leaveOneOutRates(withOwn, "kat")!;
+    const direct = buildChampionRates(subtractTotals(POOL, [{ position: "MIDDLE", championId: "Katarina", games: 50, nested: 50, separate: 50 }, { position: null, championId: "Katarina", games: 5, nested: 4, separate: 4 }]), { season: 16, rule: "nested", now: NOW, current: true });
+    expect(loo.rows).toEqual(direct.rows);
+    // Katarina in Mid: 25 games and 16 multikills left → (16 + 25 × 0.646) ÷ 50; her games with no position all left the pool.
+    expect(championRateTable(loo).rate({ role: "MID", championId: "Katarina" })).toBe(pulledRate(25, 16, "MID"));
+    expect(championRateTable(loo).poolOf("Katarina", null)).toEqual({ games: 25, made: 16 });
+    // A member with nothing of their own in the pool: the pool as it is. A member with no entry: none, never the shared rates.
+    expect(leaveOneOutRates(withOwn, "none")!.rows).toEqual(withOwn.rows);
+    expect(leaveOneOutRates(withOwn, "linked-since")).toBeNull();
+    const t = championRateTable(withOwn);
+    expect(t.forMember("linked-since")).toBeNull();
+    expect(t.forMember("kat")!.rate({ role: "MID", championId: "Katarina" })).toBe(pulledRate(25, 16, "MID"));
+    // Worked out once per stored season on this instance.
+    expect(t.forMember("kat")).toBe(championRateTable(withOwn).forMember("kat"));
+  });
+
+  it("matters where a member's own games dominate the pool: their teammates and opponents on their champion lower it, and leave-one-out removes that", () => {
+    // Ahri in Mid: 60 pool games, 50 of them in Dom's own matches, where Dom's lane opponents on Ahri made almost nothing (5 of
+    // 50: Dom wins the lane); the other 10 games made 9. Shared, Ahri's rate is pulled down by Dom's own matches.
+    const pool: PoolTotals[] = [
+      { position: "MIDDLE", championId: "Ahri", games: 60, nested: 14, separate: 14 },
+      { position: "UTILITY", championId: "Lulu", games: 200, nested: 30, separate: 30 },
+    ];
+    const rates = buildChampionRates(pool, { season: 16, rule: "nested", now: NOW, current: true, own: { dom: [["MID", "Ahri", 50, 5]], sup: [] } });
+    const t = championRateTable(rates);
+    const domGames: PerformanceGame[] = Array.from({ length: 40 }, (_, i) => ({ role: "MID", championId: "Ahri", counts: { double: i < 24 ? 1 : 0, triple: 0, quadra: 0, penta: 0 } }));
+    const shared = memberMultikills("dom", domGames, "nested", baselineOf(t));
+    const own = memberMultikills("dom", domGames, "nested", baselineOf(t.forMember("dom")!));
+    // Shared: (14 + 25 × 0.646) ÷ 85 = 0.355 a game; without Dom's matches: (9 + 25 × 0.646) ÷ 35 = 0.719.
+    expect(t.rate({ role: "MID", championId: "Ahri" })).toBe(pulledRate(60, 14, "MID"));
+    expect(t.forMember("dom")!.rate({ role: "MID", championId: "Ahri" })).toBe(pulledRate(10, 9, "MID"));
+    expect(shared.performance!).toBeCloseTo(100 * (24 - 40 * 0.355) / 40, 6);
+    expect(own.performance!).toBeCloseTo(100 * (24 - 40 * 0.719) / 40, 6);
+    // Dom's own matches had lifted him by over 36 per 100; his comparison coverage falls too (10 Ahri games left, under 25).
+    expect(shared.performance! - own.performance!).toBeGreaterThan(36);
+    expect([shared.comparison, own.comparison]).toEqual(["ok", "thin"]);
+    // A support beside him keeps the pool as it is.
+    expect(t.forMember("sup")!.rate({ role: "SUPPORT", championId: "Lulu" })).toBe(t.rate({ role: "SUPPORT", championId: "Lulu" }));
+    expect(rankMultikills([own], "performance", (id) => id)[0]!.unplaced).toBe("comparison");
   });
 });

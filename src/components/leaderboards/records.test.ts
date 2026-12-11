@@ -37,9 +37,7 @@ const mk = (o: Partial<MultikillRow> & Pick<MultikillRow, "playerId">): Multikil
   events: { double: 25, triple: 2, quadra: 0, penta: 1 },
   total: 28,
   rate: 70,
-  expected: 23.04,
   performance: 12.4,
-  compared: 40,
   comparison: "ok",
   status: "ranked",
   you: false,
@@ -48,9 +46,9 @@ const mk = (o: Partial<MultikillRow> & Pick<MultikillRow, "playerId">): Multikil
 const MULTIKILLS: MultikillsView = {
   rows: [
     mk({ playerId: "ash" }),
-    mk({ playerId: "cy", games: 25, counted: 21, events: { double: 4, triple: 0, quadra: 0, penta: 0 }, total: 4, rate: 400 / 21, expected: 5.2, performance: -5.71, compared: 9, comparison: "thin" }),
-    mk({ playerId: "bo", games: 14, counted: 14, events: { double: 1, triple: 0, quadra: 0, penta: 0 }, total: 1, rate: 100 / 14, expected: 3, performance: -14.29, compared: 14, status: "provisional", you: true }),
-    mk({ playerId: "dee", games: 5, counted: 5, events: { double: 0, triple: 1, quadra: 0, penta: 0 }, total: 1, rate: 20, expected: 1, performance: 0, compared: 5, status: "not-enough" }),
+    mk({ playerId: "cy", games: 25, counted: 21, events: { double: 4, triple: 0, quadra: 0, penta: 0 }, total: 4, rate: 400 / 21, performance: -5.71, comparison: "thin" }),
+    mk({ playerId: "bo", games: 14, counted: 14, events: { double: 1, triple: 0, quadra: 0, penta: 0 }, total: 1, rate: 100 / 14, performance: -14.29, status: "provisional", you: true }),
+    mk({ playerId: "dee", games: 5, counted: 5, events: { double: 0, triple: 1, quadra: 0, penta: 0 }, total: 1, rate: 20, performance: 0, status: "not-enough" }),
   ],
   comparison: "champion",
   lines: {
@@ -284,7 +282,7 @@ describe("multikills", () => {
     expect(order(html)).toEqual(["ash", "bo", "cy", "dee"]);
     const ash = rowHtml(html, "ash");
     expect(ash).toContain('data-place="1"');
-    expect(shownOf(ash, "multikill-figure-value")).toBe("+12.4");
+    expect(shownOf(ash, "multikill-figure-value")).toBe("+12");
     expect(ash).toMatch(/text-gold[^"]*" data-testid="multikill-place" data-leader="true"/);
     // Bo: 14 of the 20 counted games a place needs; Cy: too little comparison data; Dee: 5 of the 20 (fewer than 10, said the same way).
     expect(shownOf(rowHtml(html, "bo"), "multikill-figure-reason")).toBe("14 of 20 games");
@@ -299,7 +297,9 @@ describe("multikills", () => {
 
   it("give each row its kinds and Total (each multikill once, Total their sum), the games under the name, and its figures as data", () => {
     const ash = rowHtml(html, "ash");
-    expect(ash).toContain('data-double="25" data-triple="2" data-quadra="0" data-penta="1" data-total="28" data-games="40" data-counted="40" data-rate="70" data-performance="12.4" data-comparison="ok" data-compared="40"');
+    expect(ash).toContain('data-double="25" data-triple="2" data-quadra="0" data-penta="1" data-total="28" data-games="40" data-counted="40" data-rate="70" data-performance="12" data-comparison="ok"');
+    // The expected count and the compared games stay on the server: the board draws neither.
+    expect(html).not.toContain("data-compared");
     expect([...ash.matchAll(/data-testid="multikill-kind" data-kind="(\w+)" data-count="(\d+)"/g)].map((m) => [m[1], m[2]])).toEqual([["double", "25"], ["triple", "2"], ["quadra", "0"], ["penta", "1"], ["total", "28"]]);
     // A phone's line in full words (the labels hidden on a table, whose headings name the columns).
     expect([...ash.matchAll(/data-testid="multikill-kind-label">([^<]*)</g)].map((m) => m[1]!.trim())).toEqual(["Double", "Triple", "Quadra", "Penta", "Total"]);
@@ -347,19 +347,32 @@ describe("multikills", () => {
 
   it("show each mode's own figure in the last column: a reason only where that mode cannot place the row; Total's Extra column a figure or a plain dash, never a reason", () => {
     const [ash, cy, bo, dee] = ["ash", "cy", "bo", "dee"].map((id) => MULTIKILLS.rows.find((r) => r.playerId === id)!);
-    // Performance: Ash placed (+12.4); Cy too little comparison data, Bo provisional, Dee too few games: each says why.
-    expect(figureCell(ash!, "performance", 20, "champion")).toMatchObject({ figure: "performance", shown: "+12.4", words: null });
+    // Performance: Ash placed (+12.4, shown whole: +12); Cy too little comparison data, Bo provisional, Dee too few games: each says why.
+    expect(figureCell(ash!, "performance", 20, "champion")).toMatchObject({ figure: "performance", shown: "+12", words: null });
     expect(figureCell(cy!, "performance", 20, "champion").words?.short).toBe("Too little data");
     expect(figureCell(bo!, "performance", 20, "champion").words?.short).toBe("14 of 20 games");
     expect(figureCell(dee!, "performance", 20, "champion").words?.short).toBe("5 of 20 games");
     // Total: the rows Total places show the Extra figure where Performance has one, a plain dash otherwise; never a reason.
-    expect(figureCell(ash!, "total", 20, "champion")).toMatchObject({ figure: "performance", shown: "+12.4", words: null });
+    expect(figureCell(ash!, "total", 20, "champion")).toMatchObject({ figure: "performance", shown: "+12", words: null });
     for (const r of [cy!, bo!, dee!]) expect(figureCell(r, "total", 20, "champion"), r.playerId).toMatchObject({ shown: null, words: { short: "—" } });
-    expect(figureCell({ ...ash!, performance: null, expected: null, comparison: "none" }, "total", 20, "none").words?.short).toBe("—");
+    expect(figureCell({ ...ash!, performance: null, comparison: "none" }, "total", 20, "none").words?.short).toBe("—");
     // Rate: Cy's rate stands (20 counted games, no comparison needed); Bo and Dee say why.
-    expect(figureCell(cy!, "rate", 20, "champion")).toMatchObject({ figure: "rate", shown: "19.0", words: null });
+    expect(figureCell(cy!, "rate", 20, "champion")).toMatchObject({ figure: "rate", shown: "19", words: null });
     expect(figureCell(bo!, "rate", 20, "champion").words?.short).toBe("14 of 20 games");
     expect(figureCell(dee!, "rate", 20, "champion").words?.short).toBe("5 of 20 games");
+    // A member with no comparison of their own (linked since the refresh) on a board that has one: "No data", never the shared baseline.
+    const unlinked = { ...ash!, performance: null, comparison: "none" as const };
+    expect(figureCell(unlinked, "performance", 20, "champion").words).toEqual({ short: "No data", spoken: "Not placed: no comparison data for this player yet" });
+  });
+
+  it("shows Performance and Rate as whole numbers: signed for Performance, 0 without a sign", () => {
+    const ash = MULTIKILLS.rows.find((r) => r.playerId === "ash");
+    const at = (performance: number, rate = 70) => figureCell({ ...ash!, performance, rate }, "performance", 20, "champion").shown;
+    expect(at(13.6)).toBe("+14");
+    expect(at(-2.6)).toBe("\u22123");
+    expect(at(-0.4)).toBe("0");
+    expect(at(0.4)).toBe("0");
+    expect(figureCell({ ...ash!, rate: 85.1 }, "rate", 20, "champion").shown).toBe("85");
   });
 
   it("on the public board, name nobody's profile", () => {
