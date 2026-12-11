@@ -50,12 +50,6 @@
       "resolution": "The setup key's check for /recover, reached only from src/app/recover/page.tsx. It leaves the desktop with /recover (owner question Q3)."
     },
     {
-      "module": "src/server/auth/signup.ts",
-      "names": ["RIOT_DEFAULT_PLATFORM"],
-      "phase": 7,
-      "resolution": "defaultPlatform reads RIOT_DEFAULT_PLATFORM through env = process.env. Sub-step 7k part 3 (the settings lane) moves it into src/server/riot/configured.ts, which the desktop swaps, and removes this entry in the same commit (K18)."
-    },
-    {
       "module": "src/server/global-builds/switch.ts",
       "names": ["UNIIVERSE_DB_MODE"],
       "phase": 10,

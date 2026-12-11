@@ -10,8 +10,8 @@ import { prepareLocalDatabase } from "./db-prepare";
 /*
   The release start, run for real on a local copy that holds the accounts an address could name:
   start.ts on the release inputs (start-inputs.ts), with the real session state, server facts and
-  database handle. Whatever ?as=, ?store= or ?riot= say, nobody is signed in, the server's facts
-  stay unknown and the local copy is what opens.
+  database handle. Whatever ?as=, ?store=, ?riot= or ?zone= say, nobody is signed in, the server's
+  facts stay unknown (so no time zone either) and the local copy is what opens.
 
   e2e/release.spec.ts runs the built release flavor on a new copy, and a new copy is empty: an
   address naming an account would find none, so that check cannot tell a start that honours ?as=
@@ -39,6 +39,7 @@ const { desktopSession, getAuthState, getSession, setDesktopSession } = await im
 const { serverFacts, setServerFacts } = await import("./server-facts");
 const { riotKeyConfigured } = await import("./riot-configured");
 const { publicRiotDataAllowed } = await import("./public-access");
+const { timeZoneSetting } = await import("./time-zone-setting");
 
 /** The accounts the copy holds, as the first sync would bring them: the owner, the demo's member (on its player profile) and another member. */
 const ACCOUNTS = ["local-owner", "member", "teammate"] as const;
@@ -46,7 +47,7 @@ const ACCOUNTS = ["local-owner", "member", "teammate"] as const;
 const SLOW = 30_000;
 
 /** Addresses a start could be given: each names an account the copy holds, a store and the server's facts. */
-const ADDRESSES = ["/team?as=local-owner", "/team?as=member&store=memory&riot=on", "/?as=teammate&store=mirror&riot=on", "/team?as=LOCAL-OWNER&riot=on"];
+const ADDRESSES = ["/team?as=local-owner", "/team?as=member&store=memory&riot=on&zone=America/New_York", "/?as=teammate&store=mirror&riot=on", "/team?as=LOCAL-OWNER&riot=on", "/team?zone=Pacific/Kiritimati"];
 
 /**
  * The page at an address, every way a module could read it there: location, window.location,
@@ -101,6 +102,10 @@ describe("the copy and the address the release start is given", () => {
     const { startInputs: honouring } = await import("../testing/start-inputs");
     expect(await honouring.session(db)).toMatchObject({ role: "player", label: DEMO_MEMBER_PLAYER });
     expect(honouring.serverFacts()).toEqual({ riotConfigured: true, publicRiotData: false });
+    openAt("/team?as=member&store=memory&riot=on&zone=America/New_York");
+    expect(honouring.serverFacts()).toEqual({ riotConfigured: true, publicRiotData: false, timeZone: "America/New_York" });
+    openAt("/team?zone=Pacific/Kiritimati");
+    expect(honouring.serverFacts()).toEqual({ riotConfigured: false, publicRiotData: false, timeZone: "Pacific/Kiritimati" });
     openAt(`/team?as=${ACCOUNTS[2]}`);
     expect(await honouring.session(db)).toMatchObject({ username: ACCOUNTS[2], role: "player" });
   }, SLOW);
@@ -118,5 +123,6 @@ describe("the release start, whatever the address says", () => {
     expect(serverFacts()).toBeNull();
     expect(riotKeyConfigured()).toBe(false);
     expect(publicRiotDataAllowed()).toBe(false);
+    expect(timeZoneSetting()).toBeUndefined();
   }, SLOW);
 });

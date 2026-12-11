@@ -1,5 +1,5 @@
 import { redirect } from "next/navigation";
-import { defaultPlatform } from "@/server/auth/signup";
+import { defaultPlatform } from "@/server/riot/configured";
 import { ChangePasswordPanel } from "@/components/settings/change-password-panel";
 import { CompleteProfileForm } from "@/components/auth/complete-profile-form";
 import { requirePageAccess } from "@/server/auth/page-access";

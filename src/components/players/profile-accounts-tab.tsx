@@ -1,7 +1,6 @@
 import type { Db } from "@/server/db/types";
 import type { Session } from "@/server/auth/permissions";
 import { canManageRiotAccounts, canViewPlayerStats, hasPermission } from "@/server/auth/permissions";
-import { defaultPlatform } from "@/server/auth/signup";
 import { type ProfileHeaderData } from "@/server/players/profile-header";
 import { accountForBrowser, listAccountsForPlayer, withoutRank } from "@/server/accounts/repository";
 import { getMatchSyncStatus } from "@/server/accounts/refresh";
@@ -14,7 +13,7 @@ import { PlayerDataPanel } from "@/components/team/player-data-panel";
 import { ErrorBoundary } from "@/components/error-boundary";
 import type { PortraitChampion } from "@/components/champion-portrait";
 import { championMap, IdentitySync, refreshFor } from "./profile-sections";
-import { riotKeyConfigured } from "@/server/riot/configured";
+import { defaultPlatform, riotKeyConfigured } from "@/server/riot/configured";
 
 /* The player profile's Riot Accounts tab (components/players/profile-sections.tsx has the frame shared by every tab). */
 

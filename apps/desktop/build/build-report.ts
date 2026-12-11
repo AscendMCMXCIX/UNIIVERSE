@@ -164,8 +164,11 @@ const KEPT_KEYS: Readonly<Record<string, string>> = {
  * The texts of a module's code that its chunk's minified file still holds as written: string
  * values (as the code means them, escapes read), template text, regular expressions, and the names
  * of properties (`env.NAME`, `{ NAME }`, `{ NAME: … }`, a class member). Not comments, and not the
- * names of variables, functions and parameters, which the minifier renames (src/domain's
- * RIOT_PLATFORMS is a constant's name). Null when the code does not parse.
+ * names of variables, functions and parameters, which the minifier renames. Except in the file the
+ * start loads, which holds PGlite: its direct eval stops the minifier renaming that file's
+ * top-level names, so a module there whose top-level name is a server variable's is not counted,
+ * and the scan fails on it (why src/domain/riot-platforms.ts's list is RIOT_PLATFORM_LIST, not
+ * RIOT_PLATFORMS). Null when the code does not parse.
  */
 export function keptTexts(code: string): string[] | null {
   const parsed = parseSync("module.js", code, { sourceType: "module", lang: "js" });

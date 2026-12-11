@@ -1,7 +1,7 @@
 //! The server client against a local mock server: the session token goes to the credential store
 //! and out only as a bearer header to the build's own server, never back to the web view; nothing
-//! is sent for a refused request; redirects are not followed; a 401 forgets the token; every
-//! request names the app's version in its User-Agent.
+//! is sent for a refused request; redirects are not followed; a 401 forgets the token, and the
+//! minimum version's 426 does not; every request names the app's version in its User-Agent.
 
 use std::sync::{Arc, Mutex};
 
@@ -300,6 +300,56 @@ async fn forgets_the_token_when_the_server_ends_the_session() {
         .unwrap();
     assert_eq!(reply.status, 401);
     assert!(!client.signed_in().unwrap());
+}
+
+#[tokio::test]
+async fn hands_on_the_minimum_version_s_answer_unchanged_and_keeps_the_session() {
+    // The server's minimum desktop version (src/proxy.ts) answers 426 {"ok":false,"error":"outdated"}.
+    // The page reads that answer (src/platform/server-actions.ts), so it passes as it came, and,
+    // unlike a 401, it ends no session: the next request still carries the token.
+    let server = mock(vec![
+        (
+            426,
+            vec![("Cache-Control", "no-store".into())],
+            r#"{"ok":false,"error":"outdated"}"#.into(),
+        ),
+        (200, vec![], r#"{"ok":true}"#.into()),
+    ])
+    .await;
+    let store = store();
+    TokenStore::new(store.clone(), "127.0.0.1")
+        .set(TOKEN)
+        .unwrap();
+    let client = client(&server.origin, &store);
+    let reply = client
+        .request(
+            "POST",
+            "/api/desktop/actions/run",
+            Some(serde_json::json!({ "action": "saveLineupAction", "args": [] })),
+        )
+        .await
+        .unwrap();
+    assert_eq!(reply.status, 426);
+    assert_eq!(
+        reply.body,
+        serde_json::json!({ "ok": false, "error": "outdated" })
+    );
+    assert!(client.signed_in().unwrap(), "a 426 ends no session");
+
+    let reply = client
+        .request("GET", "/api/desktop/sync/pull", None)
+        .await
+        .unwrap();
+    assert_eq!(reply.status, 200);
+    let requests = server.requests.lock().unwrap().clone();
+    assert_eq!(requests.len(), 2);
+    assert_eq!(requests[1].path, "/api/desktop/sync/pull");
+    for request in &requests {
+        assert_eq!(
+            request.authorization.as_deref(),
+            Some(format!("Bearer {TOKEN}").as_str())
+        );
+    }
 }
 
 #[tokio::test]

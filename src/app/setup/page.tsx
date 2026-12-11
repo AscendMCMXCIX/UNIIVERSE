@@ -4,7 +4,7 @@ import { redirect } from "next/navigation";
 import { getAuthState, isProductionDeployment, missingProductionSetup } from "@/server/auth/session";
 import { getAppDb } from "@/server/bootstrap";
 import { SetupForm } from "./setup-form";
-import { defaultPlatform } from "@/server/auth/signup";
+import { defaultPlatform } from "@/server/riot/configured";
 import { BrandFrame } from "@/components/auth/brand-frame";
 
 export const dynamic = "force-dynamic";

@@ -14,7 +14,7 @@ import { browserTestRiotClient } from "@/server/riot/browser-test";
 import { createVerificationClient, lookupRiotId } from "@/server/riot/verify-identity";
 import { checkRiotCredential, riotKeyCheckLimits, type CredentialState } from "@/server/riot/credential";
 import { invalidateProficiencyCache } from "@/server/proficiency/service";
-import { defaultPlatform } from "@/server/auth/signup";
+import { defaultPlatform } from "@/server/riot/configured";
 import { canViewPlayerStats } from "@/server/auth/permissions";
 import { auditPlayerName, recordAudit } from "@/server/audit/log";
 import type { Session } from "@/server/auth/permissions";

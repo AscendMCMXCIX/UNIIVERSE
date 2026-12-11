@@ -3,7 +3,9 @@
   with accounts required, on PostgreSQL, behind the website's own proxy (src/proxy.ts). The
   endpoint's tests (tests/db/desktop-actions.test.ts) call its handler directly; this sends the
   same calls over HTTP, so the proxy, Next's request handling and the bundled action modules are
-  all in the path (docs/2.0/decisions/0012-desktop-action-call.md, docs/2.0/TESTING.md).
+  all in the path (docs/2.0/decisions/0012-desktop-action-call.md, docs/2.0/TESTING.md). That
+  includes the proxy's minimum desktop version (src/server/desktop/client-version.ts): an app older
+  than it gets the 426 installed desktops rely on, and the current app is let through.
 
   Needs the website built (`pnpm build`) and a PostgreSQL server whose role may create databases
   (CHECK_DATABASE_URL; the local development server by default). It creates its own database,
@@ -16,6 +18,7 @@
 */
 import { spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import postgres from "postgres";
 import { decodeWire, encodeWire } from "../../../src/lib/action-wire.ts";
@@ -26,6 +29,10 @@ const NAME = "uniiverse_server_check";
 const PORT = Number(process.env.CHECK_PORT ?? 3299);
 const ORIGIN = `http://127.0.0.1:${PORT}`;
 const ENDPOINT = `${ORIGIN}/api/desktop/actions/run`;
+/** The app's version (apps/desktop/package.json, the shell's single source), as its User-Agent names it. */
+const DESKTOP_VERSION = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version;
+/** The shell's User-Agent (src-tauri/src/server.rs) for a version. */
+const agent = (version) => ({ "user-agent": `UNIIVERSE-Desktop/${version}` });
 
 const results = [];
 function check(name, ok, detail = "") {
@@ -49,7 +56,7 @@ async function call(action, args, headers = {}) {
   } catch {
     body = { unreadable: text.slice(0, 200) };
   }
-  return { status: response.status, body, setCookie: response.headers.get("set-cookie") };
+  return { status: response.status, body, setCookie: response.headers.get("set-cookie"), cacheControl: response.headers.get("cache-control"), upgrade: response.headers.get("upgrade") };
 }
 
 async function waitForServer(server, log) {
@@ -127,7 +134,21 @@ try {
   const unknown = await call("loginAction", [], bearer);
   check("an action outside the catalogue is not found, and nothing runs", unknown.status === 404 && unknown.body.error === "unknown-action", JSON.stringify(unknown));
 
-  const answers = [write, read, none, cookie, unknown];
+  // The minimum desktop version, in the proxy before the bearer check: an app below it is told so,
+  // with the answer installed desktops rely on, whether or not it holds a session.
+  const outdatedBody = (answer) => JSON.stringify(answer.body) === JSON.stringify({ ok: false, error: "outdated" });
+  const old = await call("ownSocialLinksAction", [], { ...bearer, ...agent("1.0.0") });
+  check(
+    "an app below the minimum version gets 426 {ok:false,error:\"outdated\"}, not to be stored, with no Upgrade header",
+    old.status === 426 && outdatedBody(old) && old.cacheControl === "no-store" && old.upgrade === null,
+    JSON.stringify(old),
+  );
+  const oldSignedOut = await call("ownSocialLinksAction", [], agent("1.0.0"));
+  check("and so does one with no session: the version is checked before the bearer", oldSignedOut.status === 426 && outdatedBody(oldSignedOut), JSON.stringify(oldSignedOut));
+  const current = await call("ownSocialLinksAction", [], { ...bearer, ...agent(DESKTOP_VERSION) });
+  check(`the current app (UNIIVERSE-Desktop/${DESKTOP_VERSION}) runs its call as before`, current.status === 200 && current.body.ok === true && !("cursor" in current.body), JSON.stringify(current));
+
+  const answers = [write, read, none, cookie, unknown, old, oldSignedOut, current];
   check("no answer sets a cookie", answers.every((a) => a.setCookie === null), JSON.stringify(answers.map((a) => a.setCookie)));
 
   // Revoked as the server revokes one (src/server/auth/sessions.ts): its row is deleted.

@@ -19,7 +19,7 @@ export { envExampleNames };
       (src/server/riot/browser-test.ts) stay off;
     - four values are fixed (FIXED_ENV).
   A read through an `env = process.env` parameter keeps the property's name, with no value
-  (src/server/auth/signup.ts, src/server/riot/credential.ts, src/server/riot/static/shard-names.ts
+  (src/server/auth/mode.ts, src/server/riot/credential.ts, src/server/riot/static/shard-names.ts
   and others): those names are the release scan's to account for, not the define's.
 */
 
