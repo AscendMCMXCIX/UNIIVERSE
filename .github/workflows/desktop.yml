@@ -52,7 +52,8 @@ on:
     # Every file outside apps/desktop the jobs read (apps/desktop/scripts/desktop-workflow.test.ts
     # holds the list): the web code and migrations the desktop compiles; the web's resource icons,
     # which both desktop builds emit and check against their list (not the rest of public/, which
-    # only the website serves); the root PostCSS configuration, which Vite loads because
+    # only the website serves); .env.example, whose server environment names both builds define
+    # and the release scan looks for; the root PostCSS configuration, which Vite loads because
     # apps/desktop has none; the root tsconfig.json, which Vite's transform reads for the web's
     # files; the browser tests' Data Dragon pin, which the demo database image takes; the install;
     # the line endings of the Windows checkout; this file.
@@ -61,6 +62,7 @@ on:
       - "src/**"
       - "drizzle/**"
       - "public/resource-icons/**"
+      - ".env.example"
       - "postcss.config.mjs"
       - "tsconfig.json"
       - "e2e/ddragon-version.ts"
