@@ -40,6 +40,7 @@ export const DESKTOP_ONLY_SPECS: readonly string[] = [
   "matches-workspace.spec.ts",
   "one-screen-dash.spec.ts",
   "one-screen.spec.ts",
+  "page-error.spec.ts",
   "people-workspace.spec.ts",
   "permission-boundaries.spec.ts",
   "profile-sync.spec.ts",
