@@ -22,9 +22,11 @@ import { prepareLocalDatabase } from "./db-prepare";
   which do honour the address, sign an account in and set the facts.
 
   Stood in for: the copy's storage (an in-memory PGlite, readied as the database worker readies the
-  local copy: db-prepare.ts), and the first page and its render, which are the router's (the
-  browser tests run them). Which modules may read the address at all, and that only the start sets
-  the session and the facts, are held by start-inputs.test.ts.
+  local copy: db-prepare.ts), the app's private file system that holds the copy's directory (the
+  release start asks it whether the copy is on disk: copy-files.ts, copyOnDisk), and the first page
+  and its render, which are the router's (the browser tests run them). Which modules may read the
+  address at all, and that only the start sets the session and the facts, are held by
+  start-inputs.test.ts.
 */
 
 const { copy } = vi.hoisted(() => ({ copy: { client: null as unknown } }));
@@ -50,8 +52,27 @@ const SLOW = 30_000;
 const ADDRESSES = ["/team?as=local-owner", "/team?as=member&store=memory&riot=on&zone=America/New_York", "/?as=teammate&store=mirror&riot=on", "/team?as=LOCAL-OWNER&riot=on", "/team?zone=Pacific/Kiritimati"];
 
 /**
+ * The app's private file system beside this copy: the copy's directory, uniiverse-copy, with
+ * PGlite's files in it, so the release start finds the copy on disk and opens it. Records the names
+ * the start asks it for.
+ */
+const opfsRoot = {
+  asked: [] as string[],
+  async getDirectoryHandle(name: string) {
+    opfsRoot.asked.push(name);
+    if (name !== "uniiverse-copy") throw new DOMException(`${name} is not in the private file system`, "NotFoundError");
+    return {
+      async *keys() {
+        yield "state.txt";
+      },
+    };
+  },
+};
+
+/**
  * The page at an address, every way a module could read it there: location, window.location,
- * self.location, globalThis.location, history and document's address properties.
+ * self.location, globalThis.location, history and document's address properties. Its navigator
+ * holds the private file system above.
  */
 function openAt(address: string): void {
   const url = new URL(address, "https://tauri.localhost");
@@ -62,6 +83,7 @@ function openAt(address: string): void {
   vi.stubGlobal("document", document);
   vi.stubGlobal("window", page);
   vi.stubGlobal("self", page);
+  vi.stubGlobal("navigator", { storage: { getDirectory: async () => opfsRoot } });
 }
 
 let db: Db;
@@ -89,6 +111,7 @@ beforeEach(() => {
   setDesktopSession(null);
   setServerFacts(null);
   vi.mocked(openLocalDatabase).mockClear();
+  opfsRoot.asked.length = 0;
 });
 afterEach(() => vi.unstubAllGlobals());
 
@@ -116,7 +139,10 @@ describe("the release start, whatever the address says", () => {
     openAt(address);
     await start();
 
-    expect(vi.mocked(openLocalDatabase).mock.calls).toStrictEqual([[{ name: "uniiverse-copy", backend: "ahp" }]]);
+    // The local copy, opened as it is on disk in the release build's worker (start-inputs.ts): no
+    // store, image or test migration the address names.
+    expect(opfsRoot.asked).toEqual(["uniiverse-copy"]);
+    expect(vi.mocked(openLocalDatabase).mock.calls).toStrictEqual([[expect.any(Function), { mode: "open", name: "uniiverse-copy" }]]);
     expect(desktopSession()).toBeNull();
     expect(await getSession()).toBeNull();
     expect((await getAuthState(db)).session).toBeNull();
