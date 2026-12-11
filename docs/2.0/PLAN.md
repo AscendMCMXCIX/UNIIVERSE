@@ -383,7 +383,7 @@ The owner's checklist: install, sign in, use it offline, two devices in step, th
   - `pnpm --dir apps/desktop test:e2e`;
   - `cargo test`, `clippy` and `fmt` in `apps/desktop/src-tauri`;
   - the native check.
-- **Full CI on 2.0 work.** A ready pull request into `uniiverse-2.0` runs the web's full CI: its `pull_request` trigger has no branch filter. D6 was approved on 11 Dec 2026 (ADR 0020): topic branches go through such pull requests and merge into `uniiverse-2.0` once every required check has passed and their review is settled. Never into `main`.
+- **Full CI on 2.0 work.** A ready pull request into `uniiverse-2.0` runs the web's full CI: its `pull_request` trigger has no branch filter. D6 was approved on 11 Dec 2026 (ADR 0020): topic branches go through such pull requests and merge into `uniiverse-2.0` once every required check has passed, their review is settled and they are up to date with it, since a push to that branch runs no CI. Never into `main`.
 - **Reviews** follow ADR 0020: depth scaled to risk, with the highest standard for authentication, permissions, privacy, Riot compliance, synchronisation, data integrity, migrations, signing, update security and production infrastructure, and the full regression suite with a comprehensive review at each milestone (§3).
 - **This plan is updated** with each phase: its status, the decisions, the found items and the log.
 

@@ -32,15 +32,16 @@ High risk always covers authentication, permissions, privacy, Riot compliance, s
 
 **3. D6: merging into `uniiverse-2.0`.** A validated pull request merges without asking the owner when:
 - every required check on its latest commit has passed: `CI gate`, and the Desktop workflow's jobs where they run;
-- its review, at its risk tier, is done and its findings are settled.
+- its review, at its risk tier, is done and its findings are settled;
+- it is up to date with `uniiverse-2.0`, since a push to that branch runs no CI.
 
-It merges with the "merge" method and `expectedHeadSha`. Nothing merges into `main` under D6: `main` stays protected, and every change to it still needs the owner's approval (`CLAUDE.md` §1, §4 and §9).
+It merges with the "merge" method and `expectedHeadSha`. Nothing is pushed straight to `uniiverse-2.0`; merges of `main` into it go through a pull request too. Nothing merges into `main` under D6: `main` stays protected, and every change to it still needs the owner's approval (`CLAUDE.md` §1, §4 and §9).
 
 ## What does not change
 
 - Production stays exactly 1.0 until D8.
 - No paid service, and nothing outside the agreed scope.
-- Riot's key stays on the server.
+- Riot's key stays server-side (ADR 0007, as corrected by ADR 0019).
 - The verification levels of `PLAN.md` §1.
 - Decisions that need the owner stay with the owner (`DECISION_REGISTER.md`).
 
