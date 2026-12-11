@@ -65,6 +65,23 @@ async function attempt(tx: Tx, statement: SQL): Promise<string | null> {
   }
 }
 
+/** Runs a count in a savepoint: the count, else Postgres's error message. */
+async function counted(tx: Tx, statement: SQL): Promise<number | string> {
+  try {
+    return await tx.transaction(async (sp) => Number(rowsOf(await sp.execute(statement))[0]!.n));
+  } catch (err) {
+    return pgMessage(err);
+  }
+}
+
+/** Migration 0077's columns and tables, each read on its own: sessions.client and ended_desktop_sessions, users.certification and certification_windows. */
+const DESKTOP_SESSION_READS: Record<string, SQL> = {
+  "sessions.client": sql`SELECT count(*)::int AS n FROM sessions WHERE client IS NULL`,
+  ended_desktop_sessions: sql`SELECT count(*)::int AS n FROM ended_desktop_sessions`,
+  "users.certification": sql`SELECT count(*)::int AS n FROM users WHERE certification IS NULL`,
+  certification_windows: sql`SELECT count(*)::int AS n FROM certification_windows`,
+};
+
 /** Runs `body` in a transaction that always rolls back (roles, grants and tables included). */
 async function rolledBack<T>(body: (tx: Tx) => Promise<T>): Promise<T> {
   return handle!.db
@@ -114,6 +131,9 @@ async function replay(defaults: "none" | "supabase-before-30-october", later: st
     const user = await createUser(tx, { username: "grantsplayer", password: "Password-123", role: "player", playerId: player.id });
     const session = await createSession(tx, user.id);
     const signedIn = (await findSession(tx, session.token))?.userId === user.id && (await getUser(tx, user.id))?.playerId === player.id;
+    // A row in each of 0077's tables, as the app writes them.
+    await tx.execute(sql`INSERT INTO ended_desktop_sessions (token_hash, user_id, ended_at) VALUES ('grants-note', ${user.id}, now())`);
+    await tx.execute(sql`INSERT INTO certification_windows (user_id, password_hash, ends_at) VALUES (${user.id}, 'grants-window', now() + interval '7 days')`);
     const report = await accessReport(tx);
     await tx.execute(sql`RESET ROLE`);
 
@@ -140,7 +160,15 @@ async function replay(defaults: "none" | "supabase-before-30-october", later: st
     const backupUsers = Number(rowsOf(await tx.execute(sql`SELECT count(*)::int AS n FROM users`))[0]!.n);
     const backupWrite = await attempt(tx, sql`UPDATE users SET display_name = display_name`);
     await tx.execute(sql`RESET ROLE`);
-    return { applied, signedIn, report, objects, asRole, backupUsers, backupWrite };
+    // 0077's new columns and tables, read by each role: a count, or why it was refused.
+    const desktopSessionReads: Record<string, Record<string, number | string>> = {};
+    for (const role of ["anon", "authenticated", BACKUP]) {
+      await tx.execute(sql.raw(`SET LOCAL ROLE ${role}`));
+      desktopSessionReads[role] = {};
+      for (const [what, statement] of Object.entries(DESKTOP_SESSION_READS)) desktopSessionReads[role][what] = await counted(tx, statement);
+      await tx.execute(sql`RESET ROLE`);
+    }
+    return { applied, signedIn, report, objects, asRole, backupUsers, backupWrite, desktopSessionReads };
   });
 }
 
@@ -164,6 +192,14 @@ afterAll(async () => {
   }
 });
 
+/** 0077's: the backup role reads sessions.client and ended_desktop_sessions, users.certification and certification_windows; anon and authenticated read none of them. */
+function expectDesktopSessionReads(reads: Record<string, Record<string, number | string>>): void {
+  expect(reads[BACKUP], "the backup role's counts").toEqual({ "sessions.client": 1, ended_desktop_sessions: 1, "users.certification": 1, certification_windows: 1 });
+  for (const role of ["anon", "authenticated"]) {
+    for (const what of Object.keys(DESKTOP_SESSION_READS)) expect(String(reads[role]?.[what]), `${role} reading ${what}`).toMatch(/permission denied/);
+  }
+}
+
 describe.runIf(!!process.env.TEST_DATABASE_URL)("Supabase's Data API grants", () => {
   it("after 30 October (no automatic grants): every migration runs, the app works, the API roles get nothing and the backup role reads everything", async () => {
     const r = await replay("none");
@@ -180,6 +216,7 @@ describe.runIf(!!process.env.TEST_DATABASE_URL)("Supabase's Data API grants", ()
     expect(r.asRole.authenticated).toMatch(/permission denied/);
     expect(r.backupUsers).toBe(1);
     expect(r.backupWrite).toMatch(/permission denied/);
+    expectDesktopSessionReads(r.desktopSessionReads);
     // The production audit agrees, and says new tables get nothing automatically.
     expect(r.report.problems).toEqual([]);
     expect(r.report.summary.newTablesGrantedTo).toEqual([]);
@@ -192,6 +229,7 @@ describe.runIf(!!process.env.TEST_DATABASE_URL)("Supabase's Data API grants", ()
     for (const role of ["anon", "authenticated"] as const) expect(r.objects.filter((o) => o[role]).map((o) => o.name), `${role} holds privileges on`).toEqual([]);
     expect(r.objects.filter((o) => !o.backup_reads).map((o) => o.name)).toEqual([]);
     expect(r.asRole.anon).toMatch(/permission denied/);
+    expectDesktopSessionReads(r.desktopSessionReads);
     expect(r.report.problems).toEqual([]);
     // The audit shows what the old defaults still hand to a new table.
     expect(r.report.summary.newTablesGrantedTo).toEqual(["anon", "authenticated", "service_role"]);

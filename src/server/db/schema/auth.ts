@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { boolean, index, integer, jsonb, pgTable, serial, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
+import { boolean, check, index, integer, jsonb, pgTable, serial, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 import { bytea } from "./common";
 import { timestamps, userRoleEnum } from "./common";
 import { players } from "./team";
@@ -54,8 +54,23 @@ export const users = pgTable(
     /** Bumped whenever the profile picture changes, so its URL changes and browsers can cache it forever. Null = no picture. */
     avatarVersion: integer("avatar_version"),
     ...timestamps,
+    /**
+     * True for the certification account alone (ADR 0021's D2: Microsoft's testers' account), NULL for
+     * every other account; nothing writes false. Migration 0077 adds it, with users_certification_plain,
+     * which keeps that row a plain member with no rights, profile or password of its own (its password
+     * is its window's, certification_windows), and users_one_certification_idx: one such account at most.
+     */
+    certification: boolean("certification"),
   },
-  (t) => [uniqueIndex("users_username_lower_idx").on(sql`lower(${t.username})`), uniqueIndex("users_player_idx").on(t.playerId)],
+  (t) => [
+    uniqueIndex("users_username_lower_idx").on(sql`lower(${t.username})`),
+    uniqueIndex("users_player_idx").on(t.playerId),
+    uniqueIndex("users_one_certification_idx").on(t.certification).where(sql`${t.certification}`),
+    check(
+      "users_certification_plain",
+      sql`${t.certification} IS NOT TRUE OR (${t.role} = 'player' AND ${t.isAdmin} = false AND ${t.draftLead} = false AND ${t.playerId} IS NULL AND ${t.permissionPresetId} IS NULL AND ${t.customCapabilities} IS NOT NULL AND ${t.customCapabilities} = '[]'::jsonb AND ${t.accessGroups} = '[]'::jsonb AND ${t.mustChangePassword} = false AND ${t.temporaryPasswordExpiresAt} IS NULL AND ${t.passwordHash} IS NULL AND lower(${t.username}) <> 'verify')`,
+    ),
+  ],
 );
 
 export interface SetupProgress {
@@ -103,8 +118,46 @@ export const sessions = pgTable(
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     lastSeenAt: timestamp("last_seen_at", { withTimezone: true }).notNull().defaultNow(),
     expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    /**
+     * Which client the session is for: NULL for the website (every row from before migration 0077, and
+     * every row 1.0 writes), "desktop" for the desktop app. Nullable, with no default, index or
+     * constraint (0077): the enum is TypeScript's alone.
+     */
+    client: text("client", { enum: ["desktop"] }),
   },
   (t) => [uniqueIndex("sessions_token_hash_idx").on(t.tokenHash), index("sessions_user_idx").on(t.userId), index("sessions_expires_idx").on(t.expiresAt)],
+);
+
+/**
+ * Notes of desktop sessions that have ended (migration 0077; docs/2.0/PLAN.md, phase 8, K3): the
+ * session token's hash, as sessions stores it; the account's id, which the foreign key sets to NULL
+ * when the account's row is deleted; and when the session ended. Which sessions get a note, and when a
+ * note is deleted, is src/server/auth/sessions.ts's. Never replicated (src/sync/catalogue.ts).
+ */
+export const endedDesktopSessions = pgTable("ended_desktop_sessions", {
+  tokenHash: text("token_hash").primaryKey(),
+  userId: uuid("user_id").references(() => users.id, { onDelete: "set null" }),
+  endedAt: timestamp("ended_at", { withTimezone: true }).notNull(),
+});
+
+/**
+ * The certification account's open window (migration 0077; ADR 0021's D2): at most one per account,
+ * deleted with it. A window is open while its row exists and ends_at is later than now; password_hash
+ * is the window's password, hashed as users.password_hash is, and deleting the row withdraws it.
+ * window_id names the window. The CHECK bounds every window to 21 days. Never replicated.
+ */
+export const certificationWindows = pgTable(
+  "certification_windows",
+  {
+    userId: uuid("user_id")
+      .primaryKey()
+      .references(() => users.id, { onDelete: "cascade" }),
+    windowId: uuid("window_id").notNull().defaultRandom(),
+    passwordHash: text("password_hash").notNull(),
+    openedAt: timestamp("opened_at", { withTimezone: true }).notNull().defaultNow(),
+    endsAt: timestamp("ends_at", { withTimezone: true }).notNull(),
+  },
+  (t) => [check("certification_windows_check", sql`${t.endsAt} > ${t.openedAt} AND ${t.endsAt} <= ${t.openedAt} + interval '21 days'`)],
 );
 
 /**

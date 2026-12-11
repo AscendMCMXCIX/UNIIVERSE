@@ -94,11 +94,12 @@ export const REPLICATED: readonly ReplicatedTable[] = [
     table: "users",
     key: ["id"],
     // Only accounts linked to a player the viewer may open, and only what pages show of them:
-    // never the password, the login history, the onboarding answers or the access settings.
+    // never the password, the login history, the onboarding answers, the access settings or the
+    // certification account's mark (migration 0077; that account has no player, so no copy holds it).
     audience: { kind: "player", owner: { kind: "player", column: "player_id" }, need: "profile" },
     rows: "t.player_id IS NOT NULL",
-    omit: ["password_hash", "must_change_password", "temporary_password_expires_at", "last_login_at", "setup_progress", "permission_preset_id", "custom_capabilities", "access_groups", "draft_lead"],
-    unique: [{ columns: ["player_id"] }, { columns: ["lower($.username)"] }],
+    omit: ["password_hash", "must_change_password", "temporary_password_expires_at", "last_login_at", "setup_progress", "permission_preset_id", "custom_capabilities", "access_groups", "draft_lead", "certification"],
+    unique: [{ columns: ["player_id"] }, { columns: ["lower($.username)"] }, { columns: ["certification"], where: "$.certification" }],
   },
   {
     table: "player_champion_pools",
@@ -166,6 +167,8 @@ export type NotReplicatedReason =
 /** Tables the desktop never holds a copy of, with the reason. */
 export const NOT_REPLICATED: Readonly<Record<string, NotReplicatedReason>> = {
   sessions: "secret",
+  ended_desktop_sessions: "secret",
+  certification_windows: "secret",
   auth_failures: "secret",
   activation_codes: "secret",
   invites: "secret",

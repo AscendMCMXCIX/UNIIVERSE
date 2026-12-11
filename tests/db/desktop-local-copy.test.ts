@@ -1,9 +1,13 @@
+import { randomUUID } from "node:crypto";
 import { cp, mkdtemp, open as openFile, readFile, rm, truncate, unlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { messages, PGlite } from "@electric-sql/pglite";
+import { drizzle } from "drizzle-orm/pglite";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { EMBEDDED_MIGRATIONS, type EmbeddedMigration } from "@/server/db/migrations.generated";
+import { runMigrations } from "@/server/db/migrator";
+import type { Db } from "@/server/db/types";
 import { CONTROL_NAME, COPY_FORMAT, COPY_NAME, COPY_PG_MAJOR, SEAL_NAME, type Seal } from "../../apps/desktop/src/platform/copy-files";
 import { classify, CopyStop, type Classification, type CopyFailure, type StopCopy, type StopReason } from "../../apps/desktop/src/platform/copy-lifecycle";
 import { StageError } from "../../apps/desktop/src/platform/db-check";
@@ -134,8 +138,12 @@ beforeAll(async () => {
   current = await pg.dumpDataDir("none");
   await pg.close();
 
+  // The previous release made its copy with its own migrations, this build's but the last, and checked
+  // it against its own catalogue. This build's opening check holds a copy to this build's catalogue,
+  // which lists the tables the last migration adds (0077 adds two), so it runs on this copy only when
+  // this build opens it, once the copy is upgraded.
   const older = new PGlite();
-  await prepareLocalDatabase(older, { migrations: EMBEDDED_MIGRATIONS.slice(0, -1) });
+  await runMigrations(drizzle(older as never) as unknown as Db, { useAdvisoryLock: false }, EMBEDDED_MIGRATIONS.slice(0, -1));
   await older.exec(`BEGIN READ WRITE; ${SYNTHETIC_PATCHES}; COMMIT`);
   previous = await older.dumpDataDir("none");
   await older.close();
@@ -447,14 +455,20 @@ describe("what a start does with the copy it finds (part 2)", { timeout: 60_000 
   });
 
   it("upgrades a sealed copy in place: the pending migration applied, its rows and its seal kept, nothing rebuilt", async () => {
+    // The previous release's copy, as its test build's start left it: made from its image, sealed and
+    // closed. This build's start cannot make it, since its opening check holds every copy to this
+    // build's catalogue (beforeAll), so its files and its seal are written here as that start wrote them.
     const d = await device();
-    const older = await d.start({ image: previous, testList: testMigrationList, migrations: { upto: EMBEDDED_MIGRATIONS.length - 1 } });
-    await d.quit();
+    const made = new PGlite(d.root.copyDir, { loadDataDir: previous });
+    await made.waitReady;
+    await closeCopy(made);
+    const older: Seal = { format: COPY_FORMAT, copyId: randomUUID(), createdAt: new Date(d.now).toISOString(), createdBy: "image", pgMajor: COPY_PG_MAJOR, app: "2.0.0-test" };
+    d.root.files.set(SEAL_NAME, JSON.stringify(older));
     const upgraded = await d.start(testBuild());
     expect(d.workers).toEqual(["open"]);
     expect(d.stages).toEqual(["opening", "updating"]);
     expect(upgraded.report.applied).toEqual([last.tag]);
-    expect(upgraded.seal).toEqual(older.seal);
+    expect(upgraded.seal).toEqual(older);
     expect(upgraded.repaired).toBeUndefined();
     expect(d.root.removals()).toEqual([]);
     expect((await upgraded.client.query("SELECT count(*)::int AS n FROM patches WHERE id LIKE '99.%'")).rows).toEqual([{ n: 3 }]);

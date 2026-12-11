@@ -20,6 +20,10 @@ import { EMBEDDED_MIGRATIONS } from "@/server/db/migrations.generated";
 
 const TAG = "0076_retire_match_prep";
 const BEFORE = "0075_global_builds_rank_groups";
+/** The migrations after it, which the same run applies. */
+const AFTER = ["0077_desktop_sessions"];
+/** The tables they add. */
+const AFTER_TABLES = ["certification_windows", "ended_desktop_sessions"];
 const TABLE = "account_match_prep";
 const MIGRATION = EMBEDDED_MIGRATIONS.find((m) => m.tag === TAG)!;
 const upTo = (tag: string) => EMBEDDED_MIGRATIONS.filter((m) => m.tag <= tag);
@@ -109,8 +113,8 @@ describe("migration 0076: account_match_prep, rows and all", () => {
       expect(others).toMatchObject({ teams: 1, players: 1, riot_accounts: 1, account_matches: 2 });
       expect(others.app_settings).toBeGreaterThanOrEqual(1);
 
-      expect((await runMigrations(db, { useAdvisoryLock: true })).applied).toEqual([TAG]);
-      expect(await tables(db)).toEqual(before.filter((t) => t !== TABLE));
+      expect((await runMigrations(db, { useAdvisoryLock: true })).applied).toEqual([TAG, ...AFTER]);
+      expect((await tables(db)).sort()).toEqual([...before.filter((t) => t !== TABLE), ...AFTER_TABLES].sort());
       // Its key, foreign key, index and row type went with it; every other table keeps its rows (the games too); no warning.
       expect(rowsOf(await db.execute(sql`SELECT typname FROM pg_type WHERE typname LIKE '%match_prep%'`))).toEqual([]);
       expect(rowsOf(await db.execute(sql`SELECT conname FROM pg_constraint WHERE conname LIKE 'account_match_prep%'`))).toEqual([]);
@@ -139,7 +143,7 @@ describe("migration 0076: account_match_prep, rows and all", () => {
   it("drops it when it is empty", async () => {
     const o = await opened(BEFORE);
     try {
-      expect((await runMigrations(o.db, { useAdvisoryLock: true })).applied).toEqual([TAG]);
+      expect((await runMigrations(o.db, { useAdvisoryLock: true })).applied).toEqual([TAG, ...AFTER]);
       expect(await present(o.db)).toBe(false);
       expect(ownWarnings(o)).toEqual([]);
     } finally {
@@ -156,7 +160,7 @@ describe("migration 0076: account_match_prep, rows and all", () => {
       const { db } = o;
       await seed(db);
       await db.execute(sql`UPDATE account_match_prep SET made_at = ${madeAt}::timestamptz WHERE match_id = 'OC1_2'`);
-      expect((await runMigrations(db, { useAdvisoryLock: true })).applied).toEqual([TAG]);
+      expect((await runMigrations(db, { useAdvisoryLock: true })).applied).toEqual([TAG, ...AFTER]);
       expect(await present(db)).toBe(true);
       expect(await count(db, TABLE)).toBe(2);
       expect(await tags(db)).toContain(TAG);
@@ -170,7 +174,7 @@ describe("migration 0076: account_match_prep, rows and all", () => {
     const o = await opened(BEFORE);
     try {
       await seed(o.db, "2026-12-07 12:06:02.999+00");
-      expect((await runMigrations(o.db, { useAdvisoryLock: true })).applied).toEqual([TAG]);
+      expect((await runMigrations(o.db, { useAdvisoryLock: true })).applied).toEqual([TAG, ...AFTER]);
       expect(await present(o.db)).toBe(false);
     } finally {
       await o.close();
@@ -183,7 +187,7 @@ describe("migration 0076: account_match_prep, rows and all", () => {
       const { db } = o;
       await seed(db);
       await db.execute(sql`CREATE VIEW match_prep_check_view AS SELECT match_id FROM account_match_prep`);
-      expect((await runMigrations(db, { useAdvisoryLock: true })).applied).toEqual([TAG]);
+      expect((await runMigrations(db, { useAdvisoryLock: true })).applied).toEqual([TAG, ...AFTER]);
       expect(await present(db)).toBe(true);
       expect(await count(db, TABLE)).toBe(2);
       expect(rowsOf(await db.execute(sql`SELECT viewname FROM pg_views WHERE viewname = 'match_prep_check_view'`))).toHaveLength(1);
@@ -197,7 +201,7 @@ describe("migration 0076: account_match_prep, rows and all", () => {
     const o = await opened(BEFORE);
     try {
       await o.db.execute(sql`DROP TABLE account_match_prep`);
-      expect((await runMigrations(o.db, { useAdvisoryLock: true })).applied).toEqual([TAG]);
+      expect((await runMigrations(o.db, { useAdvisoryLock: true })).applied).toEqual([TAG, ...AFTER]);
       expect(ownWarnings(o)).toEqual([]);
     } finally {
       await o.close();
@@ -209,7 +213,7 @@ describe("migration 0076: account_match_prep, rows and all", () => {
     try {
       const applied = (await runMigrations(o.db, { useAdvisoryLock: true })).applied;
       expect(applied[0]).toBe("0067_match_prep");
-      expect(applied.at(-1)).toBe(TAG);
+      expect(applied.slice(applied.indexOf(TAG))).toEqual([TAG, ...AFTER]);
       expect(await present(o.db)).toBe(false);
       expect(await tables(o.db)).toContain("static_digests");
     } finally {
@@ -226,7 +230,7 @@ describe("migration 0076: account_match_prep, rows and all", () => {
       // Another session reading the table holds its ACCESS SHARE lock until it ends (as a backup's dump would).
       await other.query("BEGIN; SELECT count(*) FROM account_match_prep;");
       const started = Date.now();
-      expect((await runMigrations(o.db, { useAdvisoryLock: true })).applied).toEqual([TAG]);
+      expect((await runMigrations(o.db, { useAdvisoryLock: true })).applied).toEqual([TAG, ...AFTER]);
       expect(Date.now() - started).toBeLessThan(10_000);
       expect(await present(o.db)).toBe(true);
       expect(ownWarnings(o)).toEqual([`migration ${TAG}: kept ${TABLE}: the lock on account_matches or account_match_prep was not free within 2 s (Data jobs db-usage lists it)`]);
@@ -252,7 +256,7 @@ describe("migration 0076: account_match_prep, rows and all", () => {
       const readStarted = Date.now();
       await reader.query("SELECT count(*) FROM account_matches");
       expect(Date.now() - readStarted).toBeLessThan(3_000);
-      expect((await migrating).applied).toEqual([TAG]);
+      expect((await migrating).applied).toEqual([TAG, ...AFTER]);
       expect(Date.now() - started).toBeLessThan(10_000);
       expect(await present(o.db)).toBe(true);
       expect(await count(o.db, TABLE)).toBe(2);
@@ -272,7 +276,7 @@ describe("migration 0076: account_match_prep, rows and all", () => {
     const other = await o.other!();
     try {
       await other.query("BEGIN; LOCK TABLE account_match_prep IN ACCESS SHARE MODE;");
-      expect((await runMigrations(o.db, { useAdvisoryLock: true })).applied).toEqual([TAG]);
+      expect((await runMigrations(o.db, { useAdvisoryLock: true })).applied).toEqual([TAG, ...AFTER]);
       expect(await present(o.db)).toBe(true);
       expect(await tags(o.db)).toContain(TAG);
       expect(ownWarnings(o)).toEqual([`migration ${TAG}: kept ${TABLE}: cancelled (statement_timeout or a cancel request) (Data jobs db-usage lists it)`]);
@@ -322,7 +326,7 @@ describe("migration 0076: account_match_prep, rows and all", () => {
       expect(await present(db)).toBe(true);
       if (onPostgres) expect(ownWarnings(o)).toEqual([`migration ${TAG}: kept ${TABLE}: the transaction is repeatable read, not read committed, so the check could miss a row newer than the 7 Dec backup (Data jobs db-usage lists it)`]);
       // Under READ COMMITTED, as the migrator runs it, the same database then drops it.
-      expect((await runMigrations(db, { useAdvisoryLock: true })).applied).toEqual([TAG]);
+      expect((await runMigrations(db, { useAdvisoryLock: true })).applied).toEqual([TAG, ...AFTER]);
       expect(await present(db)).toBe(false);
     } finally {
       await o.close();

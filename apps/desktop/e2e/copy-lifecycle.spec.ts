@@ -562,17 +562,19 @@ test.describe("the local copy's lifecycle", () => {
     await onDevice(testInfo, async (device) => {
       let page = await device.launch();
       // Made empty, as an older release made it: nobody to sign in as, so /team asks for a sign-in.
-      // The oldest schema this build can make a copy of: its opening check holds every copy to this
-      // build's catalogue, whose tables 0071 and 0073 add (0074 to 0076 drop tables and add columns).
-      await openApp(page, "migrations=upto:73", "Sign in");
+      // This build can make a copy of no older schema: its opening check holds every copy to this
+      // build's catalogue, whose last two tables 0077 adds. So the copy is made with every migration,
+      // then taken back to the schema 0076 left, as an older release's copy has it: 0077's two tables
+      // and two columns dropped (the column's index and check go with it), and its ledger row deleted.
+      await openApp(page, "migrations=upto:77", "Sign in");
       const older = await boot(page);
       expect(older).toMatchObject({ created: true, repaired: null });
-      await exec(page, "BEGIN READ WRITE; INSERT INTO patches (id, ddragon_version, sort_key) VALUES ('99.1', '99.1.1', 990001), ('99.2', '99.2.1', 990002); COMMIT;");
+      await exec(page, "BEGIN READ WRITE; DROP TABLE certification_windows; DROP TABLE ended_desktop_sessions; ALTER TABLE users DROP COLUMN certification; ALTER TABLE sessions DROP COLUMN client; DELETE FROM uniiverse_migrations WHERE tag LIKE '0077%'; INSERT INTO patches (id, ddragon_version, sort_key) VALUES ('99.1', '99.1.1', 990001), ('99.2', '99.2.1', 990002); COMMIT;");
 
       page = await device.restart();
       await openApp(page, "", "Sign in");
       const upgraded = await boot(page);
-      expect(upgraded.applied).toEqual(["0074", "0075", "0076"]);
+      expect(upgraded.applied).toEqual(["0077"]);
       expect(upgraded).toMatchObject({ created: false, repaired: null, copyId: older.copyId });
       expect(await query<{ id: string }>(page, "SELECT id FROM patches WHERE id LIKE '99.%' ORDER BY id")).toEqual([{ id: "99.1" }, { id: "99.2" }]);
     });
