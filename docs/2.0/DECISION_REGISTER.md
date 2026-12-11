@@ -79,7 +79,7 @@ You asked on 11 December for these four in one place, with the exact actions, my
 
 **A6 · Riot's Developer Portal**
 - **Recommended:** update the existing product with the prepared text, and send Riot the desktop question. Never register a new product: a new key would change every stored player id.
-- **Now,** before the candidate goes to any member at the latest: (1) Review draft pull request #389 and approve its merge into `main` (documents and one test file, so nothing deploys). (2) Once you have answered D2's three questions, sign in at developer.riotgames.com with the account that owns production's key → Apps → UNIIVERSE, and check that it reads Personal and Approved (if not, stop and tell me). Replace the description with #389's text, making its cuts in order if the field refuses it, and save. If all three of D2's answers are yes, tell me first: I add Microsoft's certification testers to the text and a third question to the ticket. (3) Send the desktop ticket at support-developer.riotgames.com, and the builds ticket only if you still want the global builds. (4) Tell me the date, the status shown and Riot's answer when it comes.
+- **Now,** before the candidate goes to any member at the latest: (1) Answer D2's three questions. If all three are yes, tell me before going on: I add Microsoft's certification testers to #389's text and a third question to the ticket. (2) Review draft pull request #389 and approve its merge into `main` (documents and one test file, so nothing deploys). (3) Sign in at developer.riotgames.com with the account that owns production's key → Apps → UNIIVERSE, and check that it reads Personal and Approved (if not, stop and tell me). Replace the description with #389's text, making its cuts in order if the field refuses it, and save. (4) Send the desktop ticket at support-developer.riotgames.com, and the builds ticket only if you still want the global builds. (5) Tell me the date, the status shown and Riot's answer when it comes.
 - **Cost:** none. **Lead time:** about 20 minutes of your time. Riot's reply time is not known: the four-digit backlog its December update reports is of key requests, which A6 does not make. Members can get the app once the update is submitted, unless Riot says otherwise.
 
 **D7 · A deployment that is not production**
@@ -475,7 +475,7 @@ Its merge deploys nothing: #389 changes documents and one test file only. Once i
 
 **What Riot is told,** in substance (#389 has the exact words). Riot requires "any new features or changes" to be audited through the product's page, with the description kept current, and its terms forbid hiding features. The text adds a desktop paragraph:
 - a Windows app for the same members (about 11 accounts), installed privately, with no public download or listing;
-- the same product and key, with the key server-side only: production's Vercel environment, and, only if the global builds are switched on, a protected GitHub Actions environment; never in a client, an installer, a bundle, the repository or a log. The app holds none and makes no Riot API calls;
+- the same product and key: the app holds no key and makes no Riot API calls (the builds ticket, if you send it, says the collector's key is kept as a secret of a protected GitHub Actions environment);
 - the app's Riot data comes only from the UNIIVERSE server, whose Riot jobs, Riot endpoints and rate limits are unchanged;
 - each PC keeps a copy of what its member may see, deleted at sign-out, and deletion requests reach it at its next sync;
 - Data Dragon art is cached on each PC for display only, and CommunityDragon's 15 rank crests and role icons too only if your D9 answer is A ("if we enable them"). Until you answer D9, C ships: built-in stand-ins, and nothing from CommunityDragon fetched or kept;
@@ -484,8 +484,8 @@ Its merge deploys nothing: #389 changes documents and one test file only. Once i
 **Corrections:** both registration texts say the public page shows "Data Dragon art", but its role icons come from CommunityDragon; the new text says so. Riot's general terms ("Legal Jibber Jabber") give their API-key exception only to App Store and Google Play projects, so the desktop's use of Riot art rests on the API policies. Hence the outright question.
 
 **Your steps:**
-1. Review #389, and approve its merge into `main`.
-2. Answer D2's three questions before you paste (#389, "Before the paste: D2"). If all three are yes, tell me first: I add Microsoft's certification testers to the text and a third question to the ticket.
+1. Answer D2's three questions (#389, "Before the paste: D2"). If all three are yes, tell me before going on: I add Microsoft's certification testers to #389's text and a third question to the ticket.
+2. Review #389, and approve its merge into `main`.
 3. Sign in at developer.riotgames.com with the account that owns production's key → Apps → UNIIVERSE. Check that it reads Personal and Approved; if not, stop and tell me.
 4. Replace the description with #389's text, and save it. Paste only that text: an older one, such as `main`'s before #389 merges, has no desktop paragraph. If the field refuses it, make #389's cuts in order until it fits; if the last still does not fit, stop and tell me the field's limit.
 5. At support-developer.riotgames.com, send the desktop ticket. Send the builds ticket separately, and only if you still want the global builds.
