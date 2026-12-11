@@ -1,6 +1,6 @@
 # ADR 0004: PGlite in a worker, on the origin-private file system
 
-- **Amended by [ADR 0019](0019-decisions-under-delegation.md)**, 10 Dec 2026 (D4): the at-rest analysis below overstates its case, and the at-rest design gains five additions. The "At rest" bullet and the "Encryption" consequence are read with that record.
+- **Amended by [ADR 0019](0019-decisions-under-delegation.md)**, 10 Dec 2026 (D4): the at-rest analysis below overstates its case; a copy outlives a session that expires (it stays on disk, hidden, until the next sign-in or until a later start deletes it); and the at-rest design gains the additions that record lists. The "Signing out" and "At rest" bullets and the "Encryption" consequence are read with that record. The at-rest protection is still the owner's to acknowledge, now by approving Q1a, or to strengthen with encryption inside the app or a PIN at each start (D4).
 - **Status:** Accepted, 9 Dec 2026, on the evidence of prototypes P1 and P2 (`docs/2.0/FEASIBILITY.md`). The at-rest protection below is put to the owner for acknowledgement in the plan's decision checkpoint.
 
 ## Context

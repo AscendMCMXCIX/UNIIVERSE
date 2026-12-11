@@ -38,7 +38,7 @@ Six tables are still **undecided** and so not copied: `app_settings` (a key allo
 
 A session that may not sync (none, or one still in first-time setup or owed a password change) gets no scope, as `requirePageAccess` would refuse its pages.
 
-**A scope change reaches the copy on the next pull.** Every pull returns the current scope. The client deletes the rows that left it and reads in full whatever it gained (§7). So revoked rights, a member who leaves the team, or an account that moves to another player all take effect without the log having to describe rows the viewer may no longer see.
+**A scope change reaches the copy on the next pull.** Every pull returns the current scope. The client deletes the rows that left it and reads in full whatever it gained (§7). So revoked rights, a member who leaves the team, or an account that moves to another player all take effect without the log having to describe rows the viewer may no longer see. SQL leaves the deleted values in PGlite's files, so after a narrowing the copy is compacted or rebuilt (phase 9; ADR 0019, D4).
 
 ## 4. Redaction
 
@@ -104,7 +104,7 @@ Shared by the server and the client (`src/sync/protocol.ts`, version 1):
 - **Replica mode.** Inside the apply transaction, `session_replication_role = replica` turns off the copy's triggers and foreign-key checks, because rows arrive in any order and a parent may be outside the viewer's scope.
 - **Order.** Deletes go children first, writes parents first.
 - **Unique keys.** These stay enforced. An incoming row whose unique value a local row with another key still holds means that local row is stale, so it is removed; its own change arrives in the same pull or a later one. The case is a Main label moving between two accounts, within one pull or between two snapshot pages.
-- **Sign-out.** Signing out deletes the copy's folder (phase 7's lifecycle). `clearCopy` only empties the tables with SQL, which leaves old rows in PGlite's files until they are overwritten, so sign-out does not rely on it. **At rest**, the copy is protected by the Windows account and device encryption, with no encryption inside the app, and five additions (ADR 0019, D4).
+- **Sign-out.** **Plan** (phase 8): signing out is to delete the copy's folder with phase 7's deletion, and clear WebView2's profile data (ADR 0004; ADR 0019, D4). Nothing deletes the copy at sign-out yet. `clearCopy` only empties the tables with SQL, which leaves old rows in PGlite's files until they are overwritten, so sign-out must not rely on it. **At rest**, the copy is protected by the Windows account and device encryption, with no encryption inside the app, and ADR 0019's additions (D4).
 
 ## 8. Retention
 
@@ -264,7 +264,7 @@ Each item is part of the sync implementation phase (`docs/2.0/PLAN.md`), with on
 
 - **Classify the six undecided tables**, and review every replicated column against what the web shows each viewer. Known questions:
   - `riot_accounts.history_backfill` and `sync_cursor` tell how many games an account has collected and when its newest was. For viewers without statistics they should reduce to the status the Riot Accounts tab shows.
-  - Who sees `players.notes`, `users.username`, `users.is_admin` and `users.is_active`.
+  - Who sees `users.is_admin` and `users.is_active`. ADR 0019's D4 settles the rest: `players.notes` leaves the copy (phase 8), and `users.username` reaches only its own account and administrators (phase 9).
   - The lineup tables reach only members who may see the Team page, but the web shows the current lineup's roles on the Players directory, profile headers and Leaderboards to members who may see players or teammates' statistics. Their copies hold no lineup, so the device shows no roles there. Likely: the current lineup's slots also reach those members, without its substitutes and the saved lineups.
 - **The migration** for `sync_log` and its triggers, with the grants block of `docs/DATABASE_PERMISSIONS.md`. Additive; applied to production only after a fresh verified backup and the owner's approval.
 - **The endpoints** (start, snapshot, pull) with the desktop's bearer session, the idle fast path, request limits and the database identity check.
@@ -275,6 +275,6 @@ Each item is part of the sync implementation phase (`docs/2.0/PLAN.md`), with on
   - **A table the client does not know** is skipped (the first start reads only what the client knows; applying ignores the rest).
 - **Columns the server's build knows (privacy).** The server sends every live column that its running catalogue does not omit. After a rollback below a release that omits a new column, that column would reach devices, and newer desktops would store it. The server sends only the columns its own build knows (its compiled schema or a per-table list), and the client leaves out its own catalogue's omitted columns. Part of the sync's security review.
 - **Tier C**: the change capture on the on-demand tables, the cache and its invalidation (§10), with a test that an erasure on the server leaves no device holding the person's game data after its next pull. Then the outbox and its per-action rules (the action call is built, ADR 0012).
-- **The status interface** (§11: when the copy last caught up, saved with the sync state), the desktop's lock per copy across its windows (§7, `exclusive`), and the copy's protection at rest as the owner decides (ADR 0004). Before its first pull the copy holds no team, and the member pages fail ("The team has not been synced to this device yet."): the first sync's progress shows instead of pages until it is done.
+- **The status interface** (§11: when the copy last caught up, saved with the sync state), the desktop's lock per copy across its windows (§7, `exclusive`), and D4's parts that need the sync (ADR 0019): compacting or rebuilding the copy after a narrowing, and deleting at the next start a copy hidden longer than the log's retention. Before its first pull the copy holds no team, and the member pages fail ("The team has not been synced to this device yet."): the first sync's progress shows instead of pages until it is done.
 - **Clearing the read path's caches** after each apply, after emptying the copy (a resync) and at sign-out: the in-memory caches (`cachedFor` in `src/server/observability/cache.ts`, and the modules registered with `registerLocalCache`), so no page shows rows older than its copy. A team cached before the copy was emptied would otherwise hide "not synced" (ADR 0013). (Applying already writes in read-write transactions, §7.)
-- **Log pruning** in the daily maintenance job, with a retention longer than any device is expected to stay offline. A device away longer starts again from a snapshot.
+- **Log pruning** in the daily maintenance job, with a retention longer than any device is expected to stay offline. A device away longer starts again from a snapshot. Nothing prunes the log today (`pruneLog` has no caller outside tests). The same retention bounds how long a hidden copy stays before a start deletes it (ADR 0019, D4).
