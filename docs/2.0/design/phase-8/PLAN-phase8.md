@@ -346,14 +346,14 @@
     - stops the server by process id and creation time.
   - **The steps:** start PostgreSQL; `pnpm build`; the server check; local mode A; local mode B. Each has a 15-minute limit and the condition `if: github.event_name == 'workflow_dispatch'`.
 - **Why.**
-  - `desktop-workflow.test.ts` pins the jobs to exactly `linux` and `windows`, and the dispatch to no inputs (windows-ci).
+  - `desktop-workflow.test.ts` pins the jobs to exactly `linux` and `windows`, and the dispatch to its two inputs, `package_checks` and `bitlocker_probe`, each a boolean off unless ticked (windows-ci).
   - CLAUDE.md:66 forbids new workflows, schedules or matrix jobs without the owner.
   - D7 runs the harness "as steps in the Windows job … on demand" (register D7). Its Next build is part of that approval, though CLAUDE.md:66 asks for "one build".
   - Port 3000 is the WebDriver build's default server (`native-check.mjs:29, :112`), so no second Windows build is needed.
-- **Time.** The Windows job takes about 19 minutes today (register D5, run 4). These steps add an estimated 25–40 minutes (not measured), under the job's 75. They are measured at 8c and 8w.
+- **Time.** Since M1 the Windows job takes about 65 to 68 minutes without the package checks (runs 48829656594 and 48846063970; the package checks add about 3, the BitLocker probe up to 25), of its 100. These steps add an estimated 25–40 minutes (not measured), so a dispatched run with them may not fit. They are measured at 8c and 8w.
   - If they do not fit, split the steps.
   - Raising the job limit is a workflow change within D5, with the test changed in the same commit. A new job is not allowed.
-  - If task #31's `package_checks` input lands first, decide in 8b whether these steps also need an input.
+  - `package_checks` and `bitlocker_probe` have landed. 8b decides whether these steps get an input of their own: a boolean off unless ticked, added to `DISPATCH_INPUTS` in `desktop-workflow.test.ts` in the same commit, as phase 9 splits its dispatched rows (`PLAN-phase9.md`, the Windows job's budget).
 
 **K10. Names that collide, and the merged check lists.**
 - **The conflict.** server.md's S1–S14 (server check) and desktop-session's S1–S16 (Rust command tests) share names. So do server.md's R1–R11 (real mode) and the review names, and three sets of P# properties.
@@ -589,7 +589,7 @@ The first Windows evidence (8a's attach probe, 8b's server on Windows) comes bef
     The header comment describes them.
   - **`apps/desktop/scripts/desktop-workflow.test.ts`:**
     - every step that runs `pnpm build`, `server-check` or `--server local` carries the dispatch condition;
-    - the jobs, the triggers, the job's 75-minute limit and the 15-minute check limits stay as they are;
+    - the jobs, the triggers, the job's 100-minute limit and the 15-minute check limits stay as they are;
     - `next.config.ts` stays in `NOT_INPUTS`, with the reason "read only by the dispatch-only steps".
 - **Tests:**
   - the workflow test and `actionlint`;
@@ -1598,7 +1598,7 @@ On every PC, the web view's Save As and Print are off. The app says so in one li
 
 **Not the owner's, and why:**
 - **The dispatch-only steps and the registry proxy step:** steps in the existing job, with no new workflow, job, trigger, schedule or matrix (CLAUDE.md:66). D7 runs its harness "as steps in the Windows job … on demand", and D5 approved the workflow.
-- **Raising the Windows job's 75-minute limit,** if ever needed: a timeout change inside D5's workflow, with its test changed in the same commit.
+- **Raising the Windows job's 100-minute limit,** if ever needed: a timeout change inside D5's workflow, with its test changed in the same commit. Since M1 the job takes about 65 to 68 of its 100 minutes without the package checks (runs 48829656594 and 48846063970), so a phase 8 step that adds Windows time says how much.
 - **The advice text (D4 #1):** D4 delegated it to phase 8. It is not the privacy notice. The review confirms it against Microsoft's documentation.
 - **Retention at 30 days:** an engineering value tied to phase 9's pruning (a §7 row). Under P8-R's recommendation the notes follow the hidden bound, the smaller of it and `HIDDEN_COPY_MAX_DAYS`, and Q1a states the value.
 - **The notice's frequency per folder:** acceptance may tune it, with no new command (K7).
