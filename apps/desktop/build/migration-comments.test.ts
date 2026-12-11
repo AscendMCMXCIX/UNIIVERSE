@@ -7,6 +7,7 @@ import { PGlite } from "@electric-sql/pglite";
 import { build, type Plugin } from "vite";
 import { afterAll, describe, expect, it } from "vitest";
 import { envExampleNames } from "./env.ts";
+import { printed } from "./migration-checks.ts";
 import { migrationComments, MIGRATIONS_EXPORT, parseMigrationsModule, withoutLeadingComments, withoutMigrationComments } from "./migration-comments.ts";
 import { realDir } from "./paths.ts";
 import { EMBEDDED_MIGRATIONS, type EmbeddedMigration } from "../../../src/server/db/migrations.generated";
@@ -175,16 +176,6 @@ describe("a failure of the rewrite's checks", () => {
   const MARK = "MARKED_NAME";
   const was: Entries = [{ idx: 7, tag: `0007_${MARK}`, hash: "a".repeat(64), statements: [`-- why\nSELECT '${MARK}';`] }];
   const broken: Entries = [{ idx: 7, tag: `0007_${MARK}_x`, hash: "b".repeat(64), statements: [`-- ${MARK}\nSELECT '${MARK}' ;`] }];
-  /** What a failure prints: its message, and the two values a reporter compares. */
-  const printed = (check: () => unknown): string | null => {
-    try {
-      check();
-    } catch (error) {
-      const { message, actual, expected } = error as { message?: unknown; actual?: unknown; expected?: unknown };
-      return [message, actual, expected].map((part) => (typeof part === "string" ? part : JSON.stringify(part))).join("\n");
-    }
-    return null;
-  };
 
   it.each([
     ["each migration's idx, tag, hash and count", () => expectEntriesKept(was, broken)],

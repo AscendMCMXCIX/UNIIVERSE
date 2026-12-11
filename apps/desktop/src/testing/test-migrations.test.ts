@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { EMBEDDED_MIGRATIONS } from "@/server/db/migrations.generated";
+import { expectSameList } from "../../build/migration-checks.ts";
 import { parseMigrations, TEST_FIXTURES, testMigrationList } from "./test-migrations";
 
 /*
@@ -25,15 +26,17 @@ describe("?migrations=", () => {
 });
 
 describe("the list a request makes", () => {
+  // Compared without printing a tag or a statement (build/migration-checks.ts): a list that went
+  // wrong could hold every migration, 9 and 55 among them.
   it("upto: this build's first n migrations, in order", () => {
-    expect(testMigrationList({ upto: 3 }, EMBEDDED_MIGRATIONS)).toEqual(EMBEDDED_MIGRATIONS.slice(0, 3));
-    expect(testMigrationList({ upto: EMBEDDED_MIGRATIONS.length }, EMBEDDED_MIGRATIONS)).toEqual(EMBEDDED_MIGRATIONS);
+    expectSameList(testMigrationList({ upto: 3 }, EMBEDDED_MIGRATIONS), EMBEDDED_MIGRATIONS.slice(0, 3), "upto:3");
+    expectSameList(testMigrationList({ upto: EMBEDDED_MIGRATIONS.length }, EMBEDDED_MIGRATIONS), EMBEDDED_MIGRATIONS, `upto:${EMBEDDED_MIGRATIONS.length}`);
   });
 
   it("extra: this build's migrations, then the fixtures in the order asked", () => {
     const list = testMigrationList({ extra: ["e2e-table", "e2e-not-null"] }, EMBEDDED_MIGRATIONS);
-    expect(list.slice(0, EMBEDDED_MIGRATIONS.length)).toEqual(EMBEDDED_MIGRATIONS);
-    expect(list.slice(EMBEDDED_MIGRATIONS.length).map((migration) => migration.tag)).toEqual(["e2e_table", "e2e_not_null"]);
+    expectSameList(list.slice(0, EMBEDDED_MIGRATIONS.length), EMBEDDED_MIGRATIONS, "extra: this build's migrations first");
+    expectSameList(list.slice(EMBEDDED_MIGRATIONS.length), [TEST_FIXTURES["e2e-table"]!, TEST_FIXTURES["e2e-not-null"]!], "extra: then the fixtures asked");
   });
 
   it("refuses an upto outside this build's migrations, and a fixture it does not have", () => {

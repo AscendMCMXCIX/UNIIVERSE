@@ -1,7 +1,8 @@
 import { messages } from "@electric-sql/pglite";
 import { describe, expect, it, vi } from "vitest";
 import { EMBEDDED_MIGRATIONS } from "@/server/db/migrations.generated";
-import { testMigrationList } from "../testing/test-migrations";
+import { expectSameList, expectTheList } from "../../build/migration-checks.ts";
+import { TEST_FIXTURES, testMigrationList } from "../testing/test-migrations";
 import { StageError } from "./db-check";
 import type { DbRuntime } from "./db-messages";
 import { startDatabase, startDbWorker, type DbWorkerDeps, type LocalDbMeta } from "./db-worker-body";
@@ -97,7 +98,12 @@ describe("the database worker's start", () => {
       return { applied: ["0076_retire_match_prep"], checkMs: 9.5 };
     });
     await expect(startDatabase(OPEN, deps)).resolves.toBe(db);
-    expect(prepare).toHaveBeenCalledWith(db, expect.objectContaining({ sealed: true, migrations: EMBEDDED_MIGRATIONS }));
+    // Read from the call, so that a failure prints neither list (build/migration-checks.ts).
+    expect(prepare).toHaveBeenCalledTimes(1);
+    const [client, options] = prepare.mock.calls[0]!;
+    expect(client).toBe(db);
+    expect(options?.sealed).toBe(true);
+    expectTheList(options?.migrations, EMBEDDED_MIGRATIONS, "the list the copy is prepared with");
     expect(posted).toEqual([stage("opening"), stage("updating"), { type: "uniiverse:db-ready", mode: "open", applied: ["0076_retire_match_prep"], checkMs: 9.5 }]);
     expect(order).toEqual(["uniiverse:db-stage", "uniiverse:db-stage", "uniiverse:db-ready", "runtime watch armed"]);
   });
@@ -253,15 +259,15 @@ describe("the migrations each entry applies", () => {
   it("the release entry applies this build's, whatever the meta asks", async () => {
     const { deps, prepare } = setUp();
     await startDatabase({ ...CREATE, migrations: { upto: 3, extra: ["e2e-table"] } }, deps);
-    expect(prepare.mock.calls[0]?.[1]?.migrations).toBe(EMBEDDED_MIGRATIONS);
+    expectTheList(prepare.mock.calls[0]?.[1]?.migrations, EMBEDDED_MIGRATIONS, "the release entry's list");
   });
 
   it("the test entry applies the list the request makes, to the copy and to the control check alike", async () => {
-    const want = [...EMBEDDED_MIGRATIONS.slice(0, 3).map((migration) => migration.tag), "e2e_table"];
+    const want = [...EMBEDDED_MIGRATIONS.slice(0, 3), TEST_FIXTURES["e2e-table"]!];
     for (const meta of [CREATE, CONTROL]) {
       const { deps, prepare } = setUp({ migrations: testMigrationList });
       await startDatabase({ ...meta, migrations: { upto: 3, extra: ["e2e-table"] } }, deps);
-      expect(prepare.mock.calls[0]?.[1]?.migrations?.map((migration) => migration.tag)).toEqual(want);
+      expectSameList(prepare.mock.calls[0]?.[1]?.migrations, want, `the test entry's list, for ${meta.mode}`);
     }
   });
 });
