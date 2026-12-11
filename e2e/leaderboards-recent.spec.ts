@@ -891,6 +891,16 @@ test("on a phone: one column, the index of the sections below Recent form jumpin
     await expect(row.getByTestId("multikill-kind-label")).toHaveText(["Double", "Triple", "Quadra", "Penta", "Total"]);
     await expect(row.getByTestId("multikill-games")).toHaveText(/^\d+ games?$/);
   }
+  // Five columns of full word over count on one line (11 Dec 2026): production's counts in the hundreds and thousands wrapped
+  // "Total" onto a third line (an 83px row). Given a season's worth, a row keeps one line of kinds and stays within 80px.
+  const big = await page.getByTestId("multikill-row").first().evaluate((r) => {
+    const values = ["1,204", "230", "41", "9", "1,484"];
+    r.querySelectorAll("[data-testid=multikill-kind-value]").forEach((v, i) => (v.textContent = values[i]!));
+    const cells = [...r.querySelectorAll("[data-testid=multikill-kind]")].map((c) => c.getBoundingClientRect());
+    return { tops: new Set(cells.map((c) => Math.round(c.top))).size, height: r.getBoundingClientRect().height, overflow: cells.some((c) => c.right > r.getBoundingClientRect().right + 0.5) };
+  });
+  expect(big, "a season's counts: the kinds on one line, the row within 80px").toEqual({ tops: 1, height: expect.any(Number), overflow: false });
+  expect(big.height).toBeLessThanOrEqual(80);
   await expect(multikills).not.toContainText("×");
   // A tie's marker ("5=") stays on the first line, above the kinds' line, and its bracket (which runs down a row's whole height) is a
   // table's only (11 Dec 2026: on a phone's two lines it crossed "Double"). Rate sorted by Penta ties most of the demo's rows.
