@@ -117,7 +117,7 @@ export const isMultikillSort = (v: unknown): v is MultikillSort => typeof v === 
  * games for most members, make a decimal false precision). Places and ties read this, so two rows
  * that read the same share a place. Never −0: a figure that rounds to nothing reads 0, unsigned.
  */
-export const shownFigure = (v: number) => Math.round(v) || 0;
+export const shownFigure = (v: number) => Math.sign(v) * Math.round(Math.abs(v)) || 0;
 
 /** Why a row has no place under this sort (null: it has one). */
 export type Unplaced = null | "provisional" | "not-enough" | "comparison" | "no-games";
@@ -132,7 +132,7 @@ export type PlacedMultikills<T extends MultikillFigures = MemberMultikills> = T 
   unplaced: Unplaced;
 };
 
-/** The figures the page sends to the browser (expected and compared stay on the server: the board draws neither). */
+/** The figures the page sends to the browser (expected and compared stay on the server: the board draws neither). A smaller payload, not a privacy measure: expected follows from the others, and none of them is personal data. */
 export function multikillFigures({ expected: _expected, compared: _compared, ...figures }: MemberMultikills): MultikillFigures {
   return figures;
 }

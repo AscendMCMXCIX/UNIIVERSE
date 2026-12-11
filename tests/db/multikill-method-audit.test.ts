@@ -1,10 +1,11 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { writeFileSync } from "node:fs";
-import { sql } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { testDb } from "./helpers";
 import type { DbHandle } from "@/server/db/create";
 import type { Db } from "@/server/db/types";
-import { accountMatches, matchDetails, riotAccounts, type MatchParticipantDetail } from "@/server/db/schema";
+import { accountMatches, matchDetails, patches, riotAccounts, type MatchParticipantDetail } from "@/server/db/schema";
+import { patchSortKey } from "@/domain/patch";
 import { currentSeason } from "@/server/accounts/sync";
 import { summariseMatches } from "@/server/accounts/match-summary";
 import { createPlayer, getOrCreateTeam } from "@/server/repositories/team";
@@ -273,9 +274,12 @@ describe("the multikill method audit", () => {
     for (const [id, champion] of [[dee, "Ashe"], [eve, "Nami"]] as const) {
       const inBoth = (await readPoolTotals(db, both, snap.memberPuuids)).filter((t) => t.championId === champion).reduce((n, t) => n + t.games, 0);
       expect(inBoth).toBeGreaterThan(0);
-      // The member's own rows hold at least those games: the other member's presence takes nothing from them.
+      // The member's own rows hold exactly those games beyond the ones in their other matches: the other member's presence takes nothing from them.
+      const elsewhere = games.filter((g) => g.playerId === id && !both.includes(g.matchId)).map((g) => g.matchId);
+      expect(elsewhere.length).toBeGreaterThan(0);
+      const fromElsewhere = (await readPoolTotals(db, elsewhere, snap.memberPuuids)).filter((t) => t.championId === champion).reduce((n, t) => n + t.games, 0);
       const own = stored.own[id]!.filter((r) => r[1] === champion).reduce((n, r) => n + r[2], 0);
-      expect(own).toBeGreaterThanOrEqual(inBoth);
+      expect(own - fromElsewhere).toBe(inBoth);
     }
   });
 
@@ -307,6 +311,53 @@ describe("the multikill method audit", () => {
     await db.execute(sql`DELETE FROM players WHERE id = ${fay}`);
     invalidateLeaderboardCache();
     invalidateMultikillRatesCache();
+  });
+
+  it("works a past season out again when a member links after it ended, so they are never left without a comparison there for good", async () => {
+    const db = handle.db;
+    const season = await currentSeason(db);
+    const reading = await loadCountingReading(db);
+    const [was] = await db.select({ id: patches.id }).from(patches).where(eq(patches.isCurrent, true));
+    const next = `${season + 1}.1`;
+    invalidateMultikillRatesCache();
+    await refreshMultikillRates(db);
+    // The season ends: the next refresh works it out one last time, and the one after keeps it.
+    await db.update(patches).set({ isCurrent: false });
+    await db.insert(patches).values({ id: next, ddragonVersion: `${next}.1`, isCurrent: true, sortKey: patchSortKey(next) });
+    invalidateLeaderboardCache();
+    expect((await refreshMultikillRates(db)).seasons).toEqual([season + 1, season]);
+    expect((await refreshMultikillRates(db)).seasons).toEqual([season + 1]);
+    // Gus links an account with a game of the past season (one of the other players in the newest game).
+    const gus = (await createPlayer(db, teamId, { displayName: "Gus", primaryRole: "TOP", primaryPool: ["Garen"] })).id;
+    const read = { syncStatus: "ok", syncCursor: Math.floor(NOW / 1000), lastSyncAt: new Date(NOW) } as const;
+    const [account] = await db.insert(riotAccounts).values({ ownerType: "player", playerId: gus, gameName: "gus", tagLine: "T", platform: "euw1", puuid: "o-0-a-TOP", label: "main", ...read }).returning({ id: riotAccounts.id });
+    await db.insert(accountMatches).values({ accountId: account!.id, matchId: matchIds[0]!, gameCreation: NOW - 3_600_000, queueId: 420, championId: "AllyTOP0", role: "TOP", win: true, patch: `${season}.20`, gameDuration: 960, kills: 2, deaths: 3, assists: 5, cs: 150, damage: 15_000, visionScore: 20 });
+    invalidateLeaderboardCache();
+    try {
+      invalidateMultikillRatesCache();
+      const before = await loadMultikillRates(db, season, reading.rule);
+      expect(before.stored!.own[gus]).toBeUndefined();
+      // The refresh sees the past season's members' matches changed, and works it out again (still past).
+      expect((await refreshMultikillRates(db)).seasons).toEqual([season + 1, season]);
+      invalidateMultikillRatesCache();
+      const after = await loadMultikillRates(db, season, reading.rule);
+      expect(after).toMatchObject({ computed: false });
+      expect(after.stored!.current).toBe(false);
+      expect(after.stored!.own[gus]).toBeDefined();
+      expect(after.stored!.matches![gus]).toBe(1);
+      expect(leaveOneOutRates(after.stored!, gus)).not.toBeNull();
+      // And then keeps it as it is.
+      expect((await refreshMultikillRates(db)).seasons).toEqual([season + 1]);
+    } finally {
+      await db.execute(sql`DELETE FROM account_matches WHERE account_id = ${account!.id}`);
+      await db.execute(sql`DELETE FROM riot_accounts WHERE id = ${account!.id}`);
+      await db.execute(sql`DELETE FROM players WHERE id = ${gus}`);
+      await db.update(patches).set({ isCurrent: false });
+      await db.delete(patches).where(eq(patches.id, next));
+      if (was) await db.update(patches).set({ isCurrent: true }).where(eq(patches.id, was.id));
+      invalidateLeaderboardCache();
+      invalidateMultikillRatesCache();
+    }
   });
 
   it("as a job: changes nothing, gives the same answer twice, and prints no name, id, PUUID, match or champion", async () => {

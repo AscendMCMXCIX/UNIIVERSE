@@ -84,6 +84,13 @@ export interface StoredChampionRates {
    * match id.
    */
   own: Record<string, OwnRateRow[]>;
+  /**
+   * Per member with a game in the season (internal player id), their distinct season matches when
+   * `own` was worked out (ownMatchCounts): the daily refresh works a past season out again when the
+   * members' matches no longer agree (ownMatchesStale: a member linked, or an account added, since
+   * it ended), so no member is left without a comparison for good. Counts only.
+   */
+  matches?: Record<string, number>;
 }
 
 /** One group of the pool, as the store's statement answers it: a stored position and champion, their games and multikills under each reading. */
@@ -117,7 +124,7 @@ function allTarget(byRole: ReadonlyArray<{ role: RateKey; games: number }>, targ
  * no champion is left out (no rate could be its own); a group with no position counts only towards
  * its champion's rate over every position (ALL).
  */
-export function buildChampionRates(totals: readonly PoolTotals[], options: { season: number; rule: CountingRule; now: Date; current: boolean; pull?: number; /** Each member's own pool rows (ownRowsOf), stored beside the rates. */ own?: Record<string, OwnRateRow[]> }): StoredChampionRates {
+export function buildChampionRates(totals: readonly PoolTotals[], options: { season: number; rule: CountingRule; now: Date; current: boolean; pull?: number; /** Each member's own pool rows (ownRowsOf), stored beside the rates. */ own?: Record<string, OwnRateRow[]>; /** Each member's distinct season matches (ownMatchCounts). */ matches?: Record<string, number> }): StoredChampionRates {
   const pull = options.pull ?? CHAMPION_RATE_PULL;
   const groups = new Map<string, { role: RateKey; championId: string; games: number; made: number }>();
   let poolGames = 0;
@@ -144,7 +151,7 @@ export function buildChampionRates(totals: readonly PoolTotals[], options: { sea
   const rows: StoredRateRow[] = all
     .sort((a, b) => order.indexOf(a.role) - order.indexOf(b.role) || a.championId.localeCompare(b.championId))
     .map((g) => [g.role, g.championId, g.games, g.made, pulledRate(g.games, g.made, g.role, pull, ROLE_RATE, g.role === "ALL" ? allTarget(byChampion.get(g.championId) ?? [], ROLE_RATE) : undefined)]);
-  return { format: CHAMPION_RATES_FORMAT, season: options.season, pull, rule: options.rule, computedAt: options.now.toISOString(), current: options.current, poolGames, rows, own: options.own ?? {} };
+  return { format: CHAMPION_RATES_FORMAT, season: options.season, pull, rule: options.rule, computedAt: options.now.toISOString(), current: options.current, poolGames, rows, own: options.own ?? {}, ...(options.matches ? { matches: options.matches } : {}) };
 }
 
 /** Pool totals per position and champion (both rules) less other totals of the same positions and champions (a member's own matches): the leave-one-out pool. */
@@ -216,6 +223,33 @@ export function leaveOneOutRates(stored: StoredChampionRates, playerId: string):
   if (!own) return null;
   const totals = own.length ? subtractTotals(poolTotalsOf(stored), ownTotalsOf(own)) : poolTotalsOf(stored);
   return buildChampionRates(totals, { season: stored.season, rule: stored.rule, now: new Date(stored.computedAt), current: stored.current, pull: stored.pull });
+}
+
+/** Each member's distinct matches among these games (one season's), for members with any: what `matches` stores. */
+export function ownMatchCounts(games: ReadonlyArray<{ playerId: string; matchId: string }>, members: readonly string[]): Record<string, number> {
+  const ids = new Set(members);
+  const seen = new Map<string, Set<string>>();
+  for (const g of games) {
+    if (!ids.has(g.playerId)) continue;
+    const s = seen.get(g.playerId) ?? new Set<string>();
+    s.add(g.matchId);
+    seen.set(g.playerId, s);
+  }
+  return Object.fromEntries([...seen].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([id, s]) => [id, s.size]));
+}
+
+/**
+ * True when stored rates no longer leave out the members' matches as they now are (`counts`, from
+ * ownMatchCounts on the season's games): a member with games has no own rows, or a member's matches
+ * (or the members with any) changed since, e.g. one linked or an account added after the season was
+ * last worked out. Rates stored without `matches` count as stale.
+ */
+export function ownMatchesStale(stored: StoredChampionRates, counts: Readonly<Record<string, number>>): boolean {
+  const was = stored.matches;
+  if (!was) return true;
+  const ids = new Set([...Object.keys(was), ...Object.keys(counts)]);
+  for (const id of ids) if ((was[id] ?? 0) !== (counts[id] ?? 0) || ((counts[id] ?? 0) > 0 && !stored.own?.[id])) return true;
+  return false;
 }
 
 /** True when a stored season's rates can be used as they are: this format and K, and counted under the rule the board now reads. */

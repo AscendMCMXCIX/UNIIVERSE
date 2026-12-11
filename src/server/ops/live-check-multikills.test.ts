@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { MULTIKILL_MODES } from "@/domain/multikill-performance";
+import { MULTIKILL_MODES, shownFigure as boardFigure } from "@/domain/multikill-performance";
 import { MULTIKILL_COLUMNS, MULTIKILL_MODE_NAMES, MULTIKILL_NO_COMPARISON, multikillVerdicts, shownFigure, type MultikillBoardRead, type MultikillRowRead } from "../../../scripts/multikill-facts.mjs";
 
 /*
@@ -75,6 +75,10 @@ const status = (read: MultikillBoardRead, part: string, kind = "desktop") => ver
 const withRows = (f: (r: MultikillRowRead, i: number) => Partial<MultikillRowRead>): MultikillBoardRead => ({ ...BOARD, rows: BOARD.rows!.map((r, i) => ({ ...r, ...f(r, i) })) });
 
 describe("the Production check's Multikills board facts", () => {
+  it("round a figure exactly as the board does, halves away from zero on both sides", () => {
+    for (const v of [0.5, -0.5, 1.5, -1.5, 2.5, -2.5, -0.4, 10.04, -9.96, 0]) expect(shownFigure(v), String(v)).toBe(boardFigure(v));
+  });
+
   it("pass on the board as built: modes, headings, Totals, rates, figures and reasons, order, links, no Peek or tip", () => {
     expect(failed(BOARD)).toEqual([]);
     expect(verdicts(BOARD).some((v) => v.status === "WARN")).toBe(false);

@@ -6,7 +6,7 @@ import { getOrCreateTeam } from "@/server/repositories/team";
 import { loadCountingReading } from "@/server/accounts/multikill-counting";
 import { seasonGames } from "@/domain/leaderboard-records";
 import type { CountingRule } from "@/domain/multikill-score";
-import { CHAMPION_RATES_FORMAT, buildChampionRates, championRateTable, ownRowsOf, storedRatesUsable, type ChampionRateTable, type PoolTotals, type StoredChampionRates } from "@/domain/multikill-champion-rates";
+import { CHAMPION_RATES_FORMAT, buildChampionRates, championRateTable, ownMatchCounts, ownMatchesStale, ownRowsOf, storedRatesUsable, type ChampionRateTable, type PoolTotals, type StoredChampionRates } from "@/domain/multikill-champion-rates";
 import { readLeaderboardSnapshot } from "./service";
 import { MULTIKILL_RATES_KEY, clearMarkOf, type StoredMultikillRates } from "./multikill-rates-row";
 
@@ -21,7 +21,9 @@ export { MULTIKILL_RATES_KEY, clearMultikillRates, type StoredMultikillRates } f
 
     the daily refresh   the integrity job (the scheduler tick's daily housekeeping) works out the
                         current season's again (refreshMultikillRates), and a past season's one last
-                        time once it has ended; past seasons are then kept as they are;
+                        time once it has ended; past seasons are then kept as they are, unless
+                        their members' matches change (a member linked or an account added since:
+                        ownMatchesStale), when that season is worked out again;
     a page load         reads the stored row (loadMultikillRates; cached here for up to 10 minutes) and
                         never the players' counters, except once for a season with none stored under
                         the board's counting rule (the first load after a deploy, a new season, or
@@ -189,7 +191,7 @@ export async function computeSeasonRates(db: Db, season: number, options: { rule
   }
   const totals = await readPoolAndOwnTotals(db, matchIds, snap.memberPuuids, members.map((id) => byMember.get(id)!));
   const own = Object.fromEntries(members.map((id, i) => [id, ownRowsOf(totals.own[i] ?? [], rule)]));
-  return buildChampionRates(totals.pool, { season, rule, now: options.now ?? new Date(), current: season === snap.currentSeason, own });
+  return buildChampionRates(totals.pool, { season, rule, now: options.now ?? new Date(), current: season === snap.currentSeason, own, matches: ownMatchCounts(games, members) });
 }
 
 /**
@@ -288,7 +290,7 @@ export async function loadMultikillRates(db: Db, season: number, rule: CountingR
 }
 
 export interface MultikillRatesRefresh {
-  /** The seasons worked out again (the current one, and a past one stored while it was current). */
+  /** The seasons worked out again (the current one, a past one stored while it was current, and a past one whose members' matches changed). */
   seasons: number[];
   /** The current season's pool player-games and champion-positions (anonymous counts). */
   poolGames: number | null;
@@ -304,7 +306,7 @@ export interface MultikillRatesRefresh {
 /**
  * The daily refresh (the integrity job): the current season's rates worked out again, and any past
  * season whose stored rates were worked out while it was current, one last time (they are then
- * kept as they are).
+ * kept as they are), or whose members' matches have changed since (ownMatchesStale).
  */
 export async function refreshMultikillRates(db: Db, options: { now?: () => Date } = {}): Promise<MultikillRatesRefresh> {
   const now = options.now ?? (() => new Date());
@@ -313,7 +315,11 @@ export async function refreshMultikillRates(db: Db, options: { now?: () => Date 
   const raw = await readRow(db);
   const mark = clearMarkOf(raw);
   const [snap, reading] = await Promise.all([snapshot(db), loadCountingReading(db)]);
-  const seasons = [snap.currentSeason, ...Object.values(usable(raw)?.seasons ?? {}).flatMap((s) => (s.current && s.season !== snap.currentSeason ? [s.season] : []))];
+  // A past season again when it was stored while current, or when its members' matches have changed
+  // since (a member linked, or an account added, after it ended: ownMatchesStale), so nobody is left
+  // with "No data" on a past season for good.
+  const pastAgain = (s: StoredChampionRates) => s.current || ownMatchesStale(s, ownMatchCounts(seasonGames(snap.games, s.season), snap.players.map((p) => p.id)));
+  const seasons = [snap.currentSeason, ...Object.values(usable(raw)?.seasons ?? {}).flatMap((s) => (s.season !== snap.currentSeason && pastAgain(s) ? [s.season] : []))];
   let current: StoredChampionRates | null = null;
   for (const season of seasons) {
     // The games read above serve every season (an erasure meanwhile makes computeAndStore read them again).

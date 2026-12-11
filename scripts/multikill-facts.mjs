@@ -117,8 +117,8 @@ export function readMultikillBoard() {
   };
 }
 
-/** A figure as the board shows it (domain shownFigure): a whole number, never −0. */
-export const shownFigure = (v) => Math.round(v) || 0;
+/** A figure as the board shows it (domain shownFigure): a whole number, halves away from zero, never −0. */
+export const shownFigure = (v) => Math.sign(v) * Math.round(Math.abs(v)) || 0;
 
 /** What a row is placed by under a sort (domain sortValue), or null. */
 function sortValueOf(r, sort) {

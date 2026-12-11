@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CHAMPION_RATE_PULL, CHAMPION_RATES_FORMAT, buildChampionRates, championRateTable, leaveOneOutRates, ownRowsOf, poolTotalsOf, pulledRate, storedRatesUsable, subtractTotals, type PoolTotals } from "./multikill-champion-rates";
+import { CHAMPION_RATE_PULL, CHAMPION_RATES_FORMAT, buildChampionRates, championRateTable, leaveOneOutRates, ownMatchCounts, ownMatchesStale, ownRowsOf, poolTotalsOf, pulledRate, storedRatesUsable, subtractTotals, type PoolTotals } from "./multikill-champion-rates";
 import { baselineOf, memberMultikills, rankMultikills, type PerformanceGame } from "./multikill-performance";
 import { ROLE_RATE, scoreMember, type ScoreGame } from "./multikill-score";
 import { formulaScore, guardMatches } from "./multikill-rates";
@@ -216,5 +216,32 @@ describe("each member's leave-one-out baseline (the owner's rule of 10 Dec 2026:
     // A support beside him keeps the pool as it is.
     expect(t.forMember("sup")!.rate({ role: "SUPPORT", championId: "Lulu" })).toBe(t.rate({ role: "SUPPORT", championId: "Lulu" }));
     expect(rankMultikills([own], "performance", (id) => id)[0]!.unplaced).toBe("comparison");
+  });
+});
+
+describe("when a past season's leave-one-out is worked out again (ownMatchesStale)", () => {
+  const games = [
+    { playerId: "p1", matchId: "m1" },
+    { playerId: "p1", matchId: "m1" }, // a second account in the same match counts once
+    { playerId: "p1", matchId: "m2" },
+    { playerId: "p2", matchId: "m2" },
+    { playerId: "gone", matchId: "m3" },
+  ];
+  const at = (matches: Record<string, number> | undefined, own: Record<string, []>) => ({ ...buildChampionRates([], { season: 16, rule: "nested", now: new Date(0), current: false, own }), ...(matches ? { matches } : {}) });
+
+  it("counts each member's distinct matches, members only", () => {
+    expect(ownMatchCounts(games, ["p1", "p2", "p3"])).toEqual({ p1: 2, p2: 1 });
+  });
+
+  it("keeps a season whose members' matches are as stored", () => {
+    expect(ownMatchesStale(at({ p1: 2, p2: 1 }, { p1: [], p2: [], p3: [] }), { p1: 2, p2: 1 })).toBe(false);
+  });
+
+  it("works it out again for a member linked since (no own rows), an account added (more matches), a member gone, or rates stored without counts", () => {
+    expect(ownMatchesStale(at({ p1: 2 }, { p1: [] }), { p1: 2, p2: 1 })).toBe(true);
+    expect(ownMatchesStale(at({ p1: 2, p2: 1 }, { p1: [] }), { p1: 2, p2: 1 })).toBe(true);
+    expect(ownMatchesStale(at({ p1: 2, p2: 1 }, { p1: [], p2: [] }), { p1: 3, p2: 1 })).toBe(true);
+    expect(ownMatchesStale(at({ p1: 2, p2: 1 }, { p1: [], p2: [] }), { p1: 2 })).toBe(true);
+    expect(ownMatchesStale(at(undefined, { p1: [], p2: [] }), { p1: 2, p2: 1 })).toBe(true);
   });
 });

@@ -207,7 +207,8 @@ expected of a record.
     two members leaves both). The daily refresh stores each member's own share of the pool beside
     the rates; the page subtracts it and rebuilds that member's rates the same way. A member with no
     share stored (linked since the refresh) reads "No data" on Performance until the next refresh,
-    never the shared baseline.
+    never the shared baseline; on a past season too, as the refresh works a past season out again
+    when its members' matches changed since (ownMatchesStale).
   - **Places:** Total and each kind place everyone with a counted game (they are counts, not
     estimates). Rate and Performance need 20 counted games (10–19 are listed without a place, as
     "14 of 20 games"; fewer the same, "5 of 20 games"). Performance also needs enough comparison data: a
