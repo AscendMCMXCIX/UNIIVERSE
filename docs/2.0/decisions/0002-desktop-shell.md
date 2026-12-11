@@ -3,6 +3,8 @@
 - **Status:** Accepted, 9 Dec 2026, on the evidence of prototype P4 (`docs/2.0/FEASIBILITY.md`).
 - **Deciders:** the owner's directive names Tauri, React and TypeScript, to be verified before committing; P4 verified it.
 - **Amended by [ADR 0016](0016-window-and-shell.md)**, 9 Dec 2026: opening a link in the system browser is a native handler on the window, not a named command. Page content gains no power it lacked (it could already navigate), every path to an external page passes through the handler, and what it opens is bounded by an https rule and a throttle.
+- **Amended by [ADR 0014](0014-desktop-images.md)**, 11 Dec 2026: the page loads no image from another host. Images come through one URI scheme the shell answers, in front of a disk cache, so "Images also from Riot's Data Dragon" (Decision) ends. The scheme is a native handler with a recorded permission-equivalent and tests, not a named command.
+- **Amended by [ADR 0018](0018-build-settings-and-version-gate.md)**, 11 Dec 2026: the server address fixed at build time also reaches the page build, under one rule for both. Saving an export needs no named command (Consequences): it is WebView2's own download.
 - **Amended by [ADR 0022](0022-connectivity-required.md)**, 11 Dec 2026: the desktop requires the internet. The image cache (phase 7) is there for speed, not for offline use, so "until the offline image cache lands" (Decision) reads "until the image cache lands".
 
 ## Context

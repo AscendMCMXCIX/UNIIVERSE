@@ -1,6 +1,8 @@
 # ADR 0012: the desktop's action call
 
 - **Status:** Accepted, 9 Dec 2026, within routine engineering. Reviewed independently the same day by three reviewers (`CLAUDE.md` §8: security, permissions, data integrity); their findings, the fixes and what is tracked are under "Review". It implements the action call that `docs/2.0/PLAN.md` (phase 6) and `docs/2.0/SYNC.md` §9 plan, and it moves the read path for server components to the cache that ADR 0011 describes (below).
+- **Amended by [ADR 0015](0015-release-build.md)**, 11 Dec 2026: the release build has no source maps, so "Source maps ship in the installed app" (Consequences) ends; the stubs' empty maps and the end-of-build check now matter for the test flavor alone.
+- **Amended by [ADR 0018](0018-build-settings-and-version-gate.md)**, 11 Dec 2026: "the update check's minimum version" is the server's gate on the desktop's endpoints, and its 426 reads as `outdated`, as an unknown action does.
 - **Amended by [ADR 0022](0022-connectivity-required.md)**, 11 Dec 2026: nothing ever queues. The catalogue's offline classes become read and write marks (`kind`). `stores` stays. `consequential` stays, and now marks the writes whose shared action guards against a change made on a page that is behind (phase 10). `mayWrite` gives the same answer for every action. The outbox (phase 12) is not built. The call id stays tracked for phase 12, now connectivity and failure handling, to make trying again after `no-answer` safe. The row on class O actions queued as Q closes.
 
 ## Context
