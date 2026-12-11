@@ -1,5 +1,12 @@
 import { expect, type Page } from "@playwright/test";
 
+/**
+ * Where the page asks for its images under vite preview, outside the shell: the image scheme's
+ * Windows address, which the page's policy names (src/platform/native.ts, IMAGE_BASE_OUTSIDE_SHELL;
+ * K9). Specs that show images answer it with page.route, as the shell would.
+ */
+export const IMAGE_BASE = "https://imagecache.localhost/";
+
 /** Starts the desktop client at a path, signed in as the demo member, and waits for its first page. */
 export async function start(page: Page, path: string, heading: string | RegExp): Promise<void> {
   const separator = path.includes("?") ? "&" : "?";

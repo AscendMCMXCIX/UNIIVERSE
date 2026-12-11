@@ -404,6 +404,7 @@ Use the shared component before writing a new one (`src/components/ui`):
 | Loading | `Skeleton`, `PageSkeleton` (route `loading.tsx`; `width` from `pageWidthOf`: a Team section's own width, else 80rem) |
 | Saving | `SaveStatusIndicator`, `toast` |
 | Images from Riot or another host | `RemoteImage`, `useImageFailure`, `ChampionPortrait`, `Avatar` |
+| The address an element loads an image from (an `<img>`, a `<source>`, `new Image()`, a CSS `url()`) | `imageSrc` (`src/lib/image-src.ts`), once per element, its result used wherever the element's address is compared (`useImageFailure`); `RemoteImage`, `BrandImage`, `IconImg` and the components above do it for you |
 | A time ago that stays current | `RelativeTime`, `useNow` |
 | How current a page's Riot data is, and Refresh | `DataStatusNote` beside the scope line, `RefreshButton` at the toolbar's end (`usePlayerRefresh` in `refresh-store.ts` behind every Refresh of a player, `usePlayerRefreshState` for what only shows it); `compact` where it shares a phone's row with a section's views (Match History: its icon alone below `sm`, a 44px square, its name kept for screen readers) |
 | A line of figures over a list (Match History's summary of its newest games) | `StatStrip`, `StatLine` and `StatTile` (`ui/stat-strip.tsx`): by the strip's own width, its lines one under the other on a phone (a figure's value and label on one baseline; `valueClassName` lets a value fill its line), one flowing line from 36rem, one row of tiles (the value over an 11px caption, a `labelFirst` caption over its value, hairlines between) from 60rem, and with `wideLine` one text line from 78rem where the figures fit. Each tile in the order it is drawn. Test it with the widest real values, not only the demo's |
@@ -442,6 +443,9 @@ that fail before the page is interactive. A missing picture and a failed one nev
 Riot item, spell or rune icon (`IconImg`) is a plain tile where the slot is empty and the icon's
 initials, named in its title, where its image failed. Give images their width and height, load
 below-the-fold ones lazily, and keep uploaded brand images small ([HOSTING_USAGE.md](HOSTING_USAGE.md)).
+Every image address an element loads goes through `imageSrc` once: unchanged on the website, it sends
+the desktop's images through its shell's image cache (ADR 0014), and `src/app/image-sinks.test.ts`
+fails on a component that shows an image without it (or a reason in its list).
 
 ## Responsive and accessible
 

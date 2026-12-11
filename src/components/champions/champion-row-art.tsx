@@ -3,6 +3,7 @@
 import { championArtUrl } from "@/domain/player-card";
 import { RemoteImage } from "@/components/ui/remote-image";
 import { cn } from "@/lib/cn";
+import { imageSrc } from "@/lib/image-src";
 
 /*
   The champion-row art recipe, shared (2 Dec 2026, the owner's request to bring the champion splash back to Champion Stats'
@@ -25,7 +26,7 @@ export function ChampionRowArt({ championId, group = "group", className, testId 
   return (
     <span aria-hidden className={cn("pointer-events-none absolute inset-y-0 left-0 -z-10 w-3/5 overflow-hidden [mask-image:linear-gradient(to_right,black_20%,transparent)]", className)} data-testid={testId}>
       <picture className="contents">
-        <source media="(max-width: 767px)" srcSet={championArtUrl({ championId, skinNum: 0 }, "tiles")} />
+        <source media="(max-width: 767px)" srcSet={imageSrc(championArtUrl({ championId, skinNum: 0 }, "tiles"))} />
         <RemoteImage src={championArtUrl({ championId, skinNum: 0 }, "splash")} alt="" loading="lazy" decoding="async" className={cn("h-full w-full object-cover object-[60%_22%] opacity-25 transition-opacity duration-300", HOVER[group])} />
       </picture>
     </span>

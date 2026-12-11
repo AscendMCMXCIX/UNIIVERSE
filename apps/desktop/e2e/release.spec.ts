@@ -3,6 +3,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test, type Page } from "@playwright/test";
 import { RELEASE_BUDGET, samePolicy, servedPolicy } from "../build/policy.mjs";
+import { IMAGE_BASE } from "./helpers";
 
 /*
   The release flavor (vite.config.ts): dist/, the folder the shell embeds, served by vite preview
@@ -53,11 +54,14 @@ const originPrivateRoot = (page: Page) =>
     return names.sort();
   });
 
-/** No demo image and no source map was asked for, and every request went to the app's own origin. */
+/**
+ * No demo image and no source map was asked for, and every request went to the app's own origin, or
+ * to the image scheme, at its address outside the shell (an image the page shows: K9).
+ */
 function expectOwnRequestsOnly(requests: URL[], origin: string): void {
   expect(requests.filter((url) => url.pathname.endsWith("/demo-db.tar.gz")).map(String)).toEqual([]);
   expect(requests.filter((url) => url.pathname.endsWith(".map")).map(String)).toEqual([]);
-  expect(requests.filter((url) => url.origin !== origin).map(String)).toEqual([]);
+  expect(requests.filter((url) => url.origin !== origin && !url.href.startsWith(IMAGE_BASE)).map(String)).toEqual([]);
   // Not vacuous: the page's scripts and the database worker's were seen.
   expect(requests.filter((url) => url.pathname.startsWith("/assets/") && url.pathname.endsWith(".js")).length).toBeGreaterThan(1);
   expect(requests.some((url) => /\/assets\/db\.worker-[\w-]+\.js$/.test(url.pathname))).toBe(true);

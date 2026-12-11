@@ -4,6 +4,7 @@ import * as React from "react";
 import { championArtUrl, type CardArt } from "@/domain/player-card";
 import { artPlacement, PLACE_DEFAULT_FOCUS, type ArtPlace, type CardLook, type CardStyle } from "@/domain/card-style";
 import { cn } from "@/lib/cn";
+import { imageSrc } from "@/lib/image-src";
 import { failedEarly } from "@/components/ui/remote-image";
 
 /**
@@ -157,14 +158,14 @@ function motifStyle(style: CardStyle, fx: number): React.CSSProperties {
  * The art's fallback chain: the first address, then the next each time one fails (the banner, the
  * chosen skin, the champion's default skin), and nothing once all have failed. A picture that
  * failed before the page was interactive moves on down the chain too. Mount it again (a key) when
- * the addresses change.
+ * the addresses change. The address it gives is the one to show, mapped once (src/lib/image-src.ts).
  */
 function useArtChain(urls: string[]) {
   const [failed, setFailed] = React.useState(0);
   const ref = React.useCallback((img: HTMLImageElement | null) => {
     if (failedEarly(img)) setFailed((n) => n + 1);
   }, []);
-  return { src: urls[failed], ref, onError: () => setFailed((n) => n + 1) };
+  return { src: imageSrc(urls[failed]), ref, onError: () => setFailed((n) => n + 1) };
 }
 
 /**

@@ -2,6 +2,7 @@ import { readdirSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test, type Page } from "@playwright/test";
+import { IMAGE_BASE } from "./helpers";
 
 /*
   The copy never computes shared data (docs/2.0/SYNC.md §1), so no page writes to it. Once the copy
@@ -18,6 +19,10 @@ import { expect, test, type Page } from "@playwright/test";
   Each page also has to render: a page that fails is listed in NOT_RENDERED, for the viewer it fails
   for, with its plan (docs/2.0/FEATURE_PARITY.md), so a failure that could hide a write is never
   passed over silently.
+
+  And every image any page asks for goes to the image scheme (src/platform/image-src.ts, here its
+  base outside the shell, which the sweep answers 404 as the shell answers what it cannot serve)
+  or to the app's own origin: none goes to Data Dragon, CommunityDragon or any other host.
 */
 
 const APP = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../src/app");
@@ -57,12 +62,21 @@ interface Visit {
   heading: string;
   readOnly: string[];
   failures: string[];
+  /** The images the page asked for. */
+  images: string[];
 }
 
 /** Opens the client as `as`, then visits every page through its router, as links would. */
 async function sweep(page: Page, as: Viewer): Promise<Visit[]> {
   const readOnly: string[] = [];
   const failures: string[] = [];
+  const images: string[] = [];
+  page.on("request", (request) => {
+    if (request.resourceType() === "image") images.push(request.url());
+  });
+  // The shell's scheme, answered as the shell answers an image it cannot serve: an empty 404, so
+  // each image shows its stand-in and nothing leaves the test.
+  await page.route(`${IMAGE_BASE}**`, (route) => route.fulfill({ status: 404, body: "" }));
   page.on("console", (message) => {
     if (message.type() !== "error") return;
     const text = message.text();
@@ -104,6 +118,7 @@ async function sweep(page: Page, as: Viewer): Promise<Visit[]> {
     const target = pattern.replace("[id]", teammate!).replace("[token]", "e2e-no-such-invitation");
     readOnly.length = 0;
     failures.length = 0;
+    images.length = 0;
     const before = await page.evaluate(() => {
       const list = (window as unknown as { __desktopNavTimings: Array<{ generation: number }> }).__desktopNavTimings;
       return list.length ? list[list.length - 1]!.generation : -1;
@@ -135,23 +150,27 @@ async function sweep(page: Page, as: Viewer): Promise<Visit[]> {
     readOnly.push(...(await page.evaluate(() => (window as unknown as { __sweepRefusals: string[] }).__sweepRefusals.splice(0))));
     const landed = await page.evaluate(() => location.pathname);
     const heading = await page.evaluate(() => [...document.querySelectorAll("h1")].map((h) => h.textContent?.trim()).join(" | "));
-    visits.push({ path: pattern, landed: landed.replace(teammate!, "[id]"), heading, readOnly: [...readOnly], failures: [...failures] });
+    visits.push({ path: pattern, landed: landed.replace(teammate!, "[id]"), heading, readOnly: [...readOnly], failures: [...failures], images: [...images] });
   }
   return visits;
 }
 
-function check(visits: Visit[], notRendered: readonly string[]): void {
+function check(visits: Visit[], notRendered: readonly string[], origin: string): void {
   expect(visits.length).toBeGreaterThanOrEqual(50);
   expect(visits.filter((v) => v.readOnly.length > 0).map((v) => ({ path: v.path, refused: v.readOnly }))).toEqual([]);
   expect(visits.filter((v) => v.failures.length > 0).map((v) => v.path)).toEqual(notRendered);
   // Every other page shows its heading.
   expect(visits.filter((v) => !notRendered.includes(v.path) && v.heading === "").map((v) => v.path)).toEqual([]);
+  // Every image goes to the image scheme or to the app's own origin.
+  expect(visits.flatMap((v) => v.images.filter((url) => !url.startsWith(IMAGE_BASE) && new URL(url).origin !== origin).map((url) => `${v.path}: ${url}`))).toEqual([]);
+  // Not vacuous: the pages asked the scheme for images (champion art, crests, item icons).
+  expect(visits.flatMap((v) => v.images.filter((url) => url.startsWith(IMAGE_BASE))).length).toBeGreaterThan(0);
 }
 
-test("every page renders from the copy without writing to it, for a Standard Player", async ({ page }) => {
+test("every page renders from the copy without writing to it, for a Standard Player", async ({ page, baseURL }) => {
   test.setTimeout(300_000);
   const visits = await sweep(page, "member");
-  check(visits, Object.keys(NOT_RENDERED.member));
+  check(visits, Object.keys(NOT_RENDERED.member), new URL(baseURL!).origin);
   // Admin → Data turns a member away as Admin Mode's other pages do, and nothing fails: its layout
   // sends them to the mode switch (/api/mode), which has no desktop counterpart until phase 10, so
   // they land on the "does not exist" page (guards.spec.ts; docs/2.0/PLAN.md §8).
@@ -160,10 +179,10 @@ test("every page renders from the copy without writing to it, for a Standard Pla
   expect(data.landed.startsWith("/admin")).toBe(false);
 });
 
-test("every page renders from the copy without writing to it, for the administrator", async ({ page }) => {
+test("every page renders from the copy without writing to it, for the administrator", async ({ page, baseURL }) => {
   test.setTimeout(300_000);
   const visits = await sweep(page, "local-owner");
-  check(visits, Object.keys(NOT_RENDERED["local-owner"]));
+  check(visits, Object.keys(NOT_RENDERED["local-owner"]), new URL(baseURL!).origin);
   // What stops Admin → Data is the jobs' refusal (src/platform/jobs.ts), and nothing else.
   const failures = visits.find((v) => v.path === "/admin/data")?.failures ?? [];
   expect(failures.length).toBeGreaterThan(0);

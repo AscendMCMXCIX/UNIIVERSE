@@ -1,3 +1,5 @@
+import { imageSrc } from "@/lib/image-src";
+
 /**
  * When an animated branding image (GIF) shows its still first frame instead: for people who ask
  * for reduced motion. Every other screen, phones included, gets the animation: it is served from
@@ -16,16 +18,20 @@ export const STILL_MEDIA = "(prefers-reduced-motion: reduce)";
  * picture's children join the parent's layout and the source becomes an empty box of its own: an
  * item in a flex row, which takes the row's gap before the logo (the sidebar's logo sat 0.75rem off
  * its rail's centre), or a cell in a grid, which adds an empty row.
+ * Both addresses are mapped once (src/lib/image-src.ts); a local file's blob: or data: preview
+ * (Branding settings) stays as it is.
  */
 export function BrandImage({ src, still, alt = "", className }: { src: string; still?: string | null; alt?: string; className?: string }) {
-  if (!still || still === src) {
+  const shown = imageSrc(src);
+  const stillShown = imageSrc(still);
+  if (!stillShown || stillShown === shown) {
     // eslint-disable-next-line @next/next/no-img-element
-    return <img src={src} alt={alt} className={className} />;
+    return <img src={shown} alt={alt} className={className} />;
   }
   return (
     <picture className="contents">
-      <source srcSet={still} media={STILL_MEDIA} className="hidden" />
-      <img src={src} alt={alt} className={className} />
+      <source srcSet={stillShown} media={STILL_MEDIA} className="hidden" />
+      <img src={shown} alt={alt} className={className} />
     </picture>
   );
 }
