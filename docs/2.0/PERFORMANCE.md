@@ -201,5 +201,5 @@ In the order the measurements suggest:
 | 10 Dec 2026 | Grouped script files (release build step 6): the build before against the grouped build, eight interleaved runs of each on the test flavor (`nav-measure.mjs`) and four on the release flavor (five starts to Sign in each); screenshots of nine pages compared | Lab | §3, grouped script files: 16 script files where there were 299, a 1,240-byte policy; later start 1.89 to 1.75 s, release later starts 1.54 to 1.30 s, first visits 0.40 to 0.37 s (median) and 1.21 to 0.98 s (max), repeat visits unchanged; the first start within its spread; screenshots unchanged |
 | 7 Dec 2026 | The website on production (`perf-probe`, field data) | Production | §2 |
 | Planned | The website against a local PostgreSQL 16 with the demo, for the server's engine | Lab | Phase 13 |
-| Planned | The desktop in Tauri on WebView2 | Windows runner (D5) | Phase 7 |
+| Planned | The desktop in Tauri on WebView2 | Windows runner (D5) | Phase 13 |
 | Planned | Every target in §4 | Reference machine | Phase 13 |
