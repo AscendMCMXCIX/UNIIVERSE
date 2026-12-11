@@ -42,7 +42,9 @@ import { SECTIONS } from "./sections";
     wide    (from 36rem) the same, roomier;
     narrow  (a phone, 1280's board) two lines: the place, the player with their games and the
             figure; under them "Double 3 · Triple 1 · Quadra 0 · Penta 0 · Total 4", full words,
-            wrapping between items only. The headings become one wrapping strip of the kinds' sort
+            wrapping between items only. A tie reads "5=" on the first line alone: its bracket,
+            which runs down the row's whole height, is a table's (on two lines it crossed
+            "Double": 11 Dec 2026), as Recent form hides its own where its text needs the room. The headings become one wrapping strip of the kinds' sort
             buttons (full words, a finger's height on touch screens).
 */
 
@@ -297,7 +299,7 @@ function MultikillRowItem({ r, p, tie, mode, sort, comparison, rankedFrom }: { r
       className={cn("gap-y-0!", TABLE_GAP, FILL_ROW, "@max-[27rem]/list:py-1.5")}
       lead={
         <span role="cell" className="contents">
-          <Place place={r.place} tie={tie} leader={r.place === 1} unplaced="Not placed" testId="multikill-place" className="col-[1/2] row-[1/2] self-center" />
+          <Place place={r.place} tie={tie} leader={r.place === 1} unplaced="Not placed" testId="multikill-place" className="col-[1/2] row-[1/2] self-center" bracketClassName="@max-[27rem]/list:hidden" />
         </span>
       }
       figures={

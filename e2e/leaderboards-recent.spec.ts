@@ -892,6 +892,26 @@ test("on a phone: one column, the index of the sections below Recent form jumpin
     await expect(row.getByTestId("multikill-games")).toHaveText(/^\d+ games?$/);
   }
   await expect(multikills).not.toContainText("×");
+  // A tie's marker ("5=") stays on the first line, above the kinds' line, and its bracket (which runs down a row's whole height) is a
+  // table's only (11 Dec 2026: on a phone's two lines it crossed "Double"). Rate sorted by Penta ties most of the demo's rows.
+  for (const [mode, sort] of [["total", null], ["rate", "penta"]] as const) {
+    await multikills.getByTestId(`multikill-mode-${mode}`).tap();
+    if (sort) await multikills.getByTestId(`multikill-sort-${sort}`).tap();
+    const tied = page.locator("[data-testid=multikill-row]:has([data-testid=multikill-place][data-tie])");
+    expect(await tied.count(), `${mode}${sort ? ` by ${sort}` : ""}: a tie on the demo`).toBeGreaterThan(1);
+    for (const row of await tied.all()) {
+      const marks = await row.evaluate((r) => {
+        const place = r.querySelector("[data-testid=multikill-place]")!;
+        const bracket = place.nextElementSibling as HTMLElement | null;
+        const kinds = r.querySelector("[data-testid=multikill-kinds]")!.getBoundingClientRect();
+        const box = place.getBoundingClientRect();
+        return { text: place.textContent ?? "", markerBottom: box.bottom, kindsTop: kinds.top, bracketDrawn: !!bracket && bracket.getBoundingClientRect().height > 0 && getComputedStyle(bracket).display !== "none" };
+      });
+      expect(marks.text, "the marker reads the place and =").toMatch(/^\d+=/);
+      expect(marks.markerBottom, `${mode}: the marker above the kinds' line`).toBeLessThanOrEqual(marks.kindsTop + 0.5);
+      expect(marks.bracketDrawn, `${mode}: no bracket across a phone's two lines`).toBe(false);
+    }
+  }
   await noOverflow(page);
 });
 

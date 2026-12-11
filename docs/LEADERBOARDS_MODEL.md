@@ -188,10 +188,11 @@ expected of a record.
     without them is left out, never read as zero). How Riot's counters count is read from the
     stored games, nested assumed while they cannot tell. No kind is weighted above another.
   - **Total:** Double + Triple + Quadra + Penta.
-  - **Rate:** 100 × Total ÷ counted games, one decimal.
-  - **Performance (the default):** 100 × (Total − expected) ÷ counted games, one decimal, shown
-    signed ("+12.0": twelve more multikills every 100 games than other players made on the same
-    picks). `expected` adds up, over the member's own counted games, the multikills per game the
+  - **Rate:** 100 × Total ÷ counted games, shown as a whole number (11 Dec 2026: the margins of
+    error make a decimal false precision).
+  - **Performance (the default):** 100 × (Total − expected) ÷ counted games, shown as a whole
+    number, signed ("+12": twelve more multikills every 100 games than other players made on the
+    same picks; "−3"; "0" without a sign). `expected` adds up, over the member's own counted games, the multikills per game the
     comparison pool made on that game's champion in the position Riot recorded, pulled towards that
     role's rate by 25 pool games (`src/domain/multikill-champion-rates.ts`: a champion seen in a few
     pool games counts close to its role, one seen in hundreds close to its own; a game with no
@@ -199,7 +200,14 @@ expected of a record.
   - **The comparison pool:** the other players in the members' games this season (allies and
     opponents), never a member account, never a removed or erased player. Its rates are worked out
     once a day by the `integrity` job and kept as anonymous counts; a page never reads the other
-    players' games. Queues are not adjusted for.
+    players' games. Queues and game length are not adjusted for (the method audit's decisions,
+    docs/TEAM_LEADERBOARDS.md).
+  - **Leave-one-out (11 Dec 2026, the owner's rule: nobody influences their own baseline):** each
+    member is compared with the pool less every pool row in the matches they played (a match with
+    two members leaves both). The daily refresh stores each member's own share of the pool beside
+    the rates; the page subtracts it and rebuilds that member's rates the same way. A member with no
+    share stored (linked since the refresh) reads "No data" on Performance until the next refresh,
+    never the shared baseline.
   - **Places:** Total and each kind place everyone with a counted game (they are counts, not
     estimates). Rate and Performance need 20 counted games (10–19 are listed without a place, as
     "14 of 20 games"; fewer the same, "5 of 20 games"). Performance also needs enough comparison data: a
@@ -207,7 +215,7 @@ expected of a record.
     member is placed only when 80% of their counted games are (`COMPARISON_MIN_POOL`,
     `COMPARISON_MIN_SHARE`); below that the row reads "Too little data" rather than a precise-looking
     figure, and where the comparison could not be read at all the board's line says so and nobody is
-    placed on Performance. Equal shown figures share a place; the unplaced follow the placed, each
+    placed on Performance. Equal shown figures (whole numbers) share a place; the unplaced follow the placed, each
     with its reason.
   - **The table:** #, the player (name, a link to the profile, with "N games" under it), Double,
     Triple, Quadra, Penta, Total, and the mode's figure ("Extra" on Performance and Total, "Rate" on
