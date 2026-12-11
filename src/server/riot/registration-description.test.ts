@@ -32,7 +32,7 @@ import { GLOBAL_BUILDS_REGISTERED } from "@/server/global-builds/switch";
   11 Dec 2026 settle it (its ADR 0021: D2 and D9): distributed through the Microsoft Store with a
   private audience; Microsoft's certification testers reviewing each release on a restricted demo
   account; no key and no Riot API calls in the app; an internet connection required, with a
-  performance cache on each PC, no offline use and the cache deleted at sign-out; and CommunityDragon's
+  performance cache on each PC, no offline mode and the cache deleted at sign-out; and CommunityDragon's
   art neither fetched nor kept until Riot confirms the desktop may cache it. The desktop paragraph,
   and the website's outside its Champions part, are checked whole, sentence by sentence; the
   Champions part is held to its copy in CHAMPION_INTEL.md.
@@ -57,14 +57,17 @@ import { GLOBAL_BUILDS_REGISTERED } from "@/server/global-builds/switch";
 
   The ticket the owner sends Riot after the paste (A6: one question, in its own ticket) asks about
   the desktop app, whether the Store's private audience fits the Personal key, whether Microsoft's
-  testers may sign in with the restricted account (the two ADR 0021 adds), and CommunityDragon's art,
-  and says what the desktop paragraph says. The builds collector's question is a ticket of its own,
-  with one text (docs/OWNER_ACTIONS.md, item 13, step 3), and the collector stays off until Riot
-  confirms in writing that a Personal key covers it (the owner's decision of 1 Dec 2026). The Store
+  testers may sign in with the restricted account, which would show them some Riot API data, or must
+  see only made-up data (the two ADR 0021 adds), and CommunityDragon's art, and says what the desktop
+  paragraph says. Like the members (A6), the testers go ahead unless Riot objects: the first submission
+  waits for D8's "go", not for Riot's answer (ADR 0021). The builds collector's question is a ticket of
+  its own, with one text (docs/OWNER_ACTIONS.md, item 13, step 3), and the collector stays off until
+  Riot confirms in writing that a Personal key covers it (the owner's decision of 1 Dec 2026). The Store
   route holds only if the packaging check and Microsoft's first certification pass: RIOT_COMPLIANCE.md
   gives, under the text, the edits that keep the description current for a signed installer shared
-  privately, and they must apply to the text as it is. Its shortening edits must apply in order, each
-  once, give the lengths it states, and leave every disclosure of the desktop paragraph in.
+  privately, which must apply to the text as it is, and what keeps the Store route's text true. Its
+  shortening edits must apply in order, each once, give the lengths it states, and leave every
+  disclosure of both paragraphs in.
 */
 
 const ROOT = path.resolve(__dirname, "../../..");
@@ -186,8 +189,10 @@ const DESKTOP_SENTENCES = [
   "Same product and key: the app holds no key and makes no Riot API calls.",
   // ADR 0007 (by sync, or read on demand) and ADR 0012: the action call runs the web's own server actions, linking an account among them.
   "Its Riot API data comes only from the UNIIVERSE server, by sync or when a page needs it; what the app asks the server to fetch from Riot (such as opening a game, a refresh or linking an account) goes through the website's own server actions, with their existing limits, so the server's Riot jobs, Riot endpoints and rate limits are unchanged.",
-  // ADR 0021's connectivity requirement (the internet required; the local data a performance cache; no offline use or offline queue; no grace period stated, as it is still being designed), ADR 0006 (deleted at sign-out) and ADR 0007 (erasure reaches devices at their next pull).
-  "The app requires an internet connection: each PC keeps a performance cache of only what its member may see on the website, refreshed from the UNIIVERSE server, with no offline use and no offline queue of changes; the cache is deleted at sign-out, and deletion requests reach it at its next sync.",
+  // ADR 0021's connectivity requirement (the internet required; the local data a performance cache; "without unrestricted offline
+  // access", so no offline mode, which stays true whatever grace ADR 0022 gives a dropped connection, and no offline queue; no grace
+  // stated, as it is still being designed), ADR 0006 (deleted at sign-out) and ADR 0007 (erasure reaches devices at their next pull).
+  "The app requires an internet connection: each PC keeps a performance cache of only what its member may see on the website, refreshed from the UNIIVERSE server, with no offline mode and no offline queue of changes; the cache is deleted at sign-out, and deletion requests reach it at its next sync.",
   // PLAN.md, phase 7's images: Data Dragon's images served from a native disk cache.
   "Data Dragon art is cached on each PC for display only.",
   // ADR 0021, D9: CommunityDragon's 15 files stay off (size cap zero) until Riot confirms the desktop may keep copies; the fallbacks (C) ship until then.
@@ -210,7 +215,7 @@ const DESKTOP_DISCLOSURES = [
   "no admin rights, player profile or personal details they do not need; off outside certification",
   "Same product and key: the app holds no key and makes no Riot API calls.",
   "Its Riot API data comes only from the UNIIVERSE server; what it asks the server to fetch from Riot runs the website's own server actions, so the server's Riot jobs, Riot endpoints and rate limits are unchanged.",
-  "The app needs the internet: each PC caches, for speed, only what its member may see, with no offline use;",
+  "The app needs the internet: each PC caches, for speed, only what its member may see, with no offline mode;",
   "the cache is deleted at sign-out, and deletion requests reach it at its next sync.",
   "Data Dragon art is cached for display only;",
   "CommunityDragon's 15 rank crests and role icons are not fetched or kept until Riot permits it, built-in stand-ins showing instead (tier-coloured dots, and our own role shapes drawn after Riot's position icons).",
@@ -220,7 +225,33 @@ const DESKTOP_DISCLOSURES = [
   "no Riot API data shared outside the team except with Microsoft's testers (below).",
 ];
 
-/** A count written as the documents write it: 5997 → "5,997". */
+/**
+ * What the website's paragraph discloses, as the same shortest texts still say it, a phrase or more from each of its sentences
+ * (the builds block's own sentences aside, which the last resort cuts whole). Added 11 Dec 2026, when a shortening edit that
+ * deleted "(a community copy of the game client's art)" was taken out: those words tell Riot that CommunityDragon's files are
+ * copies of the game client's art, not data Riot publishes, which the desktop ticket's item 4 asks about (D9).
+ */
+const WEBSITE_DISCLOSURES = [
+  "Private team tool for one amateur League of Legends team (about eleven accounts, sign-in required).",
+  "mastery and ranks of the Riot accounts members link on purpose; stores their games, rank history and per-champion statistics.",
+  "Shows members the current rank of the other players in those games,",
+  "(at most 1,000 checks a day)",
+  "From stored data alone, members also see",
+  "scored 0 to 10 and ranked",
+  "team leaderboards and lineup suggestions from members' own games and mastery",
+  "possible groups of other players who often shared a team",
+  "public OP.GG profiles",
+  "which browsers load from CommunityDragon (a community copy of the game client's art)",
+  "the server also reads the stat shards' names for rune pages from CommunityDragon",
+  "copies of their site icons",
+  "A public team page shows only what the team enters, with Data Dragon art and CommunityDragon role icons, and no Riot API data.",
+  "for signed-in accounts, is a static reference, the same before or during a game, for one or two champions chosen by hand",
+  "the mechanics Riot's descriptions name, with Riot's sentence for each.",
+  "makes no Riot API request and has no timers or tracking.",
+  "No live-game or champion-select features, no game-client integration, no Riot API data shared outside the team",
+];
+
+/** A count written as the documents write it: 5998 → "5,998". */
 const grouped = (n: number) => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
 
 /** The shortening edits, in order: each numbered line before the last resort, as find, replacement and the length it states. */
@@ -311,23 +342,30 @@ describe("the registration's description", () => {
     for (const words of [
       // Sent after the paste (RIOT_COMPLIANCE.md, Registering step 2), so it can say the description is updated.
       "We have updated its description in the Developer Portal to cover a Windows desktop app we are adding for the same members.",
-      // A6 and ADR 0007: members get the app once the description is submitted, unless Riot says otherwise.
-      "Unless you tell us otherwise, members may start using the app before you reply.",
+      // A6 and ADR 0007: members get the app once the description is submitted, unless Riot says otherwise. Microsoft's testers
+      // review each release before any member can install it, the first included, and the first submission waits for D8's "go",
+      // not for Riot's answer (ADR 0021), so the ticket says the testers too may go ahead before Riot replies.
+      "Unless you tell us otherwise, Microsoft's certification testers (item 3) may review the app, and members may start using it, before you reply.",
       // Item 1, as the desktop paragraph says it: ADR 0007 as ADR 0019 corrects it, and ADR 0012's action call.
       "1. The desktop app uses the same product and key. The app holds no key: it makes no Riot API calls and gets Riot API data only from our server.",
       "(such as opening a game, a refresh or linking an account) runs the website's own server actions, so the app changes none of our Riot jobs, the Riot endpoints we call or our rate limits.",
-      // ADR 0021's connectivity (the internet required, a performance cache, no offline use or offline queue), ADR 0006 and ADR 0007.
-      "The app requires an internet connection: each PC keeps a performance cache of only what its member may see, refreshed from our server, with no offline use and no offline queue of changes.",
+      // ADR 0021's connectivity (the internet required, a performance cache, no offline mode or offline queue), ADR 0006 and ADR 0007.
+      "The app requires an internet connection: each PC keeps a performance cache of only what its member may see, refreshed from our server, with no offline mode and no offline queue of changes.",
       "The cache is deleted at sign-out, and deletion requests, Riot's included, reach it at its next sync.",
       "Data Dragon art is cached on each PC for display only.",
       "Does a client like this need anything beyond the updated description, such as an audit, a different key type, or anything else?",
       // Item 2 (ADR 0021: D2), against the Personal key's own words (RIOT_COMPLIANCE.md, item 1).
       "2. We plan to distribute the app through the Microsoft Store with a private audience: only the members' Microsoft accounts we list can see or install it, and there is no public listing, page or download.",
       `Does that fit our Personal key, which is for "a small private community"?`,
-      // Item 3 (ADR 0021: D2): the certification account, as the decision describes it.
+      // Item 3 (ADR 0021: D2): the certification account, as the decision describes it; its scope, decided and not yet built, as what
+      // the server will do before the first submission (phases 8 and 9 design it), with its desktop copy holding only that scope.
       "3. To review each release, Microsoft's certification testers sign in with a restricted demo account made for certification alone.",
-      "It has no administrator rights and no player profile; our server limits its scope to leave out members' and players' personal details the testers do not need; and it is switched off outside certification.",
-      "May Microsoft's testers sign in with this account to review each release?",
+      "It has no administrator rights and no player profile, and it is switched off outside certification.",
+      "Before we first submit the app to the Store, our server will limit what the account can see, leaving out members' and players' personal details the testers do not need, and the cache on the testers' PCs will hold only that.",
+      // What the website's paragraph discloses ("except with Microsoft's certification testers"), said plainly, so Riot can answer.
+      "Through this account, the testers would see some of the Riot API data our members see.",
+      // The 10 Dec draft's alternative, an easy conditional yes for Riot; such an answer is new scope, which comes back to the owner (ADR 0021).
+      "May Microsoft's testers sign in with this account to review each release, or should the account show only made-up data?",
       // Item 4 (A6 and D9: CommunityDragon's art on both clients, its copies on each PC only once Riot confirms), with the stand-ins, the shards' names and the site icons.
       "4. Our website shows rank crests and role icons that browsers load from CommunityDragon (raw.communitydragon.org)",
       "signed-out visitors see the role icons on our public team page",
@@ -353,7 +391,7 @@ describe("the registration's description", () => {
       "(such as opening a game, a refresh or linking an account)",
       "the website's own server actions",
       "The app requires an internet connection: each PC keeps a performance cache of only what its member may see",
-      "no offline use and no offline queue of changes",
+      "no offline mode and no offline queue of changes",
       "cache is deleted at sign-out, and deletion requests",
       "reach it at its next sync",
       "Data Dragon art is cached on each PC for display only.",
@@ -364,9 +402,19 @@ describe("the registration's description", () => {
     }
     // The connection's grace is still being designed (ADR 0021): neither text gives it a length.
     for (const text of [desktop, ticket]) expect(text).not.toMatch(/\bgrace\b|\b(?:second|minute|hour|day|week)s?\b/i);
+    // The owner's alternative, the first submission waiting for Riot's answer, is one sentence RIOT_COMPLIANCE.md names; it and the
+    // lead-in's "may review the app ... before you reply" cannot both stand, so the ticket carries it only once the lead-in changes.
+    expect(compliance).toContain("it tells Riot that Microsoft's certification testers may review the app, and members may start using it, before Riot replies, unless Riot says otherwise");
+    expect(compliance).toContain("a session adds `We will not submit the app for certification until you answer.` at the end of item 3, and D2 and A6 record it, before the ticket is sent");
+    expect(ticket).not.toContain("We will not submit the app for certification until you answer.");
     // The collector's question is a ticket of its own (OWNER_ACTIONS.md, item 13, step 3): nothing of it here. Nor the wording
-    // of 10 Dec 2026, before the owner chose the route (D2) and kept CommunityDragon's files off the desktop (D9).
-    for (const gone of ["collector", "builds", "LEAGUE-EXP-V4", "Production key", "installed privately", "If we enable them", "For now it shows stand-ins"]) expect(ticket, gone).not.toContain(gone);
+    // of 10 Dec 2026, before the owner chose the route (D2) and kept CommunityDragon's files off the desktop (D9), nor item 3's
+    // first wording of 11 Dec, which gave the account's scope, not yet built, as already in place.
+    for (const gone of ["collector", "builds", "LEAGUE-EXP-V4", "Production key", "installed privately", "If we enable them", "For now it shows stand-ins", "our server limits its scope", "offline use"]) expect(ticket, gone).not.toContain(gone);
+    // Every list that sends the owner to paste also sends this ticket: Registering step 2, the owner's item 13 (step 2) and STATUS.md.
+    expect(flat(compliance)).toContain(`Then send the question below it ("The question for Riot, with the next update") at support-developer.riotgames.com.`);
+    expect(ownerItem13).toContain(`send the desktop app's ticket as it is: [docs/RIOT_COMPLIANCE.md, "The question for Riot, with the next update"]`);
+    expect(read("STATUS.md")).toContain(`Then send the desktop app's ticket (docs/RIOT_COMPLIANCE.md, "The question for Riot, with the next update") and, in a ticket of its own, the builds question`);
   });
 
   it("the collector's question is a ticket of its own, with one text, and switching the collector on waits for Riot's written confirmation", () => {
@@ -422,7 +470,7 @@ describe("the registration's description", () => {
     expect(deletions).toHaveLength(2);
     expect([was, ...deletions].map((words) => occurrences(proposed, words))).toEqual([1, 1, 1]);
     const installerText = deletions.reduce((text, words) => text.replace(words, ""), proposed.replace(was, now));
-    expect(stated).toBe("5,567");
+    expect(stated).toBe("5,568");
     expect(grouped(installerText.length)).toBe(stated);
     // Nothing of Microsoft is left, and the website's last sentence is the registered one's as corrected on 10 Dec 2026.
     expect(installerText).not.toContain("Microsoft");
@@ -435,6 +483,27 @@ describe("the registration's description", () => {
     expect(compliance).toContain("the owner's decisions of 11 Dec 2026, ADR 0021 there, add the Store's two questions");
     expect(ownerItem13).toContain("and what to paste instead if the desktop app's Microsoft Store route does not hold");
     expect(flat(globalBuildsMd)).toContain(`paste the proposed description (docs/RIOT_COMPLIANCE.md, "Proposed description for the registration"), which describes this collector`);
+    // On the Store route the testers' exception and "no public listing" stay true only under conditions no decision had recorded
+    // (the review of 11 Dec 2026), and "no offline mode" only under ADR 0022's design: the note under the route's edits names them,
+    // and each phrase it quotes is the text's.
+    const keeps = flat(/\*\*What keeps the desktop app's sentences true\*\*[\s\S]*?(?=\n\n\*\*If the portal's field refuses the proposed text\*\*)/.exec(compliance)?.[0] ?? "");
+    for (const words of [
+      "(a note for sessions; it is not pasted)",
+      // D2: once a product is submitted with a public audience, it can never be made private.
+      "the audience is set to Private before the very first submission",
+      // Microsoft reviews the listing, and everyone in the private audience sees it.
+      "the Store listing's screenshots and other assets show demo data only, with no real member's or player's name, Riot ID, rank or game",
+      // D4: WebView2 sends its crash reports to Microsoft as Windows' consent allows, unless phase 8 keeps them on the PC.
+      "WebView2's crash reports, which may hold page content, stay on each PC (phase 8 decides: D4 of the same plan)",
+      // ADR 0021: a change certification asks for comes back to the owner.
+      "the certification account keeps the scope described",
+      "`no offline mode` stays true only while the connection design (ADR 0022, being written) gives no way to use the app offline beyond a dropped connection's grace",
+      "a session revises the description, and the ticket if it has not been sent, and the owner pastes the revision, before the build concerned reaches Microsoft or any member",
+    ])
+      expect(keeps, words).toContain(words);
+    const quoted = [...keeps.matchAll(/`([^`]+)`/g)].map((m) => m[1] ?? "");
+    expect(quoted).toEqual(["except with Microsoft's certification testers (below)", "no public listing, page or download", "no offline mode"]);
+    for (const words of quoted) expect(proposed, words).toContain(words);
   });
 
   it("keeps the shortening rules beside the text, under its heading, and the ticket after them", () => {
@@ -587,21 +656,21 @@ describe("the registration's description", () => {
 
   // Added 1 Dec 2026: the length the docs give for the proposed text, so the owner knows it before the paste.
   it("is as long as RIOT_COMPLIANCE.md says", () => {
-    expect(proposed.length).toBe(5_997);
-    expect([website.length, desktop.length]).toEqual([4_217, 1_778]);
-    expect(compliance).toContain("the text is 5,997 characters, the blank line between its paragraphs counted as two line feeds: 4,217 and 1,778 for the paragraphs");
+    expect(proposed.length).toBe(5_998);
+    expect([website.length, desktop.length]).toEqual([4_217, 1_779]);
+    expect(compliance).toContain("the text is 5,998 characters, the blank line between its paragraphs counted as two line feeds: 4,217 and 1,779 for the paragraphs");
     // Without ARAM (RIOT_COMPLIANCE.md's edit "ARAM's builds not shipped"), the length that edit gives.
     const withoutAram = proposed.replace(", games of the standard ARAM queue and Arena games", " and Arena games").replace("win rates only on Summoner's Rift and ARAM,", "win rates only on Summoner's Rift,");
-    expect(withoutAram.length).toBe(5_954);
-    expect(compliance).toContain("`win rates only on Summoner's Rift,` (5,954 characters)");
+    expect(withoutAram.length).toBe(5_955);
+    expect(compliance).toContain("`win rates only on Summoner's Rift,` (5,955 characters)");
   });
 
   // Added 10 Dec 2026: the shortening's last resort cuts the builds' sentences, and the rest must still say everything else.
   it("cutting the builds' sentences leaves the rest intact", () => {
     const cut = proposed.replace(` ${globalBuilds}`, "");
     expect(cut.length).toBe(proposed.length - globalBuilds.length - 1);
-    expect(cut.length).toBe(4_050);
-    expect(compliance).toContain("`Arena augment names come from CommunityDragon.`: 4,050 characters");
+    expect(cut.length).toBe(4_051);
+    expect(compliance).toContain("`Arena augment names come from CommunityDragon.`: 4,051 characters");
     // Only the block goes: the Champions part closes as before, and the desktop app's paragraph is the same.
     expect(cut).toContain("with Riot's sentence for each. The Champions page makes no Riot API request and has no timers or tracking.");
     expect(cut.split("\n\n")).toEqual([website.replace(` ${globalBuilds}`, ""), desktop]);
@@ -611,10 +680,10 @@ describe("the registration's description", () => {
     // Nothing of the collector is left.
     for (const gone of ["LEAGUE-EXP-V4", "GitHub Actions", "builds and runes", "Arena augment"]) expect(cut, gone).not.toContain(gone);
   });
-  // Added 11 Dec 2026: the shortening edits apply as written, give the lengths they state, and drop no disclosure of the desktop paragraph.
+  // Added 11 Dec 2026: the shortening edits apply as written, give the lengths they state, and drop no disclosure of either paragraph.
   it("applies the shortening edits in order, each once, with the lengths RIOT_COMPLIANCE.md states, and keeps every disclosure", () => {
-    expect(shorteningSteps.map((l) => Number(/^(\d+)\. /.exec(l)?.[1]))).toEqual(Array.from({ length: 21 }, (_, i) => i + 1));
-    expect(shorteningEdits).toHaveLength(20);
+    expect(shorteningSteps.map((l) => Number(/^(\d+)\. /.exec(l)?.[1]))).toEqual(Array.from({ length: 20 }, (_, i) => i + 1));
+    expect(shorteningEdits).toHaveLength(19);
     const occurrences = (text: string, words: string) => (words ? text.split(words).length - 1 : 0);
     let text = proposed;
     for (const { line, find, replacement, stated } of shorteningEdits) {
@@ -622,14 +691,14 @@ describe("the registration's description", () => {
       text = text.replace(find, replacement);
       expect(grouped(text.length), line).toBe(stated);
     }
-    // The shortest text with the builds block still says everything the desktop paragraph discloses, and names every Riot API the website's server calls.
-    expect(text.length).toBe(4_975);
+    // The shortest text with the builds block still says everything both paragraphs disclose, and names every Riot API the website's server calls.
+    expect(text.length).toBe(5_020);
     expect(text.split("\n\n")).toHaveLength(2);
-    for (const words of DESKTOP_DISCLOSURES) expect(text, words).toContain(words);
+    for (const words of [...WEBSITE_DISCLOSURES, ...DESKTOP_DISCLOSURES]) expect(text, words).toContain(words);
     expect(apisNamedIn(text)).toEqual(serverApis);
-    // The last resort: from the full text, the builds block's cut, then edits 1 to 18, the `It` edit and edit 19, each giving the length it lists.
+    // The last resort: from the full text, the builds block's cut, then edits 1 to 17, the `It` edit and edit 18, each giving the length it lists.
     const last = shorteningSteps.at(-1) ?? "";
-    expect(last).toMatch(/^21\. Last resort/);
+    expect(last).toMatch(/^20\. Last resort/);
     const [, from = "", to = "", cutLength = ""] = /delete from `([^`]+)` \(with its leading space\) to `([^`]+)`: ([\d,]+) characters/.exec(last) ?? [];
     const [, upTo = "", itFind = "", itReplacement = "", then = "", lengths = ""] = /edits 1 to (\d+), then replace `([^`]+)` with `([^`]+)` \([^)]*\), then edit (\d+): ([\d, ]+)\./.exec(last) ?? [];
     expect([occurrences(proposed, from), occurrences(proposed, to)]).toEqual([1, 1]);
@@ -638,7 +707,7 @@ describe("the registration's description", () => {
     expect(grouped(cut.length)).toBe(cutLength);
     const lastEdit = shorteningEdits[Number(then) - 1];
     const steps = [...shorteningEdits.slice(0, Number(upTo)), { line: "the It edit", find: itFind, replacement: itReplacement }, ...(lastEdit ? [lastEdit] : [])];
-    expect(steps).toHaveLength(20);
+    expect(steps).toHaveLength(19);
     const reached: string[] = [];
     for (const { line, find, replacement } of steps) {
       expect(occurrences(cut, find), line).toBe(1);
@@ -646,10 +715,14 @@ describe("the registration's description", () => {
       reached.push(grouped(cut.length));
     }
     expect(reached).toEqual(lengths.split(", "));
-    expect(cut.length).toBe(3_144);
-    for (const words of DESKTOP_DISCLOSURES) expect(cut, words).toContain(words);
+    expect(cut.length).toBe(3_189);
+    for (const words of [...WEBSITE_DISCLOSURES, ...DESKTOP_DISCLOSURES]) expect(cut, words).toContain(words);
     expect(apisNamedIn(cut)).toEqual(serverApis);
     // `It` follows the Champions part's mechanics sentence, so it means Champions.
     expect(cut).toContain("with Riot's sentence for each. It makes no Riot API request and has no timers or tracking.");
+    // The document states the rule these checks hold, and the cut it never offers: what CommunityDragon is (D9's question).
+    expect(compliance).toContain("Each shortens wording and drops no disclosure of either paragraph (the test checks both shortest texts for them).");
+    expect(compliance).toContain("Not offered at any length: deleting ` (a community copy of the game client's art)`");
+    expect(shorteningEdits.map(({ find, replacement }) => find.includes("a community copy of the game client's art") && !replacement.includes("a community copy of the game client's art"))).not.toContain(true);
   });
 });
