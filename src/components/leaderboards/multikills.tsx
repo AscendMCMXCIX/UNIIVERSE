@@ -176,7 +176,7 @@ function ModeControl({ mode, onPick }: { mode: MultikillMode; onPick: (m: Multik
   return (
     <div role="radiogroup" aria-label="Rank the multikills by" className={segmentedGroupClass("-my-1.5 flex-nowrap max-sm:flex-wrap")} data-testid="multikill-modes">
       {MULTIKILL_MODES.map((m) => (
-        <button key={m} type="button" role="radio" aria-checked={mode === m} onClick={() => onPick(m)} className={segmentClass(mode === m, { className: "px-2" })} data-value={m} data-testid={`multikill-mode-${m}`}>
+        <button key={m} type="button" role="radio" aria-checked={mode === m} onClick={() => onPick(m)} className={segmentClass(mode === m, { className: "min-w-11 justify-center px-2" })} data-value={m} data-testid={`multikill-mode-${m}`}>
           {MODE_LABEL[m]}
         </button>
       ))}
