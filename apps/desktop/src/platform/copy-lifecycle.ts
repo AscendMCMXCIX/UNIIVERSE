@@ -5,10 +5,9 @@
   (copy-store.ts) and given to it (CopyDeps.store); the rest of this concerns the copy on disk.
 
   What it holds to:
-    - the copy holds nothing the server does not have: its session is read-only, and every change a
-      member makes goes to the server at once (the owner's decision of 11 Dec 2026, ADR 0021). So a
-      damaged copy is deleted and rebuilt from the server, and no work is lost; deleteCopy touches
-      exactly the copy's two entries (copy-files.ts);
+    - the copy holds nothing the server does not have (its session is read-only, and no change
+      waits on the device: ADR 0022), so a damaged copy is deleted and rebuilt from the server, and
+      no work is lost; deleteCopy touches exactly the copy's two entries (copy-files.ts);
     - before any deletion, a control check passes in the same start: a database at this build's
       schema, made in memory, which proves this build can make the copy it is about to make. The
       one exception is a directory never sealed, which is removed and made again silently;

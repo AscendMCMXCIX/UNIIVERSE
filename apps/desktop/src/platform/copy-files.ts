@@ -193,8 +193,8 @@ async function removeOne(root: CopyRoot, name: string, options: { recursive?: bo
  * rebuild relies on, and phase 8's sign-out and change of member:
  *   - it removes exactly two entries of the root, SEAL_NAME and COPY_NAME, and nothing else: other
  *     files and directories of the root, IndexedDB and localStorage (the recovery log) are left as
- *     they are. The copy holds only what the server has (every change goes to the server at once:
- *     ADR 0021), so what it removes is rebuilt from the server;
+ *     they are. The copy holds only what the server has (no change waits on the device: ADR 0022),
+ *     so what it removes is rebuilt from the server;
  *   - the seal goes first. Interrupted at any point (the app closed, a crash, a held file), what
  *     remains is either the whole sealed copy, untouched, or a directory without a seal, which the
  *     next start reads as incomplete and removes before making a new copy. A deletion cut short
