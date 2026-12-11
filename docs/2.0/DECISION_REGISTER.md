@@ -48,7 +48,7 @@ Otherwise it is routine, reversible engineering within the approved scope, and I
 | A4 | Record the production values | In your password manager, before A3 | **Yes** | Now |
 | A5 | The update signing key | You generate it; CI holds it only in a signing job that runs no project code | **Yes**, unless D2 is the Store | Before the first installer anyone keeps (phase 18) |
 | A5-a | Test keys, and what the repository holds | Throwaway keys only; a public-key test; a signature check before publishing | No | Phase 16 |
-| A6 | Riot's Developer Portal | Update the description now, and ask Riot one question | **Yes** | Now; before phase 18 at the latest |
+| A6 | Riot's Developer Portal | Update the description with #389's text, after D2's three answers, and send Riot one question | **Yes** | Now; before phase 18 at the latest |
 | A7 | A Windows PC for real-hardware tests | Your PC, and the reference machine if it is mid-range like the members' | **Yes** | Its details now; the PC from phase 16 (signed installer) or phase 18 (Store) |
 | Q1a | Privacy notice: a paragraph for the desktop | Drafted from the facts by phase 14 for your wording | **Yes** | Draft by phase 14, completed after phase 16; live before the candidate goes to anyone (with D8's batch at phase 18, or earlier on its own) |
 | Q1b | Privacy notice: the 1.0 services list | A four-line correction on `main` | **Yes** | Now: the sentence is in draft pull request #388 |
@@ -444,25 +444,34 @@ Phase 7's image work has built A, switched off (tested locally, on Linux only): 
 
 **Needs you:** yes. Only you can use the portal, and only Riot can say what it needs.
 
-**Recommendation:** update the existing product now, with one ready text: today's product plus a desktop paragraph. Never register a new product: a new key would change every stored player id. Send Riot one question, in its own ticket, naming CommunityDragon's art (on both clients) and the image caches on each PC. Members get the app once the update is submitted, unless Riot says otherwise (ADR 0007, already accepted).
+**Recommendation:** update the existing product with the prepared text, and send Riot one question in its own ticket, naming CommunityDragon's art (on both clients) and the image caches on each PC. Never register a new product: a new key would change every stored player id. Members get the app once the update is submitted, unless Riot says otherwise (ADR 0007, already accepted).
 
-**Why:** Riot requires "any new features or changes" to be audited through the product's page, with the description kept current, and its terms forbid hiding features. The desktop paragraph will state:
+**Ready:** draft pull request #389 (branch `riot-registration-text`, on `main`) holds the exact text and the question:
+- the description: `docs/RIOT_COMPLIANCE.md`, "Proposed description for the registration", 5,435 characters, followed by the cuts to make, in order, if the field refuses it;
+- the desktop ticket: the same file, "The question for Riot, with the next update";
+- the builds ticket: `docs/OWNER_ACTIONS.md` item 13, step 3, a ticket of its own, needed only if you still want the global builds, which stay off until Riot confirms in writing.
+
+Its merge deploys nothing: #389 changes documents and one test file only. Once it merges, item 13 points to the same text.
+
+**What Riot is told,** in substance (#389 has the exact words). Riot requires "any new features or changes" to be audited through the product's page, with the description kept current, and its terms forbid hiding features. The text adds a desktop paragraph:
 - a Windows app for the same members (about 11 accounts), installed privately, with no public download or listing;
-- the same product and key, with the key only on the server, and no Riot API calls from the app;
+- the same product and key, with the key server-side only: production's Vercel environment, and, only if the global builds are switched on, a protected GitHub Actions environment; never in a client, an installer, a bundle, the repository or a log. The app holds none and makes no Riot API calls;
 - the app's Riot data comes only from the UNIIVERSE server, whose Riot jobs, Riot endpoints and rate limits are unchanged;
 - each PC keeps a copy of what its member may see, deleted at sign-out, and deletion requests reach it at its next sync;
-- Data Dragon and CommunityDragon art is cached on each PC for display only;
+- Data Dragon art is cached on each PC for display only, and CommunityDragon's 15 rank crests and role icons too only if your D9 answer is A ("if we enable them"). Until you answer D9, C ships: built-in stand-ins, and nothing from CommunityDragon fetched or kept;
 - the website's rules are unchanged: post-game only; no live-game or champion-select features, overlay, game-client access or automation; Riot's notice shown; no monetisation.
 
 **Corrections:** both registration texts say the public page shows "Data Dragon art", but its role icons come from CommunityDragon; the new text says so. Riot's general terms ("Legal Jibber Jabber") give their API-key exception only to App Store and Google Play projects, so the desktop's use of Riot art rests on the API policies. Hence the outright question.
 
-**Your steps,** when I send the text this week:
-1. Sign in at developer.riotgames.com with the account that owns production's key → Apps → UNIIVERSE. Check that it reads Personal and Approved; if not, stop and tell me.
-2. Replace the description with the text, and save it.
-3. At support-developer.riotgames.com, send the question.
-4. Tell me the date, the status shown, and Riot's answer when it comes.
+**Your steps:**
+1. Review #389, and approve its merge into `main`.
+2. Answer D2's three questions before you paste (#389, "Before the paste: D2"). If all three are yes, tell me first: I add Microsoft's certification testers to the text and a third question to the ticket.
+3. Sign in at developer.riotgames.com with the account that owns production's key → Apps → UNIIVERSE. Check that it reads Personal and Approved; if not, stop and tell me.
+4. Replace the description with #389's text, and save it. Paste only that text: an older one, such as `main`'s before #389 merges, has no desktop paragraph. If the field refuses it, make #389's cuts in order until it fits; if the last still does not fit, stop and tell me the field's limit.
+5. At support-developer.riotgames.com, send the desktop ticket. Send the builds ticket separately, and only if you still want the global builds.
+6. Tell me the date, the status shown, and Riot's answer when it comes.
 
-**Blocks:** giving the candidate to any member (release checklist item 6). Riot reports long backlogs, so ask early.
+**Blocks:** giving the candidate to any member (release checklist item 6). Riot's December 2026 update (developer.riotgames.com, read 11 December 2026) reports a four-digit backlog of API key requests, some waiting over 12 months. A6 requests no key, but ask early all the same. The same update announces changes, with no date or list yet, to the endpoints that Development and Personal keys may use, and a refresh of Riot's policy pages, with more to follow its January announcements. Production runs on a Personal key, so the endpoint changes could reach the website too, and the policy refresh could bear on D9. I read Riot's announcements again before the candidate goes to anyone.
 
 ### A7 · A Windows PC for real-hardware tests
 
@@ -600,7 +609,7 @@ A test holds that the release configuration opens no DevTools port (D5), and no 
 
 **What:** `CLAUDE.md` §9 says a new native power is a new named command. Phase 7 builds two native surfaces that are not commands, each with a recorded permission-equivalent and tests:
 - the external-link handler: it acts only on the page's own navigations, and opens only https addresses outside the app;
-- the image scheme: it fetches only from the server's image routes and Data Dragon, and attaches the session only for the server.
+- the image scheme: it fetches only from the server's image routes and Data Dragon (and, if you answer D9 with A, CommunityDragon's 15 fixed files, without credentials), and attaches the session only for the server.
 
 A command would be wider: page script could ask an opener to open any address, and images would cross the IPC bridge.
 
@@ -632,4 +641,4 @@ Fixed under delegation on this branch, unless marked otherwise:
 - **`TESTING.md` §5:** the Desktop workflow's real path filters and Windows runner (`windows-2025`), in place of the outline's.
 - **A migration number:** `ARCHITECTURE.md` named 0044 and `src/domain/branding.ts` named 0043 for the product-name migration; the file is `drizzle/0045_keep_product_name.sql`.
 - **The privacy notice's services list** (Q1b): yours.
-- **Riot's registration texts:** "Data Dragon art" on the public page (A6): yours.
+- **Riot's registration texts** (A6): "Data Dragon art" on the public page, and no desktop paragraph. Draft pull request #389 corrects both on `main` once you approve its merge (yours).
