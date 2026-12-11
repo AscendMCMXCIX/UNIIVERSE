@@ -428,10 +428,10 @@ Use the shared component before writing a new one (`src/components/ui`):
 
 Write them only through [src/lib/format.ts](../src/lib/format.ts): one form ("21 Oct 2026, 9:30
 am") in the installation's time zone (`NEXT_PUBLIC_UNIIVERSE_TIME_ZONE`, Sydney by default), the
-same on the server and in every browser. The zone is read only through `src/lib/time-zone-setting.ts`,
-and `src/server/riot/configured.test.ts` holds every other module to that; the desktop app takes the
-zone from the server's word instead, and the default until it arrives (ADR 0018). Counts use `formatCount`, decimals `formatNumber`, a
-count in a tight space `formatCompactCount` ("45K"), and a place in words `formatOrdinal` ("4th",
+same on the server and in every browser. The zone is read only through
+`src/lib/time-zone-setting.ts`, and `src/server/riot/configured.test.ts` holds every other module to
+that; the desktop app takes the zone from the server's word instead, and the default until it
+arrives (ADR 0018). Counts use `formatCount`, decimals `formatNumber`, a count in a tight space `formatCompactCount` ("45K"), and a place in words `formatOrdinal` ("4th",
 "Tied for 11th"). A relative time in a client component uses
 `RelativeTime`, which updates after hydration. An ESLint rule refuses `toLocaleString`,
 `toLocaleDateString`, `toLocaleTimeString` and the `Intl` formatters in pages and components;
