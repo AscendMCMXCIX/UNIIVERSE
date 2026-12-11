@@ -2499,6 +2499,33 @@ badge never covers the team name. These are emulated devices: they check layout,
 and behaviour in Chromium, not Safari's own toolbars, keyboard or rotation animation, which need a
 real device.
 
+## Desktop window
+
+The Windows app of UNIIVERSE 2.0 shows the same pages in a window of its own
+([ADR 0016](2.0/decisions/0016-window-and-shell.md)). It opens at 1440 × 900, centred where that
+fits, and otherwise maximised, with normal bounds of 90% of the work area. It cannot be made smaller
+than 768 × 520: 768 is the tablet shell's floor, and 520 is above the short-window posture (480px
+tall or less). Below the one-screen gate (a fine pointer and at least 80rem × 41rem, 1280 × 656 at
+the usual text size) the pages use their flow layouts, as the website does in a browser window of
+that size.
+
+Estimates for Windows 11, in CSS pixels, with a 48px taskbar and a maximised title bar of about
+23px. Phase 11 measures them.
+
+| Screen and scale | Window | Inside it (about) | Layout |
+| --- | --- | --- | --- |
+| 1920 × 1080 at 100% | centred | 1440 × 900 | one-screen |
+| 1920 × 1080 at 125% | maximised | 1536 × 793 | one-screen |
+| 1920 × 1080 at 150% | maximised | 1280 × 649 | flow: under the gate's 656 |
+| 1366 × 768 at 100% | maximised | 1366 × 697 | one-screen |
+| 1366 × 768 at 125% | maximised | 1093 × 543 | flow, with the sidebar |
+| 1440 × 900 at 100% | maximised | 1440 × 829 | one-screen |
+
+Whether the gate should admit 1280 × 649 is for phase 11 to measure; lowering it is a web change
+for the owner (Q5, [DECISION_REGISTER.md](2.0/DECISION_REGISTER.md)). Half-screen snapping on a
+screen 1920 wide fits the minimum at 100% (960px) and is borderline at 125% (768px): real hardware
+decides.
+
 ## Safari and iPhones
 
 Three levels, each saying what it proves:
