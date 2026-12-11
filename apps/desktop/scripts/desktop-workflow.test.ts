@@ -176,7 +176,9 @@ describe("the Desktop workflow", () => {
     const windows = lineOf("  windows:", JOBS);
     /** The timeout-minutes of a job's or a step's own lines. */
     const limit = (lines: string[], indent: string) => Number(lines.find((line) => line.startsWith(`${indent}timeout-minutes: `))?.slice(indent.length + "timeout-minutes: ".length));
-    expect(limit(under(windows), "    ")).toBe(75);
+    // The job's own limit: a run with the package checks, about 67 minutes as measured, with room to
+    // spare, and one with both inputs (the workflow's comment has the arithmetic).
+    expect(limit(under(windows), "    ")).toBe(100);
     for (const name of NATIVE_CHECKS) {
       const step = lineOf(`      - name: ${name}`, windows);
       const check = limit(under(step), "        ");
@@ -260,7 +262,7 @@ describe("the Desktop workflow", () => {
       }
     }
     expect(under(lineOf("  linux:", JOBS)).filter((line) => /PACKAGE_CHECKS|BITLOCKER_PROBE|package-check|standard-user|bitlocker/i.test(line))).toEqual([]);
-    expect(under(windows)).toContain("    timeout-minutes: 75");
+    expect(under(windows)).toContain("    timeout-minutes: 100");
   });
 
   it("places the package checks among the Windows job's steps, lets each fail the job, and uploads no package, installer or certificate", () => {

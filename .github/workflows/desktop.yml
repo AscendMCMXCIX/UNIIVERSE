@@ -56,8 +56,8 @@
 # standard user (a random name and password, both masked), on the fixed drives and on a 2 GB VHDX
 # taken through BitLocker's states. It installs the BitLocker feature (no restart) and removes
 # everything else it made; it prints states and values only, keeps to a budget of its own (20
-# minutes inside the step's 25) and never fails the job. Both inputs at once can outlast the job's
-# 75 minutes, so they are best run apart.
+# minutes inside the step's 25) and never fails the job. The Windows job's limit leaves room for both
+# inputs at once (its comment has the measured times).
 #
 # In each job the cheap checks come first. Once the code type-checks, each later check runs even when
 # another failed (it names what it needs), so one run reports every failure.
@@ -109,7 +109,7 @@ on:
   workflow_dispatch:
     inputs:
       package_checks:
-        description: "Also run D2's MSIX check and A7's standard-user install on Windows (about 15 to 25 more minutes)"
+        description: "Also run D2's MSIX check and A7's standard-user install on Windows (about 3 more minutes)"
         type: boolean
         default: false
       bitlocker_probe:
@@ -220,8 +220,13 @@ jobs:
     # A standard runner, named by its image so a new image is a deliberate change (the image's
     # version and its WebView2 runtime are printed in the summary).
     runs-on: windows-2025
-    # Generous: the limit costs nothing unless a run hangs.
-    timeout-minutes: 75
+    # The limit, from the step times measured on windows-2025 (Desktop runs 48730525376, 48732944342,
+    # 48732136431 and 48727364691), the slowest of each: about 64 minutes for a pull request's run, 44
+    # of them the browser specs (28 the local copy's lifecycle spec, before it was made cheaper); about
+    # 3 more for the package checks (all conclusive), and up to 25 more for the BitLocker probe (its
+    # step's limit; it took 6). A run with the package checks, about 67 minutes, has 33 to spare (the
+    # same specs took 11.5 and 14.4 minutes on two runners), and a run with both inputs fits too.
+    timeout-minutes: 100
     env:
       # The package checks (D2 and A7) and the BitLocker probe (D4): each only on a run started by hand
       # with its input ticked; false on a pull request's run, which has no inputs. Each of their steps

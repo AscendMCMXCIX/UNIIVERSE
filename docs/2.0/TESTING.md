@@ -114,7 +114,7 @@ cd apps/desktop && xvfb-run -a dbus-run-session -- keyctl session - node scripts
   - started by hand with `bitlocker_probe` set to true: D4's BitLocker probe (`apps/desktop/scripts/bitlocker-probe.ps1`), which takes a test drive through BitLocker's states and reads each as the administrator, the administrator's unelevated process and a new standard user. It never fails the job.
 - **Safeguards,** as the existing workflows have them: read-only permissions, no secrets, cancel-in-progress, timeouts, and `actionlint` before pushing.
 - **No installer is uploaded as an artifact:** on a public repository anyone could download it.
-- **Cost:** none in Actions minutes, since standard runners are free on a public repository. Measured on 10–11 Dec 2026: 15–36 minutes of wall-clock time per run as the jobs grew, the package checks and the probe included, and 51 minutes once, for an early run of the package checks.
+- **Cost:** none in Actions minutes, since standard runners are free on a public repository. Measured on 10–11 Dec 2026: 15–36 minutes of wall-clock time per run as the jobs grew, the package checks and the probe included, 51 minutes once, for an early run of the package checks, and 61 minutes on Windows for the local copy's lane (run 48730525376), 28 of them its lifecycle spec, before that spec was made cheaper. The Windows job's limit is 100 minutes; the workflow's comment has the arithmetic.
 
 ## 6. The release candidate's test list
 
