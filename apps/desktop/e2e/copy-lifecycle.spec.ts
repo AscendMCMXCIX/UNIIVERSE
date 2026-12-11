@@ -700,6 +700,11 @@ test.describe("the local copy's lifecycle", () => {
           { timeout: START_LIMIT, intervals: [25] },
         )
         .toBeGreaterThan(50);
+      // Its worker stopped at once, as the window's end stops it, then the browser quit. Quitting alone
+      // took 1.7 s more (Playwright saves the context's trace first), and on Linux the making was
+      // often sealed by then: the page's read of data/ waits out the burst of writes, so it sees the
+      // files about 2 s before the seal.
+      await page.goto("about:blank");
 
       page = await device.restart();
       await filesPage(device, page);
