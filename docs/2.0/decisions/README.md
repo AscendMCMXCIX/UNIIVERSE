@@ -5,19 +5,23 @@ Each record states one decision: its context, what was decided, the alternatives
 | # | Decision | Status |
 |---|---|---|
 | [0001](0001-monorepo-and-branch.md) | One repository; 2.0 on the `uniiverse-2.0` branch | Accepted |
-| [0002](0002-desktop-shell.md) | Tauri 2 as the desktop shell, with a narrow native surface | Accepted; amended by 0016 and 0022 |
-| [0003](0003-renderer.md) | The desktop renders the web app's own pages | Accepted; amended by 0013 and 0022 |
-| [0004](0004-local-database.md) | PGlite in a worker, on the origin-private file system | Accepted; amended by 0019, 0021 and 0022 |
+| [0002](0002-desktop-shell.md) | Tauri 2 as the desktop shell, with a narrow native surface | Accepted; amended by 0014, 0016, 0018 and 0022 |
+| [0003](0003-renderer.md) | The desktop renders the web app's own pages | Accepted; amended by 0013, 0015 and 0022 |
+| [0004](0004-local-database.md) | PGlite in a worker, on the origin-private file system | Accepted; amended by 0017, 0019, 0021 and 0022 |
 | [0005](0005-sync.md) | Hybrid replication, scope decided by the server | Accepted (open items in `docs/2.0/SYNC.md` §14); amended by 0011 and 0022 |
 | [0006](0006-desktop-auth.md) | Desktop sign-in: device sessions, token in the OS store | Accepted with option A by 0019; amended by 0022 |
 | [0007](0007-riot-server-only.md) | Riot's key and Riot's API stay on the server | Accepted; the Riot registration update is the owner's; where the key lives corrected by 0019; amended by 0022 |
-| [0008](0008-updates-and-signing.md) | Signed updates; code-signing and distribution options | Amended by 0019; the route settled by 0021: the Microsoft Store |
+| [0008](0008-updates-and-signing.md) | Signed updates; code-signing and distribution options | Amended by 0018 and 0019; the route settled by 0021: the Microsoft Store |
 | [0009](0009-infrastructure-and-budget.md) | No new paid service; the free plans' limits shape the design | Accepted; one premise corrected by 0011 |
 | [0010](0010-website-preservation.md) | The website stays first-class, with one-to-one parity | Accepted; amended by 0022 |
 | [0011](0011-on-demand-cache-follows-the-log.md) | Cached on-demand data follows the change log | Accepted; amended by 0022 |
-| [0012](0012-desktop-action-call.md) | The desktop's action call: the web's own actions, run on the server through one endpoint | Accepted; amended by 0022 |
-| [0013](0013-platform-differences.md) | Where the desktop differs inside shared code: one platform flag, the server's facts, nine seams | Accepted |
-| [0016](0016-window-and-shell.md) | The window and shell: native, with nothing new the web view can call | Accepted |
+| [0012](0012-desktop-action-call.md) | The desktop's action call: the web's own actions, run on the server through one endpoint | Accepted; amended by 0015, 0018 and 0022 |
+| [0013](0013-platform-differences.md) | Where the desktop differs inside shared code: one platform flag, the server's facts, nine seams | Accepted; amended by 0014, 0015 and 0018 |
+| [0014](0014-desktop-images.md) | Images on the desktop: one URI scheme in front of a disk cache, with no remote image host in the page's policy | Accepted |
+| [0015](0015-release-build.md) | The desktop's release build: none of the test flavor's hooks, data or source maps, a scan that refuses them, and a policy within budget | Accepted |
+| [0016](0016-window-and-shell.md) | The window and shell: native, with nothing new the web view can call | Accepted; amended by 0022 |
+| [0017](0017-local-copy-lifecycle.md) | The local copy's lifecycle: one sealed copy, migrated, checked, and replaced when it cannot be used | Accepted |
+| [0018](0018-build-settings-and-version-gate.md) | Build-time settings from the server's word, and the server's minimum desktop version | Accepted |
 | [0019](0019-decisions-under-delegation.md) | Decisions taken under the owner's delegation of 9 Dec 2026 | Accepted; amended by 0020, 0021 and 0022 |
 | [0020](0020-risk-scaled-review-and-merge-approval.md) | Review scaled to risk, and the standing approval to merge into `uniiverse-2.0` (D6) | Accepted, by the owner |
 | [0021](0021-owner-decisions-11-december.md) | The owner's decisions of 11 Dec 2026: the Store, D4 with protection before download, D7, D8's approach, AW6, D9 for now, and the connectivity requirement | Accepted, by the owner |

@@ -2,6 +2,7 @@
 
 - **Status:** Accepted, 9 Dec 2026, on the evidence of prototype P1 (`docs/2.0/FEASIBILITY.md`).
 - **Amended by [ADR 0013](0013-platform-differences.md)**, 9 Dec 2026: nine seams are swapped by file, not five, and shared code may branch on one platform flag where the device must differ, each branch listed with its reason and tested on both values.
+- **Amended by [ADR 0015](0015-release-build.md)**, 11 Dec 2026: the test hooks are in the test flavor only, swapped in by the build, not behind a build flag; the release build has none of them and none of the address parameters.
 - **Amended by [ADR 0022](0022-connectivity-required.md)**, 11 Dec 2026: the desktop requires the internet, so "it gives no offline use" no longer counts against the production website in a web view (Alternatives). That alternative stays ruled out by the directive, which asks for a desktop that renders the web's pages from a local copy.
 
 ## Context
