@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { COPY_NAME, copyOnDisk, CopyBusyError, CopyStorageError, currentCopy, deleteCopy, SEAL_NAME, writeSeal, type CopyRoot, type Seal } from "./copy-files";
+import { COPY_NAME, CopyBusyError, CopyStorageError, currentCopy, deleteCopy, SEAL_NAME, writeSeal, type CopyRoot, type Seal } from "./copy-files";
 
 /*
   The local copy's files (copy-files.ts), on an in-memory stand-in for the app's private file system:
-  its names, whether a copy is on disk, the seal's read rules, the seal's writing, and deleteCopy's
-  contract (what it removes, in which order, what it leaves, and how it fails).
+  its names, the seal's read rules, the seal's writing, and deleteCopy's contract (what it removes,
+  in which order, what it leaves, and how it fails).
 */
 
 const domError = (name: string, message = `refused (${name})`) => new DOMException(message, name);
@@ -98,29 +98,6 @@ describe("the copy's names", () => {
   it("a directory, uniiverse-copy, and its seal beside it", () => {
     expect(COPY_NAME).toBe("uniiverse-copy");
     expect(SEAL_NAME).toBe("uniiverse-copy.json");
-  });
-});
-
-describe("whether a copy is on disk", () => {
-  it("is when its directory holds something", async () => {
-    expect(await copyOnDisk(rootWith(), COPY_NAME)).toBe(true);
-  });
-
-  it("is not when there is no such directory, or an empty one", async () => {
-    expect(await copyOnDisk(rootWith({ directory: false }), COPY_NAME)).toBe(false);
-    const empty = rootWith();
-    empty.entries.set(COPY_NAME, { kind: "dir", entries: [] });
-    expect(await copyOnDisk(empty, COPY_NAME)).toBe(false);
-  });
-
-  it("throws any other refusal rather than taking it for none", async () => {
-    const security = domError("SecurityError");
-    const refused = rootWith();
-    refused.refuse.set(`getDirectoryHandle ${COPY_NAME}`, () => security);
-    await expect(copyOnDisk(refused, COPY_NAME)).rejects.toBe(security);
-    const file = rootWith({ directory: false });
-    file.entries.set(COPY_NAME, { kind: "file", content: "" });
-    await expect(copyOnDisk(file, COPY_NAME)).rejects.toMatchObject({ name: "TypeMismatchError" });
   });
 });
 

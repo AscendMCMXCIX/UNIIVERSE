@@ -1345,8 +1345,9 @@ try {
 
   // ---- The app itself in the shell ----
   // The shell embeds the release build (vite.config.ts's release flavor): no test hooks, the local
-  // copy, nobody signed in (src/platform/start-inputs.ts). Without OPFS (WebKitGTK) its start stops
-  // with its reason; with OPFS it opens the empty copy, and "/" goes to /public, which shows the
+  // copy, nobody signed in (src/platform/start-inputs.ts). Without OPFS (WebKitGTK) its start shows
+  // the start screen's unsupported stop screen (src/platform/start-screen.tsx), rather than an empty
+  // window or a bare failure; with OPFS it opens the empty copy, and "/" goes to /public, which shows the
   // router's alert until the first sync, as e2e/release.spec.ts holds in Chromium. WebView2 has an
   // origin-private file system, so on Windows the start must open the copy on it: a WebView2 without
   // one fails there. The member's pages need the test flavor's hooks and demo copy, which only the
@@ -1359,20 +1360,23 @@ try {
     async () => {
       const now = (
         await inPage(`const text = document.body.innerText.trim();
-          return { path: location.pathname, failed: text.startsWith("UNIIVERSE could not start"), text: text.slice(0, 160), alert: document.querySelector('[role="alert"]')?.textContent.trim() ?? null };`)
+          const stop = document.querySelector('[data-testid="start-stop"]');
+          return { path: location.pathname, failed: text.startsWith("UNIIVERSE could not start"), text: text.slice(0, 160), alert: document.querySelector('[role="alert"]')?.textContent.trim() ?? null, stop: stop?.getAttribute("data-reason") ?? null, title: stop?.querySelector("h1")?.textContent.trim() ?? null };`)
       ).value;
-      return now && (now.failed || now.alert !== null) ? now : null;
+      return now && (now.failed || now.alert !== null || now.stop !== null) ? now : null;
     },
     60000,
   ).catch(() => null);
-  const describeOutcome = (seen) => (seen ? `at ${seen.path}: ${seen.failed ? seen.text : `alert "${seen.alert}"`}` : "neither a start failure nor an alert within 60 s");
+  const describeOutcome = (seen) =>
+    seen ? `at ${seen.path}: ${seen.stop !== null ? `the start screen's ${seen.stop} stop screen, "${seen.title}"` : seen.failed ? seen.text : `alert "${seen.alert}"`}` : "neither a start failure, a stop screen nor an alert within 60 s";
   const openedCopy = "the release build opens the empty copy with nobody signed in: / goes to /public, whose router alert shows until the first sync";
   if (page.opfs) {
     record(openedCopy, outcome?.path === "/public" && outcome.alert === "Something went wrong while opening this page.", describeOutcome(outcome));
   } else if (windows) {
     record(openedCopy, false, `this WebView2 offers no origin-private file system, which the app's local copy needs (${describeOutcome(outcome)})`);
   } else {
-    record("without OPFS the release build's start stops with its reason, rather than leaving the window empty", outcome?.failed === true, describeOutcome(outcome));
+    record("without OPFS the release build's start shows the start screen's unsupported stop screen, rather than an empty window or a bare failure", outcome?.stop === "unsupported", describeOutcome(outcome));
+    if (outcome?.stop) info(`the start screen reads: "${outcome.title}"`);
   }
   skip("the app's pages render in the shell (the member's Team Hub, with the app's navigation)", "the member's pages need the test flavor's hooks and demo copy: the test shell's mode (the release build's step 7) renders them");
   await takeScreenshot();

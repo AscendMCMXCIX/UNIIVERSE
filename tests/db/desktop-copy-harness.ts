@@ -159,8 +159,8 @@ export interface StartOptions {
   testList?: MigrationList;
   /** The test migrations asked for (?migrations=), for the copy and the control check alike. */
   migrations?: MigrationRequest;
-  /** Any other of openCopy's dependencies, for this start. */
-  deps?: Partial<CopyDeps<PGlite>>;
+  /** Any other of openCopy's dependencies, for this start: the copy is always on disk here. */
+  deps?: Partial<Omit<CopyDeps<PGlite>, "store">>;
 }
 
 /** The temporary folders of every device, removed by removeFolders(). */
@@ -199,9 +199,14 @@ export class Device {
     return parseLog(this.storage.items.get(RECOVERY_KEY) ?? null, this.now);
   }
 
-  deps({ image, testList, migrations, deps = {} }: StartOptions = {}): CopyDeps<PGlite> {
-    const meta = (copyMeta: object) => ({ name: COPY_NAME, ...copyMeta });
+  deps({ image, testList, migrations, deps = {} }: StartOptions = {}): CopyDeps<PGlite> & { store: "opfs" } {
+    // The window gives its worker the copy's directory, never the store (copy-window.ts).
+    const meta = (copyMeta: object) => {
+      const { store: _store, ...rest } = copyMeta as { store?: unknown };
+      return { name: COPY_NAME, ...rest };
+    };
     return {
+      store: "opfs",
       supported: true,
       root: async () => this.root,
       open: async (copyMeta, onStage) => {

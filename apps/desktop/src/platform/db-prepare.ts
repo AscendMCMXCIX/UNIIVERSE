@@ -16,10 +16,10 @@
   net, not a security boundary: code in the app could ask to write too, and the server stays the
   authority.
 
-  The copy holds nothing the server does not have, so deleting it never loses work. The member's
-  unsent changes (the outbox, phase 12) are never kept in a local database, this one or another:
-  they go in IndexedDB, in a database of their own ("uniiverse-outbox", every write with strict
-  durability), where a damaged copy, and the copy's own SQL, cannot take them with it.
+  The copy holds nothing the server does not have: every change a member makes goes to the server
+  at once, and nothing waits on the device to be sent (the owner's decision of 11 Dec 2026, ADR
+  0021). So a damaged copy is deleted and rebuilt from the server (copy-lifecycle.ts), and no work is
+  lost.
 
   It runs where the session is created: in the database worker (db-worker-body.ts) whenever it starts
   a database, so every window of the app works on a session already checked, migrated and
