@@ -1310,6 +1310,89 @@ mod tests {
         assert!(started.elapsed() >= waits / 2, "it waited between attempts");
     }
 
+    /// Windows' answer to an open that another handle's sharing refuses (ERROR_SHARING_VIOLATION),
+    /// as std gives it: the system's own code, with no error kind of its own.
+    #[cfg(windows)]
+    const SHARING_VIOLATION: Option<i32> =
+        Some(windows_sys::Win32::Foundation::ERROR_SHARING_VIOLATION as i32);
+
+    /// The file at `path` held as Defender or the search indexer can hold a file just written: open,
+    /// and sharing nothing (share mode 0), so that Windows refuses every other open of it for as
+    /// long as the handle is held. Its metadata can still be read: `read_bytes` is refused at its
+    /// open, with a sharing violation, as checked here before the handle is handed back.
+    #[cfg(windows)]
+    fn hold_without_sharing(path: &Path) -> File {
+        use std::os::windows::fs::OpenOptionsExt;
+        let held = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(path)
+            .unwrap();
+        assert!(std::fs::metadata(path).is_ok(), "the metadata is read");
+        let refused = read_bytes(path).unwrap_err();
+        assert_eq!(
+            refused.raw_os_error(),
+            SHARING_VIOLATION,
+            "{}",
+            described(&refused)
+        );
+        held
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_file_held_without_sharing_for_a_moment_is_tried_again_and_its_save_found() {
+        // The refusal the retry is for, from the system itself: the file is held from before the
+        // read starts, and another thread lets it go about 10 ms later, while the read waits. The
+        // fourth attempt, at 17 ms, finds the save, and a thread that runs late still has until
+        // the fifth, at 37 ms at the soonest. Read only once, the file would be no save.
+        let scratch = Scratch::new("held-for-a-moment");
+        let window = saved(100, 80, 1000.0, 700.0, 1.0, false);
+        write(&scratch.0, &window).unwrap();
+        let held = hold_without_sharing(&scratch.file());
+        let letting_go = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(10));
+            drop(held);
+        });
+        let found = read(&scratch.0, MINIMUM);
+        letting_go.join().unwrap();
+        assert_eq!(found, Some(window));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_file_held_without_sharing_throughout_is_no_save_after_the_bounded_attempts() {
+        // The file is held until the reads are over, longer than all the waits however late they
+        // run: every attempt meets the sharing violation, and the read gives up after the bounded
+        // attempts. Once it is let go, the same file is read.
+        let scratch = Scratch::new("held-throughout");
+        let window = saved(100, 80, 1000.0, 700.0, 1.0, false);
+        write(&scratch.0, &window).unwrap();
+        let held = hold_without_sharing(&scratch.file());
+        let waits: Duration = READ_RETRY_DELAYS.iter().sum();
+        let mut met = Vec::new();
+        let started = Instant::now();
+        let found = read_with(&scratch.file(), MINIMUM, |path| {
+            read_bytes(path).inspect_err(|error| met.push(error.raw_os_error()))
+        });
+        let took = started.elapsed();
+        let attempts = READ_RETRY_DELAYS.len() + 1;
+        assert_eq!(
+            met,
+            vec![SHARING_VIOLATION; attempts],
+            "each attempt's error"
+        );
+        assert_eq!(
+            found.map_err(|error| error.raw_os_error()),
+            Err(SHARING_VIOLATION)
+        );
+        // Half the waits at least, as above.
+        assert!(took >= waits / 2, "it waited between attempts");
+        assert_eq!(read(&scratch.0, MINIMUM), None, "while it is held");
+        drop(held);
+        assert_eq!(read(&scratch.0, MINIMUM), Some(window), "once it is let go");
+    }
+
     // ---- write ----
 
     #[test]
