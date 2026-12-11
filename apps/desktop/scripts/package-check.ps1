@@ -39,7 +39,7 @@ param(
   [string] $Family,
   [string] $AliasName,
   [int] $ProcessId,
-  [string] $Target = 'desktop-session@127.0.0.1.app.uniiverse.desktop'
+  [string] $Target = 'desktop-session:app.uniiverse.desktop@127.0.0.1:3000.UNIIVERSE'
 )
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -286,7 +286,7 @@ function Get-Leftovers([string] $PackageFamily, [string] $Alias) {
   $result.dataFolder = Get-FolderFacts (Join-Path $local $DataFolder)
   $result.programFolder = Get-FolderFacts (Join-Path $local 'UNIIVERSE')
   if ($Alias) { $result.alias = Test-Path -LiteralPath (Join-Path $local "Microsoft\WindowsApps\$Alias") }
-  $result.credentials = [UniiversePackageCheck.Native]::CountCredentials('desktop-session@*')
+  $result.credentials = [UniiversePackageCheck.Native]::CountCredentials('desktop-session*')
   $result.sessionCredential = [UniiversePackageCheck.Native]::ReadCredential($Target).StartsWith('found:')
   return $result
 }
@@ -548,7 +548,7 @@ switch ($Action) {
     $blobBytes = 0
     $code = 0
     if ($found) { $persist = [int] $parts[1]; $blobBytes = [int] $parts[2] } else { $code = [int] $parts[1] }
-    Write-Result ([ordered]@{ found = $found; persist = $persist; blobBytes = $blobBytes; error = $code; similar = [UniiversePackageCheck.Native]::CountCredentials('desktop-session@*') })
+    Write-Result ([ordered]@{ found = $found; persist = $persist; blobBytes = $blobBytes; error = $code; similar = [UniiversePackageCheck.Native]::CountCredentials('desktop-session*') })
   }
 
   'Close' {
