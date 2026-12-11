@@ -2,7 +2,8 @@
 //! answers each connection, one at a time, with the next answer of its list, and records what
 //! each request carried: the method, the path and query, every header and the body. Once its list
 //! is spent it still accepts and records every request, and answers it 500, so a test can see a
-//! request that should not have been sent.
+//! request that should not have been sent. `serve_each` answers every connection at once instead,
+//! each with the same answer, so a test sees each request as it arrives however many are waiting.
 
 #![allow(dead_code)]
 
@@ -11,7 +12,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::TcpListener;
+use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::Semaphore;
 
 /// What a request carried.
@@ -148,80 +149,13 @@ pub async fn serve(answers: Vec<Answer>) -> Mock {
                 return;
             };
             accepted.fetch_add(1, Ordering::SeqCst);
-            let mut buffer = Vec::new();
-            let mut chunk = [0u8; 4096];
-            let head_end = loop {
-                let n = socket.read(&mut chunk).await.unwrap_or(0);
-                if n == 0 {
-                    break None;
-                }
-                buffer.extend_from_slice(&chunk[..n]);
-                if let Some(i) = buffer.windows(4).position(|w| w == b"\r\n\r\n") {
-                    break Some(i + 4);
-                }
-            };
-            let Some(head_end) = head_end else { continue };
-            let head = String::from_utf8_lossy(&buffer[..head_end]).to_string();
-            let headers: Vec<(String, String)> = head
-                .lines()
-                .skip(1)
-                .filter_map(|line| {
-                    line.split_once(':').map(|(name, value)| {
-                        (name.trim().to_ascii_lowercase(), value.trim().to_owned())
-                    })
-                })
-                .collect();
-            let header = |name: &str| {
-                headers
-                    .iter()
-                    .find(|(sent, _)| sent == name)
-                    .map(|(_, value)| value.clone())
-            };
-            let length: usize = header("content-length")
-                .and_then(|v| v.parse().ok())
-                .unwrap_or(0);
-            while buffer.len() < head_end + length {
-                let n = socket.read(&mut chunk).await.unwrap_or(0);
-                if n == 0 {
-                    break;
-                }
-                buffer.extend_from_slice(&chunk[..n]);
+            if !receive(&mut socket, &recorded).await {
+                continue;
             }
-            let mut first = head.lines().next().unwrap_or_default().split(' ');
-            recorded.lock().unwrap().push(Recorded {
-                method: first.next().unwrap_or_default().to_owned(),
-                path: first.next().unwrap_or_default().to_owned(),
-                authorization: header("authorization"),
-                user_agent: header("user-agent"),
-                headers: headers.clone(),
-                body: String::from_utf8_lossy(&buffer[head_end..]).to_string(),
-            });
             let answer = answers
                 .next()
                 .unwrap_or_else(|| Answer::untyped(500, Vec::new()));
-            if let Some(gate) = &answer.gate {
-                let _ = gate.acquire().await.map(|permit| permit.forget());
-            }
-            if !answer.delay.is_zero() {
-                tokio::time::sleep(answer.delay).await;
-            }
-            let mut response = format!("HTTP/1.1 {} X\r\nConnection: close\r\n", answer.status);
-            if let Some(content_type) = &answer.content_type {
-                response.push_str(&format!("Content-Type: {content_type}\r\n"));
-            }
-            let mut has_length = false;
-            for (name, value) in &answer.headers {
-                has_length |= name.eq_ignore_ascii_case("content-length");
-                response.push_str(&format!("{name}: {value}\r\n"));
-            }
-            if !has_length && !answer.close_delimited {
-                response.push_str(&format!("Content-Length: {}\r\n", answer.body.len()));
-            }
-            response.push_str("\r\n");
-            let mut bytes = response.into_bytes();
-            bytes.extend_from_slice(&answer.body);
-            let _ = socket.write_all(&bytes).await;
-            let _ = socket.shutdown().await;
+            respond(&mut socket, &answer).await;
         }
     });
     Mock {
@@ -229,4 +163,116 @@ pub async fn serve(answers: Vec<Answer>) -> Mock {
         requests,
         connections,
     }
+}
+
+/// A server that answers every connection at once, each on its own task as a real server does,
+/// with `answer`: each request is recorded as it arrives, while others wait for their answers. A
+/// gated answer takes one permit of its gate per connection.
+pub async fn serve_each(answer: Answer) -> Mock {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let connections = Arc::new(AtomicUsize::new(0));
+    let (recorded, accepted) = (requests.clone(), connections.clone());
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut socket, _)) = listener.accept().await else {
+                return;
+            };
+            accepted.fetch_add(1, Ordering::SeqCst);
+            let (recorded, answer) = (recorded.clone(), answer.clone());
+            tokio::spawn(async move {
+                if receive(&mut socket, &recorded).await {
+                    respond(&mut socket, &answer).await;
+                }
+            });
+        }
+    });
+    Mock {
+        origin,
+        requests,
+        connections,
+    }
+}
+
+/// Reads one request on `socket` and records it. False when the connection closed before the
+/// request's head was whole: nothing is recorded, and nothing is answered.
+async fn receive(socket: &mut TcpStream, recorded: &Mutex<Vec<Recorded>>) -> bool {
+    let mut buffer = Vec::new();
+    let mut chunk = [0u8; 4096];
+    let head_end = loop {
+        let n = socket.read(&mut chunk).await.unwrap_or(0);
+        if n == 0 {
+            break None;
+        }
+        buffer.extend_from_slice(&chunk[..n]);
+        if let Some(i) = buffer.windows(4).position(|w| w == b"\r\n\r\n") {
+            break Some(i + 4);
+        }
+    };
+    let Some(head_end) = head_end else {
+        return false;
+    };
+    let head = String::from_utf8_lossy(&buffer[..head_end]).to_string();
+    let headers: Vec<(String, String)> = head
+        .lines()
+        .skip(1)
+        .filter_map(|line| {
+            line.split_once(':')
+                .map(|(name, value)| (name.trim().to_ascii_lowercase(), value.trim().to_owned()))
+        })
+        .collect();
+    let header = |name: &str| {
+        headers
+            .iter()
+            .find(|(sent, _)| sent == name)
+            .map(|(_, value)| value.clone())
+    };
+    let length: usize = header("content-length")
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0);
+    while buffer.len() < head_end + length {
+        let n = socket.read(&mut chunk).await.unwrap_or(0);
+        if n == 0 {
+            break;
+        }
+        buffer.extend_from_slice(&chunk[..n]);
+    }
+    let mut first = head.lines().next().unwrap_or_default().split(' ');
+    recorded.lock().unwrap().push(Recorded {
+        method: first.next().unwrap_or_default().to_owned(),
+        path: first.next().unwrap_or_default().to_owned(),
+        authorization: header("authorization"),
+        user_agent: header("user-agent"),
+        headers: headers.clone(),
+        body: String::from_utf8_lossy(&buffer[head_end..]).to_string(),
+    });
+    true
+}
+
+/// Sends `answer` on `socket` once its gate lets it go and its delay has passed, then closes it.
+async fn respond(socket: &mut TcpStream, answer: &Answer) {
+    if let Some(gate) = &answer.gate {
+        let _ = gate.acquire().await.map(|permit| permit.forget());
+    }
+    if !answer.delay.is_zero() {
+        tokio::time::sleep(answer.delay).await;
+    }
+    let mut response = format!("HTTP/1.1 {} X\r\nConnection: close\r\n", answer.status);
+    if let Some(content_type) = &answer.content_type {
+        response.push_str(&format!("Content-Type: {content_type}\r\n"));
+    }
+    let mut has_length = false;
+    for (name, value) in &answer.headers {
+        has_length |= name.eq_ignore_ascii_case("content-length");
+        response.push_str(&format!("{name}: {value}\r\n"));
+    }
+    if !has_length && !answer.close_delimited {
+        response.push_str(&format!("Content-Length: {}\r\n", answer.body.len()));
+    }
+    response.push_str("\r\n");
+    let mut bytes = response.into_bytes();
+    bytes.extend_from_slice(&answer.body);
+    let _ = socket.write_all(&bytes).await;
+    let _ = socket.shutdown().await;
 }

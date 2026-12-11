@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use common::{serve, Answer, Mock};
+use common::{serve, serve_each, Answer, Mock};
 use keyring_core::CredentialStore;
 use tauri::http::{header, Method, Request, Response, StatusCode};
 use tokio::net::TcpListener;
@@ -54,6 +54,16 @@ fn svg() -> Vec<u8> {
 
 fn item(file: &str) -> String {
     format!("ddragon/cdn/16.22.1/img/item/{file}")
+}
+
+/// One of many members' ids, told apart by `i`.
+fn member_id(i: usize) -> String {
+    format!("3f2a6c1e-9b4d-4e8f-a1b2-{i:012x}")
+}
+
+/// The profile picture of the member `member_id(i)`.
+fn avatar(i: usize) -> String {
+    format!("server/api/avatars/{}?v=1", member_id(i))
 }
 
 /// A session's folder name, by the documented formula (src/images/store.rs).
@@ -277,6 +287,26 @@ async fn wait_until(mut done: impl FnMut() -> bool) {
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
     panic!("timed out");
+}
+
+/// Asks for every path at once, each on its own task, as a page's images load: the answers come
+/// back in the order of `paths`.
+async fn all_at_once(
+    shell: &Arc<Shell>,
+    paths: Vec<String>,
+) -> Vec<(Response<Vec<u8>>, Option<Written>)> {
+    let tasks: Vec<_> = paths
+        .into_iter()
+        .map(|path| {
+            let shell = shell.clone();
+            tokio::spawn(async move { shell.get(&path).await })
+        })
+        .collect();
+    let mut answers = Vec::new();
+    for task in tasks {
+        answers.push(task.await.unwrap());
+    }
+    answers
 }
 
 #[tokio::test]
@@ -614,6 +644,194 @@ async fn two_requests_at_once_for_one_image_send_one_request() {
     assert_eq!(kept_a, Some(Written::Stored));
     assert_eq!(kept_b, None, "the second read the first's entry");
     assert_eq!(up.connections(), (0, 1, 0));
+}
+
+/// The shell's upstreams, with `server` or `ddragon` standing in for the one under test and
+/// servers that send nothing for the others.
+async fn upstreams_with(server: Option<Mock>, ddragon: Option<Mock>) -> Upstreams {
+    Upstreams {
+        server: match server {
+            Some(mock) => mock,
+            None => serve(vec![]).await,
+        },
+        ddragon: match ddragon {
+            Some(mock) => mock,
+            None => serve(vec![]).await,
+        },
+        cdragon: serve(vec![]).await,
+    }
+}
+
+/// A 401 for a member's picture, held until the test lets it go.
+fn held_refusal(gate: &Arc<Semaphore>) -> Answer {
+    Answer::new(401, "application/json", r#"{"error":"Signed out."}"#).gated(gate.clone())
+}
+
+#[tokio::test]
+async fn pictures_waiting_for_a_permit_when_their_session_is_refused_never_go_out() {
+    let gate = Arc::new(Semaphore::new(0));
+    let up = upstreams_with(Some(serve_each(held_refusal(&gate)).await), None).await;
+    let shell = Arc::new(Shell::new(&up, limits()));
+    shell.sign_in(TOKEN);
+    // Twelve pictures at once: four go out (the server's four permits), eight wait for a permit.
+    let page = all_at_once(&shell, (0..12).map(avatar).collect());
+    let refuse = async {
+        wait_until(|| up.server.recorded().len() == 4).await;
+        // Time for the other eight to reach the permits and wait there.
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(up.server.recorded().len(), 4, "the permits hold the rest");
+        gate.add_permits(12);
+    };
+    let (answers, ()) = tokio::join!(page, refuse);
+    for (response, written) in &answers {
+        assert_refused(response, StatusCode::UNAUTHORIZED);
+        assert_eq!(*written, None);
+    }
+    // The four sent before the refusal went out; none of the eight that waited for a permit did.
+    assert_eq!(up.server.recorded().len(), 4);
+    assert_eq!(up.connections(), (4, 0, 0));
+    // The token is left alone, and a later picture of that session is refused with no request.
+    assert_eq!(shell.tokens().get().unwrap().as_deref(), Some(TOKEN));
+    assert_refused(&shell.get(&avatar(12)).await.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(up.connections(), (4, 0, 0));
+}
+
+#[tokio::test]
+async fn requests_waiting_for_a_picture_s_fetch_send_nothing_once_its_session_is_refused() {
+    let gate = Arc::new(Semaphore::new(0));
+    let up = upstreams_with(Some(serve_each(held_refusal(&gate)).await), None).await;
+    let shell = Arc::new(Shell::new(&up, limits()));
+    shell.sign_in(TOKEN);
+    // Six requests for one picture: one goes out, five wait for its fetch (single flight).
+    let page = all_at_once(&shell, vec![avatar(7); 6]);
+    let refuse = async {
+        wait_until(|| up.server.recorded().len() == 1).await;
+        // Time for the other five to reach the first's fetch and wait for it.
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(up.server.recorded().len(), 1, "one fetch at a time");
+        gate.add_permits(6);
+    };
+    let (answers, ()) = tokio::join!(page, refuse);
+    for (response, written) in &answers {
+        assert_refused(response, StatusCode::UNAUTHORIZED);
+        assert_eq!(*written, None);
+    }
+    assert_eq!(
+        up.connections(),
+        (1, 0, 0),
+        "the five that waited sent nothing"
+    );
+}
+
+#[tokio::test]
+async fn requests_waiting_for_a_permit_when_their_source_closes_never_go_out() {
+    // Data Dragon fails every request, each answer held until the test lets it go.
+    let gate = Arc::new(Semaphore::new(0));
+    let failing = Answer::untyped(503, "").gated(gate.clone());
+    let up = upstreams_with(None, Some(serve_each(failing).await)).await;
+    // The release interval (30 s): once closed, the source stays closed for the whole test.
+    let shell = Arc::new(Shell::new(&up, limits()));
+    // Twelve items at once: six go out (Data Dragon's six permits), six wait for a permit.
+    let page = all_at_once(
+        &shell,
+        (0..12)
+            .map(|i| item(&format!("{}.png", 2000 + i)))
+            .collect(),
+    );
+    let fail = async {
+        wait_until(|| up.ddragon.recorded().len() == 6).await;
+        // Time for the other six to reach the permits and wait there.
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(up.ddragon.recorded().len(), 6, "the permits hold the rest");
+        // The first two failures each give their permit to a request that waited: it goes out.
+        gate.add_permits(1);
+        wait_until(|| up.ddragon.recorded().len() == 7).await;
+        gate.add_permits(1);
+        wait_until(|| up.ddragon.recorded().len() == 8).await;
+        // The third closes the source: none of the four still waiting may go out after it.
+        gate.add_permits(12);
+    };
+    let (answers, ()) = tokio::join!(page, fail);
+    let mut statuses: Vec<u16> = answers
+        .iter()
+        .map(|(response, _)| response.status().as_u16())
+        .collect();
+    statuses.sort_unstable();
+    // The eight that went out failed (502); the four that waited are answered 503, unsent.
+    assert_eq!(statuses, [vec![502; 8], vec![503; 4]].concat());
+    for (response, written) in &answers {
+        assert_refused(response, response.status());
+        assert_eq!(*written, None);
+    }
+    assert_eq!(up.connections(), (0, 8, 0));
+    // Still closed: a later request is answered 503 with no connection.
+    assert_refused(
+        &shell.get(&item("3078.png")).await.0,
+        StatusCode::SERVICE_UNAVAILABLE,
+    );
+    assert_eq!(up.connections(), (0, 8, 0));
+}
+
+#[tokio::test]
+async fn a_picture_waiting_for_a_permit_across_a_sign_in_never_goes_out() {
+    let gate = Arc::new(Semaphore::new(0));
+    let held = Answer::new(200, "image/png", png()).gated(gate.clone());
+    let up = upstreams_with(Some(serve_each(held).await), None).await;
+    let shell = Arc::new(Shell::new(&up, limits()));
+    shell.sign_in(TOKEN);
+    // Four pictures take the server's four permits.
+    let page = all_at_once(&shell, (0..4).map(avatar).collect());
+    let sign_in = async {
+        wait_until(|| up.server.recorded().len() == 4).await;
+        // A fifth notes its session as it begins, then reads the disk: that read deletes the
+        // damaged entry left in its place, which shows that the fifth has begun.
+        let address = format!(
+            "{}/api/desktop/images/avatars/{}?v=1",
+            up.server.origin,
+            member_id(4)
+        );
+        let damaged = shell
+            .layout()
+            .join("private")
+            .join(session_key(TOKEN))
+            .join(entry_name(Source::Member, &address));
+        fs::create_dir_all(damaged.parent().unwrap()).unwrap();
+        fs::write(&damaged, b"not an entry").unwrap();
+        let fifth = tokio::spawn({
+            let shell = shell.clone();
+            async move { shell.get(&avatar(4)).await }
+        });
+        wait_until(|| !damaged.exists()).await;
+        // Another member signs in while it waits for a permit, as commands.rs signs in.
+        shell.sign_in(OTHER_TOKEN);
+        assert!(
+            shell
+                .images
+                .signed_in(Some(session_key(OTHER_TOKEN)), shell.dir())
+                .await
+        );
+        gate.add_permits(5);
+        fifth.await.unwrap()
+    };
+    let (answers, (response, written)) = tokio::join!(page, sign_in);
+    // The four sent before the sign-in are answered to the page, and not kept.
+    for (answer, kept) in &answers {
+        assert_image(answer, &png(), "image/png");
+        assert_eq!(*kept, Some(Written::Dropped));
+    }
+    // The fifth goes no further: the session it began in is over. Nothing went out with the new
+    // member's token for a picture asked for before the sign-in.
+    assert_refused(&response, StatusCode::UNAUTHORIZED);
+    assert_eq!(written, None);
+    let sent = up.server.recorded();
+    assert_eq!(sent.len(), 4);
+    for request in &sent {
+        assert_eq!(
+            request.authorization.as_deref(),
+            Some(format!("Bearer {TOKEN}").as_str())
+        );
+    }
+    assert!(shell.private_folders().is_empty());
 }
 
 #[tokio::test]

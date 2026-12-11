@@ -560,6 +560,24 @@ impl Images {
                 Pending::default(),
             );
         };
+        // The waits above (for another fetch of the same image, then for this permit) can be long:
+        // what changed meanwhile is checked again before anything goes out. A member's picture
+        // goes no further if its session was refused, or a sign-in or a sign-out came, since it
+        // began; nothing goes out to a source that failures closed meanwhile.
+        if let Some(held) = ticket.clone() {
+            match self.on_store(move |store| store.current(&held)).await {
+                Some(true) => {}
+                Some(false) => return refused(StatusCode::UNAUTHORIZED),
+                None => return refused(StatusCode::INTERNAL_SERVER_ERROR),
+            }
+        }
+        if !self.breakers.allows(source, Instant::now()) {
+            note(source, StatusCode::SERVICE_UNAVAILABLE, "breaker open");
+            return (
+                fallback(&target, cached, StatusCode::SERVICE_UNAVAILABLE),
+                Pending::default(),
+            );
+        }
         let (used, sent) = match (source, server) {
             (Source::DataDragon | Source::CommunityDragon, _) => {
                 let Some(client) = &self.third_party else {

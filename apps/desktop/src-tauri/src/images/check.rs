@@ -12,10 +12,13 @@ const MIB: usize = 1024 * 1024;
 pub const MAX_CAP: usize = 24 * MIB;
 
 /// CommunityDragon's cap: zero, so its 15 files are refused with nothing fetched or kept, and the
-/// desktop shows the web's own fallbacks (D9, docs/2.0/decisions/0019-decisions-under-delegation.md:
-/// option A built switched off). The owner's choice of A is this one constant set to `64 * 1024`:
-/// the files are then fetched from CommunityDragon's origin with the Data Dragon client (no
-/// cookie, no credential), checked, kept and refreshed as Data Dragon's unversioned images are.
+/// desktop shows the web's own fallbacks. D9 is open, the owner's to answer: until then ADR 0019
+/// (docs/2.0/decisions/0019-decisions-under-delegation.md) ships the fallbacks and builds option A
+/// switched off. If the owner chooses A, this constant becomes `64 * 1024`, a change that by the
+/// ADR also needs its own security review (it accepts SVG from a third party), a check on Windows
+/// that the role icons show, and the image scheme's recorded reach (the register's AW6) widened to
+/// these files. They are then fetched from CommunityDragon's origin with the Data Dragon client
+/// (no cookie, no credential), checked, kept and refreshed as Data Dragon's unversioned images are.
 pub const COMMUNITY_DRAGON_CAP: usize = 0;
 
 /// The largest body accepted from a source, in bytes.

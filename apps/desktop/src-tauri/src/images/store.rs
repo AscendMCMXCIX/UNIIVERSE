@@ -288,6 +288,13 @@ impl Store {
         })
     }
 
+    /// Whether `ticket` still holds: no sign-in, sign-out or refusal of its session came since it
+    /// was taken. A member picture's request asks again when its turn comes to go out, since the
+    /// waits before it (for a permit, for another fetch of the same picture) can be long.
+    pub fn current(&self, ticket: &Ticket) -> bool {
+        !outdated(&self.partition(), ticket)
+    }
+
     /// The server answered a picture of `session` with 401: no more requests for that session,
     /// and its folder is not served. The token is not touched.
     pub fn refuse(&self, session: &str) {
@@ -1286,6 +1293,31 @@ mod tests {
         assert!(store.ticket(OTHER).is_some());
         store.signed_in(SESSION);
         assert!(store.ticket(SESSION).is_some());
+    }
+
+    #[test]
+    fn a_ticket_holds_until_a_sign_in_a_sign_out_or_its_session_s_refusal() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = open(dir.path());
+        let ticket = store.ticket(SESSION).unwrap();
+        assert!(store.current(&ticket));
+        // Another session's refusal leaves it.
+        store.refuse(OTHER);
+        assert!(store.current(&ticket));
+        // Its own session's refusal ends it.
+        store.refuse(SESSION);
+        assert!(!store.current(&ticket));
+        // A sign-in ends it, even into the same session.
+        store.signed_in(SESSION);
+        let ticket = store.ticket(SESSION).unwrap();
+        assert!(store.current(&ticket));
+        store.signed_in(SESSION);
+        assert!(!store.current(&ticket));
+        // So does a sign-out.
+        let ticket = store.ticket(SESSION).unwrap();
+        assert!(store.current(&ticket));
+        store.signed_out();
+        assert!(!store.current(&ticket));
     }
 
     #[test]
