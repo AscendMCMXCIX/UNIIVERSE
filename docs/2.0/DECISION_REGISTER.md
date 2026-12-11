@@ -41,7 +41,7 @@ Otherwise it is routine, reversible engineering within the approved scope, and I
 | D6 | Standing approval to merge into `uniiverse-2.0` | Approve, with five conditions | **Yes** | Now: phase 7's pull request is the first |
 | D7 | A deployment that is not production | A local production build, on the dev container and the Windows runner | **Yes**: accept three moved tests, and choose how release checklist item 8 is met; previews only if you want them | Phase 18 |
 | D8 | The server additions on production | One itemised request at phase 14's close; a short "go" at phase 18 | **Yes** | Phases 14 and 18; in phase 16, its standing rule for updates that carry a migration |
-| D9 | CommunityDragon's art on the desktop | A: a cached copy of the same 15 files the website loads | **Yes**: one word, A or C | Now, or when Riot answers A6; before the release candidate at the latest (C would be a gap you accept at release checklist item 2). The fallbacks ship until then |
+| D9 | CommunityDragon's art on the desktop | A: a cached copy of the same 15 files the website loads | **Yes**: one word, A or C | Now, or when Riot answers A6; before the release candidate at the latest |
 | A1 | Tag the 1.0 baseline | Optional; nothing is lost without it | Only if you want the tag | Any time |
 | A2 | Prove your copy of the backup passphrase | The five-minute check | **Yes** | Now |
 | A3 | Production secrets for Production only | In Vercel, after A4 | **Yes** | Now: it protects 1.0 today |
@@ -53,10 +53,10 @@ Otherwise it is routine, reversible engineering within the approved scope, and I
 | Q1a | Privacy notice: a paragraph for the desktop | Drafted from the facts by phase 14 for your wording | **Yes** | Draft by phase 14, completed after phase 16; live before the candidate goes to anyone (with D8's batch at phase 18, or earlier on its own) |
 | Q1b | Privacy notice: the 1.0 services list | A four-line correction on `main` | **Yes** | Now: the sentence is in draft pull request #388 |
 | Q2 | A signed-out desktop | The sign-in only; the team page opens in the browser | Only if you want the page in the app | — |
-| Q3 | The web-only entries | Web-only by nature, with two small adaptations and a taskbar jump list | No | — |
+| Q3 | The web-only entries | Web-only by nature, with a taskbar jump list for the installed app's shortcuts | No | — |
 | Q4 | The desktop's name | UNIIVERSE, made a build setting | Only if you want another name, or the Store already holds it | Before the first install anyone keeps |
 | Q5 | The window's minimum size | 768 × 520 | No | — |
-| INFO | Vercel's time zone, platform and image address | Nothing is needed: the server sends its time zone and platform; the image address defaults to Data Dragon's, and another host, if production sets one, goes into the privacy notice and the desktop's build | No | — |
+| INFO | Vercel's time zone, platform and image address | The server sends its time zone and platform; the image host is Data Dragon's unless a log or your optional note names another (Q1b) | No | — |
 | AW1 | How phase 7's exit is met | The release flavour passes its own checks; the suite runs on the test flavour, and the Windows native check on the WebDriver build | **Yes**, one line for both deviations, at the release candidate | Phase 18 |
 | AW2 | Text that names server variables | Moved off the desktop in each owning phase | Only if one must stay past phase 14 | Phase 14 |
 | AW3 | Raising the minimum desktop version | A published release first, then the raise | **Yes**, at each raise | From phase 18 |
@@ -81,10 +81,10 @@ Then send one message: "A4 done" (or "A4: `UNIIVERSE_AUTH_SECRET` not recorded")
 ### Now, as replies
 
 6. **D6:** "Approve D6", or "per phase".
-7. **AW6:** "Approve the §9 wording", or "convert".
-8. **D9:** "A" or "C", now or when Riot answers A6.
+7. **AW6:** "Approve the §9 wording", or "convert". Either reply also approves AW6's second line, which points §9 to this register for your open decisions, unless you add "not the plan line".
+8. **D9:** "A" or "C", now or when Riot answers A6, and before the release candidate at the latest.
 9. **D2:** your answers to its three questions. If any is no, also the signed-installer route (Artifact Signing or a certificate); if all are yes, the route follows my packaging check, which I report first, and then Microsoft's first certification, at phase 18. **D2.1** only for a signed installer. Start no registration, Azure account or certificate order until I ask: Artifact Signing bills its full monthly price from the day its account is created, used or not.
-10. **A7:** your PC's details, and whether it is mid-range like the members' PCs, which the reference machine must be.
+10. **A7:** your PC's details, whether it is mid-range like the members' PCs (the reference machine must be), and whether a Windows 10 PC can be borrowed.
 11. **Q1b:** approve the sentence in #388 (or your edits) and its merge into `main`.
 
 ### When I send the text, this week
@@ -113,16 +113,15 @@ Then send one message: "A4 done" (or "A4: `UNIIVERSE_AUTH_SECRET` not recorded")
 **Why:**
 - The web's sessions last 24 hours from sign-in, and activity does not extend them (`src/server/auth/config.ts`, `src/server/auth/sessions.ts`).
 - Longer desktop sessions (B, 7 days; C, 30 days) would bring back a form of "Remember this device". The handover lists that under "Abandoned / rejected — do not propose again" (`docs/UNIIVERSE_TECHNICAL_HANDOVER.md:1114`). The plan's earlier recommendation of B was wrong to propose it.
-- B or C would also make the privacy notice's 24-hour sentence untrue on the desktop, and would put a signed-in devices list on the website.
+- B or C would also make the privacy notice's 24-hour sentence untrue on the desktop, and would change the website too (below).
 
 **Consequences:**
-- Members sign in once a day on each PC. Offline reading lasts until 24 hours after that PC's sign-in. After that the copy stays on disk, hidden, until the member reconnects and signs in.
+- Members sign in once a day on each PC. Offline reading lasts until 24 hours after that PC's sign-in. After that the copy stays on disk, hidden, until the member reconnects and signs in, or until a later start deletes it (D4).
 - Phase 12 keeps changes queued when a session expires, and sends them after the same member signs in again. What happens to a queue when a different member signs in is settled in phase 12.
 - The acceptance check "Go offline" (`TESTING.md` §7, item 4) reads "within 24 hours of signing in on that PC".
 - Accepting ADR 0006 accepts the whole desktop sign-in design. Its server side still reaches production only under D8.
-- Choosing B or C later needs a new record and phase 8 work (a desktop rule in the session check, and a devices list on both clients), but no data migration.
 
-**If you want longer:** reply "D1: B" (or C). Its devices list goes in Settings on both the website and the desktop (ADR 0006), so the website changes too, and that reaches production only under D8.
+**If you want longer:** reply "D1: B" (or C), now or later. That needs a new record and phase 8 work, but no data migration: a desktop rule in the session check, and a devices list in Settings on both the website and the desktop (ADR 0006). So the website changes too, and that reaches production only under D8.
 
 ### D2 · Windows code signing (ADR 0008)
 
@@ -164,7 +163,11 @@ So the Store is not certain until a first certification passes, and that is know
 **Before you choose, at no cost.** I package the app as MSIX on the Windows runner, then install and run it there. This will run in CI only, with a throwaway certificate trusted only on that disposable machine. It tests WebView2, the data folders and Credential Manager inside a package. If it fails, a signed installer is the answer. Meanwhile CI keeps building and testing unsigned builds on Windows, and no unsigned build goes on anyone's PC.
 
 **Consequences:**
-- **Store:** no cost. An individual developer account may list the app under your own name. Each release is a submission you make in Partner Center, or, after the first, one sent through Microsoft's submission API with a key you create, which is a secret. Certification needs a working demo account and a working server (Store policies 10.3.1 and 10.3.2), so the first submission waits for D8, at phase 18. No Store build reaches any PC before then, yours included: phase 16's real-hardware checks move to phase 18, a deviation you would accept with D7's moved tests (release checklist item 1). If that first certification fails, the candidate waits for a fix, or for the signed installer's steps and their lead times. Raising the minimum desktop version waits for Store delivery. The privacy notice must mention Microsoft's testers and the members' Microsoft accounts (Q1a); its promise that no email address is asked for or stored (`src/app/privacy/page.tsx`) would no longer hold. If certification asks for consent under policy 10.5.2 or 10.5.3, the app needs a consent step that each member accepts and can withdraw. That is new scope, and it comes back to you. The release checklist's checks of a signed installer become checks of the Store package.
+- **Store:** no cost. An individual developer account may list the app under your own name.
+  - Each release is a submission you make in Partner Center, or, after the first, one sent through Microsoft's submission API with a key you create, which is a secret. Raising the minimum desktop version waits for Store delivery.
+  - Certification needs a working demo account and a working server (Store policies 10.3.1 and 10.3.2), so the first submission waits for D8, at phase 18. No Store build reaches any PC before then, yours included: phase 16's real-hardware checks move to phase 18, a deviation you would accept with D7's moved tests (release checklist item 1). If that first certification fails, the candidate waits for a fix, or for the signed installer's steps and their lead times.
+  - If certification asks for consent under policy 10.5.2 or 10.5.3, the app needs a consent step that each member accepts and can withdraw: new scope, which comes back to you. Players who are not members cannot consent in the app, so certification could also require the desktop to leave out their details, or fail; either comes back to you.
+  - The privacy notice changes as questions 1 and 2 say (Q1a). The release checklist's checks of a signed installer become checks of the Store package.
 - **Signed installer:** about US$120–310 a year, every year. Moving between Artifact Signing and a certificate keeps the installer and the updater; only SmartScreen reputation may start again. Moving to or from the Store means members reinstall.
 - **No answer:** development continues, but no installer reaches a real PC. Phase 16's real-hardware exit and the release candidate wait. Lead times then add to the wait: days for the Store's identity check or a certificate; 1 to 30 business days for an organisation's Artifact Signing validation.
 
@@ -179,7 +182,7 @@ So the Store is not certain until a first certification passes, and that is know
 
 **Needs you:** yes, if D2 is a signed installer. It is an exception to your own rule: "Do not … instruct users to ignore legitimate security warnings." Until you reply "D2.1: allow", no instruction to choose "Run anyway" is written.
 
-**Recommendation:** allow, in writing, one step on installs from a download (the first install, a new PC, a reinstall). Before choosing "More info", then "Run anyway", the member checks two things: that Windows names exactly your publisher name, and that the file came from the agreed private channel. Never when it says "Unknown publisher", or names anyone else. Members get the exact name privately, with the download: the install instructions (`INSTALL.md`) say only "the publisher name you were given", and the publisher build setting stays "UNIIVERSE" in this repository. Expect this to be permanent with about 11 members. Updates through the app are expected not to prompt, because they carry no download mark; phase 16 verifies that on Windows.
+**Recommendation:** allow, in writing, one step on installs from a download (the first install, a new PC, a reinstall). Before choosing "More info", then "Run anyway", the member checks two things: that Windows names exactly your publisher name, and that the file came from the agreed private channel. Never when it says "Unknown publisher", or names anyone else. Members get the exact name privately, with the download: the install instructions (`INSTALL.md`, written in phase 16) will say only "the publisher name you were given", and the publisher build setting stays "UNIIVERSE" in this repository. Expect this to be permanent with about 11 members. Updates through the app are expected not to prompt, because they carry no download mark; phase 16 verifies that on Windows.
 
 **Why:** this is Microsoft's own advice for new apps: check the publisher and the source. Reputation builds from download volume, which about 11 members will not reach. Microsoft's SmartScreen page says there is no need or mechanism to submit a file for consumer PCs, but its Artifact Signing FAQ suggests submitting a signed file to Microsoft Security Intelligence if prompts continue. Submitting the first signed release costs nothing; plan for the prompt to stay all the same.
 
@@ -318,7 +321,7 @@ Neither the app nor WebView2 encrypts them. The sign-in token is not there: it i
 **The list,** sent when phase 14 closes. Anything built or changed after that, such as the update check and Q1a's final text, is marked as new when I ask for the "go":
 - the endpoints under `/api/desktop/`: the action call, sign-in and sign-out, sync, images, on-demand reads, Admin snapshots and the update check (D3-a, built in phase 16; not under the Store route);
 - shared server changes the web also runs: the bearer check, the platform branches, and the version gate (426);
-- additive migrations: a nullable column on sessions, and the sync log with its triggers and its pruning;
+- additive migrations: a nullable column on sessions, and the sync log with its triggers and its pruning. Each waits only briefly for a table lock. If the wait runs out, nothing is applied or recorded as applied: the request that started it fails, and a later request tries again. `auth-audit` after the merge shows that they applied;
 - the backup script (`scripts/backup-db.sh`, which the weekly backup runs from `main`): the sync log joins `CHURN`, its list of tables whose row counts can rise and fall while the dump runs, in the same merge as the migration that creates the log (its test refuses a listed table that no migration creates: `src/server/ops/backup-script.test.ts`). Without it, a backup run that meets the log's daily pruning can fail its restore check;
 - configuration: the install filter, the ignore script, the `vercel.json` setting that turns off deployments for the 2.0 branches (`git.deploymentEnabled`; it changes nothing for `main`), and D3's token if D3 is A;
 - the privacy paragraph (Q1a);
@@ -326,7 +329,12 @@ Neither the app nor WebView2 encrypts them. The sign-in token is not there: it i
 
 **Gates:** A2; a fresh backup run that passes, with none running when a migration merges; phases 14 and 17 closed with no critical or high finding; full CI green.
 
-**Rollback:** Hobby rolls back only to the previous deployment. Additive database changes stay after a code rollback, the sync log and its triggers among them: the triggers keep logging changes to the synced tables, and 1.0's daily job prunes nothing, so the log grows until 2.0 returns. Stopping the triggers, or dropping the table, needs a production migration and so your approval; dropping the table is also destructive. So the plan has three steps: you step back once in Vercel (the project's production tile → Instant Rollback); a revert merge follows, with your approval; then you promote the revert's deployment (the production tile → Manage → that deployment → Confirm), which turns automatic production deployments back on. Until a deployment is promoted, Vercel puts no new production deployment on the domain, fixes included. Meanwhile, I watch the log's size with the `db-usage` job. Migrations set a short lock wait. Unlike 0074 and 0076, which keep a table they cannot lock and still record themselves as applied, an additive migration fails when the wait runs out: every pending migration rolls back with it, the request that opened the database fails, and the next one tries again. `auth-audit` after the merge shows that it applied.
+**Rollback:** Hobby rolls back only to the previous deployment, so the plan has three steps:
+1. You step back once in Vercel (the project's production tile → Instant Rollback).
+2. A revert merge follows, with your approval.
+3. You promote the revert's deployment (the production tile → Manage → that deployment → Confirm). That turns automatic production deployments back on: until a deployment is promoted, Vercel puts no new production deployment on the domain, fixes included.
+
+Additive database changes stay after a code rollback, the sync log and its triggers among them: the triggers keep logging changes to the synced tables, and 1.0's daily job prunes nothing, so the log grows until 2.0 returns. I watch its size with the `db-usage` job. Stopping the triggers, or dropping the table, needs a production migration and so your approval; dropping the table is also destructive.
 
 **Consequences:**
 - From the "go", production serves every desktop as well as the website, from the same free allowances. Each desktop's sign-ins, syncs, images and update checks use Vercel's Active CPU and Supabase's egress, and 1.0 already went over both this autumn: egress in October, Active CPU on 8 November (ADR 0009). Going over Vercel's limit pauses the whole team, production included, so the website stops too. A paused Hobby team usually waits 30 days, and even then does not resume on its own: it needs Vercel Support, or a move to a paid plan. AW5's local measurements come with the request.
@@ -360,7 +368,7 @@ Phase 7's image work has built A, switched off (tested locally, on Linux only): 
 
 **Recommendation:** optional; skipping it loses nothing. `main` contains 1af553d, and cannot be force-pushed or deleted.
 
-**Corrected under delegation:** several documents say production can go back to 1.0 by Instant Rollback, with no build (`PRESERVATION.md`, `scripts/vercel-ignore-build.sh:34`, `docs/HOSTING_USAGE.md:410`). On Hobby, a rollback reaches only the previous production deployment. Once anything else is deployed, going back is a revert merge.
+**Corrected under delegation:** `PRESERVATION.md`, `docs/HOSTING_USAGE.md` and the ignore script's comment said production could go back to 1.0, or to any older commit, by Instant Rollback, with no build. On Hobby, a rollback reaches only the previous production deployment. Once anything else is deployed, going back is a revert merge. Fixed on this branch.
 
 **Steps, if you want it:**
 1. Releases → Draft a new release (with no release yet, the button may read "Create a new release") → Choose a tag → type `uniiverse-1.0-baseline` → Create new tag → Target → `baseline/uniiverse-1.0-production` → Publish release (or push the tag from your own clone).
@@ -460,13 +468,13 @@ Phase 7's image work has built A, switched off (tested locally, on Linux only): 
 
 **Needs you:** yes. Only you have the PC, and acceptance is yours.
 
-**Recommendation:** your PC as the reference machine for phase 13's performance targets, if it is a mid-range Windows 11 PC of the kind the members use, as `PERFORMANCE.md` defines it; the targets are measured on it once it can sign in to production, at phase 18 (D7). If it is much faster than the members' PCs, it still runs those measurements, but a borrowed mid-range PC, such as a member's or a friend's, decides whether the targets are met. If possible, also borrow a Windows 10 22H2 PC for an afternoon.
+**Recommendation:** your PC as the reference machine for phase 13's performance targets, if it is a mid-range Windows 11 PC of the kind the members use, as `PERFORMANCE.md` defines it; the targets are measured on it once it can sign in to production, at phase 18 (D7). If it is much faster than the members' PCs, it still runs those measurements, but a borrowed mid-range PC decides whether the targets are met: preferably a member's, signed in as that member. Any other borrowed PC is signed out straight afterwards, because a PC that signs in keeps that account's copy, readable by its administrators, until it signs out (D4). If possible, also borrow a Windows 10 22H2 PC for an afternoon, on the same terms.
 
-**Why:** the Windows runner is Windows Server 2025 Datacenter, run as an administrator with UAC off and Defender's real-time monitoring off. It cannot show SmartScreen, Smart App Control, an install by a standard user, real displays and scaling, sleep, Wi-Fi or Narrator. Some members may still use Windows 10, where WebView2 keeps getting updates until at least October 2028.
+**Why:** the Windows runner is Windows Server 2025 Datacenter, run as an administrator with UAC off and Defender's real-time monitoring off. It cannot show SmartScreen, Smart App Control, UAC's elevation prompt, real displays and scaling, sleep, Wi-Fi or Narrator. Some members may still use Windows 10, where WebView2 keeps getting updates until at least October 2028.
 
 **No answer:** phase 13's targets have no reference machine, and the real-hardware checks of phases 16, 18 and 19 wait (release checklist item 4).
 
-**Your steps now:** send the edition, version, OS build, system type, processor and installed RAM (Settings → System → About); whether the C: drive is an SSD (Task Manager → Performance shows each disk's type); the display's resolution and scale; whether Smart App Control shows On, Evaluation or Off (Windows Security → App & browser control → Smart App Control settings); and whether a Windows 10 PC can be borrowed.
+**Your steps now:** send the edition, version, OS build, system type, processor and installed RAM (Settings → System → About); whether the C: drive is an SSD (Task Manager → Performance shows each disk's type); the display's resolution and scale; whether Smart App Control shows On, Evaluation or Off (Windows Security → App & browser control → Smart App Control settings); whether your PC is mid-range like the members' PCs, or much faster; and whether a Windows 10 PC can be borrowed.
 
 **Later:** with a signed installer, in phase 16 you install, uninstall and reinstall as a standard user (Settings → Accounts → Other users → Add account); with the Store, that waits for phase 18 (D2). At phase 18, after D8, your PC runs phase 13's measurements and the update (D7). Phase 19 is the acceptance list. Nothing unsigned goes on your PC, a copy built from source included: D2 rules it out, and where Smart App Control is on, it blocks such a copy, since it checks every program, not only downloads, and cannot allow a single app. You will never be asked to turn Smart App Control off.
 
@@ -476,7 +484,7 @@ Phase 7's image work has built A, switched off (tested locally, on Linux only): 
 
 **Needs you:** yes. The notice's wording is yours (22 October 2026), and it is production content.
 
-**Recommendation:** I draft it from the facts by phase 14, each fact with its source, claiming only what is built and verified on Windows, and complete it after phase 16, which decides what uninstalling leaves. You approve or edit it, and it goes live on `main` (with D8's batch at phase 18, or earlier on its own) before the candidate goes to anyone. Release checklist item 6 and phase 18's approvals name it, so nothing can skip it.
+**Recommendation:** I draft it from the facts by phase 14, each fact with its source, claiming only what is built and verified on Windows, and complete it after phase 16, which decides what uninstalling leaves. You approve or edit it, and it goes live on `main` (with D8's batch at phase 18, or earlier on its own) before the candidate goes to anyone. Release checklist item 6 and phase 18's approvals name it, so nothing can skip it. Before the draft, I confirm on Windows that SmartScreen is off inside the app: Tauri's web-view library (wry) turns it off with a browser flag, not with Microsoft's documented setting, so I also add a test that fails if the app ever replaces wry's browser arguments without that flag.
 
 **No answer:** the paragraph cannot go live, so the candidate goes to no one (release checklist item 6).
 
@@ -490,8 +498,8 @@ Phase 7's image work has built A, switched off (tested locally, on Linux only): 
 - a session that ends without sign-out leaves the copy hidden on the PC until the next sign-in, or until a later start deletes it (D4);
 - sign-out deletes the app's copy, but Windows' own restore points and backups, and WebView2's crash reports, may keep earlier states for a time;
 - removals and Riot deletion requests reach each PC at its next sync;
-- which hosts the app contacts: the UNIIVERSE server, Data Dragon, CommunityDragon if D9 is A, and the update host or Microsoft's Store;
-- Microsoft's part: WebView2 sends Microsoft required diagnostic data whatever Windows' Diagnostic data setting says, optional diagnostic data only if that setting allows it, and a crash report whenever one of its processes crashes (Tauri has no setting for WebView2's custom crash reporting, which would keep the reports on the PC). Inside the app, Tauri's web-view library (wry) switches SmartScreen off with a browser flag, not with Microsoft's documented setting. So before drafting the paragraph I confirm on Windows that it is off, and add a test that fails if the app ever replaces wry's browser arguments without that flag. If it cannot be confirmed, the notice must say what Microsoft requires: that the app includes Microsoft Defender SmartScreen, and collects and sends the user's information to Microsoft, as Microsoft's privacy statement describes;
+- which hosts the app contacts: the UNIIVERSE server, Data Dragon, production's image host if `DDRAGON_BASE_URL` names another (INFO), CommunityDragon if D9 is A, and the update host or Microsoft's Store;
+- Microsoft's part: WebView2 sends Microsoft required diagnostic data whatever Windows' Diagnostic data setting says, optional diagnostic data only if that setting allows it, and a crash report whenever one of its processes crashes (Tauri has no setting for WebView2's custom crash reporting, which would keep the reports on the PC). If SmartScreen cannot be confirmed off inside the app (Recommendation), the notice must also say what Microsoft requires: that the app includes Microsoft Defender SmartScreen, and collects and sends the user's information to Microsoft, as Microsoft's privacy statement describes;
 - under the Store route: Microsoft's certification testers sign in with a demo account that sees what a member sees (Store policy 10.3.1), and each member's Microsoft account email is entered in Partner Center for the private audience, so the notice's "No email address or phone number is asked for or stored" and its list of services change too;
 - what uninstalling leaves unless the member signs out first. Phase 16 decides whether uninstalling also signs out and deletes the copy.
 
@@ -504,7 +512,7 @@ Phase 7's image work has built A, switched off (tested locally, on Linux only): 
 - name CommunityDragon beside Riot's image servers. Browsers load rank crests and role icons from it, including signed-out visitors on the public team page, and it is served through Cloudflare;
 - update `PRIVACY_UPDATED`, the page's date and `docs/PRIVACY.md`.
 
-Proposed sentence, for your wording: "Champion and item pictures load from Riot's image servers, and rank crests and role icons from CommunityDragon, a community-run copy of the game's art; each sees your browser's address, as any website does." Before writing "Riot's image servers", I read production's image hosts from the security policy its pages send, which a Data jobs "web" log prints (INFO). None of the logs GitHub keeps shows it (checked 10 December 2026), so for now your INFO note settles it: if `DDRAGON_BASE_URL` names another host, the sentence names that host beside Riot's image servers.
+Proposed sentence, for your wording: "Champion and item pictures load from Riot's image servers, and rank crests and role icons from CommunityDragon, a community-run copy of the game's art; each sees your browser's address, as any website does." Before writing "Riot's image servers", I read production's image hosts from the security policy its pages send, which a Data jobs "web" log prints. None of the logs GitHub keeps shows it (checked 10 December 2026), so for now your optional INFO note settles it: if `DDRAGON_BASE_URL` names another host, the sentence names that host beside Riot's image servers. Without a note, the sentence stays as drafted: the live page already says "Riot's image servers", and production's image host stays unconfirmed. A host your note names after you approve comes back to you before the merge.
 
 **Why now:** leaving CommunityDragon out understates who sees visitors' addresses.
 
@@ -548,7 +556,7 @@ Web-only rows are not gap rows.
 
 ### INFO · Vercel's time zone, default platform and image address
 
-**Needs you:** no. If you are in Vercel for A3, note which of the three have values (names only), and `DDRAGON_BASE_URL`'s host name if it has one. The host is not secret: every page's security policy names it. I read it from a Data jobs log first; none that GitHub keeps shows it (Q1b), so for now your note is the fallback that settles Q1b's sentence.
+**Needs you:** no. If you are in Vercel for A3, note which of the three have values (names only), and `DDRAGON_BASE_URL`'s host name if it has one. The host is not secret: every page's security policy names it. Q1b says what your note settles.
 
 **Resolution:** the server sends its time zone and default platform to the desktop with the session, so Vercel's values need no reading. If neither an old log nor your note shows production's image address, the desktop ships with Data Dragon's default; no check is run against production just to read one header. If `DDRAGON_BASE_URL` names a host other than Data Dragon's, Q1b's sentence names that host beside Riot's image servers, and the desktop is built with it too: AW6's image scheme also fetches from it, and Q1a's paragraph names it. `NEXT_PUBLIC_UNIIVERSE_TIME_ZONE` is now listed as optional in `.env.example` and in `docs/DEPLOYMENT.md`'s table (on `2.0/phase-7-settings`). `DDRAGON_BASE_URL` will be added to both, and the release scan is run again afterwards.
 
@@ -584,7 +592,7 @@ A test holds that the release configuration opens no DevTools port (D5), and no 
 
 **Needs you:** only if measurements show a paid plan would be needed.
 
-**Resolution:** first syncs, rebuilds and resyncs are measured in phases 9 and 13 against Supabase's egress (5 GB a month; production went over it in October, and a repeat gets no further grace period) and Vercel's Active CPU (4 CPU-hours in 30 days; going over it pauses the whole team, production included. A paused Hobby team usually waits 30 days, and even then does not resume on its own: it needs Vercel Support, or a move to a paid plan, as D7 says). Resyncs happen only when a schema change needs one, spread over hours or days.
+**Resolution:** first syncs, rebuilds and resyncs are measured in phases 9 and 13 against Supabase's egress (5 GB a month; production went over it in October, and a repeat gets no further grace period) and Vercel's Active CPU (4 CPU-hours in 30 days; going over it pauses the whole team, production included, and the pause does not end on its own, as D8 says). Resyncs happen only when a schema change needs one, spread over hours or days.
 
 ### AW6 · Two native surfaces that are not named commands
 
@@ -600,13 +608,13 @@ A command would be wider: page script could ask an opener to open any address, a
 - a new native power is "a named command, or a native handler or scheme with a recorded permission-equivalent and tests";
 - unrelated to the surfaces, the line on the plan, which still says `PLAN.md` holds your decisions, becomes: "It holds the phases, the release checklist, the tracked items and the progress log; the owner's open decisions are in `docs/2.0/DECISION_REGISTER.md`."
 
-**Your step:** "Approve the §9 wording" (both surfaces stay as built), or "convert" (both become named commands before phase 7 merges). Either reply approves the second line.
+**Your step:** "Approve the §9 wording" (both surfaces stay as built), or "convert" (both become named commands before phase 7 merges). Either reply also approves the second line, on the plan, unless you add "not the plan line".
 
 ## Resolved under your delegation
 
 [ADR 0019](decisions/0019-decisions-under-delegation.md) records each, with why it is reversible and what would bring it back to you: D1 (A), D3-a, A5-a, D7 (d), Q2, Q3, Q4, Q5, INFO, AW2, AW3's rule, AW4, AW5, D9's interim arrangement (the fallbacks until you answer), the free checks for D2 and A7, D4 (B), and two safeguards:
 - **No Vercel deployment for 2.0 branches.** Vercel counts a build that the ignore step cancels as a full deployment, against Hobby's 100 a day and its single build slot, which production shares. Every 2.0 push created one. Commit `ced1bdc` turns deployments off in `vercel.json` for `uniiverse-2.0` and `2.0/**` only; `main` is unchanged. Vercel reads `vercel.json` from the pushed commit, so only a branch that holds `ced1bdc` is covered:
-  - today, only this branch (re-check with `git branch -r --contains ced1bdc`): pushes to other 2.0 branches after it still created cancelled deployments;
+  - today, only this branch: pushes to other 2.0 branches after it still created cancelled deployments;
   - `uniiverse-2.0` once phase 7 merges, and each other 2.0 branch, `2.0/windows-check/**` included, once it takes the commit. Until then, their pushes still count.
 - **Corrections** to the documents, listed below.
 
@@ -617,10 +625,11 @@ Fixed under delegation on this branch, unless marked otherwise:
 - **ADR 0004's at-rest analysis:** a key kept in the member's own account would protect more than it said, and less than its example claimed (D4). `SYNC.md` described sign-out as emptying the copy with SQL; it deletes the copy's folder.
 - **The copy's scope:** `players.notes`, which the website keeps from other members, is still in the catalogue, the list of what the copy holds. Decided under D4: it leaves the copy in phase 8, before any copy reaches a member's PC. The other open scope questions stay with the sync's security review.
 - **Rollback claims** (A1).
+- **Protecting the baseline** (A1): a ruleset covers branches or tags, not both, so it takes two, each set to Active. `PRESERVATION.md` §7 described one, and did not say Active.
 - **When your copy of the backup passphrase was last proven** (A2): `PRESERVATION.md` said 6 November; the last record is 4 November.
 - **"Signs sessions"** for `UNIIVERSE_AUTH_SECRET` (A4).
 - **`PLAN.md` §5:** D1's recommendation; D6's fallback (committing straight to `uniiverse-2.0` would skip CI's gate); A7's timing; what D3 and A5 block; Q4's "new command". §5 now points here.
 - **`TESTING.md` §5:** the Desktop workflow's real path filters and Windows runner (`windows-2025`), in place of the outline's.
-- **A migration number:** `ARCHITECTURE.md` names 0044 and `src/domain/branding.ts` names 0043, but the file is `drizzle/0045_keep_product_name.sql`.
+- **A migration number:** `ARCHITECTURE.md` named 0044 and `src/domain/branding.ts` named 0043 for the product-name migration; the file is `drizzle/0045_keep_product_name.sql`.
 - **The privacy notice's services list** (Q1b): yours.
 - **Riot's registration texts:** "Data Dragon art" on the public page (A6): yours.

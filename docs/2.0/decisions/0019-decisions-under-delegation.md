@@ -19,7 +19,7 @@ Each was researched against the repository and against vendors' current document
 
 ADR 0006's option A, which its own text says "needs no approval and is what the app does unless the owner chooses otherwise". The web's sessions last 24 hours from sign-in, and activity does not extend them. Options B and C would bring back a form of "Remember this device", which the handover lists as rejected (`docs/UNIIVERSE_TECHNICAL_HANDOVER.md`, "Abandoned / rejected — do not propose again"). They would also make the privacy notice's 24-hour sentence untrue on the desktop.
 
-- Offline reading lasts until 24 hours after that device's sign-in. After that the copy stays on disk, hidden, until the member signs in again.
+- Offline reading lasts until 24 hours after that device's sign-in. After that the copy stays on disk, hidden, until the member signs in again, or until a later start deletes it (D4, addition 4).
 - Phase 12 keeps queued changes across an expiry and sends them after the same member signs in again. What happens to a queue when a different member signs in is settled in phase 12.
 - ADR 0006's mechanism is accepted with it. Its security review, with several reviewers, still comes before any of it reaches production, and its server side reaches production only through decision D8.
 - **Back to the owner** if they want longer sessions. That takes a new record and phase 8 work (a desktop rule in the session check, and a devices list on both clients, so the website changes too), but no data migration.
@@ -114,7 +114,7 @@ Below the one-screen layout's threshold, pages use their flowing layouts. The si
 
 ### INFO: the server sends its facts; only the image host may be read from Vercel
 
-The server sends its time zone and default platform to the desktop with the session. If neither an old log nor the owner's note shows production's image address, the desktop ships with Data Dragon's default. No check is run against production just to read one header. If `DDRAGON_BASE_URL` names a host other than Data Dragon's, the desktop is built with that host too, and the image scheme's recorded reach (the register's AW6) is widened to it. The privacy notice's drafts (the register's Q1b and Q1a) then name it beside Riot's image servers: beside, not instead, because some modules name Data Dragon's address directly, and `next.config.ts` keeps it in the page policy. `NEXT_PUBLIC_UNIIVERSE_TIME_ZONE` is listed as optional in `.env.example` and in `docs/DEPLOYMENT.md`'s table (on `2.0/phase-7-settings`). `DDRAGON_BASE_URL` will be added to both, and the release scan is run again afterwards.
+The server sends its time zone and default platform to the desktop with the session. If neither an old log nor the owner's note shows production's image address, the desktop ships with Data Dragon's default. No check is run against production just to read one header. If `DDRAGON_BASE_URL` names a host other than Data Dragon's, the desktop is built with that host too, and the image scheme's recorded reach (the register's AW6) is widened to it. The privacy notice's drafts (the register's Q1b and Q1a) then name it beside Riot's image servers: beside, not instead, because some modules name Data Dragon's address directly, and `next.config.ts` keeps it in the page policy. `NEXT_PUBLIC_UNIIVERSE_TIME_ZONE` is listed as optional in `.env.example` and in `docs/DEPLOYMENT.md`'s table (on `2.0/phase-7-settings`). `DDRAGON_BASE_URL` will be added to both, and the release scan is run again afterwards. **Back to the owner** if `DDRAGON_BASE_URL` names another host: the privacy wording that names it is theirs (the register's Q1b and Q1a).
 
 ### AW2: text that names server variables leaves the desktop
 
@@ -126,7 +126,7 @@ Each module whose text names a server variable (for example, "update RIOT_API_KE
 
 ### AW4: an export saved without a download panel says where it went
 
-The admin's erasure-records export saves to Downloads on Windows, and the desktop's notice says so. A "Show in folder" command follows only if acceptance shows a need.
+The admin's erasure-records export saves to Downloads on Windows, and the desktop's notice says so. A "Show in folder" command follows only if acceptance shows a need. **Back to the owner** only if the desktop could not offer the export at all: that would leave out existing functionality.
 
 ### AW5: rebuilds and resyncs are measured against the free quotas
 
