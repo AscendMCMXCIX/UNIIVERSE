@@ -16,8 +16,8 @@ The Windows runs this file cites, all on GitHub's windows-2025 runner with WebVi
 
 - **48780772937**: the exit check at `eb0693c`, phase 7 joined, with the package checks: on Windows every check that ran passed but the release shell's `imageNavigation` (§4); the run's Linux job passed;
 - **48767667744**: at `ab732f2`, before step 7s's checks were joined, with the package checks: both jobs passed; the exit run's times are compared with it (§5);
-- **48730525376**: the local copy's lane at `eaa5809`;
-- **48732944342**: the test shell's lane at `8f6d9c7`: both shells, and both modes of the native check;
+- **48730525376**: the local copy's lane at `eaa5809`, with the native check in one mode;
+- **48732944342**: the test shell's lane at `8f6d9c7`, before the local copy's lane and step 7s joined it: both shells, and both modes of the native check;
 - **48732136431**: the package checks at `9771cde`: MSIX as administrator and as a standard user, and the per-user installer for a standard user;
 - **48727364691**: D4's BitLocker probe, an input to phase 8 (it never fails the job).
 
@@ -92,9 +92,9 @@ As phase 7's exit check left it, at `eb0693c`: its steps tested locally on Linux
 |---|---|---|
 | 1. The release build passes the desktop suite and the native check, read as ADR 0015 says | Met, tested locally. Not met on Windows | On Linux: the release project's 11 tests under the served policy; the suite's other 61 on the test flavor (2 skipped there by design: they run on the release build); the release scan with parity; the native check's release mode, 46 passed and 3 skipped of 49 (shown, close and copy: Linux's limits, §4), and test mode, 24 passed and 1 skipped of 25 (diskStore: no OPFS). On Windows (run 48780772937): the same specs in Playwright's Chromium, the scan, with parity, and again inside `tauri build` with MSVC, and the test shell's 25 of 25 passed, but the release shell's native check failed `imageNavigation` (44 passed and 4 skipped by design, of 49) |
 | 2. Local schema upgrades and recovery from a damaged copy are tested | Met, tested locally, and on the Windows runner in Playwright's Chromium. Not in a native shell | `tests/db` on PostgreSQL 16 (147 files, 1,151 tests), `migrate.test.ts` on PGlite and on PostgreSQL 16 (20 each) and `desktop-local-copy.test.ts`; `copy-lifecycle.spec.ts` (an older release's copy upgraded; the test migrations; damaged, cut and missing files; Repair) on both builds in Chromium, locally and on the runner (run 48780772937). No native shell has upgraded, replaced or repaired a copy: WebKitGTK has no OPFS, and in WebView2 only a new copy made and opened again has run (`PLAN.md` §8, phase 15) |
-| 3. With D5, the shell's tests and native check pass on Windows | Not met at `eb0693c` | Run 48780772937: `cargo test` (253) and clippy with MSVC passed, and the test shell's native check passed 25 of 25; the release shell's failed `imageNavigation`. Met before step 7s's checks were joined: release mode 33 passed and 4 skipped of 37, test mode 24 of 24, at `8f6d9c7` (run 48732944342) and at `ab732f2` (run 48767667744) |
+| 3. With D5, the shell's tests and native check pass on Windows | Open: not met at `eb0693c` | Run 48780772937, at `eb0693c`: `cargo test` (253) and clippy with MSVC passed, and the test shell's native check passed 25 of 25; the release shell's failed `imageNavigation` (44 passed, 4 skipped by design and 1 failed, of 49), a defect of the shell, which has changed since (ADR 0023). Met by hand only on earlier trees: the local copy's lane at `eaa5809`, the native check in one mode, 28 passed and 5 skipped of 33 (run 48730525376); the test shell's lane at `8f6d9c7`, before the local copy's lane and step 7s joined it, release mode 33 passed and 4 skipped of 37 and test mode 24 of 24 (run 48732944342); and the phase branch at `ab732f2`, both lanes joined, before step 7s's checks, with the same counts (run 48767667744) |
 
-Criteria 1 and 3 wait for `imageNavigation`'s fix (ADR 0023, tested locally) to pass on Windows, and the exit check's last step for the ready pull request's CI.
+Criteria 1 and 3 stay open until the fix stage's Windows run, with ADR 0023's shell, passes, and the exit check's last step waits for the ready pull request's CI.
 
 ## 4. The native check
 
