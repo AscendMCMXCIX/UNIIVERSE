@@ -49,12 +49,9 @@ pub const MAX_BYTES: u64 = 4096;
 /// Defender or the search indexer holds a file just written without sharing reads, as at a start
 /// right after a close. Five attempts and 37 ms of waiting at most, and only after an error: a
 /// start that reads the file at once, or finds none, waits for nothing.
-const READ_RETRY_DELAYS: [Duration; 4] = [
-    Duration::from_millis(2),
-    Duration::from_millis(5),
-    Duration::from_millis(10),
-    Duration::from_millis(20),
-];
+// MUTANT, never merge: no waits, so `read` tries only once (the failing-first proof of the
+// Windows tests that hold the file without sharing).
+const READ_RETRY_DELAYS: [Duration; 0] = [];
 /// The file's format.
 pub const VERSION: u32 = 1;
 /// How far a saved position may be from the desktop's origin, in physical pixels.
