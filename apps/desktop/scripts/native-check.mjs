@@ -31,10 +31,25 @@
     next launch opens there; closing the window saves it at once (src-tauri/src/window_state.rs);
   - the commands capabilities/main.json grants answer, and every other native command is refused;
   - server calls go through the native side only: signed out nothing is sent, other methods and
-    paths are refused, redirects are not followed, a 401 forgets the session;
+    paths are refused, redirects are not followed, a 401 forgets the session, and a 426 (the
+    server's version gate, K17) reaches the page with its body while the session stays;
   - the session token never reaches the web view: not in a command's answer, not in its storage;
   - every request the server receives carries the shell's User-Agent, UNIIVERSE-Desktop/<the version
-    in package.json>: the sign-in, the server calls and the sign-out;
+    in package.json>: the sign-in, the server calls, the pictures and the sign-out;
+  - images go through the image scheme (src-tauri/src/images, ADR 0014), drawn by img elements the
+    check makes in the page with the base convertFileSrc('', 'imagecache') gives: the team's
+    branding with no Authorization, a member's picture with the session's bearer and kept in that
+    session's private folder alone; both again from the disk after a reload while the server answers
+    500, with nothing asked of it; addresses the allowlist refuses fire 'error' and send nothing; the
+    page can neither fetch() nor go to an image address; sign-out empties the private folder, after
+    which a member's picture fails without a request; a Data Dragon image the check seeded in the
+    cache loads from it with no network request, and one not in the cache fails within 10 s when the
+    network refuses it (ADR 0022: the cache serves what it holds without asking the network);
+  - the page's own download (a Blob, a detached <a download>, a click without a gesture, as the
+    erasure records' export does it) saves the same bytes in the download folder, and the page stays
+    on the app's origin (the window shell's blob rule); text the page writes to the clipboard on a
+    click reaches the system clipboard, read back by a paste into the page and from outside (xclip on
+    Linux where installed, Get-Clipboard on Windows);
   - release mode: the release build has none of the test flavor's hooks, at launch or at an address
     that asks for them, its address parameters (?as=, ?store=, ?riot=) change nothing, and it holds
     no demo image and asks for none; its start opens its own local copy (uniiverse-copy, its seal
@@ -46,14 +61,19 @@
 
   Each check declares the mode it runs in (scripts/native-check-modes.mjs, CHECKS): the window's own
   checks (its first appearance and title, the links it opens, one instance, the throttle, its size and
-  position) in release mode, the app's start in the mode of its shell, and the shell's policy, IPC,
-  commands, server calls and User-Agent in both. A check recorded in a mode that does not declare it
+  position) and the image, download and clipboard checks, all driven by script, in release mode (K14),
+  the app's start in the mode of its shell, and the shell's policy, IPC, commands, server calls and
+  User-Agent in both. A check recorded in a mode that does not declare it
   fails, and so does one of the mode that no branch decided. Pointed at the other shell (--app), each
   mode fails: the shell's identity, its policy and the app's own checks tell the two apart.
 
   It answers as the build's server (UNIIVERSE_SERVER_ORIGIN, by default http://127.0.0.1:3000) with
-  a synthetic sign-in service of its own: a made-up user and token, no real account or data. It keeps
-  each request's method, path, Authorization header and User-Agent; the output never prints the token.
+  a synthetic sign-in service of its own: a made-up user and token, no real account or data, and
+  synthetic pictures (PNGs of a few pixels it makes, each of its own size): the branding, public, and
+  a member's picture, only with the session's bearer. It keeps each request's method, path,
+  Authorization header and User-Agent; the output never prints the token. Before the first launch it
+  seeds one Data Dragon entry in the app's image cache (v1/public), its key and header made by the
+  formulas the shell documents (scripts/native-check-files.mjs).
   As it ends, whatever ended it, it signs the session's app out (best effort), since the platform's
   credential store outlives the run: a run stopped while signed in leaves the build no session.
 
@@ -80,11 +100,16 @@
   root, under which each launch gets a fresh data folder (a temporary XDG_DATA_HOME: the app keeps its
   web view's profile in dirs::data_local_dir()/<identifier>), the app and tauri-driver the run's own
   XDG_CACHE_HOME and XDG_CONFIG_HOME, and a stand-in xdg-open first on PATH logs what the shell asks
-  the system browser to open, and opens nothing. On both platforms every launch, and tauri-driver, get
-  HTTPS_PROXY at a loopback port nothing listens on, so no https request of the app's own leaves the
-  machine; the check's server is plain http on loopback. The app holds no test hook for any of this:
-  tauri-driver and WebKitWebDriver pass their environment on to it. Each check uses addresses of its
-  own under example.invalid, which never resolves, and the output gives counts, never what was opened.
+  the system browser to open, and opens nothing. The run's configuration folder holds a
+  user-dirs.dirs that names a download folder under the run's root: wry saves a download in
+  dirs::download_dir(), and without that file in the app's current directory. On both platforms
+  every launch, and tauri-driver, get HTTPS_PROXY at a proxy of the check's own on loopback, which
+  refuses every request at once, so no https request of the app's own leaves the machine; it keeps
+  where each was going (a CONNECT's host and port, nothing else), so the image checks can tell
+  whether the app asked the network at all. The check's server is plain http on loopback, which the
+  setting does not touch. The app holds no test hook for any of this: tauri-driver and
+  WebKitWebDriver pass their environment on to it. Each check uses addresses of its own under
+  example.invalid, which never resolves, and the output gives counts, never what was opened.
 
   On Windows the window checks read, move and close the app's window through Win32, found by its
   process and its window's class (the build's identifier), with a small tool the check compiles as it
@@ -98,6 +123,13 @@
   beside itself, and put back as the check ends or is interrupted (Ctrl+C, Ctrl+Break, a closed
   console); after a run that was killed, the next one puts it back first. Each launch it makes itself gets a web
   view profile of its own (WEBVIEW2_USER_DATA_FOLDER, which WebView2 takes over the app's own folder).
+  The app's cache folder is the member's too (dirs::cache_dir() is the same known folder), so the
+  image checks there use addresses of the run's own (a picture version and Data Dragon file names
+  made for the run), and the check removes the entries it seeded or made as it ends; sign-out
+  empties the private folder. The download lands in the member's Downloads folder (WebView2's own
+  choice; %USERPROFILE%\Downloads, or the known folder where it is moved), under a name made for the
+  run, and is deleted once read. The clipboard is the member's own: the check's text replaces
+  whatever it held.
   The checks of what the shell hands the system browser are skipped on Windows: the opener there is
   ShellExecuteW, which would start the runner's real browser, and no stand-in for the default browser
   can be put in its place without changing the computer's protected https association;
@@ -125,7 +157,7 @@
   Usage: node scripts/native-check.mjs [--build release|test] [--app <binary>] [--server <origin>] [--native-driver <path>] [--driver-log <file>] [--screenshot <file.png>]
 */
 import { spawn, spawnSync } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { randomInt, randomUUID } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { homedir, tmpdir } from "node:os";
@@ -133,6 +165,7 @@ import { basename, delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { connectSrcProblems, parsePolicy, RELEASE_BUDGET, samePolicy, servedPolicy, withinBudget } from "../build/policy.mjs";
 import { targetDirectory } from "./build-shells.mjs";
+import { IMAGE_CACHE, IMAGE_LAYOUT, imageEntry, imageEntryPath, imageKey, imageSession, png, userDirs } from "./native-check-files.mjs";
 import { buildMode, CHECK, CHECKS, copyNames, ownCopy, requestKind, runsIn, shellOf, undecided, userAgentOf, userAgentProblems } from "./native-check-modes.mjs";
 import { buildWin32Tool, centreOn, defaultPlacement, describeEnd, endProcessTree, fitOn, identity, normalOnScreen, outerRect, placedFromWin32, primaryMonitor, processTree, runWin32Tool } from "./native-check-win32.mjs";
 import { judgeFirstAppearance, noteLook, notSeenYet, onInterrupt, pageStayed, putBack, setAside } from "./native-check-window.mjs";
@@ -215,35 +248,69 @@ const configHome = join(scratch, "config");
 mkdirSync(cacheHome);
 mkdirSync(configHome);
 /**
- * A loopback address nothing listens on. HTTPS_PROXY points there for every launch and for
- * tauri-driver (K14), so no https request of the app's own leaves the machine: each fails at once.
- * The check's server is plain http on loopback, which the setting does not touch.
+ * On Linux, the download folder of every launch: the run's configuration folder names it in its
+ * user-dirs.dirs, from which dirs::download_dir() reads it, before any launch. wry saves a download
+ * there, and without the file in the app's current directory (webkitgtk/web_context.rs), so the
+ * check always writes it. On Windows WebView2 saves in the member's Downloads folder.
  */
-const closedProxy = await new Promise((resolve, reject) => {
-  const probe = createServer();
-  probe.once("error", reject);
-  probe.listen(0, "127.0.0.1", () => {
-    const { port } = probe.address();
-    probe.close(() => resolve(`http://127.0.0.1:${port}`));
-  });
+const downloads = join(scratch, "downloads");
+if (!windows) {
+  mkdirSync(downloads);
+  writeFileSync(join(configHome, "user-dirs.dirs"), userDirs(downloads));
+}
+/**
+ * The run's proxy, on a loopback port: HTTPS_PROXY for every launch and for tauri-driver (K14). It
+ * refuses every request at once (502), so no https request of the app's own leaves the machine: each
+ * fails as at a port nothing listens on. It keeps where each request was going (the host and port a
+ * CONNECT names, or a plain request's host), and nothing it carried: the image checks read from it
+ * whether the app asked the network at all. The check's server is plain http on loopback, which the
+ * setting does not touch.
+ */
+const proxied = [];
+const proxy = createServer((req, res) => {
+  let host = "?";
+  try {
+    host = new URL(req.url ?? "").host;
+  } catch {
+    // Not an absolute address: recorded as unknown.
+  }
+  proxied.push({ method: req.method ?? "?", target: host });
+  res.writeHead(502, { connection: "close", "content-length": "0" });
+  res.end();
 });
+proxy.on("connect", (req, socket) => {
+  proxied.push({ method: "CONNECT", target: req.url ?? "?" });
+  socket.on("error", () => {});
+  socket.end("HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+});
+proxy.on("clientError", (_error, socket) => socket.destroy());
+const refusingProxy = await new Promise((resolve, reject) => {
+  proxy.once("error", reject);
+  proxy.listen(0, "127.0.0.1", () => resolve(`http://127.0.0.1:${proxy.address().port}`));
+});
+/** What the network was asked since `from` (an index into `proxied`): how many requests, and where each was going (an app's own upstream host, never a member's data). */
+const askedNetworkSince = (from) => {
+  const since = proxied.slice(from);
+  return `the network was asked ${since.length} time(s)${since.length ? ` (${since.map((r) => `${r.method} ${r.target}`).join("; ")})` : ""}`;
+};
 /** `env` with the variable `name` set to `value`, in place of any of that name in another case: Windows does not tell them apart. */
 function withVariable(env, name, value) {
   return { ...Object.fromEntries(Object.entries(env).filter(([key]) => key.toUpperCase() !== name.toUpperCase())), [name]: value };
 }
 /**
- * The environment of one launch: HTTPS_PROXY at the closed address; on Linux a data folder of its
- * own, the run's cache and configuration folders, and the stand-in opener first on PATH; on Windows
- * a web view profile of its own (the app's data folder cannot be moved there).
+ * The environment of one launch: HTTPS_PROXY at the run's refusing proxy; on Linux a data folder of
+ * its own, the run's cache and configuration folders (whose user-dirs.dirs names the run's download
+ * folder), and the stand-in opener first on PATH; on Windows a web view profile of its own (the app's
+ * data folder cannot be moved there).
  */
 function launchEnvironment(name) {
   const data = join(scratch, name);
   mkdirSync(data, { recursive: true });
-  if (windows) return withVariable({ ...process.env, WEBVIEW2_USER_DATA_FOLDER: join(data, "WebView2") }, "HTTPS_PROXY", closedProxy);
+  if (windows) return withVariable({ ...process.env, WEBVIEW2_USER_DATA_FOLDER: join(data, "WebView2") }, "HTTPS_PROXY", refusingProxy);
   return {
     ...process.env,
-    HTTPS_PROXY: closedProxy,
-    https_proxy: closedProxy,
+    HTTPS_PROXY: refusingProxy,
+    https_proxy: refusingProxy,
     XDG_DATA_HOME: data,
     XDG_CACHE_HOME: cacheHome,
     XDG_CONFIG_HOME: configHome,
@@ -635,6 +702,21 @@ async function giveBackDataFolder(why) {
 // ---- The synthetic server ------------------------------------------------------------------
 const TOKEN = `synthetic-session-${randomUUID()}`;
 const USER = { username: "check-user", password: `check-password-${randomUUID()}` };
+/** The synthetic pictures the server answers with, each of a size of its own (scripts/native-check-files.mjs, png), so the page tells which one it was shown. */
+const PICTURES = Object.freeze({ branding: png(4, 2), avatar: png(3, 3) });
+/** The member's picture the image checks ask for: an id made for the run, a UUID as the server's are. */
+const AVATAR = randomUUID();
+/**
+ * The pictures' version (?v=), made for the run: on Windows the image cache is the member's own
+ * folder, which every run shares, so an entry an earlier run left cannot answer for this one.
+ */
+const PICTURE_VERSION = String(randomInt(1, 2 ** 31));
+/** The team's branding route's assets (src/domain/branding.ts), each public, as the web's route is. */
+const BRANDING_ASSET = /^\/api\/branding\/(?:logo|logo-static|background|background-static|appBackground|appBackground-static)\?v=\d{1,15}$/;
+/** A member's picture through its bearer route (/api/desktop/images/<folder>/<uuid>?v=). */
+const MEMBER_PICTURE = /^\/api\/desktop\/images\/(?:avatars|card-banners)\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\?v=\d{1,15}$/;
+/** While set, the server answers its picture routes with 500, as a server that is down would. */
+let picturesFail = false;
 const seen = [];
 const mock = createServer(async (req, res) => {
   let body = "";
@@ -649,6 +731,11 @@ const mock = createServer(async (req, res) => {
     res.writeHead(status, { "content-type": "application/json", ...headers });
     res.end(value === undefined ? "" : JSON.stringify(value));
   };
+  const picture = (bytes) => {
+    if (picturesFail) return send(500, { error: "The server is down." });
+    res.writeHead(200, { "content-type": "image/png", "content-length": String(bytes.length) });
+    res.end(bytes);
+  };
   const bearer = req.headers.authorization === `Bearer ${TOKEN}`;
   if (req.method === "POST" && req.url === "/api/desktop/session") {
     const { username, password } = JSON.parse(body || "{}");
@@ -657,8 +744,13 @@ const mock = createServer(async (req, res) => {
       : send(401, { error: "Wrong username or password." });
   }
   if (req.method === "POST" && req.url === "/api/desktop/session/end") return send(bearer ? 200 : 401, { ok: bearer });
+  // The branding is public, as the web's route is (the sign-in page shows it): answered whatever was sent.
+  if (req.method === "GET" && BRANDING_ASSET.test(req.url ?? "")) return picture(PICTURES.branding);
   if (!bearer) return send(401, { error: "Sign in again." });
+  if (req.method === "GET" && MEMBER_PICTURE.test(req.url ?? "")) return picture(PICTURES.avatar);
   if (req.url === "/api/desktop/echo") return send(200, { ok: true, method: req.method, received: body ? JSON.parse(body) : null });
+  // The server's version gate (K17, src/proxy.ts): its answer to a desktop older than it accepts.
+  if (req.url === "/api/desktop/outdated") return send(426, { ok: false, error: "outdated" });
   if (req.url === "/api/desktop/expire") return send(401, { error: "Session ended." });
   if (req.url === "/api/desktop/redirect") return send(302, undefined, { location: `${serverOrigin.origin}/api/desktop/echo?followed=1` });
   return send(404, { error: "Not found." });
@@ -673,6 +765,94 @@ await new Promise((resolve, reject) => {
   mock.listen(Number(serverOrigin.port || 80), serverOrigin.hostname.replace(/^\[|\]$/g, ""), resolve);
 });
 
+// ---- The app's image cache (src-tauri/src/images/store.rs), read and seeded by its formulas ----
+/**
+ * The app's cache folder (Tauri's app_cache_dir: dirs::cache_dir()/<identifier>), where the image
+ * cache lives: on Linux in the run's own XDG_CACHE_HOME; on Windows %LOCALAPPDATA%\<identifier>, the
+ * member's own folder, the same known folder as the data folder's.
+ */
+const cacheFolder = windows ? memberDataFolder : join(cacheHome, IDENTIFIER);
+/** The folder of the sessions' member pictures, one folder per session under it. */
+const privateFolder = join(cacheFolder, IMAGE_CACHE, IMAGE_LAYOUT, "private");
+/** The names in a folder, sorted; none when it is not there. */
+const namesIn = (folder) => {
+  try {
+    return readdirSync(folder).sort();
+  } catch {
+    return [];
+  }
+};
+/** A Data Dragon champion image of a name made for the run: its address under the image scheme, and the address the shell fetches it from. */
+const championImage = (name) => ({ path: `ddragon/cdn/14.24.1/img/champion/${name}.png`, upstream: `https://ddragon.leagueoflegends.com/cdn/14.24.1/img/champion/${name}.png` });
+/** The image the check seeds in the cache before the first launch (5x1 pixels), and one no cache holds. */
+const SEEDED = championImage(`NativeCheckSeeded${PICTURE_VERSION}`);
+const UNCACHED = championImage(`NativeCheckUncached${PICTURE_VERSION}`);
+/** Where each image the image checks ask for is kept, if the app keeps it. */
+const kept = {
+  seeded: imageEntryPath(cacheFolder, imageKey("ddragon", SEEDED.upstream)),
+  uncached: imageEntryPath(cacheFolder, imageKey("ddragon", UNCACHED.upstream)),
+  branding: imageEntryPath(cacheFolder, imageKey("branding", `${serverOrigin.origin}/api/branding/logo?v=${PICTURE_VERSION}`)),
+  avatar: imageEntryPath(cacheFolder, imageKey("member", `${serverOrigin.origin}/api/desktop/images/avatars/${AVATAR}?v=${PICTURE_VERSION}`), imageSession(TOKEN)),
+};
+/** Whether the check has written in the app's image cache: on Windows the member's own, from which it then removes its entries as it ends. */
+let seededCache = false;
+/**
+ * Seeds the Data Dragon entry before the app's first launch (images.md §6): a 5x1 PNG under its key,
+ * with the store's header, dated now. A versioned address's entry never expires, so the app answers
+ * it from the disk without asking the network.
+ */
+function seedImageCache() {
+  mkdirSync(dirname(kept.seeded), { recursive: true });
+  seededCache = true;
+  writeFileSync(kept.seeded, imageEntry("png", png(5, 1), Math.floor(Date.now() / 1000)));
+}
+// ---- Files and the clipboard, from outside the app (N3, N4) ----
+/** By when the page's download must be in the download folder, counted from its click: "within a few seconds" (build-settings N3). */
+const DOWNLOAD_WITHIN = 5000;
+/**
+ * On Windows, where WebView2 saves a download: the member's Downloads known folder (wry keeps
+ * WebView2's own choice), %USERPROFILE%\Downloads unless the member moved it, which Shell.Application
+ * says (shell:Downloads).
+ */
+function windowsDownloadFolders() {
+  const profile = join(process.env.USERPROFILE ?? homedir(), "Downloads");
+  const known = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", "(New-Object -ComObject Shell.Application).NameSpace('shell:Downloads').Self.Path"], {
+    encoding: "utf8",
+    timeout: 30_000,
+    windowsHide: true,
+  });
+  const moved = known.status === 0 ? known.stdout.trim() : "";
+  return [...new Set([profile, ...(moved ? [moved] : [])])];
+}
+/**
+ * The system clipboard's text, read from outside the app: PowerShell's Get-Clipboard on Windows,
+ * and on Linux xclip on the X server's CLIPBOARD selection where it is installed. reader: null where
+ * there is no reader; text: null where it could not read, with why.
+ */
+function readClipboardOutside() {
+  if (windows) {
+    const read = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", "Get-Clipboard -Raw"], { encoding: "utf8", timeout: 30_000, windowsHide: true });
+    return read.status === 0
+      ? { reader: "PowerShell's Get-Clipboard", text: read.stdout.replace(/\r?\n$/, ""), why: "" }
+      : { reader: "PowerShell's Get-Clipboard", text: null, why: (read.stderr || read.error?.message || `exit code ${read.status}`).trim().slice(0, 200) };
+  }
+  if (!process.env.DISPLAY || !installed("xclip")) return { reader: null, text: null, why: "no outside reader here: xclip is not installed, so the paste above is the read back" };
+  const read = spawnSync("xclip", ["-selection", "clipboard", "-o"], { encoding: "utf8", timeout: 10_000 });
+  return read.status === 0 ? { reader: "xclip", text: read.stdout, why: "" } : { reader: "xclip", text: null, why: (read.stderr || read.error?.message || `exit code ${read.status}`).trim().slice(0, 200) };
+}
+
+/** On Windows, the entries the check seeded or made in the member's image cache, removed as it ends (the private folder goes at sign-out). */
+function removeCheckEntries() {
+  if (!windows || !seededCache) return;
+  for (const file of [kept.seeded, kept.uncached, kept.branding]) {
+    try {
+      rmSync(file, { force: true });
+    } catch (error) {
+      info(`an entry the check made in the member's image cache was not removed: ${error.message}`);
+    }
+  }
+}
+
 // ---- WebDriver -----------------------------------------------------------------------------
 const driverOutput = [];
 // On Windows the platform's driver is msedgedriver of the WebView2 runtime's version, passed by path
@@ -685,13 +865,13 @@ if (windows && nativeDriver && driverLog) {
   writeFileSync(platformDriver, `@"${nativeDriver}" %* --verbose "--log-path=${driverLog}"\r\n`);
 }
 const driverArgs = ["--port", String(driverPort), ...(platformDriver ? ["--native-driver", platformDriver] : [])];
-// The driver's environment reaches the app it starts: the closed proxy, and on Linux the session's
+// The driver's environment reaches the app it starts: the refusing proxy, and on Linux the session's
 // own data folder, the run's cache and configuration folders and the stand-in opener. On Windows
 // msedgedriver gives the app's web view a profile of its own, and reads the DevTools port from it,
 // so the check's own WEBVIEW2_USER_DATA_FOLDER stays out of its way.
 const driver = spawn(process.env.TAURI_DRIVER ?? "tauri-driver", driverArgs, {
   stdio: ["ignore", "pipe", "pipe"],
-  env: windows ? withVariable({ ...process.env }, "HTTPS_PROXY", closedProxy) : launchEnvironment("session"),
+  env: windows ? withVariable({ ...process.env }, "HTTPS_PROXY", refusingProxy) : launchEnvironment("session"),
 });
 driver.stdout.on("data", (d) => driverOutput.push(String(d)));
 driver.stderr.on("data", (d) => driverOutput.push(String(d)));
@@ -923,6 +1103,8 @@ try {
     });
     info(`the app's data folder is the member's own (%LOCALAPPDATA%\\${IDENTIFIER}); its window-state.json was ${had ? "set aside beside itself, to be put back as the check ends" : "not there"}`);
   }
+  // The image checks' Data Dragon entry, in the cache before any launch (release mode, as the image checks).
+  if (runs("imageSeeded")) seedImageCache();
 
   // ---- The window's first appearance (release mode, as every check of the window: scripts/native-check-modes.mjs) ----
   const shownName = CHECK.shown;
@@ -1178,8 +1360,11 @@ try {
       `connect-src ${(directives["connect-src"] ?? []).join(" ")}${connectProblems.length ? ` (${connectProblems.join(", ")})` : ""}`,
     ].join("; "),
   );
-  await inPage(`window.__check = { violations: [] };
+  /** Keeps the policy's refusals in the page's document (again in each new one: a reload makes one). */
+  const watchViolations = () =>
+    inPage(`window.__check = { violations: [] };
     document.addEventListener("securitypolicyviolation", (e) => window.__check.violations.push({ directive: e.effectiveDirective || e.violatedDirective, blocked: String(e.blockedURI) }));`);
+  await watchViolations();
   const violations = async () => (await inPage("return window.__check.violations.splice(0);")).value ?? [];
 
   // ---- Tauri's IPC transport ----
@@ -1499,6 +1684,26 @@ try {
     `GET ${get.value?.status ?? get.error}, POST ${post.value?.status ?? post.error}, bearer on ${calls.filter((c) => c.authorization === `Bearer ${TOKEN}`).length} of ${calls.length}`,
   );
 
+  // ---- N2: the server's version gate (K17) ----
+  // The server refuses a desktop older than it accepts with 426 and { ok: false, error: "outdated" },
+  // the body being the authority (src/proxy.ts). server_request hands both to the page as any other
+  // answer, and keeps the session: only a 401 ends it (src-tauri/src/server.rs).
+  const gate = seen.length;
+  const gatedGet = await invoke("server_request", { method: "GET", path: "/api/desktop/outdated" });
+  const gatedPost = await invoke("server_request", { method: "POST", path: "/api/desktop/outdated", body: { probe: 2 } });
+  const gated = seen.slice(gate);
+  const afterGate = await status();
+  /** Whether a server_request's outcome is the gate's answer, its status and its body as the server sent them. */
+  const gateAnswer = (result) => result.ok && result.value?.status === 426 && JSON.stringify(Object.entries(result.value.body ?? {}).sort()) === JSON.stringify([["error", "outdated"], ["ok", false]]);
+  const describeGated = (result) => (result.ok ? `${result.value.status} ${JSON.stringify(result.value.body)}` : `${result.kind}: ${result.error}`);
+  record(
+    CHECK.outdated,
+    gateAnswer(gatedGet) && gateAnswer(gatedPost) && gated.length === 2 && gated.every((c) => c.authorization === `Bearer ${TOKEN}`) && afterGate?.signedIn === true,
+    `GET ${describeGated(gatedGet)}, POST ${describeGated(gatedPost)}; bearer on ${gated.filter((c) => c.authorization === `Bearer ${TOKEN}`).length} of ${gated.length}; signed in after: ${afterGate?.signedIn}`,
+  );
+  // A gate that ended the session has failed above: signed in again, so the checks after it still run.
+  if (afterGate?.signedIn !== true) await invoke("sign_in", USER);
+
   const hop = seen.length;
   const redirect = await invoke("server_request", { method: "GET", path: "/api/desktop/redirect" });
   record(CHECK.redirect, redirect.ok && redirect.value.status === 302 && seen.length - hop === 1, `status ${redirect.value?.status ?? redirect.error}, requests ${seen.length - hop}`);
@@ -1515,6 +1720,344 @@ try {
     signOut.ok && ended.some((c) => c.path === "/api/desktop/session/end" && c.authorization === `Bearer ${TOKEN}`) && (await status()).signedIn === false,
     signOut.ok ? `server told: ${ended.length === 1}` : signOut.error,
   );
+
+  // ---- Images through the image scheme (src-tauri/src/images, ADR 0014; images.md §6): release mode ----
+  // The page draws each image as the app's own pages do, in an img element, at the base the shell
+  // gives (convertFileSrc('', 'imagecache'): imagecache://localhost/ on Linux, https://imagecache.localhost/
+  // on Windows). The check's server answers the branding and the member's picture (synthetic PNGs,
+  // each of a size of its own), and the run's proxy shows whether the network was asked at all.
+  const imageIds = ["imageBranding", "imageAvatar", "imageFromDisk", "imageRefused", "imageFetch", "imageNavigation", "imageSignOut", "imageSeeded", "imageUncached"];
+  /** Opens the page again, a new document as the app's own reload makes one, with the policy's refusals watched and the document marked. */
+  const reloadPage = async () => {
+    await wd("POST", `/session/${session}/refresh`, {});
+    await pageReady();
+    await watchViolations();
+    home.document = await markDocument();
+  };
+  /**
+   * Draws `address` in an img element the check makes in the page, and waits for its load or error
+   * event (`ms` at most): which came, the picture's size, and after how long.
+   */
+  const drawImage = async (address, ms = 15_000) =>
+    (
+      await inPage(`const image = document.createElement("img");
+        image.alt = "";
+        image.style.cssText = "position:fixed;left:0;top:0;width:8px;height:8px;opacity:0;pointer-events:none";
+        const started = performance.now();
+        const outcome = await new Promise((resolve) => {
+          const timer = setTimeout(() => resolve("none"), ${ms});
+          image.addEventListener("load", () => { clearTimeout(timer); resolve("load"); });
+          image.addEventListener("error", () => { clearTimeout(timer); resolve("error"); });
+          image.src = ${JSON.stringify(address)};
+          document.body.append(image);
+        });
+        const drawn = { outcome, width: image.naturalWidth, height: image.naturalHeight, ms: Math.round(performance.now() - started) };
+        image.remove();
+        return drawn;`)
+    ).value;
+  const describeDrawn = (drawn) =>
+    !drawn ? "not drawn" : drawn.outcome === "load" ? `loaded, ${drawn.width}x${drawn.height}, in ${drawn.ms} ms` : drawn.outcome === "error" ? `'error' after ${drawn.ms} ms` : `no load or error within ${drawn.ms} ms`;
+  /** Whether `drawn` loaded the picture of `width` x `height`: which one it was. */
+  const loaded = (drawn, width, height) => drawn?.outcome === "load" && drawn.width === width && drawn.height === height;
+  if (runs("imageBranding")) {
+    try {
+      const base = (await inPage(`return window.__TAURI_INTERNALS__.convertFileSrc("", "imagecache");`)).value;
+      // The scheme's address on the other platform: neither platform's page may reach it either.
+      const otherBase = String(base).startsWith("imagecache:") ? "https://imagecache.localhost/" : "imagecache://localhost/";
+      info(`the image scheme's base in this web view: ${base}`);
+      const brandingAt = `server/api/branding/logo?v=${PICTURE_VERSION}`;
+      const avatarAt = `server/api/avatars/${AVATAR}?v=${PICTURE_VERSION}`;
+      const sessionFolder = imageSession(TOKEN);
+      // Signed in, so that a bearer sent with the branding would be seen.
+      const signedInForImages = await invoke("sign_in", USER);
+      if (!signedInForImages.ok || signedInForImages.value?.status !== 200) {
+        throw new Error(`the image checks' sign-in failed (${signedInForImages.ok ? signedInForImages.value?.status : signedInForImages.error})`);
+      }
+
+      // The branding: public, fetched with no credential while a session is stored.
+      let mark = seen.length;
+      let network = proxied.length;
+      const branding = await drawImage(`${base}${brandingAt}`);
+      const brandingAsked = seen.slice(mark);
+      record(
+        CHECK.imageBranding,
+        loaded(branding, 4, 2) && brandingAsked.length === 1 && brandingAsked[0].path === `/api/branding/logo?v=${PICTURE_VERSION}` && brandingAsked[0].authorization === null && proxied.length === network,
+        `${describeDrawn(branding)}; ${sawSince(mark)}, ${brandingAsked.filter((r) => r.authorization !== null).length} of them with an Authorization header; ${askedNetworkSince(network)}`,
+      );
+
+      // A member's picture: through its bearer route, and kept in its session's folder alone.
+      mark = seen.length;
+      network = proxied.length;
+      const avatar = await drawImage(`${base}${avatarAt}`);
+      const avatarAsked = seen.slice(mark);
+      // The handler keeps a picture once it has answered with it: a moment for the write.
+      await until("the member's picture in its session's folder", () => existsSync(kept.avatar), 5000).catch(() => null);
+      const sessions = namesIn(privateFolder);
+      const inSession = namesIn(join(privateFolder, sessionFolder));
+      record(
+        CHECK.imageAvatar,
+        loaded(avatar, 3, 3) &&
+          avatarAsked.length === 1 &&
+          avatarAsked[0].path === `/api/desktop/images/avatars/${AVATAR}?v=${PICTURE_VERSION}` &&
+          avatarAsked[0].authorization === `Bearer ${TOKEN}` &&
+          sessions.length === 1 &&
+          sessions[0] === sessionFolder &&
+          inSession.length === 1 &&
+          inSession[0] === basename(kept.avatar) &&
+          proxied.length === network,
+        `${describeDrawn(avatar)}; ${sawSince(mark)}, ${avatarAsked.filter((r) => r.authorization === `Bearer ${TOKEN}`).length} of them with the session's bearer; the private folder holds ${sessions.length} session folder(s)${sessions.length ? (sessions.includes(sessionFolder) ? ", this session's among them" : ", none of them this session's") : ""}; this session's holds ${inSession.length} entr${inSession.length === 1 ? "y" : "ies"}${inSession.length === 1 && inSession[0] === basename(kept.avatar) ? ", the picture's" : ""}; ${askedNetworkSince(network)}`,
+      );
+
+      // A reload while the server is down: both again, from the disk, with nothing asked of the server.
+      await until("the branding in the cache", () => existsSync(kept.branding), 5000).catch(() => null);
+      const onDisk = { branding: existsSync(kept.branding), avatar: existsSync(kept.avatar) };
+      let again = { branding: null, avatar: null };
+      picturesFail = true;
+      try {
+        await reloadPage();
+        mark = seen.length;
+        network = proxied.length;
+        again = { branding: await drawImage(`${base}${brandingAt}`), avatar: await drawImage(`${base}${avatarAt}`) };
+      } finally {
+        picturesFail = false;
+      }
+      record(
+        CHECK.imageFromDisk,
+        onDisk.branding && onDisk.avatar && loaded(again.branding, 4, 2) && loaded(again.avatar, 3, 3) && seen.length === mark && proxied.length === network,
+        `kept: the branding ${onDisk.branding ? "in v1/public" : "nowhere"}, the member's picture ${onDisk.avatar ? "in its session's folder" : "nowhere"}; after a reload, with the server answering 500: the branding ${describeDrawn(again.branding)}, the member's picture ${describeDrawn(again.avatar)}; ${sawSince(mark)}; ${askedNetworkSince(network)}`,
+      );
+
+      // Addresses the allowlist refuses (src-tauri/src/images/route.rs): each fires 'error', and
+      // nothing is sent to the server or the network. The web view's own URL parser resolves "." and
+      // ".." segments, so a traversal has to hide its separators from it.
+      const otherAuthority = windows ? "https://imagecache.elsewhere/" : "imagecache://elsewhere/";
+      const withPort = windows ? "https://imagecache.localhost:4999/" : "imagecache://localhost:4999/";
+      const refusedImages = [
+        ["a traversal by encoded slashes", `${base}server/api/avatars/..%2F..%2Fbranding%2Flogo?v=${PICTURE_VERSION}`],
+        ["a traversal by double encoding", `${base}server/api/%252e%252e/branding/logo-static?v=${PICTURE_VERSION}`],
+        ["a traversal by encoded backslashes", `${base}server/api/avatars/..%5C..%5Cbranding%5Clogo?v=${PICTURE_VERSION}`],
+        ["another authority", `${otherAuthority}server/api/branding/background?v=${PICTURE_VERSION}`],
+        ["the authority with a port", `${withPort}server/api/branding/background-static?v=${PICTURE_VERSION}`],
+        ["a CommunityDragon file (refused until D9)", `${base}cdragon/latest/plugins/rcp-fe-lol-static-assets/global/default/images/ranked-mini-crests/gold.svg`],
+        ["a member's picture without its version", `${base}server/api/avatars/${AVATAR}`],
+        ["a server path that is no picture's", `${base}server/api/desktop/echo?v=${PICTURE_VERSION}`],
+        ["a Data Dragon image with a query", `${base}${UNCACHED.path}?v=1`],
+      ];
+      mark = seen.length;
+      network = proxied.length;
+      const refusedDrawn = [];
+      for (const [what, address] of refusedImages) refusedDrawn.push([what, await drawImage(address, 10_000)]);
+      const notRefused = refusedDrawn.filter(([, drawn]) => drawn?.outcome !== "error");
+      record(
+        CHECK.imageRefused,
+        notRefused.length === 0 && seen.length === mark && proxied.length === network,
+        `${refusedDrawn.length - notRefused.length} of ${refusedDrawn.length} fired 'error'${notRefused.length ? ` (not ${notRefused.map(([what, drawn]) => `${what}: ${describeDrawn(drawn)}`).join("; ")})` : ""}; ${sawSince(mark)}; ${askedNetworkSince(network)}`,
+      );
+
+      // The page's own fetch() of an image address, which a page could read: the policy's connect-src
+      // names no image scheme, so it is refused before anything is sent (no-cors, so that CORS is not
+      // what stops it).
+      const fetchedAddresses = [`${base}server/api/branding/background?v=${PICTURE_VERSION}`, `${otherBase}server/api/branding/background?v=${PICTURE_VERSION}`, `${base}${UNCACHED.path}`];
+      await violations();
+      mark = seen.length;
+      network = proxied.length;
+      const fetchedImages =
+        (
+          await inPage(`const outcomes = [];
+            for (const address of ${JSON.stringify(fetchedAddresses)}) {
+              try {
+                const response = await fetch(address, { mode: "no-cors", cache: "no-store" });
+                outcomes.push("answered (" + response.type + ", " + response.status + ")");
+              } catch (error) {
+                outcomes.push("refused");
+              }
+            }
+            return outcomes;`)
+        ).value ?? [];
+      await settle();
+      const fetchRefusals = (await violations()).filter((v) => v.directive.startsWith("connect-src"));
+      record(
+        CHECK.imageFetch,
+        fetchedImages.length === fetchedAddresses.length && fetchedImages.every((outcome) => outcome === "refused") && fetchRefusals.length > 0 && seen.length === mark && proxied.length === network,
+        `${fetchedImages.filter((outcome) => outcome === "refused").length} of ${fetchedAddresses.length} refused (${fetchedImages.join(", ")}); connect-src refusals ${fetchRefusals.length}; ${sawSince(mark)}; ${askedNetworkSince(network)}`,
+      );
+
+      // A navigation to an image address, as Linux and as Windows write it: the shell refuses it
+      // (src-tauri/src/links.rs), so the page stays and nothing is fetched or opened.
+      const goneTo = [`${base}server/api/branding/logo-static?v=${PICTURE_VERSION}`, `${otherBase}server/api/branding/logo-static?v=${PICTURE_VERSION}`];
+      mark = seen.length;
+      network = proxied.length;
+      const openerMark = openedAddresses().length;
+      const leftFor = [];
+      for (const address of goneTo) {
+        await inPage(`location.href = ${JSON.stringify(address)};`);
+        await sleep(800);
+        if (!stayed(await where().catch(() => null))) {
+          leftFor.push(address);
+          await backHome();
+        }
+      }
+      await sleep(400);
+      const openedFor = opener ? openedAddresses().length - openerMark : 0;
+      record(
+        CHECK.imageNavigation,
+        leftFor.length === 0 && seen.length === mark && proxied.length === network && openedFor === 0,
+        `the page stayed for ${goneTo.length - leftFor.length} of ${goneTo.length}; ${sawSince(mark)}; ${askedNetworkSince(network)}${opener ? `; the opener was asked ${openedFor} time(s)` : ""}`,
+      );
+
+      // Sign-out empties the private folder before the command answers; a member's picture then
+      // fails, asked of no one. In a new document, as the app's own sign-out reloads it.
+      const signedOutForImages = await invoke("sign_out");
+      const leftInPrivate = namesIn(privateFolder);
+      await reloadPage();
+      mark = seen.length;
+      network = proxied.length;
+      const afterSignOut = await drawImage(`${base}${avatarAt}`);
+      record(
+        CHECK.imageSignOut,
+        signedOutForImages.ok && leftInPrivate.length === 0 && afterSignOut?.outcome === "error" && seen.length === mark && proxied.length === network,
+        `sign-out ${signedOutForImages.ok ? "answered" : `failed (${signedOutForImages.error})`}; the private folder then held ${leftInPrivate.length} session folder(s); after a reload the member's picture ${describeDrawn(afterSignOut)}; ${sawSince(mark)}; ${askedNetworkSince(network)}`,
+      );
+
+      // Data Dragon (ADR 0022: the cache serves what it holds): the seeded entry from the disk with no
+      // request, and an image no cache holds failing within 10 s when the network refuses it.
+      mark = seen.length;
+      network = proxied.length;
+      const seeded = await drawImage(`${base}${SEEDED.path}`);
+      record(CHECK.imageSeeded, loaded(seeded, 5, 1) && proxied.length === network && seen.length === mark, `${describeDrawn(seeded)}; ${askedNetworkSince(network)}; ${sawSince(mark)}`);
+      mark = seen.length;
+      network = proxied.length;
+      const uncached = await drawImage(`${base}${UNCACHED.path}`, 15_000);
+      const askedFor = proxied.slice(network);
+      const keptUncached = existsSync(kept.uncached);
+      record(
+        CHECK.imageUncached,
+        uncached?.outcome === "error" && uncached.ms < 10_000 && askedFor.length > 0 && askedFor.every((request) => request.target === "ddragon.leagueoflegends.com:443") && !keptUncached && seen.length === mark,
+        `${describeDrawn(uncached)} (due within 10 s); ${askedNetworkSince(network)}; ${keptUncached ? "an entry was kept" : "nothing was kept"}; ${sawSince(mark)}`,
+      );
+    } catch (error) {
+      failUndecided(
+        imageIds.map((id) => CHECK[id]),
+        error,
+      );
+      picturesFail = false;
+      await invoke("sign_out").catch(() => {});
+      await backHome().catch(() => {});
+    }
+  }
+
+  // ---- N3: the page's own download (src/components/admin/erasure-records.tsx's export): release mode ----
+  // The component's own sequence: a Blob, a detached <a download>, and a.click() from a script, with
+  // no gesture. The shell lets the blob: address of its own origin through (src-tauri/src/links.rs),
+  // and wry saves the download: on Linux in the run's download folder (user-dirs.dirs, above), on
+  // Windows where WebView2 puts it, the member's Downloads folder.
+  const downloadName = CHECK.download;
+  if (runs("download")) {
+    const fileName = `native-check-${randomUUID()}.json`;
+    const content = `${JSON.stringify({ format: "native-check", nonce: randomUUID() }, null, 2)}\n`;
+    const folders = windows ? windowsDownloadFolders() : [downloads];
+    /** Where wry would save it without a download folder: the app's current directory, which tauri-driver and the platform's driver hand on from the check. */
+    const fallback = join(process.cwd(), fileName);
+    const candidates = [...folders.flatMap((folder) => [join(folder, fileName), join(folder, `${fileName}.crdownload`)]), fallback];
+    try {
+      const startedAt = Date.now();
+      await inPage(`const blob = new Blob([${JSON.stringify(content)}], { type: "application/json" });
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(blob);
+        a.download = ${JSON.stringify(fileName)};
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 10_000);`);
+      let found = null;
+      let other = null;
+      while (found === null && Date.now() - startedAt < DOWNLOAD_WITHIN) {
+        for (const folder of folders) {
+          try {
+            const bytes = readFileSync(join(folder, fileName));
+            if (bytes.equals(Buffer.from(content))) found = { folder, ms: Date.now() - startedAt };
+            else other = bytes.length;
+          } catch {
+            // Not there yet.
+          }
+        }
+        if (found === null) await sleep(100);
+      }
+      const at = await where().catch(() => null);
+      const strayed = existsSync(fallback);
+      const landedIn = found === null ? null : windows ? (found.folder === folders[0] ? "%USERPROFILE%\\Downloads" : "the Downloads known folder, moved from %USERPROFILE%\\Downloads") : "the run's download folder";
+      record(
+        downloadName,
+        found !== null && !strayed && stayed(at),
+        `${found ? `the same ${Buffer.byteLength(content)} bytes in ${landedIn} after ${found.ms} ms` : other !== null ? `a file of ${other} bytes, not the page's ${Buffer.byteLength(content)}, within ${DOWNLOAD_WITHIN / 1000} s` : `no file within ${DOWNLOAD_WITHIN / 1000} s`}${strayed ? "; a file landed in the app's current directory" : ""}; the page ${stayed(at) ? `stayed, on ${at.origin}` : at ? `left, now on ${at.origin}` : "could not be read"}`,
+      );
+    } catch (error) {
+      failUndecided([downloadName], error);
+    } finally {
+      for (const file of candidates) rmSync(file, { force: true });
+      await backHome().catch(() => {});
+    }
+  }
+
+  // ---- N4: the clipboard (the account details an administrator copies, src/components/admin/account-actions.tsx): release mode ----
+  // A button whose click writes the text and a textarea to paste it into, made by the check's script
+  // with addEventListener, so the page's policy (no inline handlers) is untouched. The click is
+  // WebDriver's Element Click, a gesture as a member's is, which the clipboard asks for; the paste is
+  // Control+V through WebDriver's key actions, as a member pastes; and the system clipboard is read
+  // from outside too where there is a reader.
+  const clipboardName = CHECK.clipboard;
+  if (runs("clipboard")) {
+    const text = `native-check-clipboard-${randomUUID()}`;
+    try {
+      await inPage(`window.__nativeCheckClipboard = null;
+        const button = document.createElement("button");
+        button.id = "native-check-copy";
+        button.type = "button";
+        button.textContent = "Copy";
+        button.style.cssText = "position:fixed;left:8px;top:8px;z-index:2147483647;display:block;padding:12px 16px;background:#fff;color:#000";
+        button.addEventListener("click", () => {
+          navigator.clipboard.writeText(${JSON.stringify(text)}).then(
+            () => { window.__nativeCheckClipboard = "written"; },
+            (error) => { window.__nativeCheckClipboard = "refused (" + (error && error.name ? error.name : String(error)) + ")"; });
+        });
+        const area = document.createElement("textarea");
+        area.id = "native-check-paste";
+        area.style.cssText = "position:fixed;left:8px;top:72px;z-index:2147483647;display:block;width:480px;height:48px;background:#fff;color:#000";
+        document.body.append(button, area);`);
+      const button = await wd("POST", `/session/${session}/element`, { using: "css selector", value: "#native-check-copy" });
+      await wd("POST", `/session/${session}/element/${button[ELEMENT]}/click`, {});
+      const written = await until("the page's clipboard write", async () => (await inPage("return window.__nativeCheckClipboard;")).value, 5000).catch(() => null);
+      const area = await wd("POST", `/session/${session}/element`, { using: "css selector", value: "#native-check-paste" });
+      await wd("POST", `/session/${session}/element/${area[ELEMENT]}/click`, {});
+      const control = "\uE009"; // WebDriver's Control key
+      await wd("POST", `/session/${session}/actions`, {
+        actions: [
+          {
+            type: "key",
+            id: "native-check-keyboard",
+            actions: [
+              { type: "keyDown", value: control },
+              { type: "keyDown", value: "v" },
+              { type: "keyUp", value: "v" },
+              { type: "keyUp", value: control },
+            ],
+          },
+        ],
+      });
+      await wd("DELETE", `/session/${session}/actions`).catch(() => {});
+      const pasted = await until("the paste", async () => (await inPage(`return document.getElementById("native-check-paste")?.value || null;`)).value, 5000).catch(() => null);
+      const outside = readClipboardOutside();
+      const outsideHolds = outside.text === null ? null : outside.text === text;
+      record(
+        clipboardName,
+        written === "written" && pasted === text && (outside.reader === null || outsideHolds === true),
+        `the click's write: ${written ?? "never settled"}; the paste ${pasted === text ? "gave the text back" : pasted === null ? "gave nothing" : `gave ${pasted.length} other characters`}; ${outside.reader === null ? outside.why : `${outside.reader} ${outsideHolds === null ? `could not read it (${outside.why})` : outsideHolds ? "read the same text" : "read other text"}`}`,
+      );
+    } catch (error) {
+      failUndecided([clipboardName], error);
+    } finally {
+      await inPage(`document.getElementById("native-check-copy")?.remove(); document.getElementById("native-check-paste")?.remove();`).catch(() => {});
+    }
+  }
+
   record(CHECK.tokenNativeOnly, seen.every((c) => !c.body.includes(TOKEN)), `${seen.length} requests`);
   // ---- The User-Agent (K15): every request the server received names the app and its version ----
   // The native client sends UNIIVERSE-Desktop/<the version in package.json> with each request
@@ -1528,7 +2071,7 @@ try {
     agentProblems.length === 0,
     agentProblems.length
       ? agentProblems.join("; ")
-      : `all ${seen.length} carried ${userAgentOf(version)}: ${ofKind("sign_in")} sign-in, ${ofKind("server_request")} server calls, ${ofKind("sign_out")} sign-out`,
+      : `all ${seen.length} carried ${userAgentOf(version)}: ${ofKind("sign_in")} sign-in, ${ofKind("server_request")} server calls, ${ofKind("picture")} pictures, ${ofKind("sign_out")} sign-out`,
   );
 
   // ---- The app itself in the shell ----
@@ -2057,9 +2600,16 @@ try {
   // Any process of the build under test still running is the check's own (none ran as it started),
   // and is ended before the member's window state is put back, so that none writes it after.
   if (windows) await giveBackDataFolder("at its end");
+  // On Windows the image cache is the member's: the entries the check seeded or made there go.
+  removeCheckEntries();
   capDriverLog();
   mock.close();
+  proxy.close();
   if (opener) info(`the stand-in opener was asked to open ${openedAddresses().length} addresses`);
+  // Where each went: the app's own upstream hosts and the check's example.invalid, never a member's data.
+  const proxiedTo = new Map();
+  for (const request of proxied) proxiedTo.set(`${request.method} ${request.target}`, (proxiedTo.get(`${request.method} ${request.target}`) ?? 0) + 1);
+  info(`the run's proxy refused ${proxied.length} request(s) to the network${proxiedTo.size ? ` (${[...proxiedTo].map(([to, count]) => `${to}: ${count}`).join("; ")})` : ""}`);
   try {
     rmSync(scratch, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   } catch (error) {

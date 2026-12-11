@@ -110,8 +110,36 @@ describe("the checks each mode runs", () => {
     expect(byMode("test")).toEqual(["hooks", "diskStore", "teamHub"]);
   });
 
-  it("the window's checks, driven by script, and the release build's own run in release mode (K14)", () => {
-    expect(byMode("release")).toEqual(["shown", "close", "title", "external", "refused", "newWindow", "noHooks", "start", "addressParameters", "noDemoImage", "copy", "second", "reopen", "throttle", "placement", "roundTrip"]);
+  it("the window's checks, the image, download and clipboard checks, all driven by script, and the release build's own run in release mode (K14)", () => {
+    expect(byMode("release")).toEqual([
+      "shown",
+      "close",
+      "title",
+      "external",
+      "refused",
+      "newWindow",
+      "imageBranding",
+      "imageAvatar",
+      "imageFromDisk",
+      "imageRefused",
+      "imageFetch",
+      "imageNavigation",
+      "imageSignOut",
+      "imageSeeded",
+      "imageUncached",
+      "download",
+      "clipboard",
+      "noHooks",
+      "start",
+      "addressParameters",
+      "noDemoImage",
+      "copy",
+      "second",
+      "reopen",
+      "throttle",
+      "placement",
+      "roundTrip",
+    ]);
   });
 
   it("the shell's own checks run in both: the session, the policy, the IPC, the commands, the server calls and the User-Agent", () => {
@@ -132,6 +160,7 @@ describe("the checks each mode runs", () => {
       "wrongSignIn",
       "signIn",
       "bearer",
+      "outdated",
       "redirect",
       "expired",
       "signOut",
@@ -242,11 +271,15 @@ describe("the User-Agent rule", () => {
     expect(userAgentOf(pkg.version)).toBe(`UNIIVERSE-Desktop/${pkg.version}`);
   });
 
-  it("names each request by what it was for: sign_in, sign_out or a server request", () => {
+  it("names each request by what it was for: sign_in, sign_out, a picture or a server request", () => {
     expect(requests.map(requestKind)).toEqual(["sign_in", "server_request", "server_request", "sign_out"]);
     expect(requestKind({ method: "GET", path: "/api/desktop/session" })).toBe("server_request");
     expect(requestKind({ method: "GET", path: "/api/desktop/echo?followed=1" })).toBe("server_request");
     expect(requestKind({ method: "GET", path: "/native-check-6" })).toBeNull();
+    // The image scheme's fetches: the team's branding (public) and a member's picture (bearer route).
+    expect(requestKind({ method: "GET", path: "/api/branding/logo?v=7" })).toBe("picture");
+    expect(requestKind({ method: "GET", path: "/api/desktop/images/avatars/00000000-0000-4000-8000-000000000000?v=7" })).toBe("picture");
+    expect(requestKind({ method: "POST", path: "/api/desktop/images/avatars/00000000-0000-4000-8000-000000000000?v=7" })).toBe("server_request");
   });
 
   it("holds when every request carries it and sign-in, a server call and sign-out each came", () => {
