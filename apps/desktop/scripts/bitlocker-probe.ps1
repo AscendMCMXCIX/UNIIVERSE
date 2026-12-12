@@ -36,6 +36,19 @@
   started when its wait ends (0x00041303), is not tried again. A reading of 1 beside a state its
   own reader's fveapi saw as not fully on is marked UNSAFE.
 
+  The shipping reader (PLAN-phase8 8aa): gate_probe.exe runs the app's own protection reader
+  (src-tauri/src/protection.rs, through src-tauri/examples/gate_probe.rs) as each reader, beside
+  that reader's other readings of each drive and each state. Its verdict is compared with the class
+  that the same reader's own fveapi state gives (Get-GateClass), and a difference is marked
+  MISMATCH. The report says whether every VHDX state gave the same verdict as all three readers
+  (the administrator, the administrator account unelevated, the standard user), and what the
+  structure checks wait on (encryption-gate.md section 1.5): the header after the call, the
+  converted percentage beside 0x8, and whether the volume GUID form reads as the letter form.
+  -GateProbe names it; by default it is the shell's debug build beside this script
+  (src-tauri\target\debug\examples\gate_probe.exe, which the Windows job's cargo test builds). It is
+  copied into the work folder, which every reader's account can read. Without it the probe runs as
+  before, and says so.
+
   It prints states and values only: never a user name, SID, computer name, volume or key
   protector GUID, password or recovery password. The new accounts' names and the passwords are
   masked in the log (::add-mask::) and never printed; error texts pass through Hide.
@@ -56,7 +69,8 @@ param(
   [switch] $Full,
   [switch] $SkipInstall,
   [switch] $SkipVhd,
-  [ValidateRange(2, 60)] [int] $Minutes = 20
+  [ValidateRange(2, 60)] [int] $Minutes = 20,
+  [string] $GateProbe = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -82,6 +96,10 @@ $script:Clock = [Diagnostics.Stopwatch]::StartNew()
 # The ways of reading in a new process ('admin', 'filtered', 'logon', 'task') that got no answer in
 # time once: not tried again, so one that hangs costs its wait once, not at every state.
 $script:Hung = @()
+# The shipping reader's gate_probe.exe (Read-Gate): in Reader mode as -GateProbe names it; in Main
+# mode its copy in the work folder (Copy-GateProbe). $null: the readings say why there is none.
+$script:GateExe = $null
+if ($Mode -eq 'Reader' -and $GateProbe) { $script:GateExe = $GateProbe }
 
 $CSharp = @'
 using System;
@@ -492,13 +510,74 @@ function Read-BitLockerModule([string] $Letter) {
   } catch { return [ordered]@{ error = Fail $_ } }
 }
 
-# One drive, read every way this account can try. -Full adds the documented tools.
+# The gate's class (src-tauri/src/protection.rs: on, off, locked, decrypting, converting, suspended,
+# clearKey or unknown) that a state of Get-FveState's stands for: what the shipping reader's verdict
+# must be beside it (PLAN-phase8 8aa).
+function Get-GateClass([string] $State) {
+  switch -CaseSensitive ($State) {
+    'on' { return 'on' }
+    'off' { return 'off' }
+    'locked' { return 'locked' }
+    'encryption paused' { return 'converting' }
+    'encrypting' { return 'converting' }
+    'decryption paused' { return 'decrypting' }
+    'decrypting' { return 'decrypting' }
+    'suspended' { return 'suspended' }
+    'clear key, no protector' { return 'clearKey' }
+  }
+  return 'unknown'
+}
+
+# gate_probe.exe on one drive, as this account: its exit code and its output's lines, or why it gave
+# none. A function of its own, so that the probe's tests can stand in for it. Its own reading has a
+# time limit (5 s for each reader); this one, 30 s, is for a process that does not end at all.
+function Start-GateProbe([string] $Letter) {
+  $start = New-Object System.Diagnostics.ProcessStartInfo
+  $start.FileName = $script:GateExe
+  $start.Arguments = $Letter
+  $start.UseShellExecute = $false
+  $start.CreateNoWindow = $true
+  $start.RedirectStandardOutput = $true
+  $start.RedirectStandardError = $true
+  $process = [System.Diagnostics.Process]::Start($start)
+  $out = $process.StandardOutput.ReadToEndAsync()
+  $err = $process.StandardError.ReadToEndAsync()
+  if (-not $process.WaitForExit(30000)) {
+    try { $process.Kill() } catch { }
+    return @{ Error = 'no answer within 30 s' }
+  }
+  $process.WaitForExit()
+  return @{ Code = $process.ExitCode; Lines = @(($out.Result + "`n" + $err.Result) -split "`r?`n" | Where-Object { $_ }) }
+}
+
+# The shipping reader (gate_probe, PLAN-phase8 8aa) on one drive, as this account: its JSON line
+# (the class, the shell's note, fveapi's answer with the header after the call, the shell's VARTYPE
+# and value, the gate's decision, both forms of the volume's name), or why there is none.
+function Read-Gate([string] $Letter) {
+  if (-not $script:GateExe) { return [ordered]@{ error = 'not built' } }
+  try {
+    $run = Start-GateProbe $Letter
+    if ($run.Error) { return [ordered]@{ error = $run.Error } }
+    $line = @($run.Lines | Where-Object { $_ -match '^\s*\{' }) | Select-Object -Last 1
+    if ($run.Code -ne 0 -or -not $line) {
+      # Its first line says why (a cast of no line at all is $null, not '').
+      $first = ''
+      if (@($run.Lines).Count -gt 0) { $first = ([string]@($run.Lines)[0]).Trim() }
+      return [ordered]@{ error = ('exit {0} {1}' -f (Hex $run.Code), (Hide $first)).Trim() }
+    }
+    return ($line | ConvertFrom-Json)
+  } catch { return [ordered]@{ error = Fail $_ } }
+}
+
+# One drive, read every way this account can try, the shipping reader last. -Full adds the
+# documented tools.
 function Read-Drive([string] $Letter, [switch] $Full) {
   $r = [ordered]@{}
   $r.shell = Read-Shell "${Letter}:\" $Property
   $r.requiresAdmin = Read-Shell "${Letter}:\" $RequiresAdminProperty
   $r.shellApp = Read-ShellApp $Letter
   $r.fve = Read-Fve $Letter
+  $r.gate = Read-Gate $Letter
   if ($Full) {
     $r.manageBde = Read-ManageBde $Letter
     $r.wmi = Read-Wmi $Letter
@@ -597,6 +676,25 @@ function Get-Tools {
     wmiClass = $(try { [void](Get-CimClass -Namespace $WmiNamespace -ClassName 'Win32_EncryptableVolume' -ErrorAction Stop); 'present' } catch { Fail $_ })
     bdesvc = $(try { $s = Get-Service -Name 'BDESVC' -ErrorAction Stop; '{0}, {1}' -f $s.Status, $s.StartType } catch { 'absent' })
     fvevol = $(try { $d = Get-CimInstance -ClassName Win32_SystemDriver -Filter "Name='fvevol'" -ErrorAction Stop; if ($d) { '{0}, {1}' -f $d.State, $d.StartMode } else { 'absent' } } catch { Fail $_ })
+  }
+}
+
+# The shipping reader's gate_probe.exe, copied into the work folder, which every reader's account can
+# read: -GateProbe, or by default the shell's debug build beside this script (the Windows job's
+# cargo test builds it). Without it the probe runs as before; its readings say why there is none.
+function Copy-GateProbe {
+  $script:GateExe = $null
+  try {
+    $source = $GateProbe
+    if (-not $source) { $source = Join-Path $PSScriptRoot '..\src-tauri\target\debug\examples\gate_probe.exe' }
+    if (-not (Test-Path -LiteralPath $source -PathType Leaf)) { return [ordered]@{ copied = $false; error = 'not built' } }
+    $copy = Join-Path $Work 'gate_probe.exe'
+    Copy-Item -LiteralPath $source -Destination $copy -Force
+    $script:GateExe = $copy
+    return [ordered]@{ copied = $true }
+  } catch {
+    $script:GateExe = $null
+    return [ordered]@{ copied = $false; error = Fail $_ }
   }
 }
 
@@ -756,6 +854,8 @@ function Invoke-Reader([string] $How, [string[]] $Letters, [switch] $Full) {
   $outFile = Join-Path $Work ('reader-' + [guid]::NewGuid().ToString('N') + '.json')
   $argv = @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $Work 'bitlocker-probe.ps1'), '-Mode', 'Reader', '-Drives', ($Letters -join ','), '-Out', $outFile)
   if ($Full) { $argv += '-Full' }
+  # The shipping reader, run as this reader's account too (its copy in the work folder).
+  if ($script:GateExe) { $argv += @('-GateProbe', $script:GateExe) }
   $watch = [Diagnostics.Stopwatch]::StartNew()
   try {
     if ($How -eq 'task') {
@@ -1117,6 +1217,45 @@ function Show-Own($D) {
   return $t
 }
 
+# Whether the shipping reader's verdict for a reader's drive equals the probe's own row for that
+# reader: the class its own fveapi state, read just before gate_probe ran, stands for
+# (Get-GateClass). $null when either is missing: no verdict, which is not a pass.
+function Test-GateMatch($D) {
+  if ($null -eq $D -or $D.error) { return $null }
+  $g = $D.gate
+  if ($null -eq $g -or $g.error -or -not $g.class) { return $null }
+  if ($null -eq $D.fve -or $D.fve.error -or -not $D.fve.state) { return $null }
+  return [string]$g.class -ceq (Get-GateClass ([string]$D.fve.state))
+}
+
+# A reader's drive as the shipping reader judged it, as one cell: its class and the shell's note,
+# fveapi's flags or why its reading was refused, the shell's value, then MISMATCH and the class the
+# reader's own fveapi state stands for where they differ.
+function Show-Gate($D) {
+  if ($null -eq $D) { return '-' }
+  if ($D.error) { return 'error: ' + $D.error }
+  $g = $D.gate
+  if ($null -eq $g) { return '-' }
+  if ($g.error) { return 'gate_probe: ' + $g.error }
+  $t = [string]$g.class
+  if (-not $t) { $t = 'no volume' }
+  if ($g.note) { $t += ' (' + $g.note + ')' }
+  $f = $g.fve
+  if ($null -ne $f) {
+    if ($f.check -ne 'accepted') { $t += ', fveapi ' + $f.check }
+    if ($f.flags) { $t += ', ' + $f.flags }
+  }
+  $s = $g.shell
+  if ($null -ne $s) {
+    if ($null -ne $s.value) { $t += ', shell ' + $s.value }
+    elseif ($s.state -eq 'value' -and [string]$s.vt -eq '0') { $t += ', shell empty' }
+    elseif ($s.state -eq 'value') { $t += ', shell vt ' + $s.vt }
+    else { $t += ', shell ' + $s.state }
+  }
+  if ((Test-GateMatch $D) -eq $false) { $t += ' MISMATCH (its fveapi: ' + (Get-GateClass ([string]$D.fve.state)) + ')' }
+  return $t
+}
+
 # The administrator account's reading: as Show-Own, marked when its token was not the filtered one
 # (Test-Filtered), so that it never passes for an unelevated administrator's.
 function Show-Unelevated($R, [string] $Letter) {
@@ -1171,15 +1310,16 @@ function Write-Reading([string] $What, [string] $Letter, $Admin, $Readers, $Befo
   $task = Cell (Show-Own (Get-ReaderDrive $Readers.userTask $Letter))
   $parts = @(
     ('IShellItem2 (each reader''s own fveapi state): administrator {0}, new process {1}, administrator account unelevated {2}, standard user (logon) {3}, (task) {4}' -f (Cell (Show-Own $Admin)), $process, $filtered, $logon, $task),
-    ('manage-bde {0}; WMI P/C/L {1}' -f (Cell (Show-Bde $Admin.manageBde)), (Cell (Show-Wmi $Admin.wmi)))
+    ('manage-bde {0}; WMI P/C/L {1}' -f (Cell (Show-Bde $Admin.manageBde)), (Cell (Show-Wmi $Admin.wmi))),
+    ('gate_probe: administrator {0}, new process {1}, administrator account unelevated {2}, standard user (logon) {3}, (task) {4}' -f (Cell (Show-Gate $Admin)), (Cell (Show-Gate (Get-ReaderDrive $Readers.adminProcess $Letter))), (Cell (Show-Gate (Get-ReaderDrive $Readers.adminFiltered $Letter))), (Cell (Show-Gate (Get-ReaderDrive $Readers.userLogon $Letter))), (Cell (Show-Gate (Get-ReaderDrive $Readers.userTask $Letter))))
   )
   if (Test-Changed $Before $After) { $parts += ('changed during the readings (fveapi {0} before, {1} after)' -f $Before.state, $After.state) }
   Write-Host (Hide ('{0}: {1}' -f $What, ($parts -join '; ')))
 }
 
 function Add-FixedTable($Lines, $Fixed) {
-  [void]$Lines.Add('| Drive | Reader | BitLockerProtection (IShellItem2) | Shell.Application | fveapi | manage-bde (conversion; protection; lock; protectors) | WMI P/C/L | Get-BitLockerVolume |')
-  [void]$Lines.Add('|---|---|---|---|---|---|---|---|')
+  [void]$Lines.Add('| Drive | Reader | BitLockerProtection (IShellItem2) | Shell.Application | fveapi | manage-bde (conversion; protection; lock; protectors) | WMI P/C/L | Get-BitLockerVolume | gate_probe |')
+  [void]$Lines.Add('|---|---|---|---|---|---|---|---|---|')
   $filteredLabel = 'administrator account, unelevated (UAC-filtered logon)'
   if ($null -ne $Fixed.adminFiltered -and -not $Fixed.adminFiltered.error -and -not (Test-Filtered $Fixed.adminFiltered.account)) { $filteredLabel += ' [not unelevated]' }
   $unsafe = @()
@@ -1194,10 +1334,10 @@ function Add-FixedTable($Lines, $Fixed) {
     foreach ($row in $rows) {
       $d = $row[1]
       if ($null -ne $d -and $d.error) {
-        [void]$Lines.Add(('| {0}: | {1} | {2} | | | | | |' -f $letter, $row[0], (Cell ('error: ' + $d.error))))
+        [void]$Lines.Add(('| {0}: | {1} | {2} | | | | | | |' -f $letter, $row[0], (Cell ('error: ' + $d.error))))
         continue
       }
-      $cells = @(($letter + ':'), $row[0], (Show-Judged $d), (Show-AppJudged $d), (Show-Fve $d.fve), (Show-Bde $d.manageBde), (Show-Wmi $d.wmi), (Show-Module $d.module))
+      $cells = @(($letter + ':'), $row[0], (Show-Judged $d), (Show-AppJudged $d), (Show-Fve $d.fve), (Show-Bde $d.manageBde), (Show-Wmi $d.wmi), (Show-Module $d.module), (Show-Gate $d))
       if ([string]$cells[2] -match ' UNSAFE') { $unsafe += ('{0}: {1}, IShellItem2' -f $letter, $row[0]) }
       if ([string]$cells[3] -match ' UNSAFE') { $unsafe += ('{0}: {1}, Shell.Application' -f $letter, $row[0]) }
       [void]$Lines.Add('| ' + ((@($cells | ForEach-Object { Cell $_ })) -join ' | ') + ' |')
@@ -1216,11 +1356,149 @@ function Add-FixedTable($Lines, $Fixed) {
   }
 }
 
+# Every drive the shipping reader read, as each reader: where (a fixed drive, or a VHDX state), which
+# reader, its drive's readings, and whether its token was what its label says.
+function Get-GateReadings($Report) {
+  $out = New-Object System.Collections.ArrayList
+  $readers = @(@('administrator', 'admin'), @('administrator, new process', 'adminProcess'), @('administrator account, unelevated', 'adminFiltered'), @('standard user, logon', 'userLogon'), @('standard user, task', 'userTask'))
+  foreach ($pair in @(@($Report.fixed, ' (fixed)'), @($Report.fixedAfterInstall, ' (after the install)'))) {
+    $fixed = $pair[0]
+    if ($null -eq $fixed -or $null -eq $fixed.admin) { continue }
+    foreach ($letter in @($fixed.admin.Keys)) {
+      foreach ($reader in $readers) {
+        $d = $null
+        if ($reader[1] -eq 'admin') { $d = $fixed.admin.$letter } else { $d = Get-ReaderDrive $fixed.($reader[1]) $letter }
+        $token = ($reader[1] -ne 'adminFiltered') -or (Test-Filtered $fixed.adminFiltered.account)
+        [void]$out.Add([pscustomobject]@{ Place = ($letter + ':' + $pair[1]); Vhd = $false; Step = -1; Reader = $reader[0]; Drive = $d; Token = $token })
+      }
+    }
+  }
+  if ($null -ne $Report.vhd) {
+    $steps = @($Report.vhd.steps | Where-Object { $_ })
+    for ($i = 0; $i -lt $steps.Count; $i++) {
+      $s = $steps[$i]
+      foreach ($reader in $readers) {
+        $d = $null
+        if ($reader[1] -eq 'admin') { $d = $s.admin } else { $d = Get-ReaderDrive $s.($reader[1]) $Report.vhd.letter }
+        $token = ($reader[1] -ne 'adminFiltered') -or (Test-Filtered $s.adminFiltered.account)
+        [void]$out.Add([pscustomobject]@{ Place = $s.step; Vhd = $true; Step = $i; Reader = $reader[0]; Drive = $d; Token = $token })
+      }
+    }
+  }
+  # Each reading on the pipeline, so that @(Get-GateReadings ...) holds them, not the list.
+  return $out
+}
+
+# How many readings had each value, as one cell ("size 32, version 1: 52").
+function Show-Counts($Counts) {
+  if ($Counts.Count -eq 0) { return 'none' }
+  return (@($Counts.Keys | ForEach-Object { '{0}: {1}' -f $_, $Counts[$_] }) -join '; ')
+}
+
+function Add-Count($Counts, [string] $Key) {
+  if ($Counts.Contains($Key)) { $Counts[$Key] = $Counts[$Key] + 1 } else { $Counts[$Key] = 1 }
+}
+
+# The shipping reader's verdicts (gate_probe, PLAN-phase8 8aa): a table of the VHDX's states as each
+# reader, then whether every state gave the probe's own verdict as all three readers (the
+# administrator, the administrator account unelevated, the standard user's logon), and what the
+# structure checks wait on (encryption-gate.md section 1.5): the header after the call (check 2),
+# the converted percentage beside 0x8 (check 6), the volume GUID form beside the letter form
+# (fve_guid_path), and the DLL search and the module's path in each run.
+function Add-GateReport($Lines, $Report) {
+  $source = $Report.gateProbe
+  if ($null -eq $source) { return }
+  [void]$Lines.Add('')
+  [void]$Lines.Add('#### gate_probe, the shipping reader (src-tauri/src/protection.rs)')
+  [void]$Lines.Add('')
+  if (-not $source.copied) {
+    [void]$Lines.Add('- gate_probe: not run: ' + (Cell $source.error))
+    return
+  }
+  $readings = @(Get-GateReadings $Report)
+  $three = @('administrator', 'administrator account, unelevated', 'standard user, logon')
+  $steps = @()
+  if ($null -ne $Report.vhd) { $steps = @($Report.vhd.steps | Where-Object { $_ }) }
+  if ($steps.Count -gt 0) {
+    $columns = @('State', 'administrator', 'administrator, new process', 'administrator account, unelevated', 'standard user, logon', 'standard user, task')
+    [void]$Lines.Add('Each cell: the gate''s class (and the shell''s note), fveapi''s flags as gate_probe read them, the shell''s value; MISMATCH where the class differs from the one that reader''s own fveapi state, read just before, stands for.')
+    [void]$Lines.Add('')
+    [void]$Lines.Add('| ' + ($columns -join ' | ') + ' |')
+    [void]$Lines.Add('|' + ((@($columns | ForEach-Object { '---' })) -join '|') + '|')
+    for ($i = 0; $i -lt $steps.Count; $i++) {
+      $cells = @($steps[$i].step)
+      foreach ($r in @($readings | Where-Object { $_.Vhd -and $_.Step -eq $i })) {
+        $cell = Show-Gate $r.Drive
+        if (-not $r.Token) { $cell += ' [not unelevated]' }
+        $cells += $cell
+      }
+      [void]$Lines.Add('| ' + ((@($cells | ForEach-Object { Cell $_ })) -join ' | ') + ' |')
+    }
+    [void]$Lines.Add('')
+  }
+  # The pass: every one of the 13 states, as all three readers, equal to the probe's own row.
+  $equal = 0; $total = 0; $mismatch = @(); $none = @()
+  foreach ($r in @($readings | Where-Object { $_.Vhd -and ($three -contains $_.Reader) })) {
+    $total++
+    $match = Test-GateMatch $r.Drive
+    if (-not $r.Token) { $none += ('{0}, {1} [not unelevated]' -f $r.Place, $r.Reader) }
+    elseif ($match -eq $true) { $equal++ }
+    elseif ($match -eq $false) { $mismatch += ('{0}, {1}: {2} for {3}' -f $r.Place, $r.Reader, $r.Drive.gate.class, (Get-GateClass ([string]$r.Drive.fve.state))) }
+    else { $none += ('{0}, {1}: {2}' -f $r.Place, $r.Reader, (Show-Gate $r.Drive)) }
+  }
+  $verdict = 'NOT passed'
+  if ($steps.Count -eq 13 -and $total -eq 39 -and $equal -eq 39) { $verdict = 'passed' }
+  $lists = ''
+  if ($mismatch.Count -gt 0) { $lists += '; MISMATCH: ' + ($mismatch -join '; ') }
+  if ($none.Count -gt 0) { $lists += '; no verdict: ' + ($none -join '; ') }
+  [void]$Lines.Add(('- The VHDX''s states as the three readers (the administrator, the administrator account unelevated, the standard user''s logon), each against its own fveapi state: {0}, {1} of the 13 states read, {2} of {3} equal{4}' -f $verdict, $steps.Count, $equal, $total, $lists))
+  # Every reading, the fixed drives and the other two readers included.
+  $all = 0; $allEqual = 0; $allMismatch = @()
+  foreach ($r in $readings) {
+    $match = Test-GateMatch $r.Drive
+    if ($null -eq $match) { continue }
+    $all++
+    if ($match) { $allEqual++ } else { $allMismatch += ('{0}, {1}: {2} for {3}' -f $r.Place, $r.Reader, $r.Drive.gate.class, (Get-GateClass ([string]$r.Drive.fve.state))) }
+  }
+  $list = 'none'
+  if ($allMismatch.Count -gt 0) { $list = $allMismatch -join '; ' }
+  [void]$Lines.Add(('- Every reading with a verdict, the fixed drives and the other readers included: {0} of {1} equal; MISMATCH: {2}' -f $allEqual, $all, $list))
+  # What the structure checks wait on, over every reading gate_probe gave.
+  $headers = [ordered]@{}; $full = [ordered]@{}; $onFull = [ordered]@{}; $forms = [ordered]@{}; $guidChecks = [ordered]@{}; $runs = 0; $hardened = 0; $module = 0
+  foreach ($r in $readings) {
+    $g = $null
+    if ($null -ne $r.Drive -and -not $r.Drive.error) { $g = $r.Drive.gate }
+    if ($null -eq $g -or $g.error) { continue }
+    $runs++
+    if ($g.dllSearchHardened -eq $true) { $hardened++ }
+    if ($g.modulePath -eq $true) { $module++ }
+    $f = $g.fve
+    if ($null -ne $f -and $null -ne $f.header) { Add-Count $headers ('size {0}, version {1}' -f $f.header.size, $f.header.version) }
+    if ($null -ne $f -and $f.flags) {
+      $flags = [Convert]::ToUInt32(([string]$f.flags).Substring(2), 16)
+      if ($flags -band 0x8) {
+        $percent = 'none'
+        if ($null -ne $f.percent) { $percent = '{0:0.###}' -f [double]$f.percent }
+        Add-Count $full $percent
+        if ((Get-FveState $flags) -eq 'on') { Add-Count $onFull $percent }
+      }
+    }
+    if ($null -ne $g.forms) {
+      Add-Count $forms ([string]$g.forms.equal)
+      if ($null -ne $g.forms.guid) { Add-Count $guidChecks ([string]$g.forms.guid.check) }
+    }
+  }
+  [void]$Lines.Add(('- Header after the call (check 2), over {0} runs: {1}' -f $runs, (Show-Counts $headers)))
+  [void]$Lines.Add(('- Converted percentage beside 0x8 (check 6): {0}; of those, the on states: {1}' -f (Show-Counts $full), (Show-Counts $onFull)))
+  [void]$Lines.Add(('- The volume GUID form read as the letter form (fve_guid_path): {0}; the GUID form''s check: {1}' -f (Show-Counts $forms), (Show-Counts $guidChecks)))
+  [void]$Lines.Add(('- SetDefaultDllDirectories in place in {0} of {1} runs; fveapi.dll''s path checked in {2} of {1}' -f $hardened, $runs, $module))
+}
+
 function Write-Report($Report) {
   $lines = New-Object System.Collections.ArrayList
   [void]$lines.Add('### BitLocker probe (D4)')
   [void]$lines.Add('')
-  [void]$lines.Add('Values of System.Volume.BitLockerProtection as read; "empty" is VT_EMPTY. fveapi: state (flags, converted %). WMI P/C/L: GetProtectionStatus/GetConversionStatus/GetLockStatus. UNSAFE: a 1 beside an fveapi state that is not fully on. [not unelevated]: the administrator account''s token was not the filtered one.')
+  [void]$lines.Add('Values of System.Volume.BitLockerProtection as read; "empty" is VT_EMPTY. fveapi: state (flags, converted %). WMI P/C/L: GetProtectionStatus/GetConversionStatus/GetLockStatus. UNSAFE: a 1 beside an fveapi state that is not fully on. [not unelevated]: the administrator account''s token was not the filtered one. gate_probe: the shipping reader''s verdict, MISMATCH where it differs from the one its reader''s own fveapi state stands for.')
   [void]$lines.Add('')
   $f = $Report.facts
   if ($null -ne $f) {
@@ -1296,6 +1574,7 @@ function Write-Report($Report) {
     [void]$lines.Add('')
     [void]$lines.Add('- UNSAFE, a 1 beside a state that is not fully on: ' + $list)
   }
+  Add-GateReport $lines $Report
   if ($Report.error) { [void]$lines.Add(''); [void]$lines.Add('- Probe error: ' + (Cell $Report.error)) }
   if ($null -ne $Report.cleanup) {
     $c = $Report.cleanup
@@ -1316,6 +1595,7 @@ try {
   Initialize-Native
   New-Item -ItemType Directory -Path $Work -Force | Out-Null
   Copy-Item -LiteralPath $PSCommandPath -Destination (Join-Path $Work 'bitlocker-probe.ps1') -Force
+  $report.gateProbe = Copy-GateProbe
   $report.facts = Get-Facts
   Write-Host 'BitLocker probe: facts read'
   $letters = @(Get-CimInstance -ClassName Win32_LogicalDisk -Filter 'DriveType=3' | ForEach-Object { $_.DeviceID.Substring(0, 1).ToUpper() })

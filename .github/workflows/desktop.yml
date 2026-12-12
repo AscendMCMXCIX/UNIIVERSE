@@ -54,9 +54,10 @@
 # ticked, as the Windows job's last step, after the failure upload (scripts/bitlocker-probe.ps1). It
 # reads every way of telling a drive's BitLocker state, as the runner's administrator and as a new
 # standard user (a random name and password, both masked), on the fixed drives and on a 2 GB VHDX
-# taken through BitLocker's states. It installs the BitLocker feature (no restart) and removes
-# everything else it made; it prints states and values only, keeps to a budget of its own (20
-# minutes inside the step's 25) and never fails the job. The Windows job's limit leaves room for both
+# taken through BitLocker's states, the app's own reader among them (gate_probe, which the shell
+# tests build). It installs the BitLocker feature (no restart) and removes everything else it made;
+# it prints states and values only, keeps to a budget of its own (20 minutes inside the step's 25)
+# and never fails the job. The Windows job's limit leaves room for both
 # inputs at once (its comment has the measured times).
 #
 # In each job the cheap checks come first. Once the code type-checks, each later check runs even when
@@ -509,11 +510,13 @@ jobs:
       # D4 (only when BITLOCKER_PROBE is true): every way of telling whether a drive is protected by
       # BitLocker, read as the runner's administrator and as a new standard user, on the fixed drives
       # and on a 2 GB VHDX taken through BitLocker's states; the report goes to the log and the
-      # summary. It needs nothing the build made, so it runs after a failed step too. Last, after the
-      # failure upload: it installs the BitLocker feature and makes a user and a disk, so no check runs
-      # after it, and if the job's limit ends it, the upload of the checks' evidence has already run
-      # (it uploads nothing itself). It never fails the job; its own budget (20 minutes) ends it
-      # before this limit.
+      # summary. It needs nothing the build made, so it runs after a failed step too; where the shell
+      # tests' cargo test built gate_probe (src-tauri/examples), it also runs the app's own reader as
+      # each of its readers, in each state (PLAN-phase8 8aa), and says so where it did not. Last,
+      # after the failure upload: it installs the BitLocker feature and makes a user and a disk, so no
+      # check runs after it, and if the job's limit ends it, the upload of the checks' evidence has
+      # already run (it uploads nothing itself). It never fails the job; its own budget (20 minutes)
+      # ends it before this limit.
       - id: bitlocker-probe
         name: "BitLocker probe (D4, by hand only)"
         if: ${{ !cancelled() && env.BITLOCKER_PROBE == 'true' }}

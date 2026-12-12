@@ -1034,4 +1034,257 @@ ConvertTo-Json -Compress -InputObject ([ordered]@{ removed = @($script:removed);
     },
     120_000,
   );
+
+  it(
+    "takes the gate's class from each of Get-FveState's states, and reads gate_probe's last JSON line or says why there is none (Get-GateClass, Read-Gate)",
+    () => {
+      const states = ["on", "off", "locked", "encryption paused", "encrypting", "decryption paused", "decrypting", "suspended", "clear key, no protector", "unknown", "On", ""];
+      const script = `${DEFINE_ALL}
+${PROBE_STATE}
+$classes = @($env:STATES.Split('|') | ForEach-Object { Get-GateClass $_ })
+$out = [ordered]@{ classes = $classes }
+$out.notBuilt = (Read-Gate 'Q').error
+$script:GateExe = 'gate_probe.exe'
+$script:run = $null
+function Start-GateProbe([string] $Letter) { $script:asked = $Letter; return $script:run }
+$script:run = @{ Code = 0; Lines = @('a line that is not JSON', '{"drive":"Q","class":"suspended","note":null,"fve":{"check":"accepted","flags":"0x00040509","percent":100.0,"hr":"0x00000000","header":{"size":32,"version":1},"tail":true,"form":"letter"}}') }
+$g = Read-Gate 'Q'
+$out.asked = $script:asked
+$out.read = [ordered]@{ class = $g.class; flags = $g.fve.flags; size = $g.fve.header.size }
+$script:run = @{ Code = 2; Lines = @('gate_probe: give one drive letter for each argument, such as Q or Q:') }
+$out.wrong = (Read-Gate 'Q').error
+$script:run = @{ Code = 0; Lines = @() }
+$out.silent = (Read-Gate 'Q').error
+$script:run = @{ Error = 'no answer within 30 s' }
+$out.hung = (Read-Gate 'Q').error
+function Start-GateProbe([string] $Letter) { throw 'The system cannot find the file specified' }
+$out.failed = [string](Read-Gate 'Q').error
+ConvertTo-Json -Compress -Depth 4 -InputObject $out`;
+      const run = runPowerShell(script, { SCRIPT_FILE: join(here, "bitlocker-probe.ps1"), STATES: states.join("|") });
+      expect(run.status, run.output).toBe(0);
+      const answer = JSON.parse(run.stdout.split("\n").at(-1)!) as Record<string, unknown>;
+      expect(answer.classes).toEqual(["on", "off", "locked", "converting", "converting", "decrypting", "decrypting", "suspended", "clearKey", "unknown", "unknown", "unknown"]);
+      expect(answer.notBuilt).toBe("not built");
+      expect(answer.asked).toBe("Q");
+      expect(answer.read).toEqual({ class: "suspended", flags: "0x00040509", size: 32 });
+      expect(answer.wrong).toBe("exit 0x00000002 gate_probe: give one drive letter for each argument, such as Q or Q:");
+      expect(answer.silent).toBe("exit 0x00000000");
+      expect(answer.hung).toBe("no answer within 30 s");
+      expect(answer.failed).toMatch(/^RuntimeException 0x[0-9A-F]{8}: The system cannot find the file specified$/);
+    },
+    120_000,
+  );
+
+  it(
+    "runs gate_probe as each reader: copies it into the work folder, names the copy to each reader's process, and runs without it when it was not built (Copy-GateProbe, Invoke-Reader)",
+    () => {
+      const script = `${DEFINE_ALL}
+${PROBE_STATE}
+$Work = Join-Path ([IO.Path]::GetTempPath()) ('blprobe-test-' + [guid]::NewGuid().ToString('N'))
+$built = Join-Path ([IO.Path]::GetTempPath()) ('blprobe-build-' + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $Work, $built -Force | Out-Null
+try {
+  Set-Content -LiteralPath (Join-Path $built 'gate_probe.exe') -Value 'a stand-in' -Encoding ASCII
+  function Get-SecondsLeft { 1000 }
+  $script:argvs = @()
+  function Start-ReaderProcess([string] $How, [string[]] $Argv) {
+    $script:argvs += ,@($Argv)
+    $p = New-Object psobject -Property @{ ExitCode = 0 }
+    $p | Add-Member -MemberType ScriptMethod -Name WaitForExit -Value { param($ms) return $true }
+    return $p
+  }
+  $out = [ordered]@{}
+  $GateProbe = Join-Path $built 'gate_probe.exe'
+  $out.copied = Copy-GateProbe
+  $out.exe = $script:GateExe -eq (Join-Path $Work 'gate_probe.exe')
+  $out.copy = [IO.File]::ReadAllText((Join-Path $Work 'gate_probe.exe')).Trim()
+  $null = Invoke-Reader 'admin' @('Q')
+  $GateProbe = Join-Path $built 'missing.exe'
+  $out.missing = Copy-GateProbe
+  $out.missingExe = $null -eq $script:GateExe
+  $null = Invoke-Reader 'admin' @('Q')
+  $out.with = @($script:argvs[0] | Select-Object -Last 2 | ForEach-Object { $_.Replace($Work, '<work>') })
+  $out.without = @($script:argvs[1] | Where-Object { $_ -eq '-GateProbe' }).Count
+  $out.drive = @((Read-Drive 'Q').Keys)
+  ConvertTo-Json -Compress -Depth 4 -InputObject $out
+} finally {
+  Remove-Item -LiteralPath $Work, $built -Recurse -Force -ErrorAction SilentlyContinue
+}`;
+      const run = runPowerShell(script, { SCRIPT_FILE: join(here, "bitlocker-probe.ps1") });
+      expect(run.status, run.output).toBe(0);
+      const answer = JSON.parse(run.stdout.split("\n").at(-1)!) as Record<string, unknown>;
+      expect(answer.copied).toEqual({ copied: true });
+      expect(answer.exe).toBe(true);
+      expect(answer.copy).toBe("a stand-in");
+      expect(answer.with).toEqual(["-GateProbe", `<work>${windows ? "\\" : "/"}gate_probe.exe`]);
+      expect(answer.missing).toEqual({ copied: false, error: "not built" });
+      expect(answer.missingExe).toBe(true);
+      expect(answer.without).toBe(0);
+      // The shipping reader runs just after the reader's own fveapi reading, which its verdict is held to.
+      expect(answer.drive).toEqual(["shell", "requiresAdmin", "shellApp", "fve", "gate"]);
+      // By default the shell's debug build beside the script, which the Windows job's cargo test makes.
+      const probe = text(join(here, "bitlocker-probe.ps1"));
+      expect(probe).toContain("if (-not $source) { $source = Join-Path $PSScriptRoot '..\\src-tauri\\target\\debug\\examples\\gate_probe.exe' }");
+      expect(probe).toContain("$report.gateProbe = Copy-GateProbe");
+    },
+    120_000,
+  );
+
+  it(
+    "holds the shipping reader's verdict to each reader's own fveapi state: the gate's table, MISMATCH, the 13 states' pass, and what the structure checks wait on (Write-Report)",
+    () => {
+      // The 13 states of the VHDX: name, Get-FveState's state, flags, converted percentage, the gate's
+      // class, and the elevated shell's value (the unelevated readers' is VT_EMPTY).
+      const script = `${DEFINE_ALL}
+${PROBE_STATE}
+$filtered = [ordered]@{ administrator = $false; integrity = 'Medium'; elevation = 'Limited'; administrators = 'deny only' }
+$elevated = [ordered]@{ administrator = $true; integrity = 'High'; elevation = 'Full'; administrators = 'enabled' }
+$standard = [ordered]@{ administrator = $false; integrity = 'Medium'; elevation = 'Default'; administrators = 'absent' }
+$states = @(
+  @('off (a new NTFS volume)', 'off', '0x00000004', 0, 'off', 2),
+  @('encryption paused', 'encryption paused', '0x000401A1', 1.6, 'converting', 3),
+  @('encrypting', 'encrypting', '0x00042121', 40.5, 'converting', 3),
+  @('on', 'on', '0x00041109', 100, 'on', 1),
+  @('locked', 'locked', '0x00041909', 100, 'locked', 6),
+  @('on (unlocked)', 'on', '0x00041109', 100, 'on', 1),
+  @('decryption paused', 'decryption paused', '0x00040191', 90.2, 'decrypting', 4),
+  @('decrypting', 'decrypting', '0x00042111', 50, 'decrypting', 4),
+  @('off (decrypted)', 'off', '0x00000004', 0, 'off', 2),
+  @('on (used space only)', 'on', '0x00041109', 100, 'on', 1),
+  @('suspended', 'suspended', '0x00040509', 100, 'suspended', 5),
+  @('clear key, no key protector', 'clear key, no protector', '0x00040409', 100, 'clearKey', 5),
+  @('on (password protector added, resumed)', 'on', '0x00041109', 100, 'on', 1)
+)
+function New-Gate($Flags, $Percent, $Class, $Value) {
+  $shell = [ordered]@{ state = 'value'; vt = 3; value = $Value; hr = '0x00000000' }
+  if ($null -eq $Value) { $shell = [ordered]@{ state = 'value'; vt = 0; value = $null; hr = '0x000401A0' } }
+  $fve = [ordered]@{ check = 'accepted'; flags = $Flags; percent = $Percent; hr = '0x00000000'; header = [ordered]@{ size = 32; version = 1 }; tail = $true; form = 'letter' }
+  [ordered]@{ drive = 'Q'; class = $Class; note = $null; fve = $fve; shell = $shell; forms = [ordered]@{ letter = $fve; guid = $fve; equal = $true }; modulePath = $true; dllSearchHardened = $true; full = $true }
+}
+function New-Drive($State, $Flags, $Percent, $Class, $Value, $Own) {
+  [ordered]@{ shell = [ordered]@{ step = 'done'; hr = '0x00000000'; vt = 3; value = $Own }; fve = [ordered]@{ flags = $Flags; percent = $Percent; state = $State }; gate = (New-Gate $Flags $Percent $Class $Value) }
+}
+function New-Reader([string] $Letter, $Drive, $Account) { [ordered]@{ account = $Account; drives = [ordered]@{ $Letter = $Drive } } }
+$task = [ordered]@{ error = 'no answer within 120 s: the task had not started (0x00041303)' }
+$steps = New-Object System.Collections.ArrayList
+foreach ($s in $states) {
+  [void]$steps.Add([ordered]@{
+      step = $s[0]; actions = ''; fveBefore = [ordered]@{ flags = $s[2]; percent = $s[3]; state = $s[1] }
+      admin = (New-Drive $s[1] $s[2] $s[3] $s[4] $s[5] $s[5])
+      adminProcess = (New-Reader 'Q' (New-Drive $s[1] $s[2] $s[3] $s[4] $s[5] $s[5]) $elevated)
+      adminFiltered = (New-Reader 'Q' (New-Drive $s[1] $s[2] $s[3] $s[4] $null $null) $filtered)
+      userLogon = (New-Reader 'Q' (New-Drive $s[1] $s[2] $s[3] $s[4] $null $null) $standard)
+      userTask = $task
+      fveAfter = [ordered]@{ flags = $s[2]; percent = $s[3]; state = $s[1] }
+    })
+}
+$report = [ordered]@{ gateProbe = [ordered]@{ copied = $true }; vhd = [ordered]@{ letter = 'Q'; steps = $steps } }
+$out = [ordered]@{}
+Write-Report $report
+$out.passed = Get-Printed
+# The elevated shell still reads 6 (locked) once the volume is unlocked: a veto, the gate refuses.
+$gate = $steps[5].admin.gate
+$gate.class = 'unknown'; $gate.note = 'shellVeto'; $gate.shell.value = 6
+Write-Report $report
+$out.mismatch = Get-Printed
+$gate.class = 'on'; $gate.note = $null; $gate.shell.value = 1
+# The administrator account's token was not the filtered one: none of its readings is an unelevated administrator's.
+foreach ($s in $steps) { $s.adminFiltered.account = $elevated }
+Write-Report $report
+$out.notFiltered = Get-Printed
+foreach ($s in $steps) { $s.adminFiltered.account = $filtered }
+# A state the budget never reached: not passed.
+$steps.RemoveAt(12)
+Write-Report $report
+$out.short = Get-Printed
+# fveapi's header rewritten by the call (check 2 refuses) and an on state below 100% (check 6).
+$steps[3].userLogon.drives.Q.gate.fve.header.size = 40
+$steps[3].userLogon.drives.Q.gate.fve.check = 'header'
+$steps[3].userLogon.drives.Q.gate.class = 'unknown'
+$steps[9].adminFiltered.drives.Q.gate.fve.percent = 99.2
+Write-Report $report
+$out.checks = Get-Printed
+# The fixed drives' table: a column of its own.
+$off = @('off', '0x00004004', 0, 'off')
+$fixed = [ordered]@{ admin = [ordered]@{ C = (New-Drive $off[0] $off[1] $off[2] $off[3] 2 2) }; adminProcess = (New-Reader 'C' (New-Drive $off[0] $off[1] $off[2] $off[3] 2 2) $elevated); adminFiltered = (New-Reader 'C' (New-Drive $off[0] $off[1] $off[2] $off[3] $null $null) $filtered); userLogon = [ordered]@{ error = 'no output; exit or task result 0x00000001' }; userTask = $task }
+Write-Report ([ordered]@{ gateProbe = [ordered]@{ copied = $true }; fixed = $fixed })
+$out.fixed = Get-Printed
+Write-Report ([ordered]@{ gateProbe = [ordered]@{ copied = $false; error = 'not built' }; fixed = $fixed })
+$out.notBuilt = Get-Printed
+ConvertTo-Json -Compress -InputObject $out`;
+      const run = runPowerShell(script, { SCRIPT_FILE: join(here, "bitlocker-probe.ps1") });
+      expect(run.status, run.output).toBe(0);
+      const answer = JSON.parse(run.stdout.split("\n").at(-1)!) as Record<string, string>;
+      const task = "error: no answer within 120 s: the task had not started (0x00041303)";
+      const pass = "- The VHDX's states as the three readers (the administrator, the administrator account unelevated, the standard user's logon), each against its own fveapi state: ";
+      // The gate's table: one row for each state, one column for each reader.
+      const lines = answer.passed!.split("\n");
+      expect(lines).toContain("| State | administrator | administrator, new process | administrator account, unelevated | standard user, logon | standard user, task |");
+      expect(lines).toContain(`| on | on, 0x00041109, shell 1 | on, 0x00041109, shell 1 | on, 0x00041109, shell empty | on, 0x00041109, shell empty | ${task} |`);
+      expect(lines).toContain(`| locked | locked, 0x00041909, shell 6 | locked, 0x00041909, shell 6 | locked, 0x00041909, shell empty | locked, 0x00041909, shell empty | ${task} |`);
+      expect(lines).toContain(`| clear key, no key protector | clearKey, 0x00040409, shell 5 | clearKey, 0x00040409, shell 5 | clearKey, 0x00040409, shell empty | clearKey, 0x00040409, shell empty | ${task} |`);
+      expect(lines.filter((line) => /^\| [a-z].* \| .*, 0x[0-9A-F]{8}, shell /.test(line)).length).toBe(13);
+      expect(answer.passed).toContain(`${pass}passed, 13 of the 13 states read, 39 of 39 equal\n`);
+      expect(answer.passed).toContain("- Every reading with a verdict, the fixed drives and the other readers included: 52 of 52 equal; MISMATCH: none");
+      expect(answer.passed).toContain("- Header after the call (check 2), over 52 runs: size 32, version 1: 52");
+      expect(answer.passed).toContain("- Converted percentage beside 0x8 (check 6): 100: 28; of those, the on states: 100: 16");
+      expect(answer.passed).toContain("- The volume GUID form read as the letter form (fve_guid_path): True: 52; the GUID form's check: accepted: 52");
+      expect(answer.passed).toContain("- SetDefaultDllDirectories in place in 52 of 52 runs; fveapi.dll's path checked in 52 of 52");
+      expect(answer.passed).not.toContain("MISMATCH (");
+      // A verdict that differs from its reader's own fveapi state: marked, and the pass fails.
+      expect(answer.mismatch).toContain("| on (unlocked) | unknown (shellVeto), 0x00041109, shell 6 MISMATCH (its fveapi: on) | on, 0x00041109, shell 1 |");
+      expect(answer.mismatch).toContain(`${pass}NOT passed, 13 of the 13 states read, 38 of 39 equal; MISMATCH: on (unlocked), administrator: unknown for on\n`);
+      expect(answer.mismatch).toContain("included: 51 of 52 equal; MISMATCH: on (unlocked), administrator: unknown for on");
+      // A token that was not the filtered one gives no unelevated verdict.
+      expect(answer.notFiltered).toContain("| on | on, 0x00041109, shell 1 | on, 0x00041109, shell 1 | on, 0x00041109, shell empty [not unelevated] |");
+      expect(answer.notFiltered).toContain(`${pass}NOT passed, 13 of the 13 states read, 26 of 39 equal; no verdict: off (a new NTFS volume), administrator account, unelevated [not unelevated];`);
+      // Twelve states: not passed, though each one read is equal.
+      expect(answer.short).toContain(`${pass}NOT passed, 12 of the 13 states read, 36 of 36 equal\n`);
+      // What the checks wait on, shown as read: a header the call rewrote, an on state below 100%.
+      expect(answer.checks).toContain("| on | on, 0x00041109, shell 1 | on, 0x00041109, shell 1 | on, 0x00041109, shell empty | unknown, fveapi header, 0x00041109, shell empty MISMATCH (its fveapi: on) |");
+      expect(answer.checks).toContain("- Header after the call (check 2), over 48 runs: size 32, version 1: 47; size 40, version 1: 1");
+      expect(answer.checks).toContain("- Converted percentage beside 0x8 (check 6): 100: 23; 99.2: 1; of those, the on states: 100: 11; 99.2: 1");
+      // The fixed drives' table: the shipping reader's column last.
+      expect(answer.fixed).toContain("| Drive | Reader | BitLockerProtection (IShellItem2) | Shell.Application | fveapi | manage-bde (conversion; protection; lock; protectors) | WMI P/C/L | Get-BitLockerVolume | gate_probe |");
+      expect(answer.fixed).toContain("| C: | administrator, this process | 2 | - | off (0x00004004, 0%) | - | - | - | off, 0x00004004, shell 2 |");
+      expect(answer.fixed).toContain("| C: | standard user, interactive logon | error: no output; exit or task result 0x00000001 | | | | | | |");
+      expect(answer.fixed).toContain(`${pass}NOT passed, 0 of the 13 states read, 0 of 0 equal\n`);
+      expect(answer.fixed).toContain("included: 3 of 3 equal; MISMATCH: none");
+      expect(answer.notBuilt).toContain("- gate_probe: not run: not built");
+      expect(answer.notBuilt).not.toContain("- The VHDX's states as the three readers");
+    },
+    120_000,
+  );
+
+  it(
+    "prints the shipping reader's verdicts in each state's log line, marking one that differs from its reader's own fveapi state (Add-Snapshot)",
+    () => {
+      const script = `${DEFINE_ALL}
+${PROBE_STATE}
+$on = [ordered]@{ flags = '0x00041109'; percent = 100; state = 'on' }
+function New-Gate($Class, $Check, $Value) {
+  $shell = [ordered]@{ state = 'value'; vt = 3; value = $Value; hr = '0x00000000' }
+  if ($null -eq $Value) { $shell = [ordered]@{ state = 'value'; vt = 0; value = $null; hr = '0x000401A0' } }
+  [ordered]@{ class = $Class; note = $null; fve = [ordered]@{ check = $Check; flags = '0x00041109'; percent = 100; header = [ordered]@{ size = 32; version = 1 } }; shell = $shell }
+}
+function Read-Fve([string] $Letter) { $on }
+function Read-Drive([string] $Letter, [switch] $Full) { [ordered]@{ shell = [ordered]@{ step = 'done'; hr = '0x00000000'; vt = 3; value = 1 }; fve = $on; gate = (New-Gate 'on' 'accepted' 1) } }
+function Invoke-Reader([string] $How, [string[]] $Letters, [switch] $Full) {
+  if ($How -eq 'task') { return [ordered]@{ error = 'not read: an earlier reading this way got no answer in time' } }
+  $gate = New-Gate 'on' 'accepted' $null
+  if ($How -eq 'admin') { $gate = New-Gate 'on' 'accepted' 1 }
+  if ($How -eq 'logon') { $gate = New-Gate 'unknown' 'notFull' $null }
+  [ordered]@{ account = [ordered]@{ administrator = $false; integrity = 'Medium'; elevation = 'Limited' }; drives = [ordered]@{ Q = [ordered]@{ shell = [ordered]@{ step = 'done'; hr = '0x000401A0'; vt = 0; value = $null }; fve = $on; gate = $gate } } }
+}
+$steps = New-Object System.Collections.ArrayList
+Add-Snapshot $steps 'on' 'Q' @()
+Get-Printed`;
+      const run = runPowerShell(script, { SCRIPT_FILE: join(here, "bitlocker-probe.ps1") });
+      expect(run.status, run.output).toBe(0);
+      expect(run.stdout).toContain(
+        "gate_probe: administrator on, 0x00041109, shell 1, new process on, 0x00041109, shell 1, administrator account unelevated on, 0x00041109, shell empty, standard user (logon) unknown, fveapi notFull, 0x00041109, shell empty MISMATCH (its fveapi: on), (task) error: not read: an earlier reading this way got no answer in time",
+      );
+    },
+    120_000,
+  );
 });
