@@ -507,10 +507,14 @@ iOS's installed app (`navigator.standalone`), writes one `<style>` before the fi
 - `--screen-h`, the screen's height, and `--boot-safe-*`, the insets this screen reported before, in
   one block per orientation, each guarded by the full screen's width (`@media (orientation) and
   (width)`), so a turn of the phone switches block by CSS alone;
-- `--screen-h` only where the viewport has been seen to reach the whole screen in that orientation
-  (remembered as `f:1`), or where this launch's own shortfall shows it;
-- on the very first launch, with nothing remembered, the top inset from the shortfall
-  (`screen.height − innerHeight`, when it is a plausible status bar).
+- `--screen-h` only where the viewport is known to start at the screen's top in that orientation
+  (remembered as `f:1`): a reading where the viewport filled the whole screen, or an upright reading
+  that reported a top inset (the page then runs under the status bar, so the screen's foot is
+  `--screen-h` down even while iOS keeps the viewport short, as iOS 27 did for a whole launch);
+- nothing is guessed from a short viewport. A viewport short of the screen can also mean the page
+  sits *below* the status bar (the Simulator's first launch of a newly added web clip: top inset 0,
+  the page 59 points down), and taking the shortfall as a top inset there pushed the tab bar off the
+  screen. So with nothing remembered the script writes nothing and the page draws as before the fix.
 
 The CSS reads every inset through `--safe-*` = `max(env(), var(--boot-safe-*, 0px))` (no
 `env(safe-area-inset-*)` anywhere else: `src/app/safe-area.test.ts`); the shell's least height is
@@ -526,9 +530,9 @@ No delay, no hidden page, no forced reload, no device table. Outside iOS's insta
 tab, Android, desktop) the script does nothing and `--safe-*` is plain `env()`.
 
 **The one launch it cannot know:** the first launch after adding the app to the Home Screen (or after
-clearing "This screen's edges"). The top is known from the shortfall on iOS 26.5, but the bottom
-inset (and on iOS 26.2 the top) is unknown until iOS reports it, so the tab bar's home-indicator
-padding can grow once on that launch only. Every later launch draws the settled layout first.
+clearing "This screen's edges"). Nothing is remembered yet, so that launch behaves as it did before
+the fix (insets 0 until iOS reports them, and on iOS 26.5 a short viewport) and the layout can move
+once. It stores what iOS reports; every later launch draws the settled layout first.
 
 **How it is tested:**
 

@@ -32,8 +32,11 @@ runtime; `all` adds the largest iPhone, an iPhone SE with a home button, and iOS
 3. **Add to Home Screen**: Safari's Share menu is driven with AXe (taps on the simulator's screen,
    like a finger). Where the menu cannot be driven, a web clip is written into the simulator's data
    and SpringBoard restarted (the summary says "SEEDED BUNDLE"); its first launch can report
-   `display-mode: browser`, so that launch is not trusted, but every later launch from its icon is
-   the installed app (`navigator.standalone` and `display-mode: standalone`).
+   `display-mode: browser`, or place the page *below* the status bar (top inset 0, the viewport
+   short by the status bar), so that launch is not trusted, but every later launch from its icon is
+   the installed app (`navigator.standalone` and `display-mode: standalone`). Before each cold
+   relaunch the icon is found again by its label: the Home Screen can rearrange after the first
+   launch, and a remembered point once opened the Watch app six times.
 4. **Launches of the installed app** (`launches`, default `terminate*6,turn,sideways,warm`):
    - `terminate`: the web app's process ended (`simctl terminate`), its icon tapped: a **cold**
      launch, as after swiping it away in the app switcher.
@@ -61,7 +64,8 @@ Only numbers and test ids: no text, no names (CLAUDE.md: nothing personal in a j
 **The verdict** (`launchVerdict` in the driver): a launch is **RIGHT** when every frame that has
 the shell has the settled layout, within 1 px: the tab bar's foot and its padding, the top bar's
 foot and the page frame's top, compared with the last frame (6 s in), and the settled tab bar
-stands on the screen's foot (or, in Safari's tab, the viewport's). Otherwise it is **MOVED**, with
+stands on the screen's foot (or, in Safari's tab, the viewport's; a launch whose settled tab bar is
+hidden, as sideways on some pages, skips that last check). Otherwise it is **MOVED**, with
 what moved and from where to where (`tbBottom 793->852; tbPad 0px->34px; tpBottom 97->156` was the
 bug). A change of `#content`'s height alone is listed separately as a content shift (a page's own
 layout, not the shell). A launch the harness could not make (no page after the tap, a skipped kind)
