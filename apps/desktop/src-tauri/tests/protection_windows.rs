@@ -1,9 +1,10 @@
 //! The protection reader on Windows, for real (encryption-gate.md §7.3; Windows only, on a Windows
 //! machine or the Desktop workflow's runner): fveapi loaded from System32 with its module's path
-//! checked, the volumes as written and as resolved, the letter check, the shell property, the time
-//! limits, and the gate list and residual places of this PC. On the unencrypted runner these can
-//! fail only on the safe side: the rules only a protected volume can test are tested with injected
-//! readers (src/protection/tests.rs) and through gate_probe in the by-hand probe (§7.5).
+//! checked, the volumes as written and as resolved (through a junction, and on a mounted folder),
+//! the letter check, the shell property, the time limits, and the gate list and residual places of
+//! this PC. On the unencrypted runner these can fail only on the safe side: the rules only a
+//! protected volume can test are tested with injected readers (src/protection/tests.rs) and through
+//! gate_probe in the by-hand probe (§7.5).
 //!
 //! On the runner (GitHub sets `CI`) the runner's facts are required, not skipped. What a test
 //! records (drive letters, flags in hex, booleans) goes to the log and to the job's summary; never a
@@ -11,10 +12,18 @@
 
 #![cfg(windows)]
 
+use std::ffi::OsString;
 use std::io::Write;
+use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
+
+use windows::core::PCWSTR;
+use windows::Win32::Storage::FileSystem::{
+    DeleteVolumeMountPointW, GetShortPathNameW, GetVolumeNameForVolumeMountPointW,
+    GetVolumePathNameW, SetVolumeMountPointW,
+};
 
 use uniiverse_desktop::protection::{
     self, compare_forms, read_fve, Fve, FveCall, FveOutcome, Judgement, Limits, Located, NoReading,
@@ -40,6 +49,70 @@ fn show(line: &str) {
 
 fn root(letter: char) -> PathBuf {
     PathBuf::from(format!("{letter}:\\"))
+}
+
+fn wide(text: &std::ffi::OsStr) -> Vec<u16> {
+    text.encode_wide().chain(Some(0)).collect()
+}
+
+/// The text of a wide buffer up to its first NUL, as a path.
+fn path_of(buffer: &[u16]) -> Option<PathBuf> {
+    let end = buffer.iter().position(|&unit| unit == 0)?;
+    Some(PathBuf::from(OsString::from_wide(&buffer[..end])))
+}
+
+/// What Windows' own `GetVolumePathNameW` gives for a path: the mount point it stops at. The reader
+/// no longer takes the path's volume as written from it (`written_volume`).
+fn volume_path_name(path: &Path) -> Option<PathBuf> {
+    let name = wide(path.as_os_str());
+    let mut buffer = vec![0u16; 32_768];
+    // SAFETY: a NUL-terminated path and a writable buffer.
+    unsafe { GetVolumePathNameW(PCWSTR(name.as_ptr()), &mut buffer) }.ok()?;
+    path_of(&buffer)
+}
+
+/// The volume `GetVolumeNameForVolumeMountPointW` gives for a mount point (with its backslash).
+fn volume_at(mount_point: &Path) -> Option<VolumeName> {
+    let mut name = mount_point.as_os_str().to_owned();
+    if !mount_point.to_string_lossy().ends_with('\\') {
+        name.push("\\");
+    }
+    let name = wide(&name);
+    let mut buffer = [0u16; 64];
+    // SAFETY: a NUL-terminated name and a writable buffer.
+    unsafe { GetVolumeNameForVolumeMountPointW(PCWSTR(name.as_ptr()), &mut buffer) }.ok()?;
+    VolumeName::new(&path_of(&buffer)?.to_string_lossy())
+}
+
+/// The path with its short (8.3) names, where the volumes have them (`GetShortPathNameW`).
+fn short_path(path: &Path) -> Option<PathBuf> {
+    let name = wide(path.as_os_str());
+    let mut buffer = vec![0u16; 32_768];
+    // SAFETY: a NUL-terminated path and a writable buffer.
+    let length = unsafe { GetShortPathNameW(PCWSTR(name.as_ptr()), Some(&mut buffer)) } as usize;
+    (length > 0 && length < buffer.len())
+        .then(|| path_of(&buffer))
+        .flatten()
+}
+
+/// Two names for the same place: ASCII case and trailing backslashes ignored.
+fn same_place(a: &Path, b: &Path) -> bool {
+    let a = a.to_string_lossy();
+    let b = b.to_string_lossy();
+    a.trim_end_matches('\\')
+        .eq_ignore_ascii_case(b.trim_end_matches('\\'))
+}
+
+/// A place's drive letter, for the log: the letter of its volume, or "none".
+fn letter_text(platform: &Windows, located: &Located) -> String {
+    match located {
+        Located::Volume(volume) => platform.letter(volume).map_or_else(
+            || "a volume with no letter".to_owned(),
+            |letter| format!("{letter}:"),
+        ),
+        Located::Remote => "remote".to_owned(),
+        Located::Unresolved => "unresolved".to_owned(),
+    }
 }
 
 fn request(paths: Vec<PathBuf>) -> Request {
@@ -244,21 +317,43 @@ fn resolved_volume_follows_junction() {
         .unwrap();
     let written = platform.written(&link);
     let resolved = platform.resolved(&link, false);
+    let inside_written = platform.written(&link.join("inside"));
+    // What the design's call gives (encryption-gate.md section 2.1 named GetVolumePathNameW): in
+    // run 48903867832 its volume through the junction was the target's, not the folder's.
+    let stops_at = volume_path_name(&link);
+    let stops_at_junction = stops_at.as_deref().is_some_and(|at| same_place(at, &link));
+    let stops_at_volume = stops_at
+        .as_deref()
+        .and_then(volume_at)
+        .map_or(Located::Unresolved, Located::Volume);
     let reading = Protection::new(platform).read(request(vec![link.clone()]));
     // The junction goes first: removing it leaves its target alone.
     let _ = std::fs::remove_dir(&link);
     let _ = std::fs::remove_dir_all(&base);
     let _ = std::fs::remove_dir_all(&target);
+    show(&format!(
+        "resolved_volume_follows_junction: GetVolumePathNameW stops at the junction {stops_at_junction}, its volume {}; the reader's volume as written {}, as resolved {}",
+        letter_text(&platform, &stops_at_volume),
+        letter_text(&platform, &written),
+        letter_text(&platform, &resolved),
+    ));
     assert!(made.status.success(), "mklink /J made the junction");
     assert_eq!(
         written,
         Located::Volume(temp_volume.clone()),
-        "as written: the temporary folder's volume"
+        "as written: the temporary folder's volume, not the target's ({} for {})",
+        letter_text(&platform, &written),
+        letter_text(&platform, &Located::Volume(temp_volume.clone())),
+    );
+    assert_eq!(
+        inside_written, written,
+        "as written, a path through the junction lies where the junction does"
     );
     assert_eq!(
         resolved,
         Located::Volume(platform.mount_volume(other).unwrap()),
-        "as resolved: the target's volume"
+        "as resolved: the target's volume ({})",
+        letter_text(&platform, &resolved),
     );
     assert_ne!(written, resolved);
     let mut letters: Vec<char> = reading
@@ -278,6 +373,118 @@ fn resolved_volume_follows_junction() {
         written != resolved,
         reading.decision.volumes
     ));
+}
+
+/// A volume mounted on a folder (as the disk pass mounts its VHDX on the app's folder, section
+/// 7.4): the folder, and what lies under it, are on the mounted volume both as written and as
+/// resolved, by its long names or its short ones. Mounting needs an administrator, which the
+/// Windows job is; the mount point is removed after.
+#[test]
+fn written_volume_follows_mounted_folder() {
+    // SAFETY: a plain query of this process's token.
+    let elevated = unsafe { windows::Win32::UI::Shell::IsUserAnAdmin() }.as_bool();
+    if !elevated {
+        assert!(!on_runner(), "the Windows job runs elevated");
+        eprintln!("skipped: mounting a volume on a folder needs an administrator");
+        return;
+    }
+    let platform = Windows::new();
+    let local = std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .expect("LOCALAPPDATA");
+    let Located::Volume(local_volume) = platform.written(&local) else {
+        panic!("%LOCALAPPDATA% lies on a local volume");
+    };
+    let Some(other) = other_fixed_drive(&platform, &local_volume) else {
+        assert!(!on_runner(), "the runner has a second fixed drive");
+        eprintln!("skipped: no second fixed drive here");
+        return;
+    };
+    let volume = platform
+        .mount_volume(other)
+        .expect("the second drive names a volume");
+    let id = std::process::id();
+    let folder = local.join(format!("uniiverse-mount-{id}"));
+    std::fs::create_dir_all(&folder).unwrap();
+    let mut point = folder.as_os_str().to_owned();
+    point.push("\\");
+    let point = wide(&point);
+    let volume_name = wide(std::ffi::OsStr::new(volume.as_str()));
+    // SAFETY: NUL-terminated names: an empty folder and a volume's GUID name.
+    let mounted =
+        unsafe { SetVolumeMountPointW(PCWSTR(point.as_ptr()), PCWSTR(volume_name.as_ptr())) };
+    let inner = folder.join(format!("uniiverse-mount-inner-{id}"));
+    let mut seen = None;
+    if mounted.is_ok() {
+        let _ = std::fs::create_dir_all(&inner);
+        let short = short_path(&inner);
+        seen = Some((
+            platform.written(&folder),
+            platform.resolved(&folder, false),
+            platform.written(&inner),
+            platform.resolved(&inner, false),
+            short.as_deref().map(|short| platform.written(short)),
+            short
+                .as_deref()
+                .is_some_and(|short| !same_place(short, &inner)),
+            Protection::new(platform).read(request(vec![inner.clone()])),
+        ));
+        // The folder made on the mounted volume, then the mount point.
+        let _ = std::fs::remove_dir(&inner);
+        // SAFETY: the mount point made above.
+        let _ = unsafe { DeleteVolumeMountPointW(PCWSTR(point.as_ptr())) };
+    }
+    let _ = std::fs::remove_dir(&folder);
+    let error = mounted
+        .as_ref()
+        .err()
+        .map(|error| error.code().0.cast_unsigned());
+    assert!(
+        mounted.is_ok(),
+        "SetVolumeMountPointW mounted {other}: on the folder (0x{:08X})",
+        error.unwrap_or(0)
+    );
+    let (
+        written_folder,
+        resolved_folder,
+        written_inner,
+        resolved_inner,
+        written_short,
+        short_names,
+        reading,
+    ) = seen.expect("read while mounted");
+    let on_volume = Located::Volume(volume.clone());
+    show(&format!(
+        "written_volume_follows_mounted_folder: {other}: mounted on a folder; the folder as written {}, as resolved {}; under it as written {}, as resolved {}; by its short names ({short_names}) as written {}; gate volumes {}",
+        letter_text(&platform, &written_folder),
+        letter_text(&platform, &resolved_folder),
+        letter_text(&platform, &written_inner),
+        letter_text(&platform, &resolved_inner),
+        written_short.as_ref().map_or_else(|| "none".to_owned(), |located| letter_text(&platform, located)),
+        reading.decision.volumes,
+    ));
+    assert_eq!(written_folder, on_volume, "the mounted folder, as written");
+    assert_eq!(
+        resolved_folder, on_volume,
+        "the mounted folder, as resolved"
+    );
+    assert_eq!(
+        written_inner, on_volume,
+        "under the mounted folder, as written"
+    );
+    assert_eq!(
+        resolved_inner, on_volume,
+        "under the mounted folder, as resolved"
+    );
+    assert_eq!(
+        written_short,
+        Some(on_volume),
+        "under the mounted folder by its short names, as written"
+    );
+    assert_eq!(
+        reading.decision.volumes, 1,
+        "one gate volume: the mounted one, as written and as resolved"
+    );
 }
 
 #[test]
@@ -527,10 +734,31 @@ fn gate_and_residual_places_on_this_pc() {
     assert_eq!(places.package_family, None, "a test binary runs unpackaged");
     let list = protection::gate_paths(&places);
     assert_eq!(list.len(), 4);
+    let residual_places = protection::residual_places("uniiverse.exe");
+    // The places as the registry names them, by drive letter (before any is read).
+    let named: Vec<String> = residual_places
+        .iter()
+        .map(|place| {
+            let drive = place.path.as_deref().and_then(|path| {
+                let text = path.to_string_lossy();
+                match text.as_bytes() {
+                    [letter, b':', ..] if letter.is_ascii_alphabetic() => {
+                        Some(char::from(letter.to_ascii_uppercase()))
+                    }
+                    _ => None,
+                }
+            });
+            format!(
+                "{} {}",
+                place.kind.name(),
+                drive.map_or_else(|| "none".to_owned(), |drive| format!("{drive}:"))
+            )
+        })
+        .collect();
     let reading = Protection::new(Windows::new()).read(Request {
         gate: list.into_iter().map(|(_, path)| path).collect(),
         profile: protection::profile_paths(),
-        residual: protection::residual_places("uniiverse.exe"),
+        residual: residual_places,
     });
     // Every gate folder exists now (made where missing) and resolves.
     let made = app.join("webview").is_dir() && app.join("image-cache").is_dir();
@@ -555,24 +783,82 @@ fn gate_and_residual_places_on_this_pc() {
             )
         })
         .collect();
+    let wmi = wmi_paging_drives();
     show(&format!(
-        "gate_and_residual_places_on_this_pc: {} of {} gate volumes confirmed, reason {}; profile confirmed {}; residual: {}",
+        "gate_and_residual_places_on_this_pc: {} of {} gate volumes confirmed, reason {}; profile confirmed {}; residual: {}; as the registry names them: {}; paging files as WMI names them: {}",
         reading.decision.confirmed_volumes,
         reading.decision.volumes,
         reading.decision.reason.map_or("none", Reason::name),
         reading.profile_confirmed.unwrap_or(false),
         if residual.is_empty() { "none".to_owned() } else { residual.join(", ") },
+        if named.is_empty() { "none".to_owned() } else { named.join(", ") },
+        wmi.as_ref().map_or_else(
+            || "not read".to_owned(),
+            |drives| drives.iter().map(|drive| format!("{drive}:")).collect::<Vec<_>>().join(", ")
+        ),
     ));
     if on_runner() {
-        // Probe run 2: the paging file on D:, the dump file on C:, both unencrypted.
+        // Nothing on the runner is encrypted, so every residual place is reported. Where the
+        // paging file lies is the runner image's choice: D: in probe run 2 (image 20261129.326.1,
+        // both WMI and the registry), C: as the reader read it in run 48903867832 (image
+        // 20261207.335.1). So the reader's drives are held to WMI's (Win32_PageFileUsage, as the
+        // by-hand probe reads them), a witness beside the registry values the reader uses.
         assert!(!reading.decision.confirmed);
-        assert!(reading
+        let paging: Vec<Option<char>> = reading
             .residual
             .iter()
-            .any(|place| place.kind == ResidualKind::PagingFile && place.drive == Some('D')));
+            .filter(|place| place.kind == ResidualKind::PagingFile)
+            .map(|place| place.drive)
+            .collect();
+        assert!(
+            paging.iter().all(Option::is_some),
+            "every paging file's drive was read: {}",
+            residual.join(", ")
+        );
+        let mut paging: Vec<char> = paging.into_iter().flatten().collect();
+        paging.sort_unstable();
+        paging.dedup();
+        let wmi = wmi.expect("WMI names the paging files (Win32_PageFileUsage)");
+        assert!(!wmi.is_empty(), "the runner has a paging file");
+        assert_eq!(
+            paging, wmi,
+            "the paging files' drives: as the reader read them, and as WMI names them"
+        );
+        // The kernel's dump file, %SystemRoot%\MEMORY.DMP, on the system drive.
         assert!(reading
             .residual
             .iter()
             .any(|place| place.kind == ResidualKind::CrashDump && place.drive == Some('C')));
     }
+}
+
+/// The paging files' drives as WMI's `Win32_PageFileUsage` names them, as the by-hand probe reads
+/// them; none if Windows PowerShell gives no answer. Windows PowerShell runs without the
+/// `PSModulePath` the job's pwsh sets, which would keep it from loading its own modules.
+fn wmi_paging_drives() -> Option<Vec<char>> {
+    let output = Command::new("powershell.exe")
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            "Get-CimInstance -ClassName Win32_PageFileUsage -ErrorAction Stop | ForEach-Object { $_.Name }",
+        ])
+        .env_remove("PSModulePath")
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let mut drives: Vec<char> = String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .filter_map(|line| match line.trim().as_bytes() {
+            [letter, b':', ..] if letter.is_ascii_alphabetic() => {
+                Some(char::from(letter.to_ascii_uppercase()))
+            }
+            _ => None,
+        })
+        .collect();
+    drives.sort_unstable();
+    drives.dedup();
+    Some(drives)
 }

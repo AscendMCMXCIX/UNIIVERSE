@@ -354,9 +354,14 @@ const windows = process.platform === "win32";
 const shell = windows ? "powershell.exe" : "pwsh";
 const shellEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => key.toUpperCase() !== "PSMODULEPATH"));
 const powershell = spawnSync(shell, ["-NoProfile", "-NonInteractive", "-Command", "$PSVersionTable.PSVersion.ToString()"], { encoding: "utf8", env: shellEnv }).status === 0;
+// Room for what a script prints: Windows PowerShell 5.1 indents ConvertTo-Json's output deeply, and
+// the BitLocker probe's report test prints its JSON seven times, over 1 MiB in run 48903867832.
+// Node's default (1 MiB) stopped that script there (ENOBUFS), with no exit status.
+const POWERSHELL_OUTPUT = 64 * 1024 * 1024;
 function runPowerShell(script: string, env: Record<string, string>) {
-  const result = spawnSync(shell, ["-NoProfile", "-NonInteractive", "-Command", script], { encoding: "utf8", env: { ...shellEnv, ...env }, timeout: 110_000 });
-  return { status: result.status, output: `${result.stdout ?? ""}${result.stderr ?? ""}`.trim(), stdout: (result.stdout ?? "").trim() };
+  const result = spawnSync(shell, ["-NoProfile", "-NonInteractive", "-Command", script], { encoding: "utf8", env: { ...shellEnv, ...env }, timeout: 110_000, maxBuffer: POWERSHELL_OUTPUT });
+  const error = result.error ? `${result.error.message}\n` : "";
+  return { status: result.status, output: `${error}${result.stdout ?? ""}${result.stderr ?? ""}`.trim(), stdout: (result.stdout ?? "").trim() };
 }
 /** Defines the named top-level functions of a script, read through PowerShell's own parser. */
 const DEFINE = `$tokens = $null; $errors = $null
@@ -395,6 +400,16 @@ function Write-Host { param([Parameter(Position = 0)] $Object) [void]$script:pri
 function Get-Printed { $text = $script:printed -join [char]10; $script:printed.Clear(); return $text }`;
 
 describe.skipIf(!powershell)(`the package checks' PowerShell (${windows ? "Windows PowerShell" : "pwsh"})`, () => {
+  it(
+    "keeps all of a script's output past Node's default of 1 MiB, with its exit status (runPowerShell)",
+    () => {
+      const run = runPowerShell("[Console]::Out.Write('x' * 3MB); exit 0", {});
+      expect(run.status, run.output.slice(0, 400)).toBe(0);
+      expect(run.stdout.length).toBe(3 * 1024 * 1024);
+    },
+    120_000,
+  );
+
   it(
     "parses, with no syntax Windows PowerShell 5.1 lacks",
     () => {

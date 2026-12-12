@@ -17,10 +17,10 @@ use windows::Win32::Foundation::{
     ERROR_MORE_DATA, ERROR_SUCCESS, HMODULE, PROPERTYKEY, WIN32_ERROR,
 };
 use windows::Win32::Storage::FileSystem::{
-    CreateFileW, GetDriveTypeW, GetFinalPathNameByHandleW, GetVolumeNameForVolumeMountPointW,
-    GetVolumePathNameW, GetVolumePathNamesForVolumeNameW, FILE_FLAG_BACKUP_SEMANTICS,
-    FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
-    VOLUME_NAME_GUID,
+    CreateFileW, GetDriveTypeW, GetFinalPathNameByHandleW, GetLongPathNameW,
+    GetVolumeNameForVolumeMountPointW, GetVolumePathNamesForVolumeNameW,
+    FILE_FLAG_BACKUP_SEMANTICS, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ,
+    FILE_SHARE_WRITE, OPEN_EXISTING, VOLUME_NAME_GUID,
 };
 use windows::Win32::Storage::Packaging::Appx::GetCurrentPackageFamilyName;
 use windows::Win32::System::Com::StructuredStorage::{PropVariantClear, PROPVARIANT};
@@ -138,13 +138,69 @@ fn loaded() -> Result<&'static Loaded, NoReading> {
     LOADED.get_or_init(load).as_ref().map_err(|reason| *reason)
 }
 
-/// The volume the mount manager gives a mount point such as `X:\` now.
+/// The volume the mount manager gives a mount point such as `X:\` now. For a junction Windows gives
+/// its target's volume, which is why `written` takes a volume only where it lists the place among
+/// its mount names (`written_volume`).
 fn volume_of(root: &OsStr) -> Option<VolumeName> {
     let root = wide(root);
     let mut buffer = [0u16; VOLUME_NAME];
     // SAFETY: a NUL-terminated name and a writable buffer.
     unsafe { GetVolumeNameForVolumeMountPointW(PCWSTR(root.as_ptr()), &mut buffer) }.ok()?;
     VolumeName::new(&text(&buffer)?)
+}
+
+/// A volume's mount names (`GetVolumePathNamesForVolumeNameW`): its drive letters' roots and the
+/// folders it is mounted on, each ending in `\`, never a junction. None if they cannot be read; a
+/// name that is not valid UTF-16 is left out.
+fn mount_names(volume: &VolumeName) -> Option<Vec<String>> {
+    let name = wide(OsStr::new(volume.as_str()));
+    let mut buffer = vec![0u16; 1024];
+    loop {
+        let mut needed = 0u32;
+        // SAFETY: a NUL-terminated name, a writable buffer and a writable length.
+        match unsafe {
+            GetVolumePathNamesForVolumeNameW(PCWSTR(name.as_ptr()), Some(&mut buffer), &mut needed)
+        } {
+            Ok(()) => break,
+            Err(error)
+                if error.code() == HRESULT::from_win32(ERROR_MORE_DATA.0)
+                    && (needed as usize) > buffer.len()
+                    && (needed as usize) <= LONG_PATH =>
+            {
+                buffer = vec![0u16; needed as usize];
+            }
+            Err(_) => return None,
+        }
+    }
+    // A list of NUL-terminated names, ended by an empty one.
+    Some(
+        buffer
+            .split(|&unit| unit == 0)
+            .take_while(|name| !name.is_empty())
+            .filter_map(|name| String::from_utf16(name).ok())
+            .collect(),
+    )
+}
+
+/// The path with its short (8.3) names made long (`GetLongPathNameW`), as the mount manager names
+/// mounted folders: `%TEMP%` is often written with them (`C:\Users\RUNNER~1\…`). None where the
+/// path does not exist or cannot be read; it is then taken as written.
+fn long_path(path: &Path) -> Option<String> {
+    let name = wide(path.as_os_str());
+    let mut buffer = vec![0u16; 1024];
+    for _ in 0..2 {
+        // SAFETY: a NUL-terminated path and a writable buffer.
+        let length = unsafe { GetLongPathNameW(PCWSTR(name.as_ptr()), Some(&mut buffer)) } as usize;
+        if length == 0 || length > LONG_PATH {
+            return None;
+        }
+        if length < buffer.len() {
+            return text(&buffer[..length]);
+        }
+        // Too short: `length` is the size needed, its NUL included.
+        buffer = vec![0u16; length];
+    }
+    None
 }
 
 // --- The platform ---------------------------------------------------------------------------------
@@ -209,25 +265,28 @@ impl Platform for Windows {
         if super::is_share(&path.to_string_lossy()) {
             return Located::Remote;
         }
-        let name = wide(path.as_os_str());
-        let mut root = vec![0u16; LONG_PATH];
-        // SAFETY: a NUL-terminated path and a writable buffer.
-        if unsafe { GetVolumePathNameW(PCWSTR(name.as_ptr()), &mut root) }.is_err() {
-            return Located::Unresolved;
-        }
-        let Some(root) = text(&root) else {
+        // Not `GetVolumePathNameW`: it stops at a junction, whose volume Windows then gives as its
+        // target's (Desktop run 48903867832), so a junction from C: would lie on its target as
+        // written too.
+        let written = long_path(path).or_else(|| path.to_str().map(str::to_owned));
+        let Some(prefixes) = written.as_deref().and_then(super::mount_prefixes) else {
             return Located::Unresolved;
         };
-        if super::is_share(&root) {
-            return Located::Remote;
-        }
-        let root = OsString::from(root);
-        let root_name = wide(&root);
+        // The drive letter's root, the last prefix: a network drive is remote.
+        let Some(root) = prefixes.last() else {
+            return Located::Unresolved;
+        };
+        let root = wide(OsStr::new(root));
         // SAFETY: a NUL-terminated root.
-        if unsafe { GetDriveTypeW(PCWSTR(root_name.as_ptr())) } == DRIVE_REMOTE {
+        if unsafe { GetDriveTypeW(PCWSTR(root.as_ptr())) } == DRIVE_REMOTE {
             return Located::Remote;
         }
-        volume_of(&root).map_or(Located::Unresolved, Located::Volume)
+        super::written_volume(
+            &prefixes,
+            |prefix| volume_of(OsStr::new(prefix)),
+            mount_names,
+        )
+        .map_or(Located::Unresolved, Located::Volume)
     }
 
     fn resolved(&self, path: &Path, create: bool) -> Located {
@@ -278,36 +337,7 @@ impl Platform for Windows {
     }
 
     fn letter(&self, volume: &VolumeName) -> Option<char> {
-        let name = wide(OsStr::new(volume.as_str()));
-        let mut buffer = vec![0u16; 1024];
-        loop {
-            let mut needed = 0u32;
-            // SAFETY: a NUL-terminated name, a writable buffer and a writable length.
-            match unsafe {
-                GetVolumePathNamesForVolumeNameW(
-                    PCWSTR(name.as_ptr()),
-                    Some(&mut buffer),
-                    &mut needed,
-                )
-            } {
-                Ok(()) => break,
-                Err(error)
-                    if error.code() == HRESULT::from_win32(ERROR_MORE_DATA.0)
-                        && (needed as usize) > buffer.len()
-                        && (needed as usize) <= LONG_PATH =>
-                {
-                    buffer = vec![0u16; needed as usize];
-                }
-                Err(_) => return None,
-            }
-        }
-        // A list of NUL-terminated names, ended by an empty one.
-        let names: Vec<String> = buffer
-            .split(|&unit| unit == 0)
-            .take_while(|name| !name.is_empty())
-            .filter_map(|name| String::from_utf16(name).ok())
-            .collect();
-        letter_from_names(&names)
+        letter_from_names(&mount_names(volume)?)
     }
 
     fn guid_form(&self) -> bool {
@@ -530,10 +560,9 @@ fn registry_bytes(key: &str, name: &str, flags: REG_ROUTINE_FLAGS) -> Value<Vec<
 }
 
 fn units(bytes: &[u8]) -> Vec<u16> {
-    bytes
-        .chunks_exact(2)
-        .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
-        .collect()
+    // An odd last byte is no UTF-16 unit, and is left out.
+    let (pairs, _) = bytes.as_chunks::<2>();
+    pairs.iter().map(|&pair| u16::from_le_bytes(pair)).collect()
 }
 
 fn registry_dword(key: &str, name: &str) -> Value<u32> {

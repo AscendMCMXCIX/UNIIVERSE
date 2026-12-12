@@ -476,6 +476,144 @@ fn letter_rules() {
     }
 }
 
+// --- written_volume_rules -----------------------------------------------------------------------
+
+/// A PC's mount manager as `written_volume` asks it. `at` is `GetVolumeNameForVolumeMountPointW`:
+/// a drive's root, a mounted folder and, as Windows Server 2025 answers, a junction, which gives
+/// its target's volume (Desktop run 48903867832). `names` is `GetVolumePathNamesForVolumeNameW`:
+/// a volume's drive roots and mounted folders, never a junction; `None` where it cannot be read.
+struct Mounts {
+    at: Vec<(&'static str, VolumeName)>,
+    names: Vec<(VolumeName, Option<Vec<&'static str>>)>,
+}
+
+impl Mounts {
+    fn written(&self, path: &str) -> Option<VolumeName> {
+        let prefixes = mount_prefixes(path)?;
+        written_volume(
+            &prefixes,
+            |prefix| {
+                self.at
+                    .iter()
+                    .find(|(at, _)| at.eq_ignore_ascii_case(prefix))
+                    .map(|(_, volume)| volume.clone())
+            },
+            |volume| {
+                self.names
+                    .iter()
+                    .find(|(named, _)| named == volume)
+                    .and_then(|(_, names)| names.clone())
+                    .map(|names| names.into_iter().map(str::to_owned).collect())
+            },
+        )
+    }
+}
+
+#[test]
+fn written_volume_rules() {
+    // A path's own prefixes, longest first, as mount points are named.
+    assert_eq!(
+        mount_prefixes(r"C:\a\b").unwrap(),
+        [r"C:\a\b\", r"C:\a\", r"C:\"]
+    );
+    assert_eq!(mount_prefixes(r"C:\").unwrap(), [r"C:\"]);
+    assert_eq!(
+        mount_prefixes(r"\\?\c:\a\b\").unwrap(),
+        [r"C:\a\b\", r"C:\a\", r"C:\"]
+    );
+    assert_eq!(
+        mount_prefixes("C:/a//b/").unwrap(),
+        [r"C:\a\b\", r"C:\a\", r"C:\"]
+    );
+    assert_eq!(
+        mount_prefixes(r"D:\pagefile.sys").unwrap(),
+        [r"D:\pagefile.sys\", r"D:\"]
+    );
+    // No drive and root, or a step up or in place: unresolved, so not confirmed.
+    for path in [
+        r"C:\a\..\b",
+        r"C:\a\.\b",
+        r"C:\..",
+        "C:",
+        r"C:a\b",
+        r"a\b",
+        r"\a\b",
+        r"\\server\share\a",
+        r"\\?\UNC\server\share\a",
+        r"\\?\Volume{00000001-0000-4000-8000-000000000000}\a",
+        r"\\.\C:\a",
+        "",
+    ] {
+        assert_eq!(mount_prefixes(path), None, "{path}");
+    }
+
+    let c = volume(1);
+    let d = volume(2);
+    let e = volume(3);
+    let f = volume(4);
+    let app = r"C:\Users\x\AppData\Local\app.uniiverse.desktop\";
+    let mounts = Mounts {
+        at: vec![
+            (r"C:\", c.clone()),
+            (r"D:\", d.clone()),
+            (r"E:\", e.clone()),
+            // E is mounted on the app's folder: the disk pass's layout (§7.4).
+            (app, e.clone()),
+            // A junction from C: to D:, which Windows answers with its target's volume.
+            (r"C:\Users\x\AppData\Local\Temp\link\", d.clone()),
+            // A folder F is mounted on, whose mount names cannot be read.
+            (r"C:\mnt\f\", f.clone()),
+        ],
+        names: vec![
+            (c.clone(), Some(vec![r"C:\"])),
+            (d.clone(), Some(vec![r"D:\"])),
+            (e.clone(), Some(vec![r"E:\", app])),
+            (f.clone(), None),
+        ],
+    };
+    let cases = [
+        (r"C:\", Some(&c)),
+        (r"C:\Users\x\AppData\Local\Temp", Some(&c)),
+        (r"D:\pagefile.sys", Some(&d)),
+        // A mounted folder, what lies under it, and its volume through its own letter.
+        (r"C:\Users\x\AppData\Local\app.uniiverse.desktop", Some(&e)),
+        (
+            r"C:\Users\x\AppData\Local\app.uniiverse.desktop\webview\1",
+            Some(&e),
+        ),
+        (r"E:\webview", Some(&e)),
+        // ASCII case, the \\?\ form and forward slashes name the same places.
+        (
+            r"c:\USERS\x\appdata\local\APP.UNIIVERSE.DESKTOP\webview",
+            Some(&e),
+        ),
+        (
+            r"\\?\C:\Users\x\AppData\Local\app.uniiverse.desktop\image-cache",
+            Some(&e),
+        ),
+        (
+            "C:/Users/x/AppData/Local/app.uniiverse.desktop/webview",
+            Some(&e),
+        ),
+        // A junction, and what lies through it: on the junction's own volume, never its target's.
+        (r"C:\Users\x\AppData\Local\Temp\link", Some(&c)),
+        (r"C:\Users\x\AppData\Local\Temp\link\sub\file", Some(&c)),
+        // A volume whose mount names cannot be read lists none: the folder's own volume.
+        (r"C:\mnt\f\x", Some(&c)),
+        // A drive whose root names no volume (a subst drive): unresolved.
+        (r"S:\x", None),
+        (r"C:\a\..\b", None),
+    ];
+    for (path, expected) in cases {
+        assert_eq!(mounts.written(path).as_ref(), expected, "{path}");
+    }
+    // The mount manager unreadable at every prefix: unresolved.
+    assert_eq!(
+        written_volume(&mount_prefixes(r"C:\a").unwrap(), |_| None, |_| None),
+        None
+    );
+}
+
 // --- fuse_matrix ------------------------------------------------------------------------------------
 
 #[test]

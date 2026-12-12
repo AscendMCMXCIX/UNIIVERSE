@@ -7,10 +7,10 @@
 //! - the shell property `System.Volume.BitLockerProtection`, which can only veto: 1 agrees, no
 //!   value is no opinion, and any other value refuses.
 //!
-//! The gate's paths (`gate_paths`) are each checked as written and as resolved, so a junction is
-//! followed, and the volumes are deduplicated by their GUID. A share, a remote drive or a path that
-//! does not resolve is never confirmed, and the system volume, when a gate volume lies elsewhere,
-//! must be on or off (`decide`).
+//! The gate's paths (`gate_paths`) are each checked as written and as resolved, so a junction's own
+//! volume counts as well as its target's (`written_volume`), and the volumes are deduplicated by
+//! their GUID. A share, a remote drive or a path that does not resolve is never confirmed, and the
+//! system volume, when a gate volume lies elsewhere, must be on or off (`decide`).
 //!
 //! Nothing here is callable from the page. The platform-free core (the classes, the structure
 //! checks, the fusing of the two readers, the decision, the gate list and the time limits) is
@@ -397,6 +397,60 @@ pub fn letter_from_names<S: AsRef<str>>(names: &[S]) -> Option<char> {
             }
             _ => None,
         })
+}
+
+/// A path's own prefixes, longest first, each named as a mount point is (`C:\a\b` gives `C:\a\b\`,
+/// `C:\a\` and `C:\`; `\\?\C:\a\b` the same): where `written_volume` looks for the volume the path
+/// lies on as written. None for a path with no drive letter and root, or with a `.` or `..` in it:
+/// such a path is unresolved, and so not confirmed.
+pub fn mount_prefixes(path: &str) -> Option<Vec<String>> {
+    let path = path.strip_prefix(r"\\?\").unwrap_or(path);
+    let letter = match path.as_bytes() {
+        [letter, b':', b'\\' | b'/', ..] if letter.is_ascii_alphabetic() => {
+            char::from(letter.to_ascii_uppercase())
+        }
+        _ => return None,
+    };
+    let mut prefix = format!("{letter}:\\");
+    let mut prefixes = vec![prefix.clone()];
+    for part in path[3..].split(['\\', '/']).filter(|part| !part.is_empty()) {
+        if part == "." || part == ".." {
+            return None;
+        }
+        prefix.push_str(part);
+        prefix.push('\\');
+        prefixes.push(prefix.clone());
+    }
+    prefixes.reverse();
+    Some(prefixes)
+}
+
+/// The volume a path lies on as written (§2.1): that of the first of its prefixes
+/// (`mount_prefixes`) which the volume `volume_at` gives for it lists among its mount names
+/// (`mount_names`, `GetVolumePathNamesForVolumeNameW`): a drive letter's root, or a folder a volume
+/// is mounted on, so a path under a mounted folder lies on that folder's volume. A junction is
+/// never one: the mount manager lists no junction, though `GetVolumePathNameW` stops at one and
+/// `GetVolumeNameForVolumeMountPointW` (`volume_at`) gives its target's volume (Desktop run
+/// 48903867832). So a junction from C: to X: lies on C: as written, and the gate holds C: as well
+/// as X:. A volume whose mount names cannot be read lists none. Names compare ignoring ASCII case
+/// and trailing backslashes; any other difference leads to a shorter prefix, the safe side.
+pub fn written_volume(
+    prefixes: &[String],
+    volume_at: impl Fn(&str) -> Option<VolumeName>,
+    mount_names: impl Fn(&VolumeName) -> Option<Vec<String>>,
+) -> Option<VolumeName> {
+    let same = |name: &str, prefix: &str| {
+        name.trim_end_matches('\\')
+            .eq_ignore_ascii_case(prefix.trim_end_matches('\\'))
+    };
+    prefixes.iter().find_map(|prefix| {
+        let volume = volume_at(prefix)?;
+        let names = mount_names(&volume)?;
+        names
+            .iter()
+            .any(|name| same(name, prefix))
+            .then_some(volume)
+    })
 }
 
 /// Whether a path is a share: `\\server\share\…` or `\\?\UNC\…`. Never confirmed (§2.1).
@@ -1158,8 +1212,9 @@ pub trait Platform: FveCall + Send + Sync + 'static {
     fn load(&self) -> Result<(), NoReading>;
     /// The system folder (`GetSystemDirectoryW`): its volume is the system volume.
     fn system_dir(&self) -> Option<PathBuf>;
-    /// The path's volume as written: `GetVolumePathNameW`, which follows mount points, then its
-    /// GUID name.
+    /// The path's volume as written (`written_volume`): the first of its own prefixes that a
+    /// volume lists among its mount names, a drive letter's root or a mounted folder, never a
+    /// junction; its short names made long first where the path exists.
     fn written(&self, path: &Path) -> Located;
     /// The path's volume as resolved: `GetFinalPathNameByHandleW` with `VOLUME_NAME_GUID`, on a
     /// handle opened with `FILE_FLAG_BACKUP_SEMANTICS`; the folder is made first if `create` and it
