@@ -1423,6 +1423,17 @@ async function runDevice(inv, entry, index) {
       await home(ctx);
       base = await describe(ctx, "home-baseline-retry");
     }
+    if (!base.ok) {
+      // A dialog left over from the first boot can cover the whole screen (run 48921958311: AXe
+      // failed twice); a restarted simulator starts without it.
+      log(`device ${ctx.slug}: AXe still could not read the simulator; restarting it`);
+      await simctl(["shutdown", ctx.udid], { timeout: 120_000, allowFail: true });
+      await simctl(["boot", ctx.udid], { timeout: 180_000, allowFail: true });
+      await simctl(["bootstatus", ctx.udid, "-b"], { timeout: 420_000, allowFail: true });
+      result.rebootedForAxe = true;
+      await home(ctx);
+      base = await describe(ctx, "home-baseline-reboot");
+    }
     result.axe = { ok: base.ok, nodes: base.nodes.length, error: base.error };
     if (base.screen) ctx.screen = base.screen;
     ctx.homeBaseline = base.nodes.map((n) => n.label).filter(Boolean);
