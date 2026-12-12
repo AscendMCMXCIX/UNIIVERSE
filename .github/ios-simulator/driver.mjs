@@ -1235,7 +1235,8 @@ function launchVerdict(frames) {
   const near = (a, b) => a === b || (typeof a === "number" && typeof b === "number" && Math.abs(a - b) <= 1);
   const diffs = [];
   for (const k of ["tbBottom", "tbPad", "tpBottom", "pf"]) if (!near(first[k], last[k])) diffs.push(`${k} ${first[k]}->${last[k]}`);
-  if (last.tbBottom !== null && !near(last.tbBottom, last.sh) && !near(last.tbBottom, last.ih)) diffs.push(`settled tab bar foot ${last.tbBottom} not on the screen (${last.sh})`);
+  // A hidden tab bar (sideways, where the app has none) measures 0: nothing to place.
+  if (last.tbBottom !== null && last.tbBottom !== 0 && !near(last.tbBottom, last.sh) && !near(last.tbBottom, last.ih)) diffs.push(`settled tab bar foot ${last.tbBottom} not on the screen (${last.sh})`);
   // Every frame, not only the first: a layout that is right, then wrong, then right is no better.
   const moved = shell.filter((f) => ["tbBottom", "tbPad", "tpBottom", "pf"].some((k) => !near(f[k], last[k]))).length;
   const shift = shell.find((f) => !near(f.cH, last.cH));
