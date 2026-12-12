@@ -18,10 +18,11 @@
     1. every fixed drive, read every way, by each reader;
     2. on Windows Server without BitLocker: Install-WindowsFeature BitLocker, no restart; then C:
        again;
-    3. a 2 GB VHDX with a password protector, taken through BitLocker's states: off, encryption
-       paused, encrypting, on, locked, on (unlocked), decryption paused, decrypting, off
-       (decrypted), on (used space only), suspended, clear key without protectors, on (password
-       protector added, resumed); read every way at each;
+    3. a VHDX of up to 16 GB (Get-VhdSize: large enough to stay converting while the encrypting
+       and decrypting states are read) with a password protector, taken through BitLocker's
+       states: off, encryption paused, encrypting, on, locked, on (unlocked), decryption paused,
+       decrypting, off (decrypted), on (used space only), suspended, clear key without protectors,
+       on (password protector added, resumed); read every way at each;
     4. cleanup: the VHDX, the scheduled task, both accounts and their profiles, the work folder.
 
   Both accounts are new local accounts with random names and passwords. The administrator
@@ -40,10 +41,13 @@
   (src-tauri/src/protection.rs, through src-tauri/examples/gate_probe.rs) as each reader, beside
   that reader's other readings of each drive and each state. Its verdict is compared with the class
   that the same reader's own fveapi state gives (Get-GateClass), and a difference is marked
-  MISMATCH. The report says whether every VHDX state gave the same verdict as all three readers
-  (the administrator, the administrator account unelevated, the standard user), and what the
-  structure checks wait on (encryption-gate.md section 1.5): the header after the call, the
-  converted percentage beside 0x8, and whether the volume GUID form reads as the letter form.
+  MISMATCH. The report says whether every VHDX state was reached as all three readers (the
+  administrator, the administrator account unelevated, the standard user), each reader's own fveapi
+  state in the class that state stands for (Get-VhdStates), with the same verdict; a reader that met
+  another state, as when a conversion ends within its row or a step's action fails, did not reach
+  it, and the pass fails. It also says what the structure checks wait on (encryption-gate.md
+  section 1.5): the header after the call, the converted percentage beside 0x8, and whether the
+  volume GUID form reads as the letter form.
   -GateProbe names it; by default it is the shell's debug build beside this script
   (src-tauri\target\debug\examples\gate_probe.exe, which the Windows job's cargo test builds). It is
   copied into the work folder, which every reader's account can read. Without it the probe runs as
@@ -1004,15 +1008,53 @@ function Test-Budget($R, [string] $Next) {
   return $false
 }
 
+# The VHDX's 13 states in Invoke-Vhd's order, each with the gate's class it stands for (Get-GateClass
+# of its fveapi state): the class each reader's own fveapi state must be in for the row to count as
+# reached by that reader (Add-GateReport). A reader that met another class did not read the state.
+function Get-VhdStates {
+  ,@('off (a new NTFS volume)', 'off')
+  ,@('encryption paused', 'converting')
+  ,@('encrypting', 'converting')
+  ,@('on', 'on')
+  ,@('locked', 'locked')
+  ,@('on (unlocked)', 'on')
+  ,@('decryption paused', 'decrypting')
+  ,@('decrypting', 'decrypting')
+  ,@('off (decrypted)', 'off')
+  ,@('on (used space only)', 'on')
+  ,@('suspended', 'suspended')
+  ,@('clear key, no key protector', 'clearKey')
+  ,@('on (password protector added, resumed)', 'on')
+}
+
+# The work folder's drive's free space in whole GB, or $null where it cannot be read.
+function Get-FreeGb {
+  try { return [math]::Floor((New-Object IO.DriveInfo ([IO.Path]::GetPathRoot($Work))).AvailableFreeSpace / 1GB) }
+  catch { return $null }
+}
+
+# The VHDX's size in MB, from the free space Get-FreeGb gives: large enough that its full-volume
+# encryption, and its decryption, are still converting when the last reader of the "encrypting" and
+# "decrypting" rows reads. In run 48912658378 the 2 GB VHDX converted in about 2 s once resumed,
+# within both rows, whose readers took about 3 s; at that pace 16 GB convert for about 16 s. At most
+# 16 GB, leaving the drive 10 GB, and never under the 2 GB of the earlier runs (nor without a reading
+# of the free space).
+function Get-VhdSize($FreeGb) {
+  if ($null -eq $FreeGb) { return 2048 }
+  return [int][math]::Max(2048, [math]::Min(16384, [math]::Floor(([double]$FreeGb - 10) * 1024)))
+}
+
 function Invoke-Vhd {
   $steps = New-Object System.Collections.ArrayList
   $r = [ordered]@{ steps = $steps }
   $letter = Get-FreeLetter
   $r.letter = $letter
+  $r.freeGb = Get-FreeGb
+  $r.sizeMb = Get-VhdSize $r.freeGb
   $file = Join-Path $Work 'probe.vhdx'
   $create = Join-Path $Work 'create.txt'
   Set-Content -LiteralPath $create -Encoding ASCII -Value @(
-    ('create vdisk file="{0}" maximum=2048 type=expandable' -f $file),
+    ('create vdisk file="{0}" maximum={1} type=expandable' -f $file, $r.sizeMb),
     'attach vdisk',
     'create partition primary',
     'format fs=ntfs quick label=blprobe',
@@ -1400,11 +1442,11 @@ function Add-Count($Counts, [string] $Key) {
 }
 
 # The shipping reader's verdicts (gate_probe, PLAN-phase8 8aa): a table of the VHDX's states as each
-# reader, then whether every state gave the probe's own verdict as all three readers (the
-# administrator, the administrator account unelevated, the standard user's logon), and what the
-# structure checks wait on (encryption-gate.md section 1.5): the header after the call (check 2),
-# the converted percentage beside 0x8 (check 6), the volume GUID form beside the letter form
-# (fve_guid_path), and the DLL search and the module's path in each run.
+# reader, then whether every state was reached as all three readers (the administrator, the
+# administrator account unelevated, the standard user's logon) and gave the probe's own verdict as
+# each, and what the structure checks wait on (encryption-gate.md section 1.5): the header after the
+# call (check 2), the converted percentage beside 0x8 (check 6), the volume GUID form beside the
+# letter form (fve_guid_path), and the DLL search and the module's path in each run.
 function Add-GateReport($Lines, $Report) {
   $source = $Report.gateProbe
   if ($null -eq $source) { return }
@@ -1436,22 +1478,47 @@ function Add-GateReport($Lines, $Report) {
     }
     [void]$Lines.Add('')
   }
-  # The pass: every one of the 13 states, as all three readers, equal to the probe's own row.
-  $equal = 0; $total = 0; $mismatch = @(); $none = @()
-  foreach ($r in @($readings | Where-Object { $_.Vhd -and ($three -contains $_.Reader) })) {
-    $total++
-    $match = Test-GateMatch $r.Drive
-    if (-not $r.Token) { $none += ('{0}, {1} [not unelevated]' -f $r.Place, $r.Reader) }
-    elseif ($match -eq $true) { $equal++ }
-    elseif ($match -eq $false) { $mismatch += ('{0}, {1}: {2} for {3}' -f $r.Place, $r.Reader, $r.Drive.gate.class, (Get-GateClass ([string]$r.Drive.fve.state))) }
-    else { $none += ('{0}, {1}: {2}' -f $r.Place, $r.Reader, (Show-Gate $r.Drive)) }
+  # The pass (encryption-gate.md section 7.5): every one of the 13 states reached as all three
+  # readers, each of their verdicts equal to the probe's own row. A reading counts as equal only when
+  # the gate's class equals the class of its reader's own fveapi state, read just before gate_probe
+  # ran (Test-GateMatch), and that class is the state's own (Get-VhdStates, by the row's place and
+  # name). A reader whose own state was in another class never met the state, as when a conversion
+  # ended within its row (run 48912658378: "encrypting" and "decrypting" as the administrator alone)
+  # or the step's action failed, so its verdict backs nothing about it: "state not reached".
+  $states = @(Get-VhdStates)
+  $equal = 0; $total = 0; $reachedByAll = 0; $mismatch = @(); $notReached = @(); $none = @()
+  for ($i = 0; $i -lt $steps.Count; $i++) {
+    $class = $null
+    if ($i -lt $states.Count -and [string]$steps[$i].step -ceq $states[$i][0]) { $class = $states[$i][1] }
+    $reached = 0
+    foreach ($r in @($readings | Where-Object { $_.Vhd -and $_.Step -eq $i -and ($three -contains $_.Reader) })) {
+      $total++
+      if (-not $r.Token) { $none += ('{0}, {1} [not unelevated]' -f $r.Place, $r.Reader); continue }
+      $own = $null
+      $d = $r.Drive
+      if ($null -ne $d -and -not $d.error -and $null -ne $d.fve -and -not $d.fve.error -and $d.fve.state) { $own = Get-GateClass ([string]$d.fve.state) }
+      $match = Test-GateMatch $d
+      if ($match -eq $false) { $mismatch += ('{0}, {1}: {2} for {3}' -f $r.Place, $r.Reader, $d.gate.class, $own) }
+      if ($null -eq $own) { $none += ('{0}, {1}: {2}' -f $r.Place, $r.Reader, (Show-Gate $d)); continue }
+      if ($own -cne $class) {
+        $wanted = $class
+        if ($null -eq $class) { $wanted = 'no state of Get-VhdStates' }
+        $notReached += ('{0}, {1}: its fveapi {2} for {3}' -f $r.Place, $r.Reader, $own, $wanted)
+        continue
+      }
+      $reached++
+      if ($match -eq $true) { $equal++ }
+      elseif ($null -eq $match) { $none += ('{0}, {1}: {2}' -f $r.Place, $r.Reader, (Show-Gate $d)) }
+    }
+    if ($reached -eq 3) { $reachedByAll++ }
   }
   $verdict = 'NOT passed'
-  if ($steps.Count -eq 13 -and $total -eq 39 -and $equal -eq 39) { $verdict = 'passed' }
+  if ($steps.Count -eq 13 -and $reachedByAll -eq 13 -and $total -eq 39 -and $equal -eq 39) { $verdict = 'passed' }
   $lists = ''
   if ($mismatch.Count -gt 0) { $lists += '; MISMATCH: ' + ($mismatch -join '; ') }
+  if ($notReached.Count -gt 0) { $lists += '; state not reached: ' + ($notReached -join '; ') }
   if ($none.Count -gt 0) { $lists += '; no verdict: ' + ($none -join '; ') }
-  [void]$Lines.Add(('- The VHDX''s states as the three readers (the administrator, the administrator account unelevated, the standard user''s logon), each against its own fveapi state: {0}, {1} of the 13 states read, {2} of {3} equal{4}' -f $verdict, $steps.Count, $equal, $total, $lists))
+  [void]$Lines.Add(('- The VHDX''s states as the three readers (the administrator, the administrator account unelevated, the standard user''s logon), each reader in the state''s own class and its verdict against its own fveapi state: {0}, {1} of the 13 states reached as all three readers, {2} of {3} equal{4}' -f $verdict, $reachedByAll, $equal, $total, $lists))
   # Every reading, the fixed drives and the other two readers included.
   $all = 0; $allEqual = 0; $allMismatch = @()
   foreach ($r in $readings) {
@@ -1545,8 +1612,15 @@ function Write-Report($Report) {
     [void]$lines.Add('')
     $where = ''
     if ($v.letter) { $where = ' ({0}:)' -f $v.letter }
-    [void]$lines.Add(('#### A 2 GB VHDX{0}, NTFS, password protector, through BitLocker''s states' -f $where))
+    $size = ''
+    if ($v.sizeMb) { $size = ' {0:0.#} GB' -f ($v.sizeMb / 1024) }
+    [void]$lines.Add(('#### A{0} VHDX{1}, NTFS, password protector, through BitLocker''s states' -f $size, $where))
     [void]$lines.Add('')
+    if ($v.sizeMb) {
+      $free = 'unread'
+      if ($null -ne $v.freeGb) { $free = '{0} GB' -f $v.freeGb }
+      [void]$lines.Add(('- Its size (Get-VhdSize): {0} MB, with {1} free on the work folder''s drive' -f $v.sizeMb, $free))
+    }
     if ($v.error) { [void]$lines.Add('- Stopped: ' + (Cell $v.error)) }
   }
   if ($null -ne $Report.vhd -and @($Report.vhd.steps | Where-Object { $_ }).Count -gt 0) {

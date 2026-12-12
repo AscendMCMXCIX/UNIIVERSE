@@ -754,7 +754,8 @@ $result.installTimeouts = @($script:timeouts)
 
 # Invoke-Vhd: the budget runs out after state k; the next state is not read.
 function Get-FreeLetter { 'Q' }
-function Set-Content { [CmdletBinding()] param($LiteralPath, $Encoding, $Value) }
+function Get-FreeGb { 74 }
+function Set-Content { [CmdletBinding()] param($LiteralPath, $Encoding, $Value) $script:diskpart = @($Value) }
 function Invoke-Native([string] $File, [string[]] $Arguments) { [pscustomobject]@{ Code = 0; Lines = @() } }
 function Test-Path { [CmdletBinding()] param($LiteralPath) $true }
 function New-Password { 'x' }
@@ -772,10 +773,15 @@ $result.vhd = @(1..13 | ForEach-Object {
   $v = Invoke-Vhd
   [ordered]@{ steps = @($v.steps | ForEach-Object { $_.step }); error = [string]$v.error }
 })
+# The VHDX's size, from the work folder's drive's free space; and each state with its class.
+$result.diskpart = [string]$script:diskpart[0]
+$result.sized = [ordered]@{ freeGb = $v.freeGb; sizeMb = $v.sizeMb }
+$result.sizes = @(@($null, 0, 11, 12.5, 20, 26, 500) | ForEach-Object { Get-VhdSize $_ })
+$result.vhdStates = @(Get-VhdStates)
 ConvertTo-Json -Compress -Depth 5 -InputObject $result`;
       const run = runPowerShell(script, {
         SCRIPT_FILE: join(here, "bitlocker-probe.ps1"),
-        FUNCTIONS: "Get-SecondsLeft,Invoke-Reader,Get-ReaderAccount,Wait-Conversion,Install-BitLockerFeature,Test-Budget,Invoke-Vhd,Hex,Fail",
+        FUNCTIONS: "Get-SecondsLeft,Invoke-Reader,Get-ReaderAccount,Wait-Conversion,Install-BitLockerFeature,Test-Budget,Get-VhdStates,Get-VhdSize,Invoke-Vhd,Hex,Fail",
       });
       expect(run.status, run.output).toBe(0);
       const answer = JSON.parse(run.stdout.split("\n").at(-1)!) as {
@@ -786,6 +792,10 @@ ConvertTo-Json -Compress -Depth 5 -InputObject $result`;
         conversion: { at60: string; polls60: number; at62: string };
         installTimeouts: number[];
         vhd: { steps: string[]; error: string }[];
+        diskpart: string;
+        sized: { freeGb: number; sizeMb: number };
+        sizes: number[];
+        vhdStates: [string, string][];
       };
       // The budget: two minutes, just started.
       expect(answer.left).toBeGreaterThan(100);
@@ -834,6 +844,15 @@ ConvertTo-Json -Compress -Depth 5 -InputObject $result`;
           error: k + 1 < states.length ? `stopped before "${states[k + 1]}": the probe's time budget (20 minutes) is spent` : "",
         })),
       );
+      // Each state, in that order, with the class every reader's own fveapi state must be in for the
+      // state to count as reached (Get-VhdStates, RV-G1-1).
+      const classes = ["off", "converting", "converting", "on", "locked", "on", "decrypting", "decrypting", "off", "on", "suspended", "clearKey", "on"];
+      expect(answer.vhdStates).toEqual(states.map((state, k) => [state, classes[k]]));
+      // The VHDX's size (Get-VhdSize): large enough to stay converting through the encrypting and
+      // decrypting rows, at most 16 GB, leaving the work folder's drive 10 GB, and at least 2 GB.
+      expect(answer.diskpart).toMatch(/^create vdisk file=".*probe\.vhdx" maximum=16384 type=expandable$/);
+      expect(answer.sized).toEqual({ freeGb: 74, sizeMb: 16384 });
+      expect(answer.sizes).toEqual([2048, 2048, 2048, 2560, 10240, 16384, 16384]);
     },
     120_000,
   );
@@ -1193,10 +1212,38 @@ foreach ($s in $states) {
       fveAfter = [ordered]@{ flags = $s[2]; percent = $s[3]; state = $s[1] }
     })
 }
-$report = [ordered]@{ gateProbe = [ordered]@{ copied = $true }; vhd = [ordered]@{ letter = 'Q'; steps = $steps } }
+$report = [ordered]@{ gateProbe = [ordered]@{ copied = $true }; vhd = [ordered]@{ letter = 'Q'; freeGb = 74; sizeMb = 16384; steps = $steps } }
 $out = [ordered]@{}
 Write-Report $report
 $out.passed = Get-Printed
+# Run 48912658378 (RV-G1-1): the VHDX finished encrypting, and decrypting, within those rows. The
+# administrator in a new process read encrypting just before gate_probe read on; the administrator
+# account unelevated and the standard user's logon read on in "encrypting" and off in "decrypting",
+# their own fveapi states and the gate alike. Each verdict equals its reader's own state, but those
+# readers never met the row's state: the two rows were reached as the administrator alone.
+$kept = @{}
+foreach ($at in @(2, 7)) { foreach ($who in @('adminProcess', 'adminFiltered', 'userLogon')) { $kept['{0} {1}' -f $at, $who] = $steps[$at].$who.drives.Q } }
+$finished = New-Drive 'encrypting' '0x00202121' 3.5 'converting' 3 3
+$finished.gate = New-Gate '0x00201109' 100 'on' 1
+$steps[2].adminProcess.drives.Q = $finished
+$steps[2].adminFiltered.drives.Q = New-Drive 'on' '0x00201109' 100 'on' $null $null
+$steps[2].userLogon.drives.Q = New-Drive 'on' '0x00201109' 100 'on' $null $null
+$steps[7].adminProcess.drives.Q = New-Drive 'off' '0x00000004' 0 'off' 2 2
+$steps[7].adminFiltered.drives.Q = New-Drive 'off' '0x00000004' 0 'off' $null $null
+$steps[7].userLogon.drives.Q = New-Drive 'off' '0x00000004' 0 'off' $null $null
+Write-Report $report
+$out.run48912658378 = Get-Printed
+foreach ($key in @($kept.Keys)) { $at, $who = $key.Split(' '); $steps[[int]$at].$who.drives.Q = $kept[$key] }
+# Lock-BitLocker failed (RV-G1-1): every reader read on in the "locked" row, and the gate said on.
+$kept = @{ admin = $steps[4].admin; adminProcess = $steps[4].adminProcess.drives.Q; adminFiltered = $steps[4].adminFiltered.drives.Q; userLogon = $steps[4].userLogon.drives.Q }
+$steps[4].admin = New-Drive 'on' '0x00201109' 100 'on' 1 1
+$steps[4].adminProcess.drives.Q = New-Drive 'on' '0x00201109' 100 'on' 1 1
+$steps[4].adminFiltered.drives.Q = New-Drive 'on' '0x00201109' 100 'on' $null $null
+$steps[4].userLogon.drives.Q = New-Drive 'on' '0x00201109' 100 'on' $null $null
+Write-Report $report
+$out.lockFailed = Get-Printed
+$steps[4].admin = $kept.admin
+foreach ($who in @('adminProcess', 'adminFiltered', 'userLogon')) { $steps[4].$who.drives.Q = $kept[$who] }
 # The elevated shell still reads 6 (locked) once the volume is unlocked: a veto, the gate refuses.
 $gate = $steps[5].admin.gate
 $gate.class = 'unknown'; $gate.note = 'shellVeto'; $gate.shell.value = 6
@@ -1231,30 +1278,51 @@ ConvertTo-Json -Compress -InputObject $out`;
       expect(run.status, run.output).toBe(0);
       const answer = JSON.parse(run.stdout.split("\n").at(-1)!) as Record<string, string>;
       const task = "error: no answer within 120 s: the task had not started (0x00041303)";
-      const pass = "- The VHDX's states as the three readers (the administrator, the administrator account unelevated, the standard user's logon), each against its own fveapi state: ";
-      // The gate's table: one row for each state, one column for each reader.
+      const pass =
+        "- The VHDX's states as the three readers (the administrator, the administrator account unelevated, the standard user's logon), each reader in the state's own class and its verdict against its own fveapi state: ";
+      // The VHDX's size, as Get-VhdSize chose it from the work folder's drive's free space.
       const lines = answer.passed!.split("\n");
+      expect(lines).toContain("#### A 16 GB VHDX (Q:), NTFS, password protector, through BitLocker's states");
+      expect(lines).toContain("- Its size (Get-VhdSize): 16384 MB, with 74 GB free on the work folder's drive");
+      // The gate's table: one row for each state, one column for each reader.
       expect(lines).toContain("| State | administrator | administrator, new process | administrator account, unelevated | standard user, logon | standard user, task |");
       expect(lines).toContain(`| on | on, 0x00041109, shell 1 | on, 0x00041109, shell 1 | on, 0x00041109, shell empty | on, 0x00041109, shell empty | ${task} |`);
       expect(lines).toContain(`| locked | locked, 0x00041909, shell 6 | locked, 0x00041909, shell 6 | locked, 0x00041909, shell empty | locked, 0x00041909, shell empty | ${task} |`);
       expect(lines).toContain(`| clear key, no key protector | clearKey, 0x00040409, shell 5 | clearKey, 0x00040409, shell 5 | clearKey, 0x00040409, shell empty | clearKey, 0x00040409, shell empty | ${task} |`);
       expect(lines.filter((line) => /^\| [a-z].* \| .*, 0x[0-9A-F]{8}, shell /.test(line)).length).toBe(13);
-      expect(answer.passed).toContain(`${pass}passed, 13 of the 13 states read, 39 of 39 equal\n`);
+      expect(answer.passed).toContain(`${pass}passed, 13 of the 13 states reached as all three readers, 39 of 39 equal\n`);
       expect(answer.passed).toContain("- Every reading with a verdict, the fixed drives and the other readers included: 52 of 52 equal; MISMATCH: none");
       expect(answer.passed).toContain("- Header after the call (check 2), over 52 runs: size 32, version 1: 52");
       expect(answer.passed).toContain("- Converted percentage beside 0x8 (check 6): 100: 28; of those, the on states: 100: 16");
       expect(answer.passed).toContain("- The volume GUID form read as the letter form (fve_guid_path): True: 52; the GUID form's check: accepted: 52");
       expect(answer.passed).toContain("- SetDefaultDllDirectories in place in 52 of 52 runs; fveapi.dll's path checked in 52 of 52");
       expect(answer.passed).not.toContain("MISMATCH (");
+      // The pass line alone: the verdict, the states reached as all three readers, and the lists.
+      const passLine = (text: string | undefined) => (text ?? "").split("\n").find((line) => line.startsWith("- The VHDX's states as the three readers")) ?? "";
+      // Run 48912658378's readings (RV-G1-1): every verdict equals its reader's own fveapi state, but
+      // the "encrypting" and "decrypting" rows were reached as the administrator alone: not passed.
+      expect(passLine(answer.run48912658378)).toMatch(/: NOT passed, 11 of the 13 states reached as all three readers, 35 of 39 equal; /);
+      expect(passLine(answer.run48912658378)).toContain(
+        "; state not reached: encrypting, administrator account, unelevated: its fveapi on for converting; encrypting, standard user, logon: its fveapi on for converting; decrypting, administrator account, unelevated: its fveapi off for decrypting; decrypting, standard user, logon: its fveapi off for decrypting",
+      );
+      // The run's one MISMATCH, the administrator in a new process, as the run printed it.
+      expect(answer.run48912658378).toContain("| encrypting | converting, 0x00042121, shell 3 | on, 0x00201109, shell 1 MISMATCH (its fveapi: converting) | on, 0x00201109, shell empty | on, 0x00201109, shell empty |");
+      expect(answer.run48912658378).toContain("included: 51 of 52 equal; MISMATCH: encrypting, administrator, new process: on for converting");
+      // A step whose action failed (RV-G1-1): Lock-BitLocker did nothing, every reader read on in the
+      // "locked" row and the gate said on. Equal to each reader's own state, and not the row's: not passed.
+      expect(passLine(answer.lockFailed)).toMatch(/: NOT passed, 12 of the 13 states reached as all three readers, 36 of 39 equal; /);
+      expect(passLine(answer.lockFailed)).toContain(
+        "; state not reached: locked, administrator: its fveapi on for locked; locked, administrator account, unelevated: its fveapi on for locked; locked, standard user, logon: its fveapi on for locked",
+      );
       // A verdict that differs from its reader's own fveapi state: marked, and the pass fails.
       expect(answer.mismatch).toContain("| on (unlocked) | unknown (shellVeto), 0x00041109, shell 6 MISMATCH (its fveapi: on) | on, 0x00041109, shell 1 |");
-      expect(answer.mismatch).toContain(`${pass}NOT passed, 13 of the 13 states read, 38 of 39 equal; MISMATCH: on (unlocked), administrator: unknown for on\n`);
+      expect(answer.mismatch).toContain(`${pass}NOT passed, 13 of the 13 states reached as all three readers, 38 of 39 equal; MISMATCH: on (unlocked), administrator: unknown for on\n`);
       expect(answer.mismatch).toContain("included: 51 of 52 equal; MISMATCH: on (unlocked), administrator: unknown for on");
       // A token that was not the filtered one gives no unelevated verdict.
       expect(answer.notFiltered).toContain("| on | on, 0x00041109, shell 1 | on, 0x00041109, shell 1 | on, 0x00041109, shell empty [not unelevated] |");
-      expect(answer.notFiltered).toContain(`${pass}NOT passed, 13 of the 13 states read, 26 of 39 equal; no verdict: off (a new NTFS volume), administrator account, unelevated [not unelevated];`);
+      expect(answer.notFiltered).toContain(`${pass}NOT passed, 0 of the 13 states reached as all three readers, 26 of 39 equal; no verdict: off (a new NTFS volume), administrator account, unelevated [not unelevated];`);
       // Twelve states: not passed, though each one read is equal.
-      expect(answer.short).toContain(`${pass}NOT passed, 12 of the 13 states read, 36 of 36 equal\n`);
+      expect(answer.short).toContain(`${pass}NOT passed, 12 of the 13 states reached as all three readers, 36 of 36 equal\n`);
       // What the checks wait on, shown as read: a header the call rewrote, an on state below 100%.
       expect(answer.checks).toContain("| on | on, 0x00041109, shell 1 | on, 0x00041109, shell 1 | on, 0x00041109, shell empty | unknown, fveapi header, 0x00041109, shell empty MISMATCH (its fveapi: on) |");
       expect(answer.checks).toContain("- Header after the call (check 2), over 48 runs: size 32, version 1: 47; size 40, version 1: 1");
@@ -1263,7 +1331,7 @@ ConvertTo-Json -Compress -InputObject $out`;
       expect(answer.fixed).toContain("| Drive | Reader | BitLockerProtection (IShellItem2) | Shell.Application | fveapi | manage-bde (conversion; protection; lock; protectors) | WMI P/C/L | Get-BitLockerVolume | gate_probe |");
       expect(answer.fixed).toContain("| C: | administrator, this process | 2 | - | off (0x00004004, 0%) | - | - | - | off, 0x00004004, shell 2 |");
       expect(answer.fixed).toContain("| C: | standard user, interactive logon | error: no output; exit or task result 0x00000001 | | | | | | |");
-      expect(answer.fixed).toContain(`${pass}NOT passed, 0 of the 13 states read, 0 of 0 equal\n`);
+      expect(answer.fixed).toContain(`${pass}NOT passed, 0 of the 13 states reached as all three readers, 0 of 0 equal\n`);
       expect(answer.fixed).toContain("included: 3 of 3 equal; MISMATCH: none");
       expect(answer.notBuilt).toContain("- gate_probe: not run: not built");
       expect(answer.notBuilt).not.toContain("- The VHDX's states as the three readers");
