@@ -1023,6 +1023,16 @@ async function standalonePhase(ctx) {
     ctx.webAppBundles = [...new Set(["com.apple.webapp", ...fresh])];
     ph.webAppBundles = ctx.webAppBundles;
   }
+  if (!ph.launch.ok && /no page after tapping/.test(ph.launch.reason ?? "")) {
+    // A web clip's first launch after the simulator restarted has shown Safari's "the server
+    // stopped responding" (run 48919750270) while the proxy was up: the app's first request never
+    // arrived. End the web app and tap its icon once more; this first launch is not measured anyway.
+    await shot(ctx, "no-web-app-first-try");
+    for (const b of ctx.webAppBundles ?? ["com.apple.webapp"]) await simctl(["terminate", ctx.udid, b], { allowFail: true, quiet: true });
+    log("no page after the first tap of the web app icon; ended the web app, tapping again");
+    ph.launchRetried = ph.launch.reason;
+    ph.launch = await launchFromIcon(ctx, title);
+  }
   if (!ph.launch.ok) {
     if (ctx.launchVideo) await stopLaunchVideo(ctx.launchVideo);
     await shot(ctx, "no-web-app");
@@ -1541,7 +1551,6 @@ async function main() {
   await fs.writeFile(path.join(OUT, "summary.md"), summary);
   console.log(summary);
   for (const s of servers) s.close();
-  logStream.end();
   // The job's result: it fails when a launch's first frame differed from its settled layout (a
   // regression), or when nothing was measured at all (the harness, not the app: the summary says
   // which). Launches the harness could not make (skipped, no page) are listed, not failed.
@@ -1551,6 +1560,10 @@ async function main() {
   else if (moved.length) log(`RESULT: ${moved.length} launch(es) moved after the first frame`);
   else log("RESULT: every measured launch drew its settled layout from the first frame");
   process.exitCode = !measured || (env.FAIL_ON_MOVED === "1" && moved.length) ? 1 : 0;
+  // Closed last: the RESULT lines above are written to it (closing it first crashed run 48919750270).
+  const closing = logStream;
+  logStream = undefined;
+  closing.end();
 }
 
 export { flatten, pickRuntime, pickDeviceType, inject, Hub, summarize, cmpVersion, launchVerdict };
