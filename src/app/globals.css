@@ -178,28 +178,41 @@ html, body {
 /*
   THE INSTALLED APP'S FIRST FRAME (docs/MOBILE.md, "The installed app's cold launch"). Opened from
   the Home Screen, an iPhone draws the app under its status bar (layout.tsx: black-translucent and
-  viewport-fit=cover), and on a cold launch WebKit can lay the page out in a viewport short of the
-  screen by that status bar (WebKit bugs 254868, 301108, 323322): the root's 100%, dvh and the box
-  every fixed element is placed in all end a status bar above the screen's foot. Then the tab bar
-  (fixed to the bottom, mobile-nav.tsx) floats that far up with an empty band under it, and the
-  shell's `min-h-dvh` column ends short, until WebKit measures again and it all drops into place.
-  WebKit keeps the short viewport only while the document is shorter than the screen (frappe-ui
-  #1289, this same rule, in the iOS 26.2 Simulator): with the root at least the screen's height it
-  lays the page out in the whole screen, so the bar is expected on the screen's foot from the first
-  layout, before any script has run (an iPhone confirms it: docs/OWNER_CHECKLIST.md, item 8). The
-  root is therefore at least its usual 100% plus the status bar's inset, and never more than 100lvh,
-  the whole screen. It relies on 100lvh being the whole screen at launch, as reported where dvh and
-  100% are short; were lvh short too the rule would change nothing (no worse than before). Where
-  the viewport is already right (a warm start, after WebKit has measured again, Android, a desktop
-  install, any browser tab, where this does not apply at all) 100% is the screen and the root is
-  exactly the screen, so nothing scrolls. CSS only, read with the page, so the first frame and the
-  hydrated page are the same layout; no measuring, no waiting. Every display mode the `standalone`
-  variant names (below), in the block form for the same reason.
+  viewport-fit=cover). On a cold launch WebKit draws the first frames before it knows the screen's
+  safe areas: every safe-area inset reads 0, and on iOS 26.5 the viewport is also short of the
+  screen by the status bar, until it measures again a second or more later (measured in the iOS
+  Simulator, docs/MOBILE.md). Then the top bar sat under the clock and the tab bar floated above an
+  empty band, and the page dropped into place on its own.
+
+  So the frame never reads env() directly. Its insets are these four variables: the inset iOS
+  reports, or, where it reports less, the inset this screen last reported in this orientation
+  (--boot-safe-*), which LAUNCH_FRAME_SCRIPT (launch-frame.ts, first in <head>) sets for the
+  installed app on an iPhone from what it measured on an earlier launch. Once iOS reports the real
+  insets both agree, so nothing moves. --screen-h is the screen's height in that same case (from
+  screen.height, never a device's figures); fixed things at the screen's foot add the viewport's
+  shortfall (100% less --screen-h) to their bottom, which is 0 once the viewport is the screen.
+  Anywhere else (a browser tab, Android, a desktop) nothing sets them, and these are plain env().
 */
-@media (display-mode: standalone), (display-mode: fullscreen), (display-mode: minimal-ui), (display-mode: window-controls-overlay) {
-  html {
-    min-height: min(100lvh, calc(100% + env(safe-area-inset-top)));
+:root {
+  --safe-top: max(env(safe-area-inset-top), var(--boot-safe-top, 0px));
+  --safe-right: max(env(safe-area-inset-right), var(--boot-safe-right, 0px));
+  --safe-bottom: max(env(safe-area-inset-bottom), var(--boot-safe-bottom, 0px));
+  --safe-left: max(env(safe-area-inset-left), var(--boot-safe-left, 0px));
+}
+/* The shell's least height: the screen where the launch script knows it, else the dynamic viewport. */
+@utility min-h-app {
+  min-height: var(--screen-h, 100dvh);
+}
+/* A window (a modal <dialog>) is fixed to the screen's foot too; a size that sets its own edges keeps them. */
+@layer base {
+  dialog:modal,
+  dialog::backdrop {
+    bottom: calc(100% - var(--screen-h, 100%));
   }
+}
+/* Fixed to the screen's foot: bottom-0, plus the viewport's shortfall while iOS has it short (launch-frame.ts). */
+@utility bottom-screen {
+  bottom: calc(100% - var(--screen-h, 100%));
 }
 
 /*
@@ -570,30 +583,30 @@ p a.text-accent {
 
 /* Safe-area helpers for notched phones (no-ops elsewhere). */
 @utility pt-safe {
-  padding-top: env(safe-area-inset-top);
+  padding-top: var(--safe-top);
 }
 @utility pb-safe {
-  padding-bottom: env(safe-area-inset-bottom);
+  padding-bottom: var(--safe-bottom);
 }
 @utility px-safe {
-  padding-left: env(safe-area-inset-left);
-  padding-right: env(safe-area-inset-right);
+  padding-left: var(--safe-left);
+  padding-right: var(--safe-right);
 }
 /* Side gutters that also clear the notch and rounded corners of a phone held sideways:
    px-safe-4 is 1rem, or the inset on that side where it is larger. */
 @utility px-safe-* {
-  padding-left: max(calc(var(--spacing) * --value(integer)), env(safe-area-inset-left));
-  padding-right: max(calc(var(--spacing) * --value(integer)), env(safe-area-inset-right));
+  padding-left: max(calc(var(--spacing) * --value(integer)), var(--safe-left));
+  padding-right: max(calc(var(--spacing) * --value(integer)), var(--safe-right));
 }
 /* The same for the top and bottom edges: pb-safe-4 is 1rem, or the home indicator's inset where it
    is larger; pt-safe-3 is 0.75rem, or the status bar's. Each is the element's only padding for that
    edge: beside another one (py-4 pb-safe) Tailwind's stylesheet order decides which wins, not the
    class list, and the bare inset won, 0px in a browser (#265). design-tokens.test.ts refuses that. */
 @utility pt-safe-* {
-  padding-top: max(calc(var(--spacing) * --value(integer)), env(safe-area-inset-top));
+  padding-top: max(calc(var(--spacing) * --value(integer)), var(--safe-top));
 }
 @utility pb-safe-* {
-  padding-bottom: max(calc(var(--spacing) * --value(integer)), env(safe-area-inset-bottom));
+  padding-bottom: max(calc(var(--spacing) * --value(integer)), var(--safe-bottom));
 }
 /* Small inline text links ("Switch to Admin Mode", a name in a list) keep
    their look but get a finger-sized hit area on touch screens: an invisible box around the text, at
@@ -615,18 +628,18 @@ p a.text-accent {
    padding there, clear of the home indicator. From md up pages set their own padding (there is no
    tab bar there). */
 @utility pb-tabbar {
-  padding-bottom: calc(4.25rem + env(safe-area-inset-bottom));
+  padding-bottom: calc(4.25rem + var(--safe-bottom));
   @media (max-height: 480px) {
-    padding-bottom: calc(1.25rem + env(safe-area-inset-bottom));
+    padding-bottom: calc(1.25rem + var(--safe-bottom));
   }
 }
 /* Where things pinned to the bottom of a phone screen sit (notifications, a sticky save bar): just
    above the tab bar; in a short window, which has no bottom bar, near the bottom edge, clear of the
    home indicator. md: variants take over above. */
 @utility bottom-tabbar {
-  bottom: calc(4.5rem + env(safe-area-inset-bottom));
+  bottom: calc(4.5rem + var(--safe-bottom) + 100% - var(--screen-h, 100%));
   @media (max-height: 480px) {
-    bottom: calc(0.75rem + env(safe-area-inset-bottom));
+    bottom: calc(0.75rem + var(--safe-bottom) + 100% - var(--screen-h, 100%));
   }
 }
 
@@ -639,17 +652,17 @@ p a.text-accent {
 */
 @media (max-width: 63.99rem) {
   html {
-    scroll-padding-top: calc(3.5rem + env(safe-area-inset-top) + 0.5rem);
+    scroll-padding-top: calc(3.5rem + var(--safe-top) + 0.5rem);
   }
 }
 @media (max-width: 47.99rem) {
   html {
-    scroll-padding-bottom: calc(4rem + env(safe-area-inset-bottom));
+    scroll-padding-bottom: calc(4rem + var(--safe-bottom));
   }
 }
 @media (max-width: 63.99rem) and (max-height: 480px) {
   html {
-    scroll-padding-bottom: calc(0.5rem + env(safe-area-inset-bottom));
+    scroll-padding-bottom: calc(0.5rem + var(--safe-bottom));
   }
 }
 
@@ -671,7 +684,7 @@ p a.text-accent {
 }
 @media (min-width: 48rem) and (max-width: 63.99rem) and (min-height: 481px) {
   :root {
-    --bar-top: calc(3.5rem + 1px + env(safe-area-inset-top));
+    --bar-top: calc(3.5rem + 1px + var(--safe-top));
   }
 }
 @media (min-width: 48rem) and (min-height: 481px) {
@@ -702,7 +715,7 @@ p a.text-accent {
 */
 @media (max-width: 47.99rem), (max-width: 63.99rem) and (max-height: 480px) {
   [data-testid="mobile-topbar"] {
-    --bar-pad: calc(3.5rem + env(safe-area-inset-top) + 0.5rem);
+    --bar-pad: calc(3.5rem + var(--safe-top) + 0.5rem);
   }
 }
 @media (min-width: 48rem) and (max-width: 63.99rem) {
@@ -1283,13 +1296,13 @@ p a.text-accent {
    MobileNav's BACK_BESIDE_BAND) or after the team's mark, clear of Filters and the avatar at the
    row's end; it goes with the row when the row slides away. */
 [data-bar-title] {
-  left: calc(max(0.5rem, env(safe-area-inset-left)) + 3rem);
-  right: calc(max(0.5rem, env(safe-area-inset-right)) + 3.25rem);
-  top: env(safe-area-inset-top);
+  left: calc(max(0.5rem, var(--safe-left)) + 3rem);
+  right: calc(max(0.5rem, var(--safe-right)) + 3.25rem);
+  top: var(--safe-top);
   transition: opacity 200ms ease-out, translate 200ms ease-out;
 }
-body:has([data-testid=mobile-back]) [data-bar-title] { left: calc(max(0.5rem, env(safe-area-inset-left)) + 5.25rem); }
-body:has([data-testid=topbar-filters]) [data-bar-title] { right: calc(max(0.5rem, env(safe-area-inset-right)) + 6rem); }
+body:has([data-testid=mobile-back]) [data-bar-title] { left: calc(max(0.5rem, var(--safe-left)) + 5.25rem); }
+body:has([data-testid=topbar-filters]) [data-bar-title] { right: calc(max(0.5rem, var(--safe-right)) + 6rem); }
 body:has([data-testid=mobile-topbar][data-hidden=row]:not(:focus-within)) [data-bar-title] { opacity: 0; translate: 0 -100%; }
 @media (prefers-reduced-motion: reduce) {
   [data-testid=mobile-topbar-row], [data-bar-title] { transition: none; }

@@ -85,14 +85,14 @@ const SIZE: Record<ModalSize, string> = {
   // behind cannot scroll), rather than svh, which iOS has reported less the safe areas in installed
   // apps (WebKit bug 254868). Sideways it spans up to 44rem, centred. Taller wider screens: a compact
   // centred window.
-  sheet: "w-full max-h-[calc(100%-env(safe-area-inset-top)-2.5rem)] rounded-t-[1.25rem] border-b-0 max-sm:mb-0 max-sm:mt-auto sm:w-[min(30rem,calc(100%-2rem))] sm:max-h-[min(88%,52rem)] sm:rounded-card sm:border-b short:mb-0 short:mt-auto short:w-[min(44rem,100%)] short:max-h-[calc(100%-0.5rem)] short:rounded-b-none short:border-b-0",
+  sheet: "w-full max-h-[calc(100%-var(--safe-top)-2.5rem)] rounded-t-[1.25rem] border-b-0 max-sm:mb-0 max-sm:mt-auto sm:w-[min(30rem,calc(100%-2rem))] sm:max-h-[min(88%,52rem)] sm:rounded-card sm:border-b short:mb-0 short:mt-auto short:w-[min(44rem,100%)] short:max-h-[calc(100%-0.5rem)] short:rounded-b-none short:border-b-0",
   // As tall as its fields on wider screens (fit-content, the browser's own size for a dialog:
   // `auto` would stretch it between the dialog's top and bottom insets).
   form: `h-auto w-full max-h-none rounded-none border-0 max-sm:pt-safe sm:h-fit sm:max-h-[min(88%,44rem)] sm:w-[min(30rem,calc(100%-2rem))] sm:rounded-card sm:border ${WHOLE_SCREEN} short:pt-safe`,
   // The whole screen at every width it is used at: fixed to its four edges (inset 0, no height of
   // its own, nothing measured), under the status bar and the Dynamic Island (pt-safe), clear of the
   // notch sideways (the dialog's px-safe). Its content keeps a readable width (mobile-nav.tsx).
-  screen: "inset-0 h-auto w-auto max-h-none rounded-none border-0 pt-safe",
+  screen: "inset-x-0 top-0 bottom-screen h-auto w-auto max-h-none rounded-none border-0 pt-safe",
   // A workspace window (the game window, All Champions' pane window, the Matchup notes editor): as tall as its content (fit,
   // don't fill: 30 Nov 2026), at most the box it is fixed to less 1rem above and below (WORKSPACE_WINDOW_INSET_REM; m-auto
   // centres it). Its measured pages are counted against that most height (fit-rows.tsx, cardEdge), never against its own box,
@@ -1088,7 +1088,7 @@ export function DetailModal({
               like a page: its header, the close button with it, goes up with the body, and its
               footer comes after the body's last line (a sheet is docked below the status bar, so
               no bar covers it). */}
-          {flow && !docked ? <div aria-hidden className="pointer-events-none fixed inset-x-0 top-0 z-20 h-[env(safe-area-inset-top)] bg-bg-elevated/90" /> : null}
+          {flow && !docked ? <div aria-hidden className="pointer-events-none fixed inset-x-0 top-0 z-20 h-[var(--safe-top)] bg-bg-elevated/90" /> : null}
           {/* A docked sheet's handle: it can be pulled down to close (useSheetDrag). */}
           {docked ? (
             <div ref={grabberRef} aria-hidden className="flex shrink-0 justify-center pt-2 sm:hidden short:flex" data-testid="sheet-grabber">
@@ -1109,7 +1109,7 @@ export function DetailModal({
                 // The name beside the controls' room (a spacer as wide as they are), on one line, cut
                 // short with an ellipsis where it would wrap: on its own line under the controls at a
                 // large text size, the bar reached 224px of 568 (39%) at 320 and 200%.
-                "pointer-events-none fixed inset-x-0 top-[env(safe-area-inset-top)] z-10 flex touch-none items-center border-b border-border bg-bg-elevated px-4 invisible opacity-0 transition-[opacity,visibility] duration-150 data-[compact=true]:pointer-events-auto data-[compact=true]:visible data-[compact=true]:opacity-100 sm:hidden",
+                "pointer-events-none fixed inset-x-0 top-[var(--safe-top)] z-10 flex touch-none items-center border-b border-border bg-bg-elevated px-4 invisible opacity-0 transition-[opacity,visibility] duration-150 data-[compact=true]:pointer-events-auto data-[compact=true]:visible data-[compact=true]:opacity-100 sm:hidden",
                 COMPACT_BAR,
               )}
             >
@@ -1128,13 +1128,13 @@ export function DetailModal({
                   // actions, a large text size), they wrap, the close button last on the top row's right.
                   "flex max-w-[calc(100%-1rem)] flex-wrap-reverse items-center justify-end gap-1",
                   flow && !docked
-                    ? "fixed right-[max(0.5rem,env(safe-area-inset-right))] top-[calc(env(safe-area-inset-top)+0.5rem)] z-20 rounded-lg bg-bg-elevated/85 shadow-lg backdrop-blur"
+                    ? "fixed right-[max(0.5rem,var(--safe-right))] top-[calc(var(--safe-top)+0.5rem)] z-20 rounded-lg bg-bg-elevated/85 shadow-lg backdrop-blur"
                     : screen
                       ? // Centred in the account screen's 52px bar at every width it opens at.
                         "absolute right-2 top-2"
                       : innerScroll || pinned || docked
                         ? "absolute right-2 top-2 sm:right-3 sm:top-3"
-                        : "absolute right-2 top-2 z-20 sm:right-3 sm:top-3 short:fixed short:right-[max(0.5rem,env(safe-area-inset-right))] short:top-2 short:z-20 short:rounded-lg short:bg-bg-elevated/85 short:shadow-lg short:backdrop-blur",
+                        : "absolute right-2 top-2 z-20 sm:right-3 sm:top-3 short:fixed short:right-[max(0.5rem,var(--safe-right))] short:top-2 short:z-20 short:rounded-lg short:bg-bg-elevated/85 short:shadow-lg short:backdrop-blur",
                 )}
               >
                 {controls}

@@ -311,3 +311,12 @@ The slowest shard now has about 6 minutes to spare. The shards are still uneven,
 The completion phase's review measured five full runs of 27–30 Nov: shards 1 to 4 took about 22, 10, 36 and 36 minutes (46151257633, 46192663005, 46198476603, 46407354059, 46469561153; #363's run, 46511919722: 24, 9, 41 and 37 minutes of tests, install and build under a minute each). The run waited about 40 minutes for its slowest shard, twice CLAUDE.md's "about 20", and the slowest came within 4 to 6 minutes of the 45-minute limit, so a few more specs there would have cancelled every merge.
 
 **The weights need no workflow change.** Playwright reads `PWTEST_SHARD_WEIGHTS` after it loads `playwright.config.ts` (`lib/cli/testActions.js`, `resolveShardWeightsOption`), so the config sets it, only when `CI` is set and the run is `--shard=N/4`, and never over a value set by hand. With each quarter's time spread evenly over its tests, cuts at 26, 52 and 78 of the ~104 minutes fall at 36%, 64% and 82% of the tests: `36:28:18:18` (`CI_SHARD_WEIGHTS`; `src/app/e2e-projects.test.ts` holds its shape). Expected: about 26–28 minutes for each shard. Unset, or under a Playwright that stops reading the variable (it is not in Playwright's documentation), the shards are equal again, as before: nothing fails. After the first weighted run, its shard times say whether the weights need moving: a shard more than about 8 minutes from the others moves its weight by the same share.
+
+## 12 Dec 2026: the iOS Simulator workflow, on demand
+
+`.github/workflows/ios-simulator.yml` (approved by the owner on 11 Dec 2026) runs the installed app's
+launches in Apple's iOS Simulator on GitHub's macOS runners: Actions → iOS Simulator → Run workflow,
+or a push to a throw-away `ios-sim/<name>` branch. Never on pull requests, `main` or a schedule.
+Free on this public repository (standard macOS runners); at most 5 macOS jobs run at once. About
+40–70 minutes per device job; `devices: all` is five jobs. It uses the demo build on the runner: no
+secrets, nothing of production, Vercel or Supabase. How to run and read it: docs/IOS_SIMULATOR.md.

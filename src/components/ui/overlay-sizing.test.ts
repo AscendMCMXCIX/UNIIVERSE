@@ -200,7 +200,8 @@ describe("overlays are sized by the box they are fixed to", () => {
 
   it("the account menu on phones is the account screen, fixed to the screen's four edges", () => {
     const modal = code(read("src/components/ui/detail-modal.tsx"));
-    expect(modal).toMatch(/screen: "inset-0 h-auto w-auto max-h-none/);
+    // Its foot is the screen's, also while iOS has the viewport short on a cold launch (bottom-screen, launch-frame.ts).
+    expect(modal).toMatch(/screen: "inset-x-0 top-0 bottom-screen h-auto w-auto max-h-none/);
     expect(code(read("src/components/mobile-nav.tsx"))).toMatch(/size="screen"/);
   });
 

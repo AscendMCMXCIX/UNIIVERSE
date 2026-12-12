@@ -16,13 +16,30 @@ export function screenBox(): { width: number; height: number } {
     probe = document.createElement("div");
     probe.setAttribute("aria-hidden", "true");
     probe.dataset.screenProbe = "";
-    probe.style.cssText = "position:fixed;inset:0;visibility:hidden;pointer-events:none;z-index:-1";
+    // Its foot is the screen's, as the tab bar's is, while iOS still has the installed app's viewport short (launch-frame.ts).
+    probe.style.cssText = "position:fixed;inset:0;bottom:calc(100% - var(--screen-h, 100%));visibility:hidden;pointer-events:none;z-index:-1";
     document.body.append(probe);
   }
   return {
     width: probe.offsetWidth || document.documentElement.clientWidth,
     height: probe.offsetHeight || window.innerHeight,
   };
+}
+
+/**
+ * The window's height for sizing a page by script (how many rows fit above the fold): innerHeight,
+ * or the screen's height where the installed app's launch correction knows it and iOS still reports
+ * the viewport short (launch-frame.ts: the first seconds of a cold launch on iOS 26.5), so a list
+ * sized then is not sized again, a row longer, when iOS measures again. Everywhere else innerHeight.
+ */
+export function layoutHeight(): number {
+  let known = NaN;
+  try {
+    known = parseFloat(getComputedStyle(document.documentElement).getPropertyValue?.("--screen-h") ?? "");
+  } catch {
+    // No stylesheet to read (a test's stand-in document): the window's own height.
+  }
+  return Number.isFinite(known) && known > window.innerHeight ? known : window.innerHeight;
 }
 
 /** The screen's height, as screenBox() measures it. */
