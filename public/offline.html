@@ -16,17 +16,21 @@
   </head>
   <body>
     <main data-testid="offline-page">
-      <h1 id="offline-title">UNIIVERSE didn't load</h1>
-      <p id="offline-text">The connection dropped for a moment. It tries again by itself.</p>
-      <button type="button" onclick="location.reload()">Try again</button>
+      <h1 id="offline-title">This page didn't load</h1>
+      <p id="offline-text" aria-live="polite">The connection dropped for a moment. It tries again by itself.</p>
+      <button type="button" id="offline-again">Try again</button>
     </main>
     <script>
-      // Shown at the address that failed, so a reload opens that page. The "online" event fires
-      // only after the device was offline, so it cannot be the only way back: while the page is
-      // in view, a static file (no server function) is asked for, less often each time, and the page
-      // reloads as soon as it answers; coming back to the app checks again at once.
+      // Shown at the address that failed, so loading that address again opens the page. It is
+      // loaded with location.replace (a GET), never location.reload: a form whose POST failed must
+      // not be sent again. The "online" event fires only after the device was offline, so it cannot
+      // be the only way back: while the page is in view, a static file (no server function) is
+      // asked for, less often each time, and the page loads again as soon as it answers. After five
+      // such loads in a row that still failed, it waits for the app to come back into view, for
+      // "online" or for "Try again", so a server that keeps failing is not asked once a minute for good.
       (function () {
         var KEY = "uniiverse.offline-retries";
+        var MAX = 5;
         var title = document.getElementById("offline-title");
         var text = document.getElementById("offline-text");
         var timer = 0;
@@ -34,25 +38,25 @@
         var earlier = 0;
         try {
           var saved = JSON.parse(sessionStorage.getItem(KEY) || "null");
-          if (saved && Date.now() - saved.at < 120000) earlier = saved.n;
+          if (saved && Date.now() - saved.at < 600000) earlier = saved.n;
         } catch (e) {}
         function words() {
-          if (navigator.onLine === false) {
-            title.textContent = "You're offline";
-            text.textContent = "This page needs a connection. It opens by itself when you're back online.";
-          } else {
-            title.textContent = "UNIIVERSE didn't load";
-            text.textContent = "The connection dropped for a moment. It tries again by itself.";
-          }
+          var offline = navigator.onLine === false;
+          title.textContent = offline ? "You're offline" : "This page didn't load";
+          text.textContent = offline
+            ? "This page needs a connection. It opens by itself when you're back online."
+            : "The connection dropped for a moment. It tries again by itself.";
+          document.title = offline ? "Offline" : "Didn't load";
         }
-        function reload() {
+        function open(count) {
           try {
-            sessionStorage.setItem(KEY, JSON.stringify({ n: earlier + 1, at: Date.now() }));
+            sessionStorage.setItem(KEY, JSON.stringify({ n: count, at: Date.now() }));
           } catch (e) {}
-          location.reload();
+          location.replace(location.href);
         }
         function later() {
           clearTimeout(timer);
+          if (earlier >= MAX) return;
           timer = setTimeout(check, Math.min(60000, 2000 * Math.pow(2, earlier + tries++)));
         }
         function check() {
@@ -61,19 +65,25 @@
           if (navigator.onLine === false) return later();
           fetch("/offline.html", { method: "HEAD", cache: "no-store" }).then(
             function (r) {
-              if (r.ok) reload();
+              if (r.ok) open(earlier + 1);
               else later();
             },
             later,
           );
         }
-        addEventListener("online", reload);
+        document.getElementById("offline-again").addEventListener("click", function () {
+          open(0);
+        });
+        addEventListener("online", function () {
+          open(0);
+        });
         addEventListener("offline", words);
         addEventListener("pageshow", function (e) {
           if (e.persisted) check();
         });
         document.addEventListener("visibilitychange", function () {
           if (document.visibilityState === "visible") {
+            earlier = Math.min(earlier, MAX - 1);
             tries = 0;
             check();
           }

@@ -11,7 +11,7 @@
   page, and the old cache is deleted on activation. src/components/service-worker.test.ts fails
   until the name matches the page (`sha256sum public/offline.html | cut -c1-8`).
 */
-const CACHE = "uniiverse-offline-3808855c";
+const CACHE = "uniiverse-offline-3be34a26";
 const OFFLINE_URL = "/offline.html";
 
 self.addEventListener("install", (event) => {
@@ -43,23 +43,29 @@ self.addEventListener("fetch", (event) => {
   if (event.request.mode !== "navigate") return;
   event.respondWith(
     (async () => {
+      const { request } = event;
+      // Only the request's own signal says the user left: an error's name is not trusted, since
+      // a lost connection could be reported in more than one way.
+      const cancelled = () => request.signal?.aborted === true;
       try {
         const preloaded = await event.preloadResponse;
         if (preloaded) return preloaded;
       } catch {
-        // The preload failed: the network is asked again below.
+        // A navigation the user left (another link, the app closed) is not asked again.
+        if (cancelled()) return Response.error();
       }
       // Only a page's GET is asked again: a form sent without JavaScript (a POST) must never be sent twice.
-      const pauses = event.request.method === "GET" ? [0, ...RETRY_PAUSES_MS] : [0];
+      const pauses = request.method === "GET" ? [0, ...RETRY_PAUSES_MS] : [0];
       for (const wait of pauses) {
         if (wait) {
           if (self.navigator.onLine === false) break;
           await pause(wait);
+          if (self.navigator.onLine === false || cancelled()) break;
         }
         try {
-          return await fetch(event.request);
+          return await fetch(request);
         } catch {
-          // Tried again after the next pause.
+          if (cancelled()) return Response.error();
         }
       }
       return (await caches.match(OFFLINE_URL)) || Response.error();

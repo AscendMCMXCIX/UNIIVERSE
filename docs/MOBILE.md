@@ -1044,12 +1044,17 @@ navigation preload in both engines.
 3 seconds (about 5 seconds in all, only while the device says it is online; costs a request only
 when one failed). If the page still cannot load, the offline page shows at the same address. It says
 "You're offline" only when `navigator.onLine` is false, otherwise that the page didn't load and is
-tried again, and it reloads by itself: on `online`, when the app comes back into view, and when a
-HEAD of `/offline.html` (a static file, no server function) answers, asked after 2 seconds and then
-less often, up to once a minute, only while the page is in view. Reloads it makes in a row back off
-across reloads (`sessionStorage`), so a server that keeps failing is not asked in a loop.
+tried again, and it loads the page again by itself: on `online`, when the app comes back into view,
+and when a HEAD of `/offline.html` (a static file, no server function) answers, asked 2 seconds after
+it shows and then less often, up to once a minute, only while the page is in view. It loads the address
+with `location.replace` (a GET), never `location.reload`, so a form whose POST failed is not sent
+again. After five such loads in a row that still failed (counted in `sessionStorage` for 10 minutes)
+it stops asking and waits for the app to come back into view, for `online` or for "Try again", so a
+server that keeps failing is not asked once a minute for good. A navigation the person left (another
+link, the app closed) is not asked again.
 
 **Tests:** `e2e/offline-recovery.spec.ts` (a resetting proxy in front of the test server: a short
 failure loads the page with no offline page; a longer one shows the offline page, which reloads by
-itself when the server answers while `navigator.onLine` stays true); `e2e/pwa.spec.ts` (offline and
+itself when the server answers while `navigator.onLine` stays true; a failed form is never sent
+again; after five loads in a row it waits for the person); `e2e/pwa.spec.ts` (offline and
 back online); `src/components/service-worker.test.ts` (the cache's name follows the page).

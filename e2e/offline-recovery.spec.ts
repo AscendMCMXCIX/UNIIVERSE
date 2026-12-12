@@ -22,6 +22,8 @@ type Proxy = {
   fail: (which: (req: IncomingMessage) => boolean, ms: number) => void;
   /** When each reset happened (Date.now()), with the request's method. */
   resets: Array<{ at: number; method: string }>;
+  /** When each request reached the test server (Date.now()), with its method. */
+  forwarded: Array<{ at: number; method: string }>;
   failingUntil: () => number;
   close: () => Promise<void>;
 };
@@ -31,12 +33,14 @@ async function startProxy(target: string): Promise<Proxy> {
   let which: (req: IncomingMessage) => boolean = () => false;
   let until = 0;
   const resets: Proxy["resets"] = [];
+  const forwarded: Proxy["forwarded"] = [];
   const server: Server = createServer((req, res) => {
     if (Date.now() < until && which(req)) {
       resets.push({ at: Date.now(), method: req.method ?? "" });
       req.socket.resetAndDestroy();
       return;
     }
+    forwarded.push({ at: Date.now(), method: req.method ?? "" });
     // One connection per request: a failure never lands on a connection another request is using.
     const up = forward({ host: to.hostname, port: to.port, method: req.method, path: req.url, headers: req.headers, agent: false }, (answer) => {
       res.writeHead(answer.statusCode ?? 502, answer.headers);
@@ -53,6 +57,7 @@ async function startProxy(target: string): Promise<Proxy> {
       until = Date.now() + ms;
     },
     resets,
+    forwarded,
     failingUntil: () => until,
     close: () =>
       new Promise((resolve) => {
@@ -117,7 +122,7 @@ test("a longer failure shows the offline page, which loads the page by itself on
   expect(seen.filter((s) => s.startsWith("online"))).toEqual([]);
 });
 
-test("a form's POST that fails is not sent again by the worker", async ({ page }) => {
+test("a form's POST that fails is never sent again, by the worker or by the offline page", async ({ page }) => {
   // A form sent before the page's scripts run is a POST navigation; sending it twice could act twice.
   proxy.fail((req) => req.method === "POST", 3_000);
   await page.evaluate(() => {
@@ -132,4 +137,24 @@ test("a form's POST that fails is not sent again by the worker", async ({ page }
   expect(posts.length, "the proxy failed the form's request").toBeGreaterThan(0);
   // The browser's own resends come within milliseconds; the worker's would come after its 0.5 s pause.
   expect(Math.max(...posts) - Math.min(...posts)).toBeLessThan(300);
+  // The offline page loads the address again by itself (its first check after 2 s): with a GET,
+  // never by resending the form.
+  await expect(page.locator(realPage)).toBeVisible({ timeout: 15_000 });
+  expect(proxy.forwarded.filter((r) => r.method === "POST")).toEqual([]);
+});
+
+test("after five loads in a row that failed, the offline page waits for the person instead of asking again", async ({ page }) => {
+  // The page's own count, as five automatic loads would have left it.
+  await page.evaluate(() => sessionStorage.setItem("uniiverse.offline-retries", JSON.stringify({ n: 5, at: Date.now() })));
+  proxy.fail(navigationTo("/players"), 6_000);
+  await page.goto(`${proxy.url}/players`);
+  await expect(page.getByTestId("offline-page")).toBeVisible();
+  // The server answers again, but nothing asks it: no check, no load, for longer than the first check's wait.
+  await page.waitForTimeout(Math.max(0, proxy.failingUntil() - Date.now()) + 4_000);
+  await expect(page.getByTestId("offline-page")).toBeVisible();
+  expect(proxy.forwarded.filter((r) => r.method === "HEAD")).toEqual([]);
+  // "Try again" still works, and starts the count afresh.
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect(page.locator(realPage)).toBeVisible();
+  expect(await page.evaluate(() => JSON.parse(sessionStorage.getItem("uniiverse.offline-retries") ?? "null")?.n)).toBe(0);
 });
