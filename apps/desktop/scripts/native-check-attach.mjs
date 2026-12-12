@@ -416,7 +416,8 @@ export async function retryUntil(attempt, accept, { within, every = POLL_EVERY }
   const end = started + within;
   let why = "no attempt answered";
   for (;;) {
-    const bound = Math.max(end - Date.now(), every);
+    const asked = Date.now();
+    const bound = Math.max(end - asked, every);
     const outcome = await race(
       Promise.resolve()
         .then(attempt)
@@ -427,8 +428,13 @@ export async function retryUntil(attempt, accept, { within, every = POLL_EVERY }
       bound,
       null,
     );
-    if (outcome === null) why = `an attempt gave no answer in ${seconds(bound)}`;
-    else if ("error" in outcome) why = messageOf(outcome.error);
+    if (outcome === null) {
+      why = `an attempt gave no answer in ${seconds(bound)}`;
+      // It held the wait to the deadline, so none is left for another. Checked by its own bound, not
+      // by Date.now, which can read a millisecond short when the timer fires: a further attempt,
+      // bounded only by `every`, would then replace this reason with a shorter one.
+      if (asked + bound >= end) return { ok: false, why, ms: Date.now() - started };
+    } else if ("error" in outcome) why = messageOf(outcome.error);
     else {
       const taken = accept(outcome.value);
       if (taken === true) return { ok: true, value: outcome.value, ms: Date.now() - started };

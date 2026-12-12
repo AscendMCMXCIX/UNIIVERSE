@@ -5,7 +5,7 @@ import type { AddressInfo, Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   ATTACH_WITHIN,
   BROWSER_FOLDER,
@@ -553,6 +553,35 @@ describe("a step retried until it answers as expected", () => {
     expect(hung).toMatchObject({ ok: false });
     expect("why" in hung ? hung.why : "").toMatch(/^an attempt gave no answer in 0\.3 s$/);
     expect(Date.now() - from).toBeLessThan(1500);
+  });
+
+  it("stops when an attempt that never answered held the wait to its deadline, even if the clock then reads a millisecond short", async () => {
+    // A timer and Date.now can round apart: the attempt's 300 ms timer fires while Date.now reads
+    // 299 ms. Another attempt, bounded only by `every`, must not start and replace the reason.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    let now = 1_000;
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => now);
+    try {
+      let attempts = 0;
+      const pending = retryUntil(
+        () => {
+          attempts += 1;
+          return new Promise(() => {});
+        },
+        () => true,
+        { within: 300, every: 20 },
+      );
+      now += 299;
+      await vi.advanceTimersByTimeAsync(300);
+      now += 25;
+      await vi.advanceTimersByTimeAsync(50);
+      const outcome = await pending;
+      expect(outcome).toMatchObject({ ok: false, why: "an attempt gave no answer in 0.3 s" });
+      expect(attempts).toBe(1);
+    } finally {
+      clock.mockRestore();
+      vi.useRealTimers();
+    }
   });
 });
 
