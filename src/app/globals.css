@@ -176,6 +176,33 @@ html, body {
 }
 
 /*
+  THE INSTALLED APP'S FIRST FRAME (docs/MOBILE.md, "The installed app's cold launch"). Opened from
+  the Home Screen, an iPhone draws the app under its status bar (layout.tsx: black-translucent and
+  viewport-fit=cover), and on a cold launch WebKit can lay the page out in a viewport short of the
+  screen by that status bar (WebKit bugs 254868, 301108, 323322): the root's 100%, dvh and the box
+  every fixed element is placed in all end a status bar above the screen's foot. Then the tab bar
+  (fixed to the bottom, mobile-nav.tsx) floats that far up with an empty band under it, and the
+  shell's `min-h-dvh` column ends short, until WebKit measures again and it all drops into place.
+  WebKit keeps the short viewport only while the document is shorter than the screen (frappe-ui
+  #1289, this same rule, in the iOS 26.2 Simulator): with the root at least the screen's height it
+  lays the page out in the whole screen, so the bar is expected on the screen's foot from the first
+  layout, before any script has run (an iPhone confirms it: docs/OWNER_CHECKLIST.md, item 8). The
+  root is therefore at least its usual 100% plus the status bar's inset, and never more than 100lvh,
+  the whole screen. It relies on 100lvh being the whole screen at launch, as reported where dvh and
+  100% are short; were lvh short too the rule would change nothing (no worse than before). Where
+  the viewport is already right (a warm start, after WebKit has measured again, Android, a desktop
+  install, any browser tab, where this does not apply at all) 100% is the screen and the root is
+  exactly the screen, so nothing scrolls. CSS only, read with the page, so the first frame and the
+  hydrated page are the same layout; no measuring, no waiting. Every display mode the `standalone`
+  variant names (below), in the block form for the same reason.
+*/
+@media (display-mode: standalone), (display-mode: fullscreen), (display-mode: minimal-ui), (display-mode: window-controls-overlay) {
+  html {
+    min-height: min(100lvh, calc(100% + env(safe-area-inset-top)));
+  }
+}
+
+/*
   Breakpoints (Tailwind defaults, used consistently across the app; see docs/RESPONSIVE.md):
     < 768px  phone   : top bar, bottom tab bar, single column, 44px targets
     768-1023 tablet  : top bar holding the destinations, two columns where useful
