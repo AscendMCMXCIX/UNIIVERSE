@@ -138,8 +138,8 @@ fn loaded() -> Result<&'static Loaded, NoReading> {
     LOADED.get_or_init(load).as_ref().map_err(|reason| *reason)
 }
 
-/// The volume the mount manager gives a mount point such as `X:\` now. For a junction Windows gives
-/// its target's volume, which is why `written` takes a volume only where it lists the place among
+/// The volume the mount manager gives a mount point such as `X:\` now. A junction may lead it to
+/// the target's volume, which is why `written` takes a volume only where it lists the place among
 /// its mount names (`written_volume`).
 fn volume_of(root: &OsStr) -> Option<VolumeName> {
     let root = wide(root);
@@ -265,9 +265,9 @@ impl Platform for Windows {
         if super::is_share(&path.to_string_lossy()) {
             return Located::Remote;
         }
-        // Not `GetVolumePathNameW`: it stops at a junction, whose volume Windows then gives as its
-        // target's (Desktop run 48903867832), so a junction from C: would lie on its target as
-        // written too.
+        // Not `GetVolumePathNameW` and then the volume of the mount point it gives: through a
+        // junction from C: to D: that gave D:'s volume (Desktop runs 48903867832 and 48912658378),
+        // so the junction would lie on its target as written too.
         let written = long_path(path).or_else(|| path.to_str().map(str::to_owned));
         let Some(prefixes) = written.as_deref().and_then(super::mount_prefixes) else {
             return Located::Unresolved;

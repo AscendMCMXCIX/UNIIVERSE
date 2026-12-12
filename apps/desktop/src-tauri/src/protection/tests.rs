@@ -432,6 +432,10 @@ fn letter_rules() {
     assert_eq!(fve_name(&e, Some('E'), false), r"\\.\E:");
     assert_eq!(fve_name(&e, Some('E'), true), e.device());
     assert_eq!(fve_name(&e, None, false), e.device());
+    // The shipping readers (§1.5): the GUID form read as the letter form in fve_guid_path (Desktop
+    // runs 48903867832 and 48912658378) and in all 60 of gate_probe's readings in the by-hand probe
+    // (run 48912658378), so every reading names its volume by GUID, a volume with a letter too.
+    assert_eq!(fve_name(&e, Some('E'), GUID_FORM), e.device());
 
     // The GUID name's form, and its secrecy.
     assert_eq!(

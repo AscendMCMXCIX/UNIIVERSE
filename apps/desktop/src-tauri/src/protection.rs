@@ -147,16 +147,23 @@ const TAIL_AT: usize = 32;
 
 /// Check 6: with 0x8 (fully encrypted) set, the converted percentage is within 0.5 of 100. It stays
 /// while `gate_probe` reads 100 for every on-state (§7.5); if one reads otherwise it is dropped,
-/// with a record. A wrong check costs only speed, never protection.
+/// with a record. A wrong check costs only speed, never protection. Settled in the by-hand probe of
+/// Desktop run 48912658378: `gate_probe` read 100 in all 31 of its readings with 0x8, the four
+/// on-states (on, used space only, suspended, clear key) and locked among them, so it stays.
 pub const CHECK_FULL_PERCENT: bool = true;
 /// Check 2: the call leaves the header as given (32, version 1). If `gate_probe` shows that the
 /// call rewrites it, the check becomes "a size of at least 32 and version 1", with a record.
+/// Settled in the by-hand probe of Desktop run 48912658378: all 60 of `gate_probe`'s readings left
+/// it as given, so it stays.
 pub const HEADER_AS_GIVEN: bool = true;
 /// Whether every fveapi reading names its volume by GUID (`\\?\Volume{…}`, no trailing backslash)
-/// rather than `\\.\X:`: true only once `fve_guid_path` (tests/protection_windows.rs) has shown on
-/// Windows that the GUID form reads as the letter form does (§1.5). A volume without a drive letter
-/// is read by GUID either way.
-pub const GUID_FORM: bool = false;
+/// rather than `\\.\X:`: true once `fve_guid_path` (tests/protection_windows.rs) has shown on
+/// Windows that the GUID form reads as the letter form does (§1.5). It did, for C: (Desktop runs
+/// 48903867832 and 48912658378), and so did all 60 of `gate_probe`'s readings in the by-hand probe
+/// of run 48912658378: the 13 states of a VHDX, and the fixed drives, as each reader that answered.
+/// A volume without a drive letter is read by GUID either way, and the letter serves the shell
+/// alone (its reading checks the letter's volume, before and after).
+pub const GUID_FORM: bool = true;
 
 /// The 4,096 bytes fveapi writes its answer into: 8-byte aligned, the header filled in, the flags
 /// and the percentage set to sentinels, the rest to `TAIL`.
@@ -429,11 +436,13 @@ pub fn mount_prefixes(path: &str) -> Option<Vec<String>> {
 /// (`mount_prefixes`) which the volume `volume_at` gives for it lists among its mount names
 /// (`mount_names`, `GetVolumePathNamesForVolumeNameW`): a drive letter's root, or a folder a volume
 /// is mounted on, so a path under a mounted folder lies on that folder's volume. A junction is
-/// never one: the mount manager lists no junction, though `GetVolumePathNameW` stops at one and
-/// `GetVolumeNameForVolumeMountPointW` (`volume_at`) gives its target's volume (Desktop run
-/// 48903867832). So a junction from C: to X: lies on C: as written, and the gate holds C: as well
-/// as X:. A volume whose mount names cannot be read lists none. Names compare ignoring ASCII case
-/// and trailing backslashes; any other difference leads to a shorter prefix, the safe side.
+/// never one: the mount manager lists no junction. The design's way, `GetVolumePathNameW` and then
+/// `GetVolumeNameForVolumeMountPointW`, gave a path through a junction from C: to D: D:'s volume
+/// (Desktop runs 48903867832 and 48912658378), and `volume_at` may give a junction its target's
+/// volume, which its mount names then leave out. So a junction from C: to X: lies on C: as written,
+/// and the gate holds C: as well as X:. A volume whose mount names cannot be read lists none. Names
+/// compare ignoring ASCII case and trailing backslashes; any other difference leads to a shorter
+/// prefix, the safe side.
 pub fn written_volume(
     prefixes: &[String],
     volume_at: impl Fn(&str) -> Option<VolumeName>,

@@ -177,6 +177,13 @@ fn fve_reads_runner_volumes() {
             "{letter}: fveapi read the volume ({})",
             outcome_text(&volume.fve)
         );
+        // The shipping reader names a volume with a letter as GUID_FORM says (by GUID since
+        // run 48912658378's probe).
+        assert_eq!(
+            volume.fve.guid_form,
+            protection::GUID_FORM,
+            "{letter}: named by GUID as GUID_FORM says"
+        );
         let raw = volume.fve.raw.expect("the call was made");
         show(&format!(
             "fve_reads_runner_volumes: {letter}: {} {}, header after the call {} version {}, tail kept {}",
@@ -187,7 +194,9 @@ fn fve_reads_runner_volumes() {
             raw.tail_intact,
         ));
         if on_runner() {
-            // Not encrypted: C: 0x00004004 and D: 0x00000004 in probe run 2.
+            // Not encrypted: C: 0x00004004 and D: 0x00000004 in probe run 2; D: 0x00400004 on
+            // image 20261207.335.1 (runs 48903867832 and 48912658378), a bit the predicate does
+            // not read.
             assert_eq!(
                 volume.judgement,
                 Judgement::Refused {
@@ -319,7 +328,8 @@ fn resolved_volume_follows_junction() {
     let resolved = platform.resolved(&link, false);
     let inside_written = platform.written(&link.join("inside"));
     // What the design's call gives (encryption-gate.md section 2.1 named GetVolumePathNameW): in
-    // run 48903867832 its volume through the junction was the target's, not the folder's.
+    // runs 48903867832 and 48912658378 its volume through the junction was the target's, not the
+    // folder's (in the second, what it gave was not the junction's own name).
     let stops_at = volume_path_name(&link);
     let stops_at_junction = stops_at.as_deref().is_some_and(|at| same_place(at, &link));
     let stops_at_volume = stops_at
