@@ -49,7 +49,9 @@ self.addEventListener("fetch", (event) => {
       } catch {
         // The preload failed: the network is asked again below.
       }
-      for (const wait of [0, ...RETRY_PAUSES_MS]) {
+      // Only a page's GET is asked again: a form sent without JavaScript (a POST) must never be sent twice.
+      const pauses = event.request.method === "GET" ? [0, ...RETRY_PAUSES_MS] : [0];
+      for (const wait of pauses) {
         if (wait) {
           if (self.navigator.onLine === false) break;
           await pause(wait);
