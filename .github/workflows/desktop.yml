@@ -59,6 +59,16 @@
 # minutes inside the step's 25) and never fails the job. The Windows job's limit leaves room for both
 # inputs at once (its comment has the measured times).
 #
+# The Windows 11 Arm job runs that probe alone, in a job of its own on GitHub's standard Windows 11
+# Arm runner (windows-11-arm, free in a public repository), only when the workflow is started by hand
+# with its own input windows_11_arm ticked; never on a pull request. The owner approved it on 12 Dec
+# 2026 as optional and by hand only: Windows x64 stays the primary target, and Arm must not delay the
+# first release. The runner runs a client edition of Windows 11, so the job shows how Windows 11
+# itself reports drive encryption (the probe installs nothing there). Its processor is Arm, so it
+# tests only those readings: it builds and tests nothing of the app, whose tests stay on the x64
+# Windows job, and no other job waits for it. Its summary names the image, Windows' edition and build,
+# and the processor's architecture.
+#
 # In each job the cheap checks come first. Once the code type-checks, each later check runs even when
 # another failed (it names what it needs), so one run reports every failure.
 #
@@ -105,7 +115,8 @@ on:
       - ".github/workflows/desktop.yml"
   # By hand: the branch as it stands. Each input is off unless ticked: package_checks adds D2's and
   # A7's package checks to the Windows job (gh workflow run desktop.yml --ref <branch> -f
-  # package_checks=true), bitlocker_probe D4's BitLocker probe (-f bitlocker_probe=true).
+  # package_checks=true), bitlocker_probe D4's BitLocker probe (-f bitlocker_probe=true), and
+  # windows_11_arm the Windows 11 Arm job, that probe alone on Windows 11 (-f windows_11_arm=true).
   workflow_dispatch:
     inputs:
       package_checks:
@@ -114,6 +125,10 @@ on:
         default: false
       bitlocker_probe:
         description: "Also run the D4 BitLocker probe at the end of the Windows job (up to 25 more minutes)"
+        type: boolean
+        default: false
+      windows_11_arm:
+        description: "Also run the D4 encryption probe on GitHub's Windows 11 Arm runner (optional: the app's tests stay on Windows x64)"
         type: boolean
         default: false
 
@@ -517,6 +532,52 @@ jobs:
       - id: bitlocker-probe
         name: "BitLocker probe (D4, by hand only)"
         if: ${{ !cancelled() && env.BITLOCKER_PROBE == 'true' }}
+        continue-on-error: true
+        timeout-minutes: 25
+        shell: pwsh
+        run: powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File apps\desktop\scripts\bitlocker-probe.ps1
+
+  # D4's probe on Windows 11, only when started by hand with windows_11_arm ticked (the header has the
+  # owner's approval): GitHub's standard Windows 11 Arm runner, free in a public repository. It needs
+  # nothing the other jobs make, and none of them waits for it.
+  windows-11-arm:
+    name: Encryption probe on Windows 11 Arm (by hand only)
+    if: github.event_name == 'workflow_dispatch' && inputs.windows_11_arm
+    runs-on: windows-11-arm
+    # The probe step's 25 minutes and the minute or two before it.
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      # The image as it is: its version, Windows' edition and build, and the processor's architecture
+      # (the probe's report adds its own process's).
+      - name: The runner image
+        shell: pwsh
+        run: |
+          $os = Get-CimInstance Win32_OperatingSystem
+          # Win32_Processor's Architecture: 0 x86, 5 ARM, 9 x64, 12 ARM64.
+          $code = @(Get-CimInstance Win32_Processor)[0].Architecture
+          $processor = switch ([int]$code) { 0 { 'x86' } 5 { 'ARM' } 9 { 'x64' } 12 { 'ARM64' } default { "code $code" } }
+          $image = if ($env:ImageOS) { "$env:ImageOS $env:ImageVersion" } else { 'not named (ImageOS unset)' }
+          $summary = @(
+            '### Windows 11 Arm runner'
+            ''
+            "- Image: $image (runs-on: windows-11-arm)"
+            "- Windows: $($os.Caption) $($os.Version), build $($os.BuildNumber)"
+            "- Processor: $processor; Windows $($os.OSArchitecture); this step's PowerShell $([System.Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture)"
+            ''
+          )
+          $summary -join "`n" >> $env:GITHUB_STEP_SUMMARY
+          $summary | Write-Host
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      # The probe as the Windows job runs it (Windows PowerShell; its own budget of 20 minutes inside the
+      # step's 25; it never fails the job), here on a client edition, where it installs nothing. It
+      # needs only its script, so it runs after a failed step before it too.
+      - id: bitlocker-probe
+        name: "BitLocker probe (D4) on Windows 11 Arm, by hand only"
+        if: ${{ !cancelled() }}
         continue-on-error: true
         timeout-minutes: 25
         shell: pwsh

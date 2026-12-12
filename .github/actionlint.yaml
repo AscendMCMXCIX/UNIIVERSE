@@ -1,0 +1,11 @@
+# actionlint's configuration (it reads this file wherever it runs: locally, and in the Workflow lint
+# check, which pins actionlint 1.7.7).
+#
+# GitHub-hosted runner labels newer than that release, which actionlint would otherwise take for a
+# self-hosted runner's unknown label. Listing one here does not make it self-hosted: GitHub resolves
+# it as its own standard runner.
+# - windows-11-arm: GitHub's standard Windows 11 Arm runner, free in a public repository; known to
+#   actionlint from 1.7.8. The Desktop workflow's Windows 11 Arm job (by hand only) runs on it.
+self-hosted-runner:
+  labels:
+    - windows-11-arm

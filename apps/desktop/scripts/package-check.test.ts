@@ -587,6 +587,74 @@ ConvertTo-Json -Compress -Depth 4 -InputObject ([ordered]@{ calls = @($script:ca
   );
 
   it(
+    "installs nothing on a client OS: reads the VHDX's states where BitLocker is built in (manage-bde or its module), says so and reads none where the edition has neither, and installs on Windows Server as before (Invoke-FeatureAndVhd, Write-Report)",
+    () => {
+      // Windows 11 (the windows-11-arm runner) has no ServerManager module and no Install-WindowsFeature.
+      const script = `${DEFINE_ALL}
+${PROBE_STATE}
+function Start-Job { [CmdletBinding()] param([scriptblock] $ScriptBlock) $script:calls += 'Start-Job'; [pscustomobject]@{ State = 'Completed' } }
+function Wait-Job { [CmdletBinding()] param($Job, [int] $Timeout) }
+function Receive-Job { [CmdletBinding()] param($Job) [pscustomobject]@{ Success = $true; RestartNeeded = 'No'; ExitCode = 'Success'; FeatureResult = @() } }
+function Stop-Job { [CmdletBinding()] param($Job) }
+function Remove-Job { [CmdletBinding()] param($Job, [switch] $Force) }
+function Get-Tools { [ordered]@{ feature = 'Installed'; manageBde = $true; module = $true } }
+function Read-Fixed { $script:calls += 'Read-Fixed'; [ordered]@{ admin = [ordered]@{} } }
+function Invoke-Vhd { $script:calls += 'Invoke-Vhd'; [ordered]@{ steps = @(); letter = 'Q' } }
+$out = [ordered]@{}
+foreach ($case in @($env:CASES | ConvertFrom-Json)) {
+  $script:calls = @()
+  $report = [ordered]@{ facts = [ordered]@{ windows = $case.windows; productType = $case.productType; tools = [ordered]@{ feature = $case.feature; manageBde = $case.manageBde; module = $case.module }; verbs = @() } }
+  Invoke-FeatureAndVhd $report
+  $logged = Get-Printed
+  Write-Report $report
+  $out[$case.name] = [ordered]@{ calls = @($script:calls); vhd = [string]$report.vhd.error; logged = $logged; text = (Get-Printed) }
+}
+ConvertTo-Json -Compress -Depth 4 -InputObject $out`;
+      const client = { windows: "Microsoft Windows 11 Enterprise 10.0.26200, build 26200", productType: "workstation", feature: "not Windows Server" };
+      const server = { windows: "Microsoft Windows Server 2025 Datacenter 10.0.26100, build 26100", productType: "server" };
+      const cases = [
+        { name: "both", ...client, manageBde: true, module: true },
+        { name: "manageBde", ...client, manageBde: true, module: false },
+        { name: "module", ...client, manageBde: false, module: true },
+        { name: "neither", ...client, windows: "Microsoft Windows 11 Home 10.0.26200, build 26200", manageBde: false, module: false },
+        { name: "serverAvailable", ...server, feature: "Available", manageBde: false, module: false },
+        { name: "serverRemoved", ...server, feature: "Removed", manageBde: true, module: true },
+        { name: "serverInstalled", ...server, feature: "Installed", manageBde: true, module: true },
+      ];
+      const run = runPowerShell(script, { SCRIPT_FILE: join(here, "bitlocker-probe.ps1"), CASES: JSON.stringify(cases) });
+      expect(run.status, run.output).toBe(0);
+      const answer = JSON.parse(run.stdout.split("\n").at(-1)!) as Record<string, { calls: string[]; vhd: string; logged: string; text: string }>;
+      const builtIn = "- BitLocker on this client edition: built in";
+      const absent = "- BitLocker on this client edition: absent (no manage-bde, no BitLocker module), so nothing is installed and no VHDX state is read";
+      const notRead = "not read: this edition of Windows has no BitLocker (no manage-bde, no BitLocker module)";
+      // Built in, shown by either tool: nothing installed, and the VHDX's states read.
+      for (const name of ["both", "manageBde", "module"]) {
+        expect(answer[name]!.calls, name).toEqual(["Invoke-Vhd"]);
+        expect(answer[name]!.vhd, name).toBe("");
+        expect(answer[name]!.text, name).toContain(builtIn);
+        expect(answer[name]!.text, name).not.toContain(absent);
+      }
+      expect(answer.both!.text).toContain(`${builtIn} (manage-bde True, PowerShell module True), so nothing is installed`);
+      // An edition without either: nothing installed, no VHDX made, and the log and the report say why.
+      expect(answer.neither!.calls).toEqual([]);
+      expect(answer.neither!.vhd).toBe(notRead);
+      expect(answer.neither!.logged).toContain(`BitLocker probe: ${notRead}`);
+      expect(answer.neither!.text).toContain("- Windows: Microsoft Windows 11 Home 10.0.26200, build 26200 (workstation");
+      expect(answer.neither!.text).toContain(absent);
+      expect(answer.neither!.text).toContain(`- Stopped: ${notRead}`);
+      expect(answer.neither!.text).not.toContain("| Step | fveapi before |");
+      // Windows Server as before: the feature installed when Available or Removed, whatever else is there, and no client line.
+      for (const name of ["serverAvailable", "serverRemoved"]) expect(answer[name]!.calls, name).toEqual(["Start-Job", "Read-Fixed", "Invoke-Vhd"]);
+      expect(answer.serverInstalled!.calls).toEqual(["Invoke-Vhd"]);
+      for (const name of ["serverAvailable", "serverRemoved", "serverInstalled"]) {
+        expect(answer[name]!.vhd, name).toBe("");
+        expect(answer[name]!.text, name).not.toContain("client edition");
+      }
+    },
+    120_000,
+  );
+
+  it(
     "shows each reader's own fveapi state beside its value, and marks a VHDX state that changed during its readings (Add-Snapshot, Write-Report)",
     () => {
       // Encryption ends between the readings: fveapi says encrypting before them and on after them,

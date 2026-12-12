@@ -3,8 +3,9 @@
   D4 probe: can a standard user's process tell whether a drive is protected by BitLocker?
 
 .DESCRIPTION
-  For the Desktop workflow's Windows job, run by hand only (workflow_dispatch with the
-  bitlocker_probe input). On the runner it compares every way of reading a drive's BitLocker
+  For the Desktop workflow, run by hand only: the Windows job's last step (workflow_dispatch with
+  the bitlocker_probe input, on Windows Server), and the Windows 11 Arm job (with windows_11_arm, on
+  a client edition of Windows 11). On the runner it compares every way of reading a drive's BitLocker
   state, as the administrator (elevated), as a new administrator account through its own logon
   (unelevated, as most members run) and as a new standard user:
     - the shell property System.Volume.BitLockerProtection, the app's planned route, through
@@ -17,7 +18,9 @@
        shell verbs' AppliesTo rules, the drives, the paging files;
     1. every fixed drive, read every way, by each reader;
     2. on Windows Server without BitLocker: Install-WindowsFeature BitLocker, no restart; then C:
-       again;
+       again. A client OS (Windows 11) has no Install-WindowsFeature, and nothing is installed there:
+       BitLocker is built in where the edition has it (manage-bde or its PowerShell module), and an
+       edition with neither is reported as such, its step 3 not run;
     3. a 2 GB VHDX with a password protector, taken through BitLocker's states: off, encryption
        paused, encrypting, on, locked, on (unlocked), decryption paused, decrypting, off
        (decrypted), on (used space only), suspended, clear key without protectors, on (password
@@ -46,7 +49,8 @@
   it is taken, so a probe that is stopped all the same leaves what it read in the log.
 
   Reader mode (internal): one account's reading of some drives, written to a JSON file.
-  Windows PowerShell 5.1 (the C# is C# 5, for its Add-Type).
+  Windows PowerShell 5.1 (the C# is C# 5, for its Add-Type), on x64 or Arm64: the C# assumes no
+  pointer size, does no arithmetic on a pointer, and lays out no structure for x64 alone.
 #>
 [CmdletBinding()]
 param(
@@ -97,7 +101,8 @@ namespace BlProbe
         public uint PropertyId;
     }
 
-    // PROPVARIANT on 64-bit Windows: 24 bytes, its value at offset 8.
+    // PROPVARIANT: its value at offset 8 on every Windows. 24 bytes where pointers are 8 bytes, as in
+    // a 64-bit process on x64 and on Arm64 alike; 16 on 32-bit Windows, which these 24 bytes cover.
     [StructLayout(LayoutKind.Explicit, Size = 24)]
     public struct PropVariant
     {
@@ -832,11 +837,30 @@ function Install-BitLockerFeature {
   return $r
 }
 
+# What BitLocker needs before the VHDX's states, from the facts (Get-Facts):
+# - 'install': Windows Server with the feature Available or Removed, installed as it always was;
+# - 'server': Windows Server otherwise (the feature Installed, or its state not read): nothing to do;
+# - 'built in': a client OS (Windows 11 has no ServerManager module, so no Install-WindowsFeature)
+#   whose edition has BitLocker, as manage-bde or its PowerShell module shows: nothing is installed;
+# - 'absent': a client OS whose edition has neither: nothing can be installed, so no VHDX state can be
+#   reached, and the report says so.
+function Get-BitLockerSetup($Facts) {
+  $tools = $Facts.tools
+  if ([string]$Facts.productType -ne 'workstation') {
+    if ([string]$tools.feature -match '^(Available|Removed)$') { return 'install' }
+    return 'server'
+  }
+  if ($tools.manageBde -or $tools.module -or [string]$tools.feature -eq 'Installed') { return 'built in' }
+  return 'absent'
+}
+
 # Steps 2 and 3: on Windows Server without BitLocker, the feature's install and C: read again; then
-# the VHDX's states. Neither runs on an install that did not finish within its limit.
+# the VHDX's states. Neither runs on an install that did not finish within its limit, nor on a client
+# edition without BitLocker.
 function Invoke-FeatureAndVhd($Report) {
   $notReached = $null
-  if (-not $SkipInstall -and $Report.facts.tools.feature -match '^(Available|Removed)$') {
+  $setup = Get-BitLockerSetup $Report.facts
+  if (-not $SkipInstall -and $setup -eq 'install') {
     Write-Host 'BitLocker probe: Install-WindowsFeature BitLocker'
     $Report.install = Install-BitLockerFeature
     if ($Report.install.finished) { $Report.fixedAfterInstall = Read-Fixed @('C') ' (after the install)' }
@@ -844,6 +868,10 @@ function Invoke-FeatureAndVhd($Report) {
       $notReached = 'not reached: the feature''s install did not finish within {0} s' -f $Report.install.limit
       Write-Host ('BitLocker probe: ' + $notReached)
     }
+  }
+  if ($setup -eq 'absent') {
+    $notReached = 'not read: this edition of Windows has no BitLocker (no manage-bde, no BitLocker module)'
+    Write-Host ('BitLocker probe: ' + $notReached)
   }
   if (-not $SkipVhd) {
     if ($notReached) { $Report.vhd = [ordered]@{ error = $notReached } }
@@ -1228,6 +1256,10 @@ function Write-Report($Report) {
     [void]$lines.Add(('- Windows: {0} ({1}, {2}); image {3}' -f $f.windows, $f.productType, $f.architecture, $f.image))
     [void]$lines.Add(('- This process: administrator {0}, integrity {1}, elevation {2}, session {3}; UAC: EnableLUA {4}, ConsentPromptBehaviorAdmin {5}' -f $f.account.administrator, $f.account.integrity, $f.account.elevation, $f.account.session, $f.enableLua, $f.consentPromptBehaviorAdmin))
     [void]$lines.Add(('- BitLocker before the probe: feature {0}; manage-bde {1}; PowerShell module {2}; fveapi.dll {3}; WMI class {4}; BDESVC {5}; fvevol {6}' -f $t.feature, $t.manageBde, $t.module, $t.fveapi, (Cell $t.wmiClass), $t.bdesvc, (Cell $t.fvevol)))
+    # A client OS only (Windows Server's report is as it was).
+    $setup = Get-BitLockerSetup $f
+    if ($setup -eq 'built in') { [void]$lines.Add(('- BitLocker on this client edition: built in (manage-bde {0}, PowerShell module {1}), so nothing is installed' -f $t.manageBde, $t.module)) }
+    if ($setup -eq 'absent') { [void]$lines.Add('- BitLocker on this client edition: absent (no manage-bde, no BitLocker module), so nothing is installed and no VHDX state is read') }
     [void]$lines.Add(('- {0}: key {1}; display labels {2}' -f $Property, $f.propertyKey, $f.labels))
     [void]$lines.Add(('- {0}: key {1}' -f $RequiresAdminProperty, $f.requiresAdminKey))
     foreach ($verb in @($f.verbs)) { [void]$lines.Add('- Drive verb ' + $verb) }

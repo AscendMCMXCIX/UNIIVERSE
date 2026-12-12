@@ -26,7 +26,12 @@ import { describe, expect, it } from "vitest";
   - the native check runs in both of its modes, each in a step of its own with its own limit, driver
     log and screenshot (which the failure upload takes), on the same condition, so that neither's
     failure skips the other: the test shell's (--build test), then the release shell's (its default
-    mode), inside the WebDriver builds of both shells (one step, scripts/build-shells.mjs --webdriver).
+    mode), inside the WebDriver builds of both shells (one step, scripts/build-shells.mjs --webdriver);
+  - the Windows 11 Arm job (the owner's approval of 12 Dec 2026: optional, by hand, free runners;
+    Windows x64 stays the primary target) runs only on a run by hand with its windows_11_arm input
+    ticked, never on a pull request: D4's probe alone, on GitHub's windows-11-arm runner, with a time
+    limit of its own and no permission wider than the workflow's. It builds nothing, no job needs it,
+    and the other jobs' conditions and order are as they were.
 */
 
 const repo = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
@@ -117,7 +122,15 @@ const INPUTS: Record<string, string> = {
 const DISPATCH_INPUTS: Record<string, string> = {
   package_checks: "the package checks (D2's MSIX check and A7's standard-user install) in the Windows job",
   bitlocker_probe: "D4's BitLocker probe, the Windows job's last step before its upload",
+  windows_11_arm: "D4's probe again, in a job of its own on GitHub's Windows 11 Arm runner (the app's tests stay on Windows x64)",
 };
+/** The Windows 11 Arm job (approved 12 Dec 2026): its id, and its whole condition, true only on a run by hand with windows_11_arm ticked. */
+const ARM = "windows-11-arm";
+const ARM_IF = "    if: github.event_name == 'workflow_dispatch' && inputs.windows_11_arm";
+/** The condition of the jobs that were there before it: every run but a draft pull request's. */
+const NOT_DRAFT = "    if: github.event_name != 'pull_request' || !github.event.pull_request.draft";
+/** The probe's command, the same in the Windows job and the Windows 11 Arm job: Windows PowerShell, no profile, no prompts. */
+const PROBE_RUN = "        run: powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File apps\\desktop\\scripts\\bitlocker-probe.ps1";
 /** The Windows job's package-check steps, in order: each gated on PACKAGE_CHECKS, which only package_checks sets. */
 const PACKAGE_STEPS = ["release-kept", "msix-pack", "msix-run", "standard-user", "package-cleanup"];
 /** What marks a step as the package checks': their scripts, their folder, their gate. */
@@ -152,10 +165,12 @@ describe("the Desktop workflow", () => {
       expect(under(input)).toContain("        type: boolean");
       expect(under(input)).toContain("        default: false");
     }
-    // Two jobs, each skipping draft pull requests; a run by hand is not a pull request.
-    expect(keysUnder(JOBS)).toEqual(["linux", "windows"]);
+    // Three jobs, in this order: the two that skip draft pull requests (a run by hand is not a pull
+    // request), each with that condition alone, as before the third; then the Windows 11 Arm job, by
+    // hand only (its own test, below).
+    expect(keysUnder(JOBS)).toEqual(["linux", "windows", ARM]);
     for (const job of ["linux", "windows"]) {
-      expect(under(lineOf(`  ${job}:`, JOBS))).toContain("    if: github.event_name != 'pull_request' || !github.event.pull_request.draft");
+      expect(under(lineOf(`  ${job}:`, JOBS)).filter((line) => line.startsWith("    if: ")), job).toEqual([NOT_DRAFT]);
     }
   });
 
@@ -231,14 +246,15 @@ describe("the Desktop workflow", () => {
 
   it("runs the package checks and the BitLocker probe only by hand, each with its own input ticked, never on a pull request", () => {
     const windows = lineOf("  windows:", JOBS);
-    // Each input has its gate, and each gate its input.
-    expect(GATES.map((gate) => gate.input)).toEqual(Object.keys(DISPATCH_INPUTS));
+    // Each input has its gate, and each gate its input: package_checks and bitlocker_probe a variable
+    // of the Windows job's, windows_11_arm the Windows 11 Arm job's own condition.
+    expect([...GATES.map((gate) => gate.input), "windows_11_arm"]).toEqual(Object.keys(DISPATCH_INPUTS));
     // The gates are the Windows job's whole env (comments aside): each true only on a run by hand with
     // its input ticked. A pull request's run has no inputs, and its event is not workflow_dispatch.
     expect(under(lineOf("    env:", windows)).filter(isContent)).toEqual(GATES.map(gateLine));
-    // The inputs are read there and nowhere else.
+    // The inputs are read there and in the Windows 11 Arm job's condition, nowhere else.
     const content = LINES.filter(isContent);
-    expect(content.filter((line) => /\binputs\b(?!:)/.test(line))).toEqual(GATES.map(gateLine));
+    expect(content.filter((line) => /\binputs\b(?!:)/.test(line))).toEqual([...GATES.map(gateLine), ARM_IF]);
     const steps = stepsOf(windows);
     for (const gate of GATES) {
       // Set there and nowhere else (no workflow, job or step env, no GITHUB_ENV write), and otherwise
@@ -302,11 +318,55 @@ describe("the Desktop workflow", () => {
     expect(probe).toContain("        continue-on-error: true");
     expect(probe).toContain("        timeout-minutes: 25");
     expect(probe).toContain("        shell: pwsh");
-    expect(probe).toContain("        run: powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File apps\\desktop\\scripts\\bitlocker-probe.ps1");
+    expect(probe).toContain(PROBE_RUN);
     // Its budget, which ends its readings and leaves time for its cleanup and report, is minutes inside the step's limit.
     const budget = Number(read("apps/desktop/scripts/bitlocker-probe.ps1").match(/\[ValidateRange\(2, 60\)\] \[int\] \$Minutes = (\d+)/)?.[1]);
     expect(budget).toBeGreaterThan(0);
     expect(budget).toBeLessThanOrEqual(25 - 4);
+  });
+
+  it("runs D4's probe on GitHub's Windows 11 Arm runner only by hand with windows_11_arm ticked: a job of its own with its own limit, nothing built, no job needing it", () => {
+    const arm = lineOf(`  ${ARM}:`, JOBS);
+    const own = under(arm).filter(isContent);
+    // Its keys, whole and in this order: no needs, env, strategy, services or container.
+    expect(keysUnder(arm)).toEqual(["name", "if", "runs-on", "timeout-minutes", "permissions", "steps"]);
+    // Only on a run by hand with its input ticked: a pull request's run is not workflow_dispatch, and has no inputs.
+    expect(own.filter((line) => line.startsWith("    if: "))).toEqual([ARM_IF]);
+    // GitHub's standard Windows 11 Arm runner, free in a public repository (D5: standard runners only).
+    expect(own.filter((line) => line.startsWith("    runs-on: "))).toEqual(["    runs-on: windows-11-arm"]);
+    // A limit of its own: above its probe step's 25 minutes, and about 30.
+    const limit = Number(own.find((line) => line.startsWith("    timeout-minutes: "))?.slice("    timeout-minutes: ".length));
+    expect(limit).toBeGreaterThan(25);
+    expect(limit).toBeLessThanOrEqual(30);
+    // No permission wider than the workflow's read-only token.
+    expect(under(lineOf("permissions:")).filter(isContent)).toEqual(["  contents: read"]);
+    expect(under(lineOf("    permissions:", arm)).filter(isContent)).toEqual(["      contents: read"]);
+    // No other job needs it, or names it or its input at all (comments aside).
+    for (const job of ["linux", "windows"]) {
+      expect(under(lineOf(`  ${job}:`, JOBS)).filter((line) => isContent(line) && (line.includes(ARM) || line.includes("windows_11_arm"))), job).toEqual([]);
+    }
+
+    // Three steps: the image, the checkout, the probe.
+    const steps = stepsOf(arm);
+    expect(steps.map((step) => step.first)).toEqual(["      - name: The runner image", "      - uses: actions/checkout@v7", "      - id: bitlocker-probe"]);
+    const [image, checkout, probe] = steps.map((step) => step.lines);
+    // The image, in the job's summary as the Windows job's first step writes it: the image's name and
+    // version, Windows' edition and build, and the processor's architecture.
+    expect(image).toContain("        shell: pwsh");
+    const imageScript = script(lineOf("        run: |", arm));
+    for (const fact of ["$env:ImageOS", "$env:ImageVersion", "$os.Caption", "$os.BuildNumber", "Win32_Processor", "OSArchitecture", "$env:GITHUB_STEP_SUMMARY"]) {
+      expect(imageScript, fact).toContain(fact);
+    }
+    // The checkout every job uses, at the same version, its credentials not kept.
+    expect(new Set(LINES.filter((line) => line.trim().startsWith("- uses: actions/checkout@")).map((line) => line.trim()))).toEqual(new Set(["- uses: actions/checkout@v7"]));
+    expect(checkout).toEqual(["      - uses: actions/checkout@v7", "        with:", "          persist-credentials: false"]);
+    // The probe as the Windows job runs it: Windows PowerShell, a limit of its own, never failing the
+    // job, and after a failed step before it too (it needs only its script).
+    expect(probe).toEqual(expect.arrayContaining(["        if: ${{ !cancelled() }}", "        continue-on-error: true", "        timeout-minutes: 25", "        shell: pwsh", PROBE_RUN]));
+    expect(stepsOf(lineOf("  windows:", JOBS)).at(-1)!.lines).toContain(PROBE_RUN);
+    // Nothing built or installed: no Node, pnpm, Rust, Tauri or Playwright, no cache and no upload.
+    expect(own.filter((line) => /\b(pnpm|npm|npx|node|setup-node|cargo|rustup|rustc|tauri|playwright)\b|actions\/cache|upload-artifact/i.test(line))).toEqual([]);
+    expect(own.filter((line) => /^\s*(- )?uses: /.test(line))).toEqual(["      - uses: actions/checkout@v7"]);
   });
 
   it("restores CI's entry of Playwright's Chromium and saves none of its own; its one saved entry is tauri-driver's", () => {

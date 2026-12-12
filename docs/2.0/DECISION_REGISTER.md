@@ -279,6 +279,7 @@ Neither the app nor WebView2 encrypts them. The sign-in token is not there: it i
 - Until the file is on `main`, a run by hand is started through GitHub's API, which can start a workflow on any branch once it has run (GitHub's documentation, read 10 December 2026). Run 5 was started that way.
 - No fix may turn on DevTools or test hooks in the build members install. The native check uses a separate WebDriver build that never ships, and a test holds that the release configuration opens no debugging port.
 - It stays free while the repository is public.
+- **Windows 11 Arm, approved on 12 December 2026**, in your words: "Windows 11 ARM: Approved as an optional, manually triggered workflow using free GitHub runners. Windows x64 remains the primary target. ARM compatibility must not delay the initial release." A job of this workflow, `windows-11-arm`, runs only when started by hand with its input `windows_11_arm` ticked, never on a pull request: D4's BitLocker probe alone, on GitHub's free Windows 11 Arm runner, to show how Windows 11 itself reports drive encryption. Its processor is Arm, so it tests only those readings; the app's tests stay on the x64 Windows runner, and ADR 0002's platforms (Windows on x64 first) do not change.
 - Phase 16's release workflow is a new workflow, and needs its own approval (D3, step 3).
 
 ### D6 · Standing approval to merge 2.0 pull requests into `uniiverse-2.0`
