@@ -135,7 +135,7 @@ on:
         type: boolean
         default: false
       local_server:
-        description: "Also build the website and run the server check against next start on the Windows runner's PostgreSQL 17 (about 5 more minutes, estimated)"
+        description: "Also build the website and run the server check against next start on the Windows runner's PostgreSQL 17 (about 1 more minute)"
         type: boolean
         default: false
 
@@ -248,9 +248,9 @@ jobs:
     # 3 more for the package checks (all conclusive), and up to 25 more for the BitLocker probe (its
     # step's limit; it took 6). A run with the package checks, about 67 minutes, has 33 to spare (the
     # same specs took 11.5 and 14.4 minutes on two runners), and a run with both inputs fits too. The
-    # local server's checks (8b) add an estimated 5 (the website's build and the server check), not
-    # yet measured: with all three inputs, at the slowest times above, a run would come within a few
-    # minutes of the limit, so tick local_server on a run of its own or with package_checks only.
+    # local server's checks (8b) took 66 seconds (run 48914236729: PostgreSQL's start 3 s, the build
+    # 47 s, the server check 16 s; that job took 66 minutes, its specs 45), so a run with all three
+    # inputs, the probe at its limit, comes to about 95.
     timeout-minutes: 100
     env:
       # The package checks (D2 and A7), the BitLocker probe (D4) and the local server's checks (8b):

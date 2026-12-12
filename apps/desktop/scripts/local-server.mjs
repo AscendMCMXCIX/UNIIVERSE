@@ -54,7 +54,19 @@
   What the harness prints is counts and booleans: never a database URL, a username, a password, a
   token, a migration's tag or statement (ADR 0026: CI's logs are public), or the server's output as
   it was. printableOutput gives the server's output with each migration's tag replaced by its idx,
-  a failed query's statement left out, and the server's log lines as their level and event only.
+  a failed query's statement and a database error's statement details left out, and the server's
+  log lines as their level and event only.
+
+  Evidence (Tested on Windows): Desktop run 48914236729, dispatched with local_server at b00bab2 on
+  windows-2025 (image win25-vs2026 20261207.335.1), on the runner with Defender's real-time
+  protection off. The server check passed, 23 of 23, against next start on the image's PostgreSQL
+  17.12: the 76 migrations applied and compared by idx and hash, the four kinds, the deactivated
+  account, SC1 (15 requests through the recording proxy), the recording, a restart on the same port
+  and database, the leak search, and the stop (no process left, the proxy closed, the database
+  dropped). This test's Windows case passed there too (the stand-in server and the process it
+  started, named by id and creation time and ended by the Win32 tool, nothing else). The steps
+  took 3 s (PostgreSQL's start), 47 s (pnpm build) and 16 s (the server check). Tested in an
+  isolated environment: the same check, 23 of 23, on PostgreSQL 16.15 in the development container.
 */
 import { spawn } from "node:child_process";
 import { randomBytes, scrypt } from "node:crypto";
