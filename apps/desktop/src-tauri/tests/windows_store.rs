@@ -4,6 +4,13 @@
 //! `keyctl session - cargo test --test windows_store -- --include-ignored`. W7's target names, the
 //! Local persistence and the store's own size limit are Windows only. Made-up hosts and tokens,
 //! under names unique to each run, deleted when each test ends, a failed one included.
+//!
+//! On the Windows runner all eleven passed against the real Credential Manager in Desktop run
+//! 48900248620 (11 Dec 2026, at 84bd68e: `cargo test --locked` with MSVC and Rust 1.100.1,
+//! Defender's real-time protection off): W1 to W9 and phase 7's two, among them W7's exact target
+//! names (`desktop-session:<identifier>@<host>:<port>.UNIIVERSE` and its `desktop-session-end:`
+//! twin, both Local) and the Windows halves of W1 (Local) and W2 (2,560 bytes stored, 2,561
+//! refused). src/session.rs's 32 units, the clock rules among them, passed in the same run.
 
 #![cfg(any(windows, target_os = "linux"))]
 
