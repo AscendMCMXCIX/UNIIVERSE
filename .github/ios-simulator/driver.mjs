@@ -982,7 +982,7 @@ async function launchFromIcon(ctx, title) {
     const hit = icons.find((n) => title && norm(n.label) === norm(title)) ?? icons.find((n) => title && norm(n.label).startsWith(norm(title).slice(0, 6))) ?? icons.find((n) => n.label && !known.has(n.label) && /icon|button/i.test(`${n.type} ${n.role}`));
     if (hit) {
       const since = Date.now();
-      ctx.icon = { point: centre(hit.frame), page: pageNo };
+      ctx.icon = { point: centre(hit.frame), page: pageNo, label: hit.label };
       await tapAt(ctx, centre(hit.frame), "web app icon");
       // A loaded runner's Simulator has taken 57 s to draw the first page of a new web app.
       const page = await hub.waitPage({ since, standalone: true, timeout: 150_000 });
@@ -1263,6 +1263,12 @@ async function tapIconAgain(ctx) {
       await sleep(800);
     }
   }
+  // Find the icon by its label each time: the Home Screen can rearrange after the first launch, and
+  // a remembered point then opens another app (run 48914876478 tapped the Watch app six times).
+  const t = ctx.icon.label ? await describe(ctx, "home-again") : null;
+  const hit = t?.ok ? t.nodes.find((n) => visible(n) && !n.web && norm(n.label) === norm(ctx.icon.label)) : null;
+  if (hit) ctx.icon.point = centre(hit.frame);
+  else log(`web app icon "${ctx.icon.label ?? "?"}" not found by label; tapping its last point`);
   const since = Date.now();
   await tapAt(ctx, ctx.icon.point, "web app icon (again)");
   return since;

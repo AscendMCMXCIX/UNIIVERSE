@@ -213,28 +213,30 @@ for (const ios of [{ name: "26.5 (short viewport)", first: { width: 393, height:
   });
 }
 
-test("iOS's first frames on the first launch ever (26.5): the top bar clears the status bar from the shortfall, the tab bar on the screen's foot", async ({ browser, baseURL }) => {
+test("the first launch after adding the app guesses nothing; iOS 27's viewport that stays short gets the screen's height from the next launch on", async ({ browser, baseURL }) => {
+  // The first launch ever: a short viewport may lie below the status bar (the Simulator's first launch
+  // of a new Home Screen app), so nothing is written; what iOS reports is remembered.
   const context = await iosContext(browser, baseURL!, { width: 393, height: 793 });
   const page = await context.newPage();
-  let first: Frame | null = null;
-  const { frames } = await launch(page, "/team", {
+  await launch(page, "/team", {
     before: () => safeAreas(page, { top: 0, bottom: 0 }),
     whileHeld: async () => {
-      // Read before WebKit measures again: nothing remembered yet, only the screen and the shortfall.
-      first = await page.evaluate(() => (window as unknown as { __frames: Frame[] }).__frames.at(-1)!);
+      expect(await page.evaluate(() => document.getElementById("launch-frame")?.textContent ?? null)).toBe("");
+      // iOS 27 in the Simulator: the real insets reported, the viewport still short of the screen.
       await safeAreas(page, INSETS.installed);
-      await viewportOnScreen(page, SCREEN.height);
     },
   });
+  await expect.poll(() => page.evaluate(() => localStorage.getItem("uniiverse.launch-insets.v1"))).toBe(JSON.stringify({ s: "393x852@2", p: { t: 59, r: 0, b: 34, l: 0, f: 1 } }));
+  // The next cold launch, the viewport short the whole time: the settled layout in every frame, the
+  // tab bar on the screen's foot (not a status bar above it), its padding and the top bar's foot steady.
+  const { frames } = await launch(page, "/team", { before: () => safeAreas(page, { top: 0, bottom: 0 }), whileHeld: () => safeAreas(page, INSETS.installed) });
   const rest = frames.at(-1)!;
-  expect(rest.view).toBe(SCREEN.height);
-  expect(first!.view).toBe(793);
-  expect(Math.round(first!.bar!.bottom), "the tab bar on the screen's foot, below the short viewport").toBe(SCREEN.height);
-  // The top bar's foot where it rests: the status bar's inset worked out from 852 − 793.
-  expect(Math.round(first!.barTop!), "the top bar clear of the status bar").toBe(Math.round(rest.barTop!));
-  // Only the home indicator's padding is unknown until iOS reports it, on this one launch.
-  expect(first!.bar!.padding).toBe("0px");
-  expect(rest.bar!.padding).toBe("34px");
+  expect(rest.view).toBe(793);
+  for (const f of frames) {
+    expect(Math.round(f.bar!.bottom), "the tab bar on the screen's foot").toBe(SCREEN.height);
+    expect(f.bar!.padding).toBe("34px");
+    expect(Math.round(f.barTop!)).toBe(Math.round(rest.barTop!));
+  }
   await context.close();
 });
 

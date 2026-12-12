@@ -78,9 +78,9 @@ describe("LAUNCH_FRAME_SCRIPT", () => {
     expect(launch({ screen: [820, 1180], inner: [820, 1100], stored: { s: "820x1180@3", p: { ...upright, f: 1 } } }).css).toBeNull();
   });
 
-  it("first launch ever on a short viewport (iOS 26.5): the status bar's inset from the shortfall, nothing stored for it", () => {
+  it("first launch ever: nothing is guessed from a short viewport (it may lie below the status bar)", () => {
     const run = launch({ inner: [393, 793] });
-    expect(run.css).toBe("@media (orientation:portrait) and (width:393px){:root{--screen-h:852px;--boot-safe-top:59px;--boot-safe-right:0px;--boot-safe-bottom:0px;--boot-safe-left:0px}}");
+    expect(run.css).toBe("");
     expect(run.stored()).toBeNull();
   });
 
@@ -103,12 +103,21 @@ describe("LAUNCH_FRAME_SCRIPT", () => {
     expect(run.stored()).toEqual({ s: "393x852@3", p: { ...upright, f: 1 }, l: { ...sideways, f: 1 } });
   });
 
-  it("first launch on a short viewport: iOS reports the bottom while the top still reads 0, and the top from the shortfall is kept", () => {
-    const run = launch({ inner: [393, 793] });
-    run.report({ t: 0, r: 0, b: 34, l: 0 });
-    expect(run.stored()).toEqual({ s: "393x852@3", p: { t: 59, r: 0, b: 34, l: 0 } });
-    run.report(upright, [393, 852]);
-    expect(run.stored()).toEqual({ s: "393x852@3", p: { ...upright, f: 1 } });
+  it("the screen's height is learnt from the status bar's inset: a viewport below the status bar (top 0) never gets it", () => {
+    // Below the status bar (the Simulator's first launch of a new Home Screen app): bottom only, no flag.
+    const below = launch({ inner: [393, 793] });
+    below.report({ t: 0, r: 0, b: 34, l: 0 });
+    expect(below.stored()).toEqual({ s: "393x852@3", p: { t: 0, r: 0, b: 34, l: 0 } });
+    // At the screen's top but still short (iOS 27 for seconds): the status bar's inset sets the flag.
+    const short = launch({ inner: [393, 793], stored: below.stored() });
+    expect(short.css).not.toContain("--screen-h");
+    short.report(upright);
+    expect(short.stored()).toEqual({ s: "393x852@3", p: { ...upright, f: 1 } });
+    expect(launch({ inner: [393, 793], stored: short.stored() }).css).toContain("--screen-h:852px;--boot-safe-top:59px");
+    // Sideways there is no status bar: only a full-height viewport sets the flag.
+    const side = launch({ inner: [852, 340] });
+    side.report(sideways, [852, 340]);
+    expect(side.stored().l).toEqual(sideways);
   });
 
   it("a partial report while iOS is still measuring never turns a known inset back to 0", () => {
@@ -123,7 +132,7 @@ describe("LAUNCH_FRAME_SCRIPT", () => {
   it("refuses values no inset could be, and survives blocked storage", () => {
     expect(launch({ inner: [393, 852], stored: { s: "393x852@3", p: { t: 9999, r: -4, b: "x", l: 0 } } }).css).toContain("--boot-safe-top:0px;--boot-safe-right:0px;--boot-safe-bottom:0px;--boot-safe-left:0px");
     const blocked = launch({ inner: [393, 793], storageThrows: true });
-    expect(blocked.css).toContain("--screen-h:852px;--boot-safe-top:59px");
+    expect(blocked.css).toBe("");
     blocked.report(upright, [393, 852]);
   });
 });
