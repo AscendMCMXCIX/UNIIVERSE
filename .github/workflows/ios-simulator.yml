@@ -1,0 +1,199 @@
+# The installed app on real iOS WebKit: the Home Screen web app in the iOS Simulator on GitHub's
+# macOS runners (free and unlimited for this public repository), against a production build on the
+# in-memory demo database (demo data only, never production, no secrets). docs/IOS_SIMULATOR.md has
+# the method, what each launch is and how to read the result.
+#
+# Each device job adds the app to the Home Screen (Safari's Share menu, or a written web clip where
+# the menu cannot be driven), then launches it from its icon again and again: after the app is ended
+# (cold), with the phone turned sideways and back, held sideways, and warm (Home and back); and
+# loads the page in Safari's own tab after Safari is ended. The page reports every frame from its
+# first (where the tab bar and the top bar are, the viewport, the insets) and simctl films each
+# launch. A launch passes when its first frame already had the settled layout; the job fails when
+# any did not (FAIL_ON_MOVED), or when nothing could be measured at all (the summary says which).
+#
+# On demand only: Actions -> iOS Simulator -> Run workflow, on main or a branch (devices: "core" is
+# the owner's iPhone size on the newest and oldest iOS 26; "all" adds the largest iPhone, an iPhone
+# with a home button and iOS 27), or a push to a throw-away branch named ios-sim/... to try a change
+# before it has a pull request. It never runs on pull requests, main or a schedule (CLAUDE.md §6;
+# approved by the owner on 11 Dec 2026). About 40-70 minutes of macOS runner time per device job.
+#   .github/ios-simulator/driver.mjs   the driver (proxy, simulators, taps, launches, verdicts, summary)
+#   .github/ios-simulator/agent.js     what the proxy adds to each demo page (frames, measurements)
+#   .github/actionlint.yaml            runner labels actionlint does not know (macos-26, xcode-27)
+name: iOS Simulator
+
+on:
+  workflow_dispatch:
+    inputs:
+      devices:
+        description: "core: iPhone 16 on iOS 26.5 and 26.2. all: also the largest iPhone, an iPhone SE and iOS 27"
+        type: choice
+        options: [core, all]
+        default: core
+      launches:
+        description: "Launches of the installed app after the first, in order (terminate*N, turn, sideways, reboot, warm)"
+        type: string
+        default: "terminate*6,turn,sideways,warm"
+      safari_loads:
+        description: "Cold loads in Safari's own tab"
+        type: string
+        default: "3"
+  push:
+    branches: ["ios-sim/**"]
+
+concurrency:
+  group: ios-simulator-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    name: Which devices
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    outputs:
+      matrix: ${{ steps.m.outputs.matrix }}
+    steps:
+      - id: m
+        env:
+          DEVICES: ${{ inputs.devices || 'core' }}
+        run: |
+          core='{"label":"iOS 26.5, iPhone 16 (393 x 852)","key":"ios26-new","runner":"macos-26","optional":false,"device_hub":false,"plan":"[{\"runtime\":\"newest\",\"device\":\"iPhone 16|iPhone 17|iPhone 15 Pro\",\"scenarios\":\"none\"}]"},{"label":"iOS 26.2, iPhone 16 (393 x 852)","key":"ios26-old","runner":"macos-26","optional":false,"device_hub":false,"plan":"[{\"runtime\":\"oldest\",\"device\":\"iPhone 16|iPhone 17|iPhone 15 Pro\",\"scenarios\":\"none\"}]"}'
+          more='{"label":"iOS 26.5, the largest iPhone","key":"ios26-max","runner":"macos-26","optional":true,"device_hub":false,"plan":"[{\"runtime\":\"newest\",\"device\":\"iPhone 17 Pro Max|iPhone 16 Pro Max\",\"scenarios\":\"none\"}]"},{"label":"iOS 26.5, iPhone SE (home button)","key":"ios26-se","runner":"macos-26","optional":true,"device_hub":false,"plan":"[{\"runtime\":\"newest\",\"device\":\"iPhone SE (3rd generation)|iPhone 16e\",\"scenarios\":\"none\"}]"},{"label":"iOS 27, iPhone 16 (393 x 852)","key":"ios27","runner":"xcode-27","optional":true,"device_hub":true,"plan":"[{\"runtime\":\"newest\",\"device\":\"iPhone 16|iPhone 17|iPhone 15 Pro\",\"scenarios\":\"none\"}]"}'
+          if [ "$DEVICES" = "all" ]; then list="$core,$more"; else list="$core"; fi
+          echo "matrix={\"include\":[$list]}" >> "$GITHUB_OUTPUT"
+          echo "matrix: $DEVICES"
+
+  simulator:
+    name: ${{ matrix.label }}
+    needs: plan
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 110
+    continue-on-error: ${{ matrix.optional }}
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    env:
+      NEXT_TELEMETRY_DISABLED: "1"
+      OUT: ${{ github.workspace }}/ios-simulator-out
+      APP_PORT: "3000"
+      PROXY_PORT: "3080"
+      SIM_PLAN: ${{ matrix.plan }}
+      SIM_MODES: "safari,standalone"
+      COLD_LAUNCHES: ${{ inputs.launches || 'terminate*6,turn,sideways,warm' }}
+      SAFARI_LOADS: ${{ inputs.safari_loads || '3' }}
+      FAIL_ON_MOVED: "1"
+      RECORD_VIDEO: "0"
+      DRIVER_BUDGET_MIN: "80"
+      # AXe: simulator taps, swipes and the accessibility tree (Xcode 26 and 27). Pinned release,
+      # checked against its SHA-256.
+      AXE_VERSION: "1.8.0"
+      AXE_SHA256: "7b76340b72e90d0f211bc7c4636f15009076eff07acef2f2b632b175debd8834"
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+        timeout-minutes: 10
+      - name: Production build
+        run: pnpm build
+        timeout-minutes: 20
+
+      - name: What this image has (Xcode, iOS runtimes, device types)
+        timeout-minutes: 5
+        run: |
+          mkdir -p "$OUT"
+          { sw_vers; echo; xcodebuild -version; echo; xcode-select -p; echo; ls -d /Applications/Xcode*.app; echo; safaridriver --version || true; } 2>&1 | tee "$OUT/image.txt"
+          xcrun simctl list runtimes -j > "$OUT/runtimes.json"
+          xcrun simctl list devicetypes -j > "$OUT/devicetypes.json"
+          xcrun simctl list runtimes
+
+      - name: AXe ${{ env.AXE_VERSION }}
+        timeout-minutes: 5
+        run: |
+          dir="$RUNNER_TEMP/axe"
+          rm -rf "$dir" && mkdir -p "$dir"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/axe.tar.gz" "https://github.com/cameroncooke/AXe/releases/download/v${AXE_VERSION}/AXe-macOS-v${AXE_VERSION}-universal.tar.gz"
+          echo "${AXE_SHA256}  $RUNNER_TEMP/axe.tar.gz" | shasum -a 256 -c -
+          tar -xzf "$RUNNER_TEMP/axe.tar.gz" -C "$dir"
+          if ! "$dir/axe" --version; then
+            # As the Homebrew formula does: an ad-hoc signature on the binary and its frameworks.
+            for f in "$dir"/Frameworks/*.framework; do codesign --force --sign - --timestamp=none "$f"; done
+            codesign --force --sign - --timestamp=none "$dir/axe"
+            "$dir/axe" --version
+          fi
+          echo "AXE_BIN=$dir/axe" >> "$GITHUB_ENV"
+
+      - name: Device Hub (Xcode 27 drives simulators through it)
+        if: matrix.device_hub
+        timeout-minutes: 3
+        run: |
+          app="$(xcode-select -p)"
+          app="${app%/Contents/Developer}/Contents/Applications/DeviceHub.app"
+          if [ ! -d "$app" ]; then echo "::warning::No Device Hub at $app"; exit 0; fi
+          pkill -x Simulator || true
+          open -g "$app"
+          for _ in $(seq 1 30); do
+            if pgrep -f "$app/Contents/MacOS/DeviceHub" >/dev/null; then echo "Device Hub is running"; exit 0; fi
+            sleep 1
+          done
+          echo "::warning::Device Hub did not start"
+
+      - name: ffmpeg (frame analysis of the launch videos; the run goes on without it)
+        continue-on-error: true
+        timeout-minutes: 8
+        run: command -v ffmpeg || brew install ffmpeg
+
+      - name: Start the app on the in-memory demo database
+        timeout-minutes: 4
+        env:
+          UNIIVERSE_DB_MODE: memory
+          UNIIVERSE_SEED_DEMO: "true"
+          UNIIVERSE_REQUIRE_AUTH: "false"
+          UNIIVERSE_JOB_LOGS: silent
+          DATABASE_URL: ""
+          RIOT_API_KEY: ""
+          UNIIVERSE_FAKE_RIOT_IDS: "1"
+        run: |
+          nohup pnpm start -p "$APP_PORT" > "$RUNNER_TEMP/app.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/app.pid"
+          for _ in $(seq 1 90); do
+            if curl -fsS -o /dev/null "http://127.0.0.1:$APP_PORT/api/health"; then echo "The app answers"; exit 0; fi
+            sleep 2
+          done
+          tail -n 40 "$RUNNER_TEMP/app.log"
+          exit 1
+
+      - name: Drive the simulators
+        timeout-minutes: 85
+        run: node .github/ios-simulator/driver.mjs
+
+      - name: Summary
+        if: always()
+        run: |
+          if [ -f "$OUT/summary.md" ]; then cat "$OUT/summary.md" >> "$GITHUB_STEP_SUMMARY"; else echo "No summary: read driver.log in the artifact." >> "$GITHUB_STEP_SUMMARY"; fi
+
+      - name: Stop the simulators and the app; keep their logs
+        if: always()
+        timeout-minutes: 5
+        run: |
+          xcrun simctl shutdown all || true
+          if [ -f "$RUNNER_TEMP/app.pid" ]; then kill "$(cat "$RUNNER_TEMP/app.pid")" 2>/dev/null || true; fi
+          mkdir -p "$OUT"
+          tail -n 300 "$RUNNER_TEMP/app.log" > "$OUT/app-log-tail.txt" 2>/dev/null || true
+          if [ -d "$HOME/Library/Logs/com.apple.WebDriver" ]; then cp -R "$HOME/Library/Logs/com.apple.WebDriver" "$OUT/webdriver-logs" || true; fi
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: ios-simulator-${{ matrix.key }}-${{ github.run_attempt }}
+          path: ios-simulator-out
+          retention-days: 7
+          if-no-files-found: warn
