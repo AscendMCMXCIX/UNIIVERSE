@@ -960,6 +960,13 @@ struct Fake {
     guid_form: bool,
     load_error: Option<NoReading>,
     names: Mutex<Vec<String>>,
+    /// `mount_volume`'s answers for a letter, one per call, before `letters` answers: a letter
+    /// that moves to another volume, or goes, during a reading.
+    mounts: Mutex<HashMap<char, VecDeque<Option<VolumeName>>>>,
+    /// Each letter `mount_volume` was asked for, in order.
+    mount_calls: Mutex<Vec<char>>,
+    /// Each letter the shell reader was asked to read, in order (shared with each `FakeShell`).
+    shell_calls: Arc<Mutex<Vec<char>>>,
     /// Readers that hang until the test drops the sender.
     hang_fve: Option<Arc<Mutex<Receiver<()>>>>,
     hang_shell: Option<Arc<Mutex<Receiver<()>>>>,
@@ -989,6 +996,16 @@ impl Fake {
 
 impl FveCall for Fake {
     fn mount_volume(&self, letter: char) -> Option<VolumeName> {
+        self.mount_calls.lock().unwrap().push(letter);
+        if let Some(answer) = self
+            .mounts
+            .lock()
+            .unwrap()
+            .get_mut(&letter)
+            .and_then(VecDeque::pop_front)
+        {
+            return answer;
+        }
         self.letters
             .iter()
             .find(|(_, mounted)| *mounted == letter)
@@ -1011,10 +1028,12 @@ impl FveCall for Fake {
 struct FakeShell {
     shells: HashMap<char, Shell>,
     hang: Option<Arc<Mutex<Receiver<()>>>>,
+    calls: Arc<Mutex<Vec<char>>>,
 }
 
 impl ShellRead for FakeShell {
     fn read(&mut self, letter: char) -> Shell {
+        self.calls.lock().unwrap().push(letter);
         if let Some(hang) = &self.hang {
             let _ = hang.lock().unwrap().recv();
         }
@@ -1062,6 +1081,7 @@ impl Platform for Fake {
         FakeShell {
             shells: self.shells.clone(),
             hang: self.hang_shell.clone(),
+            calls: Arc::clone(&self.shell_calls),
         }
     }
 }
@@ -1493,6 +1513,69 @@ fn guid_form_through_the_reading() {
         "{}",
         names.len()
     );
+}
+
+/// The shell's letter, checked just before and just after its reading (§1.8), on the shipping
+/// path: in the GUID form (`GUID_FORM`) fveapi reads each volume by its GUID and never asks for
+/// the letter, so these two checks alone keep the shell's answer to the volume (RV-G1-2). Reads
+/// E:, F: and C:, with `mounts` as `mount_volume`'s first answers for E: and the shell's 2 for E:,
+/// which would veto E:'s confirmed fveapi reading if it were E:'s. Whatever the letter does, E:
+/// stays confirmed: fveapi read it by its GUID, and the shell's answer is not its.
+fn read_as_e_moves(mounts: Vec<Option<VolumeName>>) -> Protection<Fake> {
+    let (mut fake, request) = two_volumes(ON, ON, 0x4);
+    fake.guid_form = GUID_FORM;
+    fake.shells.insert('E', i4(2));
+    fake.mounts
+        .lock()
+        .unwrap()
+        .insert('E', VecDeque::from(mounts));
+    let reader = Protection::new(fake);
+    let reading = reader.read(request);
+    assert!(
+        reading.volumes.iter().all(|volume| volume.fve.guid_form),
+        "GUID_FORM: fveapi reads each volume by its GUID"
+    );
+    let names = reader.platform.names.lock().unwrap().clone();
+    assert!(
+        names.iter().any(|name| name == volume(1).device()),
+        "{}",
+        names.len()
+    );
+    let e = &reading.volumes[0];
+    assert_eq!(
+        (e.letter, e.shell, e.judgement),
+        (Some('E'), Shell::Letter, Judgement::Confirmed)
+    );
+    assert!(reading.decision.confirmed);
+    assert!(!describe(&reading).contains("shellVeto"));
+    reader
+}
+
+/// How many times `letter` is in `calls`.
+fn asked(calls: &Mutex<Vec<char>>, letter: char) -> usize {
+    calls
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|&&asked| asked == letter)
+        .count()
+}
+
+/// E: names volume 1 just before the shell's reading, and volume 2 just after it: the 2 the shell
+/// read is volume 2's, and vetoes nothing of E:'s.
+#[test]
+fn shell_letter_checked_after_its_reading() {
+    let reader = read_as_e_moves(vec![Some(volume(1)), Some(volume(2))]);
+    assert_eq!(asked(&reader.platform.mount_calls, 'E'), 2);
+    assert_eq!(asked(&reader.platform.shell_calls, 'E'), 1);
+}
+
+/// E: names no volume just before the shell's reading: the shell is never asked for it.
+#[test]
+fn shell_letter_checked_before_its_reading() {
+    let reader = read_as_e_moves(vec![None]);
+    assert_eq!(asked(&reader.platform.shell_calls, 'E'), 0);
+    assert_eq!(asked(&reader.platform.mount_calls, 'E'), 1);
 }
 
 #[test]
