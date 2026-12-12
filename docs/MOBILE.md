@@ -1021,3 +1021,40 @@ onboarding pages, the Library, Settings and the Card Studio; each is checked in 
 
 - **The list:** 64px rows (52px from `sm`), a picture, the name and `@username`, at most one state chip; last sign-in from `md`. No buttons on the rows. The status filter is a select in the search row on phones (the chips from `sm`), and Add account is an icon button at its end that opens a sheet, so the first row starts within the first screen (at or above 300px at 375, 220px at 1440: `e2e/admin-people.spec.ts`).
 - **The person view:** the whole screen on phones (`DetailModal` standard), a window from `sm`. Its address is `?person=` under the shared history rule (`useAddressItem`, docs/DESIGN_SYSTEM.md): the system Back closes it with the list's scroll kept, ‹ › replace the entry. Its Danger zone is a closed `Fold`.
+
+### The offline page (12 Dec 2026)
+
+**What the owner saw.** The installed app on an iPhone with full 5G showed "You're offline" and
+stayed there. Production was answering (health 200, no deploy).
+
+**Cause** (reproduced in Chromium and WebKit with a proxy that resets the page's requests; routes
+cannot reach a service worker's own requests):
+
+- the service worker (`public/sw.js`) answered a failed navigation preload with the offline page at
+  once, without asking the network again. The browser's own retries happen within about 2 ms, so a
+  glitch of a few milliseconds was enough: iOS reusing a connection the server has closed, or the
+  radio waking as the app opens (Apple developer forums threads 796906 and 826724 describe both);
+- the offline page reloaded only on the `online` event, which fires only after the device was
+  offline. On a phone that never went offline it never fires, so the page stayed until "Try again".
+
+The start address `/` (a 307 to the right page) is not involved: it loads through the worker with
+navigation preload in both engines.
+
+**The fix.** The worker asks the network again after a failed preload, with pauses of 0.5, 1.5 and
+3 seconds (about 5 seconds in all, only while the device says it is online; costs a request only
+when one failed). If the page still cannot load, the offline page shows at the same address. It says
+"You're offline" only when `navigator.onLine` is false, otherwise that the page didn't load and is
+tried again, and it loads the page again by itself: on `online`, when the app comes back into view,
+and when a HEAD of `/offline.html` (a static file, no server function) answers, asked 2 seconds after
+it shows and then less often, up to once a minute, only while the page is in view. It loads the address
+with `location.replace` (a GET), never `location.reload`, so a form whose POST failed is not sent
+again. After five such loads in a row that still failed (counted in `sessionStorage` for 10 minutes)
+it stops asking and waits for the app to come back into view, for `online` or for "Try again", so a
+server that keeps failing is not asked once a minute for good. A navigation the person left (another
+link, the app closed) is not asked again.
+
+**Tests:** `e2e/offline-recovery.spec.ts` (a resetting proxy in front of the test server: a short
+failure loads the page with no offline page; a longer one shows the offline page, which reloads by
+itself when the server answers while `navigator.onLine` stays true; a failed form is never sent
+again; after five loads in a row it waits for the person); `e2e/pwa.spec.ts` (offline and
+back online); `src/components/service-worker.test.ts` (the cache's name follows the page).
