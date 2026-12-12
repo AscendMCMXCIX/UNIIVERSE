@@ -13,6 +13,7 @@ mod links;
 mod opener;
 pub mod secure;
 pub mod server;
+pub mod session;
 pub mod updates;
 mod window;
 mod window_state;
@@ -34,9 +35,10 @@ fn server_client(
     version: &str,
 ) -> std::result::Result<server::ServerClient, String> {
     let origin = server::parse_origin(SERVER_ORIGIN).map_err(|e| e.to_string())?;
-    let host = origin.host_str().unwrap_or_default().to_owned();
-    // The session is the running build's own: the test shell's is never the release shell's.
-    let tokens = secure::platform_token_store(identifier, &host).map_err(|e| e.to_string())?;
+    // The session is the running build's own with this server: the test shell's is never the
+    // release shell's, and a server on another port of the same host has its own.
+    let authority = secure::authority(&origin);
+    let tokens = secure::platform_token_store(identifier, &authority).map_err(|e| e.to_string())?;
     server::ServerClient::new(origin, tokens, version).map_err(|e| e.to_string())
 }
 
@@ -73,8 +75,9 @@ pub fn run() {
     // requests and the image sources' User-Agent name it (K11).
     let version = context.package_info().version.to_string();
     // The running build's identifier: tauri.conf.json's, or the test shell's own
-    // (tauri.test.conf.json). Its session token is stored under it (src/secure.rs), as its data
-    // folder, instance lock and window class are named after it.
+    // (tauri.test.conf.json). Its session's credentials are named after it and the server's
+    // authority (src/secure.rs), as its data folder, instance lock and window class are named
+    // after it.
     let identifier = context.config().identifier.clone();
     let mut builder = tauri::Builder::default();
     if updates::configured(context.config()) {
