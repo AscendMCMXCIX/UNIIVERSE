@@ -414,7 +414,7 @@ fn the_window_s_size_and_position_are_saved_before_an_update_installs() {
 
 /// Every print in the shell: the file under src/, the line, and why it holds no address. A print
 /// that is not here fails the_shell_prints_no_address until it is listed with its reason.
-const PRINTS: [(&str, &str, &str); 10] = [
+const PRINTS: [(&str, &str, &str); 11] = [
     (
         "links.rs",
         "eprintln!(\"{}\", describe(request, kind, opened, url));",
@@ -470,6 +470,13 @@ const PRINTS: [(&str, &str, &str); 10] = [
         "images/store.rs",
         "eprintln!(\"skipped: no folder here refuses changes to this account\");",
         "the same note in a second unit test",
+    ),
+    (
+        "web_folder.rs",
+        "eprintln!(\"{}\", sweep_line(swept));",
+        "the sweep's note in development builds: counts only, never a path or a folder's name \
+         (src/web_folder.rs, sweep_line, and its test \
+         sweep_runs_on_its_own_thread_and_notes_counts_only)",
     ),
 ];
 

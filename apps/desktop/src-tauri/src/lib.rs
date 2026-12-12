@@ -14,6 +14,7 @@ mod opener;
 pub mod secure;
 pub mod server;
 pub mod updates;
+pub mod web_folder;
 mod window;
 mod window_state;
 

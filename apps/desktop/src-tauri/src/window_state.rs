@@ -41,7 +41,7 @@ use crate::window::MAIN;
 /// The file's name in the app's local data folder.
 pub const STATE_FILE: &str = "window-state.json";
 /// Where a save is written before it replaces the file, in the same folder.
-const TEMPORARY_FILE: &str = "window-state.json.tmp";
+pub const TEMPORARY_FILE: &str = "window-state.json.tmp";
 /// The largest file read; a larger one counts as no save, and is not read.
 pub const MAX_BYTES: u64 = 4096;
 /// The waits before each new attempt to read the file after an error other than NotFound. On
