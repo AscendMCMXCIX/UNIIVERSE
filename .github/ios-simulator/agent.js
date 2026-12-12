@@ -305,7 +305,7 @@
     return function () {
       try {
         return fn.apply(this, arguments);
-      } catch {
+      } catch (e) {
         post("agent-error", { message: String(e && e.message ? e.message : e).slice(0, 300) });
       }
     };
