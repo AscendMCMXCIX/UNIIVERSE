@@ -9,6 +9,7 @@ function launch(o: { standalone?: boolean; screen?: [number, number]; inner: [nu
   if (o.stored !== undefined) store.set(LAUNCH_INSETS_KEY, JSON.stringify(o.stored));
   const appended: { tag: string; textContent?: string; style: { cssText: string }; dataset: Record<string, string>; setAttribute: () => void }[] = [];
   let observer: (() => void) | null = null;
+  let observeOptions: unknown = null;
   const listeners: Record<string, () => void> = {};
   let insets = o.insets ?? { t: 0, r: 0, b: 0, l: 0 };
   const make = (tag: string) => ({ tag, textContent: undefined as string | undefined, style: { cssText: "" }, dataset: {} as Record<string, string>, setAttribute() {} });
@@ -25,7 +26,7 @@ function launch(o: { standalone?: boolean; screen?: [number, number]; inner: [nu
     },
     getComputedStyle: () => ({ paddingTop: `${insets.t}px`, paddingRight: `${insets.r}px`, paddingBottom: `${insets.b}px`, paddingLeft: `${insets.l}px` }),
     matchMedia: () => ({ matches: win.innerHeight >= win.innerWidth }),
-    ResizeObserver: class { constructor(cb: () => void) { observer = cb; } observe() {} },
+    ResizeObserver: class { constructor(cb: () => void) { observer = cb; } observe(_el: unknown, opts: unknown) { observeOptions = opts; } },
     addEventListener: (type: string, cb: () => void) => { listeners[type] = cb; },
   };
   const doc = {
@@ -37,6 +38,7 @@ function launch(o: { standalone?: boolean; screen?: [number, number]; inner: [nu
   new Function("window", "document", LAUNCH_FRAME_SCRIPT)(win, doc);
   return {
     css: appended.find((e) => e.tag === "style")?.textContent ?? null,
+    observeOptions: () => observeOptions,
     stored: () => (store.has(LAUNCH_INSETS_KEY) ? JSON.parse(store.get(LAUNCH_INSETS_KEY)!) : null),
     /** iOS reports new insets (the probe's size changes). */
     report(next: Insets, inner?: [number, number]) {
@@ -56,43 +58,72 @@ describe("LAUNCH_FRAME_SCRIPT", () => {
     expect(launch({ standalone: undefined as unknown as boolean, inner: [393, 852], stored: { s: "393x852@3", p: upright } }).css).toBeNull();
   });
 
-  it("gives the screen's height for each orientation, guarded by the full screen's width", () => {
-    const { css } = launch({ inner: [393, 852] });
-    expect(css).toBe("@media (orientation:portrait) and (width:393px){:root{--screen-h:852px}}@media (orientation:landscape) and (width:852px){:root{--screen-h:393px}}");
+  it("gives the screen's height only where the viewport was seen to reach it, guarded by the full screen's width", () => {
+    const seen = launch({ inner: [393, 793], stored: { s: "393x852@3", p: { ...upright, f: 1 }, l: { ...sideways, f: 1 } } });
+    expect(seen.css).toBe(
+      "@media (orientation:portrait) and (width:393px){:root{--screen-h:852px;--boot-safe-top:59px;--boot-safe-right:0px;--boot-safe-bottom:34px;--boot-safe-left:0px}}" +
+        "@media (orientation:landscape) and (width:852px){:root{--screen-h:393px;--boot-safe-top:0px;--boot-safe-right:59px;--boot-safe-bottom:21px;--boot-safe-left:59px}}",
+    );
+    // Nothing remembered and no shortfall: nothing to correct, so no height either.
+    expect(launch({ inner: [393, 852] }).css).toBe("");
   });
 
-  it("first frame of a later launch: the insets this screen reported before, in both orientations", () => {
+  it("insets remembered from a viewport that never reached the screen: the insets, not the screen's height", () => {
     const { css } = launch({ inner: [393, 793], stored: { s: "393x852@3", p: upright, l: sideways } });
-    expect(css).toContain("@media (orientation:portrait) and (width:393px){:root{--screen-h:852px;--boot-safe-top:59px;--boot-safe-right:0px;--boot-safe-bottom:34px;--boot-safe-left:0px}}");
-    expect(css).toContain("@media (orientation:landscape) and (width:852px){:root{--screen-h:393px;--boot-safe-top:0px;--boot-safe-right:59px;--boot-safe-bottom:21px;--boot-safe-left:59px}}");
+    expect(css).toContain("@media (orientation:portrait) and (width:393px){:root{--boot-safe-top:59px;--boot-safe-right:0px;--boot-safe-bottom:34px;--boot-safe-left:0px}}");
+    expect(css).not.toContain("--screen-h");
+  });
+
+  it("phones only: an iPad's installed app is left alone", () => {
+    expect(launch({ screen: [820, 1180], inner: [820, 1100], stored: { s: "820x1180@3", p: { ...upright, f: 1 } } }).css).toBeNull();
   });
 
   it("first launch ever on a short viewport (iOS 26.5): the status bar's inset from the shortfall, nothing stored for it", () => {
     const run = launch({ inner: [393, 793] });
-    expect(run.css).toContain("--boot-safe-top:59px;--boot-safe-right:0px;--boot-safe-bottom:0px;--boot-safe-left:0px");
+    expect(run.css).toBe("@media (orientation:portrait) and (width:393px){:root{--screen-h:852px;--boot-safe-top:59px;--boot-safe-right:0px;--boot-safe-bottom:0px;--boot-safe-left:0px}}");
     expect(run.stored()).toBeNull();
   });
 
   it("ignores what another screen (or Display Zoom) stored, and a shortfall too large to be a status bar", () => {
-    expect(launch({ inner: [393, 852], stored: { s: "375x812@3", p: upright } }).css).not.toContain("--boot-safe");
-    expect(launch({ inner: [393, 600] }).css).not.toContain("--boot-safe");
+    expect(launch({ inner: [393, 852], stored: { s: "375x812@3", p: { ...upright, f: 1 } } }).css).toBe("");
+    expect(launch({ inner: [393, 600] }).css).toBe("");
   });
 
   it("remembers the insets iOS reports, per orientation, only at the full screen's width, and never all zero", () => {
     const run = launch({ inner: [393, 793] });
     run.report({ t: 0, r: 0, b: 0, l: 0 });
     expect(run.stored()).toBeNull();
+    expect(run.observeOptions()).toEqual({ box: "border-box" });
     run.report(upright, [393, 852]);
-    expect(run.stored()).toEqual({ s: "393x852@3", p: upright });
+    expect(run.stored()).toEqual({ s: "393x852@3", p: { ...upright, f: 1 } });
     run.report(sideways, [852, 393]);
-    expect(run.stored()).toEqual({ s: "393x852@3", p: upright, l: sideways });
-    // A narrower window (Split View on an iPad) is not the screen: nothing stored.
+    expect(run.stored()).toEqual({ s: "393x852@3", p: { ...upright, f: 1 }, l: { ...sideways, f: 1 } });
+    // A narrower window is not the screen: nothing stored.
     run.report({ t: 24, r: 0, b: 20, l: 0 }, [500, 393]);
-    expect(run.stored()).toEqual({ s: "393x852@3", p: upright, l: sideways });
+    expect(run.stored()).toEqual({ s: "393x852@3", p: { ...upright, f: 1 }, l: { ...sideways, f: 1 } });
+  });
+
+  it("first launch on a short viewport: iOS reports the bottom while the top still reads 0, and the top from the shortfall is kept", () => {
+    const run = launch({ inner: [393, 793] });
+    run.report({ t: 0, r: 0, b: 34, l: 0 });
+    expect(run.stored()).toEqual({ s: "393x852@3", p: { t: 59, r: 0, b: 34, l: 0 } });
+    run.report(upright, [393, 852]);
+    expect(run.stored()).toEqual({ s: "393x852@3", p: { ...upright, f: 1 } });
+  });
+
+  it("a partial report while iOS is still measuring never turns a known inset back to 0", () => {
+    const run = launch({ inner: [393, 852], stored: { s: "393x852@3", p: { ...upright, f: 1 } } });
+    run.report({ t: 59, r: 0, b: 0, l: 0 });
+    expect(run.stored()).toEqual({ s: "393x852@3", p: { ...upright, f: 1 } });
+    // A viewport short of the screen keeps the remembered full-height flag.
+    run.report({ t: 59, r: 0, b: 40, l: 0 }, [393, 793]);
+    expect(run.stored()).toEqual({ s: "393x852@3", p: { t: 59, r: 0, b: 40, l: 0, f: 1 } });
   });
 
   it("refuses values no inset could be, and survives blocked storage", () => {
     expect(launch({ inner: [393, 852], stored: { s: "393x852@3", p: { t: 9999, r: -4, b: "x", l: 0 } } }).css).toContain("--boot-safe-top:0px;--boot-safe-right:0px;--boot-safe-bottom:0px;--boot-safe-left:0px");
-    expect(launch({ inner: [393, 852], storageThrows: true }).css).toContain("--screen-h:852px");
+    const blocked = launch({ inner: [393, 793], storageThrows: true });
+    expect(blocked.css).toContain("--screen-h:852px;--boot-safe-top:59px");
+    blocked.report(upright, [393, 852]);
   });
 });

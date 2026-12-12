@@ -472,70 +472,83 @@ ask before leaving the page; Safari on iPhone and iPad never asks, so there the 
 and the typing is lost, as a manual reload would lose it. `e2e/new-version.spec.ts` runs the game
 case on the phone and tablet projects (a tablet's game opens under its card).
 
-### The installed app's cold launch (11 Dec 2026)
+### The installed app's cold launch (11 Dec 2026, measured and fixed 12 Dec 2026)
 
 **What the owner saw.** Opening the installed app from the Home Screen on an iPhone, the page was
 placed wrong and an empty band lay under the bottom tab bar; a moment later it corrected itself with
 nothing touched. Every launch from closed (a cold launch); not a Safari tab.
 
-**Why.** The installed app draws under the status bar (`layout.tsx`: `statusBarStyle:
-"black-translucent"`, `viewportFit: "cover"`). In that configuration WebKit can lay a cold launch out
-in a viewport short of the screen by the status bar's height (WebKit bugs 254868, 301108; 323322, the
-root's clientHeight short by the status bar, already noted in `src/lib/screen.ts`). The root's 100%,
-`dvh` and the box every fixed element is placed in all end that far above the screen's foot, so the
-tab bar (`fixed bottom-0`, `mobile-nav.tsx`) floats a status bar up, its home-indicator padding
-under it, and the shell's `min-h-dvh` column ends short. When WebKit measures the viewport again the
-same CSS lands where it belongs: that is the correction the owner saw, with no script involved.
-Reports from other installed apps describe the same shortfall, equal to the top safe-area inset
-(47–62pt by model), and one more fact: WebKit keeps the short viewport only while the document is
-shorter than the screen (frappe-ui #1289, in the iOS 26.2 Simulator). UNIIVERSE's root was exactly
-`height: 100%` of the short box, so it was never taller.
+**What was measured** (the iOS Simulator workflow, docs/IOS_SIMULATOR.md: a script in the page records
+the shell's geometry in every frame of a launch, and the launch is filmed). On a cold launch of the
+installed app, iOS draws its first frames before it knows the screen:
 
-**What it was not:** React hydration (shown by the browser tests: the frame's
-vertical layout is CSS alone; `e2e/cold-launch.spec.ts` records every frame from the server's first
-to the hydrated page, the scripts held back, and none differs, in Chromium before the fix as after).
-Read from the code: the service worker (network first, it caches only the offline page, so it never draws an old
-shell); the posture queries (no iPhone's short viewport crosses their 480px and 700px lines);
-`ScrollOnNavigate` (it skips the first render); the font swap (it can move a line break, not a bar).
+- every `env(safe-area-inset-*)` reads **0** (iOS 26.2 and 26.5, iPhone 16 and SE): the top bar sits
+  under the clock and the tab bar has no home-indicator padding;
+- on iOS 26.5 the viewport is also **short of the screen by the status bar**: `innerHeight`, `100%`,
+  `dvh`, `lvh` and the box fixed elements are placed in are 793 on an 852-point iPhone 16, so the tab
+  bar floats 59 points up with the band under it;
+- 1–3 seconds later iOS measures again and the same CSS lands where it belongs. That is the
+  correction the owner saw, with no script involved.
+- `screen.width` and `screen.height` are right from the first frame.
 
-**The fix** (`globals.css`, "The installed app's first frame"), in the installed display modes only:
+CSS alone cannot fix this: the first frame's CSS sees only the wrong values. The first attempt
+(#396, `html { min-height: min(100lvh, calc(100% + env(safe-area-inset-top))) }`) changed nothing in
+the Simulator, because `lvh` and the inset are wrong in the same frame. It has been removed.
 
-```css
-html { min-height: min(100lvh, calc(100% + env(safe-area-inset-top))); }
-```
+**What it was not:** React hydration (the browser tests record every frame from the server's first to
+the hydrated page with the scripts held back, and none differs); the service worker (network first,
+it never draws an old shell); the posture queries; `ScrollOnNavigate`; the font swap.
 
-The root is at least its usual height plus the status bar's inset, so WebKit is expected to lay the
-page out in the whole screen from the first layout, before any script has run, and the tab bar to sit
-on the screen's foot in the first frame and stay there. This is the rule frappe-ui verified in the
-iOS 26.2 Simulator as a Home Screen app (#1289); on a real iPhone it is for item 8 of
-docs/OWNER_CHECKLIST.md to confirm. It relies on `100lvh` being the whole screen at launch, as the
-reports find it where `dvh` and `100%` are short; were `lvh` short too (this file lists `lvh` among
-the readings iOS 26.1 got wrong, 301994), `min()` would pick it and the rule would change nothing,
-no worse than before. It is capped at `100lvh`, the whole screen: where the
-viewport is already right (a warm launch, after WebKit has measured again, an Android or desktop
-install) `100%` is the screen and the root is exactly the screen, so nothing scrolls. A Safari tab
-is not an installed display mode and is untouched. Nothing else changed: the tab bar, the shell and
-every window keep their CSS, which follows the corrected viewport. No measuring, no waiting, no
-per-device spacing.
+**The fix** (`src/components/launch-frame.ts`, `globals.css` "The installed app's first frame").
+What the page can know in the first frame, without any device's figures: the screen's size, and the
+insets this same screen reported on an earlier launch. A small script, first in `<head>` and only in
+iOS's installed app (`navigator.standalone`), writes one `<style>` before the first frame:
 
-**What the tests hold, and what they cannot.** `e2e/cold-launch.spec.ts` (phone project) launches
-Team, a profile, Leaderboards and Settings in Safari's tab and as the installed app (its display mode
-and an iPhone's safe areas told to Chromium), cold, warm, slow, smaller, sideways and turned while
-the scripts are held: every frame, held and hydrated, is the same layout, the tab bar on the
-viewport's foot with the home indicator's padding, the root never taller than the screen, and the
-installed app's rule present in the first frame's styles. `e2e/webkit.spec.ts` checks the same
-first frame against the hydrated page in Safari's engine, in its tab and with the installed app's
-display mode answered in the stylesheet, where the rule must leave the root the screen's height
-(WebKit's own `lvh`). These hold the layout where the viewport is right and catch a shift after
-hydration or the rule's loss; they cannot fail on iOS's short viewport itself. Neither Chromium nor Playwright's WebKit
-lays a launch out in a short viewport, so whether iOS now gives the full viewport on a cold launch
-is for an iPhone: docs/OWNER_CHECKLIST.md, item 8.
+- `--screen-h`, the screen's height, and `--boot-safe-*`, the insets this screen reported before, in
+  one block per orientation, each guarded by the full screen's width (`@media (orientation) and
+  (width)`), so a turn of the phone switches block by CSS alone;
+- `--screen-h` only where the viewport has been seen to reach the whole screen in that orientation
+  (remembered as `f:1`), or where this launch's own shortfall shows it;
+- on the very first launch, with nothing remembered, the top inset from the shortfall
+  (`screen.height − innerHeight`, when it is a plausible status bar).
 
-**If an iPhone still shows the band:** first, if a short page now scrolls by about a status bar,
-WebKit kept the short viewport and the root outgrew it; either way the remaining lever is the status bar's style (`black` or
-`default` instead of `black-translucent`): WebKit then lays the page out below the status bar, and
-the shortfall has nothing to come from. It changes the approved full-bleed look and needs the app
-added to the Home Screen again, so it is the owner's decision, not a quiet change.
+The CSS reads every inset through `--safe-*` = `max(env(), var(--boot-safe-*, 0px))` (no
+`env(safe-area-inset-*)` anywhere else: `src/app/safe-area.test.ts`); the shell's least height is
+`--screen-h`, and everything fixed to the screen's foot (tab bar, bottom sheets, windows and their
+backdrop, the backdrop art, Peek) adds the viewport's shortfall (`bottom-screen`, `bottom-tabbar`).
+So the first frame is already the settled layout, and when iOS reports the real values, nothing moves.
+Then a hidden probe padded by the four `env()` insets is watched (a ResizeObserver and `resize`, no
+timer) and the insets are stored for the next launch (`uniiverse.launch-insets.v1`, Settings → On this
+device; per screen size and pixel ratio, so Display Zoom or another phone starts afresh; a side read as
+0 keeps what is known; phones only).
+
+No delay, no hidden page, no forced reload, no device table. Outside iOS's installed app (Safari's
+tab, Android, desktop) the script does nothing and `--safe-*` is plain `env()`.
+
+**The one launch it cannot know:** the first launch after adding the app to the Home Screen (or after
+clearing "This screen's edges"). The top is known from the shortfall on iOS 26.5, but the bottom
+inset (and on iOS 26.2 the top) is unknown until iOS reports it, so the tab bar's home-indicator
+padding can grow once on that launch only. Every later launch draws the settled layout first.
+
+**How it is tested:**
+
+- `src/components/launch-frame.test.ts`: the script's decisions (what it writes, stores, refuses).
+- `e2e/cold-launch.spec.ts` (Chromium, phone): replays iOS's first frames: zero insets and, for 26.5, a
+  viewport short of the screen (`screen` 852, viewport 793), then the real values while the scripts
+  are held, across Team, a profile, Leaderboards and Settings; every frame, from the server's first, is
+  checked against the settled layout. With the script removed these tests fail (checked 12 Dec 2026).
+- `e2e/webkit.spec.ts`: the same first frame against the hydrated page in Safari's engine.
+- The iOS Simulator workflow (docs/IOS_SIMULATOR.md): real iOS WebKit, repeated cold launches from
+  the Home Screen icon, a turn, a sideways launch, a warm launch and Safari loads, each launch's first
+  frame compared with its settled frame ("RIGHT" or "MOVED"). Run it before releasing anything that
+  touches the shell, safe areas, viewport units or fixed positioning.
+- A physical iPhone remains the final word (docs/OWNER_CHECKLIST.md, item 8): the Simulator runs iOS's
+  WebKit, but not the device's own launch timing.
+
+**Rules that keep it fixed:** read safe areas through `var(--safe-*)` and the `*-safe*` utilities,
+never `env()`; give the shell `min-h-app`, not `min-h-dvh`/`min-h-screen`; fix things to the screen's
+foot with `bottom-screen` or `bottom-tabbar`, not `bottom-0`; take a height for JS layout from
+`layoutHeight()` (`src/lib/screen.ts`), not `innerHeight`.
 
 ### The phone header budget (S2b, 20 Nov 2026)
 

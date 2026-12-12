@@ -127,6 +127,8 @@ test("held sideways and turned: no tab bar sideways, and a turn before the scrip
       whileHeld: async () => {
         await page.setViewportSize(SIDEWAYS);
         await expect.poll(() => page.evaluate(() => getComputedStyle(document.querySelector("[data-testid=phone-tabbar]")!).display)).toBe("none");
+        // A sideways frame drawn and recorded (frames are read once per animation frame) before turning back.
+        await expect.poll(() => page.evaluate((w) => (window as unknown as { __frames: { width: number }[] }).__frames.some((f) => f.width === w), SIDEWAYS.width)).toBe(true);
         await page.setViewportSize(UPRIGHT);
         await expect.poll(() => page.evaluate(() => getComputedStyle(document.querySelector("[data-testid=phone-tabbar]")!).display)).not.toBe("none");
       },
@@ -188,7 +190,7 @@ for (const ios of [{ name: "26.5 (short viewport)", first: { width: 393, height:
       const page = await context.newPage();
       await safeAreas(page, INSETS.installed);
       await page.goto("/team");
-      await expect.poll(() => page.evaluate(() => localStorage.getItem("uniiverse.launch-insets.v1"))).toBe(JSON.stringify({ s: "393x852@2", p: { t: 59, r: 0, b: 34, l: 0 } }));
+      await expect.poll(() => page.evaluate(() => localStorage.getItem("uniiverse.launch-insets.v1"))).toBe(JSON.stringify({ s: "393x852@2", p: { t: 59, r: 0, b: 34, l: 0, f: 1 } }));
       await page.close();
     }
     for (const route of PAGES) {
@@ -236,7 +238,7 @@ test("iOS's first frames on the first launch ever (26.5): the top bar clears the
   await context.close();
 });
 
-test("nothing of the launch correction outside the installed app on iOS: a Safari tab and Android's installed app keep plain env() insets", async ({ browser, baseURL }) => {
+test("nothing of the launch correction outside the installed app on iOS: a Safari tab and Android's installed app keep plain env() insets", async ({ browser }) => {
   const context = await browser.newContext({ ...PHONE, viewport: { width: 393, height: 793 }, screen: SCREEN });
   const page = await context.newPage();
   await page.goto("/team");

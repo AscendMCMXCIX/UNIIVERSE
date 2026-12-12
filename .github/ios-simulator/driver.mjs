@@ -868,7 +868,7 @@ const SHARE_STEPS = {
 };
 async function addToHomeScreen(ctx) {
   const trail = [];
-  for (let i = 0; i < 9; i++) {
+  for (let i = 0; i < 14; i++) {
     const t = await describe(ctx, `a2hs-${i}`);
     if (!t.ok) return { ok: false, trail, error: t.error };
     const chrome = t.nodes.filter((n) => visible(n) && !n.web && /button|cell|menu|link|switch|toggle|icon/i.test(`${n.type} ${n.role} ${n.roleDescription}`));
@@ -920,6 +920,12 @@ async function addToHomeScreen(ctx) {
       await swipe(ctx, { x: ctx.screen.w / 2, y: ctx.screen.h * 0.85 }, { x: ctx.screen.w / 2, y: ctx.screen.h * 0.35 }, 0.4);
       trail.push("sheet-swipe");
       await sleep(1200);
+      continue;
+    }
+    // A slow runner can take seconds to draw the menu just tapped: look again a few times before giving up.
+    if (trail.filter((x) => x === "wait").length < 4) {
+      trail.push("wait");
+      await sleep(4000);
       continue;
     }
     trail.push("nothing-to-tap");

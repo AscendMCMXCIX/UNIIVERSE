@@ -92,7 +92,7 @@ const SIZE: Record<ModalSize, string> = {
   // The whole screen at every width it is used at: fixed to its four edges (inset 0, no height of
   // its own, nothing measured), under the status bar and the Dynamic Island (pt-safe), clear of the
   // notch sideways (the dialog's px-safe). Its content keeps a readable width (mobile-nav.tsx).
-  screen: "inset-0 h-auto w-auto max-h-none rounded-none border-0 pt-safe",
+  screen: "inset-x-0 top-0 bottom-screen h-auto w-auto max-h-none rounded-none border-0 pt-safe",
   // A workspace window (the game window, All Champions' pane window, the Matchup notes editor): as tall as its content (fit,
   // don't fill: 30 Nov 2026), at most the box it is fixed to less 1rem above and below (WORKSPACE_WINDOW_INSET_REM; m-auto
   // centres it). Its measured pages are counted against that most height (fit-rows.tsx, cardEdge), never against its own box,

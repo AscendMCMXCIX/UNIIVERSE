@@ -1029,6 +1029,9 @@ test("a cold launch draws the final layout from its first frame: the tab bar on 
     await context.addInitScript(RECORD);
     if (standalone) {
       await context.addInitScript(INSTALLED_SCRIPT);
+      // A later launch: this screen was seen at its full height before (Playwright's WebKit reports no
+      // safe areas, so the insets remembered are 0 and only the screen's height applies).
+      await context.addInitScript(() => localStorage.setItem("uniiverse.launch-insets.v1", JSON.stringify({ s: `393x852@${devicePixelRatio}`, p: { t: 0, r: 0, b: 0, l: 0, f: 1 } })));
       await context.route(/\/_next\/static\/.+\.css(\?.*)?$/, async (route) => {
         const res = await route.fetch();
         await route.fulfill({ response: res, body: INSTALLED_CSS(await res.text()) });

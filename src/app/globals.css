@@ -205,7 +205,8 @@ html, body {
 }
 /* A window (a modal <dialog>) is fixed to the screen's foot too; a size that sets its own edges keeps them. */
 @layer base {
-  dialog:modal {
+  dialog:modal,
+  dialog::backdrop {
     bottom: calc(100% - var(--screen-h, 100%));
   }
 }
