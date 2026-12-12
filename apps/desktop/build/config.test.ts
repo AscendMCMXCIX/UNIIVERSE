@@ -11,6 +11,7 @@ import { INPUT_KIND_SCRIPT } from "../../../src/components/ui/input-kind.ts";
 import { BUILD_REPORT, type BuildReportApi } from "./build-report.ts";
 import { GROUP_MAX_SIZE } from "./chunks.ts";
 import { serverEnvDefines } from "./env.ts";
+import { DEFAULT_INSTALLATION_NAME } from "./installation-name.ts";
 import { idPath, isInside, pathKey, realDir, realPath, WINDOWS } from "./paths.ts";
 import type { SwapApi } from "./platform-swap.ts";
 import { PREVIEW_POLICY, type PreviewPolicyApi } from "./preview-policy.ts";
@@ -340,9 +341,11 @@ describe("the two flavors", () => {
     // value of the desktop's own may join the define, but never under process.env.
     const env = Object.entries(define ?? {}).filter(([key]) => key === "process.env" || key.startsWith("process.env."));
     expect(Object.fromEntries(env)).toEqual(serverEnvDefines({ srcRoot: webSrc, envExample: join(repo, ".env.example") }));
-    // The desktop's one value of its own: the website's origin, the server the shell talks to.
-    expect(Object.keys(define ?? {}).filter((key) => !env.some(([name]) => name === key))).toEqual(["__UNIIVERSE_SERVER_ORIGIN__"]);
+    // The desktop's values of its own: the website's origin, the server the shell talks to; and the
+    // installation's name, which the app shows where Branding cannot be read (Q2, Q4).
+    expect(Object.keys(define ?? {}).filter((key) => !env.some(([name]) => name === key)).sort()).toEqual(["__UNIIVERSE_INSTALLATION_NAME__", "__UNIIVERSE_SERVER_ORIGIN__"]);
     expect(define?.__UNIIVERSE_SERVER_ORIGIN__).toBe(JSON.stringify(serverOrigin()));
+    expect(define?.__UNIIVERSE_INSTALLATION_NAME__).toBe(JSON.stringify(DEFAULT_INSTALLATION_NAME));
   });
 
   it("take the website's origin from UNIIVERSE_SERVER_ORIGIN, as the shell does, and do not load with one the shell would refuse", async () => {

@@ -19,6 +19,7 @@ const BRANCHES: Record<string, string> = {
   "server/repositories/team.ts": "a missing team or lineup is not created on the device: the copy never computes shared data (docs/2.0/SYNC.md §1)",
   "server/accounts/match-summary.ts": "games arrive on the device as the server summarised them",
   "server/leaderboards/multikill-rates-store.ts": "the champion rates are read as the server stored them, never worked out on the device",
+  "lib/fallback-name.ts": "where Branding cannot be read (a signed-out desktop reads none), the desktop shows its installation's name, never the website's neutral one (Q2, Q4)",
 };
 
 const IMPORTS_THE_FLAG = /\bfrom\s+["'](?:@\/lib\/platform|\.{1,2}\/(?:[\w-]+\/)*platform)["']/;
