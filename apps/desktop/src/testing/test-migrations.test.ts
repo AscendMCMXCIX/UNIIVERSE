@@ -58,6 +58,9 @@ describe("the list a request makes", () => {
     expect(edited?.hash).not.toBe(table?.hash);
     expect(edited?.statements).not.toEqual(table?.statements);
     expect(TEST_FIXTURES["e2e-slow"]?.statements).toContain("SELECT pg_sleep(4)");
+    // The rows e2e-slow writes after its wait are what a disk filled during it refuses (copy-lifecycle case 15).
+    const slow = TEST_FIXTURES["e2e-slow"]?.statements ?? [];
+    expect(slow.findIndex((statement) => statement.startsWith("INSERT INTO e2e_slow "))).toBeGreaterThan(slow.indexOf("SELECT pg_sleep(4)"));
   });
 });
 

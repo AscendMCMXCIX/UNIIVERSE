@@ -1067,8 +1067,9 @@ test.describe("the local copy's lifecycle", () => {
       expect(await replacing(page)).toEqual([]);
       expect(await sealOf(page)).toEqual(made);
 
-      // The disk fills while the upgrade runs (the quota set once its line shows, while e2e-slow waits):
-      // the upgrade stops, changes nothing, and runs once there is space.
+      // The disk fills while the upgrade runs (the quota set once its line shows, while e2e-slow waits;
+      // the rows it writes next need new space): the upgrade stops, changes nothing, and runs once there
+      // is space.
       page = await device.restart();
       await goto(page, "migrations=extra:e2e-slow,e2e-table");
       await expect(page.getByTestId("start-stage")).toHaveAttribute("data-stage", "updating", { timeout: START_LIMIT });
