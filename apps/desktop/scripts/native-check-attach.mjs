@@ -20,6 +20,13 @@
   WebSocket, which sends no Origin header (Chromium refuses a WebSocket with one unless it was
   started with --remote-allow-origins).
 
+  On the Windows runner F0 passed in Desktop run 48898101090 (12 Dec 2026, phase 7's WebDriver
+  build, WebView2 and msedgedriver 158.0.4370.61, Defender's real-time protection off): each
+  launch's port file was under the top-level EBWebView 0.3 s into the wait, its browser the one the
+  app's web view ran on; the forced fallback answered on the app's origin with Tauri's IPC there; a
+  session attached through tauri-driver and its page's address answered on the app's origin, again
+  after a relaunch; deleting an attached session left its browser running; F0 took about 5 s.
+
   The fallback reaches 127.0.0.1 alone, at the port read from the app's own folder, which answered
   as that folder's browser; it opens a socket only to a page of the app's origin listed there, on
   127.0.0.1 at that port; it sends one Runtime.evaluate of the check's own expression and closes its
