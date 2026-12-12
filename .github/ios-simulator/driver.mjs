@@ -982,7 +982,7 @@ async function launchFromIcon(ctx, title) {
     const hit = icons.find((n) => title && norm(n.label) === norm(title)) ?? icons.find((n) => title && norm(n.label).startsWith(norm(title).slice(0, 6))) ?? icons.find((n) => n.label && !known.has(n.label) && /icon|button/i.test(`${n.type} ${n.role}`));
     if (hit) {
       const since = Date.now();
-      ctx.icon = { point: centre(hit.frame), page: pageNo };
+      ctx.icon = { point: centre(hit.frame), page: pageNo, label: hit.label };
       await tapAt(ctx, centre(hit.frame), "web app icon");
       // A loaded runner's Simulator has taken 57 s to draw the first page of a new web app.
       const page = await hub.waitPage({ since, standalone: true, timeout: 150_000 });
@@ -1022,6 +1022,16 @@ async function standalonePhase(ctx) {
     const fresh = (await uikitApps(ctx)).filter((b) => !appsBefore.includes(b) && !/mobilesafari|ViewService/.test(b));
     ctx.webAppBundles = [...new Set(["com.apple.webapp", ...fresh])];
     ph.webAppBundles = ctx.webAppBundles;
+  }
+  if (!ph.launch.ok && /no page after tapping/.test(ph.launch.reason ?? "")) {
+    // A web clip's first launch after the simulator restarted has shown Safari's "the server
+    // stopped responding" (run 48919750270) while the proxy was up: the app's first request never
+    // arrived. End the web app and tap its icon once more; this first launch is not measured anyway.
+    await shot(ctx, "no-web-app-first-try");
+    for (const b of ctx.webAppBundles ?? ["com.apple.webapp"]) await simctl(["terminate", ctx.udid, b], { allowFail: true, quiet: true });
+    log("no page after the first tap of the web app icon; ended the web app, tapping again");
+    ph.launchRetried = ph.launch.reason;
+    ph.launch = await launchFromIcon(ctx, title);
   }
   if (!ph.launch.ok) {
     if (ctx.launchVideo) await stopLaunchVideo(ctx.launchVideo);
@@ -1235,7 +1245,8 @@ function launchVerdict(frames) {
   const near = (a, b) => a === b || (typeof a === "number" && typeof b === "number" && Math.abs(a - b) <= 1);
   const diffs = [];
   for (const k of ["tbBottom", "tbPad", "tpBottom", "pf"]) if (!near(first[k], last[k])) diffs.push(`${k} ${first[k]}->${last[k]}`);
-  if (last.tbBottom !== null && !near(last.tbBottom, last.sh) && !near(last.tbBottom, last.ih)) diffs.push(`settled tab bar foot ${last.tbBottom} not on the screen (${last.sh})`);
+  // A hidden tab bar (sideways, where the app has none) measures 0: nothing to place.
+  if (last.tbBottom !== null && last.tbBottom !== 0 && !near(last.tbBottom, last.sh) && !near(last.tbBottom, last.ih)) diffs.push(`settled tab bar foot ${last.tbBottom} not on the screen (${last.sh})`);
   // Every frame, not only the first: a layout that is right, then wrong, then right is no better.
   const moved = shell.filter((f) => ["tbBottom", "tbPad", "tpBottom", "pf"].some((k) => !near(f[k], last[k]))).length;
   const shift = shell.find((f) => !near(f.cH, last.cH));
@@ -1262,6 +1273,12 @@ async function tapIconAgain(ctx) {
       await sleep(800);
     }
   }
+  // Find the icon by its label each time: the Home Screen can rearrange after the first launch, and
+  // a remembered point then opens another app (run 48914876478 tapped the Watch app six times).
+  const t = ctx.icon.label ? await describe(ctx, "home-again") : null;
+  const hit = t?.ok ? t.nodes.find((n) => visible(n) && !n.web && norm(n.label) === norm(ctx.icon.label)) : null;
+  if (hit) ctx.icon.point = centre(hit.frame);
+  else log(`web app icon "${ctx.icon.label ?? "?"}" not found by label; tapping its last point`);
   const since = Date.now();
   await tapAt(ctx, ctx.icon.point, "web app icon (again)");
   return since;
@@ -1534,7 +1551,6 @@ async function main() {
   await fs.writeFile(path.join(OUT, "summary.md"), summary);
   console.log(summary);
   for (const s of servers) s.close();
-  logStream.end();
   // The job's result: it fails when a launch's first frame differed from its settled layout (a
   // regression), or when nothing was measured at all (the harness, not the app: the summary says
   // which). Launches the harness could not make (skipped, no page) are listed, not failed.
@@ -1544,6 +1560,10 @@ async function main() {
   else if (moved.length) log(`RESULT: ${moved.length} launch(es) moved after the first frame`);
   else log("RESULT: every measured launch drew its settled layout from the first frame");
   process.exitCode = !measured || (env.FAIL_ON_MOVED === "1" && moved.length) ? 1 : 0;
+  // Closed last: the RESULT lines above are written to it (closing it first crashed run 48919750270).
+  const closing = logStream;
+  logStream = undefined;
+  closing.end();
 }
 
 export { flatten, pickRuntime, pickDeviceType, inject, Hub, summarize, cmpVersion, launchVerdict };
