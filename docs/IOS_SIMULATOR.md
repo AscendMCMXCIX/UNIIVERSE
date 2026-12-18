@@ -103,3 +103,37 @@ evidence**; docs/OWNER_CHECKLIST.md item 8 is the iPhone's, and the two are repo
 - A launch after `terminate` can find no page (the web app did not start, or started without the
   proxy's agent); it is listed as `NO PAGE`, not as a pass.
 - Turning the phone needs Simulator.app and UI scripting on the runner (Xcode 26 images).
+- On the Xcode 27 image (iOS 27) AXe timed out opening the automation session in every run so far,
+  even after a reboot, so the installed app's launches there are not measured; Safari's are.
+- What the harness does about the rest (18 Dec 2026):
+  - AXe cannot read the simulator after the host app opens: the phone is shut down, booted and
+    read again once (`rebootedForAxe`).
+  - Only an icon whose frame lies on the screen shown is tapped. An icon listed off the screen
+    (0 × 0, or past the right edge) is followed by swiping to the next Home Screen page, up to twice.
+  - The first tap brings no page: the web app is ended and the icon tapped once more
+    (`launchRetried`).
+  - The log is closed last, after every other write.
+
+## Results (18 Dec 2026)
+
+The same harness (aa32d4a5) on the fix (run 50199887899) and on `main` with only the harness added
+(run 50199890381), every device. Cold relaunch = `terminate` then a tap on the icon, six per device.
+
+| Device | Fix: cold relaunches right | `main`: cold relaunches right |
+|---|---|---|
+| iPhone 16, iOS 26.5 | 5 of 6 | 0 of 6 |
+| Largest iPhone, iOS 26.5 | 5 of 6 | 0 of 6 |
+| iPhone SE, iOS 26.5 | 5 of 6 | 0 of 6 |
+| iPhone 16, iOS 26.2 | 5 of 6 | 0 of 6 |
+| iPhone 16, iOS 27 | not measured (AXe) | not measured (AXe) |
+
+- On the fix, the one relaunch that moved on each device was the first after install: iOS had
+  not yet reported the top inset, so the fix learnt it then (top bar 97 → 156 on iPhone 16). On
+  `main` every relaunch moved: the tab bar's padding 0 → 34 and the top bar 97 → 156 (SE: 97 → 117).
+- The first launch after install and the first launch held sideways move on both, as designed: the
+  fix has nothing remembered yet (docs/MOBILE.md).
+- Safari: 13 of 15 right on the fix and 11 of 15 on `main`. The moves on both are one frame with
+  the tab bar at 695 on an 852-point screen while Safari's toolbar settles (iOS 26.2 and 27), not
+  the installed app's issue.
+- Earlier runs agree: the fix 5 of 6 on iPhone 16 iOS 26.2 and on SE; `main` 0 of 6 on iOS 26.5
+  (48921958311) and 26.2 (48914870278), and 0 of 2 on iOS 27 (the tab bar 793 → 852).
