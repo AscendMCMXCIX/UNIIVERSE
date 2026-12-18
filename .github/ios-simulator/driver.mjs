@@ -448,6 +448,10 @@ function flatten(roots) {
 const norm = (s) => String(s ?? "").replace(/…/g, "...").replace(/\s+/g, " ").trim().toLowerCase();
 const labelIn = (n, labels) => labels.some((l) => norm(n.label) === norm(l));
 const visible = (n) => n.frame && n.frame.width > 0 && n.frame.height > 0;
+// The accessibility tree lists the icons of every Home Screen page, those of later pages shifted by
+// the screen's width (run 48923723460, iOS 27: the icon "at 726,222" on a 393-point screen, a tap off
+// the screen twice). Only an icon on the page shown can be tapped.
+const onScreen = (ctx, n) => visible(n) && n.frame.x >= 0 && n.frame.x + n.frame.width <= ctx.screen.w + 1;
 const centre = (f) => ({ x: Math.round(f.x + f.width / 2), y: Math.round(f.y + f.height / 2) });
 function redact(roots) {
   // The avatar's label holds the member's name: keep only its fixed start.
@@ -977,7 +981,7 @@ async function launchFromIcon(ctx, title) {
   await home(ctx);
   for (let pageNo = 0; pageNo < 3; pageNo++) {
     const t = await describe(ctx, `home-${pageNo}`);
-    const icons = t.nodes.filter((n) => visible(n) && !n.web);
+    const icons = t.nodes.filter((n) => onScreen(ctx, n) && !n.web);
     const known = new Set(ctx.homeBaseline ?? []);
     const hit = icons.find((n) => title && norm(n.label) === norm(title)) ?? icons.find((n) => title && norm(n.label).startsWith(norm(title).slice(0, 6))) ?? icons.find((n) => n.label && !known.has(n.label) && /icon|button/i.test(`${n.type} ${n.role}`));
     if (hit) {
@@ -1275,8 +1279,18 @@ async function tapIconAgain(ctx) {
   }
   // Find the icon by its label each time: the Home Screen can rearrange after the first launch, and
   // a remembered point then opens another app (run 48914876478 tapped the Watch app six times).
-  const t = ctx.icon.label ? await describe(ctx, "home-again") : null;
-  const hit = t?.ok ? t.nodes.find((n) => visible(n) && !n.web && norm(n.label) === norm(ctx.icon.label)) : null;
+  let t = ctx.icon.label ? await describe(ctx, "home-again") : null;
+  const same = (n) => !n.web && norm(n.label) === norm(ctx.icon.label);
+  let hit = t?.ok ? t.nodes.find((n) => onScreen(ctx, n) && same(n)) : null;
+  // Listed but not on the page shown (to its right, or hidden with a 0×0 frame, as when the swipe to
+  // its page had not taken: run 48923723460, the largest iPhone): the next page, up to twice.
+  for (let i = 0; !hit && t?.ok && i < 2 && t.nodes.some(same); i++) {
+    await swipe(ctx, { x: ctx.screen.w * 0.85, y: ctx.screen.h * 0.5 }, { x: ctx.screen.w * 0.15, y: ctx.screen.h * 0.5 }, 0.3);
+    await sleep(800);
+    ctx.icon.page++;
+    t = await describe(ctx, "home-again-next");
+    hit = t?.ok ? t.nodes.find((n) => onScreen(ctx, n) && same(n)) : null;
+  }
   if (hit) ctx.icon.point = centre(hit.frame);
   else log(`web app icon "${ctx.icon.label ?? "?"}" not found by label; tapping its last point`);
   const since = Date.now();
@@ -1422,6 +1436,17 @@ async function runDevice(inv, entry, index) {
       result.openedHostApp = true;
       await home(ctx);
       base = await describe(ctx, "home-baseline-retry");
+    }
+    if (!base.ok) {
+      // A dialog left over from the first boot can cover the whole screen (run 48921958311: AXe
+      // failed twice); a restarted simulator starts without it.
+      log(`device ${ctx.slug}: AXe still could not read the simulator; restarting it`);
+      await simctl(["shutdown", ctx.udid], { timeout: 120_000, allowFail: true });
+      await simctl(["boot", ctx.udid], { timeout: 180_000, allowFail: true });
+      await simctl(["bootstatus", ctx.udid, "-b"], { timeout: 420_000, allowFail: true });
+      result.rebootedForAxe = true;
+      await home(ctx);
+      base = await describe(ctx, "home-baseline-reboot");
     }
     result.axe = { ok: base.ok, nodes: base.nodes.length, error: base.error };
     if (base.screen) ctx.screen = base.screen;
