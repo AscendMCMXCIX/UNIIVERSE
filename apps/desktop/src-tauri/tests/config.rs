@@ -685,6 +685,43 @@ fn the_shell_makes_webview2_s_environment_and_guards_the_window() {
 }
 
 #[test]
+fn webview2_s_environment_is_made_in_the_main_thread_s_apartment() {
+    // Run 50508150298: both shells exited with 101 at start on Windows. Setup makes WebView2's
+    // environment before the window, when the main thread has not entered COM yet: tao enters it
+    // only as it makes the window, and wry's `new_in_hwnd` enters it before an environment of its
+    // own (wry-0.58.2 src/webview2/mod.rs:127). So `environment` enters the thread's
+    // single-threaded apartment first, then makes the environment (`made_in`), which nothing else
+    // calls; prepare makes it through `environment`. src/webview_env.rs's
+    // `environment_needs_the_apartment` holds both on Windows, with WebView2 itself.
+    let source = text("src/webview_env.rs");
+    let code = &source[..position(&source, "#[cfg(test)]\nmod tests {")];
+    let environment = &code[position(code, "pub(crate) fn environment(")..];
+    let environment = &environment[..position(environment, "\n    }\n")];
+    let entered = position(
+        environment,
+        "unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }",
+    );
+    let made = position(environment, "made_in(folder, arguments)");
+    assert!(entered < made);
+    assert_eq!(
+        code.matches("made_in(").count(),
+        2,
+        "made_in's definition and environment's call"
+    );
+    let made_in = &code[position(code, "pub(crate) fn made_in(")..];
+    assert!(made_in[..position(made_in, "\n    }\n")]
+        .contains("CreateCoreWebView2EnvironmentWithOptions("));
+    assert_eq!(
+        code.matches("CreateCoreWebView2EnvironmentWithOptions(")
+            .count(),
+        1
+    );
+    let prepare = &code[position(code, "pub fn prepare(")..];
+    assert!(prepare[..position(prepare, "\n    }\n")]
+        .contains("let environment = environment(folder, &arguments)?;"));
+}
+
+#[test]
 fn the_app_uses_the_session_only_while_it_holds_the_instance_lock() {
     // One writer for the session's credentials across processes (P8D-08). The commands ask their
     // host whether this process holds the instance lock (`Host::instance_held`). tests/commands.rs

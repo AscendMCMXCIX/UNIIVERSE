@@ -679,6 +679,7 @@ pub mod win {
         GetUserDefaultUILanguage, LCIDToLocaleName, LOCALE_ALLOW_NEUTRAL_NAMES, MAX_LOCALE_NAME,
     };
     use windows::Win32::Storage::Packaging::Appx::GetCurrentApplicationUserModelId;
+    use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
     use windows::Win32::System::Registry::{
         RegGetValueW, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, REG_EXPAND_SZ, REG_SZ, REG_VALUE_TYPE,
         RRF_NOEXPAND, RRF_RT_ANY,
@@ -997,10 +998,27 @@ pub mod win {
         }
     }
 
-    /// The environment, as wry-0.58.2's `create_environment` makes it (`src/webview2/mod.rs:332-410`),
+    /// The environment, made on this thread's single-threaded apartment, which it enters first as
+    /// wry-0.58.2's `new_in_hwnd` does before an environment of its own (`src/webview2/mod.rs:127`).
+    /// In setup the main thread has not entered COM yet: tao enters it only as it makes the window,
+    /// and WebView2 makes no environment on a thread outside COM (run 50508150298: setup failed,
+    /// and both shells exited with 101 at start). COM stays entered for the process's life, as
+    /// wry leaves it, and the window's build finds it entered.
+    pub(crate) fn environment(
+        folder: Option<&Path>,
+        arguments: &str,
+    ) -> Result<ICoreWebView2Environment, String> {
+        // SAFETY: enters this thread's single-threaded apartment, as wry does: S_FALSE where it
+        // has already; where the thread is in the multithreaded one, WebView2's call below fails.
+        let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+        made_in(folder, arguments)
+    }
+
+    /// WebView2's calls alone, on this thread as it is (`environment` enters the apartment first):
+    /// the environment as wry-0.58.2's `create_environment` makes it (`src/webview2/mod.rs:332-410`),
     /// with the shell's arguments, extensions off, the user's language, the default scroll bar
     /// style, and custom crash reporting on: WebView2's crash reports stay on the PC.
-    fn environment(
+    pub(crate) fn made_in(
         folder: Option<&Path>,
         arguments: &str,
     ) -> Result<ICoreWebView2Environment, String> {
@@ -1430,6 +1448,48 @@ mod tests {
             nearest_existing(&outside),
             Some(fs::canonicalize(root.path()).unwrap())
         );
+    }
+
+    /// Run 50508150298 (both shells exited with 101 at start): setup makes the environment on the
+    /// main thread before the window, when that thread has not entered COM yet. On such a thread,
+    /// here a new one, WebView2's calls alone make no environment; `environment` enters the
+    /// thread's single-threaded apartment first and makes it, and its crash-report folder, with
+    /// custom crash reporting on, lies inside the web folder, so that a Memory start goes on (§3.4).
+    /// Windows only, with the PC's WebView2 runtime; each try is bounded.
+    #[cfg(windows)]
+    #[test]
+    fn environment_needs_the_apartment() {
+        let root = tempfile::tempdir().unwrap();
+        let folder = root.path().join("webview").join("aaaaaaaaaaaaaaaa");
+        fs::create_dir_all(&folder).unwrap();
+        // On a thread that has not entered COM, as the main thread in setup: no environment.
+        let at = folder.clone();
+        let alone = on_new_thread(move || win::made_in(Some(&at), WRY_DEFAULT_ARGS).map(|_| ()));
+        assert!(
+            alone.is_err(),
+            "WebView2 made an environment on a thread outside COM"
+        );
+        // The apartment entered first: made, its crash reports inside the web folder.
+        let at = folder.clone();
+        let made = on_new_thread(move || {
+            win::environment(Some(&at), WRY_DEFAULT_ARGS).map(|environment| {
+                let reports = crate::web_folder::webview2::crash_reports(&environment);
+                judge_crash_folder(Mode::Memory, &at, reports.as_deref(), |_| false)
+            })
+        });
+        assert_eq!(made, Ok(Ok(CrashReports::Inside)));
+    }
+
+    /// `run` on a new thread, which has entered no COM apartment; its outcome within 60 s.
+    #[cfg(windows)]
+    fn on_new_thread<T: Send + 'static>(run: impl FnOnce() -> T + Send + 'static) -> T {
+        let (sent, outcome) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = sent.send(run());
+        });
+        outcome
+            .recv_timeout(Duration::from_secs(60))
+            .expect("an outcome within 60 s")
     }
 
     #[test]
