@@ -1885,8 +1885,8 @@ const LOCAL_STEP_END = 60_000;
  * rest about doubled, with room to spare. Measured on Windows (each row's time is
  * printed, and 8w sets the steps' limits from those times): in the lane's run 50538638294, LM28 9 s,
  * LM23 30 s, LM27 21 s, LM25 24 s, LM26 89 s (65 s of it the stale reading's wait) and LM24 55 s (its
- * Memory dump gone after 5.1 s of the 2 minutes it may take); in the calibration run 50530357965,
- * LM23 29 s and LM24 56 s. A row is begun only while the step's limit can hold this much of it; one
+ * Memory dump gone after 5.1 s of the 2 minutes it may take); in run 50546667108, 8 s, 27 s, 19 s,
+ * 21 s, 85 s and 50 s; in the calibration run 50530357965, LM23 29 s and LM24 56 s. A row is begun only while the step's limit can hold this much of it; one
  * begun later could be cut by the step's limit, its outcome and the run's tally lost.
  */
 const ROW_TAKES = Object.freeze({ lm28: 45_000, lm23: 90_000, lm27: 60_000, lm25: 150_000, lm26: 3 * 60_000, lm24: 210_000 });
@@ -2238,8 +2238,11 @@ function protectionHarness({ reset, inPage, invoke, outcomeNow, settledOutcome, 
     // The shell keeps only editing items (MENU_ITEMS_KEPT): over the page, with nothing editable
     // focused, the menu is empty, WebView2 shows none and nothing can be read (calibration run
     // 50530357965). An empty field of the check's own, focused first, gives it its editing items. The
-    // page's contextmenu events are counted, to tell a menu asked for from a key that never arrived
-    // (run 50538638294 read no item with the field focused).
+    // page's contextmenu events are counted, to tell a menu asked for from a key that never arrived:
+    // run 50538638294 read no item with the field focused, and in run 50546667108 the page received
+    // the three keys and the menu's request, and still no item was read. What WebView2 shows of the
+    // filtered menu, if anything, is not read through Active Accessibility here (8w: UI Automation,
+    // or the shell's own count in a build that logs it).
     menu: async () => {
       if (!attachedLaunch?.root) return null;
       const focused = await inPage(
