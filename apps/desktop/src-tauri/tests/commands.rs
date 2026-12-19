@@ -439,7 +439,8 @@ async fn rc2_a_401_for_the_stored_token_ends_the_session_and_keeps_the_token() {
         }
         other => panic!("not ended: {other:?}"),
     }
-    // The token stays for the end check alone (K3): nothing goes to the pending end, and the
+    // The token stays in the record, for the end check (K3) and, once a sign-out or a sign-in lets
+    // the record go, for the server's end (RV-N2-4): nothing goes to the pending end now, and the
     // session's pictures are gone.
     assert_eq!(h.ended_token().await, Some(token(1)));
     assert!(h.pending().await.is_empty());
@@ -598,6 +599,31 @@ async fn rc4_the_pending_end_keeps_an_item_until_a_200_or_a_401() {
     }
     assert_eq!(send_pending_ends(&h.app).await, 2);
     assert_eq!(h.pending().await, vec![token(4)]);
+}
+
+#[tokio::test]
+async fn a_session_the_device_clock_ended_is_still_ended_at_the_server() {
+    // RV-N2-4. A clock moved back more than the tolerance ends the session on the PC, while the
+    // server still holds it: a sign-out, and a sign-in in its place, have the server end it.
+    let back = |h: &Harness| h.wall.fetch_sub(10 * 60_000, Ordering::SeqCst);
+    let h = harness().await;
+    h.sign_in(1).await.unwrap();
+    back(&h);
+    assert!(matches!(h.status().await, SessionState::Ended { .. }));
+    sign_out_now(&h.app).await.unwrap();
+    h.app.settle().await;
+    assert_eq!(h.ends(), vec![bearer(1)]);
+    assert!(h.pending().await.is_empty());
+
+    let h = harness().await;
+    h.sign_in(1).await.unwrap();
+    back(&h);
+    assert!(matches!(h.status().await, SessionState::Ended { .. }));
+    h.sign_in(2).await.unwrap();
+    h.app.settle().await;
+    assert_eq!(h.ends(), vec![bearer(1)]);
+    assert_eq!(h.live().await, Some(token(2)));
+    assert!(h.pending().await.is_empty());
 }
 
 // ---- RC5–RC7: what the server answers -------------------------------------------------------------

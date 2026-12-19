@@ -9,16 +9,17 @@
 //!     match it, and with `refresh` it asks the server for the session (K6).
 //!   - `sign_in` takes an attempt id: one sign-in runs at a time, and an attempt sent twice gets
 //!     the first one's outcome, with no second request (K11). The pending end goes first.
-//!   - `sign_out` moves the live token to the pending end before anything touches the network
-//!     (K2); the server's end is sent in the background.
+//!   - `sign_out` moves the record's token, a live one or one an ended record kept, to the pending
+//!     end before anything touches the network (K2); the server's end is sent in the background.
 //!   - `server_request` sends the action call alone (K6), with the live session's token. A 401
 //!     ends only the session it was sent with: `account-ended` removes the record (K3), any other
 //!     401 ends a live one, keeping its token for the end check.
 //!   - The end check asks the server about an ended record's token: once at each start, after a
 //!     sign-in that did not succeed (at most once a minute), and when the window regains focus (at
 //!     most hourly). Only `account-ended` acts.
-//!   - Any token the shell lets go of while its session is still live goes to the pending end
-//!     (K12), which is sent after the window is built and before any sign-in.
+//!   - Any token the shell lets go of while the server may still hold its session goes to the
+//!     pending end (K12), which is sent after the window is built and before any sign-in: an ended
+//!     record's too, because the device's clock alone may have ended it.
 //!
 //! The commands run on `Host`, the app (`AppHandle`) or a test's own (tests/commands.rs).
 
@@ -724,7 +725,8 @@ async fn sign_in_once<H: Host>(
     match sessions.replace(live, now).await {
         Ok(moved) => {
             session_changed(host, Some(image_session(&token))).await;
-            // The previous live token, if any, is in the pending end (K12).
+            // The previous record's token, if any, is in the pending end (K12): a live one, or one
+            // an ended record kept.
             if moved != Moved::Nothing {
                 spawn_pending_ends(host);
             }
@@ -779,10 +781,10 @@ pub async fn sign_in_attempt<H: Host>(
     outcome
 }
 
-/// `sign_out`, until 8p: the record goes before anything touches the network, its live token to
-/// the pending end (K2); then the update and the members' pictures, emptied from the disk before
-/// the reply (D4 #5). The server's end is sent in the background. A record that could not be
-/// taken is `credentialStore`, after the rest is done.
+/// `sign_out`, until 8p: the record goes before anything touches the network, its token to the
+/// pending end (K2), a live one or one an ended record kept; then the update and the members'
+/// pictures, emptied from the disk before the reply (D4 #5). The server's end is sent in the
+/// background. A record that could not be taken is `credentialStore`, after the rest is done.
 pub async fn sign_out_now<H: Host>(host: &H) -> Result<SignedOut> {
     let shell = host.shell();
     let sessions = shell.sessions(host.instance_held())?;
