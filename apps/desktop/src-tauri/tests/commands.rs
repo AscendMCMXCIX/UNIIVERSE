@@ -632,6 +632,77 @@ async fn rc4_the_pending_end_keeps_an_item_until_a_200_or_a_401() {
     assert_eq!(h.pending().await, vec![token(4)]);
 }
 
+/// Four ends in the pending end (`MAX_PENDING`), each answered only after 5 s, past every limit.
+async fn four_stalled_ends(h: &Harness) {
+    for n in 4..=7 {
+        let token = Token::parse(&token(n)).unwrap();
+        assert!(h
+            .sessions()
+            .push_pending(token, T0 + HOUR, T0)
+            .await
+            .unwrap());
+        let stalled = Answer::untyped(200, Vec::new()).delayed(Duration::from_secs(5));
+        Script::queue(&h.script.end, stalled);
+    }
+}
+
+/// How many ends the server saw before the first sign-in.
+fn ends_before_the_sign_in(h: &Harness) -> usize {
+    let sent = h.server.recorded();
+    let sign_in = sent
+        .iter()
+        .position(|r| r.method == "POST" && r.path == "/api/desktop/session")
+        .expect("a sign-in");
+    sent[..sign_in]
+        .iter()
+        .filter(|r| r.path == "/api/desktop/session/end")
+        .count()
+}
+
+#[tokio::test]
+async fn rc4_a_sign_in_waits_for_the_pending_end_no_longer_than_its_limit() {
+    // RV-N1-2. The pending end goes before a sign-in for at most the end's own limit (PLAN-phase8.md
+    // 8k: "10 s at most"; 900 ms in `spaced`), not for every end in it: four ends the server never
+    // answers would take 3.6 s. The ends not answered stay for later.
+    let limits = spaced();
+    let h = harness_with(limits).await;
+    four_stalled_ends(&h).await;
+    let started = Instant::now();
+    let reply = h.sign_in(1).await.unwrap();
+    gave_up_at("the pending end before the sign-in", started, limits.end);
+    assert_eq!(reply.status, 200);
+    // The first end, and a second only when its own limit ran out with the bound.
+    let before = ends_before_the_sign_in(&h);
+    assert!(
+        (1..=2).contains(&before),
+        "{before} ends before the sign-in"
+    );
+    assert_eq!(h.live().await, Some(token(1)));
+    assert_eq!(h.pending().await.len(), 4);
+}
+
+#[tokio::test]
+async fn rc4_a_sign_in_waits_for_a_running_pending_end_no_longer_than_its_limit() {
+    // RV-N1-2. The start's sender (`after_window`) holds the pending end while the server stalls: a
+    // sign-in waits for it no longer than the end's limit either, not for its four ends and then a
+    // pass of its own.
+    let limits = spaced();
+    let h = harness_with(limits).await;
+    four_stalled_ends(&h).await;
+    after_window(&h.app);
+    wait_until(|| !h.ends().is_empty()).await;
+    let started = Instant::now();
+    let reply = h.sign_in(1).await.unwrap();
+    gave_up_at("the pending end before the sign-in", started, limits.end);
+    assert_eq!(reply.status, 200);
+    let before = ends_before_the_sign_in(&h);
+    assert!(before < 4, "{before} ends before the sign-in");
+    // The start's sender goes on: it sends each end once, and keeps every one never answered.
+    h.app.settle().await;
+    assert_eq!(h.ends().len(), 4);
+    assert_eq!(h.pending().await.len(), 4);
+}
+
 #[tokio::test]
 async fn a_session_the_device_clock_ended_is_still_ended_at_the_server() {
     // RV-N2-4. A clock moved back more than the tolerance ends the session on the PC, while the
