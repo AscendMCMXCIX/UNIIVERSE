@@ -3,14 +3,19 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
+  LAUNCH_TEMP,
   LOCAL_CHECKS,
   LOCAL_STEPS,
   MOUNT_KEEPS,
   SERVER_MODES,
   dataFolderProblem,
   describeReset,
+  describeReading,
+  diskOffVerdict,
+  diskOnVerdict,
   diskPassState,
   emptyFolder,
+  folderHolds,
   gateReading,
   lm0,
   localChecksOf,
@@ -279,6 +284,28 @@ describe("a mounted folder, emptied", () => {
   it("says nothing was there when the folder is missing", () => {
     expect(emptyFolder(join(scratch(), "missing"))).toEqual({ removed: 0, kept: 0, failed: 0 });
   });
+
+  it("keeps the launches' TEMP folder on the volume, given its name, and empties it in turn, never following a link", () => {
+    const root = scratch();
+    const mount = join(root, "app.uniiverse.desktop");
+    const outside = join(root, "outside");
+    mkdirSync(join(mount, LAUNCH_TEMP.toUpperCase(), "WebView2", "Crashpad"), { recursive: true });
+    mkdirSync(outside);
+    writeFileSync(join(outside, "kept"), "outside the folder");
+    writeFileSync(join(mount, LAUNCH_TEMP.toUpperCase(), "staged.tmp"), "x");
+    symlinkSync(outside, join(mount, LAUNCH_TEMP.toUpperCase(), "link"));
+    writeFileSync(join(mount, "window-state.json"), "{}");
+    for (const name of MOUNT_KEEPS) mkdirSync(join(mount, name));
+    const emptied = emptyFolder(mount, { temp: LAUNCH_TEMP });
+    expect(emptied).toEqual({ removed: 4, kept: MOUNT_KEEPS.length + 1, failed: 0 });
+    expect(readdirSync(mount).sort()).toEqual([...MOUNT_KEEPS, LAUNCH_TEMP.toUpperCase()].sort());
+    expect(readdirSync(join(mount, LAUNCH_TEMP.toUpperCase()))).toEqual([]);
+    expect(readdirSync(outside)).toEqual(["kept"]);
+    // Without its name, the TEMP folder is the app's like anything else in the folder.
+    writeFileSync(join(mount, LAUNCH_TEMP.toUpperCase(), "staged.tmp"), "x");
+    expect(emptyFolder(mount)).toEqual({ removed: 1, kept: MOUNT_KEEPS.length, failed: 0 });
+    expect(readdirSync(mount).sort()).toEqual([...MOUNT_KEEPS].sort());
+  });
 });
 
 describe("the disk pass", () => {
@@ -319,6 +346,60 @@ describe("the disk pass", () => {
     expect(gateReading('{"copy":"memory","reason":"off","drive":"C","volumes":2,"confirmedVolumes":1,"full":true,"modulePath":true}')).toMatchObject({ copy: "memory", reason: "off", drive: "C" });
     for (const line of ["", "{}", '{"copy":"cloud"}', '{"copy":"disk","reason":"off"}', '{"copy":"memory","reason":null}', "[]"]) {
       expect(gateReading(line), line).toBeNull();
+    }
+  });
+
+  it("counts the mounted folder as there only when it holds more than the volume's own folders", () => {
+    const mount = join(scratch(), "app.uniiverse.desktop");
+    mkdirSync(mount);
+    expect(folderHolds(mount)).toBe(false);
+    for (const name of MOUNT_KEEPS) mkdirSync(join(mount, name.toLowerCase()));
+    expect(folderHolds(mount)).toBe(false);
+    writeFileSync(join(mount, "window-state.json"), "{}");
+    expect(folderHolds(mount)).toBe(true);
+    expect(folderHolds(join(scratch(), "missing"))).toBe(false);
+  });
+
+  it("counts the launches' TEMP folder, given its name, as there only when it holds something", () => {
+    const mount = join(scratch(), "app.uniiverse.desktop");
+    mkdirSync(join(mount, LAUNCH_TEMP), { recursive: true });
+    for (const name of MOUNT_KEEPS) mkdirSync(join(mount, name));
+    expect(folderHolds(mount)).toBe(true);
+    expect(folderHolds(mount, { temp: LAUNCH_TEMP })).toBe(false);
+    expect(folderHolds(mount, { temp: LAUNCH_TEMP.toUpperCase() })).toBe(false);
+    writeFileSync(join(mount, LAUNCH_TEMP, "staged.tmp"), "x");
+    expect(folderHolds(mount, { temp: LAUNCH_TEMP })).toBe(true);
+  });
+
+  it("names the launches' TEMP folder as the state does: tmp, at the volume's root", () => {
+    expect(LAUNCH_TEMP).toBe("tmp");
+    const state = diskPassState(JSON.stringify(good), { localAppData: LOCAL, identifier: "app.uniiverse.desktop" });
+    expect(state.temp).toBe(`${state.letter}:\\${LAUNCH_TEMP}`);
+  });
+
+  const DISK = { copy: "disk", reason: null, drive: null, volumes: 1, confirmedVolumes: 1, full: true, modulePath: true } as const;
+  const OFF = { copy: "memory", reason: "off", drive: "C", volumes: 2, confirmedVolumes: 1, full: true, modulePath: true } as const;
+
+  it("passes the copy on disk only when every volume of the app's places is confirmed", () => {
+    expect(diskOnVerdict(DISK)).toEqual({ pass: true, detail: expect.stringContaining('copy "disk"') });
+    for (const reading of [OFF, { ...DISK, confirmedVolumes: 0 }, { ...DISK, volumes: 0, confirmedVolumes: 0 }, null]) {
+      expect(diskOnVerdict(reading).pass, JSON.stringify(reading)).toBe(false);
+    }
+    expect(describeReading(OFF)).toBe('copy "memory", reason "off" (drive C); 1 of 2 volume(s) confirmed; a full reading: yes; the module\'s path checked: yes');
+  });
+
+  it("passes the memory pass only with the access path removed, memory for \"off\", then the path back and disk again", () => {
+    const done = { ok: true, note: "" };
+    expect(diskOffVerdict({ removed: done, off: OFF, added: done, on: DISK }).pass).toBe(true);
+    for (const [what, seen] of [
+      ["the removal failed", { removed: { ok: false, note: "Remove-PartitionAccessPath failed" }, off: OFF, added: done, on: DISK }],
+      ["still on disk once removed", { removed: done, off: DISK, added: done, on: DISK }],
+      ["memory for another reason", { removed: done, off: { ...OFF, reason: "unknown" }, added: done, on: DISK }],
+      ["no reading once removed", { removed: done, off: null, added: done, on: DISK }],
+      ["the path not added back", { removed: done, off: OFF, added: { ok: false, note: "Add-PartitionAccessPath failed" }, on: DISK }],
+      ["memory once added back", { removed: done, off: OFF, added: done, on: OFF }],
+    ] as const) {
+      expect(diskOffVerdict(seen).pass, what).toBe(false);
     }
   });
 });

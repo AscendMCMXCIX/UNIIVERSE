@@ -44,7 +44,8 @@ export interface ResetResult {
 export declare function reset(ops: ResetOperations, options: { ci: boolean; first: boolean; keepAuthFailures?: boolean }): Promise<ResetResult>;
 export declare function describeReset(result: ResetResult): string;
 export declare const MOUNT_KEEPS: readonly string[];
-export declare function emptyFolder(folder: string, options?: { fs?: { readdirSync: typeof readdirSync; rmSync: typeof rmSync } }): { removed: number; kept: number; failed: number };
+export declare const LAUNCH_TEMP: "tmp";
+export declare function emptyFolder(folder: string, options?: { temp?: string | null; fs?: { readdirSync: typeof readdirSync; rmSync: typeof rmSync } }): { removed: number; kept: number; failed: number };
 
 export declare function diskPassState(text: string, where: { localAppData: string; identifier: string }): { letter: string; mount: string; temp: string };
 export interface GateReading {
@@ -57,6 +58,15 @@ export interface GateReading {
   modulePath: boolean;
 }
 export declare function gateReading(line: string): GateReading | null;
+export declare function folderHolds(folder: string, options?: { temp?: string | null; fs?: { readdirSync: (path: string) => string[] } }): boolean;
+export declare function describeReading(reading: GateReading): string;
+export declare function diskOnVerdict(reading: GateReading | null): { pass: boolean; detail: string };
+export declare function diskOffVerdict(seen: {
+  removed: { ok: boolean; note: string };
+  off: GateReading | null;
+  added: { ok: boolean; note: string };
+  on: GateReading | null;
+}): { pass: boolean; detail: string };
 
 /** What a reset clears, as the machine reads it. */
 export interface MachineState {

@@ -262,28 +262,28 @@ export function describeReset(result) {
 
 /** A mounted volume's own folders at its root, which the reset leaves where they are. */
 export const MOUNT_KEEPS = Object.freeze(["System Volume Information", "$RECYCLE.BIN"]);
+/**
+ * The launches' TEMP folder in the disk pass (K18): `<letter>:\tmp`, at the root of the volume
+ * mounted at the app's folder, so in that folder too. The reset keeps it and empties it: the app's
+ * launches and the protection reader need it there.
+ */
+export const LAUNCH_TEMP = "tmp";
+/** Whether `name`, an entry of the mounted folder, is `name` (in any case). */
+const named = (name, as) => as !== null && name.toLowerCase() === as.toLowerCase();
 
 /**
- * Empties `folder` (the disk pass's mounted folder, K18): removes each entry in it, a link itself
- * and never what it points to, except a volume's own folders (MOUNT_KEEPS); never the folder itself,
- * which is the mount point. Counts only.
+ * Removes each entry in `folder`, a link itself and never what it points to, except those `keep`
+ * names; counts what it removed, kept and could not remove.
  * @param {string} folder
- * @param {{ fs?: { readdirSync: typeof readdirSync, rmSync: typeof rmSync } }} [options]
+ * @param {(name: string) => boolean} keep
+ * @param {{ readdirSync: typeof readdirSync, rmSync: typeof rmSync }} fs
  */
-export function emptyFolder(folder, { fs = { readdirSync, rmSync } } = {}) {
-  /** @type {import("node:fs").Dirent[]} */
-  let entries;
-  try {
-    entries = fs.readdirSync(folder, { withFileTypes: true });
-  } catch (error) {
-    if (/** @type {NodeJS.ErrnoException} */ (error).code === "ENOENT") return { removed: 0, kept: 0, failed: 0 };
-    throw error;
-  }
+function removeEntries(folder, keep, fs) {
   let removed = 0;
   let kept = 0;
   let failed = 0;
-  for (const entry of entries) {
-    if (MOUNT_KEEPS.some((name) => name.toLowerCase() === entry.name.toLowerCase())) {
+  for (const entry of fs.readdirSync(folder, { withFileTypes: true })) {
+    if (keep(entry.name)) {
       kept += 1;
       continue;
     }
@@ -295,6 +295,32 @@ export function emptyFolder(folder, { fs = { readdirSync, rmSync } } = {}) {
     }
   }
   return { removed, kept, failed };
+}
+
+/**
+ * Empties `folder` (the disk pass's mounted folder, K18): removes each entry in it, a link itself
+ * and never what it points to, except a volume's own folders (MOUNT_KEEPS) and, given its name
+ * (`temp`, LAUNCH_TEMP), the launches' TEMP folder, which stays and is emptied in turn; never the
+ * folder itself, which is the mount point. Counts only: the TEMP folder is counted as kept, the
+ * entries removed from it as removed.
+ * @param {string} folder
+ * @param {{ temp?: string | null, fs?: { readdirSync: typeof readdirSync, rmSync: typeof rmSync } }} [options]
+ */
+export function emptyFolder(folder, { temp = null, fs = { readdirSync, rmSync } } = {}) {
+  /** @type {import("node:fs").Dirent[]} */
+  let entries;
+  try {
+    entries = fs.readdirSync(folder, { withFileTypes: true });
+  } catch (error) {
+    if (/** @type {NodeJS.ErrnoException} */ (error).code === "ENOENT") return { removed: 0, kept: 0, failed: 0 };
+    throw error;
+  }
+  // The TEMP folder only as a folder of its own: a link of that name is removed like anything else.
+  const tempFolder = entries.find((entry) => named(entry.name, temp) && entry.isDirectory())?.name ?? null;
+  const outer = removeEntries(folder, (name) => MOUNT_KEEPS.some((kept) => named(name, kept)) || named(name, tempFolder), fs);
+  if (tempFolder === null) return outer;
+  const inner = removeEntries(join(folder, tempFolder), () => false, fs);
+  return { removed: outer.removed + inner.removed, kept: outer.kept, failed: outer.failed + inner.failed };
 }
 
 // ---- The disk pass (K18) -------------------------------------------------------------------------
@@ -319,7 +345,7 @@ export function diskPassState(text, { localAppData, identifier }) {
   if (typeof mount !== "string" || dataFolderProblem(mount, { windows: true, localAppData, identifier, scratch: "" }) !== null) {
     throw new Error("the disk pass's mounted folder is not %LOCALAPPDATA%\\<identifier>");
   }
-  if (typeof temp !== "string" || temp.toLowerCase() !== `${letter}:\\tmp`.toLowerCase()) throw new Error("the disk pass's TEMP is not <letter>:\\tmp");
+  if (typeof temp !== "string" || temp.toLowerCase() !== `${letter}:\\${LAUNCH_TEMP}`.toLowerCase()) throw new Error("the disk pass's TEMP is not <letter>:\\tmp");
   return { letter, mount, temp };
 }
 
@@ -342,6 +368,72 @@ export function gateReading(line) {
   if (drive !== null && !(typeof drive === "string" && /^[A-Z]$/.test(drive))) return null;
   if (!Number.isInteger(volumes) || !Number.isInteger(confirmedVolumes)) return null;
   return { copy, reason, drive, volumes, confirmedVolumes, full: full === true, modulePath: modulePath === true };
+}
+
+/**
+ * Whether `folder` holds anything but a volume's own folders (MOUNT_KEEPS, in any case) and, given
+ * its name (`temp`, LAUNCH_TEMP), the launches' TEMP folder while that is empty: in the disk pass,
+ * whether the app's data folder, the mounted volume, is there for the reset. A folder that is not
+ * there holds nothing; one that cannot be listed is an error.
+ * @param {string} folder
+ * @param {{ temp?: string | null, fs?: { readdirSync: (path: string) => string[] } }} [options]
+ */
+export function folderHolds(folder, { temp = null, fs = { readdirSync: (path) => readdirSync(path) } } = {}) {
+  /** @type {string[]} */
+  let names;
+  try {
+    names = fs.readdirSync(folder).map(String);
+  } catch (error) {
+    if (/** @type {NodeJS.ErrnoException} */ (error).code === "ENOENT") return false;
+    throw error;
+  }
+  return names.some((name) => {
+    if (MOUNT_KEEPS.some((kept) => named(name, kept))) return false;
+    if (!named(name, temp)) return true;
+    try {
+      return fs.readdirSync(join(folder, name)).length > 0;
+    } catch {
+      // Not a folder that can be listed: something of the app's of that name.
+      return true;
+    }
+  });
+}
+
+/**
+ * A gate reading as the checks say it: the copy, the reason and drive letter of the first volume not
+ * confirmed, the counts, and the reading's own flags. No path.
+ * @param {import("./native-check-local.d.mts").GateReading} reading
+ */
+export function describeReading(reading) {
+  const yes = (/** @type {boolean} */ value) => (value ? "yes" : "no");
+  return `copy "${reading.copy}"${reading.reason ? `, reason "${reading.reason}"` : ""}${reading.drive ? ` (drive ${reading.drive})` : ""}; ${reading.confirmedVolumes} of ${reading.volumes} volume(s) confirmed; a full reading: ${yes(reading.full)}; the module's path checked: ${yes(reading.modulePath)}`;
+}
+
+/** Whether a reading keeps the copy on disk: "disk", every volume of the app's places confirmed. @param {import("./native-check-local.d.mts").GateReading | null} reading */
+const onDisk = (reading) => reading !== null && reading.copy === "disk" && reading.reason === null && reading.volumes > 0 && reading.confirmedVolumes === reading.volumes;
+
+/**
+ * The disk pass's first check (K18, local mode A): with the app's folder the mounted BitLocker volume
+ * and TEMP on its drive, the status of the app's places keeps the copy on disk.
+ * @param {import("./native-check-local.d.mts").GateReading | null} reading
+ */
+export function diskOnVerdict(reading) {
+  return { pass: onDisk(reading), detail: reading ? describeReading(reading) : "gate_probe gave no reading" };
+}
+
+/**
+ * The disk pass's second check (local mode B): once the mounted folder's access path is removed, the
+ * app's folder a plain folder on the system drive, the status keeps the copy in memory for "off"; once
+ * the access path is back on an empty folder of the same name, on disk again.
+ * @param {{ removed: { ok: boolean, note: string }, off: import("./native-check-local.d.mts").GateReading | null, added: { ok: boolean, note: string }, on: import("./native-check-local.d.mts").GateReading | null }} seen
+ */
+export function diskOffVerdict({ removed, off, added, on }) {
+  const memory = off !== null && off.copy === "memory" && off.reason === "off";
+  const step = (/** @type {{ ok: boolean, note: string }} */ action, /** @type {string} */ what) => `${what} ${action.ok ? "done" : `FAILED (${action.note})`}`;
+  return {
+    pass: removed.ok && memory && added.ok && onDisk(on),
+    detail: `${step(removed, "the access path removed")}: ${off ? describeReading(off) : "gate_probe gave no reading"}; ${step(added, "the access path added back to an empty folder")}: ${on ? describeReading(on) : "gate_probe gave no reading"}`,
+  };
 }
 
 // ---- LM0 -----------------------------------------------------------------------------------------

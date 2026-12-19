@@ -151,11 +151,11 @@
   reason the checks of refused navigations show on Windows that the page stayed and nothing was
   sent, not that the shell refused the address rather than hand it on, and say so. The image checks'
   scans for the member's picture there read the app's own folder (%LOCALAPPDATA%\<identifier>,
-  EBWebView included), the run's, and the profile msedgedriver gives the session's web view, found
-  by its browser process's command line (scripts/native-check-win32.mjs, webViewDataFolders). The
-  running WebView2 keeps some of those files open without read sharing, so imageSignOut's last scan
-  comes after the app's window has been closed and its processes, WebView2's among them, have
-  exited, and before its session is deleted, when msedgedriver removes that profile.
+  EBWebView included), the run's, and the profile the session's web view runs on, found by its
+  browser process's command line (scripts/native-check-win32.mjs, webViewDataFolders): in an
+  attached session the app's own EBWebView. The running WebView2 keeps some of those files open
+  without read sharing, so imageSignOut's last scan comes after the app's window has been closed
+  and its processes, WebView2's among them, have exited.
 
   Attach mode's probe (F0: PLAN-phase8 K8 and 8a, local-protection.md §3.13) runs on Windows, last in
   release mode, once every session has ended. msedgedriver's launch mode, like the check's own
@@ -195,10 +195,32 @@
   asked for), any DevToolsActivePort file, the Edge and WebView2 policies, and (with --driver-log)
   msedgedriver's own log of the launch.
 
-  Usage: node scripts/native-check.mjs [--build release|test] [--app <binary>] [--server <origin>] [--native-driver <path>] [--driver-log <file>] [--screenshot <file.png>]
+  Every session on Windows is attached (PLAN-phase8 8c, K8): the check starts the WebDriver build
+  itself (startAttached), waits for its DevTools port under the folder in use, and attaches through
+  tauri-driver, as F0 does; a session ends with its deletion, which leaves the browser running, and
+  then the app's window is closed as a member closes it (endAttached). So the checks that sign in
+  (the sign-in, bearer and 426 checks, the image checks) and those that cross a restart run on the
+  app's own data folder, where the folder check (8o) will look, and the web view's profile is the
+  app's own EBWebView. Each session starts on a new profile, as each of launch mode's did: what the
+  last session left of it is removed first. Since the check removes it, it refuses to start where the
+  app's data folder already holds a web view profile (web-folder.json, webview or EBWebView), which
+  would be a member's; on the runner, a new machine, there is none.
+
+  Local mode (--server local, PLAN-phase8 8c and K9; scripts/native-check-local.mjs) runs the checks
+  of --step A or B against the website's production build on this machine instead of the synthetic
+  server: scripts/local-server.mjs on a database of the run's own (CHECK_DATABASE_URL, on loopback),
+  with its recording proxy on 127.0.0.1:3000, the WebDriver build's own server, and the four
+  synthetic members. Between checks a reset ends the app's processes, removes its data folder,
+  deletes the credentials naming its identifier and clears auth_failures; outside CI the first reset
+  refuses if the folder or such a credential was there before the run. With --disk-pass <file> (the
+  state disk-pass.ps1 wrote, Windows and CI only) the app's folder is the mounted BitLocker volume
+  (K18): the reset empties it instead, the app's launches get TEMP and TMP on that volume, and the
+  disk pass's checks read the protection reader's status of the app's places (gate_probe --app).
+
+  Usage: node scripts/native-check.mjs [--build release|test] [--app <binary>] [--server synthetic|local] [--origin <origin>] [--step A|B] [--disk-pass <file>] [--native-driver <path>] [--driver-log <file>] [--screenshot <file.png>]
 */
 import { spawn, spawnSync } from "node:child_process";
-import { randomInt, randomUUID } from "node:crypto";
+import { randomBytes, randomInt, randomUUID } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { homedir, tmpdir } from "node:os";
@@ -240,6 +262,25 @@ import {
   removeFiles,
   userDirs,
 } from "./native-check-files.mjs";
+import {
+  dataFolderProblem,
+  describeReset,
+  diskOffVerdict,
+  diskOnVerdict,
+  diskPassState,
+  emptyFolder,
+  folderHolds,
+  gateReading,
+  LAUNCH_TEMP,
+  lm0,
+  LOCAL_CHECKS,
+  localChecksOf,
+  localStep,
+  namesIdentifier,
+  processesNaming,
+  reset as resetMachine,
+  serverMode,
+} from "./native-check-local.mjs";
 import { buildMode, CHECK, CHECKS, copyNames, diskStoreWithoutOpfs, ownCopy, refusalLayer, requestKind, runsIn, shellOf, undecided, userAgentOf, userAgentProblems } from "./native-check-modes.mjs";
 import { buildWin32Tool, centreOn, defaultPlacement, describeEnd, endProcessTree, fitOn, identity, normalOnScreen, outerRect, placedFromWin32, primaryMonitor, processTree, runWin32Tool, webViewDataFolders } from "./native-check-win32.mjs";
 import { describeHandOff, judgeFirstAppearance, noteLook, notSeenYet, onInterrupt, pageStayed, putBack, setAside } from "./native-check-window.mjs";
@@ -258,7 +299,15 @@ const platform = windows ? "Windows (WebView2)" : process.platform === "linux" ?
 const mode = buildMode(process.argv);
 const shell = shellOf(mode, { root, windows, targetDir: targetDirectory(join(root, "src-tauri")) });
 const app = option("app", shell.app);
-const serverOrigin = new URL(option("server", "http://127.0.0.1:3000"));
+/**
+ * The server the checks run against (scripts/native-check-local.mjs): the check's own synthetic
+ * server (phase 7's checks, at --origin), or with --server local the website's production build on
+ * this machine, whose checks run in steps (--step A or B); and the disk pass's state file, if any.
+ */
+const server = serverMode(process.argv);
+const step = localStep(process.argv, server);
+const serverOrigin = new URL(option("origin", "http://127.0.0.1:3000"));
+const diskPassFile = option("disk-pass", null);
 const nativeDriver = option("native-driver", null);
 const driverLog = option("driver-log", null);
 const screenshot = option("screenshot", null);
@@ -271,8 +320,14 @@ const version = JSON.parse(readFileSync(join(root, "package.json"), "utf8")).ver
 if (!existsSync(app)) throw new Error(`no ${mode} shell at ${app}: run node scripts/build-shells.mjs first`);
 if (nativeDriver && !existsSync(nativeDriver)) throw new Error(`--native-driver: no file at ${nativeDriver}`);
 if (serverOrigin.protocol !== "http:" || !["127.0.0.1", "localhost", "[::1]"].includes(serverOrigin.hostname)) {
-  throw new Error("--server must be a loopback http origin (the check answers as the server itself)");
+  throw new Error("--origin must be a loopback http origin (the check answers as the server itself)");
 }
+if (server === "local") {
+  // The WebDriver build's own server, where the local server's recording proxy listens; the release shell, whose folder the disk pass mounts.
+  if (process.argv.includes("--origin")) throw new Error("--origin is the synthetic server's: local mode's server is the WebDriver build's own, http://127.0.0.1:3000");
+  if (mode !== "release") throw new Error("local mode checks the release shell (--build release)");
+}
+if (process.argv.includes("--disk-pass") && (server !== "local" || !windows || !diskPassFile)) throw new Error("--disk-pass <file> is local mode's, on Windows: the state disk-pass.ps1 wrote");
 
 /** Each check's outcome: pass, fail, or skip (this platform cannot run it, with the reason printed). */
 const results = [];
@@ -281,7 +336,7 @@ const results = [];
  * other mode's recorded here fails, and one of this mode's left without an outcome fails as the
  * check ends: neither can pass unseen.
  */
-const ofThisMode = new Set(Object.values(CHECKS).filter((check) => runsIn(check, mode)).map((check) => check.name));
+const ofThisMode = new Set(server === "local" && step ? localChecksOf(step) : Object.values(CHECKS).filter((check) => runsIn(check, mode)).map((check) => check.name));
 /** Whether the check of id `id` runs in this mode. */
 const runs = (id) => runsIn(CHECKS[id], mode);
 function record(name, pass, detail = "") {
@@ -765,6 +820,8 @@ async function giveBackDataFolder(why) {
   if (!ownsDataFolder) return;
   const apps = await appProcessesOnWindows().catch(() => []);
   await endAppsOnWindows(apps, `the check's own app ${why}`);
+  // The web view profile its attached sessions made (K8): the check refused to start where one was there.
+  removeProfile(why);
   try {
     const done = putBack(windowStateFile());
     info(`the member's window-state.json: ${done === "restored" ? "put back" : done === "removed" ? "there was none; the check's own was removed" : "nothing was set aside"}`);
@@ -839,10 +896,13 @@ const sawSince = (from) => {
   const since = seen.slice(from);
   return `requests the server saw ${since.length}${since.length ? ` (${since.map((r) => `${r.method} ${r.path}${r.fetchedAs.length ? `, ${r.fetchedAs.join(", ")}` : ""}`).join("; ")})` : ""}`;
 };
-await new Promise((resolve, reject) => {
-  mock.once("error", reject);
-  mock.listen(Number(serverOrigin.port || 80), serverOrigin.hostname.replace(/^\[|\]$/g, ""), resolve);
-});
+// In local mode the server's port is the local server's recording proxy's: the synthetic server does not listen.
+if (server === "synthetic") {
+  await new Promise((resolve, reject) => {
+    mock.once("error", reject);
+    mock.listen(Number(serverOrigin.port || 80), serverOrigin.hostname.replace(/^\[|\]$/g, ""), resolve);
+  });
+}
 
 // ---- The app's image cache (src-tauri/src/images/store.rs), read and seeded by its formulas ----
 /**
@@ -1049,9 +1109,12 @@ async function wd(method, path, body, ms = 90_000) {
   if (!response.ok) throw new Error(`WebDriver ${method} ${path}: ${response.status} ${JSON.stringify(json.value ?? json).slice(0, 400)}`);
   return json.value;
 }
-/** Asks tauri-driver for a session in a new launch of the app: the answer (sessionId, capabilities). */
+/**
+ * Asks tauri-driver for a session in a new launch of the app: the answer (sessionId, capabilities).
+ * On Windows the launch is the check's own and the session attaches to it (K8; startAttachedSession).
+ */
 const SESSION_STARTS_WITHIN = 180_000;
-const startSession = () => wd("POST", "/session", { capabilities: { alwaysMatch: { "tauri:options": { application: app } } } }, SESSION_STARTS_WITHIN);
+const startSession = () => (windows ? startAttachedSession() : wd("POST", "/session", { capabilities: { alwaysMatch: { "tauri:options": { application: app } } } }, SESSION_STARTS_WITHIN));
 /** `promise`'s value, or `fallback` once `ms` have passed (the promise is then left to settle unread). */
 function within(promise, ms, fallback) {
   let timer;
@@ -1187,24 +1250,24 @@ async function signOutAtEnd() {
  * (ENDED_WITHIN at most): WebDriver ends a session's app at once, and its web view's processes live
  * on for a moment, in which they may still write in its data folder, which the check removes as it
  * ends, and in which a new launch would find the instance lock still held. Whether they all exited
- * within that time (on Windows the check then ends what still runs).
+ * within that time. On Windows the session is attached (K8): its deletion leaves the browser
+ * running, so the app's window is then closed as a member closes it, and what does not exit is ended
+ * (endAttached); any other process of the build under test still running is ended too, and the web
+ * view profile the session ran on is removed.
  */
 async function endSession() {
   if (!session) return true;
   if (windows) {
     // The app's every launch shares one instance lock there: the next launch must not find it held.
-    // Its processes and those they started, each named by its id and creation time before the session ends.
-    const apps = await appProcessesOnWindows().catch(() => []);
-    const captured = apps.length ? processTree(await win(["snapshot", app]).catch(() => []), apps) : [];
-    const asked = Date.now();
+    const launch = attachedLaunch;
+    attachedLaunch = null;
     await wd("DELETE", `/session/${session}`, undefined, 30_000).catch(() => {});
     session = null;
-    if (!captured.length) return true;
-    const waited = await win(["wait-exit", ENDED_WITHIN, ...captured.map(identity)], { timeout: ENDED_WITHIN + 15_000 }).catch(() => ({ exited: false }));
-    if (waited.exited) return true;
-    const ended = await endOnWindows(apps, captured).then(describeEnd, (error) => `the check could not end it: ${error.message}`);
-    info(`a session's app or its web view still ran ${((Date.now() - asked) / 1000).toFixed(1)} s after its session ended: ${ended}`);
-    return false;
+    const closed = launch?.root ? await endAttached(launch.root) : { clean: true, said: "" };
+    if (!closed.clean) info(`a session's app did not end as a member ends it: ${closed.said}`);
+    const rest = await endAppsOnWindows(await appProcessesOnWindows().catch(() => []), "the build under test, still running once its session ended");
+    removeProfile("once its session ended");
+    return closed.clean && rest;
   }
   const pid = youngestApp();
   const processes = pid === null ? [] : [pid, ...startedBy(pid)];
@@ -1239,7 +1302,9 @@ const originOf = (url) => {
  * never ran).
  */
 async function startAttached() {
-  const child = spawn(app, [], { env: attachEnvironment(process.env, refusingProxy), stdio: "ignore" });
+  const env = attachEnvironment(process.env, refusingProxy);
+  // In the disk pass (K18) its TEMP and TMP are on the mounted volume's drive.
+  const child = spawn(app, [], { env: launchTemp ? withVariable(withVariable(env, "TEMP", launchTemp), "TMP", launchTemp) : env, stdio: "ignore" });
   child.on("error", () => {});
   const root = child.pid === undefined ? null : await identifiedOnWindows(child.pid);
   return { child, root };
@@ -1259,6 +1324,50 @@ async function endAttached(root) {
   const ended = await endOnWindows([root], captured).then(describeEnd, (error) => `the check could not end it: ${attachError(error)}`);
   const closing = closed === null ? "its window could not be asked to close" : closed.exited ? "it exited after WM_CLOSE, not all its processes did" : `it still ran ${ENDED_WITHIN / 1000} s after WM_CLOSE`;
   return { clean: false, said: `${closing}: ${ended}` };
+}
+/** On Windows, the launch the current session is attached to (startAttachedSession): the check's own, its process named by its id and creation time. */
+let attachedLaunch = null;
+/** In the disk pass (K18), the launches' TEMP and TMP: `<letter>:\tmp` on the mounted volume. Null outside it. */
+let launchTemp = null;
+/** The web view profile's names in the app's data folder (F0's list): what an attached session's app makes there. */
+const PROFILE_NAMES = [WEB_FOLDER_STATE, WEB_ROOT, BROWSER_FOLDER];
+/** Which of them the app's data folder holds now (Windows). */
+const profileThere = () => PROFILE_NAMES.filter((name) => existsSync(join(memberDataFolder, name)));
+/**
+ * Removes the web view profile an attached session's app made in its data folder (the check refused
+ * to start where one was there already), so that each session starts on a new one, as each of launch
+ * mode's did, and F0 finds none; what could not be removed is said, `when` naming the moment.
+ */
+function removeProfile(when) {
+  for (const name of profileThere()) {
+    try {
+      rmSync(join(memberDataFolder, name), { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+    } catch (error) {
+      info(`the web view profile's ${name} in the app's data folder could not be removed ${when} (${fileError(error)})`);
+    }
+  }
+}
+/**
+ * A session attached to a launch of the check's own (K8, as F0 attaches): the profile the last
+ * session left is removed first; the WebDriver build is started with no WEBVIEW2_* variable
+ * (startAttached); its DevTools port is awaited under the folder in use (waitForPort), and
+ * tauri-driver attaches a session to it (attachCapabilities). tauri-driver's answer to POST
+ * /session. When the session does not start, the launch is ended and the error thrown.
+ */
+async function startAttachedSession() {
+  removeProfile("before an attached start");
+  const launch = await startAttached();
+  attachedLaunch = launch;
+  try {
+    if (!launch.root) throw new Error("attach mode: the app did not start");
+    const found = await waitForPort({ where: () => folderInUse(memberDataFolder), previous: null, gone: () => launch.child.exitCode !== null });
+    if (!found.ok) throw new Error(`attach mode: no DevTools port under the folder in use after ${(found.ms / 1000).toFixed(1)} s (${attachError(found.why)})`);
+    return await wd("POST", "/session", attachCapabilities(found.port), ATTACH_WITHIN);
+  } catch (error) {
+    attachedLaunch = null;
+    await endAttached(launch.root).catch(() => {});
+    throw error;
+  }
 }
 /**
  * Attaches a session to the browser at `port` through tauri-driver (attachCapabilities: no
@@ -1408,6 +1517,346 @@ async function attachProbe() {
     }
   }
 }
+// ---- Local mode (PLAN-phase8 8c, K9 and K18; scripts/native-check-local.mjs) -----------------
+/** The app's data folder in local mode: on Windows the member's own (in the disk pass the mounted volume); on Linux the session's own, under the run's root. */
+const localDataFolder = windows ? memberDataFolder : join(scratch, "session", IDENTIFIER);
+/** Whether the check runs in CI (GitHub Actions): only there may its first reset find the app's folder or credentials already there. */
+const inCi = process.env.CI === "true" || process.env.GITHUB_ACTIONS === "true";
+/**
+ * Every process's command line but the check's own (which names the app with --app), as the system
+ * has it: Win32_Process through PowerShell in UTF-8 on Windows, /proc on Linux.
+ * @returns {string[]}
+ */
+function commandLinesOfOthers() {
+  if (windows) {
+    const script = String.raw`
+$ErrorActionPreference = 'SilentlyContinue'
+$ProgressPreference = 'SilentlyContinue'
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+Get-CimInstance Win32_Process | ForEach-Object { '{0} {1}' -f $_.ProcessId, [string]$_.CommandLine }
+`;
+    const result = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")], {
+      encoding: "utf8",
+      timeout: 60_000,
+      windowsHide: true,
+    });
+    if (result.status !== 0) throw new Error(`the processes' command lines could not be read (${result.error ? result.error.message : `exit ${result.status}`})`);
+    return result.stdout
+      .split(/\r?\n/)
+      .filter(Boolean)
+      .map((line) => ({ pid: Number(line.slice(0, line.indexOf(" "))), line: line.slice(line.indexOf(" ") + 1) }))
+      .filter((each) => each.pid !== process.pid)
+      .map((each) => each.line);
+  }
+  const lines = [];
+  for (const name of readdirSync("/proc")) {
+    if (!/^\d+$/.test(name) || Number(name) === process.pid) continue;
+    try {
+      lines.push(readFileSync(`/proc/${name}/cmdline`, "utf8").split("\0").join(" ").trim());
+    } catch {
+      // It exited while the list was read.
+    }
+  }
+  return lines;
+}
+/** On Linux, the processes naming the app or its data folder in their command lines (never the check's own). */
+function pidsNamingTheApp() {
+  const pids = [];
+  for (const name of readdirSync("/proc")) {
+    if (!/^\d+$/.test(name) || Number(name) === process.pid) continue;
+    try {
+      if (processesNaming([readFileSync(`/proc/${name}/cmdline`, "utf8").split("\0").join(" ")], [app, localDataFolder], { windows: false }) > 0) pids.push(Number(name));
+    } catch {
+      // It exited while the list was read.
+    }
+  }
+  return pids;
+}
+/** On Linux, the keys this process can see (/proc/keys) whose description names the build's identifier: their ids, in decimal as keyctl takes them. */
+function keysNamingTheIdentifier() {
+  let text = "";
+  try {
+    text = readFileSync("/proc/keys", "utf8");
+  } catch {
+    return [];
+  }
+  const ids = [];
+  for (const line of text.split("\n")) {
+    const fields = line.trim().split(/\s+/);
+    // <id> <flags> <usage> <timeout> <permissions> <uid> <gid> <type> <description>: <summary>; the description has colons of its own.
+    if (fields.length < 9) continue;
+    // A key revoked, dead, negative or invalidated (keyctl invalidate, until the collector takes it) is no credential.
+    if (/[RDNi]/.test(fields[1])) continue;
+    const description = fields.slice(8).join(" ").replace(/: [^:]*$/, "");
+    // /proc/keys gives the id in hexadecimal; keyctl reads a bare number as decimal.
+    if (namesIdentifier(description, IDENTIFIER)) ids.push(String(Number.parseInt(fields[0], 16)));
+  }
+  return ids;
+}
+/** A free port on loopback, for next start behind the recording proxy. */
+const freePort = () =>
+  new Promise((resolve, reject) => {
+    const probe = createServer();
+    probe.once("error", reject);
+    probe.listen(0, "127.0.0.1", () => {
+      const { port } = probe.address();
+      probe.close(() => resolve(port));
+    });
+  });
+/** The environment of a PowerShell the check starts for the disk pass: PSModulePath left out, which one inherited from pwsh keeps Windows PowerShell from loading its own modules. */
+const powerShellEnvironment = () => Object.fromEntries(Object.entries(process.env).filter(([key]) => key.toUpperCase() !== "PSMODULEPATH"));
+/**
+ * One action of scripts/disk-pass.ps1 (RemovePath or AddPath) on the state file: whether it worked,
+ * and its note (its last line, which says what it did in counts and booleans).
+ */
+function diskPassAction(action) {
+  const result = spawnSync(
+    "powershell.exe",
+    ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", join(root, "scripts", "disk-pass.ps1"), "-Action", action, "-State", diskPassFile],
+    { encoding: "utf8", timeout: 120_000, windowsHide: true, env: powerShellEnvironment() },
+  );
+  const last = (result.stdout ?? "").trim().split(/\r?\n/).filter(Boolean).pop() ?? "";
+  return { ok: result.status === 0, note: result.error ? result.error.message : last.slice(0, 300) };
+}
+/** gate_probe.exe, which the shell's cargo test builds (src-tauri/examples/gate_probe.rs). */
+const gateProbe = join(targetDirectory(join(root, "src-tauri")), "debug", "examples", windows ? "gate_probe.exe" : "gate_probe");
+/** The protection reader's status of the app's places (gate_probe --app), TEMP as the app's launches have it in the disk pass; null when it gave none. */
+function readGate(temp) {
+  if (!existsSync(gateProbe)) throw new Error("gate_probe is not built (the shell's cargo test builds it, src-tauri/examples)");
+  const result = spawnSync(gateProbe, ["--app", localDataFolder], { encoding: "utf8", timeout: 60_000, windowsHide: true, env: withVariable(withVariable({ ...process.env }, "TEMP", temp), "TMP", temp) });
+  const line = (result.stdout ?? "").trim().split(/\r?\n/).pop() ?? "";
+  return result.status === 0 ? gateReading(line) : null;
+}
+
+/**
+ * Local mode's run, in place of the synthetic checks, to the check's end: the local server started
+ * with its recording proxy on the WebDriver build's own server and its four synthetic members
+ * seeded; the step's checks (scripts/native-check-local.mjs); then everything the run made ended or
+ * removed: the app's session and processes, and (once the first reset found nothing of a member's)
+ * its data folder and the credentials naming its identifier; the server and its database. Never
+ * returns: it exits with the run's outcome.
+ */
+async function runLocalMode() {
+  /** @type {Awaited<ReturnType<typeof import("./local-server.mjs").startLocalServer>> | null} */
+  let local = null;
+  /** The four synthetic members, by kind (their usernames and passwords never printed). */
+  const members = {};
+  let firstResetPassed = false;
+  let diskPass = null;
+  const deleteSession = async () => {
+    if (!session) return;
+    await wd("DELETE", `/session/${session}`, undefined, 30_000).catch(() => {});
+    session = null;
+  };
+  /** A WebDriver call into the page, its arguments passed apart from the script (never inlined, never printed). */
+  const inPage = (body, args = []) =>
+    wd("POST", `/session/${session}/execute/async`, {
+      script: `const done = arguments[arguments.length - 1];
+        Promise.resolve().then(async () => { ${body} }).then(
+          (value) => done({ ok: true, value: value === undefined ? null : value }),
+          (error) => done({ ok: false, error: typeof error === "string" ? error : String(error && error.message ? error.message : error) }));`,
+      args,
+    });
+  const invoke = (command, args = {}) => inPage(`return await window.__TAURI_INTERNALS__.invoke(${JSON.stringify(command)}, arguments[0]);`, [args]);
+  /** The platform's side of a reset (native-check-local.mjs, reset). */
+  const ops = {
+    processes: async () => processesNaming(commandLinesOfOthers(), [app, localDataFolder], { windows }),
+    endProcesses: async () => {
+      if (windows) {
+        await endSession();
+        const launch = attachedLaunch;
+        attachedLaunch = null;
+        if (launch?.root) await endAttached(launch.root);
+        await endAppsOnWindows(await appProcessesOnWindows().catch(() => []), "the app, at a reset");
+        return;
+      }
+      await endSession();
+      for (const signal of ["SIGTERM", "SIGKILL"]) {
+        const pids = pidsNamingTheApp();
+        for (const pid of pids) {
+          try {
+            process.kill(pid, signal);
+          } catch {
+            // It had exited.
+          }
+        }
+        if (pids.length === 0 || (await allExited(pids))) break;
+      }
+    },
+    // In the disk pass the folder is the mounted volume's root, which holds the launches' TEMP (LAUNCH_TEMP): kept, and emptied.
+    folderThere: () => (diskPass ? folderHolds(localDataFolder, { temp: LAUNCH_TEMP }) : existsSync(localDataFolder)),
+    clearFolder: async () => {
+      if (diskPass) {
+        const emptied = emptyFolder(localDataFolder, { temp: LAUNCH_TEMP });
+        if (emptied.failed) info(`the reset could not remove ${emptied.failed} of the ${emptied.removed + emptied.failed} entries in the mounted folder`);
+        mkdirSync(diskPass.temp, { recursive: true });
+      } else rmSync(localDataFolder, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+    },
+    credentials: async () => (windows ? Number((await win(["cred-count", IDENTIFIER])).count) : keysNamingTheIdentifier().length),
+    deleteCredentials: async () => {
+      if (windows) {
+        const cleared = await win(["cred-clear", IDENTIFIER]);
+        if (cleared.failed) info(`the reset could not delete ${cleared.failed} of the ${cleared.found} credential(s) naming the identifier`);
+        return Number(cleared.deleted);
+      }
+      let deleted = 0;
+      for (const id of keysNamingTheIdentifier()) if (spawnSync("keyctl", ["invalidate", id], { stdio: "ignore", timeout: 10_000 }).status === 0) deleted += 1;
+      return deleted;
+    },
+    clearAuthFailures: async () => {
+      const cleared = (await local.sql`DELETE FROM auth_failures`).count;
+      const [row] = await local.sql`SELECT count(*)::int AS left FROM auth_failures`;
+      return { cleared, left: Number(row.left) };
+    },
+  };
+  /** LM0's harness (native-check-local.mjs, LocalContext). */
+  const context = {
+    reset: async () => {
+      const result = await resetMachine(ops, { ci: inCi, first: !firstResetPassed });
+      if (result.ok) firstResetPassed = true;
+      return result;
+    },
+    state: async () => ({
+      processes: await ops.processes(),
+      folder: ops.folderThere(),
+      credentials: await ops.credentials(),
+      authFailures: Number((await local.sql`SELECT count(*)::int AS n FROM auth_failures`)[0].n),
+    }),
+    start: async () => {
+      session = (await startSession()).sessionId;
+      await wd("POST", `/session/${session}/timeouts`, { script: 30000 });
+      await until("the page", async () => (await inPage("return document.readyState === 'complete' && typeof window.__TAURI_INTERNALS__ === 'object';")).value, 60_000);
+    },
+    login: async () => {
+      const opfs = (await inPage(`return typeof navigator.storage?.getDirectory === "function";`)).value;
+      if (!opfs) return { skip: "this web view has no origin-private file system (WebKitGTK), so the app's start stops at its unsupported screen until 8s; /login renders in WebView2" };
+      let seen = null;
+      const by = Date.now() + 60_000;
+      while (Date.now() < by) {
+        const page = await inPage(`return { path: location.pathname, heading: document.querySelector("h1")?.textContent?.trim() || null };`).catch(() => null);
+        if (page?.ok) {
+          seen = page.value;
+          if (seen.path === "/login" && seen.heading) return seen;
+        }
+        await sleep(500);
+      }
+      return seen;
+    },
+    signInRefused: async () => {
+      const answer = await invoke("sign_in", { username: members.normal.username, password: `wrong-${randomBytes(12).toString("hex")}` });
+      const after = await invoke("session_status");
+      return { status: answer.ok && answer.value ? (answer.value.status ?? null) : null, signedIn: after.ok && after.value ? (after.value.signedIn ?? null) : null };
+    },
+    requests: () => local.requests(),
+    plant: async () => {
+      // Never the app's own entry, which it would read: a name of the check's, naming the identifier and the host as the app's do.
+      const secret = randomBytes(18).toString("hex");
+      const added = windows
+        ? spawnSync("cmdkey", [`/generic:native-check-plant@127.0.0.1.${IDENTIFIER}`, "/user:native-check", `/pass:${secret}`], { stdio: "ignore", timeout: 30_000, windowsHide: true })
+        : spawnSync("keyctl", ["add", "user", `keyring:native-check-plant@127.0.0.1@${IDENTIFIER}`, secret, "@s"], { stdio: "ignore", timeout: 10_000 });
+      if (added.status !== 0) throw new Error(`the planted credential could not be added (${added.error ? added.error.message : `exit ${added.status}`})`);
+      await local.sql`INSERT INTO auth_failures (key_hash, at) VALUES (${randomBytes(32).toString("hex")}, now())`;
+    },
+    end: async () => {
+      await endSession();
+    },
+  };
+  /** A local check's outcome, as record and skip take it. */
+  const decide = (name, verdict) => (verdict.status === "skip" ? skip(name, verdict.detail) : record(name, verdict.status === "pass", verdict.detail));
+  try {
+    const problem = dataFolderProblem(localDataFolder, { windows, localAppData: process.env.LOCALAPPDATA ?? "", identifier: IDENTIFIER, scratch });
+    if (problem) throw new Error(problem);
+    if (diskPassFile) {
+      diskPass = diskPassState(readFileSync(diskPassFile, "utf8"), { localAppData: process.env.LOCALAPPDATA ?? "", identifier: IDENTIFIER });
+      mkdirSync(diskPass.temp, { recursive: true });
+      launchTemp = diskPass.temp;
+      info(`the disk pass: the app's folder is the BitLocker volume mounted there, its launches' TEMP on drive ${diskPass.letter}`);
+    }
+    await until("tauri-driver to answer on its port", async () => (await fetch(`${base}/status`, { signal: AbortSignal.timeout(5000) })).ok);
+    const running = await ops.processes();
+    if (running) throw new Error(`${running} process(es) of the app already run, and every launch shares its data folder: close it first`);
+    // Loaded here only: the harness brings postgres and the website's migrations, which the synthetic mode never needs.
+    const { createSyntheticMember, MEMBER_KINDS, startLocalServer } = await import("./local-server.mjs");
+    local = await startLocalServer({
+      databaseUrl: process.env.CHECK_DATABASE_URL ?? "postgres://uniiverse:uniiverse@127.0.0.1:5432/uniiverse",
+      port: await freePort(),
+      record: true,
+      note: (line) => info(`the local server: ${line}`),
+    });
+    info(`the local server: PostgreSQL ${local.version}; next start behind the recording proxy at ${local.origin}, on a database of the run's own (${local.ledger.recorded} of ${local.ledger.migrations} migrations recorded)`);
+    for (const kind of Object.keys(MEMBER_KINDS)) members[kind] = await createSyntheticMember(local.sql, { kind });
+    info(`the synthetic members: ${Object.keys(members).join(", ")}`);
+    // Interrupted (Ctrl+C, the step's limit): the app and the server are ended and the run's database dropped first.
+    onInterrupt(["SIGINT", "SIGBREAK", "SIGHUP", "SIGTERM"], async () => {
+      await ops.endProcesses().catch(() => {});
+      stopDriver();
+      await local?.stop().catch(() => {});
+    });
+    if (step === "A") {
+      try {
+        decide(LOCAL_CHECKS.lm0.name, await lm0(context));
+      } catch (error) {
+        failUndecided([LOCAL_CHECKS.lm0.name], error);
+      }
+      if (!diskPass) skip(LOCAL_CHECKS.diskOn.name, windows ? "no --disk-pass state: disk-pass.ps1 makes the volume, in the Desktop workflow's dispatch-only steps" : "the disk pass is Windows' (a BitLocker volume mounted at the app's folder), in the Desktop workflow's dispatch-only steps");
+      else {
+        // Once LM0's last reset has ended the app: its folder and TEMP as its launches had them.
+        const verdict = diskOnVerdict(readGate(diskPass.temp));
+        record(LOCAL_CHECKS.diskOn.name, verdict.pass, verdict.detail);
+      }
+    } else {
+      const first = await context.reset();
+      info(describeReset(first));
+      if (!first.ok) throw new Error(first.refused ? `the reset refused: ${first.refused}` : "the first reset left something");
+      if (!diskPass) skip(LOCAL_CHECKS.diskOff.name, windows ? "no --disk-pass state: disk-pass.ps1 makes the volume, in the Desktop workflow's dispatch-only steps" : "the disk pass is Windows' (a BitLocker volume mounted at the app's folder), in the Desktop workflow's dispatch-only steps");
+      else {
+        const removed = diskPassAction("RemovePath");
+        const off = removed.ok ? readGate(diskPass.temp) : null;
+        const added = diskPassAction("AddPath");
+        const on = added.ok ? readGate(diskPass.temp) : null;
+        const verdict = diskOffVerdict({ removed, off, added, on });
+        record(LOCAL_CHECKS.diskOff.name, verdict.pass, verdict.detail);
+      }
+    }
+    for (const name of localChecksOf(step)) if (!results.some((r) => r.name === name)) record(name, false, "no outcome: no branch of the check decided it");
+    exitCode = results.length > 0 && results.every((r) => r.status !== "fail") ? 0 : 1;
+  } catch (error) {
+    stopped = error instanceof Error ? error.message : String(error);
+    console.error(`check stopped: ${stopped}`);
+  } finally {
+    await signOutAtEnd();
+    // What the run made: the app's session and processes; its folder and credentials once the first reset found nothing of a member's there.
+    await ops.endProcesses().catch((error) => info(`the app's processes were not all ended: ${error.message}`));
+    if (firstResetPassed) {
+      await ops.clearFolder().catch((error) => info(`the app's data folder was not cleared: ${fileError(error)}`));
+      await ops.deleteCredentials().catch((error) => info(`the credentials naming the identifier were not deleted: ${error.message}`));
+    }
+    await deleteSession();
+    if (local) await local.stop().catch((error) => info(`the local server did not stop cleanly: ${error.message}`));
+    stopDriver();
+    proxy.close();
+    try {
+      rmSync(scratch, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    } catch (error) {
+      info(`the check's temporary folder was not removed (${fileError(error)})`);
+    }
+    if (stopped) for (const name of localChecksOf(step)) if (!results.some((r) => r.name === name)) record(name, false, "not run: the check stopped before it");
+    const named = (status) => results.filter((r) => r.status === status);
+    for (const [status, label] of [
+      ["pass", "passed "],
+      ["fail", "failed "],
+      ["skip", "skipped"],
+    ]) {
+      for (const r of named(status)) console.log(`${label}  ${r.name}`);
+    }
+    const tally = `${named("pass").length} passed, ${named("fail").length} failed, ${named("skip").length} skipped, of ${results.length} checks${stopped ? " (the check stopped early)" : ""}: ${platform}, the ${mode} shell, local mode ${step}`;
+    console.log(tally);
+    writeSummary(tally);
+    process.exit(exitCode);
+  }
+}
+if (server === "local") await runLocalMode();
+
 /** The primary monitor on Windows (the Win32 tool's monitors), once the check has asked. */
 let primary = null;
 try {
@@ -1418,6 +1867,11 @@ try {
     const shown = await win(["windows", 0, IDENTIFIER]).catch(() => []);
     if (running.length || shown.length) {
       throw new Error(`the app already runs (${running.length} process(es) of the build under test, ${shown.length} window(s) of its class), and every launch shares its data folder and instance lock: close it first`);
+    }
+    // Every session attaches to the app on its own data folder and removes the web view profile it made there (K8).
+    const profile = profileThere();
+    if (profile.length) {
+      throw new Error(`the app's data folder already holds a web view profile (${profile.join(", ")}): every session attaches to the app on that folder and removes the profile it makes, so it would remove this one (on a machine of your own, move it aside first)`);
     }
     // What a run that was killed set aside goes back first; then the member's file is set aside on
     // disk, and an interrupt (Ctrl+C, Ctrl+Break, a closed console) puts it back before the check exits.
@@ -1507,8 +1961,9 @@ try {
     }
   }
 
-  // tauri-driver starts the app and the platform's driver opens a session in its web view. On Windows
-  // the machine is looked at twice while that runs, so a session that does not start can be explained.
+  // On Linux tauri-driver starts the app and the platform's driver opens a session in its web view; on
+  // Windows the check starts it and the session attaches (K8). There the machine is looked at twice
+  // while that runs, so a session that does not start can be explained.
   const launch = CHECK.launch;
   await until("tauri-driver to answer on its port", async () => (await fetch(`${base}/status`, { signal: AbortSignal.timeout(5000) })).ok).catch((error) => {
     record(launch, false, `${error.message}${driverOutput.length ? `; tauri-driver said: ${driverOutput.join("").replace(/\s+/g, " ").trim().slice(-400)}` : ""}`);
@@ -1547,7 +2002,7 @@ try {
   record(
     launch,
     sameVersion,
-    `${app.split(/[\\/]/).pop()} started by tauri-driver; ${engine}${sameVersion ? "" : `: msedgedriver must be the WebView2 runtime's own version (${browserVersion ?? "not reported"}), not ${driverVersion ?? "a version it did not report"}`}`,
+    `${app.split(/[\\/]/).pop()} ${windows ? "started by the check, its session attached through tauri-driver (K8)" : "started by tauri-driver"}; ${engine}${sameVersion ? "" : `: msedgedriver must be the WebView2 runtime's own version (${browserVersion ?? "not reported"}), not ${driverVersion ?? "a version it did not report"}`}`,
   );
   await wd("POST", `/session/${session}/timeouts`, { script: 30000 });
 
@@ -2104,8 +2559,9 @@ try {
    * a file open, the app's, the web view's and the run's folders are scanned again: scanned again
    * while a file could not be read, LEFT_WITHIN at most. On Windows the app's window is asked to close
    * (WM_CLOSE, as its close button does), its processes and those it started (WebView2's) are waited
-   * for, ENDED_WITHIN at most, and ended if still running; and the scan comes before the session is
-   * deleted, since msedgedriver then removes the profile it gave the session's web view. On Linux
+   * for, ENDED_WITHIN at most, and ended if still running; the session, attached (K8), is deleted
+   * after the scan, and the profile its web view ran on, the app's own, is scanned with the app's
+   * folder. On Linux
    * WebKitWebDriver ends the app (endSession: the check cannot close its window, as the close check
    * says) and the profile is in the run's own folders. The session is over once it returns: the next
    * checks run in the next one (nextSession).
@@ -2141,6 +2597,7 @@ try {
     if (windows) {
       await wd("DELETE", `/session/${session}`, undefined, 30_000).catch(() => {});
       session = null;
+      attachedLaunch = null;
     }
     return { ...scan, ended: `${ended}${scans > 1 ? `; ${scans} scans, ${Date.now() - from} ms` : ""}` };
   };
