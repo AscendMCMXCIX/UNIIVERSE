@@ -1,6 +1,6 @@
 # ADR 0022: the desktop requires the internet; its local data serves performance
 
-- **Status:** Accepted, 11 Dec 2026, under the owner's requirement of 11 Dec 2026 (ADR 0021).
+- **Status:** Accepted, 11 Dec 2026, under the owner's requirement of 11 Dec 2026 (ADR 0021). Confirmed by the owner, unchanged, on 19 Dec 2026 (The owner's confirmation).
 - **Risk:** high (ADR 0020). This record decides what shows without the server, and it touches privacy, Riot compliance, synchronisation and data integrity. Two adversarial reviews read the draft, and their findings are settled below (Review).
 - **Needs the owner:** nothing now. The change of scope is the owner's own. The rest is engineering within it. No part meets a criterion in `docs/2.0/DECISION_REGISTER.md` (How "needs you" is judged), so no part is Proposed. Each decision says what would bring it back to the owner:
   - the start targets missed at phase 18's measuring run (decision 1);
@@ -11,6 +11,22 @@
   - more PCs without confirmed encryption than the egress allows (decision 6).
 - **Settles** the requirement that [ADR 0021](0021-owner-decisions-11-december.md) records under "Connectivity", and the register's NET entry.
 - **Amends** these records where they assume offline use: [ADR 0002](0002-desktop-shell.md), [ADR 0003](0003-renderer.md), [ADR 0004](0004-local-database.md), [ADR 0005](0005-sync.md), [ADR 0006](0006-desktop-auth.md), [ADR 0007](0007-riot-server-only.md), [ADR 0010](0010-website-preservation.md), [ADR 0011](0011-on-demand-cache-follows-the-log.md), [ADR 0012](0012-desktop-action-call.md) and [ADR 0019](0019-decisions-under-delegation.md). It also amends ADR 0016, on the phase 7 branch, for the first frame. Each amended record says so at the top.
+
+## The owner's confirmation (19 Dec 2026)
+
+The owner wrote on 19 Dec 2026:
+
+> "Confirmed. Keep ADR 0022 as currently defined:
+> * A maximum 10-minute read-only grace period after the last successful sync when connectivity is lost.
+> * No offline editing or queued writes.
+> * Preserve unsaved input during a failed save and retry safely when connectivity returns.
+> * Require server connectivity when launching the application.
+> * Continue prioritising persistent local caching, fast navigation and minimal unnecessary network requests.
+> * Retain local data only under the agreed encryption and retention safeguards.
+> * Clearly communicate offline status and prevent outdated information from appearing current.
+> This confirms the intended offline scope for UNIIVERSE 2.0. No further expansion of offline functionality is required."
+
+Nothing in this record changes. The directive's "offline functionality", which the owner's earlier message of the same day listed among its requirements, is this record's: the read-only grace of decision 2 and the input kept through a failed save of decision 3. The Riot registration text (A6, merged into `main` on 19 Dec 2026) already says what this record says: an internet connection is required, a performance cache, no offline mode and no offline queue of changes. It needs no change.
 
 ## Context
 
