@@ -117,6 +117,7 @@ describe("the checks each mode runs", () => {
       "title",
       "external",
       "refused",
+      "apiNavigation",
       "newWindow",
       "imageBranding",
       "imageAvatar",

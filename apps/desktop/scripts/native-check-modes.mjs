@@ -296,6 +296,11 @@ export const CHECKS = Object.freeze({
   // Navigation and new windows: release mode.
   external: { name: "an https address the page goes to opens in the system browser instead, and the page stays", mode: "release", hooks: false },
   refused: { name: "the page cannot go to another scheme, Tauri's own addresses, an http address, an IP address or a local name", mode: "release", hooks: false },
+  apiNavigation: {
+    name: "the page cannot go to the website's server routes on the app's own origin (location.href = \"/api/auth/logout\", /api and below): it stays, and nothing is sent (phase 8's N8, its script half)",
+    mode: "release",
+    hooks: false,
+  },
   newWindow: { name: "a link that asks for a new window opens its https address in the system browser, and no window opens", mode: "release", hooks: false },
   // Native commands and server calls: both modes.
   granted: { name: "a granted command answers (session_status)", mode: "both", hooks: false },
