@@ -175,10 +175,21 @@ export const CHECKS = Object.freeze({
   wrongSignIn: { name: "a refused sign-in stores nothing", mode: "both", hooks: false },
   signIn: { name: "sign-in keeps the token on the native side", mode: "both", hooks: false },
   bearer: { name: "server calls carry the session as a bearer header, and only the answer returns", mode: "both", hooks: false },
+  refusedRoutes: {
+    name: "server_request refuses the session's own routes and the action call's other forms (a query, a trailing slash, GET), and sends nothing (N9)",
+    mode: "both",
+    hooks: false,
+  },
   outdated: { name: "a 426 (the server's version gate) reaches the page with its status and body, and the session stays signed in", mode: "both", hooks: false },
   redirect: { name: "a redirect is not followed", mode: "both", hooks: false },
-  expired: { name: "a 401 forgets the session", mode: "both", hooks: false },
-  signOut: { name: "sign-out ends the session on the server and forgets it", mode: "both", hooks: false },
+  attempt: { name: "two sign_in calls with one attempt id, and a third after them, make one sign-in request, and each gets its outcome (N3)", mode: "both", hooks: false },
+  heldAnswer: {
+    name: "a request held with the first session's token that gets its 401 after a second sign-in leaves the second session live, its token on the next request (N4)",
+    mode: "both",
+    hooks: false,
+  },
+  expired: { name: "a 401 signed-out on the action call ends the session: the page is told, and the record is kept ended", mode: "both", hooks: false },
+  signOut: { name: "sign-out answers, forgets the session, and then ends it at the server", mode: "both", hooks: false },
   // The image scheme (src-tauri/src/images, ADR 0014), driven by script: release mode.
   imageBranding: { name: "the team's branding loads through the image scheme, and the server received no Authorization for it", mode: "release", hooks: false },
   imageAvatar: {
@@ -197,6 +208,11 @@ export const CHECKS = Object.freeze({
   },
   imageSeeded: { name: "a Data Dragon image kept in the cache loads from it with no network request", mode: "release", hooks: false },
   imageUncached: { name: "a Data Dragon image not in the cache fires 'error' within 10 s when the network refuses it, and nothing is kept", mode: "release", hooks: false },
+  credentialGone: {
+    name: "with the session's credential deleted behind the app's back while a member's picture is kept, the next start finds no session and leaves the private folder empty (N13)",
+    mode: "release",
+    hooks: false,
+  },
   // Files and the clipboard, driven by script: release mode.
   download: { name: "the page's own download (a Blob, a detached <a download>, a click without a gesture) saves the same bytes in the download folder, and the page stays", mode: "release", hooks: false },
   clipboard: { name: "text a page writes to the clipboard on a click reaches the system clipboard: pasted back into the page, and read from outside where a reader is installed", mode: "release", hooks: false },
