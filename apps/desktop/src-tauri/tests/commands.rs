@@ -276,7 +276,11 @@ fn spaced() -> Timeouts {
 /// Asserts that `what`, sent after `started`, gave up at `limit`: no sooner (less 50 ms for the
 /// timer's grain), and less than 400 ms after it, short of every other limit of `spaced`.
 fn gave_up_at(what: &str, started: Instant, limit: Duration) {
-    let took = started.elapsed();
+    took_its_limit(what, started.elapsed(), limit);
+}
+
+/// Asserts that `what` took `took` for its `limit`, within `gave_up_at`'s window.
+fn took_its_limit(what: &str, took: Duration, limit: Duration) {
     let window =
         limit.saturating_sub(Duration::from_millis(50))..limit + Duration::from_millis(400);
     assert!(
@@ -752,6 +756,16 @@ impl Harness {
         self.sent("POST", "/api/desktop/session").len()
     }
 
+    /// When the first sign-in reached the server.
+    fn sign_in_arrived(&self) -> Instant {
+        self.server
+            .recorded()
+            .into_iter()
+            .find(|r| r.method == "POST" && r.path == "/api/desktop/session")
+            .expect("a sign-in")
+            .arrived
+    }
+
     fn checks(&self) -> Vec<Option<String>> {
         self.sent("GET", "/api/desktop/session")
     }
@@ -1060,6 +1074,15 @@ fn ends_before_the_sign_in(h: &Harness) -> usize {
         .count()
 }
 
+/// Asserts that the pending end before a sign-in sent at `started` gave up at the end's `limit`,
+/// timed to the sign-in's arrival at the server. The sign-in's own work after its answer is not
+/// the end's: since 8p it claims the folder and writes its state, which took the whole sign-in
+/// past the window on Windows (Desktop run 50540969986: 1.34 s and 1.39 s, the window's end 1.3 s).
+fn pending_end_gave_up(h: &Harness, started: Instant, limit: Duration) {
+    let waited = h.sign_in_arrived().duration_since(started);
+    took_its_limit("the pending end before the sign-in", waited, limit);
+}
+
 #[tokio::test]
 async fn rc4_a_sign_in_waits_for_the_pending_end_no_longer_than_its_limit() {
     // RV-N1-2. The pending end goes before a sign-in for at most the end's own limit (PLAN-phase8.md
@@ -1070,7 +1093,7 @@ async fn rc4_a_sign_in_waits_for_the_pending_end_no_longer_than_its_limit() {
     four_stalled_ends(&h).await;
     let started = Instant::now();
     let reply = h.sign_in(1).await.unwrap();
-    gave_up_at("the pending end before the sign-in", started, limits.end);
+    pending_end_gave_up(&h, started, limits.end);
     assert_eq!(reply.status, 200);
     // The first end, and a second only when its own limit ran out with the bound.
     let before = ends_before_the_sign_in(&h);
@@ -1094,7 +1117,7 @@ async fn rc4_a_sign_in_waits_for_a_running_pending_end_no_longer_than_its_limit(
     wait_until(|| !h.ends().is_empty()).await;
     let started = Instant::now();
     let reply = h.sign_in(1).await.unwrap();
-    gave_up_at("the pending end before the sign-in", started, limits.end);
+    pending_end_gave_up(&h, started, limits.end);
     assert_eq!(reply.status, 200);
     let before = ends_before_the_sign_in(&h);
     assert!(before < 4, "{before} ends before the sign-in");
