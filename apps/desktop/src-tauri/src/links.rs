@@ -562,6 +562,79 @@ mod tests {
         }
     }
 
+    /// The website's server routes, `/api` and every path under `/api/`, on each build's own
+    /// origins (phase 8's backstop, desktop-session §3.6): the bundle holds none of them, and Tauri
+    /// answers a path it does not hold with index.html, so going to one would load the app there.
+    /// Refused whatever the query or fragment, never handed to the opener, and no window. A page
+    /// whose name only starts the same way, or holds `api` further in, is the app's like any other.
+    #[test]
+    fn the_app_s_origin_refuses_the_website_s_server_routes() {
+        let cases = [
+            (windows(), "https://tauri.localhost"),
+            (linux(), "tauri://localhost"),
+            (development(), "tauri://localhost"),
+            (development(), "http://localhost:5173"),
+        ];
+        for (origins, base) in cases {
+            let (policy, opened) = recording(origins.clone());
+            for route in [
+                "/api",
+                "/api/",
+                "/api/auth/logout",
+                "/api/desktop/session",
+                "/api?next=/team",
+                "/api#top",
+                "/api/auth/logout?x=1#y",
+                // Read as parsed: dot segments are resolved first.
+                "/team/../api/auth/logout",
+                "/./api/x",
+            ] {
+                let address = url(&format!("{base}{route}"));
+                assert!(origins.contains(&address), "{address}: on the app's origin");
+                assert_eq!(classify(&address, &origins), Kind::Refuse, "{address}");
+                assert!(!policy.navigation(&address), "{address}");
+                assert!(matches!(
+                    policy.new_window::<tauri::Wry>(&address),
+                    NewWindowResponse::Deny
+                ));
+            }
+            assert!(opened.lock().unwrap().is_empty(), "nothing opened");
+            for page in ["/apix", "/apix/y", "/api-docs", "/team/api", "/team/api/x"] {
+                let address = url(&format!("{base}{page}"));
+                assert_eq!(classify(&address, &origins), Kind::App, "{address}");
+                assert!(policy.navigation(&address), "{address}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_server_route_on_another_origin_keeps_that_origin_s_verdict() {
+        // The rule is the app's own origin's: elsewhere `/api` is a path like any other.
+        for origins in [windows(), linux(), development()] {
+            assert_eq!(
+                classify(&url("https://example.com/api/auth/logout"), &origins),
+                Kind::External
+            );
+            for address in [
+                "http://127.0.0.1:3000/api/auth/logout",
+                "https://localhost/api/x",
+                "http://localhost:5174/api/x",
+                "https://imagecache.localhost/api/x",
+            ] {
+                assert_eq!(classify(&url(address), &origins), Kind::Refuse, "{address}");
+            }
+        }
+        // Each build's own origin is another build's foreign one: refused there as before.
+        assert_eq!(
+            classify(&url("tauri://localhost/apix"), &windows()),
+            Kind::Refuse
+        );
+        assert_eq!(
+            classify(&url("https://tauri.localhost/apix"), &linux()),
+            Kind::Refuse
+        );
+    }
+
     #[test]
     fn the_app_s_own_blob_addresses_stay_and_others_are_refused() {
         let id = "0f8fad5b-d9cb-469f-a165-70867728950e";
@@ -874,6 +947,44 @@ mod tests {
         assert!(!answers_document_request(
             "http://localhost:5173/team",
             &development()
+        ));
+    }
+
+    /// The website's server routes on the app's origin are not its pages (`classify` refuses them),
+    /// so on Windows the shell answers their document requests itself too; a page whose name only
+    /// starts the same way is left to Tauri like any other.
+    #[test]
+    fn the_shell_answers_a_document_request_for_the_app_s_server_routes() {
+        let build = windows();
+        for route in [
+            "https://tauri.localhost/api",
+            "https://tauri.localhost/api/",
+            "https://tauri.localhost/api/auth/logout",
+            "https://tauri.localhost/api/desktop/session?x=1#y",
+            "https://tauri.localhost:443/api/auth/logout",
+        ] {
+            assert!(
+                answers_document_request(route, &build),
+                "{route}: answered by the shell"
+            );
+        }
+        for page in [
+            "https://tauri.localhost/apix",
+            "https://tauri.localhost/team/api/x",
+        ] {
+            assert!(
+                !answers_document_request(page, &build),
+                "{page}: the app's own, left to Tauri"
+            );
+        }
+        let development = development();
+        assert!(answers_document_request(
+            "http://localhost:5173/api/auth/logout",
+            &development
+        ));
+        assert!(!answers_document_request(
+            "http://localhost:5173/apix",
+            &development
         ));
     }
 

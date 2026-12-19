@@ -23,7 +23,8 @@
   - the page cannot leave the app's origin: an https address it goes to, or opens in a new window,
     opens in the system browser instead and no window opens; every other scheme and address is
     refused; the system browser opens five addresses in ten seconds at most, and the same address
-    once a second (src-tauri/src/links.rs);
+    once a second (src-tauri/src/links.rs); nor can it go to the website's server routes on its own
+    origin, /api and below, which Tauri would answer with index.html (phase 8's N8, its script half);
   - a second launch with the same data folder exits with 0 and leaves the first instance running,
     and one made while the first instance exits carries on in its place (src-tauri/src/instance.rs);
   - the window opens where its saved state puts it, at least at its minimum size, centred when that
@@ -1803,6 +1804,34 @@ try {
       refusedName,
       left.length === 0 && added.length === 0 && seen.length === requests,
       `the page stayed for ${refused.length - left.length} of ${refused.length}${left.length ? ` (it left for ${left.join(", ")})` : ""}; ${describeHandOff(opener, added.length)}; ${sawSince(requests)}`,
+    );
+  }
+
+  // ---- Phase 8's N8, its script half: the website's server routes on the app's own origin ----
+  // Tauri answers a path the bundle does not hold with index.html, so a script's location.href to
+  // /api/auth/logout would load the app there. The shell refuses the app's origin at /api and below
+  // (src-tauri/src/links.rs, classify), and on Windows also answers their document requests itself;
+  // the page stays, and nothing reaches the server. A sign-out form's POST that escaped the page's
+  // handler is N8's other half, with the page's sign-out.
+  if (runs("apiNavigation")) {
+    const routes = ["/api/auth/logout", "/api", "/api/desktop/session?x=1#y"];
+    const mark = openedAddresses().length;
+    const requests = seen.length;
+    const left = [];
+    for (const route of routes) {
+      await inPage(`location.href = ${JSON.stringify(route)};`);
+      await sleep(600);
+      if (!stayed(await where().catch(() => null))) {
+        left.push(route);
+        await backHome();
+      }
+    }
+    await sleep(400);
+    const added = openedAddresses().slice(mark);
+    record(
+      CHECK.apiNavigation,
+      left.length === 0 && added.length === 0 && seen.length === requests,
+      `the page stayed for ${routes.length - left.length} of ${routes.length}${left.length ? ` (it left for ${left.join(", ")})` : ""}; ${opener ? `the opener was asked ${added.length} time(s)` : "the app's own origin is never one the shell hands to the system browser"}; ${sawSince(requests)}`,
     );
   }
 
