@@ -8,7 +8,7 @@ import { kickoffAccountSync } from "@/server/accounts/kickoff";
 import { getAppDb } from "@/server/bootstrap";
 import { claimAttempt, throttleKey } from "@/server/auth/throttle";
 import { attemptSignIn, clientIp, tooManyAttempts } from "@/server/auth/sign-in";
-import { currentSessionToken, isProductionDeployment, requireSessionForSetup, signIn, signOut } from "@/server/auth/session";
+import { currentSessionToken, isProductionDeployment, requireSessionForSetup, signIn, signInChecked, signOut } from "@/server/auth/session";
 import { revokeOtherSessions } from "@/server/auth/sessions";
 import { verifyPassword } from "@/server/auth/password";
 import { users as usersTable } from "@/server/db/schema";
@@ -19,7 +19,7 @@ import { registerAccount, type RiotIdInput } from "@/server/auth/signup";
 import { defaultPlatform } from "@/server/riot/configured";
 import { countUsers, setPassword, UserError } from "@/server/repositories/users";
 import { ROLES, type Role } from "@/domain/roles";
-import { verifySetupKey } from "@/server/auth/recovery";
+import { explainLoginFailure, verifySetupKey } from "@/server/auth/recovery";
 import { recordAudit } from "@/server/audit/log";
 import { safeReturnPath } from "@/lib/return-path";
 
@@ -54,7 +54,10 @@ function readSignup(formData: FormData) {
 /**
  * Username + password for everyone. A username alone never signs anyone in. Failures are
  * throttled per username and per address and answer with one generic message: the sign-in core
- * (auth/sign-in.ts), which the desktop's sign-in shares. A temporary password (new account or
+ * (auth/sign-in.ts), which the desktop's sign-in shares. The session opens only if the password
+ * just checked is still the account's and the account may still sign in (signInChecked), so a
+ * password change, a withdrawn temporary password, a deactivation or a deletion that comes between
+ * answers as a wrong password does, after the same 400 ms. A temporary password (new account or
  * admin reset) opens /welcome, where a permanent one must be chosen.
  */
 export async function loginAction(_prev: LoginState, formData: FormData): Promise<LoginState> {
@@ -68,7 +71,10 @@ export async function loginAction(_prev: LoginState, formData: FormData): Promis
   const user = checked.user;
   const target = user.mustChangePassword || (!user.setupCompletedAt && user.playerId) ? "/welcome" : next;
   // One account per browser: signing in ends any session this browser held before.
-  await signIn(db, user);
+  if (!(await signInChecked(db, user))) {
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    return { error: explainLoginFailure(username), values: keep(formData, "username") };
+  }
   redirect(target);
 }
 

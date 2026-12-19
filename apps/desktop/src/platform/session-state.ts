@@ -25,6 +25,7 @@ import type { Db } from "@/server/db/types";
 import type { UserRecord } from "@/server/repositories/users";
 import type { Session } from "@/server/auth/permissions";
 import type { SessionClient } from "@/server/auth/token-shape";
+import type { SignedInUser } from "@/server/auth/sign-in";
 import type * as Web from "../../../../src/server/auth/session-state";
 import type * as Self from "./session-state";
 
@@ -61,6 +62,10 @@ export function missingProductionSetup(): string[] {
 }
 
 export async function signIn(_db: Db, _user: Pick<UserRecord, "id">): Promise<string> {
+  throw new Error("The desktop signs in through the UNIIVERSE server, not locally");
+}
+
+export async function signInChecked(_db: Db, _user: Pick<SignedInUser, "id" | "passwordHash">): Promise<string | null> {
   throw new Error("The desktop signs in through the UNIIVERSE server, not locally");
 }
 
