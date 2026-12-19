@@ -1,11 +1,11 @@
 import { createHmac } from "node:crypto";
-import { and, desc, eq, lte } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
 import type { Db } from "@/server/db/types";
-import { auditEvents, sessions, users } from "@/server/db/schema";
+import { auditEvents, users } from "@/server/db/schema";
 import { defineJob } from "./registry";
 import { createUser, findUserByUsername, setPassword } from "@/server/repositories/users";
 import { verifyPassword } from "@/server/auth/password";
-import { revokeAllSessions } from "@/server/auth/sessions";
+import { revokeAllSessions, revokeSessionsBegunBefore } from "@/server/auth/sessions";
 import { recordAudit } from "@/server/audit/log";
 import { VERIFY_DISPLAY_NAME, VERIFY_USERNAME } from "@/server/auth/verification-account";
 
@@ -179,7 +179,9 @@ const SETTLE_MS = 60_000;
  * createSessionForSignIn), so it is refused, or the change's revocation ends the session it opened
  * first. As a second guard, each later run ends the account's sessions begun before SETTLE_MS after
  * the job's last change of the password: a session that slipped through lasts until the next run at
- * most. The Production check signs in afresh on every run.
+ * most. The Production check signs in afresh on every run. Both kinds end, through the session store,
+ * which notes each desktop row as every revocation does (auth/sessions.ts; PLAN-phase8 K3): nothing
+ * keeps this account off the desktop, so a PC may hold one of its sessions.
  */
 async function endRacedSessions(db: Db, userId: string): Promise<void> {
   const [last] = await db
@@ -189,7 +191,7 @@ async function endRacedSessions(db: Db, userId: string): Promise<void> {
     .orderBy(desc(auditEvents.at))
     .limit(1);
   if (!last) return;
-  await db.delete(sessions).where(and(eq(sessions.userId, userId), lte(sessions.createdAt, new Date(last.at.getTime() + SETTLE_MS))));
+  await revokeSessionsBegunBefore(db, userId, new Date(last.at.getTime() + SETTLE_MS));
 }
 
 /** This job withdrew this account's password before (Admin → Audit Logs). */

@@ -224,7 +224,9 @@ export function DeleteProfileButton({ playerId, name, onDeleted }: { playerId: s
  * actions confirm in a dialog; the server enforces the rules (never yourself, never the last
  * admin). Results arrive as notifications; a new temporary password opens in its own dialog.
  * The Production check's account (keptAutomatically) offers Deactivate / Reactivate and Delete only:
- * its job keeps its password, and the server refuses a reset.
+ * its job keeps its password, and the server refuses a reset. The certification account offers
+ * Delete alone: the Owner's switches turn it on and off (certification-account.tsx), and the server
+ * refuses the rest (guardKeptAccount).
  */
 export function AccountActions({ account, currentUserId, viewerIsOwner = false, only, onDeleted }: { account: AccountView; currentUserId: string | null; viewerIsOwner?: boolean; /** The person view's sections: the password's button, or the Danger zone's. */ only?: "password" | "danger"; /** Once the account is deleted (the person view closes by its address). */ onDeleted?: () => void }) {
   const router = useRouter();
@@ -261,19 +263,19 @@ export function AccountActions({ account, currentUserId, viewerIsOwner = false, 
   const withProfile = !!account.playerId;
   return (
     <div className="flex flex-wrap items-center gap-1.5" data-testid="account-actions">
-      {account.isActive && !account.keptAutomatically && only !== "danger" ? (
+      {account.isActive && !account.keptAutomatically && !account.certification && only !== "danger" ? (
         <Button size="sm" variant="outline" wrap disabled={busy} onClick={() => (account.password.state === "none" ? resetPassword() : setConfirming("reset"))}>
           {account.password.state === "none" ? "Create temporary password" : "Reset password"}
         </Button>
       ) : null}
       {/* A temporary password not yet used (waiting, or expired) can be withdrawn: it never signs in again. */}
-      {(account.password.state === "temporary" || account.password.state === "expired") && !account.keptAutomatically && only !== "danger" ? (
+      {(account.password.state === "temporary" || account.password.state === "expired") && !account.keptAutomatically && !account.certification && only !== "danger" ? (
         <Button size="sm" variant="ghost" wrap disabled={busy} onClick={() => setConfirming("withdraw")} data-testid="withdraw-temporary-password">
           Withdraw temporary password
         </Button>
       ) : null}
       {/* Reactivate belongs with the password (the person view's Password section; the Danger zone for the Production check's account, which has none), Deactivate with the Danger zone. */}
-      {account.isActive ? (only === "password" ? null : (
+      {account.certification ? null : account.isActive ? (only === "password" ? null : (
         <Button size="sm" variant="ghost" wrap disabled={busy} onClick={() => setConfirming("deactivate")}>
           Deactivate
         </Button>
@@ -375,7 +377,7 @@ export function AccountActions({ account, currentUserId, viewerIsOwner = false, 
           open={confirming === "delete"}
           busy={busy}
           title={`Delete ${account.username}?`}
-          description={account.keptAutomatically ? "It has no player profile. The Production check makes it again at its next run; to turn the signed-in checks off, deactivate it instead." : "It has no player profile; only the account goes. This cannot be undone."}
+          description={account.keptAutomatically ? "It has no player profile. The Production check makes it again at its next run; to turn the signed-in checks off, deactivate it instead." : account.certification ? "The certification account: its window and password go with it, and every desktop app signed in with it is signed out. The Owner can create it again under Add account." : "It has no player profile; only the account goes. This cannot be undone."}
           confirmLabel="Delete account"
           onCancel={closeDelete}
           onConfirm={() => void run(() => deleteAccountAction(account.userId), `${account.username} deleted.`, true)}

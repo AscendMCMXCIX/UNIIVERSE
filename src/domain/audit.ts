@@ -30,6 +30,10 @@ export const AUDIT_ACTIONS = {
   "account.picture-remove": "Removed a member's picture",
   "account.link-hide": "Hid a member's public link",
   "account.link-remove": "Removed a member's link",
+  "certification.created": "Created the certification account",
+  "certification.opened": "Switched the certification account on",
+  "certification.extended": "Extended the certification account's window",
+  "certification.closed": "Switched the certification account off",
   "riot.link": "Linked a member's Riot account",
   "riot.unlink": "Unlinked a member's Riot account",
   "riot.replace": "Changed a member's Riot account",
@@ -76,7 +80,7 @@ export type AuditAction = keyof typeof AUDIT_ACTIONS;
 /** The Audit Logs filter: every recorded action belongs to exactly one category. */
 export const AUDIT_CATEGORIES = {
   access: { label: "Access & permissions", actions: ["account.role", "account.access", "account.groups", "account.permissions", "account.admin-grant", "account.admin-revoke", "preset.save", "preset.delete"] },
-  accounts: { label: "Accounts & passwords", actions: ["owner.setup", "owner.recover", "account.create", "account.password-reset", "account.password-withdrawn", "account.activate", "account.deactivate", "account.delete", "account.team-member", "account.display-name", "account.username", "account.sign-out-everywhere", "account.picture-replace", "account.picture-remove", "account.link-hide", "account.link-remove", "riot.link", "riot.unlink", "riot.replace", "riot.main", "profile.delete", "profile.archive", "profile.restore", "profile.edit", "password.change", "self.username", "self.display-name", "self.picture", "self.picture-remove"] },
+  accounts: { label: "Accounts & passwords", actions: ["owner.setup", "owner.recover", "account.create", "account.password-reset", "account.password-withdrawn", "account.activate", "account.deactivate", "account.delete", "account.team-member", "account.display-name", "account.username", "account.sign-out-everywhere", "account.picture-replace", "account.picture-remove", "account.link-hide", "account.link-remove", "certification.created", "certification.opened", "certification.extended", "certification.closed", "riot.link", "riot.unlink", "riot.replace", "riot.main", "profile.delete", "profile.archive", "profile.restore", "profile.edit", "password.change", "self.username", "self.display-name", "self.picture", "self.picture-remove"] },
   settings: { label: "Platform settings", actions: ["branding.save", "branding.reset", "branding.asset", "branding.asset-remove", "branding.public-site", "resources.add", "resources.edit", "resources.remove", "resources.restore", "matchup-note.create", "matchup-note.update", "matchup-note.publish", "matchup-note.confirm", "matchup-note.unpublish", "matchup-note.retire", "matchup-note.delete-draft"] },
   data: { label: "Data & jobs", actions: ["clash.scout-delete", "jobs.schedule", "jobs.run", "demo.data"] },
   privacy: { label: "Personal data", actions: ["privacy.erase", "privacy.release", "privacy.reconcile", "privacy.export", "privacy.import"] },

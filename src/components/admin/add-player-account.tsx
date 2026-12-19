@@ -64,7 +64,7 @@ function VerificationLine({ v, onRetry }: { v: Verification; onRetry: () => void
  * new one clears the previous result first, and a reply from an older request that arrives late
  * is ignored, so the details of one person can never be copied for another.
  */
-export function AddPlayerAccount() {
+export function AddPlayerAccount({ foot = null }: { /** At the sheet's foot: the Owner's Create for the certification account, while there is none (the page passes it). */ foot?: React.ReactNode } = {}) {
   const { teamName } = useBrandNames();
   const router = useRouter();
   const [open, setOpen] = React.useState(false);
@@ -169,6 +169,7 @@ export function AddPlayerAccount() {
             <TemporaryPasswordBox key={created.userId} username={created.username} password={created.temporaryPassword} expiresAt={created.expiresAt} />
           </div>
         ) : null}
+        {foot}
       </div>
       </DetailModal>
     </>

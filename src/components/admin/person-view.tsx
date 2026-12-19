@@ -24,6 +24,7 @@ import { formatDate, formatDateTime } from "@/lib/format";
 import { ACCOUNT_STATUS, AccountActions, DeleteProfileButton, UsernameChange, accountStatus } from "./account-actions";
 import { AccessDialog, accessSummary } from "./access-dialog";
 import { ErasePersonButton } from "./erase-person";
+import { CertificationControls, CertificationStateWords } from "./certification-account";
 import { riotStatus, type PersonEntry } from "./people-panel";
 
 type Result = { ok: true } | { ok: false; error: string };
@@ -183,10 +184,13 @@ function PersonBody({
   // The permission hierarchy (OD8): the Owner's account and another administrator's are the Owner's alone to manage.
   const ownerByOther = !!a && (a.role === "owner" || a.isAdmin) && !viewerIsOwner;
   const kept = !!a?.keptAutomatically;
+  // The certification account (ADR 0021's D2): its state and the Owner's switches; no name, username, password, access or
+  // picture of its own to manage, and Delete alone in its Danger zone (auth/account-admin.ts guardKeptAccount refuses the rest).
+  const certification = a?.certification ?? null;
   // What this viewer may change on this account (the server checks it again).
   const manage = canManageAccounts && !!a && !self && !ownerByOther;
   const lockedReason = self ? "Your own access cannot be changed here" : ownerByOther ? (a.role === "owner" ? "Only the Owner changes the Owner account" : "Only the Owner manages administrators") : kept ? "Kept automatically" : null;
-  const mayErase = !!a && !self && a.role !== "owner" && !kept && (!a.isAdmin || viewerIsOwner);
+  const mayErase = !!a && !self && a.role !== "owner" && !kept && !certification && (!a.isAdmin || viewerIsOwner);
 
   const run = async (fn: () => Promise<Result>, done: string) => {
     setBusy(true);
@@ -220,14 +224,24 @@ function PersonBody({
             <Fact label="Display name">{a.displayName || p.name}</Fact>
             <Fact label="Username">@{a.username}</Fact>
             <Fact label="Status">
-              {status!.label}
-              <span className="block text-xs text-fg-muted">{status!.hint}</span>
+              {certification ? (
+                <>
+                  <CertificationStateWords view={certification} />
+                  <span className="block text-xs text-fg-muted">The certification account: Microsoft Store&apos;s testers sign in to the desktop app with it while it is on. It can only view, and never signs in on the website.</span>
+                </>
+              ) : (
+                <>
+                  {status!.label}
+                  <span className="block text-xs text-fg-muted">{status!.hint}</span>
+                </>
+              )}
             </Fact>
             <Fact label="Created">{formatDate(a.createdAt)}</Fact>
             <Fact label="Last sign-in">{a.lastLoginAt ? formatDateTime(a.lastLoginAt) : "Never"}</Fact>
             {a.role === "owner" ? <Fact label="Role">Owner</Fact> : a.isAdmin ? <Fact label="Role">Administrator</Fact> : null}
           </dl>
-          {viewerIsOwner && !self && !kept ? (
+          {certification ? <CertificationControls account={a} viewerIsOwner={viewerIsOwner} /> : null}
+          {viewerIsOwner && !self && !kept && !certification ? (
             <form
               className="flex flex-wrap items-end gap-2"
               onSubmit={(e) => {
@@ -246,8 +260,8 @@ function PersonBody({
               </Button>
             </form>
           ) : null}
-          {viewerIsOwner && !self && !kept ? <UsernameChange account={a} /> : null}
-          {manage && !kept ? (
+          {viewerIsOwner && !self && !kept && !certification ? <UsernameChange account={a} /> : null}
+          {manage && !kept && !certification ? (
             <div className="flex flex-wrap gap-2">
               <Button size="sm" variant="outline" disabled={busy} onClick={() => setConfirm("sign-out")} data-testid="sign-out-everywhere">
                 Sign out everywhere
@@ -266,7 +280,7 @@ function PersonBody({
         </Section>
       ) : null}
 
-      {a && !kept ? (
+      {a && !kept && !certification ? (
         <Section title="Password" testId="person-password">
           <p className="text-sm text-fg-muted">{passwordWords(a.password.state, a.password.expiresAt, a.isActive, manage)}</p>
           {manage ? <AccountActions account={a} currentUserId={currentUserId} viewerIsOwner={viewerIsOwner} only="password" /> : null}
@@ -277,14 +291,14 @@ function PersonBody({
       {a && canManageAccounts ? (
         <Section title="Access" testId="person-access">
           <p className="flex items-center gap-1.5 text-sm text-fg-muted" data-testid="access-summary">
-            <ShieldCheck className="h-4 w-4 text-fg-subtle" aria-hidden /> {kept ? "Default access, locked" : accessSummary(a, presets)}
+            <ShieldCheck className="h-4 w-4 text-fg-subtle" aria-hidden /> {kept ? "Default access, locked" : certification ? "View only: the team, its players, their statistics and matches; locked" : accessSummary(a, presets)}
           </p>
-          {!kept ? (
+          {!kept && !certification ? (
             <Button size="sm" variant="outline" onClick={() => setEditingAccess(true)} disabled={!!lockedReason} aria-describedby={lockedReason ? `locked-${a.userId}` : undefined} data-testid="open-access">
               <ShieldCheck className="h-4 w-4" /> Manage access
             </Button>
           ) : null}
-          {lockedReason && !kept ? <p id={`locked-${a.userId}`} className="text-xs text-fg-subtle" data-testid="access-locked-reason">{lockedReason}.</p> : null}
+          {lockedReason && !kept && !certification ? <p id={`locked-${a.userId}`} className="text-xs text-fg-subtle" data-testid="access-locked-reason">{lockedReason}.</p> : null}
           {editingAccess ? <AccessDialog account={a} presets={presets} lineupRole={player?.lineupRole ?? null} viewerIsOwner={viewerIsOwner} onClose={() => setEditingAccess(false)} /> : null}
         </Section>
       ) : null}
@@ -310,7 +324,7 @@ function PersonBody({
         </Section>
       ) : null}
 
-      {a && !kept ? (
+      {a && !kept && !certification ? (
         <Section title="Picture and links" testId="person-picture">
           <div className="flex flex-wrap items-center gap-3">
             <Avatar name={p.name} src={a.avatarUrl} size="lg" />
@@ -370,7 +384,7 @@ function PersonBody({
       ) : null}
 
       {(canManageAccounts && (manage || !a)) || (canManageRoster && player && !a) ? (
-        <Fold title="Danger zone" description="Deactivate, delete or erase. Anything permanent asks for the name typed first." testId="person-danger">
+        <Fold title="Danger zone" description={certification ? "Delete the account: its window and password go with it, and the Owner can create it again." : "Deactivate, delete or erase. Anything permanent asks for the name typed first."} testId="person-danger">
           <div className="flex flex-wrap items-center gap-2">
             {a && manage ? <AccountActions account={a} currentUserId={currentUserId} viewerIsOwner={viewerIsOwner} only="danger" onDeleted={onGone} /> : null}
             {canManageAccounts && player && !a ? <DeleteProfileButton playerId={player.id} name={player.displayName} onDeleted={onGone} /> : null}

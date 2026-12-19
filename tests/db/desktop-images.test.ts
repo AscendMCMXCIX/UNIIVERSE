@@ -17,6 +17,9 @@ import type { DbHandle } from "@/server/db/create";
       401); a cookie never opens the route or changes who asks, and no cookie jar is opened inside a
       desktop request;
     - a browser (an Origin or Sec-Fetch-Site header) is refused 403, before the database is opened;
+    - the certification account's session (PLAN-phase8 8z) is refused every picture and banner with
+      the prelude's empty 403, before the picture is read, and the responder behind the prelude
+      (member-image-response.ts) answers it an empty 404 on its own;
     - a server in locked mode, a deployment missing its production setup, and the database failing,
       in the session's lookup or as the picture is read, answer 503. A failure logs one line, with
       its digest and its code (a SQLSTATE, or the error's kind), never its message: the tests make
@@ -92,6 +95,11 @@ import { setAccountActive } from "@/server/auth/account-admin";
 import { createPlayer, getOrCreateTeam, setTeamMember } from "@/server/repositories/team";
 import { makeServedCopy } from "@/server/avatars/served-avatar";
 import { runDesktopSessionCall } from "@/server/desktop/session-call";
+import { avatarImageResponse, cardBannerImageResponse } from "@/server/member-image-response";
+import { createCertificationAccount, openCertificationWindow } from "@/server/auth/certification-account";
+import { deleteAccount } from "@/server/auth/account-admin";
+import { sessionFromUser } from "@/server/auth/session-record";
+import { getUser } from "@/server/repositories/users";
 import { notFound, redirect } from "next/navigation";
 
 type Kind = "avatar" | "banner";
@@ -422,6 +430,38 @@ describe("the desktop's member pictures", () => {
       }
       // Node's fetch sends Sec-Fetch-Mode, which says nothing about a browser.
       expect((await desktop(kind, id, { ...bearer(desktopToken.ace!), "sec-fetch-mode": "no-cors" })).status, kind).toBe(200);
+    }
+  });
+
+  it("refuse the certification account's session a real member's picture and banner, and its own, with the prelude's empty 403; the responder alone answers it an empty 404", async () => {
+    const db = handle.db;
+    const actor = { userId: user.owner!, username: "owner_check" };
+    const { userId } = await createCertificationAccount(db, actor);
+    try {
+      await openCertificationWindow(db, actor);
+      const token = (await createSession(db, userId, { client: "desktop" })).token;
+      const targets: Array<[string, Kind, string]> = [
+        ["Ace's picture (a team member's)", "avatar", user.ace!],
+        ["the Owner's picture", "avatar", user.owner!],
+        ["its own picture (none)", "avatar", userId],
+        ["Ace's banner (a team member's)", "banner", player.ace!],
+      ];
+      for (const [what, kind, id] of targets) {
+        // The web's route, for the same viewer's members, would show Ace's: the refusal is the account's alone.
+        expectRefusal(await desktop(kind, id, bearer(token)), 403, what);
+      }
+      const session = sessionFromUser((await getUser(db, userId))!);
+      expect(session.certification).toBe(true);
+      const request = () => new Request("http://localhost/api/desktop/images/x?v=1");
+      for (const [what, response] of [
+        ["Ace's picture", await avatarImageResponse(db, session, user.ace!, request())],
+        ["the Owner's picture", await avatarImageResponse(db, session, user.owner!, request())],
+        ["Ace's banner", await cardBannerImageResponse(db, session, player.ace!, request())],
+      ] as const) {
+        expectRefusal(await read(response), 404, `${what}, from the responder alone`);
+      }
+    } finally {
+      await deleteAccount(db, null, userId);
     }
   });
 

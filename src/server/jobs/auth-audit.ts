@@ -16,7 +16,7 @@ import { listUsers, validateUsername } from "@/server/repositories/users";
 defineJob({
   key: "auth-audit",
   kind: "check",
-  description: "Read-only account check: owners, administrators (counted), usernames, passwords, profiles, applied migrations, Row Level Security, social links (counted). Changes nothing.",
+  description: "Read-only account check: owners, administrators (counted), the certification account and its open window (counted), usernames, passwords, profiles, applied migrations, Row Level Security, social links (counted). Changes nothing.",
   defaultIntervalMinutes: null,
   allowConcurrent: true,
   run: async (ctx) => {
@@ -29,7 +29,8 @@ defineJob({
     const now = new Date();
     const liveSessions = await ctx.db.select({ userId: sessions.userId }).from(sessions).where(gt(sessions.expiresAt, now));
     const withSession = new Set(liveSessions.map((r) => r.userId));
-    const members = users.filter((u) => u.role !== "owner" && u.isActive);
+    // The certification account signs in with its window's password alone (auth/certification-account.ts): counted on its own line, not as a member.
+    const members = users.filter((u) => u.role !== "owner" && u.isActive && !u.certification);
     // How each active account can sign in: counts only, never names.
     const signIn = {
       permanentPassword: members.filter((u) => u.hasPassword && !u.mustChangePassword).length,
@@ -71,6 +72,8 @@ defineJob({
         owners,
         // Administrator access beyond the Owner (migration 0053): counted, never named.
         administrators: { active: users.filter((u) => u.role !== "owner" && u.isAdmin && u.isActive).length, deactivated: users.filter((u) => u.role !== "owner" && u.isAdmin && !u.isActive).length },
+        // The certification account (ADR 0021's D2): 0 or 1, and its window open now, 0 or 1. Counts only.
+        certification: { accounts: users.filter((u) => u.certification).length, openWindows: users.filter((u) => u.certificationWindow?.open === true).length },
         retiredCoachRole: users.filter((u) => u.role === "coach").length,
         playerSignIn: signIn,
         players: users.filter((u) => u.role === "player").length,

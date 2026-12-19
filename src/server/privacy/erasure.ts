@@ -8,6 +8,7 @@ import { summariseMatches } from "@/server/accounts/match-summary";
 import { clearMultikillRates } from "@/server/leaderboards/multikill-rates-row";
 import type { AccessRole } from "@/server/auth/permissions";
 import { isVerificationAccount } from "@/server/auth/verification-account";
+import { CERTIFICATION_KEPT } from "@/server/auth/certification-account";
 import { getUser, UserError } from "@/server/repositories/users";
 import { forgetErasureCache, newReference } from "./ledger";
 import { redactParticipants } from "./redact";
@@ -527,8 +528,8 @@ export async function previewErasure(db: Db, subject: ErasureSubject): Promise<E
 
 /**
  * The rules that protect the site: nobody erases themselves, the Owner account is never erased,
- * nor the Production check's account, an administrator only by the Owner, and never the last
- * administrator able to sign in.
+ * nor the Production check's account or the certification account, an administrator only by the
+ * Owner, and never the last administrator able to sign in.
  */
 export async function guardErasure(db: Db, actorUserId: string | null, s: ErasureSubject): Promise<void> {
   if (!s.userId) return;
@@ -538,6 +539,10 @@ export async function guardErasure(db: Db, actorUserId: string | null, s: Erasur
   // (jobs/verify-account.ts): deactivate or delete it instead. Never refused for a re-application
   // (no actor), which only finds erased people.
   if (actorUserId && isVerificationAccount({ username: s.username, playerId: s.playerId, role: s.role })) throw new UserError("The Production check's account is kept automatically and holds no one's personal data: you cannot erase it. Deactivate it to turn the signed-in checks off, or delete it.");
+  // Nor the certification account, whoever asks: it holds no one's personal data, and is managed in its
+  // own panel, where it is switched off or deleted (auth/certification-account.ts).
+  const [marked] = await db.select({ certification: users.certification }).from(users).where(eq(users.id, s.userId));
+  if (marked?.certification === true) throw new UserError(CERTIFICATION_KEPT);
   if (s.isAdmin) {
     const actor = actorUserId ? await getUser(db, actorUserId) : null;
     if (actorUserId && actor?.role !== "owner") throw new UserError("Only the Owner can erase an administrator. Remove their administrator access first, or ask the Owner.");
