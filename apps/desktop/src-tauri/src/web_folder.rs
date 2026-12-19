@@ -901,6 +901,9 @@ pub trait StartSteps {
     fn prepare(&mut self, id: &FolderId) -> io::Result<()>;
     /// Writes the state file (`write_at_start`).
     fn write(&mut self, state: &State) -> io::Result<()>;
+    /// Gives the state, written or kept, to the commands (`Shell::settle`): from here on an
+    /// identity change (8p) writes its folder's state, the early check's included.
+    fn settle(&mut self, state: &State);
     /// Sends the early check (K6; ADR 0022, decision 1): the start keeps a live record.
     fn early_check(&mut self);
     /// Ends the credential record (`Sessions::take_to_pending`); whether it was ended.
@@ -948,13 +951,15 @@ impl Started {
 }
 
 /// Carries out `plan` (`plan_start`) in its fixed order, so that every prefix of it is safe
-/// (local-protection §3.2, §3.5): the folder made ready and the state written; the early check,
-/// when the start keeps a live record (`live`, row 8); the record ended; the members' pictures
-/// taken out; the sweep started; then the caller builds the window on `Started::folder`.
+/// (local-protection §3.2, §3.5): the folder made ready and the state written; the state given
+/// to the commands, before anything can answer (8p); the early check, when the start keeps a live
+/// record (`live`, row 8); the record ended; the members' pictures taken out; the sweep started;
+/// then the caller builds the window on `Started::folder`.
 ///
 /// Rows 1 and 2 write, end, take out and delete nothing. From row 3 on, a folder or a state that
 /// cannot be made ready or written falls back to Tauri's default folder with nothing else done:
-/// no record ended, no pictures taken out, no sweep, no early check.
+/// nothing given to the commands, no record ended, no pictures taken out, no sweep, no early
+/// check.
 pub fn carry_out(plan: &Plan, live: bool, steps: &mut impl StartSteps) -> Started {
     let mut started = Started {
         folder: plan.folder.clone(),
@@ -979,6 +984,7 @@ pub fn carry_out(plan: &Plan, live: bool, steps: &mut impl StartSteps) -> Starte
     if ready.is_err() {
         return Started::fallback();
     }
+    steps.settle(state);
     if live && plan.row == 8 {
         steps.early_check();
         started.early_check = true;
@@ -1142,10 +1148,11 @@ impl FolderCheck {
 
 // --- The start and the folder check in the app (src/window.rs calls them) ----------------------
 
-/// The app's side of the start's steps.
+/// The app's side of the start's steps, for the server `origin`.
 struct AppSteps<'a, R: Runtime> {
     app: &'a AppHandle<R>,
     app_folder: &'a Path,
+    origin: &'a str,
 }
 
 impl<R: Runtime> StartSteps for AppSteps<'_, R> {
@@ -1155,6 +1162,12 @@ impl<R: Runtime> StartSteps for AppSteps<'_, R> {
 
     fn write(&mut self, state: &State) -> io::Result<()> {
         write_at_start(self.app_folder, state)
+    }
+
+    fn settle(&mut self, state: &State) {
+        self.app
+            .state::<Shell>()
+            .settle(self.app_folder, self.origin, state);
     }
 
     fn early_check(&mut self) {
@@ -1188,11 +1201,12 @@ impl<R: Runtime> StartSteps for AppSteps<'_, R> {
 /// check among its steps, and the window is built on `Started::folder`. The full reading completes
 /// on its own thread and becomes the status's latest.
 ///
-/// What the start found and did goes to the commands (`Shell::after_start`): a start that falls
-/// back, or that could not end the record, sets the folder check to unknown before the window
-/// exists, so that no session runs in a folder its member does not own; a later build's state file
-/// makes the status answer `newer`; a settled folder (rows 3 to 10) is the one identity changes
-/// write the state of (8p).
+/// What the start found and did goes to the commands: a settled folder (rows 3 to 10) is the one
+/// identity changes write the state of (8p), from the moment its state is written or kept
+/// (`Shell::settle`); then, once the start is done (`Shell::after_start`), a start that falls back,
+/// or that could not end the record, sets the folder check to unknown before the window exists, so
+/// that no session runs in a folder its member does not own, and a later build's state file makes
+/// the status answer `newer`.
 pub fn start<R: Runtime>(app: &AppHandle<R>, app_folder: Option<&Path>, locked: bool) -> Started {
     let shell = app.state::<Shell>();
     let reading = begin_reading(app, app_folder);
@@ -1229,9 +1243,17 @@ pub fn start<R: Runtime>(app: &AppHandle<R>, app_folder: Option<&Path>, locked: 
     let started = if fresh.is_err() && plan.sweep && plan.folder.as_ref() == Some(&placeholder) {
         Started::fallback()
     } else {
-        carry_out(&plan, live, &mut AppSteps { app, app_folder })
+        carry_out(
+            &plan,
+            live,
+            &mut AppSteps {
+                app,
+                app_folder,
+                origin: &origin,
+            },
+        )
     };
-    shell.after_start(app_folder, &origin, &plan, &started);
+    shell.after_start(&started);
     note(&start_line(&plan, &started));
     started
 }
@@ -2572,6 +2594,7 @@ mod tests {
     enum Step {
         Prepare,
         Write,
+        Settle,
         EarlyCheck,
         EndRecord,
         PicturesOut,
@@ -2585,6 +2608,7 @@ mod tests {
         steps: Vec<Step>,
         prepared: Option<FolderId>,
         written: Option<State>,
+        settled: Option<State>,
         kept: Option<FolderId>,
         fail: Vec<Step>,
     }
@@ -2606,6 +2630,10 @@ mod tests {
             }
             Ok(())
         }
+        fn settle(&mut self, state: &State) {
+            self.steps.push(Step::Settle);
+            self.settled = Some(state.clone());
+        }
         fn early_check(&mut self) {
             self.steps.push(Step::EarlyCheck);
         }
@@ -2622,9 +2650,10 @@ mod tests {
         }
     }
 
-    const ORDER: [Step; 6] = [
+    const ORDER: [Step; 7] = [
         Step::Prepare,
         Step::Write,
+        Step::Settle,
         Step::EarlyCheck,
         Step::EndRecord,
         Step::PicturesOut,
@@ -2671,6 +2700,10 @@ mod tests {
                         if plan.write {
                             assert_eq!(effects.written, plan.state, "{case}");
                         }
+                        // The commands have the state, written or kept, before anything can
+                        // answer: the early check's answer can change the identity (8p).
+                        assert!(did(Step::Settle), "{case}");
+                        assert_eq!(effects.settled, plan.state, "{case}");
                         assert_eq!(did(Step::EarlyCheck), live && plan.row == 8, "{case}");
                         assert_eq!(started.early_check, did(Step::EarlyCheck), "{case}");
                         assert_eq!(did(Step::EndRecord), plan.end_record, "{case}");
@@ -2735,7 +2768,11 @@ mod tests {
             ..Recorded::default()
         };
         assert_eq!(carry_out(&kept, true, &mut effects), Started::fallback());
-        assert_eq!(effects.steps, [Step::Prepare], "no early check either");
+        assert_eq!(
+            effects.steps,
+            [Step::Prepare],
+            "no settling, no early check either"
+        );
     }
 
     #[test]

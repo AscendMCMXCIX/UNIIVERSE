@@ -56,7 +56,7 @@ use crate::session::{
 };
 use crate::updates::{self, UpdateInfo};
 use crate::web_folder::{
-    self, owner_tag, FolderCheck, FolderId, FolderState, Holder, Mode, Notice, Plan, Started,
+    self, owner_tag, FolderCheck, FolderId, FolderState, Holder, Mode, Notice, Started,
 };
 use crate::window_state;
 
@@ -348,7 +348,7 @@ pub struct Shell {
     identity_epoch: AtomicU64,
     /// A restart is due (K2): the commands send nothing more.
     restarting: AtomicBool,
-    /// The window's web folder, once the start has settled it (`after_start`).
+    /// The window's web folder, once the start has written its state (`settle`).
     web_folder: OnceLock<WebFolder>,
     /// The state's notice as the start found it, until a sign-in claims the folder (K3).
     notice: Mutex<Option<Notice>>,
@@ -383,25 +383,12 @@ impl Shell {
         }
     }
 
-    /// What the start leaves the commands (src/web_folder.rs, `start`), once it has carried out
-    /// `plan` in `app_folder` for the server `origin`: a start that fell back, or could not end the
-    /// record, makes the folder check unknown before the window exists, so that no session runs in a
-    /// folder its member does not own; a later build's state file makes the status answer `newer`;
-    /// a start that settled the window's folder (rows 3 to 10) gives it, and its state's notice, to
-    /// the identity changes (8p). Rows 1 and 2 give none: nothing writes the state then.
-    pub fn after_start(&self, app_folder: &Path, origin: &str, plan: &Plan, started: &Started) {
-        if started.unchecked() {
-            self.data_folder.set(FolderState::Unknown);
-        }
-        if started.newer {
-            self.mark_newer_state();
-        }
-        if started.fell_back || !plan.sweep {
-            return;
-        }
-        let Some(state) = &plan.state else {
-            return;
-        };
+    /// The start's step once the state of the window's folder is written or kept (rows 3 to 10;
+    /// `web_folder::carry_out`), in `app_folder` for the server `origin`: the folder, and the
+    /// state's notice, go to the identity changes (8p). It comes before the early check (K6), whose
+    /// answer can remove an ended account's record before the start is done (K3). Rows 1 and 2, and
+    /// a start that falls back, give none: nothing writes the state then.
+    pub fn settle(&self, app_folder: &Path, origin: &str, state: &web_folder::State) {
         let settled = WebFolder {
             app_folder: app_folder.to_path_buf(),
             origin: origin.to_owned(),
@@ -409,6 +396,19 @@ impl Shell {
         };
         if self.web_folder.set(settled).is_ok() {
             *lock(&self.notice) = state.notice;
+        }
+    }
+
+    /// What the start leaves the commands once it is done (src/web_folder.rs, `start`): a start
+    /// that fell back, or could not end the record, makes the folder check unknown before the window
+    /// exists, so that no session runs in a folder its member does not own; a later build's state
+    /// file makes the status answer `newer`.
+    pub fn after_start(&self, started: &Started) {
+        if started.unchecked() {
+            self.data_folder.set(FolderState::Unknown);
+        }
+        if started.newer {
+            self.mark_newer_state();
         }
     }
 
@@ -752,7 +752,7 @@ async fn reconcile<H: Host>(host: &H, sessions: &Sessions) {
 // --- Identity changes (8p; local-protection §3.4) -------------------------------------------------
 
 /// The state file as the window's folder has it: this build's, for this server. None before the
-/// start settled the folder (`Shell::after_start`), and for any other read.
+/// start settled the folder (`Shell::settle`), and for any other read.
 fn read_state(shell: &Shell) -> Option<(&WebFolder, web_folder::State)> {
     let settled = shell.web_folder()?;
     match web_folder::read(&settled.app_folder) {

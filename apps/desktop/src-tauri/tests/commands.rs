@@ -321,7 +321,7 @@ async fn harness_of(timeouts: Timeouts, folder: Option<FolderState>) -> Harness 
         folder: Arc::new(tempfile::tempdir().unwrap()),
         timeouts,
     };
-    let h = Harness::process(parts, Mode::Disk).await;
+    let h = Harness::process(parts, Mode::Disk, Early::Free).await;
     if let Some(folder) = folder {
         assert!(h.app.0.shell.data_folder.set(folder));
     }
@@ -343,12 +343,25 @@ struct Parts {
     timeouts: Timeouts,
 }
 
-/// The start's steps, as the app's (src/web_folder.rs) carry them out, on a blocking thread: the
-/// credential and the pictures' work through the runtime's handle, the sweep at once.
+/// How a start's early check (K6) meets the rest of the start, as a test orders it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Early {
+    /// Its answer is handled whenever it comes, as the runtime runs it.
+    Free,
+    /// The start waits, once it has sent it, until its answer has been handled: a server that
+    /// answers before the start is done.
+    First,
+}
+
+/// The start's steps, as the app's (src/web_folder.rs) carry them out for the server `origin`, on a
+/// blocking thread: the credential and the pictures' work through the runtime's handle, the sweep
+/// at once.
 struct TestSteps {
     app: App,
     app_folder: PathBuf,
+    origin: String,
     runtime: tokio::runtime::Handle,
+    early: Early,
 }
 
 impl StartSteps for TestSteps {
@@ -358,8 +371,18 @@ impl StartSteps for TestSteps {
     fn write(&mut self, state: &State) -> io::Result<()> {
         web_folder::write_at_start(&self.app_folder, state)
     }
+    fn settle(&mut self, state: &State) {
+        self.app
+            .0
+            .shell
+            .settle(&self.app_folder, &self.origin, state);
+    }
     fn early_check(&mut self) {
         start_early_check(&self.app);
+        if self.early == Early::First {
+            let app = self.app.clone();
+            self.runtime.block_on(async move { app.settle().await });
+        }
     }
     fn end_record(&mut self) -> bool {
         self.runtime.block_on(start_end_record(&self.app))
@@ -376,9 +399,10 @@ impl StartSteps for TestSteps {
 
 impl Harness {
     /// A process: a new shell on what outlives it, and its start (8o; local-protection §3.2) in
-    /// `mode`, carried out in its order, then given to the commands (`Shell::after_start`). The
-    /// folder check and the work after the window are the caller's.
-    async fn process(parts: Parts, mode: Mode) -> Harness {
+    /// `mode`, carried out in its order, its early check's answer handled as `early` orders it,
+    /// then what it did given to the commands (`Shell::after_start`). The folder check and the work
+    /// after the window are the caller's.
+    async fn process(parts: Parts, mode: Mode, early: Early) -> Harness {
         let authority = parts.server.origin.trim_start_matches("http://").to_owned();
         let sessions = Sessions::start(SessionStore::new(
             parts.store.clone(),
@@ -418,7 +442,9 @@ impl Harness {
         let steps = TestSteps {
             app: app.clone(),
             app_folder: app_folder.clone(),
+            origin: origin.clone(),
             runtime: tokio::runtime::Handle::current(),
+            early,
         };
         let (plan, started) = tokio::task::spawn_blocking(move || {
             let mut steps = steps;
@@ -432,11 +458,7 @@ impl Harness {
                 fresh,
             );
             let started = carry_out(&plan, live, &mut steps);
-            steps
-                .app
-                .0
-                .shell
-                .after_start(&steps.app_folder, &origin, &plan, &started);
+            steps.app.0.shell.after_start(&started);
             (plan, started)
         })
         .await
@@ -466,6 +488,10 @@ impl Harness {
     }
 
     async fn next_process_in(self, mode: Mode) -> Harness {
+        self.next_process_with(mode, Early::Free).await
+    }
+
+    async fn next_process_with(self, mode: Mode, early: Early) -> Harness {
         for task in std::mem::take(&mut *self.app.0.tasks.lock().unwrap()) {
             task.abort();
         }
@@ -481,7 +507,7 @@ impl Harness {
             folder: self.folder,
             timeouts: self.timeouts,
         };
-        let h = Harness::process(parts, mode).await;
+        let h = Harness::process(parts, mode, early).await;
         h.app.0.shell.data_folder.set(FolderState::Own);
         after_window(&h.app);
         h
@@ -2589,6 +2615,61 @@ async fn crash_points_account_ended() {
         );
         assert_eq!(h.app.restarts(), 0, "{prefix:?}");
         assert!(h.shown().await.get("notice").is_none(), "{prefix:?}");
+    }
+}
+
+#[tokio::test]
+async fn account_ended_at_the_early_check_either_side_of_the_start() {
+    // K3 with K6: the start's early check is answered `account-ended`. The removal writes the state
+    // of the window's folder, which the start settles once that state is written, before the early
+    // check goes: an answer handled before the start is done (a server that answers at once) ends
+    // the same way as one handled after it, the new state with no owner and the notice, and the
+    // next start on row 6.
+    for early in [Early::First, Early::Free] {
+        let h = harness().await;
+        h.sign_in(1).await.unwrap();
+        h.app.settle().await;
+        let before = h.state();
+        let held = gate();
+        let ended = json_answer(401, refused("account-ended"));
+        Script::queue(
+            &h.script.session,
+            match early {
+                Early::First => ended,
+                Early::Free => ended.gated(held.clone()),
+            },
+        );
+        let h = h.next_process_with(Mode::Disk, early).await;
+        assert_eq!(h.plan.row, 8, "{early:?}");
+        assert!(h.started.early_check, "{early:?}");
+        if early == Early::Free {
+            // The start is done, and its answer still out.
+            assert_eq!(h.app.restarts(), 0);
+            assert_eq!(h.state(), before);
+            held.add_permits(1);
+        }
+        h.app.settle().await;
+        assert_eq!(h.checks(), vec![bearer(1)], "{early:?}");
+        assert_eq!(h.app.restarts(), 1, "{early:?}");
+        assert!(h.record().is_none(), "{early:?}");
+        let state = h.state();
+        assert_eq!(state.owner, None, "{early:?}");
+        assert_eq!(state.notice, Some(Notice::AccountEnded), "{early:?}");
+        assert_ne!(state.folder, before.folder, "{early:?}");
+        let h = h.next_process().await;
+        h.app.settle().await;
+        assert_eq!(h.plan.row, 6, "{early:?}");
+        assert_eq!(h.state().folder, state.folder, "{early:?}");
+        assert_eq!(h.state().notice, Some(Notice::AccountEnded), "{early:?}");
+        assert_eq!(
+            h.web_folders(),
+            vec![state.folder.as_str().to_owned()],
+            "{early:?}"
+        );
+        assert!(h.ends().is_empty(), "{early:?}");
+        let shown = h.shown().await;
+        assert_eq!(shown["state"], "none", "{early:?}");
+        assert_eq!(shown["notice"], "accountEnded", "{early:?}");
     }
 }
 
