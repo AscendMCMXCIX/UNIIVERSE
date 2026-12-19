@@ -27,7 +27,7 @@
         "theme": "Dark",
         "useHttpsScheme": true,
         "dragDropEnabled": false,
-        "generalAutofillEnabled": false
+        "generalAutofillEnabled": true
       }
     ],
     "security": {
