@@ -11,16 +11,45 @@
 import { Fragment, Suspense, createContext, createElement, startTransition, useContext, useEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from "react";
 import { markClient } from "../platform/client-marker";
 import { beginRenderPass } from "../platform/render-cache";
+import { desktopSession } from "../platform/session-state";
+import { keepRoutePattern } from "../platform/web-folder";
 import { SegmentErrorBoundary, SignalBoundary } from "./boundaries";
 import { RouterContext, registerRouter, type DesktopRouter, type Location, type NavigateOptions } from "./context";
 import { inAppTarget, sameApp } from "./link-target";
 import { Failure, loaded, prepareOrFailure, type Prepared } from "./prepare";
 import { serverNode } from "./resolve";
+import { patternOf } from "./route-pattern";
+import { gate, gateMode, type GateVerdict } from "./session-gate";
 import { paramsAtDepth, type Match, type SegmentFiles } from "./routes";
 import { applyMetadata, collectMetadata, type MetadataSource } from "./metadata";
 
 function readLocation(): Location {
   return { pathname: window.location.pathname, search: window.location.search.replace(/^\?/, "") };
+}
+
+/*
+  The gate (8s; session-gate.ts): every navigation and the first page are asked of it, with the
+  session the start set. A redirect opens its path in place of the one asked for; the website's
+  pages open in the system browser (the shell hands window.open there: src-tauri/src/links.rs), and
+  the app stays where it is, or, for the first page, goes to the sign-in.
+*/
+function gateFor(location: Location): GateVerdict {
+  return gate(location, gateMode(desktopSession()));
+}
+
+/** The location of an address of the app's own. */
+const locationOf = (url: URL): Location => ({ pathname: url.pathname, search: url.search.replace(/^\?/, "") });
+
+/*
+  The route pattern of the page the start opens (ADR 0022 decision 1; route-pattern.ts), kept for the
+  next start's frame (web-folder.ts: in the member's web folder on a Disk start, in memory in
+  Memory): the first page's, then each page a redirect replaces it with, until the first navigation
+  of the member's own.
+*/
+let starting = true;
+
+function keepPattern(prepared: Prepared): void {
+  if (prepared.match && !prepared.failure) keepRoutePattern(patternOf(prepared.match.route));
 }
 
 function searchParamsObject(search: string): Record<string, string | string[]> {
@@ -186,7 +215,7 @@ export function DesktopApp({ RootLayout, initial, rootMetadata }: { RootLayout: 
   const latest = useRef(0);
 
   const router = useMemo<DesktopRouter>(() => {
-    const go = async (location: Location, dataChanged: boolean, after?: () => void) => {
+    const go = async (location: Location, dataChanged: boolean, after?: () => void, keep = false) => {
       const ticket = ++latest.current;
       if (dataChanged) {
         generations.current.data += 1;
@@ -201,6 +230,7 @@ export function DesktopApp({ RootLayout, initial, rootMetadata }: { RootLayout: 
       const timing = navTimings.find((t) => t.generation === next.renderGeneration);
       if (timing) timing.preparedAt = performance.now();
       if (ticket !== latest.current) return; // a newer navigation took over
+      if (keep) keepPattern(next);
       beginRenderPass();
       startTransition(() => setPrepared(next));
       after?.();
@@ -215,9 +245,18 @@ export function DesktopApp({ RootLayout, initial, rootMetadata }: { RootLayout: 
         window.open(url.href, "_blank", "noopener,noreferrer");
         return;
       }
-      if (mode === "push") window.history.pushState(null, "", url.href);
-      else window.history.replaceState(null, "", url.href);
-      void go(readLocation(), false, () => scrollAfterNavigation(url.href, options));
+      let target = url;
+      const verdict = gateFor(locationOf(url));
+      if (verdict.kind === "website") {
+        window.open(verdict.href, "_blank", "noopener,noreferrer");
+        return;
+      }
+      if (verdict.kind === "redirect") target = new URL(verdict.to, page);
+      const keep = starting && mode === "replace";
+      if (mode === "push") starting = false;
+      if (mode === "push") window.history.pushState(null, "", target.href);
+      else window.history.replaceState(null, "", target.href);
+      void go(readLocation(), false, () => scrollAfterNavigation(target.href, options), keep);
     };
     return {
       push: (href, options) => navigate(href, "push", options),
@@ -277,8 +316,23 @@ export function DesktopApp({ RootLayout, initial, rootMetadata }: { RootLayout: 
   );
 }
 
-/** The first page, for the start (src/platform/start.ts): a module that fails shows its error in place, and never stops the start. */
-export async function prepareInitial(): Promise<Prepared> {
+/**
+ * The first page, for the start (src/platform/start.ts): a module that fails shows its error in place,
+ * and never stops the start. `at` opens that path in place of the address (accountEnded's Continue:
+ * the sign-in). The gate decides first: a redirect replaces the address; a website page opens in the
+ * system browser, and the sign-in here.
+ */
+export async function prepareInitial({ at }: { at?: string } = {}): Promise<Prepared> {
+  starting = true;
+  if (at !== undefined) window.history.replaceState(null, "", at);
+  const verdict = gateFor(readLocation());
+  if (verdict.kind === "redirect") window.history.replaceState(null, "", verdict.to);
+  else if (verdict.kind === "website") {
+    window.open(verdict.href, "_blank", "noopener,noreferrer");
+    window.history.replaceState(null, "", "/login");
+  }
   beginRenderPass();
-  return prepareOrFailure(readLocation(), 0, 0);
+  const prepared = await prepareOrFailure(readLocation(), 0, 0);
+  keepPattern(prepared);
+  return prepared;
 }

@@ -1,6 +1,6 @@
 # UNIIVERSE 2.0: decision register
 
-**Updated:** 11 December 2026, in answer to the owner's messages of 9 and 11 December 2026, and with the owner's decisions of 11 December ([ADR 0021](decisions/0021-owner-decisions-11-december.md)).
+**Updated:** 19 December 2026: #388 (Q1b) and #389 (A6) merged into `main`, and the owner confirmed ADR 0022's offline scope. Before that, 11 December 2026, in answer to the owner's messages of 9 and 11 December 2026, and with the owner's decisions of 11 December ([ADR 0021](decisions/0021-owner-decisions-11-december.md)).
 
 This is the one list of open decisions. It replaces the decision tables in `PLAN.md` §5 and the open questions in `FEATURE_PARITY.md`, which now point here. Decisions taken under the owner's delegation are recorded in [ADR 0019](decisions/0019-decisions-under-delegation.md), and the owner's own decisions of 11 December in [ADR 0021](decisions/0021-owner-decisions-11-december.md). An entry the owner has decided keeps its analysis, for the record, under a first line that says what was decided.
 
@@ -42,17 +42,17 @@ Otherwise it is routine, reversible engineering within the approved scope, and I
 | D7 | A deployment that is not production | The local production-build harness; release checklist item 8 met by its figures and a controlled measuring run on production after D8 | Decided (11 Dec, ADR 0021) | — |
 | D8 | The server additions on production | One itemised request at phase 14's close; your explicit "go" at phase 18 | Approach decided (11 Dec, ADR 0021). **Yours:** the request and the "go" | Phases 14 and 18; in phase 16, its rule for updates that carry a migration |
 | D9 | CommunityDragon's art on the desktop | C, the stand-ins, until Riot confirms the desktop may keep copies; A built and switched off | Decided for now (11 Dec, ADR 0021); Riot answers through A6 | When Riot answers |
-| NET | An internet connection | The desktop requires one; its local data serves speed, not offline use | Decided (11 Dec): your requirement. ADR 0022 records the design: data shows only after the server answers and the copy is brought up to date, and is hidden 10 minutes after the last update; writes only online | Done; sync work resumes |
+| NET | An internet connection | The desktop requires one; its local data serves speed, not offline use | Decided (11 Dec): your requirement. ADR 0022 records the design: data shows only after the server answers and the copy is brought up to date, and is hidden 10 minutes after the last update; writes only online. You confirmed it unchanged on 19 Dec, with no further offline functionality | Done; sync work resumes |
 | A1 | Tag the 1.0 baseline | Optional; nothing is lost without it | Yours, separately, as you said on 11 Dec | Any time |
 | A2 | Prove your copy of the backup passphrase | The five-minute check | **Yes**, separately; a gate of D8 | Now |
 | A3 | Production secrets for Production only | In Vercel, after A4 | **Yes**, separately | Now: it protects 1.0 today |
 | A4 | Record the production values | In your password manager, before A3 | **Yes**, separately | Now |
 | A5 | The update signing key | Set aside: the Store signs Store builds | Only if the Store route fails | — |
 | A5-a | Test keys, and what the repository holds | Throwaway keys only, for any test | No | — |
-| A6 | Riot's Developer Portal | Update the description with #389's final text, which names the Store route and Microsoft's certification testers, and send Riot the desktop ticket | **Yes**: approve #389's merge, then paste the text and send the ticket | When #389's final text reaches you; before the candidate goes to anyone |
+| A6 | Riot's Developer Portal | Update the description with #389's text, which names the Store route and Microsoft's certification testers, and send Riot the desktop ticket. #389 merged into `main` on 19 Dec | **Yes**: paste the text and send the ticket (A6, "Your steps", 3 to 6) | Now; before the candidate goes to anyone |
 | A7 | A Windows PC for real-hardware tests | Your PC, and the reference machine if it is mid-range like the members' | **Yes**: its details | Details now; the PC at phase 18 (Store) |
 | Q1a | Privacy notice: a paragraph for the desktop | Drafted from the facts by phase 14 for your wording | **Yes** | Draft by phase 14, completed after phase 16; live before the candidate goes to anyone |
-| Q1b | Privacy notice: the 1.0 services list | #388's sentence; production's image host confirmed on 11 Dec | **Yes**: approve the final text and the merge | When #388's final text and checks reach you |
+| Q1b | Privacy notice: the 1.0 services list | #388's sentence; production's image host confirmed on 11 Dec | Done: you approved it on 12 Dec; merged into `main` and live on 19 Dec | — |
 | Q2 | A signed-out desktop | The sign-in only; the team page opens in the browser | Only if you want the page in the app | — |
 | Q3 | The web-only entries | Web-only by nature, with a taskbar jump list for the installed app's shortcuts | No | — |
 | Q4 | The desktop's name | UNIIVERSE, made a build setting | Only if you want another name, or the Store already holds it | Before the first install anyone keeps |
@@ -72,7 +72,7 @@ You answered most of this register on 11 December 2026 ([ADR 0021](decisions/002
 ### Now
 
 1. **D2, the Store registration.** It is free, and its identity check can take days. Register at storedeveloper.microsoft.com (an individual gives ID and a selfie). Choose a publisher display name other than "UNIIVERSE", preferably not your legal name: phase 16 writes it into this public repository. Check that the app name is free, without reserving it. Then tell me "Store registered", and the display name if it is not your legal name; if only your legal name was accepted, say so, and it stays out of the repository.
-2. **#388 (Q1b) and #389 (A6).** I send each one's final text with its passing checks. Approve each merge into `main`, or send edits. Then A6's portal steps (A6, "Your steps").
+2. **A6's portal steps** (A6, "Your steps", 3 to 6). #389 merged into `main` on 19 December 2026, so the text to paste is `docs/RIOT_COMPLIANCE.md` on `main`. #388 (Q1b) merged the same day and is live: nothing more is needed for it.
 3. **A1 to A4**, in one sitting, as you planned (below). Nothing assumes any of them done until you say so.
 4. **A7:** your PC's details (A7, "Your steps now").
 
@@ -279,6 +279,7 @@ Neither the app nor WebView2 encrypts them. The sign-in token is not there: it i
 - Until the file is on `main`, a run by hand is started through GitHub's API, which can start a workflow on any branch once it has run (GitHub's documentation, read 10 December 2026). Run 5 was started that way.
 - No fix may turn on DevTools or test hooks in the build members install. The native check uses a separate WebDriver build that never ships, and a test holds that the release configuration opens no debugging port.
 - It stays free while the repository is public.
+- **Windows 11 Arm, approved on 12 December 2026**, in your words: "Windows 11 ARM: Approved as an optional, manually triggered workflow using free GitHub runners. Windows x64 remains the primary target. ARM compatibility must not delay the initial release." A job of this workflow, `windows-11-arm`, runs only when started by hand with its input `windows_11_arm` ticked, never on a pull request: D4's BitLocker probe alone, on GitHub's free Windows 11 Arm runner, to show how Windows 11 itself reports drive encryption. Its processor is Arm, so it tests only those readings; the app's tests stay on the x64 Windows runner, and ADR 0002's platforms (Windows on x64 first) do not change. Its first two runs (48924214429 on 12 December and 50452794601 on 19 December 2026) took about 6 minutes each and found the same. On Windows 11 Enterprise (build 26200) BitLocker is built in, so the probe installed nothing. As the administrator, the drive's BitLocker property followed BitLocker's own status (fveapi) through every state of a test drive. For a standard user, and for an administrator's unelevated process, the property was empty, and manage-bde, WMI and the BitLocker module refused them: only fveapi gave them the state.
 - Phase 16's release workflow is a new workflow, and needs its own approval (D3, step 3).
 
 ### D6 · Standing approval to merge 2.0 pull requests into `uniiverse-2.0`
@@ -439,19 +440,19 @@ Phase 7's image work has built A, switched off (tested locally on Linux, and und
 
 **Recommendation:** update the existing product with the prepared text, and send Riot one question in its own ticket, naming CommunityDragon's art (on both clients) and the image caches on each PC. Never register a new product: a new key would change every stored player id. Members get the app once the update is submitted, unless Riot says otherwise (ADR 0007, already accepted).
 
-**Ready:** pull request #389 (branch `riot-registration-text`, on `main`) holds the exact text and the questions:
+**Merged:** pull request #389 merged into `main` on 19 December 2026 (`096bda9`), after its CI passed, with your approval of 12 December. `docs/RIOT_COMPLIANCE.md` on `main` holds the exact text and the questions:
 - the description: `docs/RIOT_COMPLIANCE.md`, "Proposed description for the registration", 5,998 characters, followed by the cuts to make, in order, if the field refuses it;
 - the desktop ticket: the same file, "The question for Riot, with the next update";
 - the builds ticket: `docs/OWNER_ACTIONS.md` item 13, step 3, a ticket of its own, needed only if you still want the global builds, which stay off until Riot confirms in writing.
 
-Its merge deploys nothing: #389 changes documents and one test file only. Once it merges, item 13 points to the same text.
+Its merge deployed nothing, as expected: #389 changed documents and one test file only. Item 13 now points to the same text.
 
 **What Riot is told,** in substance (#389 has the exact words). Riot requires "any new features or changes" to be audited through the product's page, with the description kept current, and its terms forbid hiding features. The text adds a desktop paragraph:
 - a Windows app for the same members (about 11 accounts), through the Microsoft Store with a private audience (only the members' Microsoft accounts you list can see or install it), with no public listing, page or download;
 - Microsoft's certification testers review each release with the restricted demo account (certification only, no administrator rights, no player profile, a server-limited scope, off outside certification), named in the website's paragraph as the one exception to "no Riot API data shared outside the team";
 - the same product and key: the app holds no key and makes no Riot API calls (the builds ticket, if you send it, says the collector's key is kept as a secret of a protected GitHub Actions environment);
 - the app's Riot data comes only from the UNIIVERSE server, whose Riot jobs, Riot endpoints and rate limits are unchanged;
-- an internet connection is required: each PC keeps a performance cache of only what its member may see, with no offline mode and no offline queue of changes, deleted at sign-out, and deletion requests reach it at its next sync. No length is given for a dropped connection's grace (ADR 0022);
+- an internet connection is required: each PC keeps a performance cache of only what its member may see, with no offline mode and no offline queue of changes, deleted at sign-out, and deletion requests reach it at its next sync. No length is given for a dropped connection's grace (ADR 0022). You confirmed ADR 0022's scope unchanged on 19 December 2026, and the text needs no change for it;
 - Data Dragon art is cached on each PC for display only. CommunityDragon's 15 rank crests and role icons are not fetched or kept until Riot confirms (D9); built-in stand-ins show meanwhile;
 - the website's rules are unchanged: post-game only; no live-game or champion-select features, overlay, game-client access or automation; Riot's notice shown; no monetisation.
 
@@ -461,9 +462,9 @@ The desktop ticket asks four things: what the app needs, whether the Store's pri
 
 **Your steps:**
 1. Done on 11 December: D2's three answers were yes. #389's text now names the Store route and Microsoft's certification testers, and the desktop ticket asks about both.
-2. When I send #389's final text and its passing checks, review it, and approve its merge into `main`.
+2. Done on 19 December: you approved #389 on 12 December, and it merged into `main` on 19 December after its CI passed.
 3. Sign in at developer.riotgames.com with the account that owns production's key → Apps → UNIIVERSE. Check that it reads Personal and Approved; if not, stop and tell me.
-4. Replace the description with #389's text, and save it. Paste only that text: an older one, such as `main`'s before #389 merges, has no desktop paragraph. If the field refuses it, make #389's cuts in order until it fits; if the last still does not fit, stop and tell me the field's limit.
+4. Replace the description with #389's text, and save it. Paste only that text, from `main` as it is on or after 19 December 2026: an older copy has no desktop paragraph. If the field refuses it, make #389's cuts in order until it fits; if the last still does not fit, stop and tell me the field's limit.
 5. At support-developer.riotgames.com, send the desktop ticket. Send the builds ticket separately, and only if you still want the global builds.
 6. Tell me the date, the status shown, and Riot's answer when it comes.
 
@@ -511,7 +512,7 @@ The desktop ticket asks four things: what the app needs, whether the Store's pri
 
 ### Q1b · Privacy notice: correct the 1.0 services list
 
-**Needs you:** yes. It changes the production privacy page.
+**Needs you:** done. You approved it on 12 December 2026, and it merged into `main` on 19 December 2026.
 
 **Recommendation:** one small pull request on `main`, now:
 - delete the Resources item: the site icons ship with the app, and nothing is loaded from the sites;
@@ -522,9 +523,9 @@ Proposed sentence, for your wording: "Champion and item pictures load from Riot'
 
 **Why now:** leaving CommunityDragon out understates who sees visitors' addresses.
 
-**Ready:** pull request #388 (branch `privacy-communitydragon`), with two regression checks in `e2e/privacy.spec.ts`; ready for review, its CI passed at `bfb75da`. It merges into `main` only with your approval, after `main` is merged into it and its CI passes again.
+**Done:** pull request #388 merged into `main` on 19 December 2026 (`9855a04`), after `main` was merged into it and its CI passed again, with the page dated 19 December 2026. The Production check of that deployment (run 50459907351) passed with the member pages, and the live privacy page shows the CommunityDragon sentence and the new date.
 
-**Your step:** when I send #388's final text and its passing checks, one reply approving its merge into `main` (or your edits). It deploys once, within the daily budget.
+**Your step:** none.
 
 ### Q2 · A signed-out desktop
 
@@ -639,4 +640,4 @@ Fixed under delegation on this branch, unless marked otherwise:
 - **A migration number:** `ARCHITECTURE.md` named 0044 and `src/domain/branding.ts` named 0043 for the product-name migration; the file is `drizzle/0045_keep_product_name.sql`.
 - **The privacy notice's services list** (Q1b): yours.
 - **Where Riot's key lives** (A6): ADR 0007 said only in the server's environment, on Vercel. With the global builds switched on it is also in a protected GitHub Actions environment (`docs/GLOBAL_BUILDS.md`, step 4). ADR 0019 corrects it, and ADR 0007 says so at the top.
-- **Riot's registration texts** (A6): "Data Dragon art" on the public page, and no desktop paragraph. Pull request #389 corrects both on `main` once you approve its merge (yours).
+- **Riot's registration texts** (A6): "Data Dragon art" on the public page, and no desktop paragraph. Pull request #389 corrected both on `main` on 19 December 2026.

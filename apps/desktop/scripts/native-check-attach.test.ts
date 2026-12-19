@@ -18,8 +18,10 @@ import {
   attachEnvironment,
   browserOf,
   cdpEvaluate,
+  claimedState,
   describeFolder,
   folderInUse,
+  ownerTag,
   pageTarget,
   parsePortFile,
   readText,
@@ -115,7 +117,8 @@ describe("the attach start's environment", () => {
 describe("the folder in use", () => {
   const app = join("C:", "app.uniiverse.desktop");
   const files = (entries: Record<string, string>) => (path: string) => entries[path] ?? null;
-  const state = (fields: Record<string, unknown>) => JSON.stringify({ format: 1, origin: "https://uniiverse.example", folder: "0123456789abcdef", owner: null, ...fields });
+  // As web_folder.rs writes it (8n): format 1's six fields.
+  const state = (fields: Record<string, unknown>) => JSON.stringify({ format: 1, origin: "https://uniiverse.example", folder: "0123456789abcdef", owner: null, disk: false, notice: null, ...fields });
 
   it("is the top-level EBWebView on a phase 7 build, which writes no web-folder.json", () => {
     expect(folderInUse(app, files({}))).toEqual({ folder: join(app, BROWSER_FOLDER), from: "top-level" });
@@ -126,6 +129,11 @@ describe("the folder in use", () => {
     const named = join(app, WEB_ROOT, "0123456789abcdef", BROWSER_FOLDER);
     expect(folderInUse(app, files({ [join(app, WEB_FOLDER_STATE)]: state({}) }))).toEqual({ folder: named, from: "web-folder.json" });
     expect(folderInUse(app, files({ [join(app, WEB_FOLDER_STATE)]: state({ owner: "0123456789abcdef0123456789abcdef" }) }))).toEqual({ folder: named, from: "web-folder.json" });
+    expect(folderInUse(app, files({ [join(app, WEB_FOLDER_STATE)]: state({ owner: "0123456789abcdef0123456789abcdef", disk: true }) }))).toEqual({ folder: named, from: "web-folder.json" });
+    expect(folderInUse(app, files({ [join(app, WEB_FOLDER_STATE)]: state({ notice: "accountEnded", disk: true }) }))).toEqual({ folder: named, from: "web-folder.json" });
+    // The file as the shell writes it, byte for byte (serde's field order, no spaces).
+    const written = '{"format":1,"origin":"https://uniiverse.example","folder":"0123456789abcdef","owner":null,"disk":true,"notice":null}';
+    expect(folderInUse(app, files({ [join(app, WEB_FOLDER_STATE)]: written }))).toEqual({ folder: named, from: "web-folder.json" });
     // A newer format's file: the window still uses the folder it names (local-protection §3.2, row 2).
     expect(folderInUse(app, files({ [join(app, WEB_FOLDER_STATE)]: JSON.stringify({ format: 2, folder: "0123456789abcdef", extra: true }) }))).toEqual({ folder: named, from: "web-folder.json" });
     expect(describeFolder({ from: "web-folder.json" })).toBe("the folder web-folder.json names");
@@ -150,7 +158,17 @@ describe("the folder in use", () => {
       state({ folder: 1234567890123456 }),
       state({ owner: "short" }),
       state({ origin: 1 }),
+      state({ origin: "" }),
       state({ extra: true }),
+      state({ disk: "true" }),
+      state({ disk: null }),
+      state({ notice: "other" }),
+      state({ notice: false }),
+      // A folder with an owner carries no notice (web_folder.rs, State::valid).
+      state({ owner: "0123456789abcdef0123456789abcdef", notice: "accountEnded" }),
+      // Phase 8's earlier draft of the file, with four fields: not format 1 as written.
+      JSON.stringify({ format: 1, origin: "https://uniiverse.example", folder: "0123456789abcdef", owner: null }),
+      JSON.stringify({ format: 1, origin: "https://uniiverse.example", folder: "0123456789abcdef", owner: null, disk: false }),
       JSON.stringify({ format: 1, folder: "0123456789abcdef", owner: null }),
       JSON.stringify({ format: 2 }),
       JSON.stringify({ format: 2, folder: "../x" }),
@@ -179,6 +197,37 @@ describe("the folder in use", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe("the claim the native check plants in web-folder.json (N14: 8p's claim, until 8p)", () => {
+  /** A fresh folder's state as web_folder.rs writes it: serde's field order, no owner, no notice. */
+  const fresh = '{"format":1,"origin":"https://uniiverse.example","folder":"0123456789abcdef","owner":null,"disk":false,"notice":null}';
+  const tag = "ebf09fba9407307b69578979c07202f4";
+
+  it("derives the owner's tag as web_folder.rs's owner_tag does (its owner_tag_vector)", () => {
+    expect(ownerTag("00000000-0000-4000-8000-000000000001")).toBe("ebf09fba9407307b69578979c07202f4");
+    expect(ownerTag("00000000-0000-4000-8000-000000000002")).toBe("6e6ea2d25dbcae335224da357802fe03");
+    expect(ownerTag("")).toBe("cb727a5dcbbdfe2835643ea006fca3c9");
+  });
+
+  it("claims a fresh folder's state for the tag, in the shell's field order, changing nothing else", () => {
+    const claimed = claimedState(fresh, tag);
+    expect(claimed).toBe('{"format":1,"origin":"https://uniiverse.example","folder":"0123456789abcdef","owner":"ebf09fba9407307b69578979c07202f4","disk":false,"notice":null}');
+    expect(webFolderState(claimed ?? "")).toEqual({ folder: "0123456789abcdef", newer: false });
+    expect(claimedState(fresh.replace('"disk":false', '"disk":true'), tag)).toBe(
+      '{"format":1,"origin":"https://uniiverse.example","folder":"0123456789abcdef","owner":"ebf09fba9407307b69578979c07202f4","disk":true,"notice":null}',
+    );
+  });
+
+  it("claims nothing but a fresh folder's state (F1: a folder is claimed once, and never beside a notice), and only for a tag", () => {
+    expect(claimedState(claimedState(fresh, tag) ?? "", tag)).toBeNull();
+    expect(claimedState(fresh.replace('"notice":null', '"notice":"accountEnded"'), tag)).toBeNull();
+    expect(claimedState('{"format":2,"folder":"0123456789abcdef"}', tag)).toBeNull();
+    expect(claimedState('{"format":1,"origin":"https://uniiverse.example","folder":"0123456789abcdef","owner":null}', tag)).toBeNull();
+    expect(claimedState("{", tag)).toBeNull();
+    expect(claimedState(fresh, tag.toUpperCase())).toBeNull();
+    expect(claimedState(fresh, tag.slice(0, 16))).toBeNull();
   });
 });
 
@@ -599,8 +648,15 @@ describe("F0 in native-check.mjs", () => {
 
   it("starts the WebDriver build itself, with no WEBVIEW2_* variable and the run's refusing proxy, never through tauri-driver's launch", () => {
     const start = between("async function startAttached(", "\n}\n");
-    expect(start).toContain("spawn(app, [], { env: attachEnvironment(process.env, refusingProxy), stdio: \"ignore\" })");
+    expect(start).toContain("const env = attachEnvironment(process.env, refusingProxy);");
+    // The disk pass (K18) puts TEMP and TMP on its volume's drive, and changes nothing else.
+    expect(start).toContain('spawn(app, [], { env: launchTemp ? withVariable(withVariable(env, "TEMP", launchTemp), "TMP", launchTemp) : env, stdio: "ignore" })');
+    expect(start.match(/\bspawn\(/g)).toHaveLength(1);
     expect(start).not.toMatch(/WEBVIEW2_|launchEnvironment|tauri:options/);
+    // Only local mode's disk pass sets launchTemp, from the state file of the volume it mounted.
+    expect(nativeCheck.match(/\blaunchTemp = /g)).toHaveLength(2);
+    expect(nativeCheck).toContain("let launchTemp = null;");
+    expect(nativeCheck).toContain("launchTemp = diskPass.temp;");
   });
 
   it("attaches through tauri-driver with the documented capabilities, at the port read from the folder in use, and deletes each session it made", () => {

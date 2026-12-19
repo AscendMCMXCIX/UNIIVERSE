@@ -3,8 +3,9 @@
   D4 probe: can a standard user's process tell whether a drive is protected by BitLocker?
 
 .DESCRIPTION
-  For the Desktop workflow's Windows job, run by hand only (workflow_dispatch with the
-  bitlocker_probe input). On the runner it compares every way of reading a drive's BitLocker
+  For the Desktop workflow, run by hand only: the Windows job's last step (workflow_dispatch with
+  the bitlocker_probe input, on Windows Server), and the Windows 11 Arm job (with windows_11_arm, on
+  a client edition of Windows 11). On the runner it compares every way of reading a drive's BitLocker
   state, as the administrator (elevated), as a new administrator account through its own logon
   (unelevated, as most members run) and as a new standard user:
     - the shell property System.Volume.BitLockerProtection, the app's planned route, through
@@ -17,11 +18,18 @@
        shell verbs' AppliesTo rules, the drives, the paging files;
     1. every fixed drive, read every way, by each reader;
     2. on Windows Server without BitLocker: Install-WindowsFeature BitLocker, no restart; then C:
-       again;
-    3. a 2 GB VHDX with a password protector, taken through BitLocker's states: off, encryption
-       paused, encrypting, on, locked, on (unlocked), decryption paused, decrypting, off
-       (decrypted), on (used space only), suspended, clear key without protectors, on (password
-       protector added, resumed); read every way at each;
+       again. A client OS (Windows 11) has no Install-WindowsFeature, and nothing is installed there:
+       BitLocker is built in where the edition has it (manage-bde or its PowerShell module), and an
+       edition with neither is reported as such, its step 3 not run;
+    3. a VHDX of up to 16 GB (Get-VhdSize: as large as the drive allows) with a password protector
+       and data written to it first (Write-VhdData: up to 25 s of it, through to the disk), taken
+       through BitLocker's states: off, encryption paused, encrypting, on, locked, on (unlocked),
+       decryption paused, decrypting, off (decrypted), on (used space only), suspended, clear key
+       without protectors, on (password protector added, resumed); read every way at each. A new
+       volume's free space converts within seconds (in run 50453379580 14 GB still ended within
+       both converting rows), so the data gives the conversion its work, and the two states of an
+       active conversion, encrypting and decrypting, are held (Invoke-Held): paused between
+       readings, the conversion is resumed just before each reading and paused just after it;
     4. cleanup: the VHDX, the scheduled task, both accounts and their profiles, the work folder.
 
   Both accounts are new local accounts with random names and passwords. The administrator
@@ -36,6 +44,23 @@
   started when its wait ends (0x00041303), is not tried again. A reading of 1 beside a state its
   own reader's fveapi saw as not fully on is marked UNSAFE.
 
+  The shipping reader (PLAN-phase8 8aa): gate_probe.exe runs the app's own protection reader
+  (src-tauri/src/protection.rs, through src-tauri/examples/gate_probe.rs) as each reader, beside
+  that reader's other readings of each drive and each state. Its verdict is compared with the class
+  that the same reader's own fveapi state gives (Get-GateClass), and a difference is marked
+  MISMATCH. The report says whether every VHDX state was reached as all three readers (the
+  administrator, the administrator account unelevated, the standard user), each reader's own fveapi
+  state, and the state of the flags its gate_probe read, the row's own state (Get-VhdStates), with
+  the same verdict; a reader that met another state, as when a conversion ends within its row or a
+  step's action fails (a paused conversion where the active one should be, or the reverse), did not
+  reach it, and the pass fails. It also says what the structure checks wait on (encryption-gate.md
+  section 1.5): the header after the call, the converted percentage beside 0x8, and whether the
+  volume GUID form reads as the letter form.
+  -GateProbe names it; by default it is the shell's debug build beside this script
+  (src-tauri\target\debug\examples\gate_probe.exe, which the Windows job's cargo test builds). It is
+  copied into the work folder, which every reader's account can read. Without it the probe runs as
+  before, and says so.
+
   It prints states and values only: never a user name, SID, computer name, volume or key
   protector GUID, password or recovery password. The new accounts' names and the passwords are
   masked in the log (::add-mask::) and never printed; error texts pass through Hide.
@@ -46,7 +71,8 @@
   it is taken, so a probe that is stopped all the same leaves what it read in the log.
 
   Reader mode (internal): one account's reading of some drives, written to a JSON file.
-  Windows PowerShell 5.1 (the C# is C# 5, for its Add-Type).
+  Windows PowerShell 5.1 (the C# is C# 5, for its Add-Type), on x64 or Arm64: the C# assumes no
+  pointer size, does no arithmetic on a pointer, and lays out no structure for x64 alone.
 #>
 [CmdletBinding()]
 param(
@@ -56,7 +82,8 @@ param(
   [switch] $Full,
   [switch] $SkipInstall,
   [switch] $SkipVhd,
-  [ValidateRange(2, 60)] [int] $Minutes = 20
+  [ValidateRange(2, 60)] [int] $Minutes = 20,
+  [string] $GateProbe = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -82,6 +109,10 @@ $script:Clock = [Diagnostics.Stopwatch]::StartNew()
 # The ways of reading in a new process ('admin', 'filtered', 'logon', 'task') that got no answer in
 # time once: not tried again, so one that hangs costs its wait once, not at every state.
 $script:Hung = @()
+# The shipping reader's gate_probe.exe (Read-Gate): in Reader mode as -GateProbe names it; in Main
+# mode its copy in the work folder (Copy-GateProbe). $null: the readings say why there is none.
+$script:GateExe = $null
+if ($Mode -eq 'Reader' -and $GateProbe) { $script:GateExe = $GateProbe }
 
 $CSharp = @'
 using System;
@@ -97,7 +128,8 @@ namespace BlProbe
         public uint PropertyId;
     }
 
-    // PROPVARIANT on 64-bit Windows: 24 bytes, its value at offset 8.
+    // PROPVARIANT: its value at offset 8 on every Windows. 24 bytes where pointers are 8 bytes, as in
+    // a 64-bit process on x64 and on Arm64 alike; 16 on 32-bit Windows, which these 24 bytes cover.
     [StructLayout(LayoutKind.Explicit, Size = 24)]
     public struct PropVariant
     {
@@ -492,13 +524,74 @@ function Read-BitLockerModule([string] $Letter) {
   } catch { return [ordered]@{ error = Fail $_ } }
 }
 
-# One drive, read every way this account can try. -Full adds the documented tools.
+# The gate's class (src-tauri/src/protection.rs: on, off, locked, decrypting, converting, suspended,
+# clearKey or unknown) that a state of Get-FveState's stands for: what the shipping reader's verdict
+# must be beside it (PLAN-phase8 8aa).
+function Get-GateClass([string] $State) {
+  switch -CaseSensitive ($State) {
+    'on' { return 'on' }
+    'off' { return 'off' }
+    'locked' { return 'locked' }
+    'encryption paused' { return 'converting' }
+    'encrypting' { return 'converting' }
+    'decryption paused' { return 'decrypting' }
+    'decrypting' { return 'decrypting' }
+    'suspended' { return 'suspended' }
+    'clear key, no protector' { return 'clearKey' }
+  }
+  return 'unknown'
+}
+
+# gate_probe.exe on one drive, as this account: its exit code and its output's lines, or why it gave
+# none. A function of its own, so that the probe's tests can stand in for it. Its own reading has a
+# time limit (5 s for each reader); this one, 30 s, is for a process that does not end at all.
+function Start-GateProbe([string] $Letter) {
+  $start = New-Object System.Diagnostics.ProcessStartInfo
+  $start.FileName = $script:GateExe
+  $start.Arguments = $Letter
+  $start.UseShellExecute = $false
+  $start.CreateNoWindow = $true
+  $start.RedirectStandardOutput = $true
+  $start.RedirectStandardError = $true
+  $process = [System.Diagnostics.Process]::Start($start)
+  $out = $process.StandardOutput.ReadToEndAsync()
+  $err = $process.StandardError.ReadToEndAsync()
+  if (-not $process.WaitForExit(30000)) {
+    try { $process.Kill() } catch { }
+    return @{ Error = 'no answer within 30 s' }
+  }
+  $process.WaitForExit()
+  return @{ Code = $process.ExitCode; Lines = @(($out.Result + "`n" + $err.Result) -split "`r?`n" | Where-Object { $_ }) }
+}
+
+# The shipping reader (gate_probe, PLAN-phase8 8aa) on one drive, as this account: its JSON line
+# (the class, the shell's note, fveapi's answer with the header after the call, the shell's VARTYPE
+# and value, the gate's decision, both forms of the volume's name), or why there is none.
+function Read-Gate([string] $Letter) {
+  if (-not $script:GateExe) { return [ordered]@{ error = 'not built' } }
+  try {
+    $run = Start-GateProbe $Letter
+    if ($run.Error) { return [ordered]@{ error = $run.Error } }
+    $line = @($run.Lines | Where-Object { $_ -match '^\s*\{' }) | Select-Object -Last 1
+    if ($run.Code -ne 0 -or -not $line) {
+      # Its first line says why (a cast of no line at all is $null, not '').
+      $first = ''
+      if (@($run.Lines).Count -gt 0) { $first = ([string]@($run.Lines)[0]).Trim() }
+      return [ordered]@{ error = ('exit {0} {1}' -f (Hex $run.Code), (Hide $first)).Trim() }
+    }
+    return ($line | ConvertFrom-Json)
+  } catch { return [ordered]@{ error = Fail $_ } }
+}
+
+# One drive, read every way this account can try, the shipping reader last. -Full adds the
+# documented tools.
 function Read-Drive([string] $Letter, [switch] $Full) {
   $r = [ordered]@{}
   $r.shell = Read-Shell "${Letter}:\" $Property
   $r.requiresAdmin = Read-Shell "${Letter}:\" $RequiresAdminProperty
   $r.shellApp = Read-ShellApp $Letter
   $r.fve = Read-Fve $Letter
+  $r.gate = Read-Gate $Letter
   if ($Full) {
     $r.manageBde = Read-ManageBde $Letter
     $r.wmi = Read-Wmi $Letter
@@ -597,6 +690,25 @@ function Get-Tools {
     wmiClass = $(try { [void](Get-CimClass -Namespace $WmiNamespace -ClassName 'Win32_EncryptableVolume' -ErrorAction Stop); 'present' } catch { Fail $_ })
     bdesvc = $(try { $s = Get-Service -Name 'BDESVC' -ErrorAction Stop; '{0}, {1}' -f $s.Status, $s.StartType } catch { 'absent' })
     fvevol = $(try { $d = Get-CimInstance -ClassName Win32_SystemDriver -Filter "Name='fvevol'" -ErrorAction Stop; if ($d) { '{0}, {1}' -f $d.State, $d.StartMode } else { 'absent' } } catch { Fail $_ })
+  }
+}
+
+# The shipping reader's gate_probe.exe, copied into the work folder, which every reader's account can
+# read: -GateProbe, or by default the shell's debug build beside this script (the Windows job's
+# cargo test builds it). Without it the probe runs as before; its readings say why there is none.
+function Copy-GateProbe {
+  $script:GateExe = $null
+  try {
+    $source = $GateProbe
+    if (-not $source) { $source = Join-Path $PSScriptRoot '..\src-tauri\target\debug\examples\gate_probe.exe' }
+    if (-not (Test-Path -LiteralPath $source -PathType Leaf)) { return [ordered]@{ copied = $false; error = 'not built' } }
+    $copy = Join-Path $Work 'gate_probe.exe'
+    Copy-Item -LiteralPath $source -Destination $copy -Force
+    $script:GateExe = $copy
+    return [ordered]@{ copied = $true }
+  } catch {
+    $script:GateExe = $null
+    return [ordered]@{ copied = $false; error = Fail $_ }
   }
 }
 
@@ -756,6 +868,8 @@ function Invoke-Reader([string] $How, [string[]] $Letters, [switch] $Full) {
   $outFile = Join-Path $Work ('reader-' + [guid]::NewGuid().ToString('N') + '.json')
   $argv = @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $Work 'bitlocker-probe.ps1'), '-Mode', 'Reader', '-Drives', ($Letters -join ','), '-Out', $outFile)
   if ($Full) { $argv += '-Full' }
+  # The shipping reader, run as this reader's account too (its copy in the work folder).
+  if ($script:GateExe) { $argv += @('-GateProbe', $script:GateExe) }
   $watch = [Diagnostics.Stopwatch]::StartNew()
   try {
     if ($How -eq 'task') {
@@ -832,11 +946,30 @@ function Install-BitLockerFeature {
   return $r
 }
 
+# What BitLocker needs before the VHDX's states, from the facts (Get-Facts):
+# - 'install': Windows Server with the feature Available or Removed, installed as it always was;
+# - 'server': Windows Server otherwise (the feature Installed, or its state not read): nothing to do;
+# - 'built in': a client OS (Windows 11 has no ServerManager module, so no Install-WindowsFeature)
+#   whose edition has BitLocker, as manage-bde or its PowerShell module shows: nothing is installed;
+# - 'absent': a client OS whose edition has neither: nothing can be installed, so no VHDX state can be
+#   reached, and the report says so.
+function Get-BitLockerSetup($Facts) {
+  $tools = $Facts.tools
+  if ([string]$Facts.productType -ne 'workstation') {
+    if ([string]$tools.feature -match '^(Available|Removed)$') { return 'install' }
+    return 'server'
+  }
+  if ($tools.manageBde -or $tools.module -or [string]$tools.feature -eq 'Installed') { return 'built in' }
+  return 'absent'
+}
+
 # Steps 2 and 3: on Windows Server without BitLocker, the feature's install and C: read again; then
-# the VHDX's states. Neither runs on an install that did not finish within its limit.
+# the VHDX's states. Neither runs on an install that did not finish within its limit, nor on a client
+# edition without BitLocker.
 function Invoke-FeatureAndVhd($Report) {
   $notReached = $null
-  if (-not $SkipInstall -and $Report.facts.tools.feature -match '^(Available|Removed)$') {
+  $setup = Get-BitLockerSetup $Report.facts
+  if (-not $SkipInstall -and $setup -eq 'install') {
     Write-Host 'BitLocker probe: Install-WindowsFeature BitLocker'
     $Report.install = Install-BitLockerFeature
     if ($Report.install.finished) { $Report.fixedAfterInstall = Read-Fixed @('C') ' (after the install)' }
@@ -844,6 +977,10 @@ function Invoke-FeatureAndVhd($Report) {
       $notReached = 'not reached: the feature''s install did not finish within {0} s' -f $Report.install.limit
       Write-Host ('BitLocker probe: ' + $notReached)
     }
+  }
+  if ($setup -eq 'absent') {
+    $notReached = 'not read: this edition of Windows has no BitLocker (no manage-bde, no BitLocker module)'
+    Write-Host ('BitLocker probe: ' + $notReached)
   }
   if (-not $SkipVhd) {
     if ($notReached) { $Report.vhd = [ordered]@{ error = $notReached } }
@@ -883,14 +1020,38 @@ function Wait-Conversion([string] $Letter, [string] $Until, [int] $Seconds) {
   return 'not {0} within {1} s' -f $Until, $Seconds
 }
 
-function Add-Snapshot($Steps, [string] $Name, [string] $Letter, [object[]] $Actions) {
+# One reading of a VHDX state. In a held row (Add-Snapshot -Hold, where the row's state is an active
+# conversion) the conversion, paused between readings, is resumed just before the reading and paused
+# again just after it, even when the reading fails: so each reader meets the active conversion, and
+# the conversion moves on only while a reading is taken. Resumed for a whole row instead, a new
+# volume's conversion ended within it in run 50453379580 ("encrypting" read at 0.4%, 14.7% and
+# 71.9%, then on, within about 4 s; "decrypting" off from its second reader on). What the resume and
+# the pause gave, the reading's seconds and fveapi's state just after the pause go into the row's
+# holds; a reader that did not meet the row's state is not counted as reaching it (Add-GateReport).
+function Invoke-Held($Step, [string] $Reading, [string] $Letter, [scriptblock] $Read) {
+  if ($null -eq $Step.holds) { return (& $Read) }
+  $h = [ordered]@{ reading = $Reading }
+  $watch = [Diagnostics.Stopwatch]::StartNew()
+  $h.resume = $(try { Invoke-Bde @('-resume', "${Letter}:") } catch { Fail $_ })
+  try { $result = & $Read }
+  finally {
+    $h.pause = $(try { Invoke-Bde @('-pause', "${Letter}:") } catch { Fail $_ })
+    $h.seconds = [math]::Round($watch.Elapsed.TotalSeconds, 1)
+    $h.after = Read-Fve $Letter
+    [void]$Step.holds.Add($h)
+  }
+  return $result
+}
+
+function Add-Snapshot($Steps, [string] $Name, [string] $Letter, [object[]] $Actions, [switch] $Hold) {
   $s = [ordered]@{ step = $Name; actions = (@($Actions | Where-Object { $_ }) -join '; ') }
+  if ($Hold) { $s.holds = New-Object System.Collections.ArrayList }
   $s.fveBefore = Read-Fve $Letter
-  $s.admin = Read-Drive $Letter -Full
-  $s.adminProcess = Invoke-Reader 'admin' @($Letter)
-  $s.adminFiltered = Invoke-Reader 'filtered' @($Letter)
-  $s.userLogon = Invoke-Reader 'logon' @($Letter)
-  $s.userTask = Invoke-Reader 'task' @($Letter)
+  $s.admin = Invoke-Held $s 'administrator' $Letter { Read-Drive $Letter -Full }
+  $s.adminProcess = Invoke-Held $s 'administrator, new process' $Letter { Invoke-Reader 'admin' @($Letter) }
+  $s.adminFiltered = Invoke-Held $s 'administrator account, unelevated' $Letter { Invoke-Reader 'filtered' @($Letter) }
+  $s.userLogon = Invoke-Held $s 'standard user, logon' $Letter { Invoke-Reader 'logon' @($Letter) }
+  $s.userTask = Invoke-Held $s 'standard user, task' $Letter { Invoke-Reader 'task' @($Letter) }
   $s.fveAfter = Read-Fve $Letter
   [void]$Steps.Add($s)
   Write-Reading ('VHDX step "{0}"' -f $Name) $Letter $s.admin $s $s.fveBefore $s.fveAfter
@@ -904,15 +1065,93 @@ function Test-Budget($R, [string] $Next) {
   return $false
 }
 
+# The VHDX's 13 states in Invoke-Vhd's order, each with its fveapi state (Get-FveState's): the state
+# each reader's own fveapi reading, and gate_probe's reading of the flags, must be for the row to
+# count as reached by that reader (Add-GateReport). The state itself, not the gate's class: the
+# paused and the active conversion share a class (converting, decrypting), so a resume or a pause
+# that failed would leave every reader in the row's class without the row's state (RV-G1-R1).
+function Get-VhdStates {
+  ,@('off (a new NTFS volume)', 'off')
+  ,@('encryption paused', 'encryption paused')
+  ,@('encrypting', 'encrypting')
+  ,@('on', 'on')
+  ,@('locked', 'locked')
+  ,@('on (unlocked)', 'on')
+  ,@('decryption paused', 'decryption paused')
+  ,@('decrypting', 'decrypting')
+  ,@('off (decrypted)', 'off')
+  ,@('on (used space only)', 'on')
+  ,@('suspended', 'suspended')
+  ,@('clear key, no key protector', 'clear key, no protector')
+  ,@('on (password protector added, resumed)', 'on')
+}
+
+# The work folder's drive's free space in whole GB, or $null where it cannot be read.
+function Get-FreeGb {
+  try { return [math]::Floor((New-Object IO.DriveInfo ([IO.Path]::GetPathRoot($Work))).AvailableFreeSpace / 1GB) }
+  catch { return $null }
+}
+
+# The VHDX's size in MB, from the free space Get-FreeGb gives: as large as the drive allows, the
+# room for the data its conversion works through (Write-VhdData). Size alone did not hold the
+# "encrypting" and "decrypting" rows: in run 48912658378 the 2 GB VHDX converted in about 2 s once
+# resumed, and in run 50453379580 the 14 GB one still finished within both rows ("encrypting"
+# reached as two of the three readers, "decrypting" as the administrator alone), so the gate pass
+# said NOT passed; those rows are now held (Invoke-Held) and have data to work through. At most
+# 16 GB, leaving the drive 10 GB, and never under the 2 GB of the earlier runs (nor without a
+# reading of the free space).
+function Get-VhdSize($FreeGb) {
+  if ($null -eq $FreeGb) { return 2048 }
+  return [int][math]::Max(2048, [math]::Min(16384, [math]::Floor(([double]$FreeGb - 10) * 1024)))
+}
+
+# Data on the VHDX's new volume before BitLocker, for its conversion to work through. A new volume
+# converted within seconds whatever its size (2 GB in run 48912658378; 14 GB in run 50453379580,
+# where one reader's fveapi read 71.9% and its gate_probe, run just after it, 83.7%), its free space
+# taking no real work, so a conversion's time comes from the data on the volume. Non-zero
+# bytes, written through to the disk for up to $Seconds (never past the budget, less two minutes for
+# the states after it), leaving the volume 1 GB free, into a new file (never over one). Its size
+# and time, and the error if any. In run 50483176697, 3664 MB in 25 s on an 11 GB VHDX: the five
+# held readings moved "encrypting" from 0.6% to 6% and "decrypting" from 67.2% to 71.1%, and each
+# conversion ended 36 s into its wait of 300 s.
+function Write-VhdData([string] $File, [int] $SizeMb, [int] $Seconds = 25) {
+  $r = [ordered]@{ mb = 0; seconds = 0 }
+  $Seconds = [math]::Min($Seconds, (Get-SecondsLeft) - 120)
+  if ($Seconds -le 0) {
+    $r.error = 'not written: the probe''s time budget is spent'
+    return $r
+  }
+  $limit = [int64][math]::Max(0, $SizeMb - 1024) * 1MB
+  $buffer = New-Object byte[] (4MB)
+  (New-Object System.Random 1).NextBytes($buffer)
+  $written = [int64]0
+  $stream = $null
+  $watch = [Diagnostics.Stopwatch]::StartNew()
+  try {
+    $stream = New-Object IO.FileStream -ArgumentList $File, ([IO.FileMode]::CreateNew), ([IO.FileAccess]::Write), ([IO.FileShare]::None), 4096, ([IO.FileOptions]::WriteThrough)
+    while ($written + $buffer.Length -le $limit -and $watch.Elapsed.TotalSeconds -lt $Seconds) {
+      $stream.Write($buffer, 0, $buffer.Length)
+      $written += $buffer.Length
+    }
+    $stream.Flush($true)
+  } catch { $r.error = Fail $_ }
+  finally { if ($null -ne $stream) { $stream.Dispose() } }
+  $r.mb = [int64][math]::Floor($written / 1MB)
+  $r.seconds = [math]::Round($watch.Elapsed.TotalSeconds, 1)
+  return $r
+}
+
 function Invoke-Vhd {
   $steps = New-Object System.Collections.ArrayList
   $r = [ordered]@{ steps = $steps }
   $letter = Get-FreeLetter
   $r.letter = $letter
+  $r.freeGb = Get-FreeGb
+  $r.sizeMb = Get-VhdSize $r.freeGb
   $file = Join-Path $Work 'probe.vhdx'
   $create = Join-Path $Work 'create.txt'
   Set-Content -LiteralPath $create -Encoding ASCII -Value @(
-    ('create vdisk file="{0}" maximum=2048 type=expandable' -f $file),
+    ('create vdisk file="{0}" maximum={1} type=expandable' -f $file, $r.sizeMb),
     'attach vdisk',
     'create partition primary',
     'format fs=ntfs quick label=blprobe',
@@ -926,9 +1165,13 @@ function Invoke-Vhd {
   }
   $secure = ConvertTo-SecureString -String (New-Password) -AsPlainText -Force
   $mount = "${letter}:"
+  $dataFile = '{0}:\blprobe-data.bin' -f $letter
+  # The two rows of an active conversion: each reading resumed just before it, paused just after it.
+  $held = 'held: manage-bde -resume just before each reading, -pause just after it'
 
   Add-Snapshot $steps 'off (a new NTFS volume)' $letter @()
   if (-not (Test-Budget $r 'encryption paused')) { return $r }
+  $r.data = Write-VhdData $dataFile $r.sizeMb
   $enable = Act { Enable-BitLocker -MountPoint $mount -EncryptionMethod XtsAes128 -PasswordProtector -Password $secure -ErrorAction Stop }
   if ($enable) {
     $r.error = 'Enable-BitLocker: ' + $enable
@@ -936,9 +1179,9 @@ function Invoke-Vhd {
   }
   Add-Snapshot $steps 'encryption paused' $letter @('Enable-BitLocker -PasswordProtector (full volume)', (Invoke-Bde @('-pause', $mount)))
   if (-not (Test-Budget $r 'encrypting')) { return $r }
-  Add-Snapshot $steps 'encrypting' $letter @((Invoke-Bde @('-resume', $mount)))
+  Add-Snapshot $steps 'encrypting' $letter @($held) -Hold
   if (-not (Test-Budget $r 'on')) { return $r }
-  Add-Snapshot $steps 'on' $letter @((Wait-Conversion $letter 'FullyEncrypted' 300))
+  Add-Snapshot $steps 'on' $letter @((Invoke-Bde @('-resume', $mount)), (Wait-Conversion $letter 'FullyEncrypted' 300))
 
   # The states run 48715209807 did not reach come first: locked and unlocked, then decryption.
   if (-not (Test-Budget $r 'locked')) { return $r }
@@ -950,16 +1193,20 @@ function Invoke-Vhd {
   $disable = Act { Disable-BitLocker -MountPoint $mount -ErrorAction Stop }
   Add-Snapshot $steps 'decryption paused' $letter @('Disable-BitLocker', $disable, (Invoke-Bde @('-pause', $mount)))
   if (-not (Test-Budget $r 'decrypting')) { return $r }
-  Add-Snapshot $steps 'decrypting' $letter @((Invoke-Bde @('-resume', $mount)))
+  Add-Snapshot $steps 'decrypting' $letter @($held) -Hold
   if (-not (Test-Budget $r 'off (decrypted)')) { return $r }
-  Add-Snapshot $steps 'off (decrypted)' $letter @((Wait-Conversion $letter 'FullyDecrypted' 300))
+  Add-Snapshot $steps 'off (decrypted)' $letter @((Invoke-Bde @('-resume', $mount)), (Wait-Conversion $letter 'FullyDecrypted' 300))
 
-  # Used-space-only encryption: on a nearly empty volume it ends within seconds.
+  # Used-space-only encryption: on a nearly empty volume it ends within seconds, so the data goes
+  # first (it would be used space).
   if (-not (Test-Budget $r 'on (used space only)')) { return $r }
+  $removed = Act { Remove-Item -LiteralPath $dataFile -Force -ErrorAction Stop }
+  $data = 'the data removed'
+  if ($removed) { $data = 'the data not removed: ' + $removed }
   $usedOnly = Act { Enable-BitLocker -MountPoint $mount -EncryptionMethod XtsAes128 -UsedSpaceOnly -PasswordProtector -Password $secure -ErrorAction Stop }
   $wait = $null
   if (-not $usedOnly) { $wait = Wait-Conversion $letter 'FullyEncrypted' 120 }
-  Add-Snapshot $steps 'on (used space only)' $letter @('Enable-BitLocker -UsedSpaceOnly -PasswordProtector', $usedOnly, $wait)
+  Add-Snapshot $steps 'on (used space only)' $letter @($data, 'Enable-BitLocker -UsedSpaceOnly -PasswordProtector', $usedOnly, $wait)
 
   # Last, as run 48715209807 read them already (there on the full volume, here on used space only).
   if (-not (Test-Budget $r 'suspended')) { return $r }
@@ -1117,6 +1364,45 @@ function Show-Own($D) {
   return $t
 }
 
+# Whether the shipping reader's verdict for a reader's drive equals the probe's own row for that
+# reader: the class its own fveapi state, read just before gate_probe ran, stands for
+# (Get-GateClass). $null when either is missing: no verdict, which is not a pass.
+function Test-GateMatch($D) {
+  if ($null -eq $D -or $D.error) { return $null }
+  $g = $D.gate
+  if ($null -eq $g -or $g.error -or -not $g.class) { return $null }
+  if ($null -eq $D.fve -or $D.fve.error -or -not $D.fve.state) { return $null }
+  return [string]$g.class -ceq (Get-GateClass ([string]$D.fve.state))
+}
+
+# A reader's drive as the shipping reader judged it, as one cell: its class and the shell's note,
+# fveapi's flags or why its reading was refused, the shell's value, then MISMATCH and the class the
+# reader's own fveapi state stands for where they differ.
+function Show-Gate($D) {
+  if ($null -eq $D) { return '-' }
+  if ($D.error) { return 'error: ' + $D.error }
+  $g = $D.gate
+  if ($null -eq $g) { return '-' }
+  if ($g.error) { return 'gate_probe: ' + $g.error }
+  $t = [string]$g.class
+  if (-not $t) { $t = 'no volume' }
+  if ($g.note) { $t += ' (' + $g.note + ')' }
+  $f = $g.fve
+  if ($null -ne $f) {
+    if ($f.check -ne 'accepted') { $t += ', fveapi ' + $f.check }
+    if ($f.flags) { $t += ', ' + $f.flags }
+  }
+  $s = $g.shell
+  if ($null -ne $s) {
+    if ($null -ne $s.value) { $t += ', shell ' + $s.value }
+    elseif ($s.state -eq 'value' -and [string]$s.vt -eq '0') { $t += ', shell empty' }
+    elseif ($s.state -eq 'value') { $t += ', shell vt ' + $s.vt }
+    else { $t += ', shell ' + $s.state }
+  }
+  if ((Test-GateMatch $D) -eq $false) { $t += ' MISMATCH (its fveapi: ' + (Get-GateClass ([string]$D.fve.state)) + ')' }
+  return $t
+}
+
 # The administrator account's reading: as Show-Own, marked when its token was not the filtered one
 # (Test-Filtered), so that it never passes for an unelevated administrator's.
 function Show-Unelevated($R, [string] $Letter) {
@@ -1154,6 +1440,25 @@ function Test-Changed($Before, $After) {
   return [string]$Before.state -ne [string]$After.state
 }
 
+# A held row's holds (Invoke-Held) as one line: how many readings were held and their seconds in all,
+# fveapi's state after each pause (paused again, short of its end, where the hold held), and every
+# resume or pause that failed.
+function Show-Holds($Holds) {
+  $holds = @(@($Holds) | Where-Object { $_ })
+  $seconds = 0
+  $after = @()
+  $failed = @()
+  foreach ($h in $holds) {
+    if ($null -ne $h.seconds) { $seconds += [double]$h.seconds }
+    $after += Show-Fve $h.after
+    if ($h.resume) { $failed += ('resume before {0}: {1}' -f $h.reading, $h.resume) }
+    if ($h.pause) { $failed += ('pause after {0}: {1}' -f $h.reading, $h.pause) }
+  }
+  $list = 'none'
+  if ($failed.Count -gt 0) { $list = $failed -join '; ' }
+  return ('each of the {0} readings resumed just before it and paused just after it, {1} s in all; fveapi after each pause: {2}; failed: {3}' -f $holds.Count, [math]::Round($seconds, 1), ($after -join ', '), $list)
+}
+
 # A reader's drive, or why there is none.
 function Get-ReaderDrive($R, [string] $Letter) {
   if ($null -eq $R) { return $null }
@@ -1171,15 +1476,17 @@ function Write-Reading([string] $What, [string] $Letter, $Admin, $Readers, $Befo
   $task = Cell (Show-Own (Get-ReaderDrive $Readers.userTask $Letter))
   $parts = @(
     ('IShellItem2 (each reader''s own fveapi state): administrator {0}, new process {1}, administrator account unelevated {2}, standard user (logon) {3}, (task) {4}' -f (Cell (Show-Own $Admin)), $process, $filtered, $logon, $task),
-    ('manage-bde {0}; WMI P/C/L {1}' -f (Cell (Show-Bde $Admin.manageBde)), (Cell (Show-Wmi $Admin.wmi)))
+    ('manage-bde {0}; WMI P/C/L {1}' -f (Cell (Show-Bde $Admin.manageBde)), (Cell (Show-Wmi $Admin.wmi))),
+    ('gate_probe: administrator {0}, new process {1}, administrator account unelevated {2}, standard user (logon) {3}, (task) {4}' -f (Cell (Show-Gate $Admin)), (Cell (Show-Gate (Get-ReaderDrive $Readers.adminProcess $Letter))), (Cell (Show-Gate (Get-ReaderDrive $Readers.adminFiltered $Letter))), (Cell (Show-Gate (Get-ReaderDrive $Readers.userLogon $Letter))), (Cell (Show-Gate (Get-ReaderDrive $Readers.userTask $Letter))))
   )
   if (Test-Changed $Before $After) { $parts += ('changed during the readings (fveapi {0} before, {1} after)' -f $Before.state, $After.state) }
+  if ($null -ne $Readers.holds) { $parts += ('held: ' + (Show-Holds $Readers.holds)) }
   Write-Host (Hide ('{0}: {1}' -f $What, ($parts -join '; ')))
 }
 
 function Add-FixedTable($Lines, $Fixed) {
-  [void]$Lines.Add('| Drive | Reader | BitLockerProtection (IShellItem2) | Shell.Application | fveapi | manage-bde (conversion; protection; lock; protectors) | WMI P/C/L | Get-BitLockerVolume |')
-  [void]$Lines.Add('|---|---|---|---|---|---|---|---|')
+  [void]$Lines.Add('| Drive | Reader | BitLockerProtection (IShellItem2) | Shell.Application | fveapi | manage-bde (conversion; protection; lock; protectors) | WMI P/C/L | Get-BitLockerVolume | gate_probe |')
+  [void]$Lines.Add('|---|---|---|---|---|---|---|---|---|')
   $filteredLabel = 'administrator account, unelevated (UAC-filtered logon)'
   if ($null -ne $Fixed.adminFiltered -and -not $Fixed.adminFiltered.error -and -not (Test-Filtered $Fixed.adminFiltered.account)) { $filteredLabel += ' [not unelevated]' }
   $unsafe = @()
@@ -1194,10 +1501,10 @@ function Add-FixedTable($Lines, $Fixed) {
     foreach ($row in $rows) {
       $d = $row[1]
       if ($null -ne $d -and $d.error) {
-        [void]$Lines.Add(('| {0}: | {1} | {2} | | | | | |' -f $letter, $row[0], (Cell ('error: ' + $d.error))))
+        [void]$Lines.Add(('| {0}: | {1} | {2} | | | | | | |' -f $letter, $row[0], (Cell ('error: ' + $d.error))))
         continue
       }
-      $cells = @(($letter + ':'), $row[0], (Show-Judged $d), (Show-AppJudged $d), (Show-Fve $d.fve), (Show-Bde $d.manageBde), (Show-Wmi $d.wmi), (Show-Module $d.module))
+      $cells = @(($letter + ':'), $row[0], (Show-Judged $d), (Show-AppJudged $d), (Show-Fve $d.fve), (Show-Bde $d.manageBde), (Show-Wmi $d.wmi), (Show-Module $d.module), (Show-Gate $d))
       if ([string]$cells[2] -match ' UNSAFE') { $unsafe += ('{0}: {1}, IShellItem2' -f $letter, $row[0]) }
       if ([string]$cells[3] -match ' UNSAFE') { $unsafe += ('{0}: {1}, Shell.Application' -f $letter, $row[0]) }
       [void]$Lines.Add('| ' + ((@($cells | ForEach-Object { Cell $_ })) -join ' | ') + ' |')
@@ -1216,11 +1523,188 @@ function Add-FixedTable($Lines, $Fixed) {
   }
 }
 
+# Every drive the shipping reader read, as each reader: where (a fixed drive, or a VHDX state), which
+# reader, its drive's readings, and whether its token was what its label says.
+function Get-GateReadings($Report) {
+  $out = New-Object System.Collections.ArrayList
+  $readers = @(@('administrator', 'admin'), @('administrator, new process', 'adminProcess'), @('administrator account, unelevated', 'adminFiltered'), @('standard user, logon', 'userLogon'), @('standard user, task', 'userTask'))
+  foreach ($pair in @(@($Report.fixed, ' (fixed)'), @($Report.fixedAfterInstall, ' (after the install)'))) {
+    $fixed = $pair[0]
+    if ($null -eq $fixed -or $null -eq $fixed.admin) { continue }
+    foreach ($letter in @($fixed.admin.Keys)) {
+      foreach ($reader in $readers) {
+        $d = $null
+        if ($reader[1] -eq 'admin') { $d = $fixed.admin.$letter } else { $d = Get-ReaderDrive $fixed.($reader[1]) $letter }
+        $token = ($reader[1] -ne 'adminFiltered') -or (Test-Filtered $fixed.adminFiltered.account)
+        [void]$out.Add([pscustomobject]@{ Place = ($letter + ':' + $pair[1]); Vhd = $false; Step = -1; Reader = $reader[0]; Drive = $d; Token = $token })
+      }
+    }
+  }
+  if ($null -ne $Report.vhd) {
+    $steps = @($Report.vhd.steps | Where-Object { $_ })
+    for ($i = 0; $i -lt $steps.Count; $i++) {
+      $s = $steps[$i]
+      foreach ($reader in $readers) {
+        $d = $null
+        if ($reader[1] -eq 'admin') { $d = $s.admin } else { $d = Get-ReaderDrive $s.($reader[1]) $Report.vhd.letter }
+        $token = ($reader[1] -ne 'adminFiltered') -or (Test-Filtered $s.adminFiltered.account)
+        [void]$out.Add([pscustomobject]@{ Place = $s.step; Vhd = $true; Step = $i; Reader = $reader[0]; Drive = $d; Token = $token })
+      }
+    }
+  }
+  # Each reading on the pipeline, so that @(Get-GateReadings ...) holds them, not the list.
+  return $out
+}
+
+# How many readings had each value, as one cell ("size 32, version 1: 52").
+function Show-Counts($Counts) {
+  if ($Counts.Count -eq 0) { return 'none' }
+  return (@($Counts.Keys | ForEach-Object { '{0}: {1}' -f $_, $Counts[$_] }) -join '; ')
+}
+
+function Add-Count($Counts, [string] $Key) {
+  if ($Counts.Contains($Key)) { $Counts[$Key] = $Counts[$Key] + 1 } else { $Counts[$Key] = 1 }
+}
+
+# The shipping reader's verdicts (gate_probe, PLAN-phase8 8aa): a table of the VHDX's states as each
+# reader, then whether every state was reached as all three readers (the administrator, the
+# administrator account unelevated, the standard user's logon) and gave the probe's own verdict as
+# each, and what the structure checks wait on (encryption-gate.md section 1.5): the header after the
+# call (check 2), the converted percentage beside 0x8 (check 6), the volume GUID form beside the
+# letter form (fve_guid_path), and the DLL search and the module's path in each run.
+function Add-GateReport($Lines, $Report) {
+  $source = $Report.gateProbe
+  if ($null -eq $source) { return }
+  [void]$Lines.Add('')
+  [void]$Lines.Add('#### gate_probe, the shipping reader (src-tauri/src/protection.rs)')
+  [void]$Lines.Add('')
+  if (-not $source.copied) {
+    [void]$Lines.Add('- gate_probe: not run: ' + (Cell $source.error))
+    return
+  }
+  $readings = @(Get-GateReadings $Report)
+  $three = @('administrator', 'administrator account, unelevated', 'standard user, logon')
+  $steps = @()
+  if ($null -ne $Report.vhd) { $steps = @($Report.vhd.steps | Where-Object { $_ }) }
+  if ($steps.Count -gt 0) {
+    $columns = @('State', 'administrator', 'administrator, new process', 'administrator account, unelevated', 'standard user, logon', 'standard user, task')
+    [void]$Lines.Add('Each cell: the gate''s class (and the shell''s note), fveapi''s flags as gate_probe read them, the shell''s value; MISMATCH where the class differs from the one that reader''s own fveapi state, read just before, stands for.')
+    [void]$Lines.Add('')
+    [void]$Lines.Add('| ' + ($columns -join ' | ') + ' |')
+    [void]$Lines.Add('|' + ((@($columns | ForEach-Object { '---' })) -join '|') + '|')
+    for ($i = 0; $i -lt $steps.Count; $i++) {
+      $cells = @($steps[$i].step)
+      foreach ($r in @($readings | Where-Object { $_.Vhd -and $_.Step -eq $i })) {
+        $cell = Show-Gate $r.Drive
+        if (-not $r.Token) { $cell += ' [not unelevated]' }
+        $cells += $cell
+      }
+      [void]$Lines.Add('| ' + ((@($cells | ForEach-Object { Cell $_ })) -join ' | ') + ' |')
+    }
+    [void]$Lines.Add('')
+  }
+  # The pass (encryption-gate.md section 7.5): every one of the 13 states reached as all three
+  # readers, each of their verdicts equal to the probe's own row. A reading counts as equal only when
+  # the gate's class equals the class of its reader's own fveapi state, read just before gate_probe
+  # ran (Test-GateMatch), and that state is the row's own (Get-VhdStates, by the row's place and
+  # name), as is the state of the flags gate_probe itself read. A reader whose own state was another
+  # never met the row's state, as when a conversion ended within its row (run 48912658378:
+  # "encrypting" and "decrypting" as the administrator alone) or the step's action failed (a lock, a
+  # pause or a resume: the paused and the active conversion are in one class, RV-G1-R1), so its
+  # verdict backs nothing about it: "state not reached". So does one whose gate_probe read another.
+  $states = @(Get-VhdStates)
+  $equal = 0; $total = 0; $reachedByAll = 0; $mismatch = @(); $notReached = @(); $none = @()
+  for ($i = 0; $i -lt $steps.Count; $i++) {
+    $state = $null
+    if ($i -lt $states.Count -and [string]$steps[$i].step -ceq $states[$i][0]) { $state = $states[$i][1] }
+    $wanted = $state
+    if ($null -eq $state) { $wanted = 'no state of Get-VhdStates' }
+    $reached = 0
+    foreach ($r in @($readings | Where-Object { $_.Vhd -and $_.Step -eq $i -and ($three -contains $_.Reader) })) {
+      $total++
+      if (-not $r.Token) { $none += ('{0}, {1} [not unelevated]' -f $r.Place, $r.Reader); continue }
+      $own = $null
+      $d = $r.Drive
+      if ($null -ne $d -and -not $d.error -and $null -ne $d.fve -and -not $d.fve.error -and $d.fve.state) { $own = [string]$d.fve.state }
+      $match = Test-GateMatch $d
+      if ($match -eq $false) { $mismatch += ('{0}, {1}: {2} for {3}' -f $r.Place, $r.Reader, $d.gate.class, (Get-GateClass $own)) }
+      if ($null -eq $own) { $none += ('{0}, {1}: {2}' -f $r.Place, $r.Reader, (Show-Gate $d)); continue }
+      if ($own -cne $state) {
+        $notReached += ('{0}, {1}: its fveapi {2} for {3}' -f $r.Place, $r.Reader, $own, $wanted)
+        continue
+      }
+      # The flags gate_probe read itself, just after: in the row's state too, so that the shipping
+      # reader read the row's own pattern (the active conversion, not its paused one). Without flags
+      # its verdict is judged as it stands (MISMATCH, or no verdict).
+      $gateFlags = $null
+      if ($null -ne $d.gate -and -not $d.gate.error -and $null -ne $d.gate.fve -and [string]$d.gate.fve.flags -match '^0x[0-9A-Fa-f]{1,8}$') { $gateFlags = [string]$d.gate.fve.flags }
+      if ($null -ne $gateFlags) {
+        $gateState = Get-FveState ([Convert]::ToUInt32($gateFlags.Substring(2), 16))
+        if ($gateState -cne $state) {
+          $notReached += ('{0}, {1}: its gate_probe read {2} for {3}' -f $r.Place, $r.Reader, $gateState, $wanted)
+          continue
+        }
+      }
+      $reached++
+      if ($match -eq $true) { $equal++ }
+      elseif ($null -eq $match) { $none += ('{0}, {1}: {2}' -f $r.Place, $r.Reader, (Show-Gate $d)) }
+    }
+    if ($reached -eq 3) { $reachedByAll++ }
+  }
+  $verdict = 'NOT passed'
+  if ($steps.Count -eq 13 -and $reachedByAll -eq 13 -and $total -eq 39 -and $equal -eq 39) { $verdict = 'passed' }
+  $lists = ''
+  if ($mismatch.Count -gt 0) { $lists += '; MISMATCH: ' + ($mismatch -join '; ') }
+  if ($notReached.Count -gt 0) { $lists += '; state not reached: ' + ($notReached -join '; ') }
+  if ($none.Count -gt 0) { $lists += '; no verdict: ' + ($none -join '; ') }
+  [void]$Lines.Add(('- The VHDX''s states as the three readers (the administrator, the administrator account unelevated, the standard user''s logon), each reader''s own fveapi and its gate_probe in the state itself and its verdict against its own fveapi state: {0}, {1} of the 13 states reached as all three readers, {2} of {3} equal{4}' -f $verdict, $reachedByAll, $equal, $total, $lists))
+  # Every reading, the fixed drives and the other two readers included.
+  $all = 0; $allEqual = 0; $allMismatch = @()
+  foreach ($r in $readings) {
+    $match = Test-GateMatch $r.Drive
+    if ($null -eq $match) { continue }
+    $all++
+    if ($match) { $allEqual++ } else { $allMismatch += ('{0}, {1}: {2} for {3}' -f $r.Place, $r.Reader, $r.Drive.gate.class, (Get-GateClass ([string]$r.Drive.fve.state))) }
+  }
+  $list = 'none'
+  if ($allMismatch.Count -gt 0) { $list = $allMismatch -join '; ' }
+  [void]$Lines.Add(('- Every reading with a verdict, the fixed drives and the other readers included: {0} of {1} equal; MISMATCH: {2}' -f $allEqual, $all, $list))
+  # What the structure checks wait on, over every reading gate_probe gave.
+  $headers = [ordered]@{}; $full = [ordered]@{}; $onFull = [ordered]@{}; $forms = [ordered]@{}; $guidChecks = [ordered]@{}; $runs = 0; $hardened = 0; $module = 0
+  foreach ($r in $readings) {
+    $g = $null
+    if ($null -ne $r.Drive -and -not $r.Drive.error) { $g = $r.Drive.gate }
+    if ($null -eq $g -or $g.error) { continue }
+    $runs++
+    if ($g.dllSearchHardened -eq $true) { $hardened++ }
+    if ($g.modulePath -eq $true) { $module++ }
+    $f = $g.fve
+    if ($null -ne $f -and $null -ne $f.header) { Add-Count $headers ('size {0}, version {1}' -f $f.header.size, $f.header.version) }
+    if ($null -ne $f -and $f.flags) {
+      $flags = [Convert]::ToUInt32(([string]$f.flags).Substring(2), 16)
+      if ($flags -band 0x8) {
+        $percent = 'none'
+        if ($null -ne $f.percent) { $percent = '{0:0.###}' -f [double]$f.percent }
+        Add-Count $full $percent
+        if ((Get-FveState $flags) -eq 'on') { Add-Count $onFull $percent }
+      }
+    }
+    if ($null -ne $g.forms) {
+      Add-Count $forms ([string]$g.forms.equal)
+      if ($null -ne $g.forms.guid) { Add-Count $guidChecks ([string]$g.forms.guid.check) }
+    }
+  }
+  [void]$Lines.Add(('- Header after the call (check 2), over {0} runs: {1}' -f $runs, (Show-Counts $headers)))
+  [void]$Lines.Add(('- Converted percentage beside 0x8 (check 6): {0}; of those, the on states: {1}' -f (Show-Counts $full), (Show-Counts $onFull)))
+  [void]$Lines.Add(('- The volume GUID form read as the letter form (fve_guid_path): {0}; the GUID form''s check: {1}' -f (Show-Counts $forms), (Show-Counts $guidChecks)))
+  [void]$Lines.Add(('- SetDefaultDllDirectories in place in {0} of {1} runs; fveapi.dll''s path checked in {2} of {1}' -f $hardened, $runs, $module))
+}
+
 function Write-Report($Report) {
   $lines = New-Object System.Collections.ArrayList
   [void]$lines.Add('### BitLocker probe (D4)')
   [void]$lines.Add('')
-  [void]$lines.Add('Values of System.Volume.BitLockerProtection as read; "empty" is VT_EMPTY. fveapi: state (flags, converted %). WMI P/C/L: GetProtectionStatus/GetConversionStatus/GetLockStatus. UNSAFE: a 1 beside an fveapi state that is not fully on. [not unelevated]: the administrator account''s token was not the filtered one.')
+  [void]$lines.Add('Values of System.Volume.BitLockerProtection as read; "empty" is VT_EMPTY. fveapi: state (flags, converted %). WMI P/C/L: GetProtectionStatus/GetConversionStatus/GetLockStatus. UNSAFE: a 1 beside an fveapi state that is not fully on. [not unelevated]: the administrator account''s token was not the filtered one. gate_probe: the shipping reader''s verdict, MISMATCH where it differs from the one its reader''s own fveapi state stands for.')
   [void]$lines.Add('')
   $f = $Report.facts
   if ($null -ne $f) {
@@ -1228,6 +1712,10 @@ function Write-Report($Report) {
     [void]$lines.Add(('- Windows: {0} ({1}, {2}); image {3}' -f $f.windows, $f.productType, $f.architecture, $f.image))
     [void]$lines.Add(('- This process: administrator {0}, integrity {1}, elevation {2}, session {3}; UAC: EnableLUA {4}, ConsentPromptBehaviorAdmin {5}' -f $f.account.administrator, $f.account.integrity, $f.account.elevation, $f.account.session, $f.enableLua, $f.consentPromptBehaviorAdmin))
     [void]$lines.Add(('- BitLocker before the probe: feature {0}; manage-bde {1}; PowerShell module {2}; fveapi.dll {3}; WMI class {4}; BDESVC {5}; fvevol {6}' -f $t.feature, $t.manageBde, $t.module, $t.fveapi, (Cell $t.wmiClass), $t.bdesvc, (Cell $t.fvevol)))
+    # A client OS only (Windows Server's report is as it was).
+    $setup = Get-BitLockerSetup $f
+    if ($setup -eq 'built in') { [void]$lines.Add(('- BitLocker on this client edition: built in (manage-bde {0}, PowerShell module {1}), so nothing is installed' -f $t.manageBde, $t.module)) }
+    if ($setup -eq 'absent') { [void]$lines.Add('- BitLocker on this client edition: absent (no manage-bde, no BitLocker module), so nothing is installed and no VHDX state is read') }
     [void]$lines.Add(('- {0}: key {1}; display labels {2}' -f $Property, $f.propertyKey, $f.labels))
     [void]$lines.Add(('- {0}: key {1}' -f $RequiresAdminProperty, $f.requiresAdminKey))
     foreach ($verb in @($f.verbs)) { [void]$lines.Add('- Drive verb ' + $verb) }
@@ -1267,8 +1755,20 @@ function Write-Report($Report) {
     [void]$lines.Add('')
     $where = ''
     if ($v.letter) { $where = ' ({0}:)' -f $v.letter }
-    [void]$lines.Add(('#### A 2 GB VHDX{0}, NTFS, password protector, through BitLocker''s states' -f $where))
+    $size = ''
+    if ($v.sizeMb) { $size = ' {0:0.#} GB' -f ($v.sizeMb / 1024) }
+    [void]$lines.Add(('#### A{0} VHDX{1}, NTFS, password protector, through BitLocker''s states' -f $size, $where))
     [void]$lines.Add('')
+    if ($v.sizeMb) {
+      $free = 'unread'
+      if ($null -ne $v.freeGb) { $free = '{0} GB' -f $v.freeGb }
+      [void]$lines.Add(('- Its size (Get-VhdSize): {0} MB, with {1} free on the work folder''s drive' -f $v.sizeMb, $free))
+    }
+    if ($null -ne $v.data) {
+      $t = '{0} MB, written in {1} s' -f $v.data.mb, $v.data.seconds
+      if ($v.data.error) { $t += ': ' + $v.data.error }
+      [void]$lines.Add(('- Data on it before BitLocker (Write-VhdData), for its conversion to work through: {0}' -f (Hide $t)))
+    }
     if ($v.error) { [void]$lines.Add('- Stopped: ' + (Cell $v.error)) }
   }
   if ($null -ne $Report.vhd -and @($Report.vhd.steps | Where-Object { $_ }).Count -gt 0) {
@@ -1295,7 +1795,11 @@ function Write-Report($Report) {
     if ($unsafe.Count -gt 0) { $list = $unsafe -join '; ' }
     [void]$lines.Add('')
     [void]$lines.Add('- UNSAFE, a 1 beside a state that is not fully on: ' + $list)
+    foreach ($s in @($v.steps | Where-Object { $_ -and $null -ne $_.holds })) {
+      [void]$lines.Add(('- Held, "{0}": {1}' -f $s.step, (Show-Holds $s.holds)))
+    }
   }
+  Add-GateReport $lines $Report
   if ($Report.error) { [void]$lines.Add(''); [void]$lines.Add('- Probe error: ' + (Cell $Report.error)) }
   if ($null -ne $Report.cleanup) {
     $c = $Report.cleanup
@@ -1316,6 +1820,7 @@ try {
   Initialize-Native
   New-Item -ItemType Directory -Path $Work -Force | Out-Null
   Copy-Item -LiteralPath $PSCommandPath -Destination (Join-Path $Work 'bitlocker-probe.ps1') -Force
+  $report.gateProbe = Copy-GateProbe
   $report.facts = Get-Facts
   Write-Host 'BitLocker probe: facts read'
   $letters = @(Get-CimInstance -ClassName Win32_LogicalDisk -Filter 'DriveType=3' | ForEach-Object { $_.DeviceID.Substring(0, 1).ToUpper() })

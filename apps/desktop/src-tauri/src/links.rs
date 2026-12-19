@@ -1,7 +1,8 @@
 //! Where the web view may go (docs/2.0/decisions/0016-window-and-shell.md). The app's own pages
 //! stay in the window, public https addresses open in the system browser, and everything else is
-//! refused: other schemes, http, local and unqualified names, IP addresses. The window's navigation
-//! and new-window handlers (src/window.rs) ask `Policy`; nothing here is callable from the page.
+//! refused: the website's server routes on the app's own origin (`/api` and below), other schemes,
+//! http, local and unqualified names, IP addresses. The window's navigation and new-window handlers
+//! (src/window.rs) ask `Policy`; nothing here is callable from the page.
 //!
 //! The app's origins are compared by scheme, host and port: the url crate gives a custom scheme
 //! such as `tauri:` an opaque origin, so its `Origin` type cannot compare them.
@@ -121,27 +122,41 @@ pub const MAX_EXTERNAL_URL: usize = 2048;
 
 /// The kind of an address, against the build's own origins.
 ///
-/// - **App:** on one of the app's origins (any path, query or fragment, no credentials); a `blob:`
-///   address the app made itself (the erasure records' export); and, where the web view asks about
-///   frames too (not Windows: see `AppOrigins`), `about:srcdoc`, the document of a frame the app
-///   writes itself (Card Studio's previews), which refusing would leave empty.
+/// - **App:** on one of the app's origins (any path but the website's server routes, any query or
+///   fragment, no credentials); a `blob:` address the app made itself (the erasure records'
+///   export); and, where the web view asks about frames too (not Windows: see `AppOrigins`),
+///   `about:srcdoc`, the document of a frame the app writes itself (Card Studio's previews), which
+///   refusing would leave empty.
 /// - **External:** the web's rule for a resource's address (`checkResourceUrl` in
 ///   src/domain/resource-entry.ts) on the parsed address: https; no username, password or port; a
 ///   domain name, not an IP address, with a dot, and not `localhost`, `*.localhost`, `*.local` or
 ///   `*.internal` once trailing dots are dropped; at most [`MAX_EXTERNAL_URL`] bytes.
-/// - **Refuse:** everything else. `mailto:`, `tel:`, `file:` (a file dropped on the page too),
+/// - **Refuse:** everything else. The app's own origin at `/api` and below, the website's server
+///   routes (`is_server_route`); `mailto:`, `tel:`, `file:` (a file dropped on the page too),
 ///   `data:`, `javascript:`, `about:blank` and every other `about:` address, another origin's
 ///   `blob:`, `ws:`, `ftp:` and every other scheme; every http address; https to an IP address, a
 ///   port, a local or single-label name, or with credentials.
 pub fn classify(url: &Url, origins: &AppOrigins) -> Kind {
     let srcdoc_frame = origins.srcdoc_frames && url.as_str() == "about:srcdoc";
-    if origins.contains(url) || is_app_blob(url, origins) || srcdoc_frame {
+    let own_page = origins.contains(url) && !is_server_route(url);
+    if own_page || is_app_blob(url, origins) || srcdoc_frame {
         Kind::App
     } else if is_public_https(url) {
         Kind::External
     } else {
         Kind::Refuse
     }
+}
+
+/// The website's server routes: `/api` and every path under `/api/` (the web's src/app/api, its
+/// sign-out's POST to /api/auth/logout among them), read from the parsed path, with its dot
+/// segments resolved. The bundle holds none of them, and Tauri answers a path it does not hold with
+/// index.html, so going to one on the app's origin would load the app there: a script's
+/// `location.href`, or a sign-out form's POST that escaped the page's handler (desktop-session
+/// §3.6). `/apix` is a page like any other.
+fn is_server_route(url: &Url) -> bool {
+    let path = url.path();
+    path == "/api" || path.starts_with("/api/")
 }
 
 /// A `blob:` address whose inner address is on one of the app's origins. A blob address is opaque
@@ -291,6 +306,16 @@ fn describe(request: &'static str, kind: Kind, opened: bool, url: &Url) -> Strin
 /// with an empty 403 of its own (`webview2`); the navigation itself is still decided by
 /// `Policy::navigation`, which refuses it or opens it in the system browser. WebKitGTK decides before
 /// it sends anything, so on Linux the policy alone keeps the request in.
+///
+/// The website's server routes on the app's own origin (`/api` and below), which `classify`
+/// refuses, are answered too. Their requests stay on the computer whatever the answer: wry hands
+/// every request on the app's origin to Tauri's own handler as well (its filter covers every
+/// resource context), which answers from the bundle on another thread and sets its answer after
+/// this one (tauri 2.13.0 `protocol/tauri.rs`, wry 0.58.2 `webview2/mod.rs`). Which answer WebView2
+/// keeps for such a request is not shown by any run; the page stays where it is through
+/// `Policy::navigation`. The native check's N8 saw it stay on Windows for each of its three such
+/// addresses, with no request to the check's server (Desktop run 50485461289, WebView2
+/// 158.0.4370.61).
 #[cfg(any(windows, test))]
 pub fn answers_document_request(uri: &str, origins: &AppOrigins) -> bool {
     !Url::parse(uri).is_ok_and(|url| classify(&url, origins) == Kind::App)
@@ -560,6 +585,79 @@ mod tests {
         for (origins, page) in cases {
             assert_eq!(classify(&url(page), &origins), Kind::App, "{page}");
         }
+    }
+
+    /// The website's server routes, `/api` and every path under `/api/`, on each build's own
+    /// origins (phase 8's backstop, desktop-session §3.6): the bundle holds none of them, and Tauri
+    /// answers a path it does not hold with index.html, so going to one would load the app there.
+    /// Refused whatever the query or fragment, never handed to the opener, and no window. A page
+    /// whose name only starts the same way, or holds `api` further in, is the app's like any other.
+    #[test]
+    fn the_app_s_origin_refuses_the_website_s_server_routes() {
+        let cases = [
+            (windows(), "https://tauri.localhost"),
+            (linux(), "tauri://localhost"),
+            (development(), "tauri://localhost"),
+            (development(), "http://localhost:5173"),
+        ];
+        for (origins, base) in cases {
+            let (policy, opened) = recording(origins.clone());
+            for route in [
+                "/api",
+                "/api/",
+                "/api/auth/logout",
+                "/api/desktop/session",
+                "/api?next=/team",
+                "/api#top",
+                "/api/auth/logout?x=1#y",
+                // Read as parsed: dot segments are resolved first.
+                "/team/../api/auth/logout",
+                "/./api/x",
+            ] {
+                let address = url(&format!("{base}{route}"));
+                assert!(origins.contains(&address), "{address}: on the app's origin");
+                assert_eq!(classify(&address, &origins), Kind::Refuse, "{address}");
+                assert!(!policy.navigation(&address), "{address}");
+                assert!(matches!(
+                    policy.new_window::<tauri::Wry>(&address),
+                    NewWindowResponse::Deny
+                ));
+            }
+            assert!(opened.lock().unwrap().is_empty(), "nothing opened");
+            for page in ["/apix", "/apix/y", "/api-docs", "/team/api", "/team/api/x"] {
+                let address = url(&format!("{base}{page}"));
+                assert_eq!(classify(&address, &origins), Kind::App, "{address}");
+                assert!(policy.navigation(&address), "{address}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_server_route_on_another_origin_keeps_that_origin_s_verdict() {
+        // The rule is the app's own origin's: elsewhere `/api` is a path like any other.
+        for origins in [windows(), linux(), development()] {
+            assert_eq!(
+                classify(&url("https://example.com/api/auth/logout"), &origins),
+                Kind::External
+            );
+            for address in [
+                "http://127.0.0.1:3000/api/auth/logout",
+                "https://localhost/api/x",
+                "http://localhost:5174/api/x",
+                "https://imagecache.localhost/api/x",
+            ] {
+                assert_eq!(classify(&url(address), &origins), Kind::Refuse, "{address}");
+            }
+        }
+        // Each build's own origin is another build's foreign one: refused there as before.
+        assert_eq!(
+            classify(&url("tauri://localhost/apix"), &windows()),
+            Kind::Refuse
+        );
+        assert_eq!(
+            classify(&url("https://tauri.localhost/apix"), &linux()),
+            Kind::Refuse
+        );
     }
 
     #[test]
@@ -874,6 +972,44 @@ mod tests {
         assert!(!answers_document_request(
             "http://localhost:5173/team",
             &development()
+        ));
+    }
+
+    /// The website's server routes on the app's origin are not its pages (`classify` refuses them),
+    /// so on Windows the shell answers their document requests itself too; a page whose name only
+    /// starts the same way is left to Tauri like any other.
+    #[test]
+    fn the_shell_answers_a_document_request_for_the_app_s_server_routes() {
+        let build = windows();
+        for route in [
+            "https://tauri.localhost/api",
+            "https://tauri.localhost/api/",
+            "https://tauri.localhost/api/auth/logout",
+            "https://tauri.localhost/api/desktop/session?x=1#y",
+            "https://tauri.localhost:443/api/auth/logout",
+        ] {
+            assert!(
+                answers_document_request(route, &build),
+                "{route}: answered by the shell"
+            );
+        }
+        for page in [
+            "https://tauri.localhost/apix",
+            "https://tauri.localhost/team/api/x",
+        ] {
+            assert!(
+                !answers_document_request(page, &build),
+                "{page}: the app's own, left to Tauri"
+            );
+        }
+        let development = development();
+        assert!(answers_document_request(
+            "http://localhost:5173/api/auth/logout",
+            &development
+        ));
+        assert!(!answers_document_request(
+            "http://localhost:5173/apix",
+            &development
         ));
     }
 

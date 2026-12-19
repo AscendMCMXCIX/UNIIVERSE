@@ -6,11 +6,14 @@
 //! (fixed for good: changing it later would move the web view's storage, the local database
 //! included, to another origin), and no updater configuration that does not require signed versions.
 //! The main window is the shell's to build and show (docs/2.0/decisions/0016-window-and-shell.md),
-//! its navigation goes through the shell's policy, its native title stays the product's name, and
-//! release builds have no developer tools. The app keeps to one instance, and a second launch looks
-//! for the app's own window alone, by a class that is the running build's identifier. The window is
+//! its navigation goes through the shell's policy, its native title stays the product's name, its
+//! web view's general autofill is off (D4 #2), and release builds have no developer tools. The app
+//! keeps to one instance, a second launch looks for
+//! the app's own window alone, by a class that is the running build's identifier, and only a process
+//! that holds the instance lock reads or writes the session. The window is
 //! placed while hidden, where it was last left, its size and position are recorded from its first
 //! show on, and they are saved before an update's installer starts. The shell prints no address.
+//! The server client's reqwest declares the system proxy itself.
 
 use serde_json::Value;
 
@@ -196,6 +199,44 @@ fn the_main_window_uses_the_https_scheme() {
 }
 
 #[test]
+fn the_main_window_turns_general_autofill_off() {
+    // D4 #2 (desktop-session §3.6): WebView2's general autofill ("Suggestions") keeps what is typed
+    // into a page's forms in the web view's profile (its Web Data). It is off on the main window,
+    // where Tauri's default is on. The shell builds the window from this configuration
+    // (WebviewWindowBuilder::from_config), which wry turns into ICoreWebView2Settings4's
+    // IsGeneralAutofillEnabled, and nothing in the shell sets it again. Password autosave stays at
+    // WebView2's default, off: neither Tauri nor wry has a setter for it, and nothing in the shell
+    // names it. Its Windows evidence comes with sign-out (8p): LM17's Web Data check, and the
+    // calibration run with autofill on, which must fail it.
+    let config = read("tauri.conf.json");
+    let window = &config["app"]["windows"][0];
+    assert_eq!(window["label"], "main");
+    assert_eq!(window["generalAutofillEnabled"], false);
+    // Read under that name by Tauri's own parser, whose default is on.
+    let parse = |value: Value| -> tauri::utils::config::WindowConfig {
+        serde_json::from_value(value)
+            .unwrap_or_else(|e| panic!("Tauri's parser refuses the window: {e}"))
+    };
+    assert!(!parse(window.clone()).general_autofill_enabled);
+    assert!(
+        parse(serde_json::json!({ "label": "main" })).general_autofill_enabled,
+        "Tauri's default is on, so the key is what turns it off"
+    );
+    // Built from the configuration, and set nowhere else.
+    let built = text("src/window.rs");
+    assert!(built.contains("WebviewWindowBuilder::from_config(app.handle(), window_config)?"));
+    for (path, source) in sources() {
+        for setting in [
+            "general_autofill_enabled",
+            "GeneralAutofill",
+            "PasswordAutosave",
+        ] {
+            assert!(!source.contains(setting), "{path} names {setting}");
+        }
+    }
+}
+
+#[test]
 fn the_main_window_is_built_by_the_shell_hidden_on_the_theme_s_background() {
     let config = read("tauri.conf.json");
     let window = &config["app"]["windows"][0];
@@ -234,7 +275,15 @@ fn the_main_window_is_built_by_the_shell_hidden_on_the_theme_s_background() {
 
 #[test]
 fn the_shell_builds_the_window_in_its_setup() {
-    assert!(text("src/lib.rs").contains(".setup(window::setup)"));
+    // The window first; the session's background work (the pending end, the start's end check)
+    // starts after it (src/commands.rs, `after_window`).
+    let lib = text("src/lib.rs");
+    assert!(lib.contains(".setup(setup)"));
+    assert_eq!(lib.matches(".setup(").count(), 1);
+    let setup = &lib[position(&lib, "fn setup(app: &mut tauri::App)")..];
+    let window = position(setup, "window::setup(app)?;");
+    let after = position(setup, "commands::after_window(app.handle());");
+    assert!(window < after);
 }
 
 /// Where `needle` is in `haystack`, or a failure naming what the source should hold.
@@ -381,7 +430,14 @@ fn the_window_is_placed_while_hidden_and_recorded_from_its_first_show() {
 
 #[test]
 fn the_window_s_size_and_position_are_recorded_from_the_main_window_s_events() {
-    assert!(text("src/lib.rs").contains(".on_window_event(window_state::on_window_event)"));
+    let lib = text("src/lib.rs");
+    assert!(lib.contains(".on_window_event(window_event)"));
+    let events = &lib[position(
+        &lib,
+        "fn window_event<R: Runtime>(window: &Window<R>, event: &WindowEvent) {",
+    )..];
+    let events = &events[..position(events, "\n}\n")];
+    assert!(events.contains("window_state::on_window_event(window, event);"));
     let state = text("src/window_state.rs");
     let handler = position(
         &state,
@@ -414,7 +470,15 @@ fn the_window_s_size_and_position_are_saved_before_an_update_installs() {
 
 /// Every print in the shell: the file under src/, the line, and why it holds no address. A print
 /// that is not here fails the_shell_prints_no_address until it is listed with its reason.
-const PRINTS: [(&str, &str, &str); 11] = [
+const PRINTS: [(&str, &str, &str); 13] = [
+    (
+        "protection.rs",
+        "eprintln!(\"{}\", describe(reading));",
+        "the protection reader's note in development builds: classes, counts, drive letters and \
+         fveapi's flags in hex, never a path beyond a drive letter or a volume GUID (K17, \
+         encryption-gate.md section 1.10; src/protection.rs, describe, and its test \
+         read_through_both_readers)",
+    ),
     (
         "links.rs",
         "eprintln!(\"{}\", describe(request, kind, opened, url));",
@@ -470,6 +534,13 @@ const PRINTS: [(&str, &str, &str); 11] = [
         "images/store.rs",
         "eprintln!(\"skipped: no folder here refuses changes to this account\");",
         "the same note in a second unit test",
+    ),
+    (
+        "web_folder.rs",
+        "eprintln!(\"{line}\");",
+        "the start's and the folder check's notes in development builds: the row, fixed words and \
+         booleans, never a path, a folder's name, an owner's tag or an id (src/web_folder.rs, \
+         note, start_line and check_line, and their test start_and_check_notes_hold_no_path)",
     ),
     (
         "web_folder.rs",
@@ -545,13 +616,20 @@ fn the_image_scheme_is_registered_with_the_app_s_version_and_the_release_origins
     // Each request is answered behind the guard, and the image kept after its answer.
     let handler = &lib[position(&lib, "fn image_request")..position(&lib, "pub fn run()")];
     let guarded = position(handler, "images::ResponderGuard::new(");
-    let served = position(
+    // Members' pictures with the live session alone, in a process that holds the instance lock.
+    let held = position(
         handler,
-        ".serve(shell.server.as_ref().ok(), &label, &request, cache_dir)",
+        "let held = app.try_state::<instance::InstanceLock>().is_some();",
     );
+    let upstream = position(handler, "let upstream = shell.upstream(held);");
+    let served = position(handler, ".serve(upstream, &label, &request, cache_dir)");
+    assert!(guarded < held && held < upstream && upstream < served);
     let answered = position(handler, "guard.respond(response);");
-    let kept = position(handler, "pending.keep().await;");
-    assert!(guarded < served && served < answered && answered < kept);
+    // A member's picture is kept on the disk only where the drive's protection lets it, asked of
+    // the shell just before the write (8ab; encryption-gate.md §3.6).
+    let gate = position(handler, "let gate: &dyn server::PictureGate = &*shell;");
+    let kept = position(handler, "pending.keep(Some(gate), held).await;");
+    assert!(guarded < served && served < answered && answered < gate && gate < kept);
     // No build path sets other origins for Data Dragon or CommunityDragon: only tests do.
     for (path, source) in sources() {
         let file = path.replace('\\', "/");
@@ -564,35 +642,157 @@ fn the_image_scheme_is_registered_with_the_app_s_version_and_the_release_origins
 }
 
 #[test]
+fn the_shell_makes_webview2_s_environment_and_guards_the_window() {
+    // 8ab (encryption-gate.md §2.4, §3.2): WebView2's overrides leave the process's environment in
+    // main, once the DLL search is hardened and before anything else runs (src/webview_env.rs holds
+    // which, and that WEBVIEW2_USER_DATA_FOLDER stays).
+    let main = text("src/main.rs");
+    let hardened = position(&main, "uniiverse_desktop::protection::harden_dll_search();");
+    let removed = position(
+        &main,
+        "uniiverse_desktop::webview_env::remove_process_overrides();",
+    );
+    let run = position(&main, "uniiverse_desktop::run();");
+    assert!(hardened < removed && removed < run);
+    // The window, on Windows: the start first, then the policies, the environment and the crash
+    // folder (prepare), then the builder with that environment and, in Memory, InPrivate; once
+    // built, the folder check, then Save As and Print off and the InPrivate check (attach_guards).
+    // Elsewhere nothing more blocks the protection check.
+    let window = text("src/window.rs");
+    let started = position(
+        &window,
+        "web_folder::start(app.handle(), folder.as_deref(), locked);",
+    );
+    let prepared = position(&window, "webview_env::win::prepare(");
+    let environment = position(&window, ".with_environment(prepared.environment)");
+    let incognito = position(&window, ".incognito(mode == Mode::Memory);");
+    let built = position(&window, ".build()?;");
+    let checked = position(&window, "web_folder::check_data_folder(");
+    let guarded = position(
+        &window,
+        "webview_env::win::attach_guards(&window, mode, &guards, reports)?;",
+    );
+    assert!(started < prepared && prepared < environment && environment < incognito);
+    assert!(incognito < built && built < checked && checked < guarded);
+    assert_eq!(window.matches(".incognito(").count(), 1);
+    assert!(window
+        .contains("#[cfg(not(windows))]\n    app.state::<Shell>().protection.check.set(Ok(()));"));
+    // At the app's exit, the crash reports' last deletion.
+    let lib = text("src/lib.rs");
+    assert!(lib.contains(
+        "if let tauri::RunEvent::Exit = event {\n                webview_env::at_exit(app);\n            }"
+    ));
+}
+
+#[test]
+fn webview2_s_environment_is_made_in_the_main_thread_s_apartment() {
+    // Run 50508150298: both shells exited with 101 at start on Windows. Setup makes WebView2's
+    // environment before the window, when the main thread has not entered COM yet: tao enters it
+    // only as it makes the window, and wry's `new_in_hwnd` enters it before an environment of its
+    // own (wry-0.58.2 src/webview2/mod.rs:127). So `environment` enters the thread's
+    // single-threaded apartment first, then makes the environment (`made_in`), which nothing else
+    // calls; prepare makes it through `environment`. src/webview_env.rs's
+    // `environment_needs_the_apartment` holds both on Windows, with WebView2 itself.
+    let source = text("src/webview_env.rs");
+    let code = &source[..position(&source, "#[cfg(test)]\nmod tests {")];
+    let environment = &code[position(code, "pub(crate) fn environment(")..];
+    let environment = &environment[..position(environment, "\n    }\n")];
+    let entered = position(
+        environment,
+        "unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }",
+    );
+    let made = position(environment, "made_in(folder, arguments)");
+    assert!(entered < made);
+    assert_eq!(
+        code.matches("made_in(").count(),
+        2,
+        "made_in's definition and environment's call"
+    );
+    let made_in = &code[position(code, "pub(crate) fn made_in(")..];
+    assert!(made_in[..position(made_in, "\n    }\n")]
+        .contains("CreateCoreWebView2EnvironmentWithOptions("));
+    assert_eq!(
+        code.matches("CreateCoreWebView2EnvironmentWithOptions(")
+            .count(),
+        1
+    );
+    let prepare = &code[position(code, "pub fn prepare(")..];
+    assert!(prepare[..position(prepare, "\n    }\n")]
+        .contains("let environment = environment(folder, &arguments)?;"));
+}
+
+#[test]
+fn the_app_uses_the_session_only_while_it_holds_the_instance_lock() {
+    // One writer for the session's credentials across processes (P8D-08). The commands ask their
+    // host whether this process holds the instance lock (`Host::instance_held`). tests/commands.rs
+    // (RC15) gives a test host's own answer, so the app's answer is pinned here: whether window.rs
+    // put the lock in Tauri's managed state, which it does only once it holds it (RV-N2-3).
+    let commands = text("src/commands.rs");
+    assert!(commands.contains("\nuse crate::instance::InstanceLock;\n"));
+    let app = &commands[position(&commands, "impl<R: Runtime> Host for AppHandle<R> {")..];
+    let app = &app[..position(app, "\n}\n")];
+    assert!(app.contains(
+        "    fn instance_held(&self) -> bool {\n        self.try_state::<InstanceLock>().is_some()\n    }\n"
+    ));
+    // That is the one answer in commands.rs: the trait declares it without a body.
+    assert_eq!(
+        commands
+            .matches("fn instance_held(&self) -> bool {")
+            .count(),
+        1
+    );
+    // window.rs manages the lock in one place, the arm where the launch holds it.
+    let window = text("src/window.rs");
+    assert_eq!(window.matches("manage(lock)").count(), 1);
+    let held = position(&window, "Launch::Continue(Some(lock)) => {");
+    let managed = position(&window, "app.manage(lock);");
+    let unheld = position(&window, "Launch::Continue(None) => {}");
+    assert!(held < managed && managed < unheld);
+}
+
+#[test]
 fn a_sign_in_and_a_sign_out_move_the_members_pictures_and_never_fail_on_it() {
     let commands = text("src/commands.rs");
-    let sign_in = &commands[position(&commands, "pub async fn sign_in(")
-        ..position(&commands, "pub async fn sign_out(")];
-    // After a sign-in the server accepted, and only then.
-    let signed = position(
+    // Every change of the session moves the pictures, whatever the move answers.
+    let changed = &commands[position(&commands, "async fn session_changed<H: Host>(")..];
+    let changed = &changed[..position(changed, "\n}\n")];
+    assert!(changed.contains("Some(key) => images.signed_in(Some(key), host.cache_dir()).await,"));
+    assert!(changed.contains("None => images.signed_out(host.cache_dir()).await,"));
+    assert!(!changed.contains('?'));
+    // After a sign-in the server accepted and the record took, and only then.
+    let sign_in = &commands[position(&commands, "async fn sign_in_once<H: Host>(")..];
+    let sign_in = &sign_in[..position(sign_in, "\n}\n")];
+    let sent = position(
         sign_in,
-        "let reply = server.sign_in(&username, &password).await?;",
+        "let answer = server.sign_in(username, password).await?;",
     );
-    let accepted = position(sign_in, "if reply.status == 200 {");
-    let session = position(
+    let refused = position(sign_in, "if answer.status != 200 {");
+    let stored = position(sign_in, "match sessions.replace(live, now).await {");
+    let moved = position(
         sign_in,
-        "let session = server.image_session().ok().flatten();",
+        "session_changed(host, Some(image_session(&token))).await;",
     );
-    let moved = position(sign_in, "images.signed_in(session, cache_dir(&app)).await;");
-    assert!(signed < accepted && accepted < session && session < moved);
+    assert!(sent < refused && refused < stored && stored < moved);
     assert!(
         !sign_in[moved..].contains('?'),
         "the move never fails the sign-in"
     );
-    // After a sign-out, whatever the server or the credential store answered: nothing returns
-    // before the move.
-    let sign_out = &commands[position(&commands, "pub async fn sign_out(")
-        ..position(&commands, "pub async fn server_request(")];
-    let out = position(sign_out, "Ok(server) => server.sign_out().await,");
-    let moved = position(sign_out, "images.signed_out(cache_dir(&app)).await;");
-    assert!(out < moved);
-    assert!(!sign_out[..moved].contains('?'));
-    assert!(!sign_out[..moved].contains("return"));
+    // After a sign-out, whatever the credential store answered: nothing returns before the move
+    // and the trash's emptying.
+    let sign_out = &commands[position(&commands, "pub async fn sign_out_now<H: Host>(")..];
+    let sign_out = &sign_out[..position(sign_out, "\n}\n")];
+    let taken = position(
+        sign_out,
+        "let taken = sessions.take_to_pending(shell.clock.now()).await;",
+    );
+    let moved = position(sign_out, "session_changed(host, None).await;");
+    let emptied = position(
+        sign_out,
+        "host.images().empty_trash_now(EMPTY_TRASH_LIMIT).await;",
+    );
+    assert!(taken < moved && moved < emptied);
+    assert!(!sign_out[taken..emptied].contains('?'));
+    assert!(!sign_out[taken..emptied].contains("return"));
 }
 
 #[test]
@@ -609,6 +809,26 @@ fn release_builds_have_no_developer_tools() {
             assert!(!source.contains(call), "{path} calls {call}");
         }
     }
+}
+
+#[test]
+fn the_server_client_names_the_system_proxy_itself() {
+    // desktop-session §3.5 (PLAN-phase8.md, correction 2): Windows' own proxy settings reach the
+    // server client through reqwest's system-proxy feature. The updater's default features turn it
+    // on as well, but the shell declares it on reqwest itself, so the server client's proxy does not
+    // rest on the updater's defaults (tests/proxy.rs and tests/proxy_windows.rs test what it does).
+    let manifest = text("Cargo.toml");
+    let dependencies = &manifest[position(&manifest, "\n[dependencies]\n")..];
+    let dependencies = &dependencies[..position(&dependencies[1..], "\n[") + 1];
+    let reqwest = dependencies
+        .lines()
+        .find(|line| line.starts_with("reqwest = "))
+        .expect("reqwest is one of [dependencies]");
+    let features = &reqwest[position(reqwest, "features = [")..];
+    assert!(
+        features.contains("\"system-proxy\""),
+        "reqwest's features name system-proxy: {reqwest}"
+    );
 }
 
 #[test]
@@ -788,7 +1008,11 @@ fn the_server_client_is_given_the_app_s_package_version() {
     let lib =
         std::fs::read_to_string(format!("{}/src/lib.rs", env!("CARGO_MANIFEST_DIR"))).unwrap();
     assert!(lib.contains("let version = context.package_info().version.to_string();"));
-    assert!(lib.contains("server: server_client(&identifier, &version),"));
+    assert!(lib.contains(".manage(shell(&identifier, &version))"));
+    let shell = &lib[position(&lib, "fn shell(identifier: &str, version: &str)")..];
+    assert!(
+        shell.contains("server::ServerClient::new(origin, version, server::Timeouts::default())")
+    );
 }
 
 #[test]
@@ -803,9 +1027,9 @@ fn the_session_is_stored_under_the_running_build_s_identifier() {
     let lib =
         std::fs::read_to_string(format!("{}/src/lib.rs", env!("CARGO_MANIFEST_DIR"))).unwrap();
     assert!(lib.contains("let identifier = context.config().identifier.clone();"));
-    assert!(lib.contains("server: server_client(&identifier, &version),"));
+    assert!(lib.contains(".manage(shell(&identifier, &version))"));
     assert!(lib.contains("let authority = secure::authority(&origin);"));
-    assert!(lib.contains("secure::platform_token_store(identifier, &authority)"));
+    assert!(lib.contains("secure::platform_session_store(identifier, &authority)"));
 }
 
 #[test]

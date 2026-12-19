@@ -382,6 +382,80 @@ export function pictureVerdict(scan, { holders, complete = false }) {
 }
 
 /**
+ * Whether a member's picture is kept on the disk in a process of copy mode `copy`, as native's
+ * session_status names it (8ab; encryption-gate.md §3.6): true in a Disk process, false in a Memory
+ * one, which keeps members' pictures in the shell's memory alone; null for any other value, which no
+ * file's presence (a boolean) matches.
+ * @param {unknown} copy
+ * @returns {boolean | null}
+ */
+export const pictureOnDisk = (copy) => (copy === "disk" ? true : copy === "memory" ? false : null);
+
+/**
+ * imageAvatar's verdict on where the member's picture went once drawn, by the copy mode native's
+ * status names (8ab): in a Disk process kept in its session's private folder alone, the folder
+ * holding that one entry and the scan finding it in no other file; in a Memory process kept in the
+ * shell's memory alone, the private folder holding no session's folder and the scan finding no file
+ * that holds it. Both take the scan's verdict from pictureVerdict. Any other copy mode fails.
+ * @param {{ copy: unknown, sessions: readonly string[], sessionFolder: string, inSession: readonly string[], entryName: string, scan: Parameters<typeof pictureVerdict>[0] }} seen
+ *   the copy mode; the session folders the private folder holds; this session's folder's name; the
+ *   entries that folder holds; the picture's entry's name; the scan once it was drawn
+ * @returns {boolean}
+ */
+export function pictureKept({ copy, sessions, sessionFolder, inSession, entryName, scan }) {
+  const onDisk = pictureOnDisk(copy);
+  if (onDisk === true) {
+    return sessions.length === 1 && sessions[0] === sessionFolder && inSession.length === 1 && inSession[0] === entryName && pictureVerdict(scan, { holders: "entry" });
+  }
+  if (onDisk === false) return sessions.length === 0 && pictureVerdict(scan, { holders: "none" });
+  return false;
+}
+
+/**
+ * The folders named `name` under `roots` (phase 8's N15: WebView2's "File System", where it keeps an
+ * origin's private file system on the disk, which an InPrivate profile keeps in memory instead):
+ * every folder listed, never through a link, each once however the roots nest; a root that is not
+ * there holds none. A folder that refuses its listing is counted in `unlisted`, never taken as
+ * holding none. With `caseless`, names compare as Windows compares them. `fs` is the file system
+ * read, node:fs's own unless given.
+ * @param {readonly string[]} roots
+ * @param {string} name
+ * @param {{ caseless: boolean }} options
+ * @param {Pick<typeof import("node:fs"), "readdirSync">} [fs]
+ * @returns {{ found: number, unlisted: number }}
+ */
+export function foldersNamed(roots, name, { caseless }, fs = FILE_SYSTEM) {
+  /** @param {string} text */
+  const fold = (text) => (caseless ? text.toLowerCase() : text);
+  const wanted = fold(name);
+  const visited = new Set();
+  let found = 0;
+  let unlisted = 0;
+  /** @param {string} folder */
+  const visit = (folder) => {
+    const key = fold(resolve(folder));
+    if (visited.has(key)) return;
+    visited.add(key);
+    /** @type {import("node:fs").Dirent[]} */
+    let entries;
+    try {
+      entries = fs.readdirSync(folder, { withFileTypes: true });
+    } catch (error) {
+      if (codeOf(error) !== "ENOENT") unlisted += 1;
+      return;
+    }
+    for (const entry of entries) {
+      // A Dirent is a link's own kind: a link (a junction on Windows) is never a folder here.
+      if (!entry.isDirectory()) continue;
+      if (fold(entry.name) === wanted) found += 1;
+      visit(join(folder, entry.name));
+    }
+  };
+  for (const root of roots) visit(root);
+  return { found, unlisted };
+}
+
+/**
  * Whether `folder` is a folder whose entries can be listed: a scan that found a web view's profile
  * but could not list it has not looked in it.
  * @param {string} folder

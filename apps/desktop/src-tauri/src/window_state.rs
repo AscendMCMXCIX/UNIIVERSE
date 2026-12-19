@@ -4,9 +4,11 @@
 //! - **Read once, at start, as untrusted input** (`read`, `parse`): only a regular file of at most
 //!   4096 bytes is read; unknown fields are refused and every number is range-checked. Anything
 //!   else counts as no save: the defaults apply, and the next save replaces the file. Reading never
-//!   fails the start; a read Windows refuses for a moment (a save's rename replacing the file,
-//!   Defender or the indexer holding it) is tried again, with 37 ms of waiting at most
-//!   (`READ_RETRY_DELAYS`).
+//!   fails the start. A read that fails is tried again, whatever its error, with 37 ms of waiting
+//!   at most (`READ_RETRY_DELAYS`): on Windows a save's rename replacing the file can refuse a read
+//!   or leave the name with no file for a moment, and Defender or the indexer can hold the file.
+//!   So a start that reads the file at once waits for nothing, and one that finds no file waits
+//!   those 37 ms before the defaults apply.
 //! - **Placed while the window is hidden** (`place`, then `apply`): a saved window whose title strip
 //!   can be reached keeps its position, even partly off the screen; anything else is centred on the
 //!   primary monitor, keeping its maximised state; with nothing saved, the default size, centred
@@ -44,11 +46,16 @@ pub const STATE_FILE: &str = "window-state.json";
 pub const TEMPORARY_FILE: &str = "window-state.json.tmp";
 /// The largest file read; a larger one counts as no save, and is not read.
 pub const MAX_BYTES: u64 = 4096;
-/// The waits before each new attempt to read the file after an error other than NotFound. On
-/// Windows a read can be refused for a moment: while a save's rename replaces the file, or while
-/// Defender or the search indexer holds a file just written without sharing reads, as at a start
-/// right after a close. Five attempts and 37 ms of waiting at most, and only after an error: a
-/// start that reads the file at once, or finds none, waits for nothing.
+/// The waits before each new attempt to read the file after an error, NotFound included. On
+/// Windows a read can fail for a moment: while a save's rename replaces the file, an open of its
+/// name can be refused, or find no file at all (Desktop run 50456332747's race test met NotFound
+/// in 5015 of 202251 reads, every save succeeding); and Defender or the search indexer can hold a
+/// file just written without sharing reads, as at a start right after a close. Nothing the read
+/// can check tells a file that is not there from one a rename is replacing (the save's temporary
+/// file may be renamed away at that moment too), so NotFound waits as every error does.
+/// Five attempts and 37 ms of waiting at most, and only after an error: a start that reads the
+/// file at once waits for nothing, and one that finds no file (the first start, or one after the
+/// file was removed) waits the 37 ms before the defaults apply.
 const READ_RETRY_DELAYS: [Duration; 4] = [
     Duration::from_millis(2),
     Duration::from_millis(5),
@@ -157,8 +164,8 @@ fn length(value: f64, minimum: f64) -> Option<f64> {
 
 /// The saved window in `folder`, if its file is a valid save (`parse`). Only a regular file is read,
 /// and only if it is no larger than `MAX_BYTES`: never a pipe or a device, never a large read. A
-/// read failing with an error other than NotFound is tried again (`READ_RETRY_DELAYS`); a failure
-/// that remains counts as no save, as does a file that is not there.
+/// read that fails, NotFound included, is tried again (`READ_RETRY_DELAYS`); a failure that
+/// remains counts as no save, so a file that is not there is no save after 37 ms of waiting.
 pub fn read(folder: &Path, minimum: LogicalSize<f64>) -> Option<Saved> {
     read_with(&folder.join(STATE_FILE), minimum, read_bytes)
         .ok()
@@ -167,10 +174,10 @@ pub fn read(folder: &Path, minimum: LogicalSize<f64>) -> Option<Saved> {
 
 /// `read`'s work on the file at `path`, with `attempt` as its step that reads the file (tests make
 /// it fail): the save, None for a file that is no save, or the error that kept the file from being
-/// read. After an error other than NotFound, `attempt` is called again after each of
-/// `READ_RETRY_DELAYS`, and the last error is given if none succeeds. NotFound is given at once,
-/// and a file that is no save (not a regular file, over `MAX_BYTES`, not a valid save) is never
-/// tried again.
+/// read. After an error of any kind, NotFound included, `attempt` is called again after each of
+/// `READ_RETRY_DELAYS`, five attempts at most, and the last error is given if none succeeds. A
+/// file that is no save (not a regular file, over `MAX_BYTES`, not a valid save) is never tried
+/// again.
 fn read_with(
     path: &Path,
     minimum: LogicalSize<f64>,
@@ -180,7 +187,6 @@ fn read_with(
     loop {
         match attempt(path) {
             Ok(bytes) => return Ok(bytes.and_then(|bytes| parse(&bytes, minimum))),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Err(error),
             Err(error) => match delays.next() {
                 Some(delay) => std::thread::sleep(*delay),
                 None => return Err(error),
@@ -1236,6 +1242,11 @@ mod tests {
         let mut attempts = 0;
         let found = read_with(path, MINIMUM, |path| {
             attempts += 1;
+            // A read that tried past its bound fails here at once, rather than hanging the test.
+            assert!(
+                attempts <= READ_RETRY_DELAYS.len() + 1,
+                "more attempts than the bound"
+            );
             if attempts <= refused {
                 Err(std::io::Error::from(kind))
             } else {
@@ -1266,20 +1277,12 @@ mod tests {
     }
 
     #[test]
-    fn a_missing_file_or_one_that_is_no_save_is_not_tried_again() {
-        // Nothing that waiting could change is waited for: a file or folder that is not there is
-        // NotFound at once, even after a refusal; a file that is not a regular one, is over the
-        // limit or is not a valid save is no save at once.
-        use std::io::ErrorKind::{NotFound, PermissionDenied};
+    fn a_file_that_is_no_save_is_not_tried_again() {
+        // Nothing that waiting could change is waited for: a file that is not a regular one, is
+        // over the limit or is not a valid save is no save at once.
+        use std::io::ErrorKind::PermissionDenied;
         let scratch = Scratch::new("at-once");
         let file = scratch.file();
-        assert_eq!(read_refused(&file, 0, PermissionDenied), (Err(NotFound), 1));
-        assert_eq!(read_refused(&file, 1, PermissionDenied), (Err(NotFound), 2));
-        let no_folder = scratch.0.join("missing").join(STATE_FILE);
-        assert_eq!(
-            read_refused(&no_folder, 0, PermissionDenied),
-            (Err(NotFound), 1)
-        );
         std::fs::create_dir(&file).unwrap();
         assert_eq!(read_refused(&file, 0, PermissionDenied), (Ok(None), 1));
         std::fs::remove_dir(&file).unwrap();
@@ -1308,6 +1311,104 @@ mod tests {
         );
         // Half the waits at least: Windows can end a sleep a little early.
         assert!(started.elapsed() >= waits / 2, "it waited between attempts");
+    }
+
+    #[test]
+    fn a_file_not_found_while_a_save_replaces_it_is_tried_again_and_its_save_found() {
+        // On Windows an open of the file's name can find no file while a save's rename replaces
+        // it: the race test's reader met NotFound (OS error 2) in 5015 of 202251 reads in Desktop
+        // run 50456332747, every save succeeding. Here the first attempt meets the system's own
+        // NotFound, and the save lands before the next attempt, which finds it. A read that meets
+        // NotFound in every attempt but its last finds the save too.
+        use std::io::ErrorKind::NotFound;
+        let scratch = Scratch::new("not-found-while-saving");
+        let window = saved(100, 80, 1000.0, 700.0, 1.0, false);
+        let mut attempts = 0;
+        let found = read_with(&scratch.file(), MINIMUM, |path| {
+            attempts += 1;
+            let answer = read_bytes(path);
+            if attempts == 1 {
+                assert!(
+                    matches!(&answer, Err(error) if error.kind() == NotFound),
+                    "the file is not there yet: {answer:?}"
+                );
+                write(&scratch.0, &window).unwrap();
+            }
+            answer
+        });
+        assert_eq!(
+            (found.map_err(|error| error.kind()), attempts),
+            (Ok(Some(window)), 2)
+        );
+        let attempts = READ_RETRY_DELAYS.len() + 1;
+        assert_eq!(
+            read_refused(&scratch.file(), attempts - 1, NotFound),
+            (Ok(Some(window)), attempts)
+        );
+    }
+
+    #[test]
+    fn a_file_that_is_not_there_is_no_save_after_the_bounded_attempts() {
+        // Nothing tells a file that is not there from one a save's rename is replacing, so its
+        // NotFound is tried again as any error is, after a refusal too: five attempts and 37 ms of
+        // waiting, then no save. So is a folder that is not there.
+        use std::io::ErrorKind::{NotFound, PermissionDenied};
+        let scratch = Scratch::new("not-there");
+        let file = scratch.file();
+        let no_folder = scratch.0.join("missing").join(STATE_FILE);
+        let waits: Duration = READ_RETRY_DELAYS.iter().sum();
+        let attempts = READ_RETRY_DELAYS.len() + 1;
+        let started = Instant::now();
+        assert_eq!(
+            read_refused(&file, 0, PermissionDenied),
+            (Err(NotFound), attempts)
+        );
+        // Half the waits at least, as above.
+        assert!(started.elapsed() >= waits / 2, "it waited between attempts");
+        assert_eq!(
+            read_refused(&file, 1, PermissionDenied),
+            (Err(NotFound), attempts)
+        );
+        assert_eq!(
+            read_refused(&no_folder, 0, PermissionDenied),
+            (Err(NotFound), attempts)
+        );
+        assert_eq!(read(&scratch.0, MINIMUM), None, "no file");
+        assert_eq!(read(&scratch.0.join("missing"), MINIMUM), None, "no folder");
+    }
+
+    #[test]
+    fn errors_of_every_kind_share_one_bound_of_five_attempts_and_37_ms_of_waiting() {
+        // The most a start waits, whatever the errors: READ_RETRY_DELAYS' four waits, 37 ms in
+        // all, before five attempts at most, and then the last error. A NotFound among refusals
+        // neither ends the read early nor starts the waits again.
+        use std::io::ErrorKind::{NotFound, Other, PermissionDenied};
+        let waits: Duration = READ_RETRY_DELAYS.iter().sum();
+        assert_eq!(waits, Duration::from_millis(37));
+        let bound = READ_RETRY_DELAYS.len() + 1;
+        for (errors, last) in [
+            (
+                [NotFound, PermissionDenied, NotFound, Other, NotFound],
+                NotFound,
+            ),
+            (
+                [PermissionDenied, NotFound, NotFound, NotFound, Other],
+                Other,
+            ),
+        ] {
+            let mut attempts = 0;
+            let found = read_with(Path::new(STATE_FILE), MINIMUM, |_| {
+                attempts += 1;
+                assert!(attempts <= bound, "more attempts than the bound");
+                let kind = errors.get(attempts - 1).copied().unwrap_or(NotFound);
+                Err(std::io::Error::from(kind))
+            });
+            assert_eq!(
+                (found.map_err(|error| error.kind()), attempts),
+                (Err(last), bound),
+                "{errors:?}"
+            );
+        }
     }
 
     /// Windows' answer to an open that another handle's sharing refuses (ERROR_SHARING_VIOLATION),

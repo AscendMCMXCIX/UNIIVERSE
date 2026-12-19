@@ -15,6 +15,7 @@
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test:unit": "vitest run",
     "demo-image": "node scripts/ensure-demo-image.mjs",
+    "memory-data": "tsx scripts/make-scale-data.ts",
     "test:e2e": "pnpm build && pnpm build:test && node scripts/release-scan.mjs --parity && playwright test"
   },
   "dependencies": {

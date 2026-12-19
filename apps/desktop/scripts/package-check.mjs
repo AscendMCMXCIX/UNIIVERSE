@@ -51,6 +51,7 @@ import { hostname, userInfo } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "@playwright/test";
+import { showsSignIn } from "./native-check-modes.mjs";
 import { POOL, actionAnswer, anonymize, commandMessage, restartPool, settle, storeVerdict, summaryCell, verdict } from "./package-check-verdict.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -68,8 +69,9 @@ const DATA_FOLDER = "app.uniiverse.desktop";
 const APP_ORIGIN = "https://tauri.localhost";
 const ORIGINS = [APP_ORIGIN, "http://tauri.localhost", "tauri://localhost"];
 const SESSION_TARGET = "desktop-session:app.uniiverse.desktop@127.0.0.1:3000.UNIIVERSE";
-// Kept in step with native-check.mjs (the release start's outcome) and src/testing/start-inputs.ts.
+// Kept in step with native-check.mjs (the release start's outcome: showsSignIn, 8s) and src/testing/start-inputs.ts.
 const HOOK_NAMES = ["__desktopDb", "__desktopRouter", "__desktopNavTimings", "__desktopBoot"];
+// Phase 7's release start, which D2.11's restart still expects (openedCopy, below).
 const RELEASE_ALERT = "Something went wrong while opening this page.";
 const COPY = "uniiverse-copy";
 const realData = join(process.env.LOCALAPPDATA, DATA_FOLDER);
@@ -92,7 +94,7 @@ const D2 = {
   install: "D2.1 the MSIX package installs (Add-AppxPackage; a certificate made and trusted on this runner only)",
   start: "D2.2 the app starts from its package, with package identity",
   page: "D2.3 the page is the release flavor on the app's origin in WebView2: a secure context, an origin-private file system API, none of the test hooks",
-  opened: "D2.4 the release start opens the local copy inside the package: / goes to /public with the router's alert, never a stop screen or 'UNIIVERSE could not start'",
+  opened: "D2.4 signed out, the release start inside the package shows the sign-in form: / goes to /login, never an alert, a stop screen or 'UNIIVERSE could not start' (8s: phase 8's N1)",
   store: "D2.5 PGlite made its store on the origin-private file system inside the package, and the page writes and reads a file there",
   places: "D2.6 the shell's own files and WebView2's profile are each in one known place",
   pages: "D2.7 the app's pages render inside the package (the member's Team Hub)",
@@ -164,31 +166,55 @@ function helper(action, args = {}) {
 }
 
 // ---- The synthetic server (as in native-check.mjs) -----------------------------------------
-const TOKEN = `synthetic-session-${randomUUID()}`;
+/** A token of its own for each sign-in, in the shape the shell takes (src-tauri/src/session.rs, Token). */
+const RUN = randomUUID();
+const tokenOf = (n) => `synthetic-session-${RUN}-${n}`;
 const USER = { username: "check-user", password: `check-password-${randomUUID()}` };
+/** The synthetic member's id, a UUID as the server's are. */
+const MEMBER = randomUUID();
+/** The one route page script may reach through server_request (K6), the action call's. */
+const ACTION_ROUTE = "/api/desktop/actions/run";
+/** An action call the server answers with 200, as the page makes one ({ action, args }). */
+const ECHO = { method: "POST", path: ACTION_ROUTE, body: { action: "echo", args: null } };
+const issued = [];
+const liveTokens = new Set();
 const seen = [];
 const mock = createServer(async (req, res) => {
   let body = "";
   for await (const chunk of req) body += chunk;
-  const bearer = req.headers.authorization === `Bearer ${TOKEN}`;
-  seen.push({ method: req.method, path: req.url, bearer });
+  const authorization = typeof req.headers.authorization === "string" ? req.headers.authorization : "";
+  const token = authorization.startsWith("Bearer ") && issued.includes(authorization.slice("Bearer ".length)) ? authorization.slice("Bearer ".length) : null;
+  const live = token !== null && liveTokens.has(token);
+  seen.push({ method: req.method, path: req.url, bearer: token !== null });
   const send = (status, value) => {
     res.writeHead(status, { "content-type": "application/json" });
     res.end(JSON.stringify(value));
   };
+  let given = {};
+  try {
+    given = JSON.parse(body || "{}");
+  } catch {}
+  // The server's own shapes (server.md §3.9-3.12): a grant's times in milliseconds (K5).
+  const grant = () => {
+    const now = Date.now();
+    return { session: { userId: MEMBER, username: USER.username }, facts: { changeLogRetentionDays: 30 }, serverTime: now, expiresAt: now + 24 * 60 * 60 * 1000 };
+  };
   if (req.method === "POST" && req.url === "/api/desktop/session") {
-    let given = {};
-    try {
-      given = JSON.parse(body || "{}");
-    } catch {}
-    return given.username === USER.username && given.password === USER.password
-      ? send(200, { token: TOKEN, user: { username: USER.username } })
-      : send(401, { error: "Wrong username or password." });
+    if (given.username !== USER.username || given.password !== USER.password) return send(401, { ok: false, error: "credentials", message: "Wrong username or password." });
+    const fresh = tokenOf(issued.length + 1);
+    issued.push(fresh);
+    liveTokens.add(fresh);
+    return send(200, { ok: true, token: fresh, ...grant() });
   }
-  if (req.method === "POST" && req.url === "/api/desktop/session/end") return send(bearer ? 200 : 401, { ok: bearer });
-  if (!bearer) return send(401, { error: "Sign in again." });
-  if (req.url === "/api/desktop/echo") return send(200, { ok: true });
-  return send(404, { error: "Not found." });
+  // The end is idempotent (K2).
+  if (req.method === "POST" && req.url === "/api/desktop/session/end") {
+    if (token !== null) liveTokens.delete(token);
+    return send(200, { ok: true });
+  }
+  if (req.method === "GET" && req.url === "/api/desktop/session") return live ? send(200, { ok: true, ...grant() }) : send(401, { ok: false, error: "signed-out" });
+  if (!live) return send(401, { ok: false, error: "signed-out" });
+  if (req.method === "POST" && req.url === ACTION_ROUTE && given.action === "echo") return send(200, { ok: true });
+  return send(404, { ok: false, error: "not-found" });
 });
 await new Promise((resolve, reject) => {
   mock.once("error", reject);
@@ -322,7 +348,8 @@ async function invoke(page, command, args = {}) {
 }
 /**
  * The release start's outcome, as native-check.mjs reads it: the start screen's stop screen (its
- * reason and its title: src/platform/start-screen.tsx), a start failure, or the router's alert.
+ * reason and its title: src/platform/start-screen.tsx), a start failure, the router's alert, or a
+ * page with its heading (the sign-in form's, signed out: 8s), and a session screen's kind.
  */
 const startOutcome = (page) =>
   until(async () => {
@@ -336,13 +363,23 @@ const startOutcome = (page) =>
         alert: document.querySelector('[role="alert"]')?.textContent.trim() ?? null,
         stop: stop?.getAttribute("data-reason") ?? null,
         title: stop?.querySelector("h1")?.textContent.trim() ?? null,
+        heading: document.querySelector("h1")?.textContent.trim() || null,
+        session: document.querySelector('[data-testid="start-session"]')?.getAttribute("data-kind") ?? null,
       };
     });
-    return now.ok && (now.value.failed || now.value.stop !== null || now.value.alert !== null) ? now.value : null;
+    return now.ok && (now.value.failed || now.value.stop !== null || now.value.alert !== null || now.value.heading !== null) ? now.value : null;
   }, 90_000);
+/**
+ * Phase 7's release start, which opened the copy at launch, with nobody signed in: D2.11's restart
+ * still expects it. Since 8s the release build opens a copy only on a signed-in start on a drive
+ * native confirms (8ab's copy mode), so until 8ab re-points D2.5 and D2.11 at such a start, both
+ * fail on a package_checks dispatch (PLAN.md §8).
+ */
 const openedCopy = (o) => Boolean(o) && !o.failed && o.stop === null && o.path === "/public" && o.alert === RELEASE_ALERT;
 const describeOutcome = (o) =>
-  o ? `at ${o.path}: ${o.stop !== null ? `the start screen's ${o.stop} stop screen, "${o.title}"` : o.failed ? o.text : `alert "${o.alert}"`}` : "neither a start failure, a stop screen nor an alert within 90 s";
+  o
+    ? `at ${o.path}: ${o.stop !== null ? `the start screen's ${o.stop} stop screen, "${o.title}"` : o.failed ? o.text : o.alert !== null ? `alert "${o.alert}"` : o.session !== null ? `the ${o.session} screen, "${o.heading}"` : `heading "${o.heading}"`}`
+    : "neither a start failure, a stop screen, an alert nor a page within 90 s";
 /** PGlite's store on the origin-private file system: the copy's folder, its state.txt, its pool's file names. */
 async function readCopy(page) {
   const state = await inPage(
@@ -463,7 +500,7 @@ async function checkBuild() {
     shape.ok ? `${shape.value.origin}; secure ${shape.value.secure}; OPFS ${shape.value.opfs}; test hooks ${shape.value.hooks.length ? shape.value.hooks.join(", ") : "none"}` : shape.error,
   );
   const first = await startOutcome(page);
-  record(D2.opened, openedCopy(first), describeOutcome(first));
+  record(D2.opened, showsSignIn(first), describeOutcome(first));
   const copyBefore = await settledCopy(page);
   const nonce = randomUUID();
   const wrote = await inPage(page, writeNonce, nonce);
@@ -482,13 +519,13 @@ async function checkBuild() {
   await page.screenshot({ path: join(out, "msix-check.png") }).catch(() => {});
   skip(D2.pages, TEAM_HUB, "design");
 
-  const signIn = await invoke(page, "sign_in", USER);
+  const signIn = await invoke(page, "sign_in", { attempt: randomUUID(), ...USER });
   const status = await invoke(page, "session_status");
-  const echo = await invoke(page, "server_request", { method: "GET", path: "/api/desktop/echo" });
+  const echo = await invoke(page, "server_request", ECHO);
   record(
     D2.signIn,
-    signIn.ok && signIn.value?.status === 200 && status.ok && status.value.signedIn === true && echo.ok && echo.value?.status === 200 && seen.some((c) => c.path === "/api/desktop/echo" && c.bearer),
-    `sign-in ${signIn.ok ? signIn.value?.status : signIn.error}; signed in ${status.value?.signedIn}; server call ${echo.ok ? echo.value?.status : echo.error}`,
+    signIn.ok && signIn.value?.status === 200 && status.ok && status.value.state === "live" && echo.ok && echo.value?.status === 200 && seen.some((c) => c.path === ACTION_ROUTE && c.bearer),
+    `sign-in ${signIn.ok ? signIn.value?.status : signIn.error}; state ${status.value?.state}; server call ${echo.ok ? echo.value?.status : echo.error}`,
   );
   const stored = helper("Credential", { Target: SESSION_TARGET });
   record(
@@ -530,7 +567,7 @@ async function checkBuild() {
   const copyAfter = await settledCopy(page);
   const pool = restartPool(copyBefore, copyAfter);
   const statusAgain = await invoke(page, "session_status");
-  const echoAgain = await invoke(page, "server_request", { method: "GET", path: "/api/desktop/echo" });
+  const echoAgain = await invoke(page, "server_request", ECHO);
   const shellAfter = place(family, MARKERS.shell);
   const webviewAfter = place(family, MARKERS.webview);
   // Everything but the store's pool, which can also be inconclusive (still changing at its deadline).
@@ -540,23 +577,26 @@ async function checkBuild() {
     keptFile.value === true &&
     copyAfter.state &&
     statusAgain.ok &&
-    statusAgain.value.signedIn === true &&
+    statusAgain.value.state === "live" &&
     echoAgain.ok &&
     echoAgain.value?.status === 200 &&
     shellAfter === shellPlace &&
     webviewAfter === webviewPlace;
-  const restarted = `start ${describeOutcome(second)}; own file ${keptFile.ok ? keptFile.value : keptFile.error}; ${pool.detail}; signed in ${statusAgain.value?.signedIn}; server call ${echoAgain.ok ? echoAgain.value?.status : echoAgain.error}; instance.lock in ${PLACE[shellAfter]}, WebView2's profile in ${PLACE[webviewAfter]}`;
+  const restarted = `start ${describeOutcome(second)}; own file ${keptFile.ok ? keptFile.value : keptFile.error}; ${pool.detail}; state ${statusAgain.value?.state}; server call ${echoAgain.ok ? echoAgain.value?.status : echoAgain.error}; instance.lock in ${PLACE[shellAfter]}, WebView2's profile in ${PLACE[webviewAfter]}`;
   if (kept && pool.outcome === "inconclusive") inconclusive(D2.restart, restarted);
   else record(D2.restart, kept && pool.outcome === "pass", restarted);
   const signOut = await invoke(page, "sign_out");
   const gone = helper("Credential", { Target: SESSION_TARGET });
+  // Sign-out answers first, then ends the session at the server (K2): 10 s at most.
+  const toldServer = () => seen.some((c) => c.path === "/api/desktop/session/end" && c.bearer);
+  for (let waited = 0; waited < 10_000 && !toldServer(); waited += 250) await sleep(250);
   record(
     D2.signOut,
-    signOut.ok && !gone.found && seen.some((c) => c.path === "/api/desktop/session/end" && c.bearer),
-    `sign-out ${signOut.ok ? "answered" : signOut.error}; credential ${gone.found ? "still there" : "gone"}`,
+    signOut.ok && !gone.found && toldServer(),
+    `sign-out ${signOut.ok ? "answered" : signOut.error}; credential ${gone.found ? "still there" : "gone"}; the server told: ${toldServer()}`,
   );
   // What an uninstall leaves: a session stored from inside the package, then Remove-AppxPackage.
-  const signInAgain = await invoke(page, "sign_in", USER);
+  const signInAgain = await invoke(page, "sign_in", { attempt: randomUUID(), ...USER });
   helper("Close", { ProcessId: launched.pid });
   await connection.browser.close().catch(() => {});
   connection = null;

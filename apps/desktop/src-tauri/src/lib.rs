@@ -5,24 +5,24 @@
 //! commands in `commands`, each granted by name in capabilities/main.json, and the image scheme,
 //! which answers the main window's image requests alone.
 
-mod commands;
+pub mod commands;
 pub mod error;
 pub mod images;
 pub mod instance;
 mod links;
 mod opener;
+pub mod protection;
 pub mod secure;
 pub mod server;
 pub mod session;
 pub mod updates;
 pub mod web_folder;
+pub mod webview_env;
 mod window;
 mod window_state;
 
-use std::sync::Mutex;
-
 use tauri::http::Request;
-use tauri::{Manager, Runtime, UriSchemeContext, UriSchemeResponder};
+use tauri::{Manager, Runtime, UriSchemeContext, UriSchemeResponder, Window, WindowEvent};
 
 /// The server this build talks to, fixed when it is built (`UNIIVERSE_SERVER_ORIGIN`); a local
 /// development server when unset.
@@ -31,16 +31,36 @@ pub const SERVER_ORIGIN: &str = match option_env!("UNIIVERSE_SERVER_ORIGIN") {
     None => "http://127.0.0.1:3000",
 };
 
-fn server_client(
-    identifier: &str,
-    version: &str,
-) -> std::result::Result<server::ServerClient, String> {
-    let origin = server::parse_origin(SERVER_ORIGIN).map_err(|e| e.to_string())?;
+/// The native side's state (src/commands.rs): the server client for this build's server, and the
+/// session record, kept with the running build's identifier and the server's authority.
+fn shell(identifier: &str, version: &str) -> commands::Shell {
+    let origin = server::parse_origin(SERVER_ORIGIN);
+    let server = origin
+        .clone()
+        .and_then(|origin| server::ServerClient::new(origin, version, server::Timeouts::default()));
     // The session is the running build's own with this server: the test shell's is never the
     // release shell's, and a server on another port of the same host has its own.
-    let authority = secure::authority(&origin);
-    let tokens = secure::platform_token_store(identifier, &authority).map_err(|e| e.to_string())?;
-    server::ServerClient::new(origin, tokens, version).map_err(|e| e.to_string())
+    let sessions = origin.and_then(|origin| {
+        let authority = secure::authority(&origin);
+        session::Sessions::start(secure::platform_session_store(identifier, &authority)?)
+    });
+    commands::Shell::new(server, sessions, commands::Clock::system())
+}
+
+/// The app's setup: the window first (src/window.rs: the instance lock, then the main window),
+/// then the session's work that waits for it, in the background: the pending end and the start's
+/// end check (src/commands.rs).
+fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
+    window::setup(app)?;
+    commands::after_window(app.handle());
+    Ok(())
+}
+
+/// The windows' events: the main window's size and position are saved as it moves, resizes and
+/// closes (src/window_state.rs), and its regaining focus may start an end check (src/commands.rs).
+fn window_event<R: Runtime>(window: &Window<R>, event: &WindowEvent) {
+    window_state::on_window_event(window, event);
+    commands::on_window_event(window, event);
 }
 
 /// The image scheme's handler: each request is answered on Tauri's async runtime by
@@ -60,11 +80,15 @@ fn image_request<R: Runtime>(
         let shell = app.state::<commands::Shell>();
         let paths = app.clone();
         let cache_dir = move || paths.path().app_cache_dir().ok();
-        let (response, pending) = images
-            .serve(shell.server.as_ref().ok(), &label, &request, cache_dir)
-            .await;
+        // Members' pictures through the live session alone, in a process that holds the instance
+        // lock (P8D-08).
+        let held = app.try_state::<instance::InstanceLock>().is_some();
+        let upstream = shell.upstream(held);
+        let (response, pending) = images.serve(upstream, &label, &request, cache_dir).await;
         guard.respond(response);
-        pending.keep().await;
+        // A member's picture goes to the disk only where the drive's protection lets it (8ab).
+        let gate: &dyn server::PictureGate = &*shell;
+        pending.keep(Some(gate), held).await;
     });
 }
 
@@ -85,14 +109,9 @@ pub fn run() {
         builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
     }
     builder
-        .setup(window::setup)
-        // The main window's size and position are saved as it moves, resizes and closes
-        // (src/window_state.rs).
-        .on_window_event(window_state::on_window_event)
-        .manage(commands::Shell {
-            server: server_client(&identifier, &version),
-            pending_update: Mutex::new(None),
-        })
+        .setup(setup)
+        .on_window_event(window_event)
+        .manage(shell(&identifier, &version))
         // Images from other hosts, through one scheme in front of a disk cache (src/images). Tauri
         // attaches it to every web view; `serve` answers the main window alone.
         .manage(images::Images::new(&version))
@@ -105,6 +124,12 @@ pub fn run() {
             commands::update_check,
             commands::update_install,
         ])
-        .run(context)
-        .expect("error while running the UNIIVERSE desktop app");
+        .build(context)
+        .expect("error while running the UNIIVERSE desktop app")
+        // At exit: in Memory, the last deletion of WebView2's crash reports (src/webview_env.rs).
+        .run(|app, event| {
+            if let tauri::RunEvent::Exit = event {
+                webview_env::at_exit(app);
+            }
+        });
 }

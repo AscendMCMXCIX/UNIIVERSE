@@ -28,12 +28,19 @@ use std::ffi::OsStr;
 use std::fs::{self, File, FileType, OpenOptions};
 use std::io::{self, Read as _, Write as _};
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use ring::digest::{Context, SHA256};
 use ring::rand::{SecureRandom, SystemRandom};
 use serde::{Deserialize, Deserializer, Serialize};
+use tauri::{AppHandle, Manager, Runtime, WebviewWindow};
+use tokio::sync::Notify;
+
+use crate::commands::{self, Host, Shell};
+use crate::images::Images;
+use crate::protection;
 
 /// The state file's name in the app's local data folder.
 pub const STATE_FILE: &str = "web-folder.json";
@@ -60,9 +67,15 @@ pub const ALLOWED: [&str; 7] = [
     "webview",
     "image-cache",
 ];
-/// The waits before each new attempt to read the state file after an error other than NotFound,
-/// as `window_state::read` waits: on Windows Defender or the search indexer can hold a file just
-/// written, as at a start right after a sign-out's restart. 37 ms at most.
+/// The waits before each new attempt to read the state file after any error, NotFound included,
+/// as `window_state::read` waits: 37 ms at most. On Windows Defender or the search indexer can hold
+/// a file just written, as at a start right after a sign-out's restart. And the file can be read
+/// while a write replaces it: by a process that runs without the identity lock (`instance` lets
+/// one through when the lock cannot be taken) beside the instance that writes, by the native
+/// check, and by a restart's new process while the old one still writes. On Windows a rename
+/// over the file can leave its name with no file for a moment (window_state's race test met
+/// NotFound in about 1 read in 40 while another thread renamed), and a NotFound that passes must
+/// never read as a first start, which would condemn or sweep the folder in use.
 const READ_RETRY_DELAYS: [Duration; 4] = [
     Duration::from_millis(2),
     Duration::from_millis(5),
@@ -239,24 +252,25 @@ pub enum Read {
 }
 
 /// The state file in `app_folder`. Only a regular file is read, never a link, a pipe or a device,
-/// and only up to `MAX_BYTES`. A read failing with an error other than NotFound is tried again
-/// (`READ_RETRY_DELAYS`); a failure that remains reads as damaged.
+/// and only up to `MAX_BYTES`. A read failing with any error but `InvalidData`, NotFound included,
+/// is tried again (`READ_RETRY_DELAYS`); then the last attempt's error decides: NotFound reads as
+/// missing, any other as damaged.
 pub fn read(app_folder: &Path) -> Read {
     read_with(&app_folder.join(STATE_FILE), read_bytes)
 }
 
 /// `read`'s work on the file at `path`, with `attempt` as its step that reads the file (tests make
-/// it fail). NotFound is final, and so is a file that is not a regular one (`InvalidData`); any
-/// other error is tried again after each of `READ_RETRY_DELAYS`.
+/// it fail). A file that is not a regular one (`InvalidData`) is final; any other error, NotFound
+/// included, is tried again after each of `READ_RETRY_DELAYS`, and the last one decides.
 fn read_with(path: &Path, mut attempt: impl FnMut(&Path) -> io::Result<Vec<u8>>) -> Read {
     let mut delays = READ_RETRY_DELAYS.iter();
     loop {
         match attempt(path) {
             Ok(bytes) => return parse(&bytes),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Read::Missing,
             Err(error) if error.kind() == io::ErrorKind::InvalidData => return Read::Damaged,
-            Err(_) => match delays.next() {
+            Err(error) => match delays.next() {
                 Some(delay) => thread::sleep(*delay),
+                None if error.kind() == io::ErrorKind::NotFound => return Read::Missing,
                 None => return Read::Damaged,
             },
         }
@@ -414,8 +428,10 @@ pub enum Holder {
 }
 
 /// Where member data may go in this process, decided before the start's plan: on the disk where
-/// the drive's protection is confirmed (Disk), otherwise in memory only (Memory).
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+/// the drive's protection is confirmed (Disk), otherwise in memory only (Memory). The status names
+/// it as the copy's mode, "disk" or "memory".
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Mode {
     Disk,
     Memory,
@@ -619,6 +635,26 @@ pub fn plan_start(
     )
 }
 
+/// The start's plan and mode once the chosen folder is resolved again, just before the builder
+/// (encryption-gate.md §2.1, item 6; PLAN-phase8.md 8ab): in Disk, a plan that sweeps (rows 3 to
+/// 10) and whose folder does not lie on a confirmed volume is made again in Memory with the same
+/// new id: a fresh folder, and a sweep. `plan` makes the plan for a mode; `confirmed` reads the
+/// folder's volume, asked only then. Rows 1 and 2 write nothing and use no session; a Memory start
+/// never goes to Disk.
+pub fn plan_on_web_folder(
+    mode: Mode,
+    plan: impl Fn(Mode) -> Plan,
+    confirmed: impl FnOnce(&FolderId) -> bool,
+) -> (Plan, Mode) {
+    let first = plan(mode);
+    match (&first.folder, mode) {
+        (Some(folder), Mode::Disk) if first.sweep && !confirmed(folder) => {
+            (plan(Mode::Memory), Mode::Memory)
+        }
+        _ => (first, mode),
+    }
+}
+
 /// What a sweep did: counts only, never a name or a path.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub struct Swept {
@@ -752,6 +788,28 @@ fn same_name(name: &OsStr, expected: &str) -> bool {
         .is_some_and(|name| name.eq_ignore_ascii_case(expected))
 }
 
+/// Removes everything under `folder`, by the sweep's rules (`clear`, `remove`): the folder is
+/// entered only if it is a real folder, never through a link or a junction (one is counted as
+/// left); a link inside is removed itself, never followed. The folder itself stays. Counts only.
+/// For WebView2's crash reports in Memory (src/webview_env.rs, `delete_reports`).
+pub fn delete_under(folder: &Path) -> Swept {
+    let mut swept = Swept::default();
+    match fs::symlink_metadata(folder) {
+        Ok(metadata) if metadata.is_dir() => {
+            clear(
+                folder,
+                |_| false,
+                &mut |path, kind| remove(path, kind),
+                &mut swept,
+            );
+        }
+        Ok(_) => swept.left += 1,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(_) => swept.left += 1,
+    }
+    swept
+}
+
 /// Removes the entry at `path`, of type `kind` as read without following it: a real folder whole,
 /// a link to a folder or a junction as itself (on Windows), anything else as a file.
 fn remove(path: &Path, kind: FileType) -> io::Result<()> {
@@ -796,6 +854,709 @@ pub fn sweep_line(swept: Swept) -> String {
         "[web folder] sweep: {} removed, {} left",
         swept.removed, swept.left
     )
+}
+
+// --- The start (8o): the window's folder made ready, then the plan carried out in its order ------
+
+/// The waits before each new attempt at the start's state write, when it fails with an error
+/// other than a refusal of the state or of what is in place: on Windows Defender or the search
+/// indexer can hold the temporary file or the state file for a moment. 310 ms at most (chosen
+/// here; the designs give no figure); then the start falls back (`carry_out`).
+const START_WRITE_RETRY_DELAYS: [Duration; 3] = [
+    Duration::from_millis(10),
+    Duration::from_millis(50),
+    Duration::from_millis(250),
+];
+
+/// Makes the window's folder ready before the window is built: `webview` a real folder (a link, a
+/// junction or a file in its place is removed as itself, never followed, as the sweep removes one,
+/// and nothing in its target is touched), then the folder `id` in it when nothing is at its path.
+/// A folder already there must be a real folder: a link, a junction or a file in its place is
+/// refused (`InvalidData`) and left as it is, never followed, so that the start falls back.
+pub fn prepare(app_folder: &Path, id: &FolderId) -> io::Result<()> {
+    let web_root = app_folder.join(WEB_ROOT);
+    match fs::symlink_metadata(&web_root) {
+        Ok(metadata) if metadata.is_dir() => {}
+        Ok(metadata) => {
+            remove(&web_root, metadata.file_type())?;
+            fs::create_dir(&web_root)?;
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            fs::create_dir_all(app_folder)?;
+            fs::create_dir(&web_root)?;
+        }
+        Err(error) => return Err(error),
+    }
+    let folder = web_root.join(id.as_str());
+    match fs::symlink_metadata(&folder) {
+        Ok(metadata) if metadata.is_dir() => Ok(()),
+        Ok(_) => Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "the web folder is not a real folder",
+        )),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => fs::create_dir(&folder),
+        Err(error) => Err(error),
+    }
+}
+
+/// The start's state write: `write`, tried again after each of `START_WRITE_RETRY_DELAYS`, unless
+/// it was refused for the state (`InvalidInput`) or for a newer build's file in place
+/// (`AlreadyExists`).
+pub fn write_at_start(app_folder: &Path, state: &State) -> io::Result<()> {
+    retry_write(
+        || write(app_folder, state),
+        &START_WRITE_RETRY_DELAYS,
+        thread::sleep,
+    )
+}
+
+/// `write_at_start`'s retries, with the write and the waits given (tests make the write fail).
+fn retry_write(
+    mut attempt: impl FnMut() -> io::Result<()>,
+    delays: &[Duration],
+    mut sleep: impl FnMut(Duration),
+) -> io::Result<()> {
+    let mut delays = delays.iter();
+    loop {
+        match attempt() {
+            Ok(()) => return Ok(()),
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::InvalidInput | io::ErrorKind::AlreadyExists
+                ) =>
+            {
+                return Err(error)
+            }
+            Err(error) => match delays.next() {
+                Some(delay) => sleep(*delay),
+                None => return Err(error),
+            },
+        }
+    }
+}
+
+/// What the start's steps do, in `carry_out`'s order: the app's (src/window.rs), or a test's,
+/// which records them.
+pub trait StartSteps {
+    /// Makes the folder `id` ready (`prepare`).
+    fn prepare(&mut self, id: &FolderId) -> io::Result<()>;
+    /// Writes the state file (`write_at_start`).
+    fn write(&mut self, state: &State) -> io::Result<()>;
+    /// Sends the early check (K6; ADR 0022, decision 1): the start keeps a live record.
+    fn early_check(&mut self);
+    /// Ends the credential record (`Sessions::take_to_pending`); whether it was ended.
+    fn end_record(&mut self) -> bool;
+    /// Takes the members' pictures out (`Images::signed_out`).
+    fn pictures_out(&mut self);
+    /// Starts the sweep on its own thread, keeping the folder `keep` (`spawn_sweep`).
+    fn sweep(&mut self, keep: &FolderId);
+}
+
+/// What the start did, for the window and the commands.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Started {
+    /// The window's folder; none for Tauri's default.
+    pub folder: Option<FolderId>,
+    /// The start fell back to Tauri's default folder: the folder or the state could not be made
+    /// ready or written. Nothing was ended, taken out or swept, and the folder check is unknown.
+    pub fell_back: bool,
+    /// The plan ended the record (rows 5, 7 and 9) and the record could not be ended: the record's
+    /// member does not own the folder in use, so the folder check is unknown, and no end check runs
+    /// in this process (K3).
+    pub end_failed: bool,
+    /// The state file is a later build's (row 2): the status answers `newer`.
+    pub newer: bool,
+    /// The early check was sent.
+    pub early_check: bool,
+}
+
+impl Started {
+    /// A start that falls back to Tauri's default folder, having done nothing.
+    pub fn fallback() -> Started {
+        Started {
+            folder: None,
+            fell_back: true,
+            end_failed: false,
+            newer: false,
+            early_check: false,
+        }
+    }
+
+    /// Whether the folder check must be unknown whatever WebView2 reports.
+    pub fn unchecked(&self) -> bool {
+        self.fell_back || self.end_failed
+    }
+}
+
+/// Carries out `plan` (`plan_start`) in its fixed order, so that every prefix of it is safe
+/// (local-protection §3.2, §3.5): the folder made ready and the state written; the early check,
+/// when the start keeps a live record (`live`, row 8); the record ended; the members' pictures
+/// taken out; the sweep started; then the caller builds the window on `Started::folder`.
+///
+/// Rows 1 and 2 write, end, take out and delete nothing. From row 3 on, a folder or a state that
+/// cannot be made ready or written falls back to Tauri's default folder with nothing else done:
+/// no record ended, no pictures taken out, no sweep, no early check.
+pub fn carry_out(plan: &Plan, live: bool, steps: &mut impl StartSteps) -> Started {
+    let mut started = Started {
+        folder: plan.folder.clone(),
+        fell_back: false,
+        end_failed: false,
+        newer: plan.outcome == Outcome::Newer,
+        early_check: false,
+    };
+    if !plan.sweep {
+        return started;
+    }
+    let (Some(state), Some(folder)) = (&plan.state, &plan.folder) else {
+        return Started::fallback();
+    };
+    let ready = steps.prepare(folder).and_then(|()| {
+        if plan.write {
+            steps.write(state)
+        } else {
+            Ok(())
+        }
+    });
+    if ready.is_err() {
+        return Started::fallback();
+    }
+    if live && plan.row == 8 {
+        steps.early_check();
+        started.early_check = true;
+    }
+    if plan.end_record && !steps.end_record() {
+        started.end_failed = true;
+    }
+    if plan.pictures_out {
+        steps.pictures_out();
+    }
+    steps.sweep(folder);
+    started
+}
+
+/// The start's note: the row, what it decided, and what went wrong; never a path, an id or a tag.
+pub fn start_line(plan: &Plan, started: &Started) -> String {
+    let why = |why: Why| match why {
+        Why::OtherMember => "another member",
+        Why::NoRecord => "no record",
+        Why::Missing => "missing",
+        Why::Damaged => "damaged",
+        Why::OtherOrigin => "another server's",
+    };
+    let outcome = match plan.outcome {
+        Outcome::Unlocked => "unlocked".to_owned(),
+        Outcome::Newer => "newer".to_owned(),
+        Outcome::Reset(cause) => format!("reset ({})", why(cause)),
+        Outcome::Kept => "kept".to_owned(),
+        Outcome::Fresh => "fresh".to_owned(),
+        Outcome::SignOutFinished => "sign-out finished".to_owned(),
+        Outcome::Condemned(cause) => format!("condemned ({})", why(cause)),
+    };
+    let mut line = format!("[web folder] start: row {}, {outcome}", plan.row);
+    for (flag, text) in [
+        (plan.removed, "a folder used in Disk mode removed"),
+        (started.early_check, "early check sent"),
+        (started.end_failed, "the record could not be ended"),
+        (started.fell_back, "fell back to the default folder"),
+    ] {
+        if flag {
+            line.push_str("; ");
+            line.push_str(text);
+        }
+    }
+    line
+}
+
+/// Writes one of the start's or the folder check's notes to the development console: debug builds
+/// only, fixed text and booleans (`start_line`, `check_line`).
+pub fn note(line: &str) {
+    if cfg!(debug_assertions) {
+        eprintln!("{line}");
+    }
+}
+
+// --- The folder check (8o; local-protection §3.3) -----------------------------------------------
+
+/// Which folder WebView2 uses, as the folder check found it after the window was built.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum FolderState {
+    /// The folder the start chose.
+    Own,
+    /// Another folder: an environment variable or a policy replaced it, or the chosen folder is
+    /// itself a link or a junction.
+    Elsewhere,
+    /// Not known: an interface or a call failed, a path did not resolve, the start fell back or
+    /// could not end the record, or no result came in time.
+    Unknown,
+}
+
+impl FolderState {
+    pub const fn name(self) -> &'static str {
+        match self {
+            FolderState::Own => "own",
+            FolderState::Elsewhere => "elsewhere",
+            FolderState::Unknown => "unknown",
+        }
+    }
+}
+
+/// The folder check's comparison: `used`, the folder WebView2 reports, against `chosen`, the
+/// start's, each by its canonical path (`std::fs::canonicalize`; on Windows that settles letter
+/// case, the `\\?\` prefix, a trailing separator, short names and links). `chosen` must itself be a
+/// real folder: one that is a link or a junction is elsewhere. Unknown when either does not
+/// resolve.
+pub fn compare_folders(chosen: &Path, used: &Path) -> FolderState {
+    let real = fs::symlink_metadata(chosen).is_ok_and(|metadata| metadata.is_dir());
+    match (fs::canonicalize(chosen), fs::canonicalize(used)) {
+        (Ok(chosen), Ok(used)) if real && chosen == used => FolderState::Own,
+        (Ok(_), Ok(_)) => FolderState::Elsewhere,
+        _ => FolderState::Unknown,
+    }
+}
+
+/// Whether `path` lies inside `folder`, each resolved as far as it exists (the crash reports'
+/// folder may not exist yet): for the folder check's note only.
+pub fn lies_inside(path: &Path, folder: &Path) -> Option<bool> {
+    let folder = fs::canonicalize(folder).ok()?;
+    let mut existing = path.to_path_buf();
+    let mut rest = Vec::new();
+    let resolved = loop {
+        if let Ok(resolved) = fs::canonicalize(&existing) {
+            break resolved;
+        }
+        rest.push(existing.file_name()?.to_owned());
+        existing = existing.parent()?.to_path_buf();
+    };
+    let full = rest
+        .iter()
+        .rev()
+        .fold(resolved, |path, name| path.join(name));
+    Some(full.starts_with(&folder) && full != folder)
+}
+
+/// The folder check's note: its result, and whether WebView2's crash reports lie inside the folder
+/// (`FailureReportFolderPath`; "unknown" when that could not be read). Never a path.
+pub fn check_line(state: FolderState, crash_reports_inside: Option<bool>) -> String {
+    format!(
+        "[web folder] folder check: {}; crash reports inside the folder: {}",
+        state.name(),
+        crash_reports_inside.map_or("unknown", |inside| if inside { "yes" } else { "no" })
+    )
+}
+
+/// The folder check's result, set once after the window is built (or by the start when it falls
+/// back), and waited for by `sign_in` and `session_status` (src/commands.rs).
+#[derive(Debug, Default)]
+pub struct FolderCheck {
+    state: OnceLock<FolderState>,
+    set: Notify,
+}
+
+impl FolderCheck {
+    /// Sets the result: the first one set stays. Whether this call set it.
+    pub fn set(&self, state: FolderState) -> bool {
+        let first = self.state.set(state).is_ok();
+        if first {
+            self.set.notify_waiters();
+        }
+        first
+    }
+
+    /// The result, if set.
+    pub fn get(&self) -> Option<FolderState> {
+        self.state.get().copied()
+    }
+
+    /// The result, waiting for it at most `limit`: unknown if none came by then.
+    pub async fn wait(&self, limit: Duration) -> FolderState {
+        let notified = self.set.notified();
+        let mut notified = std::pin::pin!(notified);
+        // Registered before the result is read, so that a result set in between still wakes it.
+        notified.as_mut().enable();
+        if let Some(state) = self.get() {
+            return state;
+        }
+        let _ = tokio::time::timeout(limit, notified).await;
+        self.get().unwrap_or(FolderState::Unknown)
+    }
+}
+
+// --- The start and the folder check in the app (src/window.rs calls them) ----------------------
+
+/// The app's side of the start's steps.
+struct AppSteps<'a, R: Runtime> {
+    app: &'a AppHandle<R>,
+    app_folder: &'a Path,
+}
+
+impl<R: Runtime> StartSteps for AppSteps<'_, R> {
+    fn prepare(&mut self, id: &FolderId) -> io::Result<()> {
+        prepare(self.app_folder, id)
+    }
+
+    fn write(&mut self, state: &State) -> io::Result<()> {
+        write_at_start(self.app_folder, state)
+    }
+
+    fn early_check(&mut self) {
+        commands::start_early_check(self.app);
+    }
+
+    fn end_record(&mut self) -> bool {
+        tauri::async_runtime::block_on(commands::start_end_record(self.app))
+    }
+
+    fn pictures_out(&mut self) {
+        let images = self.app.state::<Images>();
+        tauri::async_runtime::block_on(images.signed_out(self.app.cache_dir()));
+    }
+
+    fn sweep(&mut self, keep: &FolderId) {
+        // A sweep that cannot start leaves the other folders to the next start's.
+        let _ = spawn_sweep(self.app_folder.to_path_buf(), keep.clone());
+    }
+}
+
+/// The start (local-protection §3.2; encryption-gate.md §2.4; PLAN-phase8.md 8o), in setup between
+/// the instance lock and the builder, on the main thread (`block_on` for the credential thread's
+/// and the images' work). `app_folder` is the app's local data folder, and `locked` whether this
+/// process holds the instance lock.
+///
+/// The drive's protection reading starts first (fveapi loaded and checked, then both readers'
+/// threads), beside the record's read (`Sessions::load`, in a process that holds the lock). The
+/// mode is decided once fveapi has answered, or its limits passed: Disk only if the reading
+/// confirms. In Disk, the plan's folder is resolved again (item 6, `plan_on_web_folder`): one that
+/// does not lie on a confirmed volume sends the start to Memory, planned again. The mode is then set
+/// for the process, before anything is carried out (`settle_mode`). Then the plan (`plan_start`) is
+/// carried out in its order (`carry_out`), the early check among its steps, and the window is built
+/// on `Started::folder`. The full reading completes on its own thread and becomes the status's
+/// latest.
+///
+/// A start that falls back, or that could not end the record, sets the folder check to unknown
+/// before the window exists, so that no session runs in a folder its member does not own; a
+/// later build's state file makes the status answer `newer`.
+pub fn start<R: Runtime>(app: &AppHandle<R>, app_folder: Option<&Path>, locked: bool) -> Started {
+    let shell = app.state::<Shell>();
+    let reading = begin_reading(app, app_folder);
+    let holder = if locked {
+        tauri::async_runtime::block_on(commands::start_holder(app))
+    } else {
+        // Row 1: the record is not read without the lock (P8D-08).
+        Holder::None
+    };
+    let (mode, readings) = first_mode(reading);
+    let origin = shell
+        .server
+        .as_ref()
+        .ok()
+        .map(|server| server.origin().origin().ascii_serialization());
+    let (Some(app_folder), Some(origin)) = (app_folder, origin) else {
+        settle_mode(app, mode, readings, locked);
+        shell.data_folder.set(FolderState::Unknown);
+        note("[web folder] start: no app folder or no server; fell back to the default folder");
+        return Started::fallback();
+    };
+    let live = matches!(holder, Holder::Member { live: true, .. });
+    // A new folder's name, drawn now; a placeholder stands in when none could be drawn, and a
+    // plan that would use it falls back.
+    let fresh = new_folder_id(app_folder);
+    let placeholder = FolderId::from_bytes([0; 8]);
+    let new_id = fresh.as_ref().map_or(placeholder.clone(), Clone::clone);
+    let found = read(app_folder);
+    // Item 6 (encryption-gate.md §2.1): in Disk, the chosen folder is resolved again before the
+    // builder. A placeholder is not resolved: its plan falls back to Tauri's default folder.
+    let (plan, mode) = plan_on_web_folder(
+        mode,
+        |mode| {
+            plan_start(
+                locked,
+                found.clone(),
+                &origin,
+                holder.clone(),
+                mode,
+                new_id.clone(),
+            )
+        },
+        |id| *id == placeholder || web_folder_confirmed(&folder_path(app_folder, id)),
+    );
+    settle_mode(app, mode, readings, locked);
+    let started = if fresh.is_err() && plan.sweep && plan.folder.as_ref() == Some(&placeholder) {
+        Started::fallback()
+    } else {
+        carry_out(&plan, live, &mut AppSteps { app, app_folder })
+    };
+    // The status's `removed` (encryption-gate.md §3.1, §5.3): this start condemned a folder a
+    // member's session had used in Disk mode, and swept it.
+    if plan.removed && !started.fell_back {
+        shell.protection.mark_removed();
+    }
+    // The readings before writes, in Disk: the gate list with the window's folder (item 6).
+    let used = started
+        .folder
+        .as_ref()
+        .map(|id| folder_path(app_folder, id));
+    renew_readings(app, app_folder, used);
+    if started.unchecked() {
+        shell.data_folder.set(FolderState::Unknown);
+    }
+    if started.newer {
+        shell.mark_newer_state();
+    }
+    note(&start_line(&plan, &started));
+    started
+}
+
+/// The start's protection reading over the gate list's places (items 1 to 5), and the profile's
+/// folders for the full reading. Windows only: elsewhere there is no reader.
+#[cfg(windows)]
+fn begin_reading<R: Runtime>(
+    app: &AppHandle<R>,
+    app_folder: Option<&Path>,
+) -> Option<protection::Pending> {
+    let app_folder = app_folder?.to_path_buf();
+    // On Windows the app's cache folder is its local data folder; the image cache is item 3.
+    let cache = app.cache_dir()().unwrap_or_else(|| app_folder.clone());
+    let places = protection::places(app_folder, cache, None, None);
+    Some(reader().start(request_for(&places)))
+}
+
+#[cfg(not(windows))]
+fn begin_reading<R: Runtime>(_: &AppHandle<R>, _: Option<&Path>) -> Option<protection::Pending> {
+    None
+}
+
+/// The process's reader (Windows): one, so that its cap on threads holds across the start's
+/// readings and the readings before writes.
+#[cfg(windows)]
+fn reader() -> &'static protection::Protection<protection::Windows> {
+    static READER: OnceLock<protection::Protection<protection::Windows>> = OnceLock::new();
+    READER.get_or_init(|| protection::Protection::new(protection::Windows::new()))
+}
+
+/// What a reading reads (encryption-gate.md §2.1–§2.3): the gate list built from `places`, in its
+/// order; the profile's folders; the residual places, by the executable's name.
+#[cfg(windows)]
+fn request_for(places: &protection::Places) -> protection::Request {
+    protection::Request {
+        gate: protection::gate_paths(places)
+            .into_iter()
+            .map(|(_, path)| path)
+            .collect(),
+        profile: protection::profile_paths(),
+        residual: protection::residual_places(
+            &crate::webview_env::executable_name().unwrap_or_default(),
+        ),
+    }
+}
+
+/// Item 6's second resolution (encryption-gate.md §2.1): whether the chosen folder lies on a
+/// confirmed volume (`volume_confirmed`).
+#[cfg(windows)]
+fn web_folder_confirmed(folder: &Path) -> bool {
+    volume_confirmed(protection::Item::WebFolder, folder)
+}
+
+/// Whether `path`'s volume is confirmed, as a start's reading decides it (fveapi within its limit,
+/// the shell's veto within 250 ms more): item 6's second resolution, and item 7's, the crash-report
+/// folder outside the web folder in Disk (src/webview_env.rs). The process's one reader.
+#[cfg(windows)]
+pub fn volume_confirmed(item: protection::Item, path: &Path) -> bool {
+    let list = vec![(item, path.to_path_buf())];
+    let reading = reader().start(protection::Request::gate(list)).mode();
+    protection::note(&reading);
+    reading.decision.confirmed
+}
+
+/// No reader: never Disk, so never asked.
+#[cfg(not(windows))]
+fn web_folder_confirmed(_: &Path) -> bool {
+    false
+}
+
+/// The places the readings before writes read (8ab), once the start has chosen the window's
+/// folder: window.rs adds the crash-report folder when it lies outside that folder (item 7).
+#[cfg(windows)]
+static READ_PLACES: OnceLock<std::sync::Mutex<protection::Places>> = OnceLock::new();
+
+/// The readings before writes (encryption-gate.md §2.4): a full reading of the gate list with the
+/// window's folder (item 6), the profile's folders and the residual places, `Limits::LATER`.
+#[cfg(windows)]
+fn renew_readings<R: Runtime>(app: &AppHandle<R>, app_folder: &Path, web_folder: Option<PathBuf>) {
+    let cache = app.cache_dir()().unwrap_or_else(|| app_folder.to_path_buf());
+    let places = protection::places(app_folder.to_path_buf(), cache, web_folder, None);
+    let places = READ_PLACES.get_or_init(|| std::sync::Mutex::new(places));
+    app.state::<Shell>()
+        .protection
+        .set_renewer(std::sync::Arc::new(move || {
+            let request = request_for(&places.lock().unwrap_or_else(|e| e.into_inner()));
+            reader().read(request)
+        }));
+}
+
+#[cfg(not(windows))]
+fn renew_readings<R: Runtime>(_: &AppHandle<R>, _: &Path, _: Option<PathBuf>) {}
+
+/// Item 7 joins the gate list of the readings before writes (encryption-gate.md §3.4): WebView2's
+/// crash-report folder, judged outside the web folder in Disk.
+#[cfg(windows)]
+pub fn gate_crash_reports(folder: PathBuf) {
+    if let Some(places) = READ_PLACES.get() {
+        places
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .crash_reports = Some(folder);
+    }
+}
+
+/// The start reading's mode (K17): Disk only if it confirms within its limits (fveapi at most
+/// 2 s, the shell at most 250 ms more); Memory otherwise, and with no reader. With the reading and
+/// what completes it.
+fn first_mode(
+    reading: Option<protection::Pending>,
+) -> (Mode, Option<(protection::Reading, protection::Pending)>) {
+    let Some(mut pending) = reading else {
+        return (Mode::Memory, None);
+    };
+    let first = pending.mode();
+    protection::note(&first);
+    let mode = if first.decision.confirmed {
+        Mode::Disk
+    } else {
+        Mode::Memory
+    };
+    (mode, Some((first, pending)))
+}
+
+/// Sets the process's mode, once and before anything of the plan is carried out, then records the
+/// start's readings: the first now, the status's latest until the full one, completed on its own
+/// thread, replaces it. The record's stored snapshot is stripped (encryption-gate.md §2.2): in
+/// Memory now; in Disk once the full reading is in, unless it lets the snapshot stay on the disk
+/// (`keep_snapshot`), and at once if that reading cannot come.
+fn settle_mode<R: Runtime>(
+    app: &AppHandle<R>,
+    mode: Mode,
+    readings: Option<(protection::Reading, protection::Pending)>,
+    locked: bool,
+) {
+    let shell = app.state::<Shell>();
+    shell.protection.set_mode(mode);
+    if mode == Mode::Memory {
+        shell.strip_snapshot(locked);
+    }
+    let Some((first, pending)) = readings else {
+        return;
+    };
+    shell.record_reading(first, locked);
+    let app = app.clone();
+    let completed = thread::Builder::new()
+        .name("protection-start".to_owned())
+        .spawn(move || {
+            let full = pending.complete();
+            protection::note(&full);
+            let shell = app.state::<Shell>();
+            shell.record_reading(full, locked);
+            if !shell.keeps_snapshot() {
+                shell.strip_snapshot(locked);
+            }
+        });
+    // Without its thread the full reading never comes; the first stays the latest.
+    if completed.is_err() {
+        shell.strip_snapshot(locked);
+    }
+}
+
+/// The folder check (local-protection §3.3), after `build()`: on Windows, the folder the window's
+/// WebView2 environment reports (`ICoreWebView2Environment7::UserDataFolder`) against `chosen`, the
+/// start's (`compare_folders`); unknown when the start chose none (Tauri's default), or an
+/// interface or a call failed. Elsewhere, own: WebKitGTK uses the folder it is given. The result
+/// goes to `check` (the start's unknown, if set, stays), and the note says whether WebView2's
+/// crash reports (`ICoreWebView2Environment11::FailureReportFolderPath`) lie inside the folder.
+pub fn check_data_folder<R: Runtime>(
+    window: &WebviewWindow<R>,
+    chosen: Option<&Path>,
+    check: &FolderCheck,
+) -> FolderState {
+    #[cfg(windows)]
+    let (found, crash_reports_inside) = {
+        let (used, reports) = webview2::folders(window);
+        let found = match (chosen, &used) {
+            (Some(chosen), Some(used)) => compare_folders(chosen, used),
+            _ => FolderState::Unknown,
+        };
+        let inside = match (chosen, &reports) {
+            (Some(chosen), Some(reports)) => lies_inside(reports, chosen),
+            _ => None,
+        };
+        (found, inside)
+    };
+    #[cfg(not(windows))]
+    let (found, crash_reports_inside) = {
+        let _ = (window, chosen);
+        (FolderState::Own, None)
+    };
+    check.set(found);
+    let state = check.get().unwrap_or(found);
+    note(&check_line(state, crash_reports_inside));
+    state
+}
+
+/// WebView2's own report of its folders (Windows).
+#[cfg(windows)]
+pub(crate) mod webview2 {
+    use std::path::PathBuf;
+    use std::sync::mpsc;
+
+    use tauri::{Runtime, WebviewWindow};
+    use webview2_com::take_pwstr;
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        ICoreWebView2Environment, ICoreWebView2Environment11, ICoreWebView2Environment7,
+    };
+    use windows_core::{Interface, PWSTR};
+
+    /// The folders the window's WebView2 environment reports: its user data folder, and its crash
+    /// reports' folder; each none where its interface or its call failed. Called in setup, on the
+    /// main thread, where Tauri runs `with_webview` before it returns.
+    pub fn folders<R: Runtime>(window: &WebviewWindow<R>) -> (Option<PathBuf>, Option<PathBuf>) {
+        let (sent, asked) = mpsc::channel();
+        let called = window.with_webview(move |webview| {
+            let environment = webview.environment();
+            let _ = sent.send((user_data_folder(&environment), crash_reports(&environment)));
+        });
+        if called.is_err() {
+            return (None, None);
+        }
+        asked.try_recv().unwrap_or((None, None))
+    }
+
+    fn user_data_folder(environment: &ICoreWebView2Environment) -> Option<PathBuf> {
+        let environment = environment.cast::<ICoreWebView2Environment7>().ok()?;
+        let mut folder = PWSTR::null();
+        // SAFETY: a COM call on the web view's thread, on the environment Tauri hands over, which is
+        // alive while it runs; it writes a string WebView2 allocates, which `path` takes and frees.
+        unsafe { environment.UserDataFolder(&mut folder) }.ok()?;
+        path(folder)
+    }
+
+    /// The crash reports' folder an environment reports (`ICoreWebView2Environment11`); none
+    /// where the interface or the call failed. Also judged before the window (src/webview_env.rs).
+    pub(crate) fn crash_reports(environment: &ICoreWebView2Environment) -> Option<PathBuf> {
+        let environment = environment.cast::<ICoreWebView2Environment11>().ok()?;
+        let mut folder = PWSTR::null();
+        // SAFETY: as in `user_data_folder`.
+        unsafe { environment.FailureReportFolderPath(&mut folder) }.ok()?;
+        path(folder)
+    }
+
+    /// The path in a string WebView2 allocated, freed here (`take_pwstr`); none if there is none.
+    /// A name that is not valid UTF-16 is read lossily, so that it never matches the chosen folder.
+    fn path(text: PWSTR) -> Option<PathBuf> {
+        if text.is_null() {
+            return None;
+        }
+        let text = take_pwstr(text);
+        (!text.is_empty()).then(|| PathBuf::from(text))
+    }
 }
 
 #[cfg(test)]
@@ -1056,11 +1817,12 @@ mod tests {
     }
 
     #[test]
-    fn state_read_tries_again_after_a_refusal_but_not_after_not_found() {
+    fn state_read_tries_again_after_any_error_not_found_included() {
         let dir = tempfile::tempdir().unwrap();
         write(dir.path(), &state(None, true, None)).unwrap();
         let path = dir.path().join(STATE_FILE);
         let refusal = || io::Error::from(io::ErrorKind::PermissionDenied);
+        let not_found = || io::Error::from(io::ErrorKind::NotFound);
         let mut attempts = 0;
         let found = read_with(&path, |path| {
             attempts += 1;
@@ -1072,6 +1834,23 @@ mod tests {
         });
         assert_eq!(found, Read::Ok(state(None, true, None)));
         assert_eq!(attempts, 3);
+        // A rename replacing the file can leave its name with no file for a moment (as
+        // window_state's race test met on Windows): a transient NotFound is no first start.
+        let mut attempts = 0;
+        let raced = read_with(&path, |path| {
+            attempts += 1;
+            if attempts < READ_RETRY_DELAYS.len() + 1 {
+                Err(not_found())
+            } else {
+                read_bytes(path)
+            }
+        });
+        assert_eq!(
+            raced,
+            Read::Ok(state(None, true, None)),
+            "found at the last attempt"
+        );
+        assert_eq!(attempts, READ_RETRY_DELAYS.len() + 1);
         let mut attempts = 0;
         let refused = read_with(&path, |_| {
             attempts += 1;
@@ -1079,13 +1858,50 @@ mod tests {
         });
         assert_eq!(refused, Read::Damaged);
         assert_eq!(attempts, READ_RETRY_DELAYS.len() + 1, "bounded");
+        // No file at every attempt: missing, after the same bounded waits.
         let mut attempts = 0;
+        let started = Instant::now();
         let missing = read_with(&path, |_| {
             attempts += 1;
-            Err(io::Error::from(io::ErrorKind::NotFound))
+            Err(not_found())
         });
         assert_eq!(missing, Read::Missing);
-        assert_eq!(attempts, 1, "NotFound is final");
+        assert_eq!(
+            attempts,
+            READ_RETRY_DELAYS.len() + 1,
+            "NotFound is tried again"
+        );
+        assert!(started.elapsed() >= READ_RETRY_DELAYS.iter().sum::<Duration>());
+        // The last attempt's error decides: refusals, then no file, is missing; the reverse is
+        // damaged.
+        let mut attempts = 0;
+        let last_missing = read_with(&path, |_| {
+            attempts += 1;
+            Err(if attempts <= READ_RETRY_DELAYS.len() {
+                refusal()
+            } else {
+                not_found()
+            })
+        });
+        assert_eq!(last_missing, Read::Missing);
+        let mut attempts = 0;
+        let last_refused = read_with(&path, |_| {
+            attempts += 1;
+            Err(if attempts <= READ_RETRY_DELAYS.len() {
+                not_found()
+            } else {
+                refusal()
+            })
+        });
+        assert_eq!(last_refused, Read::Damaged);
+        // A file that is not a regular one is final: never tried again.
+        let mut attempts = 0;
+        let not_regular = read_with(&path, |_| {
+            attempts += 1;
+            Err(io::Error::from(io::ErrorKind::InvalidData))
+        });
+        assert_eq!(not_regular, Read::Damaged);
+        assert_eq!(attempts, 1, "InvalidData is final");
     }
 
     /// The file held as Defender or the search indexer can hold a file just written, sharing
@@ -1450,6 +2266,146 @@ mod tests {
             .flat_map(|row| [(row, true), (row, false)])
             .collect();
         assert_eq!(seen, every_row, "rows 1 to 10, in both modes");
+    }
+
+    /// 8n's table, the Memory column (encryption-gate.md §3.1; PLAN-phase8.md 8ab): with the lock,
+    /// rows 3 to 10 give a fresh folder, every one sweeps and takes the members' pictures out; rows
+    /// 4 and 8 keep the owner tag and the notice carries over; `removed` is set only for a folder
+    /// with an owner that a Disk start marked; the new state is never marked `disk`.
+    #[test]
+    fn plan_start_memory_rows() {
+        let fresh = id('f');
+        let mut rows = BTreeSet::new();
+        for (read_name, read) in reads() {
+            for (holder_name, holder) in holders() {
+                let case = format!("{read_name} / {holder_name}");
+                let plan = plan_start(
+                    true,
+                    read.clone(),
+                    ORIGIN,
+                    holder.clone(),
+                    Mode::Memory,
+                    fresh.clone(),
+                );
+                if plan.row < 3 {
+                    assert!(!plan.sweep && !plan.write && !plan.removed, "{case}");
+                    continue;
+                }
+                rows.insert(plan.row);
+                let old = match &read {
+                    Read::Ok(state) => Some(state.clone()),
+                    _ => None,
+                };
+                let state = plan.state.clone().unwrap();
+                assert_eq!(plan.folder, Some(fresh.clone()), "{case}: a fresh folder");
+                assert_eq!(state.folder, fresh, "{case}");
+                assert!(!state.disk, "{case}: never marked disk");
+                assert!(plan.write && plan.sweep && plan.pictures_out, "{case}");
+                if matches!(plan.row, 4 | 8) {
+                    let old = old.as_ref().unwrap();
+                    assert_eq!(state.owner, old.owner, "{case}: the owner tag kept");
+                    assert_eq!(state.notice, old.notice, "{case}: the notice carried over");
+                }
+                if matches!(plan.row, 3 | 5 | 9 | 10) {
+                    assert_eq!((state.owner, state.notice), (None, None), "{case}");
+                }
+                let owned_disk = old
+                    .as_ref()
+                    .is_some_and(|old| old.owner.is_some() && old.disk);
+                assert_eq!(plan.removed, owned_disk, "{case}: removed");
+            }
+        }
+        assert_eq!(rows, (3..=10).collect(), "rows 3 to 10");
+        // In Disk, `removed` is never set.
+        for (_, read) in reads() {
+            for (_, holder) in holders() {
+                let plan = plan_start(
+                    true,
+                    read.clone(),
+                    ORIGIN,
+                    holder,
+                    Mode::Disk,
+                    fresh.clone(),
+                );
+                assert!(!plan.removed);
+            }
+        }
+    }
+
+    /// Item 6's second resolution (encryption-gate.md §2.1; PLAN-phase8.md 8ab): just before the
+    /// builder, a Disk plan's folder that does not lie on a confirmed volume sends the start to
+    /// Memory, planned again with the same new id: a fresh folder, and a sweep. A confirmed one
+    /// keeps the Disk plan. Rows 1 and 2, and a Memory start, are not resolved again.
+    #[test]
+    fn replan_on_web_folder() {
+        let fresh = id('f');
+        let mut rows = BTreeSet::new();
+        for (read_name, read) in reads() {
+            for (holder_name, holder) in holders() {
+                for locked in [true, false] {
+                    let case = format!("{read_name} / {holder_name} / locked {locked}");
+                    let plan = |mode| {
+                        plan_start(
+                            locked,
+                            read.clone(),
+                            ORIGIN,
+                            holder.clone(),
+                            mode,
+                            fresh.clone(),
+                        )
+                    };
+                    let disk = plan(Mode::Disk);
+                    let mut asked = Vec::new();
+                    let confirmed = plan_on_web_folder(Mode::Disk, plan, |folder| {
+                        asked.push(folder.clone());
+                        true
+                    });
+                    assert_eq!(confirmed, (disk.clone(), Mode::Disk), "{case}");
+                    let unconfirmed = plan_on_web_folder(Mode::Disk, plan, |_| false);
+                    if disk.sweep {
+                        // Resolved once, the folder the Disk plan chose.
+                        assert_eq!(asked, vec![disk.folder.clone().unwrap()], "{case}");
+                        rows.insert(disk.row);
+                        let memory = plan(Mode::Memory);
+                        assert_eq!(unconfirmed, (memory.clone(), Mode::Memory), "{case}");
+                        assert_eq!(memory.folder, Some(fresh.clone()), "{case}: fresh");
+                        assert!(memory.sweep && memory.pictures_out, "{case}: swept");
+                        assert!(!memory.state.unwrap().disk, "{case}");
+                    } else {
+                        assert!(asked.is_empty(), "{case}: rows 1 and 2 are not resolved");
+                        assert_eq!(unconfirmed, (disk, Mode::Disk), "{case}");
+                    }
+                    // A Memory start is never resolved again, and never goes to Disk.
+                    let memory = plan_on_web_folder(Mode::Memory, plan, |_| {
+                        panic!("{case}: a Memory start is not resolved again")
+                    });
+                    assert_eq!(memory, (plan(Mode::Memory), Mode::Memory), "{case}");
+                }
+            }
+        }
+        assert_eq!(rows, (3..=10).collect(), "rows 3 to 10 are resolved again");
+        // A kept folder (row 8) on a volume that is not confirmed: a fresh one, the old one swept.
+        let a = owner_tag(USER_A);
+        let member_a = Holder::Member {
+            tag: a.clone(),
+            live: true,
+        };
+        let kept = Read::Ok(state(Some(a), true, None));
+        let plan = |mode| {
+            plan_start(
+                true,
+                kept.clone(),
+                ORIGIN,
+                member_a.clone(),
+                mode,
+                fresh.clone(),
+            )
+        };
+        assert_eq!(plan(Mode::Disk).folder, Some(id('a')));
+        let (again, mode) = plan_on_web_folder(Mode::Disk, plan, |folder| *folder != id('a'));
+        assert_eq!(mode, Mode::Memory);
+        assert_eq!((again.row, again.folder), (8, Some(fresh)));
+        assert!(again.sweep && again.removed);
     }
 
     #[test]
@@ -1922,6 +2878,561 @@ mod tests {
             names(&app.join(WEB_ROOT)),
             ["0123456789abcdef", "fedcba9876543210"]
         );
+    }
+
+    // ---- the start (8o) ----
+
+    #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+    enum Step {
+        Prepare,
+        Write,
+        EarlyCheck,
+        EndRecord,
+        PicturesOut,
+        Sweep,
+    }
+
+    /// The start's steps as a test sees them: recorded in order, with the folder and the state
+    /// they were given; `fail` makes a step fail.
+    #[derive(Default)]
+    struct Recorded {
+        steps: Vec<Step>,
+        prepared: Option<FolderId>,
+        written: Option<State>,
+        kept: Option<FolderId>,
+        fail: Vec<Step>,
+    }
+
+    impl StartSteps for Recorded {
+        fn prepare(&mut self, id: &FolderId) -> io::Result<()> {
+            self.steps.push(Step::Prepare);
+            self.prepared = Some(id.clone());
+            if self.fail.contains(&Step::Prepare) {
+                return Err(io::Error::from(io::ErrorKind::PermissionDenied));
+            }
+            Ok(())
+        }
+        fn write(&mut self, state: &State) -> io::Result<()> {
+            self.steps.push(Step::Write);
+            self.written = Some(state.clone());
+            if self.fail.contains(&Step::Write) {
+                return Err(io::Error::from(io::ErrorKind::PermissionDenied));
+            }
+            Ok(())
+        }
+        fn early_check(&mut self) {
+            self.steps.push(Step::EarlyCheck);
+        }
+        fn end_record(&mut self) -> bool {
+            self.steps.push(Step::EndRecord);
+            !self.fail.contains(&Step::EndRecord)
+        }
+        fn pictures_out(&mut self) {
+            self.steps.push(Step::PicturesOut);
+        }
+        fn sweep(&mut self, keep: &FolderId) {
+            self.steps.push(Step::Sweep);
+            self.kept = Some(keep.clone());
+        }
+    }
+
+    const ORDER: [Step; 6] = [
+        Step::Prepare,
+        Step::Write,
+        Step::EarlyCheck,
+        Step::EndRecord,
+        Step::PicturesOut,
+        Step::Sweep,
+    ];
+
+    #[test]
+    fn start_order_by_row() {
+        let mut rows_seen = BTreeSet::new();
+        for locked in [true, false] {
+            for (read_name, read) in reads() {
+                for (holder_name, holder) in holders() {
+                    for mode in [Mode::Disk, Mode::Memory] {
+                        let case = format!("{read_name}, {holder_name}, {mode:?}, locked {locked}");
+                        let live = matches!(holder, Holder::Member { live: true, .. });
+                        let plan =
+                            plan_start(locked, read.clone(), ORIGIN, holder.clone(), mode, id('f'));
+                        let mut effects = Recorded::default();
+                        let started = carry_out(&plan, live, &mut effects);
+                        rows_seen.insert(plan.row);
+                        // Every step in the fixed order, each at most once.
+                        let positions: Vec<usize> = effects
+                            .steps
+                            .iter()
+                            .map(|step| ORDER.iter().position(|s| s == step).unwrap())
+                            .collect();
+                        assert!(
+                            positions.windows(2).all(|w| w[0] < w[1]),
+                            "{case}: {:?}",
+                            effects.steps
+                        );
+                        let did = |step: Step| effects.steps.contains(&step);
+                        assert_eq!(started.folder, plan.folder, "{case}");
+                        assert!(!started.fell_back && !started.end_failed, "{case}");
+                        assert_eq!(started.newer, plan.row == 2, "{case}");
+                        if plan.row <= 2 {
+                            // Nothing written, ended, taken out or deleted.
+                            assert!(effects.steps.is_empty(), "{case}: {:?}", effects.steps);
+                            continue;
+                        }
+                        assert!(did(Step::Prepare), "{case}");
+                        assert_eq!(effects.prepared, plan.folder, "{case}");
+                        assert_eq!(did(Step::Write), plan.write, "{case}");
+                        if plan.write {
+                            assert_eq!(effects.written, plan.state, "{case}");
+                        }
+                        assert_eq!(did(Step::EarlyCheck), live && plan.row == 8, "{case}");
+                        assert_eq!(started.early_check, did(Step::EarlyCheck), "{case}");
+                        assert_eq!(did(Step::EndRecord), plan.end_record, "{case}");
+                        assert_eq!(did(Step::PicturesOut), plan.pictures_out, "{case}");
+                        assert!(did(Step::Sweep), "{case}");
+                        assert_eq!(effects.kept, plan.folder, "{case}");
+                        // The early check never goes out for a record this start ends.
+                        assert!(!(did(Step::EarlyCheck) && did(Step::EndRecord)), "{case}");
+                    }
+                }
+            }
+        }
+        assert_eq!(rows_seen, (1..=10).collect(), "rows 1 to 10");
+    }
+
+    #[test]
+    fn start_falls_back_with_nothing_done() {
+        let a = owner_tag(USER_A);
+        let member_b = Holder::Member {
+            tag: owner_tag(USER_B),
+            live: true,
+        };
+        // Row 9 in Disk mode: a write, an end, the pictures out and a sweep, if all goes well.
+        let plan = plan_start(
+            true,
+            Read::Ok(state(Some(a), true, None)),
+            ORIGIN,
+            member_b,
+            Mode::Disk,
+            id('f'),
+        );
+        assert_eq!(plan.row, 9);
+        for (failing, steps) in [
+            (Step::Prepare, vec![Step::Prepare]),
+            (Step::Write, vec![Step::Prepare, Step::Write]),
+        ] {
+            let mut effects = Recorded {
+                fail: vec![failing],
+                ..Recorded::default()
+            };
+            let started = carry_out(&plan, true, &mut effects);
+            assert_eq!(effects.steps, steps, "{failing:?}");
+            assert_eq!(started, Started::fallback());
+            assert!(started.folder.is_none() && started.unchecked());
+        }
+        // A kept folder (row 8 in Disk mode, nothing to write) that cannot be made ready.
+        let member_a = Holder::Member {
+            tag: owner_tag(USER_A),
+            live: true,
+        };
+        let kept = plan_start(
+            true,
+            Read::Ok(state(Some(owner_tag(USER_A)), true, None)),
+            ORIGIN,
+            member_a,
+            Mode::Disk,
+            id('f'),
+        );
+        assert_eq!((kept.row, kept.write), (8, false));
+        let mut effects = Recorded {
+            fail: vec![Step::Prepare],
+            ..Recorded::default()
+        };
+        assert_eq!(carry_out(&kept, true, &mut effects), Started::fallback());
+        assert_eq!(effects.steps, [Step::Prepare], "no early check either");
+    }
+
+    #[test]
+    fn start_reports_a_record_it_could_not_end() {
+        for (read, holder, row) in [
+            (
+                Read::Missing,
+                Holder::Member {
+                    tag: owner_tag(USER_A),
+                    live: true,
+                },
+                5,
+            ),
+            (
+                Read::Ok(state(None, true, None)),
+                Holder::Member {
+                    tag: owner_tag(USER_A),
+                    live: false,
+                },
+                7,
+            ),
+            (
+                Read::Ok(state(Some(owner_tag(USER_A)), true, None)),
+                Holder::Member {
+                    tag: owner_tag(USER_B),
+                    live: true,
+                },
+                9,
+            ),
+        ] {
+            let plan = plan_start(true, read, ORIGIN, holder, Mode::Disk, id('f'));
+            assert_eq!(plan.row, row);
+            let mut effects = Recorded {
+                fail: vec![Step::EndRecord],
+                ..Recorded::default()
+            };
+            let started = carry_out(&plan, true, &mut effects);
+            assert!(started.end_failed && started.unchecked(), "row {row}");
+            assert!(!started.fell_back, "row {row}");
+            // The rest goes on: the pictures out and the sweep.
+            assert!(
+                effects
+                    .steps
+                    .ends_with(&[Step::EndRecord, Step::PicturesOut, Step::Sweep]),
+                "row {row}: {:?}",
+                effects.steps
+            );
+            assert_eq!(started.folder, plan.folder);
+        }
+    }
+
+    #[test]
+    fn start_write_tries_again_then_gives_up() {
+        let mut waits = Vec::new();
+        let mut attempts = 0;
+        let written = retry_write(
+            || {
+                attempts += 1;
+                if attempts < 3 {
+                    Err(io::Error::from(io::ErrorKind::PermissionDenied))
+                } else {
+                    Ok(())
+                }
+            },
+            &START_WRITE_RETRY_DELAYS,
+            |wait| waits.push(wait),
+        );
+        assert!(written.is_ok());
+        assert_eq!(waits, START_WRITE_RETRY_DELAYS[..2]);
+        let mut waits = Vec::new();
+        let mut attempts = 0;
+        let failed = retry_write(
+            || {
+                attempts += 1;
+                Err(io::Error::from(io::ErrorKind::PermissionDenied))
+            },
+            &START_WRITE_RETRY_DELAYS,
+            |wait| waits.push(wait),
+        );
+        assert_eq!(failed.unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+        assert_eq!(attempts, START_WRITE_RETRY_DELAYS.len() + 1);
+        assert_eq!(waits, START_WRITE_RETRY_DELAYS);
+        assert!(START_WRITE_RETRY_DELAYS.iter().sum::<Duration>() <= Duration::from_millis(310));
+        // A refusal of the state or of what is in place is final.
+        for kind in [io::ErrorKind::AlreadyExists, io::ErrorKind::InvalidInput] {
+            let mut attempts = 0;
+            let refused = retry_write(
+                || {
+                    attempts += 1;
+                    Err(io::Error::from(kind))
+                },
+                &START_WRITE_RETRY_DELAYS,
+                |_| panic!("no wait"),
+            );
+            assert_eq!(refused.unwrap_err().kind(), kind);
+            assert_eq!(attempts, 1);
+        }
+        // The real write: a newer build's state is refused at once, and left as it was.
+        let dir = tempfile::tempdir().unwrap();
+        let newer = br#"{"format":2,"folder":"bbbbbbbbbbbbbbbb"}"#;
+        write_raw(dir.path(), newer);
+        let refused = write_at_start(dir.path(), &state(None, true, None));
+        assert_eq!(refused.unwrap_err().kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(fs::read(dir.path().join(STATE_FILE)).unwrap(), newer);
+        let fresh = tempfile::tempdir().unwrap();
+        write_at_start(fresh.path(), &state(None, true, None)).unwrap();
+        assert_eq!(read(fresh.path()), Read::Ok(state(None, true, None)));
+    }
+
+    #[test]
+    fn prepare_makes_webview_a_real_folder_and_never_follows_a_link() {
+        // Nothing there yet: `webview` and the folder are made.
+        let dir = tempfile::tempdir().unwrap();
+        let app = dir.path().join("app");
+        fs::create_dir(&app).unwrap();
+        prepare(&app, &id('a')).unwrap();
+        assert!(fs::symlink_metadata(folder_path(&app, &id('a')))
+            .unwrap()
+            .is_dir());
+        // A kept folder's contents stay.
+        fs::write(folder_path(&app, &id('a')).join("kept"), b"x").unwrap();
+        prepare(&app, &id('a')).unwrap();
+        assert!(folder_path(&app, &id('a')).join("kept").exists());
+        // `webview` a link to a folder elsewhere: the link goes, never its target.
+        let elsewhere = dir.path().join("elsewhere");
+        fs::create_dir_all(elsewhere.join("aaaaaaaaaaaaaaaa")).unwrap();
+        fs::write(elsewhere.join("aaaaaaaaaaaaaaaa").join("theirs"), b"x").unwrap();
+        let linked = dir.path().join("linked");
+        fs::create_dir(&linked).unwrap();
+        link_dir(&elsewhere, &linked.join(WEB_ROOT));
+        prepare(&linked, &id('a')).unwrap();
+        let web_root = fs::symlink_metadata(linked.join(WEB_ROOT)).unwrap();
+        assert!(web_root.is_dir() && !web_root.file_type().is_symlink());
+        assert!(folder_path(&linked, &id('a')).is_dir());
+        assert!(!folder_path(&linked, &id('a')).join("theirs").exists());
+        assert!(
+            elsewhere.join("aaaaaaaaaaaaaaaa").join("theirs").exists(),
+            "the target is never touched"
+        );
+        // `webview` a file: replaced by a folder.
+        let filed = dir.path().join("filed");
+        fs::create_dir(&filed).unwrap();
+        fs::write(filed.join(WEB_ROOT), b"a file").unwrap();
+        prepare(&filed, &id('a')).unwrap();
+        assert!(folder_path(&filed, &id('a')).is_dir());
+        // The folder itself a link or a file: refused, and left as it is.
+        let kept_link = dir.path().join("kept-link");
+        fs::create_dir_all(kept_link.join(WEB_ROOT)).unwrap();
+        link_dir(&elsewhere, &folder_path(&kept_link, &id('a')));
+        let refused = prepare(&kept_link, &id('a')).unwrap_err();
+        assert_eq!(refused.kind(), io::ErrorKind::InvalidData);
+        assert!(fs::symlink_metadata(folder_path(&kept_link, &id('a')))
+            .unwrap()
+            .file_type()
+            .is_symlink());
+        assert!(elsewhere.join("aaaaaaaaaaaaaaaa").join("theirs").exists());
+        let kept_file = dir.path().join("kept-file");
+        fs::create_dir_all(kept_file.join(WEB_ROOT)).unwrap();
+        fs::write(folder_path(&kept_file, &id('a')), b"a file").unwrap();
+        assert_eq!(
+            prepare(&kept_file, &id('a')).unwrap_err().kind(),
+            io::ErrorKind::InvalidData
+        );
+        assert!(folder_path(&kept_file, &id('a')).is_file());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn prepare_removes_a_junction_in_webview_s_place_as_itself() {
+        let dir = tempfile::tempdir().unwrap();
+        let elsewhere = dir.path().join("elsewhere");
+        fs::create_dir_all(elsewhere.join("aaaaaaaaaaaaaaaa")).unwrap();
+        fs::write(elsewhere.join("aaaaaaaaaaaaaaaa").join("theirs"), b"x").unwrap();
+        let app = dir.path().join("app");
+        fs::create_dir(&app).unwrap();
+        junction(&elsewhere, &app.join(WEB_ROOT));
+        prepare(&app, &id('a')).unwrap();
+        let web_root = fs::symlink_metadata(app.join(WEB_ROOT)).unwrap();
+        assert!(web_root.is_dir() && !web_root.file_type().is_symlink());
+        assert!(elsewhere.join("aaaaaaaaaaaaaaaa").join("theirs").exists());
+        // A junction in the folder's place is refused and kept.
+        let kept = dir.path().join("kept");
+        fs::create_dir_all(kept.join(WEB_ROOT)).unwrap();
+        junction(&elsewhere, &folder_path(&kept, &id('a')));
+        assert_eq!(
+            prepare(&kept, &id('a')).unwrap_err().kind(),
+            io::ErrorKind::InvalidData
+        );
+        assert!(fs::symlink_metadata(folder_path(&kept, &id('a')))
+            .unwrap()
+            .file_type()
+            .is_symlink());
+    }
+
+    #[test]
+    fn data_folder_compare() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = dir.path().join("app");
+        prepare(&app, &id('a')).unwrap();
+        prepare(&app, &id('b')).unwrap();
+        let chosen = folder_path(&app, &id('a'));
+        let text = chosen.to_string_lossy().into_owned();
+        // The same folder, written another way.
+        assert_eq!(compare_folders(&chosen, &chosen), FolderState::Own);
+        let separator = std::path::MAIN_SEPARATOR;
+        assert_eq!(
+            compare_folders(&chosen, Path::new(&format!("{text}{separator}"))),
+            FolderState::Own,
+            "a trailing separator"
+        );
+        let roundabout = app
+            .join(WEB_ROOT)
+            .join(id('b').as_str())
+            .join("..")
+            .join(id('a').as_str());
+        assert_eq!(compare_folders(&chosen, &roundabout), FolderState::Own);
+        // Another folder.
+        assert_eq!(
+            compare_folders(&chosen, &folder_path(&app, &id('b'))),
+            FolderState::Elsewhere
+        );
+        assert_eq!(compare_folders(&chosen, dir.path()), FolderState::Elsewhere);
+        // A path that does not resolve.
+        assert_eq!(
+            compare_folders(&chosen, &app.join("missing")),
+            FolderState::Unknown
+        );
+        assert_eq!(
+            compare_folders(&app.join("missing"), &chosen),
+            FolderState::Unknown
+        );
+        // The chosen folder a link, even to the folder WebView2 uses: elsewhere.
+        let linked = app.join(WEB_ROOT).join("cccccccccccccccc");
+        link_dir(&chosen, &linked);
+        assert_eq!(compare_folders(&linked, &chosen), FolderState::Elsewhere);
+        assert_eq!(compare_folders(&linked, &linked), FolderState::Elsewhere);
+        // WebView2 given a path through a link that leads to the chosen folder: its own.
+        assert_eq!(compare_folders(&chosen, &linked), FolderState::Own);
+        #[cfg(windows)]
+        {
+            // Letter case, and the verbatim prefix.
+            assert_eq!(
+                compare_folders(&chosen, Path::new(&text.to_uppercase())),
+                FolderState::Own,
+                "upper case"
+            );
+            assert_eq!(
+                compare_folders(&chosen, Path::new(&text.to_lowercase())),
+                FolderState::Own,
+                "lower case"
+            );
+            let verbatim = fs::canonicalize(&chosen).unwrap();
+            assert!(verbatim.to_string_lossy().starts_with(r"\\?\"));
+            assert_eq!(
+                compare_folders(&chosen, &verbatim),
+                FolderState::Own,
+                r"\\?\"
+            );
+            assert_eq!(
+                compare_folders(&verbatim, &chosen),
+                FolderState::Own,
+                r"\\?\ chosen"
+            );
+            let slashes = text.replace('\\', "/");
+            assert_eq!(
+                compare_folders(&chosen, Path::new(&slashes)),
+                FolderState::Own,
+                "forward slashes"
+            );
+            // A junction in the chosen folder's place.
+            let joined = app.join(WEB_ROOT).join("dddddddddddddddd");
+            junction(&chosen, &joined);
+            assert_eq!(compare_folders(&joined, &chosen), FolderState::Elsewhere);
+        }
+    }
+
+    #[test]
+    fn crash_reports_inside_the_folder_or_not() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("folder");
+        fs::create_dir(&folder).unwrap();
+        let reports = folder.join("EBWebView").join("Crashpad").join("reports");
+        assert_eq!(lies_inside(&reports, &folder), Some(true), "not made yet");
+        fs::create_dir_all(&reports).unwrap();
+        assert_eq!(lies_inside(&reports, &folder), Some(true));
+        assert_eq!(
+            lies_inside(&dir.path().join("other").join("reports"), &folder),
+            Some(false)
+        );
+        assert_eq!(
+            lies_inside(&folder, &folder),
+            Some(false),
+            "the folder itself"
+        );
+        assert_eq!(lies_inside(&reports, &dir.path().join("missing")), None);
+    }
+
+    #[test]
+    fn start_and_check_notes_hold_no_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let plan = plan_start(
+            true,
+            Read::Ok(state(Some(owner_tag(USER_A)), true, None)),
+            ORIGIN,
+            Holder::Member {
+                tag: owner_tag(USER_B),
+                live: true,
+            },
+            Mode::Memory,
+            id('f'),
+        );
+        let mut effects = Recorded {
+            fail: vec![Step::EndRecord],
+            ..Recorded::default()
+        };
+        let started = carry_out(&plan, true, &mut effects);
+        let line = start_line(&plan, &started);
+        assert_eq!(
+            line,
+            "[web folder] start: row 9, condemned (another member); a folder used in Disk mode \
+             removed; the record could not be ended"
+        );
+        let fallback = start_line(&plan, &Started::fallback());
+        assert!(
+            fallback.ends_with("fell back to the default folder"),
+            "{fallback}"
+        );
+        assert_eq!(
+            check_line(FolderState::Elsewhere, Some(true)),
+            "[web folder] folder check: elsewhere; crash reports inside the folder: yes"
+        );
+        assert_eq!(
+            check_line(FolderState::Unknown, None),
+            "[web folder] folder check: unknown; crash reports inside the folder: unknown"
+        );
+        for line in [line, fallback, check_line(FolderState::Own, Some(false))] {
+            for secret in [
+                ORIGIN,
+                id('a').as_str(),
+                id('f').as_str(),
+                owner_tag(USER_A).as_str(),
+                USER_A,
+                &dir.path().to_string_lossy(),
+            ] {
+                assert!(!line.contains(secret), "{line}");
+            }
+            assert!(!line.contains('/') && !line.contains('\\'), "{line}");
+        }
+    }
+
+    #[tokio::test]
+    async fn folder_check_waits_for_its_result() {
+        // None in time: unknown, after the limit.
+        let check = FolderCheck::default();
+        let started = Instant::now();
+        assert_eq!(
+            check.wait(Duration::from_millis(50)).await,
+            FolderState::Unknown
+        );
+        assert!(started.elapsed() >= Duration::from_millis(50));
+        assert_eq!(check.get(), None, "a wait sets nothing");
+        // Set while it waits: the waiter wakes at once.
+        let check = std::sync::Arc::new(FolderCheck::default());
+        let setter = {
+            let check = check.clone();
+            tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+                check.set(FolderState::Elsewhere)
+            })
+        };
+        let started = Instant::now();
+        assert_eq!(
+            check.wait(Duration::from_secs(5)).await,
+            FolderState::Elsewhere
+        );
+        assert!(started.elapsed() < Duration::from_secs(4));
+        assert!(setter.await.unwrap());
+        // The first result stays.
+        assert!(!check.set(FolderState::Own));
+        assert_eq!(check.wait(Duration::ZERO).await, FolderState::Elsewhere);
+        let own = FolderCheck::default();
+        assert!(own.set(FolderState::Own));
+        assert_eq!(own.wait(Duration::ZERO).await, FolderState::Own);
     }
 
     #[test]

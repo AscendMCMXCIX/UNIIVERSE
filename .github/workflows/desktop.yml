@@ -8,7 +8,9 @@
 #   against the WebKitGTK libraries the shell links.
 # - Windows (windows-2025): the same unit tests, so the build's path rules and their fixture builds
 #   run on Windows' own paths; the specs; clippy and cargo test with MSVC (Credential Manager is the
-#   real one); the shell built with MSVC (tauri build --no-bundle, which runs the desktop build and
+#   real one); the server client's proxy from Windows' own settings (tests/proxy_windows.rs, which
+#   changes the current user's proxy settings for a moment; they are put back after it whatever
+#   happens); the shell built with MSVC (tauri build --no-bundle, which runs the desktop build and
 #   its end-of-build checks); then the native check (apps/desktop/scripts/native-check.mjs) in both
 #   of its modes, each inside its shell's WebDriver build: the test shell's (--build test:
 #   src-tauri/tauri.test.conf.json's identifier and the test flavor), then the release shell's,
@@ -53,14 +55,15 @@
 # land on a drive BitLocker protects) runs the same way, only with its own input bitlocker_probe
 # ticked, as the Windows job's last step, after the failure upload (scripts/bitlocker-probe.ps1). It
 # reads every way of telling a drive's BitLocker state, as the runner's administrator and as a new
-# standard user (a random name and password, both masked), on the fixed drives and on a 2 GB VHDX
-# taken through BitLocker's states. It installs the BitLocker feature (no restart) and removes
-# everything else it made; it prints states and values only, keeps to a budget of its own (20
-# minutes inside the step's 25) and never fails the job. The Windows job's limit leaves room for both
-# inputs at once (its comment has the measured times).
+# standard user (a random name and password, both masked), on the fixed drives and on a VHDX of up
+# to 16 GB taken through BitLocker's states, the app's own reader among them (gate_probe, which the
+# shell tests build). It installs the BitLocker feature (no restart) and removes everything else it
+# made; it prints states and values only, keeps to a budget of its own (20 minutes inside the step's
+# 25) and never fails the job. The Windows job's limit leaves room for both inputs at once (its
+# comment has the measured times).
 #
-# The local server's checks (PLAN-phase8 8b, which applies K9 and D7's local harness) run the same
-# way, only with their own input local_server ticked, as three steps of the Windows job right after
+# The local server's checks (PLAN-phase8 8b and 8c, which apply K9, K18 and D7's local harness) run
+# the same way, only with their own input local_server ticked, as seven steps of the Windows job right after
 # the native checks (so a failure of theirs costs the native checks nothing) and before the package
 # checks, which turn Defender's real-time protection on. They start the image's PostgreSQL 17 (its
 # service, postgresql-x64-17, which the image leaves stopped and disabled), build the website as it
@@ -69,12 +72,33 @@
 # itself with no shell, on a database the harness creates on that service and drops at the end (it
 # refuses any host but loopback), with synthetic members whose passwords are random per run and
 # never printed, its processes ended by id and creation time as the native check ends the app's.
+# Then (8c) the disk pass mounts a BitLocker volume of the run's own at the release app's data folder
+# (apps/desktop/scripts/disk-pass.ps1), and the native check's local modes A and B run the release
+# shell's WebDriver build, attached, against next start on that volume; a last step removes the volume.
 # Every step that runs pnpm build, the server check or a local mode of the native check is one of
 # them (desktop-workflow.test.ts holds this), so a pull request's run never builds the website; each
 # has a limit of its own, 15 minutes at most. They print counts and booleans only: no database URL,
 # username, password or token, no migration's tag or statement (ADR 0026), and the server's output
 # only with those left out. The database URL in the server check's step is the image's documented
 # account on loopback (runner-images' Windows Server 2025 readme), not a secret.
+#
+# The memory-only prototype (PLAN-phase8 8ac; ADR 0022's decision 6) runs the same way, only with its
+# own input memory_prototype ticked, in one step after the package checks and before the failure
+# upload: synthetic data at production's volume (pnpm memory-data: the demo database scaled, never
+# production's), then the test shell's WebDriver build started from the empty-schema image and by
+# initdb, then an hour of use with a pull every 3 minutes (scripts/memory-prototype.mjs). It prints
+# figures, counts and booleans only, each labelled "local: synthetic data, no network". Its hour does
+# not fit the job's 100 minutes, so a run with it ticked, and only such a run, has 180.
+#
+# The Windows 11 Arm job runs that probe alone, in a job of its own on GitHub's standard Windows 11
+# Arm runner (windows-11-arm, free in a public repository), only when the workflow is started by hand
+# with its own input windows_11_arm ticked; never on a pull request. The owner approved it on 12 Dec
+# 2026 as optional and by hand only: Windows x64 stays the primary target, and Arm must not delay the
+# first release. The runner runs a client edition of Windows 11, so the job shows how Windows 11
+# itself reports drive encryption (the probe installs nothing there). Its processor is Arm, so it
+# tests only those readings: it builds and tests nothing of the app, whose tests stay on the x64
+# Windows job, and no other job waits for it. Its summary names the image, Windows' edition and build,
+# and the processor's architecture.
 #
 # In each job the cheap checks come first. Once the code type-checks, each later check runs even when
 # another failed (it names what it needs), so one run reports every failure.
@@ -123,7 +147,9 @@ on:
   # By hand: the branch as it stands. Each input is off unless ticked: package_checks adds D2's and
   # A7's package checks to the Windows job (gh workflow run desktop.yml --ref <branch> -f
   # package_checks=true), bitlocker_probe D4's BitLocker probe (-f bitlocker_probe=true), local_server
-  # the local server's checks (-f local_server=true; through the REST API, -f 'inputs[local_server]=true').
+  # the local server's checks (-f local_server=true; through the REST API, -f 'inputs[local_server]=true'),
+  # memory_prototype 8ac's memory-only prototype (-f memory_prototype=true), and windows_11_arm the
+  # Windows 11 Arm job, that probe alone on Windows 11 (-f windows_11_arm=true).
   workflow_dispatch:
     inputs:
       package_checks:
@@ -135,7 +161,15 @@ on:
         type: boolean
         default: false
       local_server:
-        description: "Also build the website and run the server check against next start on the Windows runner's PostgreSQL 17 (about 1 more minute)"
+        description: "Also build the website, run the server check against next start on the Windows runner's PostgreSQL 17, and the native check's local modes on a BitLocker volume (about 5 more minutes)"
+        type: boolean
+        default: false
+      memory_prototype:
+        description: "Also run 8ac's memory-only prototype in the test shell: starts both ways and an hour of use (about 75 more minutes; the job's limit is then 180)"
+        type: boolean
+        default: false
+      windows_11_arm:
+        description: "Also run the D4 encryption probe on GitHub's Windows 11 Arm runner (optional: the app's tests stay on Windows x64)"
         type: boolean
         default: false
 
@@ -250,16 +284,27 @@ jobs:
     # same specs took 11.5 and 14.4 minutes on two runners), and a run with both inputs fits too. The
     # local server's checks (8b) took 66 seconds (run 48914236729: PostgreSQL's start 3 s, the build
     # 47 s, the server check 16 s; that job took 66 minutes, its specs 45), so a run with all three
-    # inputs, the probe at its limit, comes to about 95.
-    timeout-minutes: 100
+    # inputs, the probe at its limit, came to about 95. The disk pass and local modes A and B (8c) took
+    # 3 minutes more (run 50467563795, on the runner with Defender's real-time protection off: the disk
+    # pass 99 s, local mode A 70 s, B 8 s, the clean-up 5 s; 8b's steps 75 s; the job 67 minutes, its
+    # specs 42), and 1.5 in run 50474132442 (the disk pass 65 s, A 15 s, B 5 s, the clean-up 4 s; the
+    # job 44 minutes, its specs 28.5): with them, a run with all three inputs and the probe at its
+    # limit comes to about 98, so the probe and the local server are best run apart.
+    # The memory-only prototype's step (8ac, memory_prototype) adds about 75 minutes, its hour of use
+    # among them, with a limit of 90 of its own: a run by hand with it ticked, and only such a run,
+    # has 180 (100, the package checks, the probe, the local server's checks and the prototype's 90
+    # come to 230 at most, but the steps take about 68, 3, 6, 3 and 75). This line, the gates below
+    # and the Windows 11 Arm job's condition are the only readers of inputs.
+    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && inputs.memory_prototype && 180 || 100 }}
     env:
-      # The package checks (D2 and A7), the BitLocker probe (D4) and the local server's checks (8b):
-      # each only on a run started by hand with its input ticked; false on a pull request's run, which
-      # has no inputs. Each of their steps names its variable first in its if, and nothing else reads
-      # the inputs.
+      # The package checks (D2 and A7), the BitLocker probe (D4), the local server's checks (8b and 8c)
+      # and the memory-only prototype (8ac): each only on a run started by hand with its input ticked;
+      # false on a pull request's run, which has no inputs. Each of their steps names its variable
+      # first in its if.
       PACKAGE_CHECKS: ${{ github.event_name == 'workflow_dispatch' && inputs.package_checks }}
       BITLOCKER_PROBE: ${{ github.event_name == 'workflow_dispatch' && inputs.bitlocker_probe }}
       LOCAL_SERVER: ${{ github.event_name == 'workflow_dispatch' && inputs.local_server }}
+      MEMORY_PROTOTYPE: ${{ github.event_name == 'workflow_dispatch' && inputs.memory_prototype }}
     steps:
       # The image as it is, before anything changes it: its version, Windows, the WebView2 runtime
       # (installed silently from Microsoft's Evergreen bootstrapper, its signature checked, if the image
@@ -336,6 +381,68 @@ jobs:
         if: ${{ !cancelled() && steps.typecheck.outcome == 'success' }}
         working-directory: apps/desktop/src-tauri
         run: cargo test --locked
+      # The system proxy from Windows' own settings (desktop-session §3.5): where the environment names
+      # no proxy, the server client takes the one the current user's Internet Settings name
+      # (ProxyEnable, ProxyServer, ProxyOverride under HKCU), and goes direct for a per-protocol value,
+      # which it does not read. tests/proxy_windows.rs changes those three values for a moment, so its
+      # tests are ignored and refuse to run unless UNIIVERSE_REGISTRY_PROXY_TEST is 1, as in this step
+      # alone. They put the values back as they end; this step saves them first, and the next puts
+      # back what it saved whatever happened. Right after the shell's tests, whose build it reuses, and
+      # before any step that reaches the network. It prints counts, never a value.
+      - id: registry-proxy
+        name: The system proxy from Windows' settings (registry proxy tests)
+        if: ${{ !cancelled() && steps.typecheck.outcome == 'success' }}
+        timeout-minutes: 10
+        working-directory: apps/desktop/src-tauri
+        shell: pwsh
+        env:
+          UNIIVERSE_REGISTRY_PROXY_TEST: "1"
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $key = Get-Item -LiteralPath 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings'
+          $names = $key.GetValueNames()
+          $saved = foreach ($name in 'ProxyEnable', 'ProxyServer', 'ProxyOverride') {
+            $present = $names -contains $name
+            $kind = if ($present) { [string]$key.GetValueKind($name) } else { '' }
+            if ($present -and $kind -notin 'DWord', 'String', 'ExpandString') { throw "$name is a $kind value: only DWord and string values are saved." }
+            $data = if ($present) { $key.GetValue($name, $null, 'DoNotExpandEnvironmentNames') } else { $null }
+            [pscustomobject]@{ Name = $name; Present = $present; Kind = $kind; Data = $data }
+          }
+          ConvertTo-Json -InputObject @($saved) | Set-Content -LiteralPath (Join-Path $env:RUNNER_TEMP 'internet-settings.json') -Encoding utf8
+          Write-Host "The proxy settings saved: $(@($saved | Where-Object Present).Count) of 3 values present."
+          cargo test --locked --test proxy_windows -- --ignored
+          if ($LASTEXITCODE -ne 0) { throw "The registry proxy tests failed ($LASTEXITCODE)." }
+      # What the step before saved, put back whatever happened (a failure, a time limit, a cancelled
+      # run): each value as it was, or removed where it was absent; then read back and compared.
+      - id: registry-proxy-restore
+        name: The proxy settings, put back as they were
+        if: always()
+        timeout-minutes: 2
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $file = Join-Path $env:RUNNER_TEMP 'internet-settings.json'
+          if (-not (Test-Path -LiteralPath $file)) { Write-Host 'Nothing was saved, so nothing was changed.'; exit 0 }
+          $path = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings'
+          $saved = @(Get-Content -LiteralPath $file -Raw | ConvertFrom-Json)
+          if ($saved.Count -ne 3) { throw "The saved proxy settings hold $($saved.Count) values, not 3." }
+          foreach ($value in $saved) {
+            if ($value.Present) { New-ItemProperty -LiteralPath $path -Name $value.Name -PropertyType $value.Kind -Value $value.Data -Force | Out-Null }
+            else { Remove-ItemProperty -LiteralPath $path -Name $value.Name -ErrorAction SilentlyContinue }
+          }
+          $key = Get-Item -LiteralPath $path
+          $names = $key.GetValueNames()
+          $wrong = 0
+          foreach ($value in $saved) {
+            $present = $names -contains $value.Name
+            if ($present -ne $value.Present) { $wrong++; continue }
+            if (-not $present) { continue }
+            $kind = [string]$key.GetValueKind($value.Name)
+            $data = [string]$key.GetValue($value.Name, $null, 'DoNotExpandEnvironmentNames')
+            if ($kind -ne $value.Kind -or $data -ne [string]$value.Data) { $wrong++ }
+          }
+          if ($wrong -gt 0) { throw "$wrong of 3 proxy settings are not as they were." }
+          Write-Host 'The proxy settings are as they were before the tests.'
       # The demo database image (synthetic data) that the specs and the shell's build both serve.
       - id: demo
         name: Demo database image
@@ -524,6 +631,57 @@ jobs:
         env:
           CHECK_DATABASE_URL: postgres://postgres:root@127.0.0.1:5432/postgres
         run: node --no-warnings apps/desktop/scripts/server-check.mjs
+      # The disk pass (8c, K18; only when LOCAL_SERVER is true): the runner's C: and D: are not
+      # encrypted, so every launch here would keep member data in memory; local modes A and B test the
+      # copy on disk on a BitLocker volume of the run's own, mounted at the release app's data folder
+      # (apps/desktop/scripts/disk-pass.ps1): the BitLocker feature installed where the image lacks it
+      # (no restart), a 2 GB VHDX with BitLocker on (used space only, a password protector random per
+      # run, masked and never printed), read as on by the app's own reader (gate_probe, which the shell
+      # tests' cargo test built), a second VHDX of 1 GB without BitLocker or a letter (LM28), and the
+      # first mounted at %LOCALAPPDATA%\app.uniiverse.desktop beside its drive letter. Its state file in
+      # RUNNER_TEMP names the letter, the folder and the launches' TEMP; it holds no secret.
+      - id: disk-pass
+        name: "Local server: the disk pass's BitLocker volume, mounted at the app's folder (by hand only)"
+        if: ${{ !cancelled() && env.LOCAL_SERVER == 'true' }}
+        timeout-minutes: 15
+        shell: pwsh
+        run: powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File apps\desktop\scripts\disk-pass.ps1 -Action Mount -State "$env:RUNNER_TEMP\disk-pass.json"
+      # Local modes A and B (8c): the release shell's WebDriver build, its sessions attached (K8),
+      # against the website's production build on this runner (local-server.mjs: next start on a
+      # database of the run's own on the image's PostgreSQL 17, behind the recording proxy on
+      # 127.0.0.1:3000, the build's own server), with the four synthetic members, on the disk pass's
+      # volume; a reset between checks ends the app, empties its folder, deletes the credentials naming
+      # its identifier and clears auth_failures. A: LM0 (the app starts, /login renders, the reset and
+      # the recording work) and the status on disk; B: the status in memory once the volume's access
+      # path is removed, and on disk once it is back. No driver log or screenshot: msedgedriver's log
+      # would hold the synthetic members' sign-in arguments.
+      - id: local-a
+        name: "Local mode A: LM0 and the copy on disk (by hand only)"
+        if: ${{ !cancelled() && env.LOCAL_SERVER == 'true' && steps.postgres.outcome == 'success' && steps.web-build.outcome == 'success' && steps.disk-pass.outcome == 'success' && steps.webdriver-build.outcome == 'success' && steps.tauri-driver.outcome == 'success' && steps.edge-driver.outcome == 'success' }}
+        timeout-minutes: 15
+        working-directory: apps/desktop
+        shell: pwsh
+        env:
+          CHECK_DATABASE_URL: postgres://postgres:root@127.0.0.1:5432/postgres
+        run: node --no-warnings scripts/native-check.mjs --server local --step A --disk-pass "$env:RUNNER_TEMP\disk-pass.json" --native-driver "$env:EDGE_DRIVER"
+      - id: local-b
+        name: "Local mode B: the copy in memory without the volume, on disk with it back (by hand only)"
+        if: ${{ !cancelled() && env.LOCAL_SERVER == 'true' && steps.postgres.outcome == 'success' && steps.web-build.outcome == 'success' && steps.disk-pass.outcome == 'success' && steps.webdriver-build.outcome == 'success' && steps.tauri-driver.outcome == 'success' && steps.edge-driver.outcome == 'success' }}
+        timeout-minutes: 15
+        working-directory: apps/desktop
+        shell: pwsh
+        env:
+          CHECK_DATABASE_URL: postgres://postgres:root@127.0.0.1:5432/postgres
+        run: node --no-warnings scripts/native-check.mjs --server local --step B --disk-pass "$env:RUNNER_TEMP\disk-pass.json" --native-driver "$env:EDGE_DRIVER"
+      # The disk pass's volumes detached and deleted, whatever happened before (best effort: it says
+      # what it could not do and never fails the job). The plan's if: always() is not used: the gated
+      # steps never run on a cancelled run, which ends the runner itself.
+      - id: disk-cleanup
+        name: "Local server: the disk pass's volumes detached and deleted (by hand only)"
+        if: ${{ !cancelled() && env.LOCAL_SERVER == 'true' }}
+        timeout-minutes: 5
+        shell: pwsh
+        run: powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File apps\desktop\scripts\disk-pass.ps1 -Action Cleanup -State "$env:RUNNER_TEMP\disk-pass.json"
       # D2 (only when PACKAGE_CHECKS is true): both builds packed as MSIX with the Windows SDK's
       # makeappx, signed with its signtool and a certificate made on this runner and trusted here only.
       # pwsh starts powershell.exe directly, so pwsh's module paths are dropped for it; the Node script
@@ -562,6 +720,23 @@ jobs:
         timeout-minutes: 5
         shell: pwsh
         run: powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File apps\desktop\scripts\package-check.ps1 -Action Cleanup -Out "$env:RUNNER_TEMP\package-check"
+      # 8ac (only when MEMORY_PROTOTYPE is true): the memory-only prototype in the test shell's
+      # WebDriver build (PLAN-phase8 8ac): the data made from the demo image (synthetic, at production's
+      # volume), then 7 starts from the empty-schema image and 7 by initdb, each in a shell and a
+      # WebView2 profile of its own, then an hour of use with a pull every 3 minutes. Its figures go
+      # to the log and the summary. A start or a pull that fails fails the step; a figure that misses
+      # its target does not. After the package checks, so it never delays their evidence, and before
+      # the failure upload (it uploads nothing itself).
+      - id: memory-prototype
+        name: "Memory-only prototype (8ac, by hand only)"
+        if: ${{ !cancelled() && env.MEMORY_PROTOTYPE == 'true' && steps.demo.outcome == 'success' && steps.webdriver-build.outcome == 'success' }}
+        timeout-minutes: 90
+        working-directory: apps/desktop
+        shell: pwsh
+        run: |
+          pnpm memory-data
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node scripts/memory-prototype.mjs --target shell --starts 7 --minutes 60
       - uses: actions/upload-artifact@v7
         if: failure()
         with:
@@ -578,16 +753,64 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
       # D4 (only when BITLOCKER_PROBE is true): every way of telling whether a drive is protected by
-      # BitLocker, read as the runner's administrator and as a new standard user, on the fixed drives
-      # and on a 2 GB VHDX taken through BitLocker's states; the report goes to the log and the
-      # summary. It needs nothing the build made, so it runs after a failed step too. Last, after the
-      # failure upload: it installs the BitLocker feature and makes a user and a disk, so no check runs
-      # after it, and if the job's limit ends it, the upload of the checks' evidence has already run
-      # (it uploads nothing itself). It never fails the job; its own budget (20 minutes) ends it
-      # before this limit.
+      # BitLocker, read as the runner's administrator and as a new standard user, on the fixed
+      # drives and on a VHDX of up to 16 GB taken through BitLocker's states; the report goes to the
+      # log and the summary. It needs nothing the build made, so it runs after a failed step too;
+      # where the shell tests' cargo test built gate_probe (src-tauri/examples), it also runs the
+      # app's own reader as each of its readers, in each state (PLAN-phase8 8aa), and says so where
+      # it did not. Last, after the failure upload: it installs the BitLocker feature and makes a
+      # user and a disk, so no check runs after it, and if the job's limit ends it, the upload of
+      # the checks' evidence has already run (it uploads nothing itself). It never fails the job;
+      # its own budget (20 minutes) ends it before this limit.
       - id: bitlocker-probe
         name: "BitLocker probe (D4, by hand only)"
         if: ${{ !cancelled() && env.BITLOCKER_PROBE == 'true' }}
+        continue-on-error: true
+        timeout-minutes: 25
+        shell: pwsh
+        run: powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File apps\desktop\scripts\bitlocker-probe.ps1
+
+  # D4's probe on Windows 11, only when started by hand with windows_11_arm ticked (the header has the
+  # owner's approval): GitHub's standard Windows 11 Arm runner, free in a public repository. It needs
+  # nothing the other jobs make, and none of them waits for it.
+  windows-11-arm:
+    name: Encryption probe on Windows 11 Arm (by hand only)
+    if: github.event_name == 'workflow_dispatch' && inputs.windows_11_arm
+    runs-on: windows-11-arm
+    # The probe step's 25 minutes and the minute or two before it.
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      # The image as it is: its version, Windows' edition and build, and the processor's architecture
+      # (the probe's report adds its own process's).
+      - name: The runner image
+        shell: pwsh
+        run: |
+          $os = Get-CimInstance Win32_OperatingSystem
+          # Win32_Processor's Architecture: 0 x86, 5 ARM, 9 x64, 12 ARM64.
+          $code = @(Get-CimInstance Win32_Processor)[0].Architecture
+          $processor = switch ([int]$code) { 0 { 'x86' } 5 { 'ARM' } 9 { 'x64' } 12 { 'ARM64' } default { "code $code" } }
+          $image = if ($env:ImageOS) { "$env:ImageOS $env:ImageVersion" } else { 'not named (ImageOS unset)' }
+          $summary = @(
+            '### Windows 11 Arm runner'
+            ''
+            "- Image: $image (runs-on: windows-11-arm)"
+            "- Windows: $($os.Caption) $($os.Version), build $($os.BuildNumber)"
+            "- Processor: $processor; Windows $($os.OSArchitecture); this step's PowerShell $([System.Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture)"
+            ''
+          )
+          $summary -join "`n" >> $env:GITHUB_STEP_SUMMARY
+          $summary | Write-Host
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      # The probe as the Windows job runs it (Windows PowerShell; its own budget of 20 minutes inside the
+      # step's 25; it never fails the job), here on a client edition, where it installs nothing. It
+      # needs only its script, so it runs after a failed step before it too.
+      - id: bitlocker-probe
+        name: "BitLocker probe (D4) on Windows 11 Arm, by hand only"
+        if: ${{ !cancelled() }}
         continue-on-error: true
         timeout-minutes: 25
         shell: pwsh

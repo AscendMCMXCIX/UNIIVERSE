@@ -195,9 +195,56 @@ pub async fn serve_each(answer: Answer) -> Mock {
     }
 }
 
+/// What `serve_fn` answers a request with, chosen by what the request carried.
+pub type Route = Arc<dyn Fn(&Recorded) -> Answer + Send + Sync>;
+
+/// A server that answers every connection at once, each on its own task, with what `route` gives
+/// for the request it recorded: a test server for the session commands (tests/commands.rs), which
+/// answers a sign-in, a session check, an end and an action call each in its own way, and can hold
+/// one answer (a gated answer) while others go through.
+pub async fn serve_fn(route: Route) -> Mock {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let connections = Arc::new(AtomicUsize::new(0));
+    let (recorded, accepted) = (requests.clone(), connections.clone());
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut socket, _)) = listener.accept().await else {
+                return;
+            };
+            accepted.fetch_add(1, Ordering::SeqCst);
+            let (recorded, route) = (recorded.clone(), route.clone());
+            tokio::spawn(async move {
+                if let Some(request) = read_request(&mut socket).await {
+                    recorded.lock().unwrap().push(request.clone());
+                    respond(&mut socket, &route(&request)).await;
+                }
+            });
+        }
+    });
+    Mock {
+        origin,
+        requests,
+        connections,
+    }
+}
+
 /// Reads one request on `socket` and records it. False when the connection closed before the
 /// request's head was whole: nothing is recorded, and nothing is answered.
 async fn receive(socket: &mut TcpStream, recorded: &Mutex<Vec<Recorded>>) -> bool {
+    match read_request(socket).await {
+        Some(request) => {
+            recorded.lock().unwrap().push(request);
+            true
+        }
+        None => false,
+    }
+}
+
+/// Reads one request on `socket`; None when the connection closed before the request's head was
+/// whole.
+async fn read_request(socket: &mut TcpStream) -> Option<Recorded> {
     let mut buffer = Vec::new();
     let mut chunk = [0u8; 4096];
     let head_end = loop {
@@ -210,9 +257,7 @@ async fn receive(socket: &mut TcpStream, recorded: &Mutex<Vec<Recorded>>) -> boo
             break Some(i + 4);
         }
     };
-    let Some(head_end) = head_end else {
-        return false;
-    };
+    let head_end = head_end?;
     let head = String::from_utf8_lossy(&buffer[..head_end]).to_string();
     let headers: Vec<(String, String)> = head
         .lines()
@@ -239,15 +284,14 @@ async fn receive(socket: &mut TcpStream, recorded: &Mutex<Vec<Recorded>>) -> boo
         buffer.extend_from_slice(&chunk[..n]);
     }
     let mut first = head.lines().next().unwrap_or_default().split(' ');
-    recorded.lock().unwrap().push(Recorded {
+    Some(Recorded {
         method: first.next().unwrap_or_default().to_owned(),
         path: first.next().unwrap_or_default().to_owned(),
         authorization: header("authorization"),
         user_agent: header("user-agent"),
         headers: headers.clone(),
         body: String::from_utf8_lossy(&buffer[head_end..]).to_string(),
-    });
-    true
+    })
 }
 
 /// Sends `answer` on `socket` once its gate lets it go and its delay has passed, then closes it.

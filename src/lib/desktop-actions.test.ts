@@ -2,12 +2,13 @@ import fs from "node:fs";
 import path from "node:path";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
-import { DESKTOP_ACTIONS, NOT_ON_DESKTOP, desktopAction, mayWrite, type ActionModule, type DesktopAction } from "./desktop-actions";
+import { DESKTOP_ACTIONS, NATIVE_ON_DESKTOP, NOT_ON_DESKTOP, desktopAction, mayWrite, type ActionModule, type DesktopAction } from "./desktop-actions";
 
 /*
   The desktop's action allowlist (src/lib/desktop-actions.ts) against the code:
-    - every export of every "use server" module is in the allowlist or in NOT_ON_DESKTOP, never both,
-      and each entry names an export of its module;
+    - every export of every "use server" module is in exactly one of the three lists: the allowlist,
+      NOT_ON_DESKTOP or NATIVE_ON_DESKTOP (the desktop's own sign-in, 8t), and each entry names an
+      export of its module;
     - the allowlist is exactly what the interface (every module outside src/server) imports, less
       the three actions that start a browser session and WEBSITE_ONLY's, each imported by its one
       listed module alone; nothing else NOT_ON_DESKTOP lists is imported;
@@ -134,17 +135,33 @@ describe("the desktop's action allowlist", () => {
       }
     }
     expect(twice, "an exported name used by two modules (the allowlist names actions by their exported names)").toEqual([]);
-    const both = Object.keys(DESKTOP_ACTIONS).filter((name) => Object.hasOwn(NOT_ON_DESKTOP, name));
-    expect(both, "in DESKTOP_ACTIONS and NOT_ON_DESKTOP").toEqual([]);
-    const unlisted = [...exported.keys()].filter((name) => !Object.hasOwn(DESKTOP_ACTIONS, name) && !Object.hasOwn(NOT_ON_DESKTOP, name));
-    expect(unlisted, "exported actions in neither DESKTOP_ACTIONS nor NOT_ON_DESKTOP: list each, with its kind (read or write) (docs/2.0/FEATURE_PARITY.md, \"Writes\") or why the desktop does not call it").toEqual([]);
+    const lists = { DESKTOP_ACTIONS, NOT_ON_DESKTOP, NATIVE_ON_DESKTOP };
+    const inTwo = Object.entries(lists).flatMap(([first, a], i) =>
+      Object.entries(lists)
+        .slice(i + 1)
+        .flatMap(([second, b]) => Object.keys(a).filter((name) => Object.hasOwn(b, name)).map((name) => `${name}: ${first} and ${second}`)),
+    );
+    expect(inTwo, "in two lists: each export is called on the server, refused, or done on the device, never two of them").toEqual([]);
+    const unlisted = [...exported.keys()].filter((name) => !Object.values(lists).some((list) => Object.hasOwn(list, name)));
+    expect(unlisted, "exported actions in none of DESKTOP_ACTIONS, NOT_ON_DESKTOP and NATIVE_ON_DESKTOP: list each, with its kind (read or write) (docs/2.0/FEATURE_PARITY.md, \"Writes\") or why the desktop does not call it").toEqual([]);
     const wrong = Object.entries(DESKTOP_ACTIONS)
       .filter(([name, entry]) => exported.get(name) !== entry.module)
       .map(([name, entry]) => `${name}: listed in ${entry.module}, exported by ${exported.get(name) ?? "no module"}`);
     expect(wrong).toEqual([]);
-    const gone = Object.keys(NOT_ON_DESKTOP).filter((name) => !exported.has(name));
-    expect(gone, "NOT_ON_DESKTOP entries no module exports").toEqual([]);
+    const gone = [...Object.keys(NOT_ON_DESKTOP), ...Object.keys(NATIVE_ON_DESKTOP)].filter((name) => !exported.has(name));
+    expect(gone, "NOT_ON_DESKTOP and NATIVE_ON_DESKTOP entries no module exports").toEqual([]);
     expect(Object.keys(DESKTOP_ACTIONS)).toHaveLength(79);
+  });
+
+  it("does the sign-in on the device: loginAction alone, with its reason, which neither the server's action call nor a refusal takes", () => {
+    // The desktop signs in through its shell's sign_in, which keeps the token in the operating
+    // system's store (ADR 0006): the web's form calls loginAction, which the build runs on the device
+    // (apps/desktop/src/platform/sign-in.ts). The other two that start a browser session stay refused.
+    expect(Object.keys(NATIVE_ON_DESKTOP)).toEqual(["loginAction"]);
+    for (const reason of Object.values(NATIVE_ON_DESKTOP)) expect(reason.trim().length).toBeGreaterThan(20);
+    expect(Object.hasOwn(NOT_ON_DESKTOP, "loginAction")).toBe(false);
+    for (const name of SESSION_STARTERS) expect(Object.hasOwn(DESKTOP_ACTIONS, name), `${name} would start a session on the server for the desktop`).toBe(false);
+    expect(SESSION_STARTERS.filter((name) => name !== "loginAction").every((name) => Object.hasOwn(NOT_ON_DESKTOP, name))).toBe(true);
   });
 
   it("is exactly what the interface imports, less the actions that start a browser session", () => {

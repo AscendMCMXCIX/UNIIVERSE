@@ -5,11 +5,11 @@ import { describe, expect, it } from "vitest";
 
 /*
   The window's first frame (docs/2.0/decisions/0016-window-and-shell.md). The shell keeps the window
-  hidden until index.html has loaded, then shows it; until the app's first render, the window shows
-  index.html's own status line on the theme's background. So the native window's background colour,
-  index.html's theme colour and the web's own theme colour and token are one colour, and index.html
-  has no style element: Tauri gives each one a nonce, and a nonce in style-src turns off
-  'unsafe-inline' for the style attributes and elements the pages render.
+  hidden until index.html has loaded, then shows it; until the start's first render, the window shows
+  index.html's own frame on the theme's background (8s: an outline and, after 2 s, a status line).
+  So the native window's background colour, index.html's theme colour and the web's own theme colour
+  and token are one colour, and index.html has no style element: Tauri gives each one a nonce, and a
+  nonce in style-src turns off 'unsafe-inline' for the style attributes and elements the pages render.
 */
 
 interface TauriConfig {
@@ -39,17 +39,23 @@ describe("the window's first frame", () => {
     expect(html).not.toMatch(/<style[\s>]/i);
   });
 
-  it("is a status line in #app, styled by the design tokens' classes alone, which the app's first render replaces", () => {
-    const app = html.match(/<div id="app">([\s\S]*?)<\/div>/)?.[1]?.trim() ?? "";
-    const frame = app.match(/^<p\b([^>]*)>([^<]+)<\/p>$/);
-    expect(frame, `#app holds one paragraph: ${app}`).not.toBeNull();
-    const attributes = Object.fromEntries([...frame![1]!.matchAll(/([\w-]+)="([^"]*)"/g)].map((m) => [m[1]!, m[2]!]));
-    expect(attributes.role).toBe("status");
-    expect(attributes["data-testid"]).toBe("first-frame");
-    expect(frame![2]).toBe("Opening UNIIVERSE…");
-    expect(Object.keys(attributes)).not.toContain("style");
-    expect(attributes.class).toBeTruthy();
-    // No colour written out, no motion: the tokens' colours, and a frame that stays still.
-    expect(attributes.class).not.toMatch(/#|animate-|transition/);
+  it("is the frame in #app: outlines and a status line, with no text before the start's, styled by the design tokens' classes alone, which the start's first render replaces", () => {
+    // ADR 0022 decision 1 (8s): the outline of the page the start opens, from the frame's script (frame.test.ts).
+    const app = html.match(/<div id="app">([\s\S]*?)<\/div>\s*<script>/)?.[1]?.trim() ?? "";
+    expect(app, `#app holds the frame: ${app}`).toMatch(/^<div data-testid="first-frame" data-frame [^>]*>[\s\S]*<\/div>$/);
+    const tags = [...app.matchAll(/<(\w+)\b([^>]*)>/g)].map((m) => ({ tag: m[1]!, attributes: Object.fromEntries([...m[2]!.matchAll(/([\w-]+)(?:="([^"]*)")?/g)].map((a) => [a[1]!, a[2] ?? ""])) }));
+    const lines = tags.filter(({ attributes }) => "data-frame-line" in attributes);
+    expect(lines.map(({ tag, attributes }) => [tag, attributes.role])).toEqual([["p", "status"]]);
+    // No member data and no product name: the frame says nothing until its script adds the connecting line.
+    expect(app.replace(/<[^>]*>/g, "").trim()).toBe("");
+    for (const { tag, attributes } of tags) {
+      expect(Object.keys(attributes), tag).not.toContain("style");
+      expect(attributes.class, `${tag} has the tokens' classes`).toBeTruthy();
+      // No colour written out, no motion: the tokens' colours, and a frame that stays still.
+      expect(attributes.class).not.toMatch(/#|animate-|transition/);
+    }
+    // The frame's script comes after the frame and ahead of the bundle.
+    expect(html.indexOf("<script>")).toBeGreaterThan(html.indexOf('<div id="app">'));
+    expect(html.indexOf("<script>")).toBeLessThan(html.indexOf('<script type="module"'));
   });
 });

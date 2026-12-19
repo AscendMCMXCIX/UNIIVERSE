@@ -1,7 +1,8 @@
 use serde::ser::{Serialize, SerializeStruct, Serializer};
 
-/// Errors the commands return to the web view. Their text never holds a token or a password.
-#[derive(Debug, thiserror::Error)]
+/// Errors the commands return to the web view. Their text never holds a token or a password. A
+/// sign-in's outcome is kept with its attempt id (src/commands.rs), so an error is `Clone`.
+#[derive(Clone, Debug, thiserror::Error)]
 pub enum Error {
     #[error("this build has no valid server address: {0}")]
     Origin(String),
@@ -26,6 +27,31 @@ pub enum Error {
     TooLarge(usize),
     #[error("update: {0}")]
     Update(String),
+    /// A command's argument has not the shape it must have (a sign-in's attempt id that is not a
+    /// UUID): nothing was sent.
+    #[error("not a valid argument: {0}")]
+    Invalid(String),
+    /// A command's argument is longer than the shell takes (a sign-in's username or password):
+    /// nothing was sent.
+    #[error("the {0} is longer than {1} bytes")]
+    TooLong(&'static str, usize),
+    /// The web view does not use the data folder the start chose, or that could not be told (the
+    /// folder check, src/web_folder.rs): a sign-in is refused, and nothing was sent.
+    #[error("the app's web data folder is not the one it chose")]
+    DataFolder,
+    /// The start's protection checks did not pass (encryption-gate.md §3.2, §3.4, §3.11):
+    /// WebView2's policies, its crash-report folder, or in Memory the InPrivate check. A sign-in
+    /// is refused, and nothing was sent.
+    #[error("the app could not set up its web view to keep the team's data off the drive")]
+    Protection,
+    /// A copy-only route's answer, in a Disk process after a reading refused (`changed`,
+    /// encryption-gate.md §2.5): nothing of it may reach the copy on the disk.
+    #[error("the drive's protection changed since the app started")]
+    ProtectionChanged,
+    /// A copy-only route's answer, in a Disk process whose reading before the write failed
+    /// (encryption-gate.md §2.5): held this time; the next write reads again.
+    #[error("the drive's protection could not be read before the write")]
+    ProtectionUnread,
 }
 
 impl Error {
@@ -42,6 +68,12 @@ impl Error {
             Error::BadResponse => "badResponse",
             Error::TooLarge(_) => "tooLarge",
             Error::Update(_) => "update",
+            Error::Invalid(_) => "invalid",
+            Error::TooLong(..) => "tooLarge",
+            Error::DataFolder => "dataFolder",
+            Error::Protection => "protection",
+            Error::ProtectionChanged => "protectionChanged",
+            Error::ProtectionUnread => "protectionUnread",
         }
     }
 }
@@ -75,6 +107,12 @@ mod tests {
             (Error::BadResponse, "badResponse"),
             (Error::TooLarge(16), "tooLarge"),
             (Error::Update("no key".into()), "update"),
+            (Error::Invalid("the attempt".into()), "invalid"),
+            (Error::TooLong("password", 1_024), "tooLarge"),
+            (Error::DataFolder, "dataFolder"),
+            (Error::Protection, "protection"),
+            (Error::ProtectionChanged, "protectionChanged"),
+            (Error::ProtectionUnread, "protectionUnread"),
         ];
         for (error, kind) in cases {
             let value = serde_json::to_value(&error).unwrap();
@@ -83,5 +121,10 @@ mod tests {
                 serde_json::json!({ "kind": kind, "message": error.to_string() })
             );
         }
+        // An argument's message names the argument and the limit, never its value.
+        assert_eq!(
+            Error::TooLong("password", 1_024).to_string(),
+            "the password is longer than 1024 bytes"
+        );
     }
 }

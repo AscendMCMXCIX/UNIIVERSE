@@ -2,6 +2,7 @@
 
 - **Status:** Accepted, 9 Dec 2026 (phase 7). It amends ADR 0002, which says so at the top. It was built in steps during phase 7, which added the router's failure paths, the window's class from the running build's identifier, the refusal of Tauri's own addresses in both their forms, and, after the first Windows runs, the shell's own answer to a refused navigation's request; the evidence below says how far each part is verified.
 - **Amended by [ADR 0022](0022-connectivity-required.md)**, 11 Dec 2026: the first frame becomes the outline of the page the start opens. A small script ahead of the bundle chooses it from a stored route pattern, with no ids or query. It is still styled by the design tokens' classes alone. It shows no member data, and adds "Connecting to the server…" after 2 s. The show rule stays unless phase 8 measures it above 1 s median on Windows; then the window is shown at the frame's first paint.
+- **Amended by [ADR 0028](0028-window-state-read-retries-a-missing-file.md)**, 19 Dec 2026: the window state's read tries a missing file (NotFound) again too, within the same bound of five attempts and 37 ms, after Windows was seen to leave the file's name empty for a moment while a save's rename replaced it. The evidence below states the rule before it.
 
 ## Context
 
