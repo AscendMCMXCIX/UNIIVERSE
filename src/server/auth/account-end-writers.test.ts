@@ -15,8 +15,10 @@ import ts from "typescript";
       endAccountSessions in the same transaction;
     - every delete from sessions is in auth/sessions.ts, but the verify job's endRacedSessions, with
       its reason below;
-    - accountEnded has one caller, the desktop prelude, so nothing changes on the website: an ended
-      account's website token is refused as it always was;
+    - accountEnded has one caller, the desktop's answer to a token with no live session
+      (desktop/session-call.ts: noLiveSession), which the desktop prelude and the refresh's own lookup
+      alone use, so nothing changes on the website: an ended account's website token is refused as it
+      always was;
     - detachEndedNotes has one caller, reactivateWithTemporaryPassword, inside its transaction, so a
       plain reactivation and owner recovery never clear a note.
   Read from the source with TypeScript's parser. Writes in raw SQL are looked for too. A site this
@@ -186,8 +188,9 @@ describe("where sessions are deleted", () => {
 });
 
 describe("the notes' readers and their one writer that detaches", () => {
-  it("accountEnded is asked by the desktop prelude alone", () => {
-    expect(where(callsTo("accountEnded"))).toEqual(["desktop/session-call.ts: runDesktopSessionCall"]);
+  it("accountEnded is asked by the desktop's answer to a token with no live session alone, which the prelude and the refresh alone give", () => {
+    expect(where(callsTo("accountEnded"))).toEqual(["desktop/session-call.ts: noLiveSession"]);
+    expect(where(callsTo("noLiveSession"))).toEqual(["desktop/session-call.ts: runDesktopSessionCall", "desktop/session-endpoints.ts: desktopSessionSnapshot"]);
   });
 
   it("detachEndedNotes runs in reactivateWithTemporaryPassword alone, inside its transaction", () => {

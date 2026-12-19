@@ -52,6 +52,8 @@ export interface SessionLookup {
   sessionId: string;
   userId: string;
   expiresAt: Date;
+  /** When the session ends: its stored expiry, or 24 hours after sign-in, whichever comes first. It never moves (no renewal). */
+  endsAt: Date;
 }
 
 /** Resolves a token to its live session of the token's own kind, bumping last-seen at most once per interval. */
@@ -59,12 +61,13 @@ export async function findSession(db: Db, token: string, now: Date = new Date())
   const client = tokenClient(token);
   if (!client) return null;
   const [row] = await db
-    .select({ id: sessions.id, userId: sessions.userId, expiresAt: sessions.expiresAt, lastSeenAt: sessions.lastSeenAt })
+    .select({ id: sessions.id, userId: sessions.userId, expiresAt: sessions.expiresAt, createdAt: sessions.createdAt, lastSeenAt: sessions.lastSeenAt })
     .from(sessions)
     .where(and(eq(sessions.tokenHash, hashSessionToken(token)), ofKind(client), gt(sessions.expiresAt, now), gt(sessions.createdAt, signInCutoff(now))));
   if (!row) return null;
   if (now.getTime() - row.lastSeenAt.getTime() > SESSION_TOUCH_INTERVAL_MS) await db.update(sessions).set({ lastSeenAt: now }).where(eq(sessions.id, row.id));
-  return { sessionId: row.id, userId: row.userId, expiresAt: row.expiresAt };
+  const endsAt = new Date(Math.min(row.expiresAt.getTime(), row.createdAt.getTime() + SESSION_MAX_AGE_MS));
+  return { sessionId: row.id, userId: row.userId, expiresAt: row.expiresAt, endsAt };
 }
 
 /** The website's sign-out: a website token's row alone (the browser's own jar, account-jar.ts). */
