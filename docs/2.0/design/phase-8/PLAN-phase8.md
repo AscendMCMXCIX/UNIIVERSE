@@ -198,7 +198,7 @@
 - **Why.**
   - P8-SIGNOUT-NATIVE-LAST (local-protection §9): a page-first order leaves a live credential beside half-deleted data if the window closes mid-way.
   - Every cut of the native order lands on a start row that finishes the sign-out (local-protection §3.5).
-  - **The list.** Three paths in the merged design put a token into the pending end: a sign-out, a sign-in while a session is stored, and a late or unwritable sign-in answer (K12). With a single slot, a second token would overwrite the first before it reached the server, and that server session would live on to its 24-hour end.
+  - **The list.** Three paths in the merged design put a token into the pending end: a sign-out, a sign-in while a session is stored, and a late or unwritable sign-in answer (K12). The first two move the stored record's token, a live one or one an ended record kept (K3), the latter until its sign-in plus `MAX_LIFETIME_MS`: an expiry or a clock rule on the device's clock alone may have ended a session the server still holds (RV-N2-4), and a token the server has already ended costs one request, whose 401 drops it. With a single slot, a second token would overwrite the first before it reached the server, and that server session would live on to its 24-hour end.
 
 **K3. A removed member's hidden copy: a refused sign-in (`accountRefused`), or the PC's own session.**
 - **The conflict.**
@@ -223,7 +223,7 @@
     - Every other token keeps today's answer. An active account's old tokens get `signed-out`, noted or not: the lookup joins `users`. So a revocation tells an active account's PCs nothing new, and a plain reactivation (`account-admin.ts:187-200`) withdraws the answer with no code.
     - `/session/end` and every sign-in answer are unchanged, so SP6's identical refusals hold.
   - **The PC (8j, 8k, 8p, 8s).**
-    - **The token kept.** After an expiry, a clock end or any 401 but `account-ended`, the ended record keeps its last token for as long as the record lasts: until D4 #4 deletes it, or a sign-in, a sign-out or a removal. (With "P8-R: a week", for 7 days of hidden time.) Views carry no token, and the token goes to no other request. A refresh 200 for another account keeps none.
+    - **The token kept.** After an expiry, a clock end or any 401 but `account-ended`, the ended record keeps its last token for as long as the record lasts: until D4 #4 deletes it, or a sign-in, a sign-out or a removal. (With "P8-R: a week", for 7 days of hidden time.) Views carry no token, and the token goes to no other request but the server's end, once a sign-out or a sign-in lets the record go (K2). A refresh 200 for another account keeps none.
     - **The end check** sends that token to GET `/api/desktop/session`:
       - once at each start, after the window;
       - after any sign-in that did not succeed, at most once a minute;
@@ -876,7 +876,7 @@ The first Windows evidence (8a's attach probe, 8b's server on Windows) comes bef
     - the record's codec: `MAX_RECORD_BYTES` 2,400, `SNAPSHOT_BUDGET_BYTES` 1,300, `fit`;
     - the four page facts (`FACT_FIELDS`), and the retention field (K4), stored and limited to 1–365;
     - the clock rules: `CLOCK_TOLERANCE_MS` 5 min; `MAX_LIFETIME_MS` 24 h + 5 min; hidden time kept when the clock moves back;
-    - the ended record's token (K3): an expiry, a clock rule, or any 401 but `account-ended`, keeps the last token in the ended record for as long as the record lasts (D4 #4 deletes it at the hidden bound, K4); a refresh 200 for another account keeps none. With "P8-R: a week", `load` drops it once `ENDED_CHECK_MS` (7 days, the server's `ENDED_SESSION_KEEP_MS`) of hidden time has passed. Views carry no token, and `take_to_pending` still moves only a live one;
+    - the ended record's token (K3): an expiry, a clock rule, or any 401 but `account-ended`, keeps the last token in the ended record for as long as the record lasts (D4 #4 deletes it at the hidden bound, K4); a refresh 200 for another account keeps none. With "P8-R: a week", `load` drops it once `ENDED_CHECK_MS` (7 days, the server's `ENDED_SESSION_KEEP_MS`) of hidden time has passed. Views carry no token. `take_to_pending` and `replace` move the record's token to the pending end, a live one or one an ended record kept, the latter until its sign-in plus `MAX_LIFETIME_MS`, because the device's clock alone may have ended a session the server still holds (RV-N2-4);
     - `Sessions` on one credential thread: `load`, `live_token`, `ended_token`, `holds(sent)`, `replace`, `forget_if`, `update_if`, `take`, `take_to_pending`, and the pending list.
   - **`secure.rs`:** stores bytes, under the target names `desktop-session:<identifier>@<host[:port]>` and `desktop-session-end:<identifier>@<host[:port]>`, with Local persistence. Phase 7's `desktop-session@<host>` name (`secure.rs:33`) is not migrated: it never shipped.
   - **`lib.rs`:** builds the names from the identifier and the server's authority.
@@ -924,7 +924,7 @@ The first Windows evidence (8a's attach probe, 8b's server on Windows) comes bef
     - RC10: a 403, or any sign-in refusal, changes nothing itself; with an ended token held, it starts one end check;
     - RC13: no reply, status or error carries a known token.
   - RC17 (new): image and branding fetches carry no web-view header (`Origin`, `Sec-Fetch-*`, `Cookie`; server.md §3.16.6).
-  - RC18 (new, K3): a 401 `account-ended` on the refresh, the action call and the end check deletes the record, only while it holds the token sent. `signed-out`, a bare 401, an unknown code, 403, 426, 429, 5xx and no answer never delete. An ended record's token goes to no other request.
+  - RC18 (new, K3): a 401 `account-ended` on the refresh, the action call and the end check deletes the record, only while it holds the token sent. `signed-out`, a bare 401, an unknown code, 403, 426, 429, 5xx and no answer never delete. An ended record's token goes to no other request but the server's end, after a sign-out or a sign-in (K2).
   - RC19 (new, K3): the end check's triggers. One at start; one after a refused sign-in (not two within a minute); one on focus (not two within an hour); never two at once; none after a start that failed to end the record.
   - `native.test.ts`; `client-version.test.ts`, unchanged.
   - N3, N4, N9 and N13 in the stub check.
