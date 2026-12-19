@@ -7,13 +7,43 @@
 export type LogLevel = "debug" | "info" | "warn" | "error";
 
 const SECRET_KEY = /(password|passwd|secret|token|cookie|authorization|api[-_]?key|database_url|connection|session)/i;
+/** A value that starts like a secret goes whole. */
 const SECRET_VALUE = /^(RGAPI-[0-9a-f-]{20,}|postgres(ql)?:\/\/|[sd]1\.[A-Za-z0-9_-]{30,}|eyJ[A-Za-z0-9_-]{10,}\.)/i;
+/**
+ * The same shapes anywhere in a value ("Bearer d1.…", an error's "lookup failed for s1.…"): each match
+ * goes, the rest of the text stays. Riot keys, connection strings to their end, session tokens (the
+ * website's s1. and the desktop's d1.) and JSON web tokens with all their parts.
+ */
+const SECRET_ANYWHERE = /RGAPI-[0-9a-f-]{20,}|postgres(?:ql)?:\/\/[^\s"'<>]*|[sd]1\.[A-Za-z0-9_-]{30,}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_.-]*/gi;
+
+/** A text as it may be written: "[redacted]" if it starts like a secret, else every secret in it replaced, then cut at 2,000 characters. */
+function redactText(value: string): string {
+  if (SECRET_VALUE.test(value)) return "[redacted]";
+  const replaced = value.replace(SECRET_ANYWHERE, "[redacted]");
+  return replaced.length > 2000 ? `${replaced.slice(0, 2000)}…` : replaced;
+}
+
+/**
+ * An error as it may be written: its name, its message redacted, and outside production the start of
+ * its stack. The stack's first lines repeat the message as it was thrown, so they are rebuilt from the
+ * redacted message, and each frame (up to five) goes through the same replacement.
+ */
+function redactError(error: Error): { name: string; message: string; stack: string | undefined } {
+  const message = redactText(String(error.message ?? ""));
+  if (process.env.NODE_ENV === "production" || !error.stack) return { name: error.name, message, stack: undefined };
+  const frames = error.stack
+    .split("\n")
+    .filter((line) => /^\s*at\s/.test(line))
+    .slice(0, 5)
+    .map((line) => line.replace(SECRET_ANYWHERE, "[redacted]"));
+  return { name: error.name, message, stack: [message ? `${error.name}: ${message}` : error.name, ...frames].join("\n") };
+}
 
 export function redact(value: unknown, depth = 0): unknown {
   if (value === null || value === undefined) return value;
-  if (typeof value === "string") return SECRET_VALUE.test(value) ? "[redacted]" : value.length > 2000 ? `${value.slice(0, 2000)}…` : value;
+  if (typeof value === "string") return redactText(value);
   if (typeof value !== "object" || depth > 4) return value;
-  if (value instanceof Error) return { name: value.name, message: redact(value.message), stack: process.env.NODE_ENV === "production" ? undefined : value.stack?.split("\n").slice(0, 6).join("\n") };
+  if (value instanceof Error) return redactError(value);
   if (Array.isArray(value)) return value.slice(0, 50).map((v) => redact(v, depth + 1));
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(value as Record<string, unknown>)) out[k] = SECRET_KEY.test(k) ? "[redacted]" : redact(v, depth + 1);
