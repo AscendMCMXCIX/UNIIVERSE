@@ -2,7 +2,8 @@ import { createElement, isValidElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CopyStop, type StopCopy } from "./copy-lifecycle";
-import { StartScreen, startScreen, type StartView } from "./start-screen";
+import { CHANGED_LINES, MEMORY_LINE } from "./session-screens";
+import { ChangedLine, StartScreen, startScreen, type StartView } from "./start-screen";
 
 /*
   The start screen (start-screen.tsx): what it draws for each view, read from the markup React
@@ -21,6 +22,33 @@ const text = (html: string) =>
     .trim();
 
 describe("what the start screen draws", () => {
+  it("a session screen (8s): its title as the heading, its body, its actions labelled, the first focused, with its kind and reason", () => {
+    const html = markup({ kind: "session", screen: "connectionNeeded", reason: "notServer" });
+    expect(html).toContain('data-testid="start-session"');
+    expect(html).toContain('data-kind="connectionNeeded"');
+    expect(html).toContain('data-reason="notServer"');
+    expect(text(html)).toBe("The server is needed to continue The server is not answering properly; your internet connection is working. Try again Sign out on this PC");
+    expect(html).toMatch(/<button[^>]*autofocus[^>]*data-testid="start-tryAgain"/);
+    expect(html).toContain('data-testid="start-signOut"');
+    // A screen with no action focuses its heading instead.
+    const signingOut = markup({ kind: "session", screen: "signingOut" });
+    expect(signingOut).toMatch(/<h1[^>]*tabindex="-1"[^>]*>Signing out…<\/h1>/);
+    expect(signingOut).not.toContain("<button");
+  });
+
+  it("a Memory start's line: encryption-gate.md §5.1's, in place of the stage's (8s)", () => {
+    expect(text(markup({ kind: "stage", stage: "opening", slow: false, memory: true }))).toBe(MEMORY_LINE);
+  });
+
+  it("the line after a change mid-session (8s): §5.4's, by its reason, as a status", () => {
+    for (const change of ["suspended", "notConfirmed"] as const) {
+      const html = renderToStaticMarkup(createElement(ChangedLine, { change }));
+      expect(html).toContain('role="status"');
+      expect(html).toContain(`data-change="${change}"`);
+      expect(text(html)).toBe(text(CHANGED_LINES[change]));
+    }
+  });
+
   it("the stage line, as a polite status, with the replacement's reason and the notice at 15 s", () => {
     const line = markup({ kind: "stage", stage: { replacing: "damaged" }, slow: true });
     expect(line).toContain('role="status"');
@@ -112,6 +140,32 @@ describe("when the start screen draws", () => {
     screen.done();
   });
 
+  it("measures its 1.5 s and 15 s from the start's beginning, not from when it is made (8s: the status and its check come first)", () => {
+    // Made 1 s into the start: the line half a second later, the notice 14 s later.
+    const late = recordingRoot();
+    const one = startScreen(late, { ...actions, repair: () => {} }, { elapsedMs: 1000 });
+    vi.advanceTimersByTime(499);
+    expect(late.views).toEqual([]);
+    vi.advanceTimersByTime(1);
+    expect(late.views).toEqual([{ kind: "stage", stage: "opening", slow: false }]);
+    vi.advanceTimersByTime(14_000 - 500);
+    expect(late.views.slice(1)).toEqual([{ kind: "stage", stage: "opening", slow: true }]);
+    one.done();
+    // Made 2 s in: the line at once, as it is made; made 16 s in, with the notice.
+    const due = recordingRoot();
+    const two = startScreen(due, { ...actions, repair: () => {} }, { elapsedMs: 2000 });
+    expect(due.views).toEqual([{ kind: "stage", stage: "opening", slow: false }]);
+    two.done();
+    const slow = recordingRoot();
+    const three = startScreen(slow, { ...actions, repair: () => {} }, { elapsedMs: 16_000, memory: true });
+    expect(slow.views).toEqual([{ kind: "stage", stage: "opening", slow: true, memory: true }]);
+    three.stage("creating");
+    expect(slow.views.slice(1)).toEqual([{ kind: "stage", stage: "creating", slow: true, memory: true }]);
+    three.done();
+    vi.advanceTimersByTime(60_000);
+    expect([late.views.length, due.views.length, slow.views.length]).toEqual([2, 1, 2]);
+  });
+
   it("says it is setting up a copy when there is none yet, or only an unfinished one, until the worker says more", () => {
     for (const state of [{ state: "none" }, { state: "incomplete" }] as const) {
       const root = recordingRoot();
@@ -124,7 +178,7 @@ describe("when the start screen draws", () => {
     // A sealed copy is opened: the line says so until the worker says more.
     const root = recordingRoot();
     const screen = startScreen(root, { ...actions, repair: () => {} });
-    screen.found({ state: "sealed", seal: { format: 1, copyId: "copy-1", createdAt: "2026-12-01T00:00:00.000Z", createdBy: "empty", pgMajor: 19, app: "2.0.0" } });
+    screen.found({ state: "sealed", seal: { format: 1, copyId: "copy-1", createdAt: "2026-12-01T00:00:00.000Z", createdBy: "empty", pgMajor: 19, app: "2.0.0", account: null } });
     vi.advanceTimersByTime(1500);
     expect(root.views.at(-1)).toEqual({ kind: "stage", stage: "opening", slow: false });
     screen.done();

@@ -218,15 +218,16 @@ describe("the release budget", () => {
     expect(withinBudget({ scripts: 1, bytes: 2049 })).toBe(false);
   });
 
-  it("fits the shell's own policy: 24 files and the early inline script come within 2,048 bytes, a 25th hash too", () => {
+  it("fits the shell's own policy: 24 files and the page's two inline scripts (the early one, the frame's: 8s) come within 2,048 bytes, a 26th hash too", () => {
     const csp = JSON.parse(readFileSync(join(desktop, "src-tauri", "tauri.conf.json"), "utf8")).app.security.csp;
     const scripts = Object.fromEntries(Array.from({ length: 24 }, (_, i) => [`assets/chunk-${i}.js`, `chunk(${i});`]));
-    const dir = folder("budget", { ...scripts, "index.html": "<script>early()</script>" });
+    const dir = folder("budget", { ...scripts, "index.html": "<script>early()</script><div id=\"app\"></div><script>frame()</script>" });
     const policy = servedPolicy(dir, csp);
     expect(policy.scripts).toBe(24);
+    expect(policy.inlineScripts).toBe(2);
     // Each hash adds 54 bytes: a space and 'sha256-<44 characters>'.
     const bare = servedPolicy(folder("budget-bare", { "index.html": "" }), csp);
-    expect(policy.bytes).toBe(bare.bytes + 25 * 54);
+    expect(policy.bytes).toBe(bare.bytes + 26 * 54);
     expect(withinBudget(policy)).toBe(true);
   });
 });

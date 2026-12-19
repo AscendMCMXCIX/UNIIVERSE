@@ -4,14 +4,23 @@ import { fileURLToPath } from "node:url";
 import { expect, test, type Page } from "@playwright/test";
 import { connectSrcProblems, RELEASE_BUDGET, samePolicy, servedPolicy } from "../build/policy.mjs";
 import { RESOURCE_ICON_ASSETS } from "../../../src/domain/resource-entry.ts";
-import { IMAGE_BASE } from "./helpers";
+import { DEFAULT_INSTALLATION_NAME } from "../build/installation-name.ts";
+import { IMAGE_BASE, liveStatus, SIGNED_OUT, STAND_IN_ACCOUNT, STAND_IN_SESSION, withSessionShell } from "./helpers";
 
 /*
   The release flavor (vite.config.ts): dist/, the folder the shell embeds, served by vite preview
-  (playwright.config.ts, project "release"). It starts on the local copy with nobody signed in
-  (src/platform/start-inputs.ts), through the same start as the test flavor (src/platform/start.ts).
-  The demo database, the address parameters (?as=, ?store=, ?riot=, ?migrations=) and the test
-  hooks are the test flavor's alone (src/testing/start-inputs.ts), so here they change nothing.
+  (playwright.config.ts, project "release"). Its start reads native's session status first
+  (src/platform/start-inputs.ts, start.ts: 8s), so every test here runs it under a stand-in for the
+  shell's session commands (e2e/helpers.ts, withSessionShell), with a synthetic status: signed out,
+  or live for a synthetic account. The demo database, the address parameters (?as=, ?store=, ?riot=,
+  ?migrations=) and the test hooks are the test flavor's alone (src/testing/start-inputs.ts), so here
+  they change nothing.
+
+  Signed out, nothing of the copy is opened or made: no worker, no entry in the origin-private file
+  system; the pages that render signed out read through the refusing database, whose refusals name
+  their table alone (refusing-db.ts). Live, on a drive the status confirms ("disk"), the encryption
+  notice comes before the first copy (row 13), and a copy sealed for another account stops the start
+  with nothing opened or deleted (row 9).
 
   Every test here carries @release in its title: the release project runs the tests so tagged, in
   this spec and in any other (playwright.config.ts). This spec's checks hold only for the release
@@ -30,15 +39,20 @@ const TAURI_CONFIG = join(desktop, "src-tauri", "tauri.conf.json");
 /** The test flavor's hooks, which the release build must not have. */
 const HOOKS = ["__desktopDb", "__desktopRouter", "__desktopNavTimings", "__desktopBoot"];
 
-/** What the empty copy says when a page needs the team (src/server/repositories/team.ts, TEAM_NOT_SYNCED). */
-const TEAM_NOT_SYNCED = "The team has not been synced to this device yet.";
+/** The web folder's key for the encryption notice (src/platform/web-folder.ts, NOTICE_KEY). */
+const NOTICE_KEY = "uniiverse:encryption-notice";
+/** What the refusing database logs for each refused call (src/platform/refusing-db.ts, REFUSED_LINE). */
+const REFUSED_LINE = "[desktop] signed out: a database call was refused";
+/** A blank page of the app's origin, answered here with no policy, to read the private file system beside the app. */
+const BLANK = "/e2e-blank";
 
-/** Every request the page and its workers send, from before the first navigation, and every console error. */
-function watch(page: Page): { requests: URL[]; errors: string[] } {
-  const seen = { requests: [] as URL[], errors: [] as string[] };
+/** Every request the page and its workers send, from before the first navigation, and every console error and info line. */
+function watch(page: Page): { requests: URL[]; errors: string[]; info: string[] } {
+  const seen = { requests: [] as URL[], errors: [] as string[], info: [] as string[] };
   page.on("request", (request) => seen.requests.push(new URL(request.url())));
   page.on("console", (message) => {
     if (message.type() === "error") seen.errors.push(message.text());
+    if (message.type() === "info") seen.info.push(message.text());
   });
   return seen;
 }
@@ -46,21 +60,49 @@ function watch(page: Page): { requests: URL[]; errors: string[] } {
 /** The hooks the window has: none, in the release build. */
 const hooks = (page: Page) => page.evaluate((names) => names.filter((name) => name in window), HOOKS);
 
-/** The names at the root of the origin-private file system, where the local copies live. */
-const originPrivateRoot = (page: Page) =>
+/** The names at the root of the origin-private file system, where the local copies live, read from a blank page of the origin. */
+async function originPrivateRoot(page: Page): Promise<string[]> {
+  const blank = await page.context().newPage();
+  try {
+    await blank.goto(BLANK);
+    return await blank.evaluate(async () => {
+      const root = await navigator.storage.getDirectory();
+      const names: string[] = [];
+      for await (const name of (root as unknown as { keys(): AsyncIterable<string> }).keys()) names.push(name);
+      return names.sort();
+    });
+  } finally {
+    await blank.close();
+  }
+}
+
+/** The seal beside the local copy (src/platform/copy-files.ts), read from a blank page of the origin. */
+async function seal(page: Page): Promise<Record<string, unknown>> {
+  const blank = await page.context().newPage();
+  try {
+    await blank.goto(BLANK);
+    return await blank.evaluate(async () => {
+      const root = await navigator.storage.getDirectory();
+      return JSON.parse(await (await (await root.getFileHandle("uniiverse-copy.json")).getFile()).text()) as Record<string, unknown>;
+    });
+  } finally {
+    await blank.close();
+  }
+}
+
+/** Whether the app's window can reach the private file system: a Memory start takes it away (src/platform/opfs-guard.ts). */
+const opfsReachable = (page: Page) =>
   page.evaluate(async () => {
-    const root = await navigator.storage.getDirectory();
-    const names: string[] = [];
-    for await (const name of (root as unknown as { keys(): AsyncIterable<string> }).keys()) names.push(name);
-    return names.sort();
+    try {
+      await navigator.storage.getDirectory();
+      return true;
+    } catch (error) {
+      return (error as Error).name;
+    }
   });
 
-/** The seal beside the local copy (src/platform/copy-files.ts). */
-const seal = (page: Page) =>
-  page.evaluate(async () => {
-    const root = await navigator.storage.getDirectory();
-    return JSON.parse(await (await (await root.getFileHandle("uniiverse-copy.json")).getFile()).text()) as Record<string, unknown>;
-  });
+/** Whether the copy's worker was asked for: the start opened (or made) the copy. */
+const workerAsked = (requests: URL[]) => requests.some((url) => /\/assets\/db\.worker-[\w-]+\.js$/.test(url.pathname));
 
 /**
  * No demo image and no source map was asked for, and every request went to the app's own origin, or
@@ -70,57 +112,160 @@ function expectOwnRequestsOnly(requests: URL[], origin: string): void {
   expect(requests.filter((url) => url.pathname.endsWith("/demo-db.tar.gz")).map(String)).toEqual([]);
   expect(requests.filter((url) => url.pathname.endsWith(".map")).map(String)).toEqual([]);
   expect(requests.filter((url) => url.origin !== origin && !url.href.startsWith(IMAGE_BASE)).map(String)).toEqual([]);
-  // Not vacuous: the page's scripts and the database worker's were seen.
+  // Not vacuous: the page's scripts were seen.
   expect(requests.filter((url) => url.pathname.startsWith("/assets/") && url.pathname.endsWith(".js")).length).toBeGreaterThan(1);
-  expect(requests.some((url) => /\/assets\/db\.worker-[\w-]+\.js$/.test(url.pathname))).toBe(true);
 }
 
-for (const address of ["/team", "/team?as=local-owner", "/team?as=member&store=memory&riot=on"]) {
-  test(`${address}: nobody is signed in, whatever the address says, so the page asks for a sign-in @release`, async ({ page, baseURL }) => {
+test.beforeEach(async ({ context }) => {
+  await context.route(`**${BLANK}`, (route) => route.fulfill({ contentType: "text/html", body: "<!doctype html><title>blank</title>" }));
+});
+
+const signIn = (page: Page) => expect(page.getByRole("heading", { level: 1, name: "Sign in" })).toBeVisible({ timeout: 60_000 });
+
+for (const [address, next] of [
+  ["/team", "%2Fteam"],
+  ["/team?as=local-owner", "%2Fteam%3Fas%3Dlocal-owner"],
+  ["/team?as=member&store=memory&riot=on", "%2Fteam%3Fas%3Dmember%26store%3Dmemory%26riot%3Don"],
+] as const) {
+  test(`${address}: nobody is signed in, whatever the address says, so the page asks for a sign-in, with nothing of the copy opened @release`, async ({ page, baseURL }) => {
+    const shell = await withSessionShell(page, SIGNED_OUT);
     const seen = watch(page);
     await page.goto(address);
-    await expect(page.getByRole("heading", { level: 1, name: "Sign in" })).toBeVisible({ timeout: 60_000 });
-    await expect(page).toHaveURL(/\/login$/);
+    await signIn(page);
+    await expect(page).toHaveURL(new RegExp(`/login\\?next=${next}$`));
     await expect(page.getByTestId("login-form")).toBeVisible();
     await page.waitForLoadState("networkidle");
 
     expect(await hooks(page)).toEqual([]);
-    // The local copy, made empty, and its seal: never one of the prototype's demo copies.
-    expect(await originPrivateRoot(page)).toEqual(["uniiverse-copy", "uniiverse-copy.json"]);
-    expect(await seal(page)).toMatchObject({ format: 1, createdBy: "empty", pgMajor: 19 });
+    // The status, once, with no check: nothing was sent to the server for it.
+    expect(shell.calls).toEqual([{ command: "session_status", refresh: false }]);
+    // No copy, no worker; a status that names no confirmed drive takes the private file system away (Memory).
+    expect(workerAsked(seen.requests)).toBe(false);
+    expect(await opfsReachable(page)).toBe("NotAllowedError");
+    expect(await originPrivateRoot(page)).toEqual([]);
     expectOwnRequestsOnly(seen.requests, new URL(baseURL!).origin);
   });
 }
 
+test("signed out on a confirmed drive: the window keeps the private file system, and nothing is made in it @release", async ({ page }) => {
+  await withSessionShell(page, { ...SIGNED_OUT, copy: "disk" });
+  const seen = watch(page);
+  await page.goto("/team");
+  await signIn(page);
+  await page.waitForLoadState("networkidle");
+  expect(await opfsReachable(page)).toBe(true);
+  expect(workerAsked(seen.requests)).toBe(false);
+  expect(await originPrivateRoot(page)).toEqual([]);
+});
+
+test("a signed-out start at / goes to the sign-in, not to /public's alert (phase 7's tracked item, closed by 8s) @release", async ({ page }) => {
+  await withSessionShell(page, SIGNED_OUT);
+  const seen = watch(page);
+  await page.goto("/");
+  await signIn(page);
+  await expect(page).toHaveURL(/\/login$/);
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  expect(workerAsked(seen.requests)).toBe(false);
+});
+
+test("signed out, the sign-in's only database reads are the branding's, each refused, and the page shows the installation's name @release", async ({ page }) => {
+  await withSessionShell(page, SIGNED_OUT);
+  const seen = watch(page);
+  await page.goto("/login");
+  await signIn(page);
+  await page.waitForLoadState("networkidle");
+  const refused = seen.info.filter((line) => line.startsWith(REFUSED_LINE));
+  expect(refused.length).toBeGreaterThan(0);
+  // Each names its table, never the query: the brand's assets and its settings alone.
+  expect(new Set(refused)).toEqual(new Set([`${REFUSED_LINE} (brand_assets)`, `${REFUSED_LINE} (app_settings)`]));
+  await expect(page.getByText(DEFAULT_INSTALLATION_NAME, { exact: true }).first()).toBeVisible();
+});
+
+test("signed out, /privacy opens with the installation's name, as the gate allows it @release", async ({ page }) => {
+  await withSessionShell(page, SIGNED_OUT);
+  await page.goto("/privacy");
+  await expect(page.getByRole("heading", { level: 1, name: "Privacy" })).toBeVisible({ timeout: 60_000 });
+  await expect(page).toHaveURL(/\/privacy$/);
+  await expect(page.getByText(`${DEFAULT_INSTALLATION_NAME} is a private app for one League of Legends team.`, { exact: false })).toBeVisible();
+});
+
+test("live on a confirmed drive: the encryption notice before the first copy, which Continue makes, sealed for the account; the next start shows no notice (row 13) @release", async ({ page }) => {
+  const shell = await withSessionShell(page, liveStatus());
+  const seen = watch(page);
+  await page.goto("/privacy");
+  const notice = page.getByTestId("start-session");
+  await expect(notice).toHaveAttribute("data-kind", "encryptionNotice", { timeout: 60_000 });
+  await expect(notice.getByRole("heading", { level: 1, name: "Your team's data on this PC" })).toBeVisible();
+  // The check answered first; nothing of the copy before Continue.
+  expect(shell.calls).toEqual([
+    { command: "session_status", refresh: false },
+    { command: "session_status", refresh: true },
+  ]);
+  expect(workerAsked(seen.requests)).toBe(false);
+  expect(await originPrivateRoot(page)).toEqual([]);
+
+  await notice.getByTestId("start-continue").click();
+  await expect(page.getByRole("heading", { level: 1, name: "Privacy" })).toBeVisible({ timeout: 60_000 });
+  expect(await originPrivateRoot(page)).toEqual(["uniiverse-copy", "uniiverse-copy.json"]);
+  expect(await seal(page)).toMatchObject({ format: 1, createdBy: "empty", pgMajor: 19, account: STAND_IN_ACCOUNT });
+  expect(await page.evaluate((key) => localStorage.getItem(key), NOTICE_KEY)).toBe("shown");
+
+  await page.reload();
+  await expect(page.getByRole("heading", { level: 1, name: "Privacy" })).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByTestId("start-session")).toHaveCount(0);
+});
+
+test("a copy sealed for another account stops the start: nothing opened, nothing deleted, the seal as it was (row 9) @release", async ({ page }) => {
+  const shell = await withSessionShell(page, liveStatus());
+  await page.addInitScript((key) => {
+    try {
+      localStorage.setItem(key, "shown");
+    } catch {
+      // about:blank has no storage.
+    }
+  }, NOTICE_KEY);
+  await page.goto("/privacy");
+  await expect(page.getByRole("heading", { level: 1, name: "Privacy" })).toBeVisible({ timeout: 60_000 });
+  const made = await seal(page);
+  expect(made).toMatchObject({ account: STAND_IN_ACCOUNT });
+
+  const other = "00000000-0000-4000-8000-0000000000b2";
+  shell.status = liveStatus({ userId: other, snapshot: { ...STAND_IN_SESSION, userId: other } });
+  shell.checked = undefined;
+  const seen = watch(page);
+  await page.reload();
+  const stop = page.getByTestId("start-session");
+  await expect(stop).toHaveAttribute("data-kind", "foreignCopy", { timeout: 60_000 });
+  await expect(stop.getByTestId("start-signOut")).toBeVisible();
+  expect(workerAsked(seen.requests)).toBe(false);
+  expect(await originPrivateRoot(page)).toEqual(["uniiverse-copy", "uniiverse-copy.json"]);
+  expect(await seal(page)).toEqual(made);
+});
+
 test("the test migrations an address asks for change nothing: a migration that fails on any database is not run @release", async ({ page }) => {
-  await page.goto("/team?migrations=extra:e2e-broken");
-  await expect(page.getByRole("heading", { level: 1, name: "Sign in" })).toBeVisible({ timeout: 60_000 });
+  await withSessionShell(page, liveStatus());
+  await page.addInitScript((key) => {
+    try {
+      localStorage.setItem(key, "shown");
+    } catch {
+      // about:blank has no storage.
+    }
+  }, NOTICE_KEY);
+  await page.goto("/privacy?migrations=extra:e2e-broken");
+  await expect(page.getByRole("heading", { level: 1, name: "Privacy" })).toBeVisible({ timeout: 60_000 });
   await expect(page.getByTestId("start-stop")).toHaveCount(0);
   const made = await seal(page);
-  await page.goto("/team?migrations=extra:e2e-broken");
-  await expect(page.getByRole("heading", { level: 1, name: "Sign in" })).toBeVisible({ timeout: 60_000 });
+  await page.goto("/privacy?migrations=extra:e2e-broken");
+  await expect(page.getByRole("heading", { level: 1, name: "Privacy" })).toBeVisible({ timeout: 60_000 });
   await expect(page.getByTestId("start-stop")).toHaveCount(0);
   expect(await seal(page)).toEqual(made);
 });
 
-test("a start at / goes to /public, which shows the router's alert on the empty copy until the first sync (tracked: phases 8 and 9) @release", async ({ page, baseURL }) => {
-  const seen = watch(page);
-  await page.goto("/");
-  await expect(page.getByRole("alert")).toHaveText("Something went wrong while opening this page.", { timeout: 60_000 });
-  await expect(page).toHaveURL(/\/public$/);
-  await page.waitForLoadState("networkidle");
-  // Because the copy holds no team yet: the first sync brings it (docs/2.0/SYNC.md §1).
-  expect(seen.errors.some((text) => text.includes(TEAM_NOT_SYNCED))).toBe(true);
-
-  expect(await hooks(page)).toEqual([]);
-  expect(await originPrivateRoot(page)).toEqual(["uniiverse-copy", "uniiverse-copy.json"]);
-  expectOwnRequestsOnly(seen.requests, new URL(baseURL!).origin);
-});
-
 test("dist/ holds the sites' icons, served from the app's own origin, and the shell's policy lets the page draw each @release", async ({ page, baseURL }) => {
+  await withSessionShell(page, SIGNED_OUT);
   const seen = watch(page);
   await page.goto("/team");
-  await expect(page.getByRole("heading", { level: 1, name: "Sign in" })).toBeVisible({ timeout: 60_000 });
+  await signIn(page);
   await page.waitForLoadState("networkidle");
   // The web's list of icons (build/resource-icons.ts emits each into dist/resource-icons/).
   const addresses = Object.values(RESOURCE_ICON_ASSETS);
@@ -165,13 +310,22 @@ test("the page comes with the shell's policy for dist/, within the release budge
   });
   const violations = () => page.evaluate(() => (window as unknown as { __policyViolations: Violation[] }).__policyViolations);
 
+  const shell = await withSessionShell(page, SIGNED_OUT);
   await page.goto("/team");
-  await expect(page.getByRole("heading", { level: 1, name: "Sign in" })).toBeVisible({ timeout: 60_000 });
+  await signIn(page);
   await page.waitForLoadState("networkidle");
   expect(await violations()).toEqual([]);
-  // A second start, at /: a new document, which goes to /public.
-  await page.goto("/");
-  await expect(page.getByRole("alert")).toHaveText("Something went wrong while opening this page.", { timeout: 60_000 });
+  // A second start, signed in on a confirmed drive, the notice already shown: a new document, which opens the copy in its worker.
+  shell.status = liveStatus();
+  await page.addInitScript((key) => {
+    try {
+      localStorage.setItem(key, "shown");
+    } catch {
+      // about:blank has no storage.
+    }
+  }, NOTICE_KEY);
+  await page.goto("/privacy");
+  await expect(page.getByRole("heading", { level: 1, name: "Privacy" })).toBeVisible({ timeout: 60_000 });
   await page.waitForLoadState("networkidle");
   expect(await violations()).toEqual([]);
 

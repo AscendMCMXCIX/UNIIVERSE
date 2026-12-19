@@ -37,6 +37,12 @@ vi.mock("./routes", async (importOriginal) => {
 });
 
 const { prepareInitial, buildTree, Slot } = await import("./app");
+const { setDesktopSession } = await import("../platform/session-state");
+const { PATTERN_KEY, routePatternInMemory, setFolderMode } = await import("../platform/web-folder");
+const { websiteAddress } = await import("../platform/website-address");
+
+/** A live session: the gate opens every page for it (session-gate.ts). */
+const LIVE = { userId: "8d7c6b5a-4e3f-4a2b-9c1d-0e9f8a7b6c5d", role: "player", label: "A", playerId: null, username: null, hasPassword: true, mustChangePassword: false, setupComplete: true } as const;
 
 let logged: ReturnType<typeof vi.spyOn>;
 beforeEach(() => {
@@ -210,6 +216,9 @@ describe("the error pages' reset key", () => {
 });
 
 describe("the first page", () => {
+  beforeEach(() => setDesktopSession(LIVE));
+  afterEach(() => setDesktopSession(null));
+
   it("is prepared with its failure when its module fails to load, rather than failing the start", async () => {
     const cause = new TypeError("Failed to fetch dynamically imported module: /assets/pages-1.js");
     const page: Loader = () => Promise.reject(cause);
@@ -230,3 +239,85 @@ describe("the first page", () => {
     expect(initial).toMatchObject({ location: { pathname: "/players", search: "tab=roles" }, match: null, failure: { error: thrown } });
   });
 });
+
+describe("the first page, through the gate (8s)", () => {
+  /** A window whose address the router's replaceState changes, with window.open recorded. */
+  function windowAt(pathname: string, search = "") {
+    const location = { pathname, search };
+    const opened: unknown[][] = [];
+    const replaced: string[] = [];
+    vi.stubGlobal("window", {
+      location,
+      history: {
+        replaceState: (_state: unknown, _title: string, href: string) => {
+          replaced.push(href);
+          const url = new URL(href, "https://tauri.localhost");
+          location.pathname = url.pathname;
+          location.search = url.search;
+        },
+      },
+      open: (...args: unknown[]) => void opened.push(args),
+    });
+    return { opened, replaced };
+  }
+  const page: Loader = async () => ({ default: () => null });
+  beforeEach(() => {
+    routes.match = (pathname: string) => ({ route: { dir: pathname === "/login" ? "login" : "(app)/players/[id]", pattern: pathname === "/login" ? ["login"] : ["players", { param: "id" }], page, segments: [{ dir: "", urlPart: "" }] }, params: {} }) as Match;
+  });
+  afterEach(() => setDesktopSession(null));
+
+  it("signed out: a member's page asks for the sign-in, with the page and its query to return to", async () => {
+    setDesktopSession(null);
+    const { replaced, opened } = windowAt("/players/42", "?tab=roles");
+    const initial = await prepareInitial();
+    expect(replaced).toEqual(["/login?next=%2Fplayers%2F42%3Ftab%3Droles"]);
+    expect(initial.location).toEqual({ pathname: "/login", search: "next=%2Fplayers%2F42%3Ftab%3Droles" });
+    expect(opened).toEqual([]);
+  });
+
+  it("signed out: the start page asks for the sign-in alone, and the website's own pages open on the website, the sign-in here", async () => {
+    setDesktopSession(null);
+    const start = windowAt("/");
+    expect((await prepareInitial()).location).toEqual({ pathname: "/login", search: "" });
+    expect(start.replaced).toEqual(["/login"]);
+    const website = windowAt("/public/leaderboards", "?x=1");
+    expect((await prepareInitial()).location).toEqual({ pathname: "/login", search: "" });
+    expect(website.opened).toEqual([[`${websiteAddress()}/public/leaderboards?x=1`, "_blank", "noopener,noreferrer"]]);
+  });
+
+  it("opens where accountEnded's Continue asks: the sign-in", async () => {
+    setDesktopSession(null);
+    const { replaced } = windowAt("/players/42");
+    expect((await prepareInitial({ at: "/login" })).location).toEqual({ pathname: "/login", search: "" });
+    expect(replaced).toEqual(["/login"]);
+  });
+
+  /** The web folder's local storage, as a map, for the folder's writes. */
+  function folderStorage() {
+    const stored = new Map<string, string>();
+    vi.stubGlobal("localStorage", { getItem: (key: string) => stored.get(key) ?? null, setItem: (key: string, value: string) => void stored.set(key, value), removeItem: (key: string) => void stored.delete(key) });
+    return stored;
+  }
+
+  it("live: the page asked for, and its pattern kept, never its id or query: in memory, in Memory", async () => {
+    const stored = folderStorage();
+    setDesktopSession(LIVE);
+    setFolderMode("memory");
+    const { replaced } = windowAt("/players/42", "?tab=roles");
+    expect((await prepareInitial()).location).toEqual({ pathname: "/players/42", search: "tab=roles" });
+    expect(replaced).toEqual([]);
+    expect(routePatternInMemory()).toBe("/players/[id]");
+    expect(stored).toEqual(new Map());
+  });
+
+  it("live, in a Disk start: the pattern of the page the start opened, in the web folder, and nothing of its id or query", async () => {
+    const stored = folderStorage();
+    setDesktopSession(LIVE);
+    setFolderMode("disk");
+    windowAt("/players/42", "?tab=roles");
+    await prepareInitial();
+    expect(stored).toEqual(new Map([[PATTERN_KEY, "/players/[id]"]]));
+    setFolderMode("memory");
+  });
+});
+

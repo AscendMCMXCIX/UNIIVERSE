@@ -3,6 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { linesOfAQuickStart, QUICK_START_MS, type SeenEntry } from "../../e2e/start-marks";
 import type { StartView } from "./start-screen";
 import { START_SCREEN_DELAY_MS } from "./start-screen-model";
+import { NativeError } from "./native";
+import { CONNECTION_MESSAGES, sessionScreen, type ConnectionReason } from "./session-screens";
 
 /*
   The desktop's start (start.ts), the same in both flavors, on inputs given here in place of
@@ -16,7 +18,7 @@ import { START_SCREEN_DELAY_MS } from "./start-screen-model";
   real inputs (e2e/).
 */
 
-const { log, nodes, inputs, element, held, reportCaught, windowLog, opening } = vi.hoisted(() => {
+const { log, nodes, inputs, element, held, reportCaught, windowLog, opening, shell, folder, windowSide } = vi.hoisted(() => {
   const log: unknown[][] = [];
   /** What each render was given, as it was given. */
   const nodes: unknown[] = [];
@@ -26,20 +28,55 @@ const { log, nodes, inputs, element, held, reportCaught, windowLog, opening } = 
   /** A first page still being prepared, while a test holds it. */
   const held: { page: Promise<unknown> | null } = { page: null };
   const copyInputs = { release: false, startWorker: () => null, store: undefined as string | undefined };
+  /**
+   * The stand-in shell: the status it gives without and with the check (refresh), or what it throws,
+   * and its sign-out's answer.
+   */
+  const shell = {
+    status: null as unknown,
+    checked: null as unknown,
+    checkFails: null as unknown,
+    checkHangs: false,
+    /** How long the check takes to answer (ms of the clock), when it answers. */
+    checkTakes: 0,
+    signOut: { restarting: false } as unknown,
+  };
   const inputs = {
     copy: () => (log.push(["copy"]), copyInputs),
+    sessionStatus: async ({ refresh }: { refresh: boolean }) => {
+      log.push(["sessionStatus", refresh]);
+      if (!refresh) return shell.status;
+      if (shell.checkHangs) return new Promise(() => {});
+      if (shell.checkTakes) await new Promise((resolve) => setTimeout(resolve, shell.checkTakes));
+      if (shell.checkFails) throw shell.checkFails;
+      return shell.checked;
+    },
+    signOut: async () => {
+      log.push(["signOut"]);
+      if (shell.signOut instanceof Error) throw shell.signOut;
+      return shell.signOut;
+    },
     session: async (db: unknown) => (log.push(["session", db]), "session"),
-    serverFacts: (): unknown => (log.push(["serverFacts"]), "facts"),
     opened: (client: unknown) => void log.push(["opened", client]),
     started: (report: unknown) => void log.push(["started", report]),
   } as Record<string, unknown>;
   const windowLog = { requestRepair: (copyId: string) => void log.push(["requestRepair", copyId]), markDamaged: (copyId: string, code?: string) => void log.push(["markDamaged", copyId, code]), read: () => ({ rebuilds: [] }) };
   /** What openCopy does in a test: by default, the sealed copy, opened. */
   const opening: { run: (deps: Record<string, (...args: unknown[]) => void>) => Promise<unknown> } = { run: async () => undefined };
-  return { log, nodes, inputs, element, held, reportCaught, windowLog, opening };
+  /** The web folder: the notice's marker, and what the copy's seal says. */
+  const folder = { noticeShown: true, finding: { state: "sealed", account: "" } as unknown };
+  /** The window's side: its restore and online listeners, and whether it knows of a network. */
+  const windowSide = { listeners: [] as Array<() => void>, online: true };
+  return { log, nodes, inputs, element, held, reportCaught, windowLog, opening, shell, folder, windowSide };
 });
 
-const SEAL = { format: 1, copyId: "copy-1", createdAt: "2026-12-10T12:00:00.000Z", createdBy: "image", pgMajor: 19, app: "2.0.0-test" };
+const ACCOUNT = "4b3a2c1d-0e9f-4a8b-8c7d-6e5f4a3b2c1d";
+const SNAPSHOT = { userId: ACCOUNT, role: "player", label: "A", playerId: null, username: "u", hasPassword: true, mustChangePassword: false, setupComplete: true };
+const FACTS = { riotConfigured: true, publicRiotData: false };
+const COMMON = { server: "https://server.invalid", updates: false };
+/** A live record on a PC whose drive is confirmed (copy "disk"): checked when the check answered. */
+const live = (fields: Record<string, unknown> = {}) => ({ ...COMMON, state: "live", userId: ACCOUNT, signedInAt: 1, expiresAt: 2, snapshot: SNAPSHOT, facts: FACTS, copy: "disk", ...fields });
+const SEAL = { format: 1, copyId: "copy-1", createdAt: "2026-12-10T12:00:00.000Z", createdBy: "image", pgMajor: 19, app: "2.0.0-test", account: ACCOUNT };
 const OPENED = { store: "opfs", client: "client", report: { type: "uniiverse:db-ready", mode: "open", applied: [], checkMs: 3.5 }, seal: SEAL };
 
 vi.mock("./start-inputs", () => ({ startInputs: inputs }));
@@ -49,27 +86,44 @@ vi.mock(import("./copy-lifecycle"), async (importOriginal) => ({
 }));
 vi.mock(import("./copy-store"), async (importOriginal) => {
   const { chooseStore } = await importOriginal();
-  return { chooseStore: vi.fn((requested: Parameters<typeof chooseStore>[0]) => (log.push(["chooseStore", requested]), chooseStore(requested))) };
+  return { chooseStore: vi.fn((mode: Parameters<typeof chooseStore>[0], requested?: Parameters<typeof chooseStore>[1]) => (log.push(["chooseStore", mode, requested]), chooseStore(mode, requested))) };
 });
 vi.mock("./copy-window", () => ({
   windowLog: () => windowLog,
-  windowCopyDeps: (copyInputs: unknown, store: unknown, given: unknown, handlers: Record<string, unknown>) => (log.push(["windowCopyDeps", copyInputs, store, given === windowLog]), { store, ...handlers }),
+  windowCopyDeps: (copyInputs: unknown, store: unknown, given: unknown, handlers: Record<string, unknown>) => (log.push(["windowCopyDeps", copyInputs, store, given === windowLog, handlers.account]), { store, ...handlers }),
+  readCopyFinding: async () => (log.push(["readCopyFinding"]), folder.finding),
   stopDetails: async () => (log.push(["stopDetails"]), "the details"),
   copyText: async () => {},
   reloadWindow: () => void log.push(["reloadWindow"]),
 }));
+vi.mock("./web-folder", () => ({
+  setFolderMode: (mode: unknown) => void log.push(["setFolderMode", mode]),
+  noticeShown: () => (log.push(["noticeShown"]), folder.noticeShown),
+  markNoticeShown: () => void log.push(["markNoticeShown"]),
+}));
+vi.mock("./start-window", () => ({
+  onRestoreOrOnline: (listener: () => void) => (windowSide.listeners.push(listener), () => void windowSide.listeners.splice(windowSide.listeners.indexOf(listener), 1)),
+  online: () => windowSide.online,
+  openWebsite: () => void log.push(["openWebsite"]),
+  hideWindowOpfs: () => void log.push(["hideWindowOpfs"]),
+}));
+vi.mock("./refusing-db", () => ({ refusingDb: () => (log.push(["refusingDb"]), Promise.resolve({ db: "refusing" })) }));
+vi.mock("../router/document", () => ({ loadDocument: (path: string) => (log.push(["loadDocument", path]), new Promise(() => {})) }));
 vi.mock("./db-create", () => ({ openDesktopDb: (client: unknown, options: unknown) => (log.push(["openDesktopDb", client, options]), Promise.resolve({ db: "db" })) }));
 vi.mock("./db-client", () => ({ setDbHandle: (handle: unknown) => void log.push(["setDbHandle", handle instanceof Promise]) }));
 vi.mock("./session-state", () => ({ setDesktopSession: (session: unknown) => void log.push(["setDesktopSession", session]) }));
-vi.mock("./server-facts", () => ({ setServerFacts: (facts: unknown) => void log.push(["setServerFacts", facts]) }));
+vi.mock("./server-facts", async (importOriginal) => ({ ...(await importOriginal<typeof import("./server-facts")>()), setServerFacts: (facts: unknown) => void log.push(["setServerFacts", facts]) }));
 vi.mock("./root-layout", () => ({ default: function RootLayout() {}, rootMetadata: async () => ({}) }));
-vi.mock("../router/app", () => ({ DesktopApp: function DesktopApp() {}, prepareInitial: async () => (log.push(["prepareInitial"]), (await held.page) ?? "initial") }));
+vi.mock("../router/app", () => ({
+  DesktopApp: function DesktopApp() {},
+  prepareInitial: async (options?: unknown) => (log.push(options && Object.keys(options).length ? ["prepareInitial", options] : ["prepareInitial"]), (await held.page) ?? "initial"),
+}));
 vi.mock("../router/boundaries", () => ({ reportCaught }));
 vi.mock("react-dom/client", () => ({
   createRoot: (at: unknown, options: unknown) => (log.push(["createRoot", at, options]), { render: (node: unknown) => void (nodes.push(node), log.push(["render", describeNode(node)])) }),
 }));
 
-/** What a render was given: the app with its notices, or the start screen's view. */
+/** What a render was given: the app with its notices, the app alone, or the start screen's view. */
 function describeNode(node: unknown): unknown {
   if (!isValidElement(node)) return node;
   const element = node as ReactElement<Record<string, unknown>>;
@@ -78,10 +132,12 @@ function describeNode(node: unknown): unknown {
     return children.map((child) => {
       const name = (child.type as { name: string }).name;
       if (name === "DesktopApp") return [name, Object.keys(child.props).sort(), child.props.initial];
+      if (name === "ChangedLine") return [name, child.props.change];
       const { notices: _notices, restart, ...rest } = child.props;
       return [name, { ...rest, restart: typeof restart }];
     });
   }
+  if ((element.type as { name?: string }).name === "DesktopApp") return ["DesktopApp", element.props.initial];
   return ["StartScreen", element.props.view as StartView];
 }
 
@@ -91,7 +147,7 @@ const { chooseStore } = await import("./copy-store");
 
 const original = { ...inputs };
 const page = { body: { textContent: "" }, getElementById: (id: string) => (id === "app" ? element : null) };
-const steps = () => log.map(([step]) => step);
+const steps = () => log.map(([step]) => step as string);
 /** Lets the start's promises settle, without moving the clock. */
 const settle = async () => {
   for (let i = 0; i < 50; i++) await Promise.resolve();
@@ -106,6 +162,10 @@ beforeEach(() => {
   held.page = null;
   opening.run = async () => OPENED;
   Object.assign(inputs, original);
+  Object.assign(shell, { status: live(), checked: live({ refreshed: true }), checkFails: null, checkHangs: false, checkTakes: 0, signOut: { restarting: false } });
+  Object.assign(folder, { noticeShown: true, finding: { state: "sealed", account: ACCOUNT } });
+  windowSide.listeners.length = 0;
+  windowSide.online = true;
   page.body.textContent = "";
   vi.stubGlobal("document", page);
 });
@@ -116,21 +176,25 @@ afterEach(() => {
 });
 
 describe("the start", () => {
-  it("chooses the store once, opens the copy, makes it the app's, sets the session and the server's facts, then renders the first page with the copy's notices", async () => {
+  it("reads the status, the seal and the notice's marker, waits for the check, chooses the store once, opens the copy for the account, makes it the app's, sets the session and the server's facts, then renders the first page with the copy's notices", async () => {
     await start();
-    expect(log.map(([step, ...rest]) => (step === "openCopy" ? [step] : step === "windowCopyDeps" ? [step, rest[1], rest[2]] : [step, ...rest]))).toEqual([
+    expect(log.map(([step, ...rest]) => (step === "openCopy" ? [step] : step === "windowCopyDeps" ? [step, rest[1], rest[2], rest[3]] : [step, ...rest]))).toEqual([
       ["createRoot", element, { onCaughtError: reportCaught }],
       ["copy"],
-      ["chooseStore", undefined],
-      ["windowCopyDeps", "opfs", true],
+      ["sessionStatus", false],
+      ["setFolderMode", "disk"],
+      ["readCopyFinding"],
+      ["noticeShown"],
+      ["sessionStatus", true],
+      ["chooseStore", "disk", undefined],
+      ["windowCopyDeps", "opfs", true, ACCOUNT],
       ["openCopy"],
       ["opened", "client"],
       ["openDesktopDb", "client", { description: "Local database" }],
       ["setDbHandle", true],
       ["session", "db"],
       ["setDesktopSession", "session"],
-      ["serverFacts"],
-      ["setServerFacts", "facts"],
+      ["setServerFacts", FACTS],
       ["prepareInitial"],
       ["render", [["DesktopApp", ["RootLayout", "initial", "rootMetadata"], "initial"], ["CopyNotices", { restart: "function" }]]],
       ["started", { marks: expect.objectContaining({ fetched: expect.any(Number), opened: expect.any(Number), prepared: expect.any(Number) }), copy: { store: "opfs", created: false, applied: [], checkMs: 3.5, copyId: "copy-1" } }],
@@ -138,7 +202,7 @@ describe("the start", () => {
   });
 
   it("gives the copy the store the one choice made, whatever the inputs asked", async () => {
-    vi.mocked(chooseStore).mockImplementationOnce((requested) => (log.push(["chooseStore", requested]), "memory"));
+    vi.mocked(chooseStore).mockImplementationOnce((mode, requested) => (log.push(["chooseStore", mode, requested]), "memory"));
     opening.run = async () => ({ store: "memory", client: "client", report: { type: "uniiverse:db-ready", mode: "create", applied: [], checkMs: 2 } });
     await start();
     expect(vi.mocked(chooseStore)).toHaveBeenCalledTimes(1);
@@ -147,10 +211,12 @@ describe("the start", () => {
     expect(log.at(-1)).toEqual(["started", { marks: expect.any(Object), copy: { store: "memory", created: true, applied: [], checkMs: 2 } }]);
   });
 
-  it("leaves the server's facts alone while the inputs know none, and runs without hooks", async () => {
-    Object.assign(inputs, { serverFacts: () => (log.push(["serverFacts"]), null), opened: undefined, started: undefined });
+  it("leaves the server's facts alone while the status holds none, and runs without hooks: the session the app sees is the check's", async () => {
+    shell.checked = live({ refreshed: true, facts: undefined });
+    Object.assign(inputs, { session: undefined, opened: undefined, started: undefined });
     await start();
-    expect(steps()).toEqual(["createRoot", "copy", "chooseStore", "windowCopyDeps", "openCopy", "openDesktopDb", "setDbHandle", "session", "setDesktopSession", "serverFacts", "prepareInitial", "render"]);
+    expect(steps()).toEqual(["createRoot", "copy", "sessionStatus", "setFolderMode", "readCopyFinding", "noticeShown", "sessionStatus", "chooseStore", "windowCopyDeps", "openCopy", "openDesktopDb", "setDbHandle", "setDesktopSession", "prepareInitial", "render"]);
+    expect(log.find(([step]) => step === "setDesktopSession")).toEqual(["setDesktopSession", SNAPSHOT]);
   });
 
   it("renders nothing until the first page is ready when that takes under 1.5 s, then the app once: the window's first frame stays until then", async () => {
@@ -170,6 +236,24 @@ describe("the start", () => {
     // The start screen's timers ended with the start.
     await vi.advanceTimersByTimeAsync(60_000);
     expect(renders()).toHaveLength(1);
+  });
+
+  it("counts the stage line's 1.5 s from the start's beginning: after a check that took 1 s, the line shows half a second into the copy's opening (8s)", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date", "performance"] });
+    shell.checkTakes = 1000;
+    opening.run = (deps) => {
+      deps.onStage!("opening");
+      return new Promise(() => {});
+    };
+    void start();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(steps().at(-1)).toBe("openCopy");
+    await vi.advanceTimersByTimeAsync(499);
+    expect(renders()).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(renders()).toEqual([["StartScreen", { kind: "stage", stage: "opening", slow: false }]]);
+    await vi.advanceTimersByTimeAsync(13_500);
+    expect(renders().at(-1)).toEqual(["StartScreen", { kind: "stage", stage: "opening", slow: true }]);
   });
 
   it("shows the stage line once the copy has taken 1.5 s, each stage the copy reaches, then the app", async () => {
@@ -217,7 +301,7 @@ describe("a start that stops", () => {
     const stop = new CopyStop("busy", { stage: "open", name: "NoModificationAllowedError", message: "held" }, "copy-1", "kept");
     opening.run = async () => Promise.reject(stop);
     await start();
-    expect(steps()).toEqual(["createRoot", "copy", "chooseStore", "windowCopyDeps", "openCopy", "render"]);
+    expect(steps()).toEqual(["createRoot", "copy", "sessionStatus", "setFolderMode", "readCopyFinding", "noticeShown", "sessionStatus", "chooseStore", "windowCopyDeps", "openCopy", "render"]);
     const [, view] = renders()[0] as [string, Extract<StartView, { kind: "stop" }>];
     expect(view).toMatchObject({ kind: "stop", reason: "busy", copy: "kept", shown: "The local database could not be opened: held", actions: ["retry"] });
     expect(logged).toHaveBeenCalledWith("[desktop] the local copy stopped the start:", stop);
@@ -271,6 +355,291 @@ describe("a start that fails", () => {
     expect(logged).toHaveBeenCalledWith("[desktop] start failed:", error);
     showStartFailure("a thrown string");
     expect(page.body.textContent).toBe("UNIIVERSE could not start: a thrown string");
+  });
+});
+
+/** The session screen last drawn: its kind and reason. */
+const lastSession = () => {
+  const view = (renders().at(-1) as [string, StartView] | undefined)?.[1];
+  return view && "kind" in view && view.kind === "session" ? { screen: view.screen, ...(view.reason ? { reason: view.reason } : {}) } : null;
+};
+/** The session screen's actions, as the last render gave them. */
+const sessionActions = () => (nodes.at(-1) as ReactElement<{ actions: { session: Record<string, () => void> } }>).props.actions.session;
+/** The times (ms on the fake clock) at which the check was asked. */
+const checksAt: number[] = [];
+const COPY_STEPS = ["readCopyFinding", "chooseStore", "windowCopyDeps", "openCopy", "openDesktopDb"];
+
+describe("the start's decision (K1), from the status", () => {
+  it("row 5 with the notice: accountEnded first, with Continue to the sign-in; nothing of the copy is asked", async () => {
+    shell.status = { ...COMMON, state: "none", notice: "accountEnded" };
+    await start();
+    expect(lastSession()).toEqual({ screen: "accountEnded" });
+    expect(steps().filter((step) => COPY_STEPS.includes(step) || step === "refusingDb")).toEqual([]);
+    sessionActions().continue!();
+    await settle();
+    expect(log.slice(-5)).toEqual([["setDesktopSession", null], ["refusingDb"], ["setDbHandle", true], ["prepareInitial", { at: "/login" }], ["render", ["DesktopApp", "initial"]]]);
+  });
+
+  it.each([
+    ["none", { state: "none" }],
+    ["ended", { state: "ended", userId: ACCOUNT, endedAt: 5 }],
+  ])("signed out (%s): the refusing database and the first page through the gate; no copy, no check, nothing of the disk", async (_name, status) => {
+    shell.status = { ...COMMON, ...status, copy: "disk" };
+    await start();
+    expect(steps()).toEqual(["createRoot", "copy", "sessionStatus", "setFolderMode", "noticeShown", "setDesktopSession", "refusingDb", "setDbHandle", "prepareInitial", "render"]);
+    expect(log.find(([step]) => step === "setDesktopSession")).toEqual(["setDesktopSession", null]);
+  });
+
+  it.each([
+    ["a status that cannot be read: credentialStore", () => (inputs.sessionStatus = async () => Promise.reject(new NativeError("credentialStore", "no store"))), "credentialStore"],
+    ["a newer app's record: updateNeeded", () => (shell.status = { ...COMMON, state: "newer" }), "updateNeeded"],
+    ["a snapshot that does not parse: updateNeeded", () => (shell.status = live({ snapshot: { ...SNAPSHOT, role: "member" } })), "updateNeeded"],
+    ["an unreadable copy: storage", () => (folder.finding = { state: "unreadable" }), "storage"],
+    ["a copy sealed for another account: foreignCopy, nothing opened", () => (folder.finding = { state: "sealed", account: "another" }), "foreignCopy"],
+    ["a copy sealed for none: foreignCopy, nothing opened", () => (folder.finding = { state: "sealed", account: null }), "foreignCopy"],
+  ])("%s", async (_name, arrange, screen) => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    arrange();
+    await start();
+    expect(lastSession()).toEqual({ screen });
+    expect(steps().filter((step) => ["openCopy", "openDesktopDb", "refusingDb", "prepareInitial"].includes(step))).toEqual([]);
+  });
+
+  it("426 from the check: the update screen, and nothing opened", async () => {
+    shell.checked = live({ refreshed: false, outdated: true });
+    await start();
+    expect(lastSession()).toEqual({ screen: "updateNeeded" });
+    expect(steps()).not.toContain("openCopy");
+  });
+
+  it("the check's 401: signed out, the copy hidden and unopened", async () => {
+    shell.checked = { ...COMMON, state: "ended", userId: ACCOUNT, endedAt: 9, copy: "disk" };
+    await start();
+    expect(steps().slice(-5)).toEqual(["setDesktopSession", "refusingDb", "setDbHandle", "prepareInitial", "render"]);
+    expect(steps()).not.toContain("openCopy");
+  });
+
+  it("decides rows 11-13 from the check's fresh session, never the stored one", async () => {
+    shell.status = live({ snapshot: null });
+    shell.checked = live({ refreshed: true, snapshot: { ...SNAPSHOT, mustChangePassword: true } });
+    await start();
+    // Row 11: the refusing database, with the session, so the gate allows only /welcome and /privacy.
+    expect(log.slice(-6).map(([step, value]) => (step === "setDesktopSession" ? [step, (value as { mustChangePassword: boolean }).mustChangePassword] : [step]))).toEqual([["setDesktopSession", true], ["setServerFacts"], ["refusingDb"], ["setDbHandle"], ["prepareInitial"], ["render"]]);
+    expect(steps()).not.toContain("openCopy");
+  });
+
+  it("row 12: setup on the website, with no copy; its action opens the website", async () => {
+    shell.checked = live({ refreshed: true, snapshot: { ...SNAPSHOT, playerId: "p-1", setupComplete: false } });
+    await start();
+    expect(lastSession()).toEqual({ screen: "setupOnWebsite" });
+    expect(steps()).not.toContain("openCopy");
+    sessionActions().openWebsite!();
+    expect(log.at(-1)).toEqual(["openWebsite"]);
+  });
+
+  it("row 13, Disk only: the notice before the first copy; Continue marks it shown, then opens the copy", async () => {
+    folder.noticeShown = false;
+    await start();
+    expect(lastSession()).toEqual({ screen: "encryptionNotice" });
+    expect(steps()).not.toContain("openCopy");
+    sessionActions().continue!();
+    await settle();
+    expect(steps().slice(steps().indexOf("markNoticeShown"))).toEqual(["markNoticeShown", "chooseStore", "windowCopyDeps", "openCopy", "opened", "openDesktopDb", "setDbHandle", "session", "setDesktopSession", "setServerFacts", "prepareInitial", "render", "started"]);
+  });
+
+  it("a copy the lifecycle finds sealed for another account stops with foreignCopy, as row 9 does", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    opening.run = async () => Promise.reject(new CopyStop("foreign", null, null, "kept"));
+    await start();
+    expect(lastSession()).toEqual({ screen: "foreignCopy" });
+    expect(steps()).not.toContain("openDesktopDb");
+  });
+
+  it("shows the mid-session line under the page in a Disk process whose reading refused (§5.4)", async () => {
+    shell.checked = live({ refreshed: true, changed: true, reason: "suspended" });
+    await start();
+    expect((renders().at(-1) as unknown[]).at(-1)).toEqual(["ChangedLine", "suspended"]);
+  });
+});
+
+describe("a start in Memory (K17)", () => {
+  it.each([
+    ["a missing copy", undefined],
+    ["a null copy", null],
+    ["an unknown copy", "Disk"],
+  ])("%s gives Memory: the private file system taken away, no seal read, no notice, the copy in memory with §5.1's line", async (_name, copy) => {
+    vi.useFakeTimers();
+    shell.status = live({ copy });
+    shell.checked = live({ copy, refreshed: true });
+    folder.noticeShown = false;
+    let opened!: (copy: unknown) => void;
+    opening.run = () => new Promise((resolve) => (opened = resolve));
+    const started = start();
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(steps()).toEqual(["createRoot", "copy", "sessionStatus", "setFolderMode", "hideWindowOpfs", "sessionStatus", "chooseStore", "windowCopyDeps", "openCopy", "render"]);
+    expect(log.find(([step]) => step === "setFolderMode")).toEqual(["setFolderMode", "memory"]);
+    expect(log.find(([step]) => step === "chooseStore")).toEqual(["chooseStore", "memory", undefined]);
+    expect(renders().at(-1)).toEqual(["StartScreen", { kind: "stage", stage: "opening", slow: false, memory: true }]);
+    opened({ store: "memory", client: "client", report: { type: "uniiverse:db-ready", mode: "memory", applied: [], checkMs: 2 } });
+    await started;
+    expect(log.at(-1)).toEqual(["started", { marks: expect.any(Object), copy: { store: "memory", created: true, applied: [], checkMs: 2 } }]);
+  });
+});
+
+describe("connectionNeeded (ADR 0022 decisions 1 and 2)", () => {
+  /** Runs the start with every check failing as `failure`, recording when each was asked. */
+  async function failingStart(failure: unknown) {
+    vi.useFakeTimers();
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    checksAt.length = 0;
+    const begun = Date.now();
+    inputs.sessionStatus = async ({ refresh }: { refresh: boolean }) => {
+      log.push(["sessionStatus", refresh]);
+      if (!refresh) return shell.status;
+      checksAt.push(Date.now() - begun);
+      if (shell.checkHangs) return new Promise(() => {});
+      if (failure) throw failure;
+      return shell.checked;
+    };
+    await start();
+    await settle();
+    return begun;
+  }
+
+  it.each([
+    ["no connection", new NativeError("unreachable", "x"), "noConnection"],
+    ["no answer in time", new NativeError("noAnswer", "x"), "noAnswer"],
+    ["an answer that is not the server's", new NativeError("badResponse", "x"), "notServer"],
+  ])("shows %s in decision 2's words, with Try again and Sign out on this PC", async (_name, failure, reason) => {
+    await failingStart(failure);
+    expect(lastSession()).toEqual({ screen: "connectionNeeded", reason });
+    expect(sessionScreen("connectionNeeded", reason as ConnectionReason)).toEqual({ title: expect.any(String), body: [CONNECTION_MESSAGES[reason as ConnectionReason]], actions: ["tryAgain", "signOut"] });
+  });
+
+  it("gives no answer in 15 s as no answer in time", async () => {
+    shell.checkHangs = true;
+    vi.useFakeTimers();
+    const started = start();
+    await vi.advanceTimersByTimeAsync(14_999);
+    expect(renders()).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1);
+    await started;
+    expect(lastSession()).toEqual({ screen: "connectionNeeded", reason: "noAnswer" });
+  });
+
+  it("tries again by itself after 5, 10, 20 and 40 s, then every 60 s until 10 minutes have passed, then every 5 minutes", async () => {
+    await failingStart(new NativeError("unreachable", "x"));
+    await vi.advanceTimersByTimeAsync(30 * 60_000);
+    const gaps = checksAt.slice(1).map((at, i) => at - checksAt[i]!);
+    expect(gaps.slice(0, 4)).toEqual([5_000, 10_000, 20_000, 40_000]);
+    // From the first failure (0 ms): 75 s spent on the first four, then 60 s apart until 600 s.
+    const minute = gaps.slice(4).filter((gap) => gap === 60_000).length;
+    expect(gaps.slice(4, 4 + minute).every((gap) => gap === 60_000)).toBe(true);
+    expect(checksAt[4 + minute]! - checksAt[0]!).toBeGreaterThanOrEqual(600_000);
+    expect(checksAt[4 + minute - 1]! - checksAt[0]!).toBeLessThan(600_000);
+    expect(gaps.slice(4 + minute).every((gap) => gap === 300_000)).toBe(true);
+    expect(gaps.slice(4 + minute).length).toBeGreaterThan(0);
+  });
+
+  it("tries at once on Try again, on restore and on the online event, at most once every 10 s", async () => {
+    await failingStart(new NativeError("unreachable", "x"));
+    expect(checksAt).toEqual([0]);
+    // Try again 3 s after the first attempt: held until 10 s after it, in place of the 5 s attempt.
+    await vi.advanceTimersByTimeAsync(3_000);
+    sessionActions().tryAgain!();
+    await settle();
+    expect(checksAt).toEqual([0]);
+    await vi.advanceTimersByTimeAsync(7_000);
+    expect(checksAt).toEqual([0, 10_000]);
+    // The window restored 5 s after that attempt: held until 20 s, where the next attempt by itself is; one attempt there.
+    await vi.advanceTimersByTimeAsync(5_000);
+    for (const listener of windowSide.listeners) listener();
+    await settle();
+    expect(checksAt).toEqual([0, 10_000]);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(checksAt).toEqual([0, 10_000, 20_000]);
+    // The online event 11 s after it: at once; again 1 s later: held for 9 s, ahead of the 40 s wait.
+    await vi.advanceTimersByTimeAsync(11_000);
+    for (const listener of windowSide.listeners) listener();
+    await settle();
+    expect(checksAt).toEqual([0, 10_000, 20_000, 31_000]);
+    await vi.advanceTimersByTimeAsync(1_000);
+    for (const listener of windowSide.listeners) listener();
+    await settle();
+    await vi.advanceTimersByTimeAsync(8_999);
+    expect(checksAt).toEqual([0, 10_000, 20_000, 31_000]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(checksAt).toEqual([0, 10_000, 20_000, 31_000, 41_000]);
+  });
+
+  it("goes on with the start once the check answers, and stops trying", async () => {
+    let fail = true;
+    vi.useFakeTimers();
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    inputs.sessionStatus = async ({ refresh }: { refresh: boolean }) => {
+      log.push(["sessionStatus", refresh]);
+      if (refresh && fail) throw new NativeError("noAnswer", "x");
+      return refresh ? shell.checked : shell.status;
+    };
+    await start();
+    await settle();
+    fail = false;
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(steps()).toContain("openCopy");
+    expect(renders().at(-1)).toEqual([["DesktopApp", ["RootLayout", "initial", "rootMetadata"], "initial"], ["CopyNotices", { restart: "function" }]]);
+    const asked = log.filter(([step, refresh]) => step === "sessionStatus" && refresh).length;
+    await vi.advanceTimersByTimeAsync(30 * 60_000);
+    expect(log.filter(([step, refresh]) => step === "sessionStatus" && refresh).length).toBe(asked);
+    expect(windowSide.listeners).toEqual([]);
+  });
+
+  it("Sign out on this PC calls native's sign_out with no network call before it, stops trying, then goes to the sign-in", async () => {
+    await failingStart(new NativeError("unreachable", "x"));
+    const before = log.length;
+    sessionActions().signOut!();
+    await settle();
+    expect(log.slice(before).filter(([step]) => step !== "render")).toEqual([["signOut"], ["loadDocument", "/login"]]);
+    await vi.advanceTimersByTimeAsync(30 * 60_000);
+    expect(checksAt).toEqual([0]);
+  });
+
+  it("Sign out on this PC never waits on a check in flight", async () => {
+    await failingStart(new NativeError("unreachable", "x"));
+    shell.checkHangs = true;
+    await vi.advanceTimersByTimeAsync(6_000);
+    expect(checksAt).toEqual([0, 5_000]);
+    const before = log.length;
+    sessionActions().signOut!();
+    await settle();
+    expect(log.slice(before).filter(([step]) => step !== "render")).toEqual([["signOut"], ["loadDocument", "/login"]]);
+    // The check's 15 s limit passes with nothing drawn over the sign-out.
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(lastSession()).toEqual({ screen: "signingOut" });
+    expect(checksAt).toEqual([0, 5_000]);
+  });
+
+  it("Sign out on this PC: a restart leaves the screen to native", async () => {
+    shell.signOut = { restarting: true };
+    await failingStart(new NativeError("unreachable", "x"));
+    sessionActions().signOut!();
+    await settle();
+    expect(lastSession()).toEqual({ screen: "signingOut" });
+    expect(steps()).not.toContain("loadDocument");
+  });
+
+  it("Sign out on this PC: a failure says so, and its action tries again", async () => {
+    shell.signOut = new NativeError("credentialStore", "no store");
+    await failingStart(new NativeError("unreachable", "x"));
+    sessionActions().signOut!();
+    await settle();
+    expect(lastSession()).toEqual({ screen: "signOutUnfinished" });
+    expect(sessionScreen("signOutUnfinished").actions).toEqual(["signOut"]);
+    shell.signOut = { restarting: false };
+    sessionActions().signOut!();
+    await settle();
+    expect(steps().filter((step) => step === "signOut")).toHaveLength(2);
+    expect(log.at(-1)).toEqual(["loadDocument", "/login"]);
+    expect(checksAt).toEqual([0]);
   });
 });
 

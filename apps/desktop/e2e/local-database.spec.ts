@@ -83,6 +83,16 @@ test("the database is created on the first start and opened, with its data, on t
   expect(rows).toEqual([{ x: 42 }]);
 });
 
+test("the next start's frame draws the outline of the page this start opened, kept as its pattern alone: no query (8s, ADR 0022 decision 1)", async ({ page }) => {
+  await start(page, "/team", "Team Hub");
+  expect(await page.evaluate(() => localStorage.getItem("uniiverse:route-pattern"))).toBe("/team");
+  const outline = page.waitForEvent("domcontentloaded").then(() => page.locator("[data-frame-outline]:not([hidden])").getAttribute("data-frame-outline"));
+  await page.reload();
+  expect(await outline).toBe("app");
+  await expect(page.getByRole("heading", { level: 1, name: "Team Hub" })).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByTestId("first-frame")).toHaveCount(0);
+});
+
 test("the copy is read-only: a write that does not ask to write is refused, and changes nothing", async ({ page }) => {
   await start(page, "/team", "Team Hub");
   const outcome = await page.evaluate(async () => {
@@ -159,12 +169,29 @@ test("a copy this build cannot prepare stops the start with its reason, and is k
   expect(await boot(page)).toMatchObject({ copyId: first.copyId, repaired: null, existing: 1 });
 });
 
-test("?store=memory keeps the copy in memory: nothing on disk, no seal, and persist() never asked", async ({ page }) => {
+test("?store=memory keeps the copy in memory: nothing on disk, no seal, nothing in the web folder, the private file system out of reach, and persist() never asked (8s, K17)", async ({ page, context }) => {
   await countPersist(page);
   await start(page, "/team?store=memory", "Team Hub");
   const made = await boot(page);
   expect(made).toMatchObject({ store: "memory", created: true, copyId: null, repaired: null });
   expect(made.existing).toBeUndefined();
-  expect(await originPrivateRoot(page)).toEqual([]);
   expect(await persisted(page)).toBe(0);
+  // A Memory start takes the private file system away from the window (src/platform/opfs-guard.ts).
+  const reach = () =>
+    page.evaluate(async () => {
+      try {
+        await navigator.storage.getDirectory();
+        return "reachable";
+      } catch (error) {
+        return (error as Error).name;
+      }
+    });
+  expect(await reach()).toBe("NotAllowedError");
+  // Neither the notice's marker nor the route pattern is kept (src/platform/web-folder.ts).
+  expect(await page.evaluate(() => Object.keys(localStorage).filter((key) => key.startsWith("uniiverse:")))).toEqual([]);
+  // Read beside the app, from a blank page of its origin: nothing on disk.
+  await context.route("**/e2e-blank", (route) => route.fulfill({ contentType: "text/html", body: "<!doctype html><title>blank</title>" }));
+  const blank = await context.newPage();
+  await blank.goto("/e2e-blank");
+  expect(await originPrivateRoot(blank)).toEqual([]);
 });

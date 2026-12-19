@@ -5,6 +5,8 @@
 /* Class names come from the web app's components and from the desktop's own. */
 @source "../../../src";
 @source "./";
+/* The first frame's outlines (index.html). */
+@source "../index.html";
 
 :root {
   /* next/font sets this on the web (src/app/layout.tsx); the desktop ships the variable font itself. */

@@ -125,17 +125,72 @@ export function ownCopy(mode, names, roots, createdBy) {
 /**
  * The test build's disk store where the web view has no origin-private file system. WebView2 has
  * one, which the app's local copy needs: on Windows the check fails. WebKitGTK has none, so there the
- * test build's start at launch must show the start screen's unsupported stop screen, as the release
- * build's must (CHECK.start); only then is the disk store skipped, and held on Windows. Any other
- * outcome fails it (another stop screen, a bare failure, a page, or none within 60 s), so a test
- * shell whose start goes wrong there fails its mode, as the release shell's does.
+ * test build's start at launch must show the start screen's unsupported stop screen; only then is the
+ * disk store skipped, and held on Windows. Any other outcome fails it (another stop screen, a bare
+ * failure, a page, or none within 60 s), so a test shell whose start goes wrong there fails its mode.
  * @param {{ windows: boolean, launched: { stop: string | null, title?: string | null } | null, launchedWith: string }} start what the start at launch showed, as the check read it (null for no outcome within 60 s), and that outcome in words
  * @returns {{ outcome: "fail" | "skip", detail: string }}
  */
 export function diskStoreWithoutOpfs({ windows, launched, launchedWith }) {
   if (windows) return { outcome: "fail", detail: `this WebView2 offers no origin-private file system (${launchedWith})` };
   if (launched?.stop === "unsupported") return { outcome: "skip", detail: `WebKitGTK has no origin-private file system, so the start at launch shows the start screen's unsupported stop screen ("${launched.title}"); the disk store is held on Windows` };
-  return { outcome: "fail", detail: `without an origin-private file system the test build's start must show the start screen's unsupported stop screen, as the release build's does: ${launchedWith}` };
+  return { outcome: "fail", detail: `without an origin-private file system the test build's start must show the start screen's unsupported stop screen: ${launchedWith}` };
+}
+
+/** Why the release mode did not read the origin-private file system's root: the web view offers none (WebKitGTK). */
+export const NO_OPFS = "the web view offers no origin-private file system";
+
+/**
+ * Whether a document of the release build shows the sign-in form, as the check's startState reads
+ * it: at /login, its heading "Sign in" (src/app/login/login-card.tsx), with no alert, stop screen or
+ * start failure.
+ * @param {{ path: string, heading: string | null, alert: string | null, stop: string | null, failed: boolean } | null} outcome
+ * @returns {boolean}
+ */
+export function showsSignIn(outcome) {
+  return outcome !== null && outcome.path === "/login" && outcome.heading === "Sign in" && outcome.alert === null && outcome.stop === null && !outcome.failed;
+}
+
+/**
+ * What the origin-private file system's root, read outside the app (release mode, 8s), says of a
+ * copy: "none" when it holds nothing, "kept" when it holds anything (the copy, its seal, the control
+ * check's directory or any other entry), "unsupported" where the web view offers none (WebKitGTK; a
+ * fault on Windows, where WebView2 has one and the copy needs it), and "unread" when it was not read
+ * for any other reason.
+ * @param {{ names: string[] | null, why: string | null }} root its names, or null and why not
+ * @returns {"none" | "kept" | "unsupported" | "unread"}
+ */
+export function copyFound(root) {
+  if (root.names !== null) return root.names.length === 0 ? "none" : "kept";
+  return root.why === NO_OPFS ? "unsupported" : "unread";
+}
+
+/**
+ * Phase 8's N1 (CHECK.start, 8s): the release build's start with nobody signed in. "/" goes to
+ * /login, whose sign-in form shows (showsSignIn); the page's own call to the private file system is
+ * refused (native's status names no copy mode until 8ab, so every start is a Memory start, whose
+ * guard throws NotAllowedError: src/platform/opfs-guard.ts); no database worker loads; and the
+ * origin's private file system, read outside the app, holds nothing (copyFound). WebView2 lists the
+ * app's own loads in the document's resource timings and has an origin-private file system, so on
+ * Windows the refusal must be the guard's, the timings must list the app's scripts and no worker,
+ * and the root must be read and empty. WebKitGTK lists none of the tauri: scheme's loads and offers
+ * no origin-private file system, so there the page's call fails one way or the other, and a root it
+ * does not offer is not read.
+ * @param {{ windows: boolean, outcome: Parameters<typeof showsSignIn>[0], reach: string | null, appScripts: number, workers: number, root: { names: string[] | null, why: string | null } }} seen
+ *   what the start at / showed; what the page's call to the private file system met ("reachable", or
+ *   the error's name; null if not read); how many of the app's scripts and database workers the
+ *   document's resource timings list; and the root read outside the app
+ * @returns {boolean}
+ */
+export function signedOutStart({ windows, outcome, reach, appScripts, workers, root }) {
+  const found = copyFound(root);
+  return (
+    showsSignIn(outcome) &&
+    (windows ? reach === "NotAllowedError" : reach !== null && reach !== "reachable") &&
+    workers === 0 &&
+    (!windows || appScripts > 0) &&
+    (found === "none" || (!windows && found === "unsupported"))
+  );
 }
 
 /**
@@ -220,10 +275,14 @@ export const CHECKS = Object.freeze({
   userAgent: { name: "every request the server receives carries the shell's User-Agent, UNIIVERSE-Desktop/<the package's version>: sign-in, server calls and sign-out", mode: "both", hooks: false },
   // The release build in the shell: release mode.
   noHooks: { name: "the release build has none of the test flavor's hooks, at launch or at an address that asks for them", mode: "release", hooks: false },
-  start: { name: "the release build's start opens the empty copy with nobody signed in (/ goes to /public, whose alert shows until the first sync), or stops with its reason without OPFS", mode: "release", hooks: false },
+  start: {
+    name: "signed out, the release build's start opens no copy: / goes to /login and shows the sign-in form, with no alert, stop screen or failure; the page's private file system is refused, no database worker loads, and the origin's private file system holds nothing (phase 8's N1)",
+    mode: "release",
+    hooks: false,
+  },
   addressParameters: { name: "the address parameters change nothing: /team?as=member&store=memory&riot=on ends where /team does", mode: "release", hooks: false },
   noDemoImage: { name: "the release build holds no demo image and asks for none, nor for a source map", mode: "release", hooks: false },
-  copy: { name: "the release build's copy is its own: OPFS holds uniiverse-copy and its seal, made empty and never from the test flavor's image, and /team asks for a sign-in", mode: "release", hooks: false },
+  copy: { name: "signed out, the release build keeps no copy: /team and its address-parameter twin ask for a sign-in, and after their starts the origin's private file system still holds nothing", mode: "release", hooks: false },
   // The test build in the shell: test mode, with the hooks.
   hooks: { name: "the test build has the test flavor's four hooks, well formed once its first page renders", mode: "test", hooks: true },
   diskStore: { name: "the test build starts on its disk store at launch, in a copy of its own, made from the demo image as its seal says", mode: "test", hooks: true },
